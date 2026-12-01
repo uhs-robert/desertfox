@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clean_letters, DEFAULT_HINT_LETTERS, item_first, make_labels, narrow, overlap_groups, rotate, rotate_back } from "../../src/shared/hints/labels.ts";
+import { DEFAULT_HINT_LETTERS, clean_letters, item_first, keep_labels, make_labels, narrow, overlap_groups, rotate, rotate_back } from "../../src/shared/hints/labels.ts";
 
 const HOME_ROW = [...DEFAULT_HINT_LETTERS];
 
@@ -85,4 +85,30 @@ test("rotate_back sends the bottom to the top, undoes rotate, and leaves short s
   assert.deepEqual(rotate_back(rotate(["a", "b", "c"])), ["a", "b", "c"]);
   assert.deepEqual(rotate_back(["a"]), ["a"]);
   assert.deepEqual(rotate_back([]), []);
+});
+
+test("keep_labels: a key that stays keeps its label, a new key takes none that showed, and the set stays free of prefixes", () => {
+  const letters = ["a", "s", "d"];
+  const check = (before: number[], after: number[]) => {
+    const old = new Map(make_labels(before.length, letters).map((label, index) => [before[index]!, label]));
+    const labels = keep_labels(old, after, letters);
+    assert.equal(labels.length, after.length);
+    assert.equal(new Set(labels).size, labels.length, "two keys share a label");
+    for (const [index, label] of labels.entries()) {
+      const owner = [...old].find(([, shown]) => shown === label)?.[0];
+      assert.ok(owner === undefined || owner === after[index], `${label} went from ${owner} to ${after[index]}`);
+      assert.ok(labels.every((other, at) => at === index || !other.startsWith(label)), `${label} starts another label`);
+      const kept = old.get(after[index]!);
+      if (kept !== undefined && label !== kept) assert.ok(![...labels].includes(kept), `${kept} was free and its key lost it`);
+    }
+    return labels;
+  };
+  assert.deepEqual(check([1, 2], [2, 1]), ["s", "a"]);
+  assert.deepEqual(check([1, 2], [9, 2]), ["d", "s"]);
+  check([1, 2, 3], [4, 5, 6]);
+  check([1, 2, 3], [3]);
+  check([1, 2, 3], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  check([1, 2, 3, 4, 5, 6, 7], [7, 20, 21]);
+  assert.deepEqual(check([], [1, 2]), ["a", "s"]);
+  assert.deepEqual(check([1, 2], []), []);
 });

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Node } from "./chrome_dom.ts";
-import { box, chrome_document, chrome_window, settle, started, STATE } from "./chrome_windows.ts";
+import { box, chrome_document, chrome_window, plain, settle, started, STATE } from "./chrome_windows.ts";
 import type { Firefox } from "./chrome_windows.ts";
 
 const BOOKMARKS_URL = "chrome://browser/content/places/bookmarksSidebar.xhtml";
@@ -337,4 +337,31 @@ test("a tree row that moved, scrolled out or scrolled one row between the collec
   tree_of(one_row).state.first_visible = 1;
   assert.equal((await pick_row(one_row, one_row_rows, 0))?.error, "The hint's target moved");
   assert.deepEqual([...moved.opened, ...scrolled.opened, ...one_row.opened], []);
+});
+
+test("r in the bookmarks tree reads the rows again: a row that moved keeps its id, also where two rows show one address", async () => {
+  const run = started((firefox) => bookmarks_window(firefox), { files: [SIDEBAR_FILE], state: { ...SIDEBAR_STATE, hint_reload: true } });
+  const rows = await label_all(run);
+  run.chrome.clock.now += 301;
+  const sidebar = tree_of(run);
+  sidebar.state.rows = [ROWS[0]!, { bookmarkGuid: "new", uri: "https://new.example/" }, ...ROWS.slice(1)];
+  const target = sidebar.tree;
+  run.chrome.press("r", { target, originalTarget: target });
+  assert.equal((plain(await run.reload(5, 1)) as { value?: string }).value, "sent");
+  const again = run.read_rows(5, 1);
+  assert.equal(again[0]![0], rows[0]![0]);
+  assert.equal(again[2]![0], rows[1]![0], "the row that moved down got another id");
+  assert.ok(again[1]![0]! > rows.at(-1)![0]!, "a new row took an old id");
+  assert.equal(new Set(again.map(([id]) => id)).size, again.length);
+  await run.draw(5, again.map(([id], index) => [id!, "sdfg"[index]!]), 2, { read: 1 });
+  run.chrome.clock.now += 301;
+  run.chrome.press("f", { target, originalTarget: target });
+  assert.equal((await run.pick(5, again[2]![0]!))?.ok, true);
+  assert.deepEqual(sidebar.selected, [2]);
+
+  const twins = started((firefox) => bookmarks_window(firefox, { rows: [{ uri: "https://twin.example/" }, { uri: "https://twin.example/" }] as Row[] }), { files: [SIDEBAR_FILE], state: { ...SIDEBAR_STATE, hint_reload: true } });
+  const both = await label_all(twins);
+  twins.chrome.press("r", { target: tree_of(twins).tree, originalTarget: tree_of(twins).tree });
+  await twins.reload(5, 1);
+  assert.deepEqual(twins.read_rows(5, 1), both);
 });

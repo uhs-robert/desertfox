@@ -130,6 +130,25 @@ export async function run_cases(context) {
     await hide_panel();
   });
 
+  await run_case("in the history list r reads the rows again, and a label then opens the row's page in a background tab", async () => {
+    await sidebar_table_ready();
+    on_teardown(close_opened_tabs);
+    await show_panel("viewHistorySidebar");
+    await into_list();
+    on_teardown(() => end_labels(history_labels));
+    await mark_tabs();
+    await press_keys("F");
+    await explain(poll_until("F to label the history rows", async () => (await history_labels()).length > 0, { timeout_ms: 4000 }));
+    await sleep(LABELS_SEEN_MS);
+    await press_keys("r");
+    await explain(poll_until("r to read the rows again", async () => (await session_value("desertfox_chrome_hints"))?.read === 1, { timeout_ms: 3000 }));
+    await sleep(LABELS_SEEN_MS);
+    const pick = (await history_labels())[0];
+    await press_keys(...pick.text.split(""));
+    await explain(poll_until("the pick to open one background tab with the row's page", async () => JSON.stringify((await tabs()).opened) === JSON.stringify([pick.url]), { timeout_ms: 5000 }));
+    await hide_panel();
+  });
+
   await run_case("in the history list ;yl copies a row's address", async () => {
     await sidebar_table_ready();
     await chrome(set_clipboard("p56h sentinel"));

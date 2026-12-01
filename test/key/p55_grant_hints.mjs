@@ -105,6 +105,22 @@ export async function run_cases(context) {
     await expect_ended("a Block pick");
   });
 
+  await prompt_case("r on a geolocation prompt changes no label and the key line does not offer it", async () => {
+    await ask_for_location("gh_geo_reload");
+    await press_keys(";", "c");
+    const labels = await wait_labels(PROMPT_TARGETS, ["allow", "block"], "the prompt");
+    await sleep(LABELS_SEEN_MS);
+    const line = await chrome(`(async () => { for (const host of ${W}.document.querySelectorAll(".desertfox-chrome-hints")) { const at = host.openOrClosedShadowRoot.querySelector(".desertfox-hint-keys"); if (at) return at.textContent; } return null; })()`);
+    expect(line !== null && !line.includes("reload"), `the prompt's key line: ${line}`);
+    await press_keys("r");
+    await sleep(600);
+    expect(JSON.stringify(await chrome(labels_on(PROMPT_TARGETS))) === JSON.stringify(labels), "r changed the labels of a prompt");
+    expect(((await session_value(SESSION_KEY))?.read ?? 0) === 0, "r read a prompt again");
+    await press_keys(...label_for(labels, "block").split(""));
+    await poll_until("the page to be denied", async () => (await geo_answer()) === "geo:denied", { timeout_ms: 5000 });
+    await expect_ended("a Block pick after r");
+  });
+
   await prompt_case("a pick of Allow marks it and grants nothing, and Enter then allows", async () => {
     await ask_for_location("gh_geo_allow");
     await press_keys(";", "c");

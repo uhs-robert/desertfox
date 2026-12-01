@@ -230,7 +230,7 @@ const msg = (patch: Record<string, unknown>) => ({ v: V, id: "m1", kind: "ask", 
 
 test("each direction lists only its own kinds, so any other request is refused", () => {
   assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "devtools_cmdline.ask", "strip_find.ask", "strip_find.report", "page_hints.want", "visual.report", "notice.show", "tab_range.start", "tab_range.key", "register.read", "page_position", "macro.step", "macro.mode_step", "macro.replay_stop"]);
-  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.resize_focused", "pane.focus_region", "pane.focus_direction", "pane.focus_toward", "pane.equalize", "pane.move", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "page_hints.start_line", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "find.search", "find.again", "strip_find.search", "page_headings.read", "page_heading.go", "media.apply", "zoom.apply", "macro.replay_step", "macro.mode_replay_step"]);
+  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.resize_focused", "pane.focus_region", "pane.focus_direction", "pane.focus_toward", "pane.equalize", "pane.move", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "chrome_hints.reload", "page_hints.collect", "page_hints.start_line", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "find.search", "find.again", "strip_find.search", "page_headings.read", "page_heading.go", "media.apply", "zoom.apply", "macro.replay_step", "macro.mode_replay_step"]);
   assert.ok(MODULE_TO_EXTENSION_KINDS["page_call"]!.reply && EXTENSION_TO_MODULE_KINDS["page_push"]!.reply, "both answer in the reply");
   assert.equal(MODULE_TO_EXTENSION_KINDS["page_gone"]!.reply, false, "chrome's word that a document went away is a push");
   // A page waits on its first calls while it starts, so they may be older than the default.
@@ -665,14 +665,23 @@ test("hints on Firefox's own pages: the want carries the token and the matched k
   for (const filter of ["a[href]", "inspect", "", 1]) assert.equal(collect("tab", { filter }).ok, false, String(filter));
   assert.equal(collect("tab", { rapid: "yes" }).ok, false);
   assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS["page_hints.collect"]!.args), ["session", "start", "action", "colors", "filter", "rapid"]);
-  const kept = validate_module_state(state({ page_hints: true }));
-  assert.ok(kept.ok && kept.value.page_hints === true);
-  for (const flag of [false, "true", 1, undefined]) {
-    const checked = validate_module_state(state({ page_hints: flag }));
-    assert.ok(checked.ok && !("page_hints" in checked.value), String(flag));
+  for (const name of ["page_hints", "hint_reload"] as const) {
+    const kept = validate_module_state(state({ [name]: true }));
+    assert.ok(kept.ok && kept.value[name] === true);
+    for (const flag of [false, "true", 1, undefined]) {
+      const checked = validate_module_state(state({ [name]: flag }));
+      assert.ok(checked.ok && !(name in checked.value), `${name} ${flag}`);
+    }
   }
   assert.deepEqual(validate_module_hello({ v: V, module_version: "1", page_hints: true }), { ok: true, value: { v: V, module_version: "1", page_hints: true } });
   assert.deepEqual(validate_module_hello({ v: V, module_version: "1", page_hints: 1 }), { ok: true, value: { v: V, module_version: "1" } });
+});
+
+test("a second read of a hint session: the reload carries a session and a read number only, and the read is optional on targets, texts, keys and draws", () => {
+  assert.deepEqual(EXTENSION_TO_MODULE_KINDS["chrome_hints.reload"], { args: { session: "int", read: "int" }, reply: true, max_bytes: 256 });
+  for (const [kinds, kind] of [[MODULE_TO_EXTENSION_KINDS, "chrome_hints.targets"], [MODULE_TO_EXTENSION_KINDS, "chrome_hints.texts"], [MODULE_TO_EXTENSION_KINDS, "chrome_hints.key"], [EXTENSION_TO_MODULE_KINDS, "chrome_hints.draw"]] as const) assert.equal(kinds[kind]!.args.read, "optional_int", kind);
+  const key = (more: Record<string, unknown>) => validate_message({ v: V, id: "k1", kind: "chrome_hints.key", args: { session: 1, seq: 1, key: "a", ...more } }, MODULE_TO_EXTENSION_KINDS).ok;
+  assert.deepEqual([key({}), key({ read: 2 }), key({ read: "2" })], [true, true, false]);
 });
 
 test("firefox_page.open takes a page name from the module's list, an optional where and tab id, and never an address", () => {

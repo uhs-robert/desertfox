@@ -217,10 +217,17 @@ export function started(make: (firefox: Firefox) => ReturnType<typeof chrome_win
     await settle();
     return reply(id);
   };
-  const draw = async (session: number, rows: [number, string][], gen = 1) => {
-    send("chrome_hints.draw", { session, gen, part: 0, parts: 1, typed: "", labels: JSON.stringify(rows) });
+  const draw = async (session: number, rows: [number, string][], gen = 1, more: Record<string, unknown> = {}) => {
+    send("chrome_hints.draw", { session, gen, part: 0, parts: 1, typed: "", labels: JSON.stringify(rows), ...more });
     await settle();
   };
+  // The answer to the user's `r`, and the rows of the read it made: the ids, boxes and all as the module sent them.
+  const reload = async (session: number, read: number) => {
+    const id = send("chrome_hints.reload", { session, read });
+    await settle();
+    return reply(id);
+  };
+  const read_rows = (session: number, read: number) => pushes("chrome_hints.targets").filter((args) => args.session === session && args.read === read).flatMap((args) => JSON.parse(args.targets as string) as number[][]);
   const pick = async (session: number, id: number, more: Record<string, unknown> = {}) => {
     const request = send("chrome_hints.pick", { session, id, ...more });
     await settle();
@@ -232,7 +239,7 @@ export function started(make: (firefox: Firefox) => ReturnType<typeof chrome_win
   const open_window = (other: ReturnType<typeof chrome_window>) => {
     for (const watcher of [...watchers]) watcher.observe(other.win, "domwindowopened");
   };
-  return { firefox, chrome, send, from_module, reply, pushes, tokens, target_rows, collect_here, draw, pick, held, type_binding, typed, open_window };
+  return { firefox, chrome, send, from_module, reply, pushes, tokens, target_rows, collect_here, draw, reload, read_rows, pick, held, type_binding, typed, open_window };
 }
 
 // A browser window with the address bar's results open and the focus in its field, after the user moved into them with Tab (`behavior`).
