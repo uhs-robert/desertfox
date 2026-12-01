@@ -128,24 +128,35 @@ test("the print dialog reads again, and Print still waits for Enter", async () =
   assert.equal((await run.collect_here(5))?.ok, true);
   await label_all(run);
   assert.equal(await ask(run), "sent");
-  const accept = run.read_rows(5, 1).find(([, left]) => left === 500)!;
-  await run.draw(5, run.read_rows(5, 1).map(([id], index) => [id!, "sdfgh"[index]!]), 2, { read: 1 });
+  const rows = run.read_rows(5, 1);
+  await run.draw(5, rows.map(([id], index) => [id!, "sdfgh"[index]!]), 2, { read: 1 });
   chrome.clock.now += 301;
-  chrome.press("sdfgh"[run.read_rows(5, 1).indexOf(accept)] ?? "s");
-  const at = run.read_rows(5, 1).findIndex(([id]) => id === accept[0]);
+  const at = rows.findIndex(([, left]) => left === 500);
   chrome.press("sdfgh"[at]!);
-  await run.pick(5, accept[0]!);
+  assert.equal((await run.pick(5, rows[at]![0]!))?.ok, true);
   assert.equal(chrome.accept.clicks, 0, "a control of the print dialog was clicked at once after a reload");
+  assert.equal(run.held(), "chrome_hints", "nothing waits for Enter");
+  chrome.clock.now += 1000;
+  chrome.press("Enter");
+  assert.equal(chrome.accept.clicks, 1);
 });
 
-test("a login prompt, a prompt panel that grants and the downloads panel never read again, and their key line does not offer it", async () => {
-  const login = await here((firefox) => browser_with_dialog(firefox, { prompt_type: "promptUserAndPass" }));
-  await label_all(login);
-  assert.doesNotMatch(key_line_of(login) ?? "", /r: reload/);
-  assert.equal(await ask(login), "none");
-  assert.equal(login.held(), "chrome_hints", "r ended the session");
+// Each panel with the kind of control its labels take.
+const DECLINING_PANELS = [["notification-popup", "moz-button"], ["downloadsPanel", "richlistitem"], ["permission-popup", "button"], ["trustpanel-popup", "button"], ["identity-popup", "button"], ["protections-popup", "button"], ["editBookmarkPanel", "button"], ["tab-group-editor", "moz-button"]] as const;
+const DIALOGS = "chrome://browser/content/preferences/dialogs/";
+const DECLINING_DIALOGS = ["chrome://mozapps/content/handling/permissionDialog.xhtml", "chrome://pippki/content/clientauthask.xhtml", `${DIALOGS}permissions.xhtml`, `${DIALOGS}sitePermissions.xhtml`, `${DIALOGS}siteDataSettings.xhtml`, `${DIALOGS}siteDataRemoveSelected.xhtml`, "chrome://browser/content/sanitize_v2.xhtml"];
 
-  for (const [id, control] of [["notification-popup", "moz-button"], ["permission-popup", "button"], ["downloadsPanel", "richlistitem"]] as const) {
+async function never_reads(run: Run, what: string) {
+  const rows = await label_all(run);
+  assert.ok(rows.length > 0, what);
+  assert.doesNotMatch(key_line_of(run) ?? "", /r: reload/, what);
+  assert.equal(await ask(run), "none", what);
+  assert.deepEqual(run.read_rows(5, 1), [], what);
+  assert.equal(run.held(), "chrome_hints", `${what}: r ended the session`);
+}
+
+test("a panel that can grant or delete and the downloads panel never read again", async () => {
+  for (const [id, control] of DECLINING_PANELS) {
     const run = await here((firefox) => {
       const panel = new Node("panel", { id, state: "open", box: box(700, 80, 360, 220) });
       const inside = new Node(id === "notification-popup" ? "popupnotification" : "vbox", { box: box(700, 80, 360, 220) });
@@ -153,14 +164,69 @@ test("a login prompt, a prompt panel that grants and the downloads panel never r
       inside.append(first);
       panel.append(inside);
       const window = chrome_window(firefox, "navigator:browser", (root) => root.append(button("reload-button", 10), panel));
+      if (id === "tab-group-editor") {
+        const find = window.win as unknown as { document: { querySelectorAll(selector: string): unknown[] } };
+        const plain_find = find.document.querySelectorAll.bind(find.document);
+        find.document.querySelectorAll = (selector) => (selector.startsWith("#tab-group-editor >") ? [panel] : plain_find(selector));
+      }
       window.focus(first);
       return window;
     });
-    await label_all(run);
-    assert.equal(await ask(run), "none", id);
-    assert.deepEqual(run.read_rows(5, 1), [], id);
-    assert.equal(run.held(), "chrome_hints", id);
+    await never_reads(run, id);
   }
+});
+
+test("a login prompt, a dialog that can grant and the file window never read again", async () => {
+  for (const prompt_type of ["promptUserAndPass", "promptPassword", "confirm"]) await never_reads(await here((firefox) => browser_with_dialog(firefox, { prompt_type })), prompt_type);
+  for (const url of DECLINING_DIALOGS) await never_reads(await here((firefox) => browser_with_dialog(firefox, { url })), url);
+  const file_window = await here((firefox) => {
+    const accept = button("accept", 300, 300, "button");
+    const window = chrome_window(firefox, "", (root) => root.append(accept));
+    (window.win as unknown as { document: { documentURI: string } }).document.documentURI = "chrome://mozapps/content/downloads/unknownContentType.xhtml";
+    window.focus(accept);
+    return window;
+  });
+  await never_reads(file_window, "the file window");
+});
+
+test("bookmark properties, where nothing can grant, reads again", async () => {
+  const run = await here((firefox) => browser_with_dialog(firefox, { url: "chrome://browser/content/places/bookmarkProperties.xhtml" }));
+  await label_all(run);
+  assert.match(key_line_of(run) ?? "", /r: reload$/);
+  assert.equal(await ask(run), "sent");
+});
+
+test("in a session that spells no keys one r allows one reload, and an r inside a label none", async () => {
+  const run = started((firefox) => chrome_window(firefox, "navigator:browser", (root) => root.append(nav_bar())), { state: RELOAD_STATE });
+  run.send("chrome_hints.collect", { session: 5, window_id: run.chrome.id, colors: "" });
+  await settle();
+  const rows = run.target_rows();
+  await run.draw(5, rows.map(([id], index) => [id!, ["as", "d"][index]!]));
+  run.chrome.press("a");
+  assert.equal(await ask(run), "none");
+  run.chrome.press("Backspace");
+  assert.equal(await ask(run), "sent");
+  run.chrome.clock.now += 300;
+  assert.equal(value_of(await run.reload(5, 2)), "none");
+});
+
+test("a rapid copy in the address bar's results has no late read", async () => {
+  const state = { ...RELOAD_STATE, page_hints: true, tree: { children: {}, hint_keys: ["; Y"] } };
+  const run = started((firefox) => browser_with_results(firefox), { state });
+  const chrome = run.chrome as unknown as ReturnType<typeof browser_with_results>;
+  const lent = (run.firefox.Services.desertfox_browser_module as { page_hints(): { start_urlbar_page(args: object): boolean } }).page_hints();
+  assert.equal(lent.start_urlbar_page({ window: chrome.win, event: key_event("Y"), keys: "; Y", count: 0 }), true);
+  run.send("page_hints.collect", { session: 5, start: run.pushes("page_hints.want").at(-1)!.start, action: "yank", colors: "", filter: "links", rapid: 1 });
+  await settle();
+  const rows = await label_all(run);
+  run.chrome.press("a");
+  assert.equal((await run.pick(5, rows[0]![0]!))?.ok, true);
+  assert.equal(run.held(), "chrome_hints", "the session is not rapid");
+  // One more row with a web address, so a read would find another set.
+  Object.assign(chrome.script_main.parentNode!, { result: { payload: { url: "https://new.example/" } } });
+  run.chrome.pass_time(250);
+  await settle();
+  assert.deepEqual(run.read_rows(5, 1), []);
 });
 
 test("an open panel that does not grant reads its rows again, and one that closed or slid to another view has no place to read", async () => {

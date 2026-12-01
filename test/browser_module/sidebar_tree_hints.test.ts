@@ -365,3 +365,18 @@ test("r in the bookmarks tree reads the rows again: a row that moved keeps its i
   await twins.reload(5, 1);
   assert.deepEqual(twins.read_rows(5, 1), both);
 });
+
+test("a rapid copy in the bookmarks tree has no late read", async () => {
+  const run = started((firefox) => bookmarks_window(firefox), { files: [SIDEBAR_FILE], state: { ...PAGE_STATE, hint_reload: true } });
+  for (const key of [";", "y"]) run.chrome.press(key, { target: tree_of(run).tree, originalTarget: tree_of(run).tree });
+  run.send("page_hints.collect", { session: 5, start: run.pushes("page_hints.want").at(-1)?.start, action: "yank", colors: "", filter: "links", rapid: 1 });
+  await settle();
+  const rows = run.target_rows();
+  await run.draw(5, rows.map(([id], index) => [id!, String.fromCharCode(97 + index)]));
+  assert.equal((await pick_row(run, rows, 0))?.ok, true);
+  assert.equal(run.held(), "chrome_hints", "the session is not rapid");
+  tree_of(run).state.rows = [{ bookmarkGuid: "new", uri: "https://new.example/" }, ...ROWS];
+  run.chrome.pass_time(250);
+  await settle();
+  assert.deepEqual(run.read_rows(5, 1), []);
+});

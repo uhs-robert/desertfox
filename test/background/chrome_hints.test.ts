@@ -843,12 +843,49 @@ test("a lost draw of a read leaves the module at the old labels, and the next ke
   assert.deepEqual(run.picks(), [half[0]]);
 });
 
-test("a key of a read the extension does not know changes nothing", async () => {
+test("a key of a read the extension does not know ends the session in the module too, since no later key could be read", async () => {
   const run = await page_session();
   await run.key("a", 5);
   assert.deepEqual(run.picks(), []);
-  await run.key("a");
-  assert.deepEqual(run.picks(), [1]);
+  assert.equal(run.session(), undefined);
+  assert.deepEqual(run.pushed.at(-1), { kind: "chrome_hints.clear", args: { session: run.number } });
+});
+
+test("late reads in a row never give a label that starts one that showed, also two reads before", async () => {
+  const run = await page_session({ letters: ["a", "s"] });
+  const [aa, as] = [run.session()!.labels!.find(([, label]) => label === "aa")!, run.session()!.labels!.find(([, label]) => label === "as")!];
+  assert.ok(aa && as);
+  await run.send_targets([row(aa[0], 0, 0), row(20, 40, 0)], 1);
+  const seen = new Set([...run.session()!.labels!, ...[aa, as]].map(([, label]) => label).concat(Object.values(run.drawn())));
+  let read = 1;
+  for (const rows of [[row(aa[0], 0, 0)], [row(30, 0, 0), row(aa[0], 40, 0)], [row(31, 0, 0)], [row(32, 0, 0), row(33, 40, 0)]]) {
+    await run.send_targets(rows, ++read);
+    const drawn = Object.values(run.drawn());
+    for (const label of drawn) assert.ok([...seen].every((shown) => shown === label || !shown.startsWith(label)), `${label} starts one of ${[...seen].join(" ")}`);
+    if (rows.some(([id]) => id === aa[0])) assert.equal(run.drawn()[aa[0]], "aa", "a target that stays lost its label");
+    drawn.forEach((label) => seen.add(label));
+  }
+});
+
+test("a lost draw of a read brings back the texts of the labels that show, and a read with no text leaves none", async () => {
+  const lost = await page_session();
+  await lost.send_texts([[1, "one"], [2, "two"], [3, "three"]]);
+  await lost.key("r");
+  await lost.send_targets([row(1, 0, 0), row(2, 40, 0)], 1);
+  await lost.send_texts([[1, "quince"], [2, "two"]], 1);
+  await lost.key("/");
+  await lost.key("q");
+  assert.deepEqual(lost.picks(), [], "the text of a read that never showed matched");
+  await lost.key("n");
+  assert.deepEqual(lost.picks(), [1]);
+
+  const bare = await page_session();
+  await bare.send_texts([[1, "one"], [2, "two"], [3, "three"]]);
+  await bare.key("r");
+  await bare.send_targets([row(1, 0, 0), row(2, 40, 0)], 1);
+  await bare.send_texts([], 1);
+  await bare.key("/", 1);
+  assert.deepEqual(bare.session()!.tokens, [], "text mode opened on texts that are gone");
 });
 
 test("a key after r drops the asked read, so its targets keep the old labels where the module sends them all the same", async () => {

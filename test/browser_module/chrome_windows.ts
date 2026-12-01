@@ -59,7 +59,7 @@ export function chrome_window(firefox: Firefox, type: string, build: (root: Node
   const root = new Node("window");
   root.setAttribute("windowtype", type);
   build(root);
-  const timers: { run: () => void; live: boolean }[] = [];
+  const timers: { run: () => void; live: boolean; due: number }[] = [];
   const window_root = new Node("#windowroot");
   const clock = { now: 1000 };
   // Each observer the feature makes, with what it watches. `mutate` tells those that watch the attribute.
@@ -91,7 +91,7 @@ export function chrome_window(firefox: Firefox, type: string, build: (root: Node
     windowUtils: { IMEStatus: 0 },
     location: { href: "chrome://test/content/window.xhtml" },
     gBrowser: type === "navigator:browser" ? { selectedTab: null } : undefined,
-    setTimeout: (run: () => void) => timers.push({ run, live: true }) - 1,
+    setTimeout: (run: () => void, ms = 0) => timers.push({ run, live: true, due: clock.now + ms }) - 1,
     clearTimeout: (handle: number) => void (timers[handle] && (timers[handle]!.live = false)),
     performance: { timeOrigin: WINDOW_ORIGIN, now: () => clock.now },
     MutationObserver,
@@ -109,8 +109,13 @@ export function chrome_window(firefox: Firefox, type: string, build: (root: Node
   const layers = () => root.children.filter((child) => child.className === "desertfox-chrome-hints");
   const labels = () => layers().flatMap((host) => host.shadow!.children.find((child) => child.className === "desertfox-hints")!.children.map((node) => ({ text: node.textContent, left: node.style.left, top: node.style.top })));
   const fire_timers = () => timers.filter((timer) => timer.live).forEach((timer) => ((timer.live = false), timer.run()));
+  // Moves the clock on and fires only the timers whose time came.
+  const pass_time = (ms: number) => {
+    clock.now += ms;
+    timers.filter((timer) => timer.live && timer.due <= clock.now).forEach((timer) => ((timer.live = false), timer.run()));
+  };
   const live_observers = () => observers.filter((record) => record.live).length;
-  return { id, win, root, window_root, press, layers, labels, fire_timers, timers, focus: doc.focus, own: doc.own, clock, mutate, live_observers };
+  return { id, win, root, window_root, press, layers, labels, fire_timers, pass_time, timers, focus: doc.focus, own: doc.own, clock, mutate, live_observers };
 }
 
 export const button = (id: string, left: number, top = 10, local_name = "toolbarbutton") => new Node(local_name, { id, box: box(left, top) });

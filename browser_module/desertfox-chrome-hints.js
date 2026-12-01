@@ -868,6 +868,7 @@
     function push_key(typed, repeat = false) {
       session.seq++;
       session.last_token = typed.token;
+      note_reload_key(session, typed.token);
       if (session.spelled_keys) note_typed(session, typed.token, repeat);
       drop_reading(session);
       send("chrome_hints.key", { session: session.tag, seq: session.seq, key: typed.key, token: typed.token, ...(session.read > 0 && { read: session.read }) });
@@ -1364,7 +1365,7 @@
       end_session(true);
       if (!core.hold_keys(win, KEY_OWNER)) throw new Error("another feature holds the window's keys");
       // `picker_keys`: the extension runs hint mode keys, so `/` opens text mode. `query` is the typed text of the last draw, undefined in label mode.
-      session = { tag, win, targets: new Map(), layers: {}, undo: [], seq: 0, drawn_gen: 0, pending: undefined, early_keys, keyed, page, spelled_keys: Boolean(page) || Boolean(urlbar) || needs_typed_label(win, panel, frame_win) || found.some((target) => target.tree_row), picker_keys: core.hint_mode_keys(win) !== undefined, typed: "", text: undefined, typed_at: 0, counts_at: Infinity, labels: undefined, query: undefined, look: { theme, panel, frame_win, page, urlbar }, reread: core.hint_reload_wanted?.(win) && !never_reloads(win, panel, frame_win) ? reread : undefined, read: 0, last_read: 0, reading: undefined, reloaded_at: -Infinity };
+      session = { tag, win, targets: new Map(), layers: {}, undo: [], seq: 0, drawn_gen: 0, pending: undefined, early_keys, keyed, page, spelled_keys: Boolean(page) || Boolean(urlbar) || needs_typed_label(win, panel, frame_win) || found.some((target) => target.tree_row), picker_keys: core.hint_mode_keys(win) !== undefined, typed: "", text: undefined, typed_at: 0, counts_at: Infinity, labels: undefined, query: undefined, look: { theme, panel, frame_win, page, urlbar }, reread: core.hint_reload_wanted?.(win) && !never_reloads(win, panel, frame_win) ? reread : undefined, read: 0, last_read: 0, reading: undefined, reloaded_at: -Infinity, reload_keys: [], spelling: "", all_labels: [], shown: [] };
       const owner = session;
       session.undo.push(() => drop_reading(owner));
       session.undo.push(() => core.release_keys(win, KEY_OWNER));
@@ -1388,8 +1389,9 @@
       return { ...target, kind, text };
     }
 
-    // The targets of a grant surface never change under the user: its pick must be the label the user spelled. The print dialog spells labels too, but a print asks for Enter and nothing there grants.
-    const never_reloads = (win, panel, frame_win) => panel?.row.user_start_only === true || (needs_typed_label(win, panel, frame_win) && !(frame_win && print_settings(frame_win.document)));
+    // The targets of a grant surface never change under the user: its pick must be the label the user spelled. The print dialog, whose Print waits for Enter, and bookmark properties, where nothing waits, spell labels too and read again.
+    const reads_again_in = (doc) => print_settings(doc) || dialog_url(doc) === BOOKMARK_PROPERTIES_URL;
+    const never_reloads = (win, panel, frame_win) => panel?.row.user_start_only === true || (needs_typed_label(win, panel, frame_win) && !(frame_win && reads_again_in(frame_win.document)));
 
     function add_session_parts(win, found, theme, panel, frame_win, page, urlbar) {
       const doc = win.document;
@@ -1478,7 +1480,9 @@
       const of_read = read === undefined ? {} : { read };
       const parts = target_parts(targets);
       parts.forEach((rows, part) => send("chrome_hints.targets", { session: tag, part, parts: parts.length, targets: JSON.stringify(rows), ...of_read }));
-      const texts = text_parts(targets);
+      const found_texts = text_parts(targets);
+      // A read with no texts says so, or the extension keeps the texts of the read before.
+      const texts = read !== undefined && session.picker_keys && found_texts.length === 0 ? [[]] : found_texts;
       texts.forEach((rows, part) => send("chrome_hints.texts", { session: tag, part, parts: texts.length, texts: JSON.stringify(rows), ...of_read }));
     }
 
@@ -1730,7 +1734,7 @@
 
     function send_read(owner, read, targets, renames) {
       owner.last_read = read;
-      owner.reading = { read, targets, renames };
+      owner.reading = { read, targets, renames, sent_at: time_now(owner.win) };
       send_targets(owner.tag, targets, read);
     }
 
@@ -1754,17 +1758,33 @@
       });
     }
 
-    const READ_NONE = { ok: true, value: "none" };
+    // Each `r` of the user's allows one reload, and only soon after it. The module follows the typed label itself (`spelling`), so an `r` in a label or in text is no such key, whatever the extension draws. Any other key takes back the ones before it.
+    const RELOAD_KEY_MS = 2000;
+    // The same for the draw of a read: later than this the user may be typing a label that showed.
+    const READ_DRAW_MS = 2000;
+    function note_reload_key(owner, token) {
+      const { spelling } = owner;
+      if (token === "/" && owner.picker_keys && has_texts(owner)) owner.spelling = "/";
+      else if (token === "<Backspace>") owner.spelling = spelling.slice(0, -1);
+      else if (is_char_token(token ?? "") && owner.all_labels.some((label) => label.startsWith(spelling + token.toLowerCase()))) owner.spelling += token.toLowerCase();
+      const free = token?.toLowerCase() === "r" && owner.spelling === "" && owner.query === undefined;
+      owner.reload_keys = free ? [...owner.reload_keys, time_now(owner.win)] : [];
+      // A whole label picks, so the next key starts another.
+      if (owner.all_labels.includes(owner.spelling)) owner.spelling = "";
+    }
+    function spend_reload_key(owner) {
+      owner.reload_keys = owner.reload_keys.filter((typed_at) => time_now(owner.win) - typed_at <= RELOAD_KEY_MS);
+      return owner.reload_keys.shift() !== undefined;
+    }
 
-    // The request alone reads nothing: the user's last key must be the `r` that asked for it, outside text mode. So an extension cannot change the labels under a user who typed another key.
-    const asks_to_read = (owner, read) => read > owner.last_read && owner.last_token?.toLowerCase() === "r" && owner.query === undefined && owner.text === undefined;
+    const READ_NONE = { ok: true, value: "none" };
 
     async function reload({ session: tag, read }) {
       const owner = session;
-      if (owner?.tag !== tag || !owner.reread || !asks_to_read(owner, read)) return READ_NONE;
+      if (owner?.tag !== tag || !owner.reread || read <= owner.last_read || !spend_reload_key(owner)) return READ_NONE;
+      drop_reading(owner);
       const wait = owner.reloaded_at + RELOAD_GAP_MS - time_now(owner.win);
       if (wait > 0 && !(await wait_to_read(owner, wait))) return READ_NONE;
-      if (session !== owner || !asks_to_read(owner, read)) return READ_NONE;
       owner.reloaded_at = time_now(owner.win);
       const { found, problem, gone } = found_again(owner);
       if (problem && !gone) return { ok: false, error: problem };
@@ -1937,7 +1957,7 @@
       if (!session || session.tag !== args.session) return { ok: true };
       const { reading } = session;
       const read = args.read ?? 0;
-      const swaps = reading !== undefined && read === reading.read;
+      const swaps = reading !== undefined && read === reading.read && time_now(session.win) - reading.sent_at <= READ_DRAW_MS;
       if (!swaps && read !== session.read) return { ok: true };
       const rows_drawn = whole_draw(session, args, swaps ? reading.targets : session.targets);
       if (!rows_drawn) return { ok: true };
@@ -1946,9 +1966,13 @@
         end_session(true);
         return { ok: true };
       }
-      if (session.spelled_keys && !(swaps ? (reading.renames || gives_away_none(session.labels, rows_drawn)) && is_prefix_free(rows_drawn) : keeps_labels(session, rows_drawn))) return { ok: true };
+      if (session.spelled_keys && !(swaps ? (reading.renames || gives_away_none(session, rows_drawn)) && is_prefix_free(rows_drawn) : keeps_labels(session, rows_drawn))) return { ok: true };
       const first = session.drawn_gen === 0;
       if (swaps) show_read(session, reading);
+      if (first || swaps) {
+        session.all_labels = rows_drawn.map(([, label]) => label);
+        session.shown = [...new Set([...(first || reading.renames ? [] : session.shown), ...session.all_labels])];
+      }
       if ((first || swaps) && session.spelled_keys) {
         session.labels = new Map(rows_drawn);
         // After a late read every label the user saw still names its target, so the keys count on.
@@ -1968,14 +1992,15 @@
       owner.reading = undefined;
       owner.typed = "";
       owner.text = undefined;
+      owner.spelling = "";
     }
 
     // No label is spelled on the way to a longer one.
     const is_prefix_free = (rows) => rows.every(([, label], index) => rows.every(([, other], at) => at === index || !other.startsWith(label)));
-    // A late read comes with no key of the user's, so no label that showed may name another target now.
-    function gives_away_none(shown, rows) {
-      const id_of = new Map([...shown].map(([id, label]) => [label, id]));
-      return rows.every(([id, label]) => !id_of.has(label) || id_of.get(label) === id);
+    // A late read comes with no key of the user's, so no label that showed may name another target now, and none may end early on a label that starts it (`shown`, every label since the user's last `r`).
+    function gives_away_none(owner, rows) {
+      const id_of = new Map([...owner.labels].map(([id, label]) => [label, id]));
+      return rows.every(([id, label]) => (!id_of.has(label) || id_of.get(label) === id) && !owner.shown.some((shown) => shown !== label && shown.startsWith(label)));
     }
 
     // A page session's labels are those of its first draw, or of the last read's: none the start of another, and a later draw only shows fewer of them. So the keys typed name one target, and no label is spelled on the way to a longer one.
