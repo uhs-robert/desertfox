@@ -46,7 +46,7 @@ const shared_files = [
   "src/content/handlers/page.ts",
   "src/content/lib/{actions,dom_reader,drop_targets,entry,follow,groups,heading_match,headings,host_editable,hover,leave_watch,page_box,page_reader,selector_of,visible}.ts",
   "src/help/{dom,site_rule_effect,transfer_model,transfer_page,user_css_gate}.ts",
-  "src/shared/{anything_ref,browser_module_headings,config_kinds,container_store,find_line,firefox_pages,folder_pick,host_version,key_caps,macro_stop_key,mark_names,mark_text,match_pattern,native_host,permission_grant,quickmark_names,rank_port,register_names,score,send_key_limit,site_key,storage_watch,tab_model_port,tab_visible,theme_names,themes,url_build,zip}.ts",
+  "src/shared/{anything_ref,browser_module_headings,browser_module_page_box,config_kinds,container_store,find_line,firefox_pages,folder_pick,host_version,key_caps,macro_stop_key,mark_names,mark_text,match_pattern,native_host,permission_grant,quickmark_names,rank_port,register_names,score,send_key_limit,site_key,storage_watch,tab_model_port,tab_visible,theme_names,themes,url_build,zip}.ts",
   "src/shared/completion/tab_rows.ts",
   "src/shared/config/{config_load,storage_keys}.ts",
   "src/shared/copy/{copy_text,link_list,strip_tracking}.ts",
@@ -124,7 +124,7 @@ export const area_rules = [
   { globs: ["src/background/{bridge,bridge_browser,bridge_run,bridge_events}.ts"], areas: ["keys"] },
   // Module files whose code or exports web page, command line, help page or media code imports too.
   { globs: ["src/shared/browser_module_scope.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey", "find", "bundles", "help", "media"] },
-  { globs: ["src/background/browser_module.ts", "src/commands/sidebar.ts", "src/background/browser_module_macro_step.ts", "src/background/browser_module_macro_modes.ts", "src/background/browser_module_macro_replay.ts", "src/shared/browser_module_page_links.ts", "src/background/browser_module_page_keys.ts", "src/background/browser_module_line_hints.ts", "src/background/browser_module_media_keys.ts", "src/background/browser_module_grab_keys.ts", "src/background/browser_module_item_keys.ts", "src/background/browser_module_keymap_modes.ts", "src/commands/popup.ts", "src/commands/devtools.ts", "src/background/browser_module_positions.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey"] },
+  { globs: ["src/background/browser_module.ts", "src/commands/sidebar.ts", "src/commands/sidebar_panel.ts", "src/background/browser_module_macro_step.ts", "src/background/browser_module_macro_modes.ts", "src/background/browser_module_macro_replay.ts", "src/shared/browser_module_page_links.ts", "src/background/browser_module_page_keys.ts", "src/background/browser_module_line_hints.ts", "src/background/browser_module_media_keys.ts", "src/background/browser_module_grab_keys.ts", "src/background/browser_module_item_keys.ts", "src/background/browser_module_keymap_modes.ts", "src/commands/popup.ts", "src/commands/devtools.ts", "src/background/browser_module_positions.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey"] },
   // DesertFox page code on a locked page (the PDF viewer, Reader View): the keys, hints and caret mode run there.
   { globs: ["src/content/locked_shim.ts"], areas: ["module", "keys", "tabs", "hints", "caret", "whichkey"] },
   // The text bundles read it too.

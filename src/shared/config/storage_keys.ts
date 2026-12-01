@@ -117,6 +117,9 @@ export const REPEAT_PRIVATE_STORAGE_KEY = "desertfox_last_repeat_private";
 // Prefix of one `storage.local` key per register, holding its value (text or a list of invocations). Only `register_store.ts` reads and writes it. A private window never reaches it.
 export const REGISTER_STORAGE_PREFIX = "desertfox_register_";
 
+// The unnamed register of the normal windows, in `storage.session`: the last yank, with no copy on disk. An add-on's page never fills it. Only `register_store.ts` reads and writes it. A private window never reaches it.
+export const UNNAMED_REGISTER_STORAGE_KEY = "desertfox_unnamed_register";
+
 // Prefix of one `storage.session` key per register that holds text from another add-on's page. The value hides the one on disk until Firefox closes. Only `register_store.ts` reads and writes it. A private window never reaches it.
 export const REGISTER_MEMORY_STORAGE_PREFIX = "desertfox_memory_register_";
 
@@ -132,7 +135,7 @@ export const WORKSPACES_STORAGE_KEY = "desertfox_workspaces";
 // Window id to the workspace ids that window held at its last reconcile, in `storage.session`, so a tab close can end a workspace. Removed when the window closes.
 export const WORKSPACE_SEEN_STORAGE_KEY = "desertfox_workspace_seen";
 
-// Tab id to the workspace id of every tab a workspace move plans to send to another window, written before the first move call. It sits in `storage.session`, so the attach keeps the tag. The attach event of a tab drops its entry after the shared reconcile. The end of the move drops the entries of tabs that never arrived. The record survives a restart of the background but not of the browser.
+// Tab id to `{ workspace, to, move }` for every tab a workspace move plans to send to another window: the workspace it gets there, the window id and the id of the move. Written before the first move call. An older build left out `move`, or wrote the workspace id alone. It sits in `storage.session`, so the attach keeps the tag. The attach event of a tab drops the entry it read after the shared reconcile. The end of the move drops the entries of tabs that never arrived. The record survives a restart of the background but not of the browser.
 export const WORKSPACE_MOVING_STORAGE_KEY = "desertfox_workspace_moving";
 
 // Set while the user has turned DesertFox off from the toolbar or its shortcut. Absent means on, so a profile from before the switch stays on. Only the background writes it.

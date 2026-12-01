@@ -48,6 +48,7 @@
     const COLLECT_ERRORS = { not_here: "Hints do not run on this page", login_form: "Hints do not run on this page", changed: "The page changed", nothing: "Nothing to hint here" };
     const PICK_ERRORS = { gone: "The hint's target is gone", moved: "The hint's target moved", changed: "The hint's target changed", needs_enter: "Type the hint key to pick this", no_link: "The link has no web address", nothing_to_copy: "There is nothing to copy", password: "This target holds a password field", image_not_loaded: "The image is not loaded", image_tainted: "The image is from another site, so it cannot be copied", image_too_large: "The image is too large to copy", image_failed: "Could not copy", play_refused: "The player refused to play", drag_refused: "The page refused the drag" };
     const PAGE_CHANGED = "The page changed";
+    const NO_ANSWER = "The page did not answer";
     // The browser element fires it once its page moved to another process.
     const PROCESS_CHANGE_EVENT = "DidChangeBrowserRemoteness";
     const LINKS_NOT_HERE = "Links cannot be read on this page";
@@ -258,7 +259,16 @@
       return data.ref === undefined ? { ok: true } : reference_of(data.ref);
     }
 
+    // A collect's answer as targets, or an error the user reads.
+    function answered_targets(win, browser, inner, data) {
+      if (data.error !== undefined) return { error: own(COLLECT_ERRORS, data.error) ?? PAGE_CHANGED };
+      const targets = browser.innerWindowID === inner ? mapped_targets(win, browser, data) : undefined;
+      if (!targets) return { error: PAGE_CHANGED };
+      return targets.length === 0 ? { error: COLLECT_ERRORS.nothing } : { targets };
+    }
+
     // The chrome end of one session in the frame script. `confirmed` goes as true only when the caller passes true itself: chrome hints do so only from the user's Enter.
+    // `read` is the target's `remote_read`: a pick names the read whose label the user typed, so the frame script checks the element against that read.
     function remote_session(browser, inner, session) {
       const open = { browser, inner, gone: new Set() };
       open_sessions.set(session, open);
@@ -269,9 +279,20 @@
       browser.addEventListener(PROCESS_CHANGE_EVENT, on_process_change);
       let cleared = false;
       return {
-        pick(id, confirmed) {
+        pick(id, confirmed, read) {
           if (cleared || browser.innerWindowID !== inner) return Promise.resolve({ ok: false, error: PAGE_CHANGED });
-          return ask(browser, inner, "pick", { session, id, confirmed: confirmed === true }, "picked").reply.then(checked_pick);
+          return ask(browser, inner, "pick", { session, id, confirmed: confirmed === true, ...(read !== undefined && { read }) }, "picked").reply.then(checked_pick);
+        },
+        // The session's targets now, or an error as a collect gives. `shows` is the read whose labels show: the frame script keeps it beside the new one, since a key can still drop the new one.
+        // `unanswered`: the page is busy or hung, so nothing says it went.
+        async collect_again(win, shows) {
+          const { req, reply } = ask(browser, inner, "recollect", { session, ...(shows !== undefined && { shows }) }, "targets");
+          const data = await reply;
+          if (!data) return { error: NO_ANSWER, unanswered: true };
+          const { targets, error } = answered_targets(win, browser, inner, data);
+          if (error === COLLECT_ERRORS.nothing) return { targets: [] };
+          if (error !== undefined) return { error };
+          return { targets: targets.map((target) => ({ ...target, remote_read: req })) };
         },
         // Sent after a pick, which the frame script then has already run, as messages to one tab keep their order.
         clear() {
@@ -301,11 +322,8 @@
         return { error };
       };
       if (!data) return drop(PAGE_CHANGED);
-      if (data.error !== undefined) return drop(own(COLLECT_ERRORS, data.error) ?? PAGE_CHANGED);
-      if (browser.innerWindowID !== inner) return drop(PAGE_CHANGED);
-      const targets = mapped_targets(win, browser, data);
-      if (!targets) return drop(PAGE_CHANGED);
-      if (targets.length === 0) return drop(COLLECT_ERRORS.nothing);
+      const { targets, error } = answered_targets(win, browser, inner, data);
+      if (error !== undefined) return drop(error);
       return { targets, remote: remote_session(browser, inner, req) };
     }
 
@@ -664,7 +682,7 @@
     // Still the element the source pass drew, on the same page.
     const grab_source_holds = (source, inner) => !!source && source.inner === inner && inner_of(content) === inner && content.location.href === source.url && source.element.isConnected && source.element.checkVisibility();
 
-    // The one open session: the collect request it answered, its document, its action and kind, and its targets by id.
+    // The one open session: the collect request it answered, its document, its action and kind, and the targets by id of each read it keeps, by the request that read answered.
     let session = null;
     let next_id = 1;
     const GONE_EVENTS = ["mousedown", "scroll", "resize", "pagehide", "visibilitychange"];
@@ -689,14 +707,21 @@
       sendAsyncMessage(MESSAGE_PREFIX + "gone", { session: owner.req, inner: owner.inner });
     }
 
-    function begin_session(req, inner, action, page, found, options) {
-      end_session();
+    function restart_idle(owner) {
+      clearTimeout(owner.timer);
+      owner.timer = setTimeout(() => on_gone_event({ type: "idle" }), IDLE_MS);
+    }
+
+    // One read: its targets by id, and the rows and texts of them for chrome. `ids` keeps each element's id across the reads of a session. An element the page rewrote (another identity or address) is another target, so its old label does not name it.
+    function read_of(found, { action, page, ids }) {
       const targets = new Map();
       const rows = [];
       const texts = [];
       let text_chars = 0;
       for (const target of found) {
-        const id = next_id++;
+        const known = ids.get(target.element);
+        const id = known?.identity === target.identity && known.address === target.address ? known.id : next_id++;
+        ids.set(target.element, { id, identity: target.identity, address: target.address });
         targets.set(id, target);
         const { shown } = target;
         rows.push([id, shown.left, shown.top, shown.width, shown.height, target.flags]);
@@ -705,9 +730,25 @@
         text_chars += text?.length ?? 0;
         texts.push(text_chars <= MAX_TEXTS_CHARS ? text : null);
       }
-      session = { req, inner, action, page, targets, filter: options.filter, rapid: options.rapid, url: content.location.href, timer: setTimeout(() => on_gone_event({ type: "idle" }), IDLE_MS), ...(options.filter === "drop" && { grab_source }) };
+      return { targets, rows, texts };
+    }
+
+    function begin_session(req, inner, action, page, found, options) {
+      end_session();
+      const ids = new WeakMap();
+      const { targets, rows, texts } = read_of(found, { action, page, ids });
+      session = { req, inner, action, page, ids, reads: new Map([[req, targets]]), filter: options.filter, rapid: options.rapid, url: content.location.href, timer: undefined, ...(options.filter === "drop" && { grab_source }) };
+      restart_idle(session);
       for (const type of GONE_EVENTS) addEventListener(type, on_gone_event, true);
       return { rows, texts };
+    }
+
+    // Why a page that chrome asked about gets no labels now, or undefined.
+    function page_refusal(doc, page) {
+      if (!page.matches(doc)) return "not_here";
+      if (doc.visibilityState !== "visible") return "changed";
+      // A login form of a host that policy added, or of a listed one: hints never run where a password is typed.
+      return !page.permits_password_inputs && has_password_field(doc) ? "login_form" : undefined;
     }
 
     listen("collect", ({ data }) => {
@@ -726,11 +767,9 @@
         const doc = win?.document;
         if (!module_on() || inner_of(win) !== inner) return reply({ error: "changed" });
         const page = typeof kind === "string" && Object.hasOwn(CONTENT_PAGES, kind) ? CONTENT_PAGES[kind] : undefined;
-        if (!page || !page.matches(doc)) return reply({ error: "not_here" });
-        if (page.actions && !page.actions.includes(action)) return reply({ error: "not_here" });
-        if (doc.visibilityState !== "visible") return reply({ error: "changed" });
-        // A login form of a host that policy added, or of a listed one: hints never run where a password is typed.
-        if (!page.permits_password_inputs && has_password_field(doc)) return reply({ error: "login_form" });
+        if (!page || (page.actions && !page.actions.includes(action))) return reply({ error: "not_here" });
+        const refusal = page_refusal(doc, page);
+        if (refusal) return reply({ error: refusal });
         if (options.filter === "drop") {
           if (!grab_source_holds(held_source, inner) || !grab_routes()) return reply({ error: "changed" });
           grab_source = held_source;
@@ -746,6 +785,26 @@
       } catch (_) {
         release_grab_source();
         end_session();
+        reply({ error: "changed" });
+      }
+    });
+
+    // Collects the open session's targets again for its own action. The request names no action, so it can ask for nothing the collect did not. `shows` names the read whose labels show, which stay pickable, since a key can drop the new read. A refusal leaves the session for chrome to end.
+    listen("recollect", ({ data }) => {
+      const { req, inner, session: tag, shows } = data ?? {};
+      if (!Number.isSafeInteger(req)) return;
+      const reply = (fields) => sendAsyncMessage(MESSAGE_PREFIX + "targets", { req, inner, ...fields });
+      const owner = session;
+      try {
+        const win = content;
+        if (!owner || owner.req !== tag || owner.inner !== inner || inner_of(win) !== inner || win.location.href !== owner.url || !module_on()) return reply({ error: "changed" });
+        const refusal = page_refusal(win.document, owner.page);
+        if (refusal) return reply({ error: refusal });
+        restart_idle(owner);
+        const { targets, rows, texts } = read_of(collect_targets(win, win.document, owner.action, owner.page, owner.filter), owner);
+        owner.reads = new Map([...owner.reads].filter(([read]) => read === (shows ?? owner.req))).set(req, targets);
+        reply({ dpr: win.devicePixelRatio, rows, texts });
+      } catch (_) {
         reply({ error: "changed" });
       }
     });
@@ -846,7 +905,7 @@
 
     // One pick per session. A target that waits for Enter runs only with `confirmed: true`.
     listen("pick", ({ data }) => {
-      const { req, inner, session: tag, id, confirmed } = data ?? {};
+      const { req, inner, session: tag, id, confirmed, read } = data ?? {};
       if (!Number.isSafeInteger(req)) return;
       const reply = (fields) => sendAsyncMessage(MESSAGE_PREFIX + "picked", { req, inner, ...fields });
       const owner = session;
@@ -854,11 +913,9 @@
         // A page that changed its route in place keeps its document, and a control alike can sit where the picked one was.
         if (!owner || owner.req !== tag || owner.inner !== inner || inner_of(content) !== inner || content.location.href !== owner.url || !module_on()) return reply({ ok: false, error: "gone" });
         // A rapid session stays for the next pick, and its idle time starts over.
-        if (owner.rapid) {
-          clearTimeout(owner.timer);
-          owner.timer = setTimeout(() => on_gone_event({ type: "idle" }), IDLE_MS);
-        } else end_session();
-        const target = owner.targets.get(id);
+        if (owner.rapid) restart_idle(owner);
+        else end_session();
+        const target = owner.reads.get(read ?? owner.req)?.get(id);
         if (!target) return reply({ ok: false, error: "gone" });
         const { element } = target;
         if (!element.isConnected || !element.checkVisibility()) return reply({ ok: false, error: "gone" });

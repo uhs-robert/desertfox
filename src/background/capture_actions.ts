@@ -1,6 +1,7 @@
 // Captures a part of a tab as a PNG and copies or saves it. The page area is a rect in CSS px of the top document, so a page command and a hint pick share this core.
 
 import { RuntimeRefusal } from "../shared/command.ts";
+import { is_page_px } from "../shared/browser_module_page_box.ts";
 import type { ToastKind } from "../shared/messages/tab.ts";
 import { keep_chain } from "../shared/swallow.ts";
 
@@ -14,9 +15,11 @@ export type CaptureArea = "visible" | "page" | { rect: unknown };
 export type CaptureTab = { id: number; url: string | undefined; incognito: boolean; zoom: number; view: PixelSize | undefined };
 export type CaptureNotice = { kind: ToastKind; message: string };
 
+// The rect is undefined where nothing reads the page. `page_stands` says whether the tab still shows the page the rect was read from.
+export type PageRectRead = { rect: unknown; page_stands?: () => Promise<boolean> };
+
 export type CaptureDeps = {
-  // The rect of the whole page, as a page script sent it. Undefined where no DesertFox code runs in the page.
-  page_rect: (tab_id: number) => Promise<unknown>;
+  page_rect: (tab: CaptureTab) => Promise<PageRectRead>;
   // Answers a PNG as a data address. With no rect it draws what the tab shows now.
   capture: (tab_id: number, rect: PageRect | undefined) => Promise<string>;
   // Hides what DesertFox draws on the page, and resolves once no capture shows it. It never rejects.
@@ -33,10 +36,6 @@ export type CaptureDeps = {
 // The limits of Firefox's own screenshots tool, in device px. A larger image comes out black past the limit.
 export const MAX_CAPTURE_SIDE_PX = 32_766;
 export const MAX_CAPTURE_AREA_PX = 472_907_776;
-
-// Firefox lays out no page past this many CSS px, so a number above it is no page position.
-const MAX_PAGE_PX = 17_895_700;
-const is_page_px = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= MAX_PAGE_PX;
 
 // A rect comes from a page script, so each field is checked. The result covers the whole px that the rect touches.
 export function checked_rect(value: unknown): PageRect | undefined {
@@ -128,10 +127,35 @@ export function screenshot_file_name(url: string | undefined, at: Date): string 
   return `screenshot-${host === "" ? "" : `${host.replace(/[^\p{L}\p{N}.-]/gu, "_")}-`}${day}_${time}.png`;
 }
 
-async function rect_of(deps: CaptureDeps, tab_id: number, area: Exclude<CaptureArea, "visible">): Promise<PageRect> {
-  const rect = checked_rect(area === "page" ? await deps.page_rect(tab_id) : area.rect);
-  if (rect === undefined) throw new RuntimeRefusal(area === "page" ? "DesertFox cannot read the full size of this page. Capture the visible part instead" : CAPTURE_FAILED);
-  return rect;
+export const NO_PAGE_SIZE = "DesertFox cannot read the full size of this page";
+const CAPTURE_VISIBLE_INSTEAD = "Capture the visible part instead";
+
+// Another page in the tab must not be captured in the place of the one the rect belongs to. The check after the capture drops an image that shows it.
+export function while_page_stands(deps: CaptureDeps, page_stands: (tab_id: number) => Promise<boolean>): CaptureDeps {
+  const check = async (tab_id: number): Promise<void> => {
+    if (!(await page_stands(tab_id))) throw new RuntimeRefusal("The page changed before the capture");
+  };
+  return {
+    ...deps,
+    capture: async (tab_id, rect) => {
+      await check(tab_id);
+      const image = await deps.capture(tab_id, rect);
+      await check(tab_id);
+      return image;
+    },
+  };
+}
+
+async function rect_of(deps: CaptureDeps, tab: CaptureTab, area: Exclude<CaptureArea, "visible">): Promise<{ rect: PageRect; deps: CaptureDeps }> {
+  if (area !== "page") {
+    const rect = checked_rect(area.rect);
+    if (rect === undefined) throw new RuntimeRefusal(CAPTURE_FAILED);
+    return { rect, deps };
+  }
+  const read = await deps.page_rect(tab);
+  const rect = checked_rect(read.rect);
+  if (rect === undefined) throw new RuntimeRefusal(`${NO_PAGE_SIZE}. ${CAPTURE_VISIBLE_INSTEAD}`);
+  return { rect, deps: read.page_stands ? while_page_stands(deps, read.page_stands) : deps };
 }
 
 // Layers are per tab, so only the steps that hide, capture and show them take turns, tab by tab. The clipboard and the file come after the turn.
@@ -166,8 +190,9 @@ function capture_bare(deps: CaptureDeps, tab_id: number, rect: PageRect | undefi
 
 export async function run_capture(deps: CaptureDeps, tab: CaptureTab, area: CaptureArea, target: CaptureTarget): Promise<CaptureNotice> {
   const scale = await measure_scale(deps, tab.id);
-  const clamped = area === "visible" ? undefined : clamp_rect(await rect_of(deps, tab.id, area), scale + SCALE_ROUNDING);
-  const image = await capture_bare(deps, tab.id, clamped?.rect);
+  const picked = area === "visible" ? undefined : await rect_of(deps, tab, area);
+  const clamped = picked && clamp_rect(picked.rect, scale + SCALE_ROUNDING);
+  const image = await capture_bare(picked?.deps ?? deps, tab.id, clamped?.rect);
   const bytes = clamped ? image.bytes : await within_view(deps, tab, image, scale);
   if (target === "clipboard") {
     try {

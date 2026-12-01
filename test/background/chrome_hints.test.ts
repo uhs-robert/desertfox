@@ -10,7 +10,7 @@ type Sent = { kind: string; args: Record<string, number | string> };
 
 const page_action_of: ChromeHintDeps["page_action"] = async (keys) => (keys === "; Y" ? { ok: true, action: "yank", filter: "links", rapid: true } : keys === "; y I" ? { ok: true, action: "yank", filter: "images" } : keys === "; l" ? { ok: true, action: "follow", filter: "links" } : keys === "f" ? { ok: true, action: "follow" } : keys === "; y l" ? { ok: true, action: "yank" } : { ok: false, problem: "This hint does not run on this page" });
 
-function make({ collect = { ok: true } as { ok: true } | { ok: false; error: string }, pick = { ok: true } as { ok: true } | { ok: false; error: string }, colors = async () => "", page_action = page_action_of, key_line = false, yank_result = { ok: true } as { ok: true } | { ok: false; error: string }, start_tab = async (): Promise<number | undefined> => 55 } = {}) {
+function make({ collect = { ok: true } as { ok: true } | { ok: false; error: string }, pick = { ok: true } as { ok: true } | { ok: false; error: string }, colors = async () => "", page_action = page_action_of, key_line = false, module_reloads = false, letters = [...DEFAULT_HINT_LETTERS] as readonly string[], reload = { ok: true } as { ok: true; value?: string } | { ok: false; error: string }, yank_result = { ok: true } as { ok: true } | { ok: false; error: string }, start_tab = async (): Promise<number | undefined> => 55 } = {}) {
   const bucket = new Map<string, unknown>();
   const pushed: Sent[] = [];
   const called: Sent[] = [];
@@ -32,13 +32,14 @@ function make({ collect = { ok: true } as { ok: true } | { ok: false; error: str
     },
     call: async (kind, args) => {
       called.push({ kind, args: args as Sent["args"] });
-      return kind === "chrome_hints.collect" || kind === "chrome_hints.collect_here" || kind === "devtools_hints.collect" || kind === "page_hints.collect" ? collect : pick;
+      return kind === "chrome_hints.collect" || kind === "chrome_hints.collect_here" || kind === "devtools_hints.collect" || kind === "page_hints.collect" ? collect : kind === "chrome_hints.reload" ? reload : pick;
     },
-    letters: async () => [...DEFAULT_HINT_LETTERS],
+    letters: async () => letters,
     colors,
     notify: async (_window_id, message, kind) => void (notes.push(message), kinds.push(kind)),
     new_session: () => next++,
     page_action,
+    module_reloads: async () => module_reloads,
     key_line: async () => key_line,
     start_tab,
     yank: async (session, tab_id) => (yanks.push(session), tabs_read.push(tab_id), yank_result),
@@ -84,7 +85,8 @@ test("a key narrows, drops a letter that continues no label, takes one back on B
   assert.equal(key_step(labels, none, ["s"], "q"), undefined);
   assert.deepEqual(key_step(labels, none, ["s"], "<Backspace>"), { view: { typed: "", ids: [11, 12, 13] }, tokens: ["s", "<Backspace>"] });
   for (const token of ["<Backspace>", "<Enter>", "<Tab>", "<S-Tab>"]) assert.equal(key_step(labels, none, [], token), undefined, token);
-  for (const token of ["r", "R"]) assert.equal(key_step(labels, none, [], token), undefined, "the reload of the page's hints changes nothing in a module session");
+  for (const token of ["r", "R"]) assert.deepEqual(key_step(labels, none, [], token), { reload: true });
+  assert.equal(key_step(labels, none, ["s"], "r"), undefined, "r with a label half typed is no reload");
   assert.deepEqual(key_step(labels, none, [], "<Space>"), { rapid_toggle: true, view: { typed: "", ids: labels.map(([id]) => id) } }, "Space in label mode is the rapid toggle");
   assert.equal(key_step(labels, none, [], "/"), undefined, "text mode opened with no text to type against");
 });
@@ -235,9 +237,9 @@ test("a start the module asks for from chrome focus hands its token back in a co
   assert.equal("window_id" in session()!, false);
 
   const refused = make({ collect: { ok: false, error: "The window is not in front" } });
-  refused.hints.handlers["chrome_hints.want"]({ start: 1 });
-  await flush();
-  await refused.hints.handlers["chrome_hints.want"]({ start: 2 });
+  // The throw is the error reply.
+  await assert.rejects(refused.hints.handlers["chrome_hints.want"]({ start: 1 }));
+  await assert.rejects(refused.hints.handlers["chrome_hints.want"]({ start: 2 }));
   assert.equal(refused.session(), undefined);
   assert.deepEqual(refused.notes, ["The window is not in front", "The window is not in front"]);
   assert.deepEqual(notes, []);
@@ -249,7 +251,7 @@ test("a start the user cancelled or let expire before the extension answered end
   assert.deepEqual(stale.notes, []);
   assert.equal(stale.session(), undefined);
   const nothing = make({ collect: { ok: false, error: "Nothing to hint here" } });
-  await nothing.hints.handlers["chrome_hints.want"]({ start: 1 });
+  await assert.rejects(nothing.hints.handlers["chrome_hints.want"]({ start: 1 }));
   assert.deepEqual(nothing.notes, ["Nothing to hint here"]);
 });
 
@@ -296,7 +298,7 @@ test("a DevTools ask starts a session on the DevTools kinds: the collect hands t
 
 test("a refused DevTools collect clears the DevTools session, tells the user why, and a stale ask ends silently", async () => {
   const refused = make({ collect: { ok: false, error: "Nothing to hint here" } });
-  await refused.hints.handlers["devtools_hints.ask"]({ ask: 5 });
+  await assert.rejects(refused.hints.handlers["devtools_hints.ask"]({ ask: 5 }));
   assert.deepEqual(refused.pushed, [{ kind: "devtools_hints.clear", args: { session: 100 } }]);
   assert.deepEqual(refused.notes, ["Nothing to hint here"]);
   assert.equal(refused.session(), undefined);
@@ -327,6 +329,11 @@ test("a hint key on one of Firefox's own pages hands the token back with the act
   const stale = make({ collect: { ok: false, error: "The hint key is stale" } });
   await stale.hints.handlers["page_hints.want"]({ start: 79, keys: "f", count: 0 });
   assert.deepEqual(stale.notes, []);
+
+  const refused = make({ collect: { ok: false, error: "Nothing to hint here" } });
+  await assert.rejects(refused.hints.handlers["page_hints.want"]({ start: 80, keys: "f", count: 0 }), "a refused collect told the module that its start worked");
+  assert.deepEqual(refused.notes, ["Nothing to hint here"]);
+  assert.equal(refused.session(), undefined);
 });
 
 test("a page start whose action loads after a newer start began sends nothing, so the newer session stays", async () => {
@@ -683,4 +690,273 @@ test("an item list pick with one list picks it at once with no label, and two li
   await flush();
   assert.equal(two.draws().length, 1);
   assert.ok(!two.called.some((sent) => sent.kind === "chrome_hints.pick"));
+});
+
+// ---- A second read of the targets: `r` (`chrome_hints.reload`) and the late read after a rapid pick.
+
+const page_session = async (options: Parameters<typeof make>[0] = {}, keys = "; Y") => {
+  const run = make({ module_reloads: true, ...options });
+  await run.hints.handlers["page_hints.want"]({ start: 1, keys, count: 0 });
+  const number = run.session()!.session;
+  let seq = 0;
+  const key = async (token: string, read = 0) => {
+    await run.hints.handlers["chrome_hints.key"]({ session: number, seq: ++seq, key: token, token, ...(read > 0 && { read }) });
+    await flush();
+  };
+  const send_targets = (rows: TargetRow[], read?: number, part = 0, parts = 1) => run.hints.handlers["chrome_hints.targets"]({ ...targets(number, rows, part, parts), ...(read !== undefined && { read }) });
+  const send_texts = (rows: [number, string][], read?: number) => run.hints.handlers["chrome_hints.texts"]({ ...texts(number, rows), ...(read !== undefined && { read }) });
+  const last_draw = () => run.draws().at(-1)!.args;
+  const drawn = () => Object.fromEntries(JSON.parse(last_draw().labels as string) as LabelRow[]);
+  const reloads = () => run.called.filter((sent) => sent.kind === "chrome_hints.reload").map((sent) => sent.args);
+  const picks = () => run.called.filter((sent) => sent.kind === "chrome_hints.pick").map((sent) => sent.args.id);
+  await send_targets([row(1, 0, 0), row(2, 40, 0), row(3, 80, 0)]);
+  return { ...run, number, key, send_targets, send_texts, last_draw, drawn, reloads, picks };
+};
+
+test("r asks the module for the next read, and its targets get new labels in reading order, as on a page", async () => {
+  const run = await page_session();
+  assert.equal(run.last_draw().reload, 1);
+  assert.equal("read" in run.last_draw(), false, "a draw of the first read names a read");
+  await run.key("r");
+  assert.deepEqual(run.reloads(), [{ session: run.number, read: 1 }]);
+  assert.ok(validate_message({ v: 1, id: "r1", kind: "chrome_hints.reload", args: run.reloads()[0]! }, EXTENSION_TO_MODULE_KINDS).ok);
+  await run.send_targets([row(2, 0, 0), row(9, 40, 0), row(3, 80, 0)], 1);
+  assert.deepEqual(run.drawn(), { 2: "a", 9: "s", 3: "d" }, "r keeps no label");
+  assert.equal(run.last_draw().read, 1);
+  await run.key("s", 1);
+  assert.deepEqual(run.picks(), [9]);
+  // The read counter goes on in the same session.
+  await run.key("r", 1);
+  assert.deepEqual(run.reloads().at(-1), { session: run.number, read: 2 });
+});
+
+test("r does nothing with text typed, with r in hint_letters, or on a module without the feature, and a refused reload tells the user", async () => {
+  const typed = await page_session();
+  await typed.send_texts([[1, "one"], [2, "two"], [3, "three"]]);
+  await typed.key("/");
+  await typed.key("r");
+  assert.deepEqual(typed.reloads(), []);
+
+  const lettered = await page_session({ letters: ["a", "r", "s", "d"] });
+  assert.equal("reload" in lettered.last_draw(), false);
+  await lettered.key("r");
+  assert.deepEqual([lettered.reloads(), lettered.picks()], [[], [2]], "r is a label letter there");
+  const spare = await page_session({ letters: ["a", "s", "d", "r"] });
+  await spare.key("r");
+  assert.deepEqual(spare.reloads(), [], "r read the page again while hint_letters holds it");
+
+  const older = await page_session({ module_reloads: false });
+  assert.equal("reload" in older.last_draw(), false);
+  await older.key("r");
+  assert.deepEqual(older.reloads(), []);
+
+  const refused = await page_session({ reload: { ok: false, error: "Nothing to hint here" } });
+  await refused.key("r");
+  assert.deepEqual(refused.notes, ["Nothing to hint here"]);
+  const declined = await page_session({ reload: { ok: true, value: "none" } });
+  await declined.key("r");
+  assert.deepEqual(declined.notes, []);
+});
+
+test("a DevTools session has no reload", async () => {
+  const run = make({ module_reloads: true });
+  await run.hints.handlers["devtools_hints.ask"]({ ask: 77 });
+  const number = run.session()!.session;
+  await run.hints.handlers["chrome_hints.targets"](targets(number, [row(1, 0, 0), row(2, 40, 0)]));
+  const draw = run.pushed.find((sent) => sent.kind === "devtools_hints.draw")!;
+  assert.equal("reload" in draw.args, false);
+  await run.hints.handlers["chrome_hints.key"]({ session: number, seq: 1, key: "r" });
+  assert.deepEqual(run.called.filter((sent) => sent.kind.endsWith(".reload")), []);
+});
+
+test("a late read keeps the label of each target that stays and gives a new target none that showed", async () => {
+  const run = await page_session();
+  await run.key("a");
+  assert.deepEqual(run.picks(), [1]);
+  await run.send_targets([row(4, 0, 0), row(2, 40, 0), row(3, 80, 0)], 1);
+  const drawn = run.drawn();
+  assert.equal(drawn[2], "s");
+  assert.equal(drawn[3], "d");
+  assert.ok(!["a", "s", "d"].includes(drawn[4]!), "a new target took a label that showed");
+  assert.ok(run.session(), "the rapid session ended");
+  await run.key(drawn[4]!, 1);
+  assert.deepEqual(run.picks(), [1, 4]);
+});
+
+test("a read in parts shows once it is whole, and a stale read, one of another session and a part that disagrees on the count show nothing", async () => {
+  const run = await page_session();
+  const gen = () => run.last_draw().gen;
+  const before = gen();
+  await run.send_targets([row(4, 0, 0)], 2, 0, 2);
+  await run.send_targets([row(7, 0, 0)], 2, 1, 3);
+  await run.send_targets([row(8, 0, 0)], 1);
+  await run.hints.handlers["chrome_hints.targets"]({ ...targets(run.number + 1, [row(8, 0, 0)]), read: 3 });
+  for (const read of [0, -1, 1.5, "3"]) await run.hints.handlers["chrome_hints.targets"]({ ...targets(run.number, [row(8, 0, 0)]), read } as never);
+  assert.equal(gen(), before, "half a read, a stale one or one with no read number drew");
+  await run.send_targets([row(2, 40, 0)], 2, 1, 2);
+  assert.deepEqual(Object.keys(run.drawn()), ["2", "4"]);
+  const whole = gen();
+  await run.send_targets([row(8, 0, 0)], 2);
+  await run.send_targets([row(8, 0, 0)], 1);
+  assert.equal(gen(), whole, "a read that already showed, or an older one, drew again");
+  await run.send_targets([], 3);
+  assert.equal(gen(), whole, "a read with no targets left nothing to type");
+
+  await run.hints.handlers["chrome_hints.end"]({ session: run.number });
+  await run.send_targets([row(8, 0, 0)], 4);
+  assert.equal(gen(), whole, "a read for a closed session drew");
+});
+
+test("a late read that comes with a label half typed is dropped", async () => {
+  const run = await page_session({ letters: ["a", "s"] });
+  const half = run.session()!.labels!.find(([, label]) => label.length === 2)!;
+  await run.key(half[1][0]!);
+  const before = run.last_draw().gen;
+  await run.send_targets([row(4, 0, 0), row(5, 40, 0)], 1);
+  assert.equal(run.last_draw().gen, before);
+  await run.key(half[1][1]!);
+  assert.deepEqual(run.picks(), [half[0]]);
+});
+
+test("a key typed at the old labels while a read is under way picks what it named, and the read's labels go", async () => {
+  const run = await page_session();
+  await run.key("r");
+  await run.send_targets([row(2, 0, 0), row(3, 40, 0), row(9, 80, 0)], 1);
+  assert.equal(run.drawn()[2], "a");
+  // The module had not drawn the read yet, so its key names the read before.
+  await run.key("a");
+  assert.deepEqual(run.picks(), [1], "the key picked by labels the user never saw");
+  assert.equal("read" in run.last_draw(), false);
+  assert.deepEqual(run.drawn(), { 1: "a", 2: "s", 3: "d" });
+  await run.key("r");
+  assert.deepEqual(run.reloads().map((args) => args.read), [1, 2]);
+});
+
+test("a lost draw of a read leaves the module at the old labels, and the next key goes by them, half typed labels too", async () => {
+  const run = await page_session({ letters: ["a", "s"] });
+  const half = run.session()!.labels!.find(([, label]) => label.length === 2)!;
+  await run.key("r");
+  await run.send_targets([row(7, 0, 0), row(8, 40, 0)], 1);
+  await run.key(half[1][0]!);
+  assert.deepEqual([run.picks(), run.session()!.tokens], [[], [half[1][0]]]);
+  await run.key(half[1][1]!);
+  assert.deepEqual(run.picks(), [half[0]]);
+});
+
+test("a key of a read the extension does not know ends the session in the module too, since no later key could be read", async () => {
+  const run = await page_session();
+  await run.key("a", 5);
+  assert.deepEqual(run.picks(), []);
+  assert.equal(run.session(), undefined);
+  assert.deepEqual(run.pushed.at(-1), { kind: "chrome_hints.clear", args: { session: run.number } });
+});
+
+test("late reads in a row never give a label that starts one that showed, also two reads before", async () => {
+  const run = await page_session({ letters: ["a", "s"] });
+  const [aa, as] = [run.session()!.labels!.find(([, label]) => label === "aa")!, run.session()!.labels!.find(([, label]) => label === "as")!];
+  assert.ok(aa && as);
+  await run.send_targets([row(aa[0], 0, 0), row(20, 40, 0)], 1);
+  const seen = new Set([...run.session()!.labels!, ...[aa, as]].map(([, label]) => label).concat(Object.values(run.drawn())));
+  let read = 1;
+  for (const rows of [[row(aa[0], 0, 0)], [row(30, 0, 0), row(aa[0], 40, 0)], [row(31, 0, 0)], [row(32, 0, 0), row(33, 40, 0)]]) {
+    await run.send_targets(rows, ++read);
+    const drawn = Object.values(run.drawn());
+    for (const label of drawn) assert.ok([...seen].every((shown) => shown === label || !shown.startsWith(label)), `${label} starts one of ${[...seen].join(" ")}`);
+    if (rows.some(([id]) => id === aa[0])) assert.equal(run.drawn()[aa[0]], "aa", "a target that stays lost its label");
+    drawn.forEach((label) => seen.add(label));
+  }
+});
+
+test("a lost draw of a read brings back the list of labels that showed, so a later read gives none that starts one", async () => {
+  const run = await page_session({ letters: ["a", "s"] });
+  const single = run.session()!.labels!.find(([, label]) => label.length === 1)!;
+  const longer = run.session()!.labels!.map(([, label]) => label).filter((label) => label.length === 2);
+  await run.send_targets([row(single[0], 0, 0)], 1);
+  await run.key("r", 1);
+  await run.send_targets([row(20, 0, 0)], 2);
+  // The draw of read 2 was lost: the module still shows read 1.
+  await run.key(single[1], 1);
+  assert.deepEqual(run.picks(), [single[0]]);
+  await run.send_targets([row(single[0], 0, 0), row(30, 40, 0)], 3);
+  assert.equal(run.drawn()[single[0]], single[1]);
+  const added = run.drawn()[30]!;
+  assert.ok(longer.every((label) => label === added || !label.startsWith(added)), `${added} starts one of ${longer.join(" ")}`);
+});
+
+test("a lost draw of a read brings back the texts of the labels that show, and a read with no text leaves none", async () => {
+  const lost = await page_session();
+  await lost.send_texts([[1, "one"], [2, "two"], [3, "three"]]);
+  await lost.key("r");
+  await lost.send_targets([row(1, 0, 0), row(2, 40, 0)], 1);
+  await lost.send_texts([[1, "quince"], [2, "two"]], 1);
+  await lost.key("/");
+  await lost.key("q");
+  assert.deepEqual(lost.picks(), [], "the text of a read that never showed matched");
+  await lost.key("n");
+  assert.deepEqual(lost.picks(), [1]);
+
+  const bare = await page_session();
+  await bare.send_texts([[1, "one"], [2, "two"], [3, "three"]]);
+  await bare.key("r");
+  await bare.send_targets([row(1, 0, 0), row(2, 40, 0)], 1);
+  await bare.send_texts([], 1);
+  await bare.key("/", 1);
+  assert.deepEqual(bare.session()!.tokens, [], "text mode opened on texts that are gone");
+});
+
+test("a key after r drops the asked read, so its targets keep the old labels where the module sends them all the same", async () => {
+  const run = await page_session();
+  await run.key("r");
+  await run.key("a");
+  await run.send_targets([row(3, 0, 0), row(2, 40, 0), row(4, 80, 0)], 1);
+  assert.equal(run.drawn()[2], "s", "a read nobody asked for any more gave new labels");
+  assert.equal(run.drawn()[3], "d");
+});
+
+test("two quick r ask for two reads, and only the last one shows", async () => {
+  const run = await page_session();
+  await run.key("r");
+  await run.key("r");
+  assert.deepEqual(run.reloads().map((args) => args.read), [1, 2]);
+  const before = run.last_draw().gen;
+  await run.send_targets([row(8, 0, 0)], 1);
+  assert.equal(run.last_draw().gen, before);
+  await run.send_targets([row(9, 0, 0), row(2, 40, 0)], 2);
+  assert.deepEqual(run.drawn(), { 9: "a", 2: "s" });
+});
+
+test("a read's texts replace those before, and texts of another read change nothing", async () => {
+  const run = await page_session();
+  await run.send_texts([[1, "apple"], [2, "banana"], [3, "cherry"]]);
+  await run.key("r");
+  await run.send_targets([row(2, 0, 0), row(3, 40, 0), row(9, 80, 0)], 1);
+  await run.send_texts([[2, "stale"]], 2);
+  await run.send_texts([[2, "stale"]]);
+  await run.send_texts([[2, "banana split"], [9, "quince"]], 1);
+  await run.key("/", 1);
+  await run.key("q", 1);
+  assert.deepEqual(run.picks(), [9]);
+  await run.key("/", 1);
+  await run.key("h", 1);
+  assert.deepEqual(run.picks(), [9], "a target with no text now still matched its old text");
+});
+
+test("the texts before a read come back with its labels", async () => {
+  const run = await page_session();
+  await run.send_texts([[1, "apple"], [2, "banana"], [3, "cherry"]]);
+  await run.key("r");
+  await run.send_targets([row(9, 80, 0), row(2, 0, 0)], 1);
+  await run.send_texts([[9, "quince"]], 1);
+  await run.key("/");
+  await run.key("p");
+  await run.key("p");
+  assert.deepEqual(run.picks(), [1]);
+});
+
+test("a background that restarts between r and its read draws the read", async () => {
+  const run = await page_session();
+  await run.key("r");
+  const restarted = create_chrome_hints(run.deps);
+  await restarted.handlers["chrome_hints.targets"]({ ...targets(run.number, [row(9, 0, 0), row(2, 40, 0)]), read: 1 });
+  assert.deepEqual(run.drawn(), { 9: "a", 2: "s" });
 });

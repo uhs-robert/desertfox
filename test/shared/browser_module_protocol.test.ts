@@ -25,6 +25,7 @@ import {
   DEVTOOLS_FLAGGED_KEYS,
   has_hello_feature,
   module_key_rows,
+  module_which_key_limits,
   DEVTOOLS_HINT_KEY,
   DEVTOOLS_HINT_SEMICOLON_KEY,
   DEVTOOLS_SEARCH_KEYS,
@@ -230,7 +231,7 @@ const msg = (patch: Record<string, unknown>) => ({ v: V, id: "m1", kind: "ask", 
 
 test("each direction lists only its own kinds, so any other request is refused", () => {
   assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "devtools_cmdline.ask", "strip_find.ask", "strip_find.report", "page_hints.want", "visual.report", "notice.show", "tab_range.start", "tab_range.key", "register.read", "page_position", "macro.step", "macro.mode_step", "macro.replay_stop"]);
-  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.resize_focused", "pane.focus_region", "pane.focus_direction", "pane.focus_toward", "pane.equalize", "pane.move", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "page_hints.collect", "page_hints.start_line", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "find.search", "find.again", "strip_find.search", "page_headings.read", "page_heading.go", "media.apply", "zoom.apply", "macro.replay_step", "macro.mode_replay_step"]);
+  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.resize_focused", "pane.focus_region", "pane.focus_direction", "pane.focus_toward", "pane.equalize", "pane.move", "sidebar_panel.toggle", "sidebar_panel.close", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "chrome_hints.reload", "page_hints.collect", "page_hints.start_line", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "page_box.read", "find.search", "find.again", "strip_find.search", "page_headings.read", "page_heading.go", "media.apply", "zoom.apply", "macro.replay_step", "macro.mode_replay_step"]);
   assert.ok(MODULE_TO_EXTENSION_KINDS["page_call"]!.reply && EXTENSION_TO_MODULE_KINDS["page_push"]!.reply, "both answer in the reply");
   assert.equal(MODULE_TO_EXTENSION_KINDS["page_gone"]!.reply, false, "chrome's word that a document went away is a push");
   // A page waits on its first calls while it starts, so they may be older than the default.
@@ -665,14 +666,23 @@ test("hints on Firefox's own pages: the want carries the token and the matched k
   for (const filter of ["a[href]", "inspect", "", 1]) assert.equal(collect("tab", { filter }).ok, false, String(filter));
   assert.equal(collect("tab", { rapid: "yes" }).ok, false);
   assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS["page_hints.collect"]!.args), ["session", "start", "action", "colors", "filter", "rapid"]);
-  const kept = validate_module_state(state({ page_hints: true }));
-  assert.ok(kept.ok && kept.value.page_hints === true);
-  for (const flag of [false, "true", 1, undefined]) {
-    const checked = validate_module_state(state({ page_hints: flag }));
-    assert.ok(checked.ok && !("page_hints" in checked.value), String(flag));
+  for (const name of ["page_hints", "hint_reload"] as const) {
+    const kept = validate_module_state(state({ [name]: true }));
+    assert.ok(kept.ok && kept.value[name] === true);
+    for (const flag of [false, "true", 1, undefined]) {
+      const checked = validate_module_state(state({ [name]: flag }));
+      assert.ok(checked.ok && !(name in checked.value), `${name} ${flag}`);
+    }
   }
   assert.deepEqual(validate_module_hello({ v: V, module_version: "1", page_hints: true }), { ok: true, value: { v: V, module_version: "1", page_hints: true } });
   assert.deepEqual(validate_module_hello({ v: V, module_version: "1", page_hints: 1 }), { ok: true, value: { v: V, module_version: "1" } });
+});
+
+test("a second read of a hint session: the reload carries a session and a read number only, and the read is optional on targets, texts, keys and draws", () => {
+  assert.deepEqual(EXTENSION_TO_MODULE_KINDS["chrome_hints.reload"], { args: { session: "int", read: "int" }, reply: true, max_bytes: 256 });
+  for (const [kinds, kind] of [[MODULE_TO_EXTENSION_KINDS, "chrome_hints.targets"], [MODULE_TO_EXTENSION_KINDS, "chrome_hints.texts"], [MODULE_TO_EXTENSION_KINDS, "chrome_hints.key"], [EXTENSION_TO_MODULE_KINDS, "chrome_hints.draw"]] as const) assert.equal(kinds[kind]!.args.read, "optional_int", kind);
+  const key = (more: Record<string, unknown>) => validate_message({ v: V, id: "k1", kind: "chrome_hints.key", args: { session: 1, seq: 1, key: "a", ...more } }, MODULE_TO_EXTENSION_KINDS).ok;
+  assert.deepEqual([key({}), key({ read: 2 }), key({ read: "2" })], [true, true, false]);
 });
 
 test("firefox_page.open takes a page name from the module's list, an optional where and tab id, and never an address", () => {
@@ -818,6 +828,14 @@ test("selection.read takes a tab id only and answers with text, so no address or
   assert.equal(read({ tab_id: "4" }).ok, false);
   assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS["selection.read"]!.args), ["tab_id"]);
   assert.equal(EXTENSION_TO_MODULE_KINDS["selection.read"]!.reply, true);
+});
+
+test("page_box.read takes whole numbers only, so no address or selector crosses, and a module keeps the two box args it must refuse", () => {
+  const read = (args: Record<string, unknown>) => validate_message({ v: V, id: "b1", kind: "page_box.read", args }, EXTENSION_TO_MODULE_KINDS);
+  assert.deepEqual(read({ tab_id: 4, selector: "body", url: "https://example.com/" }), { ok: true, value: { v: V, id: "b1", kind: "page_box.read", args: { tab_id: 4 } } });
+  assert.deepEqual(read({ tab_id: 4, session: 2, id: 3 }), { ok: true, value: { v: V, id: "b1", kind: "page_box.read", args: { tab_id: 4, session: 2, id: 3 } } });
+  for (const bad of [{}, { tab_id: "4" }, { tab_id: 1.5 }, { tab_id: 4, session: "2" }, { tab_id: 4, id: null }]) assert.equal(read(bad).ok, false, JSON.stringify(bad));
+  assert.ok(reply_fits({ v: V, reply_to: "b1", ok: true, value: JSON.stringify([-17895699.99, -17895699.99, 17895699.99, 17895699.99]) }, EXTENSION_TO_MODULE_KINDS["page_box.read"]!));
 });
 
 test("the hello's f keeps the known codes once each, skips unknown ones and drops a value that is not short lowercase codes", () => {
@@ -1081,4 +1099,26 @@ test("zoom.apply takes a step of the list and a whole number of 1 to MAX_ZOOM_TI
   const checked = ask({ level: 3, message: "PDFJS:Save" });
   assert.ok(checked.ok);
   assert.deepEqual((checked.value as { args: unknown }).args, { tab_id: 4, step: "in", times: 1 });
+});
+
+test("a hello's m and r are whole numbers of 1 up, cut to 16 and 96, and anything else means 8 and 80", () => {
+  const read = (fields: Record<string, unknown>) => {
+    const checked = validate_module_hello({ v: V, module_version: "1", ...fields });
+    assert.ok(checked.ok);
+    return module_which_key_limits(checked.value);
+  };
+  assert.deepEqual(module_which_key_limits(undefined), { modes: 8, root_rows: 80 });
+  assert.deepEqual(read({}), { modes: 8, root_rows: 80 });
+  assert.deepEqual(read({ m: 16, r: 96 }), { modes: 16, root_rows: 96 });
+  assert.deepEqual(read({ m: 1000, r: 1e9 }), { modes: 16, root_rows: 96 }, "a module cannot raise a limit past the extension's own");
+  assert.deepEqual(read({ m: 10 }), { modes: 10, root_rows: 80 }, "each stands alone");
+  for (const junk of [0, -1, 1.5, "16", true, null, [16], {}, Number.NaN]) assert.deepEqual(read({ m: junk, r: junk }), { modes: 8, root_rows: 80 }, JSON.stringify(junk));
+});
+
+test("the root list holds 96 rows and every other panel 80", () => {
+  const panel = (rows: number) => ({ title: ["keys"], rows: Array.from({ length: rows }, (_, index) => ({ keys: `k${index}`, command: "x" })) });
+  const table = { delay_ms: 0, border: "square", panels: {} };
+  assert.equal(which_key_table_of({ ...table, root: panel(96) })?.root?.rows.length, 96);
+  assert.equal(which_key_table_of({ ...table, root: panel(97) }), undefined);
+  assert.equal(which_key_table_of({ ...table, hint: panel(81) }), undefined);
 });

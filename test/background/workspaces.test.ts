@@ -185,10 +185,10 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
       log.push(`activate ${tab(id)!.value}`);
       fake.activate(id);
     },
-    create_tab: async (window_id) => {
+    create_tab: async (window_id, { active } = { active: true }) => {
       await yield_now();
       const id = fake.open({ window_id });
-      fake.activate(id);
+      if (active) fake.activate(id);
       return id;
     },
     remove: async (ids) => {
@@ -831,7 +831,7 @@ const moving_entries = (fake: ReturnType<typeof fake_firefox>["fake"]) => Object
 
 test("plan_move moves a group whole when every tab of it moves, and the moving tabs of a shared group go loose, in strip order", () => {
   const tabs = [plain(1, { workspace: "m", group_id: 4 }), plain(2, { workspace: "m", group_id: 4 }), plain(3, { workspace: "m" }), plain(4, { workspace: "m", group_id: 5 }), plain(5, { workspace: "d", group_id: 5 }), plain(6, { workspace: "m", pinned: true })];
-  assert.deepEqual(plan_move(new Set(["m"]), tabs), [{ group: 4 }, { tab: 3 }, { tab: 4 }]);
+  assert.deepEqual(plan_move(new Set(["m"]), tabs), [{ group: 4, tabs: [1, 2], smallest: 1 }, { tab: 3 }, { tab: 4 }]);
 });
 
 test("move brings a workspace another window hides: the group moves whole, the tabs keep their workspace, and this window shows it", async () => {
@@ -1095,6 +1095,17 @@ test("show_another leaves the shown workspace for the one used last, so closing 
   assert.deepEqual(names(), ["1", "docs"]);
   assert.equal(fake.window_values.get(1), id_of("docs"), "docs was used last");
   assert_invariant(fake);
+});
+
+test("show_another leaves the shown workspace although a pinned tab stays in view, before any tab closes", async () => {
+  const { fake, workspaces, settled, id_of } = await started([{ pinned: true }, {}]);
+  await workspaces.create(1, "docs");
+  await workspaces.create(1, "mail");
+  await settled();
+  const closing = fake.state.filter((tab) => tab.value === id_of("mail")).map((tab) => tab.id);
+  assert.equal(await workspaces.show_another(1, closing), true);
+  assert.equal(fake.window_values.get(1), id_of("docs"));
+  assert.ok(closing.every((id) => fake.state.find((tab) => tab.id === id)!.hidden));
 });
 
 test("show_another is false in a window with one workspace, in a dormant window and in a private one", async () => {
@@ -2840,14 +2851,14 @@ test("a workspace that only a dormant window holds is no target: it is not liste
 });
 
 test("plan_move keeps a group of one, as a workspace that moves takes its groups along", () => {
-  assert.deepEqual(plan_move(new Set(["a"]), [plain(1, { group_id: 7 }), plain(2, { workspace: "b" })]), [{ group: 7 }]);
+  assert.deepEqual(plan_move(new Set(["a"]), [plain(1, { group_id: 7 }), plain(2, { workspace: "b" })]), [{ group: 7, tabs: [1], smallest: 1 }]);
 });
 
 test("plan_send_move moves a group whole only when two or more tabs are the whole group, and a pair as one step", () => {
   const tabs = [plain(1, { group_id: 7 }), plain(2, { group_id: 7 }), plain(3, { group_id: 8 }), plain(4), plain(5), plain(6, { group_id: 9 }), plain(7, { group_id: 9, hidden: true })];
   const places = places_map([4, 5].map((id) => [id, place({ split_id: 5 })]));
   const steps = (...ids: number[]) => plan_send_move(new Set(ids), tabs, places);
-  assert.deepEqual(steps(1, 2, 3, 4, 5, 6), [{ group: 7 }, { tab: 3 }, { pair: [4, 5] }, { tab: 6 }]);
+  assert.deepEqual(steps(1, 2, 3, 4, 5, 6), [{ group: 7, tabs: [1, 2], smallest: 2 }, { tab: 3 }, { pair: [4, 5] }, { tab: 6 }]);
   assert.deepEqual(steps(2), [{ tab: 2 }]);
   assert.deepEqual(steps(4), [{ tab: 4 }]);
 });
@@ -3300,8 +3311,8 @@ for (const attach_after of [undefined, 0, 1, 3, 5, 10]) {
   });
 }
 
-test("an attach event that arrives long after the send keeps the target's id, in both shapes of the entry", async () => {
-  for (const entry of [{ workspace: "mail", to: 2 }, "mail"]) {
+test("an attach event that arrives long after the send keeps the target's id, in every shape of the entry", async () => {
+  for (const entry of [{ workspace: "mail", to: 2, move: "m" }, { workspace: "mail", to: 2 }, "mail"]) {
     const { fake, deps, at } = await far_windows({ extra: [{ id: 30, window_id: 2, active: false, value: "here" }] });
     const fresh = create_workspaces(deps);
     fake.session.set("desertfox_workspace_moving", { 30: entry });
@@ -3373,4 +3384,719 @@ test("a sent tab the user drags on between the two halves of its attach leaves n
   fake.attach(30, 2);
   await fresh.attached(30, 2);
   assert.deepEqual(at(30), [2, "docs", false], "dragged back it joins the workspace shown there");
+});
+
+// Moves and reopened tabs that the user drags on while the code still acts on what it read.
+
+const third_window = ({ dormant = false } = {}) => ({
+  extra: [{ id: 20, window_id: 3, active: true, ...(dormant ? {} : { value: "third" }) }],
+  windows: [{ id: 3, incognito: false, ...(dormant ? {} : { value: "third" }) }],
+});
+
+const settle_three = async (workspaces: ReturnType<typeof create_workspaces>) => {
+  await pass_turns(400);
+  for (let round = 0; round < 3; round += 1) for (const id of [1, 2, 3]) await workspaces.reconcile(id);
+};
+
+// Runs `step` once, in the first scan of the windows, where the stray check looks for the workspace in the other windows.
+function during_the_scan({ deps }: Pick<Awaited<ReturnType<typeof far_windows>>, "deps">, step: () => void) {
+  const normal_window_ids = deps.normal_window_ids;
+  let is_first = true;
+  deps.normal_window_ids = async () => {
+    const ids = await normal_window_ids();
+    if (is_first) {
+      is_first = false;
+      step();
+      await pass_turns(200);
+    }
+    return ids;
+  };
+}
+
+test("a reopened tab dragged to a dormant window during the stray check gets no workspace there", async () => {
+  const harness = await far_windows(third_window({ dormant: true }));
+  const { fake, workspaces, at } = harness;
+  let reopened = 0;
+  during_the_scan(harness, () => fake.attach(reopened, 3));
+  reopened = fake.open({ value: "docs" });
+  await settle_three(workspaces);
+  assert.deepEqual(at(reopened), [3, undefined, false]);
+});
+
+test("a selected reopened tab dragged on during the stray check makes its old window show no workspace of another window", async () => {
+  const harness = await far_windows(third_window());
+  const { fake, workspaces, at } = harness;
+  let reopened = 0;
+  during_the_scan(harness, () => fake.attach(reopened, 3));
+  reopened = fake.open({ value: "docs" });
+  fake.activate(reopened);
+  await settle_three(workspaces);
+  assert.deepEqual(at(reopened), [3, "third", false]);
+  assert.deepEqual([fake.window_values.get(1), fake.window_values.get(2), fake.previous_values.get(1)], ["here", "docs", undefined]);
+  assert.ok(!fake.log.includes(`tag ${reopened} here`), "window 1 tagged a tab of window 3");
+  assert.ok(!fake.log.includes("window docs"), "window 1 showed the workspace of window 2 for a moment");
+});
+
+test("a reopened tab dragged to the window that shows its workspace during the stray check keeps that workspace", async () => {
+  const harness = await far_windows(third_window());
+  const { fake, workspaces, at } = harness;
+  let reopened = 0;
+  during_the_scan(harness, () => fake.attach(reopened, 2));
+  reopened = fake.open({ value: "docs" });
+  await settle_three(workspaces);
+  assert.deepEqual(at(reopened), [2, "docs", false]);
+  assert.ok(!fake.log.includes(`tag ${reopened} here`), "window 1 tagged a tab of window 2");
+});
+
+test("a reopened tab whose value changes during the stray check keeps the new value", async () => {
+  const harness = await far_windows({ ...third_window(), with_other: true });
+  const { fake, workspaces, of, at } = harness;
+  let reopened = 0;
+  during_the_scan(harness, () => (of(reopened)!.value = "other"));
+  reopened = fake.open({ value: "docs" });
+  await settle_three(workspaces);
+  assert.deepEqual(at(reopened), [1, "other", true]);
+});
+
+// Holds the second move call of a command, so its first tab has arrived, and runs `meanwhile` then.
+async function between_two_moves({ fake }: Pick<Awaited<ReturnType<typeof far_windows>>, "fake">, command: () => Promise<unknown>, meanwhile: () => Promise<void>) {
+  const gate = held_gate();
+  let moves = 0;
+  fake.before_move = async () => {
+    moves += 1;
+    if (moves === 2) await gate.closed;
+  };
+  const running = command();
+  for (let turn = 0; turn < 400 && moves < 2; turn += 1) await pass_turns(1);
+  assert.equal(moves, 2, "the command reached its second move");
+  await meanwhile();
+  gate.open();
+  await within_2s(running, "the command never ends");
+}
+
+test("a moved tab dragged on to a third window and selected there does not make that window show the moved workspace", async () => {
+  for (const command of ["bring", "send"]) {
+    const harness = await far_windows({ ...third_window(), extra: [...third_window().extra, { id: 13, window_id: 2, active: false, hidden: true, value: "mail" }] });
+    const { fake, workspaces, at, of } = harness;
+    const [tab_id, run] = command === "bring" ? [12, () => workspaces.bring(1, "mail")] : [2, () => workspaces.send(1, [2, 3], "mail")];
+    await between_two_moves(harness, run, async () => {
+      of(tab_id)!.value = "mail";
+      // This reconcile of window 3 is queued ahead of the attach that the drag sends.
+      const queued = workspaces.reconcile(3);
+      fake.attach(tab_id, 3);
+      fake.activate(tab_id);
+      await queued;
+      assert.equal(fake.window_values.get(3), "third", command);
+    });
+    await settle_three(workspaces);
+    assert.deepEqual([at(tab_id), fake.window_values.get(3), fake.previous_values.get(3), moving_entries(fake)], [[3, "third", false], "third", undefined, []], command);
+    for (const window_id of [1, 2, 3]) assert_invariant(fake, window_id);
+  }
+});
+
+test("a moved tab dragged on while the rest still moves gets nothing from the window it left, also after its entry went", async () => {
+  for (const dormant of [true, false]) {
+    for (const command of ["bring", "send"]) {
+      const third = third_window({ dormant });
+      const harness = await far_windows({ ...third, extra: [...third.extra, { id: 13, window_id: 2, active: false, hidden: true, value: "mail" }] });
+      const { fake, workspaces, at } = harness;
+      const [tab_id, run] = command === "bring" ? [12, () => workspaces.bring(1, "mail")] : [2, () => workspaces.send(1, [2, 3], "mail")];
+      await between_two_moves(harness, run, async () => {
+        fake.attach(tab_id, 3);
+        await pass_turns(200);
+      });
+      // Before any reconcile of window 3, which repairs the tag when that window is awake.
+      await pass_turns(400);
+      const shape = `${command}, dormant ${dormant}`;
+      assert.deepEqual(fake.log.filter((line) => line.startsWith(`tag ${tab_id} `)), dormant ? [] : [`tag ${tab_id} third`], shape);
+      assert.deepEqual([at(tab_id), moving_entries(fake)], [[3, dormant ? undefined : "third", false], []], shape);
+    }
+  }
+});
+
+test("a sent tab dragged on while the send still tags the others keeps the workspace of the window it is in, or none in a dormant one", async () => {
+  for (const dormant of [false, true]) {
+    const { fake, workspaces, at, of } = await far_windows(third_window({ dormant }));
+    fake.before_tag = async (tab_id) => {
+      if (tab_id !== 2 || of(3)!.window_id !== 2) return;
+      fake.before_tag = undefined;
+      fake.attach(3, 3);
+      await pass_turns(300);
+    };
+    await workspaces.send(1, [2, 3], "mail");
+    assert.equal(fake.before_tag, undefined, "the drag ran");
+    assert.ok(!fake.log.includes("tag 3 mail"), "the send tagged a tab of another window");
+    await settle_three(workspaces);
+    assert.deepEqual([at(2), at(3), moving_entries(fake)], [IN_MAIL, [3, dormant ? undefined : "third", false], []]);
+    for (const window_id of [1, 2]) assert_invariant(fake, window_id);
+  }
+});
+
+// Two moves of one tab, where the first one's clean-up must leave the second one's entry.
+
+async function three_with_mail({ listening = true } = {}) {
+  const harness = await started([{}, { window_id: 2, active: true }, { window_id: 3, active: true }], { windows: [1, 2, 3].map((id) => ({ id, incognito: false })) }, { listening });
+  const { fake, workspaces, id_of } = harness;
+  await workspaces.create(3, "third");
+  await workspaces.create(1, "own");
+  await workspaces.create(2, "mail");
+  for (let at = 0; at < 3; at += 1) fake.open({ window_id: 2 });
+  await workspaces.create(2, "docs");
+  await settle_three(workspaces);
+  const mail = id_of("mail")!;
+  const mail_tabs = fake.state.filter((tab) => tab.value === mail).map((tab) => tab.id);
+  assert.equal(mail_tabs.length, 4);
+  return { ...harness, mail, mail_tabs };
+}
+
+// Holds the start of a background at window 3, so a command can run while the start still reconciles.
+function hold_window_3({ deps }: { deps: WorkspaceDeps }) {
+  const gate = held_gate();
+  const window_of = deps.window_of;
+  deps.window_of = async (window_id) => {
+    if (window_id === 3) await gate.closed;
+    return window_of(window_id);
+  };
+  return gate;
+}
+
+test("a move of a tab that the start found from an unfinished move keeps its workspace, also when its old window closes, whatever the gap", async () => {
+  for (let gap = 0; gap <= 200; gap += 10) {
+    const { fake, deps, mail, mail_tabs } = await three_with_mail({ listening: false });
+    fake.session.set("desertfox_workspace_moving", { [mail_tabs[0]!]: { workspace: mail, to: 2, move: "unfinished" } });
+    const start_gate = hold_window_3({ deps });
+    const move_gate = held_gate();
+    fake.before_move = () => move_gate.closed;
+    const fresh = create_workspaces(deps);
+    const start = wire_workspace_events(fake.events, fresh);
+    await pass_turns(200);
+    fake.recent = [1];
+    const move = fresh.move_out(2);
+    await pass_turns(gap);
+    start_gate.open();
+    await start;
+    move_gate.open();
+    await move;
+    await fake.close_window(2);
+    await settle_three(fresh);
+    assert.deepEqual(mail_tabs.map((id) => fake.state.find((tab) => tab.id === id)).map((tab) => [tab?.window_id, tab?.value, tab?.hidden]), mail_tabs.map(() => [1, mail, true]), `gap ${gap}`);
+    assert.deepEqual(moving_entries(fake), [], `gap ${gap}`);
+    for (const window_id of [1, 3]) assert_invariant(fake, window_id);
+  }
+});
+
+// Each move is a window and the one focused last, which takes its hidden workspaces.
+for (const { route, gaps_after } of [{ route: [[2, 1], [1, 3], [3, 1]], gaps_after: [0] }, { route: [[2, 1], [1, 2], [2, 1]], gaps_after: [0, 1] }]) {
+  test(`three moves in a row, ${route.map(([from, to]) => `${from} to ${to}`).join(", ")}, keep every tab's workspace, whatever the gap`, async () => {
+    for (let gap = 0; gap <= 120; gap += 1) {
+      const { fake, workspaces, mail, mail_tabs } = await three_with_mail();
+      for (const [at, [from, to]] of route.entries()) {
+        fake.recent = [to!];
+        await workspaces.move_out(from!);
+        if (gaps_after.includes(at)) await pass_turns(gap);
+      }
+      await settle_three(workspaces);
+      assert.equal(fake.state.filter((tab) => tab.value === mail).length, mail_tabs.length, `gap ${gap}`);
+      assert.deepEqual(moving_entries(fake), [], `gap ${gap}`);
+    }
+  });
+}
+
+test("the attach of a first move leaves the entry of a later move of the same tab to the same window", async () => {
+  const { fake, deps, of } = await far_windows({ listening: false, extra: [{ id: 30, window_id: 2, active: false, value: "mail" }] });
+  const fresh = create_workspaces(deps);
+  const entry = { workspace: "mail", to: 2, move: "first" };
+  of(30)!.hidden = false;
+  fake.session.set("desertfox_workspace_moving", { 30: entry });
+  let is_replaced = false;
+  fake.before_hide = () => {
+    is_replaced = true;
+    of(30)!.window_id = 1;
+    fake.session.set("desertfox_workspace_moving", { 30: { ...entry, move: "later" } });
+  };
+  await fresh.attached(30, 2);
+  assert.ok(is_replaced);
+  assert.deepEqual(fake.session.get("desertfox_workspace_moving"), { 30: { ...entry, move: "later" } });
+  fake.attach(30, 2);
+  await fresh.attached(30, 2);
+  assert.deepEqual([of(30)!.value, moving_entries(fake)], ["mail", []]);
+});
+
+test("a late attach whose tab a second move took on from a third window leaves the second move's entry", async () => {
+  const { fake, deps, at } = await far_windows({ ...third_window(), listening: false, extra: [...third_window().extra, { id: 30, window_id: 3, active: false, value: "mail" }] });
+  const fresh = create_workspaces(deps);
+  const second = { 30: { workspace: "mail", to: 1, move: "second" } };
+  fake.session.set("desertfox_workspace_moving", { 30: { workspace: "mail", to: 2, move: "first" } });
+  const window_of_tab = deps.window_of_tab;
+  deps.window_of_tab = async (tab_id) => {
+    const answer = await window_of_tab(tab_id);
+    fake.session.set("desertfox_workspace_moving", second);
+    return answer;
+  };
+  await fresh.attached(30, 2);
+  deps.window_of_tab = window_of_tab;
+  assert.deepEqual(fake.session.get("desertfox_workspace_moving"), second);
+  fake.attach(30, 1);
+  await fresh.attached(30, 1);
+  assert.deepEqual([at(30), moving_entries(fake)], [[1, "mail", true], []]);
+});
+
+test("the end of a first move leaves the entry of a second move that took on a tab dragged to a third window", async () => {
+  const harness = await far_windows(third_window());
+  const { fake, workspaces, at } = harness;
+  const second = { workspace: "mail", to: 1, move: "second" };
+  await between_two_moves(harness, () => workspaces.send(1, [2, 3], "mail"), async () => {
+    fake.attach(2, 3);
+    await pass_turns(200);
+    fake.session.set("desertfox_workspace_moving", { ...(fake.session.get("desertfox_workspace_moving") as object), 2: second });
+  });
+  assert.deepEqual((fake.session.get("desertfox_workspace_moving") as Record<string, unknown>)[2], second);
+  await settle_three(workspaces);
+  assert.deepEqual([at(2), at(3)], [[3, "third", false], IN_MAIL]);
+});
+
+// The start reads entries of every build: the workspace id alone, then with the window, then with the move.
+test("the start gives arrived tabs their workspace and drops the entries, in every shape of the entry", async () => {
+  for (const entry of ["mail", { workspace: "mail", to: 2 }, { workspace: "mail", to: 2, move: "m" }]) {
+    const { fake, deps, at } = await far_windows({ listening: false, extra: [{ id: 30, window_id: 2, active: false, value: "here" }, { id: 31, window_id: 1, active: false, value: "here" }] });
+    fake.session.set("desertfox_workspace_moving", { 30: entry, ...(typeof entry === "object" && { 31: entry }) });
+    const fresh = create_workspaces(deps);
+    await wire_workspace_events(fake.events, fresh);
+    await settle_all(fresh);
+    assert.deepEqual([at(30), at(31), moving_entries(fake)], [IN_MAIL, [1, "here", false], []]);
+    assert_invariant(fake, 1);
+    assert_invariant(fake, 2);
+  }
+});
+
+test("a move writes one id on the entries of all its tabs, and the next move another", async () => {
+  const { fake, workspaces } = await far_windows({ listening: false });
+  const ids = () => Object.values(fake.session.get("desertfox_workspace_moving") as Record<string, { move: string }>).map((entry) => entry.move);
+  await workspaces.send(1, [2, 3], "mail");
+  const [first, same] = ids();
+  assert.ok(first !== undefined && first === same);
+  await workspaces.bring(1, "mail");
+  const [second, ...rest] = ids();
+  assert.ok(second !== undefined && second !== first && rest.length > 0 && rest.every((id) => id === second), JSON.stringify(ids()));
+});
+
+// A tab joins a group that a move takes whole, after the move planned it. The entries of the move are stored right after the plan.
+function after_the_plan({ deps }: { deps: WorkspaceDeps }, step: () => void) {
+  const { set } = deps.session;
+  let is_first = true;
+  deps.session.set = async (key, value) => {
+    await set(key, value);
+    if (key !== "desertfox_workspace_moving" || !is_first) return;
+    is_first = false;
+    step();
+  };
+}
+
+test("a tab that joins a hidden group as it moves keeps its window and workspace with the group, and the moved tabs go loose", async () => {
+  for (const command of ["bring", "move_out"] as const) {
+    const harness = await two_windows();
+    const { fake, deps, workspaces, id_of, mail_tabs } = harness;
+    const mail = id_of("mail")!;
+    await workspaces.create(1, "own");
+    const joiner = fake.open({ window_id: 2 });
+    await settle_all(workspaces);
+    after_the_plan({ deps }, () => (fake.state.find((tab) => tab.id === joiner)!.group_id = 9));
+    fake.recent = [1];
+    await (command === "bring" ? workspaces.bring(1, "mail") : workspaces.move_out(2));
+    await pass_turns(400);
+    await settle_all(workspaces);
+    const joined = fake.state.find((tab) => tab.id === joiner)!;
+    assert.deepEqual([joined.window_id, joined.value, joined.hidden, joined.group_id], [2, id_of("docs"), false, 9], command);
+    const moved = fake.state.filter((tab) => tab.value === mail);
+    assert.deepEqual(moved.map((tab) => [tab.window_id, tab.group_id]), [1, 1, 1, 1].map((window_id) => [window_id, -1]), command);
+    assert.deepEqual(moved.map((tab) => tab.id).filter((id) => mail_tabs.includes(id)), mail_tabs, "the tabs keep their order");
+    assert.ok(!fake.log.some((line) => line.startsWith("move group")), command);
+    assert.deepEqual(moving_entries(fake), [], command);
+    assert_invariant(fake, 1);
+    assert_invariant(fake, 2);
+  }
+});
+
+test("a tab that joins a sent group as it moves stays in the window with the group", async () => {
+  const harness = await far_windows();
+  const { fake, workspaces, of, at, ended } = harness;
+  grouped(fake, [2, 3]);
+  after_the_plan(harness, () => (of(1)!.group_id = 7));
+  const { sent } = await workspaces.send(1, [2, 3], "mail");
+  await ended();
+  assert.deepEqual([sent, at(1), at(2), at(3)], [2, [1, "here", false], IN_MAIL, IN_MAIL]);
+  assert.deepEqual([of(1)!.group_id, of(2)!.group_id, of(3)!.group_id], [7, -1, -1]);
+});
+
+test("a tab of the move that joins another of its groups goes along, and the group stays whole", async () => {
+  const harness = await far_windows();
+  const { fake, workspaces, of, at, ended } = harness;
+  grouped(fake, [1, 2]);
+  fake.open({ value: "here" });
+  await settle_all(workspaces);
+  after_the_plan(harness, () => (of(3)!.group_id = 7));
+  await workspaces.send(1, [1, 2, 3], "mail");
+  await ended();
+  assert.deepEqual([1, 2, 3].map(at), [IN_MAIL, IN_MAIL, IN_MAIL]);
+  assert.deepEqual([1, 2, 3].map((id) => of(id)!.group_id), [7, 7, 7]);
+  assert.deepEqual(moves_of(fake), ["move group 7 to 2"]);
+});
+
+test("a tab that joined a moved group and was dragged on to a third window is not pulled back by its own step", async () => {
+  const harness = await far_windows(third_window());
+  const { fake, deps, workspaces, of, at } = harness;
+  grouped(fake, [1, 2]);
+  fake.open({ value: "here" });
+  await settle_all(workspaces);
+  after_the_plan(harness, () => (of(3)!.group_id = 7));
+  const { move_group } = deps;
+  deps.move_group = async (group_id, window_id) => {
+    await move_group(group_id, window_id);
+    fake.attach(3, 3);
+    await pass_turns(200);
+  };
+  await workspaces.send(1, [1, 2, 3], "mail");
+  await settle_three(workspaces);
+  assert.deepEqual([1, 2, 3].map(at), [IN_MAIL, IN_MAIL, [3, "third", false]]);
+});
+
+test("a tab that joined a group whose move Firefox refuses still goes by its own step", async () => {
+  const harness = await far_windows();
+  const { fake, deps, workspaces, of, at, ended } = harness;
+  grouped(fake, [1, 2]);
+  fake.open({ value: "here" });
+  await settle_all(workspaces);
+  after_the_plan(harness, () => (of(3)!.group_id = 7));
+  deps.move_group = async () => {
+    throw new Error("refused");
+  };
+  await workspaces.send(1, [1, 2, 3], "mail");
+  await ended();
+  assert.deepEqual([1, 2, 3].map(at), [[1, "here", false], [1, "here", false], IN_MAIL]);
+});
+
+test("a sent tab that left its group goes loose, with and without another tab that joined, and a tab pinned meanwhile stays", async () => {
+  for (const joins of [true, false]) {
+    for (const pins of [true, false]) {
+      const harness = await far_windows();
+      const { fake, workspaces, of, at, ended } = harness;
+      grouped(fake, [2, 3]);
+      after_the_plan(harness, () => {
+        Object.assign(of(3)!, { group_id: -1, pinned: pins });
+        if (joins) of(1)!.group_id = 7;
+      });
+      const { sent } = await workspaces.send(1, [2, 3], "mail");
+      await ended();
+      assert.equal(sent, pins ? 1 : 2);
+      assert.deepEqual([at(1), at(2), of(3)!.window_id, of(3)!.group_id], [[1, "here", false], IN_MAIL, pins ? 1 : 2, -1], `joins ${joins}, pins ${pins}`);
+      assert.deepEqual([of(1)!.group_id, of(2)!.group_id], [joins ? 7 : -1, -1], "a single tab left in its group goes loose too");
+    }
+  }
+});
+
+test("the last tab of a group the others left stays grouped when the group itself is sent or its whole workspace moves", async () => {
+  const sending = await far_windows();
+  grouped(sending.fake, [2, 3]);
+  after_the_plan(sending, () => (sending.of(3)!.group_id = -1));
+  await sending.workspaces.send(1, [2, 3], "mail", { whole_group: true });
+  await sending.ended();
+  assert.deepEqual([sending.at(2), sending.of(2)!.group_id, sending.at(3), sending.of(3)!.group_id], [IN_MAIL, 7, IN_MAIL, -1]);
+  const { fake, deps, workspaces, mail_tabs } = await two_windows();
+  const of = (id: number) => fake.state.find((tab) => tab.id === id)!;
+  after_the_plan({ deps }, () => (of(mail_tabs[1]!).group_id = -1));
+  await workspaces.bring(1, "mail");
+  assert.deepEqual(mail_tabs.map((id) => [of(id).window_id, of(id).group_id]), [[1, 9], [1, -1], [1, -1]]);
+});
+
+test("a planned group the user dragged to a third window is still taken from there", async () => {
+  const harness = await far_windows(third_window());
+  const { fake, workspaces, of, at, ended } = harness;
+  grouped(fake, [2, 3]);
+  after_the_plan(harness, () => [2, 3].forEach((id) => fake.attach(id, 3)));
+  await workspaces.send(1, [2, 3], "mail");
+  await ended();
+  assert.deepEqual([at(2), at(3), of(2)!.group_id], [IN_MAIL, IN_MAIL, 7]);
+});
+
+test("a bring whose only tab closes right after it arrived refuses and opens no tab", async () => {
+  const { fake, deps, workspaces, of, ended } = await far_windows();
+  const { read_tag } = deps;
+  deps.read_tag = async (tab_id) => {
+    if (tab_id === 12 && of(12)?.window_id === 1) fake.remove(12);
+    return read_tag(tab_id);
+  };
+  const before = fake.state.filter((tab) => tab.id !== 12).map((tab) => tab.id);
+  await assert.rejects(workspaces.bring(1, "mail"), /Firefox moved no tab of "mail"/);
+  await ended();
+  assert.deepEqual([fake.state.map((tab) => tab.id), fake.window_values.get(1)], [before, "here"]);
+});
+
+test("a send counts only the tabs still there after it, not one that closed or was dragged on", async () => {
+  for (const leaves of ["closed", "dragged on"]) {
+    const { fake, deps, workspaces, of } = await far_windows(third_window());
+    const { read_tag } = deps;
+    deps.read_tag = async (tab_id) => {
+      if (tab_id === 2 && of(2)?.window_id === 2) {
+        if (leaves === "closed") fake.remove(2);
+        else fake.attach(2, 3);
+      }
+      return read_tag(tab_id);
+    };
+    const { sent, other_window } = await workspaces.send(1, [2, 3], "mail");
+    assert.deepEqual([sent, other_window], [1, { tried: 2 }], leaves);
+    await settle_three(workspaces);
+    assert.deepEqual(moving_entries(fake), [], leaves);
+  }
+});
+
+test("a group whose step runs first leaves the tabs of the next group to that group", async () => {
+  const harness = await far_windows({ extra: [5, 6].map((id) => ({ id, active: false, value: "here", group_id: 8 })) });
+  const { fake, workspaces, of, ended } = harness;
+  grouped(fake, [2, 3]);
+  await workspaces.send(1, [2, 3, 5, 6], "mail");
+  await ended();
+  assert.deepEqual([2, 3, 5, 6].map((id) => [of(id)!.window_id, of(id)!.group_id]), [[2, 7], [2, 7], [2, 8], [2, 8]]);
+  assert.deepEqual(moves_of(fake), ["move group 7 to 2", "move group 8 to 2"]);
+});
+
+test("a hidden tab that left its group moves with its workspace", async () => {
+  const { fake, deps, workspaces, id_of, mail_tabs } = await two_windows();
+  await workspaces.create(1, "own");
+  const joiner = fake.open({ window_id: 2 });
+  await settle_all(workspaces);
+  const of = (id: number) => fake.state.find((tab) => tab.id === id)!;
+  after_the_plan({ deps }, () => {
+    of(mail_tabs[0]!).group_id = -1;
+    of(joiner).group_id = 9;
+  });
+  await workspaces.bring(1, "mail");
+  await pass_turns(400);
+  await settle_all(workspaces);
+  assert.ok(mail_tabs.every((id) => of(id).window_id === 1 && of(id).value === id_of("mail")));
+  assert.deepEqual([of(joiner).window_id, of(joiner).group_id, of(joiner).value], [2, 9, id_of("docs")]);
+  for (const window_id of [1, 2]) assert_invariant(fake, window_id);
+});
+
+test("a background that dies while it moves the tabs of a joined group loose leaves each tab in one whole workspace", async () => {
+  const harness = await far_windows({ listening: false });
+  const { fake, deps, workspaces, of, at } = harness;
+  grouped(fake, [2, 3]);
+  after_the_plan(harness, () => (of(1)!.group_id = 7));
+  let moves = 0;
+  fake.before_move = () => (moves++ === 0 ? undefined : new Promise<void>(() => {}));
+  void workspaces.send(1, [2, 3], "mail");
+  for (let turn = 0; turn < 400 && moves < 2; turn += 1) await pass_turns(1);
+  assert.equal(moves, 2, "the tabs move one by one");
+  fake.before_move = undefined;
+  const fresh = create_workspaces(deps);
+  await wire_workspace_events(fake.events, fresh);
+  await settle_all(fresh);
+  assert.deepEqual([at(1), at(2), at(3), moving_entries(fake)], [[1, "here", false], IN_MAIL, [1, "here", false], []]);
+  for (const window_id of [1, 2]) assert_invariant(fake, window_id);
+});
+
+test("bring and send take a workspace its window has left, before the event of the tab the user selected there arrives", async () => {
+  const select_unheard = (fake: Awaited<ReturnType<typeof far_windows>>["fake"], id: number) => {
+    for (const tab of fake.state) if (tab.window_id === 2) tab.active = tab.id === id;
+    fake.state.find((tab) => tab.id === id)!.hidden = false;
+  };
+  const bringing = await far_windows();
+  select_unheard(bringing.fake, 12);
+  await bringing.workspaces.bring(1, "docs");
+  await bringing.ended();
+  assert.deepEqual([bringing.at(10), bringing.at(11), bringing.at(12)], [[1, "docs", false], [1, "docs", false], [2, "mail", false]]);
+  const sending = await far_windows();
+  select_unheard(sending.fake, 12);
+  await sending.workspaces.send(1, [2], "docs");
+  await sending.ended();
+  assert.deepEqual([sending.at(2), sending.at(12)], [[2, "docs", true], [2, "mail", false]]);
+});
+
+for (const { what, command, refusal } of [
+  { what: "a bring", command: (workspaces: ReturnType<typeof create_workspaces>) => workspaces.bring(1, "docs"), refusal: /Workspace docs is shown in another window/ },
+  { what: "a send up", command: (workspaces: ReturnType<typeof create_workspaces>) => workspaces.send(1, [2], "docs"), refusal: /Workspace docs is shown in another window/ },
+  { what: "a send down", command: (workspaces: ReturnType<typeof create_workspaces>) => workspaces.send(2, [10], "here"), refusal: /Workspace here is shown in another window/ },
+]) {
+  test(`${what} to a workspace the other window shows waits for a busy turn there, then refuses and changes nothing`, async () => {
+    const harness = await far_windows();
+    const { fake, workspaces } = harness;
+    const before = structuredClone(fake.state);
+    const { open } = await hold_turn(harness, 2);
+    let is_settled = false;
+    const refused = assert.rejects(command(workspaces), refusal).finally(() => (is_settled = true));
+    await pass_turns(60);
+    assert.equal(is_settled, false, "it did not wait");
+    await open();
+    await within_2s(refused, "the refusal never comes");
+    await settle_all(workspaces);
+    assert.deepEqual([fake.state, moves_of(fake)], [before, []]);
+  });
+}
+
+// A dormant window 1 with only tabs that cannot join a workspace, and a window 2 that shows docs and hides mail.
+async function no_tab_can_join(shape: "pinned" | "pinned and unloaded") {
+  const harness = await started([{ pinned: true }, ...(shape === "pinned" ? [] : [{ discarded: true, active: false }]), { id: 50, window_id: 2, active: true }], { windows: [1, 2].map((id) => ({ id, incognito: false })) });
+  await harness.workspaces.create(2, "mail");
+  await harness.workspaces.create(2, "docs");
+  await settle_all(harness.workspaces);
+  harness.fake.recent = [1, 2];
+  return harness;
+}
+
+for (const shape of ["pinned", "pinned and unloaded"] as const) {
+  for (const how of ["Wc", "the module's close move"] as const) {
+    test(`${how} into a dormant window with only ${shape} tabs opens one unselected tab there and hides the moved workspace`, async () => {
+      const { fake, workspaces, id_of } = await no_tab_can_join(shape);
+      const before = fake.state.filter((tab) => tab.window_id === 1).map((tab) => tab.id);
+      if (how === "Wc") await workspaces.move_out(2);
+      else await fake.close_window(2, { move_hidden_to: 1 });
+      await pass_turns(600);
+      await settle_all(workspaces);
+      const here = fake.state.filter((tab) => tab.window_id === 1);
+      const first = fake.window_values.get(1);
+      assert.ok(first !== undefined && first !== id_of("mail"));
+      assert.equal(here.find((tab) => tab.active)!.id, 1, "the pinned tab keeps the focus");
+      assert.ok(here.some((tab) => tab.value === id_of("mail")) && here.filter((tab) => tab.value === id_of("mail")).every((tab) => tab.hidden));
+      const opened = here.filter((tab) => !before.includes(tab.id) && tab.value === first);
+      assert.deepEqual(opened.map((tab) => [tab.active, tab.hidden]), [[false, false]]);
+      assert_invariant(fake, 1);
+      await workspaces.switch_to(1, "mail");
+      await settle_all(workspaces);
+      assert.equal(fake.window_values.get(1), id_of("mail"), "the moved workspace can be switched to");
+    });
+  }
+}
+
+test("a wake or a Wc opens no tab in a dormant window whose own tab joins the first workspace, and ww opens none in a pinned-only one", async () => {
+  const plain_target = await two_windows();
+  plain_target.fake.recent = [1];
+  let created: number[] = [];
+  const count_creates = ({ deps }: { deps: WorkspaceDeps }) => {
+    const { create_tab } = deps;
+    created = [];
+    deps.create_tab = (window_id, options) => (created.push(window_id), create_tab(window_id, options));
+  };
+  count_creates(plain_target);
+  await plain_target.workspaces.move_out(2);
+  assert.deepEqual(created, []);
+  const pinned_target = await no_tab_can_join("pinned");
+  count_creates(pinned_target);
+  await pinned_target.workspaces.bring(1, "mail");
+  assert.deepEqual(created, []);
+  assert.equal(pinned_target.fake.window_values.get(1), pinned_target.id_of("mail"));
+});
+
+for (const { what, tab, moves_in, opens } of [
+  { what: "a selected tab of an ended workspace", tab: { value: "ended" }, moves_in: false, opens: 0 },
+  { what: "a selected tab of the workspace that moves in", tab: { value: "ended" }, moves_in: true, opens: 0 },
+  { what: "a pinned tab selected beside a tab of an ended workspace", tab: { value: "ended", active: false }, moves_in: false, opens: 1 },
+]) {
+  for (const how of ["Wc", "the module's close move"] as const) {
+    test(`${how} into a dormant window with ${what} opens ${opens === 0 ? "no tab" : "one tab"}`, async () => {
+      const { fake, deps, workspaces, id_of } = await started([tab, ...(opens === 0 ? [] : [{ pinned: true, active: true }]), { id: 50, window_id: 2, active: true }], { windows: [1, 2].map((id) => ({ id, incognito: false })) });
+      await workspaces.create(2, "mail");
+      await workspaces.create(2, "docs");
+      await settle_all(workspaces);
+      if (moves_in) fake.state.find((each) => each.window_id === 1)!.value = id_of("mail")!;
+      fake.recent = [1, 2];
+      let created = 0;
+      const { create_tab } = deps;
+      deps.create_tab = (window_id, options) => ((created += 1), create_tab(window_id, options));
+      if (how === "Wc") await workspaces.move_out(2);
+      else await fake.close_window(2, { move_hidden_to: 1 });
+      await pass_turns(600);
+      await settle_all(workspaces);
+      assert.equal(created, opens);
+      const mail = fake.state.filter((each) => each.window_id === 1 && each.value === id_of("mail"));
+      assert.ok(mail.length > 0);
+      assert_invariant(fake, 1);
+      if (opens === 1) assert.ok(fake.state.find((each) => each.window_id === 1 && each.pinned)!.active, "the pinned tab keeps the focus");
+    });
+  }
+}
+
+test("a wake whose new tab Firefox refused happens at a later reconcile of the window, once", async () => {
+  const { fake, deps, workspaces, id_of } = await no_tab_can_join("pinned");
+  const { create_tab } = deps;
+  let calls = 0;
+  deps.create_tab = async (window_id, options) => {
+    calls += 1;
+    if (calls === 1) throw new Error("refused");
+    return create_tab(window_id, options);
+  };
+  await fake.close_window(2, { move_hidden_to: 1 });
+  await pass_turns(400);
+  assert.deepEqual([calls, fake.window_values.get(1)], [1, undefined]);
+  for (let round = 0; round < 3; round += 1) await workspaces.reconcile(1);
+  await pass_turns(400);
+  assert.equal(calls, 2);
+  assert.ok((await workspaces.rows(1)).some((row) => row.here && row.id === id_of("mail")));
+  assert_invariant(fake, 1);
+});
+
+test("a wake whose shown workspace Firefox refused to store opens one tab, not one per reconcile", async () => {
+  for (const refusals of [1, 2, Infinity]) {
+    const { fake, deps, workspaces } = await no_tab_can_join("pinned");
+    const { create_tab, write_active } = deps;
+    let created = 0;
+    let refused = 0;
+    deps.create_tab = (window_id, options) => ((created += 1), create_tab(window_id, options));
+    // An end for the endless case, so a failure does not run on after the test.
+    deps.write_active = (window_id, workspace) => (refused < refusals && created < 20 ? ((refused += 1), Promise.reject(new Error("refused"))) : write_active(window_id, workspace));
+    await fake.close_window(2, { move_hidden_to: 1 });
+    await pass_turns(600);
+    for (let round = 0; round < 5; round += 1) await workspaces.reconcile(1);
+    assert.equal(created, 1, `${refusals} refusals`);
+    assert.ok(refused > 0, "the write was refused");
+  }
+});
+
+test("a Wc whose new tab Firefox refused leaves the target dormant, and the next one opens it and hides the workspace", async () => {
+  const { fake, deps, workspaces, id_of } = await no_tab_can_join("pinned");
+  const { create_tab } = deps;
+  deps.create_tab = async () => {
+    deps.create_tab = create_tab;
+    throw new Error("refused");
+  };
+  await assert.rejects(workspaces.move_out(2), /refused/);
+  assert.deepEqual([fake.window_values.get(1), moves_of(fake)], [undefined, []]);
+  await workspaces.move_out(2);
+  await pass_turns(400);
+  await settle_all(workspaces);
+  const here = fake.state.filter((tab) => tab.window_id === 1);
+  assert.ok(here.find((tab) => tab.pinned)!.active);
+  assert.equal(here.filter((tab) => !tab.pinned && !tab.hidden && tab.value === fake.window_values.get(1)).length, 1);
+  assert.ok(here.some((tab) => tab.value === id_of("mail")) && here.every((tab) => tab.value !== id_of("mail") || tab.hidden));
+  assert_invariant(fake, 1);
+});
+
+test("a Wc whose pinned-only target closes as its new tab opens rejects, and its workspaces stay in the window", async () => {
+  const { fake, deps, workspaces, id_of } = await no_tab_can_join("pinned");
+  deps.create_tab = async () => {
+    await fake.close_window(1);
+    throw new Error("Invalid window ID");
+  };
+  await assert.rejects(within_2s(workspaces.move_out(2), "the close never ends"), /Invalid window ID/);
+  await pass_turns(200);
+  await workspaces.reconcile(2);
+  const mail = fake.state.filter((tab) => tab.value === id_of("mail"));
+  assert.ok(mail.length > 0 && mail.every((tab) => tab.window_id === 2 && tab.hidden));
+  assert.deepEqual(moving_entries(fake), []);
+  assert_invariant(fake, 2);
+});
+
+test("two windows that close into one pinned-only window at once open one new tab there and lose no workspace", async () => {
+  const harness = await started([{ pinned: true }, { id: 50, window_id: 2, active: true }, { id: 60, window_id: 3, active: true }], { windows: [1, 2, 3].map((id) => ({ id, incognito: false })) });
+  const { fake, workspaces, id_of } = harness;
+  for (const [window_id, name] of [[2, "mail"], [3, "news"]] as const) {
+    await workspaces.create(window_id, name);
+    await workspaces.create(window_id, `${name} shown`);
+  }
+  await settle_three(workspaces);
+  fake.recent = [1, 2, 3];
+  await within_2s(Promise.all([workspaces.move_out(2), workspaces.move_out(3)]), "the closes wait on each other");
+  await settle_three(workspaces);
+  for (const name of ["mail", "news"]) assert.deepEqual(fake.state.filter((tab) => tab.value === id_of(name)).map((tab) => [tab.window_id, tab.hidden]), [[1, true]], name);
+  assert.equal(fake.state.filter((tab) => tab.window_id === 1 && !tab.hidden && !tab.pinned).length, 1);
+  assert_invariant(fake, 1);
 });

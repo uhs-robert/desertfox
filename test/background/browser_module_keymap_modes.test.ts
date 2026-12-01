@@ -88,7 +88,7 @@ test("a devtools mode over the panel limit loses its deepest panels with a warni
   const table = devtools_table(compiled({ devtools: groups }))!;
   assert.ok(table.keymap_modes?.devtools_rows);
   assert.ok(Object.keys(table.keymap_modes.devtools_rows.panels).length <= MAX_WHICH_KEY_MODE_PANELS);
-  assert.ok(warn.mock.calls.some((call) => /devtools mode are over the limit/.test(String(call.arguments[0]))));
+  assert.ok(warn.mock.calls.some((call) => /devtools which-key panels are over the limit/.test(String(call.arguments[0]))));
 });
 
 test("with every devtools key unbound the rows list still goes out, with no root, so no key that does not run is listed", () => {
@@ -154,6 +154,19 @@ test("the popup rows and panels go only to a module whose hello says popup_keyma
   await say_hello([HELLO_FEATURE_BITS.visual_mode, HELLO_FEATURE_BITS.popup_keymap]);
   assert.deepEqual(pairs(state().keymap_modes), DEFAULT_POPUP);
   assert.ok(state().which_key?.keymap_modes?.popup?.root);
+});
+
+test("a popup mode with 17 prefixes keeps 16 panels, and the other lists and the panel sets stay", (t) => {
+  t.mock.method(console, "warn", () => undefined);
+  const prefixes = Object.fromEntries(Array.from({ length: MAX_WHICH_KEY_MODE_PANELS }, (_, index) => [`<F${index + 1}>j`, { id: "popup.move", args: { direction: "down" } }]));
+  // With the default `g` these are 17 prefixes.
+  const keymap = compiled({ popup: prefixes });
+  const tree = scope_tree_of(keymap, new Set(locked_page_command_ids(registry.list())), real_check);
+  const keymap_modes = keymap_mode_rows_of(keymap, real_check, ["popup"])!;
+  assert.equal(new Set(keymap_modes.popup!.filter((row) => row.keys.length > 1).map((row) => row.keys[0])).size, MAX_WHICH_KEY_MODE_PANELS + 1);
+  const table = which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, { sidebar_keys: [{ keys: ["g", "g"], id: "sidebar.first" }], chrome_hint_keys: [], tab_range_keys: [], keymap_modes })!;
+  assert.equal(Object.keys(table.keymap_modes?.popup?.panels ?? {}).length, MAX_WHICH_KEY_MODE_PANELS);
+  assert.ok(table.keymap_modes?.popup?.root && table.keymap_modes.sidebar?.root && table.modes?.sidebar);
 });
 
 test("the popup g panel and root list leave out the hint.browser bindings, which run only in hint places", () => {

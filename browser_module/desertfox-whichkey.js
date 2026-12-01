@@ -139,10 +139,11 @@
     const MAX_WHICH_KEY_PANELS = 256;
     const MAX_WHICH_KEY_MODE_PANELS = 16;
     const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools"];
-    const MAX_KEYMAP_MODES = 8;
+    const MAX_KEYMAP_MODES = 16;
     const DEVTOOLS_ROWS_LIST = "devtools_rows";
     const KEYMAP_MODE_NAME = /^[a-z][a-z_]{0,23}$/;
     const MAX_WHICH_KEY_ROWS = 80;
+    const MAX_WHICH_KEY_ROOT_ROWS = 96;
     const MAX_WHICH_KEY_TITLE_PARTS = 8;
     const MAX_WHICH_KEY_LABEL_CHARS = 60;
     const MAX_WHICH_KEY_SKIP = 64;
@@ -175,12 +176,12 @@
         return Number.POSITIVE_INFINITY;
       }
     };
-    function read_panel(value) {
+    function read_panel(value, max_rows = MAX_WHICH_KEY_ROWS) {
       if (!is_record(value) || !Array.isArray(value.title) || !Array.isArray(value.rows)) return void 0;
       if (value.title.length > MAX_WHICH_KEY_TITLE_PARTS || !value.title.every((part) => is_shown_text(part, MAX_WHICH_KEY_LABEL_CHARS))) return void 0;
-      if (value.rows.length === 0 || value.rows.length > MAX_WHICH_KEY_ROWS) return void 0;
+      if (value.rows.length === 0) return void 0;
       const rows = [];
-      for (const row of value.rows) {
+      for (const row of value.rows.slice(0, max_rows)) {
         if (!is_record(row) || !is_shown_text(row.keys, MAX_KEY_CHARS) || row.keys === "" || !is_shown_text(row.command, MAX_WHICH_KEY_LABEL_CHARS) || row.more !== void 0 && row.more !== true) return void 0;
         rows.push({ keys: row.keys, command: row.command, description: "", more: row.more === true });
       }
@@ -214,13 +215,13 @@
         if (!set) return void 0;
         modes.set(source, set);
       }
-      const root = value.root === void 0 ? void 0 : read_panel(value.root);
+      const root = value.root === void 0 ? void 0 : read_panel(value.root, MAX_WHICH_KEY_ROOT_ROWS);
       if (value.root !== void 0 && !root) return void 0;
       const hint = value.hint === void 0 ? void 0 : read_panel(value.hint);
       if (value.hint !== void 0 && !hint) return void 0;
       if (value.keymap_modes !== void 0 && !is_record(value.keymap_modes)) return void 0;
-      const mode_names = Object.keys(value.keymap_modes ?? {});
-      if (mode_names.length > MAX_KEYMAP_MODES || !mode_names.every((name) => KEYMAP_MODE_NAME.test(name))) return void 0;
+      const mode_names = Object.keys(value.keymap_modes ?? {}).slice(0, MAX_KEYMAP_MODES);
+      if (!mode_names.every((name) => KEYMAP_MODE_NAME.test(name))) return void 0;
       const keymap_panels = /* @__PURE__ */ new Map();
       const keymap_roots = /* @__PURE__ */ new Map();
       for (const name of mode_names) {
@@ -387,6 +388,8 @@
         }
       }
     }, { once: true });
+    core2.set_hello_limit?.("m", MAX_KEYMAP_MODES);
+    core2.set_hello_limit?.("r", MAX_WHICH_KEY_ROOT_ROWS);
     core2.set_hello_flag("which_key_root", true);
     core2.set_hello_flag("which_key_256", true);
   }

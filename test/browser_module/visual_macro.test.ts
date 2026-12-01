@@ -190,6 +190,16 @@ test("a replay in the wrong live mode refuses and runs nothing", async () => {
   assert.deepEqual(w.shown.selection.calls, []);
 });
 
+test("the list key records nothing and a replay refuses it", async () => {
+  const w = world({ caret_keys: { caret: [{ keys: ["l"], op: "char_forward" }, { keys: ["Q"], op: "which_key" }] } });
+  Object.assign(w.core, { show_root_list: () => true });
+  w.run("mode.caret");
+  w.type("Q");
+  w.type("l");
+  assert.deepEqual(w.reported_keys(), ["caret:l:0"]);
+  assert.deepEqual(await w.replay("caret:Q"), { ok: false, error: "The keys do not run here" });
+});
+
 test("a replay refuses keys that are no row of the table, such as a pending-character key, and the mode stays", async () => {
   const w = world();
   w.run("mode.caret");

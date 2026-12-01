@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 621 (normal 302, media 26, item 26, item_visual 18, tab_visual 22, grab 11, sidebar 16, popup 9, devtools 18, hint 9, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
+bound: 628 (normal 309, media 26, item 26, item_visual 18, tab_visual 22, grab 11, sidebar 16, popup 9, devtools 18, hint 9, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -111,6 +111,13 @@ bound: 621 (normal 302, media 26, item 26, item_visual 18, tab_visual 22, grab 1
 | `eH` | `pane.move left` | Move left | yes |
 | `eL` | `pane.move right` | Move right | yes |
 | `eJ` | `pane.move down` | Dock DevTools at the bottom | yes |
+| `Eb` | `sidebar_panel.toggle bookmarks` | Bookmarks | yes |
+| `Eh` | `sidebar_panel.toggle history` | History | yes |
+| `Es` | `sidebar_panel.toggle synced_tabs` | Synced tabs | yes |
+| `Eo` | `sidebar_panel.toggle open_tabs` | Open tabs | yes |
+| `Ea` | `sidebar_panel.toggle ai_chat` | AI chat | yes |
+| `Ee` | `pane.focus sidebar` | Focus sidebar | yes |
+| `Ex` | `sidebar_panel.close` | Close the panel | yes |
 | `gF` | `frame.exit` | Focus top page | yes |
 | `g0` | `tab.goto 1` | First tab | yes |
 | `g$` | `tab.goto -1` | Last tab | yes |
@@ -354,6 +361,7 @@ Which-key group names:
 - `W`: Windows
 - `w`: Workspaces
 - `e`: Pane
+- `E`: Sidebar
 - `y`: Copy
 - `b`: Bookmark
 - `z`: Zoom and scroll

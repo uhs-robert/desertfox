@@ -47,7 +47,7 @@ export const MESSAGE_MIN_GAP_MS = 50;
 // `optional_int` is a whole number or absent, so a kind row can grow an arg an older sender leaves out. `optional_text` is text or absent, for the same reason.
 // `firefox_page` is a name from MODULE_FIREFOX_PAGES. `optional_open_where` is absent, "tab" or "here".
 // `module_notice` is an id from MODULE_NOTICES. `notice_count` is absent or a whole number from 0 to MAX_NOTICE_COUNT. `notice_counts` is absent or a list of at most MAX_NOTICE_COUNTS such numbers.
-type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "direction" | "focus_direction" | "resize_axis" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction" | "zoom_step" | "zoom_times";
+type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "sidebar_panel" | "direction" | "focus_direction" | "resize_axis" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction" | "zoom_step" | "zoom_times";
 
 // The page keys of `desertfox-page-keys.js`: the values of the direction and position args, as the registry's params list them.
 export const FIELD_DIRECTIONS = ["next", "prev"] as const;
@@ -62,6 +62,8 @@ export const MAX_POSITION_PIXELS = 10_000_000;
 export const MAX_POSITION_STEPS = 1000;
 
 export const PANE_REGIONS = ["sidebar", "page", "split", "devtools"] as const;
+// The panels of Firefox's own sidebar that a request may name. The module holds the id of each.
+export const SIDEBAR_PANELS = ["bookmarks", "history", "synced_tabs", "open_tabs", "ai_chat"] as const;
 export const MAX_RESIZE_STEPS = 20;
 // What `pane.resize_focused` changes. Width is the border at the pane's side, and the height of a bottom dock that has none.
 export const PANE_RESIZE_AXES = ["width", "height"] as const;
@@ -381,10 +383,12 @@ export const TAB_RANGE_KEY_KINDS = ["move", "act", "end"] as const;
 export type TabRangeKeyKind = (typeof TAB_RANGE_KEY_KINDS)[number];
 export type TabRangeKeyRow = { keys: string[]; kind: TabRangeKeyKind };
 // The keys of caret and visual mode on a parent-process about: page, from the keymap's `caret`, `visual` and `visual_line` modes, one table per mode. Each op is a move or act the module runs itself: the `char`, `line`, `word`, `big_word` (W B), `word_end` (e ge) and `big_word_end` (E gE) moves go back or forward, `line_start` and `line_end` are 0 and $, `line_first` is ^, `text_start` and `text_end` are gg and G, the `find_char` and `find_till` ops are f F t T, which take the key typed after the row's keys as the character, `find_repeat` and `find_repeat_back` are ; and , (the module keeps the last find), `swap` (o) and `yank` (y) run in a visual mode only, as do the text objects `object_word` (aw), `object_word_inner` (iw), `object_sentence` (as) and `object_sentence_inner` (is), and `to_caret`, `to_visual` and `to_visual_line` are the `mode.set` switches (v and V). Rows of one or two key tokens, as in the sidebar table. Counts stay with the module: a digit from 1 to 9, and a 0 after one, is always a count.
-export const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner"] as const;
+export const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner", "which_key"] as const;
 export type CaretKeyOp = (typeof CARET_KEY_OPS)[number];
 // The ops whose row waits for the key typed after it as the character to find (f t F T).
 export const FIND_CHAR_OPS: readonly CaretKeyOp[] = ["find_char_forward", "find_char_back", "find_till_forward", "find_till_back"];
+// The ops the module refuses in caret mode, which has no selection.
+export const VISUAL_ONLY_OPS: readonly CaretKeyOp[] = ["swap", "yank", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner"];
 export const CARET_KEY_MODES = ["caret", "visual", "visual_line"] as const;
 export type CaretKeyMode = (typeof CARET_KEY_MODES)[number];
 export type CaretKeyRow = { keys: string[]; op: CaretKeyOp };
@@ -467,8 +471,9 @@ export type BarConfig = { left: BarWidget[]; right: BarWidget[]; border: (typeof
 // `blur_on_load` is the setting of that name, so the module takes the focus out of a field a locked page focused as it loaded. Absent means off.
 // `page_hints` says the extension answers `page_hints.want`, so the module may start hints on Firefox's own pages. Without it the hint keys there keep the notice.
 // `which_key` holds the which-key panels of the tree, drawn by the module where no DesertFox page code runs.
+// `hint_reload` says the extension takes a second read of a hint session's targets. Without it the module never reads a session again.
 // `hint_mode_keys` says the extension runs a module session's keys through the hint mode picker (`/`, Tab, Shift-Tab, Enter), and holds the rows of HintModeKeyRow. An older module ignores it, and a module that finds none keeps to labels.
-export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: Record<string, TabState>; bar_theme?: BarTheme; bar?: BarConfig; blur_on_load?: boolean; tree?: ScopeTree; address_trees?: AddressTree[]; sidebar_keys?: SidebarKeyRow[]; chrome_hint_keys?: string[][]; page_hints?: true; which_key?: WhichKeyTable; normal_once_keys?: string[]; focus_keys?: string[]; pane_groups?: string[]; sidebar_groups?: string[]; insert_keys?: InsertKeyRow[]; hint_mode_keys?: HintModeKeyRow[]; tab_range_keys?: TabRangeKeyRow[]; caret_keys?: CaretKeys; media_keys?: MediaKeys; grab_step_px?: number; grab_keys?: GrabKeyRow[]; item_keys?: ItemKeys; keymap_modes?: KeymapModes; replay?: ReplayField; window_keys?: WindowKeyRow[] };
+export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: Record<string, TabState>; bar_theme?: BarTheme; bar?: BarConfig; blur_on_load?: boolean; tree?: ScopeTree; address_trees?: AddressTree[]; sidebar_keys?: SidebarKeyRow[]; chrome_hint_keys?: string[][]; page_hints?: true; hint_reload?: true; which_key?: WhichKeyTable; normal_once_keys?: string[]; focus_keys?: string[]; pane_groups?: string[]; sidebar_groups?: string[]; insert_keys?: InsertKeyRow[]; hint_mode_keys?: HintModeKeyRow[]; tab_range_keys?: TabRangeKeyRow[]; caret_keys?: CaretKeys; media_keys?: MediaKeys; grab_step_px?: number; grab_keys?: GrabKeyRow[]; item_keys?: ItemKeys; keymap_modes?: KeymapModes; replay?: ReplayField; window_keys?: WindowKeyRow[] };
 // `window_keys`: the chords the module takes in the whole browser window, ahead of every other key, from the keymap's `window` table. An older module ignores the field, so its chords keep what they ran before, and the hello's `p` says which module takes them.
 // `replay`: the tabs a running macro replay reached, for a module with the `macro_replay_stop` feature. There the module holds the keys the tree binds and sends Escape as `macro.replay_stop`, as a page holds them (`replay_hold`). `finished` says the replay ran every step, so the held keys run. The field gone, or there without the tab, drops them. An older module ignores the field.
 export type ReplayField = { tabs: number[]; finished?: true };
@@ -519,29 +524,35 @@ export const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools"] as const;
 export type WhichKeyModeSource = (typeof WHICH_KEY_MODE_SOURCES)[number];
 export const MAX_WHICH_KEY_MODE_PANELS = 16;
 // `keymap_modes` holds each keymap mode's panels, apart from `modes` so a mode may share a set's name: `root`, which `show_root_list(win, "keymap:<name>")` draws, and the prefix panels keyed by path, which a feature picks with the source `keymap:<name>` of `set_pending_keys`. An older module ignores the field.
-// `WHICH_KEY_ROOT_MODES` are the modes that hold a root list there, with no panels of their own. Their rows come from their own tables, not from `keymap_modes` rows. `devtools` is a keymap mode too, and its list comes from the pushed DevTools table, for a module that does not run the rows. The module asks for a list by name and goes on as before without one, so no hello feature gates it.
-// A module refuses a whole table with more than MAX_WHICH_KEY_KEYMAP_MODES names.
-export const WHICH_KEY_ROOT_MODES = ["sidebar", "range", "item", "item_visual", "grab", "devtools"] as const;
+// `WHICH_KEY_ROOT_MODES` are the modes that hold a root list there, with no panels of their own. Their rows come from their own tables, not from `keymap_modes` rows. `devtools` is a keymap mode too, and its list still comes from the pushed DevTools table. The module asks for a list by name and goes on as before without one, so no hello feature gates it.
+export const WHICH_KEY_ROOT_MODES = ["sidebar", "range", "item", "item_visual", "grab", "devtools", "caret", "visual", "visual_line"] as const;
 export type WhichKeyRootMode = (typeof WHICH_KEY_ROOT_MODES)[number];
-// The list of the state's `devtools` rows, the eighth and last name that an older module accepts. It reads a name it does not know whole and never draws it, so only a module that runs the rows draws it, in place of the pushed table's `devtools` list. A ninth name makes an older module refuse the whole table.
+// Every name in the order it was added, which the table keeps. A module takes the first names up to its limit (`m` of the hello), so a later name goes last and an older module keeps every list it draws. A module without `m` refuses a whole table of more than LEGACY_MAX_WHICH_KEY_KEYMAP_MODES names.
+export const WHICH_KEY_LIST_MODES = ["popup", "sidebar", "range", "item", "item_visual", "grab", "devtools", "caret", "visual", "visual_line", "devtools_rows"] as const satisfies readonly (KeymapModeName | WhichKeyRootMode | "devtools_rows")[];
+// The list of the state's `devtools` rows. A module that runs the rows reads it as the source `keymap:devtools`, in place of the pushed table's `devtools` list, which stays for a module that does not run them. A module with no `m` in its hello never draws it.
 export const DEVTOOLS_ROWS_LIST = "devtools_rows";
-export const MAX_WHICH_KEY_KEYMAP_MODES = 8;
+export const MAX_WHICH_KEY_KEYMAP_MODES = 16;
+export const LEGACY_MAX_WHICH_KEY_KEYMAP_MODES = 8;
 export type WhichKeyModePanels = { root?: WhichKeyTablePanel; panels: Record<string, WhichKeyTablePanel> };
 export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel; media?: WhichKeyTablePanel; modes?: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>>; keymap_modes?: Partial<Record<KeymapModeName | WhichKeyRootMode | typeof DEVTOOLS_ROWS_LIST, WhichKeyModePanels>> };
-// The default table is about 27.7 KB of the 48 KB cap (test/background/browser_module_which_key.test.ts measures it). A table over a limit is left out, and the module draws no panel.
+// The default table is about 31 KB of the 48 KB cap (test/background/browser_module_which_key.test.ts measures it). A table over a limit is left out, and the module draws no panel.
 export const MAX_WHICH_KEY_BYTES = 49_152;
 export const MAX_WHICH_KEY_PANELS = 256;
 export const LEGACY_MAX_WHICH_KEY_PANELS = 64;
 export const MAX_WHICH_KEY_ROWS = 80;
+// The first-key list (`root`) of a module whose hello says `r`. Every other panel, and the root of a module without `r`, keeps MAX_WHICH_KEY_ROWS.
+export const MAX_WHICH_KEY_ROOT_ROWS = 96;
 export const MAX_WHICH_KEY_TITLE_PARTS = MAX_SEQUENCE_KEYS;
 export const MAX_WHICH_KEY_LABEL_CHARS = 60;
 export const MAX_WHICH_KEY_SKIP = 64;
 export const MAX_WHICH_KEY_DELAY_MS = 60_000;
 export const WHICH_KEY_BORDERS = ["square", "round", "chamfer"] as const satisfies readonly WhichKeyBorder[];
 // `bar` says the module built its status bar. `devtools_hints` says it runs hints in DevTools, so it may get the `hints.start` row. `devtools_visual` says it runs visual mode there, so it may get the `visual.start` row and the visual table. `bar_message` says the bar draws the `toast` of a tab, so a module without it keeps the desktop notice. `devtools_search` says it runs the Inspector search keys, so it may get the `search.` rows. `devtools_tools` says it runs the tool and tab keys there, so it may get the `tool.prefix`, `tab.next` and `tab.prev` rows. `page_hints` says it runs hints on Firefox's own pages. `firefox_pages` says it answers `firefox_page.open`. `pane_moves` says it answers `pane.move`. The `pane_focus_down` bit says `pane.focus_direction` takes `down`. `which_key_root` says it shows the which-key root list. `b` is the bit set of HELLO_FEATURE_BITS that the module runs, `f` lists the frozen codes of HELLO_FEATURES among them, and `has_hello_feature` is the one reader of both.
-export type ModuleHello = { v: number; module_version: string; bar?: true; bar_message?: true; devtools_hints?: true; devtools_visual?: true; devtools_search?: true; devtools_tools?: true; page_hints?: true; firefox_pages?: true; pane_moves?: true; which_key_root?: true; mode_keys?: true; f?: string; b?: string; k?: number; p?: number };
+export type ModuleHello = { v: number; module_version: string; bar?: true; bar_message?: true; devtools_hints?: true; devtools_visual?: true; devtools_search?: true; devtools_tools?: true; page_hints?: true; firefox_pages?: true; pane_moves?: true; which_key_root?: true; mode_keys?: true; f?: string; b?: string; k?: number; m?: number; r?: number; p?: number };
 // Each feature after the flags above says itself in the hello as one bit of `b`, not as a flag of its own: an extension from before the cap went to 1024 bytes refuses a hello over 320 bytes, and the flags already fill most of that.
 // `k`: the most key rows that the module reads in its caret tables (`caret_keys`: caret, visual and visual_line), a whole number. It is no limit for the other tables. A hello without it, or with a value that is not a whole number of at least 1, says MAX_KEY_ROWS. A larger value reads as MAX_HELLO_KEY_ROWS, the most the extension ever sends, so the privileged side cannot raise a table cap past the extension's own.
+// `m`: the most names that the module reads in `which_key.keymap_modes`, a whole number, as `k` is. Without it LEGACY_MAX_WHICH_KEY_KEYMAP_MODES, and at most MAX_WHICH_KEY_KEYMAP_MODES.
+// `r`: the most rows that the module reads in `which_key.root`, a whole number, as `k` is. Without it MAX_WHICH_KEY_ROWS, and at most MAX_WHICH_KEY_ROOT_ROWS.
 // `p`: the pane level, a whole number. A module that takes `window_keys` says 1, one that takes them inside DevTools too says 2, and a hello without it, or with a value that is not a whole number of at least 1, says 0. Only the key lists and the macro recorder read it, so they say what the chord does with this module. A larger value reads as MAX_PANE_LEVEL.
 // `b` is lowercase hex, most significant digit first, and bit n is worth 2^n, so "29" holds bits 0, 3 and 5. The module writes no leading zero digit.
 // Adding a feature: append a name with the next free index to HELLO_FEATURE_BITS here and in the core's copy in desertfox-browser.js, describe it below, and read it with `has_hello_feature(hello, name)`. It gets no code in HELLO_FEATURES. An index is never moved or reused: a feature that goes away moves its index to RETIRED_HELLO_FEATURE_BITS, so a hello from an older module never reads as a newer feature.
@@ -574,10 +585,11 @@ export type ModuleHello = { v: number; module_version: string; bar?: true; bar_m
 // `macro_replay_stop`: on a tab the state's `replay` lists, the module holds the keys the tree binds until the replay ends and sends Escape as `macro.replay_stop`. Without it a replay on a locked page runs to its end or its first refusal.
 // `macro_mode_keys`: the module answers `macro.mode_replay_step`, so a macro replayed on a locked page runs a key of the mode the module holds the tab in (the media mode first). Without it such a step stops the replay with "needs a page DesertFox runs on". A module reports mode keys while a macro records (`macro.mode_step`) with no bit, because an older extension drops a kind it does not know.
 // `macro_replay`: the module answers `macro.replay_step`, so a macro replayed on a locked page runs its native steps (the scrolls, the marks, the page keys) there. Without it such a step stops the replay with "needs a page DesertFox runs on".
-export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, media_which_key: 22, media_info: 23, item_keys_2: 24, popup_keymap: 25, item_ranges: 26, macro_replay: 27, macro_replay_stop: 28, macro_mode_keys: 29 } as const;
+// `hint_reload`: a chrome hint session or a page session reads its targets again, on `chrome_hints.reload` or on its own after a rapid pick, and sends them with their `read` number on `chrome_hints.targets` and `chrome_hints.texts`. A draw then names its read (`read`, 0 when left out), a key names the read that shows, and `reload: 1` on a draw puts "r: reload" in the key line.
+export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, media_which_key: 22, media_info: 23, item_keys_2: 24, popup_keymap: 25, item_ranges: 26, macro_replay: 27, macro_replay_stop: 28, macro_mode_keys: 29, hint_reload: 30 } as const;
 export type HelloFeature = keyof typeof HELLO_FEATURE_BITS;
 export const RETIRED_HELLO_FEATURE_BITS: readonly number[] = [];
-// 8 digits hold 32 bits, the most that a hello with every flag and the real module version carries under the 320 byte cap of an extension from before the cap went to 1024. With `k`, `p` and the longest version of 32 characters the worst case is 331 bytes, which fits the 1024 cap but not the legacy one. A longer `b` is dropped alone, so the rest of the hello still counts. Bits 30 and 31 are free. A 33rd feature needs a new field, not a longer `b`.
+// 8 digits hold 32 bits, the most that a hello with every flag and the real module version carries under the 320 byte cap of an extension from before the cap went to 1024. With `k`, `m`, `r`, `p` and the longest version of 32 characters the worst case is 345 bytes, which fits the 1024 cap but not the legacy one. A longer `b` is dropped alone, so the rest of the hello still counts. Bit 31 is free. A 33rd feature needs a new field, not a longer `b`.
 export const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
 // The codes that the hello's `f` carried before `b`, frozen: an extension from before `b` reads only `f`, so the module keeps writing these codes beside the bits, and no feature joins this list.
 export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" } as const satisfies Partial<Record<HelloFeature, string>>;
@@ -614,16 +626,17 @@ const hello_feature_bits_of = (value: unknown): string | undefined => (typeof va
 
 export const MAX_HELLO_KEY_ROWS = 64;
 
-// A hello's `k` read as foreign input: a whole number from 1 up, cut to MAX_HELLO_KEY_ROWS, else undefined.
-const hello_key_rows_of = (value: unknown): number | undefined => (typeof value === "number" && Number.isInteger(value) && value >= 1 ? Math.min(value, MAX_HELLO_KEY_ROWS) : undefined);
+// A number of the hello read as foreign input: a whole number from 1 up, cut to `max`, else undefined.
+const hello_number_of = (value: unknown, max: number): number | undefined => (typeof value === "number" && Number.isInteger(value) && value >= 1 ? Math.min(value, max) : undefined);
 
 // The key rows per caret table that the module's hello says it reads.
 export const module_key_rows = (hello: Pick<ModuleHello, "k"> | undefined): number => hello?.k ?? MAX_KEY_ROWS;
 
-export const MAX_PANE_LEVEL = 9;
+// How much of the which-key table the module's hello says it reads.
+export type WhichKeyLimits = { modes: number; root_rows: number };
+export const module_which_key_limits = (hello: Pick<ModuleHello, "m" | "r"> | undefined): WhichKeyLimits => ({ modes: hello?.m ?? LEGACY_MAX_WHICH_KEY_KEYMAP_MODES, root_rows: hello?.r ?? MAX_WHICH_KEY_ROWS });
 
-// A hello's `p` read as foreign input, as `k` is.
-const hello_pane_level_of = (value: unknown): number | undefined => (typeof value === "number" && Number.isInteger(value) && value >= 1 ? Math.min(value, MAX_PANE_LEVEL) : undefined);
+export const MAX_PANE_LEVEL = 9;
 
 // Whether the module takes the state's `window_keys`.
 export const module_takes_window_keys = (hello: Pick<ModuleHello, "p"> | undefined): boolean => (hello?.p ?? 0) >= 1;
@@ -655,6 +668,7 @@ function arg_problem(kind: ArgKind, value: unknown): string | undefined {
   if (kind === "text") return typeof value === "string" ? undefined : "must be text";
   if (kind === "axis") return value === "x" || value === "y" ? undefined : "must be x or y";
   if (kind === "region") return PANE_REGIONS.some((region) => region === value) ? undefined : `must be one of ${PANE_REGIONS.join(", ")}`;
+  if (kind === "sidebar_panel") return SIDEBAR_PANELS.some((panel) => panel === value) ? undefined : `must be one of ${SIDEBAR_PANELS.join(", ")}`;
   if (kind === "direction") return PANE_DIRECTIONS.some((direction) => direction === value) ? undefined : `must be one of ${PANE_DIRECTIONS.join(", ")}`;
   if (kind === "focus_direction") return PANE_FOCUS_DIRECTIONS.some((direction) => direction === value) ? undefined : `must be one of ${PANE_FOCUS_DIRECTIONS.join(", ")}`;
   if (kind === "resize_axis") return PANE_RESIZE_AXES.some((axis) => axis === value) ? undefined : `must be one of ${PANE_RESIZE_AXES.join(", ")}`;
@@ -1018,10 +1032,10 @@ export function window_keys_of(value: unknown): WindowKeyRow[] | undefined {
 // One line of text the panel shows: no control or format characters (bidi among them), within its limit.
 const is_shown_text = (text: unknown, max_chars: number): text is string => typeof text === "string" && text.length <= max_chars && !/[\p{Cc}\p{Cf}]/u.test(text);
 
-function which_key_panel_of(value: unknown): WhichKeyTablePanel | undefined {
+function which_key_panel_of(value: unknown, max_rows = MAX_WHICH_KEY_ROWS): WhichKeyTablePanel | undefined {
   if (!is_record(value) || !Array.isArray(value.title) || !Array.isArray(value.rows)) return undefined;
   if (value.title.length > MAX_WHICH_KEY_TITLE_PARTS || !value.title.every((part) => is_shown_text(part, MAX_WHICH_KEY_LABEL_CHARS))) return undefined;
-  if (value.rows.length === 0 || value.rows.length > MAX_WHICH_KEY_ROWS) return undefined;
+  if (value.rows.length === 0 || value.rows.length > max_rows) return undefined;
   const rows: WhichKeyTableRow[] = [];
   for (const row of value.rows) {
     if (!is_record(row) || !is_shown_text(row.keys, MAX_KEY_CHARS) || row.keys === "" || !is_shown_text(row.command, MAX_WHICH_KEY_LABEL_CHARS)) return undefined;
@@ -1052,7 +1066,7 @@ export function which_key_table_of(value: unknown): WhichKeyTable | undefined {
       modes[source] = set;
     }
   }
-  const root = value.root === undefined ? undefined : which_key_panel_of(value.root);
+  const root = value.root === undefined ? undefined : which_key_panel_of(value.root, MAX_WHICH_KEY_ROOT_ROWS);
   if (value.root !== undefined && !root) return undefined;
   const hint = value.hint === undefined ? undefined : which_key_panel_of(value.hint);
   if (value.hint !== undefined && !hint) return undefined;
@@ -1060,8 +1074,7 @@ export function which_key_table_of(value: unknown): WhichKeyTable | undefined {
   if (value.keymap_modes !== undefined) {
     if (!is_record(value.keymap_modes)) return undefined;
     keymap_modes = {};
-    const names: (KeymapModeName | WhichKeyRootMode | typeof DEVTOOLS_ROWS_LIST)[] = [...KEYMAP_MODE_NAMES, ...WHICH_KEY_ROOT_MODES, DEVTOOLS_ROWS_LIST];
-    for (const name of names) {
+    for (const name of WHICH_KEY_LIST_MODES) {
       const given = value.keymap_modes[name];
       if (given === undefined) continue;
       const mode_panels = is_record(given) ? which_key_panels_of(given.panels, MAX_WHICH_KEY_MODE_PANELS) : undefined;
@@ -1157,7 +1170,7 @@ export function validate_module_state(value: unknown): Checked<ModuleState> {
   const keymap_modes = keymap_modes_of(value.keymap_modes);
   const replay = replay_of(value.replay);
   const window_keys = window_keys_of(value.window_keys);
-  return { ok: true, value: { v: value.v, enabled: value.enabled, keys, tabs, ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(value.blur_on_load === undefined ? {} : { blur_on_load: value.blur_on_load }), ...(tree && { tree: tree.value }), ...(address_trees && { address_trees }), ...(sidebar_keys && { sidebar_keys }), ...(chrome_hint_keys && { chrome_hint_keys }), ...(value.page_hints === true && { page_hints: true as const }), ...(which_key && { which_key }), ...(normal_once_keys && { normal_once_keys }), ...(focus_keys && { focus_keys }), ...(pane_groups && { pane_groups }), ...(sidebar_groups && { sidebar_groups }), ...(insert_keys && { insert_keys }), ...(hint_mode_keys && { hint_mode_keys }), ...(tab_range_keys && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(grab_step_px !== undefined && { grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(replay && { replay }), ...(window_keys && { window_keys }) } };
+  return { ok: true, value: { v: value.v, enabled: value.enabled, keys, tabs, ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(value.blur_on_load === undefined ? {} : { blur_on_load: value.blur_on_load }), ...(tree && { tree: tree.value }), ...(address_trees && { address_trees }), ...(sidebar_keys && { sidebar_keys }), ...(chrome_hint_keys && { chrome_hint_keys }), ...(value.page_hints === true && { page_hints: true as const }), ...(value.hint_reload === true && { hint_reload: true as const }), ...(which_key && { which_key }), ...(normal_once_keys && { normal_once_keys }), ...(focus_keys && { focus_keys }), ...(pane_groups && { pane_groups }), ...(sidebar_groups && { sidebar_groups }), ...(insert_keys && { insert_keys }), ...(hint_mode_keys && { hint_mode_keys }), ...(tab_range_keys && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(grab_step_px !== undefined && { grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(replay && { replay }), ...(window_keys && { window_keys }) } };
 }
 
 // What the module writes. The value comes from chrome code, so the extension treats it as foreign input: a size cap first, then the fields it reads. An older or newer module may send more fields, which are ignored.
@@ -1175,9 +1188,11 @@ export function validate_module_hello(value: unknown): Checked<ModuleHello> {
   if (typeof version !== "string" || version.length === 0 || version.length > MAX_MODULE_VERSION_CHARS || /[\p{Cc}\p{Cf}]/u.test(version)) return bad("module_version must be text of 1 to 32 characters");
   const features = hello_features_of(value.f);
   const feature_bits = hello_feature_bits_of(value.b);
-  const key_rows = hello_key_rows_of(value.k);
-  const pane_level = hello_pane_level_of(value.p);
-  return { ok: true, value: { v: value.v, module_version: version, ...(value.bar === true && { bar: true as const }), ...(value.bar_message === true && { bar_message: true as const }), ...(value.devtools_hints === true && { devtools_hints: true as const }), ...(value.devtools_visual === true && { devtools_visual: true as const }), ...(value.devtools_search === true && { devtools_search: true as const }), ...(value.devtools_tools === true && { devtools_tools: true as const }), ...(value.page_hints === true && { page_hints: true as const }), ...(value.firefox_pages === true && { firefox_pages: true as const }), ...(value.pane_moves === true && { pane_moves: true as const }), ...(value.which_key_root === true && { which_key_root: true as const }), ...(value.mode_keys === true && { mode_keys: true as const }), ...(features && { f: features }), ...(feature_bits && { b: feature_bits }), ...(key_rows !== undefined && { k: key_rows }), ...(pane_level !== undefined && { p: pane_level }) } };
+  const key_rows = hello_number_of(value.k, MAX_HELLO_KEY_ROWS);
+  const which_key_modes = hello_number_of(value.m, MAX_WHICH_KEY_KEYMAP_MODES);
+  const which_key_root_rows = hello_number_of(value.r, MAX_WHICH_KEY_ROOT_ROWS);
+  const pane_level = hello_number_of(value.p, MAX_PANE_LEVEL);
+  return { ok: true, value: { v: value.v, module_version: version, ...(value.bar === true && { bar: true as const }), ...(value.bar_message === true && { bar_message: true as const }), ...(value.devtools_hints === true && { devtools_hints: true as const }), ...(value.devtools_visual === true && { devtools_visual: true as const }), ...(value.devtools_search === true && { devtools_search: true as const }), ...(value.devtools_tools === true && { devtools_tools: true as const }), ...(value.page_hints === true && { page_hints: true as const }), ...(value.firefox_pages === true && { firefox_pages: true as const }), ...(value.pane_moves === true && { pane_moves: true as const }), ...(value.which_key_root === true && { which_key_root: true as const }), ...(value.mode_keys === true && { mode_keys: true as const }), ...(features && { f: features }), ...(feature_bits && { b: feature_bits }), ...(key_rows !== undefined && { k: key_rows }), ...(which_key_modes !== undefined && { m: which_key_modes }), ...(which_key_root_rows !== undefined && { r: which_key_root_rows }), ...(pane_level !== undefined && { p: pane_level }) } };
 }
 
 // What the settings page shows. `waiting`: no valid hello yet.
@@ -1243,11 +1258,11 @@ export const MODULE_TO_EXTENSION_KINDS: KindTable = {
   // A forward leaf of the tree matched: `keys` holds the tokens of its path, joined by one space, and `count` the typed count or 0 for none. `repeat` is 1 for the repeat of a held key, which the router records as one press (`repeat` on its request); an older module sends none. The background matches the keys again against its own tree and runs the binding in the active tab. Chrome names no tab.
   run: { args: { keys: "text", count: "int", repeat: "optional_int" }, reply: true, max_bytes: RUN_BYTES },
   // One part of a session's targets: `targets` is a list of [id, left, top, width, height] in CSS pixels.
-  "chrome_hints.targets": { args: { session: "int", part: "int", parts: "int", targets: "text" }, reply: false, max_bytes: CHROME_HINT_PART_BYTES },
+  "chrome_hints.targets": { args: { session: "int", part: "int", parts: "int", targets: "text", read: "optional_int" }, reply: false, max_bytes: CHROME_HINT_PART_BYTES },
   // A key typed while the labels show. `seq` counts up per session, so a key read twice runs once. `key` is the event's key, and `token` the key as a key row names it (`<S-Tab>`, `<Space>`), which an older module leaves out.
-  "chrome_hints.key": { args: { session: "int", seq: "int", key: "text", token: "optional_text" }, reply: false, max_bytes: PANE_CALL_BYTES },
+  "chrome_hints.key": { args: { session: "int", seq: "int", key: "text", token: "optional_text", read: "optional_int" }, reply: false, max_bytes: PANE_CALL_BYTES },
   // One part of the texts of a session's targets, for text mode: `texts` is a list of [id, text], each text at most CHROME_HINT_TEXT_CHARS with no control or format character. A target with no text has no row.
-  "chrome_hints.texts": { args: { session: "int", part: "int", parts: "int", texts: "text" }, reply: false, max_bytes: CHROME_HINT_PART_BYTES },
+  "chrome_hints.texts": { args: { session: "int", part: "int", parts: "int", texts: "text", read: "optional_int" }, reply: false, max_bytes: CHROME_HINT_PART_BYTES },
   // The session ended in chrome: Escape, a click, the window left the front or closed, or no labels came.
   "chrome_hints.end": { args: { session: "int" }, reply: false, max_bytes: PANE_CALL_BYTES },
   // The user typed a `hint.browser` binding with the focus in a dialog, the Library, Page Info or an open panel. `start` is a token the module made for that key in that window. A reply, so a start read twice runs once.
@@ -1302,6 +1317,9 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   "pane.equalize": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
   // Sent only to a module whose hello says `pane_moves`. The module reads where the focus is when the move runs, so the request names only the direction.
   "pane.move": { args: { direction: "move_direction" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  // No hello bit says a module knows these: an older one refuses the kind, and the extension says so.
+  "sidebar_panel.toggle": { args: { panel: "sidebar_panel" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  "sidebar_panel.close": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
   // A key asks for a value and the tab has no command line: the module opens the address bar of the active window with `df ` and `text` typed in. The text is the printed command, which the user reads and edits there. The module only puts it in the field.
   // `tab_id` names the tab that asked. The module refuses when that tab is no longer the selected tab of the focused window, so the text never lands in a window the user switched to. An older extension leaves it out.
   "address_bar.open": { args: { text: "text", tab_id: "optional_int" }, reply: true, max_bytes: ADDRESS_BAR_BYTES },
@@ -1313,11 +1331,13 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   "chrome_hints.collect_here": { args: { session: "int", start: "int", colors: "text" }, reply: true, max_bytes: 1024 },
   // One part of the labels to show: `labels` is a list of [id, label]. Only a draw whose parts all came shows, and it replaces the one before.
   // In text mode `query` is the typed text and `active` the id Enter picks. `key_line` is 1 when the hint key line shows (the `hint_key_line` setting). An older module ignores all three. `rapid` (0 or 1, only to a module with `rt`) says whether the key line shows the Space words and which.
-  "chrome_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int", rapid: "optional_int" }, reply: false, max_bytes: CHROME_HINT_PART_BYTES },
+  "chrome_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int", rapid: "optional_int", read: "optional_int", reload: "optional_int" }, reply: false, max_bytes: CHROME_HINT_PART_BYTES },
   // Runs the target's fixed action. The reply refuses an id of another session and a target that is gone or moved. `rapid` (only to a module with `rt`, on a `background` or `yank` page session) is 1 when the session stays open after this pick and 0 when this pick ends it: the extension holds the Space toggle, so the module follows it at each pick.
   "chrome_hints.pick": { args: { session: "int", id: "int", rapid: "optional_int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // Ends the session in chrome. The extension sends it after a failed collect, whose lost reply can hide a session that started.
   "chrome_hints.clear": { args: { session: "int" }, reply: false, max_bytes: PANE_CALL_BYTES },
+  // The user typed `r` in the session: the module reads the targets again and sends them with this `read`, a number above each read before it. Only to a module with `hint_reload`. The reply value is "sent", or "none" where the session has no reload or a newer key came.
+  "chrome_hints.reload": { args: { session: "int", read: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // Starts a session on the page where the user typed the hint key, for a `page_hints.want`. The module takes its own `start` token once, while fresh, and only with that page still shown in that window. `action` comes from the fixed list. `filter` and `rapid` go only to a module with `hb`. Draw, pick and clear go on the chrome_hints rows.
   "page_hints.collect": { args: { session: "int", start: "int", action: "page_hint_action", colors: "text", filter: "page_hint_filter", rapid: "optional_int" }, reply: true, max_bytes: 1024 },
   // Asks for the start token of a typed `hint` line (only to a module with `cmdline_hints`). The module mints it, once and while fresh, only when the tab is the selected one of the window in front and its page is one the hints label. The reply value is the token as a number in text, which `page_hints.collect` takes as its `start`.
@@ -1328,7 +1348,7 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   // Hints over DevTools, for a `devtools_hints.ask`: the module takes its own `ask` token once, while fresh, and only with the focus still in DevTools. Draw, pick and clear match the chrome_hints rows, apart so that the file that holds a DevTools session gets them.
   "devtools_hints.collect": { args: { session: "int", ask: "int", colors: "text" }, reply: true, max_bytes: 1024 },
   // Same rows as chrome_hints (a test holds them equal). A DevTools session never has the rapid toggle, so the DevTools file neither sends nor reads `rapid`.
-  "devtools_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int", rapid: "optional_int" }, reply: false, max_bytes: CHROME_HINT_PART_BYTES },
+  "devtools_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int", rapid: "optional_int", read: "optional_int", reload: "optional_int" }, reply: false, max_bytes: CHROME_HINT_PART_BYTES },
   "devtools_hints.pick": { args: { session: "int", id: "int", rapid: "optional_int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   "devtools_hints.clear": { args: { session: "int" }, reply: false, max_bytes: PANE_CALL_BYTES },
   // The keys of visual mode in DevTools, pushed with the key table and kept the same way. Each row maps a key to an op from the closed list, so the module moves and copies only the user's own selection. No text, selector or range comes or goes.
@@ -1344,6 +1364,8 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   "held_keys.take": { args: {}, reply: true, max_bytes: PANE_CALL_BYTES },
   // The web links of a page where DesertFox's page code does not run, for `copy.page_links`. `scope` is "page" or "viewport", which the module checks. The reply value is JSON text of [address, text] pairs, capped by the module and checked again by the extension (browser_module_page_links.ts). The one kind whose reply carries addresses: they are only copied, and the request names no address.
   "page_links.read": { args: { tab_id: "int", scope: "text" }, reply: true, max_bytes: MAX_KIND_BYTES },
+  // The rect of the whole page where DesertFox's page code does not run, for `pC`. The reply value is JSON text of four numbers (browser_module_page_box.ts), and no text, address or selector crosses. `session` and `id` name the box of one hint target. A module that reads no such box must know both and refuse them: one that drops them as unknown answers with the whole page.
+  "page_box.read": { args: { tab_id: "int", session: "optional_int", id: "optional_int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // Plain-text find through Firefox's Finder on the selected tab, for a tab the page code does not serve. `text` is data, never a pattern or an address. `backwards` is 1 for a search up the page, else 0. The reply value is JSON text of whole numbers (`result`, `current`, `total`, `limit`), checked again by the extension. A private tab is refused. An older module refuses the kind and the extension says so.
   "find.search": { args: { tab_id: "int", text: "text", backwards: "int" }, reply: true, max_bytes: FIND_BYTES },
   // n and N: the module repeats the window's last search the way it started, or the other way with `reverse` 1. The module keeps the text and the direction, so nothing but the tab and the turn crosses.

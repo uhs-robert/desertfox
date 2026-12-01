@@ -34,6 +34,7 @@
 //   on_window_key(fn)          In the sandbox: fn(win) runs when the core takes a window key in `win`, before it acts. The feature drops what it holds half typed there, and returns true to keep the window's keys: the chord is then spent and moves nothing.
 //   log_once(text)             One line in the browser console per distinct text.
 //   set_hello_flag(name, on)   Anywhere: say in the hello that a feature runs, for a name on HELLO_FLAGS or HELLO_FEATURE_BITS below. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean.
+//   set_hello_limit(name, value)  Anywhere: state in the hello how much of a table the calling file reads, for a name on HELLO_LIMITS below and a whole number. Returns false for another name or value.
 //   watch_commands(fn)         In the sandbox: fn(id, args, context) runs before each command a key ran, with the args checked, and a throw is logged. A feature that has to act first (the jump list notes the place a jump leaves) uses it.
 //   take_keys(taker)           In the sandbox: the one feature that matches keys itself (desertfox-commands.js). taker = { key(context), field_key(context)?, reset(win?), pending(win), take_held(win, end)?, ignores(browser)?, passes_next(browser)?, holds_line(win)?, replays(win)?, walk(context, options)? }. walk backs key_walk below. passes_next says the tab's next key goes to the page, and holds_line that the window's keys wait for a command line: a window key leaves both alone. replays says a macro replay holds the selected tab's keys, and then a window key is spent. ignores says the tab passes every key to the page, so a taker with no field_key leaves Escape alone there.
 //                              key gets every key the module may take on a page, after the guards, while no text field has the focus: context = { window, browser, tab, event, tree, row_runs, in_field, insert_keys }, `tree` the state's raw tree or undefined,
@@ -97,6 +98,7 @@
 //   locked_page_rule()         In the sandbox: that rule, or undefined while no feature lent one.
 //   share_page_hints(entry)    In the sandbox: chrome hints lend their start on Firefox's own pages, entry = { handles(browser), start({ window, browser, event, keys, count }), start_sidebar({ window, event, keys }), match_binding(bindings, held, event), press(win, element), open_link(win, element, where), grants(win, element), press_content(win, browser, box, remote), open_content_link(win, browser, address, where) }, so the key taker can start hints there and the sidebar feature can start them from its panels and the strip. `press` lets item mode click an element of its item as a pick does, an element that grants waiting for the user's Enter. `open_link` opens the web link `element` in a background tab or here, and `grants` says whether a pick of the element waits for the user's Enter, for item mode's range keys. `press_content` and `open_content_link` do the same for a restricted host's row, which its frame script holds. The first one stays.
 //   page_hints()               In the sandbox: that entry, or undefined while no feature lent one.
+//   hint_reload_wanted(win)    In the sandbox: whether the state says the extension takes a second read of a hint session's targets, and false whenever may_act(win) is false.
 //   page_hints_wanted(win)     In the sandbox: whether the state says the extension answers a page hint start, and false whenever may_act(win) is false.
 //   share_content_pages(route)  In the sandbox: the content hints feature lends its route to pages in a content process, route = { labels(browser), refuses(browser), collect(win, browser, action), links(browser, scope), excluded_host(host), web_address(text) }, so chrome hints and the locked page rule reach them. The first one stays.
 //   content_pages()            In the sandbox: that route, or undefined while no feature lent one.
@@ -107,6 +109,8 @@
 //   grab()                     In the sandbox: that drag, or undefined while no feature lent one.
 //   share_item_lists(lists)    In the sandbox: the item feature lends its row table's lists, lists = { lists(doc), content_lists(win, browser) }, the list roots of a page of its table and a promise of a restricted host's lists from its frame script, so chrome hints label them for `I`. The first one stays.
 //   item_lists()               In the sandbox: those lists, or undefined while no feature lent them.
+//   share_sidebar_lists(lists)  In the sandbox: the sidebar feature lends its panel focus, lists = { focus(win), drop(win) }, so the pane feature opens a panel on its list. `focus` moves the focus from the panel's search box to the list, now or when the list renders, and answers false for a panel it does not know. `drop` ends such a wait. The first one stays.
+//   sidebar_lists()            In the sandbox: that focus, or undefined while no feature lent one.
 //   share_keymap_modes(matcher)  In the sandbox: the commands feature lends the shared matcher for the keymap modes, matcher = { feed(win, mode, event), reset(win, mode?) }, so a surface walks the state's rows of its mode.
 //                              feed gives { op } for a row the key ends, { pending: true } for keys that begin a longer row, and undefined for a key no row takes or a mode with no rows. It reports the half-typed keys itself (set_pending_keys with the source `keymap:<mode>`), and starts again when another source took the pending keys.
 //                              reset drops what `win` holds half typed, of `mode` only when given. A surface calls it when its surface opens or closes. The first one stays.
@@ -200,6 +204,7 @@
     const MESSAGE_ENVELOPE_BYTES = 512;
     const MAX_RESIZE_STEPS = 20;
     const PANE_REGIONS = ["sidebar", "page", "split", "devtools"];
+    const SIDEBAR_PANELS = ["bookmarks", "history", "synced_tabs", "open_tabs", "ai_chat"];
     const PANE_FOCUS_DIRECTIONS = ["left", "right", "up", "down"];
     const PANE_RESIZE_AXES = ["width", "height"];
     const DEVTOOLS_ACTIONS = ["tree.down", "tree.up", "tree.collapse", "tree.expand", "hints.start", "visual.start", "search.focus", "search.next", "search.prev", "tool.prefix", "tab.next", "tab.prev", "cmdline.open"];
@@ -239,18 +244,21 @@
       "pane.focus_toward": { args: { direction: "focus_direction" }, reply: true, max_bytes: 256 },
       "pane.equalize": { args: {}, reply: true, max_bytes: 256 },
       "pane.move": { args: { direction: "move_direction" }, reply: true, max_bytes: 256 },
+      "sidebar_panel.toggle": { args: { panel: "sidebar_panel" }, reply: true, max_bytes: 256 },
+      "sidebar_panel.close": { args: {}, reply: true, max_bytes: 256 },
       "address_bar.open": { args: { text: "text", tab_id: "optional_int" }, reply: true, max_bytes: 4096 },
       "cmdline_panel.open": { args: { tab_id: "int", strip: "optional_int" }, reply: true, max_bytes: 256 },
       "chrome_hints.collect": { args: { session: "int", window_id: "int", colors: "text" }, reply: true, max_bytes: 1024 },
       "chrome_hints.collect_here": { args: { session: "int", start: "int", colors: "text" }, reply: true, max_bytes: 1024 },
-      "chrome_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int", rapid: "optional_int" }, reply: false, max_bytes: 4096 },
+      "chrome_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int", rapid: "optional_int", read: "optional_int", reload: "optional_int" }, reply: false, max_bytes: 4096 },
       "chrome_hints.pick": { args: { session: "int", id: "int", rapid: "optional_int" }, reply: true, max_bytes: 256 },
       "chrome_hints.clear": { args: { session: "int" }, reply: false, max_bytes: 256 },
+      "chrome_hints.reload": { args: { session: "int", read: "int" }, reply: true, max_bytes: 256 },
       "page_hints.collect": { args: { session: "int", start: "int", action: "page_hint_action", colors: "text", filter: "page_hint_filter", rapid: "optional_int" }, reply: true, max_bytes: 1024 },
       "page_hints.start_line": { args: { tab_id: "int" }, reply: true, max_bytes: 256 },
       "devtools.keys": { args: { keys: "devtools_keys" }, reply: false, max_bytes: 1024, max_age_ms: 86400000 },
       "devtools_hints.collect": { args: { session: "int", ask: "int", colors: "text" }, reply: true, max_bytes: 1024 },
-      "devtools_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int", rapid: "optional_int" }, reply: false, max_bytes: 4096 },
+      "devtools_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int", rapid: "optional_int", read: "optional_int", reload: "optional_int" }, reply: false, max_bytes: 4096 },
       "devtools_hints.pick": { args: { session: "int", id: "int", rapid: "optional_int" }, reply: true, max_bytes: 256 },
       "devtools_hints.clear": { args: { session: "int" }, reply: false, max_bytes: 256 },
       "devtools.visual_keys": { args: { keys: "devtools_visual_keys" }, reply: false, max_bytes: 1024, max_age_ms: 86400000 },
@@ -259,6 +267,7 @@
       "sidebar.normal_once": { args: {}, reply: true, max_bytes: 256 },
       "held_keys.take": { args: {}, reply: true, max_bytes: 256 },
       "page_links.read": { args: { tab_id: "int", scope: "text" }, reply: true, max_bytes: 65536 },
+      "page_box.read": { args: { tab_id: "int", session: "optional_int", id: "optional_int" }, reply: true, max_bytes: 256 },
       "find.search": { args: { tab_id: "int", text: "text", backwards: "int" }, reply: true, max_bytes: 2048 },
       "find.again": { args: { tab_id: "int", reverse: "int" }, reply: true, max_bytes: 256 },
       "strip_find.search": { args: { tab_id: "int", text: "text", step: "int" }, reply: true, max_bytes: 2048 },
@@ -273,9 +282,9 @@
       page_call: { args: { tab_id: "int", document_id: "int", message: "text", addon: "optional_int" }, reply: true, max_bytes: 65536, max_age_ms: 10000 },
       page_gone: { args: { tab_id: "int", document_id: "int" }, reply: false, max_bytes: 256, max_age_ms: 60000 },
       run: { args: { keys: "text", count: "int", repeat: "optional_int" }, reply: true, max_bytes: 512 },
-      "chrome_hints.targets": { args: { session: "int", part: "int", parts: "int", targets: "text" }, reply: false, max_bytes: 4096 },
-      "chrome_hints.key": { args: { session: "int", seq: "int", key: "text", token: "optional_text" }, reply: false, max_bytes: 256 },
-      "chrome_hints.texts": { args: { session: "int", part: "int", parts: "int", texts: "text" }, reply: false, max_bytes: 4096 },
+      "chrome_hints.targets": { args: { session: "int", part: "int", parts: "int", targets: "text", read: "optional_int" }, reply: false, max_bytes: 4096 },
+      "chrome_hints.key": { args: { session: "int", seq: "int", key: "text", token: "optional_text", read: "optional_int" }, reply: false, max_bytes: 256 },
+      "chrome_hints.texts": { args: { session: "int", part: "int", parts: "int", texts: "text", read: "optional_int" }, reply: false, max_bytes: 4096 },
       "chrome_hints.end": { args: { session: "int" }, reply: false, max_bytes: 256 },
       "chrome_hints.want": { args: { start: "int" }, reply: true, max_bytes: 256 },
       "devtools_hints.ask": { args: { ask: "int" }, reply: true, max_bytes: 256 },
@@ -383,7 +392,7 @@
         if (!/^\d{1,10}$/.test(id) || !is_record(tab) || typeof tab.mode !== "string" || typeof tab.live !== "boolean") return undefined;
         tabs.set(id, { mode: tab.mode, live: tab.live });
       }
-      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), pane_groups: read_key_list(value.pane_groups, MAX_PANE_GROUPS, 1), sidebar_groups: read_key_list(value.sidebar_groups, MAX_SIDEBAR_GROUPS, 1), insert_keys: read_insert_keys(value.insert_keys), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind } : undefined)), keymap_modes: read_keymap_modes(value.keymap_modes), window_keys: read_window_keys(value.window_keys) };
+      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, hint_reload: value.hint_reload === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), pane_groups: read_key_list(value.pane_groups, MAX_PANE_GROUPS, 1), sidebar_groups: read_key_list(value.sidebar_groups, MAX_SIDEBAR_GROUPS, 1), insert_keys: read_insert_keys(value.insert_keys), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind } : undefined)), keymap_modes: read_keymap_modes(value.keymap_modes), window_keys: read_window_keys(value.window_keys) };
     }
 
     // keymap_modes_of: per mode, rows of 1 to MAX_SEQUENCE_KEYS key tokens with an op of that mode's own list, frozen, so a feature that gets them cannot change the state. A row with an op this version does not know is skipped. A bad table leaves that mode out, and its surface keeps the fixed keys. A name not on the list is ignored.
@@ -523,11 +532,15 @@
     // The flags a feature may set in the hello. Only a true flag is written: validate_module_hello reads each flag only when it is true.
     const HELLO_FLAGS = ["bar", "bar_message", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
     // A newer feature goes out as its bit in the hello's `b`, in hex (HELLO_FEATURE_BITS in the protocol), so the hello stays small. A feature with a frozen code in HELLO_FEATURES also goes out as that code in `f`, because an extension from before `b` reads only `f`.
-    const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, media_which_key: 22, media_info: 23, item_keys_2: 24, popup_keymap: 25, item_ranges: 26, macro_replay: 27, macro_replay_stop: 28, macro_mode_keys: 29 };
+    const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, media_which_key: 22, media_info: 23, item_keys_2: 24, popup_keymap: 25, item_ranges: 26, macro_replay: 27, macro_replay_stop: 28, macro_mode_keys: 29, hint_reload: 30 };
     // The extension drops a longer `b` whole.
     const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
     const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
     const hello_flags = new Set();
+    // The numbers a feature may state in the hello (`m` and `r` of ModuleHello). The file that reads by a limit states it, so a core newer than that file promises nothing.
+    const HELLO_LIMITS = ["m", "r"];
+    const MAX_HELLO_LIMIT = 4096;
+    const hello_limits = new Map();
     // The features that run a window key, by op, and those that hear of one.
     const window_ops = new Map();
     const window_key_listeners = [];
@@ -548,7 +561,7 @@
       const codes = features.filter((name) => Object.hasOwn(HELLO_FEATURES, name)).map((name) => HELLO_FEATURES[name]);
       // A rewrite for a flag is no new hello: the extension sends the DevTools table once per matched hello, so a feature must keep what it has.
       if (!again) for (const fn of hello_listeners) fn();
-      write_session(extension, HELLO_STORAGE_KEY, { v: PROTOCOL_VERSION, module_version: MODULE_VERSION, ...flags, ...(codes.length > 0 && { f: codes.join(" ") }), ...(features.length > 0 && { b: bits_hex(features.map((name) => HELLO_FEATURE_BITS[name])) }), ...(hello_flags.has("caret_keys") && { k: CARET_KEY_ROWS }), ...(window_ops.size > 0 && { p: PANE_LEVEL }) });
+      write_session(extension, HELLO_STORAGE_KEY, { v: PROTOCOL_VERSION, module_version: MODULE_VERSION, ...flags, ...(codes.length > 0 && { f: codes.join(" ") }), ...(features.length > 0 && { b: bits_hex(features.map((name) => HELLO_FEATURE_BITS[name])) }), ...(hello_flags.has("caret_keys") && { k: CARET_KEY_ROWS }), ...Object.fromEntries(hello_limits), ...(window_ops.size > 0 && { p: PANE_LEVEL }) });
     }
 
     function take_back_hello() {
@@ -1348,6 +1361,7 @@
       if (kind === "axis") return value === "x" || value === "y";
       if (kind === "text") return typeof value === "string";
       if (kind === "region") return PANE_REGIONS.includes(value);
+      if (kind === "sidebar_panel") return SIDEBAR_PANELS.includes(value);
       if (kind === "direction") return value === "left" || value === "right" || value === "down";
       if (kind === "focus_direction") return PANE_FOCUS_DIRECTIONS.includes(value);
       if (kind === "resize_axis") return PANE_RESIZE_AXES.includes(value);
@@ -1600,6 +1614,7 @@
     let content_pages;
     let grab;
     let item_lists;
+    let sidebar_lists;
     let keymap_modes;
     let macro_reporter;
     const mode_replays = new Map();
@@ -1730,6 +1745,17 @@
         if (hello_flags.has(name) === on) return true;
         if (on) hello_flags.add(name);
         else hello_flags.delete(name);
+        const extension = desertfox();
+        if (extension && hello_for.has(extension)) say_hello(extension, true);
+        return true;
+      },
+      set_hello_limit(name, value) {
+        if (!HELLO_LIMITS.includes(name) || !Number.isInteger(value) || value < 1 || value > MAX_HELLO_LIMIT) {
+          log_once(`refused the hello limit ${String(name)}`);
+          return false;
+        }
+        if (hello_limits.get(name) === value) return true;
+        hello_limits.set(name, value);
         const extension = desertfox();
         if (extension && hello_for.has(extension)) say_hello(extension, true);
         return true;
@@ -1924,6 +1950,7 @@
         else if (typeof panes === "function") print_panes = panes;
       },
       print_panes: print_panes_of,
+      hint_reload_wanted: (win) => !!win && state_for(win)?.hint_reload === true,
       page_hints_wanted: (win) => !!win && state_for(win)?.page_hints === true,
       share_content_pages(route) {
         if (content_pages) log_once("two feature files share a content page route, the first one stays");
@@ -1948,6 +1975,11 @@
         else item_lists = Object.freeze({ ...lent });
       },
       item_lists: () => item_lists,
+      share_sidebar_lists(lent) {
+        if (sidebar_lists) log_once("two feature files share sidebar lists, the first one stays");
+        else sidebar_lists = Object.freeze({ ...lent });
+      },
+      sidebar_lists: () => sidebar_lists,
       share_keymap_modes(lent) {
         if (keymap_modes) log_once("two feature files share a keymap mode matcher, the first one stays");
         else keymap_modes = Object.freeze({ ...lent });

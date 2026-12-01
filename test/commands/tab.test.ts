@@ -60,7 +60,7 @@ function make_fake(tabs: TabInfo[], containers: Record<string, string> = {}) {
     last_used_tab_of: async () => undefined,
     discard: {} as TabDeps["discard"],
     toast: async () => {},
-    show_another_workspace: async (id) => (log.push(`show another in ${id}`), true),
+    show_another_workspace: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), true),
   };
   return { handlers: make_tab_handlers(deps), log, deps };
 }
@@ -160,14 +160,14 @@ test("tab.close all_before and all_after leave hidden tabs open", async () => {
 test("tab.close on the last shown tab shows another workspace first, so the window stays open", async () => {
   const { handlers, log } = make_fake(make_tabs(3, [{ hidden: true, active: false }, {}, { hidden: true, active: false }]));
   await handlers.close(ctx_at(101), { side: "none" });
-  assert.deepEqual(log, ["show another in 1", "remove 101"]);
+  assert.deepEqual(log, ["show another in 1 for 101", "remove 101"]);
 });
 
 test("tab.close with side=site that takes every shown tab shows another workspace first, and a close that leaves a shown tab does not", async () => {
   const same = "https://same.test/";
   const { handlers, log } = make_fake(make_tabs(3, [{ url: same, active: false }, { url: same }, { hidden: true, active: false }]));
   await handlers.close(ctx_at(101), { side: "site" });
-  assert.deepEqual(log, ["show another in 1", "remove 100,101"]);
+  assert.deepEqual(log, ["show another in 1 for 100,101", "remove 100,101"]);
   const kept = make_fake(make_tabs(3, [{ active: false }, {}, { hidden: true, active: false }]));
   await kept.handlers.close(ctx_at(101), { side: "none" });
   assert.deepEqual(kept.log, ["activate 100", "remove 101"]);
@@ -187,7 +187,7 @@ test("a close that ends the workspace answers cancelled, which ends a count, and
 test("closing the last unpinned shown tab ends the workspace and a count, although a pinned tab stays shown", async () => {
   const { handlers, log } = make_fake(make_tabs(3, [{ pinned: true, active: false }, {}, { hidden: true, active: false }]));
   assert.deepEqual(await handlers.close(ctx_at(101), { side: "none" }), { ok: true, cancelled: true });
-  assert.deepEqual(log, ["activate 100", "show another in 1", "remove 101"]);
+  assert.deepEqual(log, ["activate 100", "show another in 1 for 101", "remove 101"]);
 });
 
 test("tab.close of the only tab, with no hidden tab, shows nothing and closes", async () => {

@@ -9,6 +9,7 @@ import "../commands/tab_group.ts";
 import "../commands/tab_visual.ts";
 import "../commands/tab_act.ts";
 import "../commands/tab_split.ts";
+import "../commands/sidebar_panel.ts";
 import "../commands/session.ts";
 import "../commands/workspace.ts";
 import "../commands/register.ts";

@@ -46,6 +46,7 @@ export const chrome_hints = create_chrome_hints({
       return { ok: false, error: error instanceof Error ? error.message : "Could not copy" };
     }
   },
+  module_reloads: async () => has_hello_feature(await read_module_hello(), "hint_reload"),
   key_line: async () => (await get_config()).settings.hint_key_line !== false,
 });
 

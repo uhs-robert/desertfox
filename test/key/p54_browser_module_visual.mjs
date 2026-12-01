@@ -141,6 +141,56 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
+  // Alt-? in each mode, with the list read from its closed shadow root.
+  const LIST_NOW = `(async () => {
+    const root = [...${W}.document.documentElement.children].find((child) => child.className === "desertfox-whichkey-host")?.openOrClosedShadowRoot;
+    return root ? { title: root.querySelector(".chip")?.textContent ?? "", rows: [...root.querySelectorAll(".row")].map((row) => row.textContent) } : null;
+  })()`;
+  const list_now = () => chrome(LIST_NOW);
+  const list_gone = (what) => poll_until(`the list to go: ${what}`, async () => (await list_now()) === null, { timeout_ms: 3000 });
+  const ALT_QUESTION = ["-M", "alt", "?", "-m", "alt"];
+  for (const [mode, keys, label] of [["caret", ["v"], "CARET"], ["visual", ["V"], "VISUAL"], ["visual_line", ["v", "V"], "V-LINE"]]) {
+    await run_case(`alt+? in ${mode} mode on about:support lists the mode's keys, j closes the list and moves, and Escape closes it and ends the mode`, async () => {
+      await open_tab("about:support");
+      await focus_page();
+      await poll_until("the state to hold the mode's list", async () => !!(await session_value(STATE_KEY))?.which_key?.keymap_modes?.[mode]?.root);
+      const sent = (await session_value(STATE_KEY)).which_key.keymap_modes[mode].root.rows;
+      await caret_mid_intro();
+      for (const key of keys) {
+        await press_keys(key);
+        await poll_until("the mode in the bar", async () => (await bar_mode()) !== "NORMAL", { timeout_ms: 8000 });
+        await sleep(300);
+      }
+      await poll_until(`${label} in the bar`, mode_is(label), { timeout_ms: 8000 });
+      const start = await selection();
+      const shows_list = async () => {
+        await press_keys(...ALT_QUESTION);
+        await poll_until("the list", async () => (await list_now())?.rows.length === sent.length, { timeout_ms: 3000 });
+        const rows = (await list_now()).rows.join("|");
+        for (const { keys: row_keys } of sent) expect(rows.includes(row_keys), `the list lacks ${row_keys}: ${rows}`);
+        expect(rows.includes("Show the keys") && !rows.includes("Find forward"), `the list reads ${rows}`);
+        expect((await bar_mode()) === label, "the list left the mode");
+      };
+      await shows_list();
+      expect((await selection()).focus === start.focus, "the list moved the caret");
+      expect(await chrome(`(async () => ${W}.document.getElementById("toolbar-menubar").hasAttribute("inactive"))()`), "the Alt of the chord opened the menu bar");
+      // Long enough for the chord's key releases to close it.
+      await sleep(500);
+      expect((await list_now())?.rows.length === sent.length, "the list closed on its own");
+      if (process.env.DESERTFOX_SHOT_DIR) await context.take_shot(join(process.env.DESERTFOX_SHOT_DIR, `caret-list-${mode}.png`));
+      await press_keys("j");
+      await list_gone("j");
+      await selection_settles("j moved", (now) => now.line_top > start.line_top);
+      expect((await bar_mode()) === label, "j ended the mode");
+      await shows_list();
+      await press_keys("-k", "Escape");
+      await list_gone("Escape");
+      await poll_until("the mode to end", async () => (await bar_mode()) === "NORMAL", { timeout_ms: 5000 });
+      await poll_until("the pref back", async () => !(await caret_pref()));
+      await close_selected_tab();
+    });
+  }
+
   await run_case("v in caret mode on about:support shows VISUAL, and l then extends the selection", async () => {
     await open_tab("about:support");
     await focus_page();
@@ -854,6 +904,23 @@ export async function run_cases(context) {
     await press_keys("x");
     await poll_until("x typed into the search box", () => in_selected_page(`(win) => win.document.getElementById("about-config-search").value.endsWith("x")`), { timeout_ms: 3000 });
     await poll_until("CARET gone from the bar", async () => (await bar_mode()) !== "CARET", { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
+  await run_case("about:config: after alt+? in caret mode and the key that closes its list, the search box takes the focus and types", async () => {
+    await open_tab("about:config");
+    await focus_page();
+    await show_config_rows();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await press_keys(...ALT_QUESTION);
+    await poll_until("the list", async () => ((await list_now())?.rows.length ?? 0) > 0, { timeout_ms: 3000 });
+    await press_keys("j");
+    await list_gone("j");
+    await in_selected_page(`(win) => { win.document.getElementById("about-config-search").focus(); return true; }`);
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await press_keys("x");
+    await poll_until("x typed into the search box", () => in_selected_page(`(win) => win.document.getElementById("about-config-search").value.endsWith("x")`), { timeout_ms: 3000 });
     await close_selected_tab();
   });
 

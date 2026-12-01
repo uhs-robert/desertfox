@@ -131,6 +131,24 @@ export async function run_cases(context) {
       await close_selected_tab();
     });
 
+    // The page code runs the web hints bundle, so its r is the page's own and not the module's.
+    await run_case(`r on ${name} labels a link that came after the labels`, async () => {
+      await home(`pc_reload_${name.replace(/\W+/g, "_")}`);
+      await open_locked(name);
+      await press_keys("f");
+      await poll_until("hint labels", async () => (await hint_labels()).length > 0, { timeout_ms: 5000 });
+      await in_selected_page(`(win) => { const a = win.document.createElement("a"); a.id = "late"; a.href = "/late"; a.textContent = "late"; a.style.cssText = "position: fixed; top: 200px; left: 300px; z-index: 99999; background: white;"; win.document.body.append(a); return true; }`);
+      const on_late = async () => {
+        const at = await in_selected_page(`(win) => { const box = win.document.getElementById("late").getBoundingClientRect(); return { x: box.left, y: box.top }; }`);
+        return (await hint_labels()).some((label) => Math.hypot(label.x - at.x, label.y - at.y) < 8);
+      };
+      expect(!(await on_late()), "the late link had a label before r");
+      await press_keys("r");
+      await poll_until(`r on ${name} to label the late link`, on_late, { timeout_ms: 5000 });
+      await press_keys("-k", "Escape");
+      await close_selected_tab();
+    });
+
     await run_case(`v v w y on ${name} copies the page's text`, async () => {
       await home(`pc_yank_${name.replace(/\W+/g, "_")}`);
       await open_locked(name);

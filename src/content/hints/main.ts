@@ -17,7 +17,7 @@ import { copy_yank } from "../../shared/copy/copy_text.ts";
 import { keeps_narrowing, drop_targets_of } from "../lib/drop_targets.ts";
 import { list_targets, collect, drop_off_screen, keep_text_matches, text_of, keep_visible_deduplicated, query_for, scroll_clips_in_page, weak_test_for, window_of, with_site_selectors } from "../lib/candidates.ts";
 import type { Found, HintFilter, SiteSelectors } from "../lib/candidates.ts";
-import { clean_letters, item_first, make_labels, narrow } from "../../shared/hints/labels.ts";
+import { clean_letters, item_first, keep_labels, narrow } from "../../shared/hints/labels.ts";
 import { create_picker, is_text_key } from "../../shared/hints/pick.ts";
 import type { KeyOutcome } from "../../shared/hints/pick.ts";
 import { is_hint_char } from "../../shared/hints/hint_keys.ts";
@@ -100,14 +100,9 @@ type Labeled = { found: Found[]; labels: readonly string[]; own_labels: readonly
 // The drawn labels. `read_` is what was seen when they were drawn, `touched_` is set at the first key after that, and `reloads_` says that `r` is free for the reload.
 type Ready = Labeled & { picker: ReturnType<typeof create_picker>; view: HintView; stop_following_: () => void; relayed_: string; read_: Found[]; reloads_: boolean; touched_?: true };
 
-// An element that `drawn` labeled keeps its label. The set has room for the elements of both reads, so no old label goes to another element and none ends early on a shorter label. An old label that the larger set splits is only the start of longer ones.
 function single_frame(found: Found[], letters: string[], drawn?: Ready): Labeled {
   const old = new Map(drawn?.found.map((item, index) => [item.element, drawn.labels[index]!]));
-  const pool = make_labels(old.size + found.filter((item) => !old.has(item.element)).length, letters);
-  const taken = new Set(old.values());
-  const free = pool.filter((label) => !taken.has(label));
-  const still_a_label = new Set(pool);
-  const labels = found.map(({ element }) => (still_a_label.has(old.get(element)!) ? old.get(element)! : free.shift()!));
+  const labels = keep_labels(old, found.map((item) => item.element), letters);
   return { found, labels, own_labels: labels, own_of_: (index) => index };
 }
 

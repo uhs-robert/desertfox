@@ -42,8 +42,8 @@ export async function run_cases(context) {
       return { url: doc?.documentURI ?? null, panel: name(panel_focus), value: panel_focus?.localName === "input" ? panel_focus.value : null, in_panel: w.document.activeElement === w.SidebarController.browser };
     })()`);
   // The tabs a case opened are told apart by identity from those marked before its pick: a background tab opens next to its opener, not at the end.
-  const mark_tabs = () => chrome(`(async () => { Services.desertfox_key_test_marked_tabs = new WeakSet(${W}.gBrowser.tabs); })()`);
-  const tabs = () => chrome(`(async () => { const w = ${W}; const marked = Services.desertfox_key_test_marked_tabs; const opened = marked ? w.gBrowser.tabs.filter((tab) => !marked.has(tab)) : []; return { count: w.gBrowser.tabs.length, selected: w.gBrowser.selectedBrowser.currentURI.spec, opened: opened.map((tab) => tab.linkedBrowser.currentURI.spec) }; })()`);
+  const mark_tabs = () => chrome(`(async () => { Services.desertfox_key_test_marked_tabs = new WeakSet(${W}.gBrowser.tabs); Services.desertfox_key_test_marked_selected = ${W}.gBrowser.selectedTab; })()`);
+  const tabs = () => chrome(`(async () => { const w = ${W}; const marked = Services.desertfox_key_test_marked_tabs; const opened = marked ? w.gBrowser.tabs.filter((tab) => !marked.has(tab)) : []; return { count: w.gBrowser.tabs.length, selected: w.gBrowser.selectedBrowser.currentURI.spec, same_selected: w.gBrowser.selectedTab === Services.desertfox_key_test_marked_selected, opened: opened.map((tab) => tab.linkedBrowser.currentURI.spec) }; })()`);
   const debug = async () => JSON.stringify({ focus: await focus(), tabs: await tabs(), status: await module_status() });
   const explain = async (wait) => {
     try {
@@ -100,7 +100,7 @@ export async function run_cases(context) {
   const end_labels = async (labels) => {
     if ((await labels()).length > 0) await press_keys("-k", "Escape");
   };
-  const close_opened_tabs = () => chrome(`(async () => { const w = ${W}; const marked = Services.desertfox_key_test_marked_tabs; if (marked) for (const tab of w.gBrowser.tabs.filter((one) => !marked.has(one))) w.gBrowser.removeTab(tab); delete Services.desertfox_key_test_marked_tabs; })()`);
+  const close_opened_tabs = () => chrome(`(async () => { const w = ${W}; const marked = Services.desertfox_key_test_marked_tabs; if (marked) for (const tab of w.gBrowser.tabs.filter((one) => !marked.has(one))) w.gBrowser.removeTab(tab); delete Services.desertfox_key_test_marked_tabs; delete Services.desertfox_key_test_marked_selected; })()`);
 
   await setup("turn the module on and visit two pages for the history panel", async () => {
     await steps.turn_on_module();
@@ -127,6 +127,31 @@ export async function run_cases(context) {
     await press_keys(...pick.text.split(""));
     await explain(poll_until("the pick to open one background tab with the row's page", async () => JSON.stringify((await tabs()).opened) === JSON.stringify([pick.url]), { timeout_ms: 5000 }));
     expect((await tabs()).selected === before.selected, `the background pick changed the selected tab: ${await debug()}`);
+    await hide_panel();
+  });
+
+  await run_case("in the history list r reads the rows again, and a label then opens the row's page in a background tab", async () => {
+    await sidebar_table_ready();
+    on_teardown(close_opened_tabs);
+    await show_panel("viewHistorySidebar");
+    await into_list();
+    on_teardown(() => end_labels(history_labels));
+    await mark_tabs();
+    await press_keys("F");
+    await explain(poll_until("F to label the history rows", async () => (await history_labels()).length > 0, { timeout_ms: 4000 }));
+    await sleep(LABELS_SEEN_MS);
+    await chrome(`(async () => { ${HELPERS} Services.desertfox_key_test_old_labels = new WeakSet(page_labels()); })()`);
+    on_teardown(() => chrome(`(async () => { delete Services.desertfox_key_test_old_labels; })()`));
+    await press_keys("r");
+    await explain(poll_until("r to read the rows again", async () => (await session_value("desertfox_chrome_hints"))?.read === 1, { timeout_ms: 3000 }));
+    // The extension stores the read before its draw reaches the module, and a draw makes every label anew.
+    const labels_are_new = `(async () => { ${HELPERS} const now = page_labels(); return now.length > 0 && now.every((node) => !Services.desertfox_key_test_old_labels.has(node)); })()`;
+    await explain(poll_until("the new labels to show", () => chrome(labels_are_new), { timeout_ms: 3000 }));
+    await sleep(LABELS_SEEN_MS);
+    const pick = (await history_labels())[0];
+    await press_keys(...pick.text.split(""));
+    await explain(poll_until("the pick to open one background tab with the row's page", async () => JSON.stringify((await tabs()).opened) === JSON.stringify([pick.url]), { timeout_ms: 5000 }));
+    expect((await tabs()).same_selected, `the background pick changed the selected tab: ${await debug()}`);
     await hide_panel();
   });
 

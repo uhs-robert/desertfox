@@ -59,7 +59,7 @@ export function chrome_window(firefox: Firefox, type: string, build: (root: Node
   const root = new Node("window");
   root.setAttribute("windowtype", type);
   build(root);
-  const timers: { run: () => void; live: boolean }[] = [];
+  const timers: { run: () => void; live: boolean; due: number }[] = [];
   const window_root = new Node("#windowroot");
   const clock = { now: 1000 };
   // Each observer the feature makes, with what it watches. `mutate` tells those that watch the attribute.
@@ -91,7 +91,7 @@ export function chrome_window(firefox: Firefox, type: string, build: (root: Node
     windowUtils: { IMEStatus: 0 },
     location: { href: "chrome://test/content/window.xhtml" },
     gBrowser: type === "navigator:browser" ? { selectedTab: null } : undefined,
-    setTimeout: (run: () => void) => timers.push({ run, live: true }) - 1,
+    setTimeout: (run: () => void, ms = 0) => timers.push({ run, live: true, due: clock.now + ms }) - 1,
     clearTimeout: (handle: number) => void (timers[handle] && (timers[handle]!.live = false)),
     performance: { timeOrigin: WINDOW_ORIGIN, now: () => clock.now },
     MutationObserver,
@@ -109,8 +109,18 @@ export function chrome_window(firefox: Firefox, type: string, build: (root: Node
   const layers = () => root.children.filter((child) => child.className === "desertfox-chrome-hints");
   const labels = () => layers().flatMap((host) => host.shadow!.children.find((child) => child.className === "desertfox-hints")!.children.map((node) => ({ text: node.textContent, left: node.style.left, top: node.style.top })));
   const fire_timers = () => timers.filter((timer) => timer.live).forEach((timer) => ((timer.live = false), timer.run()));
+  // Moves the clock on and fires only the timers whose time came.
+  const pass_time = (ms: number) => {
+    clock.now += ms;
+    timers.filter((timer) => timer.live && timer.due <= clock.now).forEach((timer) => {
+      // A timer that ran before it may have cleared it.
+      if (!timer.live) return;
+      timer.live = false;
+      timer.run();
+    });
+  };
   const live_observers = () => observers.filter((record) => record.live).length;
-  return { id, win, root, window_root, press, layers, labels, fire_timers, timers, focus: doc.focus, own: doc.own, clock, mutate, live_observers };
+  return { id, win, root, window_root, press, layers, labels, fire_timers, pass_time, timers, focus: doc.focus, own: doc.own, clock, mutate, live_observers };
 }
 
 export const button = (id: string, left: number, top = 10, local_name = "toolbarbutton") => new Node(local_name, { id, box: box(left, top) });
@@ -217,10 +227,17 @@ export function started(make: (firefox: Firefox) => ReturnType<typeof chrome_win
     await settle();
     return reply(id);
   };
-  const draw = async (session: number, rows: [number, string][], gen = 1) => {
-    send("chrome_hints.draw", { session, gen, part: 0, parts: 1, typed: "", labels: JSON.stringify(rows) });
+  const draw = async (session: number, rows: [number, string][], gen = 1, more: Record<string, unknown> = {}) => {
+    send("chrome_hints.draw", { session, gen, part: 0, parts: 1, typed: "", labels: JSON.stringify(rows), ...more });
     await settle();
   };
+  // The answer to the user's `r`, and the rows of the read it made: the ids, boxes and all as the module sent them.
+  const reload = async (session: number, read: number) => {
+    const id = send("chrome_hints.reload", { session, read });
+    await settle();
+    return reply(id);
+  };
+  const read_rows = (session: number, read: number) => pushes("chrome_hints.targets").filter((args) => args.session === session && args.read === read).flatMap((args) => JSON.parse(args.targets as string) as number[][]);
   const pick = async (session: number, id: number, more: Record<string, unknown> = {}) => {
     const request = send("chrome_hints.pick", { session, id, ...more });
     await settle();
@@ -232,7 +249,7 @@ export function started(make: (firefox: Firefox) => ReturnType<typeof chrome_win
   const open_window = (other: ReturnType<typeof chrome_window>) => {
     for (const watcher of [...watchers]) watcher.observe(other.win, "domwindowopened");
   };
-  return { firefox, chrome, send, from_module, reply, pushes, tokens, target_rows, collect_here, draw, pick, held, type_binding, typed, open_window };
+  return { firefox, chrome, send, from_module, reply, pushes, tokens, target_rows, collect_here, draw, reload, read_rows, pick, held, type_binding, typed, open_window };
 }
 
 // A browser window with the address bar's results open and the focus in its field, after the user moved into them with Tab (`behavior`).
