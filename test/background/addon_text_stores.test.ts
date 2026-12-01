@@ -363,7 +363,7 @@ test("a panel's run reads no line of the tab, reports no key to its media frames
   };
   await content_handlers(deps as never).run.run({ type: "run", mode: "normal", invocations: [{ id: "scroll.lines" }], from_line: true } as never, from(PANEL, SURFACE_FRAME, WEB) as never);
   assert.deepEqual(calls, [["replay", undefined]]);
-  assert.deepEqual(requests, [{ invocations: [{ id: "scroll.lines" }], mode: "normal", may_prompt: true, skip_repeat: true, sender_tab_id: 7, frame_id: SURFACE_FRAME, from_page: true, from_addon: true }]);
+  assert.deepEqual(requests, [{ invocations: [{ id: "scroll.lines" }], mode: "normal", may_prompt: true, skip_repeat: true, sender_tab_id: 7, is_private: false, window_id: 1, frame_id: SURFACE_FRAME, from_page: true, from_addon: true }]);
 });
 
 test("a scan of a panel is keyed by the panel, so a tab switch under it ends no other scan", async () => {

@@ -239,7 +239,10 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
       if (is_current) drop_surface_waiting(surface, "the page went away");
       // A late word about a replaced document must not refuse a push on its way to the newer one.
       else settle_surface_waits(surface, "the page went away", document_id);
-      if (await surfaces_on()) await surface_rows.leave(surface, document_id);
+      if (!(await surfaces_on())) return;
+      await surface_rows.leave(surface, document_id);
+      // A push that started after the first drop still read the old row.
+      if (is_current) drop_surface_waiting(surface, "the page went away");
     });
 
   const window_removed = (window_id: number): Promise<void> =>

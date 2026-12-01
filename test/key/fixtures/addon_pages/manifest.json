@@ -5,6 +5,6 @@
   "browser_specific_settings": { "gecko": { "id": "key-test-addon-pages@desertfox.test" } },
   "background": { "scripts": ["background.js"] },
   "browser_action": { "default_title": "Fixture popup", "default_popup": "plain.html" },
-  "sidebar_action": { "default_title": "Fixture panel", "default_panel": "plain.html" },
+  "sidebar_action": { "default_title": "Fixture panel", "default_panel": "plain.html", "open_at_install": false },
   "options_ui": { "page": "plain.html", "open_in_tab": false }
 }

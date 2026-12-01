@@ -1,5 +1,5 @@
 // What the browser module reaches on the pages of other add-ons as chrome code sees them: a fixture add-on with a tab page, a sidebar panel, a toolbar popup and an options page.
-// Each case asserts one Firefox fact a feature on these pages relies on. DesertFox's own page code on the tab page is p59_addon_tab_pages. The measurements and their reading are in docs/firefox-behavior.md, "Pages of other add-ons".
+// Each case asserts one Firefox fact a feature on these pages relies on. DesertFox's own page code on the tab page is p59_addon_tab_pages, and in the sidebar panel p59_addon_panel. The measurements and their reading are in docs/firefox-behavior.md, "Pages of other add-ons".
 import { join } from "node:path";
 import { install_temporary_addon, evaluate_in_background } from "./rdp.mjs";
 import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
@@ -89,7 +89,7 @@ const sandbox_body = (base_url) => `
 `;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, rdp } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, run_line, on_teardown, rdp } = context;
   const steps = module_steps(context);
   const { chrome, open_tab, home } = steps;
   const in_background = (code) => evaluate_in_background(rdp, FIXTURE_ID, code);
@@ -178,6 +178,9 @@ export async function run_cases(context) {
 
   await surface_case("an add-on's sidebar panel: the window sees a real key before the panel and can stop it, and a frame script and the sandbox read the panel", async () => {
     await home("p59_side");
+    // With page code in the panel DesertFox takes the keys there, and the page sees none of them. The harness sets the setting back.
+    await run_line(":set browser_module_addons false");
+    await poll_until("the setting to be off", async () => (await steps.session_value("desertfox_browser_module_snapshot_config"))?.value?.settings?.browser_module_addons === false, { timeout_ms: 8000 });
     await show_sidebar();
     const places = await chrome(`(async () => ({ outer: ${W}.SidebarController.browser.remoteType ?? null, inner: ${PROBE}.surfaces.sidebar().remoteType }))()`);
     expect(places.outer === null && places.inner === "extension", `the panel's browsers are ${JSON.stringify(places)}`);

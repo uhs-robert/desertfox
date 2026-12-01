@@ -1,4 +1,4 @@
-// DesertFox browser module, the locked pages feature: DesertFox's own page code (`content.js` and the bundles) in the PDF viewer, Reader View, view-source:, the JSON viewer, a blob: page shown in its tab and another add-on's page in a tab, where no content script runs. See docs/design/browser_module.md.
+// DesertFox browser module, the locked pages feature: DesertFox's own page code (`content.js` and the bundles) in the PDF viewer, Reader View, view-source:, the JSON viewer, a blob: page shown in its tab and another add-on's page in a tab or a sidebar panel, where no content script runs. See docs/design/browser_module.md.
 // Chrome only carries the page code's messages. It hands the JSON text of each one on as it came and never parses it, so no message can pick an action, an address or a selector for chrome code.
 // The code runs in a sandbox under the expanded principal [page, extension], as Firefox runs a content script, never under the system principal. Every other page, about:addons and about:preferences included, gets nothing. Chrome hints label a few of those themselves.
 //
@@ -55,6 +55,7 @@
 
     const desertfox = () => ExtensionParent.GlobalManager.getExtension(EXTENSION_ID);
     const tab_tracker = () => ExtensionParent.apiManager.global.tabTracker;
+    const chrome_global = () => Components.utils.getGlobalForObject(Services);
     const is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
     const module_on = () => {
       try {
@@ -64,7 +65,7 @@
       }
     };
 
-    // Each attach of page code to a document, by its tab's `browserId`. A tab moved to another window keeps that id under a new <browser>, and no element of a closed window stays held. The id is the page call's `document_id`: one per attach, never reused in the session, so a call from a document a load left is refused and a page Back restores from the cache attaches again.
+    // Each attach of page code to a document, by its tab's or panel's `browserId`. A tab moved to another window keeps that id under a new <browser>, and no element of a closed window stays held. The id is the page call's `document_id`: one per attach, never reused in the session, so a call from a document a load left is refused and a page Back restores from the cache attaches again.
     const attached = new Map();
     let last_attach_id = 0;
     // The pushes on their way to a page, by push id: the core's reply waits on `resolve`.
@@ -96,6 +97,24 @@
     function kind_on(kind, extension, config = session_value(extension, SNAPSHOT_KEYS.config)) {
       return kind !== undefined && pages_on(extension, config) && (kind !== "addon" || settings_of(config).browser_module_addons === true);
     }
+
+    // A sidebar panel of another add-on is a surface: it has no tab, and the extension names it by its `browserId`. Firefox shows it in a <browser> of its own inside the sidebar's document, and no page code changes either of these two.
+    const SIDEBAR_KIND = 1;
+    const PANEL_BROWSER_ID = "webext-panels-browser";
+    const window_of = (browser) => browser.browsingContext?.topChromeWindow;
+    function is_sidebar_panel(browser) {
+      if (browser.id !== PANEL_BROWSER_ID || browser.getAttribute?.("webextension-view-type") !== "sidebar") return false;
+      const shown = window_of(browser)?.SidebarController?.browser?.contentDocument;
+      return !!shown && browser.ownerDocument === shown;
+    }
+    // The <browser> that shows the panel of this id now, or undefined once it hid.
+    function panel_element(browser_id) {
+      const element = chrome_global().BrowsingContext?.getCurrentTopByBrowserId(browser_id)?.embedderElement;
+      return element?.browserId === browser_id && is_sidebar_panel(element) ? element : undefined;
+    }
+    // Whether the extension takes calls of sidebar panels. An older one names no kind of surface.
+    const panels_on = (extension, config = session_value(extension, SNAPSHOT_KEYS.config)) => kind_on("addon", extension, config) && Array.isArray(config.surfaces) && config.surfaces.includes("sidebar");
+    const attach_on = (attach) => (attach.address === undefined ? kind_on(attach.kind, attach.extension) : panels_on(attach.extension));
 
     // The JSON viewer's own principal. A page of any address can show it, so the address is no test for it.
     const JSON_VIEWER_PRINCIPAL = "resource://devtools/client/jsonview/";
@@ -194,9 +213,10 @@
       return once;
     }
 
-    // The <browser> that shows the attach's tab now, or undefined once the tab closed.
+    // The <browser> that shows the attach's page now, or undefined once its tab closed or its panel hid.
     function element_of(browser_id) {
       const attach = attached.get(browser_id);
+      if (attach?.address !== undefined) return panel_element(browser_id);
       const browser = attach && browser_of_tab(attach.tab_id);
       return browser?.browserId === browser_id ? browser : undefined;
     }
@@ -221,7 +241,7 @@
       const attach = attached.get(browser_id);
       if (!attach) return;
       forget(browser_id);
-      if (attach.extension === desertfox()) core.send("page_gone", { tab_id: attach.tab_id, document_id: attach.attach_id });
+      if (attach.extension === desertfox()) core.send("page_gone", { tab_id: attach.tab_id, document_id: attach.attach_id, ...(attach.address !== undefined && { surface: browser_id }) });
     }
 
     // The setting or the pref went off, or DesertFox changed: every page drops its code, and so does every page in the back-forward cache, which no attach names.
@@ -249,6 +269,118 @@
       Services.mm.broadcastAsyncMessage(MESSAGE.detach, { addons_only: true });
     }
 
+    // The extension takes no calls of panels any more. A tab keeps its page code.
+    function detach_panels() {
+      for (const [browser_id, { address }] of [...attached]) {
+        if (address === undefined) continue;
+        const browser = element_of(browser_id);
+        end_attach(browser_id);
+        send_to(browser, MESSAGE.detach, {});
+      }
+    }
+
+    // Firefox sends a panel's document no pagehide when the panel hides or shows another add-on, so the end of its browsing context ends the attach. A reload keeps the context, and its frame reports the old document itself.
+    function on_context_discarded(context) {
+      if (!context || context.parent) return;
+      const { browserId: browser_id } = context;
+      const attach = attached.get(browser_id);
+      if (attach?.address === undefined) return;
+      // A context that another one replaced, as a process switch does, leaves the panel there.
+      const now = chrome_global().BrowsingContext?.getCurrentTopByBrowserId(browser_id);
+      const is_there = !!now && now !== context && panel_element(browser_id) !== undefined && now.currentWindowGlobal?.innerWindowId === attach.inner;
+      if (!is_there) end_attach(browser_id);
+    }
+    const context_observer = (subject) => {
+      try {
+        on_context_discarded(subject);
+      } catch (error) {
+        core.log_once(`the end of a panel was not read: ${error}`);
+      }
+    };
+    Services.obs.addObserver(context_observer, "browsing-context-discarded");
+
+    // ---- A tab command keeps the focus in its panel. Firefox blurs the sidebar in a tab switch and focuses the page of the new tab when that page can show, then fires TabSwitchDone.
+    // Chrome never reads what a panel's call asks for. So a switch while a call of the focused panel is open counts as that panel's, and the panel takes the focus back as soon as that page gets it, before a next key can reach the page, or else at TabSwitchDone. It takes it once, and only from the page of the tab it switched to.
+    // A click, a chord or a named key, a key outside the panel and the page, and the window going to the back are the user's own move and end this. Typed text does not: the next `J` of a fast pair can come before the switch ends. A tab that opens keeps the focus Firefox gives it, and so does a command that focuses a page itself (`leave_panel`).
+    const SWITCH_DONE_MS = 5000;
+    // Their own keydown says nothing yet. The Shift of a `J` comes before the `J`.
+    const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "AltGraph", "Meta"]);
+    // Per window: the newest panel call that can move the focus.
+    const focus_turns = new Map();
+    // A page of the parent process, such as about:addons, holds the focus and the keys in an element of its own and not in its <browser>.
+    const is_in = (element, browser) => element === browser || element?.ownerDocument?.defaultView?.browsingContext?.top?.embedderElement === browser;
+    const focus_in = (win, browser) => !!browser && is_in(core.focused_element(win), browser);
+    function open_focus_turn(browser, browser_id) {
+      const win = window_of(browser);
+      if (!win || !focus_in(win, browser)) return () => {};
+      if (focus_turns.get(win)?.browser_id !== browser_id) end_focus_turn(win);
+      const turn = focus_turns.get(win) ?? start_focus_turn(win, browser_id);
+      turn.calls += 1;
+      return () => {
+        turn.calls -= 1;
+        if (turn.calls === 0 && !turn.tab) turn.end();
+      };
+    }
+    const end_focus_turn = (win) => focus_turns.get(win)?.end();
+    function start_focus_turn(win, browser_id) {
+      const opened = new WeakSet();
+      const turn = { browser_id, calls: 0, tab: undefined, timer: 0, end: undefined };
+      const on_key = (event) => {
+        const is_text = event.key?.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey;
+        const is_ours = event.target === panel_element(browser_id) || is_in(event.target, win.gBrowser.selectedBrowser);
+        if (event.isTrusted && !MODIFIER_KEYS.has(event.key) && !(is_text && is_ours)) turn.end();
+      };
+      const on_open = ({ target }) => opened.add(target);
+      const take_back = () => {
+        const { tab } = turn;
+        const may_take = tab && tab === win.gBrowser.selectedTab && focus_in(win, win.gBrowser.selectedBrowser) && Services.focus?.activeWindow === win && core.may_act(win);
+        if (!may_take) return;
+        panel_element(browser_id)?.focus();
+        turn.tab = undefined;
+        clearTimeout(turn.timer);
+        if (turn.calls === 0) turn.end();
+      };
+      const on_select = () => {
+        const tab = win.gBrowser.selectedTab;
+        clearTimeout(turn.timer);
+        turn.tab = opened.has(tab) ? undefined : tab;
+        if (!turn.tab) return turn.end();
+        turn.timer = setTimeout(turn.end, SWITCH_DONE_MS);
+        // A page that can show at once has the focus before Firefox fires TabSelect.
+        void Promise.resolve().then(take_back);
+      };
+      // After Firefox's own focus call has returned.
+      const on_focus = ({ target }) => target === win.gBrowser.selectedBrowser && void Promise.resolve().then(take_back);
+      const on_done = () => {
+        take_back();
+        turn.tab = undefined;
+        clearTimeout(turn.timer);
+        if (turn.calls === 0) turn.end();
+      };
+      const on_move = (event) => event.isTrusted && turn.end();
+      const hooks = [
+        [win.windowRoot, "keydown", on_key, true],
+        [win.windowRoot, "mousedown", on_move, true],
+        [win.windowRoot, "pointerdown", on_move, true],
+        [win, "TabOpen", on_open, false],
+        [win, "TabSelect", on_select, false],
+        [win, "focus", on_focus, true],
+        [win, "TabSwitchDone", on_done, false],
+        // Not "blur", which the window also gets while the focus moves between it and the sidebar's document.
+        [win, "deactivate", on_move, false],
+        [win, "unload", () => turn.end(), false],
+      ];
+      for (const [target, type, listener, capture] of hooks) target.addEventListener(type, listener, capture);
+      turn.end = () => {
+        clearTimeout(turn.timer);
+        turn.tab = undefined;
+        if (focus_turns.get(win) === turn) focus_turns.delete(win);
+        for (const [target, type, listener, capture] of hooks.splice(0)) target.removeEventListener(type, listener, capture);
+      };
+      focus_turns.set(win, turn);
+      return turn;
+    }
+
     // Each tab asks again for its shown page, so a PDF or Reader View that was open while page code was off gets it with no reload.
     function ask_all(extension) {
       if (pages_on(extension)) Services.mm.broadcastAsyncMessage(MESSAGE.ask, { mark: mark_of(extension) });
@@ -270,13 +402,16 @@
     // A refused page drops whatever page code its tab still holds, a cached page included.
     on(MESSAGE.attach, (browser, { inner }) => {
       const extension = desertfox();
-      for (const each of [...attached.keys()]) if (!element_of(each)) forget(each);
+      // A panel that went with no word of its own ends through the word, so the extension's row for it goes too.
+      for (const [each, { address }] of [...attached]) if (!element_of(each)) address === undefined ? forget(each) : end_attach(each);
       const refuse = () => send_to(browser, MESSAGE.detach, {});
       const kind = Number.isSafeInteger(inner) ? page_kind_of(browser, inner) : undefined;
       if (!kind_on(kind, extension)) return refuse();
-      const tab_id = tab_id_of(browser);
+      const is_panel = kind === "addon" && is_sidebar_panel(browser);
+      const tab_id = is_panel ? -1 : tab_id_of(browser);
+      if (is_panel && !panels_on(extension)) return refuse();
       // An add-on's options page in about:addons gets the id of the about:addons tab, whose own <browser> is another one.
-      if (!Number.isSafeInteger(tab_id) || tab_id < 0 || browser_of_tab(tab_id) !== browser) return refuse();
+      if (!is_panel && (!Number.isSafeInteger(tab_id) || tab_id < 0 || browser_of_tab(tab_id) !== browser)) return refuse();
       if (PrivateBrowsingUtils.isBrowserPrivate(browser) && !extension.privateBrowsingAllowed) return refuse();
       const browser_id = browser.browserId;
       const current = attached.get(browser_id);
@@ -285,14 +420,28 @@
       end_attach(browser_id);
       const attach_id = ++last_attach_id;
       const { documentPrincipal, documentURI } = browser.browsingContext.currentWindowGlobal;
-      // A PDF that an add-on ships shows under the PDF viewer's principal, so the address decides.
-      attached.set(browser_id, { attach_id, inner, extension, tab_id, kind, addon_id: documentPrincipal.addonId, shows_addon: ADDON_PAGE.test(documentURI?.spec ?? "") });
+      // A PDF that an add-on ships shows under the PDF viewer's principal, so the address decides. A panel's `address` is the add-on's origin alone, with no path of its page.
+      attached.set(browser_id, { attach_id, inner, extension, tab_id, kind, addon_id: documentPrincipal.addonId, shows_addon: ADDON_PAGE.test(documentURI?.spec ?? ""), ...(is_panel && { address: `${documentPrincipal.originNoSuffix}/` }) });
       send_to(browser, MESSAGE.attached, { inner, attach_id, mark: mark_of(extension), base_url: extension.baseURI.spec, snapshots: snapshots_of(extension) });
     });
 
     on(MESSAGE.gone, (browser, { attach_id }) => {
       if (attached.get(browser.browserId)?.attach_id === attach_id) end_attach(browser.browserId);
     });
+
+    // What chrome says of a panel's call, read again for each one: the tab its window shows, which the extension acts on, and its privacy. Undefined when the panel may not call now.
+    function panel_facts(browser, browser_id, attach) {
+      const selected = window_of(browser)?.gBrowser?.selectedBrowser;
+      if (!selected || panel_element(browser_id) !== browser || !attach_on(attach)) return undefined;
+      let tab_id;
+      try {
+        tab_id = tab_id_of(selected);
+      } catch (_) {
+        return undefined;
+      }
+      if (!Number.isSafeInteger(tab_id) || tab_id < 0) return undefined;
+      return { tab_id, addon: 1, surface: browser_id, surface_kind: SIDEBAR_KIND, surface_private: PrivateBrowsingUtils.isBrowserPrivate(browser) ? 1 : 0, address: attach.address };
+    }
 
     // A page call: its text goes out as it came, with the tab, the attach and whether the document is an add-on's, which chrome knows.
     on(MESSAGE.call, (browser, { attach_id, call_id, message }) => {
@@ -301,24 +450,31 @@
       const answer = (to, fields) => send_to(to, MESSAGE.answer, { attach_id, call_id, ...fields });
       const attach = attached.get(browser_id);
       if (attach?.attach_id !== attach_id || attach.extension !== desertfox() || typeof message !== "string") return answer(browser, { ok: false, error: WENT_AWAY });
+      const is_panel = attach.address !== undefined;
+      const facts = is_panel ? panel_facts(browser, browser_id, attach) : { tab_id: attach.tab_id, ...(attach.shows_addon && { addon: 1 }) };
+      if (!facts) return answer(browser, { ok: false, error: WENT_AWAY });
+      const close_focus_turn = is_panel ? open_focus_turn(browser, browser_id) : () => {};
       // The frame takes an answer only for an attach it still runs, so the answer goes even after a detach.
       const settle = once_within_deadline((fields) => {
-        const now = browser_of_tab(attach.tab_id);
+        close_focus_turn();
+        const now = is_panel ? browser : browser_of_tab(attach.tab_id);
         answer(now?.browserId === browser_id ? now : browser, fields);
       });
-      const sent = core.send("page_call", { tab_id: attach.tab_id, document_id: attach_id, message, ...(attach.shows_addon && { addon: 1 }) }, (reply) =>
+      const sent = core.send("page_call", { document_id: attach_id, message, ...facts }, (reply) =>
         settle(reply.ok && typeof reply.value === "string" ? { ok: true, value: reply.value } : { ok: false, error: reply.error ?? "the call failed" }),
       );
       if (!sent.ok) settle({ ok: false, error: sent.problem });
     });
 
     // A push: the page's answer text becomes the reply's value, as it came. It goes only to the document the extension named, never to the one that replaced it in the tab.
-    core.register_kind("page_push", ({ tab_id, document_id, message }) => {
-      const browser = browser_of_tab(tab_id);
+    core.register_kind("page_push", ({ tab_id, document_id, surface, message }) => {
+      const browser = surface === undefined ? browser_of_tab(tab_id) : panel_element(surface);
       const browser_id = browser?.browserId;
       const attach = browser && attached.get(browser_id);
+      // A push to a panel names its document, and never goes to a tab.
+      if (surface !== undefined && (document_id === undefined || attach?.address === undefined)) return { ok: false, error: WENT_AWAY };
       // An older extension names no document: the push goes to the tab's page as it is now.
-      if (!attach || (document_id !== undefined && attach.attach_id !== document_id) || attach.extension !== desertfox() || !kind_on(attach.kind, attach.extension)) return { ok: false, error: WENT_AWAY };
+      if (!attach || (document_id !== undefined && attach.attach_id !== document_id) || attach.extension !== desertfox() || !attach_on(attach)) return { ok: false, error: WENT_AWAY };
       const push_id = ++last_push_id;
       return new Promise((resolve) => {
         pushes.set(push_id, { browser_id, resolve });
@@ -340,6 +496,7 @@
       if (!pages_on(extension, config)) return detach_all();
       if ([...attached.values()].some((attach) => attach.extension !== extension)) detach_all();
       if (key === SNAPSHOT_KEYS.config && !kind_on("addon", extension, config)) detach_addons();
+      else if (key === SNAPSHOT_KEYS.config && !panels_on(extension, config)) detach_panels();
       const part = Object.keys(SNAPSHOT_KEYS).find((name) => SNAPSHOT_KEYS[name] === key);
       for (const [browser_id, attach] of [...attached]) send_to(element_of(browser_id), MESSAGE.snapshot, { attach_id: attach.attach_id, part, snapshot: value });
       ask_all(extension);
@@ -354,10 +511,12 @@
       for (const [name, listener] of listeners.splice(0)) Services.mm.removeMessageListener(name, listener);
       Services.prefs.removeObserver(ENABLED_PREF, on_pref_change);
       ExtensionParent.apiManager.off("shutdown", on_addon_shutdown);
+      Services.obs.removeObserver(context_observer, "browsing-context-discarded");
+      for (const win of [...focus_turns.keys()]) end_focus_turn(win);
       detach_all();
     });
 
-    if (typeof core.share_locked_page_rule === "function") core.share_locked_page_rule({ hint_notice: hint_notice_of });
+    if (typeof core.share_locked_page_rule === "function") core.share_locked_page_rule({ hint_notice: hint_notice_of, leave_panel: end_focus_turn });
     core.add_frame_script(locked_pages_frame_script);
   }
 

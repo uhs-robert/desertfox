@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { SURFACE_REFUSED_COMMANDS } from "../../src/background/surfaces.ts";
 import { create_router, JUMP_READ_TIMEOUT_MS } from "../../src/background/router.ts";
 import { make_fake } from "./fakes.ts";
 import "../../src/background/command_modules.ts";
@@ -1205,7 +1206,7 @@ test("a step with an arg read from a context source runs with from_source set, a
 
 // Keys pressed in a sidebar panel or popup of another add-on. Its frame id is negative, and tab 7 is the tab its window shows.
 const SURFACE_FRAME = -44;
-const in_surface = { mode: "normal" as const, sender_tab_id: 7, frame_id: SURFACE_FRAME, from_page: true as const, from_addon: true as const, skip_repeat: true };
+const in_surface = { mode: "normal" as const, sender_tab_id: 7, window_id: 1, is_private: false, frame_id: SURFACE_FRAME, from_page: true as const, from_addon: true as const, skip_repeat: true };
 const SCROLL = { label: "Scroll", intent: "x", runs_in: "content", count: "repeat" } as const;
 const surface_fake = (commands: Parameters<typeof make_fake>[0], overrides: Parameters<typeof make_fake>[1] = {}) => {
   const sends: [number, number | undefined][] = [];
@@ -1249,10 +1250,8 @@ test("a command that asks for a value is refused in a panel before any line open
   assert.deepEqual(refusals, Array.from({ length: 2 }, () => ["Go does not work in another add-on's panel or popup", SURFACE_FRAME]));
 });
 
-const REFUSED_IN_A_SURFACE = ["macro.record", "macro.stop", "macro.play", "command.repeat", "media.act", "page.screenshot", "mode.insert", "mark.add", "mark.jump", "mark.step", "page.jump", "text.edit_external", "frame.exit"];
-
 test("each command that would act on the tab or keep the panel's text is refused in a panel, and no step before it runs", async () => {
-  for (const id of REFUSED_IN_A_SURFACE) {
+  for (const id of SURFACE_REFUSED_COMMANDS) {
     const command = registry.get(id)!;
     const { run, refusals, sends } = surface_fake({
       "tab.next": { label: "Next", intent: "x", runs_in: "background", run: () => assert.fail("a step ran") },
@@ -1262,6 +1261,57 @@ test("each command that would act on the tab or keep the panel's text is refused
     assert.deepEqual(refusals, [[`${command.label} does not work in another add-on's panel or popup`, SURFACE_FRAME]]);
     assert.deepEqual(sends, []);
   }
+});
+
+test("i in a panel is a mode of the panel alone, and yy copies the address of the tab its window shows, in each format", async () => {
+  const sent: unknown[] = [];
+  const copied: unknown[] = [];
+  const { run } = surface_fake(
+    {
+      "mode.insert": { label: "Insert", intent: "x", runs_in: "background", run: () => assert.fail("the whole tab went to insert") },
+      "mode.set": { label: "Mode", intent: "x", params: [{ name: "mode", type: "enum", values: ["normal", "insert"] }], runs_in: "content" },
+      "copy.url": { label: "Copy", intent: "x", params: [{ name: "format", type: "enum", values: ["plain", "canonical", "markdown"], default: "plain" }], runs_in: "content" },
+      "copy.page": { label: "Copy page", intent: "x", params: [{ name: "format", type: "enum", values: ["plain", "canonical", "markdown"], default: "plain" }], runs_in: "background", run: (ctx, args) => void copied.push([ctx.tab_id, args["format"]]) },
+    },
+    { send_to_tab: async (tab_id, message, frame_id) => void sent.push([frame_id, (message as { invocations: unknown }).invocations, tab_id]) },
+  );
+  assert.deepEqual(await run({ invocations: [{ id: "mode.insert" }] }), { ok: true });
+  assert.deepEqual(sent, [[SURFACE_FRAME, [{ id: "mode.set", args: { mode: "insert" } }], 7]]);
+  for (const format of ["plain", "canonical", "markdown"]) assert.deepEqual(await run({ invocations: [{ id: "copy.url", args: { format }, bundle: "page" }] }), { ok: true });
+  assert.deepEqual(copied, [[7, "plain"], [7, "canonical"], [7, "markdown"]]);
+  assert.equal(sent.length, 1, "the panel copied nothing itself");
+});
+
+test("a panel's steps stay in its window: a tab that closed or moved gives way to that window's active tab, and a window that is gone or differs in privacy refuses", async () => {
+  const ran: unknown[] = [];
+  const commands = { "tab.next": { label: "Next", intent: "x", count: "repeat" as const, runs_in: "background" as const, run: (ctx: { tab_id: number | undefined }) => void ran.push(ctx.tab_id) } };
+  const here = { tab_id: 8, window_id: 1, url: "https://example.org/" };
+  const asked: unknown[] = [];
+  const active_tab = async (window_id?: number) => (asked.push(window_id), window_id === 1 ? here : { tab_id: 99, window_id: 2, url: "https://other.example/" });
+  for (const get_tab of [async () => undefined, async () => ({ tab_id: 7, window_id: 2, url: "https://example.org/" })]) {
+    const { run } = surface_fake(commands, { active_tab, get_tab });
+    assert.deepEqual(await run({ invocations: [{ id: "tab.next", count: 2 }] }), { ok: true });
+    assert.deepEqual(await run({ invocations: [{ id: "tab.next" }], repeat: true }), { ok: true });
+  }
+  assert.deepEqual(ran, [8, 8, 8, 8, 8, 8]);
+  assert.ok(asked.length > 0 && asked.every((window_id) => window_id === 1), JSON.stringify(asked));
+  const lost: Parameters<typeof surface_fake>[1][] = [
+    { get_tab: async () => undefined, active_tab: async () => undefined },
+    { get_tab: async () => undefined, active_tab: async () => ({ tab_id: 99, window_id: 2, url: "https://other.example/" }) },
+    { get_tab: async () => ({ ...here, incognito: true }) },
+  ];
+  for (const overrides of lost) {
+    const { run } = surface_fake(commands, overrides);
+    assert.equal((await run({ invocations: [{ id: "tab.next" }] })).ok, false);
+  }
+  // The window goes between two steps, and between two runs of one step.
+  for (const invocations of [[{ id: "tab.next" }, { id: "tab.next" }], [{ id: "tab.next", count: 2 }]]) {
+    ran.length = 0;
+    const { run } = surface_fake(commands, { active_tab: async () => undefined });
+    assert.equal((await run({ invocations })).ok, false);
+    assert.deepEqual(ran, [7]);
+  }
+  assert.equal((await surface_fake(commands).run({ invocations: [{ id: "tab.next" }], window_id: undefined as never })).ok, false, "no window named");
 });
 
 test("print and save as PDF run on the selected tab from a panel", async () => {

@@ -11,7 +11,7 @@ import {
   BROWSER_MODULE_SNAPSHOT_THEME_STORAGE_KEY,
   BROWSER_MODULE_SNAPSHOT_WHICH_KEY_STORAGE_KEY,
 } from "../../src/shared/config/storage_keys.ts";
-import { create_firefox, source_of } from "./fake_firefox.ts";
+import { create_firefox, key_event, source_of } from "./fake_firefox.ts";
 
 const LOCKED_FILE = "desertfox-locked-pages.js";
 const CONTENT_HINTS_FILE = "desertfox-content-hints.js";
@@ -166,7 +166,7 @@ function locked({ content_hints = true, config = ON_CONFIG as unknown, keymap = 
   const first = add_tab(page);
   const from_module = () => (plain(firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY)) ?? []) as Record<string, unknown>[];
   const extension_sends = (list: unknown[]) => firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, list);
-  return { firefox, extension, ...first, from_module, extension_sends, add_tab };
+  return { firefox, extension, window, frame_source, ...first, from_module, extension_sends, add_tab };
 }
 
 const gone_of = (list: Record<string, unknown>[]) => list.filter((message) => message.kind === "page_gone").map((message) => message.args);
@@ -1023,4 +1023,469 @@ test("a page call says it is an add-on's by what chrome read at the attach, for 
     assert.equal(from_module()[0]?.kind, "page_call", page.uri);
     assert.equal((from_module()[0]!.args as { addon?: number }).addon, addon, page.uri);
   }
+});
+
+// ---- The sidebar panel of another add-on.
+
+const PANELS_ON = { ...ADDONS_ON, surfaces: ["sidebar"] };
+const PANEL_ORIGIN = ADDON_BASE.slice(0, -1);
+// The suffix a private window's principal carries in `origin`, and the same page's origin without it.
+const panel_page = (patch: Partial<Principal> = {}, uri = `${ADDON_BASE}panel/vault.html?item=7#secret`): Page => addon_page({ spec: uri, origin: `${PANEL_ORIGIN}^privateBrowsingId=1`, originNoSuffix: PANEL_ORIGIN, ...patch } as Partial<Principal>, uri);
+const PANEL_ID = 900;
+type PanelBrowser = Record<string, unknown> & { focused: number };
+
+// A window with a PDF in its first tab and the panel of another add-on in its sidebar. `contexts` is what Firefox finds by browserId, and `focus_holder` is the element with the focus.
+function with_panel({ config = PANELS_ON as unknown, page = panel_page(), private_browser = false, private_access = false, broken = {} as Record<string, unknown>, view_type = "sidebar" as string | null } = {}) {
+  const env = locked({ config });
+  const { firefox, window, frame_source } = env;
+  env.extension.privateBrowsingAllowed = private_access;
+  const contexts = new Map<number, Record<string, unknown>>();
+  Object.assign(firefox.Components.utils, { getGlobalForObject: () => ({ WebExtensionPolicy: ADDON_POLICIES, BrowsingContext: { getCurrentTopByBrowserId: (id: number) => contexts.get(id) ?? null } }) });
+  const sidebar_document: Record<string, unknown> = {};
+  let focus_holder: unknown;
+  const win = window.win as unknown as Record<string, unknown> & { document: Record<string, unknown>; gBrowser: { selectedBrowser: unknown; selectedTab: unknown } };
+  win.SidebarController = { browser: { contentDocument: sidebar_document } };
+  win.document.commandDispatcher = { get focusedElement() { return focus_holder; } };
+  (firefox.Services as { focus: { activeWindow: unknown } }).focus.activeWindow = win;
+  Object.assign(firefox.Services.desertfox_browser_module as object, { may_act: () => true });
+  const shown = { ...page };
+  const make_panel = (browserId = PANEL_ID) => {
+    let frame: ReturnType<typeof frame_of> | undefined;
+    const browser: PanelBrowser = {
+      localName: "browser", id: "webext-panels-browser", browserId, isRemoteBrowser: true, private_browser, ownerDocument: sidebar_document, focused: 0,
+      getAttribute: (name: string) => (name === "webextension-view-type" ? view_type : null),
+      focus: () => ((browser.focused += 1), (focus_holder = browser)),
+      messageManager: { sendAsyncMessage: (name: string, data: unknown) => (frame ? frame.deliver(name, data) : queueMicrotask(() => frame!.deliver(name, data))) },
+      ...broken,
+    };
+    const context: Record<string, unknown> = { browserId, parent: null, embedderElement: browser, topChromeWindow: win, get currentWindowGlobal() { return { innerWindowId: shown.inner, documentPrincipal: shown.principal, documentURI: { spec: shown.uri } }; } };
+    browser.browsingContext = context;
+    contexts.set(browserId, context);
+    frame = frame_of(frame_source, (name, data) => firefox.from_frame(name, browser, data));
+    firefox.frames.add(frame.deliver);
+    frame.show(shown);
+    const load = async () => {
+      frame!.fire("DOMContentLoaded");
+      await settle();
+    };
+    const call = (message = "{}") => frame!.transport()!.call(message).catch((error: Error) => `refused: ${error.message}`);
+    return { browser, context, frame, load, call };
+  };
+  const panel = make_panel();
+  // The panel hid: Firefox drops its element and tells the observers.
+  const discard = (which = panel) => {
+    contexts.delete(which.browser.browserId as number);
+    which.context.embedderElement = null;
+    firefox.observe("browsing-context-discarded", which.context);
+  };
+  const select = (tab: unknown) => window.select(tab as never);
+  return { ...env, ...panel, panel, win, shown, contexts, sidebar_document, make_panel, discard, select, set_focus: (element: unknown) => (focus_holder = element), focus_of: () => focus_holder };
+}
+const calls_of = (list: Record<string, unknown>[]) => list.filter((message) => message.kind === "page_call").map((message) => message.args as Record<string, unknown>);
+const push_to_panel = (id: string, args: Record<string, unknown>) => ({ v: V, id, kind: "page_push", args: { tab_id: -1, message: "a push", ...args }, sent_at: Date.now() });
+const FACTS = { addon: 1, surface: PANEL_ID, surface_kind: 1, surface_private: 0, address: ADDON_BASE };
+
+test("the sidebar panel of another add-on gets the sandbox [page, extension], and its call names the panel by what chrome reads", async () => {
+  const { frame, load, call, extension, from_module, firefox, tab } = with_panel();
+  await load();
+  assert.equal(frame.sandboxes.length, 1);
+  const [{ principal }] = frame.sandboxes as unknown as [{ principal: unknown[] }];
+  assert.deepEqual(plain(principal), [plain(panel_page().principal), { extension: extension.baseURI.spec }]);
+  void call(JSON.stringify({ type: "run", surface: 1, address: "moz-extension://evil/", tab_id: 99, surface_private: 1 }));
+  const [args] = calls_of(from_module());
+  const { message, document_id, ...facts } = args!;
+  assert.deepEqual(facts, { tab_id: firefox.tab_id_of(tab), ...FACTS }, "no path, query or fragment of the panel's page, and nothing of the message");
+  assert.equal(document_id, 1);
+  assert.match(String(message), /evil/, "the text goes as it came");
+});
+
+test("each condition of a panel's attach alone refuses it", async () => {
+  const settings = ADDONS_ON.value.settings;
+  const cases: Record<string, Parameters<typeof with_panel>[0]> = {
+    "another id": { broken: { id: "other-browser" } },
+    "no id": { broken: { id: "" } },
+    "a popup": { view_type: "popup" },
+    "a DevTools panel": { view_type: "devtools_panel" },
+    "no view type": { view_type: null },
+    "another document": { broken: { ownerDocument: {} } },
+    "DesertFox's own page": { page: panel_page({ addonId: "desertfox@uhs-robert" }) },
+    "a privileged add-on": { page: panel_page({ addonId: "built-in@example" }) },
+    "an add-on with no policy": { page: panel_page({ addonId: "gone@example" }) },
+    "a web page": { page: { principal: { ...PDF_PRINCIPAL, spec: "https://a.test/" }, uri: "https://a.test/", inner: 5 } },
+    "a PDF": { page: { principal: PDF_PRINCIPAL, uri: `${ADDON_BASE}manual.pdf`, inner: 5 } },
+    "the add-ons setting off": { config: { ...ADDONS_OFF, surfaces: ["sidebar"] } },
+    "pages off": { config: { v: V, value: { settings: { ...settings, browser_module_pages: false } }, surfaces: ["sidebar"] } },
+    "an older extension": { config: ADDONS_ON },
+    "another kind": { config: { ...ADDONS_ON, surfaces: ["popup"] } },
+    "no list": { config: { ...ADDONS_ON, surfaces: "sidebar" } },
+    "the field in the settings": { config: { v: V, value: { settings: { ...settings, surfaces: ["sidebar"] }, surfaces: ["sidebar"] } } },
+    "another version": { config: { ...PANELS_ON, v: V + 1 } },
+    "a private window with no access": { private_browser: true },
+  };
+  for (const [name, options] of Object.entries(cases)) {
+    const each = with_panel(options);
+    await each.load();
+    assert.equal(each.frame.sandboxes.length, 0, name);
+    assert.deepEqual(calls_of(each.from_module()), [], name);
+  }
+  const moved = with_panel();
+  moved.win.SidebarController = { browser: { contentDocument: {} } };
+  await moved.load();
+  assert.equal(moved.frame.sandboxes.length, 0, "the sidebar shows another document");
+  const closed = with_panel();
+  closed.win.SidebarController = undefined;
+  await closed.load();
+  assert.equal(closed.frame.sandboxes.length, 0, "a window with no sidebar");
+});
+
+test("each call reads the selected tab, the privacy and the settings again", async () => {
+  const { frame, load, call, firefox, tab, add_tab, select, browser, from_module, win, set_focus, sidebar_document, extension, extension_sends } = with_panel();
+  await load();
+  set_focus(undefined);
+  const second = add_tab({ principal: { ...PDF_PRINCIPAL, spec: "https://a.test/" }, uri: "https://a.test/", inner: 12 });
+  void call();
+  select(second.tab);
+  void call();
+  browser.private_browser = true;
+  void call();
+  assert.deepEqual(calls_of(from_module()).map(({ tab_id, surface_private }) => [tab_id, surface_private]), [[firefox.tab_id_of(tab), 0], [firefox.tab_id_of(second.tab), 0], [firefox.tab_id_of(second.tab), 1]]);
+  win.SidebarController = { browser: { contentDocument: {} } };
+  assert.match(await call(), /^refused/, "the sidebar shows another document now");
+  win.SidebarController = { browser: { contentDocument: sidebar_document } };
+  firefox.fail_tab_ids = true;
+  const before = from_module().length;
+  await call();
+  firefox.fail_tab_ids = false;
+  assert.equal(from_module().length, before, "no tab to act on");
+  // The stored settings as they are now, also when no listener heard them change.
+  frame.transport()!.on_push(async () => "heard");
+  for (const config of [{ ...ADDONS_OFF, surfaces: ["sidebar"] }, ADDONS_ON]) {
+    extension.bucket.set(BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY, { deserialize: () => config });
+    assert.match(await call(), /^refused/);
+    extension_sends([push_to_panel(`off${config === ADDONS_ON ? 1 : 0}`, { surface: PANEL_ID, document_id: 1 })]);
+    await settle();
+    assert.equal(from_module().at(-1)?.ok, false);
+  }
+  assert.equal(calls_of(from_module()).length, 3);
+});
+
+test("a private panel's address is the origin with no suffix, so the background's address rule takes it", async () => {
+  const { load, call, from_module } = with_panel({ private_browser: true, private_access: true });
+  await load();
+  void call();
+  const [args] = calls_of(from_module());
+  assert.deepEqual([args!.address, args!.surface_private], [ADDON_BASE, 1]);
+});
+
+test("a push reaches the panel's document by its surface, and never another document, another surface or a tab", async () => {
+  const { firefox, frame, load, extension_sends, from_module, tab, shown } = with_panel();
+  await load();
+  frame.transport()!.on_push(async (text) => `panel heard ${text}`);
+  extension_sends([push_to_panel("p1", { surface: PANEL_ID, document_id: 1 })]);
+  await settle();
+  assert.deepEqual([from_module().find((each) => each.reply_to === "p1")?.ok, from_module().find((each) => each.reply_to === "p1")?.value], [true, "panel heard a push"]);
+  const tab_id = firefox.tab_id_of(tab);
+  const tab_browser_id = (tab as unknown as { linkedBrowser: { browserId: number } }).linkedBrowser.browserId;
+  const refused: Record<string, Record<string, unknown>> = {
+    "no document": { surface: PANEL_ID },
+    "another document": { surface: PANEL_ID, document_id: 2 },
+    "a surface that is none": { surface: PANEL_ID + 1, document_id: 1 },
+    "a tab's browser as a surface": { surface: tab_browser_id, document_id: 1, tab_id },
+    "no surface": { document_id: 1 },
+    "the panel's document at the tab": { document_id: 1, tab_id },
+  };
+  for (const [index, [name, args]] of Object.entries(refused).entries()) {
+    extension_sends([push_to_panel(`refused${index}`, args)]);
+    await settle();
+    assert.equal(from_module().find((each) => each.reply_to === `refused${index}`)?.ok, false, name);
+  }
+  // The panel reloads: same browser, a new document.
+  frame.fire("pagehide");
+  Object.assign(shown, { inner: 6 });
+  frame.show(shown);
+  await load();
+  frame.transport()!.on_push(async (text) => `the new document heard ${text}`);
+  extension_sends([push_to_panel("old", { surface: PANEL_ID, document_id: 1 }), push_to_panel("new", { surface: PANEL_ID, document_id: 2 })]);
+  await settle();
+  assert.equal(from_module().find((each) => each.reply_to === "old")?.ok, false);
+  assert.equal(from_module().find((each) => each.reply_to === "new")?.value, "the new document heard a push");
+});
+
+test("a panel that hides ends its attach with its word and settles its pushes, with no pagehide, and only for its own browsing context", async () => {
+  const { firefox, frame, load, discard, from_module, extension_sends, context, contexts, panel } = with_panel();
+  await load();
+  frame.transport()!.on_push(() => new Promise(() => undefined));
+  extension_sends([push_to_panel("waits", { surface: PANEL_ID, document_id: 1 })]);
+  await settle();
+  // A frame inside the panel, another context, and the panel's old context after Firefox put a new one in its place under the same document.
+  firefox.observe("browsing-context-discarded", { browserId: PANEL_ID, parent: context });
+  firefox.observe("browsing-context-discarded", { browserId: 4, parent: null });
+  firefox.observe("browsing-context-discarded", null);
+  contexts.set(PANEL_ID, { ...context, embedderElement: panel.browser, get currentWindowGlobal() { return { innerWindowId: 5 }; } });
+  firefox.observe("browsing-context-discarded", context);
+  assert.deepEqual(gone_of(from_module()), []);
+  discard();
+  await settle();
+  assert.deepEqual(gone_of(from_module()), [{ tab_id: -1, document_id: 1, surface: PANEL_ID }]);
+  assert.equal(from_module().find((each) => each.reply_to === "waits")?.ok, false);
+  firefox.observe("browsing-context-discarded", context);
+  assert.equal(gone_of(from_module()).length, 1, "once");
+  assert.deepEqual(firefox.errors, []);
+});
+
+test("a discarded context that Firefox still finds by its id ends the attach", async () => {
+  const { firefox, load, from_module, context } = with_panel();
+  await load();
+  firefox.observe("browsing-context-discarded", context);
+  assert.deepEqual(gone_of(from_module()), [{ tab_id: -1, document_id: 1, surface: PANEL_ID }]);
+});
+
+test("a discarded context whose document another one replaced ends the attach", async () => {
+  const { firefox, load, from_module, context, contexts, panel } = with_panel();
+  await load();
+  contexts.set(PANEL_ID, { ...context, embedderElement: panel.browser, get currentWindowGlobal() { return { innerWindowId: 6 }; } });
+  firefox.observe("browsing-context-discarded", context);
+  assert.deepEqual(gone_of(from_module()), [{ tab_id: -1, document_id: 1, surface: PANEL_ID }]);
+});
+
+test("a panel whose end went unheard is told gone at the next attach, before the new panel can call", async () => {
+  const { load, make_panel, contexts, from_module } = with_panel();
+  await load();
+  contexts.delete(PANEL_ID);
+  const next = make_panel(PANEL_ID + 1);
+  await next.load();
+  void next.call();
+  const kinds = from_module().filter((message) => message.kind === "page_gone" || message.kind === "page_call").map((message) => [message.kind, (message.args as { surface: number }).surface]);
+  assert.deepEqual(kinds, [["page_gone", PANEL_ID], ["page_call", PANEL_ID + 1]]);
+});
+
+test("a reload of a panel keeps its surface under a new document, and its add-on stopping ends it", async () => {
+  const { firefox, frame, load, from_module, shown } = with_panel();
+  await load();
+  frame.fire("pagehide");
+  Object.assign(shown, { inner: 6 });
+  frame.show(shown);
+  await load();
+  assert.equal(frame.sandboxes.length, 2);
+  firefox.stop_addon("other@example");
+  await settle();
+  assert.equal(frame.nuked.length, 2);
+  assert.deepEqual(gone_of(from_module()).map((args) => plain(args)), [{ tab_id: -1, document_id: 1, surface: PANEL_ID }, { tab_id: -1, document_id: 2, surface: PANEL_ID }]);
+});
+
+test("a config snapshot with no sidebar in it, the add-ons setting off and the pref off each take the code out of the panel, and a tab's add-on page keeps its own while only the panels go", async () => {
+  for (const [name, config, keeps_tab] of [["an older extension", ADDONS_ON, true], ["the add-ons setting off", { ...ADDONS_OFF, surfaces: ["sidebar"] }, false]] as const) {
+    const { firefox, frame, load, add_tab, from_module, call } = with_panel();
+    await load();
+    const tab_page = add_tab({ ...addon_page(), inner: 30 });
+    await tab_page.load();
+    assert.equal(tab_page.frame.sandboxes.length, 1);
+    firefox.extension_writes(BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY, config);
+    await settle();
+    assert.equal(frame.nuked.length, 1, name);
+    assert.equal(tab_page.frame.nuked.length, keeps_tab ? 0 : 1, name);
+    assert.match(await call(), /^refused/, name);
+    assert.ok(gone_of(from_module()).some((args) => (args as { surface?: number }).surface === PANEL_ID), name);
+    firefox.extension_writes(BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY, PANELS_ON);
+    await settle();
+    assert.equal(frame.sandboxes.length, 2, `${name}: on again with no reload`);
+  }
+});
+
+test("after the core shuts down the panel's end is heard by nobody, and nothing more is sent", async () => {
+  const { firefox, frame, load, discard, from_module, call, set_focus, browser, window } = with_panel();
+  await load();
+  set_focus(browser);
+  void call();
+  assert.equal(window.listener_count("TabSwitchDone"), 1, "the focus hooks of an open call");
+  // A switch that waits for its end outlives the call.
+  window.fire("TabSelect");
+  (firefox.Services.desertfox_browser_module as { shut_down(): void }).shut_down();
+  await settle();
+  assert.equal(frame.nuked.length, 1);
+  assert.equal(firefox.observer_count("browsing-context-discarded"), 0);
+  assert.equal(window.listener_count("TabSwitchDone"), 0);
+  const before = JSON.stringify(from_module());
+  discard();
+  await call();
+  assert.equal(JSON.stringify(from_module()), before);
+});
+
+// ---- The focus after a tab command from the panel.
+
+// The panel's frame sends a call with the focus in the panel, and Firefox then switches the tab: it focuses the new tab's page and fires TabSwitchDone.
+async function focus_env() {
+  const env = with_panel();
+  await env.load();
+  const second = env.add_tab({ principal: { ...PDF_PRINCIPAL, spec: "https://a.test/" }, uri: "https://a.test/", inner: 12 });
+  const third = env.add_tab({ principal: { ...PDF_PRINCIPAL, spec: "https://b.test/" }, uri: "https://b.test/", inner: 13 });
+  env.set_focus(env.browser);
+  const start_switch = (to: { tab: unknown }) => {
+    env.select(to.tab);
+    env.window.fire("TabSelect");
+  };
+  const finish_switch = (to: { browser: unknown }, focus: unknown = to.browser) => {
+    env.set_focus(focus);
+    env.window.fire("TabSwitchDone");
+  };
+  return { ...env, second, third, start_switch, finish_switch };
+}
+
+test("a tab switch while a call of the focused panel is open gives the panel its focus back, also when the answer came first, and leaves no hook", async () => {
+  const { call, start_switch, finish_switch, second, third, browser, focus_of, firefox, from_module, extension_sends, window } = await focus_env();
+  const before = window.hook_count();
+  void call();
+  start_switch(second);
+  assert.notEqual(focus_of(), second.browser);
+  finish_switch(second);
+  assert.equal(focus_of(), browser);
+  // The answer comes before Firefox ends the switch.
+  const late = call();
+  const id = from_module().filter((message) => message.kind === "page_call").at(-1)!.id;
+  start_switch(third);
+  extension_sends(from_module().filter((message) => message.kind === "page_call").map((message, index) => ({ v: V, id: `r${index}`, reply_to: message.id, ok: true, value: "{}", sent_at: Date.now() })));
+  assert.equal(await late, "{}");
+  assert.ok(id);
+  finish_switch(third);
+  assert.equal(focus_of(), browser);
+  await settle();
+  assert.equal(window.hook_count(), before, "no listener stays once no call is open");
+  const plain_call = call();
+  extension_sends(from_module().filter((message) => message.kind === "page_call").slice(-1).map((message) => ({ v: V, id: "last", reply_to: message.id, ok: true, value: "{}", sent_at: Date.now() })));
+  await plain_call;
+  assert.equal(window.hook_count(), before, "nor after a call with no switch");
+  assert.deepEqual(firefox.errors, []);
+});
+
+test("the panel takes the focus back as soon as the new page gets it, before Firefox ends the switch, and a page the user focused is none of that", async () => {
+  const { call, start_switch, second, browser, focus_of, set_focus, window } = await focus_env();
+  void call();
+  start_switch(second);
+  await settle();
+  set_focus(second.browser);
+  window.fire("focus", second.browser);
+  await settle();
+  assert.equal(focus_of(), browser);
+  // Firefox can focus a page that shows at once before it fires TabSelect. The Shift of a J is no move of the user's.
+  const at_once = await focus_env();
+  void at_once.call();
+  at_once.window.press(key_event("Shift", { target: at_once.browser }));
+  at_once.set_focus(at_once.second.browser);
+  at_once.start_switch(at_once.second);
+  await settle();
+  assert.equal(at_once.focus_of(), at_once.browser);
+  const idle = await focus_env();
+  void idle.call();
+  idle.set_focus(idle.tab.linkedBrowser);
+  idle.window.fire("focus", idle.tab.linkedBrowser);
+  await settle();
+  assert.equal(idle.focus_of(), idle.tab.linkedBrowser, "no switch");
+});
+
+test("a switch to a page of the parent process gives the panel its focus back, also after a fast second J there", async () => {
+  const on_parent_page = async () => {
+    const env = await focus_env();
+    const element = { localName: "body", ownerDocument: { defaultView: { browsingContext: { top: { embedderElement: env.second.browser } } } } };
+    Object.assign(env.second.browser, { isRemoteBrowser: false, contentDocument: { activeElement: element } });
+    return { ...env, element };
+  };
+  const { call, start_switch, finish_switch, second, browser, focus_of } = await on_parent_page();
+  void call();
+  start_switch(second);
+  finish_switch(second);
+  assert.equal(focus_of(), browser);
+  const fast = await on_parent_page();
+  void fast.call();
+  fast.start_switch(fast.second);
+  fast.window.press(key_event("J", { target: fast.element }));
+  fast.start_switch(fast.third);
+  fast.finish_switch(fast.third);
+  assert.equal(fast.focus_of(), fast.browser, "a fast pair");
+});
+
+test("a fast second J that reaches the page before the focus is back still ends in the panel", async () => {
+  const { call, start_switch, finish_switch, second, third, browser, focus_of, window } = await focus_env();
+  void call();
+  start_switch(second);
+  window.press(key_event("J", { target: second.browser }));
+  start_switch(third);
+  finish_switch(third);
+  assert.equal(focus_of(), browser);
+});
+
+test("the panel takes no focus back from the user's own move, another element, another tab, an opened tab or a window that left the front", async () => {
+  const moves: Record<string, (env: Awaited<ReturnType<typeof focus_env>>) => void> = {
+    "a chord before the switch": ({ window, browser }) => void window.press(key_event("Tab", { ctrlKey: true, target: browser })),
+    "a named key": ({ window, browser }) => void window.press(key_event("F6", { target: browser })),
+    "a key in the browser's own UI": ({ window }) => void window.press(key_event("a", { target: { localName: "input" } })),
+    "the window going to the back": ({ window }) => void window.fire("deactivate"),
+    "a click": ({ window }) => void window.fire_root("mousedown"),
+    "a command that focuses the page": ({ firefox, win }) => (firefox.Services.desertfox_browser_module as { locked_page_rule(): { leave_panel(win: unknown): void } }).locked_page_rule().leave_panel(win),
+  };
+  for (const [name, move] of Object.entries(moves)) {
+    for (const when of ["before", "during"]) {
+      const env = await focus_env();
+      void env.call();
+      if (when === "before") move(env);
+      env.start_switch(env.second);
+      if (when === "during") move(env);
+      env.finish_switch(env.second);
+      assert.equal(env.focus_of(), env.second.browser, `${name}, ${when} the switch`);
+    }
+  }
+  const urlbar = await focus_env();
+  void urlbar.call();
+  urlbar.start_switch(urlbar.second);
+  const field = { localName: "input" };
+  urlbar.finish_switch(urlbar.second, field);
+  assert.equal(urlbar.focus_of(), field, "the address bar has the focus");
+  const moved_on = await focus_env();
+  void moved_on.call();
+  moved_on.start_switch(moved_on.second);
+  moved_on.select(moved_on.third.tab);
+  moved_on.finish_switch(moved_on.third);
+  assert.equal(moved_on.focus_of(), moved_on.third.browser, "another tab by now");
+  const opened = await focus_env();
+  void opened.call();
+  opened.window.fire("TabOpen", opened.second.tab);
+  opened.start_switch(opened.second);
+  opened.finish_switch(opened.second);
+  assert.equal(opened.focus_of(), opened.second.browser, "a tab that opened");
+  const behind = await focus_env();
+  void behind.call();
+  behind.start_switch(behind.second);
+  (behind.firefox.Services as { focus: { activeWindow: unknown } }).focus.activeWindow = {};
+  behind.finish_switch(behind.second);
+  assert.equal(behind.focus_of(), behind.second.browser, "another window");
+  const off = await focus_env();
+  void off.call();
+  off.start_switch(off.second);
+  Object.assign(off.firefox.Services.desertfox_browser_module as object, { may_act: () => false });
+  off.finish_switch(off.second);
+  assert.equal(off.focus_of(), off.second.browser, "the module may not act");
+  const hid = await focus_env();
+  void hid.call();
+  hid.start_switch(hid.second);
+  hid.discard();
+  hid.finish_switch(hid.second);
+  assert.equal(hid.browser.focused, 0, "a panel that hid");
+});
+
+test("a switch with no call of the panel open, or one it made while the page had the focus, leaves the focus alone", async () => {
+  const idle = await focus_env();
+  idle.start_switch(idle.second);
+  idle.finish_switch(idle.second);
+  assert.equal(idle.focus_of(), idle.second.browser);
+  const elsewhere = await focus_env();
+  elsewhere.set_focus(elsewhere.second.browser);
+  void elsewhere.call();
+  elsewhere.start_switch(elsewhere.third);
+  elsewhere.finish_switch(elsewhere.third);
+  assert.equal(elsewhere.focus_of(), elsewhere.third.browser, "the panel called while the focus was in a page");
+  const late = await focus_env();
+  void late.call();
+  late.start_switch(late.second);
+  late.firefox.run_timers();
+  late.finish_switch(late.second);
+  assert.equal(late.focus_of(), late.second.browser, "a switch that took longer than its bound");
 });

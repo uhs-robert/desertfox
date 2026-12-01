@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { make_copy_page_handler } from "../../src/commands/copy.ts";
 import type { CopyPageDeps } from "../../src/commands/copy.ts";
+import { surface_frame_of } from "../../src/background/surfaces.ts";
 import { is_other_addon_page } from "../../src/background/text_origin.ts";
 import { ADDON, NORMAL, PRIVATE } from "../support/text_origins.ts";
 import type { CommandContext } from "../../src/shared/command.ts";
@@ -38,6 +39,15 @@ test("each format copies the tab's stripped address or title, fills the register
     assert.deepEqual(log.clipboard, [text], format);
     assert.deepEqual(log.yanks, [["", text, NORMAL]], format);
     assert.deepEqual(log.toasts, [`Copied ${text}`], format);
+  }
+});
+
+test("a copy from another add-on's panel says that it copied and shows none of the text, which that add-on can read there", async () => {
+  for (const format of ["plain", "canonical", "short", "title", "markdown", "org"] as const) {
+    const { run, log } = make();
+    await run({ ...CTX, frame_id: surface_frame_of(42) }, { format });
+    assert.equal(log.clipboard.length, 1);
+    assert.deepEqual(log.toasts, ["Copied"], format);
   }
 });
 

@@ -72,10 +72,10 @@ function locked_browser(transport: Transport) {
     try {
       const state = (await call({ type: "read_keymap_state", join: is_record(message) && message.join === true })) as KeymapPageState | undefined;
       if (!is_record(state) || typeof state.address !== "string") return refuse();
-      const { address, recording, join, bar } = state;
+      const { address, recording, join, bar, surface } = state;
       if (read_on === keymap_seen) root_panel_from_snapshot = site_rules_matching(keymap, [address]).length === 0;
       const page = page_keymap_of(keymap, [address], { recording: typeof recording === "string" ? recording : undefined, join: join === "insert" ? join : undefined, bar: bar === true });
-      return page && JSON.stringify(page);
+      return page && JSON.stringify(page, surface === true ? tab_step : undefined);
     } catch {
       return refuse();
     }
@@ -190,6 +190,9 @@ function locked_browser(transport: Transport) {
 
 // `content.js` reads the answer of a bundle load as a `RunResponse`. Anything else the module gives counts as a failed load, so a bundle never counts as loaded without the module saying so.
 const loaded_bundle = (answer: unknown): unknown => (is_record(answer) && typeof answer.ok === "boolean" ? answer : { ok: false, refusal: { id: "load_bundle", message: "the browser module did not load the bundle" } });
+
+// In a panel `copy.url` copies the address of the tab, which the page code cannot read, so its steps go to the background, which runs them on the tab (`command_in_surface`).
+const tab_step = (_key: string, value: unknown): unknown => (is_record(value) && is_record(value.invocation) && value.invocation.id === "copy.url" ? { ...value, runs_in: "background" } : value);
 
 // The which-key panel of normal mode with no prefix, the one part of `list_keys` a snapshot holds.
 const is_root_panel = (message: Record<string, unknown>): boolean => message.mode === "normal" && Array.isArray(message.prefix) && message.prefix.length === 0;

@@ -3,15 +3,50 @@ import { test } from "node:test";
 import { content_handlers } from "../../src/background/content_messages.ts";
 import { PANEL_FRAME_ID } from "../../src/background/cmdline_panel.ts";
 import { rule_addresses_of, top_frame_address_of } from "../../src/background/page_keymap.ts";
-import { is_surface_frame, is_surface_id, MAX_SURFACE_ID, refused_in_surface, surface_frame_of, SURFACE_KINDS_ON, surface_of_frame, surface_route_of, SURFACE_ROUTES, SURFACE_REFUSED_COMMANDS } from "../../src/background/surfaces.ts";
+import { command_in_surface, create_surface_rows, is_surface_frame, is_surface_id, MAX_SURFACE_ID, refused_in_surface, surface_frame_of, SURFACE_KINDS_ON, surface_of_frame, surface_route_of, SURFACE_ROUTES, SURFACE_REFUSED_COMMANDS } from "../../src/background/surfaces.ts";
 import type { SurfaceRoute } from "../../src/background/surfaces.ts";
 import { LOCKED_PAGE_ROUTES, MODULE_TO_EXTENSION_KINDS, EXTENSION_TO_MODULE_KINDS, BROWSER_MODULE_PROTOCOL_VERSION as V, validate_message } from "../../src/shared/browser_module_protocol.ts";
 import type { ContentRequests } from "../../src/shared/messages/map.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import "../../src/background/command_modules.ts";
 
-test("no kind of surface is on", () => {
-  assert.deepEqual(SURFACE_KINDS_ON, []);
+test("the sidebar panel is the one kind of surface that is on", () => {
+  assert.deepEqual(SURFACE_KINDS_ON, ["sidebar"]);
+});
+
+const memory_rows = () => {
+  const data = new Map<string, unknown>();
+  return create_surface_rows({
+    get: async (key: string) => (data.has(key) ? { [key]: structuredClone(data.get(key)) } : {}),
+    set: async (items: Record<string, unknown>) => Object.entries(items).forEach(([key, value]) => data.set(key, structuredClone(value))),
+    remove: async (keys: string | string[]) => [keys].flat().forEach((key) => data.delete(key)),
+  } as never);
+};
+
+test("a document that chrome attached before the live one, or before one that left, never becomes the live one", async () => {
+  const rows = memory_rows();
+  const enter = (document_id: number) => rows.enter(42, { kind: "sidebar", document_id, window_id: 1 });
+  assert.equal((await enter(6)).ok, true);
+  assert.deepEqual(await enter(5), { ok: false, changed: false });
+  assert.equal(await rows.live_document_of(42), 6, "the live document stays");
+  await rows.leave(42, 6);
+  assert.equal((await enter(5)).ok, false, "a late call of an older document, once no document is live");
+  assert.equal((await enter(7)).ok, true);
+});
+
+test("40 panels that show one after the other, each with its word that it went, never use up the rows", async () => {
+  const rows = memory_rows();
+  for (let show = 1; show <= 40; show++) {
+    assert.equal((await rows.enter(show, { kind: "sidebar", document_id: show, window_id: 1 })).ok, true, String(show));
+    await rows.leave(show, show);
+  }
+});
+
+test("a panel runs insert mode as its own mode and copies the tab's address in the background, goes to the other split pane by the module, and every other command is as it is", () => {
+  assert.deepEqual(command_in_surface({ id: "mode.insert" }), { id: "mode.set", args: { mode: "insert" } });
+  for (const format of ["plain", "canonical", "markdown", "org", "short"]) assert.deepEqual(command_in_surface({ id: "copy.url", args: { format } }), { id: "copy.page", args: { format } });
+  assert.deepEqual(command_in_surface({ id: "tab.split_other" }), { id: "pane.focus", args: { region: "split" } });
+  for (const id of ["scroll.lines", "copy.links", "tab.next", "mode.set"]) assert.equal(command_in_surface({ id, args: { a: 1 } }), undefined);
 });
 
 test("a surface's frame id is below every frame of a tab and the command line panel's, and leads back to it", () => {
@@ -57,6 +92,10 @@ test("every command is one a surface may run or one it is refused", async () => 
   const refused = registry.list().filter((command) => refused_in_surface(command)).map((command) => command.id);
   assert.deepEqual(refused.sort(), [...SURFACE_REFUSED_COMMANDS].sort(), "each refused id is a real command");
   assert.deepEqual(registry.list().filter((command) => !refused_in_surface(command)).map((command) => command.id).sort(), [...COMMANDS_A_SURFACE_RUNS].sort());
+});
+
+test("a panel may not list the registers, which its add-on can read there, or start a tab range, which it does not end", () => {
+  for (const id of ["register.list", "tab.visual_enter"]) assert.equal(refused_in_surface(registry.get(id)!), true, id);
 });
 
 test("a snippet is refused, as it runs in the page of the tab", async () => {

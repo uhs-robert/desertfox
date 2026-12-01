@@ -496,7 +496,7 @@ test("a removal and a mark that run at once keep each other's tab", async () => 
 test("each snapshot part is written whole, rewritten on its own change, and removed when it fails its cap", async () => {
   const { rpc, data, config, settle } = setup();
   await rpc.sync();
-  for (const part of SNAPSHOT_PART_NAMES) assert.deepEqual(data.get(SNAPSHOT_PARTS[part].key), { v: V, value: config.parts[part] }, part);
+  for (const part of SNAPSHOT_PART_NAMES) assert.deepEqual(data.get(SNAPSHOT_PARTS[part].key), { v: V, value: config.parts[part], ...(part === "config" && { surfaces: ["sidebar"] }) }, part);
   config.parts.theme = { dark: { a: 1 }, light: {} };
   config.parts.keymap = { format_version: 1, modes: { a: 1 } };
   rpc.storage_changed({ [THEME_STORAGE_KEY]: {} }, "local");
@@ -507,7 +507,7 @@ test("each snapshot part is written whole, rewritten on its own change, and remo
   config.parts.config = undefined;
   await rpc.sync();
   assert.equal(data.has(SNAPSHOT_PARTS.keymap.key), false, "over its cap, the part is gone rather than stale");
-  assert.deepEqual(data.get(SNAPSHOT_PARTS.config.key), { v: V }, "nothing to serve is a snapshot with no value");
+  assert.deepEqual(data.get(SNAPSHOT_PARTS.config.key), { v: V, surfaces: ["sidebar"] }, "nothing to serve is a snapshot with no value");
   config.parts.theme = "not a theme";
   await rpc.sync();
   assert.equal(data.has(SNAPSHOT_PARTS.theme.key), false);
@@ -752,7 +752,7 @@ const surface_setup = (options: Parameters<typeof setup>[0] = {}) => {
 const refused = (answer: unknown) => typeof (answer as { error?: unknown } | undefined)?.error === "string" && (answer as { value?: unknown }).value === undefined;
 
 test("a surface call is refused with no kind on, and with its kind on it runs with a sender of the browser's facts alone", async () => {
-  const off = surface_setup({ surface_kinds_on: undefined });
+  const off = surface_setup({ surface_kinds_on: [] });
   await off.from_module([surface_call(READ)]);
   assert.deepEqual([off.seen, refused(off.last_answer())], [[], true]);
   assert.equal(off.data.has(SURFACES_KEY), false, "no row");
@@ -927,6 +927,43 @@ test("a surface that leaves while a push to it is being sent gets none", async (
   assert.deepEqual(pushes(), []);
 });
 
+test("a push that starts at any moment while chrome's word that the panel went is heard reaches no document that left", async () => {
+  for (let offset = 0; offset < 60; offset++) {
+    const { from_module, rpc, pushes, settle } = surface_setup();
+    await from_module([surface_call(READ)]);
+    const gone = rpc.handlers.page_gone({ tab_id: -1, document_id: 5, surface: 42 });
+    for (let turn = 0; turn < offset; turn++) await Promise.resolve();
+    const push = settled(rpc.send_to_surface(SURFACE_FRAME, { type: "ping" }));
+    await gone;
+    await settle();
+    assert.match(push.error ?? "pending", /went away/, `offset ${offset}`);
+    assert.deepEqual(pushes(), [], `offset ${offset}`);
+  }
+});
+
+test("a call of an older document of the panel is refused and leaves the live one in place", async () => {
+  const { from_module, rpc, seen, last_answer } = surface_setup();
+  await from_module([surface_call(READ, { document_id: 6 })]);
+  await from_module([surface_call(READ, { document_id: 5 })]);
+  assert.deepEqual([seen.length, refused(last_answer())], [1, true]);
+  assert.equal(await rpc.is_live_surface(SURFACE_FRAME), true);
+});
+
+test("40 shows of a panel are all served while chrome says that each one went, and a lost word leaves room once the sweep says it", async () => {
+  const { from_module, seen } = surface_setup();
+  for (let show = 1; show <= 40; show++) {
+    await from_module([surface_call(READ, { surface: show, document_id: show })]);
+    await from_module([surface_gone(show, show)]);
+  }
+  assert.equal(seen.length, 40);
+  const lost = surface_setup();
+  for (let show = 1; show <= 32; show++) await lost.from_module([surface_call(READ, { surface: show, document_id: show })]);
+  // The sweep at the next attach tells the ends that went unheard, before the new document can call.
+  await lost.from_module([1, 2, 3].map((show) => surface_gone(show, show)));
+  await lost.from_module([surface_call(READ, { surface: 33, document_id: 33 })]);
+  assert.equal(lost.seen.length, 33);
+});
+
 test("a late word about a document that another one replaced leaves a push being sent to the newer one alone, and ends the waits for its own document", async () => {
   const { from_module, rpc, pushes, settle, answer_push } = surface_setup();
   await from_module([surface_call(READ)]);
@@ -1049,7 +1086,7 @@ test("a type a surface may not use reaches no handler: it answers nothing, or a 
 });
 
 test("the config snapshot names the kinds that are on and no other part does, and with none on it says nothing", async () => {
-  const none = surface_setup({ surface_kinds_on: undefined });
+  const none = surface_setup({ surface_kinds_on: [] });
   await none.rpc.sync();
   for (const part of SNAPSHOT_PART_NAMES) assert.equal("surfaces" in (none.data.get(SNAPSHOT_PARTS[part].key) as object), false, part);
   const on = surface_setup();

@@ -139,7 +139,7 @@ export const SETTINGS_TABLE = {
   browser_module: { kind: "boolean", default: false },
   // Consent to run DesertFox's own page code inside locked pages through the browser module, and to put the keymap, the config status and the theme in `storage.session` for it (`src/background/browser_module_rpc.ts`). Needs `browser_module`.
   browser_module_pages: { kind: "boolean", default: true },
-  // Consent to run that page code in the tab pages of other add-ons too. Needs `browser_module` and `browser_module_pages`.
+  // Consent to run that page code in the tab pages and sidebar panels of other add-ons too. Needs `browser_module` and `browser_module_pages`.
   browser_module_addons: { kind: "boolean", default: true },
   completion_all_windows: { kind: "boolean", default: false },
   workspace_unload_minutes: { kind: "number", whole: true, min: 0, max: 10080, unit: "minutes", default: 60 },

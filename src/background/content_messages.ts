@@ -141,6 +141,7 @@ export const content_handlers = (deps: ContentDeps) => {
             ...(request.repeat === true && { repeat: true as const }),
             ...(in_surface || (request.from_hints === true && request.invocations.length === 1 && request.invocations[0]?.id === "open.url") ? { skip_repeat: true } : {}),
             ...(tab_id === undefined ? {} : { sender_tab_id: tab_id }),
+            ...(in_surface && sender.tab && { is_private: sender.tab.incognito, ...(sender.tab.windowId !== undefined && { window_id: sender.tab.windowId }) }),
             ...(frame_id === undefined ? {} : { frame_id }),
             // The panel's page is web-accessible, so `is_own_page` refuses it, and its record stands for the trust.
             ...(!deps.is_own_page(sender) && !from_recorded_panel && { from_page: true }),
@@ -188,6 +189,8 @@ export const content_handlers = (deps: ContentDeps) => {
         const tab = sender.tab;
         const page = tab?.url ? { url: tab.url, ...(tab.title ? { title: tab.title } : {}) } : undefined;
         const located = sender_at(sender, request.url);
+        // Another add-on reads what its panel shows, so the rows there are keys and labels alone: nothing stored, and nothing that depends on the tab.
+        if (is_surface_frame(sender.frameId)) return list_keys(browser.storage.local, (id) => registry.get(id), request, { addresses: rule_addresses_of(located) });
         return get_config().then((config) =>
           list_keys(browser.storage.local, (id) => registry.get(id), request, {
             availability: {
@@ -284,7 +287,7 @@ export const content_handlers = (deps: ContentDeps) => {
       from: "any",
       run: async (request, sender) => {
         // The page draws its own badge there, and the holds, the recording and the bar are the tab's.
-        if (is_surface_frame(sender.frameId)) return sender.url === undefined ? undefined : { address: sender.url };
+        if (is_surface_frame(sender.frameId)) return sender.url === undefined ? undefined : { address: sender.url, surface: true as const };
         const tab_id = sender.tab?.id;
         const address = sender.tab?.url;
         if (tab_id === undefined || address === undefined || !(await deps.is_locked_tab(tab_id))) return undefined;

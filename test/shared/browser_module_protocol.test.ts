@@ -298,6 +298,14 @@ test("a message over its own kind's limit is refused, and a kind with no limit k
   assert.ok(validate_message(page_call("m".repeat(MAX_KIND_BYTES - MESSAGE_ENVELOPE_BYTES)), MODULE_TO_EXTENSION_KINDS).ok);
 });
 
+test("the largest message of a panel fits with every fact chrome adds to it", () => {
+  const most = Number.MAX_SAFE_INTEGER;
+  const facts = { addon: 1, surface: most, surface_kind: 1, surface_private: 1, address: "moz-extension://aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/" };
+  const at = { v: V, id: "x".repeat(32), sent_at: most };
+  assert.ok(validate_message({ ...at, kind: "page_call", args: { tab_id: most, document_id: most, message: "m".repeat(MAX_KIND_BYTES - MESSAGE_ENVELOPE_BYTES), ...facts } }, MODULE_TO_EXTENSION_KINDS).ok);
+  assert.ok(validate_message({ ...at, kind: "page_gone", args: { tab_id: -1, document_id: most, surface: most } }, MODULE_TO_EXTENSION_KINDS).ok);
+});
+
 test("no kind passes the 64 KB ceiling, and a list makes room for its largest kind", () => {
   for (const kinds of [MODULE_TO_EXTENSION_KINDS, EXTENSION_TO_MODULE_KINDS]) {
     for (const row of Object.values(kinds)) assert.ok((row.max_bytes ?? 0) <= MAX_KIND_BYTES);

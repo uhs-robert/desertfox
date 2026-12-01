@@ -8,6 +8,7 @@ import type { SnapshotPart } from "../../src/shared/browser_module_protocol.ts";
 import { CONFIG_STATUS_STORAGE_KEY } from "../../src/shared/storage_watch.ts";
 import { THEME_STORAGE_KEY } from "../../src/shared/theme/apply.ts";
 import { keymap_snapshot_of, page_keymap_for } from "../../src/background/page_keymap.ts";
+import { page_keymap_of } from "../../src/shared/site/page_keymap_resolve.ts";
 import { compile_keymap } from "../../src/shared/keys/index.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY } from "../../src/shared/prefix_tree.ts";
 import type { CompiledKeymap } from "../../src/shared/prefix_tree.ts";
@@ -221,6 +222,37 @@ test("the shim's answer equals page_keymap_for for the same inputs", async () =>
 });
 
 // Without a keymap the page code would run with no keys. The shim stops it, as when the extension unloads, so the module's own keys stay in use.
+const COPY_KEYMAP = { normal: { j: { id: "a.j" }, yy: { id: "copy.url", args: { format: "plain" } }, yn: [{ id: "a.j" }, { id: "copy.url" }], yl: { id: "hint.run" } }, browser: {} };
+const copy_snapshot = snap(JSON.parse(JSON.stringify(keymap_snapshot_of(compile_keymap(COPY_KEYMAP as never, {} as never, resolve).compiled as CompiledKeymap))));
+const keymap_for = async (state: Record<string, unknown>, message: Record<string, unknown> = {}) => {
+  const shim = load({ keymap: copy_snapshot });
+  shim.state.answer = state_of(state);
+  return (await shim.browser.runtime.sendMessage({ type: "read_keymap", join: false, url: "", ...message })) as string;
+};
+
+test("in a panel the steps that copy the page's address go to the background, and every other step stays as it is", async () => {
+  const address = "moz-extension://aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/";
+  const of_tab = await keymap_for({ address });
+  const of_panel = await keymap_for({ address, surface: true });
+  const steps_of = (text: string) => {
+    const found: [string, string][] = [];
+    JSON.stringify(JSON.parse(text), (_key, value) => (value?.invocation && found.push([value.invocation.id, value.runs_in]), value));
+    return found;
+  };
+  assert.deepEqual(steps_of(of_tab).filter(([, runs_in]) => runs_in === "background"), []);
+  assert.deepEqual(steps_of(of_panel).filter(([, runs_in]) => runs_in === "background"), [["copy.url", "background"], ["copy.url", "background"]]);
+  assert.equal(of_panel.replaceAll('"background"', '"content"'), of_tab, "nothing else differs");
+});
+
+test("a tab page's keymap is byte for byte the one its page facts give, whatever the page says about a panel", async () => {
+  const address = "moz-extension://aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/vault.html";
+  const of_tab = await keymap_for({ address });
+  const expected = JSON.stringify(page_keymap_of(copy_snapshot.value as CompiledKeymap, [address]));
+  assert.equal(of_tab, expected);
+  for (const claim of [{ surface: true }, { state: { surface: true } }]) assert.equal(await keymap_for({ address }, claim), expected, "the page's own message");
+  for (const junk of [false, "true", 1, null]) assert.equal(await keymap_for({ address, surface: junk }), expected, String(junk));
+});
+
 test("a keymap snapshot that is missing, over its cap or of the wrong shape stops the page code and asks nothing", async () => {
   const wrong = JSON.parse(JSON.stringify(stored_keymap)) as Record<string, unknown>;
   const cases: unknown[] = [undefined, { v: V }, { v: V + 1, value: wrong }, snap("text"), snap([1]), snap(null), snap({ ...wrong, modes: 5 }), snap({ ...wrong, modes: [] }), snap({ ...wrong, format_version: (wrong.format_version as number) + 1 })];
