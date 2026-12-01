@@ -8,7 +8,7 @@ import { compile_keymap, create_matcher } from "../src/shared/keys/index.ts";
 import { merge_keymaps, default_layer_of } from "../src/background/keymap_merge.ts";
 import type { KeymapConfig } from "../src/shared/index.ts";
 
-const KEYMAP: KeymapConfig = { normal: { tgx: { id: "deep" }, ti: { id: "t.i" }, zi: { id: "zoom.in" }, zo: { id: "zoom.out" }, J: { id: "tab.next" }, i: { id: "mode.insert" }, "<Escape>": { id: "esc" } }, tab_visual: { d: { id: "tab.close" }, yy: { id: "tab.copy" }, "<Escape>": { id: "mode.escape" } }, mode_parents: { tab_visual: { parent: "normal", leave: true } } };
+const KEYMAP: KeymapConfig = { normal: { tgx: { id: "deep" }, ti: { id: "t.i" }, zi: { id: "zoom.in" }, zo: { id: "zoom.out" }, J: { id: "tab.next" }, i: { id: "mode.insert" }, "<Escape>": { id: "esc" } }, tab_visual: { j: { id: "range.extend" }, d: { id: "tab.close" }, yy: { id: "tab.copy" }, "<Escape>": { id: "mode.escape" } }, mode_parents: { tab_visual: { parent: "normal", leave: true } } };
 
 function make_hold_flow(on_leaf?: (id: string, state: ReturnType<typeof create_mode_state>) => void) {
   const state = create_mode_state();
@@ -166,4 +166,25 @@ test("in normal mode a key a group does not bind still runs as a first key", () 
   const { ran, type } = make_hold_flow();
   type("z", "J");
   assert.deepEqual(ran, ["tab.next"]);
+});
+
+test("in a tab range the auto-repeat of a pending first key or of a spent key does nothing, and a held motion or action key still repeats", () => {
+  const { state, ran, panels, flow, type } = make_hold_flow();
+  state.set_mode_("tab_visual");
+  type("y");
+  assert.deepEqual([flow.handle_token_("y", true), flow.handle_token_("y", true)], ["cancel", "cancel"]);
+  assert.deepEqual(panels.at(-1), { mode: "tab_visual", typed_: ["y"] }, "the repeat dropped the pending y");
+  type("d");
+  assert.deepEqual([flow.handle_token_("d", true), flow.handle_token_("d", true)], ["cancel", "cancel"]);
+  assert.deepEqual(ran, [], "the repeat of a spent d ran it");
+  type("y", "<Escape>");
+  flow.handle_token_("<Escape>", true);
+  assert.deepEqual(ran, [], "the repeat of Escape ended the range");
+  type("d");
+  assert.deepEqual(ran, ["tab.close"], "a fresh d is a first key again");
+  ran.length = 0;
+  type("j");
+  flow.handle_token_("j", true);
+  flow.handle_token_("j", true);
+  assert.deepEqual(ran, ["range.extend", "range.extend", "range.extend"], "a held j stopped moving");
 });

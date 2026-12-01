@@ -1933,6 +1933,23 @@ test("a key a range prefix does not bind is spent: gd sends nothing and the rang
   assert.deepEqual(env.runs().at(-1), { keys: "g a" });
 });
 
+test("in a range the auto-repeat of a spent key or of a pending first key does nothing, and a held j still moves", async () => {
+  const env = range_setup();
+  await env.start();
+  env.press("g");
+  for (let again = 0; again < 3; again++) env.press("g", { repeat: true });
+  assert.deepEqual(pending_of(env), { keys: ["g"], source: "range" }, "the repeat of g dropped or finished the prefix");
+  env.press("d");
+  for (let again = 0; again < 3; again++) assert.ok(env.press("d", { repeat: true }).prevented);
+  env.press("g");
+  env.press("Escape");
+  env.press("Escape", { repeat: true });
+  env.press("j");
+  for (let again = 0; again < 2; again++) env.press("j", { repeat: true });
+  await settle();
+  assert.deepEqual(env.runs(), [{ keys: "v" }, { keys: "j" }, { keys: "j" }, { keys: "j" }], "a held key ran, ended the range or stopped moving");
+});
+
 // The insert table's rows in a panel's text field, as in a field on a page. <C-r> has a row and the box still leaves it to Firefox.
 const INSERT_ROWS = [
   { key: "<C-r>", id: "register.paste" },
@@ -3272,6 +3289,39 @@ test("with marks a key after the first key of a two-key row that the row does no
   env.press("g");
   await settle();
   assert.deepEqual(env.kinds(), [], "gg started a range");
+});
+
+test("with marks the auto-repeat of a held first key or of a spent key does nothing, and a held d that was not spent still acts", async () => {
+  const written = range_state({ sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }], tab_range_keys: [...RANGE_KEYS.filter(({ keys }) => keys[0] !== "w"), { keys: ["w", "m"], kind: "act" }] });
+  const env = marks_setup({ written });
+  env.at("t1", "t3");
+  env.press("Space");
+  env.press("w");
+  env.press("w", { repeat: true });
+  assert.deepEqual(pending_of(env), { keys: ["w"], source: "range" }, "the repeat of w dropped the prefix");
+  env.press("d");
+  env.press("d", { repeat: true });
+  env.press("w");
+  env.press("Escape");
+  env.press("Escape", { repeat: true });
+  await settle();
+  assert.deepEqual([env.kinds(), env.removed, env.marked()], [[], [], ["t3"]], "a repeat acted on the marks");
+  env.press("d");
+  await settle();
+  assert.deepEqual(env.kinds(), ["tab_range.start", "tab_range.key"], "a fresh d does not act");
+});
+
+test("with marks gp and gr run as without marks and act on no marked tab", async () => {
+  const tree = { children: { g: { children: { p: "forward", r: "forward" } } } };
+  const written = range_state({ tree, sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }], tab_range_keys: [...RANGE_KEYS, { keys: ["r"], kind: "act" }] });
+  const env = marks_setup({ written });
+  const runs = () => (plain(env.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as { kind?: string; args?: unknown }[]).filter((message) => message.kind === "run").map((message) => message.args);
+  env.at("t1", "t3");
+  env.press("Space");
+  press_all(env.press, "gp");
+  press_all(env.press, "gr");
+  await settle();
+  assert.deepEqual([runs(), env.kinds()], [[{ keys: "g p", count: 0 }, { keys: "g r", count: 0 }], []], "gp or gr acted on the marks");
 });
 
 test("with marks a pair that normal mode binds runs as without marks: gt and 3gt reach the walk, and gd stays spent", async () => {

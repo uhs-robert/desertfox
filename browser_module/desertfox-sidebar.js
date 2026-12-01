@@ -1044,10 +1044,17 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
 
     // A tab key of the range table (d, yy, p) typed in the strip with marks and no range: the module starts a range at the active tab and sends the key behind the start, so the extension's action reads the marks. The first key of a two-key row waits in `record.mark_held`, or in the sidebar's own held key when both tables begin with it (g of gg and ga).
     // True when the key is taken.
-    function marks_key(win, record, place, token) {
+    function marks_key(win, record, place, token, event) {
       const held = record.mark_held;
       record.mark_held = undefined;
       if (place.kind !== "strip" || marks_route_missing || record.hint_held.length > 0) return false;
+      // The auto-repeat of a held first key keeps it pending, and the repeat of a spent key is spent again.
+      if (event.repeat && held !== undefined && token === held) {
+        record.mark_held = held;
+        return true;
+      }
+      if (event.repeat && token === record.mark_spent) return true;
+      if (!event.repeat) record.mark_spent = undefined;
       const marks = marked_tabs(win);
       // An extension with no mark row clears a selection at its range start, so the keys act on the marks only when it sends one.
       const start_keys = marks.length > 0 && core.sidebar_keys_for(win, MARK) ? core.sidebar_keys_for(win, VISUAL) : undefined;
@@ -1059,8 +1066,11 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const stray = pair?.kind !== "act" && (held !== undefined || (sidebar_first !== undefined && !core.sidebar_row(win, [sidebar_first, token]) && (fall_missing || tree_node_at(win, [sidebar_first, token]) === undefined)));
       if (stray) {
         drop_held(record);
+        record.mark_spent = token;
         return true;
       }
+      // A pair the walk's tree binds (gt, gp, gr) runs as without marks, so its second key does not act on the marks alone.
+      if (sidebar_first !== undefined && pair?.kind !== "act") return false;
       const keys = pair?.kind === "act" ? [first, token] : [token];
       const row = pair?.kind === "act" ? pair : core.tab_range_row(win, [token]);
       if (row?.kind === "act") {
@@ -1091,11 +1101,15 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         end_range(win, true);
         return false;
       }
+      // The auto-repeat of a held first key keeps it pending, and the repeat of a spent key is spent again. A held motion key (j) is neither.
+      if (event.repeat && (token === range.pending || token === range.spent)) return true;
+      if (!event.repeat) range.spent = undefined;
       const pending = range.pending;
       range.pending = undefined;
       const pair = pending === undefined ? undefined : core.tab_range_row(win, [pending, token]);
       // A key after a group's first key that the group does not bind is spent: it must not run alone on the range.
       if (pending !== undefined && !pair?.kind) {
+        range.spent = token;
         retell_pending(win);
         return true;
       }
@@ -1244,7 +1258,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         event.stopPropagation();
         return;
       }
-      if (marks_key(win, record, place, token)) {
+      if (marks_key(win, record, place, token, event)) {
         event.preventDefault();
         event.stopPropagation();
         return;

@@ -15,7 +15,7 @@ export type MatchResult =
 const MAX_COUNT_DIGITS = 6;
 
 // A range key that ran alone after a stray prefix key would act on tabs the user did not mean (`wd` closing them), so the range spends the stray key.
-const STRAY_KEY_SPENT_MODES: readonly string[] = ["tab_visual"];
+export const STRAY_KEY_SPENT_MODES: readonly string[] = ["tab_visual"];
 
 // Only the modes that move through the page have counts, and all of them but media and item have registers. In the others a digit or `"` is just a key. Media and item capture only their listed keys, so an unbound `"` reaches the page.
 export const COUNT_MODES: readonly string[] = ["normal", "caret", "visual", "visual_line", "media", "item", "item_visual"];
