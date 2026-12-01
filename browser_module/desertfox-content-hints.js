@@ -712,15 +712,16 @@
       owner.timer = setTimeout(() => on_gone_event({ type: "idle" }), IDLE_MS);
     }
 
-    // One read: its targets by id, and the rows and texts of them for chrome. `ids` keeps each element's id across the reads of a session.
+    // One read: its targets by id, and the rows and texts of them for chrome. `ids` keeps each element's id across the reads of a session. An element the page rewrote (another identity or address) is another target, so its old label does not name it.
     function read_of(found, { action, page, ids }) {
       const targets = new Map();
       const rows = [];
       const texts = [];
       let text_chars = 0;
       for (const target of found) {
-        if (!ids.has(target.element)) ids.set(target.element, next_id++);
-        const id = ids.get(target.element);
+        const known = ids.get(target.element);
+        const id = known?.identity === target.identity && known.address === target.address ? known.id : next_id++;
+        ids.set(target.element, { id, identity: target.identity, address: target.address });
         targets.set(id, target);
         const { shown } = target;
         rows.push([id, shown.left, shown.top, shown.width, shown.height, target.flags]);

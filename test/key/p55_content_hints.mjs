@@ -194,7 +194,10 @@ export async function run_cases(context) {
   });
 
   // Page code: puts a web link on the page, with no click handler of its own.
-  const add_link = (id, left) => in_selected_page(`(win) => { const a = win.document.createElement("a"); a.id = ${JSON.stringify(id)}; a.href = "/" + a.id; a.textContent = a.id; a.className = "at"; a.style.cssText = "left: ${left}px; top: 280px; background: white"; win.document.body.append(a); return true; }`);
+  const add_link = (id, left) => in_selected_page(`(win) => { ${link_code(id, left)} return true; }`);
+  // The page adds the link itself, so a slow call of the harness cannot come after the late read.
+  const add_link_soon = (id, left) => in_selected_page(`(win) => { win.setTimeout(() => { ${link_code(id, left)} }, 50); return true; }`);
+  const link_code = (id, left) => `const a = win.document.createElement("a"); a.id = ${JSON.stringify(id)}; a.href = "/" + a.id; a.textContent = a.id; a.className = "at"; a.style.cssText = "left: ${left}px; top: 280px; background: white"; win.document.body.append(a);`;
   const shown_read = async () => (await session_value(SESSION_KEY))?.read ?? 0;
 
   await tab_case("r on a restricted page labels a link that came after the labels, two quick r stay in step, and its pick copies it", async () => {
@@ -224,8 +227,8 @@ export async function run_cases(context) {
     await poll_until("the labels to show", async () => (await label_on("#first")) !== null && (await label_on("#next")) !== null, { timeout_ms: 5000 });
     await sleep(LABELS_SEEN_MS);
     const [first, next] = [await label_on("#first"), await label_on("#next")];
+    await add_link_soon("late", 440);
     await press_keys(...first.split(""));
-    await add_link("late", 440);
     await poll_until("the late read to label the new link", async () => (await label_on("#late")) !== null, { timeout_ms: 3000 });
     const late = await label_on("#late");
     expect((await label_on("#first")) === first && (await label_on("#next")) === next && late !== first && late !== next, `the late read moved labels: ${JSON.stringify({ first, next, now: [await label_on("#first"), await label_on("#next"), late] })}`);
