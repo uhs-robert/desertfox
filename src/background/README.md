@@ -103,8 +103,8 @@ The detail of the long entries moved to the "Background files" section of the `d
 - `complete_items.ts`: `complete_items` answers the command line page with the lists it asks for (bookmarks, windows, folders, sessions, registers, engines), and `tab_rows_action` its row keys.
 - `first_install.ts`: opens the help page at Quick Start when `runtime.onInstalled` gives reason `install`. Nothing else opens it.
 - `tab_discard.ts`: the one place that calls `tabs.discard`.
-- `workspaces.ts`: the pure side of workspaces: the name and number registry, the reconcile, switch, close and move plans, and the reorder rule.
-- `workspace_browser.ts`: the Firefox side of workspaces: `WorkspaceDeps`, one turn queue per window, the commands' steps, the move between windows and the events `main.ts` wires.
+- `workspaces.ts`: the pure side of workspaces: the name and number registry, the reconcile, switch, close, move and unload plans, and the reorder rule.
+- `workspace_browser.ts`: the Firefox side of workspaces: `WorkspaceDeps`, one turn queue per window, the commands' steps, window moves, the unload pass and the events `main.ts` wires.
 - `media_actions.ts`: the `media` command across frames.
 - `media_quality.ts`: the `media_quality` rule.
 - `quality_levels.ts`: the `quality` bundle seen from the background, and the injections of the probe and of the bundle into one frame.

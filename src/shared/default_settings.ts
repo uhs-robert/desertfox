@@ -47,6 +47,7 @@ export const DEFAULT_BROWSER_MODULE: Settings["browser_module"] = false;
 export const DEFAULT_BROWSER_MODULE_PAGES: Settings["browser_module_pages"] = true;
 export const DEFAULT_BROWSER_MODULE_ADDONS: Settings["browser_module_addons"] = true;
 export const DEFAULT_COMPLETION_ALL_WINDOWS: Settings["completion_all_windows"] = false;
+export const DEFAULT_WORKSPACE_UNLOAD_MINUTES: Settings["workspace_unload_minutes"] = 60;
 export const DEFAULT_ITEM_NAVIGATOR: Settings["item_navigator"] = "shipped";
 export const DEFAULT_ITEM_HOVER: Settings["item_hover"] = true;
 export const DEFAULT_ITEM_SELECT: Settings["item_select"] = "off";
@@ -123,6 +124,7 @@ export const DEFAULT_SETTINGS: Settings = {
   browser_module_pages: DEFAULT_BROWSER_MODULE_PAGES,
   browser_module_addons: DEFAULT_BROWSER_MODULE_ADDONS,
   completion_all_windows: DEFAULT_COMPLETION_ALL_WINDOWS,
+  workspace_unload_minutes: DEFAULT_WORKSPACE_UNLOAD_MINUTES,
   item_navigator: DEFAULT_ITEM_NAVIGATOR,
   item_hover: DEFAULT_ITEM_HOVER,
   item_select: DEFAULT_ITEM_SELECT,

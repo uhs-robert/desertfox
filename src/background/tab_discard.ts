@@ -6,7 +6,8 @@ import { counts_as_visible } from "./tab_visual.ts";
 // commands, the command line row key and, later, a sidebar selection. This file owns the rules.
 
 // `hidden` is optional so a caller with no workspaces need not fill it. Activating a hidden tab shows it in the wrong workspace.
-export type DiscardTab = { id: number; window_id: number; index: number; active: boolean; audible: boolean; discarded: boolean; hidden?: boolean };
+// Optional fields from `pinned` on: only an unload with `left_in_window` reads them.
+export type DiscardTab = { id: number; window_id: number; index: number; active: boolean; audible: boolean; discarded: boolean; hidden?: boolean; pinned?: boolean; sharing?: boolean; in_split?: boolean; loading?: boolean };
 
 export type DiscardDeps = {
   read_tab: (tab_id: number) => Promise<DiscardTab | undefined>;
@@ -27,8 +28,11 @@ export type SetUnloadedResult = { changed: number[]; skipped: Skip[] };
 export type SetUnloadedOptions = {
   // This tab may be unloaded though it is active: focus moves to another loaded tab first. Any other active tab is skipped.
   leave_active?: number;
+  // The tab is one of a workspace this window left, and nobody asked for the unload: it must still be hidden there with nothing the user would lose.
+  left_in_window?: number;
 };
 
+const STILL_LOADING = "still loading";
 const NO_LOADED_TAB = "no other loaded tab to switch to";
 
 // The alternate tab when it is loaded and visible, else the first such tab after the current one, else the first such tab before it.
@@ -84,9 +88,26 @@ export async function set_unloaded(deps: DiscardDeps, tab_ids: readonly number[]
 
 function unload_refusal(tab: DiscardTab, options: SetUnloadedOptions): string | undefined {
   if (tab.discarded) return "already unloaded";
+  // Before every reason that can end while the tab loads, because only this one asks for another try.
+  if (tab.loading && options.left_in_window !== undefined) return STILL_LOADING;
   if (tab.audible) return "audible";
   if (tab.active && tab.id !== options.leave_active) return "active in its window";
+  return options.left_in_window === undefined ? undefined : left_tab_refusal(tab, options.left_in_window);
+}
+
+function left_tab_refusal(tab: DiscardTab, window_id: number): string | undefined {
+  if (tab.window_id !== window_id) return "in another window";
+  if (!tab.hidden) return "shown";
+  if (tab.pinned) return "pinned";
+  if (tab.sharing) return "sharing";
+  if (tab.in_split) return "in a split view";
   return undefined;
+}
+
+// Unloads a tab of a workspace the window left, unless something keeps it loaded. "loading" asks for another try later.
+export async function unload_left_tab(deps: DiscardDeps, tab_id: number, window_id: number): Promise<"loading" | undefined> {
+  const { skipped } = await set_unloaded(deps, [tab_id], true, { left_in_window: window_id });
+  return skipped[0]?.reason === STILL_LOADING ? "loading" : undefined;
 }
 
 const load_refusal = (tab: DiscardTab) => (tab.discarded ? undefined : "already loaded");
@@ -103,7 +124,20 @@ export function describe_result(verb: "unloaded" | "loaded", result: SetUnloaded
 }
 
 function to_discard_tab(tab: browser.tabs.Tab): DiscardTab {
-  return { id: tab.id ?? -1, window_id: tab.windowId ?? -1, index: tab.index, active: tab.active, audible: tab.audible ?? false, discarded: tab.discarded ?? false, hidden: tab.hidden ?? false };
+  const { screen, camera, microphone } = tab.sharingState ?? {};
+  return {
+    id: tab.id ?? -1,
+    window_id: tab.windowId ?? -1,
+    index: tab.index,
+    active: tab.active,
+    audible: tab.audible ?? false,
+    discarded: tab.discarded ?? false,
+    hidden: tab.hidden ?? false,
+    pinned: tab.pinned,
+    sharing: Boolean(screen || camera || microphone),
+    in_split: (tab.splitViewId ?? -1) !== -1,
+    loading: tab.status === "loading",
+  };
 }
 
 export const browser_discard_deps: DiscardDeps = {

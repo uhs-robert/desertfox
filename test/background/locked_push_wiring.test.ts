@@ -39,6 +39,8 @@ async function locked_tab_env() {
   Object.assign(globalThis, { browser: new Proxy({}, { get: (_t, name) => (typeof name === "string" ? lookup(name) : undefined) }) });
   const real_set_timeout = globalThis.setTimeout;
   globalThis.setTimeout = ((...args: Parameters<typeof setTimeout>) => real_set_timeout(...args).unref()) as typeof setTimeout;
+  const real_set_interval = globalThis.setInterval;
+  globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => real_set_interval(...args).unref()) as typeof setInterval;
   await import("../../src/background/main.ts");
   const { send_to_tab } = await import("../../src/background/browser_deps.ts");
   const settle = async () => {

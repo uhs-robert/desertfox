@@ -487,6 +487,13 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     ]
   },
   {
+    "name": "workspace_unload_minutes",
+    "settable": true,
+    "is_toggle": false,
+    "expectation": "a whole number of minutes, from 0 to 10080",
+    "values": []
+  },
+  {
     "name": "item_navigator",
     "settable": true,
     "is_toggle": false,
