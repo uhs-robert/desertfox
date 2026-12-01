@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 export const areas = ["media", "keys", "hints"];
 
-// A site row in the shape of the shipped youtube row, on pages of this piece: `]` sends Ctrl+Right to the player box, and `/` leaves fullscreen only while the player is in it before it sends the key to the field. The shipped row matches www.youtube.com only.
+// A site row in the shape of the shipped youtube row, on pages of this piece: `]` sends Ctrl+Right to the player box, and `/` leaves fullscreen only while the page is in it before it sends the key to the field. The shipped row matches www.youtube.com only.
 const player_key = (key, key_code, extra = "") => `page.send_key --key=${key} --key_code=${key_code} ${extra} --target=#player`;
 const SITE_ROW = [
   "",
