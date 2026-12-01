@@ -1062,6 +1062,16 @@ test("<S-Escape> gives every key to the page until <S-Escape>, and the dropped i
   assert.equal(mode_of(first.browser), "insert");
 });
 
+test("with the E sidebar group in the tree, <S-Escape> still sets ignore mode and leaves it, and ignore mode passes E to the page", () => {
+  assert.ok(DEFAULT_TREE.children.E, "the E group is in the locked-page tree");
+  const { press, first } = started();
+  assert.equal(press("Escape", { shiftKey: true }).prevented, true);
+  assert.equal(mode_of(first.browser), "ignore");
+  assert.equal(press("E", { shiftKey: true }).prevented, false);
+  assert.equal(press("Escape", { shiftKey: true }).prevented, true);
+  assert.equal(mode_of(first.browser), null);
+});
+
 test("the hard-coded <S-Escape> still toggles ignore mode with a state that has no tree, and shows the attribute", () => {
   const { press, first, window } = started({ written: state({ tree: undefined }) });
   press("Escape", { shiftKey: true });

@@ -71,6 +71,13 @@ test("the table's root panel lists the first keys of the scope tree, as the page
   assert.deepEqual(which_key_table_of(table), table);
 });
 
+test("the root list keeps the E group and <S-Escape>, the only key that leaves ignore mode, with and without the optional tables", () => {
+  for (const table of [table_of()!, full_table()]) {
+    const listed = table.root!.rows.map((row) => row.keys);
+    assert.ok(listed.includes("E") && listed.includes("<S-Escape>"));
+  }
+});
+
 test("a panel over the row limit loses its last plain keys first, and groups only when they alone are too many", () => {
   const leaf = (keys: string) => ({ keys, more: false });
   const group = (keys: string) => ({ keys, more: true });
