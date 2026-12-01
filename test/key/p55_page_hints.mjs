@@ -341,6 +341,56 @@ export async function run_cases(context) {
     await expect_ended("F on about:preferences");
   });
 
+  // Page code: puts a web link on the page, above everything else, or takes it away again.
+  const add_link = (id, left) => in_selected_page(`(win) => { const a = win.document.createElement("a"); a.id = ${JSON.stringify(id)}; a.href = "https://reload.test/" + a.id; a.textContent = a.id; a.style.cssText = "position: fixed; top: 300px; left: ${left}px; z-index: 99999; background: white;"; win.document.body.append(a); return true; }`);
+  const label_at = (id) => chrome(label_on(`(doc) => doc.getElementById(${JSON.stringify(id)})`));
+  const shown_read = async () => (await session_value(SESSION_KEY))?.read ?? 0;
+
+  await tab_case("on about:preferences r labels a link that came after the labels, and its pick copies it", async () => {
+    await home("ph_reload");
+    await open_page("about:preferences", `(win) => win.document.readyState === "complete"`);
+    await add_link("early", 500);
+    await press_keys(";", "y", "l");
+    await poll_until("the labels to show", async () => (await label_at("early")) !== null, { timeout_ms: 5000 });
+    expect(/r: reload$/.test((await chrome(key_line)) ?? ""), `the key line does not offer the reload: ${await chrome(key_line)}`);
+    await add_link("late", 700);
+    await sleep(300);
+    expect((await label_at("late")) === null, "the late link got a label with no reload");
+    await press_keys("r");
+    await poll_until("r to label the late link", async () => (await label_at("late")) !== null, { timeout_ms: 3000 });
+    // Two quick r: the second waits out the gap, and the labels stay in step with the keys.
+    await add_link("later", 900);
+    await press_keys("r", "r");
+    await poll_until("the second r to label the later link", async () => (await label_at("later")) !== null && (await shown_read()) > 1, { timeout_ms: 3000 });
+    await sleep(LABELS_SEEN_MS + 300);
+    await press_keys(...(await label_at("later")).split(""));
+    await poll_until("the copy of the later link", async () => (await chrome(clipboard_text)) === "https://reload.test/later", { timeout_ms: 5000 });
+    await expect_ended("the pick after a reload");
+  });
+
+  await tab_case("after a rapid pick on about:preferences a link that comes a moment later gets a label, the others keep theirs, and Escape leaves no read behind", async () => {
+    await home("ph_late");
+    await open_page("about:preferences", `(win) => win.document.readyState === "complete"`);
+    await add_link("first", 500);
+    await add_link("second", 700);
+    await press_keys(";", "Y");
+    await poll_until("the labels to show", async () => (await label_at("second")) !== null, { timeout_ms: 5000 });
+    await sleep(LABELS_SEEN_MS);
+    const [first, second] = [await label_at("first"), await label_at("second")];
+    await press_keys(...first.split(""));
+    await add_link("late", 900);
+    await poll_until("the late read to label the new link", async () => (await label_at("late")) !== null, { timeout_ms: 3000 });
+    const late = await label_at("late");
+    expect((await label_at("first")) === first && (await label_at("second")) === second && late !== first && late !== second, `the late read moved labels: ${JSON.stringify({ first, second, now: [await label_at("first"), await label_at("second"), late] })}`);
+    await sleep(LABELS_SEEN_MS);
+    await press_keys(...late.split(""));
+    await poll_until("the copy of both links", async () => (await chrome(clipboard_text)) === "https://reload.test/first\nhttps://reload.test/late", { timeout_ms: 5000 });
+    await press_keys("-k", "Escape");
+    await expect_ended("Escape in a rapid session");
+    await sleep(400);
+    expect((await chrome(page_layers)) === 0, "a late read drew after the session ended");
+  });
+
   await tab_case("on about:firefoxview a row's options button fires the row's secondary action, and its dismiss button waits for Enter and then closes the open tab", async () => {
     await home("ph_fxview");
     const target_url = "data:text/html,<title>df_fxview_target</title>df_fxview_target";
@@ -519,7 +569,7 @@ export async function run_cases(context) {
       await press_keys(...copy_label.split(""));
       await poll_until("the copy", async () => (await chrome(clipboard_text)) === href, { timeout_ms: 5000 });
       // The register write follows the clipboard and the toast follows it. The case waits for the write, so nothing of the copy runs on into the next case's key probe.
-      await poll_until("the unnamed register", async () => (await in_background(`browser.storage.local.get(null).then((all) => Object.entries(all).some(([key, value]) => key.startsWith("desertfox_register_") && JSON.stringify(value).includes(${JSON.stringify(href)})))`)) === true, { timeout_ms: 5000 });
+      await poll_until("the unnamed register", async () => (await in_background(`browser.storage.session.get("desertfox_unnamed_register").then((all) => JSON.stringify(Object.values(all)).includes(${JSON.stringify(href)}))`)) === true, { timeout_ms: 5000 });
       await expect_ended(";yl on about:addons");
     });
   }
@@ -528,7 +578,7 @@ export async function run_cases(context) {
     await home("ph_text");
     await open_page("about:preferences", `(win) => win.document.readyState === "complete"`);
     await start_hints("f", "about:preferences");
-    expect((await chrome(key_line)) === "/: type text \u00b7 Tab: turn labels", `the key line reads ${await chrome(key_line)}`);
+    expect((await chrome(key_line)) === "/: type text \u00b7 Tab: turn labels \u00b7 r: reload", `the key line reads ${await chrome(key_line)}`);
     await press_keys("/");
     await poll_until("the typed text box", async () => (await chrome(query_box)) === "text: ", { timeout_ms: 3000 });
     await press_keys("s");

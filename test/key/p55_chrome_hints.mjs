@@ -170,6 +170,25 @@ export async function run_cases(context) {
     await expect_no_layer("Enter in text mode");
   });
 
+  await run_case("r in ;c labels a toolbar button that came after the labels, and a pick of it clicks it", async () => {
+    await home("ch_reload");
+    const remove = () => chrome(`(async () => ${W}.document.getElementById("desertfox-key-test-late")?.remove())()`);
+    on_teardown(remove);
+    await start_hints(";c");
+    await chrome(`(async () => { const d = ${W}.document; const late = d.createXULElement("toolbarbutton"); late.id = "desertfox-key-test-late"; late.className = "toolbarbutton-1 chromeclass-toolbar-additional"; late.setAttribute("label", "late"); late.addEventListener("click", () => (Services.desertfox_key_test_late = true)); Services.desertfox_key_test_late = false; d.getElementById("nav-bar-customization-target").prepend(late); })()`);
+    const label = async () => chrome(`(async () => {
+      const w = ${W};
+      const at = w.document.getElementById("desertfox-key-test-late").getBoundingClientRect();
+      for (const host of w.document.querySelectorAll(".desertfox-chrome-hints")) for (const node of host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint")) { const box = node.getBoundingClientRect(); if (Math.abs(box.left - at.left) + Math.abs(box.top - at.top) <= 3) return node.textContent; }
+      return null;
+    })()`);
+    await press_keys("r");
+    await poll_until("r to label the new button", async () => (await session_value(SESSION_KEY))?.read === 1 && (await label()) !== null, { timeout_ms: 3000 });
+    await press_keys(...(await label()).split(""));
+    await poll_until("the pick to click the new button", () => chrome(`(async () => Services.desertfox_key_test_late === true)()`), { timeout_ms: 3000 });
+    await expect_no_layer("a pick after r");
+  });
+
   await run_case("a label picks: reload, a tab, a bookmarks folder and a menu bar menu", async () => {
     await home("ch_pick");
     const reloads = () => chrome(`(async () => ${W}.gBrowser.selectedBrowser.innerWindowID)()`);

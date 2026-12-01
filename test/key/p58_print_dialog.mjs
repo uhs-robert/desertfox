@@ -143,6 +143,12 @@ export async function run_cases(context) {
       expect(await dialog_open(), `${typed}: Escape closed the dialog`);
 
       await pick(`${typed}: the pick of the printer drop-down`, (await start(`${typed} again`, keys)).picker, "printer-picker");
+      await start(`${typed} before a reload`, keys);
+      await press_keys("r");
+      await poll_until(`${typed}: r to read the dialog again`, async () => (await steps.session_value("desertfox_chrome_hints"))?.read === 1, { timeout_ms: 3000 });
+      await sleep(450);
+      await pick(`${typed}: the pick of the printer drop-down after r`, (await read_labels()).picker, "printer-picker");
+
       await pick(`${typed}: the pick of the preview`, (await start(`${typed} in the settings`, keys)).preview, "preview");
     }
     expect(await dialog_open(), "a pick closed the dialog");

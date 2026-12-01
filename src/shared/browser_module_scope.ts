@@ -16,8 +16,8 @@ import type { CompiledKeymap, LeafStep, TreeBranch, TreeLeaf, TreeNode } from ".
 
 // Background commands that still make no sense with no DesertFox page: a mode needs a page to hold it, and `frame.exit` a frame to leave.
 const DENIED_IDS: readonly string[] = ["media.act", "frame.exit"];
-// `sidebar.` and `popup.` commands run only in the module, in the sidebar and in Firefox's menus, and refuse in the extension.
-const DENIED_GROUPS: readonly string[] = ["mode.", "sidebar.", "popup."];
+// `sidebar.`, `popup.` and `devtools.` commands run only in the module, in the sidebar, in Firefox's menus and in DevTools, and refuse in the extension.
+const DENIED_GROUPS: readonly string[] = ["mode.", "sidebar.", "popup.", "devtools."];
 
 export function runs_on_locked_pages(command: Pick<CommandDef, "id" | "runs_in" | "needs">): boolean {
   if (command.runs_in !== "background" || command.needs?.includes("content")) return false;

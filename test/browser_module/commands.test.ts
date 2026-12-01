@@ -1777,6 +1777,20 @@ test("the core's copy of the keymap mode validator drops every bad popup table t
   assert.ok(rows(), "a good table");
 });
 
+test("the core hands out the devtools rows beside the popup rows, and a bad devtools table leaves the popup rows", () => {
+  const popup = [{ keys: ["j"], op: "down" }];
+  const { firefox, core, window: fake } = started();
+  const win = vm.runInContext("globalThis", fake.win.context!);
+  const rows = (mode: string) => plain((core as unknown as { keymap_mode_rows(win: unknown, mode: string): unknown }).keymap_mode_rows(win, mode) ?? null);
+  const good = [{ keys: ["g", "g"], op: "first" }, { keys: ["/"], op: "search_focus" }];
+  firefox.write_state(state({ keymap_modes: { popup, devtools: [...good, { keys: ["x"], op: "activate" }] } }));
+  assert.deepEqual([rows("popup"), rows("devtools")], [popup, good]);
+  for (const bad of BAD_POPUP_TABLES) {
+    firefox.write_state(state({ keymap_modes: { popup, devtools: bad } }));
+    assert.deepEqual([rows("popup"), rows("devtools")], [popup, null], JSON.stringify(bad));
+  }
+});
+
 test("a mode walk whose pending keys another source took starts again, so g then a page key then g is no gg", () => {
   const { core, window: fake, type } = started({ written: state({ keymap_modes: { popup: [{ keys: ["g", "g"], op: "first" }, { keys: ["j"], op: "down" }] } }) });
   const win = vm.runInContext("globalThis", fake.win.context!);

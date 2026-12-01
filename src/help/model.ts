@@ -249,6 +249,7 @@ const GROUP_TITLES: Record<string, string> = {
   config: "Reload settings",
   copy: "Copy",
   debug: "Debugging",
+  devtools: "DevTools",
   engine: "Search engines",
   find: "Find on the page",
   frame: "Frames",

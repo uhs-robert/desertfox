@@ -1,5 +1,5 @@
 // The registers: named places that hold text or a recorded list of invocations. The background owns them and every tab reaches them by message, so no page keeps a copy that could
-// go stale. A normal window keeps its registers in `storage.local`. A private window keeps its own in `storage.session`, apart from the normal ones, and loses them with its last window.
+// go stale. A normal window keeps its registers in `storage.local`, except the unnamed one: that keeps only in `storage.session`, under a key of its own, so the last yank is gone after a restart. A private window keeps its own in `storage.session`, apart from the normal ones, and loses them with its last window.
 // Text from a page of another add-on reaches no register on disk. A normal window keeps it in `storage.session`, where it hides the register's value on disk until Firefox closes. It never fills the unnamed register.
 
 import { RuntimeRefusal } from "../shared/command.ts";
@@ -8,7 +8,7 @@ import type { BoundInvocation } from "../shared/invocation.ts";
 import type { Outcome, RegisterItem, RegisterRead, RegisterRequest, RegisterWrite, RegisterYank } from "../shared/messages/content.ts";
 import { BLACK_HOLE_REGISTER, CLIPBOARD_REGISTER, register_kind, SEARCH_DIRECTION_REGISTER, SEARCH_QUERY_REGISTER, storage_name, UNNAMED_REFUSES_ADDON_TEXT, UNNAMED_REGISTER } from "../shared/register_names.ts";
 import { create_write_queue } from "./store_turns.ts";
-import { REGISTER_MEMORY_STORAGE_PREFIX, REGISTER_PRIVATE_STORAGE_PREFIX, REGISTER_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
+import { REGISTER_MEMORY_STORAGE_PREFIX, REGISTER_PRIVATE_STORAGE_PREFIX, REGISTER_STORAGE_PREFIX, UNNAMED_REGISTER_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import { refused_as, warn_and_go } from "../shared/swallow.ts";
 import { text_origin_of } from "./text_origin.ts";
 import type { TextOrigin } from "./text_origin.ts";
@@ -56,13 +56,22 @@ export function create_register_store(deps: RegisterStoreDeps) {
   }
   const values_in_memory = (names: readonly string[]) => values_in(deps.session(), REGISTER_MEMORY_STORAGE_PREFIX, names);
 
+  // The unnamed register of a normal window: one key in `storage.session`, with no disk layer to hide and no add-on text.
+  async function unnamed_value(): Promise<string | undefined> {
+    const value: unknown = (await deps.session().get(UNNAMED_REGISTER_STORAGE_KEY))[UNNAMED_REGISTER_STORAGE_KEY];
+    return typeof value === "string" ? value : undefined;
+  }
+
   // `hides_disk`: the value is in memory because it came from another add-on's page.
   async function stored_values(names: readonly string[], is_private: boolean): Promise<Map<string, { value: RegisterValue; hides_disk: boolean }>> {
     if (is_private) return new Map([...(await values_in(deps.session(), REGISTER_PRIVATE_STORAGE_PREFIX, names))].map(([name, value]) => [name, { value, hides_disk: false }]));
     // Memory first, not at once: a write from a web page sets the disk and then drops the value in memory, so the reverse order could miss both.
-    const in_memory = await values_in_memory(names);
-    const on_disk = await values_in(deps.local(), REGISTER_STORAGE_PREFIX, names);
+    const overlaid = names.filter((name) => name !== UNNAMED_REGISTER);
+    const in_memory = await values_in_memory(overlaid);
+    const on_disk = await values_in(deps.local(), REGISTER_STORAGE_PREFIX, overlaid);
+    const unnamed = names.includes(UNNAMED_REGISTER) ? await unnamed_value() : undefined;
     return new Map(names.flatMap((name) => {
+      if (name === UNNAMED_REGISTER) return unnamed === undefined ? [] : [[name, { value: unnamed, hides_disk: false }] as const];
       const value = in_memory.get(name) ?? on_disk.get(name);
       return value === undefined ? [] : [[name, { value, hides_disk: in_memory.has(name) }] as const];
     }));
@@ -112,6 +121,7 @@ export function create_register_store(deps: RegisterStoreDeps) {
     }
     const register = storage_name(name);
     if (is_private) return deps.session().set({ [REGISTER_PRIVATE_STORAGE_PREFIX + register]: kept });
+    if (kind === "unnamed") return deps.session().set({ [UNNAMED_REGISTER_STORAGE_KEY]: kept });
     const held_in_memory = (await values_in_memory([name])).has(name);
     // What an append joins stays where it was, so a web page's text that joins another add-on's goes to memory with it.
     if (from_addon || (kind === "append" && held_in_memory)) return deps.session().set({ [REGISTER_MEMORY_STORAGE_PREFIX + register]: kept });
@@ -139,6 +149,8 @@ export function create_register_store(deps: RegisterStoreDeps) {
     write: (name: string, value: RegisterValue, origin: TextOrigin) => in_turn(() => write_now(name, value, origin)),
     yank: (name: string, text: string, origin: TextOrigin) => in_turn(() => yank_now(name, text, origin)),
     items,
+    // Removes the unnamed register's old value on disk, kept by versions that wrote it there. Safe to repeat, and it never touches the value in memory.
+    drop_unnamed_from_disk: () => deps.local().remove(REGISTER_STORAGE_PREFIX + storage_name(UNNAMED_REGISTER)),
     // Drops every private register unless a private window is open. The window check runs in the queue, so a write from a window that just opened is never deleted.
     clear_private_without_window: (has_private_window: () => Promise<boolean>) =>
       in_turn(async () => {

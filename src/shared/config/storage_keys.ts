@@ -117,6 +117,9 @@ export const REPEAT_PRIVATE_STORAGE_KEY = "desertfox_last_repeat_private";
 // Prefix of one `storage.local` key per register, holding its value (text or a list of invocations). Only `register_store.ts` reads and writes it. A private window never reaches it.
 export const REGISTER_STORAGE_PREFIX = "desertfox_register_";
 
+// The unnamed register of the normal windows, in `storage.session`: the last yank, with no copy on disk. An add-on's page never fills it. Only `register_store.ts` reads and writes it. A private window never reaches it.
+export const UNNAMED_REGISTER_STORAGE_KEY = "desertfox_unnamed_register";
+
 // Prefix of one `storage.session` key per register that holds text from another add-on's page. The value hides the one on disk until Firefox closes. Only `register_store.ts` reads and writes it. A private window never reaches it.
 export const REGISTER_MEMORY_STORAGE_PREFIX = "desertfox_memory_register_";
 

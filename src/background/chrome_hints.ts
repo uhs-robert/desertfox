@@ -6,7 +6,7 @@ import { CHROME_HINT_MAX_PARTS, CHROME_HINT_PART_BYTES, CHROME_HINT_TEXT_CHARS, 
 import type { ModuleArgs } from "../shared/browser_module_protocol.ts";
 import type { PageHintChoice } from "../shared/browser_module_scope.ts";
 import { CHROME_HINTS_STORAGE_KEY } from "../shared/config/storage_keys.ts";
-import { make_labels } from "../shared/hints/labels.ts";
+import { keep_labels, make_labels } from "../shared/hints/labels.ts";
 import { create_picker } from "../shared/hints/pick.ts";
 import { keep_chain } from "../shared/swallow.ts";
 
@@ -48,6 +48,23 @@ export type ChromeHintSession = {
   tokens: string[];
   // The `hint_key_line` setting at the first draw.
   key_line?: true;
+  // `r` is free for the reload and the module runs it. The module still decides whether this session has one.
+  reloads?: true;
+  // The read of the targets that the labels are of, and the newest read that came, also one dropped. The start's read is 0.
+  read?: number;
+  last_read?: number;
+  // The read the last `r` asked for, until it comes or another key does. It alone labels anew, as on a page. Any other read keeps the label of each target that stays.
+  asked_read?: number;
+  // `asked_read` of an earlier `r` too, so no two ask for the same number.
+  last_asked?: number;
+  // The parts of a read that has not come whole yet.
+  incoming?: { read: number; parts: number; targets: Record<string, TargetRow[]> };
+  // What showed before the last read, until a key says the module shows that read. A key typed at the old labels, or after a lost draw, brings them back.
+  before?: { read: number; labels: LabelRow[]; tokens: string[]; texts?: TextRow[]; texts_read?: number; shown_labels?: string[] };
+  // Every label of the reads since the start or the last `r`, for `keep_labels`.
+  shown_labels?: string[];
+  // The read the whole `texts` are of.
+  texts_read?: number;
   // The last key handled and the last draw sent.
   seq: number;
   gen: number;
@@ -67,6 +84,8 @@ export type ChromeHintDeps = {
   new_session: () => number;
   // The action of the hint key the module matched on one of Firefox's own pages, from the stored keymap. `rapid_toggle` says the module runs the `rt` feature, so Space can turn rapid on or off.
   page_action: (keys: string) => Promise<PageHintChoice & { rapid_toggle?: true }>;
+  // Whether the module reads the targets of a session again (`hint_reload`).
+  module_reloads: () => Promise<boolean>;
   // The `hint_key_line` setting.
   key_line: () => Promise<boolean>;
   // Reads the addresses a copy pick of the session kept in the module, then copies them as a page's links are copied: the clipboard and the register.
@@ -84,7 +103,7 @@ const STALE_START = "The hint key is stale";
 // The module's refusal of a read of picks it no longer holds.
 const NOTHING_PICKED = "Nothing was picked";
 
-const kind_of = (session: ChromeHintSession, verb: "draw" | "pick" | "clear"): string => `${session.surface === "devtools" ? "devtools_hints" : "chrome_hints"}.${verb}`;
+const kind_of = (session: ChromeHintSession, verb: "draw" | "pick" | "clear" | "reload"): string => `${session.surface === "devtools" ? "devtools_hints" : "chrome_hints"}.${verb}`;
 
 const is_whole = (value: unknown): value is number => Number.isSafeInteger(value);
 // A start token as the module writes it in a reply's text: a whole number above zero, in at most 10 digits.
@@ -131,7 +150,8 @@ export function label_parts(rows: readonly LabelRow[]): LabelRow[][] {
 // What the module shows: the labels that still match, and in text mode the typed text and the id Enter picks.
 export type HintView = { typed: string; ids: number[]; query?: string; active?: number };
 // `rapid_toggle`: the user typed Space in label mode, and `view` is the draw as it stands.
-export type KeyStep = { view: HintView; tokens: string[] } | { pick: number } | { rapid_toggle: true; view: HintView } | undefined;
+// `reload`: the user typed `r` with nothing typed, where no label starts with it.
+export type KeyStep = { view: HintView; tokens: string[] } | { pick: number } | { rapid_toggle: true; view: HintView } | { reload: true } | undefined;
 
 // The keys the picker takes besides one character. Tab turns labels on a page, which the module does, so only text mode reads it here. Space in label mode is the rapid toggle.
 const PICKER_TOKENS = new Set(["<Tab>", "<S-Tab>", "<Enter>", "<Space>", "<Backspace>"]);
@@ -156,9 +176,9 @@ export function key_step(labels: readonly LabelRow[], texts: readonly (string | 
   const picker = create_picker(labels.map(([, label]) => label), () => texts);
   const id_of = (index: number): number => labels[index]![0];
   let before: HintView = { typed: "", ids: labels.map(([id]) => id) };
-  const view_after = (kept: string): HintView | number | "rapid" | undefined => {
+  const view_after = (kept: string): HintView | number | "rapid" | "reload" | undefined => {
     const outcome = picker.on_token_(kept);
-    if (outcome.kind === "rapid") return "rapid";
+    if (outcome.kind === "rapid" || outcome.kind === "reload") return outcome.kind;
     if (outcome.kind !== "handled") return undefined;
     if (outcome.picked !== undefined) return id_of(outcome.picked);
     const ids = outcome.still_possible_.map(id_of);
@@ -170,6 +190,7 @@ export function key_step(labels: readonly LabelRow[], texts: readonly (string | 
   }
   if (token === "/" && !picker.in_text_mode_() && !texts.some((text) => text !== undefined)) return undefined;
   const after = view_after(token);
+  if (after === "reload") return { reload: true };
   if (after === "rapid") return { rapid_toggle: true, view: before };
   if (typeof after === "number") return { pick: after };
   if (after === undefined || JSON.stringify(after) === JSON.stringify(before)) return undefined;
@@ -186,6 +207,25 @@ function kept_after(tokens: readonly string[], token: string, matches: number): 
   const forward = [...tokens.slice(before_turns.length), token].reduce((sum, turn) => sum + (turn === "<Tab>" ? 1 : -1), 0);
   const net = ((forward % matches) + matches) % matches;
   return [...before_turns, ...(net <= matches / 2 ? Array<string>(net).fill("<Tab>") : Array<string>(matches - net).fill("<S-Tab>"))];
+}
+
+// The module names the read it shows with each key (0 when left out). False when that is neither the read the labels are of nor the one before it, so the key cannot be read.
+function follow_shown_read(session: ChromeHintSession, shown: unknown): boolean {
+  const read = is_whole(shown) ? shown : 0;
+  const { before } = session;
+  delete session.before;
+  if (read === (session.read ?? 0)) return true;
+  if (read !== before?.read) return false;
+  session.read = before.read;
+  session.labels = before.labels;
+  session.tokens = before.tokens;
+  delete session.texts;
+  delete session.texts_read;
+  delete session.shown_labels;
+  if (before.texts) session.texts = before.texts;
+  if (before.texts_read !== undefined) session.texts_read = before.texts_read;
+  if (before.shown_labels) session.shown_labels = before.shown_labels;
+  return true;
 }
 
 // The texts by label, once every part came. A target with no text is undefined, which text mode skips.
@@ -213,7 +253,7 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
   async function send_draw(session: ChromeHintSession, view: HintView): Promise<void> {
     const by_id = new Map(session.labels!);
     const parts = label_parts(view.ids.map((id) => [id, by_id.get(id)!]));
-    const text_fields = { ...(view.query !== undefined && { query: view.query }), ...(view.active !== undefined && { active: view.active }), ...(session.key_line && { key_line: 1 }), ...(session.rapid_toggle && { rapid: session.rapid ? 1 : 0 }) };
+    const text_fields = { ...(view.query !== undefined && { query: view.query }), ...(view.active !== undefined && { active: view.active }), ...(session.key_line && { key_line: 1 }), ...(session.rapid_toggle && { rapid: session.rapid ? 1 : 0 }), ...(session.read && { read: session.read }), ...(session.reloads && { reload: 1 }) };
     for (const [part, rows] of parts.entries()) await deps.push(kind_of(session, "draw"), { session: session.session, gen: session.gen, part, parts: parts.length, typed: view.typed, labels: JSON.stringify(rows), ...text_fields });
   }
 
@@ -283,20 +323,69 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
     return begin(fields, (session, colors) => deps.call("page_hints.collect", { session, start, action: chosen.action, colors, ...extra }));
   }
 
+  // Tells the user why a start the module asked for did not open, and throws, so the reply tells the module too.
+  async function refuse(result: { ok: true } | { ok: false; error: string }): Promise<void> {
+    if (result.ok || result.error === STALE_START) return;
+    await deps.notify(undefined, result.error);
+    throw new Error(result.error);
+  }
+
+  async function reload(session: ChromeHintSession): Promise<void> {
+    const result = await deps.call(kind_of(session, "reload"), { session: session.session, read: session.asked_read! });
+    if (!result.ok) await deps.notify(session.window_id, result.error);
+  }
+
+  // A part of a read after the start's. A whole read draws at once, with labels for the targets that came. A read the session no longer waits for is dropped whole.
+  async function take_read(session: ChromeHintSession, read: unknown, rows: TargetRow[], part: number, parts: number): Promise<void> {
+    if (!is_whole(read) || read <= (session.last_read ?? 0) || (session.incoming && session.incoming.read > read)) return;
+    const incoming = session.incoming?.read === read ? session.incoming : { read, parts, targets: {} as Record<string, TargetRow[]> };
+    if (incoming.parts !== parts) return;
+    incoming.targets[String(part)] = rows;
+    session.incoming = incoming;
+    const all = Array.from({ length: parts }, (_, index) => incoming.targets[String(index)]);
+    if (all.some((each) => each === undefined)) return void (await write(session));
+    delete session.incoming;
+    session.last_read = read;
+    const asked = session.asked_read === read;
+    const ordered = reading_order(all.flat() as TargetRow[]);
+    const wanted = asked || (session.asked_read === undefined && !session.tokens?.length);
+    if (!wanted || ordered.length === 0) return void (await write(session));
+    delete session.asked_read;
+    const ids = ordered.map(([id]) => id);
+    const letters = await deps.letters();
+    const shown = asked ? [] : (session.shown_labels ?? session.labels!.map(([, label]) => label));
+    const labels = asked ? make_labels(ids.length, letters) : keep_labels(new Map(session.labels), ids, letters, shown);
+    session.before = { read: session.read ?? 0, labels: session.labels!, tokens: session.tokens, ...(session.texts && { texts: session.texts }), ...(session.texts_read !== undefined && { texts_read: session.texts_read }), ...(session.shown_labels && { shown_labels: session.shown_labels }) };
+    session.shown_labels = [...new Set([...shown, ...labels])];
+    session.labels = ids.map((id, index) => [id, labels[index]!]);
+    session.read = read;
+    session.tokens = [];
+    // The texts of the read come after its targets. Until then the targets that stay keep theirs.
+    delete session.text_parts;
+    delete session.texts_in;
+    if (letters.includes("r")) delete session.reloads;
+    session.gen++;
+    await write(session);
+    await send_draw(session, { typed: "", ids });
+  }
+
   const handlers = {
     // Once every part is in, the labels go out. A part that never comes leaves the session without labels, and the module ends it.
     "chrome_hints.targets": (args: ModuleArgs): Promise<void> =>
       in_turn(async () => {
         const session = await current(args.session);
         const rows = typeof args.targets === "string" ? target_rows(args.targets) : undefined;
-        if (!session || session.labels || !rows || !is_part_of(args.part, args.parts)) return;
+        if (!session || !rows || !is_part_of(args.part, args.parts)) return;
+        if (session.labels && args.read !== undefined) return take_read(session, args.read, rows, args.part as number, args.parts as number);
+        if (session.labels || args.read !== undefined) return;
         if (session.parts !== undefined && session.parts !== args.parts) return;
         session.parts = args.parts as number;
         session.targets[String(args.part)] = rows;
         const all = Array.from({ length: session.parts }, (_, part) => session.targets[String(part)]);
         if (all.some((part) => part === undefined)) return void (await write(session));
         const ordered = reading_order(all.flat() as TargetRow[]);
-        const labels = make_labels(ordered.length, await deps.letters());
+        const letters = await deps.letters();
+        const labels = make_labels(ordered.length, letters);
         session.labels = ordered.map(([id], index) => [id, labels[index]!]);
         session.targets = {};
         session.gen = 1;
@@ -307,6 +396,7 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
           return;
         }
         if (await deps.key_line()) session.key_line = true;
+        if (session.surface === undefined && !letters.includes("r") && (await deps.module_reloads())) session.reloads = true;
         await write(session);
         await send_draw(session, { typed: "", ids: session.labels.map(([id]) => id) });
       }),
@@ -315,7 +405,7 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
       in_turn(async () => {
         const session = await current(args.session);
         const rows = typeof args.texts === "string" ? text_rows(args.texts) : undefined;
-        if (!session || session.texts || !rows || !is_part_of(args.part, args.parts) || (args.parts as number) > MAX_CHROME_HINT_TEXT_PARTS) return;
+        if (!session || !rows || (args.read ?? 0) !== (session.read ?? 0) || (session.texts && (session.texts_read ?? 0) === (session.read ?? 0)) || !is_part_of(args.part, args.parts) || (args.parts as number) > MAX_CHROME_HINT_TEXT_PARTS) return;
         if (session.text_parts !== undefined && session.text_parts !== args.parts) return;
         session.text_parts = args.parts as number;
         const texts_in = { ...session.texts_in, [String(args.part)]: rows };
@@ -323,6 +413,7 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
         if (all.some((part) => part === undefined)) session.texts_in = texts_in;
         else {
           session.texts = all.flat() as TextRow[];
+          if (session.read) session.texts_read = session.read;
           delete session.texts_in;
         }
         await write(session);
@@ -332,10 +423,25 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
         const session = await current(args.session);
         if (!session?.labels || !is_whole(args.seq) || (args.seq as number) <= session.seq) return;
         session.seq = args.seq as number;
+        delete session.asked_read;
+        delete session.incoming;
+        if (!follow_shown_read(session, args.read)) {
+          // No later key could be read either, and the session would hold the window's keys.
+          await drop();
+          await deps.push(kind_of(session, "clear"), { session: session.session });
+          return;
+        }
         const token = token_of_key(args);
         // A session stored by a build before hint mode keys has no `tokens`.
         const step = token === undefined ? undefined : key_step(session.labels, texts_by_label(session), session.tokens ?? [], token);
         if (step === undefined) return void (await write(session));
+        if ("reload" in step) {
+          if (session.reloads) session.asked_read = session.last_asked = Math.max(session.last_read ?? 0, session.last_asked ?? 0) + 1;
+          await write(session);
+          // Not awaited in the turn, as a pick: the read's targets must not wait for this reply.
+          if (session.reloads) void reload(session);
+          return;
+        }
         if ("rapid_toggle" in step) {
           // Space does nothing where the action has no rapid form or the module cannot follow, as on a session of the DevTools or of the chrome hints.
           if (!session.rapid_toggle) return void (await write(session));
@@ -375,7 +481,7 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
       if (!is_whole(args.start)) return;
       const start = args.start;
       const result = await begin({}, (session, colors) => deps.call("chrome_hints.collect_here", { session, start, colors }));
-      if (!result.ok && result.error !== STALE_START) await deps.notify(undefined, result.error);
+      await refuse(result);
     },
     // The module heard a hint key on one of Firefox's own pages. As with `want`, its token goes back as it came, with the action of the key's binding.
     // A refusal throws, so the reply tells the module to end its start at once and give the keys back.
@@ -390,15 +496,14 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
         await deps.notify(undefined, chosen.problem);
         throw new Error(chosen.problem);
       }
-      const result = await start_page_session(start, chosen, asked_at);
-      if (!result.ok && result.error !== STALE_START) await deps.notify(undefined, result.error);
+      await refuse(await start_page_session(start, chosen, asked_at));
     },
     // The module heard the hint key in DevTools. As with `want`, its token goes back as it came.
     "devtools_hints.ask": async (args: ModuleArgs): Promise<void> => {
       if (!is_whole(args.ask)) return;
       const ask = args.ask;
       const result = await begin({ surface: "devtools" }, (session, colors) => deps.call("devtools_hints.collect", { session, ask, colors }));
-      if (!result.ok && result.error !== STALE_START) await deps.notify(undefined, result.error);
+      await refuse(result);
     },
   };
 

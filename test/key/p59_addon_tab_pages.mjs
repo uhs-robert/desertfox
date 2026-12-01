@@ -120,6 +120,7 @@ export async function run_cases(context) {
   // What the disk holds of registers and typed lines.
   const stored_text = () =>
     context.in_background(`(async () => JSON.stringify(Object.entries(await browser.storage.local.get(null)).filter(([key]) => key.startsWith("desertfox_register_") || key === "desertfox_cmdline_history")))()`);
+  const unnamed_register = async () => (await session_value("desertfox_unnamed_register")) ?? undefined;
   const memory_register = async (name) => (await session_value(`desertfox_memory_register_${name}`)) ?? undefined;
   // What a content script of the web page in the active tab reads.
   const register_on_page = (name) => context.in_active_tab(`browser.runtime.sendMessage({ type: "register_read", name: ${JSON.stringify(name)} })`);
@@ -182,7 +183,7 @@ export async function run_cases(context) {
   }
 
   await run_case("also on a page with a password field, each copy writes the clipboard, a named register holds its text in memory until a web page fills it, and the disk keeps its own text", async () => {
-    await set_register('"', "kept unnamed");
+    await context.in_background(`(async () => browser.storage.session.set({ desertfox_unnamed_register: "kept unnamed" }))()`);
     await set_register("a", "kept named");
     await open_password_page("at_store_copies");
     for (const keys of [["y", "L"], ["y", "l"]]) await copies(keys.join(""), "https://example.org/entry", () => press_keys(...keys));
@@ -197,7 +198,7 @@ export async function run_cases(context) {
       await poll_until(`register ${register} to hold the text in memory`, async () => (await memory_register("a")) === held, { timeout_ms: 5000 });
     }
     const stored = await stored_text();
-    expect(stored.includes("kept unnamed") && stored.includes("kept named") && !/made-up|example\.org\/entry|First|moz-extension:/.test(stored), `the registers on disk: ${stored}`);
+    expect(stored.includes("kept named") && !stored.includes("kept unnamed") && (await unnamed_register()) === "kept unnamed" && !/made-up|example\.org\/entry|First|moz-extension:/.test(stored), `the registers on disk: ${stored}`);
     await close_selected_tab();
     await home("at_store_read");
     await poll_until("a web page to read the text in memory", async () => (await register_on_page("a")) === ENTRY_LINE, { timeout_ms: 5000 });
@@ -205,6 +206,8 @@ export async function run_cases(context) {
     await press_keys('"', "a", "y", "y");
     await poll_until("a web page's yank to replace the text in memory", async () => (await memory_register("a")) === undefined && (await register_on_page("a")).includes("at_store_read"), { timeout_ms: 5000 });
     expect((await stored_text()).includes("at_store_read"), "the web page's yank is not on disk");
+    await poll_until("the web page's yank to fill the unnamed register in memory", async () => ((await unnamed_register()) ?? "").includes("at_store_read"), { timeout_ms: 5000 });
+    expect(!(await stored_text()).includes("desertfox_register_\\\""), "the unnamed register is on disk");
   });
 
   await run_case("a macro with a step on the add-on's page goes whole to memory and a web page reads it, and one of a web page alone goes to disk", async () => {
@@ -368,11 +371,15 @@ export async function run_cases(context) {
   await run_case("a restart of DesertFox drops the text in memory, and the disk's own text is back", async () => {
     await home("at_restart");
     await set_register("r", "kept r");
+    await set_register('"', "old yank on disk");
     await context.in_background(`(async () => browser.storage.session.set({ desertfox_memory_register_r: "entry" }))()`);
     expect((await register_on_page("r")) === "entry", "the text in memory does not win");
     await context.in_background(`(async () => browser.storage.local.remove("desertfox_reinject_report"))()`);
     await run_line(":debug.restart");
     await context.wait_reinject_report();
     await poll_until("a web page to read the disk's text", async () => (await register_on_page("r").catch(() => "")) === "kept r", { timeout_ms: 8000 });
+    expect(!(await stored_text()).includes("old yank on disk"), "the start did not remove the old yank from the disk");
+    const after = await register_on_page('"');
+    expect(after == null, `the old yank is still read: ${JSON.stringify(after)}`);
   });
 }
