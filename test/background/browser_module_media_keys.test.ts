@@ -8,7 +8,7 @@ import { create_browser_module } from "../../src/background/browser_module.ts";
 import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS } from "../../src/shared/browser_module_protocol.ts";
 import type { ModuleState, ScopeNode } from "../../src/shared/browser_module_protocol.ts";
 import { locked_page_command_ids, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
-import { media_keys_of } from "../../src/shared/browser_module_protocol.ts";
+import { MAX_MEDIA_PASS_KEYS, media_keys_of } from "../../src/shared/browser_module_protocol.ts";
 import type { MediaKeys } from "../../src/shared/browser_module_protocol.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
 import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
@@ -27,9 +27,9 @@ const compiled = (keymap: Record<string, unknown> = {}): CompiledKeymap =>
 const tree_of = (keymap: CompiledKeymap) => scope_tree_of(keymap, new Set([...locked_page_command_ids(registry.list()), "hint"]), real_check);
 const pairs = (keys: MediaKeys | undefined) => (keys?.rows ?? []).map((row) => `${row.keys.join(" ")}=${row.action}${row.value ? `:${row.value}` : ""}`);
 
-const DEFAULT_ROWS = ["$=seek:end", "%=seek:percent", ",=frame:down", ".=frame:up", "0=seek:reset", "<=speed:down", "<C-[>=leave", "<Escape>=leave", "<Space>=play_pause", "==speed:reset", ">=speed:up", "F=fullscreen", "H=skip:previous", "L=skip:next", "[ v=skip:previous", "] v=skip:next", "a P=pip", "a S=speed:down", "a V=volume:down", "a f=fullscreen", "a h=seek:down", "a l=seek:up", "a p=play_pause", "a r=speed:reset", "a s=speed:up", "a v=volume:up", "c=captions", "h=seek:down", "j=volume:down", "k=volume:up", "l=seek:up", "m=mute", "p=pip", "q=quality", "r=loop"];
+const DEFAULT_ROWS = ["$=seek:end", "%=seek:percent", ",=frame:down", ".=frame:up", "0=seek:reset", "<=speed:down", "<C-[>=leave", "<Escape>=leave", "<Space>=play_pause", "==speed:reset", ">=speed:up", "F=fullscreen", "H=skip:previous", "L=skip:next", "c=captions", "h=seek:down", "j=volume:down", "k=volume:up", "l=seek:up", "m=mute", "p=pip", "q=quality", "r=loop"];
 
-test("the default keymap gives the media mode its own keys and the inherited media keys, and leaves the hints and the line to the walk", () => {
+test("the default keymap gives the media mode its own keys and leaves the hints and the line to the walk as full paths", () => {
   const keymap = compiled();
   const keys = media_rows_of(keymap, tree_of(keymap), real_check)!;
   assert.deepEqual(pairs(keys), DEFAULT_ROWS);
@@ -38,8 +38,7 @@ test("the default keymap gives the media mode its own keys and the inherited med
   // `i` (the info line) goes only to a module with media_info, and reaches the page otherwise.
   assert.ok(!pairs(keys).includes("i=info"));
   assert.deepEqual(pairs(media_rows_of(keymap, tree_of(keymap), real_check, false, true)), [...DEFAULT_ROWS, "i=info"].sort());
-  assert.deepEqual(keys.pass, [":", ";", "A", "f", "W h", "s h", "t M"], "the groups of the hints and the line, and the exact paths sh, tM and Wh");
-  assert.ok(!keys.pass.includes("W c") && !keys.pass.includes("W") && !keys.pass.includes("t"), "Wc and the rest of the t and W groups stay the page's");
+  assert.deepEqual(keys.pass, [":", "; M", "; m", "; y m", "A", "f"], "full paths, so the rest of the ; group stays the page's");
   assert.deepEqual(media_keys_of(keys), keys);
 });
 
@@ -134,4 +133,30 @@ test("a module without media_which_key gets no which_key row, so ? stays the pag
   await say_hello([HELLO_FEATURE_BITS.hint_media, HELLO_FEATURE_BITS.hint_media_mode, HELLO_FEATURE_BITS.media_which_key]);
   assert.ok(pairs(state().media_keys).includes("?=which_key"));
   assert.ok(state().which_key?.media);
+});
+
+const pass_of = (keymap: CompiledKeymap) => media_rows_of(keymap, tree_of(keymap), real_check)?.pass;
+
+test("the pass paths follow a remap of a listed key, up to the eight keys of a sequence", () => {
+  assert.deepEqual(pass_of(compiled({ normal: { f: null, fab: { id: "hint.run" } } })), [":", "; M", "; m", "; y m", "A", "f a b"]);
+  const longest = "fabcdegh";
+  assert.deepEqual(pass_of(compiled({ normal: { f: null, [longest]: { id: "hint.run" } } })), [":", "; M", "; m", "; y m", "A", [...longest].join(" ")]);
+  // The tree holds no longer sequence, so the walk runs none.
+  const past = compiled({ normal: { f: null, [`${longest}i`]: { id: "hint.run" } } });
+  assert.deepEqual(pass_of(past), [":", "; M", "; m", "; y m", "A"]);
+});
+
+test("a listed key the user unbinds, or rebinds to a key of the mode's own, is no pass path", () => {
+  assert.deepEqual(pass_of(compiled({ normal: { ";m": null, A: null } })), [":", "; M", "; y m", "f"]);
+  assert.deepEqual(pass_of(compiled({ media: { f: null, "A": { id: "media.act", args: { action: "loop" } } } })), [":", "; M", "; m", "; y m"]);
+  const rebound = compiled({ normal: { f: { id: "media.act", args: { action: "mute" } } } });
+  assert.deepEqual(pass_of(rebound), [":", "; M", "; m", "; y m", "A"]);
+  assert.ok(pairs(media_rows_of(rebound, tree_of(rebound), real_check)).includes("f=mute"), "a media action is a row");
+});
+
+test("more pass paths than the field holds refuse the whole table, so none is cut silently", () => {
+  const hints = (count: number) => Object.fromEntries([..."abcdefghijklmnop"].slice(0, count).map((key) => [`f${key}`, { id: "hint.run" }]));
+  // The five other paths of the default keymap take the rest of the field.
+  assert.equal(pass_of(compiled({ normal: { f: null, ...hints(MAX_MEDIA_PASS_KEYS - 5) } }))?.length, MAX_MEDIA_PASS_KEYS);
+  assert.equal(pass_of(compiled({ normal: { f: null, ...hints(MAX_MEDIA_PASS_KEYS - 4) } })), undefined);
 });

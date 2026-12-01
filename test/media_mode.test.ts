@@ -72,30 +72,56 @@ function compiled() {
   return with_resolved_modes(compiled);
 }
 
-test("media mode holds the media keys and, of normal mode, f, : and the hint group minus its normal-only keys", () => {
+test("media mode holds the media keys and, of normal mode, f, :, A and the hints ;M, ;m and ;ym", () => {
   const media = compiled().modes.media!;
   for (const key of ["F", "h", "l", "0", "$", "%", "H", "L", "j", "k", "<", ">", "=", "m", "<Space>", "p", "q", "r", "i", "<Escape>", "f", ":", ";", "?"]) assert.ok(media.children[key], key);
   const normal = compiled().modes.normal!;
   const shared = Object.keys(media.children).filter((key) => normal.children[key] && JSON.stringify(normal.children[key]) === JSON.stringify(media.children[key]));
   assert.deepEqual(shared.sort(), [":", "<A-?>", "<C-[>", "<Escape>", "A", "f"].sort());
-  // `;fF`, `;fe` and `;c` serve normal mode, so media mode unbinds them and the rest of the `;` group matches.
-  const group = (mode: typeof media) => (mode.children[";"] as { children: Record<string, unknown> }).children;
-  const without_normal_only = (children: Record<string, unknown>) => Object.keys(children).filter((key) => key !== "f" && key !== "c");
-  assert.deepEqual(without_normal_only(group(media)), without_normal_only(group(normal)));
-  const focus_keys = (mode: typeof media) => Object.keys((group(mode).f as { children: Record<string, unknown> }).children);
-  assert.deepEqual(focus_keys(normal).filter((key) => !focus_keys(media).includes(key)).sort(), ["F", "e"]);
-  // `t` is a prefix here now (`tM` comes from normal mode), so it no longer goes to the page.
-  for (const key of ["g", "d", "x", "/", "o", "<C-v>", "G", "n"]) assert.equal(media.children[key], undefined, key);
-  assert.deepEqual(Object.keys((media.children["t"] as { children: object }).children), ["M"], "of the t group only tM, which opens the line");
+  for (const key of ["a", "s", "t", "W", "[", "]", "g", "d", "x", "/", "o", "<C-v>", "G", "n"]) assert.equal(media.children[key], undefined, key);
 });
 
-test("the media mode keeps the hint group with its modifiers, and starts at ;M", () => {
-  const group = compiled().modes.media!.children[";"];
-  assert.equal(group?.kind, "branch");
-  const keys = Object.keys((group as { children: object }).children);
-  for (const key of ["M", "m", "l", "B", "x"]) assert.ok(keys.includes(key), key);
-  const enter = (group as { children: Record<string, { kind: string; steps: { invocation: { args: Record<string, unknown> } }[] }> }).children.M!;
+test("the media mode's hint group holds ;M, ;m and ;ym alone, and ;M starts the mode", () => {
+  const group = compiled().modes.media!.children[";"] as { children: Record<string, { kind: string; children?: object; steps: { invocation: { args: Record<string, unknown> } }[] }> };
+  assert.deepEqual(Object.keys(group.children).sort(), ["M", "m", "y"]);
+  assert.deepEqual(Object.keys(group.children.y!.children!), ["m"]);
+  const enter = group.children.M!;
   assert.deepEqual([enter.steps[0]!.invocation.args.action, enter.steps[0]!.invocation.args.filter], ["enter_media", "media"]);
+});
+
+const media_with = (keymap: Record<string, unknown>) => {
+  const { compiled, warnings } = compile_config({ config: { ...empty_config(), keymap: keymap as never }, default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: { search_engines: ["site"], containers: [] } });
+  assert.deepEqual(warnings, []);
+  return with_resolved_modes(compiled).modes.media!;
+};
+const steps_at = (node: unknown, keys: string[]) => keys.reduce<{ children?: Record<string, unknown>; steps?: { invocation: { id: string; args?: Record<string, unknown> } }[] } | undefined>((at, key) => at?.children?.[key] as never, node as never)?.steps?.map(({ invocation }) => [invocation.id, invocation.args?.["action"]]);
+
+test("a user's normal key outside the media mode's list does not arrive, and one on the list does with what is under it", () => {
+  const media = media_with({ normal: { Q: { id: "media.act", args: { action: "mute" } }, ";z": { id: "hint.run" }, f: null, fa: { id: "hint.run", args: { action: "hover" } }, ";m": { id: "media.act", args: { action: "loop" } } } });
+  assert.equal(media.children["Q"], undefined);
+  assert.equal(steps_at(media, [";", "z"]), undefined);
+  assert.deepEqual(steps_at(media, ["f", "a"]), [["hint.run", "hover"]]);
+  assert.deepEqual(steps_at(media, [";", "m"]), [["media.act", "loop"]]);
+  const without = media_with({ normal: { f: null, ";m": null } });
+  assert.equal(without.children["f"], undefined);
+  assert.equal(steps_at(without, [";", "m"]), undefined);
+});
+
+test("a user key in [media] works whatever the list says, wins over a listed key, and an empty one blocks a listed key or group", () => {
+  const media = media_with({ media: { t: { id: "media.act", args: { action: "mute" } }, A: { id: "media.act", args: { action: "loop" } }, ap: { id: "media.act", args: { action: "pip" } }, f: null, ";y": null } });
+  assert.equal(media_with({ media: { ";": null } }).children[";"], undefined);
+  assert.deepEqual(steps_at(media, ["t"]), [["media.act", "mute"]]);
+  assert.deepEqual(steps_at(media, ["A"]), [["media.act", "loop"]]);
+  assert.deepEqual(steps_at(media, ["a", "p"]), [["media.act", "pip"]]);
+  assert.equal(media.children["f"], undefined);
+  assert.deepEqual(Object.keys((media.children[";"] as unknown as { children: object }).children).sort(), ["M", "m"]);
+});
+
+test("a key list entry that is no key sequence is skipped with a warning", () => {
+  const { compiled, warnings } = compile_config({ config: empty_config(), default_keymap: { ...DEFAULT_KEYMAP, mode_parents: { media: { parent: "normal", only: ["f", "; M"] } } }, get_command: (id) => registry.get(id), enum_sources: { search_engines: ["site"], containers: [] } });
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]!, /^media: takes no "; M" from normal: /);
+  assert.deepEqual(compiled.mode_parents?.media?.only, [["f"]]);
 });
 
 test("every media key runs a command that allows the media mode", () => {

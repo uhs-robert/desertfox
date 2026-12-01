@@ -52,6 +52,7 @@ function make(options: { windows?: WindowInfo[]; tabs?: TabInfo[]; fail?: Set<st
     ...create_last_tab({
       tabs_of: async (window_id) => tabs.filter((tab) => tab.windowId === window_id).map((tab) => ({ id: tab.id!, active: tab.active === true, hidden: tab.hidden === true, pinned: tab.pinned === true })),
       show_another: async (window_id, closing) => (step(`show_another ${window_id} for ${closing.join(",")}`), true),
+      close_ended: async () => undefined,
     }),
     capture: async (id, capture_options) => (step(`capture ${id} ${JSON.stringify(capture_options)}`), "data:image/jpeg;base64,/9j/"),
     after: (run, delay_ms) => void timers.push({ run, delay_ms }),
@@ -213,7 +214,7 @@ test("the browser's close verb runs the last tab rule", async (t) => {
   const tabs = [{ id: 10, windowId: 7, active: true, hidden: false, pinned: false, incognito: false }, { id: 11, windowId: 7, active: false, hidden: true, pinned: false, incognito: false }, { id: 12, windowId: 8, active: true, hidden: false, pinned: false, incognito: false }];
   globals.browser = {
     windows: { get: async (id: number) => ({ id, type: "normal", incognito: false }) },
-    tabs: { get: async (id: number) => tabs.find((tab) => tab.id === id), query: async ({ windowId }: { windowId: number }) => tabs.filter((tab) => tab.windowId === windowId), remove: async (id: number) => void calls.push(`remove ${id}`) },
+    tabs: { get: async (id: number) => tabs.find((tab) => tab.id === id), query: async ({ windowId }: { windowId: number }) => tabs.filter((tab) => tab.windowId === windowId), remove: async (id: number) => void (calls.push(`remove ${id}`), tabs.splice(tabs.findIndex((tab) => tab.id === id), 1)) },
   };
   browser_workspaces.show_another = async (window_id) => (calls.push(`show another in ${window_id}`), true);
   assert.deepEqual(await browser_tab_switch().handle("close", { tab_id: 10 }), { ok: true });

@@ -411,13 +411,13 @@ release_commit_push:
 # Folder of the stamped release files, kept between the recipes of one release so publish uploads the bytes the build hashed.
 export RELEASE_ASSETS_DIR := env("RELEASE_ASSETS_DIR", "release-assets")
 
-# Stamp the hosts with the given version and hash them into RELEASE_ASSETS_DIR (tools/release_stamp.mjs). The extension build copies host_sha256.json into dist/, so the signed build carries the hashes.
+# Stamp the hosts with the given version, write the module tar, and hash both into RELEASE_ASSETS_DIR (tools/release_stamp.mjs). The extension build copies host_sha256.json into dist/, so the signed build carries the hashes.
 [private]
 release_stamp version:
     # Callers pass the version from src/manifest.json, not package.json: npm refuses x.y.z.N, so a beta lives in the manifest only and package.json keeps the last stable version. A script, not recipe code, so BUILD.md can give a reviewer the same step without just.
     node tools/release_stamp.mjs {{quote(version)}}
 
-# Create the GitHub release v<version> from the files release_stamp wrote: the stamped hosts, the command line, their checksums, the install script and the signed xpi as desertfox-<version>.xpi, so a release build installs the host of its own version and a beta can update through updates.json. The xpi is the given file, and a missing one fails unless RELEASE_DRY_RUN=1. With no xpi argument the release carries the hosts only, for a listed version whose xpi AMO signs later (add it with `gh release upload`). With a notes file the release body is that file, and an empty or missing file fails. Without one the body is a one-line note, for the beta workflow and the listed submit. A four-number version (x.y.z.N) is a prerelease. The tag targets HEAD, so push it first (release does). RELEASE_DRY_RUN=1 prints the gh command and creates nothing, and accepts a missing xpi.
+# Create the GitHub release v<version> from the files release_stamp wrote: the stamped hosts, the command line, their checksums, the install script, the browser module as desertfox-module.tar and the signed xpi as desertfox-<version>.xpi, so a release build installs the host of its own version and a beta can update through updates.json. The xpi is the given file, and a missing one fails unless RELEASE_DRY_RUN=1. With no xpi argument the release carries the hosts and the module only, for a listed version whose xpi AMO signs later (add it with `gh release upload`). With a notes file the release body is that file, and an empty or missing file fails. Without one the body is a one-line note, for the beta workflow and the listed submit. A four-number version (x.y.z.N) is a prerelease. The tag targets HEAD, so push it first (release does). RELEASE_DRY_RUN=1 prints the gh command and creates nothing, and accepts a missing xpi.
 [private]
 release_publish version xpi="" notes_file="":
     #!/usr/bin/env bash
@@ -452,13 +452,17 @@ release_publish version xpi="" notes_file="":
         echo "release_publish: $assets/install.sh does not match install_sh in host_sha256.json, which the signed build carries. Run 'just release_stamp' on the commit that was signed." >&2
         exit 1
     fi
+    if [ "$(jq -r .module_tar "$assets/host_sha256.json")" != "$(sha256sum "$assets/desertfox-module.tar" | cut -d ' ' -f 1)" ]; then
+        echo "release_publish: $assets/desertfox-module.tar does not match module_tar in host_sha256.json, which the signed build carries. Run 'just release_stamp' on the commit that was signed." >&2
+        exit 1
+    fi
     xpi_args=()
     if [ -f "$xpi" ]; then
         # The release asset name is the file name, and updates.json links to exactly this one.
         if [ "$(realpath "$xpi")" != "$(realpath -m "$xpi_asset")" ]; then cp -f "$xpi" "$xpi_asset"; fi
         xpi_args=("$xpi_asset")
     elif [ -z "$xpi" ]; then
-        echo "no xpi given: the release carries the hosts only."
+        echo "no xpi given: the release carries the hosts and the module only."
     elif [ "${RELEASE_DRY_RUN:-}" = "1" ]; then
         echo "dry run: $xpi does not exist, so $xpi_asset is not written."
         xpi_args=("$xpi_asset")
@@ -466,7 +470,7 @@ release_publish version xpi="" notes_file="":
         echo "release_publish: the xpi $xpi does not exist. Run 'just sign' first." >&2
         exit 1
     fi
-    gh_command=(gh release create "v$version" "$assets/desertfox-host" "$assets/desertfox-host.sha256" "$assets/desertfox-bridge" "$assets/desertfox-bridge.sha256" "$assets/desertfox" "$assets/desertfox.sha256" "$assets/install.sh" "${xpi_args[@]}" --target "$(git rev-parse HEAD)" --title "v$version")
+    gh_command=(gh release create "v$version" "$assets/desertfox-host" "$assets/desertfox-host.sha256" "$assets/desertfox-bridge" "$assets/desertfox-bridge.sha256" "$assets/desertfox" "$assets/desertfox.sha256" "$assets/install.sh" "$assets/desertfox-module.tar" "${xpi_args[@]}" --target "$(git rev-parse HEAD)" --title "v$version")
     # Only `just release` passes a notes file. The beta workflow and the listed submit keep the one-line note, because their releases have no hand-written notes.
     if [ -n "$notes_file" ]; then
         gh_command+=(--notes-file "$notes_file")
@@ -498,7 +502,7 @@ release_notes_file:
 release_notes_reset version:
     node tools/release_notes.mjs reset "$(just release_notes_file)" "$RELEASE_ASSETS_DIR/release-notes-{{version}}.source.md"
 
-# Release the next stable version (x.y.z) to the AMO listing: bump the patch version, stamp and hash the hosts, commit and push the bump, create the GitHub release with the hosts only and the notes of RELEASE.md as its body, then submit the same build to the listed channel with the notes converted to plain text (tools/amo_notes.mjs) and the source archive (release_submit_listed). It signs nothing unlisted and installs nothing: Mozilla reviews the listed version for days, and you install it from AMO after approval. Add the approved xpi to the release with `gh release upload` (amo/README.md). The matching beta comes after the release PR merges: the nightly builds it because main changed, or run `just beta` for it at once. Fills the AMO key from rbw when either variable is empty. Needs a clean release branch and the release text under "# Next release" in RELEASE.md of the main checkout (git-ignored, see tools/release_notes.mjs), which must be non-empty and convertible before anything else runs. RELEASE.md is reset after the listed submit succeeds, not after the publish, so a failed submit keeps the text for the recovery: `just sign_listed` (it takes the notes kept in RELEASE_ASSETS_DIR), then `just release_notes_reset <version>`. RELEASE_DRY_RUN=1 rehearses it: it still bumps the version and commits the bump locally (undo with `git reset --hard HEAD~1`), and it builds and lints, but it pushes nothing, creates no GitHub release, submits nothing to AMO, needs no AMO key and leaves RELEASE.md alone.
+# Release the next stable version (x.y.z) to the AMO listing: bump the patch version, stamp the hosts, write the module tar, hash both into host_sha256.json, commit and push the bump, create the GitHub release with the hosts, the module tar and the notes of RELEASE.md as its body, then submit the same build to the listed channel with the notes converted to plain text (tools/amo_notes.mjs) and the source archive (release_submit_listed). It signs nothing unlisted and installs nothing: Mozilla reviews the listed version for days, and you install it from AMO after approval. Add the approved xpi to the release with `gh release upload` (amo/README.md). The matching beta comes after the release PR merges: the nightly builds it because main changed, or run `just beta` for it at once. Fills the AMO key from rbw when either variable is empty. Needs a clean release branch and the release text under "# Next release" in RELEASE.md of the main checkout (git-ignored, see tools/release_notes.mjs), which must be non-empty and convertible before anything else runs. RELEASE.md is reset after the listed submit succeeds, not after the publish, so a failed submit keeps the text for the recovery: `just sign_listed` (it takes the notes kept in RELEASE_ASSETS_DIR), then `just release_notes_reset <version>`. RELEASE_DRY_RUN=1 rehearses it: it still bumps the version and commits the bump locally (undo with `git reset --hard HEAD~1`), and it builds and lints, but it pushes nothing, creates no GitHub release, submits nothing to AMO, needs no AMO key and leaves RELEASE.md alone.
 release:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -599,7 +603,7 @@ release_submit_listed version notes_file="":
     # `release` built once already, so this builds a second time. The extra build keeps the recovery path (`sign_listed` in a fresh session) and the release path identical, and the stamp is deterministic.
     just release_stamp "$version"
     just build
-    # The stamp hashes the local hosts, not the published ones: a host change after the release is published needs a new version.
+    # The stamp hashes the local hosts and module files, not the published ones: a change to either after the release is published needs a new version.
     # Check before submitting: AMO signs a version once, so a build without the hashes must never reach it.
     if ! cmp -s "$RELEASE_ASSETS_DIR/host_sha256.json" dist/host_sha256.json; then
         echo "The build does not carry the host hashes in $RELEASE_ASSETS_DIR/host_sha256.json. Nothing was submitted." >&2

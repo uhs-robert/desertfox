@@ -18,22 +18,25 @@ export function host_channel(install_type: string, version: string): HostChannel
 export const HOST_SCRIPTS = ["desertfox-host", "desertfox-bridge", "desertfox"] as const;
 export type HostScript = (typeof HOST_SCRIPTS)[number];
 
-// The SHA-256 of `install.sh` and of each host script, from `host_sha256.json` in the signed build.
-export type InstallHashes = { install_sh: string; sha256: Record<HostScript, string> };
+// The SHA-256 of `install.sh`, of each host script and of the browser module's tar, from `host_sha256.json` in the signed build. A build stamped before releases carried the module has no `module_tar`.
+export type InstallHashes = { install_sh: string; sha256: Record<HostScript, string>; module_tar?: string };
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 // The version goes into the command line, so only x.y.z or x.y.z.N passes.
 const COMMAND_SAFE_VERSION = /^\d+(\.\d+){2,3}$/;
 
 // Reads `host_sha256.json`. Anything but a file stamped for this exact version, with a well-formed hash for install.sh
-// and each of the three scripts and nothing else, counts as no hashes.
+// and each of the three scripts and nothing else in `sha256`, counts as no hashes. A missing or malformed `module_tar` drops only
+// itself, so it never takes the host install command away.
 export function install_hashes_of(value: unknown, version: string): InstallHashes | undefined {
-  const { version: stamped, sha256, install_sh } = (value ?? {}) as { version?: unknown; sha256?: unknown; install_sh?: unknown };
+  const { version: stamped, sha256, install_sh, module_tar } = (value ?? {}) as { version?: unknown; sha256?: unknown; install_sh?: unknown; module_tar?: unknown };
   if (!COMMAND_SAFE_VERSION.test(version) || stamped !== version || typeof install_sh !== "string" || !SHA256_HEX.test(install_sh)) return undefined;
   if (typeof sha256 !== "object" || sha256 === null || Object.keys(sha256).length !== HOST_SCRIPTS.length) return undefined;
   const digests = sha256 as Record<string, unknown>;
   if (!HOST_SCRIPTS.every((script) => typeof digests[script] === "string" && SHA256_HEX.test(digests[script]))) return undefined;
-  return { install_sh, sha256: Object.fromEntries(HOST_SCRIPTS.map((script) => [script, digests[script]])) as Record<HostScript, string> };
+  const hashes: InstallHashes = { install_sh, sha256: Object.fromEntries(HOST_SCRIPTS.map((script) => [script, digests[script]])) as Record<HostScript, string> };
+  if (typeof module_tar === "string" && SHA256_HEX.test(module_tar)) hashes.module_tar = module_tar;
+  return hashes;
 }
 
 // Unchecked: the script and the hosts come from the main branch with no checksum.

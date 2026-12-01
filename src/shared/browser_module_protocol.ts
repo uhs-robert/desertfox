@@ -415,13 +415,13 @@ export type KeymapModeRow<M extends KeymapModeName = KeymapModeName> = { keys: s
 export type KeymapModes = { [M in KeymapModeName]?: KeymapModeRow<M>[] };
 // The hello feature that lets the extension send each mode's rows and panels. A mode with none gets its rows whatever the hello says: a module that does not know the mode ignores them.
 export const KEYMAP_MODE_FEATURES = { popup: "popup_keymap", devtools: undefined } as const satisfies Record<KeymapModeName, HelloFeature | undefined>;
-// The keys of the media mode on a locked page, from the keymap's `media` mode with its parent's keys resolved in (`media_rows_of`), for a module whose hello says `hint_media_mode`. A row of one or two key tokens runs a `media.act` action with a step word, `leave` ends the mode, `quality` says the page has no quality control, since no site player runs here, and `which_key` shows the mode's key list (`WhichKeyTable.media`) and leaves the key to the page when the module draws none. `pass` lists what the mode leaves to the module's normal walk: a first key whose group runs in media mode too (`;` and the hints, `:`), and exact two-key paths such as `sh`, `tM` and `Wh`, written with a space. Every other key goes to the page. Digits count, and Escape always ends the mode.
+// The keys of the media mode on a locked page, from the keymap's `media` mode with its parent's keys resolved in (`media_rows_of`), for a module whose hello says `hint_media_mode`. A row of one or two key tokens runs a `media.act` action with a step word, `leave` ends the mode, `quality` says the page has no quality control, since no site player runs here, and `which_key` shows the mode's key list (`WhichKeyTable.media`) and leaves the key to the page when the module draws none. `pass` lists what the mode leaves to the module's normal walk: full key paths of up to MAX_SEQUENCE_KEYS tokens (`f`, `:`, `; y m`), written with a space. A module from before full paths took two tokens, refuses a table with a longer one and starts no media mode. Every other key goes to the page. Digits count, and Escape always ends the mode.
 export const MEDIA_KEY_ACTIONS = [...MODULE_MEDIA_ACTIONS.filter((action) => action !== "enter"), "leave", "quality", "which_key"] as const;
 export type MediaKeyAction = (typeof MEDIA_KEY_ACTIONS)[number];
 export type MediaKeyValue = (typeof MODULE_MEDIA_VALUES)[number];
 export type MediaKeyRow = { keys: string[]; action: MediaKeyAction; value?: MediaKeyValue };
 export type MediaKeys = { rows: MediaKeyRow[]; pass: string[] };
-// The own rows and the inherited `a` keys of the default keymap come to about 40.
+// The default keymap's rows come to about 25.
 export const MAX_MEDIA_KEY_ROWS = 64;
 export const MAX_MEDIA_PASS_KEYS = 16;
 // The keys of the grab mode on a locked page, from the keymap's `grab` mode (`grab_rows_of`), for a module with `hint_grab_move`. A row is one key token and one op: a `grab.move` direction, a `grab.step` scale, `drop`, `cancel` or `which_key`, which shows the mode's key list. A module skips a row whose op it does not know. Escape always cancels, so no row takes it. Every other key goes to the page.
@@ -948,7 +948,7 @@ export function keymap_modes_of(value: unknown): KeymapModes | undefined {
 }
 
 // The media mode table, or undefined when any part is bad: then the module starts no media mode. A row with an action or value this version does not know is skipped, so a newer extension can add some. The rows follow the sidebar table's rules.
-const is_media_pass_path = (value: unknown): value is string => typeof value === "string" && value.split(" ").length <= 2 && value.split(" ").every(is_key_token);
+const is_media_pass_path = (value: unknown): value is string => typeof value === "string" && value.split(" ").length <= MAX_SEQUENCE_KEYS && value.split(" ").every(is_key_token);
 
 export function media_keys_of(value: unknown): MediaKeys | undefined {
   if (!is_record(value) || !Array.isArray(value.rows) || value.rows.length > MAX_MEDIA_KEY_ROWS || !Array.isArray(value.pass) || value.pass.length > MAX_MEDIA_PASS_KEYS || !value.pass.every(is_media_pass_path)) return undefined;
@@ -959,7 +959,7 @@ export function media_keys_of(value: unknown): MediaKeys | undefined {
     rows.push({ keys: [...(row.keys as string[])], action: row.action as MediaKeyAction, ...(row.value !== undefined && { value: row.value as MediaKeyValue }) });
   }
   const pass = [...new Set(value.pass as string[])];
-  if (one_begins_another(rows.map((row) => row.keys.join(" "))) || pass.some((path) => rows.some((row) => row.keys[0] === path.split(" ")[0]))) return undefined;
+  if (one_begins_another(rows.map((row) => row.keys.join(" "))) || one_begins_another(pass) || pass.some((path) => rows.some((row) => row.keys[0] === path.split(" ")[0]))) return undefined;
   return { rows, pass };
 }
 

@@ -122,6 +122,25 @@ export async function run_cases({ run_case, open_page, press_keys, wait_event, e
     await expect_absent(start, id, (event) => event.type === "media_fullscreen", "entering the mode fullscreened the video");
   });
 
+  await run_case("in the mode t, s, W and a reach the page, and ;m, a broken ;l and : act", async () => {
+    const id = "p29_site_keys";
+    await open_media_page(id);
+    await in_active_tab('document.documentElement.dataset.seen = ""; window.addEventListener("keydown", (event) => { if (!event.repeat && event.key !== "Shift") document.documentElement.dataset.seen += event.key; }); 0');
+    await press_keys("t", "M", "s", "W", "a", "a", "[", "v");
+    await poll_until("the page to get the keys", async () => (await in_active_tab("document.documentElement.dataset.seen")) === "tMsWaa[v");
+    const mark = events.length;
+    await press_keys(";", "l");
+    await wait_event(mark, media(id, "seeked", "big", (event) => Math.round(event.time) === 5), "l to seek, since ;l is not in the mode");
+    await press_keys(";m");
+    await poll_until("the hint labels", async () => (await hint_label_count()) === 2);
+    await press_keys("-k", "Escape");
+    await poll_until("the labels gone", async () => (await hint_label_count()) === 0);
+    await j_is_media(id, 0.95);
+    await press_keys(":");
+    await wait_cmdline((line) => line.open, "the line to open");
+    await press_keys("-k", "Escape");
+  });
+
   await run_case(";M pins the hinted video, the keys act on it until the mode ends, and a new start drops the pin", async () => {
     const id = "p29_pin";
     await open_page("media_mode", id, { new_tab: true });
@@ -170,6 +189,41 @@ export async function run_cases({ run_case, open_page, press_keys, wait_event, e
     await wait_event(mark, (event) => event.page_id === id && event.type === "media_fullscreen" && event.element === "", "fullscreen to end");
     await normal(mark, id);
     await j_scrolls(id);
+  });
+
+  // The shape of YouTube: the video sits under a box with no height, inside a player that is wider than the video and holds the site's own fullscreen button.
+  await run_case("F in a player whose video sits under a box with no area clicks the site's button, and `f` then labels it", async () => {
+    const id = "p29_f_site_button";
+    await open_page("media_mode", id, { new_tab: true });
+    await in_active_tab(`(() => {
+      const player = document.getElementById("player");
+      const site = document.createElement("div");
+      site.id = "site_player";
+      site.style.cssText = "position:relative;width:480px;height:240px;background:#111";
+      const no_area = document.createElement("div");
+      no_area.style.cssText = "width:320px;height:0";
+      const button = document.createElement("button");
+      button.className = "site-fullscreen-button";
+      button.textContent = "full";
+      button.style.cssText = "position:absolute;right:4px;bottom:4px;z-index:2";
+      button.addEventListener("click", () => site.requestFullscreen());
+      player.before(site);
+      site.append(no_area, button);
+      no_area.append(player);
+      return 0;
+    })()`);
+    let mark = events.length;
+    await press_keys("a", "a");
+    await shown(mark, id);
+    await panel_up(`the media panel of ${id}`);
+    mark = events.length;
+    await press_keys("F");
+    await wait_event(mark, (event) => event.page_id === id && event.type === "media_fullscreen" && event.element === "site_player", "the site's player to go fullscreen");
+    await expect_absent(mark, id, indicator(id, "NORMAL"), "the mode left when the fullscreen started");
+    await j_is_media(id, 0.95);
+    // The site's button sits over the player, so `f` finds it: the bare video in full screen left no hints.
+    await press_keys("f");
+    await poll_until("hint labels over the fullscreen player", async () => (await hint_label_count()) > 0);
   });
 
   await run_case("an element fullscreen the site's own key starts enters the mode, and Escape leaves both", async () => {

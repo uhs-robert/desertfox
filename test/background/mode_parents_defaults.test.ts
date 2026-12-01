@@ -20,19 +20,21 @@ const leaves_of = (node: TreeBranch | undefined, path = ""): Map<string, TreeLea
 
 const normalized = (sequence: string) => (parse_sequence(sequence).tokens ?? []).join("");
 
-// The lists the default keymap copied from normal mode before the rule.
+// The lists the default keymap copied from normal mode before the rule. Media mode names its short list in the keymap (`only`).
 const NORMAL_ONLY_HINT_KEYS = [";fF", ";fe", ";c"];
 const KEPT_IN_ITEM = ["J", "K", "gt", "gT", "<C-d>", "<C-u>", "<C-f>", "<C-b>", ":", "<F1>", "g?", "f", "F", "/", "]]", "[[", "<C-o>", "<C-i>", "gi", "H", "L", "am", "aa", "ap", "as", "aS", "ar", "av", "aV", "al", "ah", "aP", "af", "A", "i", "gV", "n", "N", "*", "#", "<S-Escape>", "<S-Insert>", "<AC-Escape>", "<AC-`>", ",i", "<C-v>"].map(normalized);
+const MEDIA_KEYS_OF_NORMAL = ["f", ":", "A", ";M", ";m", ";ym"];
 const COPIED: Record<"item" | "media", (sequence: string) => boolean> = {
   item: (sequence) => (KEPT_IN_ITEM.includes(sequence) || sequence.startsWith(";")) && !NORMAL_ONLY_HINT_KEYS.includes(sequence),
-  media: (sequence) => (sequence === "f" || sequence === ":" || sequence.startsWith(";")) && !NORMAL_ONLY_HINT_KEYS.includes(sequence),
+  media: (sequence) => MEDIA_KEYS_OF_NORMAL.includes(sequence),
 };
 
 // The keys the rule adds. Each one is a normal key whose commands all list the mode in the registry.
 const GAINED = {
   item: [",?", ",h", ",s", "<A-m>", "[T", "[j", "[t", "[v", "]T", "]j", "]t", "]v", "g$", "g0", "sh", "t$", "t0", "tM", "tp", "Wh"],
-  media: ["A", "[v", "]v", "aP", "aS", "aV", "af", "ah", "al", "ap", "ar", "as", "av", "sh", "tM", "Wh"],
+  media: [],
 };
+const FEWEST_KEYS = { item: 100, media: 30 };
 
 const old_keys = (mode: "item" | "media"): Map<string, TreeLeaf> => {
   const copied = [...leaves_of(compiled.modes.normal)].filter(([sequence]) => COPIED[mode](sequence));
@@ -43,7 +45,8 @@ const old_keys = (mode: "item" | "media"): Map<string, TreeLeaf> => {
 test("the default keymap with its parent links compiles with no warnings", () => {
   assert.deepEqual(warnings, []);
   assert.deepEqual(compiled.mode_parents?.item?.blocked, [[";", "f", "F"], [";", "f", "e"], ["g", "F"]]);
-  assert.deepEqual(compiled.mode_parents?.media?.blocked, [["a", "a"]]);
+  assert.equal(compiled.mode_parents?.media?.blocked, undefined);
+  assert.deepEqual(compiled.mode_parents?.media?.only, [["f"], [":"], ["A"], [";", "M"], [";", "m"], [";", "y", "m"]]);
 });
 
 for (const mode of ["item", "media"] as const) {
@@ -51,7 +54,7 @@ for (const mode of ["item", "media"] as const) {
   test(`${mode} mode: each key the old copy rule picked resolves to the leaf normal mode has for it`, () => {
     const now = leaves_of(resolved[mode]);
     const before = old_keys(mode);
-    assert.ok(before.size > 100, `${before.size} keys`);
+    assert.ok(before.size > FEWEST_KEYS[mode], `${before.size} keys`);
     for (const [sequence, leaf] of before) assert.deepEqual(now.get(sequence), leaf, sequence);
   });
 
@@ -70,3 +73,7 @@ for (const mode of ["item", "media"] as const) {
     }
   });
 }
+
+test("media mode leaves the first letters of the other normal keys to the site", () => {
+  for (const key of ["a", "s", "t", "W", "[", "]", "g", "d", "x"]) assert.equal(resolved.media!.children[key], undefined, key);
+});

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
-import { BROWSER_MODULE_PROTOCOL_VERSION, MAX_MEDIA_KEY_ROWS, MAX_MEDIA_PASS_KEYS, MEDIA_APPLY_NOT_MINE, MEDIA_KEY_ACTIONS, HELLO_FEATURE_BITS } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, MAX_MEDIA_KEY_ROWS, MAX_MEDIA_PASS_KEYS, MAX_SEQUENCE_KEYS, MEDIA_APPLY_NOT_MINE, MEDIA_KEY_ACTIONS, media_keys_of, HELLO_FEATURE_BITS } from "../../src/shared/browser_module_protocol.ts";
+import { create_matcher } from "../../src/shared/keys/index.ts";
+import { COMPILED_KEYMAP_VERSION } from "../../src/shared/prefix_tree.ts";
+import type { CompiledKeymap, TreeBranch } from "../../src/shared/prefix_tree.ts";
 import type { MediaKeys } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { create_firefox, key_event, source_of } from "./fake_firefox.ts";
@@ -27,7 +30,7 @@ const TABLE: MediaKeys = {
     { keys: ["i"], action: "info" },
     { keys: ["<C-[>"], action: "leave" },
   ],
-  pass: [";", ":", "s h"],
+  pass: [";", ":", "s h", "x y m", "x y n o p q r t"],
 };
 
 // A stand-in for the commands feature: it records the keys its walk gets, and a test sets what it holds half typed.
@@ -40,7 +43,7 @@ const TAKER = `(function (scope) {
 })(this);`;
 
 type Sent = { browser: unknown; name: string; data: Record<string, unknown> };
-type Core = { run_command(id: string, args: Record<string, unknown>, context: Record<string, unknown>): boolean; mode_owner(win: unknown): string | undefined; enter_mode(win: unknown, owner: string, leave: () => void): boolean; hold_keys(win: unknown, owner: string): boolean; release_keys(win: unknown, owner: string): void };
+type Core = { run_command(id: string, args: Record<string, unknown>, context: Record<string, unknown>): boolean; mode_owner(win: unknown): string | undefined; enter_mode(win: unknown, owner: string, leave: () => void): boolean; hold_keys(win: unknown, owner: string): boolean; release_keys(win: unknown, owner: string): void; define_window_op(op: string, run: () => unknown): void };
 
 // `table: null` writes a state with no media table.
 function world({ table = TABLE as unknown }: { table?: unknown } = {}) {
@@ -86,6 +89,7 @@ test("the copies of the protocol's media mode lists match it", () => {
   assert.deepEqual(list("MEDIA_KEY_ACTIONS"), MEDIA_KEY_ACTIONS);
   assert.equal(Number(/const MAX_MEDIA_KEY_ROWS = (\d+);/.exec(source)![1]), MAX_MEDIA_KEY_ROWS);
   assert.equal(Number(/const MAX_MEDIA_PASS_KEYS = (\d+);/.exec(source)![1]), MAX_MEDIA_PASS_KEYS);
+  assert.equal(Number(/const MAX_SEQUENCE_KEYS = (\d+);/.exec(source)![1]), MAX_SEQUENCE_KEYS);
   assert.equal(/const MEDIA_APPLY_NOT_MINE = "([^"]*)";/.exec(source)![1], MEDIA_APPLY_NOT_MINE);
 });
 
@@ -189,10 +193,188 @@ test("an exact pass path holds its first key and feeds both keys to a walk, and 
   assert.equal(w.services.desertfox_test_taker.ended, 1);
   const other = w.type("s");
   assert.equal(other.prevented, true);
-  const page = w.type("x");
-  assert.equal(page.prevented, false, "sx is not a pass path, so x goes to the page");
+  const page = w.type("e");
+  assert.equal(page.prevented, false, "se is not a pass path, so e goes to the page");
   assert.deepEqual(plain(w.services.desertfox_test_taker.fed), ["s", "h"]);
   assert.ok(w.in_mode());
+});
+
+const fed_of = (w: World) => plain(w.services.desertfox_test_taker.fed);
+const prevented_of = (w: World, keys: string) => [...keys].map((key) => w.type(key).prevented);
+
+test("a pass path of any length up to eight keys holds every key but the last, and one walk gets them all", async () => {
+  for (const path of ["sh", "xym", "xynopqrt"]) {
+    const w = world();
+    await w.enter();
+    for (const key of path.slice(0, -1)) assert.equal(w.type(key).prevented, true, `${path}: ${key} is held`);
+    assert.deepEqual(fed_of(w), [], `${path}: no walk before its last key`);
+    assert.equal(w.type(path.at(-1)!).prevented, true);
+    assert.deepEqual(fed_of(w), [...path]);
+    assert.equal(w.services.desertfox_test_taker.ended, 1, "one walk, ended");
+    assert.ok(w.in_mode());
+    w.type(path.at(-1)!);
+    assert.deepEqual(fed_of(w), [...path], "nothing stays held, so the last key alone runs no path");
+  }
+});
+
+test("a key that breaks a path drops the held keys and counts on its own, so it runs its row, starts a path or reaches the page", async () => {
+  const w = world();
+  await w.enter();
+  const before = w.asked().length;
+  assert.deepEqual(prevented_of(w, "xyd"), [true, true, false], "d reaches the page, as on a web page");
+  assert.deepEqual(prevented_of(w, "m"), [true], "a mute, not the end of xym");
+  assert.equal(w.asked().length, before + 1);
+  // l is a row in the middle of a path.
+  prevented_of(w, "xynl");
+  assert.equal(w.asked().length, before + 2);
+  // x starts the path anew, and a first key of another path starts that one.
+  prevented_of(w, "xyxym");
+  assert.deepEqual(fed_of(w), ["x", "y", "m"]);
+  prevented_of(w, "xysh");
+  assert.deepEqual(fed_of(w), ["x", "y", "m", "s", "h"]);
+  prevented_of(w, "xyap");
+  assert.equal(w.asked().length, before + 3, "a row of two keys after a broken path");
+});
+
+test("Escape in the middle of a path ends the mode and the held keys with it", async () => {
+  const w = world();
+  await w.enter();
+  prevented_of(w, "xy");
+  assert.equal(w.type("Escape").prevented, true);
+  assert.equal(w.in_mode(), false);
+  await w.enter();
+  const before = w.asked().length;
+  w.type("m");
+  assert.deepEqual(fed_of(w), []);
+  assert.equal(w.asked().length, before + 1, "m mutes in the new mode");
+});
+
+test("a count before a path is dropped with it, and a digit inside a path breaks it and counts for the next key", async () => {
+  const w = world();
+  await w.enter();
+  const before = w.asked().length;
+  const sent = () => w.asked().slice(before).map((each) => plain(each.data)).map(({ action, times }) => [action, times]);
+  prevented_of(w, "3xyml");
+  assert.deepEqual(fed_of(w), ["x", "y", "m"]);
+  assert.deepEqual(sent(), [["seek", undefined]], "the 3 is not left for l");
+  prevented_of(w, "xy4l");
+  assert.deepEqual(sent().at(-1), ["seek", 4]);
+  prevented_of(w, "2xd");
+  assert.equal(w.type("l").prevented, true);
+  assert.deepEqual(sent().at(-1), ["seek", undefined], "the page's d drops the count");
+});
+
+// Each row and path the typed keys end, with its count, as the web page's matcher finds them in a tree of the same keys.
+function web_runs(typed: string): [string, number][] {
+  const root: TreeBranch = { kind: "branch", children: {} };
+  for (const path of [...TABLE.rows.map(({ keys }) => keys), ...TABLE.pass.map((each) => each.split(" "))]) {
+    const branch = path.slice(0, -1).reduce((at, key) => (at.children[key] ??= { kind: "branch", children: {} }) as TreeBranch, root);
+    branch.children[path.at(-1)!] = { kind: "leaf", label: path.join(" "), steps: [] };
+  }
+  const matcher = create_matcher({ format_version: COMPILED_KEYMAP_VERSION, modes: { media: root } } as unknown as CompiledKeymap);
+  return [...typed].flatMap((key): [string, number][] => {
+    const result = matcher.feed("media", key);
+    return result.kind_ === "match" ? [[result.leaf.label!, result.count ?? 0]] : [];
+  });
+}
+
+test("a count in front of a broken path goes with it, and every row runs with the count the web page gives it", async () => {
+  const w = world();
+  await w.enter();
+  const ran: [string, number][] = [];
+  (w.core as unknown as { macro_report: (...args: unknown[]) => void }).macro_report = (_win, _browser, _mode, keys, count) => void ran.push([(keys as string[]).join(" "), count as number]);
+  const module_runs = (typed: string) => {
+    ran.length = 0;
+    prevented_of(w, typed);
+    const runs = [...ran];
+    // The page's own key ends what is half typed.
+    w.type("d");
+    return runs;
+  };
+  const in_both: [string, [string, number][]][] = [["3xyl", [["l", 0]]], ["3xy4l", [["l", 4]]], ["5x3l", [["l", 3]]], ["3x0", [["0", 0]]], ["3x5%", [["%", 5]]], ["3al", [["l", 0]]], ["2ap", [["a p", 2]]], ["30l", [["l", 30]]], ["3xxd", []]];
+  for (const [typed, runs] of in_both) {
+    assert.deepEqual(web_runs(typed), runs, `${typed} on a web page`);
+    assert.deepEqual(module_runs(typed), runs, typed);
+  }
+  // Every sequence of four keys. The paths run no row, so the rows alone compare.
+  const alphabet = ["3", "0", "l", "a", "p", "x", "y", "s", "d"];
+  const rows = new Set(TABLE.rows.map(({ keys }) => keys.join(" ")));
+  let sequences = [""];
+  for (let length = 1; length <= 4; length++) sequences = sequences.flatMap((typed) => alphabet.map((key) => typed + key));
+  for (const typed of sequences) assert.deepEqual(module_runs(typed), web_runs(typed).filter(([keys]) => rows.has(keys)), typed);
+});
+
+test("a Space after held keys does nothing but end them, and the next Space plays", async () => {
+  for (const held of ["x", "3xy", "a"]) {
+    const w = world();
+    await w.enter();
+    const before = w.asked().length;
+    assert.deepEqual(prevented_of(w, `${held} `), [...held].map(() => true).concat(true), "the page sees no Space");
+    assert.equal(w.asked().length, before, `${held}: nothing runs`);
+    assert.deepEqual(fed_of(w), []);
+    prevented_of(w, " ");
+    assert.deepEqual(w.asked().slice(before).map((sent) => plain(sent.data).action), ["play_pause"], `${held}: the mode's own Space`);
+  }
+  // Held down, it repeats, and only a new press is the mode's own Space, whose own repeats run as before.
+  const down = world();
+  await down.enter();
+  const at_start = down.asked().length;
+  prevented_of(down, "x ");
+  for (let press = 0; press < 3; press++) assert.equal(down.type(" ", { repeat: true }).prevented, true, "the page sees no repeat");
+  assert.equal(down.asked().length, at_start);
+  prevented_of(down, " ");
+  down.type(" ", { repeat: true });
+  assert.equal(down.asked().length, at_start + 2);
+  // A Space that the table binds after the held key still runs its row or path.
+  const bound = world({ table: { rows: [{ keys: ["a", "<Space>"], action: "mute" }], pass: ["x <Space>"] } });
+  await bound.enter();
+  const before = bound.asked().length;
+  prevented_of(bound, "a x ");
+  assert.equal(bound.asked().length, before + 1);
+  assert.deepEqual(fed_of(bound), ["x", " "]);
+});
+
+test("held keys and their auto-repeat reach neither the page nor a row", async () => {
+  const w = world();
+  await w.enter();
+  const before = w.asked().length;
+  assert.equal(w.type("x").prevented, true);
+  for (let press = 0; press < 3; press++) assert.equal(w.type("x", { repeat: true }).prevented, true);
+  assert.deepEqual(prevented_of(w, "ym"), [true, true], "the last x began the path");
+  assert.deepEqual(fed_of(w), ["x", "y", "m"]);
+  assert.equal(w.asked().length, before);
+});
+
+// The claim sees none of these, so the held keys must go by themselves.
+const HOLD_ENDS: [string, (w: World) => void | Promise<unknown>][] = [
+  ["the window losing the focus", (w) => w.window.fire("deactivate")],
+  ["the focus moving in the window", (w) => w.window.fire("focusin")],
+  ["a window key that moves no focus", (w) => (w.core.define_window_op("pane.focus_toward", () => ({ ok: true })), w.write({ window_keys: [{ key: "<A-h>", op: "pane.focus_toward", direction: "left" }] }), void w.type("h", { altKey: true }))],
+  ["the one-shot normal chord", (w) => (w.write({ normal_once_keys: ["<A-o>"] }), void w.type("o", { altKey: true }))],
+  ["a tab switch and a new start", (w) => (w.window.select(w.b.tab), w.window.fire_tab_select(), w.window.select(w.a.tab), w.enter())],
+  ["caret or visual mode and a new start", (w) => (w.core.enter_mode(w.win, "visual", () => {}), w.enter())],
+];
+for (const [name, end] of HOLD_ENDS) {
+  test(`after ${name} a half-typed path is gone, and its last key is a key of its own`, async () => {
+    const w = world();
+    await w.enter();
+    prevented_of(w, "3xy");
+    await end(w);
+    const before = w.asked().length;
+    w.type("m");
+    assert.deepEqual(fed_of(w), []);
+    assert.equal(w.asked().length, before + 1, "m mutes, with no count");
+  });
+}
+
+test("the letters of the normal keys the mode does not take reach the page", async () => {
+  const w = world({ table: { rows: TABLE.rows.filter(({ keys }) => keys.length === 1), pass: [":", "; M", "; m", "; y m", "A", "f"] } });
+  await w.enter();
+  assert.deepEqual(prevented_of(w, "tMshWhap"), Array(8).fill(false));
+  assert.equal(w.type(";").prevented, true, "held");
+  assert.deepEqual(prevented_of(w, "f"), [false], ";f is no path, so f goes on as the f key alone");
+  assert.deepEqual(prevented_of(w, ";ym"), [true, true, true]);
+  assert.deepEqual(fed_of(w), [";", "y", "m"]);
 });
 
 test("? shows the media key list and is taken, and with no list drawn the key goes to the page and the mode stays", async () => {
@@ -347,6 +529,29 @@ test("a pin comes only from a pick: a key's context carries none", async () => {
   w.firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [{ key: "Q", id: "media.act", args: { action: "enter" } }], tabs: {}, media_keys: TABLE });
   w.type("Q");
   assert.equal(plain(w.asked().at(-1)!.data).pin, undefined);
+});
+
+test("the module and the extension accept and refuse the same pass paths", async () => {
+  const row = (...keys: string[]) => ({ keys, action: "mute" });
+  const path = (length: number, last = "z") => [..."abcdefghij".slice(0, length - 1), last].join(" ");
+  const tables: unknown[] = [
+    ...Array.from({ length: 10 }, (_, index) => ({ rows: [], pass: [path(index + 1)] })),
+    ...[[";", "; M"], ["; y", "; y m"], ["; y m", "; y"], ["; y m", "; y n"], ["; M", "; M"], [path(7, "h"), path(8)], ["a", "b"]].map((pass) => ({ rows: [], pass })),
+    ...["a", "a b", "b", "b a", "m", "m n o", "x"].map((pass) => ({ rows: [row("a"), row("m", "n")], pass: [pass] })),
+    ...["", " ", "a ", " a", "a  b", "a\tb", "a\u00a0b", "\u200b", "a".repeat(24), "a".repeat(25), "\u{1f600}".repeat(13), "\u{1f600}".repeat(12)].map((pass) => ({ rows: [], pass: [pass] })),
+    ...[undefined, null, "a", [1], [null], [["a"]], { 0: "a" }].map((pass) => ({ rows: [], pass })),
+    ...[MAX_MEDIA_PASS_KEYS, MAX_MEDIA_PASS_KEYS + 1].map((length) => ({ rows: [], pass: Array.from({ length }, (_, index) => `; <A-${index}>`) })),
+    { rows: [{ keys: ["a"], action: "future" }], pass: ["a b"] },
+  ];
+  let accepted = 0;
+  for (const table of tables) {
+    const w = world({ table });
+    w.core.run_command("media.act", { action: "enter" }, { window: w.win, browser: w.a.browser, tab: w.a.tab });
+    const takes = w.asked().length === 1;
+    assert.equal(takes, media_keys_of(table) !== undefined, JSON.stringify(table));
+    if (takes) accepted++;
+  }
+  assert.equal(accepted, 19);
 });
 
 test("a table that breaks its rules starts no mode", async () => {

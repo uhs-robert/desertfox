@@ -84,7 +84,7 @@ test("the leave step and the filter come from the compile", () => {
 
 test("an older stored keymap reads as none, so the background compiles again", () => {
   const { compiled } = compile();
-  assert.equal(current_keymap({ ...compiled, format_version: 17 } as never), undefined);
+  assert.equal(current_keymap({ ...compiled, format_version: 18 } as never), undefined);
   assert.equal(current_keymap(compiled), compiled);
 });
 
@@ -130,17 +130,19 @@ test("the arrows rewrite runs on the resolved trees, so visual item mode takes t
 });
 
 test("graft, then the key rule, then resolve: a child of normal takes the page's normal tree", () => {
-  const row = { site: "https://rows.test/*", pass: "as", bind: { "<A-x>": { id: "hint.run" } } };
+  const row = { site: "https://rows.test/*", pass: "f", bind: { "<A-x>": { id: "hint.run" }, ":": { id: "hint.run" } } };
   const { compiled, warnings } = compile_config({ config: { ...empty_config(), settings: { site_rules: [row] } as never }, default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: {} });
   assert.deepEqual(warnings, []);
   const address = "https://rows.test/";
   const trees = page_mode_trees_for(compiled, site_columns_for(compiled, [address]), address);
-  assert.equal(at(trees.media, "as"), undefined, "a key the row passes in normal mode passes in the child too");
-  assert.deepEqual(ids(trees.media?.children["<A-x>"]), ["hint.run"], "a row's normal bind reaches the child, with no leave step");
+  assert.equal(at(trees.media, "f"), undefined, "a key the row passes in normal mode passes in the child too");
+  assert.deepEqual(ids(trees.media?.children[":"]), ["hint.run"], "a row's normal bind of a listed key reaches the child, with no leave step");
+  assert.equal(trees.media?.children["<A-x>"], undefined, "a row's normal bind outside the list stays out");
+  assert.deepEqual(ids(trees.item?.children["<A-x>"]), ["hint.run"], "a child with no list takes it");
   assert.ok(at(trees.media, "j"), "the child's own keys stay");
   const elsewhere = page_mode_trees_for(compiled, site_columns_for(compiled, ["https://other.test/"]), "https://other.test/");
-  assert.deepEqual(ids(at(elsewhere.media, "as")), ids(at(compiled.modes.normal, "as")));
-  assert.equal(elsewhere.media?.children["<A-x>"], undefined);
+  assert.deepEqual(ids(at(elsewhere.media, "f")), ids(at(compiled.modes.normal, "f")));
+  assert.deepEqual(ids(elsewhere.media?.children[":"]), ["cmdline.open"]);
 });
 
 test("a config reload: each read resolves the keymap in force", async () => {

@@ -40,7 +40,7 @@ function make_tabs(count: number, overrides: Partial<TabInfo>[] = []): TabInfo[]
 
 function make_fake(tabs: TabInfo[], containers: Record<string, string> = {}, has_other_workspace = true) {
   const log: string[] = [];
-  const last_tab = create_last_tab({ tabs_of: async () => tabs, show_another: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace) });
+  const last_tab = create_last_tab({ tabs_of: async () => tabs, show_another: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace), close_ended: async () => undefined });
   const deps: TabDeps = {
     tabs_in_window: async () => tabs,
     activate: async (id) => void log.push(`activate ${id}`),

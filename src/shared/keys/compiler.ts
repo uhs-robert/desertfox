@@ -182,7 +182,7 @@ function entries_for_mode(
   }
   const drops: Drop[] = [];
   drop_default_leaves_under_user_keys(by_normalized_sequence, removed, resolve, drops);
-  // Item and media mode take the variants with the rest of the hint group from normal mode (`mode_parents`).
+  // Item mode takes the variants with the rest of the hint group from normal mode (`mode_parents`). Media mode takes none, because its list names no variant.
   if (mode === "normal") {
     for (const variant of modifier_variants(keymap.modifiers ?? {}, by_normalized_sequence, removed, resolve, warnings)) {
       by_normalized_sequence.set(variant.tokens.join(""), variant);
@@ -474,7 +474,12 @@ function compiled_mode_parents(keymap: KeymapConfig, resolve: ResolveCommand, wa
     }
     const leave: LeafStep | undefined = set_mode && { invocation: { id: "mode.set", args: { mode: link.parent } }, runs_in: set_mode.runs_in, count_rule: set_mode.count, ...(set_mode.bundle && { bundle: set_mode.bundle }), leave: true };
     // The compile fills `runs` once it has checked the trees against the registry.
-    const entry: CompiledModeParent = { parent: link.parent, ...(leave && { leave }), runs: [], ...(blocked.length > 0 && { blocked }) };
+    const only = link.only?.flatMap((sequence) => {
+      const { tokens, error } = parse_sequence(sequence);
+      if (!tokens) warnings.push(`${child}: takes no "${sequence}" from ${link.parent}: ${error}`);
+      return tokens ? [tokens] : [];
+    });
+    const entry: CompiledModeParent = { parent: link.parent, ...(leave && { leave }), runs: [], ...(only && { only }), ...(blocked.length > 0 && { blocked }) };
     compiled[child] = entry;
   }
   return Object.keys(compiled).length > 0 ? compiled : undefined;

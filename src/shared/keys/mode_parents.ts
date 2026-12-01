@@ -21,6 +21,16 @@ function inheritable(node: TreeNode, runs: ReadonlySet<string>, leave: LeafStep 
   return children.length === 0 ? undefined : { ...node, children: Object.fromEntries(children) };
 }
 
+// The parent's keys at `paths`, each with everything under it. A parent key that is shorter than a path is not on it, so it stays out.
+function keep_paths(branch: TreeBranch, paths: readonly (readonly string[])[]): TreeBranch | undefined {
+  const children = Object.entries(branch.children).flatMap(([token, child]) => {
+    const rests = paths.flatMap(([first, ...rest]) => (first === token ? [rest] : []));
+    const kept = rests.some((rest) => rest.length === 0) ? child : child.kind === "branch" ? keep_paths(child, rests) : undefined;
+    return kept ? [[token, kept] as const] : [];
+  });
+  return children.length === 0 ? undefined : { ...branch, children: Object.fromEntries(children) };
+}
+
 // A blocked key goes with everything under it, so a blocked prefix drops its whole group. A group left with no key goes too.
 function without_path(branch: TreeBranch, tokens: readonly string[]): TreeBranch | undefined {
   const [token, ...rest] = tokens;
@@ -45,6 +55,7 @@ function overlay(own: TreeBranch, under: TreeBranch): TreeBranch {
 
 function child_tree(own: TreeBranch | undefined, parent: TreeBranch | undefined, link: CompiledModeParent): TreeBranch | undefined {
   let taken = parent && (inheritable(parent, new Set(link.runs), link.leave) as TreeBranch | undefined);
+  if (taken && link.only) taken = keep_paths(taken, link.only);
   for (const tokens of link.blocked ?? []) taken = taken && without_path(taken, tokens);
   if (!taken) return own;
   return own ? overlay(own, taken) : taken;

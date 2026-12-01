@@ -103,8 +103,9 @@ export function with_numbers(entries: readonly WorkspaceEntry[], live: ReadonlyS
 }
 
 // `workspace` is the tab value as read now. Undefined while Firefox has not restored it yet, or for a tab no workspace holds.
-// `group_id` is -1 for a tab in no tab group.
-export type WorkspaceTab = { id: number; active: boolean; pinned: boolean; hidden: boolean; discarded: boolean; last_accessed: number; group_id: number; workspace: string | undefined };
+// `group_id` is -1 for a tab in no tab group. A close of a `closing` tab is under way. Firefox shows and selects the tab
+// while its page asks whether to leave, so it belongs to its workspace until it is gone, but no plan follows it, hides it or counts on it.
+export type WorkspaceTab = { id: number; active: boolean; pinned: boolean; hidden: boolean; discarded: boolean; last_accessed: number; group_id: number; workspace: string | undefined; closing: boolean };
 
 export const workspaces_in = (tabs: readonly WorkspaceTab[]): Set<string> => new Set(tabs.flatMap((tab) => (tab.workspace === undefined ? [] : [tab.workspace])));
 
@@ -131,7 +132,8 @@ export type ReconcileOptions = { tag_discarded?: boolean };
 
 // The invariant: the active tab's workspace is the window's active workspace. Whatever activated a hidden tab (a click in the
 // hidden tabs menu, a notification, another add-on), the window follows that tab. Pinned tabs keep the window's workspace.
-export function plan_reconcile(window_active: string, tabs: readonly WorkspaceTab[], options: ReconcileOptions = {}): ReconcilePlan {
+export function plan_reconcile(window_active: string, all_tabs: readonly WorkspaceTab[], options: ReconcileOptions = {}): ReconcilePlan {
+  const tabs = all_tabs.filter((tab) => !tab.closing);
   const current = tabs.find((tab) => tab.active);
   const active = current && !current.pinned && current.workspace !== undefined ? current.workspace : window_active;
   const tag = tabs.filter((tab) => takes_tag(tab, options.tag_discarded === true)).map((tab) => tab.id);
@@ -156,12 +158,17 @@ export type SwitchPlan = {
   tag_left: number[];
   // The target's last used tab. Undefined when the target has no tab yet, so the switch opens one.
   activate: number | undefined;
+  // The target has only closing tabs, so the window cannot show it. `activate` is then one of them.
+  closing: boolean;
 };
 
 export function plan_switch(target: string, tabs: readonly WorkspaceTab[]): SwitchPlan {
+  const own = tabs.filter((tab) => !tab.pinned && tab.workspace === target);
+  const staying = own.filter((tab) => !tab.closing);
   return {
     tag_left: tabs.filter((tab) => takes_tag(tab, true)).map((tab) => tab.id),
-    activate: last_used(tabs.filter((tab) => !tab.pinned && tab.workspace === target))?.id,
+    activate: last_used(staying.length > 0 ? staying : own)?.id,
+    closing: own.length > 0 && staying.length === 0,
   };
 }
 
@@ -175,7 +182,7 @@ export type ClosePlan = {
 // The workspace to leave for is the one whose tab was used last, as a switch would pick. Undefined `show_first` for a target that is not
 // the window's shown workspace, and for the only workspace, which the command refuses.
 export function plan_close(target: string, window_active: string, tabs: readonly WorkspaceTab[]): ClosePlan | undefined {
-  const others = tabs.filter((tab) => !tab.pinned && tab.workspace !== undefined && tab.workspace !== target);
+  const others = tabs.filter((tab) => !tab.closing && !tab.pinned && tab.workspace !== undefined && tab.workspace !== target);
   if (others.length === 0) return undefined;
   return { close: tabs.filter((tab) => !tab.pinned && tab.workspace === target).map((tab) => tab.id), show_first: target === window_active ? last_used(others)?.workspace : undefined };
 }
@@ -236,12 +243,13 @@ export function plan_send(asked: ReadonlySet<number>, target: string, shown: str
   const ends_elsewhere = (tab: WorkspaceTab) => !send.has(tab.id) && workspace_of(tab) !== target;
   const left = tabs_left_behind(send, shown, tabs);
   const can_activate = (tab: WorkspaceTab) => !refused.has(tab.id);
-  const stays = !follow && left.some(can_activate);
+  const can_hold_window = (tab: WorkspaceTab) => can_activate(tab) && !tab.closing;
+  const stays = !follow && left.some(can_hold_window);
   const active_at = tabs.findIndex((tab) => tab.active);
   const active_goes = active_at >= 0 && send.has(tabs[active_at]!.id);
   // The rule of `tab.act close`: the nearest tab, the one after on a tie, and a tab of a collapsed group only when no other is left.
   const nearest_outside = (): WorkspaceTab | undefined => {
-    const outside = tabs.flatMap((tab, at) => (can_activate(tab) && (left.includes(tab) || (tab.pinned && !tab.hidden)) ? [{ tab, distance: Math.abs(at - active_at), after: at > active_at }] : []));
+    const outside = tabs.flatMap((tab, at) => (can_hold_window(tab) && (left.includes(tab) || (tab.pinned && !tab.hidden)) ? [{ tab, distance: Math.abs(at - active_at), after: at > active_at }] : []));
     const open = outside.filter(({ tab }) => !places.get(tab.id)?.collapsed);
     return (open.length > 0 ? open : outside).toSorted((a, b) => a.distance - b.distance || Number(b.after) - Number(a.after))[0]?.tab;
   };

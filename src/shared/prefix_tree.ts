@@ -10,7 +10,7 @@ import type { PerSiteName, Settings } from "./settings_table.ts";
 
 export const COMPILED_KEYMAP_STORAGE_KEY = "desertfox_compiled_keymap";
 
-export const COMPILED_KEYMAP_VERSION = 18;
+export const COMPILED_KEYMAP_VERSION = 19;
 
 // One step of a binding. The side that runs it and the count rule are resolved at compile time.
 export type LeafStep = {
@@ -83,8 +83,8 @@ export type SiteRule = SiteRuleSource & { site: string; regex: string; off?: boo
 
 export type ItemSelectKeys = Record<"down" | "up" | "left" | "right", LeafStep>;
 
-// A mode's parent as the compile stores it. `leave` is the checked step that sets the parent mode. `runs` holds the ids of the keymap's commands that run in the mode a taken key runs in (the parent after a leave step, else the child), so a reader needs no registry. `blocked` holds the keys the child's section unbinds, each as tokens: an inherited key or group there is dropped.
-export type CompiledModeParent = { parent: KeymapMode; leave?: LeafStep; runs: string[]; blocked?: string[][] };
+// A mode's parent as the compile stores it. `leave` is the checked step that sets the parent mode. `runs` holds the ids of the keymap's commands that run in the mode a taken key runs in (the parent after a leave step, else the child), so a reader needs no registry. `only` holds the key paths the child may take, each with everything under it. Absent means any. `blocked` holds the keys the child's section unbinds, each as tokens: an inherited key or group there is dropped.
+export type CompiledModeParent = { parent: KeymapMode; leave?: LeafStep; runs: string[]; only?: string[][]; blocked?: string[][] };
 
 export type CompiledKeymap = {
   format_version: typeof COMPILED_KEYMAP_VERSION;
