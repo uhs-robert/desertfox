@@ -41,10 +41,12 @@ function start(win, core, undo) {
   const MAX_WHICH_KEY_PANELS = 256;
   const MAX_WHICH_KEY_MODE_PANELS = 16;
   const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools"];
-  // Keymap mode panels are read by any mode name, so a mode added later draws with no change here. The cap and the name rule bound what a state can make this file hold.
-  const MAX_KEYMAP_MODES = 8;
+  // Keymap mode panels are read by any mode name, so a mode added later draws with no change here. The cap, said in the hello as `m`, and the name rule bound what a state can make this file hold.
+  const MAX_KEYMAP_MODES = 16;
   const KEYMAP_MODE_NAME = /^[a-z][a-z_]{0,23}$/;
   const MAX_WHICH_KEY_ROWS = 80;
+  // Said in the hello as `r`.
+  const MAX_WHICH_KEY_ROOT_ROWS = 96;
   const MAX_WHICH_KEY_TITLE_PARTS = 8;
   const MAX_WHICH_KEY_LABEL_CHARS = 60;
   const MAX_WHICH_KEY_SKIP = 64;
@@ -83,13 +85,13 @@ function start(win, core, undo) {
     }
   };
 
-  // which_key_panel_of: rows of known fields only, or undefined.
-  function read_panel(value) {
+  // which_key_panel_of: rows of known fields only, or undefined. Rows past the limit are dropped, so an overlong list never costs the others.
+  function read_panel(value, max_rows = MAX_WHICH_KEY_ROWS) {
     if (!is_record(value) || !Array.isArray(value.title) || !Array.isArray(value.rows)) return undefined;
     if (value.title.length > MAX_WHICH_KEY_TITLE_PARTS || !value.title.every((part) => is_shown_text(part, MAX_WHICH_KEY_LABEL_CHARS))) return undefined;
-    if (value.rows.length === 0 || value.rows.length > MAX_WHICH_KEY_ROWS) return undefined;
+    if (value.rows.length === 0) return undefined;
     const rows = [];
-    for (const row of value.rows) {
+    for (const row of value.rows.slice(0, max_rows)) {
       if (!is_record(row) || !is_shown_text(row.keys, MAX_KEY_CHARS) || row.keys === "" || !is_shown_text(row.command, MAX_WHICH_KEY_LABEL_CHARS) || (row.more !== undefined && row.more !== true)) return undefined;
       rows.push({ keys: row.keys, command: row.command, description: "", more: row.more === true });
     }
@@ -127,14 +129,14 @@ function start(win, core, undo) {
       if (!set) return undefined;
       modes.set(source, set);
     }
-    const root = value.root === undefined ? undefined : read_panel(value.root);
+    const root = value.root === undefined ? undefined : read_panel(value.root, MAX_WHICH_KEY_ROOT_ROWS);
     if (value.root !== undefined && !root) return undefined;
     const hint = value.hint === undefined ? undefined : read_panel(value.hint);
     if (value.hint !== undefined && !hint) return undefined;
     // Each keymap mode's panels and root list sit apart from `modes`, so a mode may share a name with a panel set or a root list `which`.
     if (value.keymap_modes !== undefined && !is_record(value.keymap_modes)) return undefined;
-    const mode_names = Object.keys(value.keymap_modes ?? {});
-    if (mode_names.length > MAX_KEYMAP_MODES || !mode_names.every((name) => KEYMAP_MODE_NAME.test(name))) return undefined;
+    const mode_names = Object.keys(value.keymap_modes ?? {}).slice(0, MAX_KEYMAP_MODES);
+    if (!mode_names.every((name) => KEYMAP_MODE_NAME.test(name))) return undefined;
     const keymap_panels = new Map();
     const keymap_roots = new Map();
     for (const name of mode_names) {
@@ -327,6 +329,8 @@ function start(win, core, undo) {
     }
   }, { once: true });
   // Last, after anything that can throw: said only once the whole feature runs, so an extension that sees the flag may send the leaf. Left on by a closing window, as the other windows still show it.
+  core.set_hello_limit?.("m", MAX_KEYMAP_MODES);
+  core.set_hello_limit?.("r", MAX_WHICH_KEY_ROOT_ROWS);
   core.set_hello_flag("which_key_root", true);
   core.set_hello_flag("which_key_256", true);
 }

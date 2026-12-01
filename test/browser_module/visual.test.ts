@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
-import { BROWSER_MODULE_PROTOCOL_VERSION, CARET_KEY_MODES, CARET_KEY_OPS, FIND_CHAR_OPS, has_hello_feature, MAX_HELLO_KEY_ROWS, NOTICE_MIN_GAP_MS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, CARET_KEY_MODES, CARET_KEY_OPS, FIND_CHAR_OPS, VISUAL_ONLY_OPS, has_hello_feature, MAX_HELLO_KEY_ROWS, NOTICE_MIN_GAP_MS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { create_firefox, key_event, source_of } from "./fake_firefox.ts";
 import { el, text_document } from "./text_dom.ts";
@@ -1900,6 +1900,9 @@ test("the module's copy of the ops, the modes and the row cap matches the protoc
   assert.deepEqual(list("CARET_KEY_MODES"), CARET_KEY_MODES);
   const find_ops = /const FIND_CHAR_OPS = .*?new Map\(\[([\s\S]*?)\]\);/.exec(source)![1]!;
   assert.deepEqual([...find_ops.matchAll(/\["(\w+)",/g)].map((match) => match[1]), FIND_CHAR_OPS);
+  const text_objects = /const TEXT_OBJECTS = new Map\(\[([\s\S]*?)\]\);/.exec(source_of("sources/visual.js"))![1]!;
+  assert.match(source_of("sources/visual.js"), /const VISUAL_ONLY_OPS = new Set\(\["swap", "yank", \.\.\.TEXT_OBJECTS\.keys\(\)\]\);/);
+  assert.deepEqual(["swap", "yank", ...[...text_objects.matchAll(/\["(\w+)",/g)].map((match) => match[1])], VISUAL_ONLY_OPS);
   assert.equal(Number(/const MAX_CARET_KEY_ROWS = (\d+);/.exec(source)![1]), MAX_HELLO_KEY_ROWS);
   assert.equal(Number(/const NOTICE_MIN_GAP_MS = (\d+);/.exec(source)![1]), NOTICE_MIN_GAP_MS, "the module sends no faster than the extension shows");
 });
@@ -2035,4 +2038,68 @@ test("swap and yank rows run only in a visual mode, and a pushed visual table mo
   moves_of(w, ["c"]);
   assert.deepEqual(copied, [["copied", null, "not_sensitive"]]);
   assert.deepEqual(w.reported().slice(-1), ["caret"], "the yank row copies and goes on in caret mode");
+});
+
+const LIST_TABLE = [{ keys: ["n"], op: "line_down" }, { keys: ["g", "g"], op: "text_start" }, { keys: ["f"], op: "find_char_forward" }, { keys: ["<A-?>"], op: "which_key" }, { keys: ["Q"], op: "which_key" }];
+// A world whose caret modes hold two list keys and whose core notes what list was asked for, and draws it or not.
+function list_world(draws: boolean) {
+  const w = world();
+  const asked: string[] = [];
+  Object.assign(w.core, { show_root_list: (win: unknown, which: string) => (asked.push(win === w.key_window ? which : "another window"), draws) });
+  push_tables(w, { caret: LIST_TABLE, visual: LIST_TABLE, visual_line: LIST_TABLE });
+  const taken = () => asked.splice(0);
+  return { ...w, taken };
+}
+const ALT_QUESTION = { altKey: true, shiftKey: true };
+
+test("the list key asks for the list of the mode it was typed in, and moves and ends nothing", () => {
+  for (const [mode, args, extra] of [["caret", {}, {}], ["visual", {}, {}], ["visual_line", { line: 1 }, {}]] as const) {
+    const w = list_world(true);
+    w.run(mode === "caret" ? "mode.caret" : "mode.visual", { ...args }, { ...extra });
+    w.calls();
+    const reported = w.reported().length;
+    assert.equal(w.type("?", ALT_QUESTION), true, mode);
+    assert.equal(w.type("Q"), true, mode);
+    assert.deepEqual(w.taken(), [`keymap:${mode}`, `keymap:${mode}`]);
+    assert.deepEqual([w.calls(), w.reported().length], [[], reported], "the caret, the selection and the mode stay");
+    assert.notDeepEqual(moves_of(w, ["n"]), [], `the next key of ${mode} runs`);
+  }
+});
+
+test("the list key ends a count, a prefix and a find that were half typed", () => {
+  const w = list_world(true);
+  w.run("mode.caret");
+  w.calls();
+  for (const half of ["3", "g", "f"]) {
+    w.type(half);
+    assert.equal(w.type("?", ALT_QUESTION), true, half);
+    assert.deepEqual(w.taken(), ["keymap:caret"], half);
+    assert.deepEqual(moves_of(w, ["n"]).filter((call) => call !== "collapse"), ["move forward line"], `one move after ${half}`);
+  }
+});
+
+test("with no list to draw the key goes on as an unbound one: the chord reaches Firefox and a plain key is cancelled", () => {
+  const w = list_world(false);
+  w.run("mode.caret");
+  w.calls();
+  assert.equal(w.type("?", ALT_QUESTION), false);
+  assert.equal(w.type("Q"), true);
+  assert.deepEqual(w.calls(), []);
+  const older_core = world();
+  Object.assign(older_core.core, { show_root_list: undefined });
+  push_tables(older_core, { caret: LIST_TABLE });
+  older_core.run("mode.caret");
+  assert.equal(older_core.type("?", ALT_QUESTION), false, "a core with no root list");
+});
+
+test("a list row outside a mode asks for nothing, and an Escape after the list ends the mode", () => {
+  const w = list_world(true);
+  assert.equal(w.type("Q"), false);
+  assert.deepEqual(w.taken(), []);
+  w.run("mode.caret");
+  w.type("?", ALT_QUESTION);
+  const escape = w.window.press(page_escape(w.shown));
+  assert.ok(escape.prevented && escape.stopped);
+  assert.deepEqual(w.reported(), ["caret", "normal"]);
+  settled(w);
 });
