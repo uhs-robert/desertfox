@@ -275,16 +275,17 @@ A session of chrome hints (`;c`, the hints on Firefox's own pages and on restric
 
 ### Reload and the late read
 
-`r` in a session of chrome hints reads the targets again, as on a page, with the rules of [interfaces_hints.md](interfaces_hints.md#typed-text-narrows-hints): only in label mode, with nothing typed and no `r` in `hint_letters`. It gives every target a new label. A rapid pick on a parent-process about: page is followed by one late read after 250 ms, which keeps the label of each target that stays.
+`r` in a session of chrome hints reads the targets again, as on a page, with the rules of [interfaces_hints.md](interfaces_hints.md#typed-text-narrows-hints): only in label mode, with nothing typed and no `r` in `hint_letters`. It gives every target a new label. A rapid pick on a parent-process about: page or a page in a content process is followed by one late read after 250 ms, which keeps the label of each target that stays.
 
 | Session | `r` | Late read |
 | --- | --- | --- |
 | A parent-process about: page | yes | after a rapid pick |
+| A page in a content process: a restricted host, a start page, an error page, about:logins and the other rows of [Hints on restricted hosts](#hints-on-restricted-hosts) | yes | after a rapid pick |
 | `;c` over the window, a panel that grants nothing, the Library, Page Info, a settings sub-dialog that grants nothing, bookmark properties | yes | no |
 | The print dialog, the sidebar panels and the vertical strip, the results of the address bar and the search bar | yes | no |
 | A grant surface: a doorhanger, a panel that can grant or delete, a dialog that can grant, the file window, the downloads panel | no, since a target set must not change under a user who spells a grant | no |
 | An item list session (`I`) and both passes of a grab | no | no |
-| A page in a content process, DevTools | not yet | not yet |
+| DevTools | not yet | not yet |
 
 A locked page that runs DesertFox's page code has the page's own `r` and late read.
 
@@ -295,6 +296,9 @@ A locked page that runs DesertFox's page code has the page's own `r` and late re
 - An element that stays keeps its target id. A tree row is known by its bookmark guid or address. So the extension's `keep_labels` (`src/shared/hints/labels.ts`, shared with the page's late read) can keep its label.
 - The targets of a read wait in the module, and the labels that show stay pickable, until a whole draw names the read, at most 2 s after it. A key typed first drops the read in the module, and the key's `read` tells the extension, which goes back to the labels and the texts that show. A key that names a read the extension does not know ends the session. So a lost draw costs one read and never a wrong pick.
 - A late read that finds the same targets, or none, sends nothing. A key, a pick or the session's end cancels its timer. A label that starts one of an earlier read since the last `r` is split and never given, so an old spelling never ends early. In the draw the module refuses such a label, and one that showed on another target. After `r` the keys count toward a label only once the new labels showed 300 ms, as after the first draw.
+- On a page in a content process the frame script collects again on `content-hints-recollect { req, inner, session }`, which names no action, filter or address. It checks the document as a collect does (inner window id, address, kind, visible, no password field) and that the address is still the one of its collect. It keeps one id per element and starts its 30 s idle time over. It answers with the message of a collect, and chrome reads that with the same checks and caps. Chrome checks the tab, the document and the kind before it asks and after the answer, and the window too. A page that went, a login form or a bad answer ends the session, after a late read too.
+- The frame script keeps the targets of the read that shows (`shows` names it) and of the newest read. A pick names the read of its label, so the element is checked against the box and the state of that read. A key drops a read that has not answered, and its answer then does nothing.
+- A page that does not answer in 1.5 s, or with over 64 KB, leaves the labels up. `r` then says "The page did not answer". A late read says nothing.
 - The extension reads a read as foreign input: the row shape and the caps of the start's targets, a number above each read before it, the session that is stored. A read that comes with a label half typed, or that another key overtook, is dropped.
 
 ### Start token
@@ -405,7 +409,7 @@ The hosts of Firefox's restricted list (the pref `extensions.webextensions.restr
 - What acts at once: a plain link (an http or https `a` or `area`, no `download`, no `.xpi` or `/downloads/` path, no `role` but `link`, not inside a form) and a field (a text field or a select), which a pick focuses. Everything else waits for the user's Enter as a grant does: buttons, submits, toggles, install links, anything inside a form, and any control a redesign adds. The frame script refuses a waiting target unless the pick says `confirmed: true`, and chrome sends that only from the user's own Enter after the dwell, in the same tab and document. A pick from the extension never confirms.
 - A pick runs in the frame script, once per session, on the element it collected, after it checks the element again: the page still at the address it had at the collect, the element still shown, moved at most 2 px and the same tag, id, class, address, role, type, text length and mask. `follow` focuses a field or calls `click()`. The link actions take only the link's address back, which chrome checks as http or https, at most 4096 characters, with no blank or control character, then opens with a null principal or copies. No other string leaves the page, and the extension sees ids and boxes only.
 - A session or a mark ends, beside the ends of a session on Firefox's own pages, when the frame script says the page went: a click, a scroll, a resize, the document's pagehide or the tab hidden. A navigation or a process swap drops every late reply of the old document. A session nobody picks from ends in the frame script after 30 s, which tells chrome as a page that went does.
-- Tests: `test/browser_module/content_hints.test.ts` runs both halves wired together. `p55_content_hints` points a test host at a server of its own with `network.dns.localDomains`, adds it to the pref in the test Firefox only and presses real keys. It also seeds a login with a known password, presses the keys of about:logins and looks for that password in the extension's session storage, the frame script's messages and the console. With `KEY_TEST_NETWORK=1` it also marks Add to Firefox on a real addons.mozilla.org listing, then leaves with Escape.
+- Tests: `test/browser_module/content_hints.test.ts` runs both halves wired together. `p55_content_hints` points a test host at a server of its own with `network.dns.localDomains`, adds it to the pref in the test Firefox only and presses real keys. It also presses `r` with a link that came after the labels, two quick `r`, and waits for the late read after a rapid copy. It also seeds a login with a known password, presses the keys of about:logins and looks for that password in the extension's session storage, the frame script's messages and the console. With `KEY_TEST_NETWORK=1` it also marks Add to Firefox on a real addons.mozilla.org listing, then leaves with Escape.
 
 ## DevTools
 
