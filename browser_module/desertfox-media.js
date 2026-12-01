@@ -190,6 +190,10 @@
       target.addEventListener(type, listener);
       record.undo.push(() => target.removeEventListener(type, listener));
     }
+    function drop_held(typed) {
+      if (typed.held) typed.count = 0;
+      typed.held = void 0;
+    }
     const LOCATION_CHANGE_SAME_DOCUMENT = 1;
     function start_mode(win, browser, tab, inner) {
       leave(win);
@@ -198,9 +202,7 @@
       core2.enter_mode?.(win, MODE_OWNER, () => leave(win));
       const end = () => leave(win);
       listen(record, win, "unload", end);
-      const drop_held = () => void (record.typed.held = void 0);
-      listen(record, win, "deactivate", drop_held);
-      listen(record, win, "focusin", drop_held);
+      for (const type of ["deactivate", "focusin"]) listen(record, win, type, () => drop_held(record.typed));
       listen(record, win.gBrowser.tabContainer, "TabSelect", () => {
         if (win.gBrowser.selectedTab !== record.tab) end();
       });
@@ -268,8 +270,10 @@
       }
       const typed = record.typed;
       const held = typed.held;
-      typed.held = void 0;
-      if (core2.normal_once_keys?.(win).includes(token)) return false;
+      if (core2.normal_once_keys?.(win).includes(token)) {
+        drop_held(typed);
+        return false;
+      }
       const hold = (path2, events) => {
         typed.held = { path: path2, events };
         return true;
@@ -277,11 +281,12 @@
       const path = held && `${held.path} ${token}`;
       const row_after_held = held && table.rows.get(path);
       if (held && table.pass.has(path)) {
-        typed.count = 0;
+        drop_held(typed);
         return walk_path(win, [...held.events, event]);
       }
       if (held && table.prefixes.has(path)) return hold(path, [...held.events, event]);
       if (row_after_held === void 0) {
+        drop_held(typed);
         if (/^[1-9]$/.test(token) || token === "0" && typed.count > 0) {
           typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
           return true;
@@ -290,6 +295,7 @@
       }
       const count = typed.count;
       typed.count = 0;
+      typed.held = void 0;
       const row = row_after_held ?? table.rows.get(token);
       if (row === void 0) return table.pass.has(token) ? false : "page";
       if (row.action === "leave") leave(win);
@@ -366,6 +372,7 @@
     const runs_mode = typeof core2.claim_mode_keys === "function" && typeof core2.enter_mode === "function" && typeof core2.watch_session === "function";
     if (runs_mode) {
       core2.claim_mode_keys(claim_key, { remote: true });
+      core2.on_window_key?.((win) => void (modes.has(win) && drop_held(modes.get(win).typed)));
       core2.watch_session([STATE_KEY], (_key, state) => {
         table = table_of(state?.media_keys);
         if (state?.enabled !== true || !table) leave_all();

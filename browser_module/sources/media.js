@@ -239,6 +239,12 @@ function define(core) {
     record.undo.push(() => target.removeEventListener(type, listener));
   }
 
+  // Keys held and then broken take the count in front of them along, as on a web page.
+  function drop_held(typed) {
+    if (typed.held) typed.count = 0;
+    typed.held = undefined;
+  }
+
   // nsIWebProgressListener.LOCATION_CHANGE_SAME_DOCUMENT: a change within the document, such as a pushState.
   const LOCATION_CHANGE_SAME_DOCUMENT = 1;
   function start_mode(win, browser, tab, inner) {
@@ -250,9 +256,7 @@ function define(core) {
     const end = () => leave(win);
     listen(record, win, "unload", end);
     // The claim sees no key typed elsewhere, so half-typed keys would wait there and run a path when the user comes back.
-    const drop_held = () => void (record.typed.held = undefined);
-    listen(record, win, "deactivate", drop_held);
-    listen(record, win, "focusin", drop_held);
+    for (const type of ["deactivate", "focusin"]) listen(record, win, type, () => drop_held(record.typed));
     // Firefox also fires TabSelect for the tab that stays selected (measured in the visual feature), so only a switch to another tab counts.
     listen(record, win.gBrowser.tabContainer, "TabSelect", () => {
       if (win.gBrowser.selectedTab !== record.tab) end();
@@ -335,9 +339,11 @@ function define(core) {
     }
     const typed = record.typed;
     const held = typed.held;
-    typed.held = undefined;
     // The one-shot normal chord arms the commands feature's walk, as it does in the web page's mode.
-    if (core.normal_once_keys?.(win).includes(token)) return false;
+    if (core.normal_once_keys?.(win).includes(token)) {
+      drop_held(typed);
+      return false;
+    }
     const hold = (path, events) => {
       typed.held = { path, events };
       return true;
@@ -345,11 +351,12 @@ function define(core) {
     const path = held && `${held.path} ${token}`;
     const row_after_held = held && table.rows.get(path);
     if (held && table.pass.has(path)) {
-      typed.count = 0;
+      drop_held(typed);
       return walk_path(win, [...held.events, event]);
     }
     if (held && table.prefixes.has(path)) return hold(path, [...held.events, event]);
     if (row_after_held === undefined) {
+      drop_held(typed);
       if (/^[1-9]$/.test(token) || (token === "0" && typed.count > 0)) {
         typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
         return true;
@@ -358,6 +365,7 @@ function define(core) {
     }
     const count = typed.count;
     typed.count = 0;
+    typed.held = undefined;
     const row = row_after_held ?? table.rows.get(token);
     if (row === undefined) return table.pass.has(token) ? false : "page";
     if (row.action === "leave") leave(win);
@@ -448,6 +456,8 @@ function define(core) {
   const runs_mode = typeof core.claim_mode_keys === "function" && typeof core.enter_mode === "function" && typeof core.watch_session === "function";
   if (runs_mode) {
     core.claim_mode_keys(claim_key, { remote: true });
+    // A window key that moves no focus never reaches the claim.
+    core.on_window_key?.((win) => void (modes.has(win) && drop_held(modes.get(win).typed)));
     core.watch_session([STATE_KEY], (_key, state) => {
       table = table_of(state?.media_keys);
       if (state?.enabled !== true || !table) leave_all();
