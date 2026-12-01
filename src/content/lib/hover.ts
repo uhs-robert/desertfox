@@ -17,7 +17,8 @@ function watch_tab(): void {
 
 function enter(target: Hoverable, from: Hoverable | undefined, at: Point): void {
   enter_events(target, from, at);
-  for (const type of ["pointermove", "mousemove"] as const satisfies readonly MouseEventName[]) dispatch_mouse_event(target, type, null, at);
+  // A page that ignores a move to the point it already has (YouTube's player) sees a move 1 px to the right. Only an element under 2 px wide loses the pointer by it.
+  for (const type of ["pointermove", "mousemove"] as const satisfies readonly MouseEventName[]) dispatch_mouse_event(target, type, null, { x: at.x + 1, y: at.y });
 }
 
 // Takes the hovered element and forgets it. An element the page removed gets no events, because nothing listens to it any more.
