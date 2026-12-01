@@ -981,6 +981,7 @@
       function claim_key({ window: win, browser, document, token, event }) {
         const record = modes.get(win);
         if (!record || record.browser !== browser || document !== record.doc && document !== record.top_doc) return false;
+        if (token === "<Escape>") return false;
         const table = table_for(record.mode);
         const typed = record.typed;
         const pending = typed.pending;
@@ -1093,9 +1094,17 @@
         if (!record || !from_page(record, event) || event.key !== "Escape" || event.defaultPrevented || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
         event.preventDefault();
         event.stopPropagation();
-        const typed_in = record.mode;
-        leave(win, { drop_selection: true });
-        core2.macro_report?.(win, record.browser, typed_in, ["<Escape>"], 0, event);
+        const typed = record.typed;
+        const find_waiting = typed.pending !== void 0;
+        typed.count = 0;
+        typed.prefix = void 0;
+        typed.pending = void 0;
+        if (record.mode === "caret") {
+          leave(win, { drop_selection: true });
+          core2.macro_report?.(win, record.browser, "caret", ["<Escape>"], 0, event);
+        } else if (!find_waiting) {
+          switch_mode(record, "caret");
+        }
       }
       function enter(context, mode) {
         const { window: win, browser, tab, target } = context;
