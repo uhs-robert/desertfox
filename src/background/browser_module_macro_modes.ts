@@ -21,7 +21,7 @@ const WAITS_FOR_USER_ENTER: Readonly<Record<string, readonly unknown[]>> = { "pa
 const waits_for_user_enter = ({ id, args }: BoundInvocation): boolean => WAITS_FOR_USER_ENTER[id]?.includes(args?.["action"]) === true;
 
 const ESCAPE: readonly string[] = ["<Escape>"];
-// The module ends the mode on Escape, so a leaf that enters another mode (`mode.set visual`) is no leave and records nothing.
+// The module ends caret mode on Escape and takes a visual mode back to caret mode with no step, so a leaf that enters another mode (`mode.set visual`) is no leave and records nothing.
 const leaves_mode = ({ id, args }: BoundInvocation): boolean => id === "mode.escape" || (id === "mode.set" && args?.["mode"] === "normal");
 
 // The rows of a mode from its table's key lists. A mode whose table leaves out Escape, because the module always takes it, records Escape when the keymap's mode binds it to a leave. No replay row holds a press that waits for the user's Enter.

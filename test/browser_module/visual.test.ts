@@ -195,6 +195,52 @@ test("visual mode extends Firefox's selection, and line mode takes the line", ()
   assert.equal(line.shown.selection.isCollapsed, true);
 });
 
+for (const [name, line, visual_name] of [["visual mode", 0, "visual"], ["line visual mode", 1, "visual_line"]] as const) {
+  test(`Escape in ${name} goes to caret mode with the pref held, and a second Escape ends the mode`, () => {
+    const w = world({ caret: false });
+    w.run("mode.visual", { line });
+    assert.equal(w.shown.selection.isCollapsed, false);
+    const first = w.window.press(page_escape(w.shown));
+    assert.ok(first.prevented && first.stopped);
+    assert.deepEqual(w.reported(), [visual_name, "caret"]);
+    assert.equal(w.shown.selection.isCollapsed, true, "the selection collapses to the caret");
+    assert.equal(w.firefox.read_pref(CARET), true, "the pref stays held");
+    assert.notEqual(w.core.mode_owner(w.key_window), undefined);
+    assert.equal(w.type("l"), true, "caret mode still takes its keys");
+    const second = w.window.press(page_escape(w.shown));
+    assert.ok(second.prevented && second.stopped);
+    assert.deepEqual(w.reported(), [visual_name, "caret", "normal"]);
+    assert.equal(w.firefox.read_pref(CARET), false);
+    settled(w);
+  });
+}
+
+test("Escape in visual mode clears a typed count and prefix, so caret mode starts with nothing half typed", () => {
+  const w = world();
+  w.run("mode.visual");
+  w.type("3");
+  w.type("g");
+  w.window.press(page_escape(w.shown));
+  assert.deepEqual(moves_of(w, ["l"]), ["move forward character"]);
+});
+
+for (const [name, line, visual_name] of [["visual mode", 0, "visual"], ["line visual mode", 1, "visual_line"]] as const) {
+  test(`Escape in ${name} while a find waits for its character drops the wait and stays in the mode`, () => {
+    const w = world();
+    w.run("mode.visual", { line });
+    w.type("3");
+    w.type("f");
+    w.window.press(page_escape(w.shown));
+    assert.deepEqual(w.reported(), [visual_name], "still in the mode");
+    assert.equal(w.shown.selection.isCollapsed, false, "the selection stays");
+    w.calls();
+    assert.equal(w.type("l"), true, "l is a move again, no find character");
+    assert.equal(w.calls().some((call) => call.startsWith("extend")), true, "and it extends");
+    w.window.press(page_escape(w.shown));
+    assert.deepEqual(w.reported(), [visual_name, "caret"], "the next Escape goes to caret mode");
+  });
+}
+
 test("mode.visual with no line arg runs, and a target element is selected whole", () => {
   const w = world();
   assert.equal(w.run("mode.visual", {}, { target: w.shown.element }), true);
@@ -275,6 +321,7 @@ test("a second press of the same mode changes nothing, and another mode replaces
   w.run("mode.visual");
   assert.deepEqual(w.reported(), ["caret", "visual"]);
   assert.equal(w.firefox.read_pref(CARET), true);
+  w.window.press(page_escape(w.shown));
   w.window.press(page_escape(w.shown));
   assert.equal(w.firefox.read_pref(CARET), undefined);
 });
@@ -1674,7 +1721,7 @@ for (const [name, leave] of [
 ] as const) {
   test(`after ${name} the mode takes no key, and a half-typed g and count are gone`, () => {
     const w = world();
-    w.run("mode.visual");
+    w.run("mode.caret");
     assert.equal(w.type("3"), true);
     assert.equal(w.type("g"), true);
     leave(w);
@@ -1689,6 +1736,7 @@ test("a new mode starts with nothing half typed", () => {
   w.run("mode.visual");
   w.type("3");
   w.type("g");
+  w.window.press(page_escape(w.shown));
   w.window.press(page_escape(w.shown));
   w.run("mode.visual");
   assert.deepEqual(moves_of(w, ["l"]), ["extend forward character"]);
