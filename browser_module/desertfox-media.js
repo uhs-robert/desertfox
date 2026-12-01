@@ -109,6 +109,7 @@
     }
     function act(browser, { action, value, times }, options) {
       if (times !== void 0 && !COUNTED_VALUES.includes(value)) return Promise.resolve({ notice: "media_count_refused" });
+      if (action === "seek" && value === "percent" && times === void 0) return Promise.resolve({ notice: "media_count_refused" });
       if (action === "skip") return Promise.resolve({ notice: value === "previous" ? "media_no_previous" : "media_no_next" });
       if (action === "quality") return Promise.resolve({ notice: "media_no_quality" });
       return ask_frame_script(browser, { action, value, times, gesture: options.gesture, reader_only: options.reader_only }).then((result) => notice_of(action, result));
