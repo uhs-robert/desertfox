@@ -172,6 +172,42 @@ export async function run_cases({ run_case, open_page, press_keys, wait_event, e
     await j_scrolls(id);
   });
 
+  // The shape of YouTube: the video sits under a box with no height, inside a player that is wider than the video and holds the site's own fullscreen button.
+  await run_case("F in a player whose video sits under a box with no area clicks the site's button, and the end of the fullscreen returns the mode to normal", async () => {
+    const id = "p29_f_site_button";
+    await open_page("media_mode", id, { new_tab: true });
+    await in_active_tab(`(() => {
+      const player = document.getElementById("player");
+      const site = document.createElement("div");
+      site.id = "site_player";
+      site.style.cssText = "position:relative;width:480px;height:240px;background:#111";
+      const no_area = document.createElement("div");
+      no_area.style.cssText = "width:320px;height:0";
+      const button = document.createElement("button");
+      button.className = "site-fullscreen-button";
+      button.textContent = "full";
+      button.addEventListener("click", () => site.requestFullscreen());
+      player.before(site);
+      site.append(no_area, button);
+      no_area.append(player);
+      return 0;
+    })()`);
+    let mark = events.length;
+    await press_keys("a", "a");
+    await shown(mark, id);
+    await panel_up(`the media panel of ${id}`);
+    mark = events.length;
+    await press_keys("F");
+    await wait_event(mark, (event) => event.page_id === id && event.type === "media_fullscreen" && event.element === "site_player", "the site's player to go fullscreen");
+    await expect_absent(mark, id, indicator(id, "NORMAL"), "the mode left when the fullscreen started");
+    await j_is_media(id, 0.95);
+    mark = events.length;
+    await press_keys("F");
+    await wait_event(mark, (event) => event.page_id === id && event.type === "media_fullscreen" && event.element === "", "fullscreen to end");
+    await normal(mark, id);
+    await j_scrolls(id);
+  });
+
   await run_case("an element fullscreen the site's own key starts enters the mode, and Escape leaves both", async () => {
     const id = "p29_site_escape";
     await open_page("media_mode", id, { new_tab: true });
