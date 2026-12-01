@@ -4,6 +4,7 @@ import { default_name, leaving_groups, pair_refusal, plan_close, plan_move, plan
 import type { LeftTimes, WorkspaceEntry, WorkspaceTab } from "../../src/background/workspaces.ts";
 import { browser_workspace_deps, create_workspaces, NO_WORKSPACES, picker_item, wire_workspace_events } from "../../src/background/workspace_browser.ts";
 import type { WorkspaceDeps } from "../../src/background/workspace_browser.ts";
+import { create_last_tab } from "../../src/background/last_tab.ts";
 import { unload_left_tab } from "../../src/background/tab_discard.ts";
 import type { DiscardDeps } from "../../src/background/tab_discard.ts";
 import { WORKSPACES_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
@@ -1189,6 +1190,77 @@ test("show_another overlapping a switch leaves a shown tab beside the ones that 
       assert_invariant(fake);
     }
   }
+});
+
+// Closes with the last-tab rule over the fake. `took_window` says whether Firefox would have closed the window: the removed tab was its last shown one.
+function closing_with_the_rule({ fake, deps, workspaces }: Pick<Awaited<ReturnType<typeof started>>, "fake" | "deps" | "workspaces">) {
+  const state = { took_window: false };
+  const last_tab = create_last_tab({ tabs_of: (window_id) => deps.tabs_of(window_id), show_another: (window_id, closing) => workspaces.show_another(window_id, closing) });
+  const close = (tab_ids: number[]) =>
+    last_tab.before_close(1, tab_ids, async (outcome) => {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      for (const id of tab_ids) {
+        if (!fake.state.some((tab) => tab.id === id)) continue;
+        state.took_window ||= fake.state.every((tab) => tab.id === id || tab.hidden);
+        fake.remove(id);
+      }
+      return outcome;
+    });
+  return { state, close };
+}
+
+test("two overlapping closes of a workspace's two tabs end it and never take the window, whatever the gap", async () => {
+  for (const active_first of [true, false]) {
+    for (let gap = 0; gap <= 60; gap += 1) {
+      const run = await started([{}]);
+      await run.workspaces.create(1, "mail");
+      run.fake.open({ value: run.id_of("mail")! });
+      await run.settled();
+      const mail = run.fake.state.filter((tab) => tab.value === run.id_of("mail")).map((tab) => tab.id);
+      assert.equal(mail.length, 2);
+      const { state, close } = closing_with_the_rule(run);
+      const [first, second] = active_first ? mail : mail.toReversed();
+      const running = close([first!]);
+      await pass_turns(gap);
+      await Promise.all([running, close([second!])]);
+      await run.settled();
+      const what = `active first ${active_first}, gap ${gap}`;
+      assert.equal(state.took_window, false, what);
+      assert.deepEqual([run.names(), run.fake.visible()], [["1"], [1]], what);
+      assert_invariant(run.fake);
+    }
+  }
+});
+
+test("a close of every shown tab that overlaps a switch never takes the window, whatever the gap", async () => {
+  for (const switch_first of [true, false]) {
+    for (let gap = 0; gap <= 60; gap += 1) {
+      const run = await started([{}]);
+      await run.workspaces.create(1, "docs");
+      await run.workspaces.create(1, "mail");
+      await run.settled();
+      const mail = run.fake.state.filter((tab) => tab.value === run.id_of("mail")).map((tab) => tab.id);
+      const { state, close } = closing_with_the_rule(run);
+      const calls: (() => Promise<unknown>)[] = [() => run.workspaces.switch_to(1, "1"), () => close(mail)];
+      const [first, second] = switch_first ? calls : calls.reverse();
+      const running = first!();
+      await pass_turns(gap);
+      await Promise.all([running, second!()]);
+      await run.settled();
+      const what = `switch first ${switch_first}, gap ${gap}`;
+      assert.equal(state.took_window, false, what);
+      assert.ok(!run.names().includes("mail") && run.fake.visible().length > 0, what);
+      assert_invariant(run.fake);
+    }
+  }
+});
+
+test("a private window closes with its last shown tab, hidden tabs or not", async () => {
+  const run = await started([{}, { hidden: true }], { windows: [{ id: 1, incognito: true }] });
+  const { state, close } = closing_with_the_rule(run);
+  assert.equal(await close([1]), "closes_window");
+  assert.equal(state.took_window, true);
+  assert.deepEqual(run.fake.log, []);
 });
 
 test("a tab of another window's workspace reopened in a dormant window joins its first workspace, on new, move and a close elsewhere alike", async () => {

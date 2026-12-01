@@ -297,7 +297,7 @@ function pinned_case(options: { tabs: TabInfo[]; windows: WindowInfo[]; count?: 
     last_focused_window: async () => undefined,
     tabs: async () => options.tabs,
     tab: async (id) => options.tabs.find((tab) => tab.id === id),
-    select: async () => undefined, focus_window: async () => undefined, set_preface: async () => undefined, remove: async () => undefined, capture: async () => "", after: () => undefined,
+    select: async () => undefined, focus_window: async () => undefined, set_preface: async () => undefined, remove: async () => undefined, before_close: async (_window_id, ids, close) => close("stays", [...ids]), capture: async () => "", after: () => undefined,
   });
   const focused_private: BridgeRunTarget = { tab_id: 99, window_id: 2, url: "https://private.example/", incognito: true };
   const bridge_run = create_bridge_run({

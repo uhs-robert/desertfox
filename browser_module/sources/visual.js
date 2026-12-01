@@ -1,7 +1,7 @@
 // DesertFox browser module, the visual feature: caret and visual mode on a parent-process about: page (about:preferences, about:support, about:addons). See docs/design/browser_module.md, "Caret and visual mode on about: pages".
 // It uses Firefox's own caret browsing and selection, and the status bar shows CARET, VISUAL or V-LINE. It runs the native commands `mode.caret` and `mode.visual {line?}` that a key leaf of the tree names, and that a later hint pick can call with a `target` element in the run context.
-// Inside a mode the user's keys move Firefox's caret, or the focus end of the selection in visual mode, through the core's mode key claim. They come from the state's `caret_keys` tables, and a fixed table of Vim keys stands in for a mode the extension sends none for. Firefox's own arrow keys work too. `y` in a visual mode copies the selection and goes on in caret mode. Escape ends the mode, and so does a text field taking the focus.
-// The caret-browsing pref is the user's. It is saved before the first mode takes it and given back on every way out: Escape, a tab switch, a page that goes away, a closing window, the window losing the focus, the user changing the setting, the module turning off, and an error here. The saved value also sits in a private pref, so the next start gives it back after a crash.
+// Inside a mode the user's keys move Firefox's caret, or the focus end of the selection in visual mode, through the core's mode key claim. They come from the state's `caret_keys` tables, and a fixed table of Vim keys stands in for a mode the extension sends none for. Firefox's own arrow keys work too. `y` in a visual mode copies the selection and goes on in caret mode. Escape takes a visual mode back to caret mode and ends caret mode, and a text field taking the focus ends the mode.
+// The caret-browsing pref is the user's. It is saved before the first mode takes it and given back on every way out: Escape from caret mode, a tab switch, a page that goes away, a closing window, the window losing the focus, the user changing the setting, the module turning off, and an error here. The saved value also sits in a private pref, so the next start gives it back after a crash.
 // In a window it asks the core to load it into the core sandbox, where it defines the commands once per process.
 // tools/build_browser_module.ts bundles this file into browser_module/desertfox-visual.js, with the web page's word motions (src/shared/text_motion.ts), its text objects (src/shared/text_object.ts) and the text window they run on (sources/visual_text.js).
 
@@ -634,7 +634,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
     const MAX_KEY_TOKENS = 2;
     const KEY_TOKEN = /^[^\s\p{Cc}\p{Cf}]{1,24}$/u;
     const ARROW_KEY = /^<(?:S-)?Arrow(?:Left|Right|Up|Down)>$/;
-    // is_reserved_caret_key in the protocol: no row takes an arrow, and none takes Escape, which always ends the mode.
+    // is_reserved_caret_key in the protocol: no row takes an arrow, and none takes Escape, which the module always runs itself (a visual mode goes to caret mode, caret mode ends, a waiting find only loses the wait).
     const is_reserved_key = (key) => ARROW_KEY.test(key) || key === "<Escape>";
     const is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -753,6 +753,8 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
     function claim_key({ window: win, browser, document, token, event }) {
       const record = modes.get(win);
       if (!record || record.browser !== browser || (document !== record.doc && document !== record.top_doc)) return false;
+      // Escape is on_key's, which also tells a find that waits for its character from a plain Escape: this claim runs first and would clear that wait.
+      if (token === "<Escape>") return false;
       const table = table_for(record.mode);
       const typed = record.typed;
       const pending = typed.pending;
@@ -872,7 +874,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       record.undo.push(() => target.removeEventListener(type, listener, capture));
     }
 
-    // Escape ends the mode and goes no further. A key the core or the page already used, such as an Escape that left a field, leaves the mode as it is.
+    // Escape goes no further. In caret mode it ends the mode, in a visual mode it goes to caret mode, as on a web page, and in each mode a find waiting for its character only loses the wait. A key the core or the page already used, such as an Escape that left a field, leaves the mode as it is.
     // The key came from the mode's own page: its document, or the tab's <browser> when no document has the focus. The address bar, the find bar, DevTools, a subdialog and a menu keep their own Escape.
     // With the focus on no element of the page, the key targets the <browser> or the window's own frame.
     const NO_FOCUS_TARGETS = new Set(["tabbrowser", "tabpanels", "body", "window"]);
@@ -887,9 +889,18 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       if (!record || !from_page(record, event) || event.key !== "Escape" || event.defaultPrevented || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
       event.preventDefault();
       event.stopPropagation();
-      const typed_in = record.mode;
-      leave(win, { drop_selection: true });
-      core.macro_report?.(win, record.browser, typed_in, ["<Escape>"], 0, event);
+      const typed = record.typed;
+      const find_waiting = typed.pending !== undefined;
+      typed.count = 0;
+      typed.prefix = undefined;
+      typed.pending = undefined;
+      if (find_waiting) return;
+      if (record.mode === "caret") {
+        leave(win);
+        core.macro_report?.(win, record.browser, "caret", ["<Escape>"], 0, event);
+      } else {
+        switch_mode(record, "caret");
+      }
     }
 
     function enter(context, mode) {

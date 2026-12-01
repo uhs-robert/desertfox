@@ -19,6 +19,7 @@ import { clear_on_history_removed } from "./history_clear.ts";
 import { make_favicon_cache } from "../shared/page/icon_cache.ts";
 import { make_favicon_saver, redraw_icon_png } from "./favicon_saver.ts";
 import { shared_previous_tabs } from "./previous_tab.ts";
+import { browser_last_tab } from "./last_tab.ts";
 import { shared_last_used_tabs } from "./last_used_tab.ts";
 import { browser_discard_deps } from "./tab_discard.ts";
 import { browser_workspaces, wire_workspace_events } from "./workspace_browser.ts";
@@ -319,6 +320,7 @@ const complete_items = create_complete_items({
   read_tab: (tab_id) => ignore_refusal(browser.tabs.get(tab_id)),
   discard: browser_discard_deps,
   tab_actions: browser_tab_action_deps,
+  before_close: browser_last_tab.before_close,
   open_settings: async () => {
     const { open_completion, history_completion_max } = effective_settings((await get_config()).settings);
     return { sources: open_completion, history_max: history_completion_max };

@@ -1,6 +1,7 @@
 // The pane keys on the browser module (desertfox-panes.js): en opens a split with a new tab, eN splits with the next tab, eu unsplits, e> and e< resize the left pane with the focus in it, e= makes the panes equal, eh and el move between panes, eH and eL swap the panes, e<Space> holds the group, eD and ee focus DevTools and the sidebar, and ex closes both tabs.
 // Each key runs in the extension, which sends the request to the module, so every case also crosses the from-extension and from-module lists in a real Firefox.
 import { module_steps } from "./browser_module_steps.mjs";
+import { evaluate_in_background } from "./rdp.mjs";
 
 export const areas = ["tabs", "keys"];
 
@@ -8,7 +9,7 @@ const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const DEVTOOLS = `const { require } = ChromeUtils.importESModule("resource://devtools/shared/loader/Loader.sys.mjs"); const { gDevTools } = require("devtools/client/framework/devtools");`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, open_page, settle_focus, on_teardown } = context;
+  const { run_case, setup, expect, poll_until, press_keys, open_page, settle_focus, on_teardown, rdp, extension_id, run_line, events, wait_event, url_of } = context;
   const steps = module_steps(context);
   const { chrome, turn_vertical_tabs_off, module_status } = steps;
 
@@ -224,5 +225,43 @@ export async function run_cases(context) {
     await press_keys("ex");
     await poll_until("both pages to close", async () => (await tab_of("p55_a")) === null && (await tab_of("p55_b")) === null);
     expect((await module_status()).errors.length === 0, `the module logged: ${(await module_status()).errors.join("; ")}`);
+  });
+
+  await run_case("ex on a split view of every shown tab shows the other workspace, and the window stays", async () => {
+    const background = (code) => evaluate_in_background(rdp, extension_id, code);
+    const mark = events.length;
+    const { window_id, hidden_id } = await background(`browser.windows.create({ url: ${JSON.stringify(url_of("page", "p55_hid"))} }).then((win) => ({ window_id: win.id, hidden_id: win.tabs[0].id }))`);
+    on_teardown(async () => {
+      await background(`(async () => {
+        if ((await browser.windows.getAll()).some((win) => win.id === ${window_id})) await browser.windows.remove(${window_id});
+        const tabs = await browser.tabs.query({});
+        const hidden = tabs.filter((tab) => tab.hidden).map((tab) => tab.id);
+        if (hidden.length > 0) await browser.tabs.show(hidden);
+        for (const tab of tabs) await browser.sessions.removeTabValue(tab.id, "workspace");
+        for (const win of await browser.windows.getAll()) for (const value of ["workspace_active", "workspace_previous", "workspace_left_at"]) await browser.sessions.removeWindowValue(win.id, value);
+        await browser.storage.local.remove("desertfox_workspaces");
+        await browser.storage.session.remove("desertfox_workspace_seen");
+      })()`);
+      await steps.wait_main_window_focus();
+    });
+    await wait_event(mark, (event) => event.type === "tree_read" && event.page_id === "p55_hid", "content script ready on p55_hid", 8000);
+    await settle_focus({ tab_id: hidden_id, keys_page_id: "p55_hid" });
+    await run_line(":workspace.new p55_ws");
+    await poll_until("the first workspace to hide", () => background(`browser.tabs.get(${hidden_id}).then((tab) => tab.hidden)`));
+    const blank_id = await background(`browser.tabs.query({ windowId: ${window_id}, active: true }).then((tabs) => tabs[0].id)`);
+    await open_page("page", "p55_c", { new_tab: true });
+    await open_page("page", "p55_d", { new_tab: true });
+    await background(`browser.tabs.remove(${blank_id})`);
+    const shown_ids = () => background(`browser.tabs.query({ windowId: ${window_id}, hidden: false }).then((tabs) => tabs.map((tab) => tab.id))`);
+    await poll_until("the pair to be every shown tab", async () => (await shown_ids()).length === 2);
+    await chrome(`(async () => { const g = ${W}.gBrowser; const tab = (id) => g.tabs.find((t) => t.linkedBrowser.currentURI.spec.includes("id=" + id)); g.addTabSplitView([tab("p55_c"), tab("p55_d")]); })()`);
+    await select_page("p55_c");
+    const pair = await shown_ids();
+    await press_keys("ex");
+    await poll_until("both panes to close", () => background(`browser.tabs.query({}).then((tabs) => !tabs.some((tab) => ${JSON.stringify(pair)}.includes(tab.id)))`));
+    const left = await background(`(async () => (await browser.windows.getAll()).some((win) => win.id === ${window_id}) ? (await browser.tabs.query({ windowId: ${window_id} })).map(({ id, hidden, active }) => ({ id, hidden, active })) : null)()`);
+    expect(left !== null, "the window closed with its hidden workspace");
+    expect(JSON.stringify(left) === JSON.stringify([{ id: hidden_id, hidden: false, active: true }]), `the window holds ${JSON.stringify(left)}`);
+    await settle_focus();
   });
 }

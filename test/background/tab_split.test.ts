@@ -4,7 +4,7 @@ import { focus_other_pane, NOT_IN_SPLIT, swap_panes } from "../../src/background
 import type { SplitTab, TabSplitDeps } from "../../src/background/tab_split.ts";
 import { RuntimeRefusal } from "../../src/shared/command.ts";
 
-const strip = (split_ids: number[]): SplitTab[] => split_ids.map((split_id, index) => ({ id: 10 + index, index, split_id }));
+const strip = (split_ids: number[]): SplitTab[] => split_ids.map((split_id, index) => ({ id: 10 + index, window_id: 1, index, split_id }));
 
 function make(tabs: SplitTab[]) {
   const log: string[] = [];

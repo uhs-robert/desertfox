@@ -9,6 +9,7 @@ import { PANEL_FRAME_ID } from "./cmdline_panel.ts";
 import { available_engine_names } from "./availability.ts";
 import { FOLDER_PATH_SEPARATOR } from "../shared/folder_pick.ts";
 import { DEFAULT_COOKIE_STORE_ID } from "../shared/container_store.ts";
+import type { BeforeClose } from "./last_tab.ts";
 import { close_tabs, reopen_tabs_in_container, set_muted, set_pinned } from "./tab_actions.ts";
 import type { TabActionDeps } from "./tab_actions.ts";
 import { describe_result, set_unloaded } from "./tab_discard.ts";
@@ -182,6 +183,7 @@ export type CompleteItemsDeps = typeof browser_complete_items_deps & {
   read_tab: (tab_id: number) => Promise<TabLike | undefined>;
   discard: DiscardDeps;
   tab_actions: Pick<TabActionDeps, "set_muted" | "set_pinned" | "remove" | "open_tab" | "join_group">;
+  before_close: BeforeClose;
 };
 
 const TAB_ROWS_ACTIONS: readonly string[] = ["close", "unload", "load", "mute", "unmute", "pin", "unpin", "reopen"] satisfies TabRowsAction[];
@@ -232,6 +234,19 @@ export function create_complete_items(deps: CompleteItemsDeps) {
     return (await deps.bookmark_view(asker.incognito)).rows;
   };
 
+  // Each window closes on its own, so one whose workspace does not switch keeps its tabs and the rest close.
+  const close_by_window = async (found: readonly { id: number; tab: TabLike | undefined }[]): Promise<TabRowsActionAnswer> => {
+    const by_window = new Map<number, number[]>();
+    for (const { id, tab } of found) if (tab?.windowId !== undefined) by_window.set(tab.windowId, [...(by_window.get(tab.windowId) ?? []), id]);
+    const close_in = async (window_id: number, ids: number[]): Promise<boolean> => {
+      await deps.before_close(window_id, ids, (_outcome, fresh_ids) => close_tabs(deps.tab_actions, fresh_ids));
+      return true;
+    };
+    const closes = await Promise.all([...by_window].map(([window_id, ids]) => close_in(window_id, ids).catch(warn_and_go("complete_items.close", false))));
+    const failed = closes.filter((closed) => !closed).length;
+    return failed === 0 ? {} : { refusal: `Tabs of ${failed} ${failed === 1 ? "window" : "windows"} stayed open, showing another workspace failed` };
+  };
+
   return {
     rank_inputs,
     // Runs a row key on the tab ids the page captured at the key press. Undefined for a sender that is not an opener, for a bad argument and when
@@ -259,8 +274,8 @@ export function create_complete_items(deps: CompleteItemsDeps) {
         return skipped.length === 0 ? {} : { refusal: [`reopened ${reopened.length}`, ...skipped].join(", ") };
       }
       try {
-        if (action === "close") await close_tabs(deps.tab_actions, ids);
-        else if (action === "mute" || action === "unmute") await set_muted(deps.tab_actions, ids, action === "mute");
+        if (action === "close") return await close_by_window(found);
+        if (action === "mute" || action === "unmute") await set_muted(deps.tab_actions, ids, action === "mute");
         else if (action === "pin" || action === "unpin") await set_pinned(deps.tab_actions, ids, action === "pin");
         else {
           const result = await set_unloaded(deps.discard, ids, action === "unload");

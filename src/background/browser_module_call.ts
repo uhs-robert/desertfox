@@ -44,12 +44,12 @@ export function create_module_call(deps: ModuleCallDeps) {
     },
     // Hears each change of the status key. Anything but a matched module ends the waiting calls.
     status_changed(status: ModuleStatus | undefined): void {
-      if (status?.result !== "matched") this.clear();
+      if (!is_matched(status)) this.clear();
     },
     // `answer_ms` is for a kind whose answer waits on the page, longer than the module's own waits, so the call never gives up on a step the module still runs.
     async call(kind: string, args: ModuleArgs = {}, answer_ms = MODULE_ANSWER_MS): Promise<CallResult> {
       if (EXTENSION_TO_MODULE_KINDS[kind]?.reply === false) return { ok: false, error: `${kind} is a push and never gets a reply` };
-      if ((await deps.read_status())?.result !== "matched") return { ok: false, error: NEEDS_MODULE };
+      if (!is_matched(await deps.read_status())) return { ok: false, error: NEEDS_MODULE };
       return new Promise<CallResult>((resolve) => {
         let id: string | undefined;
         // The wait is registered before the request is written, so a reply that comes at once finds it.
@@ -89,6 +89,11 @@ export function attach_browser_module(channel: Pick<ModuleCallDeps, "send" | "wi
 async function read_module_status(): Promise<ModuleStatus | undefined> {
   return (await browser.storage.session.get(BROWSER_MODULE_STATUS_STORAGE_KEY))[BROWSER_MODULE_STATUS_STORAGE_KEY] as ModuleStatus | undefined;
 }
+
+const is_matched = (status: ModuleStatus | undefined): boolean => status?.result === "matched";
+
+// Whether a call can reach the module now. A hello alone does not say so: it stays in storage when the setting turns off.
+export const module_is_matched = async (): Promise<boolean> => is_matched(await read_module_status());
 
 // Whether the connected module takes the keymap's window table, for the lists that show keys.
 export const module_holds_window_keys = async (): Promise<boolean> => takes_window_keys(await read_module_status());
