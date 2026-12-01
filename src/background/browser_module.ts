@@ -10,7 +10,7 @@ import { RuntimeRefusal } from "../shared/command.ts";
 import { panel_after_prefix } from "./list_keys.ts";
 import type { WhichKeyPanel } from "../shared/messages/content.ts";
 import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
-import type { DevtoolsAction, DevtoolsKeyRow, WhichKeyRootMode, ItemKeys, ItemKeyMode, GrabKeyRow, AddressTree, BarConfig, ModuleNoticeId, CaretKeyOp, CaretKeyRow, CaretKeys, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, HintModeKeyRow, KeyRow, KindTable, SidebarKeyRow, TabRangeKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeNode, ScopeTree, TabState, WhichKeyModeSource, WhichKeyTable, WhichKeyTablePanel, KeymapModeName, KeymapModes, ModuleHello, ReplayField } from "../shared/browser_module_protocol.ts";
+import type { DevtoolsAction, DevtoolsKeyRow, WhichKeyRootMode, ItemKeys, ItemKeyMode, GrabKeyRow, AddressTree, BarConfig, ModuleNoticeId, CaretKeyMode, CaretKeyOp, CaretKeyRow, CaretKeys, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, HintModeKeyRow, KeyRow, KindTable, SidebarKeyRow, TabRangeKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeNode, ScopeTree, TabState, WhichKeyModeSource, WhichKeyTable, WhichKeyTablePanel, WhichKeyLimits, KeymapModeName, KeymapModes, ModuleHello, ReplayField } from "../shared/browser_module_protocol.ts";
 import {
   BROWSER_MODULE_HELLO_STORAGE_KEY,
   BROWSER_MODULE_PROTOCOL_VERSION,
@@ -67,6 +67,7 @@ import {
   MAX_KEY_ROWS,
   MAX_HELLO_KEY_ROWS,
   module_key_rows,
+  module_which_key_limits,
   MAX_NOTICE_COUNT,
   MAX_STATE_TABS,
   MODULE_NOTICES,
@@ -93,7 +94,12 @@ import {
   MAX_WHICH_KEY_LABEL_CHARS,
   LEGACY_MAX_WHICH_KEY_PANELS,
   MAX_WHICH_KEY_PANELS,
+  MAX_WHICH_KEY_MODE_PANELS,
   MAX_WHICH_KEY_ROWS,
+  LEGACY_MAX_WHICH_KEY_KEYMAP_MODES,
+  WHICH_KEY_LIST_MODES,
+  FIND_CHAR_OPS,
+  VISUAL_ONLY_OPS,
   MAX_WHICH_KEY_SKIP,
   MAX_WHICH_KEY_TITLE_PARTS,
   which_key_table_of,
@@ -233,6 +239,7 @@ function caret_op_of(id: string, args: Record<string, unknown>): CaretKeyOp | un
   if (id === "mode.set") return args["mode"] === "caret" ? "to_caret" : args["mode"] === "visual" ? "to_visual" : args["mode"] === "visual_line" ? "to_visual_line" : undefined;
   const back = args["direction"] === "back";
   if (id === "caret.find") return args["till"] === true ? (back ? "find_till_back" : "find_till_forward") : back ? "find_char_back" : "find_char_forward";
+  if (id === ROOT_LIST_COMMAND_ID) return "which_key";
   if (id !== "caret.move") return undefined;
   if (args["unit"] === "find_repeat") return back ? "find_repeat_back" : "find_repeat";
   const big = args["big"] === true;
@@ -265,7 +272,10 @@ function caret_op_of(id: string, args: Record<string, unknown>): CaretKeyOp | un
 // The modes whose cut was logged, so a sync on every tab change logs it once.
 const warned_caret_cuts = new Set<string>();
 
-// Each caret mode's keys of one or two tokens whose plain leaf runs one command with a module op, in key order. The reserved keys stay out (arrows and Escape). Undefined with no current keymap, so the module keeps its fixed tables. A mode the compiler dropped, because the user unbound all its keys, gets an empty table.
+// The keys from the mode's tree to the leaf of a row: a find row ends before its character.
+export const caret_leaf_keys_of = ({ keys, op }: CaretKeyRow): string[] => (FIND_CHAR_OPS.includes(op) ? [...keys, ANY_KEY] : keys);
+
+// Each caret mode's keys of one or two tokens whose plain leaf runs one command with a module op, in key order, with the rows of the key list last, so a cut drops them before any move. The reserved keys stay out (arrows and Escape). Undefined with no current keymap, so the module keeps its fixed tables. A mode the compiler dropped, because the user unbound all its keys, gets an empty table.
 export function caret_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs, hello?: Pick<ModuleHello, "k">): CaretKeys | undefined {
   const row_limit = module_key_rows(hello) >= MAX_HELLO_KEY_ROWS ? MAX_HELLO_KEY_ROWS : MAX_KEY_ROWS;
   const current = current_keymap(keymap);
@@ -293,7 +303,8 @@ export function caret_rows_of(keymap: CompiledKeymap | undefined, check_args: Ch
       warned_caret_cuts.add(mode);
       console.warn(`DesertFox: locked pages take only the first ${row_limit} ${mode} mode keys in key order, and the other ${rows.length - row_limit} do nothing there`);
     }
-    tables[mode] = rows.sort((a, b) => (a.keys.join(" ") < b.keys.join(" ") ? -1 : 1)).slice(0, row_limit);
+    const opens_list = (row: CaretKeyRow): number => Number(row.op === "which_key");
+    tables[mode] = rows.sort((a, b) => opens_list(a) - opens_list(b) || (a.keys.join(" ") < b.keys.join(" ") ? -1 : 1)).slice(0, row_limit);
   }
   return caret_keys_of(tables);
 }
@@ -435,8 +446,8 @@ export function sidebar_page_hint_keys_of(keymap: CompiledKeymap | undefined, tr
   }).map((typed) => typed.split(" "));
 }
 
-// The rows of the state's own tables, which the module matches outside the tree: the sidebar table, the `hint.browser` bindings and the page hint keys the sidebar also takes, and the strip's tab range and the second keys of the DevTools `g` prefix, which the module matches in code, and the rows of the keymap modes, the item and grab tables and the table pushed to DevTools, for their root lists.
-export type ModeTableRows = { sidebar_keys: SidebarKeyRow[]; chrome_hint_keys: string[][]; page_hint_keys?: string[][]; tab_range_keys: TabRangeKeyRow[]; devtools_keys?: readonly { keys: string; label: string }[]; keymap_modes?: KeymapModes; item_keys?: ItemKeys; grab_keys?: GrabKeyRow[]; devtools_table?: readonly DevtoolsKeyRow[] };
+// The rows of the state's own tables, which the module matches outside the tree: the sidebar table, the `hint.browser` bindings and the page hint keys the sidebar also takes, and the strip's tab range and the second keys of the DevTools `g` prefix, which the module matches in code, and the rows of the keymap modes, the item, grab and caret tables and the table pushed to DevTools, for their root lists.
+export type ModeTableRows = { sidebar_keys: SidebarKeyRow[]; chrome_hint_keys: string[][]; page_hint_keys?: string[][]; tab_range_keys: TabRangeKeyRow[]; devtools_keys?: readonly { keys: string; label: string }[]; keymap_modes?: KeymapModes; item_keys?: ItemKeys; grab_keys?: GrabKeyRow[]; caret_keys?: CaretKeys; devtools_table?: readonly DevtoolsKeyRow[] };
 
 // What the root list of DevTools calls each action of the pushed table. The rows of `tool.prefix` are its second keys instead.
 const DEVTOOLS_ACTION_LABELS: Record<Exclude<DevtoolsAction, "tool.prefix">, string> = { "tree.down": "Next row", "tree.up": "Previous row", "tree.collapse": "Collapse the row", "tree.expand": "Expand the row", "hints.start": "Hints", "visual.start": "Start visual mode", "search.focus": "Search the Inspector", "search.next": "Next match", "search.prev": "Previous match", "tab.next": "Next tab", "tab.prev": "Previous tab", "cmdline.open": "Command line" };
@@ -485,23 +496,23 @@ function drop_deepest_panels(panels: Record<string, WhichKeyTablePanel>, max: nu
   return dropped;
 }
 
-// The first rows that fit the module's limit. The last plain keys go before any group, because a group row stands for many keys.
-export function rows_within_limit<Row extends { more?: boolean }>(rows: readonly Row[]): Row[] {
-  let over = rows.length - MAX_WHICH_KEY_ROWS;
+// The first rows that fit the limit. The last plain keys go before any group, because a group row stands for many keys.
+export function rows_within_limit<Row extends { more?: boolean }>(rows: readonly Row[], limit: number): Row[] {
+  let over = rows.length - limit;
   const kept = [...rows].reverse().filter((row) => row.more || over-- <= 0).reverse();
-  return kept.slice(0, MAX_WHICH_KEY_ROWS);
+  return kept.slice(0, limit);
 }
 
-// The which-key table for the module (`WhichKeyTable`): one panel per branch path of the scope tree, from the rows the page's panel shows, and with `mode_rows` the panel sets of `modes`. Over the panel or byte limit, the deepest panels are left out first. Undefined when which-key is off or the table still fails.
-export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree, find_command: (id: string) => CommandMeta | undefined, hint_links = false, hint_filters = false, hint_states = false, hint_texts = false, mode_rows?: ModeTableRows, hint_frames = false, hint_visuals = false, hint_media = false, hint_inspect = false, max_panels = LEGACY_MAX_WHICH_KEY_PANELS, hint_grab = false, hint_media_mode = false, hint_grab_move = false, hint_items = false, media_which_key = false): WhichKeyTable | undefined {
+// The which-key table for the module (`WhichKeyTable`): one panel per branch path of the scope tree, from the rows the page's panel shows, and with `mode_rows` the panel sets of `modes`. `limits` is how much of it the module reads. Over the panel limit the deepest panels are left out first. Over the byte limit the mode lists past the names every module reads go first, then the deepest panels, then the other mode lists. Undefined when which-key is off or the table still fails.
+export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree, find_command: (id: string) => CommandMeta | undefined, hint_links = false, hint_filters = false, hint_states = false, hint_texts = false, mode_rows?: ModeTableRows, hint_frames = false, hint_visuals = false, hint_media = false, hint_inspect = false, max_panels = LEGACY_MAX_WHICH_KEY_PANELS, hint_grab = false, hint_media_mode = false, hint_grab_move = false, hint_items = false, media_which_key = false, limits: WhichKeyLimits = module_which_key_limits(undefined)): WhichKeyTable | undefined {
   const normal = current_keymap(keymap)?.modes.normal;
   const delay_ms = Math.min(Math.round(keymap?.which_key_delay_ms ?? 0), MAX_WHICH_KEY_DELAY_MS);
   if (!normal || !(delay_ms >= 0)) return undefined;
   const border = keymap?.which_key_border ?? "square";
   const shown = branch_in_scope(normal, tree_with_hint_keys(tree, keymap, hint_links, hint_filters, hint_states, hint_texts, hint_frames, hint_visuals, hint_media, hint_inspect, hint_grab, hint_media_mode, hint_grab_move, hint_items));
   const panels: Record<string, WhichKeyTablePanel> = {};
-  const table_panel_of = (panel: WhichKeyPanel): WhichKeyTablePanel | undefined => {
-    const rows = rows_within_limit(panel.rows).map(({ keys: row_keys, command, more }) => ({ keys: shown_text(row_keys, MAX_KEY_CHARS), command: shown_text(command, MAX_WHICH_KEY_LABEL_CHARS), ...(more && { more: true as const }) }));
+  const table_panel_of = (panel: WhichKeyPanel, max_rows = MAX_WHICH_KEY_ROWS): WhichKeyTablePanel | undefined => {
+    const rows = rows_within_limit(panel.rows, max_rows).map(({ keys: row_keys, command, more }) => ({ keys: shown_text(row_keys, MAX_KEY_CHARS), command: shown_text(command, MAX_WHICH_KEY_LABEL_CHARS), ...(more && { more: true as const }) }));
     return rows.length > 0 ? { title: panel.title.slice(-MAX_WHICH_KEY_TITLE_PARTS).map((part) => shown_text(part, MAX_WHICH_KEY_LABEL_CHARS)), rows } : undefined;
   };
   const add_panels = (into: Record<string, WhichKeyTablePanel>, top: TreeBranch, branch: TreeBranch, path: string[]): void => {
@@ -513,29 +524,40 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
       add_panels(into, top, child, keys);
     }
   };
+  // A module refuses the whole table for one panel set over its limit, so a set keeps its shallowest panels.
+  const panel_set_of = (name: string, branch: TreeBranch): Record<string, WhichKeyTablePanel> => {
+    const set: Record<string, WhichKeyTablePanel> = {};
+    add_panels(set, branch, branch, []);
+    const dropped = drop_deepest_panels(set, MAX_WHICH_KEY_MODE_PANELS);
+    if (dropped.length > 0) console.warn(`DesertFox: the ${name} which-key panels are over the limit of ${MAX_WHICH_KEY_MODE_PANELS} panels, so these deepest panels were left out: ${dropped.join(", ")}`);
+    return set;
+  };
   const modes: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>> = {};
   const modes_tree = current_keymap(keymap)?.modes as Record<string, TreeNode | undefined> | undefined;
   // Each keymap mode lists only the rows it sends, so a leaf the module does not run there stays off its panels. Its root list stays with a delay of 0, as the tree's does.
-  const keymap_modes: NonNullable<WhichKeyTable["keymap_modes"]> = {};
+  const mode_lists: NonNullable<WhichKeyTable["keymap_modes"]> = {};
   for (const [name, rows] of Object.entries(mode_rows?.keymap_modes ?? {}) as [KeymapModeName, { keys: string[] }[]][]) {
     // Its list comes from the pushed DevTools table below, as no module reads the rows yet.
     if (name === "devtools") continue;
     const branch = branch_of_rows(rows.map(({ keys }) => ({ keys, tree: modes_tree?.[name] })), [modes_tree?.[name]]);
-    const mode_panels: Record<string, WhichKeyTablePanel> = {};
-    if (delay_ms > 0) add_panels(mode_panels, branch, branch, []);
+    const mode_panels = delay_ms > 0 ? panel_set_of(name, branch) : {};
     const mode_root = table_panel_of(panel_after_prefix(branch, [], find_command, border));
-    if (mode_root || Object.keys(mode_panels).length > 0) keymap_modes[name] = { panels: mode_panels, ...(mode_root && { root: mode_root }) };
+    if (mode_root || Object.keys(mode_panels).length > 0) mode_lists[name] = { panels: mode_panels, ...(mode_root && { root: mode_root }) };
   }
   const mode_branches: Record<Exclude<WhichKeyModeSource, "devtools">, TreeBranch> = {
     // The sidebar lists its own rows, then the normal keys it also runs (;c and the page hint keys). Its own row wins on a shared path. The rest of the normal keys do not run there.
     sidebar: branch_of_rows([...(mode_rows?.sidebar_keys ?? []).map(({ keys }) => ({ keys, tree: modes_tree?.["sidebar"] })), ...(mode_rows?.chrome_hint_keys ?? []).map((keys) => ({ keys, tree: normal })), ...(mode_rows?.page_hint_keys ?? []).map((keys) => ({ keys, tree: normal }))], [modes_tree?.["sidebar"], normal]),
     range: branch_of_rows((mode_rows?.tab_range_keys ?? []).map(({ keys }) => ({ keys, tree: modes_tree?.["tab_visual"] })), [modes_tree?.["tab_visual"], normal]),
   };
-  // Item and grab mode always take Escape, so their tables hold no row for it.
+  // Item, grab and the caret modes always take Escape, so their tables hold no row for it.
   const own_rows = (rows: readonly string[][], tree: TreeNode | undefined): TreeBranch => branch_of_rows([...rows, ["<Escape>"]].map((keys) => ({ keys, tree })), [tree]);
   const item_rows = (mode: ItemKeyMode): TreeBranch | undefined => {
     const rows = mode_rows?.item_keys?.[mode]?.filter(({ op }) => op !== "none");
     return rows && own_rows(rows.map(({ keys }) => keys), modes_tree?.[mode]);
+  };
+  const caret_rows = (mode: CaretKeyMode): TreeBranch | undefined => {
+    const rows = mode_rows?.caret_keys?.[mode]?.filter(({ op }) => mode !== "caret" || !VISUAL_ONLY_OPS.includes(op));
+    return rows && own_rows(rows.map(caret_leaf_keys_of), modes_tree?.[mode]);
   };
   const current = current_keymap(keymap);
   const resolved_modes = current && resolve_mode_parents(current.modes, current.mode_parents);
@@ -544,19 +566,21 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
     item: item_rows("item"),
     item_visual: item_rows("item_visual"),
     grab: mode_rows?.grab_keys && own_rows(mode_rows.grab_keys.map(({ key }) => [key]), resolved_modes?.grab),
+    caret: caret_rows("caret"),
+    visual: caret_rows("visual"),
+    visual_line: caret_rows("visual_line"),
   };
   for (const [mode, branch] of Object.entries(root_branches) as [Exclude<WhichKeyRootMode, "devtools">, TreeBranch | undefined][]) {
     const mode_root = branch && table_panel_of(panel_after_prefix(branch, [], find_command, border));
-    if (mode_root) keymap_modes[mode] = { panels: {}, root: mode_root };
+    if (mode_root) mode_lists[mode] = { panels: {}, root: mode_root };
   }
   const devtools_rows = (mode_rows?.devtools_table ?? []).flatMap(({ key, action }) => (action === "tool.prefix" ? DEVTOOLS_TOOL_SECOND_KEYS.map(({ keys, label }) => ({ keys: `${key} ${keys}`, command: label })) : [{ keys: key, command: DEVTOOLS_ACTION_LABELS[action] }]));
-  if (devtools_rows.length > 0) keymap_modes.devtools = { panels: {}, root: { title: ["keys"], rows: devtools_rows } };
+  if (devtools_rows.length > 0) mode_lists.devtools = { panels: {}, root: { title: ["keys"], rows: devtools_rows } };
   // A delay of 0 turns the prefix panels off. The root lists stay, as on a page, where the command ignores the delay.
   if (delay_ms > 0) {
     add_panels(panels, shown, shown, []);
     for (const [source, branch] of Object.entries(mode_branches) as [Exclude<WhichKeyModeSource, "devtools">, TreeBranch][]) {
-      const set: Record<string, WhichKeyTablePanel> = {};
-      add_panels(set, branch, branch, []);
+      const set = panel_set_of(source, branch);
       if (Object.keys(set).length > 0) modes[source] = set;
     }
     // The `g` group of DevTools: the module owns its second keys, so the rows come from the caller and only the group name from the keymap.
@@ -569,7 +593,7 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   const dropped = drop_deepest_panels(panels, max_panels);
   if (dropped.length > 0) console.warn(`DesertFox: the which-key panels of locked pages are over the limit of ${max_panels} panels, so these deepest panels were left out: ${dropped.join(", ")}`);
   const skip = keymap?.which_key_skip?.slice(0, MAX_WHICH_KEY_SKIP);
-  const root = table_panel_of(panel_after_prefix(shown, [], find_command, border));
+  const root = table_panel_of(panel_after_prefix(shown, [], find_command, border), limits.root_rows);
   // The hint mode key list is the `hint` tree whole: the scope tree cuts the normal keys only, and a session lists all its keys.
   const hint_branch = current_keymap(keymap)?.modes.hint;
   const hint = hint_branch?.kind === "branch" ? table_panel_of(panel_after_prefix(hint_branch, [], find_command, border)) : undefined;
@@ -578,11 +602,23 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   const media = media_branch?.kind === "branch" ? table_panel_of(panel_after_prefix(media_branch, [], find_command, border)) : undefined;
   const table = { delay_ms, ...(skip && skip.length > 0 && { skip }), border, panels, ...(root && { root }), ...(hint && { hint }), ...(media && { media }) };
   // The mode sets stay while the trim below fits the table. They go only in the fallback for a table that fails for another reason.
-  const candidate = { ...table, ...(Object.keys(modes).length > 0 && { modes }), ...(Object.keys(keymap_modes).length > 0 && { keymap_modes }) };
-  // Panels at real density pass the panel limit and then the byte limit, so the deepest go on until the table fits, not the whole table.
-  const fitted: string[] = [];
-  while (Object.keys(panels).length > 0 && (json_bytes(candidate) ?? Number.POSITIVE_INFINITY) > MAX_WHICH_KEY_BYTES) fitted.push(...drop_deepest_panels(panels, Object.keys(panels).length - 1));
-  if (fitted.length > 0) console.warn(`DesertFox: the which-key panels of locked pages are over the limit of ${MAX_WHICH_KEY_BYTES} bytes, so these deepest panels were left out: ${fitted.join(", ")}`);
+  const list_modes = WHICH_KEY_LIST_MODES.filter((name) => mode_lists[name] !== undefined).slice(0, limits.modes);
+  const keymap_modes: NonNullable<WhichKeyTable["keymap_modes"]> = Object.fromEntries(list_modes.map((name) => [name, mode_lists[name]]));
+  const candidate = { ...table, ...(Object.keys(modes).length > 0 && { modes }), ...(list_modes.length > 0 && { keymap_modes }) };
+  // Panels at real density pass the panel limit and then the byte limit, so parts go one at a time until the table fits, not the whole table.
+  const is_over = (): boolean => (json_bytes(candidate) ?? Number.POSITIVE_INFINITY) > MAX_WHICH_KEY_BYTES;
+  const left_out: string[] = [];
+  const drop_lists_past = (kept: number): void => {
+    while (list_modes.length > kept && is_over()) {
+      const name = list_modes.pop()!;
+      delete keymap_modes[name];
+      left_out.push(`the ${name} list`);
+    }
+  };
+  drop_lists_past(LEGACY_MAX_WHICH_KEY_KEYMAP_MODES);
+  while (Object.keys(panels).length > 0 && is_over()) left_out.push(...drop_deepest_panels(panels, Object.keys(panels).length - 1));
+  drop_lists_past(0);
+  if (left_out.length > 0) console.warn(`DesertFox: the which-key panels of locked pages are over the limit of ${MAX_WHICH_KEY_BYTES} bytes, so these were left out: ${left_out.join(", ")}`);
   const checked = which_key_table_of(candidate) ?? which_key_table_of(table);
   if (!checked) console.warn(`DesertFox: the which-key panels of locked pages were left out, because they are over the limit of ${MAX_WHICH_KEY_BYTES} bytes`);
   return checked;
@@ -757,6 +793,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   let hello_caret_keys = false;
   // The most rows per caret table that hello says (`k`), 32 without it.
   let hello_caret_key_rows = MAX_KEY_ROWS;
+  // How much of the which-key table that hello says the module reads (`m` and `r`).
+  let hello_which_key_limits = module_which_key_limits(undefined);
   // Whether that hello says the module starts hints for a typed `hint` line, so `;;` opens the line there.
   let hello_cmdline_hints = false;
   // Whether that hello says the module holds keys on the tabs of the state's `replay`. An older module ignores the field, so it gets no tab numbers.
@@ -1005,11 +1043,14 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     hello_caret_keys = checked_hello.ok && has_hello_feature(checked_hello.value, "caret_keys");
     hello_caret_key_rows = checked_hello.ok ? module_key_rows(checked_hello.value) : MAX_KEY_ROWS;
     const caret_rows_changed = hello_caret_key_rows !== had_caret_key_rows;
+    const had_which_key_limits = JSON.stringify(hello_which_key_limits);
+    hello_which_key_limits = module_which_key_limits(checked_hello.ok ? checked_hello.value : undefined);
+    const which_key_limits_changed = JSON.stringify(hello_which_key_limits) !== had_which_key_limits;
     const had_cmdline_hints = hello_cmdline_hints;
     hello_cmdline_hints = checked_hello.ok && has_hello_feature(checked_hello.value, "cmdline_hints");
     hello_replay_stop = checked_hello.ok && has_hello_feature(checked_hello.value, "macro_replay_stop");
     const bar_changed = set_bar_seen(!!(await deps.read_bar_config?.()) && hello_bar);
-    if (bar_changed || root_list_changed || JSON.stringify(hello_devtools_table) !== JSON.stringify(had_devtools_table) || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_hint_media !== had_hint_media || hello_hint_inspect !== had_hint_inspect || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_which_key_256 !== had_which_key_256 || hello_hint_grab !== had_hint_grab || hello_media_mode !== had_media_mode || hello_media_which_key !== had_media_which_key || hello_media_info !== had_media_info || hello_grab_move !== had_grab_move || hello_item_mode !== had_item_mode || hello_item_keys_2 !== had_item_keys_2 || hello_keymap_modes.join(" ") !== had_keymap_modes || hello_caret_keys !== had_caret_keys || caret_rows_changed || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
+    if (bar_changed || root_list_changed || JSON.stringify(hello_devtools_table) !== JSON.stringify(had_devtools_table) || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_hint_media !== had_hint_media || hello_hint_inspect !== had_hint_inspect || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_which_key_256 !== had_which_key_256 || hello_hint_grab !== had_hint_grab || hello_media_mode !== had_media_mode || hello_media_which_key !== had_media_which_key || hello_media_info !== had_media_info || hello_grab_move !== had_grab_move || hello_item_mode !== had_item_mode || hello_item_keys_2 !== had_item_keys_2 || hello_keymap_modes.join(" ") !== had_keymap_modes || hello_caret_keys !== had_caret_keys || caret_rows_changed || which_key_limits_changed || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
   };
 
   const read_messages = async (): Promise<void> => {
@@ -1049,6 +1090,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       hello_devtools_table = [];
       hello_caret_keys = false;
       hello_caret_key_rows = MAX_KEY_ROWS;
+      hello_which_key_limits = module_which_key_limits(undefined);
       hello_cmdline_hints = false;
       hello_replay_stop = false;
       devtools_keys_sent = false;
@@ -1082,13 +1124,14 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const keymap_modes = keymap_mode_rows_of(keymap, deps.check_args, hello_keymap_modes);
     const grab_keys = hello_grab_move ? grab_rows_of(keymap, deps.check_args) : undefined;
     const item_keys = hello_item_mode ? item_rows_of(keymap, deps.check_args, hello_item_keys_2) : undefined;
+    const caret_keys = hello_caret_keys ? caret_rows_of(keymap, deps.check_args, { k: hello_caret_key_rows }) : undefined;
     // A tree over its cap is left out, and the module falls back to the single keys, which stay.
     // The root list keys stay with the page until the module says it shows the list and the table carries the list.
     const line_commands = deps.locked_commands && (hello_cmdline_hints ? new Set([...deps.locked_commands, HINT_LINE_WORD]) : deps.locked_commands);
     const locked_keys = (check_args: CheckCommandArgs) => {
       const scope = keymap && line_commands && scope_tree_of(keymap, line_commands, check_args, native_allowed_by({ ...(hello_mode_keys && { mode_keys: true as const }) }));
       const fits = scope && validate_scope_tree(scope).ok ? scope : undefined;
-      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts, { sidebar_keys, chrome_hint_keys, page_hint_keys: sidebar_page_hint_keys_of(keymap, fits, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts), tab_range_keys, devtools_keys: DEVTOOLS_TOOL_SECOND_KEYS, devtools_table: hello_devtools_table, ...(item_keys && { item_keys }), ...(grab_keys && { grab_keys }), ...(keymap_modes && { keymap_modes }) }, hello_hint_frames, hello_hint_visuals, hello_hint_media, hello_hint_inspect, hello_which_key_256 ? MAX_WHICH_KEY_PANELS : LEGACY_MAX_WHICH_KEY_PANELS, hello_hint_grab, hello_media_mode, hello_grab_move, hello_item_mode, hello_media_which_key) : undefined, check_args };
+      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts, { sidebar_keys, chrome_hint_keys, page_hint_keys: sidebar_page_hint_keys_of(keymap, fits, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts), tab_range_keys, devtools_keys: DEVTOOLS_TOOL_SECOND_KEYS, devtools_table: hello_devtools_table, ...(item_keys && { item_keys }), ...(grab_keys && { grab_keys }), ...(caret_keys && { caret_keys }), ...(keymap_modes && { keymap_modes }) }, hello_hint_frames, hello_hint_visuals, hello_hint_media, hello_hint_inspect, hello_which_key_256 ? MAX_WHICH_KEY_PANELS : LEGACY_MAX_WHICH_KEY_PANELS, hello_hint_grab, hello_media_mode, hello_grab_move, hello_item_mode, hello_media_which_key, hello_which_key_limits) : undefined, check_args };
     };
     // Without the `v` hello feature only caret and visual mode are refused. Ignore and insert mode are the module's older `mode.set` leaves.
     // An older module refuses the whole tree for one `media.act` action it does not know, so the media mode's actions wait for `hint_media_mode`, and `info` for `media_info`.
@@ -1119,7 +1162,6 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const sidebar_groups = sidebar_groups_of_keymap(keymap, sidebar_keys);
     const insert_keys = insert_rows_of(keymap, deps.check_args);
     const hint_mode_keys = hint_mode_keys_of_keymap(keymap);
-    const caret_keys = hello_caret_keys ? caret_rows_of(keymap, deps.check_args, { k: hello_caret_key_rows }) : undefined;
     const media_keys = hello_media_mode ? media_rows_of(keymap, fits, deps.check_args, hello_media_which_key, hello_media_info) : undefined;
     await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(sidebar_groups.length > 0 && { sidebar_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: recorded(fits) }), ...(address_trees.length > 0 && { address_trees: address_trees.map((entry) => ({ ...entry, tree: recorded(entry.tree) })) }), page_hints: true, hint_reload: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(hello_grab_move && keymap?.grab_step_px !== undefined && { grab_step_px: keymap.grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(window_keys.length > 0 && { window_keys }), ...replay_part(published_replay) });
     request_hello_read();

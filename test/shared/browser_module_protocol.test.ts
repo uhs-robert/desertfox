@@ -25,6 +25,7 @@ import {
   DEVTOOLS_FLAGGED_KEYS,
   has_hello_feature,
   module_key_rows,
+  module_which_key_limits,
   DEVTOOLS_HINT_KEY,
   DEVTOOLS_HINT_SEMICOLON_KEY,
   DEVTOOLS_SEARCH_KEYS,
@@ -1090,4 +1091,26 @@ test("zoom.apply takes a step of the list and a whole number of 1 to MAX_ZOOM_TI
   const checked = ask({ level: 3, message: "PDFJS:Save" });
   assert.ok(checked.ok);
   assert.deepEqual((checked.value as { args: unknown }).args, { tab_id: 4, step: "in", times: 1 });
+});
+
+test("a hello's m and r are whole numbers of 1 up, cut to 16 and 96, and anything else means 8 and 80", () => {
+  const read = (fields: Record<string, unknown>) => {
+    const checked = validate_module_hello({ v: V, module_version: "1", ...fields });
+    assert.ok(checked.ok);
+    return module_which_key_limits(checked.value);
+  };
+  assert.deepEqual(module_which_key_limits(undefined), { modes: 8, root_rows: 80 });
+  assert.deepEqual(read({}), { modes: 8, root_rows: 80 });
+  assert.deepEqual(read({ m: 16, r: 96 }), { modes: 16, root_rows: 96 });
+  assert.deepEqual(read({ m: 1000, r: 1e9 }), { modes: 16, root_rows: 96 }, "a module cannot raise a limit past the extension's own");
+  assert.deepEqual(read({ m: 10 }), { modes: 10, root_rows: 80 }, "each stands alone");
+  for (const junk of [0, -1, 1.5, "16", true, null, [16], {}, Number.NaN]) assert.deepEqual(read({ m: junk, r: junk }), { modes: 8, root_rows: 80 }, JSON.stringify(junk));
+});
+
+test("the root list holds 96 rows and every other panel 80", () => {
+  const panel = (rows: number) => ({ title: ["keys"], rows: Array.from({ length: rows }, (_, index) => ({ keys: `k${index}`, command: "x" })) });
+  const table = { delay_ms: 0, border: "square", panels: {} };
+  assert.equal(which_key_table_of({ ...table, root: panel(96) })?.root?.rows.length, 96);
+  assert.equal(which_key_table_of({ ...table, root: panel(97) }), undefined);
+  assert.equal(which_key_table_of({ ...table, hint: panel(81) }), undefined);
 });

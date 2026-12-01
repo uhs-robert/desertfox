@@ -103,16 +103,34 @@ test("the hello says k only while the caret_keys feature runs, so it never promi
   assert.equal((plain(firefox.hello()) as Record<string, unknown>).k, protocol.MAX_HELLO_KEY_ROWS);
 });
 
+test("set_hello_limit states m and r in the hello and refuses every other name and value", () => {
+  const firefox = create_firefox();
+  firefox.make_window().load();
+  firefox.start_extension();
+  const core = firefox.Services.desertfox_browser_module as { set_hello_limit(name: unknown, value: unknown): boolean };
+  const limits = () => {
+    const { m, r } = plain(firefox.hello()) as Record<string, unknown>;
+    return [m, r];
+  };
+  assert.deepEqual(limits(), [undefined, undefined], "no file reads by the limits yet");
+  assert.equal(core.set_hello_limit("m", 16), true);
+  assert.equal(core.set_hello_limit("r", 96), true);
+  assert.deepEqual(limits(), [16, 96]);
+  for (const [name, value] of [["k", 64], ["v", 2], ["__proto__", 1], [undefined, 1], ["m", 0], ["m", 4097], ["m", 1.5], ["m", "16"], ["r", undefined]]) assert.equal(core.set_hello_limit(name, value), false, `${String(name)} ${String(value)}`);
+  assert.deepEqual(limits(), [16, 96]);
+  assert.ok(protocol.validate_module_hello(firefox.hello()).ok);
+});
+
 const LEGACY_MAX_HELLO_BYTES = 320;
 
-test("the hello the core says fits the cap of an extension from before 1024: every flag, every frozen code, a full b, k, p and the module's own version", () => {
+test("the hello the core says fits the cap of an extension from before 1024: every flag, every frozen code, a full b, k, m, r, p and the module's own version", () => {
   const source = source_of(CORE_FILE);
   const flags: string[] = plain(vm.runInNewContext(/const HELLO_FLAGS = (\[[^\]]*\]);/.exec(source)![1]!));
   const codes: Record<string, string> = table_in(source, "HELLO_FEATURES");
   const module_version = JSON.parse(constant_in(source, "MODULE_VERSION")!) as string;
-  const fullest = { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version, ...Object.fromEntries(flags.map((name) => [name, true])), f: Object.values(codes).join(" "), b: "f".repeat(protocol.MAX_HELLO_FEATURE_BIT_DIGITS), k: 64, p: 1 };
+  const fullest = { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version, ...Object.fromEntries(flags.map((name) => [name, true])), f: Object.values(codes).join(" "), b: "f".repeat(protocol.MAX_HELLO_FEATURE_BIT_DIGITS), k: 64, m: protocol.MAX_WHICH_KEY_KEYMAP_MODES, r: protocol.MAX_WHICH_KEY_ROOT_ROWS, p: 2 };
   const checked = protocol.validate_module_hello(fullest);
-  assert.ok(checked.ok && checked.value.b === fullest.b && checked.value.k === 64 && checked.value.p === 1, "the fullest hello kept its b, k and p");
+  assert.ok(checked.ok && checked.value.b === fullest.b && checked.value.k === 64 && checked.value.m === fullest.m && checked.value.r === fullest.r && checked.value.p === 2, "the fullest hello kept its b, k, m, r and p");
   const bytes = (hello: object) => new TextEncoder().encode(JSON.stringify(hello)).length;
   assert.ok(bytes(fullest) <= LEGACY_MAX_HELLO_BYTES, `the fullest hello is ${bytes(fullest)} bytes`);
   const longest = { ...fullest, module_version: "x".repeat(protocol.MAX_MODULE_VERSION_CHARS) };
