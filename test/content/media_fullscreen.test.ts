@@ -230,6 +230,13 @@ test("a video with the browser's own controls searches only its player box", asy
   assert.deepEqual(requests, ["player"]);
 });
 
+test("a video with the browser's own controls in a wider parent searches no further than the video's own box", async () => {
+  const { node, clicks, requests } = tree({ id: "app", rect: { width: 1366, height: 900 }, children: [{ id: "column", rect: { width: 800, height: 900 }, children: [{ id: "video", rect: wide, controls: true }] }, { id: "map_full", label: "fullscreen", control: true }] });
+  await enter_fullscreen(node("video"));
+  assert.deepEqual(clicks, []);
+  assert.deepEqual(requests, ["video"]);
+});
+
 test("a video with the browser's own controls still takes a button inside its player box", async () => {
   const { node, clicks } = tree({ id: "app", rect: { width: 1366, height: 900 }, children: [{ id: "player", rect: wide, children: [{ id: "video", rect: wide, controls: true }, { id: "full", label: "fullscreen", control: true }] }] });
   await enter_fullscreen(node("video"));
