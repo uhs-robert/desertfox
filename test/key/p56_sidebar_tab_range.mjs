@@ -192,23 +192,6 @@ export async function run_cases(context) {
     await explain(poll_until("five tabs again", async () => (await strip()).count === 5));
   });
 
-  await run_case("a key off the range table ends the range, and d closes the range", async () => {
-    await fresh();
-    await press_keys("v");
-    await press_keys("j");
-    await expect_selected([0, 1], "j to extend the range");
-    // l unfolds a group in the strip and is no key of the range.
-    await press_keys("l");
-    await expect_selected([0], "a key off the table to end the range");
-    await fresh();
-    const { count } = await strip();
-    await press_keys("v");
-    await press_keys("j");
-    await expect_selected([0, 1], "j to extend the range");
-    await press_keys("d");
-    await explain(poll_until("d to close the two tabs of the range", async () => (await strip()).count === count - 2, { timeout_ms: 5000 }));
-  });
-
   await run_case("a key after w that the range does not bind does nothing, so wd closes no tab, the range goes on and Escape after w keeps it", async () => {
     await fresh();
     const { count } = await strip();
@@ -224,5 +207,22 @@ export async function run_cases(context) {
     await press_keys("j");
     await expect_selected([0, 1, 2, 3], "j after w and Escape to extend the range, so Escape dropped only the w");
     expect((await strip()).count === count, "wd closed tabs");
+  });
+
+  await run_case("a key off the range table ends the range, and d closes the range", async () => {
+    await fresh();
+    await press_keys("v");
+    await press_keys("j");
+    await expect_selected([0, 1], "j to extend the range");
+    // l unfolds a group in the strip and is no key of the range.
+    await press_keys("l");
+    await expect_selected([0], "a key off the table to end the range");
+    await fresh();
+    const { count } = await strip();
+    await press_keys("v");
+    await press_keys("j");
+    await expect_selected([0, 1], "j to extend the range");
+    await press_keys("d");
+    await explain(poll_until("d to close the two tabs of the range", async () => (await strip()).count === count - 2, { timeout_ms: 5000 }));
   });
 }
