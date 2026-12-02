@@ -109,13 +109,14 @@ test("a key in the browser UI is not in DevTools, so the table takes nothing the
   assert.deepEqual(devtools.dispatched, []);
 });
 
-test("a bad table is dropped and the last good one stays: a long key, Escape, a space, an action off the list, a repeated key, too many rows", async () => {
+test("a bad table is dropped and the last good one stays: a long key, Escape, a space, an action that is no text, a repeated key, too many rows", async () => {
   const { devtools, press, push } = await docked();
   const bad_tables = [
     [{ key: "<C-p>", action: "tree.down" }],
     [{ key: "Escape", action: "tree.up" }],
     [{ key: " ", action: "tree.up" }],
-    [{ key: "x", action: "click" }],
+    [{ key: "x", action: 1 }],
+    [{ key: "x", action: "tree.down" }, { key: "x", action: "click" }],
     [{ key: "x", action: "tree.down" }, { key: "x", action: "tree.up" }],
     Array.from({ length: MAX_DEVTOOLS_KEY_ROWS + 1 }, (_, index) => ({ key: "abcdefghijklmnopqrstuvwxyz"[index]!, action: "tree.down" })),
     [],
@@ -131,6 +132,15 @@ test("a bad table is dropped and the last good one stays: a long key, Escape, a 
     devtools.dispatched.map(({ key }) => key),
     ["ArrowDown", "ArrowDown"],
   );
+});
+
+test("a row with an action the module does not know is dropped alone, and a table of only such rows is empty", async () => {
+  const { press, push } = await docked();
+  await push([{ key: "n", action: "tree.down" }, { key: "x", action: "tree.later" }]);
+  assert.equal(press("n").prevented, true, "the known row stays");
+  assert.equal(press("x").prevented, false, "the unknown row is dropped");
+  await push([{ key: "x", action: "tree.later" }]);
+  assert.equal(press("n").prevented, false, "the newest table is empty");
 });
 
 test("a push read late still sets the table: the default 2 s age limit is for keys, not for a table", async () => {

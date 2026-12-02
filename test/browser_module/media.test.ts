@@ -3,7 +3,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { BROWSER_MODULE_PROTOCOL_VERSION, MEDIA_APPLY_NOT_MINE, MODULE_MEDIA_ACTIONS, MODULE_MEDIA_VALUES, NOTICE_MIN_GAP_MS } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
-import { create_firefox, source_of } from "./fake_firefox.ts";
+import { create_firefox, key_event, source_of } from "./fake_firefox.ts";
 
 const FILE = "desertfox-media.js";
 const PREFIX = "desertfox-browser-module:media-";
@@ -51,6 +51,22 @@ function world({ enabled = true } = {}) {
 }
 
 type World = ReturnType<typeof world>;
+
+test("a media start that throws turns media off alone: the hello lists media as off and the tab keys still run", () => {
+  const off_of = (firefox: ReturnType<typeof create_firefox>) => (plain(firefox.hello()) as { off?: string[] }).off ?? [];
+  assert.equal(off_of(world().firefox).includes("media"), false, "a media start that works");
+  const firefox = create_firefox({ extra_files: { [FILE]: source_of(FILE).replace(/function define\((core\d*)\) \{/, 'function define($1) {\n    throw new Error("broken");') } });
+  firefox.start_extension();
+  const window = firefox.make_window();
+  window.load();
+  const { browser } = window.add_tab();
+  firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [{ key: "J", id: "tab.next", args: {} }], tabs: {} });
+  assert.ok(firefox.errors.some((line) => line.includes("the media feature is off for this session: Error: broken")));
+  assert.equal(off_of(firefox).includes("media"), true);
+  assert.equal((firefox.Services.desertfox_browser_module as { status(): { active: boolean } }).status().active, true, "the module stays on");
+  window.press(key_event("J", { target: browser, originalTarget: browser }));
+  assert.deepEqual(window.tab_moves, [1]);
+});
 const shown_state = { rate: 1, volume: 1, muted: false, position: 3, paused: false, pip: false, fullscreen: false, loop: false, captions: "none" };
 
 test("the copies of the protocol's media lists and notice gap match it", () => {

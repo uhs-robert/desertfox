@@ -306,6 +306,8 @@
       "macro.replay_stop": { args: { tab_id: "int" }, reply: true, max_bytes: 256 },
     };
     const MODULE_VERSION = "1.0.0";
+    // The hello's `level`, MODULE_LEVEL in src/shared/browser_module_levels.ts. test/browser_module/core.test.ts keeps them equal.
+    const MODULE_LEVEL = 1;
     // The kill switch. The module takes keys only while it is true, so a broken extension or module can be turned off from about:config.
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     const REPORT_MESSAGE = "desertfox-browser-module:report";
@@ -540,6 +542,9 @@
     const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
     const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
     const hello_flags = new Set();
+    // Each part that says a flag, with the last flag its start sets. The hello's `off` lists a part while that flag is not set, so a missing file, a start that returned early and a start that failed read the same.
+    // The parts are the keys of MODULE_FEATURES in src/shared/browser_module_levels.ts, which test/browser_module/core.test.ts keeps equal.
+    const MODULE_PARTS = { "chrome-hints": "visual_hints", commands: "macro_replay_stop", devtools: "devtools_cmdline", "firefox-pages": "firefox_pages", grab: "hint_grab_move", item: "item_ranges", media: "media_info", panes: "pane_focus_down", "popup-walk": "popup_keymap", sidebar: "strip_find", statusbar: "bar_message", visual: "caret_keys", whichkey: "which_key_256" };
     // The numbers a feature may state in the hello (`m` and `r` of ModuleHello). The file that reads by a limit states it, so a core newer than that file promises nothing.
     const HELLO_LIMITS = ["m", "r"];
     const MAX_HELLO_LIMIT = 4096;
@@ -562,9 +567,10 @@
       const flags = Object.fromEntries([...hello_flags].filter((name) => HELLO_FLAGS.includes(name)).map((name) => [name, true]));
       const features = [...hello_flags].filter((name) => Object.hasOwn(HELLO_FEATURE_BITS, name));
       const codes = features.filter((name) => Object.hasOwn(HELLO_FEATURES, name)).map((name) => HELLO_FEATURES[name]);
+      const off = Object.keys(MODULE_PARTS).filter((part) => !hello_flags.has(MODULE_PARTS[part]));
       // A rewrite for a flag is no new hello: the extension sends the DevTools table once per matched hello, so a feature must keep what it has.
       if (!again) for (const fn of hello_listeners) fn();
-      write_session(extension, HELLO_STORAGE_KEY, { v: PROTOCOL_VERSION, module_version: MODULE_VERSION, ...flags, ...(codes.length > 0 && { f: codes.join(" ") }), ...(features.length > 0 && { b: bits_hex(features.map((name) => HELLO_FEATURE_BITS[name])) }), ...(hello_flags.has("caret_keys") && { k: CARET_KEY_ROWS }), ...Object.fromEntries(hello_limits), ...(window_ops.size > 0 && { p: PANE_LEVEL }) });
+      write_session(extension, HELLO_STORAGE_KEY, { v: PROTOCOL_VERSION, module_version: MODULE_VERSION, level: MODULE_LEVEL, ...(off.length > 0 && { off }), ...flags, ...(codes.length > 0 && { f: codes.join(" ") }), ...(features.length > 0 && { b: bits_hex(features.map((name) => HELLO_FEATURE_BITS[name])) }), ...(hello_flags.has("caret_keys") && { k: CARET_KEY_ROWS }), ...Object.fromEntries(hello_limits), ...(window_ops.size > 0 && { p: PANE_LEVEL }) });
     }
 
     function take_back_hello() {
@@ -1365,20 +1371,21 @@
 
     // As the extension's reader does, an error loses control and bidi characters before anyone shows it.
     const printable = (text) => text.replace(/[\p{Cc}\p{Cf}]/gu, "");
-    // A DevTools table: `field` names the list each row's value comes from.
-    const devtools_table_fits = (value, max_rows, field, allowed) => {
+    // A DevTools table: `field` names the row's action or op. A value this module does not know drops its row only (devtools_known_rows), so a newer extension's row costs no other key.
+    const devtools_table_fits = (value, max_rows, field) => {
       if (!Array.isArray(value) || value.length === 0 || value.length > max_rows) return false;
       const seen = new Set();
       for (const row of value) {
-        if (!is_record(row) || typeof row.key !== "string" || [...row.key].length !== 1 || /[\s\p{Cc}\p{Cf}]/u.test(row.key) || !allowed.includes(row[field]) || seen.has(row.key)) return false;
+        if (!is_record(row) || typeof row.key !== "string" || [...row.key].length !== 1 || /[\s\p{Cc}\p{Cf}]/u.test(row.key) || typeof row[field] !== "string" || seen.has(row.key)) return false;
         seen.add(row.key);
       }
       return true;
     };
+    const devtools_known_rows = (rows, field, allowed) => rows.filter((row) => allowed.includes(row[field])).map((row) => ({ key: row.key, [field]: row[field] }));
     // An arg kind with no branch here falls through to the number check, so a new kind needs its own line.
     const arg_fits = (kind, value) => {
-      if (kind === "devtools_keys") return devtools_table_fits(value, MAX_DEVTOOLS_KEY_ROWS, "action", DEVTOOLS_ACTIONS);
-      if (kind === "devtools_visual_keys") return devtools_table_fits(value, MAX_DEVTOOLS_VISUAL_ROWS, "op", DEVTOOLS_VISUAL_OPS);
+      if (kind === "devtools_keys") return devtools_table_fits(value, MAX_DEVTOOLS_KEY_ROWS, "action");
+      if (kind === "devtools_visual_keys") return devtools_table_fits(value, MAX_DEVTOOLS_VISUAL_ROWS, "op");
       if (kind === "axis") return value === "x" || value === "y";
       if (kind === "text") return typeof value === "string";
       if (kind === "region") return PANE_REGIONS.includes(value);
@@ -1441,7 +1448,7 @@
       for (const [name, kind] of Object.entries(kinds[value.kind].args)) {
         if (!arg_fits(kind, given[name])) return { problem: `${value.kind} ${name} has the wrong shape` };
         // A table's rows keep only the fields the module reads, as fresh objects of this sandbox.
-        if (given[name] !== undefined) args[name] = kind === "devtools_keys" ? given[name].map(({ key, action }) => ({ key, action })) : kind === "devtools_visual_keys" ? given[name].map(({ key, op }) => ({ key, op })) : given[name];
+        if (given[name] !== undefined) args[name] = kind === "devtools_keys" ? devtools_known_rows(given[name], "action", DEVTOOLS_ACTIONS) : kind === "devtools_visual_keys" ? devtools_known_rows(given[name], "op", DEVTOOLS_VISUAL_OPS) : given[name];
       }
       return { message: { v: PROTOCOL_VERSION, id: value.id, kind: value.kind, args, ...(value.sent_at === undefined ? {} : { sent_at: value.sent_at }) } };
     }

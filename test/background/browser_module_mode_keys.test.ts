@@ -4,7 +4,7 @@ import "../../src/background/command_modules.ts";
 import { compile_config } from "../../src/background/compile.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { create_browser_module, insert_rows_of, key_rows_of } from "../../src/background/browser_module.ts";
-import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_MIN_INTERVAL_MS, MAX_KEY_ROWS } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_MIN_INTERVAL_MS, MAX_KEY_ROWS, validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
 import type { ModuleState, ScopeTree } from "../../src/shared/browser_module_protocol.ts";
 import { locked_page_command_ids } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -66,6 +66,20 @@ test("an older module keeps its tree: the mode keys wait for the mode_keys flag 
   assert.deepEqual(leaf_keys(state().tree!), MODE_KEYS, "a module that defines them");
   await say_hello({ bar: true });
   assert.deepEqual(leaf_keys(state().tree!), [], "a module that went back to an older file");
+});
+
+// The module drops a leaf or a path it does not run, so a leaf the background builds wrong only vanishes there. This test fails on such a leaf: the checked trees must equal the written ones.
+test("the trees the background writes check back unchanged, for no hello, an older hello and a hello of every feature", async () => {
+  const { module, state, say_hello } = setup();
+  await module.sync();
+  const every_feature = { bar: true, bar_message: true, devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, page_hints: true, firefox_pages: true, pane_moves: true, which_key_root: true, mode_keys: true, b: "ffffffff", k: 64, m: 16, r: 96, p: 2 };
+  for (const [name, hello] of [["no hello", undefined], ["an older hello", { bar: true }], ["every feature", every_feature]] as const) {
+    if (hello) await say_hello(hello);
+    const { tree, address_trees } = state();
+    assert.ok(tree, name);
+    assert.deepEqual(validate_scope_tree(tree), { ok: true, value: tree }, name);
+    for (const entry of address_trees ?? []) assert.deepEqual(validate_scope_tree(entry.tree), { ok: true, value: entry.tree }, `${name}: ${entry.sites.join(" ")}`);
+  }
 });
 
 test("the mode commands never become single-key rows, which the cap could shift scroll keys out for", () => {

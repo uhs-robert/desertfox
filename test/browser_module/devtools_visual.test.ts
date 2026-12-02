@@ -503,11 +503,11 @@ test("with no visual table, or with no v row, v starts nothing, and the tree key
   }
 });
 
-test("a bad visual table is dropped and the last good one stays: an op off the list, a long key, a repeated key, too many rows", async () => {
+test("a bad visual table is dropped and the last good one stays: an op that is no text, a long key, a repeated key, too many rows", async () => {
   const { ready, press, push, output, console_doc } = started();
   await ready();
   const bad_tables = [
-    [{ key: "w", op: "eval" }],
+    [{ key: "w", op: 1 }],
     [{ key: "<C-c>", op: "copy" }],
     [{ key: "w", op: "copy" }, { key: "w", op: "word.back" }],
     Array.from({ length: 17 }, (_, index) => ({ key: String.fromCharCode(97 + index), op: "copy" })),
@@ -518,6 +518,18 @@ test("a bad visual table is dropped and the last good one stays: an op off the l
   console_doc.selection.calls = [];
   press("w", output);
   assert.deepEqual(console_doc.selection.calls, ["extend forward word"], "w still extends by a word");
+});
+
+test("a visual row with an op the module does not know is dropped alone", async () => {
+  const { ready, press, push, output, console_doc } = started();
+  await ready();
+  await push("devtools.visual_keys", [{ key: "w", op: "word.forward" }, { key: "q", op: "eval" }]);
+  press("v", output);
+  console_doc.selection.calls = [];
+  press("w", output);
+  assert.deepEqual(console_doc.selection.calls, ["extend forward word"], "the known row stays");
+  assert.equal(press("q", output).prevented, true, "the mode takes the dropped key and does nothing with it");
+  assert.deepEqual(console_doc.selection.calls, ["extend forward word"]);
 });
 
 test("a new hello drops the mode and its table, so a DesertFox that never pushes one gets no mode", async () => {

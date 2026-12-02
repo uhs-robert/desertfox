@@ -13,6 +13,11 @@ import {
 import { event_to_token } from "../../src/shared/keys/token.ts";
 import { MODULE_FIREFOX_PAGES } from "../../src/shared/firefox_pages.ts";
 import { COMMANDS_FILE, CORE_FILE, create_firefox, DEVTOOLS_FILE, FEATURE_FILE, IME_ENABLED, key_event, PAGE_KEYS_FILE, source_of } from "./fake_firefox.ts";
+import { readdirSync } from "node:fs";
+import { MODULE_FEATURES, MODULE_LEVEL } from "../../src/shared/browser_module_levels.ts";
+
+// The hello lists every part but these as off.
+const off_but = (...parts: string[]) => Object.keys(MODULE_FEATURES).filter((part) => !parts.includes(part));
 
 const DEFAULT_KEYS = [
   { key: "J", id: "tab.next", args: {} },
@@ -123,18 +128,129 @@ test("set_hello_limit states m and r in the hello and refuses every other name a
 
 const LEGACY_MAX_HELLO_BYTES = 320;
 
-test("the hello the core says fits the cap of an extension from before 1024: every flag, every frozen code, a full b, k, m, r, p and the module's own version", () => {
+const hello_flags_in = (source: string): string[] => plain(vm.runInNewContext(/const HELLO_FLAGS = (\[[^\]]*\]);/.exec(source)![1]!));
+const hello_bytes = (hello: object) => new TextEncoder().encode(JSON.stringify(hello)).length;
+
+// The level alone takes a full hello past 320 bytes, so an extension with that cap reads a module with a level as invalid.
+test("the hello the core says fits the cap of an extension from before 1024 without its level: every flag, every frozen code, a full b, k, m, r, p and the module's own version", () => {
   const source = source_of(CORE_FILE);
-  const flags: string[] = plain(vm.runInNewContext(/const HELLO_FLAGS = (\[[^\]]*\]);/.exec(source)![1]!));
   const codes: Record<string, string> = table_in(source, "HELLO_FEATURES");
   const module_version = JSON.parse(constant_in(source, "MODULE_VERSION")!) as string;
-  const fullest = { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version, ...Object.fromEntries(flags.map((name) => [name, true])), f: Object.values(codes).join(" "), b: "f".repeat(protocol.MAX_HELLO_FEATURE_BIT_DIGITS), k: 64, m: protocol.MAX_WHICH_KEY_KEYMAP_MODES, r: protocol.MAX_WHICH_KEY_ROOT_ROWS, p: 2 };
+  const fullest = { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version, ...Object.fromEntries(hello_flags_in(source).map((name) => [name, true])), f: Object.values(codes).join(" "), b: "f".repeat(protocol.MAX_HELLO_FEATURE_BIT_DIGITS), k: 64, m: protocol.MAX_WHICH_KEY_KEYMAP_MODES, r: protocol.MAX_WHICH_KEY_ROOT_ROWS, p: 2 };
   const checked = protocol.validate_module_hello(fullest);
   assert.ok(checked.ok && checked.value.b === fullest.b && checked.value.k === 64 && checked.value.m === fullest.m && checked.value.r === fullest.r && checked.value.p === 2, "the fullest hello kept its b, k, m, r and p");
-  const bytes = (hello: object) => new TextEncoder().encode(JSON.stringify(hello)).length;
-  assert.ok(bytes(fullest) <= LEGACY_MAX_HELLO_BYTES, `the fullest hello is ${bytes(fullest)} bytes`);
+  assert.ok(hello_bytes(fullest) <= LEGACY_MAX_HELLO_BYTES, `the fullest hello is ${hello_bytes(fullest)} bytes`);
   const longest = { ...fullest, module_version: "x".repeat(protocol.MAX_MODULE_VERSION_CHARS) };
-  assert.ok(bytes(longest) <= protocol.MAX_HELLO_BYTES && protocol.validate_module_hello(longest).ok, "the longest version the extension takes fits its own cap");
+  assert.ok(hello_bytes(longest) <= protocol.MAX_HELLO_BYTES && protocol.validate_module_hello(longest).ok, "the longest version the extension takes fits its own cap");
+});
+
+test("a hello with every field at its largest and every part off fits the extension's cap of 1024 bytes", () => {
+  const firefox = create_firefox();
+  firefox.make_window().load();
+  firefox.start_extension();
+  const core = firefox.Services.desertfox_browser_module as { set_hello_flag(name: string, on: boolean): boolean };
+  for (const name of hello_flags_in(source_of(CORE_FILE))) core.set_hello_flag(name, true);
+  for (const name of Object.keys(protocol.HELLO_FEATURE_BITS)) core.set_hello_flag(name, true);
+  const said = plain(firefox.hello()) as Record<string, unknown>;
+  assert.equal(said.off, undefined, "every part on lists none");
+  const largest = { ...said, module_version: "x".repeat(protocol.MAX_MODULE_VERSION_CHARS), off: Object.keys(MODULE_FEATURES), m: protocol.MAX_WHICH_KEY_KEYMAP_MODES, r: protocol.MAX_WHICH_KEY_ROOT_ROWS, p: 2 };
+  assert.ok(hello_bytes(largest) <= protocol.MAX_HELLO_BYTES, `the largest hello is ${hello_bytes(largest)} bytes`);
+  assert.ok(protocol.validate_module_hello(largest).ok);
+  const all_off = { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: said.module_version, level: MODULE_LEVEL, off: Object.keys(MODULE_FEATURES) };
+  assert.ok(protocol.validate_module_hello(all_off).ok && hello_bytes(all_off) <= protocol.MAX_HELLO_BYTES);
+});
+
+// ---- The level and the parts that do not run.
+
+const module_parts_in = (source: string): Record<string, string> => table_in(source, "MODULE_PARTS");
+
+test("the core's level and parts equal browser_module_levels.ts, and each part's flag is one of its features", () => {
+  const source = source_of(CORE_FILE);
+  assert.equal(constant_in(source, "MODULE_LEVEL"), String(MODULE_LEVEL));
+  const parts = module_parts_in(source);
+  assert.deepEqual(Object.keys(parts), Object.keys(MODULE_FEATURES));
+  for (const [part, flag] of Object.entries(parts)) assert.ok(Object.hasOwn(MODULE_FEATURES[part as keyof typeof MODULE_FEATURES], flag), part);
+});
+
+test("each feature the core takes belongs to the one part whose file says it, and no other file says a flag", () => {
+  const features = Object.values(MODULE_FEATURES).flatMap((row) => Object.keys(row));
+  assert.deepEqual([...features].sort(), [...hello_flags_in(source_of(CORE_FILE)), ...Object.keys(protocol.HELLO_FEATURE_BITS)].sort());
+  const said_in = (file: string) => [...new Set([...source_of(file).matchAll(/set_hello_flag\("([a-z0-9_]+)"/g)].map((match) => match[1]!))].sort();
+  const part_files = Object.keys(MODULE_FEATURES).map((part) => `desertfox-${part}.js`);
+  for (const [part, row] of Object.entries(MODULE_FEATURES)) assert.deepEqual(said_in(`desertfox-${part}.js`), Object.keys(row).sort(), part);
+  const others = readdirSync(new URL("../../browser_module/", import.meta.url)).filter((file) => /^desertfox-.*\.js$/.test(file) && file !== CORE_FILE && !part_files.includes(file));
+  for (const file of others) assert.deepEqual(said_in(file), [], file);
+});
+
+test("the hello states level 1 and lists a part as off while its flag is not set, in the order of the parts", () => {
+  const firefox = create_firefox();
+  firefox.make_window().load();
+  firefox.start_extension();
+  const core = firefox.Services.desertfox_browser_module as { set_hello_flag(name: string, on: boolean): boolean };
+  const parts = module_parts_in(source_of(CORE_FILE));
+  const said = () => plain(firefox.hello()) as { level?: unknown; off?: unknown };
+  assert.equal(said().level, MODULE_LEVEL);
+  assert.deepEqual(said().off, off_but("devtools"), "only the DevTools file of the stand-in loader ran");
+  for (const flag of Object.values(parts)) core.set_hello_flag(flag, true);
+  assert.equal(said().off, undefined, "every part runs");
+  assert.equal(said().level, MODULE_LEVEL);
+  for (const [part, flag] of Object.entries(parts)) {
+    core.set_hello_flag(flag, false);
+    assert.deepEqual(said().off, [part], `${part} alone is off`);
+    core.set_hello_flag(flag, true);
+  }
+  core.set_hello_flag(parts.media!, false);
+  core.set_hello_flag(parts["chrome-hints"]!, false);
+  assert.deepEqual(said().off, ["chrome-hints", "media"]);
+  core.set_hello_flag("hint_media_mode", false);
+  assert.deepEqual(said().off, ["chrome-hints", "media"], "a flag that is not the part's last leaves the list alone");
+});
+
+test("the level and off stay in the hello after the pref goes off and on and after DesertFox reloads", () => {
+  const firefox = create_firefox();
+  firefox.make_window().load();
+  firefox.start_extension();
+  const core = firefox.Services.desertfox_browser_module as { set_hello_flag(name: string, on: boolean): boolean };
+  const parts = module_parts_in(source_of(CORE_FILE));
+  for (const [part, flag] of Object.entries(parts)) if (part !== "media") core.set_hello_flag(flag, true);
+  const level_and_off = () => {
+    const { level, off } = plain(firefox.hello()) as { level?: unknown; off?: unknown };
+    return { level, off };
+  };
+  assert.deepEqual(level_and_off(), { level: MODULE_LEVEL, off: ["media"] });
+  firefox.set_pref(false);
+  assert.equal(firefox.hello(), undefined);
+  firefox.set_pref(true);
+  assert.deepEqual(level_and_off(), { level: MODULE_LEVEL, off: ["media"] }, "after the pref came back");
+  firefox.start_extension();
+  assert.deepEqual(level_and_off(), { level: MODULE_LEVEL, off: ["media"] }, "after an extension reload");
+  core.set_hello_flag(parts.media!, true);
+  firefox.set_pref(false);
+  firefox.start_extension();
+  firefox.set_pref(true);
+  assert.deepEqual(level_and_off(), { level: MODULE_LEVEL, off: undefined }, "a flag set meanwhile and a reload while off");
+});
+
+test("a part that starts leaves the list, and one whose start fails or returns early stays on it while the module runs on", () => {
+  const PAGES_FILE = "desertfox-firefox-pages.js";
+  const loaded = (patch: (source: string) => string) => {
+    const firefox = create_firefox({ extra_files: { [PAGES_FILE]: patch(source_of(PAGES_FILE)) } });
+    firefox.start_extension();
+    const window = firefox.make_window();
+    window.load();
+    const { browser } = window.add_tab();
+    firefox.write_state(state());
+    window.press(key_event("J", { target: browser, originalTarget: browser }));
+    return { off: (plain(firefox.hello()) as { off?: string[] }).off ?? [], moves: window.tab_moves, errors: firefox.errors };
+  };
+  const started_up = loaded((source) => source);
+  assert.equal(started_up.off.includes("firefox-pages"), false);
+  for (const [name, patch] of [["a throw", (source: string) => source.replace("function start(core) {", 'function start(core) {\n    throw new Error("broken");')], ["an early return", (source: string) => source.replace("function start(core) {", "function start(core) {\n    return;")]] as const) {
+    const { off, moves, errors } = loaded(patch);
+    assert.equal(off.includes("firefox-pages"), true, name);
+    assert.deepEqual(moves, [1], `${name}: the tab keys still run`);
+    assert.equal(errors.some((line) => line.includes("the Firefox pages feature is off")), name === "a throw", name);
+  }
 });
 
 test("each feature the core says reads back through validate_module_hello as that feature alone, from b and from the frozen f", () => {
@@ -384,11 +500,11 @@ test("with the pref off the module loads no frame script and says no hello, and 
   assert.equal(firefox.hello(), undefined);
   firefox.set_pref(true);
   assert.equal(firefox.frame_scripts.length, 2);
-  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" });
+  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", level: 1, off: off_but("devtools"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" });
   firefox.set_pref(false);
   assert.equal(firefox.hello(), undefined, "the pref turned off takes the hello back");
   firefox.set_pref(true);
-  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" }, "the pref turned on again says the hello again");
+  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", level: 1, off: off_but("devtools"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" }, "the pref turned on again says the hello again");
   assert.equal(firefox.frame_scripts.length, 2);
 });
 
@@ -792,7 +908,7 @@ test("a DesertFox reload while the pref is off gets no hello, and the pref turne
   firefox.start_extension();
   assert.equal(firefox.hello(), undefined, "the module said its hello with the pref off");
   firefox.set_pref(true);
-  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" });
+  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", level: 1, off: off_but("devtools"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" });
 });
 
 test("a handler's error text loses control and bidi characters", async () => {

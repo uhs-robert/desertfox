@@ -84,6 +84,16 @@ test("the kill pref takes the flags out while two windows are open, and clearing
   assert.deepEqual(bar_flags(first), BOTH);
 });
 
+test("the hello lists statusbar as off while the bar pref is off and takes it out when the bar comes back", () => {
+  const { first } = two_windows();
+  const statusbar_off = () => ((first.firefox.hello() as { off?: string[] }).off ?? []).includes("statusbar");
+  assert.equal(statusbar_off(), false);
+  first.firefox.set_named_pref("desertfox.browser_module.statusbar", false);
+  assert.equal(statusbar_off(), true);
+  first.firefox.set_named_pref("desertfox.browser_module.statusbar", undefined);
+  assert.equal(statusbar_off(), false);
+});
+
 test("a draw failure in one window takes the flags out for both, and a later window does not bring them back", () => {
   const { first, second } = two_windows();
   Object.defineProperty(first.window.win.gBrowser, "visibleTabs", {

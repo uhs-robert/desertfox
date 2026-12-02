@@ -69,6 +69,7 @@ The detail of the long entries is in the "Shared files for ..." sections of thes
 - `storage_watch.ts`: `watch_stored`, `touches_settings` and `follow_settings`: how pages follow `storage.local` and redraw from the current settings.
 - `permission_grant.ts`: the optional permissions a Help panel grants, the manifest permissions behind each, the `#grant/<permission>` hash and the refusal hint.
 - `browser_module_protocol.ts`: the browser module channel: key names, version, fixed command list, message kinds, locked page routes, snapshots, the locked-page key tree and their validators.
+- `browser_module_levels.ts`: the browser module's levels (`MODULE_LEVELS`) and each part's features with their minimum level (`MODULE_FEATURES`). Data only. Open it to raise the level.
 - `browser_module_page_links.ts`: the caps and the check of the `page_links.read` reply, the one reply that carries addresses. The module keeps the same caps.
 - `browser_module_page_box.ts`: the kind name and the check of the `page_box.read` reply, and the page px cap that `capture_actions.ts` shares.
 - `browser_module_headings.ts`: the check of the `page_headings.read` reply, and `pick_heading`, the one rule that picks a heading from typed text, shared with the page code.

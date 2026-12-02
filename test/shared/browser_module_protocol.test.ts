@@ -487,9 +487,21 @@ test("the DevTools key table is a push of one-character keys with actions from t
   const largest = { v: V, id: "x".repeat(32), kind: "devtools.keys", args: { keys: full }, sent_at: Number.MAX_SAFE_INTEGER };
   assert.ok(new TextEncoder().encode(JSON.stringify(largest)).length <= EXTENSION_TO_MODULE_KINDS["devtools.keys"]!.max_bytes!, "the largest table fits its kind");
   assert.ok(EXTENSION_TO_MODULE_KINDS["devtools.keys"]!.max_bytes! * 2 <= MAX_MESSAGE_LIST_BYTES);
-  for (const bad of [undefined, "j", [], [...full, { key: "q", action: "tree.up" }], [{ key: "<C-j>", action: "tree.down" }], [{ key: "Escape", action: "tree.down" }], [{ key: "\t", action: "tree.down" }], [{ key: "j", action: "eval" }], [{ key: "j", action: "tree.down" }, { key: "j", action: "tree.up" }], [null]]) {
+  for (const bad of [undefined, "j", [], [...full, { key: "q", action: "tree.up" }], [{ key: "<C-j>", action: "tree.down" }], [{ key: "Escape", action: "tree.down" }], [{ key: "\t", action: "tree.down" }], [{ key: "j", action: 1 }], [{ key: "j", action: "tree.down" }, { key: "j", action: "eval" }], [null]]) {
     assert.equal(push(bad).ok, false, JSON.stringify(bad));
   }
+});
+
+test("a DevTools row with an action or op this version does not know is dropped alone, and a table of only such rows is empty", () => {
+  const push = (kind: string, keys: unknown) => validate_message({ v: V, id: "d1", kind, args: { keys } }, EXTENSION_TO_MODULE_KINDS);
+  const kept = (kind: string, keys: unknown) => {
+    const checked = push(kind, keys);
+    return checked.ok && "args" in checked.value ? checked.value.args.keys : undefined;
+  };
+  assert.deepEqual(kept("devtools.keys", [{ key: "j", action: "tree.down" }, { key: "x", action: "tree.later" }]), [{ key: "j", action: "tree.down" }]);
+  assert.deepEqual(kept("devtools.keys", [{ key: "x", action: "eval" }]), []);
+  assert.deepEqual(kept("devtools.visual_keys", [{ key: "y", op: "copy" }, { key: "p", op: "paste" }]), [{ key: "y", op: "copy" }]);
+  assert.deepEqual(kept("devtools.visual_keys", [{ key: "p", op: "paste" }]), []);
 });
 
 test("the hint key is one more DevTools action, and the hello says devtools_hints only when it is true", () => {
@@ -499,7 +511,7 @@ test("the hint key is one more DevTools action, and the hello says devtools_hint
   const older_actions = DEVTOOLS_ACTIONS.filter((action) => action !== "hints.start");
   const older_fit = (keys: { action: string }[]) => keys.every(({ action }) => (older_actions as readonly string[]).includes(action));
   assert.equal(older_fit([...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY]), false);
-  assert.equal(push([...DEVTOOLS_TREE_KEYS, { key: "f", action: "hints.later" }]).ok, false);
+  assert.deepEqual(push([...DEVTOOLS_TREE_KEYS, { key: "f", action: "hints.later" }]), push(DEVTOOLS_TREE_KEYS), "a module from level 1 on drops the row it does not know");
   assert.deepEqual(validate_module_hello({ v: V, module_version: "1", devtools_hints: true }), { ok: true, value: { v: V, module_version: "1", devtools_hints: true } });
   for (const flag of [false, "true", 1]) assert.deepEqual(validate_module_hello({ v: V, module_version: "1", devtools_hints: flag }), { ok: true, value: { v: V, module_version: "1" } });
   const largest = { v: V, id: "x".repeat(32), kind: "devtools.keys", args: { keys: [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY] }, sent_at: Number.MAX_SAFE_INTEGER };
@@ -516,7 +528,7 @@ test("visual mode is one more DevTools action with a push of its own keys, and t
   assert.ok(visual_push(DEVTOOLS_VISUAL_KEYS).ok);
   const full = Array.from({ length: MAX_DEVTOOLS_VISUAL_ROWS }, (_, index) => ({ key: "abcdefghijklmnop"[index]!, op: "word.forward" }));
   assert.ok(visual_push(full).ok);
-  for (const bad of [undefined, [], [...full, { key: "q", op: "copy" }], [{ key: "<C-c>", op: "copy" }], [{ key: "Escape", op: "copy" }], [{ key: "y", op: "paste" }], [{ key: "y", action: "copy" }], [{ key: "y", op: "copy" }, { key: "y", op: "line.up" }], [null]]) {
+  for (const bad of [undefined, [], [...full, { key: "q", op: "copy" }], [{ key: "<C-c>", op: "copy" }], [{ key: "Escape", op: "copy" }], [{ key: "y", op: 1 }], [{ key: "y", action: "copy" }], [{ key: "y", op: "copy" }, { key: "y", op: "paste" }], [null]]) {
     assert.equal(visual_push(bad).ok, false, JSON.stringify(bad));
   }
   for (const [kind, keys] of [["devtools.keys", table], ["devtools.visual_keys", full]] as const) {
@@ -869,9 +881,9 @@ test("mode.insert and mode.pass_next take no args, and mode.set takes ignore or 
   for (const mode of ["normal", "caret", "visual", "", undefined, 1, ["ignore"]]) assert.equal(check_module_args("mode.set", { mode }).ok, false, String(mode));
 });
 
-test("a tree with a mode leaf passes the check, and one with a mode value the module does not know fails as a whole, while an unknown command is skipped", () => {
+test("a tree with a mode leaf passes the check, and a mode value or a command the module does not know drops that leaf alone", () => {
   assert.ok(validate_scope_tree({ children: { i: { native: "mode.insert", args: {} }, ",": { children: { i: { native: "mode.set", args: { mode: "ignore" } } } } } }).ok);
-  assert.equal(validate_scope_tree({ children: { J: { native: "tab.next", args: {} }, v: { native: "mode.set", args: { mode: "caret" } } } }).ok, false);
+  assert.deepEqual(validate_scope_tree({ children: { J: { native: "tab.next", args: {} }, v: { native: "mode.set", args: { mode: "caret" } } } }), { ok: true, value: { children: { J: { native: "tab.next", args: {} } } } });
   assert.ok(validate_scope_tree({ children: { x: { native: "mode.escape", args: {} } } }).ok, "a command the module does not know is skipped, not refused");
 });
 
