@@ -133,7 +133,7 @@ function world({ saved = undefined as string | undefined, caret = undefined as b
   window.select(a.tab);
   const core = firefox.Services.desertfox_browser_module as Core;
   const shown = page({ text_body });
-  Object.assign(a.browser, { currentURI: { scheme: "about" }, contentWindow: { document: shown.document } });
+  Object.assign(a.browser, { currentURI: { scheme: "about" }, isRemoteBrowser: false, contentWindow: { document: shown.document } });
   shown.shown_in(a.browser);
   // The window as the core sees it from its own key listener, which is the one a key's command gets.
   const key_window = vm.runInContext("this", (window.win as { context: vm.Context }).context);
@@ -1716,6 +1716,134 @@ test("a focus move to something other than a field leaves the mode on", () => {
   w.shown.focus({ localName: "button" });
   assert.equal(w.firefox.read_pref(CARET), true);
   assert.equal(w.type("l"), true);
+});
+
+// The state as the extension writes it, with normal rows on J, <C-e> and <F8> (and Escape with `escape_row`) that move the tab. `mode` is the tab's mode there, which lags the module's.
+function write_tab_mode(w: ReturnType<typeof world>, mode: string | undefined, { live = false, escape_row = false } = {}) {
+  const rows = ["J", "<C-e>", "<F8>", ...(escape_row ? ["<Escape>"] : [])].map((key) => ({ key, id: "tab.next", args: {} }));
+  const tabs = mode === undefined ? {} : { [w.firefox.tab_id_of(w.a.tab)]: { mode, live } };
+  w.firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: rows, tabs });
+}
+const NORMAL_KEYS: [string, string, Record<string, unknown>?][] = [["J", "J"], ["<C-e>", "e", { ctrlKey: true }], ["<F8>", "F8"]];
+const normal_keys_ran = (w: ReturnType<typeof world>) =>
+  NORMAL_KEYS.map(([token, key, patch]) => {
+    const before = w.window.tab_moves.length;
+    w.type(key, patch);
+    return `${token} ${w.window.tab_moves.length > before ? "ran" : "held"}`;
+  });
+
+test("right after Escape ends caret mode, the normal keys run while the state still shows the mode", () => {
+  const w = world();
+  w.run("mode.caret");
+  write_tab_mode(w, "caret");
+  w.window.press(page_escape(w.shown));
+  assert.deepEqual(normal_keys_ran(w), ["J ran", "<C-e> ran", "<F8> ran"]);
+  for (const visual_mode of ["visual", "visual_line"]) {
+    const two = world();
+    two.run("mode.visual", { line: visual_mode === "visual" ? 0 : 1 });
+    write_tab_mode(two, visual_mode);
+    two.window.press(page_escape(two.shown));
+    assert.deepEqual(normal_keys_ran(two), ["J held", "<C-e> held", "<F8> held"], `${visual_mode} went to caret mode`);
+    two.window.press(page_escape(two.shown));
+    assert.deepEqual(normal_keys_ran(two), ["J ran", "<C-e> ran", "<F8> ran"], `two Escapes from ${visual_mode}`);
+  }
+});
+
+test("right after a key starts caret or visual mode, no normal key runs while the state still shows normal mode", () => {
+  for (const [command, args] of [["mode.caret", {}], ["mode.visual", { line: 0 }], ["mode.visual", { line: 1 }]] as const) {
+    const w = world();
+    write_tab_mode(w, undefined);
+    w.run(command, args);
+    assert.deepEqual(normal_keys_ran(w), ["J held", "<C-e> held", "<F8> held"], `${command} ${JSON.stringify(args)}`);
+    write_tab_mode(w, "normal");
+    assert.deepEqual(normal_keys_ran(w), ["J held", "<C-e> held", "<F8> held"], `${command} with a state that says normal`);
+  }
+});
+
+test("in caret mode, and in caret mode reached from visual mode, a chord or function key is no normal key", () => {
+  const w = world();
+  w.run("mode.caret");
+  write_tab_mode(w, "caret");
+  assert.deepEqual(normal_keys_ran(w), ["J held", "<C-e> held", "<F8> held"]);
+  const from_visual = world();
+  from_visual.run("mode.visual");
+  write_tab_mode(from_visual, "visual");
+  from_visual.window.press(page_escape(from_visual.shown));
+  assert.deepEqual(normal_keys_ran(from_visual), ["J held", "<C-e> held", "<F8> held"]);
+});
+
+test("with a normal row on Escape, Escape still ends caret mode, whatever mode the state shows", () => {
+  for (const shown_mode of ["caret", "normal", undefined]) {
+    const w = world({ caret: false });
+    w.run("mode.caret");
+    write_tab_mode(w, shown_mode, { escape_row: true });
+    w.window.press(page_escape(w.shown));
+    assert.equal(w.core.mode_owner(w.key_window), undefined, `the state shows ${shown_mode}`);
+    assert.equal(w.firefox.read_pref(CARET), false);
+    assert.deepEqual([...w.window.tab_moves], [], "the Escape row did not run");
+  }
+});
+
+test("a tab the state shows in caret or a visual mode while the module holds none keeps its keys when its page is in another process, live or of an unknown process", () => {
+  for (const mode of ["caret", "visual", "visual_line"]) {
+    for (const [remote, live, expected] of [[true, false, "held"], [undefined, false, "held"], [false, true, "held"], [false, false, "ran"]] as const) {
+      const w = world();
+      Object.assign(w.a.browser, { isRemoteBrowser: remote });
+      write_tab_mode(w, mode, { live });
+      assert.deepEqual(normal_keys_ran(w), NORMAL_KEYS.map(([token]) => `${token} ${expected}`), `${mode}, remote ${remote}, live ${live}`);
+    }
+  }
+});
+
+test("the state's insert, ignore and hint modes still keep the normal keys from the module", () => {
+  for (const mode of ["insert", "ignore", "hint"]) {
+    const w = world();
+    write_tab_mode(w, mode);
+    assert.deepEqual(normal_keys_ran(w), ["J held", "<C-e> held", "<F8> held"], mode);
+  }
+});
+
+test("a field that ends caret mode gets Escape's blur at once, while the state still shows the mode", () => {
+  const w = world();
+  w.run("mode.caret");
+  write_tab_mode(w, "caret");
+  Object.assign(w.shown.document.defaultView as object, { browsingContext: { isContent: true, parent: null, top: { embedderElement: w.a.browser } } });
+  let blurred = false;
+  w.shown.focus({ localName: "input", type: "search", blur: () => void (blurred = true) });
+  assert.equal(w.core.mode_owner(w.key_window), undefined);
+  const escape = w.window.press(page_escape(w.shown, { target: w.shown.document.activeElement, originalTarget: w.shown.document.activeElement }));
+  assert.ok(escape.prevented && blurred, "Escape left the field");
+});
+
+test("caret mode entered and left in quick turns, in a private window too, holds the keys exactly while it runs", () => {
+  for (const private_window of [false, true]) {
+    const w = world({ private_window });
+    if (private_window) w.firefox.extension!.privateBrowsingAllowed = true;
+    write_tab_mode(w, undefined);
+    for (let turn = 0; turn < 3; turn++) {
+      w.run("mode.caret");
+      assert.deepEqual(normal_keys_ran(w), ["J held", "<C-e> held", "<F8> held"], `turn ${turn} in the mode, private ${private_window}`);
+      w.window.press(page_escape(w.shown));
+      assert.deepEqual(normal_keys_ran(w), ["J ran", "<C-e> ran", "<F8> ran"], `turn ${turn} after Escape, private ${private_window}`);
+    }
+  }
+});
+
+test("a mode that ends with no key, by a page going away, a closed window or a record for an old <browser>, holds no key after it", () => {
+  const gone = world();
+  gone.run("mode.caret");
+  write_tab_mode(gone, "caret");
+  gone.shown.hide();
+  assert.deepEqual(normal_keys_ran(gone), ["J ran", "<C-e> ran", "<F8> ran"], "pagehide");
+  const closed = world();
+  closed.run("mode.caret");
+  closed.window.close();
+  assert.equal(closed.core.mode_owner(closed.key_window), undefined, "the window closed");
+  // A tab swapped into another <browser> keeps its old <browser> in no record of this window.
+  const swapped = world();
+  write_tab_mode(swapped, "caret");
+  (swapped.core as unknown as { enter_mode(win: unknown, owner: string, leave: () => void, options: unknown): boolean }).enter_mode(swapped.key_window, "visual", () => undefined, { holds_keys_of: swapped.b.browser });
+  assert.deepEqual(normal_keys_ran(swapped), ["J ran", "<C-e> ran", "<F8> ran"]);
 });
 
 for (const [name, leave] of [

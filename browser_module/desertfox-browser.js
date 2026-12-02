@@ -23,7 +23,8 @@
 //                              From then on the core also attaches every DevTools toolbox window.
 //   claim_mode_keys(fn, { remote? })  In the sandbox: a feature that runs a mode with keys of its own on a page (caret and visual mode, the media mode). fn({ window, browser, document, event, token }) sees a key before the rows and the taker, and returns true when it took the key, "page" to leave it to the page with no row or walk, anything else to pass it on.
 //                              The claims are asked in the order they were made, and the first that takes the key wins. Each runs only where the module may act, with no text field focused and no feature holding the window's keys, and only on a page document in this process unless made with `remote: true`. For a page of another process `document` is null.
-//   enter_mode(win, owner, leave)  In the sandbox: the feature named `owner` now runs the mode of `win`. The feature that ran it before gets its `leave()` called, so one mode holds a window at a time. Returns false for a bad owner or leave.
+//   enter_mode(win, owner, leave, { holds_keys_of? })  In the sandbox: the feature named `owner` now runs the mode of `win`. The feature that ran it before gets its `leave()` called, so one mode holds a window at a time. Returns false for a bad owner or leave.
+//                              `holds_keys_of`, a tab's <browser>: no normal key row runs in that tab until the mode ends, whatever mode the state shows.
 //   leave_mode(win, owner)     In the sandbox: `owner`'s mode of `win` ended. A call by another owner does nothing.
 //   mode_owner(win)            In the sandbox: the owner whose mode holds `win`, or undefined.
 //   on_hello(fn)               In the sandbox: run `fn` each time the module says a new hello to a DesertFox (not a rewrite for a flag), before that DesertFox can push anything, so a feature drops what an earlier DesertFox pushed.
@@ -691,9 +692,18 @@
     // A tab with no record is in normal mode and DesertFox is not live there: a page it cannot reach never reports.
     // Item mode keeps the normal keys it binds no row for, as on a web page, so its two modes count as normal here.
     const NORMAL_KEY_MODES = new Set(["normal", "item", "item_visual"]);
-    function left_to_module(state, browser, tab) {
+    function left_to_module(win, state, browser, tab) {
       const tab_state = state.tabs.get(String(tab_id_of(tab)));
-      return (tab_state === undefined || NORMAL_KEY_MODES.has(tab_state.mode)) && !desertfox_live(browser, tab_state);
+      return takes_normal_keys(win, browser, tab_state) && !desertfox_live(browser, tab_state);
+    }
+
+    // Only the module runs caret, visual and line mode on a page in its own process, so its record decides there. The state's copy of those modes comes through the extension and lags each change of mode.
+    // An unknown `isRemoteBrowser` keeps the state's answer.
+    const MODULE_HELD_MODES = new Set(["caret", "visual", "visual_line"]);
+    function takes_normal_keys(win, browser, tab_state) {
+      if (mode_owners.get(win)?.holds_keys_of === browser) return false;
+      if (tab_state === undefined || NORMAL_KEY_MODES.has(tab_state.mode)) return true;
+      return browser.isRemoteBrowser === false && MODULE_HELD_MODES.has(tab_state.mode);
     }
 
     // The toolbox page that Firefox opens in a tab (about:devtools-toolbox). The system principal keeps a web page from passing as it, and any error counts as no.
@@ -744,7 +754,7 @@
     function claims_mode_key(win, page, state, event) {
       if (mode_claims.length === 0 || key_holders.has(win) || in_field(win, page, event)) return false;
       if (page.document && (is_remote_frame(event.originalTarget) || is_remote_frame(deep_active(page.document)))) return false;
-      // The row path's guards, short of the tab's mode: a mode the module runs shows in the state as the tab's mode, so `left_to_module` would refuse every key of it.
+      // The row path's guards, short of the tab's mode: while caret, visual or line mode holds the tab, `left_to_module` refuses every key of it.
       const tab_state = state.tabs.get(String(tab_id_of(win.gBrowser.getTabForBrowser(page.browser))));
       if (desertfox_live(page.browser, tab_state) || key_taker?.ignores?.(page.browser) === true || key_taker?.pending?.(win) !== undefined) return false;
       const context = { window: win, browser: page.browser, document: page.document, event, token: token_of(event) };
@@ -799,7 +809,7 @@
       }
       if (!args || in_field(win, page, event)) return;
       const tab = win.gBrowser.getTabForBrowser(page.browser);
-      if (!left_to_module(state, page.browser, tab)) return;
+      if (!left_to_module(win, state, page.browser, tab)) return;
       // The command runs first, so one that throws leaves the key to the page.
       run_watched(row.id, command, { window: win, browser: page.browser, tab, args, repeat: event.repeat });
       event.preventDefault();
@@ -1015,7 +1025,7 @@
       if (event.key !== "Escape" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return false;
       if (typeof key_taker?.field_key === "function" || key_holders.has(win) || key_taker?.ignores?.(page.browser) === true) return false;
       const tab = win.gBrowser.getTabForBrowser(page.browser);
-      if (!left_to_module(state, page.browser, tab)) return false;
+      if (!left_to_module(win, state, page.browser, tab)) return false;
       if (!blur_page_field(page)) return false;
       key_taker?.reset(win);
       event.preventDefault();
@@ -1027,7 +1037,7 @@
     // `row_runs` says a single-key row would run the key. A taker with no `field_key` sees no key in a field.
     function offer_key(win, page, state, event, row_runs, tree) {
       const tab = win.gBrowser.getTabForBrowser(page.browser);
-      if (!left_to_module(state, page.browser, tab)) {
+      if (!left_to_module(win, state, page.browser, tab)) {
         key_taker.reset(win);
         return false;
       }
@@ -1055,7 +1065,7 @@
       if (!win) return;
       const tab = win.gBrowser.getTabForBrowser(browser);
       const state = state_for(win);
-      if (state?.blur_on_load && left_to_module(state, browser, tab)) browser.messageManager.sendAsyncMessage(BLUR_MESSAGE, { inner });
+      if (state?.blur_on_load && left_to_module(win, state, browser, tab)) browser.messageManager.sendAsyncMessage(BLUR_MESSAGE, { inner });
     }
 
     // ---- Keys the module types into the browser window's own parts.
@@ -1290,7 +1300,7 @@
     const kind_handlers = new Map();
     let key_taker;
     let devtools_claim = null;
-    // The mode key claims in the order they were made, each { fn, remote }, and per window the one feature whose mode holds it, { owner, leave }.
+    // The mode key claims in the order they were made, each { fn, remote }, and per window the one feature whose mode holds it, { owner, leave, holds_keys_of }.
     const mode_claims = [];
     const mode_owners = new WeakMap();
     // The one storage listener: DesertFox's bucket and its listeners belong to one extension object, so a reloaded DesertFox needs it again.
@@ -1693,11 +1703,11 @@
         if (typeof fn !== "function") return log_once("a mode key claim that is no function was refused");
         mode_claims.push({ fn, remote: options?.remote === true });
       },
-      enter_mode(win, owner, leave) {
+      enter_mode(win, owner, leave, options) {
         if (typeof owner !== "string" || typeof leave !== "function") return false;
         const held = mode_owners.get(win);
         // Set first, so the old owner's leave, which may call leave_mode, finds the window taken.
-        mode_owners.set(win, { owner, leave });
+        mode_owners.set(win, { owner, leave, holds_keys_of: options?.holds_keys_of });
         if (held && held.owner !== owner) {
           try {
             held.leave();

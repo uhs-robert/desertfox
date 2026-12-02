@@ -1121,7 +1121,7 @@
         leave(win, { quiet: true });
         const record = { win, browser, tab, mode, doc, top_doc, undo: [], typed: { count: 0, prefix: void 0, pending: void 0 } };
         modes.set(win, record);
-        core2.enter_mode?.(win, MODE_OWNER, () => leave(win));
+        core2.enter_mode?.(win, MODE_OWNER, () => leave(win), { holds_keys_of: browser });
         try {
           take_caret_pref(win);
           const end = () => leave(win);

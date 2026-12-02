@@ -623,10 +623,12 @@ test("a second mode.item that fails to start ends the first with a normal report
   assert.equal(w.hosts.every((host) => host.removed), true, "the box stayed");
 });
 
-test("a tab the state shows in item mode still runs the normal rows, and one in caret mode does not", () => {
+test("a tab the state shows in item mode still runs the normal rows, and a page of another process in caret mode does not", () => {
   for (const [mode, moves] of [["item", [1]], ["item_visual", [1]], ["caret", []]] as const) {
     const w = world();
     const id = w.firefox.tab_id_of(w.a.tab);
+    // On a page of this process only the module's own record of caret mode counts: visual.test.ts tests that.
+    if (mode === "caret") Object.assign(w.a.browser, { isRemoteBrowser: true });
     w.firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [{ key: "J", id: "tab.next", args: {} }], tabs: { [id]: { mode, live: false } }, item_keys: TABLE });
     w.type("J");
     assert.deepEqual([...w.window.tab_moves], moves, mode);
