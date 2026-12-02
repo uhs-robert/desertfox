@@ -744,5 +744,36 @@ export async function run_cases(context) {
     await steps.scrolls("j", "a page under a permission prompt");
     await close_selected_tab();
   });
-}
 
+  // Firefox focuses the downloads list on every open. When the window had no focused element before the open (as after a download starts from a page load), Escape leaves it with none again. The walk gives the focus back to the page.
+  await walk_case("Escape in the downloads panel gives the focus back to the page, so j scrolls it", async () => {
+    await home("pw_downloads_escape");
+    await open_tab(scratch_page);
+    await focus_page();
+    await chrome(`(async () => {
+      const { Downloads } = ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
+      const path = PathUtils.join(PathUtils.tempDir, "desertfox-walk-download.txt");
+      await IOUtils.writeUTF8(path, "a file");
+      const download = await Downloads.createDownload({ source: { url: "https://example.invalid/walk.txt" }, target: { path }, succeeded: true, startTime: new Date() });
+      await download.refresh();
+      await (await Downloads.getList(Downloads.ALL)).add(download);
+      Services.focus.clearFocus(${W});
+      ${W}.DownloadsPanel.showPanel();
+    })()`);
+    try {
+      await poll_until("the downloads panel to open with the focus in it", () => chrome(`(async () => { const w = ${W}; const panel = w.document.getElementById("downloadsPanel"); const at = w.document.commandDispatcher.focusedElement; return panel.state === "open" && !!at && panel.contains(at); })()`), { timeout_ms: 5000 });
+      await sleep(300);
+      await press_keys("-k", "Escape");
+      await poll_until("Escape to close the downloads panel", () => chrome(`(async () => ${W}.document.getElementById("downloadsPanel").state === "closed")()`));
+      await steps.scrolls("j", "the page after the downloads panel closed");
+    } finally {
+      await chrome(`(async () => {
+        const { Downloads } = ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
+        const list = await Downloads.getList(Downloads.ALL);
+        for (const download of await list.getAll()) { await list.remove(download); await download.finalize(true); }
+        await IOUtils.remove(PathUtils.join(PathUtils.tempDir, "desertfox-walk-download.txt"), { ignoreAbsent: true });
+      })()`);
+      await close_selected_tab();
+    }
+  });
+}
