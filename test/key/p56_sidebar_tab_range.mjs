@@ -53,6 +53,17 @@ export async function run_cases(context) {
     }));
   }
 
+  // Closes the tabs past `count` from the end, or adds blank tabs up to it.
+  async function back_to(count) {
+    await chrome(`(async () => { const w = ${W}; while (w.gBrowser.tabs.length > ${count}) w.gBrowser.removeTab(w.gBrowser.tabs.at(-1)); while (w.gBrowser.tabs.length < ${count}) w.gBrowser.addTab("about:blank", { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() }); })()`);
+    await explain(poll_until(`${count} tabs again`, async () => (await strip()).count === count));
+  }
+  const count_stays = async (count, what) => {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const now = await strip();
+    expect(now.count === count, `${what}: ${JSON.stringify(now)}`);
+  };
+
   // j as a plain sidebar key: the strip's focus moves one tab on.
   async function focus_moves(from) {
     await press_keys("j");
@@ -201,24 +212,26 @@ export async function run_cases(context) {
     await explain(poll_until("five tabs again", async () => (await strip()).count === 5));
   });
 
-  await run_case("a key after w that the range does not bind does nothing, so wd closes no tab, the range goes on and Escape after w keeps it", async () => {
+  await run_case("a key after w that the range does not bind does nothing, so wx closes and wd copies no tab, the range goes on and Escape after w keeps it", async () => {
     await fresh();
     const { count } = await strip();
     await press_keys("v");
     await press_keys("j");
     await expect_selected([0, 1], "j to extend the range");
     await press_keys("w");
+    await press_keys("x");
+    await press_keys("w");
     await press_keys("d");
     await press_keys("j");
-    await expect_selected([0, 1, 2], "j after wd to extend the range, so wd did not end it");
+    await expect_selected([0, 1, 2], "j after wx and wd to extend the range, so neither ended it");
     await press_keys("w");
     await press_keys("-k", "Escape");
     await press_keys("j");
     await expect_selected([0, 1, 2, 3], "j after w and Escape to extend the range, so Escape dropped only the w");
-    expect((await strip()).count === count, "wd closed tabs");
+    expect((await strip()).count === count, "wx or wd closed or copied tabs");
   });
 
-  await run_case("a key off the range table ends the range, and d closes the range", async () => {
+  await run_case("a key off the range table ends the range, D does nothing and keeps it, d copies the range and ends it, and x closes the range", async () => {
     await fresh();
     await press_keys("v");
     await press_keys("j");
@@ -231,8 +244,45 @@ export async function run_cases(context) {
     await press_keys("v");
     await press_keys("j");
     await expect_selected([0, 1], "j to extend the range");
+    await press_keys("D");
+    await count_stays(count, "D closed a tab");
+    await press_keys("j");
+    await expect_selected([0, 1, 2], "j after D to extend the range, so D did not end it");
     await press_keys("d");
-    await explain(poll_until("d to close the two tabs of the range", async () => (await strip()).count === count - 2, { timeout_ms: 5000 }));
+    await explain(poll_until("d to copy the three tabs of the range", async () => (await strip()).count === count + 3, { timeout_ms: 5000 }));
+    const copies = await chrome(`(async () => { const tabs = ${W}.gBrowser.tabs; const spec = (at) => tabs[at].linkedBrowser.currentURI.spec; return [spec(0) === spec(1), spec(2) === spec(3), spec(4) === spec(5)]; })()`);
+    expect(JSON.stringify(copies) === "[true,true,true]", `the copies are not each right after their tab: ${JSON.stringify(copies)}`);
+    await explain(poll_until("d to end the range with the first tab still the active one", async () => {
+      const now = await strip();
+      return now.active === 0 && now.selected.length === 1;
+    }, { timeout_ms: 5000 }));
+    await back_to(count);
+    await fresh();
+    await press_keys("v");
+    await press_keys("j");
+    await expect_selected([0, 1], "j to extend the range");
+    await press_keys("x");
+    await explain(poll_until("x to close the two tabs of the range", async () => (await strip()).count === count - 2, { timeout_ms: 5000 }));
+  });
+
+  // The harness keyboard has no auto-repeat, so these hold the key through a text input processor.
+  await run_case("a held d copies a range once, and a held x closes the range and then no focused tab", async () => {
+    await back_to(5);
+    await fresh();
+    await press_keys("v");
+    await press_keys("j");
+    await expect_selected([0, 1], "j to extend the range");
+    await steps.hold_key("d");
+    await count_stays(7, "a held d did not copy the two tabs once");
+    await back_to(5);
+    await fresh();
+    await focus_moves(0);
+    await press_keys("v");
+    await press_keys("j");
+    await expect_selected([1, 2], "j to extend the range");
+    await steps.hold_key("x");
+    await count_stays(3, "a held x did not close the two tabs alone");
+    await back_to(5);
   });
 
   // The actions that run Firefox's own tab, bookmark and clipboard code, which the unit tests of tab.act fake. Each runs on a range of the second and third tab.
@@ -315,14 +365,18 @@ export async function run_cases(context) {
     await press_keys("k");
     await explain(poll_until("the range to hold the two grouped tabs", async () => JSON.stringify((await strip()).selected) === JSON.stringify([(await strip()).count - 2, (await strip()).count - 1])));
     await press_keys("g", "d");
-    await explain(poll_until("gd to take both tabs out of the group", async () => (await last_two_grouped()) === false, { timeout_ms: 5000 }));
+    const last_two_loose = () => chrome(`(async () => ${W}.gBrowser.tabs.slice(-2).every((tab) => tab.group === null))()`);
+    await explain(poll_until("gd to take both tabs out of the group", async () => (await last_two_loose()) === true, { timeout_ms: 5000 }));
     await ended();
 
     const pending = () => chrome(`(async () => ${W}.gBrowser.tabs.slice(1, 3).map((tab) => tab.hasAttribute("pending")))()`);
+    // Held: once the range is over, a repeat of u must not reopen a closed tab. The earlier cases closed some.
     await range_of_two();
-    await press_keys("u");
+    const before_u = (await strip()).count;
+    await steps.hold_key("u");
     await explain(poll_until("u to unload both tabs, the active one after the focus left it", async () => (await pending()).every(Boolean), { timeout_ms: 8000 }));
     await ended();
+    await count_stays(before_u, "a held u reopened a closed tab after the range ended");
     // Space marks the two unloaded tabs beside the loaded first one, which stays the active tab: v would make an unloaded tab the active one and load it.
     await fresh();
     await focus_moves(0);
@@ -340,14 +394,38 @@ export async function run_cases(context) {
     await explain(poll_until("R to reload both tabs", async () => (await windows()).every((id, at) => id !== before_hard[at]), { timeout_ms: 8000 }));
     await ended();
 
-    // K moves the range's tabs as a block and ends the range, as any key off the range table does. J moves the focused tab alone.
+    // K and J move the range's tabs as a block and keep the range, so j still extends it. With no range J moves the focused tab alone.
     const urls_at = (from, to) => chrome(`(async () => ${W}.gBrowser.tabs.slice(${from}, ${to}).map((tab) => tab.linkedBrowser.currentURI.spec))()`);
     await range_of_two();
     const order_before = await tab_urls();
     await press_keys("K");
     await explain(poll_until("K to move both tabs one place up", async () => JSON.stringify(await urls_at(0, 2)) === JSON.stringify(order_before), { timeout_ms: 5000 }));
-    await fresh();
+    await expect_selected([0, 1], "K to keep the range on the two moved tabs");
     await press_keys("J");
-    await explain(poll_until("J to move the focused tab one place down", async () => (await urls_at(1, 2))[0] === order_before[0], { timeout_ms: 5000 }));
+    await explain(poll_until("J to move both tabs back down", async () => JSON.stringify(await urls_at(1, 3)) === JSON.stringify(order_before), { timeout_ms: 5000 }));
+    await expect_selected([1, 2], "J to keep the range on the two moved tabs");
+    await press_keys("j");
+    await expect_selected([1, 2, 3], "j after K and J to extend the range");
+    await press_keys("-k", "Escape");
+    await fresh();
+    // Earlier cases leave copies with the same address, so the tab carries a mark of its own.
+    await chrome(`(async () => { const w = ${W}; for (const tab of w.gBrowser.tabs) delete tab.p56r_first; w.gBrowser.tabs[0].p56r_first = true; })()`);
+    await press_keys("J");
+    await explain(poll_until("J to move the focused tab one place down", () => chrome(`(async () => ${W}.gBrowser.tabs[1].p56r_first === true)()`), { timeout_ms: 5000 }));
+  });
+
+  await run_case("x refuses a range of more than 10 tabs and closes none, and X closes them", async () => {
+    await back_to(12);
+    await fresh();
+    await focus_moves(0);
+    await press_keys("v");
+    await press_keys("G");
+    await expect_selected([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], "G to extend the range to the last tab");
+    await press_keys("x");
+    await count_stays(12, "x closed tabs of a range of 11");
+    await expect_selected([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], "the refused x to keep the range");
+    await press_keys("X");
+    await explain(poll_until("X to close the 11 tabs", async () => (await strip()).count === 1, { timeout_ms: 8000 }));
+    await back_to(5);
   });
 }

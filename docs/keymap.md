@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 645 (normal 319, media 27, item 26, item_visual 18, tab_visual 28, grab 11, sidebar 16, popup 9, devtools 18, hint 9, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
+bound: 648 (normal 319, media 27, item 26, item_visual 18, tab_visual 29, grab 11, sidebar 18, popup 9, devtools 18, hint 9, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -489,8 +489,9 @@ Every key of item mode that this table does not bind also works here: it switche
 | `k` | `tab.visual --up` | Extend to the previous tab |
 | `gg` | `tab.visual --first` | Extend to the first tab |
 | `G` | `tab.visual --last` | Extend to the last tab |
-| `d` | `tab.act --close` | Close the tabs, at most 10 |
-| `D` | `tab.act --close --force` | Close the tabs, any number |
+| `d` | `tab.act --duplicate ; mode normal` | Duplicate the tabs |
+| `x` | `tab.act --close` | Close the tabs, at most 10 |
+| `X` | `tab.act --close --force` | Close the tabs, any number |
 | `ga` | `tab.act --group ; mode normal` | Put the tabs in a new group |
 | `gA` | `tab.act --group ; mode normal` | Put the tabs in a new group |
 | `gd` | `tab.act --ungroup ; mode normal` | Take the tabs out of their groups |
@@ -543,7 +544,9 @@ These keys are the tab range of the focused vertical tab strip, which `v` starts
 | `<Enter>` | `sidebar_open` | Open the row |
 | `l` | `sidebar_expand` | Expand the row |
 | `h` | `sidebar_collapse` | Collapse the row |
-| `d` | `sidebar_close_item` | Close the tab |
+| `d` | `sidebar_duplicate` | Duplicate the tab |
+| `x` | `sidebar_close_item` | Close the tab |
+| `D` | `sidebar_inert` | Do nothing |
 | `/` | `sidebar_filter` | Filter the list |
 | `<Escape>` | `sidebar_leave` | Leave the sidebar |
 | `v` | `sidebar_visual` | Select a range of tabs |

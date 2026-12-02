@@ -34,6 +34,21 @@ test("sidebar rows take one- and two-key leaves of the sidebar commands from the
   ]);
 });
 
+test("an older module keeps the default d as the close, drops any other duplicate key, and gets the inert row it shadows", () => {
+  const table = keymap({ d: leaf("sidebar.duplicate"), Y: leaf("sidebar.duplicate"), D: leaf("sidebar.inert"), x: leaf("sidebar.close_item") });
+  assert.deepEqual(sidebar_rows_of(table, any_args), [
+    { keys: ["D"], id: "sidebar.inert" },
+    { keys: ["d"], id: "sidebar.close_item" },
+    { keys: ["x"], id: "sidebar.close_item" },
+  ]);
+  assert.deepEqual(sidebar_rows_of(table, any_args, false, false, true), [
+    { keys: ["D"], id: "sidebar.inert" },
+    { keys: ["Y"], id: "sidebar.duplicate" },
+    { keys: ["d"], id: "sidebar.duplicate" },
+    { keys: ["x"], id: "sidebar.close_item" },
+  ]);
+});
+
 test("sidebar rows skip other commands, guarded and multi-step leaves, three-key sequences, refused args and an absent mode", () => {
   const two = leaf("sidebar.down");
   two.steps.push(two.steps[0]!);
@@ -162,7 +177,7 @@ test("the default keymap gives the strip's range table, and the sidebar table th
   const rows = tab_range_rows_of(keymap, real_check);
   const by_kind = (kind: string) => rows.filter((row) => row.kind === kind).map((row) => row.keys.join(" "));
   assert.deepEqual(by_kind("move"), ["G", "g g", "j", "k"]);
-  assert.deepEqual(by_kind("act"), ["D", "R", "U", "W", "b a", "b d", "d", "g A", "g a", "g d", "m", "p", "r", "u", "w m", "w n", "y m", "y o", "y t", "y y"]);
+  assert.deepEqual(by_kind("act"), ["R", "U", "W", "X", "b a", "b d", "d", "g A", "g a", "g d", "m", "p", "r", "u", "w m", "w n", "x", "y m", "y o", "y t", "y y"]);
   assert.deepEqual(by_kind("end"), ["<C-[>", "<Escape>"]);
   // The keys of normal mode that end the range first, and the key panel, need a page.
   assert.ok(!rows.some((row) => ["g t", "?", "<A-?>"].includes(row.keys.join(" "))));

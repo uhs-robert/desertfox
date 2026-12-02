@@ -3875,3 +3875,184 @@ test("a panel's search box and the vertical strip give a window key up too", () 
   assert.ok(strip.chord().prevented);
   assert.deepEqual([panel.moves, strip.moves], [["left"], ["left"]]);
 });
+
+// ---- d copies the focused strip tab, x closes, D does nothing, and the repeats of a key that acted are spent.
+
+const TAB_KEY_ROWS = [...SIDEBAR_KEYS.filter(({ keys }) => keys[0] !== "d"), { keys: ["d"], id: "sidebar.duplicate" }, { keys: ["x"], id: "sidebar.close_item" }, { keys: ["D"], id: "sidebar.inert" }];
+// The normal keys d, x and D would reach without the sidebar's rows: each goes to the extension as a run.
+const TAB_KEY_TREE = { children: { d: { children: { d: "forward" } }, x: { children: { x: "forward" } }, D: "forward", u: "forward", U: "forward" }, line_keys: [] };
+
+function tab_keys_setup(options: Parameters<typeof setup>[0] = {}) {
+  const env = setup({ vertical: true, written: state({ sidebar_keys: TAB_KEY_ROWS, tree: TAB_KEY_TREE }), ...options });
+  (env.firefox.Services.focus as { activeWindow: unknown }).activeWindow = env.win;
+  const copies: [string, boolean, Record<string, unknown>][] = [];
+  // Firefox puts the strip's focus on the new tab, so the module has to put it back on the tab it copied.
+  const copy_holds_focus = (tab: FakeNode, restore: boolean, more: Record<string, unknown>) => {
+    copies.push([tab.id, restore, more]);
+    env.tab_container.ariaFocusedItem = env.strip_tabs.find((other) => other !== tab) ?? null;
+  };
+  Object.assign(env.win.gBrowser, { tabs: env.strip_tabs, duplicateTab: copy_holds_focus });
+  const walk_runs = () => (plain(env.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as { kind?: string; args?: Record<string, unknown> }[]).filter((message) => message.kind === "run").map((message) => message.args);
+  return { ...env, copies, walk_runs };
+}
+
+test("d copies the focused strip tab in the background right after it, switches no tab and keeps the strip's focus, and a group label takes no copy", () => {
+  const { win, strip_tabs, label, tab_container, copies, focus, press, removed, walk_runs } = tab_keys_setup();
+  win.gBrowser.selectedTab = strip_tabs[0];
+  focus(strip_tabs[0]!);
+  tab_container.ariaFocusedItem = strip_tabs[1]!;
+  assert.ok(press("d").prevented);
+  assert.deepEqual(plain(copies), [["b", true, { inBackground: true, tabIndex: 2 }]]);
+  assert.equal(win.gBrowser.selectedTab, strip_tabs[0], "d switched tabs");
+  assert.equal(tab_container.ariaFocusedItem, strip_tabs[1], "d moved the strip's focus");
+  tab_container.ariaFocusedItem = label;
+  assert.equal(press("d").prevented, false);
+  assert.deepEqual([copies.length, removed, walk_runs()], [1, [], []]);
+});
+
+test("a held d copies once, and the next fresh d copies again", () => {
+  const { win, strip_tabs, tab_container, copies, focus, press, walk_runs } = tab_keys_setup();
+  win.gBrowser.selectedTab = strip_tabs[0];
+  focus(strip_tabs[0]!);
+  tab_container.ariaFocusedItem = strip_tabs[2]!;
+  press("d");
+  for (let repeat = 0; repeat < 3; repeat++) assert.ok(press("d", { repeat: true }).prevented, "a repeat of d went on to Firefox");
+  assert.equal(copies.length, 1, "a held d copied on every repeat");
+  press("d");
+  assert.deepEqual([copies.length, walk_runs()], [2, []]);
+});
+
+test("x closes the focused strip tab, and D takes the key and does nothing, so normal mode's D never closes the active tab", () => {
+  const { win, strip_tabs, tab_container, copies, focus, press, removed, walk_runs } = tab_keys_setup();
+  win.gBrowser.selectedTab = strip_tabs[0];
+  focus(strip_tabs[0]!);
+  tab_container.ariaFocusedItem = strip_tabs[2]!;
+  assert.ok(press("D").prevented);
+  assert.ok(press("D", { repeat: true }).prevented);
+  assert.deepEqual([removed, copies, walk_runs()], [[], [], []], "D acted or fell to normal mode");
+  assert.ok(press("x").prevented);
+  assert.deepEqual(removed, [strip_tabs[2]]);
+});
+
+test("in the open tabs panel x closes the row and d does nothing, and in history and bookmarks x, d and D close nothing and fall to no normal key", () => {
+  const open_tabs = tab_keys_setup({ vertical: false, panel_url: OPEN_TABS_URL });
+  const row_tab = tab_in(open_tabs.win.gBrowser);
+  open_tabs.focus(panel_row(open_tabs.panel_doc, { tabElement: row_tab }));
+  assert.equal(open_tabs.press("d").prevented, false);
+  assert.deepEqual([open_tabs.removed, open_tabs.copies], [[], []]);
+  assert.ok(open_tabs.press("x").prevented);
+  assert.deepEqual(open_tabs.removed, [row_tab]);
+  for (const panel_url of [HISTORY_URL, BOOKMARKS_URL]) {
+    const { panel_doc, focus, press, removed, copies, typed, run_timers, walk_runs, firefox, win } = tab_keys_setup({ vertical: false, panel_url });
+    focus(panel_row(panel_doc, { tabElement: row_tab }));
+    for (const key of ["x", "x", "d", "d"]) assert.equal(press(key).prevented, false, `${panel_url} ${key}`);
+    assert.ok(press("D").prevented, `${panel_url} D`);
+    run_timers();
+    const held = (firefox.Services.desertfox_browser_module as { keys_held_by(at: unknown): unknown }).keys_held_by(win);
+    assert.deepEqual([removed, copies, typed, walk_runs(), held], [[], [], [], [], undefined], panel_url);
+  }
+});
+
+test("the module says strip_tab_keys in its hello", () => {
+  const { firefox } = tab_keys_setup();
+  const hello = firefox.hello() as { b?: string } | undefined;
+  assert.ok(hello?.b !== undefined && hello.b.length === 8 && (parseInt(hello.b[0]!, 16) & 0x8) !== 0, "bit 31 is missing from the hello");
+});
+
+test("in a range J and K move the selected tabs and D does nothing, and the range goes on", async () => {
+  const written = range_state({ sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }, { keys: ["D"], id: "sidebar.inert" }] });
+  const { at, press, by_name, tab_container, runs, moves } = marks_setup({ written });
+  at("t1", "t4");
+  assert.ok(press("v").prevented);
+  await settle();
+  tab_container.ariaFocusedItem = by_name("t4");
+  assert.ok(press("J").prevented);
+  assert.ok(press("D").prevented);
+  assert.ok(press("K").prevented);
+  assert.ok(press("j").prevented);
+  await settle();
+  assert.deepEqual(runs().map((args) => args?.["keys"]), ["v", "j"], "J, K or D ended the range");
+  assert.deepEqual(moves, [["t4", "after", "closed-group"], ["t4", "before", "closed-group"]]);
+});
+
+test("the repeats of a held range action are spent until the next fresh key: before the reply, and after it when the range is over", async () => {
+  const written = range_state({ tree: TAB_KEY_TREE, tab_range_keys: [...RANGE_KEYS, { keys: ["u"], kind: "act" }, { keys: ["x"], kind: "act" }] });
+  const env = range_setup({ written });
+  (env.firefox.Services.focus as { activeWindow: unknown }).activeWindow = env.win;
+  const walk_runs = () => (plain(env.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as { kind?: string }[]).filter((message) => message.kind === "run");
+  for (const key of ["u", "x"]) {
+    await env.start();
+    assert.ok(env.press(key).prevented);
+    assert.ok(env.press(key, { repeat: true }).prevented);
+    await settle();
+    await env.answer(true, "off");
+    for (let repeat = 0; repeat < 3; repeat++) assert.ok(env.press(key, { repeat: true }).prevented, `a repeat of ${key} went on`);
+    await settle();
+  }
+  assert.deepEqual(env.runs().map((args) => args?.["keys"]), ["v", "u", "v", "x"], "a repeat went to the range again");
+  assert.deepEqual([walk_runs(), env.removed], [[], []], "a repeat ran the key's normal meaning or closed the focused tab");
+  env.press("u");
+  await settle();
+  assert.equal(walk_runs().length, 1, "a fresh u after the range is the walk's again");
+});
+
+test("with marks the repeats of a held action are spent after the reply too", async () => {
+  const written = range_state({ tree: TAB_KEY_TREE, sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }, { keys: ["x"], id: "sidebar.close_item" }], tab_range_keys: [...RANGE_KEYS, { keys: ["u"], kind: "act" }] });
+  const env = marks_setup({ written });
+  (env.firefox.Services.focus as { activeWindow: unknown }).activeWindow = env.win;
+  env.at("t1", "t3");
+  env.press("Space");
+  env.press("u");
+  await settle();
+  await env.answer(true, "off");
+  (env.win.gBrowser["clearMultiSelectedTabs"] as () => void)();
+  env.press("u", { repeat: true });
+  await settle();
+  const walk_runs = (plain(env.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as { kind?: string }[]).filter((message) => message.kind === "run");
+  assert.deepEqual([env.runs().map((args) => args?.["keys"]), walk_runs], [["v", "u"], []]);
+});
+
+// An older module: no copy, no do-nothing action, and a key off the range table always ends the range. Its `decide` shadows a row whose id it has no action for, as every module has done since the sidebar keys came.
+const as_older_module = (source: string) => {
+  const without = [
+    "      [DUPLICATE]: { panel: () => false, strip: strip_duplicate },\n      [INERT]: { panel: () => true, strip: () => true },\n",
+    "        if (KEEPS_RANGE.has(own?.id)) {",
+  ];
+  for (const part of without) assert.ok(source.includes(part), `the module changed, so the older module stand-in is stale: ${part}`);
+  return source.replace(without[0]!, "").replaceAll(without[1]!, "        if (false) {");
+};
+
+test("an older module given the D row does nothing on D, with nothing selected and on a range, and never falls to normal mode's D", async () => {
+  const written = range_state({ tree: TAB_KEY_TREE, sidebar_keys: [...SIDEBAR_KEYS, { keys: ["v"], id: "sidebar.visual" }, { keys: ["D"], id: "sidebar.inert" }] });
+  const env = range_setup({ written, sidebar_patch: as_older_module });
+  (env.firefox.Services.focus as { activeWindow: unknown }).activeWindow = env.win;
+  const walk_runs = () => (plain(env.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as { kind?: string }[]).filter((message) => message.kind === "run");
+  env.in_strip(env.strip_tabs[2]!);
+  env.press("D");
+  await env.start();
+  env.press("D");
+  await settle();
+  assert.deepEqual([walk_runs(), env.removed], [[], []], "D ran normal mode's close");
+  assert.deepEqual(env.runs().map((args) => args?.["keys"]), ["v", "<Escape>"], "D on the range should end it, as any key off the table does in an older module");
+});
+
+test("in a range a two-key sidebar binding of a move moves the tabs and keeps the range, Escape after its first key keeps the range, and another pair ends it", async () => {
+  const rows = [...MARK_ROWS.filter(({ keys }) => keys[0] !== "J"), { keys: ["v"], id: "sidebar.visual" }, { keys: ["z", "J"], id: "sidebar.move_down" }];
+  const { at, press, by_name, tab_container, runs, moves } = marks_setup({ written: range_state({ sidebar_keys: rows }) });
+  at("t1", "t4");
+  assert.ok(press("v").prevented);
+  await settle();
+  tab_container.ariaFocusedItem = by_name("t4");
+  assert.ok(press("z").prevented);
+  assert.ok(press("J").prevented);
+  assert.ok(press("z").prevented);
+  assert.ok(press("Escape").prevented);
+  assert.ok(press("j").prevented);
+  await settle();
+  assert.deepEqual(runs().map((args) => args?.["keys"]), ["v", "j"], "zJ or z then Escape ended the range");
+  assert.deepEqual(moves, [["t4", "after", "closed-group"]]);
+  press("z");
+  press("k");
+  await settle();
+  assert.deepEqual(runs().map((args) => args?.["keys"]), ["v", "j", "<Escape>"], "z then a key that makes no keeping pair did not end the range");
+});

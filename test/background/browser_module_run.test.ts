@@ -383,17 +383,26 @@ test("the strip's range keys run the range commands of the default keymap, an ac
   const replies = [];
   for (const keys of ["j", "g g", "y o"]) replies.push(await key(keys));
   await start("v");
-  replies.push(await key("d"), await start("v"), await key("<Escape>"));
+  replies.push(await key("x"), await start("v"), await key("<Escape>"));
   assert.deepEqual(replies, ["on", "on", "off", "off", "on", "off"]);
   assert.deepEqual(steps_of(runs), [["tab.visual start_marked"], ["tab.visual down"], ["tab.visual first"], ["tab.act copy org", "tab.visual end"], ["tab.visual start_marked"], ["tab.act close", "tab.visual end"], ["tab.visual start_marked"], ["tab.visual end"]]);
   assert.ok(runs.every((request) => request.mode === "normal" && request.may_prompt === false));
+});
+
+test("d duplicates the range and ends it, and D is no key of the range, so normal mode's close of the active tab never runs on it", async () => {
+  const { start, key, runs } = range_setup();
+  await start("v");
+  assert.equal(await key("d"), "off");
+  await start("v");
+  await assert.rejects(key("D"), /is not a key of the tab range/);
+  assert.deepEqual(steps_of(runs), [["tab.visual start_marked"], ["tab.act duplicate", "tab.visual end"], ["tab.visual start_marked"]]);
 });
 
 test("a move and an action run on the range's anchor tab, not on the tab active when the router reads it", async () => {
   const { start, key, runs } = range_setup();
   await start("v");
   await key("j");
-  await key("d");
+  await key("x");
   assert.deepEqual(runs.map((request) => request.sender_tab_id), [undefined, RANGE_ANCHOR, RANGE_ANCHOR]);
 });
 
@@ -407,9 +416,9 @@ test("a second action typed before the first one's reply finds no range and runs
   assert.deepEqual(steps_of(runs), [["tab.visual start_marked"], ["tab.visual down"], ["tab.act pin", "tab.visual end"]]);
 });
 
-test("in a window with one tab, v d typed fast closes nothing: the start refuses and the d finds no range", async () => {
+test("in a window with one tab, v x typed fast closes nothing: the start refuses and the x finds no range", async () => {
   const { start, key, runs } = range_setup({ one_tab: true });
-  const [started, closed] = await Promise.allSettled([start("v"), key("d")]);
+  const [started, closed] = await Promise.allSettled([start("v"), key("x")]);
   assert.equal(started.status, "rejected");
   assert.deepEqual(closed, { status: "fulfilled", value: "off" });
   assert.deepEqual(steps_of(runs), [["tab.visual start_marked"]]);
@@ -439,7 +448,7 @@ test("the range keys run one at a time in the order they came, however long the 
 test("a refused action throws, so the module keeps the range, and the next key still runs", async () => {
   const { start, key, runs, window } = range_setup({ answer: { ok: false, refusal: { id: "tab.act", message: "Refused to close 12 tabs" } } as RunResponse });
   window.range = true;
-  await assert.rejects(key("d"), /Refused to close 12 tabs/);
+  await assert.rejects(key("x"), /Refused to close 12 tabs/);
   await assert.rejects(key("j"));
   assert.equal(runs.length, 2);
   await assert.rejects(start("v"));
@@ -457,7 +466,7 @@ test("wm and wn keep the range, then open the line over the anchor tab, and the 
 
 test("a second wm, and the end the focus move into the line sends, find no range: one line opens and nothing acts", async () => {
   const { start, key, runs, lines } = range_setup();
-  const replies = await Promise.all([start("v"), key("w m"), key("<Escape>"), key("w m"), key("d")]);
+  const replies = await Promise.all([start("v"), key("w m"), key("<Escape>"), key("w m"), key("x")]);
   assert.deepEqual(replies, ["on", "off", "off", "off", "off"]);
   assert.equal(lines.length, 1);
   assert.deepEqual(steps_of(runs), [["tab.visual start_marked"], ["tab.visual keep"], ["tab.visual end"]]);
@@ -486,7 +495,7 @@ test("a line that never opens holds the later keys only until the wait ends", as
   const runs: RouteRequest[] = [];
   const handlers = create_tab_range_run({ read_keymap: async () => DEFAULT, run: async (request) => (runs.push(request), { ok: true }), range_anchor: async () => RANGE_ANCHOR, open_line: () => new Promise(() => undefined) }, 20);
   await assert.rejects(handlers["tab_range.key"]({ keys: "w m" }), /took too long/);
-  assert.equal(await handlers["tab_range.key"]({ keys: "d" }), "off");
+  assert.equal(await handlers["tab_range.key"]({ keys: "x" }), "off");
   assert.deepEqual(steps_of(runs), [["tab.visual keep"]]);
 });
 
@@ -542,7 +551,7 @@ function line_setup({ open_line, keep_gate, wait_ms = 2000, highlight_ms = 0 }: 
 test("keys sent at once run in order, so a close sees the tabs of the move before it, also while Firefox is slow to select them", async () => {
   const { start, key, acted, tabs } = line_setup({ open_line: no_line, highlight_ms: 40 });
   tabs[1]!.highlighted = false;
-  await Promise.all([start(), key("j"), key("d")]);
+  await Promise.all([start(), key("j"), key("x")]);
   assert.deepEqual(acted, ["close 1,2"]);
 });
 
@@ -560,12 +569,12 @@ for (const [route, keys] of [["marks", "w n"], ["a range", "w n"], ["marks", "w 
     const { start, key, marks_key, acted, tabs } = line_setup({ open_line: () => line.passed });
     const asked = route === "marks" ? marks_key(keys) : Promise.all([start(), key(keys)]);
     // `a` is off the range table, so the module ends its range, and `d` then meets marks and no range. `p` is typed twice, and `v` starts a range of its own.
-    const typed = [key("<Escape>"), marks_key("d"), marks_key("p"), marks_key("p"), start(), key("j"), key("D")];
+    const typed = [key("<Escape>"), marks_key("x"), marks_key("p"), marks_key("p"), start(), key("j"), key("X")];
     setTimeout(line.open, 20);
     assert.deepEqual(await asked, ["on", "off"]);
     assert.deepEqual((await Promise.all(typed)).flat(), Array(10).fill("off"));
     assert.deepEqual([acted, tabs.map((tab) => tab.highlighted)], [[], [true, true, false]]);
-    assert.deepEqual(await marks_key("d"), ["on", "off"]);
+    assert.deepEqual(await marks_key("x"), ["on", "off"]);
     assert.deepEqual(acted, ["close 1,2"]);
   });
 }
@@ -586,12 +595,12 @@ for (const [exit, options_of] of Object.entries(LINE_EXITS)) {
     const line = gate();
     const { marks_key, key, acted } = line_setup(options_of(line));
     const asked = marks_key("w n");
-    const under_line = [key("<Escape>"), marks_key("d")];
+    const under_line = [key("<Escape>"), marks_key("x")];
     setTimeout(line.open, 20);
     assert.equal((await asked)[0], "on");
     assert.deepEqual((await under_line[1]), ["off", "off"]);
     assert.deepEqual(acted, []);
-    assert.equal((await marks_key("d"))[0], "on");
+    assert.equal((await marks_key("x"))[0], "on");
     assert.equal(acted.length, 1);
   });
 }
@@ -600,11 +609,11 @@ test("a refused keep opens no line, and a range starts again behind it", async (
   const line = gate();
   const setup = line_setup({ open_line: no_line, keep_gate: () => line.passed });
   const asked = setup.marks_key("w n");
-  const typed = setup.marks_key("d");
+  const typed = setup.marks_key("x");
   // Another route ended the range while the keep was on its way.
   setTimeout(() => (setup.drop_record(), line.open()), 20);
   assert.deepEqual([await asked, await typed, setup.acted], [["on", "The tab range has ended"], ["off", "off"], []]);
-  assert.deepEqual(await setup.marks_key("d"), ["on", "off"]);
+  assert.deepEqual(await setup.marks_key("x"), ["on", "off"]);
 });
 
 test("a line key past its wait blocks a start until it ends, and one that never ends until the ceiling", async () => {
@@ -613,11 +622,11 @@ test("a line key past its wait blocks a start until it ends, and one that never 
     const { marks_key, start, acted } = line_setup({ open_line: () => line.passed, wait_ms: 20 });
     const [, refused] = await marks_key("w n");
     assert.match(refused, /took too long/);
-    assert.deepEqual(await marks_key("d"), ["off", "off"]);
+    assert.deepEqual(await marks_key("x"), ["off", "off"]);
     if (ends) line.open();
     else assert.equal(await start(), "off");
     await new Promise((resolve) => setTimeout(resolve, ends ? 5 : 100));
-    assert.deepEqual([await marks_key("d"), acted], [["on", "off"], ["close 1,2"]], ends ? "ended late" : "never ended");
+    assert.deepEqual([await marks_key("x"), acted], [["on", "off"], ["close 1,2"]], ends ? "ended late" : "never ended");
   }
 });
 
@@ -629,7 +638,7 @@ test("a line that opens or fails long after the ceiling blocks no start typed af
     await new Promise((resolve) => setTimeout(resolve, 60));
     line[end](new Error("late"));
     await new Promise((resolve) => setTimeout(resolve, 5));
-    assert.deepEqual([await marks_key("d"), acted], [["on", "off"], ["close 1,2"]], end);
+    assert.deepEqual([await marks_key("x"), acted], [["on", "off"], ["close 1,2"]], end);
   }
 });
 
@@ -648,7 +657,7 @@ test("a run that never answers holds the later keys only until the wait ends, an
   const next = handlers["tab_range.key"]({ keys: "j" });
   await assert.rejects(stuck, /took too long/);
   assert.equal(await next, "off");
-  assert.equal(await handlers["tab_range.key"]({ keys: "d" }), "off");
+  assert.equal(await handlers["tab_range.key"]({ keys: "x" }), "off");
   assert.equal(await handlers["tab_range.key"]({ keys: "<Escape>" }), "off");
   assert.deepEqual(runs, ["copy", "end"]);
 });
