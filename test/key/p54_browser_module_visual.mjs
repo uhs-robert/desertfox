@@ -17,7 +17,7 @@ const STATE_KEY = "desertfox_browser_module_state";
 export async function run_cases(context) {
   const { run_case, setup, poll_until, press_keys, on_teardown, run_line, expect, sleep, config_copy, config_dir, load_config_dir } = context;
   const steps = module_steps(context);
-  const { chrome, close_private_windows, open_tab, focus_page, close_selected_tab, in_selected_page, page_scroll, session_value, bar_message } = steps;
+  const { chrome, close_private_windows, open_tab, focus_page, close_selected_tab, in_selected_page, page_scroll, session_value, set_session_value, watch_switches, switch_count, bar_message } = steps;
 
   const bar_mode = () => chrome(`(async () => ${W}.document.getElementById("desertfox-statusbar")?.querySelector(".dfx-left")?.firstElementChild?.textContent ?? null)()`);
   const mode_is = (label) => async () => (await bar_mode()) === label;
@@ -193,6 +193,35 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
     await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
     await poll_until("the pref back", async () => !(await caret_pref()));
+    await close_selected_tab();
+  });
+
+  // The state's copy of the mode trails the module by one report. The case holds that lag open by writing caret back into the state after Escape, so it fails every run on a module that reads the state there.
+  await run_case("J right after Escape ends caret mode on about:support switches the tab while the state still says caret", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    const tabs = async () => (await session_value(STATE_KEY))?.tabs ?? {};
+    const in_caret = await tabs();
+    const tab_id = Object.keys(in_caret).find((id) => in_caret[id]?.mode === "caret");
+    expect(tab_id !== undefined, "the state shows no tab in caret mode");
+    await end_mode();
+    await poll_until("the state to leave caret mode", async () => (await tabs())[tab_id]?.mode !== "caret", { timeout_ms: 5000 });
+    const write_mode = async (mode) => {
+      const state = await session_value(STATE_KEY);
+      await set_session_value(STATE_KEY, { ...state, tabs: { ...state.tabs, [tab_id]: { ...state.tabs[tab_id], live: false, mode } } });
+    };
+    try {
+      await write_mode("caret");
+      await watch_switches();
+      expect((await tabs())[tab_id]?.mode === "caret", "the extension wrote the state over the forced caret before J");
+      await press_keys("J");
+      await poll_until("J to switch the tab", async () => (await switch_count()) === 1, { timeout_ms: 3000 });
+    } finally {
+      await write_mode("normal");
+    }
+    await chrome(`(async () => { const g = ${W}.gBrowser; g.selectedTab = g.tabs.find((tab) => tab.linkedBrowser.currentURI.spec === "about:support"); })()`);
     await close_selected_tab();
   });
 
