@@ -150,6 +150,7 @@
     const MAX_WHICH_KEY_DELAY_MS = 6e4;
     const MAX_KEY_CHARS = 24;
     const MAX_SEQUENCE_KEYS = 8;
+    const MAX_WORKSPACE_SLOT = 32;
     const WHICH_KEY_BORDERS = ["square", "round", "chamfer"];
     const THEME_ROLES = ["bg_core", "fg_core", "primary", "secondary"];
     const COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
@@ -183,7 +184,8 @@
       const rows = [];
       for (const row of value.rows.slice(0, max_rows)) {
         if (!is_record(row) || !is_shown_text(row.keys, MAX_KEY_CHARS) || row.keys === "" || !is_shown_text(row.command, MAX_WHICH_KEY_LABEL_CHARS) || row.more !== void 0 && row.more !== true) return void 0;
-        rows.push({ keys: row.keys, command: row.command, description: "", more: row.more === true });
+        if (row.slot !== void 0 && !(Number.isInteger(row.slot) && row.slot >= 1 && row.slot <= MAX_WORKSPACE_SLOT)) return void 0;
+        rows.push({ keys: row.keys, command: row.command, description: "", more: row.more === true, ...row.slot !== void 0 && { slot: row.slot } });
       }
       return { title: [...value.title], rows };
     }
@@ -239,7 +241,8 @@
       }
       const media = value.media === void 0 ? void 0 : read_panel(value.media);
       if (value.media !== void 0 && !media) return void 0;
-      return { delay_ms, skip: skip === void 0 ? [] : [...skip], border, panels, modes, root, hint, keymap_panels, keymap_roots, media };
+      const slot_starts = new Set([...panels].flatMap(([path, panel]) => panel.rows.some((row) => row.slot !== void 0) ? [path.split(" ")[0]] : []));
+      return { delay_ms, skip: skip === void 0 ? [] : [...skip], border, panels, modes, root, hint, keymap_panels, keymap_roots, media, slot_starts };
     }
     let cached = { holder: void 0, table: void 0, theme: void 0 };
     function table_and_theme() {
@@ -288,10 +291,34 @@
       fit_chip(chip, panel.title);
     }
     let root_shown = false;
+    let prefix_shown;
     const hide = () => {
       root_shown = false;
+      prefix_shown = void 0;
       surface?.host.remove();
     };
+    const own_file_url = Components.stack.filename.split(" -> ").pop();
+    core2.adopt(own_file_url.replace(/[^/]*$/, "desertfox-workspace-rows.js"));
+    let sequence_count = 0;
+    let workspace_rows;
+    const with_workspaces = (panel) => {
+      if (!workspace_rows || workspace_rows.size === 0 || !panel.rows.some((row) => row.slot !== void 0)) return panel;
+      const rows = panel.rows.flatMap((row) => {
+        if (row.slot === void 0) return [row];
+        const live = workspace_rows.get(row.slot);
+        return live ? [{ ...row, command: live.text, muted: live.muted, current: live.current }] : [];
+      });
+      return rows.length === 0 ? panel : { ...panel, rows };
+    };
+    function ask_workspaces(pending) {
+      if (pending.source !== void 0 || !sequence_table.table.slot_starts.has(pending.keys[0])) return;
+      const asked = sequence_count;
+      core2.workspace_ask()?.(win, (rows) => {
+        if (asked !== sequence_count || !sequence_table) return;
+        workspace_rows = rows;
+        if (prefix_shown && surface?.host.parentNode) draw(with_workspaces(prefix_shown.panel), sequence_table.table, sequence_table.theme, prefix_shown.held);
+      });
+    }
     let sequence_table;
     const same_keys = (left, right) => left.length === right.length && left.every((key, index) => key === right[index]);
     const KEYMAP_SOURCE = "keymap:";
@@ -304,7 +331,8 @@
         const panel = sequence_table && panels_of(sequence_table.table, prefix.source_)?.get(prefix.typed_.join(" "));
         const pending = core2.module_pending(win);
         if (!panel || !is_current() || !pending || pending.source !== prefix.source_ || !same_keys(pending.keys, prefix.typed_)) return;
-        draw(panel, sequence_table.table, sequence_table.theme, prefix.held_ === true);
+        draw(with_workspaces(panel), sequence_table.table, sequence_table.theme, prefix.held_ === true);
+        prefix_shown = { panel, held: prefix.held_ === true };
         drawn();
       },
       () => sequence_table?.table.skip
@@ -313,21 +341,19 @@
     const follow_keys = () => {
       if (opening_root) return;
       const pending = core2.module_pending(win);
-      if (!pending || pending.keys.length === 0) {
-        sequence_table = void 0;
-        return follow_prefix(void 0);
-      }
+      if (!pending || pending.keys.length === 0) return end_sequence();
+      const sequence_starts = sequence_table === void 0;
       sequence_table ??= table_and_theme();
-      if (!sequence_table?.table) {
-        sequence_table = void 0;
-        return follow_prefix(void 0);
-      }
+      if (!sequence_table?.table) return end_sequence();
+      if (sequence_starts) ask_workspaces(pending);
       follow_prefix({ mode: "normal", typed_: [...pending.keys], source_: pending.source, ...pending.held && { held_: true } }, pending.held === true);
     };
-    const end_sequence = () => {
+    function end_sequence() {
       sequence_table = void 0;
+      workspace_rows = void 0;
+      sequence_count++;
       follow_prefix(void 0);
-    };
+    }
     let stop_root_close;
     const close_root = () => {
       stop_root_close?.();

@@ -148,7 +148,7 @@ export async function list_keys(
 }
 
 // What the `w` panel says of a workspace: its name, its tab count and a sound mark, and in words when this window or another one shows it.
-const workspace_text = ({ name, count, sound, current, muted }: WorkspaceRow) => `${name} (${count}${sound ? ", sound" : ""})${current ? " (current)" : ""}${muted ? " shown in another window" : ""}`;
+export const workspace_text = ({ name, count, sound, current, muted }: WorkspaceRow) => `${name} (${count}${sound ? ", sound" : ""})${current ? " (current)" : ""}${muted ? " shown in another window" : ""}`;
 
 // The number rows of a workspace group read their workspace's text once the window has workspaces, and a number with no workspace has no row.
 // More workspaces than number keys exist when numbers above 9 are held, and the `ww` row says so. The rows are found by their command, so the panel follows a rebound prefix.

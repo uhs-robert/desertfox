@@ -112,6 +112,8 @@
 //   item_lists()               In the sandbox: those lists, or undefined while no feature lent them.
 //   share_sidebar_lists(lists)  In the sandbox: the sidebar feature lends its panel focus, lists = { focus(win), drop(win) }, so the pane feature opens a panel on its list. `focus` moves the focus from the panel's search box to the list, now or when the list renders, and answers false for a panel it does not know. `drop` ends such a wait. The first one stays.
 //   sidebar_lists()            In the sandbox: that focus, or undefined while no feature lent one.
+//   share_workspace_ask(ask)   In the sandbox: the workspace rows feature lends ask(win, on_rows), which asks the extension once for the live workspace rows of `win` and calls on_rows(rows) with the checked rows, a Map of slot to { text, current, muted }, only on a good reply. The first one stays.
+//   workspace_ask()            Anywhere: that ask, or undefined while no feature lent one. The which-key feature reads it.
 //   share_keymap_modes(matcher)  In the sandbox: the commands feature lends the shared matcher for the keymap modes, matcher = { feed(win, mode, event), reset(win, mode?) }, so a surface walks the state's rows of its mode.
 //                              feed gives { op } for a row the key ends, { pending: true } for keys that begin a longer row, and undefined for a key no row takes or a mode with no rows. It reports the half-typed keys itself (set_pending_keys with the source `keymap:<mode>`), and starts again when another source took the pending keys.
 //                              reset drops what `win` holds half typed, of `mode` only when given. A surface calls it when its surface opens or closes. The first one stays.
@@ -304,6 +306,7 @@
       "macro.step": { args: { keys: "text", count: "int", tab_id: "int" }, reply: false, max_bytes: 512 },
       "macro.mode_step": { args: { mode: "macro_mode", keys: "text", count: "int", tab_id: "int" }, reply: false, max_bytes: 512 },
       "macro.replay_stop": { args: { tab_id: "int" }, reply: true, max_bytes: 256 },
+      "workspaces.read": { args: { tab_id: "int" }, reply: true, max_bytes: 12288 },
     };
     const MODULE_VERSION = "1.0.0";
     // The hello's `level`, MODULE_LEVEL in src/shared/browser_module_levels.ts. test/browser_module/core.test.ts keeps them equal.
@@ -1643,6 +1646,7 @@
     let grab;
     let item_lists;
     let sidebar_lists;
+    let workspace_ask;
     let keymap_modes;
     let macro_reporter;
     const mode_replays = new Map();
@@ -2009,6 +2013,11 @@
         else sidebar_lists = Object.freeze({ ...lent });
       },
       sidebar_lists: () => sidebar_lists,
+      share_workspace_ask(ask) {
+        if (workspace_ask || typeof ask !== "function") log_once("a second workspace ask was refused, the first one stays");
+        else workspace_ask = ask;
+      },
+      workspace_ask: () => workspace_ask,
       share_keymap_modes(lent) {
         if (keymap_modes) log_once("two feature files share a keymap mode matcher, the first one stays");
         else keymap_modes = Object.freeze({ ...lent });

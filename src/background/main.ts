@@ -70,6 +70,7 @@ import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, SLOT_TABLE_STORAGE_KEY
 import { attach_browser_module, browser_module_call, module_holds_window_keys, read_module_hello } from "./browser_module_call.ts";
 import type { CheckedArgs } from "../shared/command.ts";
 import { create_register_read, create_run_without_page, read_module_headings } from "./browser_module_page_keys.ts";
+import { create_workspaces_read } from "./browser_module_workspaces.ts";
 import { create_line_hints } from "./browser_module_line_hints.ts";
 import { create_page_position } from "./browser_module_positions.ts";
 import { NORMAL_ONCE_COMMAND_ID } from "../shared/browser_module_protocol.ts";
@@ -453,7 +454,7 @@ const browser_module = create_browser_module({
   check_args: module_check_args,
   locked_commands,
   find_command: (id) => registry.get(id),
-  handlers: { ...browser_module_rpc.handlers, ...browser_tab_close_handlers, page_position: page_position_handler, "register.read": create_register_read({ store: browser_register_store, is_private: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id)))?.incognito }), "macro.step": module_turns.steps(macro_steps.step), "macro.mode_step": module_turns.steps(macro_steps.mode_step), "macro.replay_stop": async ({ tab_id }) => macro_replay.stop_from(tab_id as number), run: module_turns.runs(create_module_run({ read_keymap: () => stored_keymap(browser.storage.local), locked_commands: new Set([...locked_commands, HINT_LINE_WORD]), recording_in: async (incognito) => (await browser_macro_recorder.register_of(incognito)) !== undefined, run: router.run, published_address_trees: () => browser_module.published_address_trees(), show_refusal: router_deps.show_refusal, open_line: async (text) => {
+  handlers: { ...browser_module_rpc.handlers, ...browser_tab_close_handlers, page_position: page_position_handler, "workspaces.read": create_workspaces_read({ tab_of: (tab_id) => ignore_refusal(browser.tabs.get(tab_id)), rows: (window_id) => browser_workspaces.rows(window_id), now: Date.now }), "register.read": create_register_read({ store: browser_register_store, is_private: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id)))?.incognito }), "macro.step": module_turns.steps(macro_steps.step), "macro.mode_step": module_turns.steps(macro_steps.mode_step), "macro.replay_stop": async ({ tab_id }) => macro_replay.stop_from(tab_id as number), run: module_turns.runs(create_module_run({ read_keymap: () => stored_keymap(browser.storage.local), locked_commands: new Set([...locked_commands, HINT_LINE_WORD]), recording_in: async (incognito) => (await browser_macro_recorder.register_of(incognito)) !== undefined, run: router.run, published_address_trees: () => browser_module.published_address_trees(), show_refusal: router_deps.show_refusal, open_line: async (text) => {
     const tab = await router_deps.active_tab();
     // Keys typed fast behind a one-shot line key in the sidebar: the module held them, and the line in the page never saw them.
     const held = tab && (await has_content_script(tab.tab_id)) ? await take_held_keys((kind, args) => browser_module_call.call(kind, args)) : "";

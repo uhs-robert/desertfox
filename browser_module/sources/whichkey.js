@@ -2,7 +2,7 @@
 // tools/build_browser_module.ts bundles this file with the page panel's own sheet, layout, element tree and timer into browser_module/desertfox-whichkey.js, so both panels look and time alike.
 // It runs in each browser window and never adopts into the core's sandbox, so a fault here cannot reach the key path. The core tells it when the half-typed keys change (`watch_pending`), and it reads them with `module_pending`: the walk's keys, or the keys a feature set with `set_pending_keys`, whose `source` picks the panel set.
 // The rows come from the state's `which_key` table (src/shared/browser_module_protocol.ts), read as foreign input. It builds DOM with createElement and textContent only, and no text of the state reaches markup or a style rule except as a checked color.
-// It sends nothing and writes nothing: the half-typed keys never leave the module.
+// It writes nothing and sends nothing itself: the half-typed keys never leave the module. At the first key of a sequence it asks for the live workspace rows through desertfox-workspace-rows.js, which it loads into the core's sandbox, and puts them on the rows the table marks with a `slot`.
 
 import { STYLE } from "../../src/content/whichkey/style.ts";
 import { fit_chip, render_panel } from "../../src/content/whichkey/render.ts";
@@ -54,6 +54,7 @@ function start(win, core, undo) {
   const MAX_WHICH_KEY_DELAY_MS = 60000;
   const MAX_KEY_CHARS = 24;
   const MAX_SEQUENCE_KEYS = 8;
+  const MAX_WORKSPACE_SLOT = 32;
   const WHICH_KEY_BORDERS = ["square", "round", "chamfer"];
   const THEME_ROLES = ["bg_core", "fg_core", "primary", "secondary"];
   const COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
@@ -94,7 +95,8 @@ function start(win, core, undo) {
     const rows = [];
     for (const row of value.rows.slice(0, max_rows)) {
       if (!is_record(row) || !is_shown_text(row.keys, MAX_KEY_CHARS) || row.keys === "" || !is_shown_text(row.command, MAX_WHICH_KEY_LABEL_CHARS) || (row.more !== undefined && row.more !== true)) return undefined;
-      rows.push({ keys: row.keys, command: row.command, description: "", more: row.more === true });
+      if (row.slot !== undefined && !(Number.isInteger(row.slot) && row.slot >= 1 && row.slot <= MAX_WORKSPACE_SLOT)) return undefined;
+      rows.push({ keys: row.keys, command: row.command, description: "", more: row.more === true, ...(row.slot !== undefined && { slot: row.slot }) });
     }
     return { title: [...value.title], rows };
   }
@@ -156,7 +158,9 @@ function start(win, core, undo) {
     }
     const media = value.media === undefined ? undefined : read_panel(value.media);
     if (value.media !== undefined && !media) return undefined;
-    return { delay_ms, skip: skip === undefined ? [] : [...skip], border, panels, modes, root, hint, keymap_panels, keymap_roots, media };
+    // The first keys of the tree's panels that hold a workspace row, so only a sequence that can reach one asks.
+    const slot_starts = new Set([...panels].flatMap(([path, panel]) => (panel.rows.some((row) => row.slot !== undefined) ? [path.split(" ")[0]] : [])));
+    return { delay_ms, skip: skip === undefined ? [] : [...skip], border, panels, modes, root, hint, keymap_panels, keymap_roots, media, slot_starts };
   }
 
   // The state is read when a sequence starts, not watched. The extension's bucket keeps the holder it wrote until the next write, so the same holder means the same table.
@@ -216,10 +220,40 @@ function start(win, core, undo) {
 
   // Whether the panel up is the root list, so `hide_root_list` leaves a prefix panel alone.
   let root_shown = false;
+  // The prefix panel up, so a late workspace reply draws it again.
+  let prefix_shown;
   const hide = () => {
     root_shown = false;
+    prefix_shown = undefined;
     surface?.host.remove();
   };
+
+  // ---- The live workspace rows: asked once per sequence, dropped with it.
+
+  const own_file_url = Components.stack.filename.split(" -> ").pop();
+  core.adopt(own_file_url.replace(/[^/]*$/, "desertfox-workspace-rows.js"));
+  // Counts the sequences, so a reply for one that ended draws nothing.
+  let sequence_count = 0;
+  let workspace_rows;
+  // A slot row takes its workspace's text and mark, and a slot with no workspace has no row, as on the page. An empty reply keeps the table's rows.
+  const with_workspaces = (panel) => {
+    if (!workspace_rows || workspace_rows.size === 0 || !panel.rows.some((row) => row.slot !== undefined)) return panel;
+    const rows = panel.rows.flatMap((row) => {
+      if (row.slot === undefined) return [row];
+      const live = workspace_rows.get(row.slot);
+      return live ? [{ ...row, command: live.text, muted: live.muted, current: live.current }] : [];
+    });
+    return rows.length === 0 ? panel : { ...panel, rows };
+  };
+  function ask_workspaces(pending) {
+    if (pending.source !== undefined || !sequence_table.table.slot_starts.has(pending.keys[0])) return;
+    const asked = sequence_count;
+    core.workspace_ask()?.(win, (rows) => {
+      if (asked !== sequence_count || !sequence_table) return;
+      workspace_rows = rows;
+      if (prefix_shown && surface?.host.parentNode) draw(with_workspaces(prefix_shown.panel), sequence_table.table, sequence_table.theme, prefix_shown.held);
+    });
+  }
 
   // ---- When it shows: the page's own timer, fed with the module walk's keys.
 
@@ -238,7 +272,8 @@ function start(win, core, undo) {
       // The keys may have changed with no key the core saw: a tab switch, a load, or the same keys from another source.
       const pending = core.module_pending(win);
       if (!panel || !is_current() || !pending || pending.source !== prefix.source_ || !same_keys(pending.keys, prefix.typed_)) return;
-      draw(panel, sequence_table.table, sequence_table.theme, prefix.held_ === true);
+      draw(with_workspaces(panel), sequence_table.table, sequence_table.theme, prefix.held_ === true);
+      prefix_shown = { panel, held: prefix.held_ === true };
       drawn();
     },
     () => sequence_table?.table.skip,
@@ -248,22 +283,20 @@ function start(win, core, undo) {
   const follow_keys = () => {
     if (opening_root) return;
     const pending = core.module_pending(win);
-    if (!pending || pending.keys.length === 0) {
-      sequence_table = undefined;
-      return follow_prefix(undefined);
-    }
+    if (!pending || pending.keys.length === 0) return end_sequence();
+    const sequence_starts = sequence_table === undefined;
     sequence_table ??= table_and_theme();
-    if (!sequence_table?.table) {
-      sequence_table = undefined;
-      return follow_prefix(undefined);
-    }
+    if (!sequence_table?.table) return end_sequence();
+    if (sequence_starts) ask_workspaces(pending);
     // A hold shows its panel at once, since the user chose to keep the group open.
     follow_prefix({ mode: "normal", typed_: [...pending.keys], source_: pending.source, ...(pending.held && { held_: true }) }, pending.held === true);
   };
-  const end_sequence = () => {
+  function end_sequence() {
     sequence_table = undefined;
+    workspace_rows = undefined;
+    sequence_count++;
     follow_prefix(undefined);
-  };
+  }
 
   // The root list needs no prefix. The walk's own key reaches `follow_keys` right after the command ran, so that one notice is ignored.
   // A caller outside the walk has no such notice, so the next keydown in the window closes the list too.

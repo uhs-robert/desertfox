@@ -8,6 +8,7 @@ import type { CompiledKeymap, TreeBranch, TreeLeaf, TreeNode } from "../shared/p
 import type { CommandMeta, Mode } from "../shared/command.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import { panel_after_prefix } from "./list_keys.ts";
+import { workspace_slots_of } from "./browser_module_workspaces.ts";
 import { ADDON_PANEL_KEYS, only_own_keys } from "../shared/key_sets.ts";
 import type { OwnKeys } from "../shared/key_sets.ts";
 import type { WhichKeyPanel } from "../shared/messages/content.ts";
@@ -528,15 +529,15 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   const border = keymap?.which_key_border ?? "square";
   const shown = branch_in_scope(normal, tree_with_hint_keys(tree, keymap, hint_links, hint_filters, hint_states, hint_texts, hint_frames, hint_visuals, hint_media, hint_inspect, hint_grab, hint_media_mode, hint_grab_move, hint_items));
   const panels: Record<string, WhichKeyTablePanel> = {};
-  const table_panel_of = (panel: WhichKeyPanel, max_rows = MAX_WHICH_KEY_ROWS): WhichKeyTablePanel | undefined => {
-    const rows = rows_within_limit(panel.rows, max_rows).map(({ keys: row_keys, command, more }) => ({ keys: shown_text(row_keys, MAX_KEY_CHARS), command: shown_text(command, MAX_WHICH_KEY_LABEL_CHARS), ...(more && { more: true as const }) }));
+  const table_panel_of = (panel: WhichKeyPanel, max_rows = MAX_WHICH_KEY_ROWS, slots?: ReadonlyMap<string, number>): WhichKeyTablePanel | undefined => {
+    const rows = rows_within_limit(panel.rows, max_rows).map(({ keys: row_keys, command, more }) => ({ keys: shown_text(row_keys, MAX_KEY_CHARS), command: shown_text(command, MAX_WHICH_KEY_LABEL_CHARS), ...(more && { more: true as const }), ...(slots?.has(row_keys) && { slot: slots.get(row_keys)! }) }));
     return rows.length > 0 ? { title: panel.title.slice(-MAX_WHICH_KEY_TITLE_PARTS).map((part) => shown_text(part, MAX_WHICH_KEY_LABEL_CHARS)), rows } : undefined;
   };
   const add_panels = (into: Record<string, WhichKeyTablePanel>, top: TreeBranch, branch: TreeBranch, path: string[]): void => {
     for (const [token, child] of Object.entries(branch.children)) {
       if (child.kind !== "branch" || token === "") continue;
       const keys = [...path, token];
-      const panel = table_panel_of(panel_after_prefix(top, keys, find_command, border));
+      const panel = table_panel_of(panel_after_prefix(top, keys, find_command, border), MAX_WHICH_KEY_ROWS, workspace_slots_of(child));
       if (panel) Object.defineProperty(into, keys.join(" "), { value: panel, enumerable: true, writable: true, configurable: true });
       add_panels(into, top, child, keys);
     }
