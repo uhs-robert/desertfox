@@ -2158,6 +2158,23 @@ test("the key of help.whichkey in a tab range shows the range's list and keeps t
   assert.deepEqual(older.runs().at(-1), { keys: "<Escape>" });
 });
 
+test("the key of help.whichkey after a range's first key draws the range's list and ends the pending key, and another stray key stays spent", async () => {
+  const env = range_setup({ written: range_state({ tree: LIST_TREE }) });
+  const lists = watch_lists(env);
+  await env.start();
+  env.press("g");
+  assert.ok(env.press("?", { altKey: true }).prevented);
+  assert.deepEqual([lists, pending_of(env)], [["keymap:range"], null], "the list was not drawn, or the g stayed pending");
+  env.press("g");
+  env.press("a");
+  await settle();
+  assert.deepEqual(env.runs().at(-1), { keys: "g a" }, "the next key did not start fresh");
+  env.press("g");
+  env.press("d");
+  assert.ok(env.press("d", { repeat: true }).prevented, "the stray d was not spent");
+  assert.deepEqual([lists.filter(Boolean), pending_of(env)], [["keymap:range"], null], "the stray d drew a list");
+});
+
 test("n and N fall through to the page keys in a panel as before, while d there still does not", () => {
   const tree = { ...FALL_TREE, children: { ...FALL_TREE.children, n: "forward", N: "forward", d: "forward" } };
   const { panel_doc, focus, press, runs, run_timers } = fall_setup({ written: state({ tree, sidebar_keys: FIND_ROWS }) });
@@ -3600,6 +3617,29 @@ test("with marks a key after the first key of a two-key row that the row does no
   env.press("g");
   await settle();
   assert.deepEqual(env.kinds(), [], "gg started a range");
+});
+
+test("with marks the key of help.whichkey after a first key draws the sidebar list and ends the pending key, and another stray key stays spent", async () => {
+  const written = range_state({ tree: LIST_TREE, sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }] });
+  const env = marks_setup({ written });
+  const lists = watch_lists(env);
+  env.at("t1", "t3");
+  env.press("Space");
+  env.press("g");
+  assert.ok(env.press("?", { altKey: true }).prevented);
+  assert.deepEqual([lists, pending_of(env)], [["keymap:sidebar"], null], "the list was not drawn, or the g stayed pending");
+  env.press("g");
+  env.press("a");
+  await settle();
+  assert.deepEqual(env.runs(), [{ keys: "v" }, { keys: "g a" }], "the next key did not start fresh");
+  const spent = marks_setup({ written });
+  const spent_lists = watch_lists(spent);
+  spent.at("t1", "t3");
+  spent.press("Space");
+  spent.press("g");
+  spent.press("d");
+  assert.ok(spent.press("d", { repeat: true }).prevented, "the stray d was not spent");
+  assert.deepEqual([spent_lists, spent.kinds()], [[], []]);
 });
 
 test("with marks the auto-repeat of a held first key or of a spent key does nothing, and a held d that was not spent still acts", async () => {

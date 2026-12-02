@@ -1109,6 +1109,8 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const stray = pair?.kind !== "act" && (held !== undefined || (sidebar_first !== undefined && !core.sidebar_row(win, [sidebar_first, token]) && (fall_missing || tree_node_at(win, [sidebar_first, token]) === undefined)));
       if (stray) {
         drop_held(record);
+        // With no range, `j` and the rest are the sidebar's, so the list is the sidebar's.
+        if (!fall_missing && asks_key_list(tree_node_at(win, [token])) && show_sidebar_list(win, place, event)) return true;
         record.mark_spent = token;
         return true;
       }
@@ -1152,6 +1154,8 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const pair = pending === undefined ? undefined : core.tab_range_row(win, [pending, token]);
       // A key after a group's first key that the group does not bind is spent: it must not run alone on the range.
       if (pending !== undefined && !pair?.kind) {
+        // The key list is no stray key: it ends the pending key in the turn that draws the list.
+        if (!fall_missing && asks_key_list(tree_node_at(win, [token])) && show_key_list(win, "range", event)) return true;
         range.spent = token;
         retell_pending(win);
         return true;
