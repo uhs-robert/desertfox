@@ -137,7 +137,7 @@ define("workspace.rename", {
 
 define("workspace.open", {
   label: "Open workspace",
-  intent: "Show the best matching workspace, by name or number. Like tab.switch, it refuses two equal best matches. Text that matches no workspace starts one of that name, and workspace.new starts one whose name only partly matches another. A workspace of another window moves here, or is refused when that window shows it, as with workspace.switch.",
+  intent: "Show the best matching workspace, by name or number. An exact name wins, then the top row of the ww list. Text that matches no workspace starts one of that name, and workspace.new starts one whose name only partly matches another. A workspace of another window moves here, or is refused when that window shows it, as with workspace.switch.",
   params: [{ ...NEW_NAME, values: { from: "workspaces" }, description: "Switch to the best match, or start one of this name." }],
   bridge: false,
   runs_in: "background",

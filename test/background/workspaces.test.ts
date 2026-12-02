@@ -699,6 +699,16 @@ test("plan_close shows another workspace first only for the shown one", () => {
   assert.equal(plan_close("a", "a", [tab(1, "a", 1)]), undefined);
 });
 
+test("open takes the earlier row of two equal matches of the same length", async () => {
+  const { fake, workspaces, settled, id_of } = await started([{}]);
+  await workspaces.create(1, "ab1");
+  await workspaces.create(1, "ab2");
+  await settled();
+  await workspaces.open(1, "ab");
+  await settled();
+  assert.equal(fake.window_values.get(1), id_of("ab1"));
+});
+
 test("open switches to the best match, and creates only when nothing matches", async () => {
   const { fake, workspaces, settled, names, id_of } = await started([{}, {}]);
   await workspaces.create(1, "Work Day");
