@@ -1804,3 +1804,21 @@ test("a mode walk whose pending keys another source took starts again, so g then
   type("g");
   assert.deepEqual(feed("g"), { pending: true }, "the page's g left the old walk");
 });
+
+// With the mode features loaded the claims exist, so every key of a locked page is offered to them first. A key no mode takes must leave the taker's own state alone.
+test("with the mode claims loaded, the keys typed after a key that opens the line are still held for the line", () => {
+  const { type, press, runs, core, window } = started({ with_visual: true });
+  const win = vm.runInContext("globalThis", window.win.context!);
+  press(":", { shiftKey: true });
+  type("a", "b");
+  assert.equal(core.take_held_keys(win, true), "ab");
+  assert.deepEqual(runs(), [{ keys: ":", count: 0 }]);
+});
+
+test("with the mode claims loaded, the one-shot chord in insert mode still runs one command of the tree", () => {
+  const world = started({ with_visual: true, written: state({ normal_once_keys: ["<A-o>"] }) });
+  world.press("i");
+  world.press("o", ONCE_CHORD);
+  assert.equal(world.press("J").prevented, true);
+  assert.deepEqual(world.window.tab_moves, [1]);
+});

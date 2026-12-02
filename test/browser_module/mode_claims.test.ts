@@ -16,8 +16,8 @@ const feature = (name: string, remote: boolean) => `(function (scope) {
 const TAKER = `(function (scope) {
   const core = Services.desertfox_browser_module;
   if (typeof scope.gBrowser === "object" && scope.gBrowser !== null) return void core.adopt(Components.stack.filename.split(" -> ").pop());
-  Services.desertfox_test_taker = { walked: [] };
-  core.take_keys({ key: ({ event }) => (Services.desertfox_test_taker.walked.push(event.key), true), reset() {}, pending: () => undefined });
+  Services.desertfox_test_taker = { walked: [], resets: 0 };
+  core.take_keys({ key: ({ event }) => (Services.desertfox_test_taker.walked.push(event.key), true), reset() { Services.desertfox_test_taker.resets++; }, pending: () => undefined });
 })(this);`;
 
 type Own = { pending?: string[] | undefined; answer: unknown; offered: [string, string][]; leaves: number; enter(win: unknown): boolean };
@@ -31,7 +31,7 @@ function world() {
   const a = window.add_tab();
   window.load();
   window.select(a.tab);
-  const services = firefox.Services as unknown as { desertfox_test_first: Own; desertfox_test_second: Own; desertfox_test_taker: { walked: string[] }; desertfox_browser_module: { mode_owner(win: unknown): string | undefined; module_pending(win: unknown): unknown; enter_mode(win: unknown, owner: unknown, leave: unknown): boolean } };
+  const services = firefox.Services as unknown as { desertfox_test_first: Own; desertfox_test_second: Own; desertfox_test_taker: { walked: string[]; resets: number }; desertfox_browser_module: { mode_owner(win: unknown): string | undefined; module_pending(win: unknown): unknown; enter_mode(win: unknown, owner: unknown, leave: unknown): boolean } };
   const win = vm.runInContext("this", window.win.context!);
   // A page of this process: its element sits in a content document of the tab.
   const doc: Record<string, unknown> = { activeElement: null, designMode: "off" };
@@ -145,4 +145,22 @@ test("keys a claim reports while it takes a key stay, and the next key's claim f
   w.first.pending = undefined;
   w.local_key("j");
   assert.equal(w.core.module_pending(w.win), undefined, "a key no claim took ended the keys of the claim before it");
+});
+
+test("the taker is reset only for a key a claim took, so its own state survives the keys no mode takes", () => {
+  const w = world();
+  const resets = () => w.services.desertfox_test_taker.resets;
+  w.local_key("j");
+  assert.equal(resets(), 0, "a key no claim took");
+  w.first.answer = "page";
+  w.local_key("j");
+  assert.equal(resets(), 1, "a key a claim took");
+  w.first.answer = true;
+  w.first.pending = ["x"];
+  w.local_key("j");
+  assert.equal(resets(), 3, "one reset of set_pending_keys and one after the take");
+  assert.deepEqual(plain(w.core.module_pending(w.win)), { keys: ["x"], source: "keymap:media" }, "the keys set while taking it stay");
+  // The same keys set again by the next key, as the spent repeat of a Space does, stay too.
+  w.local_key("j");
+  assert.deepEqual(plain(w.core.module_pending(w.win)), { keys: ["x"], source: "keymap:media" });
 });

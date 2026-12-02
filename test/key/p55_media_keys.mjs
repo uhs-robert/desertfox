@@ -340,7 +340,7 @@ export async function run_cases(context) {
     expect((await page_keys()) === "d", "the page saw a key of a path");
   });
 
-  await tab_case("; in the media mode lists its three paths, Space holds them, a leaf keeps the hold, and a second Space ends it", async () => {
+  await tab_case("; in the media mode lists its three paths, Space holds them, a leaf that starts hints ends the hold, and a second Space ends it", async () => {
     await open_media();
     await enter_media();
     const rows_now = async () => (await chrome(PANEL_NOW))?.rows ?? null;
@@ -356,6 +356,9 @@ export async function run_cases(context) {
     await wait_rows("the panel of ;y", 1);
     await press_keys("m");
     await poll_until("the labels of ;ym", async () => (await chrome(label_count)) > 0, { timeout_ms: 5000 });
+    // The hint session holds the window's keys, so the hold is over: no keys of the mode stay reported and no panel is up.
+    expect((await chrome(`(async () => JSON.stringify(Services.desertfox_browser_module.module_pending?.(${W}) ?? null))()`)) === "null", "the hold stayed after the hint start");
+    expect((await rows_now()) === null, "a panel stayed over the labels");
     await press_keys("-k", "Escape");
     await poll_until("the labels to go", async () => (await chrome(label_count)) === 0, { timeout_ms: 5000 });
   });
