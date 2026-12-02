@@ -542,6 +542,10 @@
   function define_once_walk(core, in_editable) {
     const KEY_OWNER = "devtools_once";
     const IDLE_MS = 3000;
+    // While the which-key panel is up the walk waits for it: it looks again this often, and the idle time starts over once the panel is gone.
+    const PANEL_POLL_MS = 250;
+    // The panel's host element, which desertfox-whichkey.js puts on the window's root while it shows.
+    const which_key_up = (win) => [...(win.document?.documentElement?.children ?? [])].some((child) => child.className === "desertfox-whichkey-host");
     const ESCAPE = "<Escape>";
     let once = null;
 
@@ -553,9 +557,14 @@
       ended.walk?.end();
     }
 
-    function idle_timer(current) {
+    function idle_timer(current, panel_was_up = false) {
       current.win.clearTimeout(current.timer);
-      current.timer = current.win.setTimeout(() => once === current && end(), IDLE_MS);
+      current.timer = current.win.setTimeout(() => {
+        if (once !== current) return;
+        if (which_key_up(current.win)) return idle_timer(current, true);
+        if (panel_was_up) return idle_timer(current);
+        end();
+      }, panel_was_up ? PANEL_POLL_MS : IDLE_MS);
     }
 
     // A line that opens in the page focuses itself there only, and the window's focus would stay in DevTools, so later keys would miss it. The module's own line panel takes the focus itself.
