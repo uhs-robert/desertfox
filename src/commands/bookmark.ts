@@ -7,6 +7,7 @@ import type { BookmarkItem, ToastKind } from "../shared/messages/index.ts";
 import { in_folder, pick_filter_folder, pick_folder, rows_in_folder } from "../shared/folder_pick.ts";
 import { is_web_address } from "../shared/copy/link_list.ts";
 import { define } from "../shared/registry/builtin.ts";
+import { refused_as } from "../shared/swallow.ts";
 import { is_openable, open_in, open_many, pick_entry, WHERE_PARAM, WHERE_SHORT } from "./open_target.ts";
 import type { Where } from "./open_target.ts";
 
@@ -59,7 +60,11 @@ export function make_bookmark_handlers(deps: BookmarkDeps) {
     const copies = await bookmarks_at(url);
     const inside = folder && view ? new Set(view.folders.filter((candidate) => in_folder(candidate.path, folder.path)).map((candidate) => candidate.id)) : undefined;
     const found = inside ? copies.filter((node) => node.parentId !== undefined && inside.has(node.parentId)) : copies;
-    if (found.length === 0) throw new RuntimeRefusal(folder ? `No bookmark for this page in ${folder.path}` : "No bookmark for this page");
+    return unmanaged_of(found, verb, folder ? `No bookmark for this page in ${folder.path}` : "No bookmark for this page");
+  }
+
+  function unmanaged_of<T extends { id: string; unmodifiable?: string | undefined }>(found: T[], verb: string, none_text: string): T[] {
+    if (found.length === 0) throw new RuntimeRefusal(none_text);
     // A managed bookmark rejects a change, so it is left out before the first one runs.
     const matches = found.filter((node) => node.unmodifiable === undefined);
     if (matches.length === 0) throw new RuntimeRefusal(`This page's bookmarks are managed and cannot be ${verb}`);
@@ -94,6 +99,25 @@ export function make_bookmark_handlers(deps: BookmarkDeps) {
       const skipped = tabs.length - added;
       if (added === 0) throw new RuntimeRefusal(`Nothing to bookmark, ${skipped} skipped`);
       await deps.toast(ctx, "success", `Bookmarked ${added}${skipped > 0 ? `, skipped ${skipped}` : ""}`);
+    },
+    // The unmanaged bookmarks of each address, once, read from the address the selection holds. A page with none, with only managed ones or that is no web page is skipped and counted once. A search Firefox refuses (a file: page) counts as none, so no page stops the others.
+    remove_many: async (ctx: CommandContext, tabs: readonly { id: number; url: string }[]) => {
+      const addresses = [...new Set(tabs.map((tab) => tab.url))];
+      let removed = 0;
+      const refusals: string[] = [];
+      for (const url of addresses) {
+        try {
+          const copies = is_web_address(url) ? await refused_as(bookmarks_at(url), []) : [];
+          const matches = unmanaged_of(copies, "removed", "No bookmark for this page");
+          for (const { id } of matches) await deps.remove(id);
+          removed += matches.length;
+        } catch (error) {
+          if (!(error instanceof RuntimeRefusal)) throw error;
+          refusals.push(error.message);
+        }
+      }
+      if (removed === 0) throw new RuntimeRefusal(addresses.length === 1 ? refusals[0]! : `Nothing to remove, ${refusals.length} skipped`);
+      await deps.toast(ctx, "success", `Removed ${count_of(removed)}${refusals.length > 0 ? `, skipped ${refusals.length}` : ""}`);
     },
     move: async (ctx: CommandContext, args: { folder: string; bookmark: string }) => {
       const folder = await writable_folder(args.folder);
@@ -163,6 +187,7 @@ export const browser_bookmark_deps: BookmarkDeps = {
 
 const handlers = make_bookmark_handlers(browser_bookmark_deps);
 export const add_many_bookmarks = handlers.add_many;
+export const remove_many_bookmarks = handlers.remove_many;
 
 define("bookmark.add", {
   label: "Add bookmark",

@@ -4,14 +4,18 @@ import { define } from "../shared/registry/builtin.ts";
 import { LIST_FORMATS } from "../shared/copy/link_list.ts";
 import type { ListFormat } from "../shared/copy/link_list.ts";
 import { listed_tabs } from "../shared/completion/tab_rows.ts";
-import { browser_group_deps, browser_tab_action_deps, close_tabs, group_lost_notice, group_tabs, reopen_tabs_in_container, set_muted, set_pinned } from "../background/tab_actions.ts";
+import { browser_group_deps, browser_tab_action_deps, close_tabs, group_lost_notice, group_tabs, reopen_tabs_in_container, set_muted, set_pinned, ungroup_tabs } from "../background/tab_actions.ts";
 import type { GroupDeps, TabActionDeps } from "../background/tab_actions.ts";
-import { add_many_bookmarks } from "./bookmark.ts";
+import { add_many_bookmarks, remove_many_bookmarks } from "./bookmark.ts";
 import { browser_copy_tabs_deps, copy_listed_tabs } from "./copy_tabs.ts";
 import type { CopyTabsDeps } from "./copy_tabs.ts";
 import { find_container_store_id, resolve_container_store_id } from "./open_target.ts";
 import type { FindContainerStoreId } from "./open_target.ts";
-import { nearest_tab } from "./tab.ts";
+import { nearest_tab, report_loaded } from "./tab.ts";
+import { browser_discard_deps, set_unloaded } from "../background/tab_discard.ts";
+import type { DiscardDeps } from "../background/tab_discard.ts";
+import { show_toast_on_tab } from "../background/browser_deps.ts";
+import type { ToastKind } from "../shared/messages/index.ts";
 import { browser_last_tab } from "../background/last_tab.ts";
 import type { BeforeClose } from "../background/last_tab.ts";
 import { attach_many_tabs } from "./window.ts";
@@ -31,16 +35,19 @@ export type TabActDeps = Pick<TabActionDeps, "set_muted" | "set_pinned" | "remov
   window_tabs: (window_id: number) => Promise<ActTab[]>;
   collapsed_group_ids: (window_id: number) => Promise<ReadonlySet<number>>;
   activate: (tab_id: number) => Promise<void>;
-  reload: (tab_id: number) => Promise<void>;
+  reload: (tab_id: number, bypass_cache: boolean) => Promise<void>;
   group: GroupDeps;
+  discard: DiscardDeps;
+  toast: (ctx: CommandContext, kind: ToastKind, message: string) => Promise<void>;
   copy: (ctx: CommandContext, tab_ids: number[], format: ListFormat) => Promise<void>;
   attach: (ctx: CommandContext, tab_ids: number[]) => Promise<void>;
   bookmark: (ctx: CommandContext, tabs: ActTab[]) => Promise<void>;
+  unbookmark: (ctx: CommandContext, tabs: ActTab[]) => Promise<void>;
   before_close: BeforeClose;
   send_to_workspace: (ctx: CommandContext, tab_ids: number[], name: string, options: { follow: boolean; starts: boolean }) => Promise<void>;
 };
 
-export type TabAction = "close" | "pin" | "mute" | "reload" | "copy" | "group" | "attach" | "bookmark" | "reopen" | "workspace" | "workspace_new";
+export type TabAction = "close" | "pin" | "mute" | "reload" | "copy" | "group" | "ungroup" | "attach" | "bookmark" | "unbookmark" | "unload" | "load" | "reopen" | "workspace" | "workspace_new";
 
 export function make_tab_act_handler(deps: TabActDeps) {
   // A range of every shown tab ends the shown workspace, and the window shows the one used last. Firefox would close the window.
@@ -83,8 +90,29 @@ export function make_tab_act_handler(deps: TabActDeps) {
     await deps.send_to_workspace(ctx, visible.map((tab) => tab.id), name, options);
   }
 
+  // The active tab may unload too: the focus moves to another loaded tab first, and a range with no such tab outside it keeps the active tab loaded.
+  // A tab that shares the screen, the camera or the microphone is skipped here, because unloading it ends the share. `tab.unload` on one tab still unloads it, so `set_unloaded` stays as it is.
+  async function change_loaded(ctx: CommandContext, window_id: number, tabs: ActTab[], unloaded: boolean): Promise<void> {
+    const sharing: { id: number; reason: string }[] = [];
+    const wanted: number[] = [];
+    for (const { id } of tabs) {
+      if (unloaded && (await deps.discard.read_tab(id))?.sharing) sharing.push({ id, reason: "sharing" });
+      else wanted.push(id);
+    }
+    const active = tabs.find((tab) => tab.active && wanted.includes(tab.id));
+    const result = await set_unloaded(deps.discard, wanted, unloaded, active ? { leave_active: active.id } : {});
+    await report_loaded(deps, ctx, window_id, unloaded ? "unloaded" : "loaded", { ...result, skipped: [...result.skipped, ...sharing] });
+  }
+
+  // A tab in no group is left out. Pinned tabs hold no group, so they are left out too.
+  async function ungroup(tabs: ActTab[]): Promise<void> {
+    const grouped = tabs.filter((tab) => tab.group_id !== -1);
+    if (grouped.length === 0) throw new RuntimeRefusal("No selected tab is in a group");
+    await ungroup_tabs(deps.group, grouped.map((tab) => tab.id));
+  }
+
   // One tab is a range of one: the keys and the typed command act on the tab itself.
-  return async (ctx: CommandContext, args: { action: TabAction; format?: ListFormat; force?: boolean; container?: string; workspace?: string; follow?: boolean }): Promise<void> => {
+  return async (ctx: CommandContext, args: { action: TabAction; format?: ListFormat; hard?: boolean; force?: boolean; container?: string; workspace?: string; follow?: boolean }): Promise<void> => {
     if (ctx.window_id === undefined) throw new RuntimeRefusal("No window");
     const tabs = await deps.selected_tabs(ctx.window_id);
     if (tabs.length === 0) throw new RuntimeRefusal("No tabs selected");
@@ -102,17 +130,24 @@ export function make_tab_act_handler(deps: TabActDeps) {
       case "mute":
         return set_muted(deps, ids, tabs.some((tab) => !tab.muted));
       case "reload":
-        await Promise.all(ids.map((id) => deps.reload(id)));
+        await Promise.all(ids.map((id) => deps.reload(id, args.hard ?? false)));
         return;
       case "copy":
         return deps.copy(ctx, ids, args.format ?? "markdown");
       case "group":
         await group_tabs(deps.group, ids, {});
         return;
+      case "ungroup":
+        return ungroup(tabs);
       case "attach":
         return deps.attach(ctx, ids);
       case "bookmark":
         return deps.bookmark(ctx, tabs);
+      case "unbookmark":
+        return deps.unbookmark(ctx, tabs);
+      case "unload":
+      case "load":
+        return change_loaded(ctx, ctx.window_id, tabs, args.action === "unload");
       case "reopen":
         return reopen(ctx.window_id, tabs, args.container!, args.force ?? false);
       case "workspace":
@@ -159,11 +194,14 @@ const browser_tab_act_deps: TabActDeps = {
   window_tabs: async (window_id) => (await browser.tabs.query({ windowId: window_id })).map(to_act_tab).toSorted(by_index),
   collapsed_group_ids: async (window_id) => new Set((await browser.tabGroups.query({ windowId: window_id, collapsed: true })).map((group) => group.id)),
   activate: async (tab_id) => void (await browser.tabs.update(tab_id, { active: true })),
-  reload: (tab_id) => browser.tabs.reload(tab_id),
+  reload: (tab_id, bypass_cache) => browser.tabs.reload(tab_id, { bypassCache: bypass_cache }),
   group: browser_group_deps,
+  discard: browser_discard_deps,
+  toast: (ctx, kind, message) => show_toast_on_tab(ctx, "tab.act", message, kind),
   copy: copy_selected_tabs(browser_copy_tabs_deps, (id) => browser.tabs.get(id)),
   attach: attach_many_tabs,
   bookmark: (ctx, tabs) => add_many_bookmarks(ctx, tabs),
+  unbookmark: (ctx, tabs) => remove_many_bookmarks(ctx, tabs),
   before_close: browser_last_tab.before_close,
   send_to_workspace: send_tabs_to_workspace,
 };
@@ -172,14 +210,14 @@ const handler = make_tab_act_handler(browser_tab_act_deps);
 
 define("tab.act", {
   label: "Act on the selected tabs",
-  intent: `Act on the selected tabs. They are the tab range of the focused vertical tab strip, or a selection made with the mouse. With one tab selected it acts on that tab. Close takes at most ${CLOSE_LIMIT} tabs unless force is on, and moves the focus to the nearest tab outside first. Pin and mute turn every tab on when any is off, else every tab off. Reload reloads each tab. Copy writes the web tabs as a list. Group puts the tabs in a new untitled group and refuses a pinned tab. Attach moves the tabs to the window used last, as tab.attach does. Bookmark files each web tab that has no bookmark in the default folder. Reopen opens each tab again in the named container, in the same place, and closes the old tab. A tab already in that container stays, and so does a tab Firefox refuses to open. Reopen takes at most ${CLOSE_LIMIT} tabs unless force is on. A private window is refused. Workspace sends the tabs to the named workspace, or starts one of that name. The window stays on its workspace unless follow is on or no tab is left there. A workspace that another window hides takes the tabs there. Follow is refused for it, and the window shows the workspace used last when no tab is left. Pinned tabs show in every workspace and are skipped, and a tab leaves its group unless the whole group of two or more goes. One tab of a split view is refused. A workspace that another window shows, the workspace the tabs are in and a private window are refused. Workspace new sends the tabs to a new workspace by the same rules. With no name it gets the next free number, and a name another workspace holds is refused.`,
+  intent: `Act on the selected tabs. They are the tab range of the focused vertical tab strip, or a selection made with the mouse. With one tab selected it acts on that tab. Close takes at most ${CLOSE_LIMIT} tabs unless force is on, and moves the focus to the nearest tab outside first. Pin and mute turn every tab on when any is off, else every tab off. Reload reloads each tab, and with hard it skips the cache. Unload and load unload or load each tab, as tab.unload does, except that unload also skips a tab that shares the screen, the camera or the microphone. An audible tab is skipped too, and the active tab unloads after the focus moves to another loaded tab, or stays loaded and is counted as skipped when no other loaded tab is outside the selection. Copy writes the web tabs as a list. Group puts the tabs in a new untitled group and refuses a pinned tab. Ungroup takes each grouped tab out of its group and skips a tab with no group. Attach moves the tabs to the window used last, as tab.attach does. Bookmark files each web tab that has no bookmark in the default folder. Unbookmark removes the bookmarks of each address the tabs hold, once, and skips an address that is no web page, has none or has only managed ones. Reopen opens each tab again in the named container, in the same place, and closes the old tab. A tab already in that container stays, and so does a tab Firefox refuses to open. Reopen takes at most ${CLOSE_LIMIT} tabs unless force is on. A private window is refused. Workspace sends the tabs to the named workspace, or starts one of that name. The window stays on its workspace unless follow is on or no tab is left there. A workspace that another window hides takes the tabs there. Follow is refused for it, and the window shows the workspace used last when no tab is left. Pinned tabs show in every workspace and are skipped, and a tab leaves its group unless the whole group of two or more goes. One tab of a split view is refused. A workspace that another window shows, the workspace the tabs are in and a private window are refused. Workspace new sends the tabs to a new workspace by the same rules. With no name it gets the next free number, and a name another workspace holds is refused.`,
   params: [
     {
       name: "action",
       type: "enum",
-      values: ["close", "pin", "mute", "reload", "copy", "group", "attach", "bookmark", "reopen", "workspace", "workspace_new"],
-      value_labels: { close: "to close", pin: "to toggle the pin", mute: "to toggle the mute", reload: "to reload", copy: "to copy as a list", group: "to put in a new group", attach: "to move to another window", bookmark: "to bookmark", reopen: "to reopen in a container", workspace: "to send to a workspace", workspace_new: "to send to a new workspace" },
-      description: { close: "Close the tabs.", pin: "Pin the tabs, or unpin them when all are pinned.", mute: "Mute the tabs, or unmute them when all are muted.", reload: "Reload the tabs.", copy: "Copy the web tabs as a list.", group: "Put the tabs in a new group.", attach: "Move the tabs to the window used last.", bookmark: "Bookmark the web tabs.", reopen: "Reopen the tabs in a container.", workspace: "Send the tabs to a workspace.", workspace_new: "Send the tabs to a new workspace." },
+      values: ["close", "pin", "mute", "reload", "copy", "group", "ungroup", "attach", "bookmark", "unbookmark", "unload", "load", "reopen", "workspace", "workspace_new"],
+      value_labels: { close: "to close", pin: "to toggle the pin", mute: "to toggle the mute", reload: "to reload", copy: "to copy as a list", group: "to put in a new group", ungroup: "to take out of the group", attach: "to move to another window", bookmark: "to bookmark", unbookmark: "to remove the bookmarks", unload: "to unload", load: "to load", reopen: "to reopen in a container", workspace: "to send to a workspace", workspace_new: "to send to a new workspace" },
+      description: { close: "Close the tabs.", pin: "Pin the tabs, or unpin them when all are pinned.", mute: "Mute the tabs, or unmute them when all are muted.", reload: "Reload the tabs.", copy: "Copy the web tabs as a list.", group: "Put the tabs in a new group.", ungroup: "Take the tabs out of their groups.", attach: "Move the tabs to the window used last.", bookmark: "Bookmark the web tabs.", unbookmark: "Remove the bookmarks of the tabs' pages.", unload: "Unload the tabs.", load: "Load the unloaded tabs.", reopen: "Reopen the tabs in a container.", workspace: "Send the tabs to a workspace.", workspace_new: "Send the tabs to a new workspace." },
     },
     {
       name: "format",
@@ -193,6 +231,7 @@ define("tab.act", {
     },
     // The one arm never holds under this param's own `when`, which is how a conditional param is required: reopen has no container to fall back on.
     { name: "container", type: "string", short: "c", values: { from: "containers" }, default: [{ value: "default", when: { action: ["close"] } }], when: { action: ["reopen"] }, description: "Reopen in this container, or in none for default." },
+    { name: "hard", type: "bool", default: false, when: { action: ["reload"] }, description: "Skip the cache." },
     { name: "force", type: "bool", default: false, when: { action: ["close", "reopen"] }, description: `Act on more than ${CLOSE_LIMIT} tabs.` },
     // Required for `workspace`, by the same arm as `container`. A command takes one free text, so the name of a new workspace is this param too.
     {
