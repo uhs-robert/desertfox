@@ -255,6 +255,148 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await poll_until("hint labels over the fullscreen player", async () => (await hint_label_count()) > 0);
   });
 
+  const fade_player = `(() => {
+      const player = document.getElementById("player");
+      const site = document.createElement("div");
+      site.id = "site_player";
+      site.style.cssText = "position:relative;width:480px;height:240px;background:#111";
+      const early = document.createElement("a");
+      early.href = "#early";
+      early.textContent = "early link";
+      early.style.cssText = "display:block";
+      const bar = document.createElement("div");
+      bar.style.cssText = "position:absolute;left:0;right:0;bottom:0;height:40px;opacity:0;pointer-events:none";
+      const button = document.createElement("button");
+      button.id = "fade_button";
+      button.textContent = "settings";
+      // The site's own fullscreen button marks the box as the player.
+      const full = document.createElement("button");
+      full.className = "site-fullscreen-button";
+      full.textContent = "full";
+      bar.append(button, full);
+      site.append(bar);
+      player.before(early, site);
+      site.append(player);
+      const state = document.documentElement.dataset;
+      state.moves = "0";
+      state.shown = "0";
+      let last_x = null;
+      let hide_timer;
+      site.addEventListener("mousemove", (event) => {
+        state.moves = String(Number(state.moves) + 1);
+        if (event.clientX === last_x) return;
+        last_x = event.clientX;
+        // A player that mounts its controls a moment after the move sets a delay.
+        setTimeout(() => {
+          bar.style.display = "";
+          bar.style.cssText = bar.style.cssText.replace("opacity:0;pointer-events:none", "opacity:1;pointer-events:auto");
+        }, Number(state.delay || 0));
+        state.shown = "1";
+        clearTimeout(hide_timer);
+        hide_timer = setTimeout(() => {
+          bar.style.cssText = bar.style.cssText.replace("opacity:1;pointer-events:auto", "opacity:0;pointer-events:none");
+          state.shown = "0";
+        }, 1500);
+      });
+      // The page replaces its player box on a click when swap is set, as a site does when it rebuilds its player.
+      button.addEventListener("click", () => {
+        if (state.swap !== "1") return;
+        const fresh = site.cloneNode(false);
+        fresh.append(...site.childNodes);
+        site.replaceWith(fresh);
+      });
+      return 0;
+    })()`;
+
+  // A player whose bar fades with pointer-events none and ignores a move to the point it saw last, as YouTube does. A link before the player in document order shows that the player's controls take the first label.
+  await run_case("`f` in the mode wakes a faded bar, keeps it shown, labels the player's controls first, and Escape stops the events", async () => {
+    const id = "p29_wake";
+    await open_page("media_mode", id, { new_tab: true });
+    await in_active_tab(fade_player);
+    const read = (name) => in_active_tab(`document.documentElement.dataset.${name}`);
+    const mark = events.length;
+    await press_keys("a", "a");
+    await shown(mark, id);
+    await panel_up(`the media panel of ${id}`);
+    // No hint was asked for yet, so no event reached the page.
+    expect((await read("moves")) === "0", "the page got a move before any hint started");
+    await press_keys("f");
+    await poll_until("the hint labels over the woken bar", async () => (await hint_label_count()) >= 3);
+    // The label of the bar's button sits first: it is the first label of the set, and the early link comes after.
+    const first_label_at_button = await in_active_tab(`(() => {
+      const host = [...document.documentElement.children].find((child) => child.getAttribute("data-desertfox-layer") === "2147483643");
+      const first = host.openOrClosedShadowRoot.querySelector(".desertfox-hint").getBoundingClientRect();
+      const button = document.getElementById("fade_button").getBoundingClientRect();
+      const all = [...host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint")].map((label) => label.textContent + "@" + Math.round(label.getBoundingClientRect().left) + "," + Math.round(label.getBoundingClientRect().top));
+      return Math.abs(first.left - button.left) < 60 && Math.abs(first.top - button.top) < 60 ? true : all.join(" ") + " button@" + Math.round(button.left) + "," + Math.round(button.top);
+    })()`);
+    expect(first_label_at_button === true, `the first label is not on the player's bar button: ${first_label_at_button}`);
+    // The page's own timer hides the bar after 1.5 s, so a bar still shown after 3 s was held by the repeat.
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    expect((await read("shown")) === "1", "the bar faded while the labels were up");
+    await press_keys("-k", "Escape");
+    await poll_until("the labels gone", async () => (await hint_label_count()) === 0);
+    const after_escape = await read("moves");
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    expect((await read("moves")) === after_escape, "moves went on after Escape");
+    await poll_until("the page's own timer to hide the bar", async () => (await read("shown")) === "0");
+    await j_is_media(id, 0.95);
+  });
+
+  await run_case("`f` labels controls that the player mounts 150 ms after the wake from display none, with no key between", async () => {
+    const id = "p29_wake_late";
+    await open_page("media_mode", id, { new_tab: true });
+    await in_active_tab(fade_player);
+    await in_active_tab('document.documentElement.dataset.delay = "150"; document.getElementById("site_player").firstChild.style.display = "none"; 0');
+    const mark = events.length;
+    await press_keys("a", "a");
+    await shown(mark, id);
+    await panel_up(`the media panel of ${id}`);
+    await press_keys("f");
+    await poll_until("the first label on the bar button after the late read", async () => await in_active_tab(`(() => {
+      const host = [...document.documentElement.children].find((child) => child.getAttribute("data-desertfox-layer") === "2147483643");
+      const first = host?.openOrClosedShadowRoot?.querySelector(".desertfox-hint")?.getBoundingClientRect();
+      const button = document.getElementById("fade_button").getBoundingClientRect();
+      return !!first && Math.abs(first.left - button.left) < 60 && Math.abs(first.top - button.top) < 60;
+    })()`));
+    await press_keys("-k", "Escape");
+    await poll_until("the labels gone", async () => (await hint_label_count()) === 0);
+  });
+
+  await run_case("a rapid pick that rebuilds the player's box keeps the new player's controls first", async () => {
+    const id = "p29_wake_rapid";
+    await open_page("media_mode", id, { new_tab: true });
+    await in_active_tab(fade_player);
+    await in_active_tab('document.documentElement.dataset.swap = "1"; 0');
+    const mark = events.length;
+    await press_keys("a", "a");
+    await shown(mark, id);
+    await panel_up(`the media panel of ${id}`);
+    const first_label = (host_layer) => in_active_tab(`(() => {
+      const host = [...document.documentElement.children].find((child) => child.getAttribute("data-desertfox-layer") === "${host_layer}");
+      const labels = host?.openOrClosedShadowRoot?.querySelectorAll(".desertfox-hint") ?? [];
+      if (labels.length === 0) return "";
+      const first = labels[0].getBoundingClientRect();
+      const button = document.getElementById("fade_button").getBoundingClientRect();
+      return Math.abs(first.left - button.left) < 60 && Math.abs(first.top - button.top) < 60 ? labels[0].textContent : "off:" + labels[0].textContent;
+    })()`);
+    await press_keys("f");
+    await poll_until("the hint labels", async () => (await hint_label_count()) >= 3);
+    const typed = await first_label(2147483643);
+    expect(typed !== "" && !typed.startsWith("off:"), `the first label is not on the bar button: ${typed}`);
+    await press_keys(" ");
+    await press_keys(...typed.toLowerCase().split(""));
+    // The click swapped the player box. The late read labels again, and the first label must sit on the same button in the new box.
+    await poll_until("the page to swap its player", async () => (await in_active_tab('document.getElementById("site_player") !== null && document.getElementById("fade_button").parentElement.parentElement !== null ? "ok" : ""')) === "ok");
+    await poll_until("the labels after the rebuild", async () => (await hint_label_count()) >= 3);
+    await poll_until("the first label on the bar button after the rebuild", async () => {
+      const label = await first_label(2147483643);
+      return label !== "" && !label.startsWith("off:");
+    });
+    await press_keys("-k", "Escape");
+    await poll_until("the labels gone", async () => (await hint_label_count()) === 0);
+  });
+
   await run_case("an element fullscreen the site's own key starts enters the mode, and Escape leaves both", async () => {
     const id = "p29_site_escape";
     await open_page("media_mode", id, { new_tab: true });
