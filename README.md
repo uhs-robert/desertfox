@@ -55,6 +55,8 @@ You can edit any text box in your own editor, such as Neovim: press `<C-o>` in i
 
 DesertFox runs in Firefox on desktop. The native host is Linux only.
 
+On Firefox 161 and later, turn on the local files switch for DesertFox. Open `about:addons`, select DesertFox and find the switch for local files in its permissions. It is Firefox's own switch, and an add-on cannot turn it on itself. Without it, no DesertFox key works on `file:///` pages.
+
 ### From addons.mozilla.org
 
 Open the [DesertFox listing](https://addons.mozilla.org/en-US/firefox/addon/465571e2162d4af9894a/) and select Add to Firefox. Firefox updates the add-on itself.
@@ -309,6 +311,7 @@ It works on Linux only and needs the native host and the bridge setup. See [host
 - Without the [browser module](docs/browser-module.md), plain keys never work on pages where Firefox blocks extensions: `about:` pages, the PDF viewer, reader view and addons.mozilla.org. The `df` keyword in the address bar and the `Alt` chords still work there. With the module (Linux, opt-in), most keys work there. Exceptions: hints on `about:` pages run only on a fixed list, and other `about:` pages show a notice. The Browser Toolbox gets no keys.
 - Without the module, a plain key such as `J` is lost when it lands on a tab that has not started loading. [docs/firefox-behavior.md](docs/firefox-behavior.md#working-around-the-limits) has the PDF viewer setup and the tab switch detail.
 - Opening a `file://` link from DesertFox fails, because Firefox refuses `file:` addresses to extensions (`tabs.create` says "Illegal URL").
+- On Firefox 161 and later, DesertFox keys work on `file:///` pages only after you turn on its local files switch in `about:addons` (see [Install](#-install)). Firefox asks for this opt-in for every add-on.
 - Pages of other extensions (`moz-extension://`) get no page features without the browser module: no content script runs there. With the module, they work on such a page in a tab and in a sidebar panel (`browser_module_addons`), and not in a toolbar popup or an options page inside `about:addons`.
 - Keyboard drag sends synthetic input. A page that accepts only real mouse input ignores it, and a drag cannot leave its frame, tab or window.
 
