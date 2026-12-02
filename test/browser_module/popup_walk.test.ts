@@ -355,6 +355,21 @@ test("a walking panel that hides and leaves the focus nowhere gives the focus to
   assert.equal(page_focuses(), 1);
 });
 
+test("a key that arrives while the panel is hiding does not skip the focus recovery", () => {
+  const world = setup();
+  const { browser, tab, firefox, run_timers } = world;
+  let page_focuses = 0;
+  (tab.browser as { focus?: () => void }).focus = () => void page_focuses++;
+  (firefox.Services.focus as { activeWindow: unknown }).activeWindow = browser.win;
+  const panel = popup("panel", "downloadsPanel");
+  browser.show(panel);
+  panel.state = "hiding";
+  browser.press("j");
+  browser.hide(panel);
+  run_timers();
+  assert.equal(page_focuses, 1);
+});
+
 test("the app menu gives the focus back too, a plain panel does not", () => {
   const { browser, tab, firefox, run_timers } = setup();
   let page_focuses = 0;
