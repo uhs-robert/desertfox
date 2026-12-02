@@ -283,6 +283,10 @@ function heading_rows(headings: readonly HeadingItem[], usage: string): Row[] {
   }));
 }
 
+// The place first, as in a heading row, so a pick keeps its identity when two chapters share a title or a title is only digits. The no-chapters row is muted and no pick takes it.
+const chapter_rows = (chapters: readonly SessionItem[], usage: string): Row[] =>
+  name_rows(chapters, usage).map((row, index) => (row.muted ? row : { ...row, insert: `${index + 1} ${row.insert}` }));
+
 const bookmark_row = (bookmark: BookmarkItem, usage: string): Row => ({ name: bookmark.title, insert: `${quote_word(bookmark.url)} `, description: bookmark.url, args: "", also_named: [], keywords: [], usage, ...(bookmark.boost ? { boost: bookmark.boost } : {}) });
 
 // The dim cell of a bookmark row: the last part of its newest folder, and how many more folders hold the address. Under a filter the newest folder inside it is the one named.
@@ -413,7 +417,9 @@ export function create_completer(
                 ? heading_rows(read.items as HeadingItem[], usage)
                 : kind === "bookmarks"
                   ? bookmark_folder_rows(read.items as BookmarkRows, context.kind === "subject" ? context.typed.folder : undefined, usage)
-                  : name_rows(read.items as SessionItem[], usage);
+                  : kind === "chapters"
+                    ? chapter_rows(read.items as SessionItem[], usage)
+                    : name_rows(read.items as SessionItem[], usage);
       const ranked = kind === "workspaces" || kind === "here_workspaces" || kind === "send_workspaces" ? rank_by_name(context.word, rows) : rank(context.word, rows);
       return { ...span, usage, rows: kind === "bookmarks" && context.word.trim() === "" ? ranked.slice(0, RECENT_BOOKMARKS) : ranked, listing: true };
     }

@@ -55,3 +55,18 @@ test("a pick seeks the video to the chapter by title or place, and refuses what 
   assert.equal(at_ad.currentTime, 3, "no seek happens during an ad");
   assert.equal(video.currentTime, 90);
 });
+
+test("a pick keeps its place when two chapters share a title or a title is only digits", () => {
+  const chapters = [{ title: "Part", start: 10 }, { title: "1", start: 20 }, { title: "Part", start: 30 }, { title: "1984", start: 40 }];
+  const video = { currentTime: 0 };
+  seek_to_chapter("3 Part", chapters, video, false);
+  assert.equal(video.currentTime, 30, "the later of two equal titles");
+  seek_to_chapter("2 1", chapters, video, false);
+  assert.equal(video.currentTime, 20, "a title of one digit");
+  seek_to_chapter("4 1984", chapters, video, false);
+  assert.equal(video.currentTime, 40, "a title of digits");
+  seek_to_chapter("1984", chapters, video, false);
+  assert.equal(video.currentTime, 40, "a lone number past the end is a title");
+  seek_to_chapter("1", chapters, video, false);
+  assert.equal(video.currentTime, 10, "a lone number in range is a place");
+});

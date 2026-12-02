@@ -21,12 +21,15 @@ export function read_chapters(page_url: string, rows: ArrayLike<ChapterRow>): Ch
 
 export type SeekTarget = { currentTime: number };
 
-// A pick is the chapter's title, or its place in the list when typed as a number. The list is read again, so a pick that waited while the page changed video lands on the chapter now at that place, or refuses. Text that is no title takes the first title that holds it.
+// `3 Intro` is what a completion pick puts in the line, as for headings: the place wins over the title, which keeps a pick of the later of two equal titles, or of a title like "1984", on its own chapter. A lone number is a place too, and a number past the end of the list is part of the title. The list is read again, so a pick that waited while the page changed video lands on the chapter now at that place, or refuses. Text that is no title takes the first title that holds it.
+const NUMBER_PICK = /^(\d+)(?:\s+(.*))?$/s;
+
 // While an ad plays the video element holds the ad stream, so a write to `currentTime` would skip the ad and leave the video where it is.
 export function seek_to_chapter(typed: string, chapters: readonly ChapterItem[], video: SeekTarget | null, ad_playing: boolean): void {
   if (ad_playing) throw new RuntimeRefusal("An ad is playing, wait for it to end");
   const text = typed.trim().toLowerCase();
-  const chapter = /^\d+$/.test(text) ? chapters[Number(text) - 1] : (chapters.find((one) => one.title.toLowerCase() === text) ?? chapters.find((one) => one.title.toLowerCase().includes(text)));
+  const place = Number(NUMBER_PICK.exec(text)?.[1]);
+  const chapter = place >= 1 && place <= chapters.length ? chapters[place - 1] : (chapters.find((one) => one.title.toLowerCase() === text) ?? chapters.find((one) => one.title.toLowerCase().includes(text)));
   if (!chapter) throw new RuntimeRefusal(chapters.length === 0 ? "This video has no chapters" : "Pick a chapter from the list");
   if (!video) throw new RuntimeRefusal("No video on the page");
   video.currentTime = chapter.start;
