@@ -1,6 +1,6 @@
 // DesertFox browser module, the live workspace rows: asks the extension for the text of the which-key panel's workspace rows in a window (`workspaces.read`). See docs/design/browser_module.md, "Which-key on locked pages".
-// desertfox-whichkey.js loads it into the core's sandbox and reads the ask it lends (`workspace_ask`), so the which-key file itself sends nothing and a fault here leaves the panel with the table's own rows.
-// The reply is foreign input: a size cap, only the fields read here, each checked. One ask per window waits at a time.
+// desertfox-whichkey.js loads it into the core's sandbox and reads the ask it lends (`workspace_ask`), so the which-key file itself sends nothing and an error while it asks leaves the panel with the table's own rows.
+// The reply is foreign input: a size cap, only the fields read here, each checked. One ask per window waits at a time, and a newer ask while it waits takes over its reply.
 
 (function desertfox_browser_module_workspace_rows(scope) {
   "use strict";
@@ -15,7 +15,7 @@
   }
 
   function lend(core) {
-    // Copies of MAX_WORKSPACE_SLOT, MAX_WHICH_KEY_LABEL_CHARS and the `workspaces.read` size cap in src/shared/browser_module_protocol.ts. test/browser_module/workspace_rows.test.ts keeps them equal.
+    // Copies of MAX_WORKSPACE_SLOT, MAX_WHICH_KEY_LABEL_CHARS and the `workspaces.read` size cap in src/shared/browser_module_protocol.ts. test/browser_module/whichkey.test.ts keeps them equal.
     const MAX_WORKSPACE_SLOT = 32;
     const MAX_WHICH_KEY_LABEL_CHARS = 60;
     const WORKSPACE_ROWS_BYTES = 12288;
@@ -44,12 +44,18 @@
       return rows;
     }
 
-    const asked_at = new WeakMap();
-    // Returns whether it asked. A private window asks nothing, as the page's panel shows no workspaces there.
+    // The ask that waits in each window: when it was sent and who hears its reply.
+    const waiting = new WeakMap();
+    // Returns whether the window has an ask that will call `on_rows`. A private window asks nothing, as the page's panel shows no workspaces there.
     core.share_workspace_ask((win, on_rows) => {
       if (typeof on_rows !== "function" || !core.may_act(win) || PrivateBrowsingUtils.isWindowPrivate(win)) return false;
       const now = Date.now();
-      if (now - (asked_at.get(win) ?? -Infinity) < REPLY_MS) return false;
+      const pending = waiting.get(win);
+      // A sequence that started while an older one's ask waits takes that ask over, so the rows still reach the panel up.
+      if (pending && now - pending.sent_at < REPLY_MS) {
+        pending.on_rows = on_rows;
+        return true;
+      }
       let tab_id;
       try {
         tab_id = ExtensionParent.apiManager.global.tabTracker.getId(win.gBrowser.selectedTab);
@@ -57,13 +63,14 @@
         return false;
       }
       if (!Number.isInteger(tab_id)) return false;
-      asked_at.set(win, now);
+      const ask = { sent_at: now, on_rows };
+      waiting.set(win, ask);
       const sent = core.send("workspaces.read", { tab_id }, (reply) => {
-        asked_at.delete(win);
+        if (waiting.get(win) === ask) waiting.delete(win);
         const rows = reply.ok ? rows_of(reply.value) : undefined;
-        if (rows) on_rows(rows);
+        if (rows) ask.on_rows(rows);
       });
-      if (!sent.ok) asked_at.delete(win);
+      if (!sent.ok) waiting.delete(win);
       return sent.ok;
     });
   }

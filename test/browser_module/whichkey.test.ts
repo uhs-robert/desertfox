@@ -1045,17 +1045,40 @@ test("a refusal, as an older extension gives for the unknown kind, and a bad rep
   assert.deepEqual(empty.shown()!.rows, static_w_rows(), "a window with no workspace keeps the table's rows");
 });
 
-test("one ask waits per window: a sequence started before the reply asks nothing new", () => {
+test("one ask waits per window: a sequence started before the reply takes that ask over and draws its rows", () => {
   const { type, window, firefox, shown } = started();
   type("w");
   type("Escape", "w");
-  assert.equal(workspace_asks(firefox).length, 1);
+  assert.equal(workspace_asks(firefox).length, 1, "the second sequence sends no ask of its own");
   window.run_timers();
   assert.deepEqual(shown()!.rows, static_w_rows());
   answer_workspaces(firefox, workspace_asks(firefox)[0]!.id, { ok: true, value: LIVE });
-  assert.deepEqual(shown()!.rows, static_w_rows(), "the reply of the first sequence is not drawn on the second");
+  assert.ok(shown()!.rows.includes("1➜mail (3)"), "the reply serves the sequence that is up now");
   type("Escape", "w");
   assert.equal(workspace_asks(firefox).length, 2, "the reply freed the window's ask");
+});
+
+test("a reply for a sequence that ended while a later one took no ask draws nothing", () => {
+  const { type, window, firefox, shown } = started();
+  type("w");
+  type("Escape", "w", "Escape");
+  answer_workspaces(firefox, workspace_asks(firefox)[0]!.id, { ok: true, value: LIVE });
+  window.run_timers();
+  assert.equal(shown(), undefined);
+});
+
+test("a panel whose slot rows all lose their workspace shows nothing, and an empty reply keeps the table's rows", () => {
+  const only_slots = { ...TABLE, panels: { ...TABLE.panels, w: { title: ["+Workspaces"], rows: [{ keys: "3", command: "Workspace 3", slot: 3 }, { keys: "5", command: "Workspace 5", slot: 5 }] } } };
+  const { type, window, firefox, shown } = started({ written: state({ which_key: only_slots }) });
+  type("w");
+  window.run_timers();
+  assert.deepEqual(shown()!.rows, ["3➜Workspace 3", "5➜Workspace 5"]);
+  answer_workspaces(firefox, workspace_asks(firefox)[0]!.id, { ok: true, value: LIVE });
+  assert.equal(shown(), undefined, "no workspace 3 or 5 exists, so no row is left");
+  type("Escape", "w");
+  answer_workspaces(firefox, workspace_asks(firefox).at(-1)!.id, { ok: true, value: "[]" });
+  window.run_timers();
+  assert.deepEqual(shown()!.rows, ["3➜Workspace 3", "5➜Workspace 5"]);
 });
 
 test("a table with no slot rows, as an older extension writes, asks nothing", () => {
