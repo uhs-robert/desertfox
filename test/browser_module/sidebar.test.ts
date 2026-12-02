@@ -967,6 +967,26 @@ test("the e hold ends when the focus leaves the sidebar place or the window lose
   assert.equal(blurred.held(), undefined);
 });
 
+test("the idle time waits while the which-key panel is on screen, and starts over when the panel goes", async () => {
+  const { main_doc, panel_doc, focus, arm, press, held, timers } = once_setup();
+  const children: { className: string }[] = [];
+  Object.assign((main_doc as unknown as { documentElement: object }).documentElement, { children });
+  const tick = () => timers.splice(0).forEach((run) => run());
+  focus(panel_row(panel_doc));
+  await arm();
+  press("g");
+  children.push({ className: "desertfox-whichkey-host" });
+  for (let turn = 0; turn < 5; turn++) {
+    tick();
+    assert.equal(held(), "sidebar_once", "the panel is up, so the walk waits");
+  }
+  children.length = 0;
+  tick();
+  assert.equal(held(), "sidebar_once", "the panel just went: the idle time starts over");
+  tick();
+  assert.equal(held(), undefined, "no panel, so the idle time ended it");
+});
+
 test("the hold ends after the idle time, on a focus move out of the place, a window blur, the window closing and the module shutting down", async () => {
   const idle = once_setup();
   idle.focus(panel_row(idle.panel_doc));

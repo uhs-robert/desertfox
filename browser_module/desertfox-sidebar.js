@@ -768,6 +768,10 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     };
     // The hold eats every key of the window, so it must end on its own: this long after the prefix and after each key of the sequence.
     const ONCE_IDLE_MS = 3000;
+    // While the which-key panel is up the walk waits for it: it looks again this often, and the idle time starts over once the panel is gone.
+    const PANEL_POLL_MS = 250;
+    // The panel's host element, which desertfox-whichkey.js puts on the window's root while it shows.
+    const which_key_up = (win) => [...(win.document?.documentElement?.children ?? [])].some((child) => child.className === "desertfox-whichkey-host");
     // Firefox fires the shortcut for the chord's own keydown, so a `sidebar.normal_once` this soon after a chord typed here only confirms it. Else a second chord that ended the hold would start it again.
     const ONCE_CONFIRM_MS = 1000;
 
@@ -793,10 +797,15 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     };
 
     // Each timer knows its turn, so an older one that a later key replaced ends nothing.
-    const once_timer = (win, once) => {
+    const once_timer = (win, once, panel_was_up = false) => {
       win.clearTimeout?.(once.timer);
       const turn = (once.turn = (once.turn ?? 0) + 1);
-      once.timer = win.setTimeout(() => onces.get(win) === once && once.turn === turn && end_once(win), ONCE_IDLE_MS);
+      once.timer = win.setTimeout(() => {
+        if (onces.get(win) !== once || once.turn !== turn) return;
+        if (which_key_up(win)) return once_timer(win, once, true);
+        if (panel_was_up) return once_timer(win, once);
+        end_once(win);
+      }, panel_was_up ? PANEL_POLL_MS : ONCE_IDLE_MS);
     };
 
     function end_once(win) {
