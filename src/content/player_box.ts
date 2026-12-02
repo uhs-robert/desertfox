@@ -1,4 +1,4 @@
-// The element that goes fullscreen for a media element. The hint action `fullscreen` uses `player_box`. The `media` command uses `find_player`, which also names the site's own fullscreen button. Both keep a site player's controls.
+// The element that goes fullscreen for a media element. `find_player` names the player and its site fullscreen button, and `player_box` is its fallback. `fullscreen.ts` (the `F` key and the `;F` hint) and the media mode wake of the hints use `find_player`. Both keep a site player's controls.
 
 const SAME_SIZE_PX = 1;
 
