@@ -94,6 +94,27 @@ test("the background hands the editor's results to send_editor_done", async () =
   assert.match(readFileSync(new URL("../../src/background/main.ts", import.meta.url), "utf8"), /send_done: send_editor_done,/);
 });
 
+test("@selection of a panel loads the page bundle through the panel's own page code and asks again, and the tab is never asked", async () => {
+  const asked: unknown[] = [];
+  let loaded = false;
+  reach_locked_tabs({
+    is_locked_tab: async () => true,
+    send_to_locked_tab: async () => assert.fail("the locked page"),
+    send_to_surface: async (frame_id, message) => {
+      const { type, invocations } = message as { type: string; invocations?: { id: string; bundle?: string }[] };
+      asked.push([frame_id, type, invocations?.map(({ bundle }) => bundle)]);
+      if (type === "run_in_content") loaded = true;
+      return type === "get_selection" && loaded ? "chosen in the panel" : undefined;
+    },
+    is_live_surface: async () => true,
+  });
+  const { make_router_deps } = await import("../../src/background/browser_deps.ts");
+  sent.length = 0;
+  assert.equal(await make_router_deps(async () => ({}) as never, {} as never).ask_selection(1, -44), "chosen in the panel");
+  assert.deepEqual(asked, [[-44, "get_selection", undefined], [-44, "run_in_content", ["page"]], [-44, "get_selection", undefined]]);
+  assert.deepEqual(sent, []);
+});
+
 test("a negative frame goes to its surface alone, over a live tab, a locked tab and no tab, and never to the tab", async () => {
   const tabs = (globalThis as unknown as { browser: { tabs: Record<string, unknown> } }).browser.tabs;
   const injected: unknown[] = [];

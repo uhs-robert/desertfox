@@ -4,7 +4,7 @@
 import type { HintFramesPick, HintFramesPickAnswer, HintFramesReport, HintFramesStart, HintFramesStartAnswer, HintFramesTyped, HintFramesMessage, Outcome } from "../../shared/messages/content.ts";
 import { CONFIG_STATUS_STORAGE_KEY } from "../../shared/storage_watch.ts";
 import type { PageHostApi } from "../bundle_host.ts";
-import { unhover } from "../lib/hover.ts";
+import { is_hovering, unhover } from "../lib/hover.ts";
 import type { ImageRequest } from "../lib/actions.ts";
 import { click_like_a_hint, enter_frame, has_usable_address, is_inside_link, is_media, OPEN_PLACES, perform, starts_mode, takes_typing } from "../lib/actions.ts";
 import { click_first_shown } from "./click_first.ts";
@@ -395,7 +395,7 @@ function register(host: PageHostApi): void {
     const ended = (result: unknown) => {
       let outcome = (result as Outcome | undefined) ?? done;
       // A refused open comes back as a RunResponse with no message. The background already showed it, so it only stops the sequence.
-      if (!outcome.ok && typeof outcome.message !== "string") outcome = { ok: true, cancelled: true };
+      if (!outcome.ok && typeof outcome.message !== "string") outcome = cancelled_outcome;
       if (first) answer(outcome);
       else if (!outcome.ok) create_view().show_message_(outcome.message);
     };
@@ -660,8 +660,11 @@ function register(host: PageHostApi): void {
   });
   host.register_handler_("copy.links", (args) => yank_links(args.scope as "page" | "viewport", args.format as LinkFormat, yank_deps(args.register as string | undefined)));
   host.register_handler_("hint.unhover", () => {
+    // Cancelled when a hover ended.
+    const ended = is_hovering() ? cancelled_outcome : done;
     unhover();
     for (const { session_id, answered } of hovers_across.splice(0)) void answered.then(() => send_across({ type: "hint_frames_unhover", session_id }));
+    return ended;
   });
   // The sink takes these keys while a session is open. A key that gets here found no session, so there is nothing to do.
   host.register_handler_("hint.key", () => done);

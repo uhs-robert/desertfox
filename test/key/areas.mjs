@@ -24,7 +24,7 @@ const shared_files = [
   "src/shared/site/{site_columns,page_keymap_resolve,item_select_rewrite}.ts",
   "src/shared/registry/{builtin,define,index,check_args,check_shape,command_line,params,usage}.ts",
   // Every key press reads the compiled key table.
-  "src/shared/{keys/**,keymap,prefix_tree,layers,invocation}.ts",
+  "src/shared/{keys/**,keymap,key_sets,prefix_tree,layers,invocation}.ts",
   "src/background/{compile,keymap_merge}.ts",
   // Every page reads the settings, and the pieces set theirs with `:set` and `:unset all`.
   "src/shared/{settings_table,settings_schema,table_constants,default_settings,config}.ts",

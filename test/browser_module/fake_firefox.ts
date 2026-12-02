@@ -332,6 +332,8 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
     // The window root, which hears a key before the window.
     const root_keydown = new Set<Listener>();
     const after_keydown = new Set<Listener>();
+    // The window root's listeners for every other type, such as a click.
+    const root_others = new Set<[string, Listener]>();
     const tabs = new Map<unknown, { browser: unknown }>();
     const tab_moves: number[] = [];
     const address_bar: string[] = [];
@@ -356,11 +358,14 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
       windowUtils: { IMEStatus: IME_DISABLED },
       windowRoot: {
         addEventListener: (type: string, listener: Listener, options?: boolean | { mozSystemGroup?: boolean; once?: boolean }) => {
-          if (type !== "keydown") return;
+          if (type !== "keydown") return void root_others.add([type, listener]);
           if (typeof options === "object" && options.mozSystemGroup && options.once) after_keydown.add(listener);
           else root_keydown.add(listener);
         },
-        removeEventListener: (_type: string, listener: Listener) => void root_keydown.delete(listener),
+        removeEventListener: (type: string, listener: Listener) => {
+          if (type === "keydown") root_keydown.delete(listener);
+          else for (const each of root_others) if (each[0] === type && each[1] === listener) root_others.delete(each);
+        },
       },
       setTimeout: (run: () => void) => (timers.set(++next_timer, run), next_timer),
       clearTimeout: (timer: number) => void timers.delete(timer),
@@ -446,7 +451,9 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
     };
     const select = (tab: { browser: unknown }) => void (selected = tab);
     // A window event with no data, as `deactivate` when the window loses the focus.
-    const fire = (type: string) => [...(listeners.get(type) ?? [])].forEach((listener) => listener(key_event(type)));
+    const fire = (type: string, target?: unknown) => [...(listeners.get(type) ?? [])].forEach((listener) => listener(key_event(type, { target })));
+    const fire_root = (type: string) => [...root_others].forEach(([each, listener]) => each === type && listener(key_event(type)));
+    const hook_count = () => root_keydown.size + root_others.size + [...listeners.values()].reduce((sum, each) => sum + each.size, 0);
     // A tab's location change as Firefox's progress listeners hear it. `flags` 1 is a change in the same document (a pushState).
     const change_location = (browser: unknown, flags = 0) => [...progress_listeners].forEach((listener) => listener.onLocationChange?.(browser, {}, {}, {}, flags));
     const fire_tab_select = () => [...tab_select_listeners].forEach((listener) => listener(key_event("TabSelect")));
@@ -538,7 +545,7 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
     if (!devtools_window) browser_windows.push(win);
     // A window opens or closes as the observers hear it, with no document loaded yet.
     const notify = (topic: "domwindowopened" | "domwindowclosed") => [...(observers.get(topic) ?? [])].forEach((observer) => observer(win, topic));
-    return { win, notify, root_listener_count: () => root_keydown.size, load, add_tab, select, press, close, fire, fire_tab_select, change_location, progress_listener_count: () => progress_listeners.size, run_timers, timer_count: () => timers.size, open, open_while_loading, finish_loading, devtools_document, devtools_tab_document, tab_moves, address_bar, listener_count: (type: string) => listeners.get(type)?.size ?? 0 };
+    return { win, notify, root_listener_count: () => root_keydown.size, load, add_tab, select, press, close, fire, fire_root, hook_count, fire_tab_select, change_location, progress_listener_count: () => progress_listeners.size, run_timers, timer_count: () => timers.size, open, open_while_loading, finish_loading, devtools_document, devtools_tab_document, tab_moves, address_bar, listener_count: (type: string) => listeners.get(type)?.size ?? 0 };
   };
 
   // A frame script's `sendAsyncMessage` as the parent hears it.
@@ -610,6 +617,9 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
     // The delay of each timer still set, in ms.
     timer_delays: () => [...timer_delays.values()],
     emit_message,
+    // Tells the observers of `topic`, as Services.obs does.
+    observe: (topic: string, subject: unknown) => [...(observers.get(topic) ?? [])].forEach((observer) => observer(subject, topic)),
+    observer_count: (topic: string) => observers.get(topic)?.size ?? 0,
     set_named_pref,
     read_pref: (name: string) => prefs.get(name),
     set_pref,

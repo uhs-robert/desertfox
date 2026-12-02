@@ -5,7 +5,7 @@ import { RuntimeRefusal } from "../shared/command.ts";
 import { LAYER_ATTRIBUTE, LAYERS } from "../shared/layers.ts";
 import { best_effort, ignore_refusal, refused_as } from "../shared/swallow.ts";
 import type { ImageAction, Outcome } from "../shared/messages/content.ts";
-import { send_to_tab, show_toast_on_tab, step_routes } from "./browser_deps.ts";
+import { load_page_bundle_by_message, send_to_tab, show_toast_on_tab, step_routes } from "./browser_deps.ts";
 import { browser_module_call, KIND_UNKNOWN, NEEDS_MODULE } from "./browser_module_call.ts";
 import type { CallResult } from "./browser_module_call.ts";
 import { NO_PAGE_SIZE, run_capture, while_page_stands } from "./capture_actions.ts";
@@ -57,11 +57,8 @@ async function hide_layers(tab_id: number): Promise<void> {
   await ignore_refusal(browser.tabs.insertCSS(tab_id, HIDE_LAYERS));
 }
 
-// The page's own content script loads the bundle, because `executeScript` reaches no extension page and no page whose DesertFox code runs in the browser module. No handler has this id, so the run loads the bundle and then refuses.
-const load_page_bundle = (tab_id: number, frame_id: number): Promise<unknown> => send_to_tab(tab_id, { type: "run_in_content", invocations: [{ id: "page.size", bundle: "page" }] }, frame_id);
-
 const ask_page_script_rect = (tab_id: number): Promise<unknown> =>
-  refused_as(ask_page_bundle({ ask: (id, frame_id) => send_to_tab(id, { type: "get_page_rect" }, frame_id), load_page_bundle }, tab_id, 0), undefined);
+  refused_as(ask_page_bundle({ ask: (id, frame_id) => send_to_tab(id, { type: "get_page_rect" }, frame_id), load_page_bundle: load_page_bundle_by_message }, tab_id, 0), undefined);
 
 export type PageRectPorts = {
   ask_page_script: (tab_id: number) => Promise<unknown>;

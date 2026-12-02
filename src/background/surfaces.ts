@@ -1,14 +1,16 @@
 // A surface: the sidebar panel or toolbar popup of another add-on, where the browser module may run DesertFox's page code. It is no tab. A message of it names the tab its window shows (the context tab), so it carries a frame id that no frame of a tab has, and that id alone decides where its text came from, what it may send and where an answer goes.
 
 import type { CommandDef } from "../shared/command.ts";
+import type { BoundInvocation } from "../shared/invocation.ts";
 import { BROWSER_MODULE_SURFACES_STORAGE_KEY } from "../shared/config/storage_keys.ts";
+import { ADDON_PANEL_KEYS, is_own_key } from "../shared/key_sets.ts";
 import type { ContentRequests } from "../shared/messages/map.ts";
 import { PANEL_FRAME_ID } from "./cmdline_panel.ts";
 
 export type SurfaceKind = "sidebar" | "popup";
 
 // The one switch. It gates the calls of a kind here, and the module attaches only the kinds that the config snapshot names from it.
-export const SURFACE_KINDS_ON: readonly SurfaceKind[] = [];
+export const SURFACE_KINDS_ON: readonly SurfaceKind[] = ["sidebar"];
 
 // The `surface_kind` of a page call.
 const KIND_OF_CODE: readonly (SurfaceKind | undefined)[] = [undefined, "sidebar", "popup"];
@@ -80,13 +82,28 @@ export const SURFACE_ROUTES = {
 
 export const surface_route_of = (type: unknown): SurfaceRoute => (typeof type === "string" && Object.hasOwn(SURFACE_ROUTES, type) ? SURFACE_ROUTES[type as keyof typeof SURFACE_ROUTES] : "refuse");
 
-// The refused commands that `run` carries as steps of their own, past the message table: they act on the context tab where the key means the surface, or record the step.
-export const SURFACE_REFUSED_COMMANDS: readonly string[] = ["macro.record", "macro.stop", "macro.play", "command.repeat", "media.act", "page.screenshot", "mode.insert", "mark.add", "mark.clear", "mark.delete", "mark.jump", "mark.list", "mark.step", "page.jump", "text.edit_external", "frame.exit"];
-export const refused_in_surface = (command: CommandDef): boolean => command.user_code === true || SURFACE_REFUSED_COMMANDS.includes(command.id);
+// The background commands that a key of a surface never runs on the tab: they record or replay, act on the tab's page where the key means the surface, or start a mode of the tab that nothing in a surface ends. Any other one runs there, so a new command needs a row here or in test/support/surface_commands.ts.
+export const SURFACE_NEVER_COMMANDS: readonly string[] = ["macro.record", "macro.stop", "macro.play", "command.repeat", "media.act", "page.screenshot", "hint.browser", "frame.exit", "mode.insert", "tab.visual"];
 
-export const surface_refusal = (label: string): string => `${label} does not work in another add-on's panel or popup`;
-// A refused message names no command. Every refused type whose answer can carry a reason takes this shape.
-export const REFUSED_SURFACE_MESSAGE = { ok: false as const, message: surface_refusal("This key") };
+// The commands that a key of a surface runs as another one. `mode.insert` puts the whole tab in insert mode, so the panel takes the mode alone. The tab's page is not focused, so it cannot write the clipboard, and `copy.page` copies the tab's address in the background. The other split pane gets the focus through the module, which then does not give it back to the panel as after a tab command.
+export const command_in_surface = ({ id, args }: BoundInvocation): BoundInvocation | undefined => {
+  if (id === "mode.insert") return { id: "mode.set", args: { mode: "insert" } };
+  if (id === "tab.split_other") return { id: "pane.focus", args: { region: "split" } };
+  return id === "copy.url" ? { id: "copy.page", ...(args && { args }) } : undefined;
+};
+
+// Where a key of a surface runs: on the surface when every step is one of its own, on the tab its window shows when every step is a background command that may go there, and nowhere otherwise, so a sequence never runs half. A step that opens the command line runs nowhere, as no line opens from a surface.
+export function place_of(invocations: readonly BoundInvocation[], get_command: (id: string) => CommandDef | undefined): "surface" | "tab" | undefined {
+  if (invocations.every((invocation) => is_own_key(ADDON_PANEL_KEYS, invocation))) return "surface";
+  const may_walk = (invocation: BoundInvocation): boolean => {
+    const command = get_command((command_in_surface(invocation) ?? invocation).id);
+    return command?.runs_in === "background" && command.user_code !== true && !invocation.prompt && !SURFACE_NEVER_COMMANDS.includes(invocation.id);
+  };
+  return invocations.every(may_walk) ? "tab" : undefined;
+}
+
+// What a refused message answers. Every refused type whose answer can carry a reason takes this shape.
+export const REFUSED_SURFACE_MESSAGE = { ok: false as const, message: "This key does not work in another add-on's panel or popup" };
 
 // `document_id` is the document whose page code runs there now, and `left` the documents that went. A row made by a late word of chrome knows no kind and no window. No address, title or page text, and no mode.
 type SurfaceRow = { kind?: SurfaceKind; document_id?: number; window_id?: number; left: number[] };
@@ -116,11 +133,11 @@ export function create_surface_rows(session: Pick<typeof browser.storage.session
 
   return {
     live_document_of: async (surface: number): Promise<number | undefined> => (await read())[surface]?.document_id,
-    // A document's call. Refused for a document that left, and when no row is free. The document it takes the place of, if any, counts as left, so a late call of it cannot come back.
+    // A document's call. Refused for a document that left, for one that chrome attached before one it has seen there (its ids count up), and when no row is free. The document it takes the place of, if any, counts as left, so a late call of it cannot come back.
     enter: async (surface: number, at: { kind: SurfaceKind; document_id: number; window_id: number | undefined }): Promise<{ ok: boolean; changed: boolean }> => {
       const rows = await read();
       const row = rows[surface];
-      if (row?.left.includes(at.document_id)) return { ok: false, changed: false };
+      if (row?.left.includes(at.document_id) || at.document_id < Math.max(row?.document_id ?? 0, ...(row?.left ?? []))) return { ok: false, changed: false };
       if (row?.document_id === at.document_id && row.kind === at.kind && row.window_id === at.window_id) return { ok: true, changed: false };
       const room = row === undefined ? rows_with_room(rows) : rows;
       if (room === undefined) return { ok: false, changed: false };

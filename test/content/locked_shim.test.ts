@@ -8,9 +8,11 @@ import type { SnapshotPart } from "../../src/shared/browser_module_protocol.ts";
 import { CONFIG_STATUS_STORAGE_KEY } from "../../src/shared/storage_watch.ts";
 import { THEME_STORAGE_KEY } from "../../src/shared/theme/apply.ts";
 import { keymap_snapshot_of, page_keymap_for } from "../../src/background/page_keymap.ts";
+import { ADDON_PANEL_KEYS } from "../../src/shared/key_sets.ts";
+import { page_keymap_of } from "../../src/shared/site/page_keymap_resolve.ts";
 import { compile_keymap } from "../../src/shared/keys/index.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY } from "../../src/shared/prefix_tree.ts";
-import type { CompiledKeymap } from "../../src/shared/prefix_tree.ts";
+import type { CompiledKeymap, TreeBranch, TreeLeaf } from "../../src/shared/prefix_tree.ts";
 
 // The shipped bundle, run as the browser module runs it: in a fresh global that holds only the transport.
 const bundle = (await build(release_options({ locked_shim: "src/content/locked_shim.ts" }))).outputFiles[0]!.text;
@@ -20,6 +22,7 @@ type Shimmed = {
     id: string | undefined;
     getURL: (path: string) => string;
     getFrameId: () => number;
+    in_panel?: boolean;
     sendMessage: (message: unknown) => Promise<unknown>;
     onMessage: { addListener: (listener: (...args: never[]) => unknown) => void; removeListener: (listener: (...args: never[]) => unknown) => void };
   };
@@ -221,6 +224,94 @@ test("the shim's answer equals page_keymap_for for the same inputs", async () =>
 });
 
 // Without a keymap the page code would run with no keys. The shim stops it, as when the extension unloads, so the module's own keys stay in use.
+const COMMANDS: Record<string, string> = { "tab.next": "background", "macro.play": "background", "mode.insert": "background", "pane.focus": "background" };
+const place_resolve = (id: string) => ({ runs_in: (COMMANDS[id] ?? "content") as "content" | "background", label: id, count: "ignore" as const });
+const own_hint = { id: "hint.run", args: { action: "here", filter: "clickable" } };
+const PLACE_KEYMAP = {
+  normal: {
+    j: { id: "scroll.lines" }, f: own_hint, i: { id: "mode.insert" }, yy: { id: "copy.url", args: { format: "plain" } }, J: { id: "tab.next" }, o: { id: "tab.next", prompt: { param: "x" } },
+    dd: { id: "page.item" }, zi: [{ id: "scroll.lines" }, { id: "page.item" }], mm: [{ id: "scroll.lines" }, { id: "tab.next" }], pp: [{ id: "scroll.lines" }, { id: "pane.focus" }],
+    gw: own_hint, gx: own_hint, gy: { id: "tab.next" }, gz: { id: "tab.next" },
+  },
+  visual: { s: { id: "visual.act", args: { action: "search" } }, y: { id: "visual.act", args: { action: "yank" } } },
+  browser: { "<A-j>": { id: "tab.next" }, "<A-o>": { id: "mode.normal_once" } },
+};
+const place_keymap = compile_keymap(PLACE_KEYMAP as never, {} as never, place_resolve).compiled as CompiledKeymap;
+// A guarded key with a second choice, as a site row bind has one. The compiler takes guards from such a row alone.
+const guarded = (place_keymap.modes.normal!.children["g"] as TreeBranch).children as Record<string, TreeLeaf>;
+for (const [key, id] of [["w", "scroll.lines"], ["x", "page.item"], ["y", "scroll.lines"], ["z", "copy.url"]] as const) {
+  guarded[key] = { ...guarded[key]!, when_present: "a", otherwise: { kind: "leaf", steps: [{ invocation: { id }, runs_in: "content", count_rule: "ignore" }] } };
+}
+const place_snapshot = snap(JSON.parse(JSON.stringify(keymap_snapshot_of(place_keymap))));
+const PANEL = "moz-extension://aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/";
+const load_place = (state: Record<string, unknown>) => {
+  const shim = load({ keymap: place_snapshot, which_key: snap({ title: ["snapshot"], rows: [], border: "square" }) });
+  shim.state.answer = state_of(state);
+  return shim;
+};
+const keymap_for = async (state: Record<string, unknown>, message: Record<string, unknown> = {}) => (await load_place(state).browser.runtime.sendMessage({ type: "read_keymap", join: false, url: "", ...message })) as string;
+type Node = { kind: string; children?: Record<string, Node>; steps?: { invocation: { id: string }; runs_in: string }[]; otherwise?: Node };
+const steps_at = (text: string, mode: string, keys: string[]) => {
+  let node: Node = (JSON.parse(text) as { keymap: { modes: Record<string, Node> } }).keymap.modes[mode]!;
+  for (const key of keys) node = node.children![key]!;
+  const chain: string[][] = [];
+  for (let each: Node | undefined = node; each; each = each.otherwise) chain.push(each.steps!.map((step) => `${step.invocation.id} ${step.runs_in}`));
+  return chain;
+};
+
+test("in a panel an own key runs as it is, a key of background steps goes to the background, and any other keeps its place and does nothing", async () => {
+  const text = await keymap_for({ address: PANEL, own: ADDON_PANEL_KEYS });
+  const at = (keys: string, mode = "normal") => steps_at(text, mode, mode === "browser" ? [keys] : [...keys]);
+  assert.deepEqual(at("j"), [["scroll.lines content"]]);
+  assert.deepEqual(at("f"), [["hint.run content"]]);
+  assert.deepEqual(at("i"), [["mode.insert background"]]);
+  assert.deepEqual(at("pp"), [["scroll.lines content", "pane.focus background"]]);
+  assert.deepEqual(at("J"), [["tab.next background"]]);
+  assert.deepEqual(at("o"), [["tab.next background"]], "the background says that a key with a prompt runs nowhere");
+  assert.deepEqual(at("yy"), [["copy.url background"]]);
+  for (const keys of ["dd", "zi", "mm"]) assert.deepEqual(at(keys), [[]], keys);
+  assert.deepEqual(at("gw"), [["hint.run content"], ["scroll.lines content"]]);
+  assert.deepEqual(at("gz"), [["tab.next background"], ["copy.url background"]]);
+  for (const keys of ["gx", "gy"]) assert.deepEqual(at(keys), [[]], `${keys}: its choices differ, so no guard is read`);
+  assert.deepEqual(at("s", "visual"), [[]]);
+  assert.deepEqual(at("y", "visual"), [["visual.act content"]]);
+  assert.deepEqual(at("<A-j>", "browser"), [["tab.next background"]]);
+  assert.deepEqual(at("<A-o>", "browser"), [["mode.normal_once content"]]);
+});
+
+test("with an empty set every content key of a panel does nothing, so a set that is lost fails closed", async () => {
+  const text = await keymap_for({ address: PANEL, own: {} });
+  for (const keys of ["j", "f"]) assert.deepEqual(steps_at(text, "normal", [...keys]), [[]], keys);
+});
+
+test("the page code of a panel learns that it is one from the background, and a tab page's never does", async () => {
+  const panel = load_place({ address: PANEL, own: ADDON_PANEL_KEYS });
+  assert.equal(panel.browser.runtime.in_panel, false);
+  await panel.browser.runtime.sendMessage({ type: "read_keymap", join: false });
+  assert.equal(panel.browser.runtime.in_panel, true);
+  const tab = load_place({ address: PANEL });
+  await tab.browser.runtime.sendMessage({ type: "read_keymap", join: false, own: {}, in_panel: true });
+  assert.equal(tab.browser.runtime.in_panel, false);
+});
+
+test("a panel's root which-key always comes from the background, as the snapshot lists every key", async () => {
+  for (const [state, expected] of [[{ address: PANEL, own: ADDON_PANEL_KEYS }, 1], [{ address: PANEL }, 0]] as const) {
+    const shim = load_place(state);
+    await shim.browser.runtime.sendMessage({ type: "read_keymap", join: false });
+    shim.state.calls.length = 0;
+    await shim.browser.runtime.sendMessage({ type: "list_keys", mode: "normal", prefix: [] });
+    assert.equal(shim.state.calls.length, expected);
+  }
+});
+
+test("a tab page's keymap is byte for byte the one its page facts give, whatever the page says about a panel", async () => {
+  const address = `${PANEL}vault.html`;
+  const of_tab = await keymap_for({ address });
+  const expected = JSON.stringify(page_keymap_of(place_snapshot.value as CompiledKeymap, [address]));
+  assert.equal(of_tab, expected);
+  for (const claim of [{ own: ADDON_PANEL_KEYS }, { state: { own: {} } }]) assert.equal(await keymap_for({ address }, claim), expected, "the page's own message");
+});
+
 test("a keymap snapshot that is missing, over its cap or of the wrong shape stops the page code and asks nothing", async () => {
   const wrong = JSON.parse(JSON.stringify(stored_keymap)) as Record<string, unknown>;
   const cases: unknown[] = [undefined, { v: V }, { v: V + 1, value: wrong }, snap("text"), snap([1]), snap(null), snap({ ...wrong, modes: 5 }), snap({ ...wrong, modes: [] }), snap({ ...wrong, format_version: (wrong.format_version as number) + 1 })];

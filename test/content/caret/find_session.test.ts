@@ -39,6 +39,7 @@ function fake_page(page_text = "ab ab ab") {
   const painted_: { current: number; count: number }[] = [];
   const toasts: string[] = [];
   const registers = new Map<string, string>();
+  const facts = { in_panel: false };
   const gates: (() => void)[] = [];
   let clears = 0;
   let selection = ["start"];
@@ -64,6 +65,7 @@ function fake_page(page_text = "ab ab ab") {
     set_register_: async (name, text) => void registers.set(name, text),
     // Each match ends a slice, and the page runs only when the test lets the scan go on.
     slicing: (is_stale_) => ({ is_stale_, now: () => (clock += 10), slice_ms_: 8, yield_to_page_: () => new Promise<void>((resume) => gates.push(resume)) }),
+    in_panel: () => facts.in_panel,
     scan_regex: async (text, regex) => {
       await new Promise<void>((resume) => gates.push(resume));
       return background(text, regex);
@@ -81,7 +83,7 @@ function fake_page(page_text = "ab ab ab") {
     observer.queue(page_record);
     observer.deliver();
   };
-  return { deps, make_model, pending_hosts_, builds: () => builds, change_page, painted_, toasts, registers, settle, clears: () => clears, set_selection: (next: string[]) => (selection = next), set_background: (next: ScanRegex) => (background = next), host: { show_toast_: (message: string) => void toasts.push(message) } };
+  return { deps, make_model, pending_hosts_, builds: () => builds, change_page, painted_, toasts, registers, settle, clears: () => clears, set_selection: (next: string[]) => (selection = next), set_background: (next: ScanRegex) => (background = next), facts, host: { show_toast_: (message: string) => void toasts.push(message) } };
 }
 
 test("a search begun while Enter waits for the old scan keeps its own state", async () => {
@@ -620,4 +622,41 @@ test("the search uses the page text while its line is open and after it found on
   await page.settle();
   await find.end(false);
   assert.equal(find.uses_page_text_(), true);
+});
+
+test("a panel of another add-on keeps its own last search: none of the register's reaches it, and its own reaches no register", async () => {
+  const page = fake_page();
+  page.facts.in_panel = true;
+  page.registers.set("/", "ab").set("/:direction", "forward");
+  const find = create_find(page.host, { ...page.deps, get_register_: async () => assert.fail("a panel read a register") });
+  assert.deepEqual(await find.step(false), { ok: false, message: "No previous search" });
+  assert.deepEqual([page.painted_, page.toasts], [[], []], "nothing is marked where the add-on can read it");
+  const jumped = find.jump("b", "forward", "start" as never);
+  await page.settle();
+  await jumped;
+  assert.equal(page.registers.get("/"), "ab");
+  const stepped = find.step(false);
+  await page.settle();
+  assert.deepEqual(await stepped, { ok: true });
+  assert.equal(page.toasts.at(-1), "2 of 3");
+});
+
+test("a search in a panel that finds nothing does not name its text", async () => {
+  const page = fake_page();
+  page.facts.in_panel = true;
+  const find = create_find(page.host, page.deps);
+  const jumped = find.jump("zz", "forward", "start" as never);
+  await page.settle();
+  assert.deepEqual(await jumped, { ok: false, message: "Not found" });
+});
+
+test("clearing the highlights says whether there were any", async () => {
+  const page = fake_page();
+  const find = create_find(page.host, page.deps);
+  assert.equal(find.clear(), undefined);
+  const jumped = find.jump("ab", "forward", "start" as never);
+  await page.settle();
+  await jumped;
+  assert.deepEqual(find.clear(), { ok: true, cancelled: true });
+  assert.equal(find.clear(), undefined);
 });

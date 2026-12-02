@@ -45,6 +45,8 @@ export function hover(target: Hoverable): void {
   enter(target, old?.element_, at);
 }
 
+export const is_hovering = (): boolean => hovered !== undefined;
+
 export function unhover(): void {
   const old = release();
   if (old) leave_events(old, undefined);
