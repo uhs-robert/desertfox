@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { default_name, leaving_groups, pair_refusal, plan_close, plan_move, plan_reconcile, plan_send, plan_send_move, plan_switch, plan_unload, read_left_times, read_registry, reorder_numbers, with_ids, with_numbers } from "../../src/background/workspaces.ts";
 import type { LeftTimes, WorkspaceEntry, WorkspaceTab } from "../../src/background/workspaces.ts";
+import { listed_favicon } from "../../src/shared/completion/tab_rows.ts";
 import { browser_workspace_deps, create_workspaces, NO_WORKSPACES, picker_item, wire_workspace_events } from "../../src/background/workspace_browser.ts";
 import type { WorkspaceDeps } from "../../src/background/workspace_browser.ts";
 import { create_last_tab } from "../../src/background/last_tab.ts";
@@ -9,7 +10,7 @@ import { unload_left_tab } from "../../src/background/tab_discard.ts";
 import type { DiscardDeps } from "../../src/background/tab_discard.ts";
 import { WORKSPACES_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 
-type FakeTab = { id: number; window_id: number; active: boolean; pinned: boolean; hidden: boolean; discarded: boolean; last_accessed: number; group_id: number; audible?: boolean; title?: string; split_id?: number | undefined; sharing?: boolean; loading?: boolean; highlighted?: boolean; value?: string | undefined; reads_before_restore?: number };
+type FakeTab = { id: number; window_id: number; active: boolean; pinned: boolean; hidden: boolean; discarded: boolean; last_accessed: number; group_id: number; audible?: boolean; title?: string; favicon?: string; split_id?: number | undefined; sharing?: boolean; loading?: boolean; highlighted?: boolean; value?: string | undefined; reads_before_restore?: number };
 type Listener = (...args: never[]) => void;
 
 // A small Firefox with the measured behavior of 161 (docs/firefox-behavior.md, "Workspaces"): `tabs.hide` skips the active and pinned
@@ -208,7 +209,7 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
       await yield_now();
       await fake.before_facts?.(window_id);
       if (!windows.some((window) => window.id === window_id)) throw new Error("Invalid window ID");
-      return new Map(state.filter((other) => other.window_id === window_id).map((other) => [other.id, { audible: other.audible === true, title: other.title ?? "" }]));
+      return new Map(state.filter((other) => other.window_id === window_id).map((other) => [other.id, { audible: other.audible === true, title: other.title ?? "", ...(listed_favicon(other.favicon) && { favicon: listed_favicon(other.favicon)! }) }]));
     },
     group_titles: async (window_id) => {
       await yield_now();
@@ -3191,7 +3192,19 @@ test("a long last title is cut without splitting a surrogate pair, and a row of 
 test("a picker row leads with the number, the sound flag and the last tab's favicon", () => {
   const row = { id: "x", num: 3, name: "x", count: 1, here: true, muted: false, detail: { groups: [], last_title: "t", last_used: undefined, last_favicon: "data:image/png;base64,AA" } };
   assert.deepEqual(picker_item({ ...row, sound: true }, 0).lead, { num: 3, sound: true, favicon: "data:image/png;base64,AA" });
-  assert.deepEqual(picker_item({ ...row, sound: false, detail: { ...row.detail, last_favicon: undefined as never } }, 0).lead, { num: 3 });
+  assert.deepEqual(picker_item({ ...row, sound: false, detail: { groups: [], last_title: "t", last_used: undefined } }, 0).lead, { num: 3 });
+});
+
+test("a picker row takes the favicon of the most recently used tab, and a favicon that is no data: image is dropped", async () => {
+  const { fake, workspaces } = await picker_windows();
+  const value = fake.state.find((tab) => tab.window_id === 1 && tab.active)!.value;
+  const older = fake.open({ window_id: 1, value, last_accessed: Date.now(), favicon: "data:image/png;base64,OLD" });
+  const newest = fake.open({ window_id: 1, value, last_accessed: Date.now() + 1, favicon: "https://example.test/icon.png" });
+  const lead = async () => (await workspaces.listing(2)).find((item) => item.name === "a")!.lead;
+  assert.equal((await lead())?.favicon, undefined);
+  fake.state.find((tab) => tab.id === newest)!.favicon = "data:image/png;base64,NEW";
+  assert.equal((await lead())?.favicon, "data:image/png;base64,NEW");
+  assert.notEqual(older, newest);
 });
 
 test("a private window's tab title never reaches a list, and a private asker gets nothing", async () => {
