@@ -1157,6 +1157,14 @@ const WORKSPACE_ROWS: SessionItem[] = [
   { name: "gamma", description: "1 tab", tag: "#3" },
   { name: "delta", description: "shown in another window, 5 tabs", tag: "#4", muted: true },
 ];
+test("a workspace row's lead reaches the row with the sound flag and the favicon", async () => {
+  const { session, asks, settle } = make();
+  session.edit("workspace.open ");
+  asks[0]!.answer([{ name: "alpha", description: "3 tabs", tag: "#1", lead: { num: 1, sound: true, favicon: "data:image/png;base64,AA" } }, { name: "beta", description: "1 tab", tag: "#2", lead: { num: 2 } }]);
+  await settle();
+  assert.deepEqual(session.get_rows().map((row) => row.lead), [{ num: 1, status: "", flags: ["audible"], favicon: "data:image/png;base64,AA" }, { num: 2, status: "", flags: [] }]);
+});
+
 const down = (session: ReturnType<typeof make>["session"]) => session.run("cmdline.history", { direction: "next" });
 const up = (session: ReturnType<typeof make>["session"]) => session.run("cmdline.history", { direction: "prev" });
 const shift_tab_key = (session: ReturnType<typeof make>["session"]) => session.run("cmdline.prev_completion", undefined);

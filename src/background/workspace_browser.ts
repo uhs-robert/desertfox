@@ -1139,7 +1139,15 @@ export const browser_workspace_deps: WorkspaceDeps = {
   unload: (tab_id, window_id) => unload_left_tab(browser_discard_deps, tab_id, window_id),
   now: () => Date.now(),
   // A private tab never gives its title, even if one reaches a normal window's query.
-  tab_facts: async (window_id) => new Map((await browser.tabs.query({ windowId: window_id })).filter((tab) => !tab.incognito).map((tab) => [tab.id!, { audible: tab.audible ?? false, title: tab.title ?? "", ...(listed_favicon(tab.favIconUrl) && { favicon: listed_favicon(tab.favIconUrl)! }) }])),
+  tab_facts: async (window_id) =>
+    new Map(
+      (await browser.tabs.query({ windowId: window_id }))
+        .filter((tab) => !tab.incognito)
+        .map((tab) => {
+          const favicon = listed_favicon(tab.favIconUrl);
+          return [tab.id!, { audible: tab.audible ?? false, title: tab.title ?? "", ...(favicon && { favicon }) }];
+        }),
+    ),
   group_titles: async (window_id) => new Map((await browser.tabGroups.query({ windowId: window_id })).map((group) => [group.id, group.title ?? ""])),
   hide: async (tab_ids) => void (await browser.tabs.hide(tab_ids)),
   show: (tab_ids) => browser.tabs.show(tab_ids),
