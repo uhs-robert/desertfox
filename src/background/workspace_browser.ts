@@ -4,7 +4,7 @@
 import { RuntimeRefusal } from "../shared/command.ts";
 import { WORKSPACE_MOVING_STORAGE_KEY, WORKSPACE_SEEN_STORAGE_KEY, WORKSPACES_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import { ignore_refusal, refused_as, warn_and_go } from "../shared/swallow.ts";
-import { best_match } from "../shared/score.ts";
+import { rank } from "../shared/score.ts";
 import { listed_favicon } from "../shared/completion/tab_rows.ts";
 import type { SessionItem } from "../shared/messages/content.ts";
 import { session_age } from "./session_store.ts";
@@ -1056,15 +1056,14 @@ export function create_workspaces(deps: WorkspaceDeps) {
       return "sent" in in_turn ? in_turn.sent : in_windows([window_id, in_turn.to], in_turn.send_away);
     },
 
-    // The picker's rule, the same as the tab picker's: the best match for the typed text (a name or a number) is shown, an equal top score is refused, and text that matches nothing starts a workspace of that name.
+    // The picker's rule, the same as the tab picker's: the top row of the `ww` list for the typed text (a name or a number) is shown, and text that matches nothing starts a workspace of that name.
     open: async (ctx_window_id: number | undefined, typed: string): Promise<Created | undefined> => {
       const window_id = await ready_window(ctx_window_id);
       const rows = await rows_now(window_id);
-      // An exact name wins before any scoring: after a number swap another workspace can hold the number that equals this name.
-      const exact = find_by_name(rows, typed);
-      const match = exact ? { found: "one" as const, item: exact } : best_match(typed, rows, (row) => ({ name: row.name, also_named: [String(row.num)] }));
-      if (match.found === "tie") throw new RuntimeRefusal(`"${typed}" matches workspaces "${match.first.name}" and "${match.second.name}" equally, use a number`);
-      const name = match.found === "one" ? match.item.name : typed;
+      // An exact name wins before any ranking: after a number swap another workspace can hold the number that equals this name.
+      // `rank` is the `ww` list's own order, so Enter opens the row shown first, also on an equal score.
+      const top = find_by_name(rows, typed) ?? rank(typed, rows.map((row) => ({ name: row.name, also_named: [String(row.num)], row })))[0]?.row;
+      const name = top ? top.name : typed;
       const entry = find_by_name(await read_entries(), name);
       const place = entry && (await locate(entry.id, window_id));
       if (place && place.window_id !== window_id) return bring(window_id, name);
