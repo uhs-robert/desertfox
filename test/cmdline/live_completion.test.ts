@@ -1382,3 +1382,35 @@ test("the container prompt marks nothing when the tab list carries no store ids"
   reopen_key(session);
   assert.deepEqual(current_names(session), []);
 });
+
+test("the container prompt marks the container of the marked tabs, not the one of the highlighted tab", async () => {
+  const { session } = await listed(in_store(["firefox-container-1", "firefox-container-2"]));
+  session.run("cmdline.next_completion", undefined);
+  select_key(session);
+  session.run("cmdline.prev_completion", undefined);
+  session.run("cmdline.next_completion", undefined);
+  const first_marked = marked(session);
+  assert.equal(first_marked.length, 1);
+  const marked_store = in_store(["firefox-container-1", "firefox-container-2"]).find((tab) => tab.id === first_marked[0])!.cookie_store_id;
+  // Highlight a tab of the other container, which the marks must outrank.
+  while (in_store(["firefox-container-1", "firefox-container-2"]).find((tab) => tab.id === session.get_rows()[session.get_selected()]?.tab?.id)?.cookie_store_id === marked_store) session.run("cmdline.next_completion", undefined);
+  reopen_key(session);
+  assert.deepEqual(current_names(session), [marked_store]);
+});
+
+test("a marked tab that closes while the container prompt is open leaves the shared container of the others marked", async () => {
+  const stores = ["firefox-container-1", "firefox-container-2"];
+  const { session, change_tabs } = await listed(in_store(stores));
+  session.run("cmdline.next_completion", undefined);
+  select_key(session);
+  select_key(session);
+  const [first, second] = marked(session);
+  reopen_key(session);
+  assert.deepEqual(current_names(session), []);
+  session.run("cmdline.next_completion", undefined);
+  const previewed = (session.get_rows()[session.get_selected()] as unknown as { cookie_store_id: string }).cookie_store_id;
+  change_tabs(in_store(stores).filter((tab) => tab.id !== second));
+  assert.deepEqual(marked(session), [first]);
+  assert.deepEqual(current_names(session), [in_store(stores).find((tab) => tab.id === first)!.cookie_store_id]);
+  assert.equal((session.get_rows()[session.get_selected()] as unknown as { cookie_store_id: string }).cookie_store_id, previewed);
+});
