@@ -302,3 +302,14 @@ test("a marked tab row gets the marked class, and a row not marked does not", ()
   list.scroll(0);
   assert.equal(element.children[1]!.className.includes("desertfox-cmdline-item-marked"), true);
 });
+
+test("a current row draws like the current tab and keeps the plain cells of a row without tab marks", () => {
+  const { element, list } = setup();
+  const [plain] = rows(1);
+  list.render([plain!, { ...plain!, current: true }], -1);
+  const [first, second] = element.children as [Node, Node];
+  assert.equal(first.className.includes("desertfox-cmdline-item-current"), false);
+  assert.ok(second.className.includes("desertfox-cmdline-item-current"));
+  assert.ok(second.className.includes("desertfox-cmdline-item-here"));
+  assert.equal(second.children[0]!.className, "desertfox-cmdline-name");
+});

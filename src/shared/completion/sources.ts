@@ -54,6 +54,8 @@ export type Row = {
   boost?: number;
   // Set on a tab row only. The list draws the cells before the name from it.
   tab?: TabMarks;
+  // The row names what the line is about now, such as the container of the tab, and draws like the current tab.
+  current?: true;
   // Set on a workspace row only: the cells before the name, drawn like a tab row's.
   lead?: RowLead;
   // Set on a finder row only: the reference the `anything` command acts on, see `shared/anything_ref.ts`.
@@ -167,7 +169,7 @@ function flag_rows(command: Command, typed: Record<string, unknown>): Row[] {
   });
 }
 
-function value_rows(command: Command, param: ParamDef, sources: EnumSources): Row[] {
+function value_rows(command: Command, param: ParamDef, sources: EnumSources, current_container?: string): Row[] {
   const values = is_dynamic_values(param.values) ? (param.values.from === "containers" ? (sources.containers ?? []) : []) : (static_values(param) ?? []);
   const usage = usage_line(command);
   return values.map((value) => ({
@@ -178,6 +180,7 @@ function value_rows(command: Command, param: ParamDef, sources: EnumSources): Ro
     also_named: [],
     keywords: [],
     usage,
+    ...(is_dynamic_values(param.values) && param.values.from === "containers" && value === current_container ? { current: true as const } : {}),
   }));
 }
 
@@ -363,6 +366,7 @@ export function create_completer(
   theme_names: readonly string[] = [],
   ranked?: Pick<RankedClient, "read">,
   font_names: readonly string[] = [],
+  current_container?: string,
 ) {
   const all_commands = command_rows(commands, command_aliases, opened_from);
   // The last ranked list, which stays drawn while the next answer is on its way.
@@ -423,7 +427,7 @@ export function create_completer(
       const ranked = kind === "workspaces" || kind === "here_workspaces" || kind === "send_workspaces" ? rank_by_name(context.word, rows) : rank(context.word, rows);
       return { ...span, usage, rows: kind === "bookmarks" && context.word.trim() === "" ? ranked.slice(0, RECENT_BOOKMARKS) : ranked, listing: true };
     }
-    const rows = param ? value_rows(context.command, param, sources) : [];
+    const rows = param ? value_rows(context.command, param, sources, current_container) : [];
     return { ...span, usage, rows: rank(context.word, rows), listing: rows.length > 0 };
   };
 }

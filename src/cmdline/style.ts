@@ -53,7 +53,9 @@ export const CMDLINE_STYLE = `
       .desertfox-cmdline-lead-num { flex: 0 0 2ch; text-align: right; color: var(--desertfox-fg-muted); }
       .desertfox-cmdline-flag { flex: 0 0 12px; height: 12px; margin-left: 2px; background: currentColor; mask: var(--desertfox-flag-mask) center / contain no-repeat; -webkit-mask: var(--desertfox-flag-mask) center / contain no-repeat; }
       .desertfox-cmdline-tab-mark:not(.desertfox-cmdline-flag) { flex: 0 0 12px; margin-left: 2px; }
-      .desertfox-cmdline-flag-current { color: var(--desertfox-accent, #e0a458); --desertfox-flag-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M4 2l9 6-9 6z'/></svg>"); }
+      .desertfox-cmdline-item-here .desertfox-cmdline-name::before { content: ""; display: inline-block; width: 1.25ch; height: 1.25ch; margin-right: .75ch; vertical-align: -.1ch; background: var(--desertfox-accent, #e0a458); mask: var(--desertfox-flag-mask) center / contain no-repeat; }
+      .desertfox-cmdline-flag-current { color: var(--desertfox-accent, #e0a458); }
+      .desertfox-cmdline-flag-current, .desertfox-cmdline-item-here { --desertfox-flag-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M4 2l9 6-9 6z'/></svg>"); }
       .desertfox-cmdline-flag-last { --desertfox-flag-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M13 3v5H4M7 4.5L3.5 8 7 11.5' fill='none' stroke='black' stroke-width='1.6'/></svg>"); }
       .desertfox-cmdline-item-current:not(.desertfox-cmdline-selected) .desertfox-cmdline-name { color: var(--desertfox-accent, #e0a458); }
       .desertfox-cmdline-flag-pinned { --desertfox-flag-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M5 1h6v1.5l-1 1V7l2.5 2.5V11H8.8v4L8 16l-.8-1v-4H3.5V9.5L6 7V3.5l-1-1z'/></svg>"); }

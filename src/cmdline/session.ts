@@ -69,7 +69,7 @@ export function create_session(deps: SessionDeps) {
   // After a close, the tab the highlight moves to once the closed rows are gone from the list.
   let cursor_after_close: number | undefined;
   // The container prompt, open over a tab list. It keeps what the list held, so Esc brings it back, and the tab that `<A-c>` found highlighted.
-  let picking: { back: { text: string; caret: number }; highlighted_tab: number | undefined; marked: boolean } | undefined;
+  let picking: { back: { text: string; caret: number }; highlighted_tab: number | undefined; marked: boolean; shared_store_id: string | undefined } | undefined;
   // The text and caret the list was ranked for. While a row is previewed, `text` differs from it.
   let saved: { text: string; caret: number } | undefined;
 
@@ -89,7 +89,7 @@ export function create_session(deps: SessionDeps) {
       : deps.complete?.(at_text, at_caret);
   // Each row carries its store id, because names can repeat.
   const container_rows = (): Row[] =>
-    (deps.containers ?? []).map((container) => ({ name: container.name, insert: container.name, description: "", args: "", also_named: [], keywords: [], usage: `reopen in ${container.name}`, cookie_store_id: container.cookie_store_id }));
+    (deps.containers ?? []).map((container) => ({ name: container.name, insert: container.name, description: "", args: "", also_named: [], keywords: [], usage: `reopen in ${container.name}`, cookie_store_id: container.cookie_store_id, ...(picking?.shared_store_id === container.cookie_store_id ? { current: true as const } : {}) }));
 
   const rows = () => (completion && list_shown ? completion.rows : NO_ROWS);
 
@@ -261,12 +261,18 @@ export function create_session(deps: SessionDeps) {
     return kept === undefined ? undefined : rows()[kept]!.tab!.id;
   };
 
+  // The container that every tab the picker will move already uses, else none.
+  const shared_store_id_of = (tabs: readonly TabMarks[]): string | undefined => {
+    const store_ids = new Set(tabs.map((tab) => deps.tabs?.()?.find((item) => item.id === tab.id)?.cookie_store_id));
+    return store_ids.size === 1 ? [...store_ids][0] : undefined;
+  };
+
   const open_container_prompt = (): Effect => {
     if (!deps.containers?.length) {
       message = "this line has no containers";
       return { kind: "render" };
     }
-    picking = { back: saved ?? { text, caret }, highlighted_tab: rows()[highlighted()]?.tab?.id, marked: selection.size > 0 };
+    picking = { back: saved ?? { text, caret }, highlighted_tab: rows()[highlighted()]?.tab?.id, marked: selection.size > 0, shared_store_id: shared_store_id_of(acted_tabs()) };
     fresh = false;
     replace_text("");
     caret = 0;

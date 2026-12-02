@@ -283,3 +283,11 @@ test("a line of another add-on's page is known by its frame until the next line 
   await service.forget_opener(7);
   assert.equal(await service.opened_on_addon_page(7, LINE_FRAME + 3), false, "the tab closed");
 });
+
+test("the opened answer names the store id of the tab the line opened over, and a private line has none", async () => {
+  const { service } = make();
+  const opened = await service.open(await service.issue_ticket(7), 7, LINE_FRAME, 10, { cookieStoreId: "firefox-container-2" });
+  assert.equal(opened?.current_cookie_store_id, "firefox-container-2");
+  const private_opened = await service.open(await service.issue_ticket(7), 7, LINE_FRAME, 10, { cookieStoreId: "firefox-private" }, true);
+  assert.equal("current_cookie_store_id" in private_opened!, false);
+});

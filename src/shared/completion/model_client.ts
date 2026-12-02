@@ -32,6 +32,7 @@ export function create_model_client(deps: ModelClientDeps) {
       url: row.url,
       ...(row.favicon_url ? { favicon: row.favicon_url } : {}),
       ...(row.container_color || row.container_icon ? { container: { color: row.container_color, icon: row.container_icon } } : {}),
+      ...(row.container ? { cookie_store_id: row.container } : {}),
       ...(row.active && in_line_window ? { active: true as const } : {}),
       ...(row.previous && !row.active && in_line_window ? { alternate: true as const } : {}),
       ...(row.pinned ? { pinned: true as const } : {}),

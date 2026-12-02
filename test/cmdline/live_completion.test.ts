@@ -1350,3 +1350,35 @@ test("the name of a new workspace lists no workspace, and Enter takes the typed 
     assert.deepEqual([effect.kind, effect.invocation.args.workspace ?? ""], ["submit", name]);
   }
 });
+
+const current_names = (session: Session) => session.get_rows().filter((row) => row.current).map((row) => (row as unknown as { cookie_store_id: string }).cookie_store_id);
+const in_store = (store_ids: string[]): TabItem[] => TABS.map((tab, index) => ({ ...tab, cookie_store_id: store_ids[index % store_ids.length]! }));
+
+test("the container prompt marks the container the highlighted tab already uses, by store id", async () => {
+  const { session } = await listed(in_store(["firefox-container-3"]));
+  session.run("cmdline.next_completion", undefined);
+  reopen_key(session);
+  assert.deepEqual(current_names(session), ["firefox-container-3"]);
+});
+
+test("the container prompt marks the container every marked tab uses, and nothing for mixed containers", async () => {
+  const same = await listed(in_store(["firefox-container-2"]));
+  same.session.run("cmdline.next_completion", undefined);
+  select_key(same.session);
+  select_key(same.session);
+  reopen_key(same.session);
+  assert.deepEqual(current_names(same.session), ["firefox-container-2"]);
+  const mixed = await listed(in_store(["firefox-container-1", "firefox-container-2"]));
+  mixed.session.run("cmdline.next_completion", undefined);
+  select_key(mixed.session);
+  select_key(mixed.session);
+  reopen_key(mixed.session);
+  assert.deepEqual(current_names(mixed.session), []);
+});
+
+test("the container prompt marks nothing when the tab list carries no store ids", async () => {
+  const { session } = await listed();
+  session.run("cmdline.next_completion", undefined);
+  reopen_key(session);
+  assert.deepEqual(current_names(session), []);
+});

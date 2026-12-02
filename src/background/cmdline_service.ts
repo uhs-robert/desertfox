@@ -85,7 +85,7 @@ export function create_cmdline_service(deps: CmdlineServiceDeps) {
       if ((await deps.tickets.get(key))[key] === frame_id) await deps.tickets.remove(key);
     },
     // Used up on the first try, so a frame reloaded with an old ticket gets nothing either.
-    open: async (ticket: unknown, tab_id: number | undefined, frame_id: number | undefined, window_id: number | undefined, tab: { url?: string | undefined; index?: number | undefined } = {}, incognito = false, mode: unknown = "normal"): Promise<CmdlineOpened | undefined> => {
+    open: async (ticket: unknown, tab_id: number | undefined, frame_id: number | undefined, window_id: number | undefined, tab: { url?: string | undefined; index?: number | undefined; cookieStoreId?: string | undefined } = {}, incognito = false, mode: unknown = "normal"): Promise<CmdlineOpened | undefined> => {
       if (typeof ticket !== "string" || tab_id === undefined || frame_id === undefined || window_id === undefined) return undefined;
       const redeemed = (redemptions.get(ticket) ?? Promise.resolve()).then(() => redeem(ticket));
       const settled = keep_chain(redeemed);
@@ -103,7 +103,7 @@ export function create_cmdline_service(deps: CmdlineServiceDeps) {
       const status = { url: tab.url ?? "", tab_index: tab.index ?? 0, tab_count: await deps.tab_count(window_id) };
       // The mode comes from the page, so only a known mode names a tree.
       const keys = await deps.key_text(MODES.includes(mode as Mode) ? (mode as Mode) : "normal");
-      return { history: await read(), sources: await deps.sources(), container_stores: incognito ? [] : await deps.container_stores(), window_id, status, keys, ...(await deps.page_config()) };
+      return { history: await read(), sources: await deps.sources(), container_stores: incognito ? [] : await deps.container_stores(), ...(!incognito && tab.cookieStoreId ? { current_cookie_store_id: tab.cookieStoreId } : {}), window_id, status, keys, ...(await deps.page_config()) };
     },
     // Whether this frame of the tab redeemed the tab's latest ticket, and the tab has not closed or navigated since.
     is_opener: async (tab_id: number | undefined, frame_id: number | undefined): Promise<boolean> => {

@@ -8,7 +8,7 @@ import { effective_settings } from "../shared/config.ts";
 import { ADDON_PANEL_KEYS } from "../shared/key_sets.ts";
 import { relay_plan } from "../shared/relay.ts";
 import { registry } from "../shared/registry/builtin.ts";
-import { bundle_loader, container_names, image_deps, read_disabled, send_to_tab } from "./browser_deps.ts";
+import { bundle_loader, container_names, container_stores, image_deps, read_disabled, send_to_tab } from "./browser_deps.ts";
 import { capture_picked_in_browser, is_picked_capture } from "./capture_browser.ts";
 import { run_image_action } from "./image_actions.ts";
 import { hint_selectors_reply, join_mode, media_quality_reply, read_keymap_reply, rule_addresses_of, sender_at } from "./page_keymap.ts";
@@ -217,6 +217,7 @@ export const content_handlers = (deps: ContentDeps) => {
             quickmarks: () => browser_quickmark_store.table(config.quickmarks, tab?.incognito === true),
             macros: () => browser_register_store.macro_items(tab?.incognito === true),
             workspaces: () => browser_workspaces.rows(tab?.incognito === true ? undefined : tab?.windowId),
+            current_container: async () => (await container_stores()).find((store) => store.cookie_store_id === tab?.cookieStoreId)?.name,
           }),
         );
       },

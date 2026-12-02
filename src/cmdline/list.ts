@@ -11,6 +11,8 @@ const MAX_NAME_COLUMNS = 28;
 const MAX_HEADING_COLUMNS = 100;
 // How far each level below the shallowest one moves a heading name in.
 const INDENT_COLUMNS = 1.2;
+// The triangle before the name of a current row takes this much of the name column (style.ts).
+const MARK_COLUMNS = 2;
 
 // Moves the window the least that keeps the selected row inside it.
 export function window_top(top: number, selected: number, count: number): number {
@@ -137,7 +139,7 @@ export function create_list(element: HTMLElement, keys_of: (id: string) => strin
     drawn_loading = loading;
     drawn_marked = marked;
     const visible = rows.slice(top, top + MAX_ROWS);
-    const name_columns = visible.map((row) => row.name.length + (row.indent ?? 0) * INDENT_COLUMNS);
+    const name_columns = visible.map((row) => row.name.length + (row.indent ?? 0) * INDENT_COLUMNS + (row.current ? MARK_COLUMNS : 0));
     const name_cap = visible.some((row) => row.indent !== undefined) ? MAX_HEADING_COLUMNS : MAX_NAME_COLUMNS;
     element.style.setProperty("--desertfox-name-width", `${Math.min(name_cap, Math.max(...name_columns, 0))}ch`);
     const keys = visible.map((row) => (row.id === undefined ? "" : keys_of(row.id)));
@@ -147,7 +149,7 @@ export function create_list(element: HTMLElement, keys_of: (id: string) => strin
     images.start_draw();
     element.replaceChildren(
       ...visible.map((row, offset) => {
-        const item = cell(`item${top + offset === selected ? " desertfox-cmdline-selected" : ""}${row.unavailable || row.muted ? " desertfox-cmdline-unavailable" : ""}${(row.tab ?? row.lead)?.status === "%" ? " desertfox-cmdline-item-current" : ""}${row.tab?.flags.includes("discarded") ? " desertfox-cmdline-item-discarded" : ""}${row.tab && marked.has(row.tab.id) ? " desertfox-cmdline-item-marked" : ""}`);
+        const item = cell(`item${top + offset === selected ? " desertfox-cmdline-selected" : ""}${row.unavailable || row.muted ? " desertfox-cmdline-unavailable" : ""}${(row.tab ?? row.lead)?.status === "%" || row.current ? " desertfox-cmdline-item-current" : ""}${row.current ? " desertfox-cmdline-item-here" : ""}${row.tab?.flags.includes("discarded") ? " desertfox-cmdline-item-discarded" : ""}${row.tab && marked.has(row.tab.id) ? " desertfox-cmdline-item-marked" : ""}`);
         // The absolute index, because a click picks by it and the window may be scrolled.
         item.dataset.index = String(top + offset);
         const args = cell("args");
