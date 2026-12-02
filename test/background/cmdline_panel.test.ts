@@ -21,6 +21,7 @@ function make(options: { answers?: (Answer | Promise<Answer>)[]; tabs?: PanelTab
   // What reached the frame of a surface, in order.
   const pushed: unknown[] = [];
   const lines: unknown[] = [];
+  const line_tabs: PanelTab[] = [];
   const tabs = options.tabs ?? [LOCKED_TAB];
   // Each call takes the next answer. A test can hold one back to overlap two opens.
   const answers = options.answers ?? [];
@@ -35,13 +36,13 @@ function make(options: { answers?: (Answer | Promise<Answer>)[]; tabs?: PanelTab
     is_other_addon_page: (address) => is_other_addon_page(address, "moz-extension://me/"),
     get_tab: async (tab_id) => tabs.find((tab) => tab.tab_id === tab_id),
     call: async (kind, args) => (calls.push([kind, args]), answers.shift() ?? opened_with(KEY)),
-    open_line: async (tab, frame_id, mode) => (lines.push([tab.tab_id, frame_id, mode]), { history: ["tab.next"], window_id: tab.window_id } as unknown as CmdlineOpened),
+    open_line: async (tab, frame_id, mode) => (line_tabs.push(tab), lines.push([tab.tab_id, frame_id, mode]), { history: ["tab.next"], window_id: tab.window_id } as unknown as CmdlineOpened),
     push: async (frame_id, id, args) => {
       pushed.push([frame_id, id, args]);
       if (options.push_fails) throw new Error("the page went away");
     },
   };
-  return { panel: create_cmdline_panel(deps), store, calls, lines, tabs, pushed };
+  return { panel: create_cmdline_panel(deps), store, calls, lines, line_tabs, tabs, pushed };
 }
 
 test("open asks the module with the tab id only, then records the panel at its page's address with the keys typed meanwhile", async () => {
@@ -345,4 +346,11 @@ test("the typed text of a surface's `:` line never reaches the panel as a find s
   assert.equal(await made.panel.line_step(PANEL, "cmdline.find_text", { text: "x" }), false);
   assert.equal(await made.panel.line_step(PANEL, "cmdline.find_end", { keep: true }), false);
   assert.deepEqual(made.pushed, []);
+});
+
+test("the line of a locked page opens with the store id of its tab, which marks the current container", async () => {
+  const { panel, line_tabs } = make({ tabs: [{ ...LOCKED_TAB, cookieStoreId: "firefox-container-2" }] });
+  assert.equal(await panel.open(7, ""), true);
+  await panel.opened({ id: ID, url: PANEL.url });
+  assert.equal(line_tabs[0]?.cookieStoreId, "firefox-container-2");
 });

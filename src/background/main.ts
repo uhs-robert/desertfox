@@ -164,7 +164,7 @@ const cmdline_panel = create_cmdline_panel({
   is_other_addon_page: in_browser_is_other_addon_page,
   get_tab: async (tab_id) => {
     const tab = await ignore_refusal(browser.tabs.get(tab_id));
-    return tab?.id === undefined || tab.windowId === undefined ? undefined : { tab_id: tab.id, window_id: tab.windowId, incognito: tab.incognito, url: tab.url, index: tab.index };
+    return tab?.id === undefined || tab.windowId === undefined ? undefined : { tab_id: tab.id, window_id: tab.windowId, incognito: tab.incognito, url: tab.url, index: tab.index, cookieStoreId: tab.cookieStoreId };
   },
   call: (kind, args) => browser_module_call.call(kind, args),
   open_line: async (tab, frame_id, mode) => {
