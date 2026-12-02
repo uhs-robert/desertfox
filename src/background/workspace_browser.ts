@@ -4,6 +4,7 @@
 import { RuntimeRefusal } from "../shared/command.ts";
 import { WORKSPACE_MOVING_STORAGE_KEY, WORKSPACE_SEEN_STORAGE_KEY, WORKSPACES_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import { ignore_refusal, refused_as, warn_and_go } from "../shared/swallow.ts";
+import { best_match } from "../shared/score.ts";
 import { listed_favicon } from "../shared/completion/tab_rows.ts";
 import type { SessionItem } from "../shared/messages/content.ts";
 import { session_age } from "./session_store.ts";
@@ -1055,9 +1056,12 @@ export function create_workspaces(deps: WorkspaceDeps) {
       return "sent" in in_turn ? in_turn.sent : in_windows([window_id, in_turn.to], in_turn.send_away);
     },
 
-    // The picker's rule: a name that equals a workspace of this window (ignoring case) switches to it, and any other text, a partial match too, starts a workspace of that name.
-    open: async (ctx_window_id: number | undefined, name: string): Promise<Created | undefined> => {
+    // The picker's rule, the same as the tab picker's: the best match for the typed text (a name or a number) is shown, an equal top score is refused, and text that matches nothing starts a workspace of that name.
+    open: async (ctx_window_id: number | undefined, typed: string): Promise<Created | undefined> => {
       const window_id = await ready_window(ctx_window_id);
+      const match = best_match(typed, await rows_now(window_id), (row) => ({ name: row.name, also_named: [String(row.num)] }));
+      if (match.found === "tie") throw new RuntimeRefusal(`"${typed}" matches workspaces "${match.first.name}" and "${match.second.name}" equally, use a number`);
+      const name = match.found === "one" ? match.item.name : typed;
       const entry = find_by_name(await read_entries(), name);
       const place = entry && (await locate(entry.id, window_id));
       if (place && place.window_id !== window_id) return bring(window_id, name);

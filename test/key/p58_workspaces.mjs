@@ -135,11 +135,20 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await settle_focus();
   });
 
-  await run_case("ww with a partial match still listed starts a workspace of the typed name", async () => {
+  await run_case("ww with a partial match shows the best match, and wn starts a workspace of that partial name", async () => {
     await settle_focus();
     await press_keys("ww");
     await wait_cmdline((line) => line.open && line.value.startsWith("workspace.open"), "the picker to open");
     await type_in_line("wor", { until: (line) => line.row_texts.length === 1 && line.row_texts[0].includes("work"), what: "the list to narrow to work" });
+    await press_keys("-k", "Return");
+    await poll_until("the window to show work, with no workspace wor", async () => {
+      const now = await read_window();
+      return now.active === now.ids.work && !now.names.includes("wor");
+    });
+    await settle_focus();
+    await press_keys("wn");
+    await wait_cmdline((line) => line.open && line.ready && line.value === "workspace.new ", "the name prompt to open");
+    await type_in_line("wor");
     await press_keys("-k", "Return");
     await poll_until("the workspace wor", async () => {
       const now = await read_window();

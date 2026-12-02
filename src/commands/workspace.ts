@@ -137,8 +137,8 @@ define("workspace.rename", {
 
 define("workspace.open", {
   label: "Open workspace",
-  intent: "Show a workspace by exact name, or start one. A partial name starts a new one. A workspace of another window moves here, or is refused when that window shows it, as with workspace.switch.",
-  params: [{ ...NEW_NAME, values: { from: "workspaces" }, description: "Switch to, or start, the workspace of this name." }],
+  intent: "Show the best matching workspace, by name or number. Like tab.switch, it refuses two equal best matches. Text that matches no workspace starts one of that name, and workspace.new starts one whose name only partly matches another. A workspace of another window moves here, or is refused when that window shows it, as with workspace.switch.",
+  params: [{ ...NEW_NAME, values: { from: "workspaces" }, description: "Switch to the best match, or start one of this name." }],
   bridge: false,
   runs_in: "background",
   run: async (ctx, args) => tell_where_tabs_went(ctx.window_id, (await browser_workspaces.open(ctx.window_id, normalize_session_name(args.name)))?.first),
