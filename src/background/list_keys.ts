@@ -147,8 +147,8 @@ export async function list_keys(
   return workspaces ? with_workspace_names(with_macros, shown, request.prefix, workspaces) : with_macros;
 }
 
-// What the `w` panel says of a workspace: its name, its tab count and a sound mark, and in words when another window shows it.
-const workspace_text = ({ name, count, sound, muted }: WorkspaceRow) => `${name} (${count}${sound ? ", sound" : ""})${muted ? " shown in another window" : ""}`;
+// What the `w` panel says of a workspace: its name, its tab count and a sound mark, and in words when this window or another one shows it.
+const workspace_text = ({ name, count, sound, current, muted }: WorkspaceRow) => `${name} (${count}${sound ? ", sound" : ""})${current ? " (current)" : ""}${muted ? " shown in another window" : ""}`;
 
 // The number rows of a workspace group read their workspace's text once the window has workspaces, and a number with no workspace has no row.
 // More workspaces than number keys exist when numbers above 9 are held, and the `ww` row says so. The rows are found by their command, so the panel follows a rebound prefix.
@@ -172,7 +172,7 @@ async function with_workspace_names(panel: WhichKeyPanel, root: TreeBranch | und
     const slot = slot_of.get(row.keys);
     if (slot === undefined) return [open_keys.has(row.keys) && beyond_keys > 0 ? { ...row, command: `${row.command} (and ${beyond_keys} more by name)` } : row];
     const found = named.find((candidate) => candidate.num === slot);
-    return found ? [{ ...row, command: workspace_text(found), description: "", ...(found.muted && { muted: true as const }) }] : [];
+    return found ? [{ ...row, command: workspace_text(found), description: "", ...(found.muted && { muted: true as const }), ...(found.current && { current: true as const }) }] : [];
   });
   return { ...panel, rows };
 }

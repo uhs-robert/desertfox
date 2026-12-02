@@ -104,7 +104,7 @@ export function picker_item(row: WorkspaceRow, now: number): SessionItem {
     ...(last_title ? [`last "${cut(last_title, TITLE_COLUMNS)}"`] : []),
     ...(last_used === undefined ? [] : [session_age(last_used, now)]),
   ];
-  return { name: row.name, description: parts.join(", "), tag: `#${row.num}`, lead: { num: row.num, ...(row.sound && { sound: true as const }), ...(row.detail?.last_favicon && { favicon: row.detail.last_favicon }) }, ...(row.muted && { muted: true as const }) };
+  return { name: row.name, description: parts.join(", "), tag: `#${row.num}`, lead: { num: row.num, ...(row.current && { current: true as const }), ...(row.sound && { sound: true as const }), ...(row.detail?.last_favicon && { favicon: row.detail.last_favicon }) }, ...(row.muted && { muted: true as const }) };
 }
 
 export function create_workspaces(deps: WorkspaceDeps) {
@@ -763,8 +763,9 @@ export function create_workspaces(deps: WorkspaceDeps) {
       .map((entry) => {
         const tabs = windows.flatMap(({ tabs: of_window, facts }) => of_window.filter((tab) => tab.workspace === entry.id).map((tab) => ({ tab, audible: facts.get(tab.id)?.audible === true, title: facts.get(tab.id)?.title, favicon: facts.get(tab.id)?.favicon })));
         const here = windows.some(({ window_id, shown, tabs: of_window }) => window_id === asker_window && (shown === entry.id || of_window.some((tab) => tab.workspace === entry.id)));
+        const current = windows.some(({ window_id, shown }) => window_id === asker_window && shown === entry.id);
         const shown_elsewhere = windows.some(({ window_id, shown }) => window_id !== asker_window && shown === entry.id);
-        const row = { id: entry.id, num: entry.num!, name: entry.name, count: tabs.length, sound: tabs.some(({ audible }) => audible), here, muted: !here && shown_elsewhere };
+        const row = { id: entry.id, num: entry.num!, name: entry.name, count: tabs.length, sound: tabs.some(({ audible }) => audible), here, current, muted: !here && shown_elsewhere };
         if (!detail) return row;
         const last = tabs.reduce<(typeof tabs)[number] | undefined>((best, each) => (best === undefined || each.tab.last_accessed > best.tab.last_accessed ? each : best), undefined);
         const group_ids = [...new Set(tabs.map(({ tab }) => tab.group_id).filter((group_id) => group_id !== -1))];

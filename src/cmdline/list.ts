@@ -96,7 +96,7 @@ function image_cell(class_name: string, url: string, images: Images, on_error: (
 
 function status_cell(marks: Pick<TabMarks, "status" | "flags">): HTMLElement {
   const status = cell("tab-status");
-  status.append(cell("tab-mark", marks.status), ...marks.flags.map((flag) => cell(`flag desertfox-cmdline-flag-${flag}`)));
+  status.append(cell(`tab-mark${marks.status ? ` desertfox-cmdline-flag desertfox-cmdline-flag-${marks.status === "%" ? "current" : "last"}` : ""}`), ...marks.flags.map((flag) => cell(`flag desertfox-cmdline-flag-${flag}`)));
   return status;
 }
 
@@ -147,7 +147,7 @@ export function create_list(element: HTMLElement, keys_of: (id: string) => strin
     images.start_draw();
     element.replaceChildren(
       ...visible.map((row, offset) => {
-        const item = cell(`item${top + offset === selected ? " desertfox-cmdline-selected" : ""}${row.unavailable || row.muted ? " desertfox-cmdline-unavailable" : ""}${row.tab?.flags.includes("discarded") ? " desertfox-cmdline-item-discarded" : ""}${row.tab && marked.has(row.tab.id) ? " desertfox-cmdline-item-marked" : ""}`);
+        const item = cell(`item${top + offset === selected ? " desertfox-cmdline-selected" : ""}${row.unavailable || row.muted ? " desertfox-cmdline-unavailable" : ""}${(row.tab ?? row.lead)?.status === "%" ? " desertfox-cmdline-item-current" : ""}${row.tab?.flags.includes("discarded") ? " desertfox-cmdline-item-discarded" : ""}${row.tab && marked.has(row.tab.id) ? " desertfox-cmdline-item-marked" : ""}`);
         // The absolute index, because a click picks by it and the window may be scrolled.
         item.dataset.index = String(top + offset);
         const args = cell("args");

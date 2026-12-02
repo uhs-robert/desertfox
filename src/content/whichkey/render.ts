@@ -13,7 +13,7 @@ export function render_panel(doc: Document, { rows, border, repeat }: Pick<Which
   list.style.gridTemplateColumns = `repeat(${columns}, auto)`;
   list.append(
     ...rows.map((row) => {
-      const line = element("div", row.more ? "row group" : row.muted ? "row muted" : "row");
+      const line = element("div", row.more ? "row group" : row.muted ? "row muted" : row.current ? "row current" : "row");
       line.title = row.description;
       line.append(element("span", "key", row.keys), element("span", "arrow", "➜"), element("span", "label", row.command));
       return line;

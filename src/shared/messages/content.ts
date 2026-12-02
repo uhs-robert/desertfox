@@ -92,6 +92,8 @@ export type WhichKeyRow = {
   more: boolean;
   // A key that cannot act in this window, so the panel draws it dim. The label says why in words too.
   muted?: true;
+  // The workspace this window shows. The panel draws it in the accent color and the key still does nothing.
+  current?: true;
   // The guarded leaf of a key with `when_focus` or `when_present`. The background has no page, so the which-key bundle runs `leaf_for_page` on it to hide the row or relabel it.
   chain?: TreeLeaf;
 };
@@ -261,7 +263,7 @@ export type HeadingItem = { level: number; text: string };
 // A saved tab session: its name and the text of the description column (tab count and age), which the background writes.
 // A workspace row also fills the args and tag cells, and `muted` marks a row the line cannot pick (dim, and the cursor skips it).
 // `lead` makes the row draw the cells a tab row has before its name: the sound icon, the favicon and the number. A row without it draws none.
-export type SessionLead = { num: number; sound?: true; favicon?: string };
+export type SessionLead = { num: number; current?: true; sound?: true; favicon?: string };
 export type SessionItem = { name: string; description: string; args?: string; tag?: string; muted?: true; lead?: SessionLead };
 
 // A register that holds something: its name and a short preview of the value.

@@ -3184,15 +3184,23 @@ test("a picker row says what the workspace holds: count, sound, group names with
 });
 
 test("a long last title is cut without splitting a surrogate pair, and a row of one tab says tab", () => {
-  const item = (last_title: string) => picker_item({ id: "x", num: 1, name: "x", count: 1, sound: false, here: true, muted: false, detail: { groups: [], last_title, last_used: undefined } }, 0);
+  const item = (last_title: string) => picker_item({ id: "x", num: 1, name: "x", count: 1, sound: false, here: true, current: false, muted: false, detail: { groups: [], last_title, last_used: undefined } }, 0);
   assert.equal(item("t".repeat(80)).description, `1 tab, last "${"t".repeat(39)}…"`);
   assert.doesNotMatch(item(`${"t".repeat(38)}\u{1F600}${"t".repeat(5)}`).description, /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
 });
 
 test("a picker row leads with the number, the sound flag and the last tab's favicon", () => {
-  const row = { id: "x", num: 3, name: "x", count: 1, here: true, muted: false, detail: { groups: [], last_title: "t", last_used: undefined, last_favicon: "data:image/png;base64,AA" } };
+  const row = { id: "x", num: 3, name: "x", count: 1, here: true, current: false, muted: false, detail: { groups: [], last_title: "t", last_used: undefined, last_favicon: "data:image/png;base64,AA" } };
   assert.deepEqual(picker_item({ ...row, sound: true }, 0).lead, { num: 3, sound: true, favicon: "data:image/png;base64,AA" });
   assert.deepEqual(picker_item({ ...row, sound: false, detail: { groups: [], last_title: "t", last_used: undefined } }, 0).lead, { num: 3 });
+  assert.deepEqual(picker_item({ ...row, sound: false, current: true }, 0).lead, { num: 3, current: true, favicon: "data:image/png;base64,AA" });
+});
+
+test("the row of the workspace this window shows is current, and one another window shows is not", async () => {
+  const { workspaces } = await picker_windows();
+  const names = async (asker: number) => (await workspaces.listing(asker)).filter((item) => item.lead?.current).map((item) => item.name);
+  assert.deepEqual(await names(1), ["a"]);
+  assert.deepEqual(await names(2), ["b"]);
 });
 
 test("a picker row takes the favicon of the most recently used tab, and a favicon that is no data: image is dropped", async () => {

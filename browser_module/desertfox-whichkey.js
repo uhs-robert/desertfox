@@ -15,7 +15,6 @@
   position: fixed; right: 16px; bottom: calc(44px * var(--desertfox-font-scale, 1)); max-width: calc(100vw - 32px);
   font: var(--desertfox-font, calc(14px * var(--desertfox-font-scale, 1)) var(--desertfox-font-family, system-ui, sans-serif));
 }
-/* The status bar replaces the mode badge, so the panel needs no room for it. */
 .desertfox-whichkey.bar { bottom: 16px; }
 .frame { background: var(--border); padding: 1px; }
 .body { box-sizing: border-box; background: var(--bg); color: var(--fg); padding: 14px 14px 8px; overflow: auto; max-height: calc(100vh - 98px * var(--desertfox-font-scale, 1)); }
@@ -28,6 +27,7 @@
 .rows { display: grid; column-gap: 24px; }
 .row { display: flex; height: calc(22px * var(--desertfox-font-scale, 1)); line-height: calc(22px * var(--desertfox-font-scale, 1)); white-space: nowrap; overflow: hidden; }
 .muted { opacity: .5; }
+.current .key, .current .label { color: var(--desertfox-accent, #e0a458); }
 .key { color: var(--secondary); min-width: 3ch; }
 .arrow { color: var(--dim); padding-right: 8px; }
 .label { overflow: hidden; text-overflow: ellipsis; }
@@ -62,7 +62,7 @@
     list.style.gridTemplateColumns = `repeat(${columns}, auto)`;
     list.append(
       ...rows.map((row) => {
-        const line = element("div", row.more ? "row group" : row.muted ? "row muted" : "row");
+        const line = element("div", row.more ? "row group" : row.muted ? "row muted" : row.current ? "row current" : "row");
         line.title = row.description;
         line.append(element("span", "key", row.keys), element("span", "arrow", "➜"), element("span", "label", row.command));
         return line;
