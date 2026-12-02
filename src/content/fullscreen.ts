@@ -1,6 +1,6 @@
-// Fullscreen for the media key `F`. A site player has its own fullscreen button, and clicking it gives the layout the site made for fullscreen. Without one, the player box goes fullscreen (`find_player`). A second request that steps inward fails: Firefox 160 spends the key press's activation on the first request, even in the same task.
+// Fullscreen for the media key `F` and the hint action `fullscreen`. A site player has its own fullscreen button, and clicking it gives the layout the site made for fullscreen. Without one, the player box goes fullscreen (`find_player`). A second request that steps inward fails: Firefox 160 spends the key press's activation on the first request, even in the same task.
 
-import { find_player } from "../player_box.ts";
+import { find_player } from "./player_box.ts";
 
 const ANSWER_WAIT_MS = 300;
 

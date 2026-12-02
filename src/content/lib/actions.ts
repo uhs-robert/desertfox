@@ -5,7 +5,8 @@ import { selector_of } from "./selector_of.ts";
 import { page_box } from "./page_box.ts";
 import type { PageBox } from "./page_box.ts";
 import type { FrameCue, MediaPin } from "../../shared/messages/content.ts";
-import { parent_across_shadow, player_box } from "../player_box.ts";
+import { parent_across_shadow } from "../player_box.ts";
+import { enter_fullscreen, leave_fullscreen } from "../fullscreen.ts";
 import { best_effort } from "../../shared/swallow.ts";
 import { center_of, dispatch_mouse_event } from "../pointer_events.ts";
 import type { Hoverable } from "../pointer_events.ts";
@@ -239,7 +240,7 @@ function act_on_media(action: "play_pause" | "mute" | "fullscreen", target: Targ
   }
   if (action === "play_pause") return media.paused ? refusal_as_outcome(media.play()) : media.pause();
   const doc = media.ownerDocument;
-  return refusal_as_outcome(doc.fullscreenElement ? doc.exitFullscreen() : player_box(media).requestFullscreen());
+  return refusal_as_outcome(doc.fullscreenElement ? leave_fullscreen() : enter_fullscreen(media));
 }
 
 // The pin is a weak reference, so a video the page drops is not held. `media.js` of this frame reads it, and the background learns which frame holds it. The mode is the caller's to start.

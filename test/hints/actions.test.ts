@@ -543,16 +543,77 @@ test("mute toggles muted and does not click", () => {
   assert.deepEqual(f.calls, []);
 });
 
-test("fullscreen leaves fullscreen when a document element is fullscreen, else shows the player box", () => {
-  const entered: string[] = [];
-  const box = { id: "box", requestFullscreen: () => { entered.push("box"); return Promise.resolve(); } };
-  const doc = { fullscreenElement: null as unknown, exitFullscreen: () => { entered.push("exit"); return Promise.resolve(); } };
-  const parent = { ...box, getBoundingClientRect: () => ({ width: 100, height: 40 }), parentElement: null, ownerDocument: { body: {}, documentElement: {} } };
-  const f = fixture("video", { ownerDocument: doc, parentElement: parent, getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 40 }) });
-  void f.run("fullscreen");
-  doc.fullscreenElement = parent;
-  void f.run("fullscreen");
-  assert.deepEqual(entered, ["box", "exit"]);
+// A tree of fake elements for `;F`. A click on a control puts the top element of its tree in fullscreen, as a site's handler does.
+type Node = { id: string; rect?: { width: number; height: number }; control?: boolean; children?: Node[] };
+
+function fullscreen_tree(root: Node, denied_with?: string) {
+  const requests: string[] = [];
+  const clicks: string[] = [];
+  const stack: unknown[] = [];
+  const doc: Record<string, unknown> = { addEventListener: () => undefined, removeEventListener: () => undefined, documentElement: { id: "root" }, get fullscreenElement() { return stack.at(-1) ?? null; }, exitFullscreen: async () => void stack.pop() };
+  const body: Record<string, unknown> = { id: "body", ownerDocument: doc, parentElement: null, parentNode: null, children: [] };
+  doc.body = body;
+  const nodes = new Map<string, Record<string, any>>();
+  const below = (list: Record<string, any>[]): Record<string, any>[] => list.flatMap((child) => [child, ...below(child.children)]);
+  const build = (spec: Node, parent: Record<string, unknown>): Record<string, any> => {
+    const element: Record<string, any> = {
+      id: spec.id,
+      localName: spec.control ? "button" : spec.id === "video" ? "video" : "div",
+      ownerDocument: doc,
+      parentElement: parent,
+      parentNode: parent,
+      children: [],
+      getRootNode: () => doc,
+      getBoundingClientRect: () => ({ ...(spec.rect ?? { width: 100, height: 100 }), left: 0, top: 0, right: spec.rect?.width ?? 100, bottom: spec.rect?.height ?? 100 }),
+      getAttribute: (name: string) => (name === "class" && spec.control ? "ytp-fullscreen-button" : null),
+      closest(): unknown { return spec.control ? element : null; },
+      contains(other: Record<string, any>) { for (let up: any = other; up; up = up.parentElement) if (up === element) return true; return false; },
+      querySelectorAll: (selector: string) => (selector === "video" ? below(element.children).filter((item) => item.localName === "video") : below(element.children)),
+      click() { clicks.push(spec.id); let top: any = element; while (top.parentElement !== body) top = top.parentElement; stack.push(top); },
+      async requestFullscreen() { if (denied_with) throw new Error(denied_with); requests.push(spec.id); stack.push(element); },
+    };
+    nodes.set(spec.id, element);
+    for (const child of spec.children ?? []) element.children.push(build(child, element));
+    return element;
+  };
+  (body.children as unknown[]).push(build(root, body));
+  Object.assign(globalThis, { document: doc });
+  const run = (id: string) => perform("fullscreen", nodes.get(id) as never, {} as never);
+  return { run, requests, clicks, stack };
+}
+const FULL_BUTTON: Node = { id: "full", control: true };
+const WIDE = { width: 942, height: 530 };
+
+test("fullscreen on a default YouTube player clicks the player's own button and requests nothing", async () => {
+  const page = fullscreen_tree({ id: "player", rect: WIDE, children: [{ id: "container", rect: { width: 942, height: 0 }, children: [{ id: "video", rect: WIDE }] }, { id: "bar", rect: { width: 942, height: 40 }, children: [FULL_BUTTON] }] });
+  assert.equal(await page.run("video"), undefined);
+  assert.deepEqual([page.clicks, page.requests], [["full"], []]);
+  assert.equal((page.stack.at(-1) as { id: string }).id, "player");
+});
+
+test("fullscreen on a theater mode YouTube player clicks the button although the video is narrower than the player", async () => {
+  const page = fullscreen_tree({ id: "player", rect: { width: 1366, height: 600 }, children: [{ id: "container", rect: { width: 912, height: 513 }, children: [{ id: "video", rect: { width: 912, height: 513 } }] }, { id: "bar", rect: { width: 1366, height: 40 }, children: [FULL_BUTTON] }] });
+  await page.run("video");
+  assert.deepEqual([page.clicks, page.requests], [["full"], []]);
+});
+
+test("fullscreen on a bare video with no player and no button requests the video itself", async () => {
+  const page = fullscreen_tree({ id: "video", rect: WIDE });
+  await page.run("video");
+  assert.deepEqual([page.clicks, page.requests], [[], ["video"]]);
+});
+
+test("fullscreen on a video with no site button requests the player box, not the page", async () => {
+  const page = fullscreen_tree({ id: "page", rect: { width: 1366, height: 900 }, children: [{ id: "box", rect: WIDE, children: [{ id: "video", rect: WIDE }] }] });
+  await page.run("video");
+  assert.deepEqual([page.clicks, page.requests], [[], ["box"]]);
+});
+
+test("fullscreen leaves every level when the document is fullscreen already", async () => {
+  const page = fullscreen_tree({ id: "player", rect: WIDE, children: [{ id: "video", rect: WIDE }] });
+  await page.run("video");
+  await page.run("video");
+  assert.deepEqual([page.requests, page.stack], [["player"], []]);
 });
 
 test("player_box climbs to the outermost ancestor of the same size and stops at a bigger one", () => {
@@ -590,9 +651,8 @@ test("a refused play() or requestFullscreen() comes back as a failed outcome wit
   const refused = () => Promise.reject(new Error("The play method is not allowed"));
   const play = fixture("video", { paused: true, play: refused });
   assert.deepEqual(await play.run("play_pause"), { ok: false, message: "The play method is not allowed" });
-  const doc = { fullscreenElement: null, exitFullscreen: refused };
-  const box = fixture("video", { ownerDocument: doc, parentElement: null, requestFullscreen: () => Promise.reject(new Error("Fullscreen request denied")), getBoundingClientRect: () => ({ left: 0, top: 0, width: 1, height: 1 }) });
-  assert.deepEqual(await box.run("fullscreen"), { ok: false, message: "Fullscreen request denied" });
+  const page = fullscreen_tree({ id: "video", rect: WIDE }, "Fullscreen request denied");
+  assert.deepEqual(await page.run("video"), { ok: false, message: "Fullscreen request denied" });
 });
 
 test("the media actions refuse an element that is not media and do nothing else", () => {
