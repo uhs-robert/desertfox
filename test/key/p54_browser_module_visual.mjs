@@ -858,10 +858,8 @@ export async function run_cases(context) {
       await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
       await in_selected_page(`(win) => { win.getSelection().collapse(win.document.getElementById("desertfox-words").firstChild.firstChild, ${offset}); return true; }`);
     };
-    // The next v waits for the bar to say NORMAL, so the extension no longer reads it as a key of the visual mode that ended.
     const leave = async () => {
       await end_mode();
-      await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 8000 });
       await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
     };
     await press_keys("v");

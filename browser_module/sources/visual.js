@@ -919,7 +919,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       const record = { win, browser, tab, mode, doc, top_doc, undo: [], typed: { count: 0, prefix: undefined, pending: undefined } };
       modes.set(win, record);
       // Another feature's mode of the window (the media mode) ends here, and a later one ends this.
-      core.enter_mode?.(win, MODE_OWNER, () => leave(win));
+      core.enter_mode?.(win, MODE_OWNER, () => leave(win), { holds_keys_of: browser });
       try {
         take_caret_pref(win);
         const end = () => leave(win);
