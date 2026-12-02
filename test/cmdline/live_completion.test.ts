@@ -671,7 +671,7 @@ const CHAPTERS = [
   { name: "Why layers?", description: "1:02:05" },
 ];
 
-test("chapters list in play order with their start time, and a pick puts its title in the line", async () => {
+test("chapters list in play order with their start time, and a pick puts its place and title in the line", async () => {
   const { session, asks, settle } = make();
   session.edit("chapter ");
   assert.deepEqual(asks.map((ask) => ask.kind), ["chapters"]);
@@ -683,7 +683,7 @@ test("chapters list in play order with their start time, and a pick puts its tit
   session.edit("chapter neur");
   assert.equal(session.get_rows()[0]!.name, "What are neurons?");
   tab_key(session);
-  assert.equal(session.get_text(), "chapter \"What are neurons?\" ");
+  assert.equal(session.get_text(), "chapter 2 \"What are neurons?\" ");
   assert.equal(asks.length, 1);
 });
 

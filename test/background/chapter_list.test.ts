@@ -12,9 +12,9 @@ test("the bundle loads first, then the tab answers with its chapters", async () 
   assert.deepEqual(chapters, [{ name: "Intro", description: "0:00" }, { name: "Deep dive", description: "1:02:05" }]);
 });
 
-test("a page that refuses the bundle, answers nothing or lists nothing gives one dim row that says so", async () => {
+test("a page that refuses the bundle (the load resolves not ok and the ask finds no receiver), answers nothing or lists nothing gives one dim row that says so", async () => {
   const none = [{ name: "This video has no chapters", description: "", muted: true }];
-  assert.deepEqual(await ask_chapters({ load_bundle: () => Promise.reject(new Error("refused")), ask: async () => [{ title: "x", start: 1 }] }, 1), none);
+  assert.deepEqual(await ask_chapters({ load_bundle: async () => ({ ok: false }), ask: () => Promise.reject(new Error("no receiver")) }, 1), none);
   assert.deepEqual(await ask_chapters({ load_bundle: async () => undefined, ask: async () => undefined }, 1), none);
   assert.deepEqual(await ask_chapters({ load_bundle: async () => undefined, ask: async () => [] }, 1), none);
 });
