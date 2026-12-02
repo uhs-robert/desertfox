@@ -7,21 +7,22 @@ import { join } from "node:path";
 
 export const areas = ["media", "keys", "hints"];
 
-// A site row in the shape of the shipped youtube row, on pages of this piece: `]` sends Ctrl+Right to the player box, and `/` leaves fullscreen only while the page is in it before it sends the key to the field. The shipped row matches www.youtube.com only.
+// A site row in the shape of the shipped youtube row, on pages of this piece: `]]` sends Ctrl+Right to the player box, `]s` opens the chapter list, and `/` leaves fullscreen only while the page is in it before it sends the key to the field. The shipped row matches www.youtube.com only.
 const player_key = (key, key_code, extra = "") => `page.send_key --key=${key} --key_code=${key_code} ${extra} --target=#player`;
 const SITE_ROW = [
   "",
   "[[site_rules]]",
   'site = "*://127.0.0.1/*?id=p29_row*"',
   "[site_rules.keymap.media]",
-  `"]" = "${player_key("ArrowRight", 39, "--ctrl")}"`,
+  `"]]" = "${player_key("ArrowRight", 39, "--ctrl")}"`,
+  '"]s" = \'cmdline.open --text="chapter "\'',
   `"/" = [ { run = ["media fullscreen", "${player_key("/", 191)}"], when_present = ":fullscreen" }, { run = "${player_key("/", 191)}" } ]`,
   "[site_rules.bind]",
   `"a/" = [ { run = ["media fullscreen", "${player_key("/", 191)}"], when_present = ":fullscreen" }, { run = "${player_key("/", 191)}" } ]`,
   "",
 ].join("\n");
 
-export async function run_cases({ config_copy, load_config_dir, setup, run_case, open_page, press_keys, wait_event, expect_absent, wait_cmdline, events, expect, in_active_tab, poll_until, in_background, hint_label_count, scroll_delta_by_press, scroll_of, wait_takes_keys }) {
+export async function run_cases({ close_cmdline, config_copy, load_config_dir, setup, run_case, open_page, press_keys, wait_event, expect_absent, wait_cmdline, events, expect, in_active_tab, poll_until, in_background, hint_label_count, scroll_delta_by_press, scroll_of, wait_takes_keys }) {
   await setup("load a config with a media-mode row that sends keys to the player", async () => {
     const dir = config_copy();
     appendFileSync(join(dir, "settings.toml"), SITE_ROW);
@@ -586,10 +587,48 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     const id = "p29_row_key";
     await open_media_page(id);
     await watch_player(id);
-    await press_keys("]");
+    await press_keys("]", "]");
     await poll_until("Ctrl+ArrowRight at the player", async () => (await player_keys()) === "ArrowRight+ctrl,");
     expect(!(await typing_has_focus()), "the chapter key moved the focus");
     await j_is_media(id, 0.95);
+  });
+
+  // The page stands in for YouTube's chapter panels: each chapter sits in two lists, as on the real page, and a row of another video is there too.
+  const add_chapter_rows = (id) =>
+    in_active_tab(`(() => {
+      const row = (video, start, title) => '<ytd-macro-markers-list-item-renderer><a href="/watch?v=' + video + (start ? '&t=' + start + 's' : '') + '"><div id="details">\\n ' + title + '\\n ' + title + '\\n 0:0' + start + '\\n</div></a></ytd-macro-markers-list-item-renderer>';
+      const list = [row("stale_video", 3, "Left over"), row("${id}", 0, "Opening"), row("${id}", 12, "Middle part"), row("${id}", 20, "Closing")].join("");
+      history.replaceState(null, "", location.search + "&v=${id}");
+      document.body.insertAdjacentHTML("beforeend", list + list);
+      return 0;
+    })()`);
+
+  await run_case("a row's ]s lists the chapters of the video, and a pick seeks the video to it", async () => {
+    const id = "p29_row_chapters";
+    await open_page("media_mode", id, { new_tab: true });
+    const mark = events.length;
+    await press_keys("a", "a");
+    await shown(mark, id);
+    await panel_up(`the media panel of ${id}`);
+    await add_chapter_rows(id);
+    await press_keys("]", "s");
+    const listed = await wait_cmdline((line) => line.open && line.focused && line.value === "chapter " && line.rows === 3, "the line to list the three chapters");
+    expect(listed.row_texts[1].includes("Middle part") && listed.row_texts[1].includes("0:12"), `the chapter rows are ${JSON.stringify(listed.row_texts)}`);
+    await press_keys("clo");
+    await wait_cmdline((line) => line.value === "chapter clo" && line.rows === 1, "the typed text to narrow the list to one chapter");
+    await press_keys("-k", "Return");
+    await wait_cmdline((line) => !line.open, "the line to close after the pick");
+    await poll_until("the video to sit at the chapter start", async () => Math.abs((await in_active_tab('document.getElementById("big").currentTime')) - 20) < 1);
+    await j_is_media(id, 0.95);
+  });
+
+  await run_case("a row's ]s on a video with no chapters lists a dim row that says so", async () => {
+    const id = "p29_row_no_chapters";
+    await open_media_page(id);
+    await press_keys("]", "s");
+    const listed = await wait_cmdline((line) => line.open && line.value === "chapter " && line.rows === 1, "the line to list the one row");
+    expect(listed.row_texts[0].includes("no chapters"), `the row is ${JSON.stringify(listed.row_texts)}`);
+    await close_cmdline();
   });
 
   await run_case("a row's / leaves fullscreen first when the player is in it, then the field takes the focus", async () => {

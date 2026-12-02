@@ -938,18 +938,26 @@ test("while the bar is up the reply hides the corner badge and says why, and the
 const YOUTUBE = "https://www.youtube.com/watch?v=abc";
 const leaf_steps = (leaf: TreeNode | undefined) => (leaf?.kind === "leaf" ? leaf.steps.map((step) => [step.invocation.id, step.invocation.args?.["key"] ?? step.invocation.args?.["action"], step.invocation.args?.["ctrl"] ?? false, step.invocation.args?.["key_code"], step.invocation.args?.["target"]]) : undefined);
 
-test("the youtube row binds the chapter, miniplayer and search keys in media mode and behind a in normal mode, on www.youtube.com only", async () => {
+test("the youtube row binds the chapter step, chapter search, miniplayer and search keys in media mode and behind a in normal mode, on www.youtube.com only", async () => {
   const compiled = with_defaults({});
   const reply = (await ask(compiled, YOUTUBE))!;
-  const media = reply.keymap.modes.media!.children;
+  const media = reply.keymap.modes.media!;
   const normal = reply.keymap.modes.normal!.children["a"] as TreeNode & { kind: "branch" };
-  for (const key of ["]", "[", "M"]) {
-    assert.deepEqual(leaf_steps(normal.children[key]), leaf_steps(media[key]), key);
-    assert.equal(media[key]?.kind, "leaf", key);
+  // A key of several characters is a path of one-character nodes.
+  const at = (root: { children: Record<string, TreeNode> }, keys: string): TreeNode | undefined => [...keys].reduce<TreeNode | undefined>((node, key) => (node?.kind === "branch" ? node.children[key] : undefined), { kind: "branch", children: root.children } as TreeNode);
+  for (const key of ["]]", "[[", "]s", "[s", "M"]) {
+    assert.deepEqual(leaf_steps(at(normal, key)), leaf_steps(at(media, key)), key);
+    assert.equal(at(media, key)?.kind, "leaf", key);
   }
-  assert.deepEqual(leaf_steps(media["]"]), [["page.send_key", "ArrowRight", true, 39, "#movie_player"]]);
-  assert.deepEqual(leaf_steps(media["["]), [["page.send_key", "ArrowLeft", true, 37, "#movie_player"]]);
-  assert.deepEqual(leaf_steps(media["M"]), [["page.send_key", "i", false, 73, "#movie_player"]]);
+  // A single bracket is a branch, so a leaf there would hide the keys under it.
+  for (const bracket of ["]", "["]) {
+    assert.equal(at(media, bracket)?.kind, "branch", bracket);
+    assert.equal(at(normal, bracket)?.kind, "branch", bracket);
+  }
+  assert.deepEqual(leaf_steps(at(media, "]]")), [["page.send_key", "ArrowRight", true, 39, "#movie_player"]]);
+  assert.deepEqual(leaf_steps(at(media, "[[")), [["page.send_key", "ArrowLeft", true, 37, "#movie_player"]]);
+  for (const key of ["]s", "[s"]) assert.equal(leaf_steps(at(media, key))?.[0]?.[0], "cmdline.open", key);
+  assert.deepEqual(leaf_steps(at(media, "M")), [["page.send_key", "i", false, 73, "#movie_player"]]);
   // The a group keeps the media controls it already had.
   assert.equal(leaf_steps(normal.children["j"])?.[0]?.[0], "media.act");
   for (const url of ["https://music.youtube.com/watch?v=abc", "https://youtube.com/watch?v=abc", "https://example.org/"]) {
@@ -976,7 +984,9 @@ test("a user can switch the youtube row off or remap one of its keys", async () 
   const off = (await ask(with_defaults({ default_site_rows_off: ["youtube"] }), YOUTUBE))!;
   assert.equal(off.keymap.modes.media?.children["]"], undefined);
   assert.equal((off.keymap.modes.normal?.children["a"] as { children: Record<string, unknown> }).children["]"], undefined);
-  const remapped = (await ask(with_defaults({ site_rules: [{ site: "https://www.youtube.com/*", keymap: { media: { "]": { id: "page.send_key", args: { key: "n", key_code: 78 } } } } }] }), YOUTUBE))!;
-  assert.deepEqual(leaf_steps(remapped.keymap.modes.media?.children["]"]), [["page.send_key", "n", false, 78, ""]]);
-  assert.deepEqual(leaf_steps(remapped.keymap.modes.media?.children["["]), [["page.send_key", "ArrowLeft", true, 37, "#movie_player"]], "an unremapped key keeps the shipped bind");
+  const remapped = (await ask(with_defaults({ site_rules: [{ site: "https://www.youtube.com/*", keymap: { media: { "]]": { id: "page.send_key", args: { key: "n", key_code: 78 } } } } }] }), YOUTUBE))!;
+  const media_leaf = (keys: string) => [...keys].reduce<TreeNode | undefined>((node, key) => (node?.kind === "branch" ? node.children[key] : undefined), { kind: "branch", children: remapped.keymap.modes.media!.children } as TreeNode);
+  assert.deepEqual(leaf_steps(media_leaf("]]")), [["page.send_key", "n", false, 78, ""]]);
+  assert.deepEqual(leaf_steps(media_leaf("[[")), [["page.send_key", "ArrowLeft", true, 37, "#movie_player"]], "an unremapped key keeps the shipped bind");
+  assert.equal(leaf_steps(media_leaf("]s"))?.[0]?.[0], "cmdline.open", "the chapter search stays beside a remapped step");
 });

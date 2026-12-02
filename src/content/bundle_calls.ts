@@ -79,6 +79,7 @@ type BundleCalls = {
 
   "page.send_key": { bundle: "site_actions"; args: SendKeyArgs };
   "page.clipboard": { bundle: "site_actions"; args: ClipboardArgs };
+  "chapter.go": { bundle: "site_actions"; args: { chapter: string } };
 };
 
 // The args of a handler id. An id outside the map takes any record.

@@ -38,6 +38,7 @@ const COMMANDS: CommandMeta[] = [
   { id: "engine.show", name: "engine.show", label: "Show engine", intent: "Show an engine.", params: [{ name: "engine", type: "enum", values: { from: "search_engines" } }] },
 ];
 COMMANDS.push({ id: "heading.go", name: "heading", label: "Go to heading", intent: "Go to a heading.", params: [{ name: "heading", type: "string", rest: true, main: true, values: { from: "headings" } }] });
+COMMANDS.push({ id: "chapter.go", name: "chapter", label: "Go to chapter", intent: "Seek to a chapter.", params: [{ name: "chapter", type: "string", rest: true, main: true, values: { from: "chapters" } }] });
 COMMANDS.push({ id: "workspace.open", name: "workspace.open", label: "Open workspace", intent: "Open a workspace.", params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "workspaces" } }] });
 COMMANDS.push({ id: "workspace.close", name: "workspace.close", label: "Close workspace", intent: "Close a workspace.", params: [{ name: "name", type: "string", rest: true, main: true, optional: true, values: { from: "here_workspaces" } }] });
 COMMANDS.push({ id: "tab.act", name: "tab.act", label: "Act on tabs", intent: "Send tabs.", params: [{ name: "action", type: "enum", values: ["workspace", "workspace_new"], default: "workspace" }, { name: "workspace", type: "string", rest: true, main: true, values: { from: "send_workspaces" } }] });
@@ -662,6 +663,36 @@ test("a heading pick puts its place and text in the line, and the list is fetche
   tab_key(session);
   assert.equal(session.get_text(), "heading 2 From source ");
   assert.equal(asks.length, 1);
+});
+
+const CHAPTERS = [
+  { name: "Intro", description: "0:00" },
+  { name: "What are neurons?", description: "2:42" },
+  { name: "Why layers?", description: "1:02:05" },
+];
+
+test("chapters list in play order with their start time, and a pick puts its title in the line", async () => {
+  const { session, asks, settle } = make();
+  session.edit("chapter ");
+  assert.deepEqual(asks.map((ask) => ask.kind), ["chapters"]);
+  asks[0]!.answer(CHAPTERS);
+  await settle();
+  const rows = session.get_rows();
+  assert.deepEqual(rows.map((row) => row.name), ["Intro", "What are neurons?", "Why layers?"]);
+  assert.deepEqual(rows.map((row) => row.description), ["0:00", "2:42", "1:02:05"]);
+  session.edit("chapter neur");
+  assert.equal(session.get_rows()[0]!.name, "What are neurons?");
+  tab_key(session);
+  assert.equal(session.get_text(), "chapter \"What are neurons?\" ");
+  assert.equal(asks.length, 1);
+});
+
+test("a video with no chapters lists one dim row that says so, and no pick takes it", async () => {
+  const { session, asks, settle } = make();
+  session.edit("chapter ");
+  asks[0]!.answer([{ name: "This video has no chapters", description: "", muted: true }]);
+  await settle();
+  assert.deepEqual(session.get_rows().map((row) => [row.name, row.muted]), [["This video has no chapters", true]]);
 });
 
 test("a page with no headings lists nothing and says no match", async () => {

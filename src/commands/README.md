@@ -25,6 +25,7 @@ The rules for a definition and the notes per module are in "Commands files for t
 - `popup.ts`: the `popup.*` commands of the popup mode. The browser module walks Firefox's menus and panels by them. The extension refuses them.
 - `devtools.ts`: the `devtools.*` commands of the devtools mode, for the keys of Firefox's DevTools. The extension refuses them.
 - `sidebar.ts`: the `sidebar.*` commands of the sidebar mode. The browser module runs them in Firefox's own sidebar. The extension refuses them.
+- `chapter.ts`: `chapter.go`. The code sits in the `site_actions` bundle.
 - `heading.ts`: `heading.go`. The code sits in a bundle.
 - `help.ts`: `help.open`, `help.key` and `help.whichkey`. It builds the `:help` choices from the registry, so `command_modules.ts` imports it last.
 - `help_tab.ts`: `open_help_url`, which opens a help page URL beside the asking tab or navigates in place. Shared by the help and native commands.

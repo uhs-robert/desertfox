@@ -452,8 +452,10 @@ Addresses: `https://www.youtube.com/*`
 
 | Key | What it does |
 | --- | --- |
-| `a]` | Go to the next chapter (YouTube's Ctrl+Right). A video with no chapters does nothing |
-| `a[` | Go to the start of this chapter, or to the previous one near its start (YouTube's Ctrl+Left). A video with no chapters does nothing |
+| `a]]` | Go to the next chapter (YouTube's Ctrl+Right). A video with no chapters does nothing |
+| `a[[` | Go to the start of this chapter, or to the previous one near its start (YouTube's Ctrl+Left). A video with no chapters does nothing |
+| `a]s` | Open the command line with the chapters of the video listed, and seek to the one picked |
+| `a[s` | Open the command line with the chapters of the video listed, and seek to the one picked |
 | `aM` | Open or close the miniplayer (YouTube's i) |
 | `a/` | Leave full screen when the page is in it, then focus the search box |
 
@@ -461,8 +463,10 @@ In media mode:
 
 | Key | What it does |
 | --- | --- |
-| `]` | Go to the next chapter (YouTube's Ctrl+Right). A video with no chapters does nothing |
-| `[` | Go to the start of this chapter, or to the previous one near its start (YouTube's Ctrl+Left). A video with no chapters does nothing |
+| `]]` | Go to the next chapter (YouTube's Ctrl+Right). A video with no chapters does nothing |
+| `[[` | Go to the start of this chapter, or to the previous one near its start (YouTube's Ctrl+Left). A video with no chapters does nothing |
+| `]s` | Open the command line with the chapters of the video listed, and seek to the one picked |
+| `[s` | Open the command line with the chapters of the video listed, and seek to the one picked |
 | `M` | Open or close the miniplayer (YouTube's i) |
 | `/` | Leave full screen when the page is in it, then focus the search box |
 

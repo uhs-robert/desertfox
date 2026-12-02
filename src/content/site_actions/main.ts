@@ -2,6 +2,7 @@
 
 import type { PageHostApi } from "../bundle_host.ts";
 import { queued_in_page, send_key_queued } from "../lib/send_key.ts";
+import { CHAPTER_ROW, read_chapters, seek_to_chapter } from "../lib/chapters.ts";
 import { clipboard_action, paste_through_clipboard_api } from "../lib/clipboard.ts";
 
 type SiteActionsWindow = { desertfox_host?: PageHostApi; desertfox_site_actions_ready?: true };
@@ -12,5 +13,9 @@ const host = site_actions.desertfox_host;
 if (!site_actions.desertfox_site_actions_ready && host) {
   site_actions.desertfox_site_actions_ready = true;
   host.register_handler_("page.send_key", (args) => send_key_queued(document, args, (type, init) => new KeyboardEvent(type, init)));
+  const chapters = () => read_chapters(location.href, document.querySelectorAll(CHAPTER_ROW));
+  host.register_handler_("chapter.go", (args) => seek_to_chapter(String(args.chapter), chapters(), document.querySelector<HTMLVideoElement>("#movie_player video") ?? document.querySelector<HTMLVideoElement>("video")));
+  // The line's list asks the background, which loads this bundle and sends this. No other bundle answers this type.
+  browser.runtime.onMessage.addListener((request: unknown) => ((request as { type?: string }).type === "chapter_list" ? Promise.resolve(chapters()) : undefined));
   host.register_handler_("page.clipboard", (args) => queued_in_page(() => clipboard_action(document, args, paste_through_clipboard_api)));
 }

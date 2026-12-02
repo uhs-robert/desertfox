@@ -244,6 +244,7 @@ const GROUP_TITLES: Record<string, string> = {
   bookmark: "Bookmarks",
   browser: "Browser",
   caret: "Caret mode",
+  chapter: "Video chapters",
   cmdline: "Command line",
   command: "Repeat a command",
   config: "Reload settings",
