@@ -719,7 +719,9 @@ test("open switches to the best match, and creates only when nothing matches", a
   assert.deepEqual(names(), ["1", "Work Day", "fresh"]);
   await workspaces.create(1, "Work Night");
   await settled();
-  await assert.rejects(workspaces.open(1, "work"), /equally/);
+  await workspaces.open(1, "work");
+  await settled();
+  assert.equal(fake.window_values.get(1), id_of("Work Day"), "an equal score opens the row the list shows first, the shorter name");
   await workspaces.create(1, "wor");
   await settled();
   assert.deepEqual(names(), ["1", "Work Day", "fresh", "Work Night", "wor"]);
