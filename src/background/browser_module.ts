@@ -7,8 +7,7 @@ import { ANY_KEY, COMPILED_KEYMAP_STORAGE_KEY, current_keymap, LIVE_KEY } from "
 import type { CompiledKeymap, TreeBranch, TreeLeaf, TreeNode } from "../shared/prefix_tree.ts";
 import type { CommandMeta, Mode } from "../shared/command.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
-import { panel_after_prefix } from "./list_keys.ts";
-import { workspace_slots_of } from "./browser_module_workspaces.ts";
+import { panel_after_prefix, workspace_slots_of } from "./list_keys.ts";
 import { ADDON_PANEL_KEYS, only_own_keys } from "../shared/key_sets.ts";
 import type { OwnKeys } from "../shared/key_sets.ts";
 import type { WhichKeyPanel } from "../shared/messages/content.ts";
@@ -103,6 +102,7 @@ import {
   MAX_WHICH_KEY_PANELS,
   MAX_WHICH_KEY_MODE_PANELS,
   MAX_WHICH_KEY_ROWS,
+  MAX_WORKSPACE_SLOT,
   LEGACY_MAX_WHICH_KEY_KEYMAP_MODES,
   WHICH_KEY_LIST_MODES,
   FIND_CHAR_OPS,
@@ -449,6 +449,9 @@ export function tree_with_hint_keys(tree: ScopeTree, keymap: CompiledKeymap | un
   return grown;
 }
 
+// A slot number the table can carry. A higher one keeps its plain row on a locked page.
+const is_table_slot = (slot: number | undefined): boolean => Number.isInteger(slot) && slot! >= 1 && slot! <= MAX_WORKSPACE_SLOT;
+
 const shown_text = (text: string, max_chars: number): string => text.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, max_chars);
 
 // The page hint keys that run over sidebar rows, by the module's own rule: a tab, a background tab, a window or a copy of an address on links, and a follow on links, buttons, every box or prose. The actions and filters the sidebar refuses (hover, focus, download, text and picture copies, images, inputs) stay out.
@@ -530,7 +533,7 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   const shown = branch_in_scope(normal, tree_with_hint_keys(tree, keymap, hint_links, hint_filters, hint_states, hint_texts, hint_frames, hint_visuals, hint_media, hint_inspect, hint_grab, hint_media_mode, hint_grab_move, hint_items));
   const panels: Record<string, WhichKeyTablePanel> = {};
   const table_panel_of = (panel: WhichKeyPanel, max_rows = MAX_WHICH_KEY_ROWS, slots?: ReadonlyMap<string, number>): WhichKeyTablePanel | undefined => {
-    const rows = rows_within_limit(panel.rows, max_rows).map(({ keys: row_keys, command, more }) => ({ keys: shown_text(row_keys, MAX_KEY_CHARS), command: shown_text(command, MAX_WHICH_KEY_LABEL_CHARS), ...(more && { more: true as const }), ...(slots?.has(row_keys) && { slot: slots.get(row_keys)! }) }));
+    const rows = rows_within_limit(panel.rows, max_rows).map(({ keys: row_keys, command, more }) => ({ keys: shown_text(row_keys, MAX_KEY_CHARS), command: shown_text(command, MAX_WHICH_KEY_LABEL_CHARS), ...(more && { more: true as const }), ...(is_table_slot(slots?.get(row_keys)) && { slot: slots!.get(row_keys)! }) }));
     return rows.length > 0 ? { title: panel.title.slice(-MAX_WHICH_KEY_TITLE_PARTS).map((part) => shown_text(part, MAX_WHICH_KEY_LABEL_CHARS)), rows } : undefined;
   };
   const add_panels = (into: Record<string, WhichKeyTablePanel>, top: TreeBranch, branch: TreeBranch, path: string[]): void => {

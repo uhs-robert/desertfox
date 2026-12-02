@@ -150,18 +150,27 @@ export async function list_keys(
 // What the `w` panel says of a workspace: its name, its tab count and a sound mark, and in words when this window or another one shows it.
 export const workspace_text = ({ name, count, sound, current, muted }: WorkspaceRow) => `${name} (${count}${sound ? ", sound" : ""})${current ? " (current)" : ""}${muted ? " shown in another window" : ""}`;
 
+// The keys of each row right under `branch` that runs `workspace.slot`, with its number, as `panel_after_prefix` labels the rows. The page's `w` panel and the module's table both read it, so they mark the same rows.
+export function workspace_slots_of(branch: TreeBranch): Map<string, number> {
+  const slots = new Map<string, number>();
+  for (const [token, child] of Object.entries(branch.children)) {
+    const first = child.kind === "leaf" ? shown_steps(child)[0] : undefined;
+    const slot = first?.invocation.id === "workspace.slot" ? first.invocation.args?.["slot"] : undefined;
+    if (typeof slot === "number") slots.set(token_label(token), slot);
+  }
+  return slots;
+}
+
 // The number rows of a workspace group read their workspace's text once the window has workspaces, and a number with no workspace has no row.
 // More workspaces than number keys exist when numbers above 9 are held, and the `ww` row says so. The rows are found by their command, so the panel follows a rebound prefix.
 async function with_workspace_names(panel: WhichKeyPanel, root: TreeBranch | undefined, prefix: string[], workspaces: () => Promise<WorkspaceRow[]>): Promise<WhichKeyPanel> {
   let node: TreeNode | undefined = root;
   for (const token of prefix) node = node?.kind === "branch" ? node.children[token] : undefined;
   if (node?.kind !== "branch") return panel;
-  const slot_of = new Map<string, number>();
+  const slot_of = workspace_slots_of(node);
   const open_keys = new Set<string>();
   for (const [token, child] of Object.entries(node.children)) {
     const first = child.kind === "leaf" ? shown_steps(child)[0] : undefined;
-    const slot = first?.invocation.id === "workspace.slot" ? first.invocation.args?.["slot"] : undefined;
-    if (typeof slot === "number") slot_of.set(token_label(token), slot);
     if (first?.invocation.id === "workspace.open") open_keys.add(token_label(token));
   }
   if (slot_of.size === 0) return panel;

@@ -4,22 +4,8 @@
 
 import type { ModuleArgs, WorkspaceSlotRow } from "../shared/browser_module_protocol.ts";
 import { MAX_WHICH_KEY_LABEL_CHARS, MAX_WORKSPACE_SLOT } from "../shared/browser_module_protocol.ts";
-import { shown_steps } from "../shared/keys/mode_parents.ts";
-import { token_label } from "../shared/prefix_tree.ts";
-import type { TreeBranch } from "../shared/prefix_tree.ts";
 import { workspace_text } from "./list_keys.ts";
 import type { WorkspaceRow } from "./workspaces.ts";
-
-// The keys of each row right under `branch` that runs `workspace.slot`, with its number, as `panel_after_prefix` labels the rows.
-export function workspace_slots_of(branch: TreeBranch): Map<string, number> {
-  const slots = new Map<string, number>();
-  for (const [token, child] of Object.entries(branch.children)) {
-    const first = child.kind === "leaf" ? shown_steps(child)[0] : undefined;
-    const slot = first?.invocation.id === "workspace.slot" ? first.invocation.args?.["slot"] : undefined;
-    if (Number.isInteger(slot) && (slot as number) >= 1 && (slot as number) <= MAX_WORKSPACE_SLOT) slots.set(token_label(token), slot as number);
-  }
-  return slots;
-}
 
 // One ask per sequence start is the module's own rule. A person starts far fewer sequences than this.
 const MAX_ASKS = 10;

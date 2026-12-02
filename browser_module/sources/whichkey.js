@@ -243,7 +243,13 @@ function start(win, core, undo) {
       const live = workspace_rows.get(row.slot);
       return live ? [{ ...row, command: live.text, muted: live.muted, current: live.current }] : [];
     });
-    return rows.length === 0 ? panel : { ...panel, rows };
+    return { ...panel, rows };
+  };
+  // A panel left with no row shows nothing, as the page panel draws no empty list.
+  const draw_prefix = ({ panel, held }) => {
+    const shown = with_workspaces(panel);
+    if (shown.rows.length === 0) surface?.host.remove();
+    else draw(shown, sequence_table.table, sequence_table.theme, held);
   };
   function ask_workspaces(pending) {
     if (pending.source !== undefined || !sequence_table.table.slot_starts.has(pending.keys[0])) return;
@@ -251,7 +257,7 @@ function start(win, core, undo) {
     core.workspace_ask()?.(win, (rows) => {
       if (asked !== sequence_count || !sequence_table) return;
       workspace_rows = rows;
-      if (prefix_shown && surface?.host.parentNode) draw(with_workspaces(prefix_shown.panel), sequence_table.table, sequence_table.theme, prefix_shown.held);
+      if (prefix_shown && surface?.host.parentNode) draw_prefix(prefix_shown);
     });
   }
 
@@ -272,8 +278,8 @@ function start(win, core, undo) {
       // The keys may have changed with no key the core saw: a tab switch, a load, or the same keys from another source.
       const pending = core.module_pending(win);
       if (!panel || !is_current() || !pending || pending.source !== prefix.source_ || !same_keys(pending.keys, prefix.typed_)) return;
-      draw(with_workspaces(panel), sequence_table.table, sequence_table.theme, prefix.held_ === true);
       prefix_shown = { panel, held: prefix.held_ === true };
+      draw_prefix(prefix_shown);
       drawn();
     },
     () => sequence_table?.table.skip,

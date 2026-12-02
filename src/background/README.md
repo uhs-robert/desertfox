@@ -121,7 +121,7 @@ The detail of the long entries moved to the "Background files" section of the `d
 - `browser_module_item_keys.ts`: item mode's key tables on a locked page (`item_keys`): the rows of the keymap's `item` and `item_visual` modes.
 - `browser_module_media_keys.ts`: the media mode's key table on a locked page (`media_keys`): the rows from the keymap's `media` mode and the key paths left to the normal walk.
 - `browser_module_grab_keys.ts`: the grab mode's key table on a locked page (`grab_keys`): one-key rows from the keymap's `grab` mode.
-- `browser_module_workspaces.ts`: the live workspace rows of the module's which-key panel: the `slot` marks on the table's rows and the `workspaces.read` reply, rate capped.
+- `browser_module_workspaces.ts`: the `workspaces.read` reply: the live workspace rows of the module's which-key panel, read from the asking tab's window, rate capped.
 - `browser_module_positions.ts`: the `page_position` reply: the module's mark and jump keys on a page with no page code, run on the mark and jump stores from the tab's own address, rate capped.
 - `browser_module_run.ts`: the module's `run` requests on locked pages, checked against the stored keymap, and the panel or address bar standing in for the command line.
 - `browser_module_macro_step.ts`: the module's `macro.step` and `macro.mode_step` pushes, which record its keys in a macro from the stored keymap, and the order of runs and steps.
