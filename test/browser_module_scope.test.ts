@@ -164,7 +164,13 @@ test("a capture leaf runs only for a native that takes a typed key, under the ca
     { children: { m: { children: { "": { ...leaf, args: { key: "ab" } } } } } },
     { children: { m: { children: { a: { native: "mark.add", args: {} } } } } },
   ];
-  for (const tree of dropped) assert.deepEqual(validate_scope_tree({ ...tree, children: { ...tree.children, J: "forward" } }), { ok: true, value: { children: { m: { children: {} }, J: "forward" } } }, JSON.stringify(tree));
+  for (const tree of dropped) assert.deepEqual(validate_scope_tree({ ...tree, children: { ...tree.children, J: "forward" } }), { ok: true, value: { children: { J: "forward" } } }, JSON.stringify(tree));
+});
+
+test("a branch that only dropped leaves filled goes too, so its prefix key stays the page's, and a branch sent empty stays", () => {
+  const bad = { native: "scroll.lines", args: { count: "x" } };
+  const tree = { children: { g: { children: { x: bad, y: { children: { z: { native: "later.command", args: {} } } } } }, h: { children: { x: bad, j: { native: "tab.next", args: {} } } }, e: { children: {} } } };
+  assert.deepEqual(validate_scope_tree(tree), { ok: true, value: { children: { h: { children: { j: { native: "tab.next", args: {} } } }, e: { children: {} } } } });
 });
 
 test("a module that does not know the page keys skips their leaves and keeps the rest of the tree", () => {

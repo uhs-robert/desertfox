@@ -15,6 +15,7 @@ import { MODULE_FIREFOX_PAGES } from "../../src/shared/firefox_pages.ts";
 import { COMMANDS_FILE, CORE_FILE, create_firefox, DEVTOOLS_FILE, FEATURE_FILE, IME_ENABLED, key_event, PAGE_KEYS_FILE, source_of } from "./fake_firefox.ts";
 import { readdirSync } from "node:fs";
 import { MODULE_FEATURES, MODULE_LEVEL } from "../../src/shared/browser_module_levels.ts";
+import { create_bar_fixture } from "./statusbar_window.ts";
 
 // The hello lists every part but these as off.
 const off_but = (...parts: string[]) => Object.keys(MODULE_FEATURES).filter((part) => !parts.includes(part));
@@ -204,6 +205,18 @@ test("the hello states level 1 and lists a part as off while its flag is not set
   assert.deepEqual(said().off, ["chrome-hints", "media"]);
   core.set_hello_flag("hint_media_mode", false);
   assert.deepEqual(said().off, ["chrome-hints", "media"], "a flag that is not the part's last leaves the list alone");
+});
+
+// Firefox's start order with the pref on: DesertFox runs first, then the loader runs every file in one task. The core says its first hello before the parts start, and each part's start rewrites it in that task.
+test("a window that loads every part after DesertFox started ends its load with a level 1 hello and no part off", () => {
+  const part_files = Object.keys(MODULE_FEATURES).map((part) => `desertfox-${part}.js`).filter((file) => file !== DEVTOOLS_FILE);
+  const firefox = create_firefox({ extra_files: Object.fromEntries(part_files.map((file) => [file, source_of(file)])) });
+  Object.assign(firefox.Services, { ww: { registerNotification: () => undefined, unregisterNotification: () => undefined } });
+  firefox.start_extension();
+  create_bar_fixture({ firefox }).load();
+  const { level, off } = plain(firefox.hello()) as { level?: unknown; off?: unknown };
+  assert.deepEqual({ level, off }, { level: MODULE_LEVEL, off: undefined });
+  assert.deepEqual(firefox.errors, []);
 });
 
 test("the level and off stay in the hello after the pref goes off and on and after DesertFox reloads", () => {

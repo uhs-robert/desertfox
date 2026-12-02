@@ -29,7 +29,7 @@ export async function run_cases(context) {
 
   await setup("turn the module on", () => steps.turn_on_module());
 
-  // Every part has started by the time DesertFox matches the hello: the loader runs every file in one task, and each start rewrites the hello at once.
+  // The pref goes on after Firefox started, so every part has run by then. This case checks that each part sets its flag in a real Firefox. The start with the pref already on is core.test.ts's.
   await run_case("the hello DesertFox matched says level 1 and lists no part as off", async () => {
     const hello = await session_value("desertfox_browser_module_hello");
     expect(hello?.level === 1 && hello.off === undefined, `the hello says ${JSON.stringify({ level: hello?.level, off: hello?.off })}`);
