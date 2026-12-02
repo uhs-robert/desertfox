@@ -480,7 +480,9 @@ test("the sidebar mode binds the keys of the browser module, and ,e focuses the 
     "<Enter> sidebar.open",
     "l sidebar.expand",
     "h sidebar.collapse",
-    "d sidebar.close_item",
+    "d sidebar.duplicate",
+    "x sidebar.close_item",
+    "D sidebar.inert",
     "/ sidebar.filter",
     "<Escape> sidebar.leave",
     "v sidebar.visual",
@@ -531,7 +533,18 @@ test("the default keymap gives the browser module one sidebar row per sidebar ke
     "l sidebar.expand",
     "/ sidebar.filter",
     "v sidebar.visual",
+    "x sidebar.close_item",
+    "D sidebar.inert",
   ].sort());
+  // A module without the `strip_tab_keys` feature cannot duplicate, so d keeps the close it had. D does nothing with any module.
+  const with_tab_keys = sidebar_rows_of(compiled, (id, args) => {
+    const command = registry.get(id);
+    const checked = command && check_args(command, args);
+    return checked?.ok ? checked.args : undefined;
+  }, false, false, true);
+  const tab_key_rows = (table: typeof rows) => table.filter((row) => ["d", "x", "D"].includes(row.keys.join(" "))).map((row) => `${row.keys.join(" ")} ${row.id}`).sort();
+  assert.deepEqual(tab_key_rows(rows), ["D sidebar.inert", "d sidebar.close_item", "x sidebar.close_item"]);
+  assert.deepEqual(tab_key_rows(with_tab_keys), ["D sidebar.inert", "d sidebar.duplicate", "x sidebar.close_item"]);
 });
 
 test("which-key reads Focus left and Focus right for eh and el", () => {

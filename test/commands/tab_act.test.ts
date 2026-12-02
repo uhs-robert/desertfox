@@ -33,6 +33,7 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
     collapsed_group_ids: async () => new Set(collapsed),
     activate: async (id) => void log.push(`activate ${id}`),
     reload: async (id, bypass_cache) => void log.push(`reload ${id}${bypass_cache ? " hard" : ""}`),
+    duplicate: async (id, index) => void log.push(`duplicate ${id} at ${index}`),
     set_muted: async (ids, muted) => void log.push(`mute ${ids.join(",")} ${muted}`),
     set_pinned: async (ids, pinned) => void log.push(`pin ${ids.join(",")} ${pinned}`),
     remove: async (ids) => void log.push(`remove ${ids.join(",")}`),
@@ -156,6 +157,15 @@ test("unload of the active tab moves the focus to the next loaded tab outside th
   await assert.rejects(alone.run(ctx, { action: "unload" }), refused(/no other loaded tab/));
 });
 
+test("unload of the active tab never moves the focus to a selected tab it skipped", async () => {
+  const audible = make(strip(5, 2), [2, 3], [], undefined, false, { audible: [3] });
+  await audible.run(ctx, { action: "unload" });
+  assert.deepEqual(audible.log, ["activate 4", "discard 2"]);
+  const sharing = make(strip(5, 2), [2, 3], [], undefined, false, { sharing: [3] });
+  await sharing.run(ctx, { action: "unload" });
+  assert.deepEqual(sharing.log, ["activate 4", "discard 2"]);
+});
+
 test("unload takes a pinned tab, skips a tab that shares the screen, the camera or the microphone, and counts it", async () => {
   const tabs = strip(5, 1).map((one) => (one.id === 2 ? { ...one, pinned: true } : one));
   const { run, log, toasts } = make(tabs, [2, 3, 4], [], undefined, false, { sharing: [3] });
@@ -208,6 +218,15 @@ test("no selected tab refuses", async () => {
   await assert.rejects(make(strip(3), []).run(ctx, { action: "pin" }), refused(/No tabs selected/));
 });
 
+test("duplicate copies each shown tab right after it, from the last tab back, and never switches tabs", async () => {
+  const tabs = strip(6, 2).map((one) => (one.id === 4 ? { ...one, hidden: true } : one.id === 3 ? { ...one, pinned: true } : one));
+  const { run, log } = make(tabs, [2, 3, 4, 5]);
+  await run(ctx, { action: "duplicate" });
+  assert.deepEqual(log, ["duplicate 5 at 5", "duplicate 3 at 3", "duplicate 2 at 2"]);
+  const only_hidden = make(strip(3, 1).map((one) => (one.id === 2 ? { ...one, hidden: true } : one)), [2]);
+  await assert.rejects(only_hidden.run(ctx, { action: "duplicate" }), refused(/No tabs selected/));
+});
+
 test("close moves the focus to the nearest tab outside the range, then closes the range", async () => {
   const { run, log } = make(strip(6), [3, 4, 5]);
   await run(ctx, { action: "close" });
@@ -224,12 +243,12 @@ test("the focus skips a hidden tab and a tab of a collapsed group when another t
   assert.deepEqual(only_collapsed.log.slice(0, 1), ["activate 5"], "a collapsed tab over a hidden one");
 });
 
-test("close takes the limit and refuses one tab more, naming the count and D", async () => {
+test("close takes the limit and refuses one tab more, naming the count and X", async () => {
   const at_limit = make(strip(CLOSE_LIMIT + 5), Array.from({ length: CLOSE_LIMIT }, (_, at) => at + 1), []);
   await at_limit.run({ ...ctx, tab_id: 1 }, { action: "close" });
   assert.equal(at_limit.log.length, CLOSE_LIMIT + 1);
   const over = make(strip(CLOSE_LIMIT + 5), Array.from({ length: CLOSE_LIMIT + 1 }, (_, at) => at + 1));
-  await assert.rejects(over.run(ctx, { action: "close" }), refused(new RegExp(`${CLOSE_LIMIT + 1} tabs.*Press D`)));
+  await assert.rejects(over.run(ctx, { action: "close" }), refused(new RegExp(`${CLOSE_LIMIT + 1} tabs.*Press X`)));
   assert.deepEqual(over.log, []);
   const forced = make(strip(CLOSE_LIMIT + 5), Array.from({ length: CLOSE_LIMIT + 1 }, (_, at) => at + 1));
   await forced.run(ctx, { action: "close", force: true });

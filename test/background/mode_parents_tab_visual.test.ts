@@ -33,12 +33,15 @@ test("gv is free in normal mode, and a binding of the removed tab.visual_enter w
 
 test("each motion and action key is bound, and an action ends the range except close", () => {
   for (const key of ["j", "k", "gg", "G"]) assert.deepEqual(ids_of(own.get(key)), ["tab.visual"], key);
-  for (const key of ["p", "m", "r", "R", "u", "U", "W", "ba", "bd"]) assert.deepEqual(ids_of(own.get(key)), ["tab.act", "mode.set"], key);
+  for (const key of ["d", "p", "m", "r", "R", "u", "U", "W", "ba", "bd"]) assert.deepEqual(ids_of(own.get(key)), ["tab.act", "mode.set"], key);
   for (const key of ["ga", "gA", "gd", "yy", "ym", "yo", "yt"]) assert.deepEqual(ids_of(own.get(key)), ["tab.act", "mode.set"], key);
-  for (const key of ["d", "D"]) assert.deepEqual(ids_of(own.get(key)), ["tab.act"], key);
+  for (const key of ["x", "X"]) assert.deepEqual(ids_of(own.get(key)), ["tab.act"], key);
   assert.equal(own.get("o"), undefined);
   const args_of = (key: string) => own.get(key)?.steps[0]?.invocation.args;
-  assert.deepEqual(args_of("D"), { action: "close", force: true });
+  assert.deepEqual([args_of("d"), args_of("x"), args_of("X")], [{ action: "duplicate" }, { action: "close", force: false }, { action: "close", force: true }]);
+  // Normal mode's D closes the active tab, so the range drops it, and the strip's own D takes the key.
+  assert.equal(own.get("D"), undefined);
+  assert.equal(leaves_of(resolved.tab_visual).get("D"), undefined);
   assert.deepEqual([args_of("yy"), args_of("ym"), args_of("yo"), args_of("yt")].map((args) => (args as { format?: string }).format), ["plain", "markdown", "org", "title"]);
   assert.equal(own.get("yu"), undefined, "yu is gone");
   assert.equal(own.get("b"), undefined, "b alone is a prefix now");

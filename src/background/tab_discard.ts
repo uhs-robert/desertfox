@@ -30,6 +30,8 @@ export type SetUnloadedOptions = {
   leave_active?: number;
   // The tab is one of a workspace this window left, and nobody asked for the unload: it must still be hidden there with nothing the user would lose.
   left_in_window?: number;
+  // The ids are a selection of the user's: the focus moves to none of them, a skipped one included, and a tab that shares the screen, the camera or the microphone is skipped, since unloading it ends the share.
+  selection?: boolean;
 };
 
 const STILL_LOADING = "still loading";
@@ -64,7 +66,8 @@ export async function set_unloaded(deps: DiscardDeps, tab_ids: readonly number[]
   const leaving_tab = eligible.find((tab) => tab.active);
   let switched = false;
   if (leaving_tab) {
-    const destination = tab_to_switch_to(await deps.tabs_in_window(leaving_tab.window_id), leaving_tab, await deps.alternate_of(leaving_tab.window_id), new Set(eligible.map((tab) => tab.id)));
+    const leaving = new Set(options.selection ? tab_ids : eligible.map((tab) => tab.id));
+    const destination = tab_to_switch_to(await deps.tabs_in_window(leaving_tab.window_id), leaving_tab, await deps.alternate_of(leaving_tab.window_id), leaving);
     if (destination === undefined) {
       skipped.push({ id: leaving_tab.id, reason: NO_LOADED_TAB });
       eligible.splice(eligible.indexOf(leaving_tab), 1);
@@ -91,6 +94,7 @@ function unload_refusal(tab: DiscardTab, options: SetUnloadedOptions): string | 
   // Before every reason that can end while the tab loads, because only this one asks for another try.
   if (tab.loading && options.left_in_window !== undefined) return STILL_LOADING;
   if (tab.audible) return "audible";
+  if (tab.sharing && options.selection) return "sharing";
   if (tab.active && tab.id !== options.leave_active) return "active in its window";
   return options.left_in_window === undefined ? undefined : left_tab_refusal(tab, options.left_in_window);
 }

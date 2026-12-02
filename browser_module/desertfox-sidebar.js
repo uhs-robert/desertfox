@@ -77,6 +77,10 @@
     const MARK = "sidebar.mark";
     const MOVE_DOWN = "sidebar.move_down";
     const MOVE_UP = "sidebar.move_up";
+    const DUPLICATE = "sidebar.duplicate";
+    const INERT = "sidebar.inert";
+    // The sidebar rows that run inside a tab range and keep it: they move the selected tabs or do nothing, so the range still holds the same tabs.
+    const KEEPS_RANGE = new Set([MOVE_DOWN, MOVE_UP, INERT]);
     // The rows that mean something in the strip only. Outside it they stay unbound, so J and Space fall through to the page keys.
     const STRIP_ONLY = new Set([FIND_NEXT, FIND_PREV, MARK, MOVE_DOWN, MOVE_UP]);
     const ESCAPE = "<Escape>";
@@ -134,11 +138,11 @@
 
     // ---- What a key does. Pure: the place, the key, the key held from before and the table give the choice.
 
-    // Which commands work where. d closes only an open tab, never a bookmark or a history entry. The strip has no search box, so / finds tabs on the command line, or opens the all tabs panel for an extension without the strip find. A tab range lives in the strip only.
+    // Which commands work where. x closes only an open tab, never a bookmark or a history entry, and d duplicates only a tab of the strip. The strip has no search box, so / finds tabs on the command line, or opens the all tabs panel for an extension without the strip find. A tab range lives in the strip only.
     const runs_in = (id, place) => {
       if (!Object.hasOwn(ACTIONS, id)) return false;
       if (id === CLOSE_ITEM) return place.kind === "strip" || place.panel === "opentabs";
-      if (id === VISUAL || STRIP_ONLY.has(id)) return place.kind === "strip";
+      if (id === VISUAL || id === DUPLICATE || STRIP_ONLY.has(id)) return place.kind === "strip";
       return true;
     };
 
@@ -153,7 +157,7 @@
       if (row.prefix) return place.field ? { take: false } : { take: true, pending: token };
       if (place.field && row.id !== LEAVE) return { take: false };
       if (!runs_in(row.id, place)) {
-        // n, N, Space, J and K have no meaning outside the strip, so they stay unbound there and fall through to the page keys, as before the find. Any other row keeps shadowing its key: `d` in history must not close a tab.
+        // n, N, Space, J and K have no meaning outside the strip, so they stay unbound there and fall through to the page keys, as before the find. Any other row keeps shadowing its key: `x` in history must not fall to `xx` and close a tab.
         return STRIP_ONLY.has(row.id) ? { take: false, unbound: true, held: pending } : { take: false };
       }
       return { take: true, id: row.id, keys: pair?.id ? [pending, token] : [token] };
@@ -241,7 +245,7 @@
       return true;
     };
 
-    // ---- The close of `d`. The extension owns the rule of the last shown tab, so it closes the tab whose close can end the shown workspace: Firefox closes the window with the hidden ones, or shows only pinned tabs, which belong to every workspace.
+    // ---- The close of `x`. The extension owns the rule of the last shown tab, so it closes the tab whose close can end the shown workspace: Firefox closes the window with the hidden ones, or shows only pinned tabs, which belong to every workspace.
 
     // Counted as Firefox counts a window's last tab: a hidden tab and a tab already closing do not show. A pinned tab that closes ends no workspace while another tab shows. A private window has no workspaces, and no id of it leaves the module.
     function close_can_end_workspace(win, tab) {
@@ -281,6 +285,18 @@
       if (!where || !is_tab(where.current) || !has_function(win.gBrowser, "removeTab")) return false;
       const tab = where.current;
       close_tab({ keys_win: win, tab_win: win, tab, keys, close_natively: () => win.gBrowser.removeTab(tab), on_ended: () => keep_focus_in_strip(win) });
+      return true;
+    }
+
+    // d. The copy opens in the background right after its tab, so no tab switches and the strip's focus stays on the row. Firefox puts the copy of a split view's tab after the split, and the copy of a pinned tab after the pinned tabs, unpinned.
+    // Its auto-repeat is spent: a held d makes one copy.
+    function strip_duplicate(win, _place, keys) {
+      const where = strip_items(win);
+      if (!where || !is_tab(where.current) || !has_function(win.gBrowser, "duplicateTab")) return false;
+      const tab = where.current;
+      win.gBrowser.duplicateTab(tab, true, { inBackground: true, tabIndex: win.gBrowser.tabs.indexOf(tab) + 1 });
+      where.strip.ariaFocusedItem = tab;
+      records.get(win).spent_key = keys.at(-1);
       return true;
     }
 
@@ -544,7 +560,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const tab = row?.tabElement;
       const tab_win = tab && window_of(tab);
       if (!tab_win) return false;
-      // `removeTabs` saves the group of a group's only tab. Without the animation, because the extension counts a tab that closes with one as shown, and a `d` on the last one in that moment would take the window.
+      // `removeTabs` saves the group of a group's only tab. Without the animation, because the extension counts a tab that closes with one as shown, and an `x` on the last one in that moment would take the window.
       close_tab({ keys_win: win, tab_win, tab, keys, close_natively: () => tab_win.gBrowser.removeTabs([tab], { animate: false }) });
       return true;
     }
@@ -667,6 +683,8 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       "sidebar.expand": { panel: not_in_customize(typed("ArrowRight")), strip: strip_fold(false) },
       "sidebar.collapse": { panel: not_in_customize(typed("ArrowLeft")), strip: strip_fold(true) },
       [CLOSE_ITEM]: { panel: panel_close, strip: strip_close },
+      [DUPLICATE]: { panel: () => false, strip: strip_duplicate },
+      [INERT]: { panel: () => true, strip: () => true },
       "sidebar.filter": { panel: not_in_customize(panel_filter), strip: strip_filter },
       [FIND_NEXT]: { panel: () => false, strip: strip_find_again(false) },
       [FIND_PREV]: { panel: () => false, strip: strip_find_again(true) },
@@ -1045,7 +1063,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     // ---- The tab range in the strip. Firefox keeps the active tab in every multiselection, so `v` first makes the focused tab the active one, and the range's anchor is that tab.
     // The extension runs every key of the range with its own range commands. The module takes only the keys of the state's range table, and only with the focus in the strip, so it holds no key of the window.
 
-    // Per window while a range runs: { pending }, the first key of a two-key row.
+    // Per window while a range runs: { pending }, the first key of a two-key row of the range table, and { sidebar_held }, the first key of a two-key sidebar row that keeps the range.
     const ranges = new Map();
 
     const RANGE_START = "tab_range.start";
@@ -1120,6 +1138,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const row = pair?.kind === "act" ? pair : core.tab_range_row(win, [token]);
       if (row?.kind === "act") {
         drop_held(record);
+        record.spent_key = token;
         const range = { pending: undefined, implicit: true };
         ranges.set(win, range);
         send_range_key(win, range, RANGE_START, start_keys);
@@ -1132,6 +1151,14 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       }
       return false;
     }
+
+    // Whether `first` begins a two-key sidebar row that keeps a range (`zJ` bound to `sidebar.move_down`), so the range waits for the second key.
+    const begins_range_keeper = (win, first) =>
+      typeof core.sidebar_keys_for === "function" &&
+      [...KEEPS_RANGE].some((id) => {
+        const keys = core.sidebar_keys_for(win, id);
+        return keys?.length === 2 && keys[0] === first;
+      });
 
     // `tell` sends the extension the range table's end, for an end the extension did not see: a key off the table, a focus move.
     function end_range(win, tell) {
@@ -1147,8 +1174,22 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         return false;
       }
       // The auto-repeat of a held first key keeps it pending, and the repeat of a spent key is spent again. A held motion key (j) is neither.
-      if (event.repeat && (token === range.pending || token === range.spent)) return true;
+      if (event.repeat && (token === range.pending || token === range.spent || token === range.sidebar_held)) return true;
       if (!event.repeat) range.spent = undefined;
+      const sidebar_held = range.sidebar_held;
+      range.sidebar_held = undefined;
+      if (sidebar_held !== undefined) {
+        const own = core.sidebar_row(win, [sidebar_held, token]);
+        if (KEEPS_RANGE.has(own?.id)) {
+          ACTIONS[own.id].strip(win, place, [sidebar_held, token]);
+          return true;
+        }
+        if (token === ESCAPE) return retell_pending(win), true;
+        // Any other pair is the sidebar's: the range ends, and the held key goes on as the sidebar's own held key.
+        records.get(win).pending = sidebar_held;
+        end_range(win, true);
+        return false;
+      }
       const pending = range.pending;
       range.pending = undefined;
       const pair = pending === undefined ? undefined : core.tab_range_row(win, [pending, token]);
@@ -1168,10 +1209,22 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       }
       if (!row?.kind) {
         if (!fall_missing && asks_key_list(tree_node_at(win, [token])) && show_key_list(win, "range", event)) return true;
+        const own = core.sidebar_row(win, [token]);
+        if (KEEPS_RANGE.has(own?.id)) {
+          ACTIONS[own.id].strip(win, place, [token]);
+          return true;
+        }
+        if (own?.prefix && begins_range_keeper(win, token)) {
+          range.sidebar_held = token;
+          retell_pending(win);
+          return true;
+        }
         end_range(win, true);
         return false;
       }
       if (row.kind === "end") ranges.delete(win);
+      // The range is over once the action runs, and a repeat must not run the key's normal meaning then (u reopens a closed tab).
+      if (row.kind === "act") records.get(win).spent_key = token;
       send_range_key(win, row.kind === "end" ? undefined : range, RANGE_KEY, keys);
       return true;
     }
@@ -1184,6 +1237,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       if (onces.has(win)) return undefined;
       const range = ranges.get(win);
       if (range?.pending !== undefined) return { source: "range", keys: [range.pending] };
+      if (range?.sidebar_held !== undefined) return { source: "sidebar", keys: [range.sidebar_held] };
       if (record.mark_held !== undefined) return { source: "range", keys: [record.mark_held] };
       // The held keys of a binding such as `g x B` run longer than the sidebar's one held key, which they begin.
       const keys = record.hint_held.length > 0 && !record.hints_inert ? record.hint_held : record.pending === undefined ? [] : [record.pending];
@@ -1253,7 +1307,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       return true;
     }
 
-    // A count repeats the moves of a row. The others drop it: `5G` has no page meaning, and `d` must never close many tabs on one key.
+    // A count repeats the moves of a row. The others drop it: `5G` has no page meaning, and `x` must never close many tabs on one key.
     // The first run decides whether the key is taken. A later one that refuses (the focus left) stops the repeat.
     function run_counted(win, place, choice, count) {
       const repeats = count.length === 0 || !REPEATED.has(choice.id) ? 1 : Math.min(Number(count.map((digit) => digit.key).join("")), MAX_REPEAT);
@@ -1264,8 +1318,8 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       return true;
     }
 
-    // The auto-repeat of a `d` that closed a tab goes on closing while its focus stays, as long as it did not end a workspace: it must not close the tabs of the workspace shown next.
-    // Firefox moves the focus of the selected tab it closes to the page, where the repeats run as `dd`.
+    // The auto-repeat of an `x` that closed a tab goes on closing while its focus stays, as long as it did not end a workspace: it must not close the tabs of the workspace shown next.
+    // Firefox moves the focus of the selected tab it closes to the page, where the repeats run as `xx`.
     function close_repeat_is_spent(win, record, event) {
       const held = record.held_close;
       if (!held || core.token_of(event) !== held.key) return false;
@@ -1276,8 +1330,10 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
 
     function on_key(win, record, event) {
       if (typing || !event.isTrusted || event.defaultPrevented || event.isComposing) return;
-      if (!event.repeat) record.held_close = undefined;
-      else if (close_repeat_is_spent(win, record, event)) {
+      if (!event.repeat) {
+        record.held_close = undefined;
+        record.spent_key = undefined;
+      } else if (core.token_of(event) === record.spent_key || close_repeat_is_spent(win, record, event)) {
         event.preventDefault();
         event.stopPropagation();
         return;
@@ -1388,7 +1444,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
 
     function attach(win) {
       if (stopped || attached.has(win) || win.document?.documentElement?.getAttribute("windowtype") !== BROWSER) return;
-      const record = { pending: undefined, hint_held: [], hints_inert: false, inert_key: undefined, count: [], held_event: undefined, told: undefined, held_close: undefined };
+      const record = { pending: undefined, hint_held: [], hints_inert: false, inert_key: undefined, count: [], held_event: undefined, told: undefined, held_close: undefined, spent_key: undefined };
       records.set(win, record);
       const guarded = (handler) => (event) => {
         try {
@@ -1577,6 +1633,8 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       if (typeof core.share_sidebar_lists === "function") core.share_sidebar_lists({ focus: focus_list, drop: drop_list_wait });
       // Space, J and K in the strip are plain actions of this file, so the flag needs nothing from the core but the flag call.
       if (typeof core.set_hello_flag === "function") core.set_hello_flag("strip_marks", true);
+      // d's copy, the do-nothing row and the moves that keep a range are plain actions of this file too.
+      if (typeof core.set_hello_flag === "function") core.set_hello_flag("strip_tab_keys", true);
       if (!find_missing) {
         core.register_kind("strip_find.search", strip_find_search);
         // Said last, so the extension sends the n and N rows only to a module that runs them.

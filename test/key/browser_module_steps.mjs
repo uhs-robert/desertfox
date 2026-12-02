@@ -168,6 +168,22 @@ export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_
     await poll_until("the launcher to hide", () => chrome(`(async () => ${W}.SidebarController.launcherVisible === false)()`));
     await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; w.focus(); w.gBrowser.selectedBrowser.focus(); })()`);
   };
+  // Holds a letter key down in the window `window_id`, or the newest browser window. The harness keyboard has no auto-repeat, so a text input processor sends trusted key events, the first one fresh and the rest repeats, 30 ms apart.
+  const hold_key = (key, { window_id, times = 30 } = {}) =>
+    chrome(`(async () => {
+      const { setTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
+      const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
+      const win = ${window_id === undefined ? W : `ExtensionParent.apiManager.global.windowTracker.getWindow(${window_id}, null)`};
+      const processor = Components.classes["@mozilla.org/text-input-processor;1"].createInstance(Components.interfaces.nsITextInputProcessor);
+      processor.beginInputTransaction(win, () => undefined);
+      const event = (repeat) => new win.KeyboardEvent("", { key: ${JSON.stringify(key)}, code: ${JSON.stringify(`Key${key.toUpperCase()}`)}, keyCode: ${key.toUpperCase().charCodeAt(0)}, repeat });
+      for (let at = 0; at < ${times} && !win.closed; at++) {
+        processor.keydown(event(at > 0));
+        await new Promise((done) => setTimeout(done, 30));
+      }
+      if (!win.closed) processor.keyup(event(false));
+      return true;
+    })()`);
   // Runs `body` with the module blind to the state's devtools rows, as with an extension that sends none, so the pushed table runs. The extension writes the rows back on any sync, so the read is cut and not the state.
   async function without_devtools_rows(body) {
     await chrome(`(async () => { const core = Services.desertfox_browser_module; const read = core.keymap_mode_rows; Services.desertfox_key_test_rows = read; core.keymap_mode_rows = (win, mode) => (mode === "devtools" ? undefined : read(win, mode)); })()`);
@@ -178,7 +194,7 @@ export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_
     }
   }
 
-  return { without_devtools_rows, turn_vertical_tabs_off, wait_main_window_focus, bar_message, chrome, close_private_windows, session_value, set_session_value, module_status, set_pref, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, switches_one, switches_none, scrolls, close_selected_tab, home };
+  return { hold_key, without_devtools_rows, turn_vertical_tabs_off, wait_main_window_focus, bar_message, chrome, close_private_windows, session_value, set_session_value, module_status, set_pref, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, switches_one, switches_none, scrolls, close_selected_tab, home };
 }
 
 // The command line panel (browser_module/desertfox-cmdline-panel.js) of the most recent window, read from chrome, and its page read in its own process.

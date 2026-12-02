@@ -1,4 +1,4 @@
-// `d` in the vertical tab strip and the open tabs panel with real keys: the last shown tab of a window that hides a workspace, a held `d`, and a row of another window.
+// `x` in the vertical tab strip and the open tabs panel with real keys: the last shown tab of a window that hides a workspace, a held `x`, and a row of another window.
 import { module_steps } from "./browser_module_steps.mjs";
 import { evaluate_in_background } from "./rdp.mjs";
 
@@ -124,30 +124,30 @@ export async function run_cases(context) {
       }
     });
 
-  await last_tab_case("d on an open tabs row of another window closes that window's tab and leaves this window", async () => {
+  await last_tab_case("x on an open tabs row of another window closes that window's tab and leaves this window", async () => {
     const other = await open_window("p56lt_other_a");
     await open_page("page", "p56lt_other_b", { new_tab: true });
     const here = await open_window("p56lt_here");
     await focus_row(here.window_id, "p56lt_other_b");
-    await press_keys("d");
+    await press_keys("x");
     await reaches(other.window_id, "p56lt_other_a active");
     await reaches(here.window_id, "p56lt_here active");
   });
 
-  await last_tab_case("d on the strip's last shown tab shows the other workspace and keeps the window, and a fresh d goes on from there", async () => {
+  await last_tab_case("x on the strip's last shown tab shows the other workspace and keeps the window, and a fresh x goes on from there", async () => {
     const window_id = await window_with_workspaces(["p56lt_s1", "p56lt_s2"], ["p56lt_s3"]);
     await focus_strip(window_id);
-    await press_keys("d");
+    await press_keys("x");
     await reaches(window_id, "p56lt_s1, p56lt_s2 active");
     await strip_keeps_focus(window_id);
-    await press_keys("d");
+    await press_keys("x");
     await reaches(window_id, "p56lt_s1 active");
   });
 
-  await last_tab_case("d on the open tabs row of the last shown tab shows the other workspace and keeps the window", async () => {
+  await last_tab_case("x on the open tabs row of the last shown tab shows the other workspace and keeps the window", async () => {
     const window_id = await window_with_workspaces(["p56lt_p1"], ["p56lt_p2"]);
     await focus_row(window_id, "p56lt_p2");
-    await press_keys("d");
+    await press_keys("x");
     await reaches(window_id, "p56lt_p1 active");
   });
 
@@ -170,20 +170,20 @@ export async function run_cases(context) {
       await browser.tabs.update(tabs.find((tab) => tab.url.includes("id=${id}")).id, { pinned: true });
     })()`);
 
-  await last_tab_case("d on the strip's last unpinned tab beside a pinned one shows the other workspace at once and keeps the strip's focus", async () => {
+  await last_tab_case("x on the strip's last unpinned tab beside a pinned one shows the other workspace at once and keeps the strip's focus", async () => {
     const window_id = await window_with_workspaces(["p56lt_n1"], ["p56lt_n2", "p56lt_n3"]);
     await pin(window_id, "p56lt_n2");
     await reaches(window_id, "p56lt_n2, p56lt_n1 hidden, p56lt_n3 active");
     await focus_strip(window_id);
     const activated = await activated_tabs(window_id, async () => {
-      await press_keys("d");
+      await press_keys("x");
       await reaches(window_id, "p56lt_n2, p56lt_n1 active");
       await strip_keeps_focus(window_id);
     });
     expect(activated === "p56lt_n1", `the window selected ${activated}, not the other workspace's tab alone`);
   });
 
-  await last_tab_case("a fresh d on a tab whose page asks whether to leave leaves the question open, and Leave then keeps the window", async () => {
+  await last_tab_case("a fresh x on a tab whose page asks whether to leave leaves the question open, and Leave then keeps the window", async () => {
     const window_id = await window_with_workspaces(["p56lt_q1"], ["p56lt_q2"]);
     // A page asks only when it has a handler of its own and a printable key was pressed in it.
     const script = `const added = document.createElement("script"); added.textContent = "addEventListener('beforeunload', (event) => event.preventDefault())"; document.documentElement.append(added); true`;
@@ -193,47 +193,32 @@ export async function run_cases(context) {
     await barrier("p56lt_q2");
     const in_question = (code) => in_window(window_id, `const dialog = [...win.document.querySelectorAll("browser.dialogFrame")].map((frame) => frame.contentDocument?.getElementById("commonDialog")).find((each) => each?.getButton); if (!dialog) return false; ${code}`);
     await focus_strip(window_id);
-    await press_keys("d");
+    await press_keys("x");
     await poll_until("the question", () => in_question("return true;"));
     await reaches(window_id, "p56lt_q1, p56lt_q2 active");
     await in_window(window_id, `win.gBrowser.selectedTab.focus();`);
     const asks = async () => ((await steps.session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => message.kind === "tab_close.ask").length;
     const before = await asks();
-    await press_keys("d");
-    await poll_until("the fresh d to ask again", async () => (await asks()) === before + 1);
-    expect(await in_question("return true;"), "the fresh d closed the question");
+    await press_keys("x");
+    await poll_until("the fresh x to ask again", async () => (await asks()) === before + 1);
+    expect(await in_question("return true;"), "the fresh x closed the question");
     expect(await in_question(`win.setTimeout(() => dialog.getButton("accept").click(), 0); return true;`), "the question was gone before its answer");
     await reaches(window_id, "p56lt_q1 active");
   });
 
-  // The harness keyboard has no auto-repeat, so a text input processor holds the key: trusted key events, the first one fresh and the rest repeats.
-  async function hold_d(window_id) {
-    await in_window(window_id, `
-      const { setTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
-      const processor = Components.classes["@mozilla.org/text-input-processor;1"].createInstance(Components.interfaces.nsITextInputProcessor);
-      processor.beginInputTransaction(win, () => undefined);
-      const key = (repeat) => new win.KeyboardEvent("", { key: "d", code: "KeyD", keyCode: 68, repeat });
-      for (let at = 0; at < 30 && !win.closed; at++) {
-        processor.keydown(key(at > 0));
-        await new Promise((done) => setTimeout(done, 30));
-      }
-      if (!win.closed) processor.keyup(key(false));
-    `);
-  }
-
   // The strip has the focus again after the switch, so an undropped repeat closes a tab of the workspace shown next.
-  await last_tab_case("a held d on the strip's last shown tab closes no tab of the workspace shown next", async () => {
+  await last_tab_case("a held x on the strip's last shown tab closes no tab of the workspace shown next", async () => {
     const window_id = await window_with_workspaces(["p56lt_h1", "p56lt_h2", "p56lt_h3"], ["p56lt_h4"]);
     await focus_strip(window_id);
-    await hold_d(window_id);
+    await steps.hold_key("x", { window_id });
     await reaches(window_id, "p56lt_h1, p56lt_h2, p56lt_h3 active");
   });
 
-  // The close of the selected tab moves the focus to the page, which reads undropped repeats as dd.
-  await last_tab_case("a held d on the strip's selected tab ends when its close moves the focus to the page", async () => {
+  // The close of the selected tab moves the focus to the page, which reads undropped repeats as xx.
+  await last_tab_case("a held x on the strip's selected tab ends when its close moves the focus to the page", async () => {
     const window_id = await window_with_workspaces(["p56lt_g1", "p56lt_g2", "p56lt_g3"], ["p56lt_g4", "p56lt_g5", "p56lt_g6"]);
     await focus_strip(window_id);
-    await hold_d(window_id);
+    await steps.hold_key("x", { window_id });
     await reaches(window_id, "p56lt_g1 hidden, p56lt_g2 hidden, p56lt_g3 hidden, p56lt_g4, p56lt_g5 active");
   });
 }

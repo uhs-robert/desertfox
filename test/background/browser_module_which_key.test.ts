@@ -173,8 +173,9 @@ test("each mode of the module with keys of its own has a root list of those keys
     const table = which_key_table_of_keymap(keymap, DEFAULT_TREE, find_command, true, false, false, false, all_mode_rows_of(keymap))!;
     const roots = table.keymap_modes!;
     const keys = (mode: keyof typeof roots) => roots[mode]!.root!.rows.map((row) => row.keys);
-    for (const key of ["j", "k", "g", "G", "<Enter>", "l", "h", "d", "/", "v", "<Escape>"]) assert.ok(keys("sidebar").includes(key), `sidebar ${key}`);
-    assert.ok(!keys("sidebar").includes("x"), "a normal key is in the sidebar list");
+    for (const key of ["j", "k", "g", "G", "<Enter>", "l", "h", "d", "x", "/", "v", "<Escape>"]) assert.ok(keys("sidebar").includes(key), `sidebar ${key}`);
+    assert.ok(!keys("sidebar").includes("o"), "a normal key is in the sidebar list");
+    assert.ok(!keys("sidebar").includes("D"), "the row that does nothing is in the sidebar list");
     for (const key of ["j", "d", "y", "<Escape>"]) assert.ok(keys("range").includes(key), `range ${key}`);
     for (const key of ["j", "<Enter>", "v", "<Escape>"]) assert.ok(keys("item").includes(key), `item ${key}`);
     for (const key of ["j", "o", "<Escape>"]) assert.ok(keys("item_visual").includes(key), `item_visual ${key}`);
@@ -550,6 +551,22 @@ test("the sidebar panel set lists the page hint keys that run over rows, and the
   const listed = Object.values(sidebar).flatMap((panel) => panel.rows.map((row) => row.command)).join("|");
   assert.doesNotMatch(listed, /hover|focus|double|download|copy text|image|input/i);
   assert.ok(Object.keys(sidebar).length <= MAX_WHICH_KEY_MODE_PANELS, "the default keymap is over the mode panel cap");
+});
+
+test("an older module's d, sent as the close, is listed as the close and not as the duplicate", () => {
+  const root_rows = (strip_tab_keys: boolean) => {
+    const rows = { ...mode_rows_of(), sidebar_keys: sidebar_rows_of(DEFAULT_KEYMAP_COMPILED, real_check, true, true, strip_tab_keys) };
+    const table = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, false, false, false, { ...rows, keymap_modes: {} })!;
+    return table.modes!.sidebar ? table : table;
+  };
+  const labels = (strip_tab_keys: boolean) => {
+    const rows = { ...all_mode_rows_of(), sidebar_keys: sidebar_rows_of(DEFAULT_KEYMAP_COMPILED, real_check, true, true, strip_tab_keys) };
+    const root = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, false, false, false, rows)!.keymap_modes!.sidebar!.root!;
+    return Object.fromEntries(root.rows.filter((row) => row.keys === "d" || row.keys === "x").map((row) => [row.keys, row.command]));
+  };
+  void root_rows;
+  assert.deepEqual(labels(false), { d: "Close the tab", x: "Close the tab" });
+  assert.deepEqual(labels(true), { d: "Duplicate the tab", x: "Close the tab" });
 });
 
 test("a sidebar row on the path of a page hint key wins in the sidebar panel", () => {
