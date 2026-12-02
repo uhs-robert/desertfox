@@ -8,8 +8,8 @@ import { create_firefox, key_event, source_of } from "./fake_firefox.ts";
 const feature = (name: string, remote: boolean) => `(function (scope) {
   const core = Services.desertfox_browser_module;
   if (typeof scope.gBrowser === "object" && scope.gBrowser !== null) return void core.adopt(Components.stack.filename.split(" -> ").pop());
-  const own = (Services.desertfox_test_${name} = { answer: false, offered: [], leaves: 0 });
-  core.claim_mode_keys(({ token, document }) => (own.offered.push([token, document === null ? "remote" : "local"]), own.answer), { remote: ${remote} });
+  const own = (Services.desertfox_test_${name} = { answer: false, offered: [], leaves: 0, pending: undefined });
+  core.claim_mode_keys(({ token, document, window }) => (own.offered.push([token, document === null ? "remote" : "local"]), own.pending && core.set_pending_keys(window, "keymap:media", own.pending), own.answer), { remote: ${remote} });
   own.enter = (win) => core.enter_mode(win, "${name}", () => (own.leaves++, core.leave_mode(win, "${name}")));
 })(this);`;
 
@@ -20,7 +20,7 @@ const TAKER = `(function (scope) {
   core.take_keys({ key: ({ event }) => (Services.desertfox_test_taker.walked.push(event.key), true), reset() {}, pending: () => undefined });
 })(this);`;
 
-type Own = { answer: unknown; offered: [string, string][]; leaves: number; enter(win: unknown): boolean };
+type Own = { pending?: string[] | undefined; answer: unknown; offered: [string, string][]; leaves: number; enter(win: unknown): boolean };
 
 function world() {
   // Name order is load order, so `first` claims before `second`.
@@ -31,7 +31,7 @@ function world() {
   const a = window.add_tab();
   window.load();
   window.select(a.tab);
-  const services = firefox.Services as unknown as { desertfox_test_first: Own; desertfox_test_second: Own; desertfox_test_taker: { walked: string[] }; desertfox_browser_module: { mode_owner(win: unknown): string | undefined; enter_mode(win: unknown, owner: unknown, leave: unknown): boolean } };
+  const services = firefox.Services as unknown as { desertfox_test_first: Own; desertfox_test_second: Own; desertfox_test_taker: { walked: string[] }; desertfox_browser_module: { mode_owner(win: unknown): string | undefined; module_pending(win: unknown): unknown; enter_mode(win: unknown, owner: unknown, leave: unknown): boolean } };
   const win = vm.runInContext("this", window.win.context!);
   // A page of this process: its element sits in a content document of the tab.
   const doc: Record<string, unknown> = { activeElement: null, designMode: "off" };
@@ -127,4 +127,22 @@ test("the visual feature hands its mode over too: caret mode ends when another m
   core.enter_mode(win, "media", () => {});
   assert.equal(firefox.read_pref("accessibility.browsewithcaret"), undefined, "caret mode gave the pref back");
   assert.equal(core.mode_owner(win), "media");
+});
+
+test("keys a claim reports while it takes a key stay, and the next key's claim finds the old ones ended", () => {
+  const w = world();
+  w.first.answer = true;
+  w.first.pending = ["x"];
+  assert.ok(w.local_key("l").prevented);
+  assert.deepEqual(plain(w.core.module_pending(w.win)), { keys: ["x"], source: "keymap:media" });
+  // The core ends the old keys before the claim runs, so a claim that reports nothing leaves none, and a key no claim takes ends them too.
+  w.first.pending = undefined;
+  assert.ok(w.local_key("l").prevented);
+  assert.equal(w.core.module_pending(w.win), undefined);
+  w.first.pending = ["x"];
+  w.first.answer = false;
+  w.local_key("j");
+  w.first.pending = undefined;
+  w.local_key("j");
+  assert.equal(w.core.module_pending(w.win), undefined, "a key no claim took ended the keys of the claim before it");
 });

@@ -99,8 +99,8 @@ const setup = (keymap = compiled()) => {
     later: (run) => void timers.push(run),
   });
   const state = () => data.get(BROWSER_MODULE_STATE_STORAGE_KEY) as ModuleState;
-  const say_hello = async (bits: number[]) => {
-    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", mode_keys: true, b: bits.reduce((sum, bit) => sum + 2 ** bit, 0).toString(16) });
+  const say_hello = async (bits: number[], extra: Record<string, unknown> = {}) => {
+    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", mode_keys: true, ...extra, b: bits.reduce((sum, bit) => sum + 2 ** bit, 0).toString(16) });
     now += HELLO_MIN_INTERVAL_MS + 1;
     module.read_hello();
     timers.splice(0).forEach((run) => run());
@@ -159,4 +159,37 @@ test("more pass paths than the field holds refuse the whole table, so none is cu
   // The five other paths of the default keymap take the rest of the field.
   assert.equal(pass_of(compiled({ normal: { f: null, ...hints(MAX_MEDIA_PASS_KEYS - 5) } }))?.length, MAX_MEDIA_PASS_KEYS);
   assert.equal(pass_of(compiled({ normal: { f: null, ...hints(MAX_MEDIA_PASS_KEYS - 4) } })), undefined);
+});
+
+const MEDIA_BITS = [HELLO_FEATURE_BITS.hint_media, HELLO_FEATURE_BITS.hint_media_mode, HELLO_FEATURE_BITS.media_which_key];
+const media_panels_of = (state: ModuleState) => state.which_key?.keymap_modes?.media?.panels;
+const rows_of_panel = (state: ModuleState, path: string) => media_panels_of(state)?.[path]?.rows.map((row) => row.keys);
+
+test("the media mode's which-key panels list the paths of the table's pass list, so a path the module cannot run is never listed", async () => {
+  const { module, state, say_hello } = setup();
+  await module.sync();
+  await say_hello(MEDIA_BITS, { m: 16 });
+  assert.deepEqual(state().media_keys?.pass.filter((path) => path.startsWith(";")), ["; M", "; m", "; y m"]);
+  assert.deepEqual(Object.keys(media_panels_of(state()) ?? {}).sort(), [";", "; y"]);
+  assert.deepEqual(rows_of_panel(state(), ";")?.sort(), ["M", "m", "y"]);
+  assert.deepEqual(rows_of_panel(state(), "; y"), ["m"]);
+  assert.equal(state().which_key?.keymap_modes?.media?.root, undefined, "the key list stays the table's media panel");
+  // An older module without hint_media_mode gets no table, so no panel lists a path it cannot run.
+  await say_hello([HELLO_FEATURE_BITS.hint_media], { m: 16 });
+  assert.equal(state().media_keys, undefined);
+  assert.equal(media_panels_of(state()), undefined);
+});
+
+test("the media panels follow the pass list when an unbound key takes a group off it, and a delay of 0 sends none", async () => {
+  const taken = compiled({ media: { ";": null } });
+  const remapped = setup(taken);
+  await remapped.module.sync();
+  await remapped.say_hello(MEDIA_BITS, { m: 16 });
+  assert.deepEqual(remapped.state().media_keys?.pass.filter((path) => path.startsWith(";")), []);
+  assert.equal(media_panels_of(remapped.state()), undefined, "no pass path, no panel");
+  const off = setup({ ...compiled(), which_key_delay_ms: 0 });
+  await off.module.sync();
+  await off.say_hello(MEDIA_BITS, { m: 16 });
+  assert.ok(off.state().media_keys);
+  assert.equal(media_panels_of(off.state()), undefined);
 });

@@ -1,3 +1,4 @@
+import { media_rows_of } from "../../src/background/browser_module_media_keys.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
@@ -163,7 +164,7 @@ const ALL_LIMITS: WhichKeyLimits = { modes: MAX_WHICH_KEY_KEYMAP_MODES, root_row
 const full_table = (keymap = DEFAULT_KEYMAP_COMPILED, limits = ALL_LIMITS) => {
   const keymap_modes = keymap_mode_rows_of(keymap, real_check, KEYMAP_MODE_NAMES)!;
   const tree = scope_tree_of(keymap, LOCKED, real_check);
-  const mode_rows = { ...all_mode_rows_of(keymap), sidebar_keys: sidebar_rows_of(keymap, real_check, true, true), keymap_modes };
+  const mode_rows = { ...all_mode_rows_of(keymap), sidebar_keys: sidebar_rows_of(keymap, real_check, true, true), keymap_modes, media_pass: media_rows_of(keymap, tree, real_check, true, true)!.pass };
   return which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, mode_rows, true, true, true, true, MAX_WHICH_KEY_PANELS, true, true, true, true, true, limits)!;
 };
 

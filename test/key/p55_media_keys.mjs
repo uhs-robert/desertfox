@@ -340,6 +340,40 @@ export async function run_cases(context) {
     expect((await page_keys()) === "d", "the page saw a key of a path");
   });
 
+  await tab_case("; in the media mode lists its three paths, Space holds them, a leaf keeps the hold, and a second Space ends it", async () => {
+    await open_media();
+    await enter_media();
+    const rows_now = async () => (await chrome(PANEL_NOW))?.rows ?? null;
+    const wait_rows = (what, count) => poll_until(what, async () => (await rows_now())?.length === count, { timeout_ms: 5000 });
+    await press_keys(";");
+    await wait_rows("the panel of ; with the paths M, m and y", 3);
+    expect((await rows_now()).some((row) => row.includes("Start media mode at a video")), "the list names the path ;M");
+    await press_keys("-k", "space");
+    await sleep(500);
+    expect((await video("sound")).paused === true, "the Space that opened the hold played the video");
+    expect((await rows_now())?.length === 3, "the hold closed the panel");
+    await press_keys("y");
+    await wait_rows("the panel of ;y", 1);
+    await press_keys("m");
+    await poll_until("the labels of ;ym", async () => (await chrome(label_count)) > 0, { timeout_ms: 5000 });
+    await press_keys("-k", "Escape");
+    await poll_until("the labels to go", async () => (await chrome(label_count)) === 0, { timeout_ms: 5000 });
+  });
+
+  await tab_case("a second Space after ; and Space ends the hold and the panel, plays nothing and keeps the mode", async () => {
+    await open_media();
+    await enter_media();
+    const rows_now = async () => (await chrome(PANEL_NOW))?.rows ?? null;
+    await press_keys(";", "-k", "space");
+    await poll_until("the held panel of ;", async () => (await rows_now())?.length === 3, { timeout_ms: 5000 });
+    await press_keys("-k", "space");
+    await poll_until("the second Space to close the panel", async () => (await rows_now()) === null, { timeout_ms: 5000 });
+    expect((await video("sound")).paused === true, "the second Space played the video");
+    expect(await media_marked(), "the second Space ended the mode");
+    await press_keys("-k", "Escape");
+    await poll_until("Escape to end the mode", async () => !(await media_marked()), { timeout_ms: 5000 });
+  });
+
   await tab_case("a half-typed ; is gone once the focus went to the address bar and back, so m mutes", async () => {
     await open_media();
     await enter_media();
