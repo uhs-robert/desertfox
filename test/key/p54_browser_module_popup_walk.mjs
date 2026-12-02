@@ -745,22 +745,22 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  // Firefox focuses the downloads list on every open. When the window had no focused element before the open (as after a download starts from a page load), Escape leaves it with none again. The walk gives the focus back to the page.
+  // Firefox focuses the downloads list on every open. When the window had no focused element before the open, Escape leaves it with none again. A keyboard link that starts a real PDF download does not reach this state in the harness (Firefox restores the focus), so the case clears the focus itself. The walk gives the focus back to the page.
   await walk_case("Escape in the downloads panel gives the focus back to the page, so j scrolls it", async () => {
     await home("pw_downloads_escape");
     await open_tab(scratch_page);
     await focus_page();
-    await chrome(`(async () => {
-      const { Downloads } = ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
-      const path = PathUtils.join(PathUtils.tempDir, "desertfox-walk-download.txt");
-      await IOUtils.writeUTF8(path, "a file");
-      const download = await Downloads.createDownload({ source: { url: "https://example.invalid/walk.txt" }, target: { path }, succeeded: true, startTime: new Date() });
-      await download.refresh();
-      await (await Downloads.getList(Downloads.ALL)).add(download);
-      Services.focus.clearFocus(${W});
-      ${W}.DownloadsPanel.showPanel();
-    })()`);
     try {
+      await chrome(`(async () => {
+        const { Downloads } = ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
+        const path = PathUtils.join(PathUtils.tempDir, "desertfox-walk-download.txt");
+        await IOUtils.writeUTF8(path, "a file");
+        const download = await Downloads.createDownload({ source: { url: "https://example.invalid/walk.txt" }, target: { path }, succeeded: true, startTime: new Date() });
+        await download.refresh();
+        await (await Downloads.getList(Downloads.ALL)).add(download);
+        Services.focus.clearFocus(${W});
+        ${W}.DownloadsPanel.showPanel();
+      })()`);
       await poll_until("the downloads panel to open with the focus in it", () => chrome(`(async () => { const w = ${W}; const panel = w.document.getElementById("downloadsPanel"); const at = w.document.commandDispatcher.focusedElement; return panel.state === "open" && !!at && panel.contains(at); })()`), { timeout_ms: 5000 });
       await sleep(300);
       await press_keys("-k", "Escape");
@@ -775,5 +775,17 @@ export async function run_cases(context) {
       })()`);
       await close_selected_tab();
     }
+  });
+
+  await walk_case("Show all downloads leaves the Library in front with the focus", async () => {
+    await home("pw_downloads_library");
+    await focus_page();
+    await chrome(`(async () => { const w = ${W}; w.DownloadsPanel.showPanel(); })()`);
+    await poll_until("the downloads panel to open", () => chrome(`(async () => ${W}.document.getElementById("downloadsPanel").state === "open")()`), { timeout_ms: 5000 });
+    await sleep(300);
+    await chrome(`(async () => { ${W}.document.getElementById("downloadsHistory").click(); })()`);
+    await poll_until("the Library to be the active window", () => chrome(`(async () => { const lib = ${LIBRARY}; return !!lib && Services.focus.activeWindow === lib; })()`), { timeout_ms: 5000 });
+    await sleep(500);
+    expect(await chrome(`(async () => Services.focus.activeWindow === ${LIBRARY})()`), "the browser window took the focus back from the Library");
   });
 }

@@ -76,7 +76,7 @@ On a locked page (an `about:` page, the PDF viewer, Reader View, `view-source:`,
 - Sidebar keys: walk rows, counts, hints and which-key for prefixes. In the vertical tab strip, find, mark, move, duplicate (`d`), close (`x`), container keys and ranges. On the Customize page of the sidebar, `j`, `k`, `gg` and `G` move between its controls.
 - Workspaces: the module hides the strip label of a tab group whose tabs are all hidden. It also moves the hidden workspaces of a window into another window when you close the window by other means, such as Firefox's own close button.
 - DevTools: `j`, `k`, `h` and `l` in trees, hints, visual mode with `y` to copy, the command line and focus on a bottom-docked DevTools.
-- Menus, panels, select lists, the Library, Page Info, Picture-in-Picture and the print dialog walk with `j`, `k`, `h`, `l`, `G`, `gg` and Enter. When a panel closes and leaves the focus nowhere, the focus goes back to the page. Run `install.sh` again after an update that brings this.
+- Menus, panels, select lists, the Library, Page Info, Picture-in-Picture and the print dialog walk with `j`, `k`, `h`, `l`, `G`, `gg` and Enter.
 - Panes (splits): split, unsplit, close both, grow or shrink the pane with the focus (`e<`, `e>`, `e-` and `e+`), equal widths and move the focus between the sidebar, page, other pane, DevTools and the panes inside DevTools. `<A-h>`, `<A-j>`, `<A-k>` and `<A-l>` move the focus the same way from anywhere in the window, text fields and the address bar included. In the print dialog the settings and the preview are two panes, and `]]` and `[[` move one sheet of the preview.
 - A status bar in the Firefox window, and a colored edge on the focused region.
 
