@@ -1,5 +1,5 @@
 // The one-shot normal prefix <A-o> with the focus in Firefox's sidebar: the browser module holds the window's next sequence and runs it from the locked-page tree.
-// A native leaf (j, 3j) scrolls the selected page and a forward leaf (gt) goes to the extension, the focus stays in the panel, and Escape, a key the tree lacks, a second chord and the idle time end the hold.
+// A native leaf (j, 3j) scrolls the selected page and a forward leaf (gt) goes to the extension, the focus stays in the panel, and Escape, a key the tree lacks and a second chord end the hold. The idle time ends no hold while the root list shows.
 // The module takes the chord's own keydown, so Alt+O then j typed at once still scrolls, in the panels and in the vertical strip.
 import { ALT } from "./harness.mjs";
 import { module_steps, panel_steps } from "./browser_module_steps.mjs";
@@ -21,7 +21,7 @@ const PANEL_NOW = `(async () => {
   if (!root) return null;
   return { title: root.querySelector(".chip")?.textContent ?? "", rows: [...root.querySelectorAll(".row")].length };
 })()`;
-// The idle time of the hold in desertfox-sidebar.js, and some room.
+// The idle time of the hold in desertfox-sidebar.js, which waits while the which-key panel shows.
 const ONCE_IDLE_MS = 3000;
 
 export async function run_cases(context) {
@@ -154,7 +154,7 @@ export async function run_cases(context) {
     await hide_panel();
   });
 
-  await run_case("Escape, a key the tree lacks and the idle time end the hold, and run nothing", async () => {
+  await run_case("Escape and a key the tree lacks end the hold and run nothing, and the idle time spares a hold that shows the root list", async () => {
     await select_first_tab();
     await show_history();
     await into_list();
@@ -177,7 +177,10 @@ export async function run_cases(context) {
     expect((await focus()).panel === row, "f after Alt+O moved the focus");
     await arm();
     await sleep(ONCE_IDLE_MS + 500);
-    expect((await held()) === null, "the hold outlived its idle time");
+    expect((await held()) !== null, "the idle time ended a hold whose root list is on screen");
+    expect((await chrome(PANEL_NOW)) !== null, "the root list went");
+    await press_keys("-k", "Escape");
+    await explain(poll_until("Escape to end the hold that outlived the idle time", async () => (await held()) === null));
     await press_keys("j");
     await explain(poll_until("j after the idle end to move the list", async () => (await focus()).panel !== row));
     await hide_panel();
