@@ -393,6 +393,17 @@ test("a panel that hides because another panel opens does not take the focus fro
   assert.equal(page_focuses(), 0);
 });
 
+test("a window root or body with the focus counts as the focus nowhere", () => {
+  for (const name of ["documentElement", "body"]) {
+    const { browser, run_timers, page_focuses } = hidden_downloads_panel();
+    const document = browser.win.document as unknown as Record<string, unknown>;
+    document[name] = { localName: name };
+    browser.focus(document[name] as Node);
+    run_timers();
+    assert.equal(page_focuses(), 1, `${name} blocked the focus`);
+  }
+});
+
 test("a click that put the focus in a field before the timer ran keeps it", () => {
   const { browser, run_timers, page_focuses } = hidden_downloads_panel();
   browser.focus({ localName: "input" });
