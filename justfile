@@ -49,6 +49,12 @@ test: install_deps
     export TMPDIR="$run_dir"
     # Node keeps its module compile cache in TMPDIR by default, which the guard would read as a leak. A stable dir outside the run dir keeps the cache.
     export NODE_COMPILE_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/desertfox/node-compile-cache"
+    # Node never evicts this cache, and every worktree adds its own entries. Prune old entries at most once a day, because a walk of the dir takes seconds.
+    prune_stamp="$NODE_COMPILE_CACHE/.pruned"
+    if [ -d "$NODE_COMPILE_CACHE" ] && [ -z "$(find "$prune_stamp" -mmin -1440 2>/dev/null)" ]; then
+        find "$NODE_COMPILE_CACHE" -type f -mtime +3 ! -name .pruned -delete 2>/dev/null || true
+        touch "$prune_stamp"
+    fi
     # A test that runs away dies with its scope, so nothing outlives the run. The host tests share the scope and its time limit.
     all_tests='just host-test && npm run --silent test'
     # Inside agents.slice, keep the scope there too: a bare scope lands in app.slice and escapes the slice CPU cap.
