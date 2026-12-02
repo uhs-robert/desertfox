@@ -24,6 +24,8 @@ import { is_hint_char } from "../../shared/hints/hint_keys.ts";
 import { insert_into_focused_field } from "./insert_text.ts";
 import { mark_text_entry } from "../lib/entry.ts";
 import { create_view } from "./view.ts";
+import { main_video, wake_player } from "./wake_player.ts";
+import { find_player } from "../player_box.ts";
 import type { HintView } from "./view.ts";
 import { follow_windows } from "../lib/follow.ts";
 import { box_owners, boxes_with_fallback, uncovered_through_frames, viewport_size } from "../lib/visible.ts";
@@ -74,8 +76,10 @@ type Session = {
   with_background_: boolean;
   custom_selector_: string | undefined;
   site_selectors_: SiteSelectors;
-  // Set when the run starts in item mode: the labels of the current item's targets come first. Rapid rebuilds read the item again.
+  // Set when the run starts in item or media mode: the labels of the current item's targets come first (in media mode the item is the main video's player). Rapid rebuilds read the item again.
   ranks_item_: boolean;
+  // The run started in media mode, so the item is the main video's player and not the item bundle's.
+  media_mode_: boolean;
   item_: Element | undefined;
   // The element a grab holds, for the `drop` filter, which labels where it can likely go.
   drop_source_: Element | undefined;
@@ -142,8 +146,13 @@ function find_candidates(filter: HintFilter, custom_selector: string | undefined
 
 const none_message = (text: string | undefined, filter?: string): string => (text !== undefined ? `No link matches ${text}` : filter === "lists" ? "No list on this page" : "No hints on this page");
 
-// The item that item mode treats as current, whose targets are labeled first. The item bundle holds it, so the answer is the one it hands to `take`: undefined when no item was moved to, and the labels then keep document order.
-async function current_item(): Promise<Element | undefined> {
+// The item that item mode treats as current, whose targets are labeled first. The item bundle holds it, so the answer is the one it hands to `take`: undefined when no item was moved to, and the labels then keep document order. In media mode the item is the player of the main video, so its controls come first. `player` is the one the run already found.
+async function current_item(media_mode: boolean, player?: Element): Promise<Element | undefined> {
+  if (media_mode) {
+    if (player) return player;
+    const video = main_video();
+    return video && find_player(video).player;
+  }
   let item: Element | undefined;
   await page.desertfox_host.run_command_("item.current", "item", { take: (found: Element | undefined) => (item = found) });
   return item;
@@ -356,7 +365,16 @@ function register(host: PageHostApi): void {
     delete current.ready;
   }
 
+  // The repeat that holds the player's controls shown. `run` names the start that owns it, so an old start that ends late stops only its own.
+  let wake: { run: number; stop: () => void } | undefined;
+  function stop_wake(run?: number): void {
+    if (run !== undefined && wake?.run !== run) return;
+    wake?.stop();
+    wake = undefined;
+  }
+
   function end_session(): void {
+    stop_wake();
     if (session) {
       drop_labels(session);
       session.cancelled = true;
@@ -562,7 +580,7 @@ function register(host: PageHostApi): void {
   async function rebuild(current: Session, checked?: Ready): Promise<void> {
     const started_ms = performance.now();
     // A pick may have replaced the item, so the rank reads the current item again.
-    if (current.ranks_item_) current.item_ = await current_item();
+    if (current.ranks_item_) current.item_ = await current_item(current.media_mode_);
     if (!is_stale(current, checked)) await build(current, find_candidates(current.filter, current.custom_selector_, current.action, current.site_selectors_, current.drop_source_), false, started_ms, checked);
   }
 
@@ -672,6 +690,11 @@ function register(host: PageHostApi): void {
   async function start_hints(args: Record<string, unknown>): Promise<Outcome | { picked: Promise<Outcome> }> {
     const started_ms = performance.now();
     const run = ++latest_run;
+    // The controls need the time of the reads below to draw, so the wake starts first.
+    const media_mode = host.get_mode() === "media";
+    const woken = media_mode ? main_video() : undefined;
+    const woken_player = woken && find_player(woken).player;
+    if (woken_player) wake = { run, stop: wake_player(woken!, woken_player) };
     const action = args.action as HintAction;
     // The source element stays in this frame: `label_across` sends the args to other frames, and an element does not clone.
     const { drop_source_, ...plain_args } = args as { drop_source_?: Element } & Record<string, unknown>;
@@ -682,9 +705,10 @@ function register(host: PageHostApi): void {
     const site_selectors_ = await read_site_selectors(host.show_toast_);
     // Read after an await: content.js names the running leaf only once its run call has returned, and a loaded bundle reaches this point inside that call.
     const leaf_end_ = action === "enter_item" ? host.leaf_end_() : undefined;
+    if (media_mode && host.get_mode() !== "media") stop_wake(run);
     // The list pick has no use for the item.
-    const ranks_item_ = host.get_mode() === "item" && filter !== "lists";
-    const item_ = ranks_item_ ? await current_item() : undefined;
+    const ranks_item_ = (media_mode || host.get_mode() === "item") && filter !== "lists";
+    const item_ = ranks_item_ ? await current_item(media_mode, woken_player) : undefined;
     if (run !== latest_run) return cancelled_outcome;
     let candidates: Found[];
     try {
@@ -700,12 +724,13 @@ function register(host: PageHostApi): void {
     }
     // With nothing to label the mode never changes, so keys held during the load run as normal keys. A page with candidates only out of view still flips it, as before the view cut.
     const text = (args.text as string | undefined) || undefined;
-    // Across frames the other frames can still have hints, and the build gives the notice when no frame has one.
-    if (candidates.length === 0 && args.frames !== "all_frames" && !host.frame_parked_() && find_candidates(filter, custom_selector_, action, site_selectors_, drop_source_, false).length === 0) return { ok: false, message: none_message(text, filter) };
+    // Across frames the other frames can still have hints, and the build gives the notice when no frame has one. A woken player may still mount its controls, so that run opens hint mode and the late read looks again.
+    if (candidates.length === 0 && !woken && args.frames !== "all_frames" && !host.frame_parked_() && find_candidates(filter, custom_selector_, action, site_selectors_, drop_source_, false).length === 0) return { ok: false, message: none_message(text, filter) };
     // Pending until the user picks a label or leaves hint mode.
     const picked = new Promise<Outcome>((finish) => {
       // A caret start ends hint mode on the first pick, so rapid has nothing to repeat.
-      const current: Session = { cancelled: false, args, finish, action, leaf_end_, waiting_tokens_: [], waiting_physical_: [], rapid: args.rapid === true && !starts_mode(action) && action !== "prompt", across_frames_: args.frames === "all_frames" || host.frame_parked_(), filter, with_background_: filter === "images", custom_selector_, site_selectors_, drop_source_, ranks_item_, item_, text, lower_text_: text?.toLowerCase(), collected_: [] };
+      const current: Session = { cancelled: false, args, finish, action, leaf_end_, waiting_tokens_: [], waiting_physical_: [], rapid: args.rapid === true && !starts_mode(action) && action !== "prompt", across_frames_: args.frames === "all_frames" || host.frame_parked_(), filter, with_background_: filter === "images", custom_selector_, site_selectors_, drop_source_, ranks_item_, media_mode_: media_mode, item_, text, lower_text_: text?.toLowerCase(), collected_: [] };
+      if (woken) current.late_ = true;
       session = current;
       host.set_mode_("hint");
       void build(current, candidates, true, started_ms);
@@ -721,6 +746,9 @@ function register(host: PageHostApi): void {
   host.register_handler_("hint.run", (args): Promise<Outcome> => {
     end_session();
     const started = start_hints(args);
+    const run = latest_run;
+    // A start that throws or ends with no session leaves no hint mode to stop the repeat.
+    void started.then((outcome) => "picked" in outcome || stop_wake(run), () => stop_wake(run));
     // Keys typed while the background answers wait, so they reach hint mode and not normal mode. A page hidden before the answer ends the hold, as the answer is then lost.
     host.hold_keys_until_(started.then(() => []), true);
     return started.then((outcome) => ("picked" in outcome ? outcome.picked : outcome));
