@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { create_cmdline_panel, create_devtools_cmdline_handlers, create_range_line, PANEL_FRAME_ID } from "../../src/background/cmdline_panel.ts";
-import type { CmdlinePanelDeps, PanelTab } from "../../src/background/cmdline_panel.ts";
+import { create_cmdline_panel, create_devtools_cmdline_handlers, create_range_line, PANEL_FRAME_ID, SURFACE_LINE_CONNECT_MS } from "../../src/background/cmdline_panel.ts";
+import type { CmdlinePanelDeps, LinePort, PanelTab } from "../../src/background/cmdline_panel.ts";
 import { is_other_addon_page } from "../../src/background/text_origin.ts";
 import { CMDLINE_PANEL_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import type { CmdlineOpened } from "../../src/shared/messages/content.ts";
@@ -15,9 +15,11 @@ const LOCKED_TAB: PanelTab = { tab_id: 7, window_id: 2, incognito: false, url: "
 type Answer = { ok: true; value?: string } | { ok: false; error: string };
 const opened_with = (key: string, typed = ""): Answer => ({ ok: true, value: JSON.stringify({ key, typed }) });
 
-function make(options: { answers?: (Answer | Promise<Answer>)[]; tabs?: PanelTab[] } = {}) {
+function make(options: { answers?: (Answer | Promise<Answer>)[]; tabs?: PanelTab[]; push_fails?: boolean } = {}) {
   const store = new Map<string, unknown>();
   const calls: unknown[] = [];
+  // What reached the frame of a surface, in order.
+  const pushed: unknown[] = [];
   const lines: unknown[] = [];
   const tabs = options.tabs ?? [LOCKED_TAB];
   // Each call takes the next answer. A test can hold one back to overlap two opens.
@@ -34,8 +36,12 @@ function make(options: { answers?: (Answer | Promise<Answer>)[]; tabs?: PanelTab
     get_tab: async (tab_id) => tabs.find((tab) => tab.tab_id === tab_id),
     call: async (kind, args) => (calls.push([kind, args]), answers.shift() ?? opened_with(KEY)),
     open_line: async (tab, frame_id, mode) => (lines.push([tab.tab_id, frame_id, mode]), { history: ["tab.next"], window_id: tab.window_id } as unknown as CmdlineOpened),
+    push: async (frame_id, id, args) => {
+      pushed.push([frame_id, id, args]);
+      if (options.push_fails) throw new Error("the page went away");
+    },
   };
-  return { panel: create_cmdline_panel(deps), store, calls, lines, tabs };
+  return { panel: create_cmdline_panel(deps), store, calls, lines, tabs, pushed };
 }
 
 test("open asks the module with the tab id only, then records the panel at its page's address with the keys typed meanwhile", async () => {
@@ -216,4 +222,127 @@ test("a panel asked for over another add-on's page stays that page's line after 
   await other.panel.open(7, "");
   await other.panel.opened(PANEL);
   assert.equal((await other.panel.asker_of(PANEL))?.from_addon, undefined, "DesertFox's own page is no other add-on's");
+});
+
+// ---- A line for the keys of another add-on's panel (a surface), drawn over the page.
+const SURFACE_FRAME = -44;
+const LINE_ID = "6f1c2a8e-0d4b-4f7e-9a51-3c2b1d0e9f87";
+
+function fake_port(sender: LinePort["sender"]) {
+  const ends: (() => void)[] = [];
+  const port = { sender, disconnected: false, disconnect: () => void (port.disconnected = true), onDisconnect: { addListener: (listener: () => void) => void ends.push(listener) } };
+  return { port, end: () => ends.forEach((listener) => listener()) };
+}
+const turns = () => new Promise((resolve) => setImmediate(resolve));
+
+// The relay of the surface's `cmdline.open`, then the page that claims the panel and holds its port.
+async function surface_line(made: ReturnType<typeof make>, args: Record<string, unknown> = {}) {
+  const answer = made.panel.open_for_surface(7, SURFACE_FRAME, { remote_id: LINE_ID, ...args });
+  await turns();
+  const opened = await made.panel.opened(PANEL);
+  const { port, end } = fake_port(PANEL);
+  made.panel.connect_line(port);
+  return { answer: await answer, opened, port, end };
+}
+
+test("a surface's line opens over its tab as a strip line does, from another add-on, and answers once its page holds the port", async () => {
+  const made = make();
+  const { answer, opened, port } = await surface_line(made, { text: "set\u0007 ", search: "backward" });
+  assert.deepEqual(answer, { ok: true });
+  assert.deepEqual(made.calls, [["cmdline_panel.open", { tab_id: 7, strip: 1 }]], "the focus goes back to the panel, as to a strip item");
+  assert.deepEqual(made.store.get(CMDLINE_PANEL_STORAGE_KEY), { tab_id: 7, window_id: 2, incognito: false, mode: "find_backward", text: "set ", url: PANEL.url, opened: true, from_addon: true, surface_line: { frame: SURFACE_FRAME, line: LINE_ID } });
+  assert.equal(opened?.surface, true);
+  assert.equal(port.disconnected, false);
+  assert.equal((await made.panel.asker_of(PANEL))?.from_addon, true, "its line keeps no history");
+  const plain = make();
+  await plain.panel.open(7, "");
+  assert.equal((await plain.panel.opened(PANEL))?.surface, undefined, "a line of a tab is no surface's");
+});
+
+test("a surface's line that the module refuses, that never connects or has no line id fails, so the surface lets its keys go", async (t) => {
+  const refused = make({ answers: [{ ok: false, error: "The command line is already open" }] });
+  assert.deepEqual(await refused.panel.open_for_surface(7, SURFACE_FRAME, { remote_id: LINE_ID }), { ok: false, message: "The command line did not open" });
+  for (const remote_id of [undefined, 5, "x".repeat(65)]) {
+    const bad = make();
+    assert.equal((await bad.panel.open_for_surface(7, SURFACE_FRAME, { remote_id })).ok, false, String(remote_id));
+    assert.deepEqual(bad.calls, [], "the module is not asked");
+  }
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const silent = make();
+  let settled: unknown;
+  void silent.panel.open_for_surface(7, SURFACE_FRAME, { remote_id: LINE_ID }).then((answer) => (settled = answer));
+  await turns();
+  t.mock.timers.tick(SURFACE_LINE_CONNECT_MS - 1);
+  await turns();
+  assert.equal(settled, undefined, "it waits for the page");
+  t.mock.timers.tick(1);
+  await turns();
+  assert.deepEqual(settled, { ok: false, message: "The command line did not open" });
+  await silent.panel.opened(PANEL);
+  const { port } = fake_port(PANEL);
+  silent.panel.connect_line(port);
+  await turns();
+  assert.equal(port.disconnected, true, "a page that connects after the surface gave up is cut, so its line closes");
+});
+
+test("the end of the line's port tells the surface, with the line's id, also after Enter or Escape removed the record, and a gone surface throws nothing", async () => {
+  for (const push_fails of [false, true]) {
+    const made = make({ push_fails });
+    const { end } = await surface_line(made);
+    await made.panel.closed(PANEL);
+    end();
+    await turns();
+    assert.deepEqual(made.pushed, [[SURFACE_FRAME, "cmdline.end", { remote_id: LINE_ID }]], String(push_fails));
+  }
+});
+
+test("a port of any other page, or of a line that is no surface's, is cut and tells nobody", async () => {
+  const made = make();
+  await made.panel.open(7, "");
+  await made.panel.opened(PANEL);
+  for (const sender of [PANEL, { ...PANEL, url: `${PAGE}?panel=${OTHER_KEY}` }, { ...PANEL, tab: { id: 7, windowId: 2 } }, undefined]) {
+    const { port, end } = fake_port(sender);
+    made.panel.connect_line(port);
+    await turns();
+    end();
+    await turns();
+    assert.equal(port.disconnected, true, JSON.stringify(sender));
+  }
+  assert.deepEqual(made.pushed, []);
+  const other = make();
+  const answer = other.panel.open_for_surface(7, SURFACE_FRAME, { remote_id: LINE_ID });
+  await turns();
+  const { port } = fake_port(PANEL);
+  other.panel.connect_line(port);
+  await turns();
+  assert.equal(port.disconnected, true, "a page that never claimed the line");
+  void answer;
+});
+
+test("the find steps of a surface line's page reach the surface for its line, cleaned, and nothing else passes", async () => {
+  const made = make();
+  await surface_line(made, { search: "forward" });
+  assert.equal(await made.panel.line_step(PANEL, "cmdline.find_text", { text: "pass\u0000word" }), true);
+  assert.equal(await made.panel.line_step(PANEL, "cmdline.find_end", { keep: true }), true);
+  assert.equal(await made.panel.line_step(PANEL, "cmdline.find_text", {}), true);
+  for (const [sender, id] of [[PANEL, "cmdline.open"], [PANEL, "cmdline.end"], [PANEL, "ui.toast"], [{ ...PANEL, url: PAGE }, "cmdline.find_text"], [{ ...PANEL, tab: { id: 7, windowId: 2 } }, "cmdline.find_text"]] as const) {
+    assert.equal(await made.panel.line_step(sender, id, { text: "x" }), false, `${JSON.stringify(sender)} ${id}`);
+  }
+  assert.deepEqual(made.pushed, [
+    [SURFACE_FRAME, "cmdline.find_text", { remote_id: LINE_ID, text: "password" }],
+    [SURFACE_FRAME, "cmdline.find_end", { remote_id: LINE_ID, keep: true }],
+    [SURFACE_FRAME, "cmdline.find_text", { remote_id: LINE_ID, text: "" }],
+  ]);
+  const plain = make();
+  await plain.panel.open(7, "", "find_forward");
+  await plain.panel.opened(PANEL);
+  assert.equal(await plain.panel.line_step(PANEL, "cmdline.find_text", { text: "x" }), false, "the find line of a locked tab");
+});
+
+test("the typed text of a surface's `:` line never reaches the panel as a find step", async () => {
+  const made = make();
+  await surface_line(made);
+  assert.equal(await made.panel.line_step(PANEL, "cmdline.find_text", { text: "x" }), false);
+  assert.equal(await made.panel.line_step(PANEL, "cmdline.find_end", { keep: true }), false);
+  assert.deepEqual(made.pushed, []);
 });

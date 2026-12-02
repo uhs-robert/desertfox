@@ -65,12 +65,13 @@ test("a panel's which-key holds no stored text and nothing of the tab", async ()
 
 test("a panel's which-key lists the panel's own keys alone, with no empty group, and a group of other keys has no rows", async () => {
   const keys = async (prefix: string[], mode = "normal") => (await handlers.list_keys.run({ type: "list_keys", mode, prefix, url: ADDON } as never, { url: ADDON, frameId: surface_frame_of(42), tab } as never)).rows.map((row) => row.keys);
-  assert.deepEqual((await keys([])).sort(), ["#", "$", "*", ",", ";", "<A-?>", "<C-[>", "<C-b>", "<C-d>", "<C-f>", "<C-u>", "<C-v>", "<Escape>", "<S-Escape>", "F", "G", "N", "V", "[", "]", "^", "e", "f", "g", "h", "i", "j", "k", "l", "n", "v", "y", "z", "{", "}", "E"].sort());
+  assert.deepEqual((await keys([])).sort(), ["#", "$", "*", ",", "/", ":", ";", "?", "<A-?>", "<C-[>", "<C-b>", "<C-d>", "<C-f>", "<C-u>", "<C-v>", "<Escape>", "<S-Escape>", "F", "G", "N", "V", "[", "]", "^", "e", "f", "g", "h", "i", "j", "k", "l", "n", "v", "y", "z", "{", "}", "E"].sort());
   assert.deepEqual((await keys(["g"])).sort(), ["V", "g", "i"]);
   assert.deepEqual((await keys(["e"])).sort(), ["D", "e", "h", "j", "k", "l"]);
   assert.deepEqual((await keys(["z"])).sort(), ["b", "t", "z"]);
   assert.deepEqual((await keys(["y"])).sort(), ["L", "l"]);
-  for (const prefix of [["d"], ["w"], ["t"], ["t", "g"], ["r"], ["b"], ["s"], ["a"], ["q"], ["m"], ["g", "o"], ["'"]]) assert.deepEqual(await keys(prefix), [], prefix.join(""));
+  // The keys that open the line with a command typed in do nothing in a panel, so they are not listed.
+  for (const prefix of [["a"], ["s"], ["t"], [";", "u"], ["d"], ["w"], ["t", "g"], ["r"], ["b"], ["q"], ["m"], ["g", "o"], ["'"]]) assert.deepEqual(await keys(prefix), [], prefix.join(""));
 });
 
 test("an add-on's tab page gets the same bytes as before, with each stored row", async () => {

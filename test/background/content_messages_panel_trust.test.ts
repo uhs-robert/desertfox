@@ -30,6 +30,7 @@ function make() {
     get_tab: async () => ({ tab_id: PANEL_TAB, window_id: 1, incognito: false, url: "about:preferences" }),
     call: async () => ({ ok: true, value: JSON.stringify({ key: KEY, typed: "" }) }),
     open_line: async () => ({}) as never,
+    push: async () => undefined,
   });
   const deps = {
     is_own_page: (sender: Sender) => is_extension_page(sender, ID, ORIGIN),
@@ -89,4 +90,27 @@ test("the panel's address without a claimed record comes from a page", async () 
   const second = await ended.run(panel_page);
   assert.equal(second["from_page"], true, "the first run ends the record");
   assert.equal("from_panel" in second, false);
+});
+
+// A surface is another add-on's panel: its frame id is negative and its sender tab is only the tab its window shows.
+test("a surface relays only the line over the page, which goes to the panel record with its context tab, and nothing of it reaches a frame of that tab", async () => {
+  const asked: unknown[] = [];
+  const sent: unknown[] = [];
+  Object.assign(globalThis, { browser: { runtime: { getURL: (path: string) => ORIGIN + path }, tabs: { sendMessage: async (...args: unknown[]) => void sent.push(args) } } });
+  const cmdline_panel = {
+    open_for_surface: async (...args: unknown[]) => (asked.push(["open", ...args]), { ok: true }),
+    line_step: async (...args: unknown[]) => (asked.push(["step", ...args]), true),
+  };
+  const relay = content_handlers({ cmdline_panel } as unknown as ContentDeps).relay.run;
+  const surface: Sender = { frameId: -44, url: "moz-extension://vault/", tab: { id: PANEL_TAB, windowId: 1 } as browser.tabs.Tab };
+  const open = { type: "relay", to: "top", id: "cmdline.open", args: { remote_id: "line", search: "forward" } } as const;
+  assert.deepEqual(await relay(open as never, surface), { ok: true });
+  assert.deepEqual(asked, [["open", PANEL_TAB, -44, { remote_id: "line", search: "forward" }]]);
+  for (const id of ["cmdline.token", "cmdline.find_status", "ui.toast", "whichkey.draw", "cmdline.end"]) assert.equal(await relay({ ...open, id } as never, surface), undefined, id);
+  assert.equal(await relay(open as never, { ...surface, tab: undefined }), undefined, "no context tab");
+  assert.deepEqual(sent, []);
+  assert.equal(asked.length, 1);
+  assert.deepEqual(await relay({ ...open, id: "cmdline.find_text", args: { text: "a" } } as never, panel_page), { ok: true }, "the line's page sends a step");
+  assert.deepEqual(asked.at(-1), ["step", panel_page, "cmdline.find_text", { text: "a" }]);
+  Object.assign(globalThis, { browser: { runtime: { getURL: (path: string) => ORIGIN + path } } });
 });

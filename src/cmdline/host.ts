@@ -45,6 +45,8 @@ type Remote = {
   late_: string[];
   // A page search whose find session in this frame has not ended. It must end here even when the top frame never says so.
   search_open_: boolean;
+  // In another add-on's panel: ends the wait of `open_remote`.
+  ended_?: () => void;
 };
 
 type Open = {
@@ -299,8 +301,9 @@ if (!page.desertfox_cmdline_ready) {
   const hold_focus_loss = (held: boolean) => {
     for (const type of ["blur", "focusout"]) window[held ? "addEventListener" : "removeEventListener"](type, swallow_focus_loss, true);
   };
-  // Every way the subframe stops being a line's remote end, so no listener outlives the line.
+  // Every way the subframe stops being a line's remote end, so no listener outlives the line and a panel's open always settles.
   const end_remote_state = () => {
+    remote?.ended_?.();
     remote = undefined;
     hold_focus_loss(false);
   };
@@ -318,7 +321,10 @@ if (!page.desertfox_cmdline_ready) {
     on_token_: (token) => {
       const current = remote;
       if (current?.ending_) current.late_.push(token);
-      else if (current) {
+      // Another add-on's panel: a key typed before the line over the page takes the focus belongs to neither, so it goes nowhere. Escape ends a line whose end never came.
+      else if (current && browser.runtime.in_panel) {
+        if (token === "<Escape>") end_remote(current, []);
+      } else if (current) {
         current.sent_.push(token);
         // A key the top frame did not take came after its line ended, or before it opened: it waits here for the end, or for a line drawn here.
         void relay("top", "cmdline.token", { token }).then((taken) => taken || (remote === current ? current.late_.push(token) : host.hold_keys_until_(Promise.resolve([token]))));
@@ -350,6 +356,12 @@ if (!page.desertfox_cmdline_ready) {
     sent_line_id = current.id_;
     host.set_mode_("cmdline");
     const outcome = await relay_outcome("top", "cmdline.open", { text: args.text, search: args.search, mode: from_mode, remote_id: current.id_, scroll: read_scroll() });
+    // The line of a panel draws over the page and never here. Its end comes as `cmdline.end` once its page closed.
+    if (browser.runtime.in_panel) {
+      if (outcome?.ok && remote === current) await new Promise<void>((ended) => (current.ended_ = ended));
+      else end_remote(current, []);
+      return outcome ?? { ok: true, cancelled: true };
+    }
     if (remote === current && (outcome === undefined || (!outcome.ok && outcome.message === NO_ROOM))) {
       end_remote_state();
       return open_here(args, from_mode, current.sent_);
@@ -366,7 +378,7 @@ if (!page.desertfox_cmdline_ready) {
     // From a subframe's relay, the line is for that frame's keys.
     const frame = typeof args.from_frame === "number" && typeof args.remote_id === "string" ? { frame_: args.from_frame, id_: args.remote_id } : undefined;
     if (frame && window.innerHeight < NO_ROOM_PX) return { ok: false, message: NO_ROOM };
-    if (!frame && window !== window.top) return open_remote(args);
+    if (!frame && (window !== window.top || browser.runtime.in_panel)) return open_remote(args);
     if (!frame) return open_here(args, host.get_mode());
     return open_here(args, (args.mode as string | undefined) ?? host.get_mode(), [], frame, (args.scroll as Open["scroll_"] | undefined) ?? null);
   });
