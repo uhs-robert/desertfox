@@ -1059,7 +1059,10 @@ export function create_workspaces(deps: WorkspaceDeps) {
     // The picker's rule, the same as the tab picker's: the best match for the typed text (a name or a number) is shown, an equal top score is refused, and text that matches nothing starts a workspace of that name.
     open: async (ctx_window_id: number | undefined, typed: string): Promise<Created | undefined> => {
       const window_id = await ready_window(ctx_window_id);
-      const match = best_match(typed, await rows_now(window_id), (row) => ({ name: row.name, also_named: [String(row.num)] }));
+      const rows = await rows_now(window_id);
+      // An exact name wins before any scoring: after a number swap another workspace can hold the number that equals this name.
+      const exact = find_by_name(rows, typed);
+      const match = exact ? { found: "one" as const, item: exact } : best_match(typed, rows, (row) => ({ name: row.name, also_named: [String(row.num)] }));
       if (match.found === "tie") throw new RuntimeRefusal(`"${typed}" matches workspaces "${match.first.name}" and "${match.second.name}" equally, use a number`);
       const name = match.found === "one" ? match.item.name : typed;
       const entry = find_by_name(await read_entries(), name);
