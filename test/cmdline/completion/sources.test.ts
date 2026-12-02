@@ -228,3 +228,10 @@ test("the command list ranks tg as tag first, above tab.goto", () => {
   const complete_tags = create_completer(create_word_lookup(commands, {}), commands, {}, {});
   assert.equal(complete_tags("tg", 2).rows[0]?.name, "tag");
 });
+
+test("a flag value row of the current container is a current row, matched by name", () => {
+  const marked = create_completer(lookup, COMMANDS, COMMAND_ALIASES, SOURCES, "normal", undefined, [], undefined, [], "Home");
+  assert.deepEqual(marked("search -c=", 10).rows.map((row) => [row.name, row.current === true]), [["Work", false], ["Home", true]]);
+  assert.equal(marked("mode ", 5).rows.some((row) => row.current), false);
+  assert.equal(complete("search -c=", 10).rows.some((row) => row.current), false);
+});

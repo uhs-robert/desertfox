@@ -20,7 +20,7 @@ export type SurfaceLine = { frame: number; line: string };
 // `url` is the panel page's own address, with the key the module made for it, so only that page is admitted. `from_addon` says `text` came from a page of another add-on: the caller says so, or the tab showed one when the panel was asked for. `opened` is set once the page took its data.
 type PanelRecord = { tab_id: number; window_id: number; incognito: boolean; mode: string; text: string; url: string; opened: boolean; from_addon?: true; surface_line?: SurfaceLine };
 
-export type PanelTab = { tab_id: number; window_id: number; incognito: boolean; url?: string | undefined; index?: number | undefined };
+export type PanelTab = { tab_id: number; window_id: number; incognito: boolean; url?: string | undefined; index?: number | undefined; cookieStoreId?: string | undefined };
 
 export type PanelSender = { id?: string | undefined; url?: string | undefined; frameId?: number | undefined; tab?: { id?: number | undefined; windowId?: number | undefined; incognito?: boolean | undefined } | undefined };
 

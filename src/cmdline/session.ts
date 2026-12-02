@@ -89,7 +89,7 @@ export function create_session(deps: SessionDeps) {
       : deps.complete?.(at_text, at_caret);
   // Each row carries its store id, because names can repeat.
   const container_rows = (): Row[] =>
-    (deps.containers ?? []).map((container) => ({ name: container.name, insert: container.name, description: "", args: "", also_named: [], keywords: [], usage: `reopen in ${container.name}`, cookie_store_id: container.cookie_store_id }));
+    (deps.containers ?? []).map((container) => ({ name: container.name, insert: container.name, description: "", args: "", also_named: [], keywords: [], usage: `reopen in ${container.name}`, cookie_store_id: container.cookie_store_id, ...(picking && shared_store_id() === container.cookie_store_id ? { current: true as const } : {}) }));
 
   const rows = () => (completion && list_shown ? completion.rows : NO_ROWS);
 
@@ -261,6 +261,13 @@ export function create_session(deps: SessionDeps) {
     return kept === undefined ? undefined : rows()[kept]!.tab!.id;
   };
 
+  // The container that every tab the picker will move now uses, else none. The marks follow the model, so a tab that closed no longer counts.
+  const shared_store_id = (): string | undefined => {
+    const target_ids = picking?.marked ? [...selection] : [picking?.highlighted_tab];
+    const store_ids = new Set(target_ids.map((id) => deps.tabs?.()?.find((item) => item.id === id)?.cookie_store_id));
+    return store_ids.size === 1 ? [...store_ids][0] : undefined;
+  };
+
   const open_container_prompt = (): Effect => {
     if (!deps.containers?.length) {
       message = "this line has no containers";
@@ -273,6 +280,9 @@ export function create_session(deps: SessionDeps) {
     refresh();
     return { kind: "render" };
   };
+
+  // The containers do not change with the tabs, so ranking the same base again keeps every row, the preview and its store id where they are and only moves the mark.
+  const mark_container_rows = () => void (completion = complete(saved?.text ?? text, saved?.caret ?? caret));
 
   // Back to the tab list as it was: its text and highlighted tab. The marks never left.
   const leave_container_prompt = () => {
@@ -408,6 +418,7 @@ export function create_session(deps: SessionDeps) {
         for (const id of selection) if (!ids.has(id)) selection.delete(id);
       }
       if (!completion) return;
+      if (picking) return mark_container_rows();
       if (accepted) return follow_accepted(accepted);
       if (selected < 0) {
         completion = complete(text, caret);

@@ -118,13 +118,15 @@ export type ListKeysOptions = {
   quickmarks?: () => Promise<QuickmarkTable>;
   macros?: () => Promise<RegisterItem[]>;
   workspaces?: () => Promise<WorkspaceRow[]>;
+  // The name of the container the asking tab is in, as the container keys name it.
+  current_container?: () => Promise<string | undefined>;
 };
 
 export async function list_keys(
   storage: KeymapStorage,
   find_command: (id: string) => CommandMeta | undefined,
   request: Pick<ListKeys, "mode" | "prefix">,
-  { availability, addresses = [], own, registers, marks, quickmarks, macros, workspaces }: ListKeysOptions = {},
+  { availability, addresses = [], own, registers, marks, quickmarks, macros, workspaces, current_container }: ListKeysOptions = {},
 ): Promise<WhichKeyPanel> {
   const keymap = await stored_keymap(storage);
   // The register prefix is no key of the tree: it waits for a register name, so the panel lists the registers that hold something. A user binding of `"` keeps its own tree.
@@ -144,7 +146,24 @@ export async function list_keys(
   const marked = marks ? await with_page_marks(panel, shown, request.prefix, marks) : panel;
   const quickmarked = quickmarks ? await with_quickmarks(marked, shown, request.prefix, quickmarks) : marked;
   const with_macros = macros ? await with_stored_macros(quickmarked, shown, request.prefix, macros) : quickmarked;
-  return workspaces ? with_workspace_names(with_macros, shown, request.prefix, workspaces) : with_macros;
+  const named = workspaces ? await with_workspace_names(with_macros, shown, request.prefix, workspaces) : with_macros;
+  return current_container ? with_container_mark(named, shown, request.prefix, current_container) : named;
+}
+
+// The row of the container keys that reopens in the asking tab's container reads as the current item, like the current workspace. The rows are found by their command, so the panel follows a rebound prefix.
+async function with_container_mark(panel: WhichKeyPanel, root: TreeBranch | undefined, prefix: string[], current_container: () => Promise<string | undefined>): Promise<WhichKeyPanel> {
+  let node: TreeNode | undefined = root;
+  for (const token of prefix) node = node?.kind === "branch" ? node.children[token] : undefined;
+  if (node?.kind !== "branch") return panel;
+  const container_of = (leaf: TreeLeaf): unknown => {
+    const first = shown_steps(leaf)[0]?.invocation;
+    return first?.id === "tab.reopen_in_container" || (first?.id === "tab.act" && first.args?.["action"] === "reopen") ? first.args?.["container"] : undefined;
+  };
+  const names = new Map<string, unknown>();
+  for (const [token, child] of Object.entries(node.children)) if (child.kind === "leaf") names.set(token_label(token), container_of(child));
+  if (![...names.values()].some((name) => typeof name === "string")) return panel;
+  const current = await current_container().catch(warn_and_go("list_keys.current_container", undefined));
+  return current === undefined ? panel : { ...panel, rows: panel.rows.map((row) => (names.get(row.keys) === current ? { ...row, current: true as const } : row)) };
 }
 
 // What the `w` panel says of a workspace: its name, its tab count and a sound mark, and in words when this window or another one shows it.

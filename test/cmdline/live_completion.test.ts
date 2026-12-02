@@ -1350,3 +1350,67 @@ test("the name of a new workspace lists no workspace, and Enter takes the typed 
     assert.deepEqual([effect.kind, effect.invocation.args.workspace ?? ""], ["submit", name]);
   }
 });
+
+const current_names = (session: Session) => session.get_rows().filter((row) => row.current).map((row) => (row as unknown as { cookie_store_id: string }).cookie_store_id);
+const in_store = (store_ids: string[]): TabItem[] => TABS.map((tab, index) => ({ ...tab, cookie_store_id: store_ids[index % store_ids.length]! }));
+
+test("the container prompt marks the container the highlighted tab already uses, by store id", async () => {
+  const { session } = await listed(in_store(["firefox-container-3"]));
+  session.run("cmdline.next_completion", undefined);
+  reopen_key(session);
+  assert.deepEqual(current_names(session), ["firefox-container-3"]);
+});
+
+test("the container prompt marks the container every marked tab uses, and nothing for mixed containers", async () => {
+  const same = await listed(in_store(["firefox-container-2"]));
+  same.session.run("cmdline.next_completion", undefined);
+  select_key(same.session);
+  select_key(same.session);
+  reopen_key(same.session);
+  assert.deepEqual(current_names(same.session), ["firefox-container-2"]);
+  const mixed = await listed(in_store(["firefox-container-1", "firefox-container-2"]));
+  mixed.session.run("cmdline.next_completion", undefined);
+  select_key(mixed.session);
+  select_key(mixed.session);
+  reopen_key(mixed.session);
+  assert.deepEqual(current_names(mixed.session), []);
+});
+
+test("the container prompt marks nothing when the tab list carries no store ids", async () => {
+  const { session } = await listed();
+  session.run("cmdline.next_completion", undefined);
+  reopen_key(session);
+  assert.deepEqual(current_names(session), []);
+});
+
+test("the container prompt marks the container of the marked tabs, not the one of the highlighted tab", async () => {
+  const { session } = await listed(in_store(["firefox-container-1", "firefox-container-2"]));
+  session.run("cmdline.next_completion", undefined);
+  select_key(session);
+  session.run("cmdline.prev_completion", undefined);
+  session.run("cmdline.next_completion", undefined);
+  const first_marked = marked(session);
+  assert.equal(first_marked.length, 1);
+  const marked_store = in_store(["firefox-container-1", "firefox-container-2"]).find((tab) => tab.id === first_marked[0])!.cookie_store_id;
+  // Highlight a tab of the other container, which the marks must outrank.
+  while (in_store(["firefox-container-1", "firefox-container-2"]).find((tab) => tab.id === session.get_rows()[session.get_selected()]?.tab?.id)?.cookie_store_id === marked_store) session.run("cmdline.next_completion", undefined);
+  reopen_key(session);
+  assert.deepEqual(current_names(session), [marked_store]);
+});
+
+test("a marked tab that closes while the container prompt is open leaves the shared container of the others marked", async () => {
+  const stores = ["firefox-container-1", "firefox-container-2"];
+  const { session, change_tabs } = await listed(in_store(stores));
+  session.run("cmdline.next_completion", undefined);
+  select_key(session);
+  select_key(session);
+  const [first, second] = marked(session);
+  reopen_key(session);
+  assert.deepEqual(current_names(session), []);
+  session.run("cmdline.next_completion", undefined);
+  const previewed = (session.get_rows()[session.get_selected()] as unknown as { cookie_store_id: string }).cookie_store_id;
+  change_tabs(in_store(stores).filter((tab) => tab.id !== second));
+  assert.deepEqual(marked(session), [first]);
+  assert.deepEqual(current_names(session), [in_store(stores).find((tab) => tab.id === first)!.cookie_store_id]);
+  assert.equal((session.get_rows()[session.get_selected()] as unknown as { cookie_store_id: string }).cookie_store_id, previewed);
+});

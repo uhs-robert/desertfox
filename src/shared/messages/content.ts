@@ -148,6 +148,8 @@ export type CmdlineOpened = {
   sources: { search_engines: string[]; containers: string[] };
   // The containers the tab list can reopen tabs in, `default` first. Empty on a private line and with containers off.
   container_stores: ContainerStore[];
+  // The cookie store id of the tab the line opened over, which the container lists mark. Absent on a private line.
+  current_cookie_store_id?: string;
   // The runtime registry, snippets included, which `commands.json` lacks.
   commands: CommandMeta[];
   command_aliases: Record<string, string>;
@@ -213,6 +215,8 @@ export type TabItem = {
   url: string;
   favicon?: string;
   container?: TabContainer;
+  // The cookie store id of the tab, which the container picker compares with its rows. Absent when the model has none.
+  cookie_store_id?: string;
   active?: true;
   alternate?: true;
   pinned?: true;
