@@ -748,13 +748,18 @@
       const tab_state = state.tabs.get(String(tab_id_of(win.gBrowser.getTabForBrowser(page.browser))));
       if (desertfox_live(page.browser, tab_state) || key_taker?.ignores?.(page.browser) === true || key_taker?.pending?.(win) !== undefined) return false;
       const context = { window: win, browser: page.browser, document: page.document, event, token: token_of(event) };
-      const asked = mode_claims.filter((claim) => page.document || claim.remote);
-      if (asked.length === 0) return false;
-      // Before the claims, so keys a claim sets with set_pending_keys while it takes the key stay. The taker holds no keys here, so the reset only ends the earlier outside keys and one-shot marks, as the key's own offer would.
-      key_taker?.reset(win);
-      for (const claim of asked) {
+      // A claim reports its half-typed keys with set_pending_keys while it takes the key. The reset after the take ends the taker's own state and the older outside keys, so the keys set during this key are put back.
+      const before = outside_pending.get(win);
+      for (const claim of mode_claims) {
+        if (!page.document && !claim.remote) continue;
         const taken = claim.fn(context);
         if (taken !== true && taken !== "page") continue;
+        const reported = outside_pending.get(win);
+        key_taker?.reset(win);
+        if (reported !== undefined && reported !== before) {
+          outside_pending.set(win, reported);
+          after_pending(win);
+        }
         if (taken === true) {
           event.preventDefault();
           event.stopPropagation();
