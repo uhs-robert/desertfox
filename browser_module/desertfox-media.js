@@ -129,6 +129,7 @@
       if (!sent.ok) core2.log_once(`a media notice was not sent: ${sent.problem}`);
     }
     const MODE_OWNER = "media";
+    const PENDING_SOURCE = "keymap:media";
     const MODE_ATTRIBUTE = "desertfox-module-media";
     const STATE_KEY = "desertfox_browser_module_state";
     const MEDIA_KEY_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "mute", "loop", "captions", "frame", "info", "leave", "quality", "which_key"];
@@ -161,7 +162,7 @@
       const pass_prefixes = new Set([...pass].flatMap(proper_prefixes_of));
       const is_row_start = (first) => rows.has(first) || prefixes.has(first);
       if ([...pass].some((path) => pass_prefixes.has(path) || is_row_start(path.split(" ")[0]))) return void 0;
-      return { rows, pass, prefixes: /* @__PURE__ */ new Set([...prefixes, ...pass_prefixes]) };
+      return { rows, pass, prefixes: /* @__PURE__ */ new Set([...prefixes, ...pass_prefixes]), pass_prefixes };
     }
     let table;
     const modes = /* @__PURE__ */ new Map();
@@ -169,6 +170,7 @@
       const record = modes.get(win);
       if (!record) return;
       modes.delete(win);
+      core2.set_pending_keys?.(win, PENDING_SOURCE, void 0);
       core2.leave_mode?.(win, MODE_OWNER);
       for (const undo of record.undo.splice(0)) {
         try {
@@ -191,19 +193,26 @@
       target.addEventListener(type, listener);
       record.undo.push(() => target.removeEventListener(type, listener));
     }
-    function drop_held(typed) {
-      if (typed.held) typed.count = 0;
+    function report_pending({ win, typed }) {
+      const shown = typed.held ?? typed.hold;
+      core2.set_pending_keys?.(win, PENDING_SOURCE, shown && shown.path.split(" "), { held: typed.hold !== void 0 });
+    }
+    function drop_held(record) {
+      const { typed } = record;
+      if (typed.held || typed.hold) typed.count = 0;
       typed.held = void 0;
+      typed.hold = void 0;
+      report_pending(record);
     }
     const LOCATION_CHANGE_SAME_DOCUMENT = 1;
     function start_mode(win, browser, tab, inner) {
       leave(win);
-      const record = { win, browser, tab, inner, typed: { count: 0, held: void 0, spent_space: false }, undo: [] };
+      const record = { win, browser, tab, inner, typed: { count: 0, held: void 0, hold: void 0, spent_space: false }, undo: [] };
       modes.set(win, record);
       core2.enter_mode?.(win, MODE_OWNER, () => leave(win));
       const end = () => leave(win);
       listen(record, win, "unload", end);
-      for (const type of ["deactivate", "focusin"]) listen(record, win, type, () => drop_held(record.typed));
+      for (const type of ["deactivate", "focusin"]) listen(record, win, type, () => drop_held(record));
       listen(record, win.gBrowser.tabContainer, "TabSelect", () => {
         if (win.gBrowser.selectedTab !== record.tab) end();
       });
@@ -271,35 +280,55 @@
       }
       const typed = record.typed;
       const held = typed.held;
-      if (typed.spent_space && event.repeat && token === "<Space>") return true;
+      if (typed.spent_space && event.repeat && token === "<Space>") return report_pending(record), true;
       typed.spent_space = false;
       if (core2.normal_once_keys?.(win).includes(token)) {
-        drop_held(typed);
+        drop_held(record);
         return false;
       }
-      const hold = (path2, events) => {
-        typed.held = { path: path2, events };
-        return true;
-      };
-      const path = held && `${held.path} ${token}`;
+      const group = held ?? typed.hold;
+      const path = group && `${group.path} ${token}`;
       const row_after_held = held && table.rows.get(path);
-      if (held && table.pass.has(path)) {
-        drop_held(typed);
-        return walk_path(win, [...held.events, event]);
+      if (group && table.pass.has(path)) {
+        const events = [...group.events, event];
+        typed.count = 0;
+        typed.held = void 0;
+        if (!typed.hold) drop_held(record);
+        const done = walk_path(win, events);
+        if (typed.hold && core2.keys_held_by?.(win) !== void 0) drop_held(record);
+        else report_pending(record);
+        return done;
       }
-      if (held && table.prefixes.has(path)) return hold(path, [...held.events, event]);
+      if (group && table.prefixes.has(path)) {
+        typed.held = { path, events: [...group.events, event] };
+        report_pending(record);
+        return true;
+      }
       if (row_after_held === void 0) {
-        drop_held(typed);
-        if (held && token === "<Space>") return typed.spent_space = true;
+        const opens = held && !typed.hold && token === "<Space>" && table.pass_prefixes.has(held.path);
+        const opened_hold = opens ? { path: held.path, events: held.events } : void 0;
+        const had_group = group !== void 0;
+        drop_held(record);
+        if (had_group && token === "<Space>") {
+          typed.spent_space = true;
+          typed.hold = opened_hold;
+          report_pending(record);
+          return true;
+        }
         if (/^[1-9]$/.test(token) || token === "0" && typed.count > 0) {
           typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
           return true;
         }
-        if (table.prefixes.has(token)) return hold(token, [event]);
+        if (table.prefixes.has(token)) {
+          typed.held = { path: token, events: [event] };
+          report_pending(record);
+          return true;
+        }
       }
       const count = typed.count;
       typed.count = 0;
       typed.held = void 0;
+      report_pending(record);
       const row = row_after_held ?? table.rows.get(token);
       if (row === void 0) return table.pass.has(token) ? false : "page";
       if (row.action === "leave") leave(win);
@@ -376,7 +405,7 @@
     const runs_mode = typeof core2.claim_mode_keys === "function" && typeof core2.enter_mode === "function" && typeof core2.watch_session === "function";
     if (runs_mode) {
       core2.claim_mode_keys(claim_key, { remote: true });
-      core2.on_window_key?.((win) => void (modes.has(win) && drop_held(modes.get(win).typed)));
+      core2.on_window_key?.((win) => void (modes.has(win) && drop_held(modes.get(win))));
       core2.watch_session([STATE_KEY], (_key, state) => {
         table = table_of(state?.media_keys);
         if (state?.enabled !== true || !table) leave_all();

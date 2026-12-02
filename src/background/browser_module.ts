@@ -458,7 +458,7 @@ export function sidebar_page_hint_keys_of(keymap: CompiledKeymap | undefined, tr
 }
 
 // The rows of the state's own tables, which the module matches outside the tree: the sidebar table, the `hint.browser` bindings and the page hint keys the sidebar also takes, and the strip's tab range and the second keys of the DevTools `g` prefix, which the module matches in code, and the rows of the keymap modes, the item, grab and caret tables and the table pushed to DevTools, for their root lists.
-export type ModeTableRows = { sidebar_keys: SidebarKeyRow[]; chrome_hint_keys: string[][]; page_hint_keys?: string[][]; tab_range_keys: TabRangeKeyRow[]; devtools_keys?: readonly { keys: string; label: string }[]; keymap_modes?: KeymapModes; item_keys?: ItemKeys; grab_keys?: GrabKeyRow[]; caret_keys?: CaretKeys; devtools_table?: readonly DevtoolsKeyRow[] };
+export type ModeTableRows = { sidebar_keys: SidebarKeyRow[]; chrome_hint_keys: string[][]; page_hint_keys?: string[][]; tab_range_keys: TabRangeKeyRow[]; devtools_keys?: readonly { keys: string; label: string }[]; keymap_modes?: KeymapModes; item_keys?: ItemKeys; grab_keys?: GrabKeyRow[]; caret_keys?: CaretKeys; media_pass?: readonly string[]; devtools_table?: readonly DevtoolsKeyRow[] };
 
 // What the root list of DevTools calls each action of the pushed table. The rows of `tool.prefix` are its second keys instead.
 const DEVTOOLS_ACTION_LABELS: Record<Exclude<DevtoolsAction, "tool.prefix">, string> = { "tree.down": "Next row", "tree.up": "Previous row", "tree.collapse": "Collapse the row", "tree.expand": "Expand the row", "hints.start": "Hints", "visual.start": "Start visual mode", "search.focus": "Search the Inspector", "search.next": "Next match", "search.prev": "Previous match", "tab.next": "Next tab", "tab.prev": "Previous tab", "cmdline.open": "Command line" };
@@ -588,6 +588,13 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   }
   const devtools_rows = (mode_rows?.devtools_table ?? []).flatMap(({ key, action }) => (action === "tool.prefix" ? DEVTOOLS_TOOL_SECOND_KEYS.map(({ keys, label }) => ({ keys: `${key} ${keys}`, command: label })) : [{ keys: key, command: DEVTOOLS_ACTION_LABELS[action] }]));
   if (devtools_rows.length > 0) mode_lists.devtools = { panels: {}, root: { title: ["keys"], rows: devtools_rows } };
+  // The media mode's groups on a locked page, from the same pass list the module gets (`media_keys.pass`), so a path the module does not run is never listed. No root: its list is the table's `media` panel.
+  const media_tree = resolved_modes?.media;
+  const media_pass_paths = (mode_rows?.media_pass ?? []).map((path) => ({ keys: path.split(" "), tree: media_tree }));
+  if (delay_ms > 0 && media_pass_paths.length > 0) {
+    const media_panels = panel_set_of("media", branch_of_rows(media_pass_paths, [media_tree]));
+    if (Object.keys(media_panels).length > 0) mode_lists.media = { panels: media_panels };
+  }
   // A delay of 0 turns the prefix panels off. The root lists stay, as on a page, where the command ignores the delay.
   if (delay_ms > 0) {
     add_panels(panels, shown, shown, []);
@@ -1148,7 +1155,9 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const locked_keys = (check_args: CheckCommandArgs) => {
       const scope = keymap && line_commands && scope_tree_of(keymap, line_commands, check_args, native_allowed_by({ ...(hello_mode_keys && { mode_keys: true as const }) }));
       const fits = scope && validate_scope_tree(scope).ok ? scope : undefined;
-      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts, { sidebar_keys, chrome_hint_keys, page_hint_keys: sidebar_page_hint_keys_of(keymap, fits, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts), tab_range_keys, devtools_keys: DEVTOOLS_TOOL_SECOND_KEYS, devtools_table: hello_devtools_table, ...(item_keys && { item_keys }), ...(grab_keys && { grab_keys }), ...(caret_keys && { caret_keys }), ...(keymap_modes && { keymap_modes }) }, hello_hint_frames, hello_hint_visuals, hello_hint_media, hello_hint_inspect, hello_which_key_256 ? MAX_WHICH_KEY_PANELS : LEGACY_MAX_WHICH_KEY_PANELS, hello_hint_grab, hello_media_mode, hello_grab_move, hello_item_mode, hello_media_which_key, hello_which_key_limits) : undefined, check_args };
+      // The one table of the media mode: the panel groups and the state's `media_keys` list the same pass paths.
+      const media_keys = hello_media_mode ? media_rows_of(keymap, fits, deps.check_args, hello_media_which_key, hello_media_info) : undefined;
+      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts, { sidebar_keys, chrome_hint_keys, page_hint_keys: sidebar_page_hint_keys_of(keymap, fits, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts), tab_range_keys, devtools_keys: DEVTOOLS_TOOL_SECOND_KEYS, devtools_table: hello_devtools_table, ...(item_keys && { item_keys }), ...(grab_keys && { grab_keys }), ...(caret_keys && { caret_keys }), ...(keymap_modes && { keymap_modes }), ...(media_keys && { media_pass: media_keys.pass }) }, hello_hint_frames, hello_hint_visuals, hello_hint_media, hello_hint_inspect, hello_which_key_256 ? MAX_WHICH_KEY_PANELS : LEGACY_MAX_WHICH_KEY_PANELS, hello_hint_grab, hello_media_mode, hello_grab_move, hello_item_mode, hello_media_which_key, hello_which_key_limits) : undefined, check_args, media_keys };
     };
     // Without the `v` hello feature only caret and visual mode are refused. Ignore and insert mode are the module's older `mode.set` leaves.
     // An older module refuses the whole tree for one `media.act` action it does not know, so the media mode's actions wait for `hint_media_mode`, and `info` for `media_info`.
@@ -1179,7 +1188,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const sidebar_groups = sidebar_groups_of_keymap(keymap, sidebar_keys);
     const insert_keys = insert_rows_of(keymap, deps.check_args);
     const hint_mode_keys = hint_mode_keys_of_keymap(keymap);
-    const media_keys = hello_media_mode ? media_rows_of(keymap, fits, deps.check_args, hello_media_which_key, hello_media_info) : undefined;
+    const { media_keys } = locked;
     await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(sidebar_groups.length > 0 && { sidebar_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: recorded(fits) }), ...(address_trees.length > 0 && { address_trees: address_trees.map((entry) => ({ ...entry, tree: recorded(entry.tree) })) }), page_hints: true, hint_reload: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(hello_grab_move && keymap?.grab_step_px !== undefined && { grab_step_px: keymap.grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(window_keys.length > 0 && { window_keys }), ...replay_part(published_replay) });
     request_hello_read();
     request_messages_read();

@@ -163,6 +163,8 @@ function define(core) {
   // ---- The media mode.
 
   const MODE_OWNER = "media";
+  // The source the core lists in PENDING_SOURCES: its panels are the state's `which_key.keymap_modes.media`.
+  const PENDING_SOURCE = "keymap:media";
   // The status bar reads the mode off the tab's <browser>, as it reads the commands feature's insert and ignore modes. The value is the document the mode started in, so a load shows nothing before the mode hears of it.
   const MODE_ATTRIBUTE = "desertfox-module-media";
   const STATE_KEY = "desertfox_browser_module_state";
@@ -204,11 +206,11 @@ function define(core) {
     // One pass path that begins another would hide it, and a first key belongs to the rows or to the pass paths.
     if ([...pass].some((path) => pass_prefixes.has(path) || is_row_start(path.split(" ")[0]))) return undefined;
     // `prefixes` are the half-typed keys the claim holds.
-    return { rows, pass, prefixes: new Set([...prefixes, ...pass_prefixes]) };
+    return { rows, pass, prefixes: new Set([...prefixes, ...pass_prefixes]), pass_prefixes };
   }
 
   let table;
-  // Per window, the tab in the mode: { win, browser, tab, inner, typed, undo }. A count and the half-typed keys sit on the record, so they end with the mode.
+  // Per window, the tab in the mode: { win, browser, tab, inner, typed, undo }. A count, the half-typed keys (`held`) and the group a Space keeps open (`hold`) sit on the record, so they end with the mode.
   const modes = new Map();
 
   // Every step runs, so the claim and the badge go even when one throws.
@@ -216,6 +218,7 @@ function define(core) {
     const record = modes.get(win);
     if (!record) return;
     modes.delete(win);
+    core.set_pending_keys?.(win, PENDING_SOURCE, undefined);
     core.leave_mode?.(win, MODE_OWNER);
     for (const undo of record.undo.splice(0)) {
       try {
@@ -241,24 +244,33 @@ function define(core) {
     record.undo.push(() => target.removeEventListener(type, listener));
   }
 
-  // Keys held and then broken take the count in front of them along, as on a web page.
-  function drop_held(typed) {
-    if (typed.held) typed.count = 0;
+  // The keys the which-key panel lists after: the half-typed keys of a path, else the group a Space holds, which the panel shows at once. An older core refuses the source and the keys then run with no panel.
+  function report_pending({ win, typed }) {
+    const shown = typed.held ?? typed.hold;
+    core.set_pending_keys?.(win, PENDING_SOURCE, shown && shown.path.split(" "), { held: typed.hold !== undefined });
+  }
+
+  // Keys held and then broken, or a hold ended, take the count in front of them along, as on a web page.
+  function drop_held(record) {
+    const { typed } = record;
+    if (typed.held || typed.hold) typed.count = 0;
     typed.held = undefined;
+    typed.hold = undefined;
+    report_pending(record);
   }
 
   // nsIWebProgressListener.LOCATION_CHANGE_SAME_DOCUMENT: a change within the document, such as a pushState.
   const LOCATION_CHANGE_SAME_DOCUMENT = 1;
   function start_mode(win, browser, tab, inner) {
     leave(win);
-    const record = { win, browser, tab, inner, typed: { count: 0, held: undefined, spent_space: false }, undo: [] };
+    const record = { win, browser, tab, inner, typed: { count: 0, held: undefined, hold: undefined, spent_space: false }, undo: [] };
     modes.set(win, record);
     // Another feature's mode of the window (caret or visual) ends here, and a later one ends this.
     core.enter_mode?.(win, MODE_OWNER, () => leave(win));
     const end = () => leave(win);
     listen(record, win, "unload", end);
     // The claim sees no key typed elsewhere, so half-typed keys would wait there and run a path when the user comes back.
-    for (const type of ["deactivate", "focusin"]) listen(record, win, type, () => drop_held(record.typed));
+    for (const type of ["deactivate", "focusin"]) listen(record, win, type, () => drop_held(record));
     // Firefox also fires TabSelect for the tab that stays selected (measured in the visual feature), so only a switch to another tab counts.
     listen(record, win.gBrowser.tabContainer, "TabSelect", () => {
       if (win.gBrowser.selectedTab !== record.tab) end();
@@ -324,7 +336,7 @@ function define(core) {
     return true;
   }
 
-  // A digit from 1 to 9, and a 0 after one, is a count. The claim holds a key while the keys typed can still become a row or a path of `pass`. A key that breaks them drops the held keys and counts on its own, as on a web page. A path of `pass` and the one-shot normal chord go to the normal walk, and every other key to the page. The commands of the paths take no count, so a count typed before one is dropped, as on a web page.
+  // A digit from 1 to 9, and a 0 after one, is a count. The claim holds a key while the keys typed can still become a row or a path of `pass`, and reports them to the core so the which-key panel of the group opens. A Space after the held keys of a pass group holds the group: its leaves run and the hold stays, a second Space or a key it does not bind ends it. A key that breaks them drops the held keys and counts on its own, as on a web page. A path of `pass` and the one-shot normal chord go to the normal walk, and every other key to the page. The commands of the paths take no count, so a count typed before one is dropped, as on a web page.
   function claim_key({ window: win, browser, token, event }) {
     const record = modes.get(win);
     if (!record || record.browser !== browser) return false;
@@ -342,37 +354,61 @@ function define(core) {
     const typed = record.typed;
     const held = typed.held;
     // The repeats of a Space spent after held keys are spent too, until another key or a new press.
-    if (typed.spent_space && event.repeat && token === "<Space>") return true;
+    // The core ended the reported keys before the claim, so they are reported again.
+    if (typed.spent_space && event.repeat && token === "<Space>") return report_pending(record), true;
     typed.spent_space = false;
     // The one-shot normal chord arms the commands feature's walk, as it does in the web page's mode.
     if (core.normal_once_keys?.(win).includes(token)) {
-      drop_held(typed);
+      drop_held(record);
       return false;
     }
-    const hold = (path, events) => {
-      typed.held = { path, events };
-      return true;
-    };
-    const path = held && `${held.path} ${token}`;
+    // The keys typed so far in a group: the half-typed keys, which a hold may sit under.
+    const group = held ?? typed.hold;
+    const path = group && `${group.path} ${token}`;
     const row_after_held = held && table.rows.get(path);
-    if (held && table.pass.has(path)) {
-      drop_held(typed);
-      return walk_path(win, [...held.events, event]);
+    if (group && table.pass.has(path)) {
+      const events = [...group.events, event];
+      // In a hold the leaf runs and the hold stays, with a sub-prefix back at the hold.
+      typed.count = 0;
+      typed.held = undefined;
+      if (!typed.hold) drop_held(record);
+      const done = walk_path(win, events);
+      // A leaf that starts a session (hints) takes the window's keys, so the hold ends with it.
+      if (typed.hold && core.keys_held_by?.(win) !== undefined) drop_held(record);
+      else report_pending(record);
+      return done;
     }
-    if (held && table.prefixes.has(path)) return hold(path, [...held.events, event]);
+    if (group && table.prefixes.has(path)) {
+      typed.held = { path, events: [...group.events, event] };
+      report_pending(record);
+      return true;
+    }
     if (row_after_held === undefined) {
-      drop_held(typed);
-      // On a web page this Space opens a hold of the group. The claim has no hold, and the mode's own Space must not play the video in its place.
-      if (held && token === "<Space>") return (typed.spent_space = true);
+      const opens = held && !typed.hold && token === "<Space>" && table.pass_prefixes.has(held.path);
+      const opened_hold = opens ? { path: held.path, events: held.events } : undefined;
+      const had_group = group !== undefined;
+      drop_held(record);
+      // A Space after keys held, or in a hold, ends them and plays nothing: on a web page it opens the hold of the group, or ends the hold, and the mode's own Space must not play the video in its place.
+      if (had_group && token === "<Space>") {
+        typed.spent_space = true;
+        typed.hold = opened_hold;
+        report_pending(record);
+        return true;
+      }
       if (/^[1-9]$/.test(token) || (token === "0" && typed.count > 0)) {
         typed.count = Math.min(MAX_COUNT, typed.count * 10 + Number(token));
         return true;
       }
-      if (table.prefixes.has(token)) return hold(token, [event]);
+      if (table.prefixes.has(token)) {
+        typed.held = { path: token, events: [event] };
+        report_pending(record);
+        return true;
+      }
     }
     const count = typed.count;
     typed.count = 0;
     typed.held = undefined;
+    report_pending(record);
     const row = row_after_held ?? table.rows.get(token);
     if (row === undefined) return table.pass.has(token) ? false : "page";
     if (row.action === "leave") leave(win);
@@ -464,7 +500,7 @@ function define(core) {
   if (runs_mode) {
     core.claim_mode_keys(claim_key, { remote: true });
     // A window key that moves no focus never reaches the claim.
-    core.on_window_key?.((win) => void (modes.has(win) && drop_held(modes.get(win).typed)));
+    core.on_window_key?.((win) => void (modes.has(win) && drop_held(modes.get(win))));
     core.watch_session([STATE_KEY], (_key, state) => {
       table = table_of(state?.media_keys);
       if (state?.enabled !== true || !table) leave_all();

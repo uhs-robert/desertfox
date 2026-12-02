@@ -63,7 +63,7 @@ test("the which-key table keeps the root list of each other mode, a bad one fail
   const keymap_modes = Object.fromEntries(WHICH_KEY_ROOT_MODES.map((name) => [name, { root, panels: {} }]));
   assert.deepEqual(which_key_table_of({ ...table, keymap_modes })?.keymap_modes, keymap_modes);
   assert.equal(which_key_table_of({ ...table, keymap_modes: { ...keymap_modes, sidebar: { root: { ...root, rows: [] }, panels: {} } } }), undefined);
-  assert.deepEqual([...WHICH_KEY_LIST_MODES].sort(), [...new Set([...KEYMAP_MODE_NAMES, ...WHICH_KEY_ROOT_MODES, DEVTOOLS_ROWS_LIST])].sort(), "every name a table can hold is in the ordered list, or the extension drops it");
+  assert.deepEqual([...WHICH_KEY_LIST_MODES].sort(), [...new Set([...KEYMAP_MODE_NAMES, ...WHICH_KEY_ROOT_MODES, DEVTOOLS_ROWS_LIST, "media"])].sort(), "every name a table can hold is in the ordered list, or the extension drops it");
   assert.ok(WHICH_KEY_LIST_MODES.length <= MAX_WHICH_KEY_KEYMAP_MODES);
   for (const name of ["popup", "sidebar", "range", "item", "item_visual", "grab", "devtools"] as const) assert.ok(WHICH_KEY_LIST_MODES.indexOf(name) < LEGACY_MAX_WHICH_KEY_KEYMAP_MODES, name);
 });
@@ -89,4 +89,12 @@ test("a __proto__ token stays a key of the rows' branches and sets no prototype"
   assert.deepEqual(Object.keys(root.children), ["__proto__", "b"]);
   assert.equal(Object.getPrototypeOf(root.children), Object.prototype);
   assert.equal(Object.getPrototypeOf(root.children["b"]!.children), Object.prototype);
+});
+
+test("the which-key table keeps the prefix panels of the media list, and a bad one fails the table", () => {
+  const panel = { title: ["+Hints"], rows: [{ keys: "m", command: "Follow media" }] };
+  const table = { delay_ms: 500, border: "square", panels: {} };
+  const keymap_modes = { media: { panels: { ";": panel } } };
+  assert.deepEqual(which_key_table_of({ ...table, keymap_modes })?.keymap_modes, keymap_modes);
+  assert.equal(which_key_table_of({ ...table, keymap_modes: { media: { panels: { ";": { ...panel, rows: [] } } } } }), undefined);
 });

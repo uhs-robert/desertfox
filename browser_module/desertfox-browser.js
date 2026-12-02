@@ -748,11 +748,13 @@
       const tab_state = state.tabs.get(String(tab_id_of(win.gBrowser.getTabForBrowser(page.browser))));
       if (desertfox_live(page.browser, tab_state) || key_taker?.ignores?.(page.browser) === true || key_taker?.pending?.(win) !== undefined) return false;
       const context = { window: win, browser: page.browser, document: page.document, event, token: token_of(event) };
-      for (const claim of mode_claims) {
-        if (!page.document && !claim.remote) continue;
+      const asked = mode_claims.filter((claim) => page.document || claim.remote);
+      if (asked.length === 0) return false;
+      // Before the claims, so keys a claim sets with set_pending_keys while it takes the key stay. The taker holds no keys here, so the reset only ends the earlier outside keys and one-shot marks, as the key's own offer would.
+      key_taker?.reset(win);
+      for (const claim of asked) {
         const taken = claim.fn(context);
         if (taken !== true && taken !== "page") continue;
-        key_taker?.reset(win);
         if (taken === true) {
           event.preventDefault();
           event.stopPropagation();
@@ -1301,7 +1303,7 @@
     // Per window, the walk handle of the one-shot normal prefix (`key_walk` with `once`) that waits for its command. Only that handle clears it, so a walk that ended late leaves a newer walk's mark alone, and a closed window is not held.
     let once_walks = new WeakMap();
     // The panel sets of the state's `which_key.modes` (WHICH_KEY_MODE_SOURCES in the protocol): the sidebar table, the strip's tab range and the DevTools `g` group. Then `keymap:` and each keymap mode's name, whose panels sit apart in `which_key.keymap_modes`, so a mode may share a name with a set.
-    const PENDING_SOURCES = ["sidebar", "range", "devtools", "keymap:popup", "keymap:devtools"];
+    const PENDING_SOURCES = ["sidebar", "range", "devtools", "keymap:popup", "keymap:devtools", "keymap:media"];
     // Per window, the keys a feature set with set_pending_keys and the tab selected then.
     let outside_pending = new WeakMap();
     // A taker reset ends every walk of the window (all windows without one), and the walk's own end is not called then.

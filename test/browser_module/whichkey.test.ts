@@ -660,7 +660,7 @@ test("the feature's copy of the names and limits equals src/shared", () => {
   assert.equal(constant("MAX_KEYMAP_MODES"), String(protocol.MAX_WHICH_KEY_KEYMAP_MODES));
   assert.match(source, new RegExp(`const DEVTOOLS_ROWS_LIST = "${protocol.DEVTOOLS_ROWS_LIST}";`));
   assert.deepEqual(JSON.parse(/const WHICH_KEY_MODE_SOURCES = (\[[^\]]*\]);/.exec(source)![1]!), protocol.WHICH_KEY_MODE_SOURCES);
-  assert.deepEqual(JSON.parse(/const PENDING_SOURCES = (\[[^\]]*\]);/.exec(source_of("desertfox-browser.js"))![1]!), [...protocol.WHICH_KEY_MODE_SOURCES, ...protocol.KEYMAP_MODE_NAMES.map((name) => `keymap:${name}`)], "the core's list of sources");
+  assert.deepEqual(JSON.parse(/const PENDING_SOURCES = (\[[^\]]*\]);/.exec(source_of("desertfox-browser.js"))![1]!), [...protocol.WHICH_KEY_MODE_SOURCES, ...protocol.KEYMAP_MODE_NAMES.map((name) => `keymap:${name}`), "keymap:media"], "the core's list of sources");
   const roles = JSON.parse(/const THEME_ROLES = (\[[^\]]*\]);/.exec(source)![1]!) as string[];
   assert.ok(roles.every((role) => (protocol.BAR_ROLES as readonly string[]).includes(role)));
 });

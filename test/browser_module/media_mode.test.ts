@@ -37,13 +37,13 @@ const TABLE: MediaKeys = {
 const TAKER = `(function (scope) {
   const core = Services.desertfox_browser_module;
   if (typeof scope.gBrowser === "object" && scope.gBrowser !== null) return void core.adopt(Components.stack.filename.split(" -> ").pop());
-  Services.desertfox_test_taker = { pending: undefined, walked: [], fed: [], ended: 0 };
+  Services.desertfox_test_taker = { pending: undefined, walked: [], fed: [], ended: 0, hold_on_feed: false };
   // It takes only the keys of its own walk, so a key the mode leaves to the page reaches the page.
-  core.take_keys({ key: ({ event }) => ([";", "m", "l", "o"].includes(event.key) ? (Services.desertfox_test_taker.walked.push(event.key), true) : undefined), reset() {}, pending: () => Services.desertfox_test_taker.pending, walk: () => ({ feed: (event) => (Services.desertfox_test_taker.fed.push(event.key), { kind: "pending" }), end: () => Services.desertfox_test_taker.ended++, matcher: {} }) });
+  core.take_keys({ key: ({ event }) => ([";", "m", "l", "o"].includes(event.key) ? (Services.desertfox_test_taker.walked.push(event.key), true) : undefined), reset() {}, pending: () => Services.desertfox_test_taker.pending, walk: (context) => ({ feed: (event) => (Services.desertfox_test_taker.fed.push(event.key), Services.desertfox_test_taker.hold_on_feed && core.hold_keys(context.window, "hints"), { kind: "pending" }), end: () => Services.desertfox_test_taker.ended++, matcher: {} }) });
 })(this);`;
 
 type Sent = { browser: unknown; name: string; data: Record<string, unknown> };
-type Core = { run_command(id: string, args: Record<string, unknown>, context: Record<string, unknown>): boolean; mode_owner(win: unknown): string | undefined; enter_mode(win: unknown, owner: string, leave: () => void): boolean; hold_keys(win: unknown, owner: string): boolean; release_keys(win: unknown, owner: string): void; define_window_op(op: string, run: () => unknown): void };
+type Core = { run_command(id: string, args: Record<string, unknown>, context: Record<string, unknown>): boolean; mode_owner(win: unknown): string | undefined; enter_mode(win: unknown, owner: string, leave: () => void): boolean; hold_keys(win: unknown, owner: string): boolean; release_keys(win: unknown, owner: string): void; define_window_op(op: string, run: () => unknown): void; module_pending(win: unknown): unknown };
 
 // `table: null` writes a state with no media table.
 function world({ table = TABLE as unknown }: { table?: unknown } = {}) {
@@ -61,7 +61,7 @@ function world({ table = TABLE as unknown }: { table?: unknown } = {}) {
   window.select(a.tab);
   // The window as the core sees it: the global of the context the loader ran it in.
   const win = vm.runInContext("this", window.win.context!) as unknown;
-  const services = firefox.Services as unknown as Record<string, unknown> & { desertfox_test_taker: { pending: unknown; walked: string[]; fed: string[]; ended: number } };
+  const services = firefox.Services as unknown as Record<string, unknown> & { desertfox_test_taker: { pending: unknown; walked: string[]; fed: string[]; ended: number; hold_on_feed: boolean } };
   const core = services.desertfox_browser_module as Core;
   const asked = () => (firefox.sent_to_frames as Sent[]).filter((each) => each.name === PREFIX + "act");
   const left = () => (firefox.sent_to_frames as Sent[]).filter((each) => each.name === PREFIX + "leave");
@@ -242,6 +242,12 @@ test("Escape in the middle of a path ends the mode and the held keys with it", a
   prevented_of(w, "xy");
   assert.equal(w.type("Escape").prevented, true);
   assert.equal(w.in_mode(), false);
+  assert.equal(pending_of(w), undefined);
+  await w.enter();
+  prevented_of(w, "x ");
+  assert.equal(w.type("Escape").prevented, true);
+  assert.equal(w.in_mode(), false, "Escape in a hold leaves the mode");
+  assert.equal(pending_of(w), undefined);
   await w.enter();
   const before = w.asked().length;
   w.type("m");
@@ -304,34 +310,121 @@ test("a count in front of a broken path goes with it, and every row runs with th
   for (const typed of sequences) assert.deepEqual(module_runs(typed), web_runs(typed).filter(([keys]) => rows.has(keys)), typed);
 });
 
-test("a Space after held keys does nothing but end them, and the next Space plays", async () => {
-  for (const held of ["x", "3xy", "a"]) {
-    const w = world();
-    await w.enter();
-    const before = w.asked().length;
-    assert.deepEqual(prevented_of(w, `${held} `), [...held].map(() => true).concat(true), "the page sees no Space");
-    assert.equal(w.asked().length, before, `${held}: nothing runs`);
-    assert.deepEqual(fed_of(w), []);
-    prevented_of(w, " ");
-    assert.deepEqual(w.asked().slice(before).map((sent) => plain(sent.data).action), ["play_pause"], `${held}: the mode's own Space`);
-  }
-  // Held down, it repeats, and only a new press is the mode's own Space, whose own repeats run as before.
-  const down = world();
-  await down.enter();
-  const at_start = down.asked().length;
-  prevented_of(down, "x ");
-  for (let press = 0; press < 3; press++) assert.equal(down.type(" ", { repeat: true }).prevented, true, "the page sees no repeat");
-  assert.equal(down.asked().length, at_start);
-  prevented_of(down, " ");
-  down.type(" ", { repeat: true });
-  assert.equal(down.asked().length, at_start + 2);
+const pending_of = (w: World) => {
+  const pending = w.core.module_pending(w.win);
+  return pending === undefined ? undefined : plain(pending);
+};
+const GROUP = { keys: ["x"], source: "keymap:media" };
+
+test("a half-typed path of the pass list is reported to the core for the which-key panel, and a key that ends it clears the report", async () => {
+  const w = world();
+  await w.enter();
+  assert.equal(pending_of(w), undefined);
+  w.type("x");
+  assert.deepEqual(pending_of(w), GROUP, "no hold yet, so the panel waits for its delay");
+  w.type("y");
+  assert.deepEqual(pending_of(w), { keys: ["x", "y"], source: "keymap:media" });
+  w.type("m");
+  assert.equal(pending_of(w), undefined, "the leaf ended the path");
+  w.type("x");
+  w.type("d");
+  assert.equal(pending_of(w), undefined, "a key that breaks the path");
+});
+
+test("a Space after the held keys of a group opens a hold: it plays nothing, the panel shows at once, and its repeats stay spent", async () => {
+  const w = world();
+  await w.enter();
+  const before = w.asked().length;
+  w.type("x");
+  assert.equal(w.type(" ").prevented, true, "the page sees no Space");
+  assert.deepEqual(pending_of(w), { ...GROUP, held: true });
+  for (let press = 0; press < 3; press++) assert.equal(w.type(" ", { repeat: true }).prevented, true);
+  assert.deepEqual(pending_of(w), { ...GROUP, held: true }, "the repeats change nothing");
+  assert.equal(w.asked().length, before);
+  assert.deepEqual(fed_of(w), []);
+});
+
+test("in a hold every leaf of the group runs its whole path and the hold stays, and a prefix inside it returns to the hold after its leaf", async () => {
+  const w = world();
+  await w.enter();
+  const before = w.asked().length;
+  prevented_of(w, "x ");
+  w.type("y");
+  assert.deepEqual(pending_of(w), { keys: ["x", "y"], source: "keymap:media", held: true }, "the sub-prefix shows at once too");
+  w.type("m");
+  assert.deepEqual(fed_of(w), ["x", "y", "m"], "the walk gets the group keys and no Space");
+  assert.equal(w.services.desertfox_test_taker.ended, 1);
+  assert.deepEqual(pending_of(w), { ...GROUP, held: true });
+  prevented_of(w, "yno");
+  prevented_of(w, "pqrt");
+  assert.deepEqual(fed_of(w).slice(3), ["x", "y", "n", "o", "p", "q", "r", "t"]);
+  assert.deepEqual(pending_of(w), { ...GROUP, held: true });
+  assert.equal(w.asked().length, before, "no row ran");
+});
+
+test("a second Space ends the hold and is spent with its repeats, and the next press plays", async () => {
+  const w = world();
+  await w.enter();
+  const before = w.asked().length;
+  prevented_of(w, "x ");
+  assert.equal(w.type(" ").prevented, true);
+  assert.equal(pending_of(w), undefined);
+  assert.equal(w.type(" ", { repeat: true }).prevented, true);
+  assert.equal(w.asked().length, before, "nothing played");
+  prevented_of(w, " ");
+  assert.deepEqual(w.asked().slice(before).map((sent) => plain(sent.data).action), ["play_pause"]);
+  prevented_of(w, "x ");
+  prevented_of(w, "y ");
+  assert.equal(pending_of(w), undefined, "a Space inside a sub-prefix ends the hold as well");
+});
+
+test("a key the group does not bind ends the hold and runs as a first key, with a digit starting a count", async () => {
+  const w = world();
+  await w.enter();
+  const before = w.asked().length;
+  prevented_of(w, "x l");
+  assert.equal(pending_of(w), undefined);
+  assert.deepEqual(w.asked().slice(before).map((sent) => plain(sent.data).value), ["up"]);
+  prevented_of(w, "x ");
+  assert.equal(w.type("d").prevented, false, "a key with no row reaches the page");
+  assert.equal(pending_of(w), undefined);
+  prevented_of(w, "x 4");
+  assert.equal(pending_of(w), undefined);
+  prevented_of(w, "l");
+  assert.equal(plain(w.asked().at(-1)!.data).times, 4, "the 4 counts for the key after the hold");
+  prevented_of(w, "x yd");
+  assert.equal(pending_of(w), undefined, "a break inside a sub-prefix ends the hold too");
+  prevented_of(w, "x ym");
+  prevented_of(w, "x ");
+  prevented_of(w, "yl");
+  assert.equal(plain(w.asked().at(-1)!.data).value, "up");
+});
+
+test("a Space after keys that no group stands behind ends them and plays nothing, as before", async () => {
+  const w = world();
+  await w.enter();
+  const before = w.asked().length;
+  prevented_of(w, "a ");
+  assert.equal(pending_of(w), undefined);
+  assert.equal(w.asked().length, before);
+  prevented_of(w, " ");
+  assert.deepEqual(w.asked().slice(before).map((sent) => plain(sent.data).action), ["play_pause"]);
   // A Space that the table binds after the held key still runs its row or path.
   const bound = world({ table: { rows: [{ keys: ["a", "<Space>"], action: "mute" }], pass: ["x <Space>"] } });
   await bound.enter();
-  const before = bound.asked().length;
+  const at = bound.asked().length;
   prevented_of(bound, "a x ");
-  assert.equal(bound.asked().length, before + 1);
+  assert.equal(bound.asked().length, at + 1);
   assert.deepEqual(fed_of(bound), ["x", " "]);
+});
+
+test("a leaf that starts a session holding the window's keys ends the hold", async () => {
+  const w = world();
+  await w.enter();
+  prevented_of(w, "x y");
+  w.services.desertfox_test_taker.hold_on_feed = true;
+  w.type("m");
+  assert.equal(pending_of(w), undefined);
 });
 
 test("held keys and their auto-repeat reach neither the page nor a row", async () => {
@@ -355,16 +448,20 @@ const HOLD_ENDS: [string, (w: World) => void | Promise<unknown>][] = [
   ["caret or visual mode and a new start", (w) => (w.core.enter_mode(w.win, "visual", () => {}), w.enter())],
 ];
 for (const [name, end] of HOLD_ENDS) {
-  test(`after ${name} a half-typed path is gone, and its last key is a key of its own`, async () => {
-    const w = world();
-    await w.enter();
-    prevented_of(w, "3xy");
-    await end(w);
-    const before = w.asked().length;
-    w.type("m");
-    assert.deepEqual(fed_of(w), []);
-    assert.equal(w.asked().length, before + 1, "m mutes, with no count");
-  });
+  for (const [state, typed] of [["a half-typed path", "3xy"], ["a hold", "3x "], ["a sub-prefix in a hold", "3x y"]] as const) {
+    test(`after ${name} ${state} is gone, and its last key is a key of its own`, async () => {
+      const w = world();
+      await w.enter();
+      prevented_of(w, typed);
+      assert.notEqual(pending_of(w), undefined);
+      await end(w);
+      assert.equal(pending_of(w), undefined, "the panel keys are gone");
+      const before = w.asked().length;
+      w.type("m");
+      assert.deepEqual(fed_of(w), []);
+      assert.equal(w.asked().length, before + 1, "m mutes, with no count");
+    });
+  }
 }
 
 test("the letters of the normal keys the mode does not take reach the page", async () => {
@@ -464,10 +561,11 @@ for (const [name, exit] of EXITS) {
   test(`after ${name} the mode takes no key and leaves nothing claimed`, async () => {
     const w = world();
     await w.enter();
-    w.type("2");
-    w.type("a");
+    prevented_of(w, "2x ");
+    assert.deepEqual(pending_of(w), { ...GROUP, held: true }, "a hold is under way");
     await exit(w);
     w.window.select(w.a.tab);
+    assert.equal(pending_of(w), undefined, "the which-key keys are gone");
     assert.equal(w.a.browser.getAttribute(ATTRIBUTE), null, "the badge is gone");
     assert.notEqual(w.core.mode_owner(w.win), "media");
     assert.equal(w.window.progress_listener_count(), 0, "the load listener is gone");
