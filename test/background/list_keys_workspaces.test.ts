@@ -14,7 +14,7 @@ import { registry } from "../../src/shared/registry/builtin.ts";
 const slot_keys = { ",w1": { id: "workspace.slot", args: { slot: 1 } }, ",w2": { id: "workspace.slot", args: { slot: 2 } }, ",w3": { id: "workspace.slot", args: { slot: 3 } }, ",wn": { id: "workspace.new" }, ",ww": { id: "workspace.open", prompt: { param: "name" } } };
 const compiled = compile_config({ config: { ...empty_config(), keymap: { normal: slot_keys } as never }, default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
 const storage = { get: async () => ({ [COMPILED_KEYMAP_STORAGE_KEY]: compiled }) } as never;
-const row = (num: number, name: string, extra: Partial<WorkspaceRow> = {}): WorkspaceRow => ({ id: `id${num}`, num, name, count: 1, sound: false, here: true, muted: false, ...extra });
+const row = (num: number, name: string, extra: Partial<WorkspaceRow> = {}): WorkspaceRow => ({ id: `id${num}`, num, name, count: 1, sound: false, here: true, current: false, muted: false, ...extra });
 const ask = (workspaces?: () => Promise<WorkspaceRow[]>) => list_keys(storage, (id) => registry.get(id), { mode: "normal", prefix: [",", "w"] }, workspaces ? { workspaces } : {});
 const rows_of = (panel: Awaited<ReturnType<typeof ask>>) => panel.rows.map((each) => [each.keys, each.command]);
 const number_rows = (rows: string[][]) => rows.filter(([keys]) => ["1", "2", "3"].includes(keys!));
@@ -29,6 +29,13 @@ test("a workspace another window shows is a muted row with the reason in words",
   const panel = await ask(async () => [row(1, "mail"), row(2, "docs", { here: false, muted: true, count: 3 })]);
   assert.deepEqual(number_rows(rows_of(panel)), [["1", "mail (1)"], ["2", "docs (3) shown in another window"]]);
   assert.deepEqual(panel.rows.filter((each) => each.muted).map((each) => each.keys), ["2"]);
+});
+
+test("the workspace this window shows says current and is a current row, not a muted one", async () => {
+  const panel = await ask(async () => [row(1, "mail", { current: true, count: 2 }), row(2, "docs")]);
+  assert.deepEqual(number_rows(rows_of(panel)), [["1", "mail (2) (current)"], ["2", "docs (1)"]]);
+  assert.deepEqual(panel.rows.filter((each) => each.current).map((each) => each.keys), ["1"]);
+  assert.equal(panel.rows.some((each) => each.muted), false);
 });
 
 test("a workspace in another window that this window may switch to is not muted", async () => {

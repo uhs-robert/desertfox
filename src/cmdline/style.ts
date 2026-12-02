@@ -44,15 +44,18 @@ export const CMDLINE_STYLE = `
       .desertfox-cmdline-unavailable { opacity: .5; }
       .desertfox-cmdline-item-discarded:not(.desertfox-cmdline-selected) .desertfox-cmdline-name { color: var(--desertfox-fg-dim); }
       /* Tab rows lead with fixed-width cells, so the names line up. The flag icons are masks, so they take the text color. */
-      .desertfox-cmdline-tab-status { flex: 0 0 calc(1ch + var(--desertfox-flags-width, 0px)); display: flex; align-items: center; color: var(--desertfox-primary); }
+      .desertfox-cmdline-tab-status { flex: 0 0 calc(14px + var(--desertfox-flags-width, 0px)); display: flex; align-items: center; color: var(--desertfox-primary); }
       .desertfox-cmdline-item-marked:not(.desertfox-cmdline-selected) { background: color-mix(in srgb, var(--desertfox-selection) 45%, transparent); }
       /* The marker sits in the row's left padding, so marked and unmarked rows keep their columns. */
       .desertfox-cmdline-item-marked { position: relative; }
       .desertfox-cmdline-item-marked::before { content: "+"; position: absolute; left: .25rem; color: var(--desertfox-secondary); }
       .desertfox-cmdline-tab-window { flex: 0 0 2ch; text-align: right; color: var(--desertfox-fg-muted); }
       .desertfox-cmdline-lead-num { flex: 0 0 2ch; text-align: right; color: var(--desertfox-fg-muted); }
-      .desertfox-cmdline-tab-mark { flex: 0 0 1ch; text-align: center; }
       .desertfox-cmdline-flag { flex: 0 0 12px; height: 12px; margin-left: 2px; background: currentColor; mask: var(--desertfox-flag-mask) center / contain no-repeat; -webkit-mask: var(--desertfox-flag-mask) center / contain no-repeat; }
+      .desertfox-cmdline-tab-mark:not(.desertfox-cmdline-flag) { flex: 0 0 12px; margin-left: 2px; }
+      .desertfox-cmdline-flag-current { color: var(--desertfox-accent, #e0a458); --desertfox-flag-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M4 2l9 6-9 6z'/></svg>"); }
+      .desertfox-cmdline-flag-last { --desertfox-flag-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M13 3v5H4M7 4.5L3.5 8 7 11.5' fill='none' stroke='black' stroke-width='1.6'/></svg>"); }
+      .desertfox-cmdline-item-current:not(.desertfox-cmdline-selected) .desertfox-cmdline-name { color: var(--desertfox-accent, #e0a458); }
       .desertfox-cmdline-flag-pinned { --desertfox-flag-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M5 1h6v1.5l-1 1V7l2.5 2.5V11H8.8v4L8 16l-.8-1v-4H3.5V9.5L6 7V3.5l-1-1z'/></svg>"); }
       .desertfox-cmdline-flag-audible { --desertfox-flag-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M1 6h3l4-3.5v11L4 10H1z'/><path d='M10.5 5.5a3.5 3.5 0 0 1 0 5M12.5 3.5a6.5 6.5 0 0 1 0 9' fill='none' stroke='black' stroke-width='1.4'/></svg>"); }
       .desertfox-cmdline-flag-muted { --desertfox-flag-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M1 6h3l4-3.5v11L4 10H1z'/><path d='M10.5 6l4 4M14.5 6l-4 4' fill='none' stroke='black' stroke-width='1.4'/></svg>"); }

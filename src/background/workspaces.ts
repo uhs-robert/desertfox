@@ -345,10 +345,10 @@ export function plan_unload(shown: string, tabs: readonly WorkspaceTab[], left_b
 
 export type WorkspaceSlot = { num: number; name: string };
 
-// A workspace as a number key, the `w` panel and the pickers read it. `here`: this window holds a tab of it or shows it. `muted`: another
+// A workspace as a number key, the `w` panel and the pickers read it. `here`: this window holds a tab of it or shows it. `current`: this window shows it. `muted`: another
 // window shows it and this one holds none of its tabs, so nothing here can switch to it. `detail` is read for the pickers only: the `w` panel
 // draws in the page and never gets a title.
-export type WorkspaceRow = WorkspaceSlot & { id: string; count: number; sound: boolean; here: boolean; muted: boolean; detail?: WorkspaceDetail };
+export type WorkspaceRow = WorkspaceSlot & { id: string; count: number; sound: boolean; here: boolean; current: boolean; muted: boolean; detail?: WorkspaceDetail };
 
 // `groups` are the titles of the tab groups the workspace's tabs sit in, in strip order. `last_title`, `last_used` and `last_favicon` are those of its most recently used tab.
 export type WorkspaceDetail = { groups: string[]; last_title: string | undefined; last_used: number | undefined; last_favicon?: string };

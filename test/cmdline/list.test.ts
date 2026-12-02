@@ -139,10 +139,24 @@ test("a tab row leads with the status, container and favicon cells, and a row wi
   assert.equal(first.children[0]!.className, "desertfox-cmdline-name");
   assert.deepEqual(second.children.map((cell) => cell.className), ["desertfox-cmdline-tab-status", "desertfox-cmdline-container", "desertfox-cmdline-favicon", "desertfox-cmdline-name", "desertfox-cmdline-description", "desertfox-cmdline-args", "desertfox-cmdline-keys"]);
   const [status, container, favicon] = second.children as [Node, Node, Node];
-  assert.deepEqual(status.children.map((cell) => [cell.className, cell.textContent]), [["desertfox-cmdline-tab-mark", "%"], ["desertfox-cmdline-flag desertfox-cmdline-flag-pinned", ""], ["desertfox-cmdline-flag desertfox-cmdline-flag-muted", ""]]);
+  assert.deepEqual(status.children.map((cell) => [cell.className, cell.textContent]), [["desertfox-cmdline-tab-mark desertfox-cmdline-flag desertfox-cmdline-flag-current", ""], ["desertfox-cmdline-flag desertfox-cmdline-flag-pinned", ""], ["desertfox-cmdline-flag desertfox-cmdline-flag-muted", ""]]);
   assert.equal(container.style.vars["--desertfox-container-color"], "#37adff");
   assert.equal((favicon.children[0] as unknown as { src: string }).src, "https://a.test/i.png");
   assert.equal(element.style.vars["--desertfox-flags-width"], "28px");
+  assert.ok(second.className.includes("desertfox-cmdline-item-current"));
+  assert.equal(first.className.includes("desertfox-cmdline-item-current"), false);
+});
+
+test("the last tab draws a return arrow, a plain tab draws none, and a current lead marks its row", () => {
+  const { element, list } = setup();
+  const [plain] = rows(1);
+  const tab = (status: string) => ({ ...plain!, tab: { id: 1, status, flags: [] } });
+  list.render([tab("#"), tab(""), { ...plain!, lead: { num: 1, status: "%", flags: [] } }], -1);
+  const [last, none, lead] = element.children as [Node, Node, Node];
+  assert.equal(last.children[0]!.children[0]!.className, "desertfox-cmdline-tab-mark desertfox-cmdline-flag desertfox-cmdline-flag-last");
+  assert.equal(none.children[0]!.children[0]!.className, "desertfox-cmdline-tab-mark");
+  assert.equal(last.className.includes("desertfox-cmdline-item-current"), false);
+  assert.ok(lead.className.includes("desertfox-cmdline-item-current"));
 });
 
 test("a tab row with a window number draws one dim cell before the name, and 0 draws it empty", () => {

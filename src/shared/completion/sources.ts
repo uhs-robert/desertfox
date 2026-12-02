@@ -258,7 +258,7 @@ function name_rows(sessions: readonly SessionItem[], usage: string): Row[] {
     usage,
     ...(session.tag === undefined ? {} : { tag: session.tag }),
     ...(session.muted ? { muted: true as const } : {}),
-    ...(session.lead ? { lead: { num: session.lead.num, status: "", flags: session.lead.sound ? ["audible" as const] : [], ...(session.lead.favicon ? { favicon: session.lead.favicon } : {}) } } : {}),
+    ...(session.lead ? { lead: { num: session.lead.num, status: session.lead.current ? "%" : "", flags: session.lead.sound ? ["audible" as const] : [], ...(session.lead.favicon ? { favicon: session.lead.favicon } : {}) } } : {}),
   }));
 }
 

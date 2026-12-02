@@ -563,7 +563,7 @@ define("tab.reopen_in_container", {
 define("tab.switch", {
   name: "tab",
   label: "Switch tab",
-  intent: "Switch to an open tab by number, title or address. The number is its place in the tab bar.",
+  intent: "Switch to an open tab by number, title or address. The number is its place in the tab bar. In the list a filled triangle marks the current tab and a return arrow the last tab.",
   params: [{ name: "tab", type: "string", rest: true, main: true, values: { from: "tabs" } }],
   bridge: false,
   runs_in: "background",
