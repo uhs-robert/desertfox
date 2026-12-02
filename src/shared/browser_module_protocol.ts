@@ -524,7 +524,12 @@ export const MAX_ADDRESS_TREES = 8;
 export const MAX_ADDRESS_TREE_SITES = 32;
 // The which-key panel of each branch of the tree, keyed by its path (tokens joined by one space), the root left out. Built from the same rows the page's panel shows (`panel_after_prefix`), so the module draws text and never learns a command. A row has no description: the page shows it on hover, and the module's panel takes no pointer.
 // `delay_ms` and `skip` are the settings `which_key_delay_ms` and `which_key_skip`, `border` is `which_key_border`. A delay of 0 turns the prefix panels off: `panels` is then empty and only `root` shows.
-export type WhichKeyTableRow = { keys: string; command: string; more?: true };
+// `slot` marks a leaf that runs `workspace.slot` with that number, so the module can put the live workspace text on the row (`workspaces.read`). An older module ignores it.
+export type WhichKeyTableRow = { keys: string; command: string; more?: true; slot?: number };
+// The highest slot a row names, which is also the most rows a `workspaces.read` reply holds.
+export const MAX_WORKSPACE_SLOT = 32;
+// A row of the `workspaces.read` reply: the text the `w` panel shows for the workspace of that number, and whether this window shows it (`current`) or another one does (`muted`).
+export type WorkspaceSlotRow = { slot: number; text: string; current?: true; muted?: true };
 export type WhichKeyTablePanel = { title: string[]; rows: WhichKeyTableRow[] };
 // `root` is the panel of the keys with nothing typed, which `help.whichkey` shows on a locked page. An older module ignores it. `hint` and `media` are the key lists of the hint session and the media mode, for the same key in those modes.
 // `modes` holds a panel set per table the module matches outside the tree, keyed by path as `panels` is: `sidebar` for the sidebar table (its rows and the `hint.browser` bindings) and `range` for the strip's tab range and `devtools` for the DevTools `g` group, whose second keys the module owns (`DEVTOOLS_TOOL_SECOND_KEYS`). A feature names its set when it tells the core its half-typed keys (`set_pending_keys`). An older module ignores the field.
@@ -1051,6 +1056,8 @@ export function window_keys_of(value: unknown): WindowKeyRow[] | undefined {
 // One line of text the panel shows: no control or format characters (bidi among them), within its limit.
 const is_shown_text = (text: unknown, max_chars: number): text is string => typeof text === "string" && text.length <= max_chars && !/[\p{Cc}\p{Cf}]/u.test(text);
 
+const is_workspace_slot = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= MAX_WORKSPACE_SLOT;
+
 function which_key_panel_of(value: unknown, max_rows = MAX_WHICH_KEY_ROWS): WhichKeyTablePanel | undefined {
   if (!is_record(value) || !Array.isArray(value.title) || !Array.isArray(value.rows)) return undefined;
   if (value.title.length > MAX_WHICH_KEY_TITLE_PARTS || !value.title.every((part) => is_shown_text(part, MAX_WHICH_KEY_LABEL_CHARS))) return undefined;
@@ -1059,7 +1066,8 @@ function which_key_panel_of(value: unknown, max_rows = MAX_WHICH_KEY_ROWS): Whic
   for (const row of value.rows) {
     if (!is_record(row) || !is_shown_text(row.keys, MAX_KEY_CHARS) || row.keys === "" || !is_shown_text(row.command, MAX_WHICH_KEY_LABEL_CHARS)) return undefined;
     if (row.more !== undefined && row.more !== true) return undefined;
-    rows.push({ keys: row.keys, command: row.command, ...(row.more && { more: true as const }) });
+    if (row.slot !== undefined && !is_workspace_slot(row.slot)) return undefined;
+    rows.push({ keys: row.keys, command: row.command, ...(row.more && { more: true as const }), ...(row.slot !== undefined && { slot: row.slot }) });
   }
   return { title: [...(value.title as string[])], rows };
 }
@@ -1272,6 +1280,8 @@ const FIND_BYTES = 2048;
 // The text of a register that `register.read` carries: 2000 characters at up to 4 bytes each, with the escapes and the envelope of the reply.
 export const REGISTER_TEXT_CHARS = 2000;
 const REGISTER_REPLY_BYTES = 10240;
+// One row per workspace slot up to MAX_WORKSPACE_SLOT, each a label of MAX_WHICH_KEY_LABEL_CHARS at up to 4 bytes per character once the value text is escaped twice, with its fields and the envelope.
+const WORKSPACE_ROWS_BYTES = 12288;
 // A position request carries a mark key, a count and two offsets. Its reply is the offset to scroll to.
 const POSITION_BYTES = 512;
 // The headings list (`browser_module_headings.ts`) fits this with room for escapes.
@@ -1331,6 +1341,8 @@ export const MODULE_TO_EXTENSION_KINDS: KindTable = {
   "macro.mode_step": { args: { mode: "macro_mode", keys: "text", count: "int", tab_id: "int" }, reply: false, max_bytes: RUN_BYTES },
   // Escape on the tab `tab_id` (a fact chrome reads) while the state's `replay` lists it. The extension stops the replay only when it reached that tab. A reply, so a copy read again after a restart cannot stop a later replay.
   "macro.replay_stop": { args: { tab_id: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  // The first key of a sequence on a locked page, while the which-key table has `slot` rows. `tab_id` is the selected tab of the window, read by chrome. The reply value is JSON text of `WorkspaceSlotRow`s, the workspaces of that window as the page's `w` panel shows them, and `[]` for a private tab. The module checks each field again and keeps the table's own rows on a refusal, a bad reply or none, as an older extension gives.
+  "workspaces.read": { args: { tab_id: "int" }, reply: true, max_bytes: WORKSPACE_ROWS_BYTES },
 };
 export const SIDEBAR_ONCE_KIND = "sidebar.normal_once";
 export const HELD_KEYS_TAKE_KIND = "held_keys.take";

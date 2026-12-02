@@ -96,7 +96,7 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  await run_case("on about:preferences the w panel lists the reorder, previous-workspace, new and move keys with plain labels", async () => {
+  await run_case("on about:preferences the w panel lists the reorder, previous-workspace, new and move keys with plain labels, and asks the extension for the live workspace rows", async () => {
     await home("wk_prefs_w");
     await open_tab("about:preferences");
     await ready("about:preferences");
@@ -104,6 +104,14 @@ export async function run_cases(context) {
     await poll_until("the w panel", async () => ((await panel_now())?.rows.length ?? 0) > 0, { timeout_ms: 3000 });
     const rows = (await panel_now()).rows.join("|");
     for (const label of ["Move workspace earlier", "Move workspace later", "Give the workspace a number", "Switch to the previous workspace", "New workspace", "Move the tabs to a workspace", "Workspace 1"]) expect(rows.includes(label), `the panel lacks ${label}: ${rows}`);
+    // The window has no workspaces, so the extension answers the module's ask with no rows and the plain rows stay.
+    const asked = async () => {
+      const ask = ((await session_value("desertfox_browser_module_from_module")) ?? []).findLast((message) => message.kind === "workspaces.read");
+      return ask && ((await session_value("desertfox_browser_module_from_extension")) ?? []).find((message) => message.reply_to === ask.id);
+    };
+    await poll_until("the extension's reply to the module's workspace ask", asked, { timeout_ms: 3000 });
+    const reply = await asked();
+    expect(reply.ok === true && reply.value === "[]", `the workspace reply is ${JSON.stringify(reply)}`);
     await press_keys("-k", "Escape");
     await gone("Escape");
     await close_selected_tab();

@@ -652,7 +652,7 @@ test("the feature's copy of the names and limits equals src/shared", () => {
   // The source, as the bundle prints a number its own way.
   const source = source_of("sources/whichkey.js");
   const constant = (name: string) => new RegExp(`const ${name} = (\\d+);`).exec(source)?.[1];
-  for (const name of ["MAX_WHICH_KEY_BYTES", "MAX_WHICH_KEY_PANELS", "MAX_WHICH_KEY_ROWS", "MAX_WHICH_KEY_ROOT_ROWS", "MAX_WHICH_KEY_TITLE_PARTS", "MAX_WHICH_KEY_LABEL_CHARS", "MAX_WHICH_KEY_SKIP", "MAX_WHICH_KEY_DELAY_MS", "MAX_KEY_CHARS", "MAX_SEQUENCE_KEYS"] as const) assert.equal(constant(name), String(protocol[name]), name);
+  for (const name of ["MAX_WHICH_KEY_BYTES", "MAX_WHICH_KEY_PANELS", "MAX_WHICH_KEY_ROWS", "MAX_WHICH_KEY_ROOT_ROWS", "MAX_WHICH_KEY_TITLE_PARTS", "MAX_WHICH_KEY_LABEL_CHARS", "MAX_WHICH_KEY_SKIP", "MAX_WHICH_KEY_DELAY_MS", "MAX_KEY_CHARS", "MAX_SEQUENCE_KEYS", "MAX_WORKSPACE_SLOT"] as const) assert.equal(constant(name), String(protocol[name]), name);
   assert.equal(new RegExp(`const PROTOCOL_VERSION = (\\d+);`).exec(source)?.[1], String(BROWSER_MODULE_PROTOCOL_VERSION));
   assert.match(source, new RegExp(`const STATE_STORAGE_KEY = "${protocol.BROWSER_MODULE_STATE_STORAGE_KEY}";`));
   assert.deepEqual(JSON.parse(/const WHICH_KEY_BORDERS = (\[[^\]]*\]);/.exec(source)![1]!), protocol.WHICH_KEY_BORDERS);
@@ -954,4 +954,145 @@ test("another add-on's panel: its keys show the panel of the surface set, and it
   assert.deepEqual(shown()?.rows, ["j➜Scroll down"]);
   core.hide_root_list(win);
   assert.deepEqual(firefox.errors, []);
+});
+
+// ---- The live workspace rows of `workspaces.read`.
+
+const workspace_asks = (firefox: ReturnType<typeof started>["firefox"]) =>
+  ((firefox.read_holder("desertfox_browser_module_from_module") ?? []) as { id?: string; kind?: string; args?: unknown }[]).filter((message) => message.kind === "workspaces.read").map((message) => ({ id: message.id!, args: plain(message.args) }));
+const answer_workspaces = (firefox: ReturnType<typeof started>["firefox"], id: string, reply: Record<string, unknown>) => firefox.extension_writes("desertfox_browser_module_from_extension", [{ v: BROWSER_MODULE_PROTOCOL_VERSION, reply_to: id, ...reply }]);
+const LIVE = JSON.stringify([
+  { slot: 1, text: "mail (3)", current: true },
+  { slot: 2, text: "code (5, sound) shown in another window", muted: true },
+  { slot: 4, text: "notes (1)" },
+]);
+const static_w_rows = () => rows_of("w");
+// The row classes of the panel up, by the row's text.
+const row_classes = (host: FakeElement | undefined) => new Map((host?.shadow?.all() ?? []).filter((element) => element.className.startsWith("row")).map((row) => [row.textContent, row.className]));
+
+test("the first key of a sequence that reaches the workspace rows asks once with the selected tab only, and the reply puts the live text and marks on the slot rows", () => {
+  const { type, window, firefox, shown, host } = started();
+  type("w");
+  const asks = workspace_asks(firefox);
+  assert.equal(asks.length, 1);
+  assert.deepEqual(Object.keys(asks[0]!.args as object), ["tab_id"], "no key or text of the sequence leaves the module");
+  answer_workspaces(firefox, asks[0]!.id, { ok: true, value: LIVE });
+  window.run_timers();
+  const rows = shown()!.rows;
+  assert.ok(rows.includes("1➜mail (3)") && rows.includes("2➜code (5, sound) shown in another window") && rows.includes("4➜notes (1)"));
+  assert.ok(!rows.some((row) => /^[35-9]➜/.test(row)), "a slot with no workspace has no row");
+  assert.ok(rows.includes("w➜Open workspace"), "the other rows stay");
+  const classes = row_classes(host());
+  assert.equal(classes.get("1➜mail (3)"), "row current");
+  assert.equal(classes.get("2➜code (5, sound) shown in another window"), "row muted");
+  assert.equal(classes.get("4➜notes (1)"), "row");
+  assert.deepEqual(firefox.errors, []);
+});
+
+test("a reply after the panel is up draws it again, and a sequence that reaches no workspace row asks nothing", () => {
+  const { type, window, firefox, shown } = started();
+  type("w");
+  window.run_timers();
+  assert.deepEqual(shown()!.rows, static_w_rows(), "the table's rows until the reply");
+  answer_workspaces(firefox, workspace_asks(firefox)[0]!.id, { ok: true, value: LIVE });
+  assert.ok(shown()!.rows.includes("1➜mail (3)"));
+  type("Escape", "g");
+  window.run_timers();
+  assert.equal(workspace_asks(firefox).length, 1);
+});
+
+test("a late reply draws nothing once its sequence ended, and the next sequence keeps its own rows", () => {
+  const { type, window, firefox, shown, on_tab, second } = started();
+  type("w");
+  const first_ask = workspace_asks(firefox)[0]!.id;
+  type("Escape");
+  answer_workspaces(firefox, first_ask, { ok: true, value: LIVE });
+  assert.equal(shown(), undefined, "a closed panel stays closed");
+  type("w");
+  window.run_timers();
+  assert.deepEqual(shown()!.rows, static_w_rows(), "the reply of the ended sequence is not the new one's");
+  const second_ask = workspace_asks(firefox).at(-1)!.id;
+  assert.notEqual(second_ask, first_ask);
+  on_tab(second);
+  answer_workspaces(firefox, second_ask, { ok: true, value: LIVE });
+  assert.equal(shown(), undefined, "a tab switch ended the sequence the reply was for");
+});
+
+test("a refusal, as an older extension gives for the unknown kind, and a bad reply keep the table's rows", () => {
+  const bad_values = [
+    JSON.stringify([{ slot: 1, text: "a‮b" }]),
+    JSON.stringify([{ slot: 0, text: "zero" }]),
+    JSON.stringify([{ slot: 33, text: "far" }]),
+    JSON.stringify([{ slot: 1, text: "x".repeat(61) }]),
+    JSON.stringify([{ slot: 1, text: "" }]),
+    JSON.stringify([{ slot: 1, text: "one" }, { slot: 1, text: "again" }]),
+    JSON.stringify({ slot: 1, text: "not a list" }),
+    "not json",
+    JSON.stringify("x".repeat(13000)),
+  ];
+  for (const reply of [{ ok: false, error: "unknown kind" }, { ok: true }, ...bad_values.map((value) => ({ ok: true, value }))]) {
+    const { type, window, firefox, shown } = started();
+    type("w");
+    answer_workspaces(firefox, workspace_asks(firefox)[0]!.id, reply);
+    window.run_timers();
+    assert.deepEqual(shown()!.rows, static_w_rows(), JSON.stringify(reply).slice(0, 80));
+    assert.deepEqual(firefox.errors, []);
+  }
+  const empty = started();
+  empty.type("w");
+  answer_workspaces(empty.firefox, workspace_asks(empty.firefox)[0]!.id, { ok: true, value: "[]" });
+  empty.window.run_timers();
+  assert.deepEqual(empty.shown()!.rows, static_w_rows(), "a window with no workspace keeps the table's rows");
+});
+
+test("one ask waits per window: a sequence started before the reply asks nothing new", () => {
+  const { type, window, firefox, shown } = started();
+  type("w");
+  type("Escape", "w");
+  assert.equal(workspace_asks(firefox).length, 1);
+  window.run_timers();
+  assert.deepEqual(shown()!.rows, static_w_rows());
+  answer_workspaces(firefox, workspace_asks(firefox)[0]!.id, { ok: true, value: LIVE });
+  assert.deepEqual(shown()!.rows, static_w_rows(), "the reply of the first sequence is not drawn on the second");
+  type("Escape", "w");
+  assert.equal(workspace_asks(firefox).length, 2, "the reply freed the window's ask");
+});
+
+test("a table with no slot rows, as an older extension writes, asks nothing", () => {
+  const unmarked = { ...TABLE, panels: Object.fromEntries(Object.entries(TABLE.panels).map(([path, panel]) => [path, { ...panel, rows: panel.rows.map(({ slot: _slot, ...row }) => row) }])) };
+  const { type, window, firefox, shown } = started({ written: state({ which_key: unmarked }) });
+  type("w");
+  window.run_timers();
+  assert.deepEqual(workspace_asks(firefox), []);
+  assert.deepEqual(shown()!.rows, static_w_rows());
+});
+
+test("a private window asks nothing and keeps the table's rows", () => {
+  const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE), [WHICH_KEY_FILE]: source_of(WHICH_KEY_FILE) } });
+  firefox.start_extension({ private_access: true });
+  const chrome = make_chrome_window(firefox);
+  (chrome.window.win as { private_window?: boolean }).private_window = true;
+  firefox.write_state(state());
+  chrome.type("w");
+  chrome.window.run_timers();
+  assert.deepEqual(workspace_asks(firefox), []);
+  assert.deepEqual(chrome.shown()!.rows, static_w_rows());
+});
+
+test("a bad slot on a row refuses the table, as a bad `more` does", () => {
+  const bad = { ...TABLE, panels: { ...TABLE.panels, w: { ...TABLE.panels["w"]!, rows: [{ keys: "1", command: "Workspace 1", slot: 1.5 }] } } };
+  const { type, window, shown } = started({ written: state({ which_key: bad }) });
+  type("g");
+  window.run_timers();
+  assert.equal(shown(), undefined);
+  assert.equal(protocol.which_key_table_of(bad), undefined);
+  assert.deepEqual(protocol.which_key_table_of(TABLE)!.panels["w"]!.rows.filter((row) => row.slot !== undefined).map((row) => row.slot), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+});
+
+test("the workspace rows file's copy of the limits equals src/shared, and the kind sits in the core's copy", () => {
+  const source = source_of("desertfox-workspace-rows.js");
+  const constant = (name: string) => new RegExp(`const ${name} = (\\d+);`).exec(source)?.[1];
+  assert.equal(constant("MAX_WORKSPACE_SLOT"), String(protocol.MAX_WORKSPACE_SLOT));
+  assert.equal(constant("MAX_WHICH_KEY_LABEL_CHARS"), String(protocol.MAX_WHICH_KEY_LABEL_CHARS));
+  assert.equal(constant("WORKSPACE_ROWS_BYTES"), String(protocol.MODULE_TO_EXTENSION_KINDS["workspaces.read"]!.max_bytes));
 });
