@@ -120,8 +120,11 @@ function page({ throws = false, stuck = [] as string[], text_body = undefined as
   return { document, selection, element, shown_in, focus, focus_field, focus_place, scrolls, hide: () => [...(listeners.get("pagehide") ?? [])].forEach((fn) => fn()), listener_count: () => count(listeners) };
 }
 
-function world({ saved = undefined as string | undefined, caret = undefined as boolean | undefined, private_window = false, text_body = undefined as FakeElement | undefined } = {}) {
-  const firefox = create_firefox({ extra_files: { [FILE]: source_of(FILE) } });
+// `old_visual_file` loads the visual file as it was before its record named the tab's <browser>.
+function world({ saved = undefined as string | undefined, caret = undefined as boolean | undefined, private_window = false, text_body = undefined as FakeElement | undefined, old_visual_file = false } = {}) {
+  const visual_source = old_visual_file ? source_of(FILE).replace(", { holds_keys_of: browser })", ")") : source_of(FILE);
+  if (old_visual_file) assert.notEqual(visual_source, source_of(FILE), "the visual file no longer passes holds_keys_of as this test expects");
+  const firefox = create_firefox({ extra_files: { [FILE]: visual_source } });
   if (caret !== undefined) firefox.set_named_pref(CARET, caret);
   if (saved !== undefined) firefox.set_named_pref(SAVED, saved);
   firefox.start_extension();
@@ -1788,11 +1791,27 @@ test("a tab the state shows in caret or a visual mode while the module holds non
   for (const mode of ["caret", "visual", "visual_line"]) {
     for (const [remote, live, expected] of [[true, false, "held"], [undefined, false, "held"], [false, true, "held"], [false, false, "ran"]] as const) {
       const w = world();
+      // A mode that came and went says the visual file names the tab's <browser> in its record.
+      w.run("mode.caret");
+      w.window.press(page_escape(w.shown));
       Object.assign(w.a.browser, { isRemoteBrowser: remote });
       write_tab_mode(w, mode, { live });
       assert.deepEqual(normal_keys_ran(w), NORMAL_KEYS.map(([token]) => `${token} ${expected}`), `${mode}, remote ${remote}, live ${live}`);
     }
   }
+});
+
+test("with a visual file whose record names no <browser>, the state's mode decides as before, so no normal key runs inside caret mode", () => {
+  const w = world({ old_visual_file: true });
+  w.run("mode.caret");
+  write_tab_mode(w, "caret", { escape_row: true });
+  assert.deepEqual(normal_keys_ran(w), ["J held", "<C-e> held", "<F8> held"], "in the mode");
+  w.window.press(page_escape(w.shown));
+  assert.equal(w.core.mode_owner(w.key_window), undefined, "Escape ended the mode");
+  assert.deepEqual([...w.window.tab_moves], [], "the Escape row did not run");
+  assert.deepEqual(normal_keys_ran(w), ["J held", "<C-e> held", "<F8> held"], "the state still says caret");
+  write_tab_mode(w, "normal");
+  assert.deepEqual(normal_keys_ran(w), ["J ran", "<C-e> ran", "<F8> ran"], "the state caught up");
 });
 
 test("the state's insert, ignore and hint modes still keep the normal keys from the module", () => {
@@ -1839,7 +1858,7 @@ test("a mode that ends with no key, by a page going away, a closed window or a r
   closed.run("mode.caret");
   closed.window.close();
   assert.equal(closed.core.mode_owner(closed.key_window), undefined, "the window closed");
-  // A tab swapped into another <browser> keeps its old <browser> in no record of this window.
+  // A record that names another <browser>, such as the one a tab left on a swap, holds no key of this tab.
   const swapped = world();
   write_tab_mode(swapped, "caret");
   (swapped.core as unknown as { enter_mode(win: unknown, owner: string, leave: () => void, options: unknown): boolean }).enter_mode(swapped.key_window, "visual", () => undefined, { holds_keys_of: swapped.b.browser });

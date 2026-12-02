@@ -699,11 +699,13 @@
 
     // Only the module runs caret, visual and line mode on a page in its own process, so its record decides there. The state's copy of those modes comes through the extension and lags each change of mode.
     // An unknown `isRemoteBrowser` keeps the state's answer.
+    // An older visual file names no browser in its record, so until a record names one the state's answer stands: the old rule, never normal keys inside a mode.
     const MODULE_HELD_MODES = new Set(["caret", "visual", "visual_line"]);
+    let records_name_browsers = false;
     function takes_normal_keys(win, browser, tab_state) {
       if (mode_owners.get(win)?.holds_keys_of === browser) return false;
       if (tab_state === undefined || NORMAL_KEY_MODES.has(tab_state.mode)) return true;
-      return browser.isRemoteBrowser === false && MODULE_HELD_MODES.has(tab_state.mode);
+      return records_name_browsers && browser.isRemoteBrowser === false && MODULE_HELD_MODES.has(tab_state.mode);
     }
 
     // The toolbox page that Firefox opens in a tab (about:devtools-toolbox). The system principal keeps a web page from passing as it, and any error counts as no.
@@ -1708,6 +1710,7 @@
         const held = mode_owners.get(win);
         // Set first, so the old owner's leave, which may call leave_mode, finds the window taken.
         mode_owners.set(win, { owner, leave, holds_keys_of: options?.holds_keys_of });
+        if (options?.holds_keys_of !== undefined) records_name_browsers = true;
         if (held && held.owner !== owner) {
           try {
             held.leave();

@@ -906,7 +906,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     if (validate_message_list(kept, kinds.from_extension).ok) await deps.session.set({ [BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY]: kept });
   };
 
-  // The module says a tab entered or left caret or visual mode. On a page in the parent process only the badge reads it. On any other page a stale or forged claim can keep the module's normal keys off that tab, and it runs nothing. It counts only while the module said it runs the modes, and never past the state's tab cap.
+  // The module says a tab entered or left caret or visual mode. On a page in the parent process only the badge reads it. On any other page a stale or forged claim can keep the module's normal keys off that tab, but it cannot make a key run. It counts only while the module said it runs the modes, and never past the state's tab cap.
   const report_visual_mode = async (args: ModuleArgs): Promise<void> => {
     const id = String(args.tab_id);
     const mode = args.mode;
