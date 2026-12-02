@@ -699,7 +699,7 @@ test("plan_close shows another workspace first only for the shown one", () => {
   assert.equal(plan_close("a", "a", [tab(1, "a", 1)]), undefined);
 });
 
-test("open switches to an exact name, ignoring case, and creates for a partial match or a new name", async () => {
+test("open switches to the best match, and creates only when nothing matches", async () => {
   const { fake, workspaces, settled, names, id_of } = await started([{}, {}]);
   await workspaces.create(1, "Work Day");
   await settled();
@@ -712,11 +712,17 @@ test("open switches to an exact name, ignoring case, and creates for a partial m
   assert.deepEqual(names(), ["1", "Work Day"]);
   await workspaces.open(1, "wor");
   await settled();
-  assert.deepEqual(names(), ["1", "Work Day", "wor"]);
-  assert.equal(fake.window_values.get(1), id_of("wor"));
+  assert.deepEqual(names(), ["1", "Work Day"]);
+  assert.equal(fake.window_values.get(1), id_of("Work Day"));
   await workspaces.open(1, "fresh");
   await settled();
-  assert.deepEqual(names(), ["1", "Work Day", "wor", "fresh"]);
+  assert.deepEqual(names(), ["1", "Work Day", "fresh"]);
+  await workspaces.create(1, "Work Night");
+  await settled();
+  await assert.rejects(workspaces.open(1, "work"), /equally/);
+  await workspaces.create(1, "wor");
+  await settled();
+  assert.deepEqual(names(), ["1", "Work Day", "fresh", "Work Night", "wor"]);
   assert_invariant(fake);
 });
 

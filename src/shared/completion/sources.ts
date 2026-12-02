@@ -262,7 +262,7 @@ function name_rows(sessions: readonly SessionItem[], usage: string): Row[] {
   }));
 }
 
-// A workspace row's description lists what it holds, for example the title of its last tab. A typed word means a name or the number in the tag cell: the line starts a workspace of any text that is no name, so a title must not keep a row in the list.
+// A workspace row's description lists what it holds, for example the title of its last tab. A typed word means a name or the number in the tag cell: Enter on `workspace.open` shows the top match, so a title must not keep a row in the list.
 function rank_by_name(word: string, rows: readonly Row[]): Ranked<Row>[] {
   return rank(word, rows.map((row) => ({ name: row.name, also_named: row.tag ? [row.tag.slice(1)] : [], row }))).map(({ row, positions }) => ({ ...row, positions }));
 }
