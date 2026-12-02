@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { enter_fullscreen, leave_fullscreen } from "../../src/content/media/fullscreen.ts";
+import { enter_fullscreen, leave_fullscreen } from "../../src/content/fullscreen.ts";
 
 type Fake = Record<string, any>;
 const doc_of = (element: Fake): Fake => element.ownerDocument;

@@ -71,6 +71,7 @@ export const area_rules = [
   // Helpers that code of other areas imports. They stay above the rules of their folders.
   { globs: ["src/content/lib/field_writer.ts"], areas: ["hints", "bundles"] },
   { globs: ["src/shared/media.ts"], areas: ["media", "hints", "bundles", "keys"] },
+  { globs: ["src/content/fullscreen.ts"], areas: ["media", "hints", "bundles"] },
   { globs: ["src/shared/completion/keys.ts"], areas: ["cmdline", "hints", "whichkey", "ui", "omnibox"] },
   { globs: ["src/shared/completion/{anything,sources,tokenize,word_lookup}.ts"], areas: ["cmdline", "omnibox"] },
   { globs: ["src/shared/setting_completion.ts"], areas: ["cmdline", "help", "omnibox"] },
