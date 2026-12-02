@@ -1058,6 +1058,33 @@ test("one ask waits per window: a sequence started before the reply takes that a
   assert.equal(workspace_asks(firefox).length, 2, "the reply freed the window's ask");
 });
 
+test("an ask whose reply never comes frees the window after 2 s, and the next sequence asks again and draws its own reply", () => {
+  // The sender's clock, read from the test, so the wait can pass without a real 2 s.
+  let now = 1000;
+  const firefox = create_firefox({
+    extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE), [WHICH_KEY_FILE]: source_of(WHICH_KEY_FILE) },
+    patch_source: (name, source) => (name === "desertfox-workspace-rows.js" ? source.replace("const now = Date.now();", "const now = Services.desertfox_test_now();") : source),
+  });
+  (firefox.Services as Record<string, unknown>)["desertfox_test_now"] = () => now;
+  firefox.start_extension();
+  const chrome = make_chrome_window(firefox);
+  firefox.write_state(state());
+  chrome.type("w");
+  assert.equal(workspace_asks(firefox).length, 1);
+  chrome.type("Escape");
+  now += 1999;
+  chrome.type("w");
+  assert.equal(workspace_asks(firefox).length, 1, "the lost ask still waits");
+  chrome.type("Escape");
+  now += 1;
+  chrome.type("w");
+  const asks = workspace_asks(firefox);
+  assert.equal(asks.length, 2, "the wait ran out, so the new sequence sends its own ask");
+  answer_workspaces(firefox, asks[1]!.id, { ok: true, value: LIVE });
+  chrome.window.run_timers();
+  assert.ok(chrome.shown()!.rows.includes("1➜mail (3)"));
+});
+
 test("a reply for a sequence that ended while a later one took no ask draws nothing", () => {
   const { type, window, firefox, shown } = started();
   type("w");
