@@ -22,7 +22,6 @@ import { badge_state } from "./badge_state.ts";
 import { DEFAULT_GRAB_STEP_PX } from "../shared/default_settings.ts";
 import { set_toast_durations, show_mode_label, show_toast } from "./ui_proxy.ts";
 import { holds_own_focus, wire_mode_reports } from "./mode_report.ts";
-import { LAYER_ATTRIBUTE, WHICH_KEY_LAYER } from "../shared/layers.ts";
 import { page_mode } from "./page_mode.ts";
 import { fullscreen_step, takes_media_step } from "./mode_state.ts";
 import { site_mode } from "./site_mode.ts";
@@ -95,7 +94,8 @@ let which_key_delay_ms: number | undefined;
 let which_key_skip: readonly string[] | undefined;
 // The timer lives in the `whichkey` bundle, so the first panel may appear late by the load.
 const follow_prefix = (prefix: PendingPrefix | undefined, at_once?: boolean) => {
-  page_mode.key_ended_ = !!(browser.runtime.in_panel && (bar_pending || document.querySelector(`[${LAYER_ATTRIBUTE}="${WHICH_KEY_LAYER}"]`)));
+  page_mode.key_ended_ = !!(browser.runtime.in_panel && (bar_pending || bundles.api.root_listed_));
+  bundles.api.root_listed_ = false;
   bar_pending = prefix;
   report_bar();
   follow_which_key(bundles, prefix?.typed_.length ? prefix : undefined, at_once, which_key_delay_ms, which_key_skip, bar_on);
@@ -480,7 +480,8 @@ function start(): void {
   listen("focus", report_mode, false);
   if (window !== window.top) listen("blur", report_mode, false);
   // A hold lives in one frame and one page, so it ends when the focus leaves the frame or the page goes into the back-forward cache.
-  for (const type of ["blur", "pagehide"]) listen(type, () => void key_flow.end_hold_(), false);
+  // In another add-on's panel a blur ends every half-typed key, as in the sidebar, because their list shows over the page and would outlive the panel's focus.
+  for (const type of ["blur", "pagehide"]) listen(type, () => void (browser.runtime.in_panel ? key_flow.reset_sequence_() : key_flow.end_hold_()), false);
 
   // A page shown from the back-forward cache runs no start-up, and the background's mode for the tab is stale. The report after a first load is spare, and heals a start report the background lost.
   listen("pageshow", report_mode, false);

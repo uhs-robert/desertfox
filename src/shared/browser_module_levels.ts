@@ -3,6 +3,7 @@
 // One line per level, so two branches that both raise the level conflict here. The hello's `level` counts these lines.
 export const MODULE_LEVELS: readonly string[] = [
   "The hello states its level and the parts that do not run. One bad row of the key tree or a DevTools table costs that row only.",
+  "The panel of another add-on reports its mode and keys to the status bar and the which-key lists, and the which-key table may grow to 64 KB.",
 ];
 export const MODULE_LEVEL = MODULE_LEVELS.length;
 

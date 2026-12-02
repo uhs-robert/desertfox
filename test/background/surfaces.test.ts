@@ -74,10 +74,12 @@ test("every message type a page can send has a row of its own, and one with no r
 });
 
 // The whole list, so a new handled type is a choice a reader of this test sees.
-test("a surface may use only the types that read, write a register, run a key or open the line over the page, and each is one the background serves locked pages", () => {
+test("a surface may use only the types that read, write a register, run a key, report its mode and keys or open the line or the key list over the page, and each is one the background serves locked pages", () => {
   const rows = Object.entries(SURFACE_ROUTES);
   const handled = rows.filter(([, route]) => route === "handle").map(([type]) => type);
-  assert.deepEqual(handled.sort(), ["find_scan", "list_keys", "read_hint_selectors", "read_keymap_state", "read_strip_patterns", "register_read", "register_write", "register_yank", "relay", "run"]);
+  assert.deepEqual(handled.sort(), ["bar_state", "find_scan", "mode_changed", "read_hint_selectors", "read_keymap_state", "read_strip_patterns", "register_read", "register_write", "register_yank", "relay", "run"]);
+  // The module lists a panel's keys over the page, so no list of keys is ever sent to the panel.
+  assert.equal(SURFACE_ROUTES.list_keys, "silent");
   for (const type of handled) assert.equal(LOCKED_PAGE_ROUTES[type as keyof typeof LOCKED_PAGE_ROUTES], "background", type);
   for (const [type, route] of rows) if (LOCKED_PAGE_ROUTES[type as keyof typeof LOCKED_PAGE_ROUTES] === "refused") assert.equal(route, "refuse", type);
 });

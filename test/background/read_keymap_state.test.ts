@@ -80,13 +80,16 @@ test("only the sender's frame says that a page is a panel: a tab page that names
   }
 });
 
-test("a panel or popup of another add-on gets its own address and nothing of the tab, locked or not", async () => {
+test("a panel or popup of another add-on gets its own address, its keys and a bar that is always up, and nothing of the tab or the real bar, locked or not", async () => {
   const address = "moz-extension://aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/";
   await browser_macro_recorder.start("a", false);
   for (const locked of [true, false]) {
-    const { asked, run } = handler({ locked, bar: true, insert_held: true });
-    assert.deepEqual(await run({ join: true }, { tab: { id: 7, url: PDF, incognito: false }, frameId: -44, url: address } as never), { address, own: ADDON_PANEL_KEYS });
-    assert.deepEqual(asked, []);
+    for (const bar of [true, false]) {
+      const { asked, run } = handler({ locked, bar, insert_held: true });
+      // With `bar` the page code draws no badge and reports its mode and keys, whatever the bar does.
+      assert.deepEqual(await run({ join: true }, { tab: { id: 7, url: PDF, incognito: false }, frameId: -44, url: address } as never), { address, own: ADDON_PANEL_KEYS, bar: true });
+      assert.deepEqual(asked, []);
+    }
   }
   await browser_macro_recorder.stop(false);
 });

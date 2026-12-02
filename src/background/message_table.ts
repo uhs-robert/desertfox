@@ -22,6 +22,9 @@ export type Handler<K extends keyof ToBackground, Q = RequestOf<ToBackground, K>
 
 export type Handlers<K extends keyof ToBackground> = { [P in K]: Handler<P> };
 
+// The `frame` guard: the sender as a frame of a tab, or undefined.
+export const frame_of = (sender: Sender): Frame | undefined => (sender.tab?.id === undefined || sender.frameId === undefined ? undefined : { tab_id: sender.tab.id, tab: sender.tab, frame_id: sender.frameId, sender });
+
 export const page_refusal = (what: string) => ({ ok: false as const, message: `only the extension's own pages may ${what}` });
 
 // Pure: the sender test comes in, so a test drives every guard. A type no handler owns gets no answer: on the help and newtab pages other listeners hear the same message, and the answer of one of them is the one the sender gets.
@@ -36,6 +39,7 @@ export function dispatch(handlers: Handlers<keyof ToBackground>, is_own_page: (s
     const { tab } = sender;
     if (tab?.id === undefined) return undefined;
     if (handler.from === "tab") return handler.run(message as never, { tab_id: tab.id, tab, frame_id: sender.frameId, sender });
-    return sender.frameId === undefined ? undefined : handler.run(message as never, { tab_id: tab.id, tab, frame_id: sender.frameId, sender });
+    const frame = frame_of(sender);
+    return frame && handler.run(message as never, frame);
   };
 }

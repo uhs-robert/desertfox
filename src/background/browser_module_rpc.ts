@@ -61,6 +61,8 @@ export type BrowserModuleRpcDeps = {
   dispatch: (message: unknown, sender: Sender) => Promise<unknown> | undefined | void;
   // What each snapshot holds now, or undefined for nothing.
   read_part: Record<SnapshotPart, () => Promise<unknown>>;
+  // Hears the surfaces whose page code ended, or undefined for all, so what they reported goes with their rows.
+  surfaces_ended?: (surfaces: number[] | undefined) => void;
 };
 
 // A message of the page that the background may take, or undefined. Its own `tab`, `frameId` or sender fields mean nothing: the sender is built apart.
@@ -192,6 +194,7 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
     return in_turn(async () => {
       if (Object.keys(await read_locked()).length > 0) await deps.session.remove(BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY);
       await surface_rows.clear();
+      deps.surfaces_ended?.(undefined);
     });
   };
 
@@ -242,6 +245,7 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
       if (is_current) drop_surface_waiting(surface, "the page went away");
       // A late word about a replaced document must not refuse a push on its way to the newer one.
       else settle_surface_waits(surface, "the page went away", document_id);
+      if (is_current) deps.surfaces_ended?.([surface]);
       if (!(await surfaces_on())) return;
       await surface_rows.leave(surface, document_id);
       // A push that started after the first drop still read the old row.
@@ -250,7 +254,9 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
 
   const window_removed = (window_id: number): Promise<void> =>
     in_turn(async () => {
-      for (const surface of await surface_rows.forget_window(window_id)) drop_surface_waiting(surface, "the window closed");
+      const gone = await surface_rows.forget_window(window_id);
+      for (const surface of gone) drop_surface_waiting(surface, "the window closed");
+      if (gone.length > 0) deps.surfaces_ended?.(gone);
     });
 
   const mark_surface = (surface: number, kind: SurfaceKind, document_id: number, tab: browser.tabs.Tab, epoch_at_start: number): Promise<boolean> =>
@@ -423,11 +429,13 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
       locked_urls.clear();
       await deps.session.remove([...SNAPSHOT_PART_NAMES.map((part) => SNAPSHOT_PARTS[part].key), BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY]);
       await surface_rows.clear();
+      deps.surfaces_ended?.(undefined);
       return;
     }
     if (!(await deps.addons_on())) {
       drop_surface_waiting(undefined, "the browser_module_addons setting is off");
       await surface_rows.clear();
+      deps.surfaces_ended?.(undefined);
     }
     for (const part of parts) {
       const value = await deps.read_part[part]();

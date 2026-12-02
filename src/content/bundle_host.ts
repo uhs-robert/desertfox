@@ -45,6 +45,8 @@ export type BundleHostApi = {
   // Holds the keys that can bind until `handed_back` settles, then replays its keys ahead of them. The command line hands back this way the keys its frame got after the line ended.
   // `drop_on_hide` ends the hold, with no keys handed back, when the page goes away, so a reply lost to the page cache cannot leave the keys held.
   hold_keys_until_: (handed_back: Promise<readonly string[]>, drop_on_hide?: boolean) => void;
+  // In another add-on's panel: the which-key bundle asked the module for the key list over the page, which the next key closes.
+  root_listed_?: boolean;
 };
 
 // What main.ts adds to the host a bundle sees: the frame's own answer to `is_editable_element`, which holds the per-site rules (a bundle's copy of editable.ts has none), and the `grab_step_px` the compiled keymap carries.
@@ -208,6 +210,7 @@ export function create_bundle_host() {
         if (drop_on_hide) ending_on_hide.add(release);
         void refused_as(handed_back, []).then(release);
       },
+      root_listed_: false,
     } satisfies BundleHostApi,
   };
 }

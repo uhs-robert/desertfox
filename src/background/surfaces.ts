@@ -4,6 +4,7 @@ import type { CommandDef } from "../shared/command.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
 import { BROWSER_MODULE_SURFACES_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import { ADDON_PANEL_KEYS, is_own_key } from "../shared/key_sets.ts";
+import { MAX_STATE_SURFACES } from "../shared/browser_module_protocol.ts";
 import type { ContentRequests } from "../shared/messages/map.ts";
 import { PANEL_FRAME_ID } from "./cmdline_panel.ts";
 
@@ -30,11 +31,12 @@ export const surface_of_frame = (frame_id: number): number | undefined => (is_su
 export type SurfaceRoute = "handle" | "silent" | "refuse";
 export const SURFACE_ROUTES = {
   run: "handle",
-  mode_changed: "silent",
-  bar_state: "silent",
+  mode_changed: "handle",
+  bar_state: "handle",
   leave_tab_insert: "silent",
   load_bundle: "refuse",
-  list_keys: "handle",
+  // A panel draws no list of keys. The module's which-key lists the panel's keys over the page.
+  list_keys: "silent",
   read_repeat_preview: "silent",
   issue_cmdline_ticket: "silent",
   relay: "handle",
@@ -109,7 +111,8 @@ export const REFUSED_SURFACE_MESSAGE = { ok: false as const, message: "This key 
 type SurfaceRow = { kind?: SurfaceKind; document_id?: number; window_id?: number; left: number[] };
 export type SurfaceRows = Record<string, SurfaceRow>;
 
-const MAX_SURFACES = 32;
+// A row's surface also keys its entry in the module state, so both share one cap.
+const MAX_SURFACES = MAX_STATE_SURFACES;
 const LEFT_DOCUMENTS_KEPT = 8;
 
 const with_left = (row: SurfaceRow | undefined, document_id: number): number[] => [...(row?.left ?? []).filter((id) => id !== document_id), document_id].slice(-LEFT_DOCUMENTS_KEPT);

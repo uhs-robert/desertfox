@@ -183,7 +183,7 @@ test("each feature the core takes belongs to the one part whose file says it, an
   for (const file of others) assert.deepEqual(said_in(file), [], file);
 });
 
-test("the hello states level 1 and lists a part as off while its flag is not set, in the order of the parts", () => {
+test("the hello states the module level and lists a part as off while its flag is not set, in the order of the parts", () => {
   const firefox = create_firefox();
   firefox.make_window().load();
   firefox.start_extension();
@@ -208,7 +208,7 @@ test("the hello states level 1 and lists a part as off while its flag is not set
 });
 
 // Firefox's start order with the pref on: DesertFox runs first, then the loader runs every file in one task. The core says its first hello before the parts start, and each part's start rewrites it in that task.
-test("a window that loads every part after DesertFox started ends its load with a level 1 hello and no part off", () => {
+test("a window that loads every part after DesertFox started ends its load with a hello with the module level and no part off", () => {
   const part_files = Object.keys(MODULE_FEATURES).map((part) => `desertfox-${part}.js`).filter((file) => file !== DEVTOOLS_FILE);
   const firefox = create_firefox({ extra_files: Object.fromEntries(part_files.map((file) => [file, source_of(file)])) });
   Object.assign(firefox.Services, { ww: { registerNotification: () => undefined, unregisterNotification: () => undefined } });
@@ -513,11 +513,11 @@ test("with the pref off the module loads no frame script and says no hello, and 
   assert.equal(firefox.hello(), undefined);
   firefox.set_pref(true);
   assert.equal(firefox.frame_scripts.length, 2);
-  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", level: 1, off: off_but("devtools"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" });
+  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", level: MODULE_LEVEL, off: off_but("devtools"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" });
   firefox.set_pref(false);
   assert.equal(firefox.hello(), undefined, "the pref turned off takes the hello back");
   firefox.set_pref(true);
-  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", level: 1, off: off_but("devtools"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" }, "the pref turned on again says the hello again");
+  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", level: MODULE_LEVEL, off: off_but("devtools"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" }, "the pref turned on again says the hello again");
   assert.equal(firefox.frame_scripts.length, 2);
 });
 
@@ -921,7 +921,7 @@ test("a DesertFox reload while the pref is off gets no hello, and the pref turne
   firefox.start_extension();
   assert.equal(firefox.hello(), undefined, "the module said its hello with the pref off");
   firefox.set_pref(true);
-  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", level: 1, off: off_but("devtools"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" });
+  assert.deepEqual(firefox.hello(), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", level: MODULE_LEVEL, off: off_but("devtools"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" });
 });
 
 test("a handler's error text loses control and bidi characters", async () => {

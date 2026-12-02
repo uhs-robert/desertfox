@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
-import { BROWSER_MODULE_PROTOCOL_VERSION as V } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION as V, MAX_STATE_SURFACES } from "../../src/shared/browser_module_protocol.ts";
 import { BUNDLE_NAMES } from "../../src/shared/bundles.ts";
 import {
   BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY,
@@ -176,6 +176,7 @@ test("the feature's copies of the snapshot keys, the version and the bundle name
   const keys = new Function(`return ${/const SNAPSHOT_KEYS = (\{[^}]*\});/.exec(source)![1]}`)();
   assert.deepEqual(keys, { keymap: BROWSER_MODULE_SNAPSHOT_KEYMAP_STORAGE_KEY, config: BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY, theme: BROWSER_MODULE_SNAPSHOT_THEME_STORAGE_KEY, which_key: BROWSER_MODULE_SNAPSHOT_WHICH_KEY_STORAGE_KEY });
   assert.match(source, new RegExp(`const PROTOCOL_VERSION = ${V};`));
+  assert.match(source, new RegExp(`const MAX_STATE_SURFACES = ${MAX_STATE_SURFACES};`));
   assert.deepEqual(plain(vm.runInNewContext(/const BUNDLE_NAMES = (\[[^\]]*\]);/.exec(source)![1]!)), [...BUNDLE_NAMES]);
   const message_tables = [...source.matchAll(/const MESSAGE = (\{[^}]*\});/g)].map((match) => plain(vm.runInNewContext(`(${match[1]})`)));
   assert.equal(message_tables.length, 2);
@@ -1488,4 +1489,111 @@ test("a switch with no call of the panel open, or one it made while the page had
   late.firefox.run_timers();
   late.finish_switch(late.second);
   assert.equal(late.focus_of(), late.second.browser, "a switch that took longer than its bound");
+});
+
+type PanelKeysCore = { module_pending(win: unknown): unknown; set_pending_keys(win: unknown, source: string, keys: string[] | undefined): boolean; watch_root_list(fn: (win: unknown, shown: boolean, which?: string) => boolean): () => void };
+// The panel's keys as the extension keeps them in the state, and every root list the core is asked for.
+function with_panel_keys() {
+  const env = with_panel();
+  const core = env.firefox.Services.desertfox_browser_module as unknown as PanelKeysCore;
+  const lists: unknown[] = [];
+  core.watch_root_list((target, shown, which) => (lists.push([target === env.win, shown, which]), true));
+  const state = (surfaces: unknown) => env.firefox.write_state({ v: V, enabled: true, keys: [], tabs: {}, ...(surfaces !== undefined && { surfaces }) });
+  const pending = () => plain(core.module_pending(env.win));
+  return { ...env, core, lists, state, pending };
+}
+
+test("a panel's half-typed keys in the state reach the core for its window as the source surface, a change at a time, and the panel's end takes them away", async () => {
+  const { load, state, pending, discard, firefox, core, win } = with_panel_keys();
+  await load();
+  state({ [PANEL_ID]: { mode: "normal", pending: ["g"] } });
+  await settle();
+  assert.deepEqual(pending(), { keys: ["g"], source: "surface" });
+  // The entry of no panel attached here, and the same keys again, change nothing. Another feature's newer keys stay.
+  core.set_pending_keys(win, "sidebar", ["z"]);
+  state({ 901: { mode: "normal", pending: ["d"] }, [PANEL_ID]: { mode: "normal", pending: ["g"] } });
+  await settle();
+  assert.deepEqual(pending(), { keys: ["z"], source: "sidebar" });
+  state({ [PANEL_ID]: { mode: "insert", once: true, pending: [";", "f"] } });
+  await settle();
+  assert.deepEqual(pending(), { keys: [";", "f"], source: "surface" }, "the one-shot normal prefix reads normal keys");
+  discard();
+  await settle();
+  assert.equal(pending(), undefined);
+  assert.deepEqual(firefox.errors, []);
+});
+
+test("a state that is foreign input sets no keys: another version, a surfaces table past its cap, a bad entry or keys the core refuses", async () => {
+  const { load, state, pending, firefox } = with_panel_keys();
+  await load();
+  const over_cap = Object.fromEntries(Array.from({ length: MAX_STATE_SURFACES + 1 }, (_, index) => [String(PANEL_ID + index), { mode: "normal", pending: ["g"] }]));
+  for (const surfaces of [over_cap, { [PANEL_ID]: "g" }, { [PANEL_ID]: { mode: "normal", pending: "g" } }, { [PANEL_ID]: { mode: "normal", pending: ["a b"] } }, { [PANEL_ID]: { mode: "normal", pending: Array(9).fill("g") } }, []]) {
+    state(surfaces);
+    await settle();
+    assert.equal(pending(), undefined, JSON.stringify(surfaces).slice(0, 80));
+  }
+  firefox.write_state({ v: V + 1, enabled: true, keys: [], tabs: {}, surfaces: { [PANEL_ID]: { mode: "normal", pending: ["g"] } } });
+  await settle();
+  assert.equal(pending(), undefined);
+  state({ [PANEL_ID]: { mode: "normal", pending: ["g"] } });
+  await settle();
+  assert.deepEqual(pending(), { keys: ["g"], source: "surface" }, "a good state still sets them");
+});
+
+test("a new count of asks shows the panel's root list once, and the panel's end hides it only while no key came since", async () => {
+  const { load, state, lists, discard, make_panel, core, win } = with_panel_keys();
+  await load();
+  state({ [PANEL_ID]: { mode: "normal", pending: [","] } });
+  await settle();
+  state({ [PANEL_ID]: { mode: "normal", list: 1 } });
+  await settle();
+  assert.deepEqual(lists, [[true, true, "keymap:surface"]]);
+  state({ [PANEL_ID]: { mode: "insert", list: 1 } });
+  await settle();
+  assert.equal(lists.length, 1, "the same count shows nothing");
+  discard();
+  await settle();
+  assert.deepEqual(lists.at(-1), [true, false, undefined], "the end hides the list it showed");
+  // A second panel: a key the core sees after its list, then its end, which must leave a newer list alone.
+  const second = make_panel(PANEL_ID + 1);
+  await second.load();
+  state({ [PANEL_ID + 1]: { mode: "normal" } });
+  await settle();
+  state({ [PANEL_ID + 1]: { mode: "normal", list: 1 } });
+  await settle();
+  assert.deepEqual(lists.at(-1), [true, true, "keymap:surface"]);
+  core.set_pending_keys(win, "sidebar", ["e"]);
+  const before = lists.length;
+  discard(second);
+  await settle();
+  assert.equal(lists.length, before);
+});
+
+test("a panel in caret or visual mode sets no keys and shows no root list, as the set holds normal keys, and its asks there show nothing later", async () => {
+  const { load, state, pending, lists } = with_panel_keys();
+  await load();
+  for (const mode of ["caret", "visual", "visual_line", "insert"]) {
+    state({ [PANEL_ID]: { mode, pending: ["i"] } });
+    await settle();
+    assert.equal(pending(), undefined, mode);
+  }
+  state({ [PANEL_ID]: { mode: "caret", list: 1 } });
+  await settle();
+  state({ [PANEL_ID]: { mode: "normal", list: 1 } });
+  await settle();
+  assert.deepEqual(lists, []);
+  state({ [PANEL_ID]: { mode: "normal", list: 2 } });
+  await settle();
+  assert.deepEqual(lists, [[true, true, "keymap:surface"]]);
+});
+
+test("asks counted before chrome first sees a panel show no root list, and the next ask shows it", async () => {
+  const { load, state, lists } = with_panel_keys();
+  await load();
+  state({ [PANEL_ID]: { mode: "normal", list: 3 } });
+  await settle();
+  assert.deepEqual(lists, []);
+  state({ [PANEL_ID]: { mode: "normal", list: 4 } });
+  await settle();
+  assert.deepEqual(lists, [[true, true, "keymap:surface"]]);
 });

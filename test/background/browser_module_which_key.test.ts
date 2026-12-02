@@ -17,6 +17,7 @@ import { keymap_while_recording } from "../../src/shared/macro_stop_key.ts";
 import { address_trees_of_keymap, locked_page_command_ids, native_allowed_by, page_hint_action_of, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
 import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
+import { ADDON_PANEL_KEYS } from "../../src/shared/key_sets.ts";
 import type { CompiledKeymap } from "../../src/shared/prefix_tree.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
@@ -164,7 +165,7 @@ const ALL_LIMITS: WhichKeyLimits = { modes: MAX_WHICH_KEY_KEYMAP_MODES, root_row
 const full_table = (keymap = DEFAULT_KEYMAP_COMPILED, limits = ALL_LIMITS) => {
   const keymap_modes = keymap_mode_rows_of(keymap, real_check, KEYMAP_MODE_NAMES)!;
   const tree = scope_tree_of(keymap, LOCKED, real_check);
-  const mode_rows = { ...all_mode_rows_of(keymap), sidebar_keys: sidebar_rows_of(keymap, real_check, true, true), keymap_modes, media_pass: media_rows_of(keymap, tree, real_check, true, true)!.pass };
+  const mode_rows = { ...all_mode_rows_of(keymap), sidebar_keys: sidebar_rows_of(keymap, real_check, true, true), keymap_modes, media_pass: media_rows_of(keymap, tree, real_check, true, true)!.pass, surface_keys: ADDON_PANEL_KEYS };
   return which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, mode_rows, true, true, true, true, MAX_WHICH_KEY_PANELS, true, true, true, true, true, limits)!;
 };
 
@@ -223,9 +224,10 @@ test("the default table stays small beside its cap", () => {
   assert.ok(with_modes.media && with_modes.keymap_modes?.popup && with_modes.keymap_modes.sidebar && with_modes.keymap_modes.visual_line, "the lists are not measured");
   assert.ok(with_modes.modes?.sidebar && with_modes.modes.range && with_modes.modes.devtools, "the sets are not measured");
   assert.deepEqual(Object.keys(with_modes.keymap_modes!).sort(), [...WHICH_KEY_LIST_MODES].sort(), "every name, within the limit of a module with `m`");
+  assert.ok(with_modes.keymap_modes.surface?.root, "the panels' list is not measured");
   const bytes = new TextEncoder().encode(JSON.stringify(with_modes)).length;
   // A user keymap's own rows keep at least 30% of the cap.
-  assert.ok(bytes < MAX_WHICH_KEY_BYTES * 0.70, `${bytes} bytes`);
+  assert.ok(bytes < MAX_WHICH_KEY_BYTES * 0.7, `${bytes} bytes`);
 });
 
 test("which-key off sends only the root list, and the skip list and the border follow the settings", () => {
@@ -309,7 +311,7 @@ test("panels of real density over the byte limit trim deepest first and the tabl
   const warn = t.mock.method(console, "warn", () => undefined);
   const keymap = DEFAULT_KEYMAP_COMPILED;
   const leaf = keymap.modes.normal!.children["J"]!;
-  const rows = Object.fromEntries(["a", "b", "c", "d", "e"].map((key) => [key, leaf]));
+  const rows = Object.fromEntries(["a", "b", "c", "d", "e", "f", "g"].map((key) => [key, leaf]));
   const groups = Object.fromEntries(Array.from({ length: 200 }, (_, index) => [`x${index}`, { kind: "branch" as const, children: rows }]));
   const normal = { ...keymap.modes.normal!, children: { ...keymap.modes.normal!.children, s: { kind: "branch" as const, children: groups } } };
   const wide = { ...keymap, modes: { ...keymap.modes, normal } } as CompiledKeymap;
@@ -365,7 +367,7 @@ test("the state carries the table beside the tree, and a keymap change rewrites 
   // Nor `aa` and the media actions that wait for `hint_media_mode` (`am`, `ac`, `ar`, `ai`, `a,`, `a.`).
   const pre_mode_check = (id: string, args: Record<string, unknown> | undefined) => (id === "media.act" && MEDIA_MODE_ACTIONS.includes(String(args?.["action"])) ? undefined : real_check(id, args));
   const pre_hello_tree = scope_tree_of(DEFAULT_KEYMAP_COMPILED, LOCKED, pre_mode_check, native_allowed_by(undefined));
-  assert.deepEqual(state()?.which_key, which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, find_command, false, false, false, false, { ...mode_rows_of(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, false), devtools_table: DEVTOOLS_TREE_KEYS, keymap_modes: keymap_mode_rows_of(DEFAULT_KEYMAP_COMPILED, real_check, [])! }));
+  assert.deepEqual(state()?.which_key, which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, find_command, false, false, false, false, { ...mode_rows_of(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, false), surface_keys: ADDON_PANEL_KEYS, devtools_table: DEVTOOLS_TREE_KEYS, keymap_modes: keymap_mode_rows_of(DEFAULT_KEYMAP_COMPILED, real_check, [])! }));
   assert.ok(state()?.which_key?.modes?.sidebar?.["g"], "the state's table has no sidebar panels");
   config.keymap = { ...config.keymap, which_key_border: "round" };
   await module.sync();
@@ -758,7 +760,7 @@ test("over the byte cap the lists past the eighth go before any prefix panel, an
   const default_panels = Object.keys(full_table().panels).length;
   let saw_lists_go = false;
   let saw_panels_go = false;
-  for (let groups = 1; groups <= 60; groups++) {
+  for (let groups = 1; groups <= 100; groups++) {
     const table = full_table(grown(groups, 5));
     assert.ok(bytes(table) <= MAX_WHICH_KEY_BYTES, `${groups} groups`);
     assert.ok(table.root && table.modes?.sidebar, `${groups} groups`);
@@ -776,7 +778,7 @@ test("over the byte cap the lists past the eighth go before any prefix panel, an
 
 test("with no panel left to drop, the lists go one by one and the root list stays", (t) => {
   const warn = t.mock.method(console, "warn", () => undefined);
-  // Wide labels: a list of 80 rows comes to about 17 KB, and the byte cap holds two and a half of them.
+  // Wide labels: a list of 80 rows comes to about 17 KB, and the byte cap holds three and a half of them.
   const wide = "\u6f22".repeat(60);
   const tree_children = Object.fromEntries(Array.from({ length: 80 }, (_, index) => [`k${index}`, { ...DEFAULT_KEYMAP_COMPILED.modes.normal!.children["J"]!, label: wide }]));
   const modes = { ...DEFAULT_KEYMAP_COMPILED.modes, normal: { kind: "branch" as const, children: tree_children }, item: { kind: "branch" as const, children: tree_children }, item_visual: { kind: "branch" as const, children: tree_children }, caret: { kind: "branch" as const, children: tree_children } };
@@ -785,8 +787,8 @@ test("with no panel left to drop, the lists go one by one and the root list stay
   const mode_rows = { sidebar_keys: [], chrome_hint_keys: [], tab_range_keys: [], item_keys: { item: keys, item_visual: keys }, caret_keys: { caret: keys.map(({ keys: tokens }) => ({ keys: tokens, op: "line_down" as const })) } };
   const table = which_key_table_of_keymap(keymap, scope_tree_of(keymap, LOCKED, real_check), find_command, true, true, true, true, mode_rows, true, true, true, true, MAX_WHICH_KEY_PANELS, true, true, true, true, false, ALL_LIMITS)!;
   assert.equal(table.root!.rows.length, 80);
-  assert.deepEqual(Object.keys(table.keymap_modes!), ["item"], "item_visual and caret went, item stayed");
-  assert.ok(warn.mock.calls.some((call) => /the caret list, the item_visual list/.test(String(call.arguments[0]))), String(warn.mock.calls[0]?.arguments[0]));
+  assert.deepEqual(Object.keys(table.keymap_modes!), ["item", "item_visual"], "caret went, item and item_visual stayed");
+  assert.ok(warn.mock.calls.some((call) => /the caret list$/.test(String(call.arguments[0]))), String(warn.mock.calls[0]?.arguments[0]));
 });
 
 test("the state's table follows the m and r of each new hello, and back", async () => {
@@ -818,5 +820,5 @@ test("the state's table follows the m and r of each new hello, and back", async 
   data.delete(BROWSER_MODULE_HELLO_STORAGE_KEY);
   await module.sync();
   const { keymap_modes, root } = state()!.which_key!;
-  assert.deepEqual([Object.keys(keymap_modes!), root!.rows.length], [["sidebar", "range", "devtools_rows"], 80], "the setting off and on forgets the limits");
+  assert.deepEqual([Object.keys(keymap_modes!), root!.rows.length], [["sidebar", "range", "devtools_rows", "surface"], 80], "the setting off and on forgets the limits");
 });

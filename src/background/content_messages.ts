@@ -1,6 +1,8 @@
-import type { Handlers } from "./message_table.ts";
+import type { Frame, Handlers } from "./message_table.ts";
+import { frame_of } from "./message_table.ts";
 import type { ContentRequests, MessagingBrowser } from "../shared/messages/map.ts";
 import type { FocusedFrameMode, FocusPage } from "../shared/messages/tab.ts";
+import type { ModeChanged } from "../shared/messages/content.ts";
 import { best_effort, warn_and_go } from "../shared/swallow.ts";
 import { effective_settings } from "../shared/config.ts";
 import { ADDON_PANEL_KEYS } from "../shared/key_sets.ts";
@@ -15,7 +17,7 @@ import { requirement_lookup, site_engine_for, with_site_engines } from "./availa
 import { list_keys } from "./list_keys.ts";
 import { is_scan_request } from "./find_scan.ts";
 import { answer_register_request, browser_register_store } from "./register_store.ts";
-import { is_surface_frame, place_of } from "./surfaces.ts";
+import { is_surface_frame, place_of, surface_of_frame } from "./surfaces.ts";
 import { text_origin_of } from "./text_origin.ts";
 import { answer_mark_request, answer_mark_step, browser_mark_store } from "./mark_store.ts";
 import { browser_quickmark_store } from "./quickmark_store.ts";
@@ -87,7 +89,7 @@ export type ContentDeps = {
   router: ReturnType<typeof create_router>;
   router_deps: ReturnType<typeof make_router_deps>;
   media_quality: ReturnType<typeof create_media_quality>;
-  browser_module: Pick<ReturnType<typeof create_browser_module>, "bar_report" | "bar_active" | "bar_focus">;
+  browser_module: Pick<ReturnType<typeof create_browser_module>, "bar_report" | "bar_active" | "bar_focus" | "surface_report">;
   is_locked_tab: (tab_id: number) => Promise<boolean>;
   cmdline_panel: Pick<CmdlinePanel, "opened" | "asker_of" | "closed" | "open_for_surface" | "line_step">;
 };
@@ -102,6 +104,28 @@ export const content_handlers = (deps: ContentDeps) => {
   // The origin of a line's text: where the line is, by its sender, and the page it opened over, which its tab can have left by now.
   const line_is_from_addon = async (sender: browser.runtime.MessageSender, asker: Awaited<ReturnType<typeof asker_of>>): Promise<boolean> =>
     asker?.from_addon === true || text_origin_of(sender, browser.runtime.getURL(""))?.from_addon === true || (asker !== undefined && (await cmdline.opened_on_addon_page(asker.tab_id, asker.frame_id)));
+  // A tab frame's mode: the holds of the tab, the bridge and the top frame's badge.
+  const tab_mode_changed = (request: ModeChanged, { tab_id, tab, frame_id, sender }: Frame) => {
+    // The top frame leaving insert by any route ends the hold.
+    if (frame_id === 0 && request.mode !== "insert") void tab_insert.top_frame_left_insert(tab_id, request.mode).catch(warn_and_go("tab_insert.top_frame_left_insert"));
+    if (request.focus === true && frame_id !== 0) void deps.browser_module.bar_focus(tab_id, frame_id);
+    void media_discovery.reported(tab_id, frame_id, request.mode).catch(warn_and_go("media_discovery.reported"));
+    const report = { frame_id, mode: request.mode, focus: request.focus === true, activated: request.activated, in_field: request.in_field, cross_origin: is_cross_origin(sender.url, tab.url) };
+    const { documentId: document_id } = sender as LoadSender;
+    void tab_media.reported(tab_id, frame_id, request.mode, report.focus, request.step === true, document_id).catch(warn_and_go("tab_media.reported"));
+    void tab_item.reported(tab_id, frame_id, request.mode, request.step === true, document_id).catch(warn_and_go("tab_item.reported"));
+    // The top frame may still be loading and miss the message. Its own start report brings a fresh one.
+    return tab_modes.report(tab_id, report).then(({ child_mode, child_frame, tell_top, park, parked }) => {
+      // The frame that takes the focus on load is handed back through the path of `gF`. Gecko may give the focus back to the frame, and the park then ends in frame mode, as it was before parking.
+      if (park) {
+        const park_message = { type: "focus_page", park: true } satisfies FocusPage;
+        void hand_back_parked_frame(async () => (await browser.tabs.sendMessage(tab_id, park_message, { frameId: frame_id })) === true, () => best_effort(browser.tabs.sendMessage(tab_id, park_message, { frameId: 0 })));
+      }
+      // The bridge shows the tab's mode, which a focused child frame or ignore mode in the top frame decides. Every top frame report publishes, as a new page's first one must, and a child frame's report does when it changed what the tab shows.
+      if (frame_id === 0 || tell_top) void tab_modes.recall(tab_id).then((mode) => bridge.mode_changed(tab, mode));
+      if (tell_top) void best_effort(browser.tabs.sendMessage(tab_id, { type: "frame_mode", ...(child_mode === undefined ? {} : { mode: child_mode, frame_id: child_frame }), ...(parked && { parked: true as const }) } satisfies FocusedFrameMode, { frameId: 0 }));
+    });
+  };
   return {
     run: {
       from: "any",
@@ -151,31 +175,25 @@ export const content_handlers = (deps: ContentDeps) => {
       },
     },
     mode_changed: {
-      from: "frame",
-      run: (request, { tab_id, tab, frame_id, sender }) => {
-        // The top frame leaving insert by any route ends the hold.
-        if (frame_id === 0 && request.mode !== "insert") void tab_insert.top_frame_left_insert(tab_id, request.mode).catch(warn_and_go("tab_insert.top_frame_left_insert"));
-        if (request.focus === true && frame_id !== 0) void deps.browser_module.bar_focus(tab_id, frame_id);
-        void media_discovery.reported(tab_id, frame_id, request.mode).catch(warn_and_go("media_discovery.reported"));
-        const report = { frame_id, mode: request.mode, focus: request.focus === true, activated: request.activated, in_field: request.in_field, cross_origin: is_cross_origin(sender.url, tab.url) };
-        const { documentId: document_id } = sender as LoadSender;
-        void tab_media.reported(tab_id, frame_id, request.mode, report.focus, request.step === true, document_id).catch(warn_and_go("tab_media.reported"));
-        void tab_item.reported(tab_id, frame_id, request.mode, request.step === true, document_id).catch(warn_and_go("tab_item.reported"));
-        // The top frame may still be loading and miss the message. Its own start report brings a fresh one.
-        return tab_modes.report(tab_id, report).then(({ child_mode, child_frame, tell_top, park, parked }) => {
-          // The frame that takes the focus on load is handed back through the path of `gF`. Gecko may give the focus back to the frame, and the park then ends in frame mode, as it was before parking.
-          if (park) {
-            const park_message = { type: "focus_page", park: true } satisfies FocusPage;
-            void hand_back_parked_frame(async () => (await browser.tabs.sendMessage(tab_id, park_message, { frameId: frame_id })) === true, () => best_effort(browser.tabs.sendMessage(tab_id, park_message, { frameId: 0 })));
-          }
-          // The bridge shows the tab's mode, which a focused child frame or ignore mode in the top frame decides. Every top frame report publishes, as a new page's first one must, and a child frame's report does when it changed what the tab shows.
-          if (frame_id === 0 || tell_top) void tab_modes.recall(tab_id).then((mode) => bridge.mode_changed(tab, mode));
-          if (tell_top) void best_effort(browser.tabs.sendMessage(tab_id, { type: "frame_mode", ...(child_mode === undefined ? {} : { mode: child_mode, frame_id: child_frame }), ...(parked && { parked: true as const }) } satisfies FocusedFrameMode, { frameId: 0 }));
-        });
+      from: "any",
+      run: (request, sender) => {
+        // A panel's mode is no mode of its context tab: it goes to the panel's own entry, and the panel hears nothing back.
+        const surface = surface_of_frame(sender.frameId ?? 0);
+        if (surface !== undefined) return void deps.browser_module.surface_report(surface, { mode: request.mode });
+        const frame = frame_of(sender);
+        return frame && tab_mode_changed(request, frame);
       },
     },
-    // A reply is not needed, and a bar that is not up ignores the report.
-    bar_state: { from: "frame", run: (request, { tab_id, tab, frame_id }) => void deps.browser_module.bar_report(tab_id, frame_id, tab.incognito === true, request) },
+    // A reply is not needed, and a bar that is not up ignores the report. A panel's goes to its own entry.
+    bar_state: {
+      from: "any",
+      run: (request, sender) => {
+        const surface = surface_of_frame(sender.frameId ?? 0);
+        if (surface !== undefined) return void deps.browser_module.surface_report(surface, { bar: request });
+        const frame = frame_of(sender);
+        return void (frame && deps.browser_module.bar_report(frame.tab_id, frame.frame_id, frame.tab.incognito === true, request));
+      },
+    },
     leave_tab_insert: { from: "tab", run: (_request, { tab_id }) => tab_insert.leave(tab_id) },
     load_bundle: { from: "any", run: (request, sender) => bundle_loader.answer(sender, request.name) },
     list_keys: {
@@ -184,8 +202,8 @@ export const content_handlers = (deps: ContentDeps) => {
         const tab = sender.tab;
         const page = tab?.url ? { url: tab.url, ...(tab.title ? { title: tab.title } : {}) } : undefined;
         const located = sender_at(sender, request.url);
-        // Another add-on reads what its panel shows, so the rows there are the panel's own keys and their labels alone: nothing stored, and nothing that depends on the tab.
-        if (is_surface_frame(sender.frameId)) return list_keys(browser.storage.local, (id) => registry.get(id), request, { addresses: rule_addresses_of(located), own: ADDON_PANEL_KEYS });
+        // The route table keeps a panel's ask from here. Rows of the stores and the tab must never reach a panel that another add-on reads.
+        if (is_surface_frame(sender.frameId)) return Promise.resolve({ title: [], rows: [], border: "square" as const });
         return get_config().then((config) =>
           list_keys(browser.storage.local, (id) => registry.get(id), request, {
             availability: {
@@ -211,8 +229,12 @@ export const content_handlers = (deps: ContentDeps) => {
     relay: {
       from: "any",
       run: (request, sender) => {
-        // A surface asks only for the line over the page, so its relay never reaches a frame of the context tab. The page of that line sends its find steps back to the surface.
-        if (is_surface_frame(sender.frameId)) return request.id === "cmdline.open" && sender.tab?.id !== undefined ? deps.cmdline_panel.open_for_surface(sender.tab.id, sender.frameId!, request.args) : Promise.resolve(undefined);
+        // A surface asks only for the line or the key list over the page, so its relay never reaches a frame of the context tab. The page of that line sends its find steps back to the surface.
+        if (is_surface_frame(sender.frameId)) {
+          const surface = surface_of_frame(sender.frameId!);
+          if (request.id === "help.whichkey" && surface !== undefined) return deps.browser_module.surface_report(surface, { list: true }).then(() => undefined);
+          return request.id === "cmdline.open" && sender.tab?.id !== undefined ? deps.cmdline_panel.open_for_surface(sender.tab.id, sender.frameId!, request.args) : Promise.resolve(undefined);
+        }
         const refused = { ok: false as const, message: "relay refused" };
         if (sender.tab === undefined) return deps.cmdline_panel.line_step(sender, request.id, request.args).then((sent) => (sent ? { ok: true as const } : refused));
         const plan = relay_plan(request, sender.frameId);
@@ -285,8 +307,8 @@ export const content_handlers = (deps: ContentDeps) => {
     read_keymap_state: {
       from: "any",
       run: async (request, sender) => {
-        // The page draws its own badge there, and the holds, the recording and the bar are the tab's.
-        if (is_surface_frame(sender.frameId)) return sender.url === undefined ? undefined : { address: sender.url, own: ADDON_PANEL_KEYS };
+        // `bar` is said whatever the bar does, so the panel draws no badge and reports its mode and keys, and it learns nothing of the bar. The holds and the recording are the tab's.
+        if (is_surface_frame(sender.frameId)) return sender.url === undefined ? undefined : { address: sender.url, own: ADDON_PANEL_KEYS, bar: true as const };
         const tab_id = sender.tab?.id;
         const address = sender.tab?.url;
         if (tab_id === undefined || address === undefined || !(await deps.is_locked_tab(tab_id))) return undefined;

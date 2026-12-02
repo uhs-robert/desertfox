@@ -4,6 +4,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { evaluate_in_background, evaluate_in_browsing_context, install_temporary_addon } from "./rdp.mjs";
+import { ALT } from "./harness.mjs";
 import { module_steps, NO_EFFECT_MS, panel_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["hints", "caret", "find", "bundles", "ui", "module", "cmdline", "tabs"];
@@ -15,6 +16,7 @@ const SECOND_ID = "key-test-second-panel@desertfox.test";
 const EXTENSION_ID = "desertfox@uhs-robert";
 const CONFIG_SNAPSHOT_KEY = "desertfox_browser_module_snapshot_config";
 const SURFACES_KEY = "desertfox_browser_module_surfaces";
+const STATE_KEY = "desertfox_browser_module_state";
 // LAYERS.hints in src/shared/layers.ts, which the test cannot import.
 const HINTS_LAYER = 2147483647 - 4;
 const ENTRY = "https://example.org/panel-entry";
@@ -64,7 +66,23 @@ export async function run_cases(context) {
   };
   const listeners = () => in_panel(PAGE_CODE_LISTENERS);
   const hint_labels = async () => (await in_panel(HINT_LABELS)) ?? [];
-  const panel_mode = () => in_panel(MODE_LABEL);
+  // The panel draws no badge: its page code reports its mode, which the background keeps in the state under the panel's browser id. No entry is a panel that reported none, so normal.
+  const panel_entry = async () =>
+    JSON.parse(
+      await chrome(`(async () => {
+        const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
+        const { extensionStorageSession } = ChromeUtils.importESModule("resource://gre/modules/ExtensionStorage.sys.mjs");
+        const holder = extensionStorageSession.get(ExtensionParent.GlobalManager.getExtension("${EXTENSION_ID}"), ["${STATE_KEY}"])["${STATE_KEY}"];
+        const state = holder?.deserialize ? holder.deserialize(globalThis, true) : holder;
+        return JSON.stringify(state?.surfaces?.[${P}?.browserId] ?? null);
+      })()`),
+    );
+  const panel_mode = async () => (await panel_entry())?.mode ?? "normal";
+  const panel_badge = () => in_panel(MODE_LABEL);
+  // The module's which-key list over the page, in the browser window's own document.
+  const chrome_list = () => chrome(`(async () => { const host = ${W}.document.querySelector(".desertfox-whichkey-host"); return host?.parentNode ? [...host.openOrClosedShadowRoot.children].map((node) => node.textContent).join(" ") : ""; })()`);
+  const bar_mode = () => chrome(`(async () => { const bar = ${W}.document.getElementById("desertfox-statusbar"); return bar?.hasAttribute("data-on") ? (bar.querySelector(".dfx-mode")?.textContent ?? "") : null; })()`);
+  const held_keys = () => chrome(`(async () => JSON.stringify(Services.desertfox_browser_module.module_pending(${W}) ?? null))()`).then(JSON.parse);
   const mode_is = (mode) => poll_until(`${mode} mode in the panel`, async () => new RegExp(mode, "i").test(String(await panel_mode())), { timeout_ms: 5000 });
   const panel_scroll = () => in_panel(`(win) => win.scrollY`);
   const tab_scroll = () => in_selected_page(`(win) => win.scrollY`);
@@ -298,31 +316,102 @@ export async function run_cases(context) {
     await tab_toast("made-up tab title");
   });
 
-  await panel_case("which-key in the panel lists the panel's own keys alone, and a group of other keys shows no panel", async () => {
+  await panel_case("which-key lists the panel's own keys alone over the page, the panel draws no list and no badge, and a group of other keys shows no list", async () => {
     await start("ap_whichkey");
     const rows = () => in_panel(`(win) => [...win.document.documentElement.children].map((child) => child.getAttribute("data-desertfox-whichkey")).find(Boolean) ?? ""`);
     await press_keys(",", "?");
-    await poll_until("the list of the keys", async () => (await rows()) !== "", { timeout_ms: 5000 });
-    const listed = await panel_text();
+    await poll_until("the list of the keys over the page", async () => (await chrome_list()) !== "", { timeout_ms: 5000 });
+    const listed = await chrome_list();
     for (const label of ["Scroll left", "Click element", "Pane", "Command line", "Find forward"]) expect(listed.includes(label), `the list lacks ${label}: ${listed}`);
     for (const label of ["Close tab", "Reload", "Bookmark", "Workspace", "Macro", "Windows"]) expect(!listed.includes(label), `the list holds ${label}`);
+    expect((await rows()) === "" && !(await panel_text()).includes("Scroll left"), "the panel drew a list");
+    expect((await panel_badge()) === "", `the panel drew a badge: ${await panel_badge()}`);
     // Escape closes the list and keeps the panel's focus.
     await press_keys("-k", "Escape");
-    await poll_until("the list to close", async () => (await rows()) === "", { timeout_ms: 3000 });
+    await poll_until("the list to close", async () => (await chrome_list()) === "", { timeout_ms: 3000 });
     await sleep(NO_EFFECT_MS);
     expect(await panel_focused(), "the Escape that closed the list left the panel");
     for (const key of ["d", "w"]) {
       await press_keys(key);
       await sleep(NO_EFFECT_MS);
-      expect((await rows()) === "", `${key} shows a list`);
+      expect((await chrome_list()) === "" && (await rows()) === "", `${key} shows a list`);
       await press_keys("-k", "Escape");
       await sleep(100);
       expect(await panel_focused(), `the Escape that ended ${key} left the panel`);
     }
+    const before = Date.now();
     await press_keys("g");
-    await poll_until("the list of g", async () => (await rows()) !== "", { timeout_ms: 5000 });
-    expect(!/Next tab|quickmark/i.test(await panel_text()), `g lists ${await panel_text()}`);
+    await poll_until("the list of g over the page", async () => /Focus input/.test(await chrome_list()), { timeout_ms: 5000 });
+    console.log(`p59: g in the panel to the list over the page: ${Date.now() - before} ms`);
+    expect(!/Next tab|quickmark/i.test(await chrome_list()), `g lists ${await chrome_list()}`);
+    expect((await rows()) === "", "the panel drew the g list");
     await press_keys("g");
+    await poll_until("the list to close after gg", async () => (await chrome_list()) === "", { timeout_ms: 3000 });
+  });
+
+  await panel_case("the status bar shows the panel's mode and keys while the panel has the focus, the tab's once the page has it, and the panel's again on its return", async () => {
+    await start("ap_bar");
+    await poll_until("the bar to show NORMAL", async () => (await bar_mode()) === "NORMAL", { timeout_ms: 8000 });
+    await press_keys("i");
+    await poll_until("the bar to show the panel's INSERT", async () => (await bar_mode()) === "INSERT", { timeout_ms: 5000 });
+    expect((await panel_badge()) === "", "the panel drew a badge");
+    await focus_page();
+    await poll_until("the bar to show the tab's NORMAL", async () => (await bar_mode()) === "NORMAL", { timeout_ms: 5000 });
+    await focus_panel();
+    await poll_until("the bar to show the panel's INSERT again", async () => (await bar_mode()) === "INSERT", { timeout_ms: 5000 });
+    await press_keys("-k", "Escape");
+    await poll_until("the bar to show NORMAL after Escape", async () => (await bar_mode()) === "NORMAL", { timeout_ms: 5000 });
+    expect(await panel_focused(), "the Escape that ended insert left the panel");
+  });
+
+  await panel_case("keys half typed in the panel go with the panel hidden, with a tab switch, and a walk held on a locked tab gives way to the panel's keys", async () => {
+    await start("ap_held");
+    await press_keys("g");
+    await poll_until("g held for the panel", async () => (await held_keys())?.source === "surface", { timeout_ms: 5000 });
+    await hide_sidebar();
+    await poll_until("the panel's keys to go with the panel", async () => (await held_keys()) === null && (await chrome_list()) === "", { timeout_ms: 5000 });
+    await show_panel();
+    await focus_panel();
+    await add_web_tab("ap_held_second");
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; })()`);
+    await focus_panel();
+    await press_keys("z");
+    await poll_until("z held for the panel", async () => (await held_keys())?.source === "surface", { timeout_ms: 5000 });
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[1]; })()`);
+    await poll_until("the list to go with the tab switch", async () => (await held_keys()) === null && (await chrome_list()) === "", { timeout_ms: 5000 });
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; })()`);
+    await focus_panel();
+    await press_keys("-k", "Escape");
+    // A walk half typed on Firefox's own page, then a click into the panel: the panel's own keys win.
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.addTrustedTab("about:robots"); })()`);
+    await poll_until("about:robots to load", () => chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser; return b.currentURI.spec === "about:robots" && !b.webProgress.isLoadingDocument; })()`), { timeout_ms: 8000 });
+    await focus_page();
+    await press_keys("g");
+    await poll_until("the module's walk to hold g on the page", async () => (await held_keys())?.keys?.[0] === "g" && (await held_keys())?.source === undefined, { timeout_ms: 5000 });
+    await focus_panel();
+    await press_keys("z");
+    await poll_until("the panel's z over the walk", async () => (await held_keys())?.source === "surface" && /Align focus/.test(await chrome_list()), { timeout_ms: 5000 });
+    await press_keys("-k", "Escape");
+  });
+
+  await panel_case("keys half typed in the panel end when the focus moves into the page, as the sidebar's do, and <A-o> in the panel lists its keys over the page", async () => {
+    await start("ap_focus_move");
+    await press_keys("g");
+    await poll_until("the list of g over the page", async () => (await held_keys())?.source === "surface" && /Focus input/.test(await chrome_list()), { timeout_ms: 5000 });
+    await focus_page();
+    await poll_until("the panel's g to end with the focus move", async () => (await held_keys()) === null && (await chrome_list()) === "" && (await panel_entry())?.pending === undefined, { timeout_ms: 5000 });
+    // A g the panel still held would make this g into gg, which lists nothing.
+    await focus_panel();
+    await press_keys("g");
+    await poll_until("a new list of g over the page", async () => /Focus input/.test(await chrome_list()), { timeout_ms: 5000 });
+    await press_keys("-k", "Escape");
+    await poll_until("the list to close", async () => (await chrome_list()) === "", { timeout_ms: 3000 });
+    await press_keys(...ALT("o"));
+    await poll_until("the panel's root list over the page", async () => /Scroll left/.test(await chrome_list()), { timeout_ms: 5000 });
+    expect(!/Close tab/.test(await chrome_list()), `<A-o> lists ${await chrome_list()}`);
+    await press_keys("-k", "Escape");
+    await poll_until("the list to close after Escape", async () => (await chrome_list()) === "", { timeout_ms: 3000 });
+    expect(await panel_focused(), "the Escape that ended <A-o> left the panel");
   });
 
   await panel_case("Escape with nothing to end leaves the panel to the page, and one that ends a search, a mode or a field's focus stays", async () => {
