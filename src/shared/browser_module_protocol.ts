@@ -533,15 +533,15 @@ export type WorkspaceSlotRow = { slot: number; text: string; current?: true; mut
 export type WhichKeyTablePanel = { title: string[]; rows: WhichKeyTableRow[] };
 // `root` is the panel of the keys with nothing typed, which `help.whichkey` shows on a locked page. An older module ignores it. `hint` and `media` are the key lists of the hint session and the media mode, for the same key in those modes.
 // `modes` holds a panel set per table the module matches outside the tree, keyed by path as `panels` is: `sidebar` for the sidebar table (its rows and the `hint.browser` bindings) and `range` for the strip's tab range and `devtools` for the DevTools `g` group, whose second keys the module owns (`DEVTOOLS_TOOL_SECOND_KEYS`). A feature names its set when it tells the core its half-typed keys (`set_pending_keys`). An older module ignores the field.
-export const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools", "surface"] as const;
+export const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools", "surface", "addon_popup"] as const;
 export type WhichKeyModeSource = (typeof WHICH_KEY_MODE_SOURCES)[number];
 export const MAX_WHICH_KEY_MODE_PANELS = 16;
 // `keymap_modes` holds each keymap mode's panels, apart from `modes` so a mode may share a set's name: `root`, which `show_root_list(win, "keymap:<name>")` draws, and the prefix panels keyed by path, which a feature picks with the source `keymap:<name>` of `set_pending_keys`. An older module ignores the field.
 // `WHICH_KEY_ROOT_MODES` are the modes that hold a root list there, with no panels of their own. Their rows come from their own tables, not from `keymap_modes` rows. `devtools` is a keymap mode too, and its list still comes from the pushed DevTools table. The module asks for a list by name and goes on as before without one, so no hello feature gates it.
-export const WHICH_KEY_ROOT_MODES = ["sidebar", "range", "item", "item_visual", "grab", "devtools", "caret", "visual", "visual_line", "surface"] as const;
+export const WHICH_KEY_ROOT_MODES = ["sidebar", "range", "item", "item_visual", "grab", "devtools", "caret", "visual", "visual_line", "surface", "addon_popup"] as const;
 export type WhichKeyRootMode = (typeof WHICH_KEY_ROOT_MODES)[number];
 // Every name in the order it was added, which the table keeps. A module takes the first names up to its limit (`m` of the hello), so a later name goes last and an older module keeps every list it draws. A module without `m` refuses a whole table of more than LEGACY_MAX_WHICH_KEY_KEYMAP_MODES names.
-export const WHICH_KEY_LIST_MODES = ["popup", "sidebar", "range", "item", "item_visual", "grab", "devtools", "caret", "visual", "visual_line", "devtools_rows", "media", "surface"] as const satisfies readonly (KeymapModeName | WhichKeyRootMode | typeof DEVTOOLS_ROWS_LIST | "media")[];
+export const WHICH_KEY_LIST_MODES = ["popup", "sidebar", "range", "item", "item_visual", "grab", "devtools", "caret", "visual", "visual_line", "devtools_rows", "media", "surface", "addon_popup"] as const satisfies readonly (KeymapModeName | WhichKeyRootMode | typeof DEVTOOLS_ROWS_LIST | "media")[];
 // The list of the state's `devtools` rows. A module that runs the rows reads it as the source `keymap:devtools`, in place of the pushed table's `devtools` list, which stays for a module that does not run them. A module with no `m` in its hello never draws it.
 export const DEVTOOLS_ROWS_LIST = "devtools_rows";
 // The `media` entry holds only prefix panels, for the source `keymap:media`: the groups of the media mode's `pass` paths on a locked page (`media_keys`). Its root list is the table's `media` panel. A module that does not run `pass` groups never asks for a panel of it.

@@ -24,6 +24,8 @@ type Transport = {
   snapshot: (part: SnapshotPart) => unknown;
   on_snapshot: (listener: (part: SnapshotPart) => void) => void;
   on_push: (listener: (message: string) => Promise<string>) => void;
+  // Whether a mode that Escape ends is on, which keeps a popup of another add-on open. An older module has none.
+  set_mode_active?: (on: boolean) => void;
 };
 
 type Listener = (...args: never[]) => unknown;
@@ -44,8 +46,9 @@ function locked_browser(transport: Transport) {
   let refused = false;
   // The which-key snapshot is the panel with no site rule, so it serves only a page that no rule names. Until the keymap read knows the address, the background answers.
   let root_panel_from_snapshot = false;
-  // Whether the background says, with each keymap read, that this page is a panel of another add-on.
+  // Whether the background says, with each keymap read, that this page is a sidebar panel or popup of another add-on, and whether it is the panel.
   let in_panel = false;
+  let in_sidebar = false;
   // Counts keymap snapshots, so a read that started on an older one does not set the flag above.
   let keymap_seen = 0;
   const alive = (): boolean => !refused && transport.alive();
@@ -76,8 +79,9 @@ function locked_browser(transport: Transport) {
     try {
       const state = (await call({ type: "read_keymap_state", join: is_record(message) && message.join === true })) as KeymapPageState | undefined;
       if (!is_record(state) || typeof state.address !== "string") return refuse();
-      const { address, recording, join, bar, own } = state;
+      const { address, recording, join, bar, own, kind } = state;
       in_panel = own !== undefined;
+      in_sidebar = in_panel && kind === "sidebar";
       if (read_on === keymap_seen) root_panel_from_snapshot = !in_panel && site_rules_matching(keymap, [address]).length === 0;
       const page = page_keymap_of(keymap, [address], { recording: typeof recording === "string" ? recording : undefined, join: join === "insert" ? join : undefined, bar: bar === true });
       return page && JSON.stringify(page, in_panel ? (_key, value: unknown) => ((value as TreeLeaf | null)?.kind === "leaf" ? leaf_in_place(own as OwnKeys, value as TreeLeaf) : value) : undefined);
@@ -106,6 +110,7 @@ function locked_browser(transport: Transport) {
     const route = locked_route_of(type);
     if (route === "module") return loaded_bundle(await transport.load_bundle(String((message as { name?: unknown }).name)));
     if (route === "snapshot") return read_keymap(message);
+    if (type === "mode_changed") transport.set_mode_active?.(!["normal", "ignore"].includes((message as { mode?: unknown }).mode as string));
     if (type === "list_keys" && root_panel_from_snapshot && is_root_panel(message as Record<string, unknown>)) {
       const panel = snapshot_value("which_key");
       if (panel !== undefined) return panel;
@@ -171,6 +176,9 @@ function locked_browser(transport: Transport) {
       getURL: (path: string): string => transport.base_url + path.replace(/^\//, ""),
       get in_panel(): boolean {
         return in_panel;
+      },
+      get in_sidebar(): boolean {
+        return in_sidebar;
       },
       // The module runs only in the top frame.
       getFrameId: (): number => 0,

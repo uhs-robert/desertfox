@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { content_handlers } from "../../src/background/content_messages.ts";
 import type { ContentDeps } from "../../src/background/content_messages.ts";
 import { browser_macro_recorder } from "../../src/background/macro_recorder.ts";
-import { ADDON_PANEL_KEYS } from "../../src/shared/key_sets.ts";
+import { ADDON_PANEL_KEYS, ADDON_POPUP_KEYS } from "../../src/shared/key_sets.ts";
 
 type Sender = browser.runtime.MessageSender;
 const session = new Map<string, unknown>();
@@ -87,7 +87,10 @@ test("a panel or popup of another add-on gets its own address, its keys and a ba
     for (const bar of [true, false]) {
       const { asked, run } = handler({ locked, bar, insert_held: true });
       // With `bar` the page code draws no badge and reports its mode and keys, whatever the bar does.
-      assert.deepEqual(await run({ join: true }, { tab: { id: 7, url: PDF, incognito: false }, frameId: -44, url: address } as never), { address, own: ADDON_PANEL_KEYS, bar: true });
+      const sent = (surface_kind?: string) => ({ tab: { id: 7, url: PDF, incognito: false }, frameId: -44, url: address, ...(surface_kind && { surface_kind }) }) as never;
+      assert.deepEqual(await run({ join: true }, sent("sidebar")), { address, own: ADDON_PANEL_KEYS, bar: true, kind: "sidebar" });
+      assert.deepEqual(await run({ join: true }, sent("popup")), { address, own: ADDON_POPUP_KEYS, bar: true, kind: "popup" });
+      assert.deepEqual(await run({ join: true }, sent()), { address, own: ADDON_POPUP_KEYS, bar: true }, "a surface of no known kind");
       assert.deepEqual(asked, []);
     }
   }

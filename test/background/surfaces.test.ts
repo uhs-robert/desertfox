@@ -3,16 +3,16 @@ import { test } from "node:test";
 import { content_handlers } from "../../src/background/content_messages.ts";
 import { PANEL_FRAME_ID } from "../../src/background/cmdline_panel.ts";
 import { rule_addresses_of, top_frame_address_of } from "../../src/background/page_keymap.ts";
-import { command_in_surface, create_surface_rows, is_surface_frame, is_surface_id, MAX_SURFACE_ID, place_of, surface_frame_of, SURFACE_KINDS_ON, SURFACE_NEVER_COMMANDS, surface_of_frame, surface_route_of, SURFACE_ROUTES } from "../../src/background/surfaces.ts";
+import { command_in_surface, create_surface_rows, own_keys_of, is_surface_frame, is_surface_id, MAX_SURFACE_ID, place_of, surface_frame_of, SURFACE_KINDS_ON, SURFACE_NEVER_COMMANDS, surface_of_frame, surface_route_of, SURFACE_ROUTES } from "../../src/background/surfaces.ts";
 import type { SurfaceRoute } from "../../src/background/surfaces.ts";
 import { LOCKED_PAGE_ROUTES, MODULE_TO_EXTENSION_KINDS, EXTENSION_TO_MODULE_KINDS, BROWSER_MODULE_PROTOCOL_VERSION as V, validate_message } from "../../src/shared/browser_module_protocol.ts";
-import { ADDON_PANEL_KEYS } from "../../src/shared/key_sets.ts";
+import { ADDON_PANEL_KEYS, ADDON_POPUP_KEYS } from "../../src/shared/key_sets.ts";
 import type { ContentRequests } from "../../src/shared/messages/map.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import "../../src/background/command_modules.ts";
 
-test("the sidebar panel is the one kind of surface that is on", () => {
-  assert.deepEqual(SURFACE_KINDS_ON, ["sidebar"]);
+test("the sidebar panel and the popup are the kinds of surface that are on", () => {
+  assert.deepEqual(SURFACE_KINDS_ON, ["sidebar", "popup"]);
 });
 
 const memory_rows = () => {
@@ -89,7 +89,8 @@ test("a handled type takes every sender, as a surface's has no frame of the tab"
   for (const [type, route] of Object.entries(SURFACE_ROUTES)) if (route === "handle") assert.equal(handlers[type]!.from, "any", type);
 });
 
-const place = (...invocations: Parameters<typeof place_of>[0]) => place_of(invocations, (id) => registry.get(id));
+const place = (...invocations: Parameters<typeof place_of>[0]) => place_of(invocations, (id) => registry.get(id), "sidebar");
+const place_in_popup = (...invocations: Parameters<typeof place_of>[0]) => place_of(invocations, (id) => registry.get(id), "popup");
 
 // A background command on no list fails here, so whoever adds one says whether a key of another add-on's panel runs it on the tab.
 test("every background command is one that walks from a panel, one that never does, or the panel's own insert mode", async () => {
@@ -143,7 +144,7 @@ test("a snippet runs nowhere, as it is the user's own code for the page of a tab
   const snippets = create_snippets(snippet_registry, {} as never, {} as never);
   assert.deepEqual(snippets.register([{ id: "app.show", label: "Show", intent: "Shows it.", matches: ["https://*/*"], code: "1" }]), []);
   assert.ok(snippet_registry.get("app.show"));
-  assert.equal(place_of([{ id: "app.show" }], (id) => snippet_registry.get(id)), undefined);
+  for (const kind of ["sidebar", "popup"] as const) assert.equal(place_of([{ id: "app.show" }], (id) => snippet_registry.get(id), kind), undefined, kind);
 });
 
 test("site rows match a surface by its own address, never by the tab its window shows", () => {
@@ -185,4 +186,24 @@ test("no own command has a param default that reads a context source from the ta
   for (const id of Object.keys(ADDON_PANEL_KEYS)) {
     for (const param of registry.get(id)?.params ?? []) assert.equal(reads_tab(param.default), false, `${id} ${param.name}`);
   }
+});
+
+// The whole set, so a new own key of a popup is a choice a reader of this test sees.
+test("a popup's own commands are the panel's less : and the focus moves, and a surface of no known kind gets them", () => {
+  assert.deepEqual(Object.keys(ADDON_POPUP_KEYS).sort(), Object.keys(ADDON_PANEL_KEYS).filter((id) => !["cmdline.open", "pane.focus", "pane.focus_side"].includes(id)).sort());
+  for (const id of Object.keys(ADDON_POPUP_KEYS).filter((id) => id !== "hint.run")) assert.deepEqual(ADDON_POPUP_KEYS[id], ADDON_PANEL_KEYS[id], id);
+  assert.deepEqual(ADDON_POPUP_KEYS["hint.run"]!.action, ADDON_PANEL_KEYS["hint.run"]!.action!.filter((action) => action !== "background"), "no hint pick of a popup opens a background tab");
+  assert.deepEqual(ADDON_POPUP_KEYS["hint.run"]!.filter, ADDON_PANEL_KEYS["hint.run"]!.filter);
+  assert.equal(own_keys_of("sidebar"), ADDON_PANEL_KEYS);
+  assert.equal(own_keys_of("popup"), ADDON_POPUP_KEYS);
+  assert.equal(own_keys_of(undefined), ADDON_POPUP_KEYS);
+});
+
+test("a key of a popup runs on the popup or nowhere: no walk to the tab, no :, no pane focus, and find and hints stay, but no hint pick opens a background tab", () => {
+  for (const id of ["tab.next", "tab.close", "tabgroup.add", "copy.url", "open.url", "bookmark.add"]) assert.equal(place_in_popup({ id }), undefined, id);
+  for (const invocation of [{ id: "cmdline.open" }, { id: "cmdline.open", args: { text: "" } }, { id: "pane.focus", args: { region: "page" } }, { id: "pane.focus_side" }]) assert.equal(place_in_popup(invocation), undefined, JSON.stringify(invocation));
+  for (const invocation of [{ id: "find.open" }, { id: "find.open", args: { direction: "backward" } }, { id: "find.next" }, { id: "scroll.lines" }, { id: "hint.run", args: { action: "here", filter: "clickable" } }, { id: "mode.insert" }, { id: "help.whichkey" }]) assert.equal(place_in_popup(invocation), "surface", JSON.stringify(invocation));
+  assert.equal(place_in_popup({ id: "hint.run", args: { action: "background", filter: "clickable" } }), undefined, "F and ;B");
+  assert.equal(place_in_popup({ id: "scroll.lines" }, { id: "tab.next" }), undefined, "never half");
+  assert.equal(place_of([{ id: "tab.next" }], (id) => registry.get(id), undefined), undefined, "no kind, no walk");
 });

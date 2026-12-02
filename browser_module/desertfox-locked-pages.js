@@ -42,6 +42,7 @@
       push_answer: "desertfox-browser-module:locked-push-answer",
       snapshot: "desertfox-browser-module:locked-snapshot",
       ask: "desertfox-browser-module:locked-ask",
+      escape: "desertfox-browser-module:locked-escape",
     };
     const WENT_AWAY = "the page went away";
     // A leak backstop for a page call whose reply was lost, not a timeout: a call can wait on the user (a prompt, a hint pick, a macro replay), so the bound is long. A push has none, because every teardown path settles it.
@@ -107,14 +108,25 @@
       const shown = window_of(browser)?.SidebarController?.browser?.contentDocument;
       return !!shown && browser.ownerDocument === shown;
     }
-    // The <browser> that shows the panel of this id now, or undefined once it hid.
-    function panel_element(browser_id) {
-      const element = chrome_global().BrowsingContext?.getCurrentTopByBrowserId(browser_id)?.embedderElement;
-      return element?.browserId === browser_id && is_sidebar_panel(element) ? element : undefined;
+    // A toolbar or address bar popup of another add-on is the other surface. Firefox shows it in a remote <browser> inside a <panel> of the window's own document.
+    const POPUP_KIND = 2;
+    const SURFACE_NAMES = { [SIDEBAR_KIND]: "sidebar", [POPUP_KIND]: "popup" };
+    const panel_of_popup = (browser) => browser.closest?.("panel") ?? undefined;
+    function is_popup(browser) {
+      if (browser.getAttribute?.("webextension-view-type") !== "popup" || !browser.isRemoteBrowser) return false;
+      const win = window_of(browser);
+      return !!win && browser.ownerDocument === win.document && panel_of_popup(browser) !== undefined;
     }
-    // Whether the extension takes calls of sidebar panels. An older one names no kind of surface.
-    const panels_on = (extension, config = session_value(extension, SNAPSHOT_KEYS.config)) => kind_on("addon", extension, config) && Array.isArray(config.surfaces) && config.surfaces.includes("sidebar");
-    const attach_on = (attach) => (attach.address === undefined ? kind_on(attach.kind, attach.extension) : panels_on(attach.extension));
+    const surface_kind_of = (browser) => (is_sidebar_panel(browser) ? SIDEBAR_KIND : is_popup(browser) ? POPUP_KIND : undefined);
+    // The <browser> that shows the surface of this id now, as the kind it attached as, or undefined once it hid.
+    function surface_element(browser_id) {
+      const element = chrome_global().BrowsingContext?.getCurrentTopByBrowserId(browser_id)?.embedderElement;
+      const kind = attached.get(browser_id)?.surface_kind;
+      return element?.browserId === browser_id && kind !== undefined && surface_kind_of(element) === kind ? element : undefined;
+    }
+    // Whether the extension takes calls of a kind of surface. An older one names no kind.
+    const surface_on = (surface_kind, extension, config = session_value(extension, SNAPSHOT_KEYS.config)) => kind_on("addon", extension, config) && Array.isArray(config.surfaces) && config.surfaces.includes(SURFACE_NAMES[surface_kind]);
+    const attach_on = (attach) => (attach.surface_kind === undefined ? kind_on(attach.kind, attach.extension) : surface_on(attach.surface_kind, attach.extension));
 
     // The JSON viewer's own principal. A page of any address can show it, so the address is no test for it.
     const JSON_VIEWER_PRINCIPAL = "resource://devtools/client/jsonview/";
@@ -213,10 +225,10 @@
       return once;
     }
 
-    // The <browser> that shows the attach's page now, or undefined once its tab closed or its panel hid.
+    // The <browser> that shows the attach's page now, or undefined once its tab closed or its surface hid.
     function element_of(browser_id) {
       const attach = attached.get(browser_id);
-      if (attach?.address !== undefined) return panel_element(browser_id);
+      if (attach?.surface_kind !== undefined) return surface_element(browser_id);
       const browser = attach && browser_of_tab(attach.tab_id);
       return browser?.browserId === browser_id ? browser : undefined;
     }
@@ -232,9 +244,11 @@
     }
 
     function forget(browser_id) {
+      const popup = attached.get(browser_id)?.popup;
       attached.delete(browser_id);
       end_pushes(browser_id);
       drop_panel_keys(browser_id);
+      if (popup) release_popup(popup);
     }
 
     // The extension ends the tab's lock only on this word, because a tab's load events also fire for a document that stays (a PDF reports two).
@@ -242,7 +256,7 @@
       const attach = attached.get(browser_id);
       if (!attach) return;
       forget(browser_id);
-      if (attach.extension === desertfox()) core.send("page_gone", { tab_id: attach.tab_id, document_id: attach.attach_id, ...(attach.address !== undefined && { surface: browser_id }) });
+      if (attach.extension === desertfox()) core.send("page_gone", { tab_id: attach.tab_id, document_id: attach.attach_id, ...(attach.surface_kind !== undefined && { surface: browser_id }) });
     }
 
     // The setting or the pref went off, or DesertFox changed: every page drops its code, and so does every page in the back-forward cache, which no attach names.
@@ -270,25 +284,27 @@
       Services.mm.broadcastAsyncMessage(MESSAGE.detach, { addons_only: true });
     }
 
-    // The extension takes no calls of panels any more. A tab keeps its page code.
-    function detach_panels() {
-      for (const [browser_id, { address }] of [...attached]) {
-        if (address === undefined) continue;
-        const browser = element_of(browser_id);
-        end_attach(browser_id);
-        send_to(browser, MESSAGE.detach, {});
-      }
+    // A surface ends while its <browser> may stay, so its page code goes too.
+    function detach_surface(browser_id) {
+      const browser = element_of(browser_id);
+      end_attach(browser_id);
+      send_to(browser, MESSAGE.detach, {});
     }
 
-    // Firefox sends a panel's document no pagehide when the panel hides or shows another add-on, so the end of its browsing context ends the attach. A reload keeps the context, and its frame reports the old document itself.
+    // The extension takes no calls of a kind of surface any more. A tab keeps its page code.
+    function detach_surfaces_off(extension, config) {
+      for (const [browser_id, { surface_kind }] of [...attached]) if (surface_kind !== undefined && !surface_on(surface_kind, extension, config)) detach_surface(browser_id);
+    }
+
+    // Firefox sends a surface's document no pagehide when the panel hides, shows another add-on or the popup closes, so the end of its browsing context ends the attach. A reload keeps the context, and its frame reports the old document itself.
     function on_context_discarded(context) {
       if (!context || context.parent) return;
       const { browserId: browser_id } = context;
       const attach = attached.get(browser_id);
-      if (attach?.address === undefined) return;
-      // A context that another one replaced, as a process switch does, leaves the panel there.
+      if (attach?.surface_kind === undefined) return;
+      // A context that another one replaced, as a process switch does, leaves the surface there.
       const now = chrome_global().BrowsingContext?.getCurrentTopByBrowserId(browser_id);
-      const is_there = !!now && now !== context && panel_element(browser_id) !== undefined && now.currentWindowGlobal?.innerWindowId === attach.inner;
+      const is_there = !!now && now !== context && surface_element(browser_id) !== undefined && now.currentWindowGlobal?.innerWindowId === attach.inner;
       if (!is_there) end_attach(browser_id);
     }
     const context_observer = (subject) => {
@@ -328,7 +344,7 @@
       const turn = { browser_id, calls: 0, tab: undefined, timer: 0, end: undefined };
       const on_key = (event) => {
         const is_text = event.key?.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey;
-        const is_ours = event.target === panel_element(browser_id) || is_in(event.target, win.gBrowser.selectedBrowser);
+        const is_ours = event.target === surface_element(browser_id) || is_in(event.target, win.gBrowser.selectedBrowser);
         if (event.isTrusted && !MODIFIER_KEYS.has(event.key) && !(is_text && is_ours)) turn.end();
       };
       const on_open = ({ target }) => opened.add(target);
@@ -336,7 +352,7 @@
         const { tab } = turn;
         const may_take = tab && tab === win.gBrowser.selectedTab && focus_in(win, win.gBrowser.selectedBrowser) && Services.focus?.activeWindow === win && core.may_act(win);
         if (!may_take) return;
-        panel_element(browser_id)?.focus();
+        surface_element(browser_id)?.focus();
         turn.tab = undefined;
         clearTimeout(turn.timer);
         if (turn.calls === 0) turn.end();
@@ -382,6 +398,60 @@
       return turn;
     }
 
+    // ---- A popup of another add-on. Firefox loads it in a hidden panel and then moves it into the one it shows, and the move looks like a page that left, so it gets page code only once its panel shows, when chrome asks it again.
+    // Firefox closes a popup on Escape whatever its page does. So while page code runs there, its panel ignores keys and chrome decides: the frame says whether the key ended a DesertFox mode, which keeps the popup open. Every other Escape, and one with no word within ESCAPE_WORD_MS, closes it.
+    const ESCAPE_WORD_MS = 500;
+    // The same test as the frame's, so a key chrome waits on is one the frame answers.
+    const is_plain_escape = (event) => event.isTrusted && event.key === "Escape" && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing;
+    // Per window: its listeners for a popup that shows and for Escape.
+    const popup_hooks = new Map();
+    function hook_popups(win) {
+      if (!win || popup_hooks.has(win)) return;
+      const on_shown = ({ target }) => {
+        const extension = desertfox();
+        if (!pages_on(extension)) return;
+        for (const browser of target?.querySelectorAll?.('browser[webextension-view-type="popup"]') ?? []) send_to(browser, MESSAGE.ask, { mark: mark_of(extension) });
+      };
+      const on_key = (event) => {
+        if (!is_plain_escape(event)) return;
+        const browser_id = event.target?.browserId;
+        const attach = attached.get(browser_id);
+        if (!attach?.popup || surface_element(browser_id) !== event.target) return;
+        // Each Escape waits for its own word, so two typed before the first word comes are two waits. The one timer covers the oldest: a popup whose frame never answers closes.
+        clearTimeout(attach.popup.escape_timer);
+        attach.popup.escapes_waiting += 1;
+        attach.popup.escape_timer = setTimeout(() => close_popup(browser_id), ESCAPE_WORD_MS);
+      };
+      const hooks = [
+        [win, "popupshown", on_shown, false],
+        [win.windowRoot, "keydown", on_key, true],
+        [win, "unload", () => unhook_popups(win), false],
+      ];
+      for (const [target, type, listener, capture] of hooks) target.addEventListener(type, listener, capture);
+      popup_hooks.set(win, hooks);
+    }
+    function unhook_popups(win) {
+      for (const [target, type, listener, capture] of popup_hooks.get(win) ?? []) target.removeEventListener(type, listener, capture);
+      popup_hooks.delete(win);
+    }
+    function close_popup(browser_id) {
+      const browser = surface_element(browser_id);
+      if (browser) panel_of_popup(browser)?.hidePopup();
+    }
+    // The panel is shared by every popup of its button area, so it ignores keys only while this attach lasts, and only when this code set that.
+    function hold_popup(browser_id, panel) {
+      const sets_ignorekeys = panel.getAttribute("ignorekeys") !== "true";
+      if (sets_ignorekeys) panel.setAttribute("ignorekeys", "true");
+      const on_hidden = (event) => event.target === panel && detach_surface(browser_id);
+      panel.addEventListener("popuphidden", on_hidden);
+      return { panel, sets_ignorekeys, on_hidden, escape_timer: undefined, escapes_waiting: 0 };
+    }
+    function release_popup({ panel, sets_ignorekeys, on_hidden, escape_timer }) {
+      clearTimeout(escape_timer);
+      panel.removeEventListener("popuphidden", on_hidden);
+      if (sets_ignorekeys) panel.removeAttribute("ignorekeys");
+    }
+
     // Each tab asks again for its shown page, so a PDF or Reader View that was open while page code was off gets it with no reload.
     function ask_all(extension) {
       if (pages_on(extension)) Services.mm.broadcastAsyncMessage(MESSAGE.ask, { mark: mark_of(extension) });
@@ -403,17 +473,20 @@
     // A refused page drops whatever page code its tab still holds, a cached page included.
     on(MESSAGE.attach, (browser, { inner }) => {
       const extension = desertfox();
-      // A panel that went with no word of its own ends through the word, so the extension's row for it goes too.
-      for (const [each, { address }] of [...attached]) if (!element_of(each)) address === undefined ? forget(each) : end_attach(each);
+      // A surface that went with no word of its own ends through the word, so the extension's row for it goes too.
+      for (const [each, { surface_kind }] of [...attached]) if (!element_of(each)) surface_kind === undefined ? forget(each) : end_attach(each);
       const refuse = () => send_to(browser, MESSAGE.detach, {});
       const kind = Number.isSafeInteger(inner) ? page_kind_of(browser, inner) : undefined;
       if (!kind_on(kind, extension)) return refuse();
-      const is_panel = kind === "addon" && is_sidebar_panel(browser);
-      const tab_id = is_panel ? -1 : tab_id_of(browser);
-      if (is_panel && !panels_on(extension)) return refuse();
+      const surface_kind = kind === "addon" ? surface_kind_of(browser) : undefined;
+      const tab_id = surface_kind === undefined ? tab_id_of(browser) : -1;
+      if (surface_kind !== undefined && !surface_on(surface_kind, extension)) return refuse();
       // An add-on's options page in about:addons gets the id of the about:addons tab, whose own <browser> is another one.
-      if (!is_panel && (!Number.isSafeInteger(tab_id) || tab_id < 0 || browser_of_tab(tab_id) !== browser)) return refuse();
+      if (surface_kind === undefined && (!Number.isSafeInteger(tab_id) || tab_id < 0 || browser_of_tab(tab_id) !== browser)) return refuse();
       if (PrivateBrowsingUtils.isBrowserPrivate(browser) && !extension.privateBrowsingAllowed) return refuse();
+      const popup_panel = surface_kind === POPUP_KIND ? panel_of_popup(browser) : undefined;
+      if (popup_panel) hook_popups(window_of(browser));
+      if (popup_panel && popup_panel.state !== "open") return refuse();
       const browser_id = browser.browserId;
       const current = attached.get(browser_id);
       // A second ask for the same document, as `ask_all` and the page's own load can both send.
@@ -421,19 +494,33 @@
       end_attach(browser_id);
       const attach_id = ++last_attach_id;
       const { documentPrincipal, documentURI } = browser.browsingContext.currentWindowGlobal;
-      // A PDF that an add-on ships shows under the PDF viewer's principal, so the address decides. A panel's `address` is the add-on's origin alone, with no path of its page.
-      attached.set(browser_id, { attach_id, inner, extension, tab_id, kind, addon_id: documentPrincipal.addonId, shows_addon: ADDON_PAGE.test(documentURI?.spec ?? ""), ...(is_panel && { address: `${documentPrincipal.originNoSuffix}/` }) });
-      send_to(browser, MESSAGE.attached, { inner, attach_id, mark: mark_of(extension), base_url: extension.baseURI.spec, snapshots: snapshots_of(extension) });
+      // A PDF that an add-on ships shows under the PDF viewer's principal, so the address decides. A surface's `address` is the add-on's origin alone, with no path of its page.
+      const surface = surface_kind !== undefined && { surface_kind, address: `${documentPrincipal.originNoSuffix}/`, ...(popup_panel && { popup: hold_popup(browser_id, popup_panel) }) };
+      attached.set(browser_id, { attach_id, inner, extension, tab_id, kind, addon_id: documentPrincipal.addonId, shows_addon: ADDON_PAGE.test(documentURI?.spec ?? ""), ...surface });
+      send_to(browser, MESSAGE.attached, { inner, attach_id, mark: mark_of(extension), base_url: extension.baseURI.spec, snapshots: snapshots_of(extension), ...(popup_panel && { popup: true }) });
+    });
+
+    // The frame's word on an Escape that chrome waits on: keep the popup open or close it. A word of an older attach, or one with no Escape waiting, changes nothing.
+    on(MESSAGE.escape, (browser, { attach_id, keep }) => {
+      const attach = attached.get(browser.browserId);
+      if (attach?.attach_id !== attach_id || !(attach.popup?.escapes_waiting > 0)) return;
+      attach.popup.escapes_waiting -= 1;
+      // A word that keeps the popup ends one wait. The timer stays while another Escape waits, and a word that closes ends all of them.
+      if (keep === true && attach.popup.escapes_waiting > 0) return;
+      clearTimeout(attach.popup.escape_timer);
+      attach.popup.escape_timer = undefined;
+      attach.popup.escapes_waiting = 0;
+      if (keep !== true) close_popup(browser.browserId);
     });
 
     on(MESSAGE.gone, (browser, { attach_id }) => {
       if (attached.get(browser.browserId)?.attach_id === attach_id) end_attach(browser.browserId);
     });
 
-    // What chrome says of a panel's call, read again for each one: the tab its window shows, which the extension acts on, and its privacy. Undefined when the panel may not call now.
-    function panel_facts(browser, browser_id, attach) {
+    // What chrome says of a surface's call, read again for each one: the tab its window shows, which the extension acts on, and its privacy. Undefined when the surface may not call now.
+    function surface_facts(browser, browser_id, attach) {
       const selected = window_of(browser)?.gBrowser?.selectedBrowser;
-      if (!selected || panel_element(browser_id) !== browser || !attach_on(attach)) return undefined;
+      if (!selected || surface_element(browser_id) !== browser || !attach_on(attach)) return undefined;
       let tab_id;
       try {
         tab_id = tab_id_of(selected);
@@ -441,7 +528,7 @@
         return undefined;
       }
       if (!Number.isSafeInteger(tab_id) || tab_id < 0) return undefined;
-      return { tab_id, addon: 1, surface: browser_id, surface_kind: SIDEBAR_KIND, surface_private: PrivateBrowsingUtils.isBrowserPrivate(browser) ? 1 : 0, address: attach.address };
+      return { tab_id, addon: 1, surface: browser_id, surface_kind: attach.surface_kind, surface_private: PrivateBrowsingUtils.isBrowserPrivate(browser) ? 1 : 0, address: attach.address };
     }
 
     // A page call: its text goes out as it came, with the tab, the attach and whether the document is an add-on's, which chrome knows.
@@ -451,14 +538,14 @@
       const answer = (to, fields) => send_to(to, MESSAGE.answer, { attach_id, call_id, ...fields });
       const attach = attached.get(browser_id);
       if (attach?.attach_id !== attach_id || attach.extension !== desertfox() || typeof message !== "string") return answer(browser, { ok: false, error: WENT_AWAY });
-      const is_panel = attach.address !== undefined;
-      const facts = is_panel ? panel_facts(browser, browser_id, attach) : { tab_id: attach.tab_id, ...(attach.shows_addon && { addon: 1 }) };
+      const is_surface = attach.surface_kind !== undefined;
+      const facts = is_surface ? surface_facts(browser, browser_id, attach) : { tab_id: attach.tab_id, ...(attach.shows_addon && { addon: 1 }) };
       if (!facts) return answer(browser, { ok: false, error: WENT_AWAY });
-      const close_focus_turn = is_panel ? open_focus_turn(browser, browser_id) : () => {};
+      const close_focus_turn = is_surface ? open_focus_turn(browser, browser_id) : () => {};
       // The frame takes an answer only for an attach it still runs, so the answer goes even after a detach.
       const settle = once_within_deadline((fields) => {
         close_focus_turn();
-        const now = is_panel ? browser : browser_of_tab(attach.tab_id);
+        const now = is_surface ? browser : browser_of_tab(attach.tab_id);
         answer(now?.browserId === browser_id ? now : browser, fields);
       });
       const sent = core.send("page_call", { document_id: attach_id, message, ...facts }, (reply) =>
@@ -469,11 +556,11 @@
 
     // A push: the page's answer text becomes the reply's value, as it came. It goes only to the document the extension named, never to the one that replaced it in the tab.
     core.register_kind("page_push", ({ tab_id, document_id, surface, message }) => {
-      const browser = surface === undefined ? browser_of_tab(tab_id) : panel_element(surface);
+      const browser = surface === undefined ? browser_of_tab(tab_id) : surface_element(surface);
       const browser_id = browser?.browserId;
       const attach = browser && attached.get(browser_id);
-      // A push to a panel names its document, and never goes to a tab.
-      if (surface !== undefined && (document_id === undefined || attach?.address === undefined)) return { ok: false, error: WENT_AWAY };
+      // A push to a surface names its document, and never goes to a tab.
+      if (surface !== undefined && (document_id === undefined || attach?.surface_kind === undefined)) return { ok: false, error: WENT_AWAY };
       // An older extension names no document: the push goes to the tab's page as it is now.
       if (!attach || (document_id !== undefined && attach.attach_id !== document_id) || attach.extension !== desertfox() || !attach_on(attach)) return { ok: false, error: WENT_AWAY };
       const push_id = ++last_push_id;
@@ -497,7 +584,7 @@
       if (!pages_on(extension, config)) return detach_all();
       if ([...attached.values()].some((attach) => attach.extension !== extension)) detach_all();
       if (key === SNAPSHOT_KEYS.config && !kind_on("addon", extension, config)) detach_addons();
-      else if (key === SNAPSHOT_KEYS.config && !panels_on(extension, config)) detach_panels();
+      else if (key === SNAPSHOT_KEYS.config) detach_surfaces_off(extension, config);
       const part = Object.keys(SNAPSHOT_KEYS).find((name) => SNAPSHOT_KEYS[name] === key);
       for (const [browser_id, attach] of [...attached]) send_to(element_of(browser_id), MESSAGE.snapshot, { attach_id: attach.attach_id, part, snapshot: value });
       ask_all(extension);
@@ -508,16 +595,18 @@
     const STATE_KEY = "desertfox_browser_module_state";
     // Copy of MAX_STATE_SURFACES in src/shared/browser_module_protocol.ts. test/browser_module/locked_pages.test.ts keeps it equal.
     const MAX_STATE_SURFACES = 32;
+    // A popup lists the keys of its own set, a panel those of the panel's set.
     const PANEL_KEYS_SOURCE = "surface";
-    const PANEL_ROOT_LIST = "keymap:surface";
-    // Per attached panel: its window, the keys set there as JSON, the asks for the root list seen so far, and whether its root list may still show.
+    const POPUP_KEYS_SOURCE = "addon_popup";
+    const keys_source_of = (attach) => (attach.surface_kind === POPUP_KIND ? POPUP_KEYS_SOURCE : PANEL_KEYS_SOURCE);
+    // Per attached panel or popup (the name says panel, as the state does): its window, the source of its key list, the keys set there as JSON, the asks for the root list seen so far, and whether its root list may still show.
     const panel_keys = new Map();
     function show_panel_keys(state) {
       const extension = desertfox();
       const surfaces = is_record(state) && state.v === PROTOCOL_VERSION && is_record(state.surfaces) && Object.keys(state.surfaces).length <= MAX_STATE_SURFACES ? state.surfaces : {};
       for (const [browser_id, attach] of [...attached]) {
         if (attach.extension !== extension) continue;
-        const browser = panel_element(browser_id);
+        const browser = surface_element(browser_id);
         const win = browser && window_of(browser);
         if (!win) continue;
         const entry = Object.hasOwn(surfaces, browser_id) && is_record(surfaces[browser_id]) ? surfaces[browser_id] : {};
@@ -526,20 +615,21 @@
         const keys = reads_normal_keys && Array.isArray(entry.pending) && entry.pending.length > 0 ? entry.pending : undefined;
         const list = Number.isSafeInteger(entry.list) && entry.list > 0 ? entry.list : 0;
         // Asks counted before chrome first sees the panel (a module restart, an older document under the same id) are no new ask.
-        const shown = panel_keys.get(browser_id) ?? { win, keys: "null", list, root: false };
-        const now = { win, keys: JSON.stringify(keys ?? null), list: Math.max(list, shown.list), root: shown.root };
+        const source = keys_source_of(attach);
+        const shown = panel_keys.get(browser_id) ?? { win, source, keys: "null", list, root: false };
+        const now = { win, source, keys: JSON.stringify(keys ?? null), list: Math.max(list, shown.list), root: shown.root };
         panel_keys.set(browser_id, now);
         // Only a change is set, since setting keys resets the window's walk, and the next key the core sees drops them.
-        if (now.keys !== shown.keys && !core.set_pending_keys(win, PANEL_KEYS_SOURCE, keys)) now.keys = "null";
-        if (reads_normal_keys && list > shown.list && core.show_root_list(win, PANEL_ROOT_LIST)) now.root = true;
+        if (now.keys !== shown.keys && !core.set_pending_keys(win, source, keys)) now.keys = "null";
+        if (reads_normal_keys && list > shown.list && core.show_root_list(win, `keymap:${source}`)) now.root = true;
       }
     }
-    // The panel's end takes its keys and its root list off the page. The core clears only keys of this source.
+    // The end of a panel or popup takes its keys and its root list off the page. The core clears only keys of this source.
     function drop_panel_keys(browser_id) {
       const shown = panel_keys.get(browser_id);
       if (!shown) return;
       panel_keys.delete(browser_id);
-      core.set_pending_keys(shown.win, PANEL_KEYS_SOURCE, undefined);
+      core.set_pending_keys(shown.win, shown.source, undefined);
       if (shown.root) core.hide_root_list(shown.win);
     }
     // The core says each key it sees and each reset. The next key closes the root list, so a later end must not hide a list another feature opened.
@@ -559,6 +649,7 @@
       ExtensionParent.apiManager.off("shutdown", on_addon_shutdown);
       Services.obs.removeObserver(context_observer, "browsing-context-discarded");
       for (const win of [...focus_turns.keys()]) end_focus_turn(win);
+      for (const win of [...popup_hooks.keys()]) unhook_popups(win);
       detach_all();
       stop_watching_keys();
     });
@@ -583,6 +674,7 @@
       push_answer: "desertfox-browser-module:locked-push-answer",
       snapshot: "desertfox-browser-module:locked-snapshot",
       ask: "desertfox-browser-module:locked-ask",
+      escape: "desertfox-browser-module:locked-escape",
     };
     // The only files the sandbox runs, from the extension's own base address: the shim, then content.js, then a bundle when the page code asks for it by name.
     // BUNDLE_NAMES copies src/shared/bundles.ts, and test/browser_module/locked_pages.test.ts keeps it equal.
@@ -679,13 +771,15 @@
           snapshot: (part) => (SNAPSHOT_PARTS.includes(part) && current.snapshots[part] !== undefined ? Cu.cloneInto(current.snapshots[part], sandbox) : undefined),
           on_snapshot: (listener) => void (current.on_snapshot = listener),
           on_push: (listener) => void (current.on_push = listener),
+          // Whether a DesertFox mode is on that Escape ends, which keeps a popup open.
+          set_mode_active: (on) => void (current.mode_active = on === true),
         },
         sandbox,
         { cloneFunctions: true },
       );
     }
 
-    function start(win, { attach_id, mark, base_url, snapshots }) {
+    function start(win, { attach_id, mark, base_url, snapshots, popup }) {
       const page_principal = win.document.nodePrincipal;
       // An expanded principal refuses the system principal, so this sandbox never gets more than the page and the extension's own files.
       const extension_principal = Services.scriptSecurityManager.createContentPrincipal(Services.io.newURI(base_url), page_principal.originAttributes);
@@ -701,11 +795,17 @@
         // The core's report counts a keydown listener of this sandbox as DesertFox's, so the module leaves the keys to the page code.
         metadata: { addonId: EXTENSION_ID, "inner-window-id": inner_of(win) },
       });
-      const current = { attach_id, mark, inner: inner_of(win), addon: !!page_principal.addonId, base_url, sandbox, snapshots: is_snapshots(snapshots) ? snapshots : {}, calls: new Map(), pushes: new Set(), loaded: new Set(), suspended: false, on_push: null, on_snapshot: null };
+      const current = { attach_id, mark, inner: inner_of(win), addon: !!page_principal.addonId, popup: popup === true, mode_active: false, escape: undefined, base_url, sandbox, snapshots: is_snapshots(snapshots) ? snapshots : {}, calls: new Map(), pushes: new Set(), loaded: new Set(), suspended: false, on_push: null, on_snapshot: null };
       if (pages.size === 0) Services.obs.addObserver(on_window_destroyed, "inner-window-destroyed");
       pages.set(current.inner, current);
       // Waived, so the property lands on the sandbox's own global and not on this script's view of it. The page's window is only the sandbox's prototype and never sees it.
       Cu.waiveXrays(sandbox).desertfox_locked_transport = transport_for(current);
+      // Added before the page code's own listeners, on the same target, so it hears an Escape exactly when they can.
+      if (current.popup) {
+        const hear_escape = (event) => current.escape && is_plain_escape(event) && (current.escape.seen = true);
+        win.addEventListener("keydown", hear_escape, true);
+        current.stop_hearing = () => win.removeEventListener("keydown", hear_escape, true);
+      }
       run_file(current, SHIM_FILE)
         .then(() => run_file(current, CONTENT_FILE))
         .catch((error) => {
@@ -739,6 +839,11 @@
         Cu.nukeSandbox(current.sandbox);
       } catch (_) {
         // A sandbox that is gone already needs nothing.
+      }
+      try {
+        current.stop_hearing?.();
+      } catch (_) {
+        // The window may be dead by now, and then its listener went with it.
       }
       sendAsyncMessage(MESSAGE.gone, { attach_id: current.attach_id });
     }
@@ -818,6 +923,33 @@
         // The page code's own error stays in the page code.
       }
     });
+
+    // Escape in a popup: chrome waits for this frame's word. The flag is read before any listener of the page, which can end the mode. The word goes after every listener, in the system group, which a page cannot stop.
+    // The popup stays only when a mode was on and the page code's listeners heard the key: an add-on listener before them can stop it, and a key in a frame of the popup never reaches them.
+    const is_plain_escape = (event) => event.isTrusted && event.key === "Escape" && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing;
+    const shown_popup = () => {
+      const current = content && pages.get(inner_of(content));
+      return current?.popup && !current.suspended ? current : undefined;
+    };
+    addEventListener(
+      "keydown",
+      (event) => {
+        const current = is_plain_escape(event) ? shown_popup() : undefined;
+        if (current) current.escape = { mode_on: current.mode_active, seen: false };
+      },
+      true,
+    );
+    addEventListener(
+      "keydown",
+      (event) => {
+        const current = is_plain_escape(event) ? shown_popup() : undefined;
+        const escape = current?.escape;
+        if (!escape) return;
+        current.escape = undefined;
+        sendAsyncMessage(MESSAGE.escape, { attach_id: current.attach_id, keep: escape.mode_on && escape.seen });
+      },
+      { mozSystemGroup: true },
+    );
 
     addEventListener(
       "DOMContentLoaded",

@@ -8,7 +8,7 @@ import type { SnapshotPart } from "../../src/shared/browser_module_protocol.ts";
 import { CONFIG_STATUS_STORAGE_KEY } from "../../src/shared/storage_watch.ts";
 import { THEME_STORAGE_KEY } from "../../src/shared/theme/apply.ts";
 import { keymap_snapshot_of, page_keymap_for } from "../../src/background/page_keymap.ts";
-import { ADDON_PANEL_KEYS } from "../../src/shared/key_sets.ts";
+import { ADDON_PANEL_KEYS, ADDON_POPUP_KEYS } from "../../src/shared/key_sets.ts";
 import { page_keymap_of } from "../../src/shared/site/page_keymap_resolve.ts";
 import { compile_keymap } from "../../src/shared/keys/index.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY } from "../../src/shared/prefix_tree.ts";
@@ -23,14 +23,15 @@ type Shimmed = {
     getURL: (path: string) => string;
     getFrameId: () => number;
     in_panel?: boolean;
+    in_sidebar?: boolean;
     sendMessage: (message: unknown) => Promise<unknown>;
     onMessage: { addListener: (listener: (...args: never[]) => unknown) => void; removeListener: (listener: (...args: never[]) => unknown) => void };
   };
   storage: { local: { get: (keys: unknown) => Promise<Record<string, unknown>> }; onChanged: { addListener: (listener: (changes: Record<string, { newValue?: unknown }>, area: string) => void) => void } };
 };
 
-function load(snapshots: Partial<Record<SnapshotPart, unknown>> = {}) {
-  const state = { alive: true, calls: [] as string[], bundles: [] as string[], load_answer: { ok: true } as unknown, answer: (_text: string): Promise<string> => Promise.resolve(JSON.stringify({ value: "ok" })) };
+function load(snapshots: Partial<Record<SnapshotPart, unknown>> = {}, { mode_flag = true } = {}) {
+  const state = { alive: true, calls: [] as string[], bundles: [] as string[], mode_active: [] as boolean[], load_answer: { ok: true } as unknown, answer: (_text: string): Promise<string> => Promise.resolve(JSON.stringify({ value: "ok" })) };
   let push: ((message: string) => Promise<string>) | undefined;
   let snapshot_changed: ((part: SnapshotPart) => void) | undefined;
   const transport = {
@@ -48,6 +49,7 @@ function load(snapshots: Partial<Record<SnapshotPart, unknown>> = {}) {
     snapshot: (part: SnapshotPart) => snapshots[part],
     on_snapshot: (listener: (part: SnapshotPart) => void) => void (snapshot_changed = listener),
     on_push: (listener: (message: string) => Promise<string>) => void (push = listener),
+    ...(mode_flag && { set_mode_active: (on: boolean) => void state.mode_active.push(on) }),
   };
   const context = vm.createContext({ desertfox_locked_transport: transport, TextEncoder });
   vm.runInContext(bundle, context);
@@ -292,6 +294,24 @@ test("the page code of a panel learns that it is one from the background, and a 
   const tab = load_place({ address: PANEL });
   await tab.browser.runtime.sendMessage({ type: "read_keymap", join: false, own: {}, in_panel: true });
   assert.equal(tab.browser.runtime.in_panel, false);
+});
+
+test("the page code learns from the background whether it is the sidebar panel, whose Escape leaves to the page, or a popup, whose Escape the module takes", async () => {
+  for (const [state, in_panel, in_sidebar] of [[{ address: PANEL, own: ADDON_PANEL_KEYS, kind: "sidebar" }, true, true], [{ address: PANEL, own: ADDON_POPUP_KEYS, kind: "popup" }, true, false], [{ address: PANEL, own: ADDON_POPUP_KEYS }, true, false], [{ address: PANEL, kind: "sidebar" }, false, false]] as const) {
+    const shim = load_place(state);
+    await shim.browser.runtime.sendMessage({ type: "read_keymap", join: false });
+    assert.deepEqual([shim.browser.runtime.in_panel, shim.browser.runtime.in_sidebar], [in_panel, in_sidebar], JSON.stringify(state));
+  }
+});
+
+test("each mode report tells the module whether a mode that Escape ends is on, and an older module with no such call still gets the report", async () => {
+  const { browser, state } = load();
+  for (const mode of ["insert", "normal", "hint", "ignore", "caret", "visual", "cmdline"]) await browser.runtime.sendMessage({ type: "mode_changed", mode, focus: true });
+  assert.deepEqual(state.mode_active, [true, false, true, false, true, true, true]);
+  assert.equal(state.calls.length, 7, "the report still goes to the background");
+  const older = load({}, { mode_flag: false });
+  await older.browser.runtime.sendMessage({ type: "mode_changed", mode: "hint", focus: true });
+  assert.equal(older.state.calls.length, 1);
 });
 
 test("a panel's root which-key always comes from the background, as the snapshot lists every key", async () => {

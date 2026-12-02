@@ -23,7 +23,8 @@ const { registry } = await import("../../src/shared/registry/builtin.ts");
 const { check_args } = await import("../../src/shared/registry/check_args.ts");
 const { which_key_table_of_keymap } = await import("../../src/background/browser_module.ts");
 const { locked_page_command_ids, scope_tree_of } = await import("../../src/shared/browser_module_scope.ts");
-const { ADDON_PANEL_KEYS } = await import("../../src/shared/key_sets.ts");
+const { ADDON_PANEL_KEYS, ADDON_POPUP_KEYS, is_own_key } = await import("../../src/shared/key_sets.ts");
+const { current_keymap } = await import("../../src/shared/prefix_tree.ts");
 const { MAX_WHICH_KEY_KEYMAP_MODES, MAX_WHICH_KEY_PANELS, MAX_WHICH_KEY_ROOT_ROWS } = await import("../../src/shared/browser_module_protocol.ts");
 
 const STORED = "made-up stored text";
@@ -44,7 +45,7 @@ const handlers = content_handlers({ get_config: async () => config } as never);
 const ADDON = "moz-extension://vault/panel.html";
 const tab = { id: 7, windowId: 1, url: "https://second.test/page", title: "made-up title", incognito: false };
 const ask = (prefix: string[], sender: unknown) => handlers.list_keys.run({ type: "list_keys", mode: "normal", prefix, url: ADDON }, sender as never);
-const on_panel = (prefix: string[]) => ask(prefix, { url: ADDON, frameId: surface_frame_of(42), tab });
+const on_panel = (prefix: string[]) => ask(prefix, { url: ADDON, frameId: surface_frame_of(42), tab, surface_kind: "sidebar" });
 // The prefixes whose rows read a store, and the one that reads the tab's site.
 const STORED_PREFIXES = [["g", "o"], ["'"], ["m"], ["q"], ["@"], ["w"], ['"']];
 
@@ -61,14 +62,14 @@ const on_tab_page = (prefix: string[], page: { url: string; title: string }) =>
   });
 
 // A panel draws no list. The module lists its keys over the page from the state's table, which the keymap alone builds.
-const surface_table = (surface_keys: typeof ADDON_PANEL_KEYS | null = ADDON_PANEL_KEYS) => {
+const surface_table = (surface_keys: typeof ADDON_PANEL_KEYS | null = ADDON_PANEL_KEYS, addon_popup_keys: typeof ADDON_PANEL_KEYS | null = ADDON_POPUP_KEYS) => {
   const keymap = local.get(COMPILED_KEYMAP_STORAGE_KEY) as never;
   const check = (id: string, args: Record<string, unknown> | undefined) => {
     const command = registry.get(id);
     const checked = command && check_args(command, args);
     return checked?.ok ? checked.args : undefined;
   };
-  return which_key_table_of_keymap(keymap, scope_tree_of(keymap, locked_page_command_ids(registry.list()), check)!, (id) => registry.get(id), true, true, true, true, { sidebar_keys: [], chrome_hint_keys: [], tab_range_keys: [], ...(surface_keys && { surface_keys }) }, true, true, true, true, MAX_WHICH_KEY_PANELS, true, true, true, true, true, { modes: MAX_WHICH_KEY_KEYMAP_MODES, root_rows: MAX_WHICH_KEY_ROOT_ROWS })!;
+  return which_key_table_of_keymap(keymap, scope_tree_of(keymap, locked_page_command_ids(registry.list()), check)!, (id) => registry.get(id), true, true, true, true, { sidebar_keys: [], chrome_hint_keys: [], tab_range_keys: [], ...(surface_keys && { surface_keys }), ...(addon_popup_keys && { addon_popup_keys }) }, true, true, true, true, MAX_WHICH_KEY_PANELS, true, true, true, true, true, { modes: MAX_WHICH_KEY_KEYMAP_MODES, root_rows: MAX_WHICH_KEY_ROOT_ROWS })!;
 };
 
 test("a panel's which-key holds no stored text and nothing of the tab, and the background answers a panel's ask with no rows", async () => {
@@ -91,6 +92,13 @@ test("a panel's which-key lists the panel's own keys alone, with no empty group,
   // With the add-ons setting off no panel can run page code, and the table carries no list of its keys.
   const off = surface_table(null);
   assert.deepEqual([off.keymap_modes?.surface, off.modes?.surface], [undefined, undefined]);
+});
+
+test("a popup's ask for keys answers no rows, as a panel's does", async () => {
+  for (const prefix of [[], ["g"], ["e"], ...STORED_PREFIXES]) {
+    const answer = await handlers.list_keys.run({ type: "list_keys", mode: "normal", prefix, url: ADDON } as never, { url: ADDON, frameId: surface_frame_of(42), tab, surface_kind: "popup" } as never);
+    assert.deepEqual(answer.rows, [], prefix.join(""));
+  }
 });
 
 test("an add-on's tab page gets the same bytes as before, with each stored row", async () => {
@@ -118,9 +126,57 @@ test("a site search that the tab's site lacks says so in the tab, and the panel 
     router: { run: async () => assert.fail("the key ran") },
   };
   const site_search = { id: "open.search", site_search: { letter: "i", engines: ["none"] } };
-  const run = (invocations: unknown[]) => content_handlers(deps as never).run.run({ type: "run", mode: "normal", invocations } as never, { url: ADDON, frameId: surface_frame_of(42), tab } as never);
+  const run = (invocations: unknown[]) => content_handlers(deps as never).run.run({ type: "run", mode: "normal", invocations } as never, { url: ADDON, frameId: surface_frame_of(42), tab, surface_kind: "sidebar" } as never);
   assert.deepEqual(await run([site_search]), { ok: true });
   assert.deepEqual(shown, [[7, "No i search for this site", 0]]);
   assert.deepEqual(await run([site_search, { id: "page.item" }]), { ok: true });
   assert.equal(shown.length, 1, "a key that runs nowhere says nothing");
+});
+
+// The oracle is the compiled normal tree read against the popup set one invocation at a time, so it shares no walk with the list's builder.
+type Node = { kind: "branch"; children: Record<string, Node> } | { kind: "leaf"; steps: { invocation: { id: string; args?: Record<string, unknown>; prompt?: unknown } }[]; otherwise?: Node };
+const own_paths = (own: typeof ADDON_PANEL_KEYS, node: Node, path: string[], into: Set<string>): boolean => {
+  if (node.kind === "leaf") {
+    const runs = (leaf: Node): boolean => leaf.kind === "leaf" && leaf.steps.every(({ invocation }) => is_own_key(own, invocation as never)) && (!leaf.otherwise || runs(leaf.otherwise));
+    const ok = runs(node);
+    if (ok) into.add(path.join(" "));
+    return ok;
+  }
+  let any = false;
+  for (const [token, child] of Object.entries(node.children)) if (own_paths(own, child, [...path, token], into)) any = true;
+  if (any && path.length > 0) into.add(path.join(" "));
+  return any;
+};
+const listed_paths = (table: ReturnType<typeof surface_table>, source: "surface" | "addon_popup") => {
+  const paths = new Set<string>();
+  for (const row of table.keymap_modes?.[source]?.root?.rows ?? []) paths.add(row.keys);
+  for (const [prefix, panel] of Object.entries(table.modes?.[source] ?? {})) for (const row of panel.rows) paths.add(`${prefix} ${row.keys}`);
+  return paths;
+};
+
+test("a popup's list holds exactly the keys of the popup set: none it lacks, and none of its keys left out", () => {
+  const table = surface_table();
+  const normal = current_keymap(local.get(COMPILED_KEYMAP_STORAGE_KEY) as never)!.modes.normal as unknown as Node;
+  for (const [source, own] of [["addon_popup", ADDON_POPUP_KEYS], ["surface", ADDON_PANEL_KEYS]] as const) {
+    const expected = new Set<string>();
+    own_paths(own, normal, [], expected);
+    const listed = listed_paths(table, source);
+    assert.deepEqual([...listed].filter((path) => !expected.has(path)).sort(), [], `${source}: a listed key its set lacks`);
+    assert.deepEqual([...expected].filter((path) => !listed.has(path)).sort(), [], `${source}: a key of its set that the list lacks`);
+  }
+  // The popup's list is smaller than the panel's: no `:`, no pane keys, and no pick into a background tab.
+  const popup = listed_paths(table, "addon_popup");
+  for (const path of [":", "E", "e"]) assert.equal(popup.has(path) && path !== "e", false, path);
+  assert.equal(popup.has("F"), false);
+  assert.equal(listed_paths(table, "surface").has("F"), true, "the panel keeps F");
+  assert.deepEqual([surface_table(ADDON_PANEL_KEYS, null).keymap_modes?.addon_popup, surface_table(ADDON_PANEL_KEYS, null).modes?.addon_popup], [undefined, undefined], "with no popup set there is no popup list");
+});
+
+test("a module that does not know the popup source ignores it: the list names are plain, and the new set and list come after the old ones", () => {
+  const table = surface_table();
+  assert.ok(table.modes?.addon_popup && table.modes.surface, "both sets go out");
+  // The module reads only the sources and list names it knows, and the new ones are plain additions after the old ones.
+  const names = Object.keys(table.keymap_modes!);
+  assert.ok(names.indexOf("addon_popup") > names.indexOf("surface"), "the new list goes after the old ones, so a limit on lists drops it first");
+  assert.ok(names.every((name) => /^[a-z][a-z_]{0,23}$/.test(name)), "every list name passes the older module's check");
 });

@@ -17,7 +17,7 @@ import { keymap_while_recording } from "../../src/shared/macro_stop_key.ts";
 import { address_trees_of_keymap, locked_page_command_ids, native_allowed_by, page_hint_action_of, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
 import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
-import { ADDON_PANEL_KEYS } from "../../src/shared/key_sets.ts";
+import { ADDON_PANEL_KEYS, ADDON_POPUP_KEYS } from "../../src/shared/key_sets.ts";
 import type { CompiledKeymap } from "../../src/shared/prefix_tree.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
@@ -165,7 +165,7 @@ const ALL_LIMITS: WhichKeyLimits = { modes: MAX_WHICH_KEY_KEYMAP_MODES, root_row
 const full_table = (keymap = DEFAULT_KEYMAP_COMPILED, limits = ALL_LIMITS) => {
   const keymap_modes = keymap_mode_rows_of(keymap, real_check, KEYMAP_MODE_NAMES)!;
   const tree = scope_tree_of(keymap, LOCKED, real_check);
-  const mode_rows = { ...all_mode_rows_of(keymap), sidebar_keys: sidebar_rows_of(keymap, real_check, true, true), keymap_modes, media_pass: media_rows_of(keymap, tree, real_check, true, true)!.pass, surface_keys: ADDON_PANEL_KEYS };
+  const mode_rows = { ...all_mode_rows_of(keymap), sidebar_keys: sidebar_rows_of(keymap, real_check, true, true), keymap_modes, media_pass: media_rows_of(keymap, tree, real_check, true, true)!.pass, surface_keys: ADDON_PANEL_KEYS, addon_popup_keys: ADDON_POPUP_KEYS };
   return which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, mode_rows, true, true, true, true, MAX_WHICH_KEY_PANELS, true, true, true, true, true, limits)!;
 };
 
@@ -224,7 +224,7 @@ test("the default table stays small beside its cap", () => {
   assert.ok(with_modes.media && with_modes.keymap_modes?.popup && with_modes.keymap_modes.sidebar && with_modes.keymap_modes.visual_line, "the lists are not measured");
   assert.ok(with_modes.modes?.sidebar && with_modes.modes.range && with_modes.modes.devtools, "the sets are not measured");
   assert.deepEqual(Object.keys(with_modes.keymap_modes!).sort(), [...WHICH_KEY_LIST_MODES].sort(), "every name, within the limit of a module with `m`");
-  assert.ok(with_modes.keymap_modes.surface?.root, "the panels' list is not measured");
+  assert.ok(with_modes.keymap_modes.surface?.root && with_modes.keymap_modes.addon_popup?.root, "the panels' and the popups' lists are not measured");
   const bytes = new TextEncoder().encode(JSON.stringify(with_modes)).length;
   // A user keymap's own rows keep at least 30% of the cap.
   assert.ok(bytes < MAX_WHICH_KEY_BYTES * 0.7, `${bytes} bytes`);
@@ -367,7 +367,7 @@ test("the state carries the table beside the tree, and a keymap change rewrites 
   // Nor `aa` and the media actions that wait for `hint_media_mode` (`am`, `ac`, `ar`, `ai`, `a,`, `a.`).
   const pre_mode_check = (id: string, args: Record<string, unknown> | undefined) => (id === "media.act" && MEDIA_MODE_ACTIONS.includes(String(args?.["action"])) ? undefined : real_check(id, args));
   const pre_hello_tree = scope_tree_of(DEFAULT_KEYMAP_COMPILED, LOCKED, pre_mode_check, native_allowed_by(undefined));
-  assert.deepEqual(state()?.which_key, which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, find_command, false, false, false, false, { ...mode_rows_of(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, false), surface_keys: ADDON_PANEL_KEYS, devtools_table: DEVTOOLS_TREE_KEYS, keymap_modes: keymap_mode_rows_of(DEFAULT_KEYMAP_COMPILED, real_check, [])! }));
+  assert.deepEqual(state()?.which_key, which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, find_command, false, false, false, false, { ...mode_rows_of(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, false), surface_keys: ADDON_PANEL_KEYS, addon_popup_keys: ADDON_POPUP_KEYS, devtools_table: DEVTOOLS_TREE_KEYS, keymap_modes: keymap_mode_rows_of(DEFAULT_KEYMAP_COMPILED, real_check, [])! }));
   assert.ok(state()?.which_key?.modes?.sidebar?.["g"], "the state's table has no sidebar panels");
   config.keymap = { ...config.keymap, which_key_border: "round" };
   await module.sync();
@@ -820,5 +820,5 @@ test("the state's table follows the m and r of each new hello, and back", async 
   data.delete(BROWSER_MODULE_HELLO_STORAGE_KEY);
   await module.sync();
   const { keymap_modes, root } = state()!.which_key!;
-  assert.deepEqual([Object.keys(keymap_modes!), root!.rows.length], [["sidebar", "range", "devtools_rows", "surface"], 80], "the setting off and on forgets the limits");
+  assert.deepEqual([Object.keys(keymap_modes!), root!.rows.length], [["sidebar", "range", "devtools_rows", "surface", "addon_popup"], 80], "the setting off and on forgets the limits");
 });

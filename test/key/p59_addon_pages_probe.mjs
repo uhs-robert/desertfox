@@ -1,5 +1,5 @@
 // What the browser module reaches on the pages of other add-ons as chrome code sees them: a fixture add-on with a tab page, a sidebar panel, a toolbar popup and an options page.
-// Each case asserts one Firefox fact a feature on these pages relies on. DesertFox's own page code on the tab page is p59_addon_tab_pages, and in the sidebar panel p59_addon_panel. The measurements and their reading are in docs/firefox-behavior.md, "Pages of other add-ons".
+// Each case asserts one Firefox fact a feature on these pages relies on. DesertFox's own page code on the tab page is p59_addon_tab_pages, in the sidebar panel p59_addon_panel and in the popup p59_addon_popup. The measurements and their reading are in docs/firefox-behavior.md, "Pages of other add-ons".
 import { join } from "node:path";
 import { install_temporary_addon, evaluate_in_background } from "./rdp.mjs";
 import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
@@ -137,6 +137,11 @@ export async function run_cases(context) {
         await chrome(`(async () => { const w = ${W}; if (w.SidebarController.isOpen) w.SidebarController.hide(); w.document.getElementById("desertfox-cmdline-panel")?.hidePopup?.(); while (w.gBrowser.tabs.length > ${tabs_before}) w.gBrowser.removeTab(w.gBrowser.tabs.at(-1)); })()`);
       }
     });
+  // With page code in a panel or popup DesertFox takes the keys there, the page sees none of them, and Escape is the module's. The harness sets the setting back.
+  const page_code_off = async () => {
+    await run_line(":set browser_module_addons false");
+    await poll_until("the setting to be off", async () => (await steps.session_value("desertfox_browser_module_snapshot_config"))?.value?.settings?.browser_module_addons === false, { timeout_ms: 8000 });
+  };
   // Real focus into the surface's remote browser, then the page's own focus on `selector` (or on the document).
   const focus_surface = async (surface, selector) => {
     await chrome(`(async () => {
@@ -178,9 +183,7 @@ export async function run_cases(context) {
 
   await surface_case("an add-on's sidebar panel: the window sees a real key before the panel and can stop it, and a frame script and the sandbox read the panel", async () => {
     await home("p59_side");
-    // With page code in the panel DesertFox takes the keys there, and the page sees none of them. The harness sets the setting back.
-    await run_line(":set browser_module_addons false");
-    await poll_until("the setting to be off", async () => (await steps.session_value("desertfox_browser_module_snapshot_config"))?.value?.settings?.browser_module_addons === false, { timeout_ms: 8000 });
+    await page_code_off();
     await show_sidebar();
     const places = await chrome(`(async () => ({ outer: ${W}.SidebarController.browser.remoteType ?? null, inner: ${PROBE}.surfaces.sidebar().remoteType }))()`);
     expect(places.outer === null && places.inner === "extension", `the panel's browsers are ${JSON.stringify(places)}`);
@@ -203,6 +206,7 @@ export async function run_cases(context) {
 
   await surface_case("an add-on's toolbar popup stays open when the window takes a key, when a label is added to its page, and when the module's command line panel opens over a locked page", async () => {
     await home("p59_popup");
+    await page_code_off();
     await open_tab("about:robots");
     await open_popup();
     expect((await popup_state()) === "open", "the popup did not open");

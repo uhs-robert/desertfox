@@ -5,7 +5,6 @@ import type { FocusedFrameMode, FocusPage } from "../shared/messages/tab.ts";
 import type { ModeChanged } from "../shared/messages/content.ts";
 import { best_effort, warn_and_go } from "../shared/swallow.ts";
 import { effective_settings } from "../shared/config.ts";
-import { ADDON_PANEL_KEYS } from "../shared/key_sets.ts";
 import { relay_plan } from "../shared/relay.ts";
 import { registry } from "../shared/registry/builtin.ts";
 import { bundle_loader, container_names, container_stores, image_deps, read_disabled, send_to_tab } from "./browser_deps.ts";
@@ -17,7 +16,7 @@ import { requirement_lookup, site_engine_for, with_site_engines } from "./availa
 import { list_keys } from "./list_keys.ts";
 import { is_scan_request } from "./find_scan.ts";
 import { answer_register_request, browser_register_store } from "./register_store.ts";
-import { is_surface_frame, place_of, surface_of_frame } from "./surfaces.ts";
+import { is_surface_frame, own_keys_of, place_of, surface_kind_of_sender, surface_of_frame } from "./surfaces.ts";
 import { text_origin_of } from "./text_origin.ts";
 import { answer_mark_request, answer_mark_step, browser_mark_store } from "./mark_store.ts";
 import { browser_quickmark_store } from "./quickmark_store.ts";
@@ -132,6 +131,7 @@ export const content_handlers = (deps: ContentDeps) => {
       run: (request, sender) => {
         // A surface is no frame of its tab, and no line of that tab is its line.
         const in_surface = is_surface_frame(sender.frameId);
+        const surface_kind = in_surface ? surface_kind_of_sender(sender) : undefined;
         const from_line = request.from_line === true && !in_surface;
         if (sender.tab?.id !== undefined && sender.frameId !== undefined && !in_surface) void media_discovery.key_ran(sender.tab.id, sender.frameId, request.mode).catch(warn_and_go("media_discovery.key_ran"));
         const answer = get_config().then(async (config) => {
@@ -152,7 +152,7 @@ export const content_handlers = (deps: ContentDeps) => {
           if ("unfit_letter" in settled) {
             const refusal = { id: "open.search", message: `No ${settled.unfit_letter} search for this site` };
             // Whether the tab's site has the search is a fact of the tab, so a surface's key says it there.
-            if (!in_surface || place_of(request.invocations, (id) => registry.get(id)) === "tab") await router_deps.show_refusal(tab_id, refusal, in_surface ? 0 : sender.frameId);
+            if (!in_surface || place_of(request.invocations, (id) => registry.get(id), surface_kind) === "tab") await router_deps.show_refusal(tab_id, refusal, in_surface ? 0 : sender.frameId);
             return in_surface ? { ok: true as const } : { ok: false as const, refusal };
           }
           return router.run({
@@ -163,6 +163,7 @@ export const content_handlers = (deps: ContentDeps) => {
             ...(in_surface || (request.from_hints === true && request.invocations.length === 1 && request.invocations[0]?.id === "open.url") ? { skip_repeat: true } : {}),
             ...(tab_id === undefined ? {} : { sender_tab_id: tab_id }),
             ...(in_surface && sender.tab && { is_private: sender.tab.incognito, ...(sender.tab.windowId !== undefined && { window_id: sender.tab.windowId }) }),
+            ...(surface_kind && { surface_kind }),
             ...(frame_id === undefined ? {} : { frame_id }),
             // The panel's page is web-accessible, so `is_own_page` refuses it, and its record stands for the trust.
             ...(!deps.is_own_page(sender) && !from_recorded_panel && { from_page: true }),
@@ -230,11 +231,12 @@ export const content_handlers = (deps: ContentDeps) => {
     relay: {
       from: "any",
       run: (request, sender) => {
-        // A surface asks only for the line or the key list over the page, so its relay never reaches a frame of the context tab. The page of that line sends its find steps back to the surface.
+        // A surface asks only for the line or the key list over the page, so its relay never reaches a frame of the context tab. The page of that line sends its find steps back to the surface. A popup's page code opens only a search line, whatever it sends.
         if (is_surface_frame(sender.frameId)) {
           const surface = surface_of_frame(sender.frameId!);
           if (request.id === "help.whichkey" && surface !== undefined) return deps.browser_module.surface_report(surface, { list: true }).then(() => undefined);
-          return request.id === "cmdline.open" && sender.tab?.id !== undefined ? deps.cmdline_panel.open_for_surface(sender.tab.id, sender.frameId!, request.args) : Promise.resolve(undefined);
+          const may_open = request.id === "cmdline.open" && (surface_kind_of_sender(sender) === "sidebar" || request.args.search === "forward" || request.args.search === "backward");
+          return may_open && sender.tab?.id !== undefined ? deps.cmdline_panel.open_for_surface(sender.tab.id, sender.frameId!, request.args) : Promise.resolve(undefined);
         }
         const refused = { ok: false as const, message: "relay refused" };
         if (sender.tab === undefined) return deps.cmdline_panel.line_step(sender, request.id, request.args).then((sent) => (sent ? { ok: true as const } : refused));
@@ -308,8 +310,11 @@ export const content_handlers = (deps: ContentDeps) => {
     read_keymap_state: {
       from: "any",
       run: async (request, sender) => {
-        // `bar` is said whatever the bar does, so the panel draws no badge and reports its mode and keys, and it learns nothing of the bar. The holds and the recording are the tab's.
-        if (is_surface_frame(sender.frameId)) return sender.url === undefined ? undefined : { address: sender.url, own: ADDON_PANEL_KEYS, bar: true as const };
+        // `bar` is said whatever the bar does, so the panel draws no badge and reports its mode and keys, and it learns nothing of the bar. The holds and the recording are the tab's. The kind tells the page code whether Escape leaves to the page.
+        if (is_surface_frame(sender.frameId)) {
+          const kind = surface_kind_of_sender(sender);
+          return sender.url === undefined ? undefined : { address: sender.url, own: own_keys_of(kind), bar: true as const, ...(kind && { kind }) };
+        }
         const tab_id = sender.tab?.id;
         const address = sender.tab?.url;
         if (tab_id === undefined || address === undefined || !(await deps.is_locked_tab(tab_id))) return undefined;

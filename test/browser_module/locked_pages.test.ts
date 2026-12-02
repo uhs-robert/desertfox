@@ -60,6 +60,7 @@ type Transport = {
   snapshot: (part: string) => unknown;
   on_snapshot: (listener: (part: string) => void) => void;
   on_push: (listener: (text: string) => Promise<string>) => void;
+  set_mode_active?: (on: boolean) => void;
 };
 
 // The frame script as Firefox runs it in a tab's process: `content` is the shown page, and its messages go to the parent half through the fake's message manager.
@@ -71,8 +72,10 @@ function frame_of(frame_source: string, to_parent: (name: string, data: unknown)
   const loaded: string[] = [];
   const observers = new Set<unknown>();
   const sent: { name: string; data: Record<string, unknown> }[] = [];
+  // The listeners each shown page's window got, in the order they were added.
+  const page_listeners: ((event: unknown) => void)[] = [];
   const frame = {
-    content: undefined as unknown as { document: { nodePrincipal: Principal; documentURI: string }; windowGlobalChild: { innerWindowId: number } },
+    content: undefined as unknown as { document: { nodePrincipal: Principal; documentURI: string }; windowGlobalChild: { innerWindowId: number }; addEventListener: (type: string, listener: (event: unknown) => void) => void; removeEventListener: (type: string, listener: (event: unknown) => void) => void },
     pref,
   };
   const context = vm.createContext({
@@ -104,11 +107,12 @@ function frame_of(frame_source: string, to_parent: (name: string, data: unknown)
       to_parent(name, plain(data));
     },
     addMessageListener: (name: string, listener: (message: { data: unknown }) => void) => listeners.set(name, [...(listeners.get(name) ?? []), listener]),
-    addEventListener: (type: string, listener: (event: unknown) => void) => events.set(type, [...(events.get(type) ?? []), listener]),
+    addEventListener: (type: string, listener: (event: unknown) => void, options?: unknown) => events.set(type, [...(events.get(type) ?? []), Object.assign(listener, { options })]),
   });
   Object.defineProperty(context, "content", { get: () => frame.content });
   const show = ({ principal, uri, inner }: Page) => {
-    frame.content = { document: { nodePrincipal: principal, documentURI: uri }, windowGlobalChild: { innerWindowId: inner } };
+    page_listeners.length = 0;
+    frame.content = { document: { nodePrincipal: principal, documentURI: uri }, windowGlobalChild: { innerWindowId: inner }, addEventListener: (type, listener) => void (type === "keydown" && page_listeners.push(listener)), removeEventListener: (type, listener) => void (type === "keydown" && page_listeners.includes(listener) && page_listeners.splice(page_listeners.indexOf(listener), 1)) };
   };
   if (already_shown) show(already_shown);
   vm.runInContext(frame_source, context);
@@ -119,7 +123,15 @@ function frame_of(frame_source: string, to_parent: (name: string, data: unknown)
     for (const listener of listeners.get(name) ?? []) listener({ data: plain(data) });
   };
   const transport = () => sandboxes.at(-1)?.global.desertfox_locked_transport;
-  return { frame, show, fire, deliver, sandboxes, nuked, loaded, observers, sent, transport };
+  // A key in the tab's process: the frame script's capture listeners, then the page's window unless a listener of the page stopped it first, then the frame script's system group.
+  const key = (event: unknown, reaches_page = true) => {
+    const all = events.get("keydown") ?? [];
+    const system = (listener: unknown) => ((listener as { options?: { mozSystemGroup?: boolean } }).options as { mozSystemGroup?: boolean } | undefined)?.mozSystemGroup === true;
+    for (const listener of all.filter((each) => !system(each))) listener(event);
+    if (reaches_page) for (const listener of [...page_listeners]) listener(event);
+    for (const listener of all.filter(system)) listener(event);
+  };
+  return { frame, show, fire, deliver, sandboxes, nuked, loaded, observers, sent, transport, key, page_keydown_count: () => page_listeners.length };
 }
 
 // One window, one tab showing a PDF, DesertFox running with both settings on, and the frame script of that tab wired to the parent half. `add_tab` opens one more such tab in the same Firefox.
@@ -1596,4 +1608,341 @@ test("asks counted before chrome first sees a panel show no root list, and the n
   state({ [PANEL_ID]: { mode: "normal", list: 4 } });
   await settle();
   assert.deepEqual(lists, [[true, true, "keymap:surface"]]);
+});
+
+// ---- The toolbar or address bar popup of another add-on.
+
+const POPUPS_ON = { ...ADDONS_ON, surfaces: ["sidebar", "popup"] };
+const POPUP_ID = 950;
+type Listener = (event: unknown) => void;
+
+// A window with a PDF in its first tab and an add-on's popup in a <panel> of the window's document. The popup's page has loaded while its panel is still `state`, as in Firefox's hidden preload panel. `show` opens the panel as Firefox does and tells the window.
+function with_popup({ config = POPUPS_ON as unknown, state = "closed", private_browser = false, private_access = false, broken = {} as Record<string, unknown>, panel_patch = {} as Record<string, unknown> } = {}) {
+  const env = locked({ config });
+  const { firefox, window, frame_source } = env;
+  env.extension.privateBrowsingAllowed = private_access;
+  const contexts = new Map<number, Record<string, unknown>>();
+  Object.assign(firefox.Components.utils, { getGlobalForObject: () => ({ WebExtensionPolicy: ADDON_POLICIES, BrowsingContext: { getCurrentTopByBrowserId: (id: number) => contexts.get(id) ?? null } }) });
+  const win = window.win as unknown as Record<string, unknown> & { document: Record<string, unknown> };
+  const panel_listeners = new Map<string, Set<Listener>>();
+  const attributes = new Map<string, string>();
+  let frame: ReturnType<typeof frame_of> | undefined;
+  const browser: Record<string, unknown> = {
+    localName: "browser", browserId: POPUP_ID, isRemoteBrowser: true, private_browser, ownerDocument: win.document,
+    getAttribute: (name: string) => (name === "webextension-view-type" ? "popup" : null),
+    closest: (selector: string) => (selector === "panel" ? panel : null),
+    messageManager: { sendAsyncMessage: (name: string, data: unknown) => (frame ? frame.deliver(name, data) : queueMicrotask(() => frame!.deliver(name, data))) },
+    ...broken,
+  };
+  const panel = {
+    localName: "panel", state, closes: 0, attributes,
+    getAttribute: (name: string) => attributes.get(name) ?? null,
+    setAttribute: (name: string, value: string) => void attributes.set(name, value),
+    removeAttribute: (name: string) => void attributes.delete(name),
+    addEventListener: (type: string, listener: Listener) => void panel_listeners.set(type, (panel_listeners.get(type) ?? new Set()).add(listener)),
+    removeEventListener: (type: string, listener: Listener) => void panel_listeners.get(type)?.delete(listener),
+    listener_count: () => [...panel_listeners.values()].reduce((sum, each) => sum + each.size, 0),
+    querySelectorAll: (selector: string) => (selector === 'browser[webextension-view-type="popup"]' ? [browser] : []),
+    // Firefox fires popuphidden on the panel, then discards the popup's browsing context.
+    hidePopup: () => {
+      panel.closes += 1;
+      panel.state = "closed";
+      for (const listener of [...(panel_listeners.get("popuphidden") ?? [])]) listener({ target: panel });
+    },
+    ...panel_patch,
+  };
+  const shown = { ...panel_page(), inner: 7 };
+  const context: Record<string, unknown> = { browserId: POPUP_ID, parent: null, embedderElement: browser, topChromeWindow: win, get currentWindowGlobal() { return { innerWindowId: shown.inner, documentPrincipal: shown.principal, documentURI: { spec: shown.uri } }; } };
+  browser.browsingContext = context;
+  contexts.set(POPUP_ID, context);
+  frame = frame_of(frame_source, (name, data) => firefox.from_frame(name, browser, data));
+  firefox.frames.add(frame.deliver);
+  frame.show(shown);
+  const load = async () => {
+    frame!.fire("DOMContentLoaded");
+    await settle();
+  };
+  const show = async () => {
+    panel.state = "open";
+    window.fire("popupshown", panel);
+    await settle();
+  };
+  const discard = () => {
+    contexts.delete(POPUP_ID);
+    context.embedderElement = null;
+    firefox.observe("browsing-context-discarded", context);
+  };
+  const call = (message = "{}") => frame!.transport()!.call(message).catch((error: Error) => `refused: ${error.message}`);
+  // Escape as Firefox delivers it to a remote browser: the window's chrome hears it first, then the popup's process.
+  const escape = (patch: Record<string, unknown> = {}, reaches_page = true) => {
+    const event = key_event("Escape", { target: browser, ...patch });
+    window.press(event);
+    frame!.key(event, reaches_page);
+  };
+  const escapes = () => frame!.sent.filter(({ name }) => name === "desertfox-browser-module:locked-escape").map(({ data }) => data);
+  return { ...env, win, browser, panel, frame, contexts, context, shown, load, show, discard, call, escape, escapes };
+}
+
+test("a popup gets page code only once its panel shows: the page that loads in the hidden panel is refused, and the shown panel asks again", async () => {
+  const { frame, load, show, call, from_module, firefox, tab, panel } = with_popup();
+  await load();
+  assert.equal(frame.sandboxes.length, 0, "the hidden panel");
+  assert.equal(panel.getAttribute("ignorekeys"), null);
+  await show();
+  assert.equal(frame.sandboxes.length, 1);
+  assert.equal(panel.getAttribute("ignorekeys"), "true");
+  void call();
+  const [args] = calls_of(from_module());
+  const { message: _, document_id, ...facts } = args!;
+  assert.deepEqual(facts, { tab_id: firefox.tab_id_of(tab), ...FACTS, surface: POPUP_ID, surface_kind: 2 });
+  assert.equal(document_id, 1);
+  // A second popupshown and the page's own ask both meet the same document.
+  await show();
+  await load();
+  assert.equal(frame.sandboxes.length, 1);
+  assert.deepEqual(gone_of(from_module()), []);
+});
+
+test("a popup whose page asks while its panel is already open attaches at once", async () => {
+  const { frame, load } = with_popup({ state: "open" });
+  await load();
+  assert.equal(frame.sandboxes.length, 1);
+});
+
+test("each condition of a popup's attach alone refuses it", async () => {
+  const settings = ADDONS_ON.value.settings;
+  const cases: Record<string, Parameters<typeof with_popup>[0]> = {
+    "not remote": { broken: { isRemoteBrowser: false } },
+    "no panel": { broken: { closest: () => null } },
+    "another document": { broken: { ownerDocument: {} } },
+    "another view type": { broken: { getAttribute: (name: string) => (name === "webextension-view-type" ? "tab" : null) } },
+    "the add-ons setting off": { config: { ...ADDONS_OFF, surfaces: ["sidebar", "popup"] } },
+    "pages off": { config: { v: V, value: { settings: { ...settings, browser_module_pages: false } }, surfaces: ["sidebar", "popup"] } },
+    "an extension with panels alone": { config: PANELS_ON },
+    "an older extension": { config: ADDONS_ON },
+    "a private window with no access": { private_browser: true },
+    "a panel still showing": { panel_patch: { state: "showing" } },
+  };
+  for (const [name, options] of Object.entries(cases)) {
+    const each = with_popup({ state: "open", ...options });
+    await each.load();
+    if (name === "a panel still showing") each.panel.state = "showing";
+    assert.equal(each.frame.sandboxes.length, 0, name);
+    assert.equal(each.panel.getAttribute("ignorekeys"), null, name);
+    assert.deepEqual(calls_of(each.from_module()), [], name);
+  }
+  for (const page of [panel_page({ addonId: "desertfox@uhs-robert" }), panel_page({ addonId: "built-in@example" })]) {
+    const each = with_popup({ state: "open" });
+    Object.assign(each.shown, page);
+    each.frame.show(each.shown);
+    await each.load();
+    assert.equal(each.frame.sandboxes.length, 0, page.principal.addonId);
+  }
+  const private_popup = with_popup({ state: "open", private_browser: true, private_access: true });
+  await private_popup.load();
+  void private_popup.call();
+  assert.equal(calls_of(private_popup.from_module())[0]?.surface_private, 1);
+});
+
+test("a popup that closes, is discarded, or whose add-on stops ends its attach once, settles its pushes and gives its panel back its own Escape", async () => {
+  for (const end of ["hide", "discard", "stop", "setting", "kind off", "shut down"]) {
+    const { frame, load, show, panel, discard, from_module, extension_sends, firefox, window } = with_popup();
+    await load();
+    await show();
+    assert.equal(window.listener_count("popupshown"), 1, end);
+    frame.transport()!.on_push(() => new Promise(() => undefined));
+    extension_sends([push_to_panel("waits", { surface: POPUP_ID, document_id: 1 })]);
+    await settle();
+    if (end === "hide") panel.hidePopup();
+    if (end === "discard") discard();
+    if (end === "stop") firefox.stop_addon("other@example");
+    if (end === "setting") firefox.extension_writes(BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY, { ...ADDONS_OFF, surfaces: ["sidebar", "popup"] });
+    if (end === "kind off") firefox.extension_writes(BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY, PANELS_ON);
+    if (end === "shut down") (firefox.Services.desertfox_browser_module as { shut_down(): void }).shut_down();
+    await settle();
+    discard();
+    await settle();
+    assert.deepEqual(gone_of(from_module()), end === "shut down" ? gone_of(from_module()) : [{ tab_id: -1, document_id: 1, surface: POPUP_ID }], end);
+    if (end !== "shut down") assert.equal(from_module().find((each) => each.reply_to === "waits")?.ok, false, end);
+    assert.equal(panel.getAttribute("ignorekeys"), null, end);
+    assert.equal(panel.listener_count(), 0, end);
+    assert.equal(firefox.timer_count(), end === "shut down" ? firefox.timer_count() : 0, end);
+    if (end === "shut down") assert.deepEqual([window.listener_count("popupshown"), window.listener_count("unload")], [0, 0], "no listener of the window stays");
+    if (end !== "hide" && end !== "discard") assert.ok(frame.nuked.length >= 1, `${end}: the sandbox is cut off`);
+  }
+});
+
+test("a panel whose ignorekeys someone else set keeps it after the popup ends", async () => {
+  const { load, show, panel, discard } = with_popup();
+  panel.setAttribute("ignorekeys", "true");
+  await load();
+  await show();
+  discard();
+  await settle();
+  assert.equal(panel.getAttribute("ignorekeys"), "true");
+});
+
+test("Escape in a popup: the first one ends a DesertFox mode and keeps the popup, the next closes it", async () => {
+  const { load, show, panel, frame, escape, escapes, firefox } = with_popup();
+  await load();
+  await show();
+  const transport = frame.transport()!;
+  transport.set_mode_active!(true);
+  escape();
+  assert.deepEqual(escapes(), [{ attach_id: 1, keep: true }]);
+  assert.equal(panel.closes, 0);
+  assert.equal(firefox.timer_count(), 0, "the word ends the wait");
+  transport.set_mode_active!(false);
+  escape();
+  assert.deepEqual(escapes().at(-1), { attach_id: 1, keep: false });
+  assert.equal(panel.closes, 1);
+});
+
+test("the flag is read before the page's listeners, so the key that ends the mode still keeps the popup", async () => {
+  const { load, show, panel, frame, escape } = with_popup();
+  await load();
+  await show();
+  const transport = frame.transport()!;
+  transport.set_mode_active!(true);
+  frame.frame.content.addEventListener("keydown", () => transport.set_mode_active!(false));
+  escape();
+  assert.equal(panel.closes, 0);
+});
+
+test("Escape closes the popup when a mode is on but the page code never heard the key: an add-on listener stopped it, or it went to a frame of the popup", async () => {
+  const { load, show, panel, frame, escape, escapes } = with_popup();
+  await load();
+  await show();
+  frame.transport()!.set_mode_active!(true);
+  escape({}, false);
+  assert.deepEqual(escapes(), [{ attach_id: 1, keep: false }]);
+  assert.equal(panel.closes, 1);
+});
+
+test("Escape with no word from the frame closes the popup after 500 ms, and a word that comes after that changes nothing", async () => {
+  const { load, show, panel, window, firefox, browser, frame } = with_popup();
+  await load();
+  await show();
+  frame.transport()!.set_mode_active!(true);
+  window.press(key_event("Escape", { target: browser }));
+  assert.deepEqual(firefox.timer_delays(), [500]);
+  firefox.run_timers();
+  assert.equal(panel.closes, 1);
+  firefox.from_frame("desertfox-browser-module:locked-escape", browser, { attach_id: 1, keep: true });
+  assert.equal(panel.closes, 1);
+});
+
+test("a popup that closes while its Escape waits on a word leaves no timer, so the old timer never closes the next popup", async () => {
+  const { load, show, panel, window, firefox, browser, frame } = with_popup();
+  await load();
+  await show();
+  frame.transport()!.set_mode_active!(true);
+  window.press(key_event("Escape", { target: browser }));
+  assert.equal(firefox.timer_count(), 1);
+  panel.hidePopup();
+  await settle();
+  assert.equal(firefox.timer_count(), 0, "the close ends the wait");
+  firefox.run_timers();
+  assert.equal(panel.closes, 1, "only the close itself");
+});
+
+test("a popup's half-typed keys and root list go to the core for its window as the addon_popup source, and the popup closing takes them away", async () => {
+  const { load, show, panel, firefox, win } = with_popup();
+  const core = firefox.Services.desertfox_browser_module as unknown as PanelKeysCore;
+  const lists: unknown[] = [];
+  core.watch_root_list((target, shown, which) => (lists.push([target === win, shown, which]), true));
+  await load();
+  await show();
+  firefox.write_state({ v: 1, enabled: true, keys: [], tabs: {}, surfaces: { [POPUP_ID]: { mode: "normal", pending: ["g"] } } });
+  await settle();
+  assert.deepEqual(plain(core.module_pending(win)), { keys: ["g"], source: "addon_popup" });
+  firefox.write_state({ v: 1, enabled: true, keys: [], tabs: {}, surfaces: { [POPUP_ID]: { mode: "normal", list: 1 } } });
+  await settle();
+  assert.deepEqual(lists.at(-1), [true, true, "keymap:addon_popup"]);
+  panel.hidePopup();
+  await settle();
+  assert.equal(core.module_pending(win), undefined, "the close takes the keys");
+  assert.deepEqual(lists.at(-1), [true, false, undefined], "the close hides the list");
+});
+
+test("two Escapes typed before the first word comes each get their own word, so the second can close the popup", async () => {
+  const { load, show, panel, window, firefox, browser } = with_popup();
+  await load();
+  await show();
+  window.press(key_event("Escape", { target: browser }));
+  window.press(key_event("Escape", { target: browser }));
+  firefox.from_frame("desertfox-browser-module:locked-escape", browser, { attach_id: 1, keep: true });
+  assert.equal(panel.closes, 0, "the first word keeps the popup");
+  assert.equal(firefox.timer_count(), 1, "the second Escape still waits");
+  firefox.from_frame("desertfox-browser-module:locked-escape", browser, { attach_id: 1, keep: false });
+  assert.equal(panel.closes, 1, "the second word closes it");
+  assert.equal(firefox.timer_count(), 0);
+});
+
+test("two Escapes with no word at all close the popup once, after the wait", async () => {
+  const { load, show, panel, window, firefox, browser } = with_popup();
+  await load();
+  await show();
+  window.press(key_event("Escape", { target: browser }));
+  window.press(key_event("Escape", { target: browser }));
+  firefox.run_timers();
+  assert.equal(panel.closes, 1);
+});
+
+test("page code turned off and on again in one popup leaves one Escape listener on its window", async () => {
+  const { load, show, frame, firefox } = with_popup();
+  await load();
+  await show();
+  assert.equal(frame.page_keydown_count(), 1, "one after the attach");
+  for (let round = 0; round < 3; round++) {
+    firefox.extension_writes(BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY, { ...ADDONS_OFF, surfaces: ["sidebar", "popup"] });
+    await settle();
+    assert.equal(frame.page_keydown_count(), 0, `off, round ${round}`);
+    firefox.extension_writes(BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY, POPUPS_ON);
+    await settle();
+    assert.equal(frame.page_keydown_count(), 1, `on again, round ${round}`);
+  }
+});
+
+test("a popup window that is dead when its attach ends still has its sandbox cut off", async () => {
+  const { load, show, frame, firefox } = with_popup();
+  await load();
+  await show();
+  frame.frame.content.removeEventListener = () => {
+    throw new Error("can't access dead object");
+  };
+  firefox.extension_writes(BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY, { ...ADDONS_OFF, surfaces: ["sidebar", "popup"] });
+  await settle();
+  assert.equal(frame.nuked.length, 1, "the sandbox is cut off");
+});
+
+test("only a plain trusted Escape at the popup waits on a word, the frame answers the same keys, and a word that answers nothing does nothing", async () => {
+  const { load, show, panel, window, firefox, browser, escape, escapes, tab } = with_popup();
+  await load();
+  await show();
+  for (const patch of [{ shiftKey: true }, { ctrlKey: true }, { altKey: true }, { metaKey: true }, { isTrusted: false }, { isComposing: true }]) {
+    escape(patch);
+    assert.equal(firefox.timer_count(), 0, JSON.stringify(patch));
+  }
+  assert.deepEqual(escapes(), []);
+  window.press(key_event("Escape", { target: (tab as unknown as { linkedBrowser: unknown }).linkedBrowser }));
+  window.press(key_event("[", { target: browser, ctrlKey: true }));
+  assert.equal(firefox.timer_count(), 0, "a key at a tab, and <C-[>");
+  for (const word of [{ attach_id: 1, keep: false }, { attach_id: 2, keep: false }]) firefox.from_frame("desertfox-browser-module:locked-escape", browser, word);
+  window.press(key_event("Escape", { target: browser }));
+  firefox.from_frame("desertfox-browser-module:locked-escape", browser, { attach_id: 2, keep: false });
+  assert.equal(panel.closes, 0, "no Escape waited, or the word was an older attach's");
+  assert.equal(firefox.timer_count(), 1);
+});
+
+test("a tab page and a sidebar panel send no word on Escape, and a tab's mode report changes nothing of a popup", async () => {
+  const page = with_panel();
+  await page.load();
+  page.frame.transport()!.set_mode_active!(true);
+  page.frame.key(key_event("Escape", { target: page.browser }));
+  assert.deepEqual(page.frame.sent.filter(({ name }) => name.endsWith("locked-escape")), []);
+  const tab_page = locked({ page: addon_page(), config: ADDONS_ON });
+  await tab_page.load();
+  tab_page.frame.key(key_event("Escape", { target: tab_page.browser }));
+  assert.deepEqual(tab_page.frame.sent.filter(({ name }) => name.endsWith("locked-escape")), []);
 });

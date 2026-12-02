@@ -40,7 +40,7 @@ function start(win, core, undo) {
   const MAX_WHICH_KEY_BYTES = 65536;
   const MAX_WHICH_KEY_PANELS = 256;
   const MAX_WHICH_KEY_MODE_PANELS = 16;
-  const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools", "surface"];
+  const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools", "surface", "addon_popup"];
   // Keymap mode panels are read by any mode name, so a mode added later draws with no change here. The cap, said in the hello as `m`, and the name rule bound what a state can make this file hold.
   const MAX_KEYMAP_MODES = 16;
   const DEVTOOLS_ROWS_LIST = "devtools_rows";

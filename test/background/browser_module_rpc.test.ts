@@ -499,7 +499,7 @@ test("a removal and a mark that run at once keep each other's tab", async () => 
 test("each snapshot part is written whole, rewritten on its own change, and removed when it fails its cap", async () => {
   const { rpc, data, config, settle } = setup();
   await rpc.sync();
-  for (const part of SNAPSHOT_PART_NAMES) assert.deepEqual(data.get(SNAPSHOT_PARTS[part].key), { v: V, value: config.parts[part], ...(part === "config" && { surfaces: ["sidebar"] }) }, part);
+  for (const part of SNAPSHOT_PART_NAMES) assert.deepEqual(data.get(SNAPSHOT_PARTS[part].key), { v: V, value: config.parts[part], ...(part === "config" && { surfaces: ["sidebar", "popup"] }) }, part);
   config.parts.theme = { dark: { a: 1 }, light: {} };
   config.parts.keymap = { format_version: 1, modes: { a: 1 } };
   rpc.storage_changed({ [THEME_STORAGE_KEY]: {} }, "local");
@@ -510,7 +510,7 @@ test("each snapshot part is written whole, rewritten on its own change, and remo
   config.parts.config = undefined;
   await rpc.sync();
   assert.equal(data.has(SNAPSHOT_PARTS.keymap.key), false, "over its cap, the part is gone rather than stale");
-  assert.deepEqual(data.get(SNAPSHOT_PARTS.config.key), { v: V, surfaces: ["sidebar"] }, "nothing to serve is a snapshot with no value");
+  assert.deepEqual(data.get(SNAPSHOT_PARTS.config.key), { v: V, surfaces: ["sidebar", "popup"] }, "nothing to serve is a snapshot with no value");
   config.parts.theme = "not a theme";
   await rpc.sync();
   assert.equal(data.has(SNAPSHOT_PARTS.theme.key), false);
@@ -766,7 +766,7 @@ test("a surface call is refused with no kind on, and with its kind on it runs wi
   assert.deepEqual([popup.seen, refused(popup.last_answer())], [[], true], "each kind on its own");
   const on = surface_setup();
   await on.from_module([surface_call(READ)]);
-  assert.deepEqual(on.seen, [{ message: READ, sender: { tab: WEB_TAB, frameId: SURFACE_FRAME, url: PANEL_ORIGIN } }], "no id and no documentId");
+  assert.deepEqual(on.seen, [{ message: READ, sender: { tab: WEB_TAB, frameId: SURFACE_FRAME, url: PANEL_ORIGIN, surface_kind: "sidebar" } }], "no id and no documentId");
   assert.deepEqual(on.last_answer(), { value: "yanked text" });
   assert.deepEqual(on.data.get(SURFACES_KEY), { "42": { kind: "sidebar", document_id: 5, window_id: 3, left: [] } }, "the row holds no address and no text");
 });
@@ -793,7 +793,7 @@ test("nothing a message says changes who sent it: a surface's message, and a tab
   const hostile = { tab: { id: 999 }, tab_id: 999, frameId: 0, surface: 9, surface_kind: 2, surface_private: 1, address: "https://bank.example/", sender: { id: "desertfox@uhs-robert" }, url: "https://bank.example/", from_line: true };
   const { from_module, seen, data } = surface_setup();
   await from_module([surface_call({ type: "run", invocations: [], mode: "normal", ...hostile })]);
-  assert.deepEqual(seen[0]!.sender, { tab: WEB_TAB, frameId: SURFACE_FRAME, url: PANEL_ORIGIN });
+  assert.deepEqual(seen[0]!.sender, { tab: WEB_TAB, frameId: SURFACE_FRAME, url: PANEL_ORIGIN, surface_kind: "sidebar" });
   assert.equal(seen[0]!.message.url, PANEL_ORIGIN);
   assert.equal("from_line" in seen[0]!.message, false);
   assert.deepEqual(Object.keys(data.get(SURFACES_KEY) as object), ["42"]);

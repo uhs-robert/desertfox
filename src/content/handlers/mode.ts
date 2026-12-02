@@ -28,8 +28,8 @@ export const mode_site: ContentHandler = {
 
 export const mode_escape: ContentHandler = {
   run: (_args, repeat) => {
-    // In a sidebar panel of another add-on, an Escape that finds nothing to end leaves the panel, as in Firefox's own sidebar. A held key ends one thing only.
-    const may_leave = browser.runtime.in_panel && !repeat && !page_mode.key_ended_ && page_mode.get_mode_() === "normal" && !site_mode.name_ && document.activeElement === document.body;
+    // In a sidebar panel of another add-on, an Escape that finds nothing to end leaves the panel, as in Firefox's own sidebar. A held key ends one thing only. A popup has no such leave: the module closes it.
+    const may_leave = browser.runtime.in_sidebar && !repeat && !page_mode.key_ended_ && page_mode.get_mode_() === "normal" && !site_mode.name_ && document.activeElement === document.body;
     site_mode.set_();
     // After a search, Escape takes the highlights off. Without the bundle there are none.
     const cleared = [
