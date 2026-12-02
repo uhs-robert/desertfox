@@ -258,6 +258,8 @@ export function make_tab_handlers(deps: TabDeps) {
       const { current } = await position_of(ctx);
       if (current.url === undefined || ctx.window_id === undefined) throw new RuntimeRefusal("this tab has no address to reopen");
       const cookie_store_id = await resolve_container_store_id(args.container, deps.find_container_store_id);
+      // The tab already has this container: reopening would only open a twin and close the original.
+      if (current.cookie_store_id === cookie_store_id) return;
       const { group_lost } = await reopen_in_container(deps, ctx.window_id, [current], cookie_store_id);
       if (group_lost.length > 0) throw new RuntimeRefusal(group_lost_notice(group_lost.length));
     },

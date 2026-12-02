@@ -376,6 +376,12 @@ test("reopen_in_container opens at the same index, then closes the old tab", asy
   assert.deepEqual(log, ["open https://site1.test/ 1 container-1 false", "remove 101"]);
 });
 
+test("reopen_in_container skips a tab already in the container, with no notice", async () => {
+  const { handlers, log } = make_fake(make_tabs(2, [{}, { cookie_store_id: "container-1" }]), { Family: "container-1" });
+  await handlers.reopen_in_container(ctx_at(101), { container: "Family" });
+  assert.deepEqual(log, []);
+});
+
 test("reopen_in_container rejoins the group of its tab before the old tab closes", async () => {
   const { handlers, log } = make_fake(make_tabs(3, [{}, { group_id: 5 }]), { Family: "container-1" });
   await handlers.reopen_in_container(ctx_at(101), { container: "Family" });
@@ -383,7 +389,7 @@ test("reopen_in_container rejoins the group of its tab before the old tab closes
 });
 
 test("reopen_in_container default means no container", async () => {
-  const { handlers, log } = make_fake(make_tabs(2));
+  const { handlers, log } = make_fake(make_tabs(2, [{ cookie_store_id: "container-1" }]));
   await handlers.reopen_in_container(ctx_at(100), { container: "default" });
   assert.equal(log[0], "open https://site0.test/ 0 firefox-default false");
 });
