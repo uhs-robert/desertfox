@@ -419,10 +419,12 @@
       });
       const hidden = guarded((event) => {
         const popup = event.originalTarget;
-        if (!record.popups.delete(popup)) return;
+        const was_listed = record.popups.delete(popup);
+        // A key that came while the panel was hiding already dropped it from the set, so the recovery does not depend on the set.
+        if (is_tracked(popup) && walking_panel(popup)) win.setTimeout(() => give_page_the_focus(win, record), 0);
+        if (!was_listed) return;
         reset_keys(win, record);
         drop_place_held(win, record);
-        if (walking_panel(popup)) win.setTimeout(() => give_page_the_focus(win, record), 0);
       });
       const mousedown = guarded((event) => {
         record.results_walk = false;
