@@ -473,6 +473,25 @@ test("the DevTools one-shot ends after its idle time, on a click, a blur of the 
   }
 });
 
+test("the DevTools one-shot's idle time waits while the which-key panel is on screen, and starts over when the panel goes", async () => {
+  const world = walk_world();
+  await settle();
+  const children: { className: string }[] = [];
+  Object.assign((world.window.win.document as { documentElement: object }).documentElement, { children });
+  world.key("o", CHORD);
+  world.key("g");
+  children.push({ className: "desertfox-whichkey-host" });
+  for (let turn = 0; turn < 5; turn++) {
+    world.window.run_timers();
+    assert.equal(world.core.keys_held_by(world.global), "devtools_once", "the panel is up, so the walk waits");
+  }
+  children.length = 0;
+  world.window.run_timers();
+  assert.equal(world.core.keys_held_by(world.global), "devtools_once", "the panel just went: the idle time starts over");
+  world.window.run_timers();
+  assert.equal(world.core.keys_held_by(world.global), undefined, "no panel, so the idle time ended it");
+});
+
 test("the one-shot walk marks the window once for <A-o> only, not for the e group, and clears it when the command runs or the wait ends", async () => {
   const world = walk_world();
   await settle();
