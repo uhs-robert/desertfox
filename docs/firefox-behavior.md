@@ -787,7 +787,7 @@ What chrome code reaches:
 Keys:
 - A real key typed in the sidebar panel, the popup or a tab page reaches the window's capture `keydown` listener first (`isTrusted`, target the remote browser). `preventDefault` there keeps it from the page. This is how the module takes `j` and `J` on the tab page.
 - With the module on and no page code on the add-on tab page: `j` scrolls (50 px), `J` switches one tab, `K` comes back, and the page never sees `j`. `f` draws no hints, shows no notice and reaches the page.
-- In the sidebar panel and the popup the module takes no key. `J`, `j`, `k` and `G` all reach the page. The popup walk skips an add-on's popup on purpose.
+- In the sidebar panel and the popup the module takes no key. `J`, `j`, `k` and `G` all reach the page. The popup walk skips an add-on's popup on purpose. With page code in the panel (see the last group) DesertFox takes its keys in the page, as on a web page.
 - A page with a password field changes nothing for the module's own keys. With no field focused it acts as on the plain page. With the focus in the text field or the password field, `j` and `J` type into it, no tab switch and no scroll. On the tab page `Escape` takes the focus out of the field, password field included. In the sidebar panel `Escape` leaves it there.
 
 Popups:
@@ -809,5 +809,14 @@ A real attach (key piece `test/key/p59_addon_tab_pages.mjs`):
 - `tabs.executeScript` fails on such a page, so a bundle comes only through the module.
 - A password input that moves into a same-origin frame's document is no instance of that frame's `HTMLInputElement` in the page code's sandbox. `hasBeenTypePassword` is there for a frame script, and stays true once the input is shown as text.
 - `browser.finder` is one `FinderParent` for the tab's life, and it reads the tab's browsing context at each call (read from its source, 161). A find that starts late searches the page shown then.
+
+A sidebar panel (key piece `test/key/p59_addon_panel.mjs`, Firefox 161.0. The facts marked "once" were measured once and are not tests):
+- `browser#webext-panels-browser` has `webextension-view-type="sidebar"`, and its `browsingContext.topChromeWindow` is the browser window. The tab tracker gives it -1.
+- The panel's `browserId` is new for each show, each change to another add-on and each `setPanel` (once). A reload of its page and a tab switch keep it (once). `BrowsingContext.getCurrentTopByBrowserId` finds its element.
+- Firefox sends the panel's document no pagehide when the panel hides, when another add-on's panel takes its place and on `setPanel` (once). `browsing-context-discarded` fires for each. A reload and a disabled add-on send the pagehide.
+- `SidebarController.browser.focus()` leaves the focus on `webext-panels.xhtml` with no focused element, so no key reaches the panel's page until its inner browser gets the focus.
+- A tab switch from a focused panel blurs it and focuses the page of the new tab when that page can show, then fires `TabSwitchDone`. The window itself gets a `blur` on the way.
+- In a private window `PrivateBrowsingUtils.isBrowserPrivate` is true for the inner browser and the selected tab's `incognito` is true (once). The document principal's `originNoSuffix` is the plain add-on origin (once).
+- By the add-on's own principal a frame in the panel loads only the canonical `cmdline.html`, also from a spelling that resolves to it: `%63mdline.html`, `/cmdline.html`, `CMDLINE.html` and `home.html` give about:blank, and `?x=` keeps its query in the sender's url (once). By the page code's principal the odd spellings load and keep the odd url (once).
 
 Not answered: the page's own script making the frame, and what real password managers do in their panels.

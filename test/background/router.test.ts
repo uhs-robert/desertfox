@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { SURFACE_NEVER_COMMANDS } from "../../src/background/surfaces.ts";
 import { create_router, JUMP_READ_TIMEOUT_MS } from "../../src/background/router.ts";
 import { make_fake } from "./fakes.ts";
 import "../../src/background/command_modules.ts";
@@ -1205,7 +1206,7 @@ test("a step with an arg read from a context source runs with from_source set, a
 
 // Keys pressed in a sidebar panel or popup of another add-on. Its frame id is negative, and tab 7 is the tab its window shows.
 const SURFACE_FRAME = -44;
-const in_surface = { mode: "normal" as const, sender_tab_id: 7, frame_id: SURFACE_FRAME, from_page: true as const, from_addon: true as const, skip_repeat: true };
+const in_surface = { mode: "normal" as const, sender_tab_id: 7, window_id: 1, is_private: false, frame_id: SURFACE_FRAME, from_page: true as const, from_addon: true as const, skip_repeat: true };
 const SCROLL = { label: "Scroll", intent: "x", runs_in: "content", count: "repeat" } as const;
 const surface_fake = (commands: Parameters<typeof make_fake>[0], overrides: Parameters<typeof make_fake>[1] = {}) => {
   const sends: [number, number | undefined][] = [];
@@ -1220,17 +1221,73 @@ const surface_fake = (commands: Parameters<typeof make_fake>[0], overrides: Para
   return { ...fake, sends, refusals, run: (request: Partial<Parameters<ReturnType<typeof create_router>["run"]>[0]>) => create_router(fake.deps).run({ ...in_surface, invocations: [], ...request }) };
 };
 
-test("a content step of a panel's key stays in the panel after a tab switch, over repeats and for a held key", async () => {
-  let shown = 7;
+// The notices of a walk go to a tab, so this fake keeps which one.
+const walk_fake = (commands: Parameters<typeof make_fake>[0], overrides: Parameters<typeof make_fake>[1] = {}) => {
   const tabs: unknown[] = [];
-  const { run, sends } = surface_fake(
-    { "tab.next": { label: "Next", intent: "x", runs_in: "background", run: (ctx) => void (tabs.push(ctx.tab_id), (shown = 8)) }, "scroll.lines": SCROLL },
-    { active_tab: async () => ({ tab_id: shown, window_id: 1, url: "https://example.org/" }) },
-  );
-  assert.deepEqual(await run({ invocations: [{ id: "tab.next" }, { id: "scroll.lines", count: 2 }] }), { ok: true });
-  assert.deepEqual(tabs, [7], "a tab command acts on the tab the window shows");
+  const refusals: [string, number | undefined][] = [];
+  const fake = surface_fake(commands, { show_refusal: async (tab_id, refusal, frame_id) => (tabs.push(tab_id), void refusals.push([refusal.message, frame_id])), ...overrides });
+  return { ...fake, tabs, refusals };
+};
+
+test("a panel's own key runs in the panel, over a count and for a held key, whatever tab its window shows by then", async () => {
+  let shown = 7;
+  const { run, sends } = surface_fake({ "scroll.lines": SCROLL }, { active_tab: async () => ({ tab_id: shown, window_id: 1, url: "https://example.org/" }) });
+  assert.deepEqual(await run({ invocations: [{ id: "scroll.lines", count: 2 }] }), { ok: true });
+  shown = 8;
   assert.deepEqual(await run({ invocations: [{ id: "scroll.lines" }], repeat: true }), { ok: true });
   assert.ok(sends.length === 2 && sends.every(([, frame_id]) => frame_id === SURFACE_FRAME), JSON.stringify(sends));
+});
+
+test("any other background command walks: it runs on the tab the window shows, in its top frame, with its count, as a page's and an add-on's, and its notice goes to the tab", async () => {
+  const seen: unknown[] = [];
+  const { run, refusals, tabs } = walk_fake({
+    "tab.next": { label: "Next", intent: "x", count: "repeat", runs_in: "background", run: (ctx) => void seen.push([ctx.tab_id, ctx.window_id, ctx.frame_id, ctx.from_page, ctx.from_line]) },
+    "tab.close": { label: "Close", intent: "x", runs_in: "background", run: () => Promise.reject(new Error("made-up title of the tab")) },
+  });
+  assert.deepEqual(await run({ invocations: [{ id: "tab.next", count: 3 }] }), { ok: true });
+  assert.deepEqual(seen, Array.from({ length: 3 }, () => [7, 1, 0, true, undefined]));
+  assert.deepEqual(await run({ invocations: [{ id: "tab.close" }] }), { ok: true }, "the panel's page code hears nothing of the tab");
+  assert.deepEqual(refusals, [["made-up title of the tab", 0]]);
+  assert.deepEqual(tabs, [7]);
+});
+
+test("a walk that is cancelled, over its limit or turned down by its arguments tells the panel nothing", async () => {
+  const { run, refusals } = walk_fake({
+    "tab.move": { label: "Move", intent: "x", params: [{ name: "offset", type: "int" }], runs_in: "background", run: () => ({ ok: true, cancelled: true }) },
+    "tab.pin": { label: "Pin", intent: "x", count: "repeat", repeat_limit: 2, runs_in: "background", run: () => assert.fail("ran") },
+  });
+  for (const invocation of [{ id: "tab.move", args: { offset: 1 } }, { id: "tab.move", args: { offset: "made-up" } }, { id: "tab.pin", count: 5 }]) assert.deepEqual(await run({ invocations: [invocation] }), { ok: true });
+  assert.deepEqual(refusals.map(([, frame_id]) => frame_id), [0, 0]);
+});
+
+test("a walk whose window went or changed privacy shows its notice nowhere", async () => {
+  for (const overrides of [{ get_tab: async () => undefined, active_tab: async () => undefined }, { get_tab: async () => ({ tab_id: 7, window_id: 1, url: "https://example.org/", incognito: true }) }]) {
+    const { run, refusals } = walk_fake({ "tab.next": { label: "Next", intent: "x", runs_in: "background", run: () => assert.fail("ran") } }, overrides);
+    assert.deepEqual(await run({ invocations: [{ id: "tab.next" }] }), { ok: true });
+    assert.deepEqual(refusals, []);
+  }
+});
+
+test("a walked command reads @selection in the panel and nothing else of it", async () => {
+  const asked: unknown[] = [];
+  const saved: unknown[] = [];
+  const { run } = walk_fake({ "bookmark.add": { label: "Add", intent: "x", params: [{ name: "title", type: "string" }], runs_in: "background", run: (ctx, args) => void saved.push([ctx.frame_id, ctx.from_source, args["title"]]) } }, { ask_selection: async (tab_id, frame_id) => (asked.push([tab_id, frame_id]), "chosen in the panel") });
+  await run({ invocations: [{ id: "bookmark.add", args: { title: { from: "selection" } } }] });
+  assert.deepEqual(asked, [[7, SURFACE_FRAME]]);
+  assert.deepEqual(saved, [[0, true, "chosen in the panel"]]);
+});
+
+test("a walked default that names the selection falls to its next source, read from the tab", async () => {
+  const asked: unknown[] = [];
+  const searched: unknown[] = [];
+  const search = { label: "Search", intent: "x", params: [{ name: "query", type: "string", main: true, default: { from: "selection", then: "search_query" } }], runs_in: "background", run: (_ctx: unknown, args: Record<string, unknown>) => void searched.push(args["query"]) } as const;
+  const { run } = walk_fake({ "open.search": search }, { ask_selection: async (tab_id, frame_id) => (asked.push([tab_id, frame_id]), "text of the panel"), search_query: async () => "query of the tab" });
+  await run({ invocations: [{ id: "open.search" }] });
+  assert.deepEqual(asked, []);
+  assert.deepEqual(searched, ["query of the tab"]);
+  await run({ invocations: [{ id: "open.search", args: { query: { from: "selection", then: "search_query" } } }] });
+  assert.deepEqual(asked, [[7, SURFACE_FRAME]], "the binding wrote it, so the panel's selection is read");
+  assert.deepEqual(searched, ["query of the tab", "text of the panel"]);
 });
 
 test("a content step whose panel is gone is refused, and nothing stands in for it on the tab", async () => {
@@ -1241,27 +1298,83 @@ test("a content step whose panel is gone is refused, and nothing stands in for i
   assert.deepEqual(refusals.map(([, frame_id]) => frame_id), [SURFACE_FRAME]);
 });
 
-test("a command that asks for a value is refused in a panel before any line opens, for a prompt and for an empty selection", async () => {
+test("a command that asks for a value opens no line and reads no source for a prompt, and an empty selection says so in the tab", async () => {
   const go = { label: "Go", intent: "x", name: "go", params: [{ name: "q", type: "string", main: true, default: { from: "selection" } }], runs_in: "background", run: () => assert.fail() } as const;
-  const { run, refusals } = surface_fake({ "open.go": go }, { ask_selection: async () => "", read_clipboard: async () => assert.fail("a source was read") });
-  await run({ invocations: [{ id: "open.go", prompt: { param: "q", prefill: { from: "clipboard" } } }], may_prompt: true });
-  await run({ invocations: [{ id: "open.go" }], may_prompt: true });
-  assert.deepEqual(refusals, Array.from({ length: 2 }, () => ["Go does not work in another add-on's panel or popup", SURFACE_FRAME]));
+  const { run, refusals, tabs } = walk_fake({ "open.go": go }, { ask_selection: async () => "", read_clipboard: async () => assert.fail("a source was read") });
+  assert.deepEqual(await run({ invocations: [{ id: "open.go", prompt: { param: "q", prefill: { from: "clipboard" } } }], may_prompt: true }), { ok: true });
+  assert.deepEqual(refusals, [], "a key that opens a line does nothing");
+  assert.deepEqual(await run({ invocations: [{ id: "open.go" }], may_prompt: true }), { ok: true });
+  assert.deepEqual([refusals, tabs], [[["q: selection is not available here", 0]], [7]]);
 });
 
-const REFUSED_IN_A_SURFACE = ["macro.record", "macro.stop", "macro.play", "command.repeat", "media.act", "page.screenshot", "mode.insert", "mark.add", "mark.jump", "mark.step", "page.jump", "text.edit_external", "frame.exit"];
-
-test("each command that would act on the tab or keep the panel's text is refused in a panel, and no step before it runs", async () => {
-  for (const id of REFUSED_IN_A_SURFACE) {
-    const command = registry.get(id)!;
-    const { run, refusals, sends } = surface_fake({
-      "tab.next": { label: "Next", intent: "x", runs_in: "background", run: () => assert.fail("a step ran") },
-      [id]: command.runs_in === "background" ? { label: command.label, intent: "x", runs_in: "background", run: () => assert.fail(id) } : { label: command.label, intent: "x", runs_in: "content" },
-    });
-    assert.equal((await run({ invocations: [{ id: "tab.next" }, { id }] })).ok, false, id);
-    assert.deepEqual(refusals, [[`${command.label} does not work in another add-on's panel or popup`, SURFACE_FRAME]]);
-    assert.deepEqual(sends, []);
+test("a command that never runs from a panel, the user's own code and a content command that is not the panel's do nothing at all, and no step before them runs", async () => {
+  const step = { label: "Next", intent: "x", runs_in: "background", run: () => assert.fail("a step ran") } as const;
+  const { run, refusals, sends } = surface_fake({
+    "tab.next": step,
+    "my.code": { ...step, user_code: true },
+    "page.item": { label: "Item", intent: "x", runs_in: "content" },
+    ...Object.fromEntries(SURFACE_NEVER_COMMANDS.map((id) => [id, step])),
+  });
+  for (const id of [...SURFACE_NEVER_COMMANDS.filter((each) => each !== "mode.insert"), "my.code", "page.item", "no.such"]) {
+    assert.deepEqual(await run({ invocations: [{ id }] }), { ok: true }, id);
+    assert.deepEqual(await run({ invocations: [{ id: "tab.next" }, { id }] }), { ok: true }, id);
   }
+  assert.deepEqual([refusals, sends], [[], []]);
+});
+
+test("i in a panel is a mode of the panel alone, and yy copies the address of the tab its window shows, in each format", async () => {
+  const sent: unknown[] = [];
+  const copied: unknown[] = [];
+  const { run } = surface_fake(
+    {
+      "mode.insert": { label: "Insert", intent: "x", runs_in: "background", run: () => assert.fail("the whole tab went to insert") },
+      "mode.set": { label: "Mode", intent: "x", params: [{ name: "mode", type: "enum", values: ["normal", "insert"] }], runs_in: "content" },
+      "copy.url": { label: "Copy", intent: "x", params: [{ name: "format", type: "enum", values: ["plain", "canonical", "markdown"], default: "plain" }], runs_in: "content" },
+      "copy.page": { label: "Copy page", intent: "x", params: [{ name: "format", type: "enum", values: ["plain", "canonical", "markdown"], default: "plain" }], runs_in: "background", run: (ctx, args) => void copied.push([ctx.tab_id, args["format"]]) },
+    },
+    { send_to_tab: async (tab_id, message, frame_id) => void sent.push([frame_id, (message as { invocations: unknown }).invocations, tab_id]) },
+  );
+  assert.deepEqual(await run({ invocations: [{ id: "mode.insert" }] }), { ok: true });
+  assert.deepEqual(sent, [[SURFACE_FRAME, [{ id: "mode.set", args: { mode: "insert" } }], 7]]);
+  for (const format of ["plain", "canonical", "markdown"]) assert.deepEqual(await run({ invocations: [{ id: "copy.url", args: { format }, bundle: "page" }] }), { ok: true });
+  assert.deepEqual(copied, [[7, "plain"], [7, "canonical"], [7, "markdown"]]);
+  assert.equal(sent.length, 1, "the panel copied nothing itself");
+});
+
+test("a panel's steps stay in its window: a tab that closed or moved gives way to that window's active tab, and in a window that is gone or differs in privacy nothing runs", async () => {
+  const ran: unknown[] = [];
+  const commands = { "tab.next": { label: "Next", intent: "x", count: "repeat" as const, runs_in: "background" as const, run: (ctx: { tab_id: number | undefined }) => void ran.push(ctx.tab_id) } };
+  const here = { tab_id: 8, window_id: 1, url: "https://example.org/" };
+  const asked: unknown[] = [];
+  const active_tab = async (window_id?: number) => (asked.push(window_id), window_id === 1 ? here : { tab_id: 99, window_id: 2, url: "https://other.example/" });
+  for (const get_tab of [async () => undefined, async () => ({ tab_id: 7, window_id: 2, url: "https://example.org/" })]) {
+    const { run } = surface_fake(commands, { active_tab, get_tab });
+    assert.deepEqual(await run({ invocations: [{ id: "tab.next", count: 2 }] }), { ok: true });
+    assert.deepEqual(await run({ invocations: [{ id: "tab.next" }], repeat: true }), { ok: true });
+  }
+  assert.deepEqual(ran, [8, 8, 8, 8, 8, 8]);
+  assert.ok(asked.length > 0 && asked.every((window_id) => window_id === 1), JSON.stringify(asked));
+  const lost: Parameters<typeof surface_fake>[1][] = [
+    { get_tab: async () => undefined, active_tab: async () => undefined },
+    { get_tab: async () => undefined, active_tab: async () => ({ tab_id: 99, window_id: 2, url: "https://other.example/" }) },
+    { get_tab: async () => ({ ...here, incognito: true }) },
+  ];
+  for (const overrides of lost) {
+    ran.length = 0;
+    const { run } = surface_fake(commands, overrides);
+    await run({ invocations: [{ id: "tab.next" }] });
+    assert.deepEqual(ran, []);
+  }
+  // The window goes between two steps, and between two runs of one step.
+  for (const invocations of [[{ id: "tab.next" }, { id: "tab.next" }], [{ id: "tab.next", count: 2 }]]) {
+    ran.length = 0;
+    const { run } = surface_fake(commands, { active_tab: async () => undefined });
+    await run({ invocations });
+    assert.deepEqual(ran, [7]);
+  }
+  ran.length = 0;
+  await surface_fake(commands).run({ invocations: [{ id: "tab.next" }], window_id: undefined as never });
+  assert.deepEqual(ran, [], "no window named");
 });
 
 test("print and save as PDF run on the selected tab from a panel", async () => {
@@ -1281,7 +1394,7 @@ test("no recorder takes a step of a panel, whether the request ends, fails or is
       { send_to_tab: async () => result, record_step: async (_steps, _outcome, origin) => void origins.push([origin.skip_repeat, origin.from_addon]) },
     );
     // Without the caller's own flags, so the frame alone decides.
-    await run({ invocations: [{ id: "open.search" }, { id: "scroll.lines" }], skip_repeat: false, from_addon: undefined as never });
-    assert.deepEqual(origins, [[true, true]], JSON.stringify(result));
+    for (const id of ["open.search", "scroll.lines"]) await run({ invocations: [{ id }], skip_repeat: false, from_addon: undefined as never });
+    assert.deepEqual(origins, [[true, true], [true, true]], JSON.stringify(result));
   }
 });

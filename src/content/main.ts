@@ -22,6 +22,7 @@ import { badge_state } from "./badge_state.ts";
 import { DEFAULT_GRAB_STEP_PX } from "../shared/default_settings.ts";
 import { set_toast_durations, show_mode_label, show_toast } from "./ui_proxy.ts";
 import { holds_own_focus, wire_mode_reports } from "./mode_report.ts";
+import { LAYER_ATTRIBUTE, WHICH_KEY_LAYER } from "../shared/layers.ts";
 import { page_mode } from "./page_mode.ts";
 import { fullscreen_step, takes_media_step } from "./mode_state.ts";
 import { site_mode } from "./site_mode.ts";
@@ -94,6 +95,7 @@ let which_key_delay_ms: number | undefined;
 let which_key_skip: readonly string[] | undefined;
 // The timer lives in the `whichkey` bundle, so the first panel may appear late by the load.
 const follow_prefix = (prefix: PendingPrefix | undefined, at_once?: boolean) => {
+  page_mode.key_ended_ = !!(browser.runtime.in_panel && (bar_pending || document.querySelector(`[${LAYER_ATTRIBUTE}="${WHICH_KEY_LAYER}"]`)));
   bar_pending = prefix;
   report_bar();
   follow_which_key(bundles, prefix?.typed_.length ? prefix : undefined, at_once, which_key_delay_ms, which_key_skip, bar_on);

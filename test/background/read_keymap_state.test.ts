@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { content_handlers } from "../../src/background/content_messages.ts";
 import type { ContentDeps } from "../../src/background/content_messages.ts";
 import { browser_macro_recorder } from "../../src/background/macro_recorder.ts";
+import { ADDON_PANEL_KEYS } from "../../src/shared/key_sets.ts";
 
 type Sender = browser.runtime.MessageSender;
 const session = new Map<string, unknown>();
@@ -70,12 +71,21 @@ test("the bar flag and the register of the macro being recorded come with the st
   assert.deepEqual(await run({ join: false }, sender_of({ id: 7, url: PDF })), { address: PDF, bar: true });
 });
 
+test("only the sender's frame says that a page is a panel: a tab page that names one gets its tab's answer byte for byte", async () => {
+  const { run } = handler({ locked: true });
+  const plain_answer = JSON.stringify(await run({ join: false }, sender_of({ id: 7, url: PDF })));
+  assert.equal(plain_answer, JSON.stringify({ address: PDF }));
+  for (const claim of [{ own: ADDON_PANEL_KEYS }, { surface: 42, frameId: -44, surface_kind: 1, address: "moz-extension://aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/" }]) {
+    assert.equal(JSON.stringify(await run({ join: false, ...claim } as never, sender_of({ id: 7, url: PDF }))), plain_answer);
+  }
+});
+
 test("a panel or popup of another add-on gets its own address and nothing of the tab, locked or not", async () => {
   const address = "moz-extension://aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/";
   await browser_macro_recorder.start("a", false);
   for (const locked of [true, false]) {
     const { asked, run } = handler({ locked, bar: true, insert_held: true });
-    assert.deepEqual(await run({ join: true }, { tab: { id: 7, url: PDF, incognito: false }, frameId: -44, url: address } as never), { address });
+    assert.deepEqual(await run({ join: true }, { tab: { id: 7, url: PDF, incognito: false }, frameId: -44, url: address } as never), { address, own: ADDON_PANEL_KEYS });
     assert.deepEqual(asked, []);
   }
   await browser_macro_recorder.stop(false);

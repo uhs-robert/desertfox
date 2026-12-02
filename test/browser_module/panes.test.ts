@@ -366,6 +366,15 @@ test("pane.focus_region split gives the focus to a prompt over the other page, a
   assert.deepEqual(world.calls, ["select b", "focus prompt b"]);
 });
 
+test("a focus of a page ends an add-on panel's wait to take the focus back, before the page gets it", async () => {
+  const world = pane_world();
+  world.split_first_two();
+  Object.assign(world.tab(1), { ownerDocument: { defaultView: "its window" } });
+  (world.firefox.Services.desertfox_browser_module as { share_locked_page_rule(rule: unknown): void }).share_locked_page_rule({ leave_panel: (win: unknown) => void world.calls.push(`leave panel of ${String(win)}`) });
+  assert.deepEqual(await world.ask("pane.focus_region", { region: "split" }), OK);
+  assert.deepEqual(world.calls, ["select b", "leave panel of its window", "focus page b"]);
+});
+
 test("pane.focus_region sidebar focuses an open panel at once, with no toggle", async () => {
   const world = pane_world();
   world.sidebar.isOpen = true;
@@ -840,6 +849,19 @@ test("pane.focus_region sidebar puts the focus on the list too, of an open panel
   assert.deepEqual(await world.ask("pane.focus_region", { region: "sidebar" }), OK);
   assert.deepEqual(await world.ask("pane.focus_region", { region: "sidebar" }), OK);
   assert.deepEqual(world.calls, ["drop list", "toggle sidebar viewBookmarksSidebar", "focus sidebar", "focus list", "focus sidebar", "focus list"]);
+});
+
+test("the focus of an add-on's panel goes on to the add-on's page inside it, and no other panel has one", async () => {
+  const world = pane_world();
+  await world.ask("pane.focus_region", { region: "sidebar" });
+  assert.equal(world.calls.at(-1), "focus sidebar");
+  const document = (world.sidebar.browser as unknown as { contentDocument: Record<string, unknown> }).contentDocument;
+  document.getElementById = (id: string) => (id === "webext-panels-browser" ? { focus: () => world.calls.push("focus add-on page") } : null);
+  await world.ask("pane.focus_region", { region: "sidebar" });
+  assert.deepEqual(world.calls.slice(-2), ["focus sidebar", "focus add-on page"]);
+  document.getElementById = () => null;
+  await world.ask("pane.focus_region", { region: "sidebar" });
+  assert.equal(world.calls.at(-1), "focus sidebar");
 });
 
 test("the AI chat gets Firefox's own SidebarFocused, and no other panel does", async () => {

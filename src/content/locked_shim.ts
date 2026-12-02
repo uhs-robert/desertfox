@@ -4,8 +4,10 @@
 
 import type { PageAnswer, SnapshotPart } from "../shared/browser_module_protocol.ts";
 import type { KeymapPageState } from "../shared/messages/content.ts";
+import { leaf_in_place } from "../shared/key_sets.ts";
+import type { OwnKeys } from "../shared/key_sets.ts";
 import { current_keymap } from "../shared/prefix_tree.ts";
-import type { CompiledKeymap } from "../shared/prefix_tree.ts";
+import type { CompiledKeymap, TreeLeaf } from "../shared/prefix_tree.ts";
 import { page_keymap_of } from "../shared/site/page_keymap_resolve.ts";
 import { site_rules_matching } from "../shared/site/site_columns.ts";
 import { json_bytes, locked_route_of, MESSAGE_ENVELOPE_BYTES, PAGE_TEXT_BYTES, validate_snapshot } from "../shared/browser_module_protocol.ts";
@@ -42,6 +44,8 @@ function locked_browser(transport: Transport) {
   let refused = false;
   // The which-key snapshot is the panel with no site rule, so it serves only a page that no rule names. Until the keymap read knows the address, the background answers.
   let root_panel_from_snapshot = false;
+  // Whether the background says, with each keymap read, that this page is a panel of another add-on.
+  let in_panel = false;
   // Counts keymap snapshots, so a read that started on an older one does not set the flag above.
   let keymap_seen = 0;
   const alive = (): boolean => !refused && transport.alive();
@@ -72,10 +76,11 @@ function locked_browser(transport: Transport) {
     try {
       const state = (await call({ type: "read_keymap_state", join: is_record(message) && message.join === true })) as KeymapPageState | undefined;
       if (!is_record(state) || typeof state.address !== "string") return refuse();
-      const { address, recording, join, bar } = state;
-      if (read_on === keymap_seen) root_panel_from_snapshot = site_rules_matching(keymap, [address]).length === 0;
+      const { address, recording, join, bar, own } = state;
+      in_panel = own !== undefined;
+      if (read_on === keymap_seen) root_panel_from_snapshot = !in_panel && site_rules_matching(keymap, [address]).length === 0;
       const page = page_keymap_of(keymap, [address], { recording: typeof recording === "string" ? recording : undefined, join: join === "insert" ? join : undefined, bar: bar === true });
-      return page && JSON.stringify(page);
+      return page && JSON.stringify(page, in_panel ? (_key, value: unknown) => ((value as TreeLeaf | null)?.kind === "leaf" ? leaf_in_place(own as OwnKeys, value as TreeLeaf) : value) : undefined);
     } catch {
       return refuse();
     }
@@ -164,6 +169,9 @@ function locked_browser(transport: Transport) {
         return alive() ? transport.extension_id : undefined;
       },
       getURL: (path: string): string => transport.base_url + path.replace(/^\//, ""),
+      get in_panel(): boolean {
+        return in_panel;
+      },
       // The module runs only in the top frame.
       getFrameId: (): number => 0,
       sendMessage: send_message,

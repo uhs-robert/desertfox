@@ -1,5 +1,5 @@
 import type { Mode } from "../../shared/index.ts";
-import type { LeaveTabInsert } from "../../shared/messages/content.ts";
+import type { LeaveTabInsert, RunRequest } from "../../shared/messages/content.ts";
 import { bundles } from "../bundles.ts";
 import { page_mode } from "../page_mode.ts";
 import { site_mode } from "../site_mode.ts";
@@ -27,11 +27,16 @@ export const mode_site: ContentHandler = {
 };
 
 export const mode_escape: ContentHandler = {
-  run: () => {
+  run: (_args, repeat) => {
+    // In a sidebar panel of another add-on, an Escape that finds nothing to end leaves the panel, as in Firefox's own sidebar. A held key ends one thing only.
+    const may_leave = browser.runtime.in_panel && !repeat && !page_mode.key_ended_ && page_mode.get_mode_() === "normal" && !site_mode.name_ && document.activeElement === document.body;
     site_mode.set_();
     // After a search, Escape takes the highlights off. Without the bundle there are none.
-    if (bundles.has_handler_("find.clear")) void bundles.run_command_("find.clear", "caret", {}, "", false);
-    if (bundles.has_handler_("hint.unhover")) void bundles.run_command_("hint.unhover", "hints", {}, "", false);
+    const cleared = [
+      bundles.has_handler_("find.clear") && bundles.run_command_("find.clear", "caret", {}, "", false),
+      bundles.has_handler_("hint.unhover") && bundles.run_command_("hint.unhover", "hints", {}, "", false),
+    ];
+    if (may_leave) void Promise.all(cleared).then((outcomes) => void (outcomes.some((outcome) => (outcome as { cancelled?: true }).cancelled) || best_effort(browser.runtime.sendMessage({ type: "run", invocations: [{ id: "pane.focus", args: { region: "page" } }], mode: "normal" } satisfies RunRequest))));
     if (page_mode.is_manual_insert_()) void best_effort(browser.runtime.sendMessage({ type: "leave_tab_insert" } satisfies LeaveTabInsert));
     // The end of the fullscreen also ends the media mode, so this call and the mode change agree.
     if (page_mode.get_mode_() === "media" && document.fullscreenElement) void document.exitFullscreen();
