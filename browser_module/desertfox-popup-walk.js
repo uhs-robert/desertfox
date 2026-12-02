@@ -389,6 +389,14 @@
 
     // ---- Windows.
 
+    // Firefox clears the window's focus when a panel hides with the focus inside it, and no later key reaches the page. The timer lets a menu that opens in the panel's place, or a click, set the focus first.
+    function give_page_the_focus(win, record) {
+      if (stopped || !attached.has(win) || win.closed || Services.focus?.activeWindow !== win || !core.may_act(win) || open_popups(record).length > 0) return;
+      const now = core.focused_element(win);
+      if (now && now !== win.document.documentElement && now !== win.document.body) return;
+      win.gBrowser?.selectedBrowser?.focus();
+    }
+
     function attach(win) {
       if (stopped || attached.has(win) || !ATTACHED_TYPES.has(window_type(win))) return;
       claim_places();
@@ -410,9 +418,11 @@
         if (is_tracked(popup)) record.popups.add(popup);
       });
       const hidden = guarded((event) => {
-        if (!record.popups.delete(event.originalTarget)) return;
+        const popup = event.originalTarget;
+        if (!record.popups.delete(popup)) return;
         reset_keys(win, record);
         drop_place_held(win, record);
+        if (walking_panel(popup)) win.setTimeout(() => give_page_the_focus(win, record), 0);
       });
       const mousedown = guarded((event) => {
         record.results_walk = false;

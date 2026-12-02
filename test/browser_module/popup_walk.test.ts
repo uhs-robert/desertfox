@@ -333,6 +333,80 @@ test("the app menu and the downloads panel walk, a permission prompt and a plain
   assert.deepEqual(typed.map(({ key }) => key), ["ArrowDown", "ArrowRight"]);
 });
 
+// A panel that hid with the focus inside it: Firefox leaves the window with no focused element.
+function hidden_downloads_panel(options = {}) {
+  const world = setup(options);
+  const { browser, tab, firefox } = world;
+  let page_focuses = 0;
+  (tab.browser as { focus?: () => void }).focus = () => void page_focuses++;
+  (firefox.Services.focus as { activeWindow: unknown }).activeWindow = browser.win;
+  const panel = popup("panel", "downloadsPanel");
+  browser.show(panel);
+  browser.focus({ localName: "richlistbox" });
+  browser.hide(panel);
+  browser.focus(undefined);
+  return { ...world, panel, page_focuses: () => page_focuses, services: firefox.Services as { focus: { activeWindow: unknown } } };
+}
+
+test("a walking panel that hides and leaves the focus nowhere gives the focus to the selected page", () => {
+  const { run_timers, page_focuses } = hidden_downloads_panel();
+  assert.equal(page_focuses(), 0, "the focus moved inside the hide event");
+  run_timers();
+  assert.equal(page_focuses(), 1);
+});
+
+test("the app menu gives the focus back too, a plain panel does not", () => {
+  const { browser, tab, firefox, run_timers } = setup();
+  let page_focuses = 0;
+  (tab.browser as { focus?: () => void }).focus = () => void page_focuses++;
+  (firefox.Services.focus as { activeWindow: unknown }).activeWindow = browser.win;
+  const plain = popup("panel", "identity-box-panel");
+  browser.show(plain);
+  browser.hide(plain);
+  run_timers();
+  assert.equal(page_focuses, 0, "a panel the walk does not take moved the focus");
+  const app_menu = popup("panel", "appMenu-popup", {}, true);
+  browser.show(app_menu);
+  browser.hide(app_menu);
+  run_timers();
+  assert.equal(page_focuses, 1);
+});
+
+test("the focus stays where it is when the window lost the activity before the timer ran", () => {
+  const { run_timers, page_focuses, services } = hidden_downloads_panel();
+  services.focus.activeWindow = {};
+  run_timers();
+  assert.equal(page_focuses(), 0);
+});
+
+test("the focus stays where it is when the module may not act any more", () => {
+  const { run_timers, page_focuses, firefox } = hidden_downloads_panel();
+  (firefox.Services.prefs as { setBoolPref(name: string, value: boolean): void }).setBoolPref("desertfox.browser_module.enabled", false);
+  run_timers();
+  assert.equal(page_focuses(), 0);
+});
+
+test("a panel that hides because another panel opens does not take the focus from it", () => {
+  const { browser, run_timers, page_focuses } = hidden_downloads_panel();
+  browser.show(popup("menupopup", "contentAreaContextMenu"));
+  run_timers();
+  assert.equal(page_focuses(), 0);
+});
+
+test("a click that put the focus in a field before the timer ran keeps it", () => {
+  const { browser, run_timers, page_focuses } = hidden_downloads_panel();
+  browser.focus({ localName: "input" });
+  run_timers();
+  assert.equal(page_focuses(), 0);
+});
+
+test("a window that closed before the timer ran gets no focus", () => {
+  const { browser, run_timers, page_focuses } = hidden_downloads_panel();
+  browser.win.close();
+  run_timers();
+  assert.equal(page_focuses(), 0);
+});
+
 test("another extension's popup keeps its keys, but a menu open over it walks", () => {
   const { browser, typed, run_timers } = setup();
   const popup_browser = { localName: "browser", isRemoteBrowser: true, closest: (selector: string) => (selector === "panel" ? {} : null) };
