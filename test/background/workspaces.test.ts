@@ -723,7 +723,30 @@ test("open switches to the best match, and creates only when nothing matches", a
   await workspaces.create(1, "wor");
   await settled();
   assert.deepEqual(names(), ["1", "Work Day", "fresh", "Work Night", "wor"]);
+  await workspaces.open(1, "Work Day");
+  await settled();
+  await workspaces.open(1, "wor");
+  await settled();
+  assert.equal(fake.window_values.get(1), id_of("wor"), "an exact name wins over longer names it starts");
+  await workspaces.open(1, "2");
+  await settled();
+  assert.equal(fake.window_values.get(1), id_of("Work Day"), "a typed number picks the workspace that holds it");
   assert_invariant(fake);
+});
+
+test("open takes the exact name even when another workspace holds that name as its number", async () => {
+  const { fake, workspaces, settled, id_of } = await started([{}]);
+  await workspaces.create(1, "2");
+  await settled();
+  const [one, two] = registry_of(fake);
+  fake.local.set(WORKSPACES_STORAGE_KEY, { v: 1, workspaces: [{ ...one, name: "1", num: 2 }, { ...two, name: "2", num: 1 }] });
+  assert.deepEqual((await workspaces.rows(1)).map((row) => [row.num, row.name]), [[1, "2"], [2, "1"]]);
+  await workspaces.open(1, "2");
+  await settled();
+  assert.equal(fake.window_values.get(1), id_of("2"));
+  await workspaces.open(1, "1");
+  await settled();
+  assert.equal(fake.window_values.get(1), id_of("1"));
 });
 
 test("a window close whose hidden workspace the module moved leaves it alive and hidden in a target that has workspaces, whose own workspace stays", async () => {
@@ -914,6 +937,7 @@ test("move and switch of a workspace another window shows are refused and make n
   const { fake, workspaces, id_of, mail_tabs } = await two_windows();
   await assert.rejects(workspaces.bring(1, "docs"), /Workspace docs is shown in another window/);
   await assert.rejects(workspaces.open(1, "DOCS"), /Workspace docs is shown in another window/);
+  await assert.rejects(workspaces.open(1, "doc"), /Workspace docs is shown in another window/);
   assert.deepEqual(fake.log.filter((line) => line.startsWith("focus") || line.startsWith("move")), []);
   await workspaces.open(1, "mail");
   await settle_all(workspaces);
