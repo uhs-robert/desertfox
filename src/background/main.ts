@@ -79,7 +79,8 @@ import { arm_sidebar_once, create_browser_module, take_held_keys, read_bar_confi
 import { check_args } from "../shared/registry/check_args.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, current_keymap } from "../shared/prefix_tree.ts";
 import { shown_keymap } from "../shared/window_table.ts";
-import { has_content_script, reach_bar_toasts, reach_locked_tabs, send_editor_done, send_to_tab, show_toast_on_tab, step_routes } from "./browser_deps.ts";
+import { ask_chapters } from "./chapter_list.ts";
+import { bundle_loader, has_content_script, reach_bar_toasts, reach_locked_tabs, send_editor_done, send_to_tab, show_toast_on_tab, step_routes } from "./browser_deps.ts";
 import { addons_setting_on, create_browser_module_rpc, pages_setting_on } from "./browser_module_rpc.ts";
 import { surface_frame_of } from "./surfaces.ts";
 import { create_module_run, create_tab_range_run } from "./browser_module_run.ts";
@@ -316,6 +317,7 @@ const complete_items = create_complete_items({
     return frame_id === undefined ? undefined : (await refused_as(browser.webNavigation.getFrame({ tabId: tab_id, frameId: frame_id }), null))?.url;
   },
   marks: async (url, is_private) => (url === undefined ? [] : mark_list_rows(await browser_mark_store.items(url, is_private))),
+  chapters: (tab_id) => ask_chapters({ load_bundle: (id) => bundle_loader.load({ tab_id: id, frame_id: 0, document_id: "", in_extension_page: false }, "site_actions"), ask: (id) => send_to_tab(id, { type: "chapter_list" }, 0) }, tab_id),
   quality_levels: async (tab_id) => quality_rows(await ignore_refusal(ask_quality_in_tab(tab_id, { type: "quality_apply", op: "list", value: undefined, times: 1 }))),
   quickmarks: async (is_private) => quickmark_list_rows(await browser_quickmark_store.table((await get_config()).quickmarks, is_private)),
   saved_quickmarks: async (is_private) => quickmark_list_rows(await browser_quickmark_store.saved(is_private)),

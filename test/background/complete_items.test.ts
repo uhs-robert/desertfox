@@ -87,6 +87,7 @@ function make({ openers = [1, 2], tabs = ALL_TABS, bookmarks = [] as BookmarkNod
       if (fail) throw new Error("no marks");
       return [{ name: is_private ? "p" : "m", description: String(url) }];
     },
+    chapters: async (tab_id) => (tab_id === NORMAL_LINE.tab_id ? [{ name: "Intro", description: "0:00" }] : []),
     quality_levels: async (tab_id) => (tab_id === NORMAL_LINE.tab_id ? [{ name: "max", description: "The highest level" }] : []),
     quickmarks: async (is_private) => (is_private ? [{ name: "p", description: "private.test" }] : [{ name: "g", description: "github.com" }]),
     workspaces: async (window_id) => (window_id === 10 ? [{ name: "work", description: "number 1" }] : []),
@@ -195,6 +196,7 @@ test("a tab that navigates or closes while the lookup runs gets nothing", async 
     registers: async () => [],
     locked_headings: async () => undefined,
     marks: async () => [],
+    chapters: async () => [],
     quality_levels: async () => [],
     quickmarks: async () => [],
     saved_quickmarks: async () => [],
@@ -973,6 +975,12 @@ test("the finder sends each tab its open-tab boost plus its page's use, and a pr
   assert.deepEqual(private_items.sites, []);
   const private_open = (await ranked_items("open", PRIVATE_LINE)) as { sites: unknown[] };
   assert.deepEqual(private_open.sites, []);
+});
+
+test("the chapters kind asks for the tab of the line, and nothing for a stranger", async () => {
+  const { service } = make({});
+  assert.deepEqual(await service.answer("chapters", NORMAL_LINE), { items: [{ name: "Intro", description: "0:00" }] });
+  assert.equal(await make({ openers: [] }).service.answer("chapters", NORMAL_LINE), undefined);
 });
 
 test("the quality_levels kind asks for the tab of the line, and nothing for a stranger", async () => {

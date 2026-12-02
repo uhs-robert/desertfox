@@ -180,7 +180,7 @@ export type RecordCmdline = {
 // sender is a tab whose line redeemed a ticket, and it holds only tabs and windows of the sender's own privacy (private or not).
 export type CompleteItems = {
   type: "complete_items";
-  kind: "bookmarks" | "engines" | "windows" | "sessions" | "registers" | "folders" | "marks" | "quickmarks" | "saved_quickmarks" | "quality_levels" | "headings" | "workspaces" | "here_workspaces" | "send_workspaces";
+  kind: "bookmarks" | "engines" | "windows" | "sessions" | "registers" | "folders" | "marks" | "quickmarks" | "saved_quickmarks" | "quality_levels" | "headings" | "chapters" | "workspaces" | "here_workspaces" | "send_workspaces";
 };
 
 // From the command line page when a row key acts on tabs of the list. `tab_ids` were captured at the key press, so a later change of the list does not change them. The answer is undefined unless the sender is a tab whose line
@@ -259,6 +259,10 @@ export type WindowItem = { number: number; title: string };
 
 // A heading of the page, from the host script. `level` is 1 to 6, `text` is the rendered text, trimmed.
 export type HeadingItem = { level: number; text: string };
+
+// A chapter of the video on the page, in play order: its title and its start in seconds. The background asks the tab for the list with `chapter_list`.
+export type ChapterItem = { title: string; start: number };
+export type ChapterList = { type: "chapter_list" };
 
 // A saved tab session: its name and the text of the description column (tab count and age), which the background writes.
 // A workspace row also fills the args and tag cells, and `muted` marks a row the line cannot pick (dim, and the cursor skips it).

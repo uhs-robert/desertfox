@@ -20,6 +20,7 @@ test("typed names are the dotted id except the family words and one-word command
   assert.deepEqual(named.sort(), [
     "bookmark.open=bookmark",
     "browser.open_firefox_page=firefox",
+    "chapter.go=chapter",
     "command.repeat=repeat",
     "copy.links=copylinks",
     "copy.tabs=copytabs",

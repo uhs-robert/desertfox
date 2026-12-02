@@ -18,6 +18,7 @@ Code that more than one bundle, or `content.js` and a bundle, needs. The import 
 - `page_box.ts`: the box of an element on the top page, through its frames, for a screenshot pick.
 - `follow.ts`: repositions an overlay on the next animation frame after a scroll or resize. The `hints` labels and the `item` box read it.
 - `leave_watch.ts`: the jump list's watch of the page being left, armed once per document by the `page`, `hints` or `next_page` bundle.
+- `chapters.ts`: the YouTube chapter reader and the seek of `chapter`, for `site_actions`.
 - `clipboard.ts`: the clipboard handler code of `site_actions` and the `editor` copy path.
 - `send_key.ts`: the `page.send_key` code and its queue of key pairs, for `site_actions` and `editor`.
 - `entry.ts`: the entry command mark that a focused field carries to its first session.

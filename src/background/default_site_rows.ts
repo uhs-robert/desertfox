@@ -174,13 +174,16 @@ const DRIVE_BIND: BindingTable = {
   "<Enter>": { id: "page.send_key", args: { key: "Enter", key_code: 13 }, when_present: DRIVE_FILES_WITHOUT_FOCUSED_CONTROL, otherwise: "page", intent: "Open the selected file" },
 };
 
-// YouTube reads keys on its player, which takes the key code of a keydown, so the media-mode keys it lacks send YouTube's own: ] and [ the chapter keys (Ctrl+Right and Ctrl+Left), M the miniplayer (i), and / the search box. `/` first leaves full screen when the page is in it (`media fullscreen` toggles on the same fact, `:fullscreen`, and waits for the exit) and then sends the key, because YouTube ignores `/` while the player or the video itself is the full screen element. Inside YouTube's own full screen `/` reaches the search box, but the row leaves full screen there too. YouTube's own class on the player lags the exit, so it is no guard. A video with no chapters ignores the chapter keys. The same keys sit in normal mode behind `a`, as for every media key.
+// YouTube reads keys on its player, which takes the key code of a keydown, so the media-mode keys it lacks send YouTube's own: ]] and [[ the chapter keys (Ctrl+Right and Ctrl+Left), M the miniplayer (i), and / the search box. `/` first leaves full screen when the page is in it (`media fullscreen` toggles on the same fact, `:fullscreen`, and waits for the exit) and then sends the key, because YouTube ignores `/` while the player or the video itself is the full screen element. Inside YouTube's own full screen `/` reaches the search box, but the row leaves full screen there too. YouTube's own class on the player lags the exit, so it is no guard. A video with no chapters ignores the chapter keys. `]s` and `[s` open the command line on `chapter `, which lists the chapters and seeks to the one picked. A single `]` or `[` binds nothing, so a bracket waits for its second key. The same keys sit in normal mode behind `a`, as for every media key.
 const YOUTUBE_PLAYER = "#movie_player";
 const youtube_key = (key: string, key_code: number, label: string, intent: string, ctrl = false): BoundInvocation => ({ id: "page.send_key", args: { key, key_code, target: YOUTUBE_PLAYER, ...(ctrl ? { ctrl } : {}) }, label, intent });
 const YOUTUBE_SEARCH = youtube_key("/", 191, "Search", "Focus the search box");
+const CHAPTER_SEARCH: BoundInvocation = { id: "cmdline.open", args: { text: "chapter " }, label: "Search chapters", intent: "Open the command line with the chapters of the video listed, and seek to the one picked" };
 const YOUTUBE_KEYS: BindingTable = {
-  "]": youtube_key("ArrowRight", 39, "Next chapter", "Go to the next chapter (YouTube's Ctrl+Right). A video with no chapters does nothing", true),
-  "[": youtube_key("ArrowLeft", 37, "Previous chapter", "Go to the start of this chapter, or to the previous one near its start (YouTube's Ctrl+Left). A video with no chapters does nothing", true),
+  "]]": youtube_key("ArrowRight", 39, "Next chapter", "Go to the next chapter (YouTube's Ctrl+Right). A video with no chapters does nothing", true),
+  "[[": youtube_key("ArrowLeft", 37, "Previous chapter", "Go to the start of this chapter, or to the previous one near its start (YouTube's Ctrl+Left). A video with no chapters does nothing", true),
+  "]s": CHAPTER_SEARCH,
+  "[s": CHAPTER_SEARCH,
   M: youtube_key("i", 73, "Toggle the miniplayer", "Open or close the miniplayer (YouTube's i)"),
   "/": [
     [{ id: "media.act", args: { action: "fullscreen" }, label: "Search", intent: "Leave full screen when the page is in it, then focus the search box", when_present: ":fullscreen" }, YOUTUBE_SEARCH],

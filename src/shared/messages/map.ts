@@ -126,6 +126,7 @@ export type ToTab = Checked<{
   editor_done: Entry<tab.EditorDone, boolean>;
   add_bundle_script: Entry<tab.AddBundleScript, tab.AddBundleScriptAnswer>;
   quality_apply: Entry<QualityRequest, QualityAnswer | undefined>;
+  chapter_list: Entry<content.ChapterList, content.ChapterItem[]>;
   media_scan: Entry<Extract<MediaRequest, { type: "media_scan" }>, MediaScan>;
   media_apply: Entry<Extract<MediaRequest, { type: "media_apply" }>, MediaResult>;
 }>;
