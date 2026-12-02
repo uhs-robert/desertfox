@@ -74,6 +74,8 @@ export function create_mode_state(initial: Mode = "normal") {
       back_mode = "normal";
       return fullscreen_step(mode, false, held);
     },
+    // Set by each key in a panel of another add-on, before its leaf runs: the key broke a half-typed sequence or closed the which-key panel.
+    key_ended_: false,
     is_escaping_: () => escaping,
     is_manual_insert_: () => manual_insert,
     get_mode_: () => mode,

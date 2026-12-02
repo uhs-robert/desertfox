@@ -85,9 +85,12 @@ const is_addon_address = (address: string): boolean => address.startsWith("moz-e
 // The address of a surface: the add-on's origin alone, so no path of a vault is stored or matched.
 const ADDON_ORIGIN = /^moz-extension:\/\/[0-9a-f-]{36}\/$/;
 
-const answer_text = (answer: PageAnswer): string => {
+// A search answers with typed arrays, whose JSON text has no length, so the page reads it as no match.
+const as_plain_array = (_name: string, value: unknown): unknown => (ArrayBuffer.isView(value) ? Array.from(value as Int32Array) : value);
+
+const answer_text = (answer: PageAnswer, replacer?: (name: string, value: unknown) => unknown): string => {
   try {
-    return JSON.stringify(answer);
+    return JSON.stringify(answer, replacer);
   } catch {
     return JSON.stringify({ error: "the answer is not plain data" } satisfies PageAnswer);
   }
@@ -239,7 +242,10 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
       if (is_current) drop_surface_waiting(surface, "the page went away");
       // A late word about a replaced document must not refuse a push on its way to the newer one.
       else settle_surface_waits(surface, "the page went away", document_id);
-      if (await surfaces_on()) await surface_rows.leave(surface, document_id);
+      if (!(await surfaces_on())) return;
+      await surface_rows.leave(surface, document_id);
+      // A push that started after the first drop still read the old row.
+      if (is_current) drop_surface_waiting(surface, "the page went away");
     });
 
   const window_removed = (window_id: number): Promise<void> =>
@@ -290,7 +296,7 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
   // The base runs this outside its queue, so the dispatch may send to the same tab. The text it returns is the reply's value.
   const page_call = async (args: ModuleArgs): Promise<string> => {
     // Any of the surface's facts makes it a surface's call, so a broken one never passes for a call of the tab.
-    if (["surface", "surface_kind", "surface_private", "address"].some((name) => args[name] !== undefined)) return answer_text(await surface_call(args as SurfaceCall));
+    if (["surface", "surface_kind", "surface_private", "address"].some((name) => args[name] !== undefined)) return answer_text(await surface_call(args as SurfaceCall), as_plain_array);
     // The kind row checked the arg shapes: `tab_id` and `document_id` are whole numbers and `message` text.
     const { tab_id, document_id, message, addon } = args as { tab_id: number; document_id: number; message: string; addon?: number };
     const load_at_start = loads.get(tab_id) ?? 0;

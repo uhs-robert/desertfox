@@ -8,11 +8,13 @@ export const LAYER_ATTRIBUTE = "data-desertfox-layer";
 export const RESTACKED_EVENT = "desertfox-restacked";
 
 const BROWSER_MAX_Z_INDEX = 2147483647;
+// By itself for content.js, which needs no other layer.
+export const WHICH_KEY_LAYER = BROWSER_MAX_Z_INDEX - 1;
 
 export const LAYERS = {
   hints: BROWSER_MAX_Z_INDEX - 4,
   mode_badge: BROWSER_MAX_Z_INDEX - 3,
   toast: BROWSER_MAX_Z_INDEX - 2,
-  which_key: BROWSER_MAX_Z_INDEX - 1,
+  which_key: WHICH_KEY_LAYER,
   command_line: BROWSER_MAX_Z_INDEX,
 } as const;

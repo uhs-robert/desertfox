@@ -274,12 +274,15 @@ export const bundle_loader_deps: BundleLoaderDeps = {
 // The one loader of the background, so the content script's asks and the selection ask share its deadline.
 export const bundle_loader = create_bundle_loader(bundle_loader_deps);
 
+// The page's own content script loads the bundle, because `executeScript` reaches no extension page and no page whose DesertFox code runs in the browser module. No handler has this id, so the run loads the bundle and then refuses.
+export const load_page_bundle_by_message = (tab_id: number, frame_id: number): Promise<unknown> => send_to_tab(tab_id, { type: "run_in_content", invocations: [{ id: "page.size", bundle: "page" }] }, frame_id);
+
 // The background knows no document id, so this load joins other selection loads only, never the content script's own load. A second run of page.js registers nothing.
 const selection_ask_deps: SelectionAskDeps = {
   ask: (tab_id, frame_id) => send_to_tab(tab_id, { type: "get_selection" }, frame_id),
   load_page_bundle: async (tab_id, frame_id) => {
     // `executeScript` reaches no surface, and the tab is another page.
-    if (is_surface_frame(frame_id)) return undefined;
+    if (is_surface_frame(frame_id)) return load_page_bundle_by_message(tab_id, frame_id);
     const in_extension_page = is_own_page({ id: browser.runtime.id, url: (await browser.tabs.get(tab_id)).url, frameId: frame_id });
     return bundle_loader.load({ tab_id, frame_id, document_id: "", in_extension_page }, "page");
   },

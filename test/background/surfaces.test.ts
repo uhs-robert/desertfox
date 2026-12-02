@@ -3,15 +3,51 @@ import { test } from "node:test";
 import { content_handlers } from "../../src/background/content_messages.ts";
 import { PANEL_FRAME_ID } from "../../src/background/cmdline_panel.ts";
 import { rule_addresses_of, top_frame_address_of } from "../../src/background/page_keymap.ts";
-import { is_surface_frame, is_surface_id, MAX_SURFACE_ID, refused_in_surface, surface_frame_of, SURFACE_KINDS_ON, surface_of_frame, surface_route_of, SURFACE_ROUTES, SURFACE_REFUSED_COMMANDS } from "../../src/background/surfaces.ts";
+import { command_in_surface, create_surface_rows, is_surface_frame, is_surface_id, MAX_SURFACE_ID, place_of, surface_frame_of, SURFACE_KINDS_ON, SURFACE_NEVER_COMMANDS, surface_of_frame, surface_route_of, SURFACE_ROUTES } from "../../src/background/surfaces.ts";
 import type { SurfaceRoute } from "../../src/background/surfaces.ts";
 import { LOCKED_PAGE_ROUTES, MODULE_TO_EXTENSION_KINDS, EXTENSION_TO_MODULE_KINDS, BROWSER_MODULE_PROTOCOL_VERSION as V, validate_message } from "../../src/shared/browser_module_protocol.ts";
+import { ADDON_PANEL_KEYS } from "../../src/shared/key_sets.ts";
 import type { ContentRequests } from "../../src/shared/messages/map.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import "../../src/background/command_modules.ts";
 
-test("no kind of surface is on", () => {
-  assert.deepEqual(SURFACE_KINDS_ON, []);
+test("the sidebar panel is the one kind of surface that is on", () => {
+  assert.deepEqual(SURFACE_KINDS_ON, ["sidebar"]);
+});
+
+const memory_rows = () => {
+  const data = new Map<string, unknown>();
+  return create_surface_rows({
+    get: async (key: string) => (data.has(key) ? { [key]: structuredClone(data.get(key)) } : {}),
+    set: async (items: Record<string, unknown>) => Object.entries(items).forEach(([key, value]) => data.set(key, structuredClone(value))),
+    remove: async (keys: string | string[]) => [keys].flat().forEach((key) => data.delete(key)),
+  } as never);
+};
+
+test("a document that chrome attached before the live one, or before one that left, never becomes the live one", async () => {
+  const rows = memory_rows();
+  const enter = (document_id: number) => rows.enter(42, { kind: "sidebar", document_id, window_id: 1 });
+  assert.equal((await enter(6)).ok, true);
+  assert.deepEqual(await enter(5), { ok: false, changed: false });
+  assert.equal(await rows.live_document_of(42), 6, "the live document stays");
+  await rows.leave(42, 6);
+  assert.equal((await enter(5)).ok, false, "a late call of an older document, once no document is live");
+  assert.equal((await enter(7)).ok, true);
+});
+
+test("40 panels that show one after the other, each with its word that it went, never use up the rows", async () => {
+  const rows = memory_rows();
+  for (let show = 1; show <= 40; show++) {
+    assert.equal((await rows.enter(show, { kind: "sidebar", document_id: show, window_id: 1 })).ok, true, String(show));
+    await rows.leave(show, show);
+  }
+});
+
+test("a panel runs insert mode as its own mode and copies the tab's address in the background, goes to the other split pane by the module, and every other command is as it is", () => {
+  assert.deepEqual(command_in_surface({ id: "mode.insert" }), { id: "mode.set", args: { mode: "insert" } });
+  for (const format of ["plain", "canonical", "markdown", "org", "short"]) assert.deepEqual(command_in_surface({ id: "copy.url", args: { format } }), { id: "copy.page", args: { format } });
+  assert.deepEqual(command_in_surface({ id: "tab.split_other" }), { id: "pane.focus", args: { region: "split" } });
+  for (const id of ["scroll.lines", "copy.links", "tab.next", "mode.set"]) assert.equal(command_in_surface({ id, args: { a: 1 } }), undefined);
 });
 
 test("a surface's frame id is below every frame of a tab and the command line panel's, and leads back to it", () => {
@@ -51,21 +87,57 @@ test("a handled type takes every sender, as a surface's has no frame of the tab"
   for (const [type, route] of Object.entries(SURFACE_ROUTES)) if (route === "handle") assert.equal(handlers[type]!.from, "any", type);
 });
 
-// The whole list of what runs. A command that is on neither list fails here, so a new one is never run from a surface by default.
-test("every command is one a surface may run or one it is refused", async () => {
-  const { COMMANDS_A_SURFACE_RUNS } = await import("../support/surface_commands.ts");
-  const refused = registry.list().filter((command) => refused_in_surface(command)).map((command) => command.id);
-  assert.deepEqual(refused.sort(), [...SURFACE_REFUSED_COMMANDS].sort(), "each refused id is a real command");
-  assert.deepEqual(registry.list().filter((command) => !refused_in_surface(command)).map((command) => command.id).sort(), [...COMMANDS_A_SURFACE_RUNS].sort());
+const place = (...invocations: Parameters<typeof place_of>[0]) => place_of(invocations, (id) => registry.get(id));
+
+// A background command on no list fails here, so whoever adds one says whether a key of another add-on's panel runs it on the tab.
+test("every background command is one that walks from a panel, one that never does, or the panel's own insert mode", async () => {
+  const { COMMANDS_THAT_WALK } = await import("../support/surface_commands.ts");
+  const background = registry.list().filter((command) => command.runs_in === "background").map((command) => command.id);
+  assert.deepEqual([...COMMANDS_THAT_WALK, ...SURFACE_NEVER_COMMANDS].sort(), background.sort(), "each background command is on one list, and on one only");
+  for (const id of COMMANDS_THAT_WALK) assert.equal(place({ id }), Object.hasOwn(ADDON_PANEL_KEYS, id) ? "surface" : "tab", id);
+  for (const id of SURFACE_NEVER_COMMANDS) assert.equal(place({ id }), id === "mode.insert" ? "surface" : undefined, id);
+  for (const id of Object.keys(ADDON_PANEL_KEYS)) assert.ok(registry.get(id), id);
 });
 
-test("a snippet is refused, as it runs in the page of the tab", async () => {
+// The whole set, so a new own key is a choice a reader of this test sees.
+test("a panel's own commands are the set, each other content command runs nowhere, and only the copy of the address runs on the tab as another one", () => {
+  const content = registry.list().filter((command) => command.runs_in === "content").map((command) => command.id);
+  assert.deepEqual(content.filter((id) => Object.hasOwn(ADDON_PANEL_KEYS, id)).sort(), ["caret.find", "caret.move", "copy.links", "find.next", "find.open", "find.prev", "help.whichkey", "hint.key", "hint.run", "mode.escape", "mode.normal_once", "mode.pass_next", "mode.set", "page.blur", "page.click", "page.focus_field", "page.focus_input", "page.focus_link", "page.heading", "page.send_key", "register.paste", "scroll.align", "scroll.lines", "scroll.pages", "scroll.pixels", "scroll.to", "visual.act", "visual.object"]);
+  for (const id of content.filter((each) => !Object.hasOwn(ADDON_PANEL_KEYS, each))) assert.equal(place({ id }), id === "copy.url" ? "tab" : undefined, id);
+});
+
+test("an own command whose arg is limited needs a value of the list: a missing one, another one and a value read from a source run nowhere", () => {
+  const limited: [string, Record<string, unknown>, Record<string, unknown>[]][] = [
+    ["hint.run", { action: "here", filter: "clickable" }, [{}, { action: "here" }, { filter: "links" }, { action: "window", filter: "clickable" }, { action: "delete", filter: "every" }, { action: "prompt", filter: "links" }, { action: "here", filter: "frames" }, { action: "here", filter: "custom", selector: "a" }, { action: "enter_item", filter: "lists" }, { action: "screenshot", filter: "blocks" }, { action: "here", filter: "clickable", text: { from: "current_url" } }]],
+    ["find.open", { source: "word", direction: "forward" }, [{}, { source: "typed" }, { direction: "backward" }]],
+    ["mode.set", { mode: "caret" }, [{}, { mode: "item" }, { mode: "item_visual" }]],
+    ["visual.act", { action: "yank" }, [{}, { action: "search" }]],
+    ["page.click", { selector: "a" }, [{ selector: { from: "clipboard" } }]],
+  ];
+  for (const [id, own, others] of limited) {
+    assert.equal(place({ id, args: own }), "surface", id);
+    for (const args of others) assert.equal(place({ id, args }), undefined, JSON.stringify([id, args]));
+  }
+  for (const id of ["constructor", "toString", "__proto__", "no.such"]) assert.equal(place({ id }), undefined, id);
+});
+
+test("a key runs whole in one place or nowhere, and one that opens the command line runs nowhere", () => {
+  assert.equal(place({ id: "scroll.lines" }, { id: "pane.focus", args: { region: "page" } }), "surface");
+  assert.equal(place({ id: "tab.next" }, { id: "copy.url" }, { id: "pane.focus", args: { region: "page" } }), "tab");
+  assert.equal(place({ id: "tab.next" }, { id: "scroll.lines" }), undefined);
+  assert.equal(place({ id: "tab.next" }, { id: "macro.play" }), undefined);
+  assert.equal(place({ id: "tab.next" }, { id: "mode.insert" }), undefined);
+  for (const id of ["tabgroup.add", "open.url", "tab.switch", "scroll.lines", "pane.focus"]) assert.equal(place({ id, prompt: { param: "x" } }), undefined, id);
+});
+
+test("a snippet runs nowhere, as it is the user's own code for the page of a tab", async () => {
   const { create_registry } = await import("../../src/shared/registry/index.ts");
   const { create_snippets } = await import("../../src/background/snippets.ts");
   const snippet_registry = create_registry();
   const snippets = create_snippets(snippet_registry, {} as never, {} as never);
   assert.deepEqual(snippets.register([{ id: "app.show", label: "Show", intent: "Shows it.", matches: ["https://*/*"], code: "1" }]), []);
-  assert.equal(refused_in_surface(snippet_registry.get("app.show")!), true);
+  assert.ok(snippet_registry.get("app.show"));
+  assert.equal(place_of([{ id: "app.show" }], (id) => snippet_registry.get(id)), undefined);
 });
 
 test("site rows match a surface by its own address, never by the tab its window shows", () => {
@@ -98,5 +170,13 @@ test("an older reader drops the surface args and keeps the rest of the message",
     assert.deepEqual(read_by(now[kind]!.args as Record<string, string>), sent[kind]);
     // An older sender leaves every surface arg out.
     assert.ok(validate_message({ ...message, args: Object.fromEntries(Object.entries(sent[kind]).filter(([name]) => name in before[kind])) }, now).ok, kind);
+  }
+});
+
+// `is_own_key` reads only the args a key passes, so a default that reads the tab would be filled in on the tab and could draw its text in the panel.
+test("no own command has a param default that reads a context source from the tab", () => {
+  const reads_tab = (fallback: unknown) => typeof fallback === "object" && fallback !== null && !Array.isArray(fallback) && "from" in fallback;
+  for (const id of Object.keys(ADDON_PANEL_KEYS)) {
+    for (const param of registry.get(id)?.params ?? []) assert.equal(reads_tab(param.default), false, `${id} ${param.name}`);
   }
 });

@@ -224,10 +224,12 @@
       return open_last_panel(win, sidebar);
     }
 
-    // Firefox focuses a panel's search box, where j and k type. An add-on's panel has no list DesertFox knows and keeps the focus Firefox gave it.
+    // Firefox focuses a panel's search box, where j and k type. An add-on's panel has no list DesertFox knows: its page sits in a browser of its own, where Firefox's own focus does not land and no key runs.
     function focus_panel(win, sidebar) {
       if (!has_function(sidebar.browser, "focus")) return refuse(NOT_SUPPORTED);
       sidebar.browser.focus();
+      const addon_page = sidebar.browser.contentDocument?.getElementById?.("webext-panels-browser");
+      if (has_function(addon_page, "focus")) addon_page.focus();
       core.sidebar_lists?.()?.focus(win);
       if (sidebar.currentID === PANEL_IDS.ai_chat) focus_chat_page(sidebar);
       return done();
@@ -699,6 +701,7 @@
       // A prompt over the page takes the focus, as it does when Firefox switches to its tab: keys typed next go to the prompt and not to the page behind it.
       const shown = tab.linkedBrowser?.hasAttribute?.("tabDialogShowing") === true ? tab.linkedBrowser.tabDialogBox : tab.linkedBrowser;
       if (!has_function(shown, "focus")) return refuse(NOT_SUPPORTED);
+      core.locked_page_rule?.()?.leave_panel?.(tab.ownerDocument?.defaultView);
       shown.focus();
       return done();
     }

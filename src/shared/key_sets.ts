@@ -1,0 +1,52 @@
+// The keys of a place that is not a page of a tab: which commands are its own there. Named by command, so a rebound key works, and a command that is not named is not the place's own.
+
+import type { BoundInvocation } from "./invocation.ts";
+import type { LeafStep, TreeBranch, TreeLeaf, TreeNode } from "./prefix_tree.ts";
+
+// Per command, the args it is limited to, each with every value that counts. Plain data: the background sends it to the panel's page code, which then holds no copy.
+export type OwnKeys = Readonly<Record<string, Readonly<Record<string, readonly (string | boolean)[]>>>>;
+
+// The sidebar panel of another add-on. Each command acts on the panel's page, apart from the two that move the focus out of it.
+// Left out on purpose, though they act on the page: what records (marks, macros, media), what starts a mode with no way back here (items, frames, grabs), and what sends the panel's text to the web (`visual.act` search, `visual.open`). `find.open` is limited to the word at the caret, which draws no line.
+export const ADDON_PANEL_KEYS: OwnKeys = {
+  "scroll.lines": {}, "scroll.pixels": {}, "scroll.pages": {}, "scroll.to": {}, "scroll.align": {}, "page.send_key": {},
+  "hint.run": {
+    action: ["here", "background", "hover", "focus", "double_click", "copy", "copy_text", "copy_selector", "copy_html", "caret", "visual"],
+    filter: ["clickable", "all", "every", "buttons", "inputs", "links", "prose", "scrollable", "headings"],
+  },
+  "hint.key": {}, "page.click": {},
+  "find.open": { source: ["word"] }, "find.next": {}, "find.prev": {},
+  "caret.move": {}, "caret.find": {}, "visual.object": {}, "visual.act": { action: ["yank", "swap"] }, "copy.links": {},
+  "page.focus_input": {}, "page.focus_field": {}, "page.focus_link": {}, "page.heading": {}, "page.blur": {},
+  "mode.set": { mode: ["normal", "insert", "ignore", "caret", "visual", "visual_line"] },
+  "mode.insert": {}, "mode.escape": {}, "mode.pass_next": {}, "mode.normal_once": {}, "register.paste": {},
+  "help.whichkey": {},
+  "pane.focus": {}, "pane.focus_side": {},
+};
+
+// An arg that the table limits must be there, so a default the table does not know never passes. A value that is no plain one is a context source, whose text can be the tab's.
+export const is_own_key = (own: OwnKeys, { id, args = {}, prompt }: Pick<BoundInvocation, "id" | "args" | "prompt">): boolean =>
+  Object.hasOwn(own, id) && !prompt && Object.entries(own[id]!).every(([name, values]) => values.includes(args[name] as string)) && Object.values(args).every((value) => typeof value !== "object");
+
+// A guarded key counts only when every choice behind its guards does, as the guards read the page.
+const every_step = ({ steps, otherwise }: TreeLeaf, passes: (step: LeafStep) => boolean): boolean => steps.every(passes) && (!otherwise || every_step(otherwise, passes));
+const is_own_leaf = (own: OwnKeys, leaf: TreeLeaf): boolean => every_step(leaf, ({ invocation }) => is_own_key(own, invocation));
+
+// The tree with the place's own keys alone, for a list. Undefined when none is left.
+export function only_own_keys(own: OwnKeys, node: TreeBranch): TreeBranch | undefined {
+  const children: Record<string, TreeNode> = {};
+  for (const [token, child] of Object.entries(node.children)) {
+    const kept = child.kind === "branch" ? only_own_keys(own, child) : is_own_leaf(own, child) ? child : undefined;
+    if (kept) children[token] = kept;
+  }
+  return Object.keys(children).length === 0 ? undefined : { ...node, children };
+}
+
+// `copy.url` runs in a page but means the tab's address, which the background can read.
+const may_leave = ({ runs_in, invocation }: LeafStep): boolean => runs_in === "background" || invocation.id === "copy.url";
+
+// A leaf as the place's page code runs it, for each leaf of a tree from the outside in, a leaf's `otherwise` too. Its own one stays. One of background steps alone goes to the background, which decides where it runs. Any other, also one whose choices differ, keeps its key and does nothing: without the leaf the tail of its sequence would run as a key of its own.
+export function leaf_in_place(own: OwnKeys, leaf: TreeLeaf): TreeLeaf {
+  if (is_own_leaf(own, leaf)) return leaf;
+  return every_step(leaf, may_leave) ? { ...leaf, steps: leaf.steps.map((step) => ({ ...step, runs_in: "background" })) } : { kind: "leaf", steps: [] };
+}

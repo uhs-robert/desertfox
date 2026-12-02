@@ -1,0 +1,7 @@
+{
+  "manifest_version": 2,
+  "name": "Key test second panel fixture",
+  "version": "1.0",
+  "browser_specific_settings": { "gecko": { "id": "key-test-second-panel@desertfox.test" } },
+  "sidebar_action": { "default_title": "Second fixture panel", "default_panel": "panel.html", "open_at_install": false }
+}
