@@ -350,8 +350,8 @@ export type WorkspaceSlot = { num: number; name: string };
 // draws in the page and never gets a title.
 export type WorkspaceRow = WorkspaceSlot & { id: string; count: number; sound: boolean; here: boolean; muted: boolean; detail?: WorkspaceDetail };
 
-// `groups` are the titles of the tab groups the workspace's tabs sit in, in strip order. `last_title` and `last_used` are those of its most recently used tab.
-export type WorkspaceDetail = { groups: string[]; last_title: string | undefined; last_used: number | undefined };
+// `groups` are the titles of the tab groups the workspace's tabs sit in, in strip order. `last_title`, `last_used` and `last_favicon` are those of its most recently used tab.
+export type WorkspaceDetail = { groups: string[]; last_title: string | undefined; last_used: number | undefined; last_favicon?: string };
 
 export type ReorderPlan = { kind: "shift"; direction: "earlier" | "later"; steps: number } | { kind: "set"; number: number };
 

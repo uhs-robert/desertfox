@@ -94,7 +94,7 @@ function image_cell(class_name: string, url: string, images: Images, on_error: (
   return holder;
 }
 
-function status_cell(marks: TabMarks): HTMLElement {
+function status_cell(marks: Pick<TabMarks, "status" | "flags">): HTMLElement {
   const status = cell("tab-status");
   status.append(cell("tab-mark", marks.status), ...marks.flags.map((flag) => cell(`flag desertfox-cmdline-flag-${flag}`)));
   return status;
@@ -111,7 +111,7 @@ function container_cell(marks: TabMarks, images: Images): HTMLElement {
 }
 
 // A tab without a loadable favicon keeps the plain glyph that every favicon cell draws behind its image.
-const favicon_cell = (marks: TabMarks, images: Images): HTMLElement => (marks.favicon ? image_cell("favicon", marks.favicon, images, () => {}) : cell("favicon"));
+const favicon_cell = (marks: Pick<TabMarks, "favicon">, images: Images): HTMLElement => (marks.favicon ? image_cell("favicon", marks.favicon, images, () => {}) : cell("favicon"));
 
 // `keys_of` gives the keys cell text of a command id. `has_help` says whether the name links to a help card.
 export function create_list(element: HTMLElement, keys_of: (id: string) => string = () => "", has_help: (id: string) => boolean = () => true) {
@@ -142,7 +142,7 @@ export function create_list(element: HTMLElement, keys_of: (id: string) => strin
     element.style.setProperty("--desertfox-name-width", `${Math.min(name_cap, Math.max(...name_columns, 0))}ch`);
     const keys = visible.map((row) => (row.id === undefined ? "" : keys_of(row.id)));
     element.style.setProperty("--desertfox-keys-width", `${Math.max(...keys.map((text) => text.length), 0)}ch`);
-    const flag_count = Math.max(...visible.map((row) => row.tab?.flags.length ?? 0), 0);
+    const flag_count = Math.max(...visible.map((row) => (row.tab ?? row.lead)?.flags.length ?? 0), 0);
     element.style.setProperty("--desertfox-flags-width", `${flag_count * FLAG_WIDTH_PX}px`);
     images.start_draw();
     element.replaceChildren(
@@ -153,7 +153,8 @@ export function create_list(element: HTMLElement, keys_of: (id: string) => strin
         const args = cell("args");
         args.append(cell("args-full", row.args), cell("args-short", row.args ? "…" : ""));
         if (row.tab) item.append(status_cell(row.tab), container_cell(row.tab, images), favicon_cell(row.tab, images), ...(row.tab.window_number === undefined ? [] : [cell("tab-window", String(row.tab.window_number || ""))]));
-        item.append(name_cell(row, has_help), cell("description", row.description), args, ...(row.tag ? [cell("tag", row.tag)] : []), cell("keys", keys[offset]));
+        if (row.lead) item.append(status_cell(row.lead), favicon_cell(row.lead, images), cell("lead-num", String(row.lead.num)));
+        item.append(name_cell(row, has_help), cell("description", row.description), args, ...(row.tag && !row.lead ? [cell("tag", row.tag)] : []), cell("keys", keys[offset]));
         return item;
       }),
     );
