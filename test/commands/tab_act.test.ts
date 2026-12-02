@@ -156,13 +156,26 @@ test("unload of the active tab moves the focus to the next loaded tab outside th
   await assert.rejects(alone.run(ctx, { action: "unload" }), refused(/no other loaded tab/));
 });
 
-test("unload takes a pinned tab and a tab that shares the screen, as tab.unload does, and refuses when Firefox declines every one", async () => {
-  const tabs = strip(4, 1).map((one) => (one.id === 2 ? { ...one, pinned: true } : one));
-  const { run, log } = make(tabs, [2, 3], [], undefined, false, { sharing: [3] });
+test("unload takes a pinned tab, skips a tab that shares the screen, the camera or the microphone, and counts it", async () => {
+  const tabs = strip(5, 1).map((one) => (one.id === 2 ? { ...one, pinned: true } : one));
+  const { run, log, toasts } = make(tabs, [2, 3, 4], [], undefined, false, { sharing: [3] });
   await run(ctx, { action: "unload" });
-  assert.deepEqual(log, ["discard 2", "discard 3"]);
+  assert.deepEqual(log, ["discard 2", "discard 4"]);
+  assert.deepEqual(toasts, ["warning on 1: unloaded 2 tabs, skipped 1 (sharing)"]);
+  const only_sharing = make(strip(3, 1), [2, 3], [], undefined, false, { sharing: [2, 3] });
+  await assert.rejects(only_sharing.run(ctx, { action: "unload" }), refused(/unloaded 0 tabs, skipped 2 \(sharing x2\)/));
+  assert.deepEqual(only_sharing.log, []);
+  const active_sharing = make(strip(4, 2), [2, 3], [], undefined, false, { sharing: [2] });
+  await active_sharing.run(ctx, { action: "unload" });
+  assert.deepEqual(active_sharing.log, ["discard 3"], "a sharing active tab stays, with no focus move");
   const declined = make(strip(3, 1), [2, 3], [], undefined, false, { firefox_declines: [2, 3] });
   await assert.rejects(declined.run(ctx, { action: "unload" }), refused(/unloaded 0 tabs, skipped 2/));
+});
+
+test("load takes a sharing tab, since only an unloaded tab loads", async () => {
+  const { run, log } = make(strip(3, 1), [2, 3], [], undefined, false, { discarded: [2, 3], sharing: [2] });
+  await run(ctx, { action: "load" });
+  assert.deepEqual(log, ["load 2", "load 3"]);
 });
 
 test("a private window takes unload, load, ungroup and reload, and refuses only a reopen in a container", async () => {
