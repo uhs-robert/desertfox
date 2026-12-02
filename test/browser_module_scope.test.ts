@@ -80,6 +80,18 @@ test("the default tree keeps the background keys and leaves the page's keys to t
   assert.ok(validate_scope_tree(DEFAULT_TREE).ok);
 });
 
+// The module drops a leaf or a path it does not run, so a leaf the extension builds wrong only vanishes there. This test fails on such a leaf: the checked tree must equal the sent one.
+test("the checked value of the default tree equals the default tree, with and without the mode keys, while recording and in a site rule's tree", () => {
+  const strict = (tree: ScopeTree, name: string) => assert.deepEqual(validate_scope_tree(tree), { ok: true, value: tree }, name);
+  strict(DEFAULT_TREE, "the default tree");
+  strict(scope_tree_of(compiled(), allowed, real_check, native_allowed_by({})), "without the mode keys");
+  strict({ ...DEFAULT_TREE, records_keys: true, records_private_keys: true }, "while recording");
+  const about_rule = compile_config({ config: { ...empty_config(), settings: { site_rules: [{ site: "about:preferences*", bind: { Q: { id: "page.reload" }, T: { id: "tab.next" } }, pass: "H" }] } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: [], get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
+  const site_trees = [...address_trees_of_keymap(about_rule, allowed, real_check), ...address_trees_of_keymap(about_rule, allowed, real_check, native_allowed_by({}), true)];
+  assert.ok(site_trees.length > 0, "an about: site rule gives a tree");
+  for (const entry of site_trees) strict(entry.tree, entry.sites.join(" "));
+});
+
 test("the page keys run in the module's frame script, with the count in `steps` where the key takes one", () => {
   const stepped = (native: string, direction: string) => ({ native, args: { direction, steps: 1 }, count_rule: { param: "steps" } });
   assert.deepEqual(node_at(DEFAULT_TREE, ["]", "i"]), stepped("page.focus_field", "next"));
@@ -140,11 +152,11 @@ test("the marks and the jump list run in the module: a capture leaf takes the ty
   assert.ok(validate_scope_tree(DEFAULT_TREE).ok);
 });
 
-test("a capture leaf is valid only for a native that takes a typed key, under the capture token, naming that arg", () => {
+test("a capture leaf runs only for a native that takes a typed key, under the capture token, naming that arg, and any other is dropped alone", () => {
   const leaf = { native: "mark.add", args: {}, capture: "key" };
   assert.ok(validate_scope_tree({ children: { m: { children: { "": leaf } } } }).ok);
   assert.ok(validate_scope_tree({ children: { m: { children: { a: { native: "mark.add", args: { key: "a" } } } } } }).ok, "a fixed key needs no capture");
-  const refused = [
+  const dropped = [
     { children: { m: { children: { "": { ...leaf, capture: "direction" } } } } },
     { children: { m: { children: { "": { native: "mark.step", args: { direction: "next", steps: 1 }, capture: "direction" } } } } },
     { children: { m: { children: { x: leaf } } } },
@@ -152,7 +164,7 @@ test("a capture leaf is valid only for a native that takes a typed key, under th
     { children: { m: { children: { "": { ...leaf, args: { key: "ab" } } } } } },
     { children: { m: { children: { a: { native: "mark.add", args: {} } } } } },
   ];
-  for (const tree of refused) assert.equal(validate_scope_tree(tree).ok, false, JSON.stringify(tree));
+  for (const tree of dropped) assert.deepEqual(validate_scope_tree({ ...tree, children: { ...tree.children, J: "forward" } }), { ok: true, value: { children: { m: { children: {} }, J: "forward" } } }, JSON.stringify(tree));
 });
 
 test("a module that does not know the page keys skips their leaves and keeps the rest of the tree", () => {
@@ -193,7 +205,7 @@ test("the find keys run on a locked page as their background variants, and only 
   for (const keys of ["*", "#", "n", "N"]) assert.equal(DEFAULT_TREE.line_keys?.includes(keys), false, keys);
   // A private window leaves the two line keys to Firefox's quick find.
   assert.deepEqual(DEFAULT_TREE.find_keys, ["/", "?"]);
-  assert.equal(validate_scope_tree({ children: {}, find_keys: ["a  b"] }).ok, false);
+  assert.deepEqual(validate_scope_tree({ children: {}, find_keys: ["a  b", "/"] }), { ok: true, value: { children: {}, find_keys: ["/"] } }, "a bad path is dropped alone");
   const variants = (keys: string) => {
     const resolved = resolve_run(compiled(), keys, 0, allowed);
     assert.ok(resolved.ok, keys);
@@ -212,7 +224,7 @@ test("the tree names the hint keys of the user's keymap, which the module claims
   const rebound = scope_tree_of(compiled({ normal: { f: null, e: { id: "hint.run", args: { action: "here" } } } } as KeymapConfig), allowed, real_check);
   assert.ok(rebound.hint_keys?.includes("e"), "a remapped hint key");
   assert.equal(rebound.hint_keys?.includes("f"), false, "an unbound default");
-  for (const junk of ["", "a  b", 3]) assert.equal(validate_scope_tree({ children: {}, hint_keys: [junk] }).ok, false, JSON.stringify(junk));
+  for (const junk of ["", "a  b", 3]) assert.deepEqual(validate_scope_tree({ children: {}, hint_keys: [junk, "f"] }), { ok: true, value: { children: {}, hint_keys: ["f"] } }, JSON.stringify(junk));
   const refused = resolve_run(compiled(), "f", 0, allowed);
   assert.deepEqual(refused, { ok: false, problem: "f needs a page DesertFox runs on", shown: true, hint: true });
   assert.equal((resolve_run(compiled(), "i", 0, allowed) as { hint?: true }).hint, undefined, "a key that needs a page but starts no hints");
@@ -223,8 +235,8 @@ test("the tree names the forward keys that open the line, so the module holds th
   for (const keys of [":", "o", "T", "W w", "t M", "s h"]) assert.ok(DEFAULT_TREE.line_keys?.includes(keys), keys);
   for (const keys of ["u", "x x", "g t"]) assert.equal(DEFAULT_TREE.line_keys?.includes(keys), false, keys);
   assert.equal(DEFAULT_TREE.line_keys?.some((keys) => keys.split(" ").includes("")), false, "a path through the capture key");
-  for (const junk of ["", "a  b", 3]) assert.equal(validate_scope_tree({ children: {}, line_keys: [junk] }).ok, false, JSON.stringify(junk));
-  assert.equal(validate_scope_tree({ children: {}, line_keys: ":" }).ok, false);
+  for (const junk of ["", "a  b", 3, "a b c d e f g h i"]) assert.deepEqual(validate_scope_tree({ children: {}, line_keys: [junk, ":"] }), { ok: true, value: { children: {}, line_keys: [":"] } }, JSON.stringify(junk));
+  for (const name of ["line_keys", "hint_keys", "find_keys"]) assert.equal(validate_scope_tree({ children: {}, [name]: ":" }).ok, false, `${name} that is not a list fails the tree`);
   // A module that predates the field reads the tree by `children` alone.
   assert.equal(validate_scope_tree({ children: {} }).ok, true);
 });
@@ -286,8 +298,8 @@ test("the module's matcher walks the tree: sequences, counts and the any-key chi
   assert.equal(matcher.feed("normal", "f").kind_, "no_match");
 });
 
-test("the tree check refuses junk, depth, size and a native leaf the module does not run", () => {
-  for (const junk of [undefined, null, 3, "forward", [], { children: [] }, { children: { a: "run" } }, { children: { "a b": "forward" } }, { children: { a: { native: "scroll.lines", args: { count: "x" } } } }, { children: { a: { native: "tab.next", args: {}, count_rule: { param: "evil" } } } }]) {
+test("the tree check refuses junk, depth, size and a native leaf that names no command", () => {
+  for (const junk of [undefined, null, 3, "forward", [], { children: [] }, { children: { a: "run" } }, { children: { "a b": "forward" } }, { children: { a: { native: 3, args: {} } } }, { children: { a: { native: ["tab.next"], args: {} } } }]) {
     assert.equal(validate_scope_tree(junk).ok, false, JSON.stringify(junk));
   }
   let deep: ScopeTree = { children: { a: "forward" } };
@@ -307,7 +319,9 @@ test("a native leaf of a command the module does not know is dropped and the res
   const tree = { children: { a: "forward", b: { native: "tab.close", args: {} }, "<A-?>": { native: "help.whichkey", args: {} }, g: { children: { c: { native: "tab.next", args: {} }, d: { native: "later.command", args: {} } } } }, line_keys: ["a"] };
   const checked = validate_scope_tree(tree);
   assert.deepEqual(checked.ok && checked.value, { children: { a: "forward", "<A-?>": { native: "help.whichkey", args: {} }, g: { children: { c: { native: "tab.next", args: {} } } } }, line_keys: ["a"] });
-  assert.equal(validate_scope_tree({ children: { b: { native: "tab.next", args: { extra: 1 }, count_rule: { param: "evil" } } } }).ok, false, "a known command with a bad rule still fails the tree");
+  for (const bad of [{ native: "tab.next", args: { extra: 1 }, count_rule: { param: "evil" } }, { native: "tab.next", args: {}, count_rule: "twice" }, { native: "scroll.lines", args: { count: "x" } }, { native: "scroll.lines", args: [] }, { native: "scroll.lines" }]) {
+    assert.deepEqual(validate_scope_tree({ children: { a: "forward", b: bad } }), { ok: true, value: { children: { a: "forward" } } }, `${JSON.stringify(bad)} drops its leaf alone`);
+  }
   const state = validate_module_state({ v: 1, enabled: true, keys: [], tabs: {}, tree });
   assert.ok(state.ok && state.value.tree?.children.b === undefined);
 });

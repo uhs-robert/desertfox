@@ -29,6 +29,12 @@ export async function run_cases(context) {
 
   await setup("turn the module on", () => steps.turn_on_module());
 
+  // Every part has started by the time DesertFox matches the hello: the loader runs every file in one task, and each start rewrites the hello at once.
+  await run_case("the hello DesertFox matched says level 1 and lists no part as off", async () => {
+    const hello = await session_value("desertfox_browser_module_hello");
+    expect(hello?.level === 1 && hello.off === undefined, `the hello says ${JSON.stringify({ level: hello?.level, off: hello?.off })}`);
+  });
+
   await run_case("with the pref off or unset the module takes nothing, and turning it on again takes J at once", async () => {
     await on_support("bm_pref");
     await set_pref(false);

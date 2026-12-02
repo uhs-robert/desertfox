@@ -256,28 +256,29 @@ export const DEVTOOLS_VISUAL_KEYS: DevtoolsVisualRow[] = [
 const is_devtools_key = (key: unknown): key is string => typeof key === "string" && [...key].length === 1 && !/[\s\p{Cc}\p{Cf}]/u.test(key);
 
 // A table that is not a list, is empty or too long, repeats a key or holds a row of the wrong shape fails whole. A row's unknown fields are ignored.
+// A row whose action is text this version does not know is dropped alone (`devtools_rows_of`), so a newer extension's action costs the other rows nothing. A table of only such rows reads as empty.
 function devtools_keys_problem(value: unknown): string | undefined {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_DEVTOOLS_KEY_ROWS) return `must be a list of 1 to ${MAX_DEVTOOLS_KEY_ROWS} rows`;
   const seen = new Set<string>();
   for (const row of value) {
-    if (!is_record(row) || !is_devtools_key(row.key) || !(DEVTOOLS_ACTIONS as readonly unknown[]).includes(row.action) || seen.has(row.key)) return "rows need one-character keys, each once, and an action from the list";
+    if (!is_record(row) || !is_devtools_key(row.key) || typeof row.action !== "string" || seen.has(row.key)) return "rows need one-character keys, each once, and an action";
     seen.add(row.key);
   }
   return undefined;
 }
-const devtools_rows_of = (value: unknown): DevtoolsKeyRow[] => (value as Record<string, unknown>[]).map((row) => ({ key: row.key as string, action: row.action as DevtoolsAction }));
+const devtools_rows_of = (value: unknown): DevtoolsKeyRow[] => (value as Record<string, unknown>[]).filter((row) => (DEVTOOLS_ACTIONS as readonly unknown[]).includes(row.action)).map((row) => ({ key: row.key as string, action: row.action as DevtoolsAction }));
 
 // The same rule for the visual table, with its own ops and cap.
 function devtools_visual_keys_problem(value: unknown): string | undefined {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_DEVTOOLS_VISUAL_ROWS) return `must be a list of 1 to ${MAX_DEVTOOLS_VISUAL_ROWS} rows`;
   const seen = new Set<string>();
   for (const row of value) {
-    if (!is_record(row) || !is_devtools_key(row.key) || !(DEVTOOLS_VISUAL_OPS as readonly unknown[]).includes(row.op) || seen.has(row.key)) return "rows need one-character keys, each once, and an op from the list";
+    if (!is_record(row) || !is_devtools_key(row.key) || typeof row.op !== "string" || seen.has(row.key)) return "rows need one-character keys, each once, and an op";
     seen.add(row.key);
   }
   return undefined;
 }
-const devtools_visual_rows_of = (value: unknown): DevtoolsVisualRow[] => (value as Record<string, unknown>[]).map((row) => ({ key: row.key as string, op: row.op as DevtoolsVisualOp }));
+const devtools_visual_rows_of = (value: unknown): DevtoolsVisualRow[] => (value as Record<string, unknown>[]).filter((row) => (DEVTOOLS_VISUAL_OPS as readonly unknown[]).includes(row.op)).map((row) => ({ key: row.key as string, op: row.op as DevtoolsVisualOp }));
 
 // The command that shows the which-key root list. Its leaf goes only to a module whose hello says `which_key_root`.
 export const ROOT_LIST_COMMAND_ID = "help.whichkey";
@@ -729,7 +730,20 @@ function check_key_row(row: unknown): Checked<KeyRow> {
   return { ok: true, value: { key: row.key, id: row.id, args: args.value } };
 }
 
-// The capture child of a branch (`ANY_KEY` in prefix_tree.ts) has the empty token.
+// Whether the module runs this native leaf under `token`: a command it knows, with args, a capture and a count rule that fit. The capture child of a branch (`ANY_KEY` in prefix_tree.ts) has the empty token.
+function runs_leaf(token: string, leaf: Record<string, unknown>): boolean {
+  if (!is_module_command_id(leaf.native)) return false;
+  const captured = leaf.capture === undefined ? undefined : CAPTURE_NATIVES[leaf.native];
+  if (leaf.capture !== undefined && (captured === undefined || captured.param !== leaf.capture || token !== "")) return false;
+  // The captured arg is the module's to fill, so a leaf that carries it as well is dropped.
+  if (captured !== undefined && is_record(leaf.args) && Object.hasOwn(leaf.args, captured.param)) return false;
+  const checked_args = captured === undefined ? leaf.args : is_record(leaf.args) ? { ...leaf.args, [captured.param]: captured.sample } : leaf.args;
+  if (!check_module_args(leaf.native, checked_args).ok) return false;
+  const rule = leaf.count_rule;
+  return rule === undefined || rule === "repeat" || (is_record(rule) && typeof rule.param === "string" && Object.hasOwn(MODULE_COMMAND_ARGS[leaf.native], rule.param));
+}
+
+// The shape of the tree. A native leaf needs only the name of its command here: `kept_tree` drops a leaf the module does not run, so one bad row costs its own key only.
 function tree_problem(node: unknown, depth: number): string | undefined {
   if (!is_record(node) || !is_record(node.children)) return "a tree branch needs its children";
   if (depth >= MAX_SEQUENCE_KEYS) return "the tree is too deep";
@@ -737,16 +751,7 @@ function tree_problem(node: unknown, depth: number): string | undefined {
     if (token !== "" && !is_key_token(token)) return "a tree key is not a key token";
     if (child === "forward") continue;
     if (is_record(child) && "native" in child) {
-      // A command this module does not know (a newer extension's) is dropped by `kept_tree`, and the rest of the tree stays.
-      if (typeof child.native === "string" && !is_module_command_id(child.native)) continue;
-      const captured = child.capture === undefined ? undefined : CAPTURE_NATIVES[child.native as string];
-      if (child.capture !== undefined && (captured === undefined || captured.param !== child.capture || token !== "")) return "a native leaf has a bad capture";
-      // The captured arg is the module's to fill, so a leaf that carries it as well is refused.
-      if (captured !== undefined && is_record(child.args) && Object.hasOwn(child.args, captured.param)) return "a native leaf has a bad capture";
-      const checked_args = captured === undefined ? child.args : is_record(child.args) ? { ...child.args, [captured.param]: captured.sample } : child.args;
-      if (!is_module_command_id(child.native) || !check_module_args(child.native, checked_args).ok) return "a native leaf names a command the module does not run";
-      const rule = child.count_rule;
-      if (rule !== undefined && rule !== "repeat" && !(is_record(rule) && typeof rule.param === "string" && Object.hasOwn(MODULE_COMMAND_ARGS[child.native], rule.param))) return "a native leaf has a bad count rule";
+      if (typeof child.native !== "string") return "a native leaf names no command";
       continue;
     }
     const problem = tree_problem(child, depth + 1);
@@ -755,21 +760,22 @@ function tree_problem(node: unknown, depth: number): string | undefined {
   return undefined;
 }
 
-// The tree without the native leaves of commands this module does not know, so a command added later takes no key away from an older module.
+// The tree without the native leaves the module does not run: a command it does not know (a newer extension's), or args, a capture or a count rule that do not fit.
 function kept_tree(node: ScopeTree): ScopeTree {
   const children = Object.fromEntries(Object.entries(node.children).flatMap(([token, child]): [string, ScopeNode][] => {
     if (typeof child === "string") return [[token, child]];
-    if ("native" in child) return is_module_command_id(child.native) ? [[token, child]] : [];
+    if ("native" in child) return runs_leaf(token, child) ? [[token, child]] : [];
     return [[token, kept_tree(child)]];
   }));
   return { ...node, children };
 }
 
+// A list of key paths that is not a list fails the tree. A path in it that is no key path is dropped alone.
 function key_paths_problem(paths: unknown, name: string): string | undefined {
-  if (paths === undefined) return undefined;
-  const fits = (path: unknown) => typeof path === "string" && path.split(" ").length <= MAX_SEQUENCE_KEYS && path.split(" ").every(is_key_token);
-  return Array.isArray(paths) && paths.every(fits) ? undefined : `the ${name} keys are not key paths`;
+  return paths === undefined || Array.isArray(paths) ? undefined : `the ${name} keys are not key paths`;
 }
+const is_key_path = (path: unknown): path is string => typeof path === "string" && path.split(" ").length <= MAX_SEQUENCE_KEYS && path.split(" ").every(is_key_token);
+const kept_paths = (paths: unknown[] | undefined): string[] | undefined => paths?.filter(is_key_path);
 
 export function validate_scope_tree(value: unknown): Checked<ScopeTree> {
   const size = json_bytes(value);
@@ -778,8 +784,9 @@ export function validate_scope_tree(value: unknown): Checked<ScopeTree> {
   const root = value as { line_keys?: unknown; hint_keys?: unknown; find_keys?: unknown };
   const problem = tree_problem(value, 0) ?? key_paths_problem(root.line_keys, "line") ?? key_paths_problem(root.hint_keys, "hint") ?? key_paths_problem(root.find_keys, "find");
   if (problem !== undefined) return bad(problem);
-  const { register_keys, records_keys, records_private_keys, ...rest } = kept_tree(value as ScopeTree);
-  return { ok: true, value: { ...rest, ...(register_keys === true && { register_keys }), ...(records_keys === true && { records_keys }), ...(records_private_keys === true && { records_private_keys }) } };
+  const { register_keys, records_keys, records_private_keys, line_keys, hint_keys, find_keys, ...rest } = kept_tree(value as ScopeTree);
+  const paths = { line_keys: kept_paths(line_keys), hint_keys: kept_paths(hint_keys), find_keys: kept_paths(find_keys) };
+  return { ok: true, value: { ...rest, ...(paths.line_keys && { line_keys: paths.line_keys }), ...(paths.hint_keys && { hint_keys: paths.hint_keys }), ...(paths.find_keys && { find_keys: paths.find_keys }), ...(register_keys === true && { register_keys }), ...(records_keys === true && { records_keys }), ...(records_private_keys === true && { records_private_keys }) } };
 }
 
 const is_color = (value: unknown): value is string => typeof value === "string" && /^#[0-9a-fA-F]{3,8}$/.test(value);
@@ -852,7 +859,7 @@ export function sidebar_groups_of(value: unknown): string[] | undefined {
 }
 
 export function focus_keys_of(value: unknown): string[] | undefined {
-  if (!Array.isArray(value) || value.length > MAX_FOCUS_KEYS || key_paths_problem(value, "focus") !== undefined) return undefined;
+  if (!Array.isArray(value) || value.length > MAX_FOCUS_KEYS || !value.every(is_key_path)) return undefined;
   return [...(value as string[])];
 }
 
@@ -1153,7 +1160,7 @@ export function validate_module_state(value: unknown): Checked<ModuleState> {
   // The theme is optional and a bad one is left out, as the bar fields are.
   const bar_theme = bar_theme_of(value.bar_theme);
   const bar = bar_config_of(value.bar);
-  // A bad tree fails the state, as a bad key row does: the module must not take keys from half a tree.
+  // A tree of the wrong shape fails the state, as a bad key row does: the module must not take keys from half a tree. A leaf or a path it does not run is dropped alone (`kept_tree`).
   const tree = value.tree === undefined ? undefined : validate_scope_tree(value.tree);
   if (tree && !tree.ok) return tree;
   const address_trees = address_trees_of(value.address_trees);

@@ -93,16 +93,14 @@
   var is_notice_id = (value) => MODULE_NOTICE_IDS.includes(value);
   var MAX_NOTICE_COUNT = 1e6;
   var MAX_NOTICE_COUNTS = 6;
-  var DEVTOOLS_ACTIONS = ["tree.down", "tree.up", "tree.collapse", "tree.expand", "hints.start", "visual.start", "search.focus", "search.next", "search.prev", "tool.prefix", "tab.next", "tab.prev", "cmdline.open"];
   var MAX_DEVTOOLS_KEY_ROWS = 16;
-  var DEVTOOLS_VISUAL_OPS = ["char.back", "char.forward", "line.down", "line.up", "word.forward", "word.back", "line.start", "line.end", "copy"];
   var MAX_DEVTOOLS_VISUAL_ROWS = 16;
   var is_devtools_key = (key) => typeof key === "string" && [...key].length === 1 && !/[\s\p{Cc}\p{Cf}]/u.test(key);
   function devtools_keys_problem(value) {
     if (!Array.isArray(value) || value.length === 0 || value.length > MAX_DEVTOOLS_KEY_ROWS) return `must be a list of 1 to ${MAX_DEVTOOLS_KEY_ROWS} rows`;
     const seen = /* @__PURE__ */ new Set();
     for (const row of value) {
-      if (!is_record(row) || !is_devtools_key(row.key) || !DEVTOOLS_ACTIONS.includes(row.action) || seen.has(row.key)) return "rows need one-character keys, each once, and an action from the list";
+      if (!is_record(row) || !is_devtools_key(row.key) || typeof row.action !== "string" || seen.has(row.key)) return "rows need one-character keys, each once, and an action";
       seen.add(row.key);
     }
     return void 0;
@@ -111,7 +109,7 @@
     if (!Array.isArray(value) || value.length === 0 || value.length > MAX_DEVTOOLS_VISUAL_ROWS) return `must be a list of 1 to ${MAX_DEVTOOLS_VISUAL_ROWS} rows`;
     const seen = /* @__PURE__ */ new Set();
     for (const row of value) {
-      if (!is_record(row) || !is_devtools_key(row.key) || !DEVTOOLS_VISUAL_OPS.includes(row.op) || seen.has(row.key)) return "rows need one-character keys, each once, and an op from the list";
+      if (!is_record(row) || !is_devtools_key(row.key) || typeof row.op !== "string" || seen.has(row.key)) return "rows need one-character keys, each once, and an op";
       seen.add(row.key);
     }
     return void 0;
@@ -229,6 +227,16 @@
     }
     return { ok: true, value: picked };
   }
+  function runs_leaf(token, leaf) {
+    if (!is_module_command_id(leaf.native)) return false;
+    const captured = leaf.capture === void 0 ? void 0 : CAPTURE_NATIVES[leaf.native];
+    if (leaf.capture !== void 0 && (captured === void 0 || captured.param !== leaf.capture || token !== "")) return false;
+    if (captured !== void 0 && is_record(leaf.args) && Object.hasOwn(leaf.args, captured.param)) return false;
+    const checked_args = captured === void 0 ? leaf.args : is_record(leaf.args) ? { ...leaf.args, [captured.param]: captured.sample } : leaf.args;
+    if (!check_module_args(leaf.native, checked_args).ok) return false;
+    const rule = leaf.count_rule;
+    return rule === void 0 || rule === "repeat" || is_record(rule) && typeof rule.param === "string" && Object.hasOwn(MODULE_COMMAND_ARGS[leaf.native], rule.param);
+  }
   function tree_problem(node, depth) {
     if (!is_record(node) || !is_record(node.children)) return "a tree branch needs its children";
     if (depth >= MAX_SEQUENCE_KEYS) return "the tree is too deep";
@@ -236,14 +244,7 @@
       if (token !== "" && !is_key_token(token)) return "a tree key is not a key token";
       if (child === "forward") continue;
       if (is_record(child) && "native" in child) {
-        if (typeof child.native === "string" && !is_module_command_id(child.native)) continue;
-        const captured = child.capture === void 0 ? void 0 : CAPTURE_NATIVES[child.native];
-        if (child.capture !== void 0 && (captured === void 0 || captured.param !== child.capture || token !== "")) return "a native leaf has a bad capture";
-        if (captured !== void 0 && is_record(child.args) && Object.hasOwn(child.args, captured.param)) return "a native leaf has a bad capture";
-        const checked_args = captured === void 0 ? child.args : is_record(child.args) ? { ...child.args, [captured.param]: captured.sample } : child.args;
-        if (!is_module_command_id(child.native) || !check_module_args(child.native, checked_args).ok) return "a native leaf names a command the module does not run";
-        const rule = child.count_rule;
-        if (rule !== void 0 && rule !== "repeat" && !(is_record(rule) && typeof rule.param === "string" && Object.hasOwn(MODULE_COMMAND_ARGS[child.native], rule.param))) return "a native leaf has a bad count rule";
+        if (typeof child.native !== "string") return "a native leaf names no command";
         continue;
       }
       const problem = tree_problem(child, depth + 1);
@@ -254,16 +255,16 @@
   function kept_tree(node) {
     const children = Object.fromEntries(Object.entries(node.children).flatMap(([token, child]) => {
       if (typeof child === "string") return [[token, child]];
-      if ("native" in child) return is_module_command_id(child.native) ? [[token, child]] : [];
+      if ("native" in child) return runs_leaf(token, child) ? [[token, child]] : [];
       return [[token, kept_tree(child)]];
     }));
     return { ...node, children };
   }
   function key_paths_problem(paths, name) {
-    if (paths === void 0) return void 0;
-    const fits = (path) => typeof path === "string" && path.split(" ").length <= MAX_SEQUENCE_KEYS && path.split(" ").every(is_key_token);
-    return Array.isArray(paths) && paths.every(fits) ? void 0 : `the ${name} keys are not key paths`;
+    return paths === void 0 || Array.isArray(paths) ? void 0 : `the ${name} keys are not key paths`;
   }
+  var is_key_path = (path) => typeof path === "string" && path.split(" ").length <= MAX_SEQUENCE_KEYS && path.split(" ").every(is_key_token);
+  var kept_paths = (paths) => paths?.filter(is_key_path);
   function validate_scope_tree(value) {
     const size = json_bytes(value);
     if (size === void 0) return bad("the tree is not plain data");
@@ -271,8 +272,9 @@
     const root = value;
     const problem = tree_problem(value, 0) ?? key_paths_problem(root.line_keys, "line") ?? key_paths_problem(root.hint_keys, "hint") ?? key_paths_problem(root.find_keys, "find");
     if (problem !== void 0) return bad(problem);
-    const { register_keys, records_keys, records_private_keys, ...rest } = kept_tree(value);
-    return { ok: true, value: { ...rest, ...register_keys === true && { register_keys }, ...records_keys === true && { records_keys }, ...records_private_keys === true && { records_private_keys } } };
+    const { register_keys, records_keys, records_private_keys, line_keys, hint_keys, find_keys, ...rest } = kept_tree(value);
+    const paths = { line_keys: kept_paths(line_keys), hint_keys: kept_paths(hint_keys), find_keys: kept_paths(find_keys) };
+    return { ok: true, value: { ...rest, ...paths.line_keys && { line_keys: paths.line_keys }, ...paths.hint_keys && { hint_keys: paths.hint_keys }, ...paths.find_keys && { find_keys: paths.find_keys }, ...register_keys === true && { register_keys }, ...records_keys === true && { records_keys }, ...records_private_keys === true && { records_private_keys } } };
   }
   var MAX_KIND_BYTES = 64 * 1024;
   function json_bytes(value) {
