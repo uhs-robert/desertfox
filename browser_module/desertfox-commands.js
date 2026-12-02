@@ -256,7 +256,9 @@
     const children = Object.fromEntries(Object.entries(node.children).flatMap(([token, child]) => {
       if (typeof child === "string") return [[token, child]];
       if ("native" in child) return runs_leaf(token, child) ? [[token, child]] : [];
-      return [[token, kept_tree(child)]];
+      const kept = kept_tree(child);
+      const emptied = Object.keys(kept.children).length === 0 && Object.keys(child.children).length > 0;
+      return emptied ? [] : [[token, kept]];
     }));
     return { ...node, children };
   }

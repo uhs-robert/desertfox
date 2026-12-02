@@ -761,11 +761,14 @@ function tree_problem(node: unknown, depth: number): string | undefined {
 }
 
 // The tree without the native leaves the module does not run: a command it does not know (a newer extension's), or args, a capture or a count rule that do not fit.
+// A branch that only such leaves filled goes too, as in the core's `tree_without`: an empty prefix would hold its key from the page and run nothing.
 function kept_tree(node: ScopeTree): ScopeTree {
   const children = Object.fromEntries(Object.entries(node.children).flatMap(([token, child]): [string, ScopeNode][] => {
     if (typeof child === "string") return [[token, child]];
     if ("native" in child) return runs_leaf(token, child) ? [[token, child]] : [];
-    return [[token, kept_tree(child)]];
+    const kept = kept_tree(child);
+    const emptied = Object.keys(kept.children).length === 0 && Object.keys(child.children).length > 0;
+    return emptied ? [] : [[token, kept]];
   }));
   return { ...node, children };
 }
