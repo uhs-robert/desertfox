@@ -52,6 +52,7 @@
     const MIN_TEXT_CONTRAST = 4.5;
     const BAR_ROLES = ["bg_core", "mode_normal", "mode_insert", "mode_ignore", "mode_caret", "mode_visual", "mode_item", "mode_media", "mode_command", "error", "warn", "info", "ok"];
     const TOAST_KINDS = ["error", "warning", "info", "success"];
+    const MAX_STATE_SURFACES = 32;
     // The label of each mode, as src/shared/ui/mode_label.ts has it. Hint and command line mode get a label here because the bar overlaps nothing.
     const MODE_LABELS = { normal: "NORMAL", insert: "INSERT", ignore: "IGNORE", caret: "CARET", visual: "VISUAL", visual_line: "V-LINE", media: "MEDIA", grab: "GRAB", item: "ITEM", item_visual: "VISUAL", hint: "HINT", cmdline: "COMMAND" };
     const MODE_ROLES = { normal: "normal", insert: "insert", ignore: "ignore", caret: "caret", visual: "visual", visual_line: "visual", media: "media", grab: "normal", item: "item", item_visual: "item", hint: "normal", cmdline: "command", pass: "ignore", site: "visual" };
@@ -180,6 +181,7 @@
         // On unless the extension says false, so an extension that sends no field gets the edge.
         focus_edge: raw.bar.focus_edge !== false,
         tabs: is_record(raw.tabs) ? raw.tabs : {},
+        surfaces: is_record(raw.surfaces) && Object.keys(raw.surfaces).length <= MAX_STATE_SURFACES ? raw.surfaces : {},
         theme: is_record(raw.bar_theme) ? raw.bar_theme : undefined,
       };
     }
@@ -633,6 +635,13 @@
       view.count = count_of(held.count);
     }
 
+    // The entry of the sidebar panel of another add-on that holds the focus, which the extension keeps by the panel's `browserId`. The focused element is that panel's own <browser>, with no walk through frames. Undefined for any other focus.
+    function focused_panel_entry(view_state) {
+      const focused = doc.commandDispatcher?.focusedElement;
+      const id = focused?.localName === "browser" && Number.isSafeInteger(focused.browserId) ? String(focused.browserId) : undefined;
+      return id !== undefined && Object.hasOwn(view_state.surfaces, id) && is_record(view_state.surfaces[id]) ? view_state.surfaces[id] : undefined;
+    }
+
     function facts_of(view_state) {
       const tab = win.gBrowser.selectedTab;
       const browser = win.gBrowser.selectedBrowser;
@@ -641,15 +650,10 @@
       const scroll = scrolls.get(browser);
       const now = Date.now();
       const view = tab_view(record, now);
-      add_module_pending(view);
-      // An older core has no module_once.
-      if (typeof core().module_once === "function" && core().module_once(win) === true) view.once = true;
-      // The module's own mode wins over the field inference: INSERT from `i` stays with no field, and IGNORE shows at all.
-      const held = module_mode_of(browser, record);
-      if (view.mode === "normal" && page_hints_shown()) view.mode = "hint";
-      else if (view.mode === "normal" && (held === "insert" || held === "ignore" || held === "media" || held === "grab")) view.mode = held;
-      else if (view.mode === "normal" && field_has_focus(browser, record)) view.mode = "insert";
-      if (held === "pass") view.pass = true;
+      const panel = focused_panel_entry(view_state);
+      // A panel shows its own mode and keys. It has no site label, and the recording and the message slot stay the tab's.
+      if (panel) Object.assign(view, tab_view(panel, now), { site: "", recording: view.recording, toast: view.toast });
+      else add_tab_modes(view, browser, record);
       return {
         enabled: view_state.enabled,
         mode_style: view_state.mode_style,
@@ -661,6 +665,18 @@
         spec: browser.currentURI?.spec,
         private: is_private(),
       };
+    }
+
+    function add_tab_modes(view, browser, record) {
+      add_module_pending(view);
+      // An older core has no module_once.
+      if (typeof core().module_once === "function" && core().module_once(win) === true) view.once = true;
+      // The module's own mode wins over the field inference: INSERT from `i` stays with no field, and IGNORE shows at all.
+      const held = module_mode_of(browser, record);
+      if (view.mode === "normal" && page_hints_shown()) view.mode = "hint";
+      else if (view.mode === "normal" && (held === "insert" || held === "ignore" || held === "media" || held === "grab")) view.mode = held;
+      else if (view.mode === "normal" && field_has_focus(browser, record)) view.mode = "insert";
+      if (held === "pass") view.pass = true;
     }
 
     function apply_theme(theme) {

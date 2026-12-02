@@ -50,6 +50,8 @@ function setup(options: { on?: boolean; tabs?: browser.tabs.Tab[]; parts?: Parti
   let module: ReturnType<typeof create_browser_module>;
   let clock = 0;
 
+  // The surfaces whose end the module state hears, so their entries go with their rows.
+  const ended: (number[] | undefined)[] = [];
   const rpc = create_browser_module_rpc({
     session: session as never,
     is_on: async () => config.on,
@@ -63,6 +65,7 @@ function setup(options: { on?: boolean; tabs?: browser.tabs.Tab[]; parts?: Parti
     get_tab: async (tab_id) => (await config.before_get_tab?.(), config.tabs.find((tab) => tab.id === tab_id)),
     dispatch: dispatch(handlers, () => false),
     read_part: Object.fromEntries(SNAPSHOT_PART_NAMES.map((part) => [part, async () => config.parts[part]])) as never,
+    surfaces_ended: (surfaces) => void ended.push(surfaces),
   });
   module = create_browser_module({
     session: session as never,
@@ -95,7 +98,7 @@ function setup(options: { on?: boolean; tabs?: browser.tabs.Tab[]; parts?: Parti
   const pushes = () => outbox().filter((message) => message.kind === "page_push") as { id: string; args: { tab_id: number; message: string } }[];
   // The module's reply to a push, written into chrome's list.
   const answer_push = (id: string, reply: Record<string, unknown>) => from_module([{ v: V, reply_to: id, ok: true, ...reply }]);
-  return { data, config, rpc, forgotten, module, seen, answers, from_module, settle, outbox, page_replies, base_replies, pushes, answer_push, written: () => written };
+  return { data, config, rpc, forgotten, module, seen, answers, from_module, settle, outbox, page_replies, base_replies, pushes, answer_push, written: () => written, ended };
 }
 
 let ids = 0;
@@ -1077,7 +1080,7 @@ test("the 33rd surface takes the place of one with no live document, and never o
 
 test("a type a surface may not use reaches no handler: it answers nothing, or a refusal in the shape its sender reads", async () => {
   const { from_module, seen, last_answer } = surface_setup();
-  for (const type of ["record_step", "mode_changed", "hint_frames_start", "open_cmdline"]) {
+  for (const type of ["record_step", "list_keys", "hint_frames_start", "open_cmdline"]) {
     await from_module([surface_call({ type })]);
     assert.deepEqual(last_answer(), {}, type);
   }
@@ -1101,4 +1104,22 @@ test("the config snapshot names the kinds that are on and no other part does, an
   for (const part of SNAPSHOT_PART_NAMES) assert.deepEqual((on.data.get(SNAPSHOT_PARTS[part].key) as { surfaces?: unknown }).surfaces, part === "config" ? ["sidebar", "popup"] : undefined, part);
   // A reader that knows no `surfaces` keeps the value.
   assert.deepEqual(validate_snapshot("config", on.data.get(SNAPSHOT_PARTS.config.key)), { ok: true, value: { v: V, value: { settings: {} } } });
+});
+
+test("the end of a panel's page code, of its window and of the settings tells the state to drop the panel's entry, and a late word about a replaced document does not", async () => {
+  const { from_module, rpc, ended, config, settle } = surface_setup();
+  await from_module([surface_call(READ)]);
+  await from_module([surface_gone(42, 4)]);
+  assert.deepEqual(ended, [], "the document that left before is no live one");
+  await from_module([surface_gone(42, 5)]);
+  assert.deepEqual(ended, [[42]]);
+  await from_module([surface_call(READ, { surface: 43, document_id: 6 })]);
+  await rpc.window_removed(99);
+  await rpc.window_removed(3);
+  assert.deepEqual(ended.slice(1), [[42, 43]], "only a window that held panels, each row of it");
+  config.addons_on = false;
+  await rpc.sync();
+  await settle();
+  assert.deepEqual(ended.at(-1), undefined);
+  assert.equal(ended.length, 3);
 });

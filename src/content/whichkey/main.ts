@@ -2,6 +2,7 @@
 
 import type { BundleHostApi } from "../bundle_host.ts";
 import type { ListKeys, ReadRepeatPreview, WhichKeyPanel } from "../../shared/messages/content.ts";
+import type { Mode } from "../../shared/command.ts";
 import { MEDIA_PANEL_HANDLER } from "../../shared/bundles.ts";
 import { media_panel_admitted } from "./media_panel.ts";
 import { create_relayed_panel } from "./relayed_panel.ts";
@@ -55,21 +56,29 @@ const follow_prefix = create_which_key_timer(
   () => skip,
 );
 
+// The list of the keys with nothing typed. In another add-on's panel the module draws it over the page, so the add-on can read none of it. The background answers that ask nothing. `refused_as` keeps a refused send quiet as `best_effort` would, and the bundle already holds it, so it costs no bytes near the size guard.
+const show_root = (mode: Mode) => {
+  if (!browser.runtime.in_panel) return void session.show_manual_(mode).catch(warn_and_go("whichkey.root"));
+  page.desertfox_host.root_listed_ = true;
+  void refused_as(browser.runtime.sendMessage({ type: "relay", to: "top", id: "help.whichkey", args: {} }), undefined);
+};
+
 // A second run would register a second copy of the handler.
 if (!page.desertfox_whichkey_ready) {
   page.desertfox_whichkey_ready = true;
   page.desertfox_host.register_handler_("whichkey", (args) => {
     ({ delay_ms, skip, bar_on = false } = args);
-    follow_prefix(args.prefix, args.at_once);
+    // A panel's typed keys reach the module's list through the panel's bar report.
+    if (!browser.runtime.in_panel) follow_prefix(args.prefix, args.at_once);
     // A prefix with no keys is the root, which the one-shot normal prefix shows at once. The timer lists only typed keys.
-    if (delay_ms && args.prefix?.typed_.length === 0) void session.show_manual_(args.prefix.mode).catch(warn_and_go("whichkey.root"));
+    if (delay_ms && args.prefix?.typed_.length === 0) show_root(args.prefix.mode);
   });
   // Not commands: only the background relays them, from a subframe's bundle.
   page.desertfox_host.register_handler_("whichkey.draw", relayed.draw_);
   page.desertfox_host.register_handler_("whichkey.erase", relayed.erase_);
   // A subframe that navigates or goes away mid-prefix takes its panel in the top frame with it. In the top frame it hides its own panel, which goes with the page anyway.
   window.addEventListener("pagehide", erase);
-  page.desertfox_host.register_handler_("help.whichkey", () => void session.show_manual_(page.desertfox_host.get_mode()).catch(warn_and_go("whichkey.show_manual")));
+  page.desertfox_host.register_handler_("help.whichkey", () => show_root(page.desertfox_host.get_mode()));
   // Not a command: only the background asks for it, so there is no argument to check.
   page.desertfox_host.register_handler_(MEDIA_PANEL_HANDLER, () => {
     const mode = page.desertfox_host.get_mode();

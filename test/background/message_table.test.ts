@@ -184,7 +184,8 @@ test("a message no handler owns gets no answer, as before", () => {
 });
 
 // Where each frame or tab handler needs its sender, and nothing else needs one at the table. From the chain the tables replaced.
-const FRAME_TYPES = ["mode_changed", "bar_state", "media_pin", "editor_open", "hint_frames_start", "hint_frames_report", "hint_frames_typed", "hint_frames_pick", "hint_frames_end", "hint_frames_unhover"];
+// `mode_changed` and `bar_state` take any sender, since a panel of another add-on sends them too, and keep the frame guard for a tab's.
+const FRAME_TYPES = ["media_pin", "editor_open", "hint_frames_start", "hint_frames_report", "hint_frames_typed", "hint_frames_pick", "hint_frames_end", "hint_frames_unhover"];
 const TAB_TYPES = ["leave_tab_insert", "frame_cue"];
 
 test("the guard of each content type is the one the chain had", () => {

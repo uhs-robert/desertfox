@@ -234,6 +234,7 @@
     function forget(browser_id) {
       attached.delete(browser_id);
       end_pushes(browser_id);
+      drop_panel_keys(browser_id);
     }
 
     // The extension ends the tab's lock only on this word, because a tab's load events also fire for a document that stays (a PDF reports two).
@@ -502,6 +503,51 @@
       ask_all(extension);
     });
 
+    // ---- A panel draws no list of keys and no badge. Its page code reports its mode and half-typed keys to the extension, which keeps them in the state by the panel's `browserId` (`surfaces`). The which-key feature lists the keys over the page from what is set here, as for the sidebar's own keys, and the status bar reads the mode itself.
+    // The state is foreign input: only the entry of a panel attached here is read, and of it only the keys, which the core checks again, and the count of asks for the root list.
+    const STATE_KEY = "desertfox_browser_module_state";
+    // Copy of MAX_STATE_SURFACES in src/shared/browser_module_protocol.ts. test/browser_module/locked_pages.test.ts keeps it equal.
+    const MAX_STATE_SURFACES = 32;
+    const PANEL_KEYS_SOURCE = "surface";
+    const PANEL_ROOT_LIST = "keymap:surface";
+    // Per attached panel: its window, the keys set there as JSON, the asks for the root list seen so far, and whether its root list may still show.
+    const panel_keys = new Map();
+    function show_panel_keys(state) {
+      const extension = desertfox();
+      const surfaces = is_record(state) && state.v === PROTOCOL_VERSION && is_record(state.surfaces) && Object.keys(state.surfaces).length <= MAX_STATE_SURFACES ? state.surfaces : {};
+      for (const [browser_id, attach] of [...attached]) {
+        if (attach.extension !== extension) continue;
+        const browser = panel_element(browser_id);
+        const win = browser && window_of(browser);
+        if (!win) continue;
+        const entry = Object.hasOwn(surfaces, browser_id) && is_record(surfaces[browser_id]) ? surfaces[browser_id] : {};
+        // The `surface` set holds normal keys, so a panel in caret or visual mode lists none. The one-shot normal prefix reads normal keys in any mode.
+        const reads_normal_keys = entry.mode === "normal" || entry.once === true;
+        const keys = reads_normal_keys && Array.isArray(entry.pending) && entry.pending.length > 0 ? entry.pending : undefined;
+        const list = Number.isSafeInteger(entry.list) && entry.list > 0 ? entry.list : 0;
+        // Asks counted before chrome first sees the panel (a module restart, an older document under the same id) are no new ask.
+        const shown = panel_keys.get(browser_id) ?? { win, keys: "null", list, root: false };
+        const now = { win, keys: JSON.stringify(keys ?? null), list: Math.max(list, shown.list), root: shown.root };
+        panel_keys.set(browser_id, now);
+        // Only a change is set, since setting keys resets the window's walk, and the next key the core sees drops them.
+        if (now.keys !== shown.keys && !core.set_pending_keys(win, PANEL_KEYS_SOURCE, keys)) now.keys = "null";
+        if (reads_normal_keys && list > shown.list && core.show_root_list(win, PANEL_ROOT_LIST)) now.root = true;
+      }
+    }
+    // The panel's end takes its keys and its root list off the page. The core clears only keys of this source.
+    function drop_panel_keys(browser_id) {
+      const shown = panel_keys.get(browser_id);
+      if (!shown) return;
+      panel_keys.delete(browser_id);
+      core.set_pending_keys(shown.win, PANEL_KEYS_SOURCE, undefined);
+      if (shown.root) core.hide_root_list(shown.win);
+    }
+    // The core says each key it sees and each reset. The next key closes the root list, so a later end must not hide a list another feature opened.
+    const stop_watching_keys = core.watch_pending((win) => {
+      for (const shown of panel_keys.values()) if (win === undefined || shown.win === win) shown.root = false;
+    });
+    core.watch_session([STATE_KEY], (_key, value) => show_panel_keys(value));
+
     const on_pref_change = () => (module_on() ? ask_all(desertfox()) : detach_all());
     Services.prefs.addObserver(ENABLED_PREF, on_pref_change);
 
@@ -514,6 +560,7 @@
       Services.obs.removeObserver(context_observer, "browsing-context-discarded");
       for (const win of [...focus_turns.keys()]) end_focus_turn(win);
       detach_all();
+      stop_watching_keys();
     });
 
     if (typeof core.share_locked_page_rule === "function") core.share_locked_page_rule({ hint_notice: hint_notice_of, leave_panel: end_focus_turn });

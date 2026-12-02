@@ -8,6 +8,8 @@ import type { CompiledKeymap, TreeBranch, TreeLeaf, TreeNode } from "../shared/p
 import type { CommandMeta, Mode } from "../shared/command.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import { panel_after_prefix } from "./list_keys.ts";
+import { ADDON_PANEL_KEYS, only_own_keys } from "../shared/key_sets.ts";
+import type { OwnKeys } from "../shared/key_sets.ts";
 import type { WhichKeyPanel } from "../shared/messages/content.ts";
 import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
 import type { DevtoolsAction, DevtoolsKeyRow, WhichKeyRootMode, ItemKeys, ItemKeyMode, GrabKeyRow, AddressTree, BarConfig, ModuleNoticeId, CaretKeyMode, CaretKeyOp, CaretKeyRow, CaretKeys, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, HintModeKeyRow, KeyRow, KindTable, SidebarKeyRow, TabRangeKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeNode, ScopeTree, TabState, WhichKeyModeSource, WhichKeyTable, WhichKeyTablePanel, WhichKeyLimits, KeymapModeName, KeymapModes, ModuleHello, ReplayField } from "../shared/browser_module_protocol.ts";
@@ -72,6 +74,7 @@ import {
   module_which_key_limits,
   MAX_NOTICE_COUNT,
   MAX_STATE_TABS,
+  MAX_STATE_SURFACES,
   MODULE_NOTICES,
   NOTICE_MIN_GAP_MS,
   MAX_TOAST_CHARS,
@@ -87,6 +90,7 @@ import {
   MAX_NOTICE_COUNTS,
   MEDIA_MODE_ACTIONS,
   validate_module_state,
+  surfaces_of,
   validate_scope_tree,
   json_bytes,
   ROOT_LIST_COMMAND_ID,
@@ -458,7 +462,7 @@ export function sidebar_page_hint_keys_of(keymap: CompiledKeymap | undefined, tr
 }
 
 // The rows of the state's own tables, which the module matches outside the tree: the sidebar table, the `hint.browser` bindings and the page hint keys the sidebar also takes, and the strip's tab range and the second keys of the DevTools `g` prefix, which the module matches in code, and the rows of the keymap modes, the item, grab and caret tables and the table pushed to DevTools, for their root lists.
-export type ModeTableRows = { sidebar_keys: SidebarKeyRow[]; chrome_hint_keys: string[][]; page_hint_keys?: string[][]; tab_range_keys: TabRangeKeyRow[]; devtools_keys?: readonly { keys: string; label: string }[]; keymap_modes?: KeymapModes; item_keys?: ItemKeys; grab_keys?: GrabKeyRow[]; caret_keys?: CaretKeys; media_pass?: readonly string[]; devtools_table?: readonly DevtoolsKeyRow[] };
+export type ModeTableRows = { surface_keys?: OwnKeys; sidebar_keys: SidebarKeyRow[]; chrome_hint_keys: string[][]; page_hint_keys?: string[][]; tab_range_keys: TabRangeKeyRow[]; devtools_keys?: readonly { keys: string; label: string }[]; keymap_modes?: KeymapModes; item_keys?: ItemKeys; grab_keys?: GrabKeyRow[]; caret_keys?: CaretKeys; media_pass?: readonly string[]; devtools_table?: readonly DevtoolsKeyRow[] };
 
 // What the root list of DevTools calls each action of the pushed table. The rows of `tool.prefix` are its second keys instead.
 const DEVTOOLS_ACTION_LABELS: Record<Exclude<DevtoolsAction, "tool.prefix">, string> = { "tree.down": "Next row", "tree.up": "Previous row", "tree.collapse": "Collapse the row", "tree.expand": "Expand the row", "hints.start": "Hints", "visual.start": "Start visual mode", "search.focus": "Search the Inspector", "search.next": "Next match", "search.prev": "Previous match", "tab.next": "Next tab", "tab.prev": "Previous tab", "cmdline.open": "Command line" };
@@ -560,6 +564,8 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
     // The sidebar lists its own rows, then the normal keys it also runs (;c and the page hint keys). Its own row wins on a shared path. The rest of the normal keys do not run there. A key that does nothing (`sidebar.inert`) is no key to show.
     sidebar: branch_of_rows([...(mode_rows?.sidebar_keys ?? []).filter(({ id }) => id !== "sidebar.inert").map(({ keys, id }) => ({ keys, tree: modes_tree?.["sidebar"], sent_as: id })), ...(mode_rows?.chrome_hint_keys ?? []).map((keys) => ({ keys, tree: normal })), ...(mode_rows?.page_hint_keys ?? []).map((keys) => ({ keys, tree: normal }))], [modes_tree?.["sidebar"], normal]),
     range: branch_of_rows((mode_rows?.tab_range_keys ?? []).map(({ keys }) => ({ keys, tree: modes_tree?.["tab_visual"] })), [modes_tree?.["tab_visual"], normal]),
+    // The sidebar panel of another add-on lists the keys of its own set, as `list_keys` once did in the panel.
+    surface: (mode_rows?.surface_keys && only_own_keys(mode_rows.surface_keys, normal)) ?? { kind: "branch", children: {} },
   };
   // Item, grab and the caret modes always take Escape, so their tables hold no row for it.
   const own_rows = (rows: readonly string[][], tree: TreeNode | undefined): TreeBranch => branch_of_rows([...rows, ["<Escape>"]].map((keys) => ({ keys, tree })), [tree]);
@@ -699,6 +705,8 @@ export type BrowserModuleDeps = {
   // `notice.show`: a toast on the tab, through the path a refusal takes to a locked page, and whether a tab id names an open tab. Without both, a notice shows nothing.
   show_notice?: (tab_id: number, id: string, text: string, kind: ToastKind) => Promise<void>;
   tab_exists?: (tab_id: number) => Promise<boolean>;
+  // Whether the page code of the panel of this surface id still runs there (`surfaces.ts`), so a late report writes no entry.
+  is_live_surface?: (surface: number) => Promise<boolean>;
   // Hears each change of the status the settings page shows: `undefined` when the setting turns off, else the result of the last hello check.
   on_status?: (status: ModuleStatus | undefined) => void;
   // Hears each reply the module sends to a request of the extension.
@@ -707,6 +715,8 @@ export type BrowserModuleDeps = {
   // Runs `run` once after `ms`.
   later: (run: () => void, ms: number) => void;
 };
+
+export type SurfaceReport = { mode: Mode } | { bar: Record<string, unknown> } | { list: true };
 
 export function create_browser_module(deps: BrowserModuleDeps) {
   let queue: Promise<unknown> = Promise.resolve();
@@ -1126,6 +1136,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     }
     const bar = await deps.read_bar_config?.();
     set_bar_seen(!!bar && hello_bar);
+    // The panels' entries outlive a rewrite, as they come only from the panels' own reports.
+    const surfaces = (await read_state())?.surfaces;
     const disabled = await deps.read_disabled();
     const records = await deps.read_tab_records();
     const tabs: Record<string, TabState> = {};
@@ -1157,7 +1169,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       const fits = scope && validate_scope_tree(scope).ok ? scope : undefined;
       // The one table of the media mode: the panel groups and the state's `media_keys` list the same pass paths.
       const media_keys = hello_media_mode ? media_rows_of(keymap, fits, deps.check_args, hello_media_which_key, hello_media_info) : undefined;
-      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts, { sidebar_keys, chrome_hint_keys, page_hint_keys: sidebar_page_hint_keys_of(keymap, fits, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts), tab_range_keys, devtools_keys: DEVTOOLS_TOOL_SECOND_KEYS, devtools_table: hello_devtools_table, ...(item_keys && { item_keys }), ...(grab_keys && { grab_keys }), ...(caret_keys && { caret_keys }), ...(keymap_modes && { keymap_modes }), ...(media_keys && { media_pass: media_keys.pass }) }, hello_hint_frames, hello_hint_visuals, hello_hint_media, hello_hint_inspect, hello_which_key_256 ? MAX_WHICH_KEY_PANELS : LEGACY_MAX_WHICH_KEY_PANELS, hello_hint_grab, hello_media_mode, hello_grab_move, hello_item_mode, hello_media_which_key, hello_which_key_limits) : undefined, check_args, media_keys };
+      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts, { sidebar_keys, chrome_hint_keys, page_hint_keys: sidebar_page_hint_keys_of(keymap, fits, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts), tab_range_keys, surface_keys: ADDON_PANEL_KEYS, devtools_keys: DEVTOOLS_TOOL_SECOND_KEYS, devtools_table: hello_devtools_table, ...(item_keys && { item_keys }), ...(grab_keys && { grab_keys }), ...(caret_keys && { caret_keys }), ...(keymap_modes && { keymap_modes }), ...(media_keys && { media_pass: media_keys.pass }) }, hello_hint_frames, hello_hint_visuals, hello_hint_media, hello_hint_inspect, hello_which_key_256 ? MAX_WHICH_KEY_PANELS : LEGACY_MAX_WHICH_KEY_PANELS, hello_hint_grab, hello_media_mode, hello_grab_move, hello_item_mode, hello_media_which_key, hello_which_key_limits) : undefined, check_args, media_keys };
     };
     // Without the `v` hello feature only caret and visual mode are refused. Ignore and insert mode are the module's older `mode.set` leaves.
     // An older module refuses the whole tree for one `media.act` action it does not know, so the media mode's actions wait for `hint_media_mode`, and `info` for `media_info`.
@@ -1189,7 +1201,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const insert_keys = insert_rows_of(keymap, deps.check_args);
     const hint_mode_keys = hint_mode_keys_of_keymap(keymap);
     const { media_keys } = locked;
-    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(sidebar_groups.length > 0 && { sidebar_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: recorded(fits) }), ...(address_trees.length > 0 && { address_trees: address_trees.map((entry) => ({ ...entry, tree: recorded(entry.tree) })) }), page_hints: true, hint_reload: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(hello_grab_move && keymap?.grab_step_px !== undefined && { grab_step_px: keymap.grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(window_keys.length > 0 && { window_keys }), ...replay_part(published_replay) });
+    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(sidebar_groups.length > 0 && { sidebar_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: recorded(fits) }), ...(address_trees.length > 0 && { address_trees: address_trees.map((entry) => ({ ...entry, tree: recorded(entry.tree) })) }), page_hints: true, hint_reload: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(hello_grab_move && keymap?.grab_step_px !== undefined && { grab_step_px: keymap.grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(window_keys.length > 0 && { window_keys }), ...replay_part(published_replay), ...(surfaces && { surfaces }) });
     request_hello_read();
     request_messages_read();
   };
@@ -1288,6 +1300,30 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     if (outbox.some((message) => !is_reply(message) && message.id === id)) await write_outbox(outbox.filter((message) => is_reply(message) || message.id !== id));
   };
 
+  // A panel's report: its mode, its bar fields, or one more ask for the root list. The id is the one the module named for the panel's call, never a value of the panel's message.
+  const surface_report_now = async (surface: number, report: SurfaceReport): Promise<void> => {
+    const state = await read_state();
+    if (state === undefined || !(await deps.is_on()) || !(await deps.is_live_surface?.(surface))) return;
+    const id = String(surface);
+    const before = state.surfaces?.[id];
+    const { pending, count, pass, once } = "bar" in report ? bar_fields_of(report.bar) : (before ?? {});
+    const entry = surfaces_of({ [id]: { mode: "mode" in report ? report.mode : (before?.mode ?? "normal"), pending, count, pass, once, list: "list" in report ? (before?.list ?? 0) + 1 : before?.list } })?.[id];
+    if (entry === undefined || JSON.stringify(entry) === JSON.stringify(before)) return;
+    // Browser ids count up, so at the cap the lowest is the oldest panel.
+    const others = Object.keys(state.surfaces ?? {}).filter((other) => other !== id).sort((a, b) => Number(a) - Number(b)).slice(-(MAX_STATE_SURFACES - 1));
+    await write_state({ ...state, surfaces: { ...Object.fromEntries(others.map((other) => [other, state.surfaces![other]!])), [id]: entry } });
+  };
+
+  // The panels that are gone, or every panel.
+  const forget_surfaces_now = async (surfaces: number[] | undefined): Promise<void> => {
+    const state = await read_state();
+    if (state?.surfaces === undefined) return;
+    const kept = surfaces === undefined ? [] : Object.entries(state.surfaces).filter(([id]) => !surfaces.includes(Number(id)));
+    if (kept.length === Object.keys(state.surfaces).length) return;
+    const { surfaces: _, ...rest } = state;
+    await write_state({ ...rest, ...(kept.length > 0 && { surfaces: Object.fromEntries(kept) }) });
+  };
+
   const replay_part = (replay: ReplayField | undefined) => (hello_replay_stop && replay ? { replay } : {});
   // Only the field changes, so the trees are not built again for each tab the replay reaches.
   const replay_changed_now = async (replay: ReplayField | undefined): Promise<void> => {
@@ -1313,6 +1349,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     bar_report: (tab_id: number, frame_id: number, incognito: boolean, raw: Record<string, unknown>) => enqueue(() => bar_report_now(String(tab_id), frame_id, incognito, raw)),
     bar_focus: (tab_id: number, frame_id: number) => enqueue(() => bar_focus_now(String(tab_id), frame_id)),
     bar_active: (): Promise<boolean> => Promise.resolve(bar_seen),
+    surface_report: (surface: number, report: SurfaceReport) => enqueue(() => surface_report_now(surface, report)),
+    forget_surfaces: (surfaces: number[] | undefined) => enqueue(() => forget_surfaces_now(surfaces)),
     // `allow_private` is whether the extension may run in private windows, the same gate the module's bar has.
     show_toast: (tab_id: number, is_private: boolean, allow_private: boolean, text: string, kind: ToastKind) => (is_private && !allow_private ? Promise.resolve(false) : enqueue(() => toast_now(String(tab_id), text, kind))),
     send: (kind: string, args: ModuleArgs = {}, on_id?: (id: string) => boolean | void) => enqueue(() => send_now(kind, args, on_id)),

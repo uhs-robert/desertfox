@@ -50,8 +50,6 @@ export const CONTENT_SOURCES: Record<string, AdmissionClause> = {
   "src/shared/default_settings.ts": before_first_key,
   "src/shared/keys/matcher.ts": before_first_key,
   "src/shared/keys/token.ts": before_first_key,
-  // Whether the which-key panel is up, which says if an Escape has something to end.
-  "src/shared/layers.ts": before_first_key,
   "src/shared/prefix_tree.ts": before_first_key,
   "src/shared/register_names.ts": before_first_key,
   "src/shared/swallow.ts": before_first_key,

@@ -4,7 +4,7 @@ The which-key panel: a floating list of the keys that can follow what the user h
 
 Behavior is in `docs/design/interfaces_pages.md`, section "Which-key files for the which-key panel".
 
-- `main.ts`: the bundle entry: the `whichkey`, `help.whichkey` and `whichkey.media_panel` handlers, and the relay from a subframe.
+- `main.ts`: the bundle entry: the `whichkey`, `help.whichkey` and `whichkey.media_panel` handlers, the relay from a subframe, and the ask for the list over another add-on's panel.
 - `relayed_panel.ts`: the panel a subframe draws through the top frame, with its message order check.
 - `media_panel.ts`: the panel that the media mode opens.
 - `session.ts`: decides whether an answer from the background may still be drawn.

@@ -938,3 +938,20 @@ test("a table over the byte cap is left out whole, however long its lists are", 
   show_list(core, window);
   assert.equal(shown(), undefined);
 });
+
+test("another add-on's panel: its keys show the panel of the surface set, and its root list the surface list, never the page's", () => {
+  const surface = { g: { title: ["+Go"], rows: [{ keys: "g", command: "Top" }] } };
+  const surface_root = { title: ["keys"], rows: [{ keys: "j", command: "Scroll down" }] };
+  const { core, window, shown, firefox } = started({ written: state({ which_key: { ...TABLE, modes: { ...TABLE.modes, surface }, keymap_modes: { surface: { panels: {}, root: surface_root } } } }) });
+  const win = window_of(window);
+  assert.equal(core.set_pending_keys(win, "surface", ["g"]), true);
+  window.run_timers();
+  assert.deepEqual([shown()?.title, shown()?.rows], ["+Go", ["g➜Top"]]);
+  core.set_pending_keys(win, "surface", ["d"]);
+  window.run_timers();
+  assert.equal(shown(), undefined, "a group of no panel key shows nothing");
+  (core.show_root_list as (win: unknown, which?: string) => void)(win, "keymap:surface");
+  assert.deepEqual(shown()?.rows, ["j➜Scroll down"]);
+  core.hide_root_list(win);
+  assert.deepEqual(firefox.errors, []);
+});

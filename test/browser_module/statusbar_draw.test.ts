@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BAR_COLORS, BAR_CONFIG, create_bar_fixture, FakeNode } from "./statusbar_window.ts";
-import { MODULE_FEATURES } from "../../src/shared/browser_module_levels.ts";
+import { MODULE_FEATURES, MODULE_LEVEL } from "../../src/shared/browser_module_levels.ts";
 
 // The hello lists every part but these as off.
 const off_but = (...parts: string[]) => Object.keys(MODULE_FEATURES).filter((part) => !parts.includes(part));
@@ -25,13 +25,13 @@ function started(options = {}) {
 
 test("the bar sets bar and bar_message in the core's hello, and a hello that comes later has them too", () => {
   const early = started();
-  assert.deepEqual(early.firefox.hello(), { v: 1, module_version: "1.0.0", level: 1, off: off_but("devtools", "statusbar"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, bar: true, bar_message: true, f: "c", b: "8" });
+  assert.deepEqual(early.firefox.hello(), { v: 1, module_version: "1.0.0", level: MODULE_LEVEL, off: off_but("devtools", "statusbar"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, bar: true, bar_message: true, f: "c", b: "8" });
 
   const late = create_bar_fixture();
   late.load();
   assert.equal(late.firefox.hello(), undefined);
   late.firefox.start_extension({ private_access: true });
-  assert.deepEqual(late.firefox.hello(), { v: 1, module_version: "1.0.0", level: 1, off: off_but("devtools", "statusbar"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, bar: true, bar_message: true, f: "c", b: "8" });
+  assert.deepEqual(late.firefox.hello(), { v: 1, module_version: "1.0.0", level: MODULE_LEVEL, off: off_but("devtools", "statusbar"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, bar: true, bar_message: true, f: "c", b: "8" });
 });
 
 test("the bar says nothing in the hello while the module is off", () => {
@@ -50,7 +50,7 @@ test("the kill pref of the bar takes bar true back out of the hello and hides th
   assert.equal(fixture.bar()!.hasAttribute("data-on"), true);
   fixture.firefox.set_named_pref("desertfox.browser_module.statusbar", false);
   fixture.run_frames();
-  assert.deepEqual(fixture.firefox.hello(), { v: 1, module_version: "1.0.0", level: 1, off: off_but("devtools"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" });
+  assert.deepEqual(fixture.firefox.hello(), { v: 1, module_version: "1.0.0", level: MODULE_LEVEL, off: off_but("devtools"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" });
   assert.equal(fixture.bar()!.hasAttribute("data-on"), false);
   fixture.firefox.set_named_pref("desertfox.browser_module.statusbar", undefined);
   fixture.run_frames();
@@ -371,7 +371,7 @@ test("a missing browser area builds no bar and says nothing in the hello", () =>
   fixture.firefox.start_extension({ private_access: true });
   fixture.load();
   assert.equal(fixture.bar(), null);
-  assert.deepEqual(fixture.firefox.hello(), { v: 1, module_version: "1.0.0", level: 1, off: off_but("devtools"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" });
+  assert.deepEqual(fixture.firefox.hello(), { v: 1, module_version: "1.0.0", level: MODULE_LEVEL, off: off_but("devtools"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" });
 });
 
 test("unload takes every listener, observer, sheet and the bar away", () => {
@@ -413,7 +413,7 @@ test("a flag the core rewrites for keeps bar and bar_message, because the core w
   const fixture = started();
   const core = fixture.firefox.Services.desertfox_browser_module as { set_hello_flag(name: string, on: boolean): boolean };
   assert.equal(core.set_hello_flag("which_key_root", true), true);
-  assert.deepEqual(fixture.firefox.hello(), { v: 1, module_version: "1.0.0", level: 1, off: off_but("devtools", "statusbar"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, bar: true, bar_message: true, which_key_root: true, f: "c", b: "8" });
+  assert.deepEqual(fixture.firefox.hello(), { v: 1, module_version: "1.0.0", level: MODULE_LEVEL, off: off_but("devtools", "statusbar"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, bar: true, bar_message: true, which_key_root: true, f: "c", b: "8" });
   fixture.firefox.set_named_pref("desertfox.browser_module.statusbar", false);
   assert.equal((fixture.firefox.hello() as { which_key_root?: boolean }).which_key_root, true);
   assert.equal((fixture.firefox.hello() as { bar?: boolean }).bar, undefined);
@@ -433,7 +433,7 @@ test("a draw that fails retracts bar true and hides the bar, so the corner badge
   fixture.run_frames();
   assert.equal(fixture.bar()!.hasAttribute("data-on"), false);
   assert.equal(fixture.root.style_values.get("--desertfox-statusbar-height"), "0px");
-  assert.deepEqual(fixture.firefox.hello(), { v: 1, module_version: "1.0.0", level: 1, off: off_but("devtools"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" });
+  assert.deepEqual(fixture.firefox.hello(), { v: 1, module_version: "1.0.0", level: MODULE_LEVEL, off: off_but("devtools"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c", b: "8" });
   fixture.firefox.write_state(state_with({}));
   fixture.run_frames();
   assert.equal(fixture.bar()!.hasAttribute("data-on"), false, "the bar stays off for the session");
