@@ -22,7 +22,9 @@ export function read_chapters(page_url: string, rows: ArrayLike<ChapterRow>): Ch
 export type SeekTarget = { currentTime: number };
 
 // A pick is the chapter's title, or its place in the list when typed as a number. The list is read again, so a pick that waited while the page changed video lands on the chapter now at that place, or refuses. Text that is no title takes the first title that holds it.
-export function seek_to_chapter(typed: string, chapters: readonly ChapterItem[], video: SeekTarget | null): void {
+// While an ad plays the video element holds the ad stream, so a write to `currentTime` would skip the ad and leave the video where it is.
+export function seek_to_chapter(typed: string, chapters: readonly ChapterItem[], video: SeekTarget | null, ad_playing: boolean): void {
+  if (ad_playing) throw new RuntimeRefusal("An ad is playing, wait for it to end");
   const text = typed.trim().toLowerCase();
   const chapter = /^\d+$/.test(text) ? chapters[Number(text) - 1] : (chapters.find((one) => one.title.toLowerCase() === text) ?? chapters.find((one) => one.title.toLowerCase().includes(text)));
   if (!chapter) throw new RuntimeRefusal(chapters.length === 0 ? "This video has no chapters" : "Pick a chapter from the list");
