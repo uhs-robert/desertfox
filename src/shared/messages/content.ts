@@ -260,7 +260,9 @@ export type HeadingItem = { level: number; text: string };
 
 // A saved tab session: its name and the text of the description column (tab count and age), which the background writes.
 // A workspace row also fills the args and tag cells, and `muted` marks a row the line cannot pick (dim, and the cursor skips it).
-export type SessionItem = { name: string; description: string; args?: string; tag?: string; muted?: true };
+// `lead` makes the row draw the cells a tab row has before its name: the sound icon, the favicon and the number. A row without it draws none.
+export type SessionLead = { num: number; sound?: true; favicon?: string };
+export type SessionItem = { name: string; description: string; args?: string; tag?: string; muted?: true; lead?: SessionLead };
 
 // A register that holds something: its name and a short preview of the value.
 export type RegisterItem = { name: string; description: string };

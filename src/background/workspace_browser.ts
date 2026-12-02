@@ -4,6 +4,7 @@
 import { RuntimeRefusal } from "../shared/command.ts";
 import { WORKSPACE_MOVING_STORAGE_KEY, WORKSPACE_SEEN_STORAGE_KEY, WORKSPACES_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import { ignore_refusal, refused_as, warn_and_go } from "../shared/swallow.ts";
+import { listed_favicon } from "../shared/completion/tab_rows.ts";
 import type { SessionItem } from "../shared/messages/content.ts";
 import { session_age } from "./session_store.ts";
 import type { SessionStorage } from "./session_store.ts";
@@ -35,7 +36,7 @@ export type WorkspaceDeps = {
   unload: (tab_id: number, window_id: number) => Promise<"loading" | undefined>;
   now: () => number;
   // What the tabs of a window say that the tab list does not. By tab id, for the tabs the window holds.
-  tab_facts: (window_id: number) => Promise<Map<number, { audible: boolean; title: string }>>;
+  tab_facts: (window_id: number) => Promise<Map<number, TabFacts>>;
   // Tab group id to title, for the groups of a window.
   group_titles: (window_id: number) => Promise<Map<number, string>>;
   hide: (tab_ids: number[]) => Promise<void>;
@@ -75,6 +76,9 @@ const moved_into = (entry: MovingTabs[string], window_id: number | undefined) =>
 const same_entry = (a: MovingTabs[string] | undefined, b: MovingTabs[string] | undefined) =>
   typeof a === "object" && typeof b === "object" ? a.workspace === b.workspace && a.to === b.to && a.move === b.move : a === b;
 
+// `favicon` is the tab's data: icon when it has a listable one.
+type TabFacts = { audible: boolean; title: string; favicon?: string };
+
 // The window that holds a workspace, and whether it shows it.
 type Place = { window_id: number; shown: boolean };
 
@@ -88,7 +92,7 @@ const cut = (text: string, columns: number) => {
   return letters.length > columns ? `${letters.slice(0, columns - 1).join("")}…` : text;
 };
 
-// A picker row: the number in the tag cell, and in the description where the workspace is when this window does not hold it (first, so a narrow line keeps it), then what it holds.
+// A picker row: the sound icon, the last tab's favicon and the number lead the line as in a tab row. The tag keeps the number for a typed number to match. The description holds where the workspace is when this window does not hold it (first, so a narrow line keeps it), then what it holds.
 export function picker_item(row: WorkspaceRow, now: number): SessionItem {
   const { groups, last_title, last_used } = row.detail ?? { groups: [], last_title: undefined, last_used: undefined };
   const named = groups.slice(0, GROUPS_NAMED).join(", ");
@@ -100,7 +104,7 @@ export function picker_item(row: WorkspaceRow, now: number): SessionItem {
     ...(last_title ? [`last "${cut(last_title, TITLE_COLUMNS)}"`] : []),
     ...(last_used === undefined ? [] : [session_age(last_used, now)]),
   ];
-  return { name: row.name, description: parts.join(", "), tag: `#${row.num}`, ...(row.muted && { muted: true as const }) };
+  return { name: row.name, description: parts.join(", "), tag: `#${row.num}`, lead: { num: row.num, ...(row.sound && { sound: true as const }), ...(row.detail?.last_favicon && { favicon: row.detail.last_favicon }) }, ...(row.muted && { muted: true as const }) };
 }
 
 export function create_workspaces(deps: WorkspaceDeps) {
@@ -744,7 +748,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
         (async () => {
           const shown = await deps.read_active(window_id);
           if (shown === undefined) return undefined;
-          const [tabs, facts, groups] = await Promise.all([tagged_tabs(window_id), refused_as(deps.tab_facts(window_id), new Map<number, { audible: boolean; title: string }>()), detail ? refused_as(deps.group_titles(window_id), new Map<number, string>()) : new Map<number, string>()]);
+          const [tabs, facts, groups] = await Promise.all([tagged_tabs(window_id), refused_as(deps.tab_facts(window_id), new Map<number, TabFacts>()), detail ? refused_as(deps.group_titles(window_id), new Map<number, string>()) : new Map<number, string>()]);
           return { window_id, shown, tabs: tabs.filter((tab) => tab.workspace !== undefined && !tab.pinned), facts, groups };
         })().catch(warn_and_go("workspace rows", undefined)),
       ),
@@ -757,7 +761,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
     return entries
       .filter((entry) => listed.has(entry.id) && entry.num !== undefined)
       .map((entry) => {
-        const tabs = windows.flatMap(({ tabs: of_window, facts }) => of_window.filter((tab) => tab.workspace === entry.id).map((tab) => ({ tab, audible: facts.get(tab.id)?.audible === true, title: facts.get(tab.id)?.title })));
+        const tabs = windows.flatMap(({ tabs: of_window, facts }) => of_window.filter((tab) => tab.workspace === entry.id).map((tab) => ({ tab, audible: facts.get(tab.id)?.audible === true, title: facts.get(tab.id)?.title, favicon: facts.get(tab.id)?.favicon })));
         const here = windows.some(({ window_id, shown, tabs: of_window }) => window_id === asker_window && (shown === entry.id || of_window.some((tab) => tab.workspace === entry.id)));
         const shown_elsewhere = windows.some(({ window_id, shown }) => window_id !== asker_window && shown === entry.id);
         const row = { id: entry.id, num: entry.num!, name: entry.name, count: tabs.length, sound: tabs.some(({ audible }) => audible), here, muted: !here && shown_elsewhere };
@@ -765,7 +769,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
         const last = tabs.reduce<(typeof tabs)[number] | undefined>((best, each) => (best === undefined || each.tab.last_accessed > best.tab.last_accessed ? each : best), undefined);
         const group_ids = [...new Set(tabs.map(({ tab }) => tab.group_id).filter((group_id) => group_id !== -1))];
         const groups = group_ids.flatMap((group_id) => group_titles.get(group_id) || []);
-        return { ...row, detail: { groups, last_title: last?.title, last_used: last && last.tab.last_accessed > 0 ? last.tab.last_accessed : undefined } };
+        return { ...row, detail: { groups, last_title: last?.title, last_used: last && last.tab.last_accessed > 0 ? last.tab.last_accessed : undefined, ...(last?.favicon ? { last_favicon: last.favicon } : {}) } };
       })
       .toSorted((a, b) => a.num - b.num);
   }
@@ -1135,7 +1139,7 @@ export const browser_workspace_deps: WorkspaceDeps = {
   unload: (tab_id, window_id) => unload_left_tab(browser_discard_deps, tab_id, window_id),
   now: () => Date.now(),
   // A private tab never gives its title, even if one reaches a normal window's query.
-  tab_facts: async (window_id) => new Map((await browser.tabs.query({ windowId: window_id })).filter((tab) => !tab.incognito).map((tab) => [tab.id!, { audible: tab.audible ?? false, title: tab.title ?? "" }])),
+  tab_facts: async (window_id) => new Map((await browser.tabs.query({ windowId: window_id })).filter((tab) => !tab.incognito).map((tab) => [tab.id!, { audible: tab.audible ?? false, title: tab.title ?? "", ...(listed_favicon(tab.favIconUrl) && { favicon: listed_favicon(tab.favIconUrl)! }) }])),
   group_titles: async (window_id) => new Map((await browser.tabGroups.query({ windowId: window_id })).map((group) => [group.id, group.title ?? ""])),
   hide: async (tab_ids) => void (await browser.tabs.hide(tab_ids)),
   show: (tab_ids) => browser.tabs.show(tab_ids),

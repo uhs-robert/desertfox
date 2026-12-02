@@ -27,6 +27,8 @@ export type TabFlag = "pinned" | "audible" | "muted" | "discarded" | "split";
 // `window_number` is present only when the list spans more than one window.
 export type TabMarks = { id: number; status: string; flags: TabFlag[]; favicon?: string; container?: TabContainer; window_number?: number };
 
+export type RowLead = Pick<TabMarks, "status" | "flags" | "favicon"> & { num: number };
+
 export type Row = {
   // The command id of a command row, which the keys column looks up. Flag, value and subject rows have none.
   id?: string;
@@ -52,6 +54,8 @@ export type Row = {
   boost?: number;
   // Set on a tab row only. The list draws the cells before the name from it.
   tab?: TabMarks;
+  // Set on a workspace row only: the cells before the name, drawn like a tab row's.
+  lead?: RowLead;
   // Set on a finder row only: the reference the `anything` command acts on, see `shared/anything_ref.ts`.
   ref?: string;
   // Set on a heading row only: how many levels it sits below the shallowest heading of the page. The list pads the name by it.
@@ -254,6 +258,7 @@ function name_rows(sessions: readonly SessionItem[], usage: string): Row[] {
     usage,
     ...(session.tag === undefined ? {} : { tag: session.tag }),
     ...(session.muted ? { muted: true as const } : {}),
+    ...(session.lead ? { lead: { num: session.lead.num, status: "", flags: session.lead.sound ? ["audible" as const] : [], ...(session.lead.favicon ? { favicon: session.lead.favicon } : {}) } } : {}),
   }));
 }
 

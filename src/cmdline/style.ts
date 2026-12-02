@@ -50,6 +50,7 @@ export const CMDLINE_STYLE = `
       .desertfox-cmdline-item-marked { position: relative; }
       .desertfox-cmdline-item-marked::before { content: "+"; position: absolute; left: .25rem; color: var(--desertfox-secondary); }
       .desertfox-cmdline-tab-window { flex: 0 0 2ch; text-align: right; color: var(--desertfox-fg-muted); }
+      .desertfox-cmdline-lead-num { flex: 0 0 2ch; text-align: right; color: var(--desertfox-fg-muted); }
       .desertfox-cmdline-tab-mark { flex: 0 0 1ch; text-align: center; }
       .desertfox-cmdline-flag { flex: 0 0 12px; height: 12px; margin-left: 2px; background: currentColor; mask: var(--desertfox-flag-mask) center / contain no-repeat; -webkit-mask: var(--desertfox-flag-mask) center / contain no-repeat; }
       .desertfox-cmdline-flag-pinned { --desertfox-flag-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M5 1h6v1.5l-1 1V7l2.5 2.5V11H8.8v4L8 16l-.8-1v-4H3.5V9.5L6 7V3.5l-1-1z'/></svg>"); }

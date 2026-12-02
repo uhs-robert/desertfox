@@ -227,7 +227,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     const { active: shown } = await read_window();
     await press_keys("wm");
     await wait_cmdline((line) => line.open && line.value === "tab.act --workspace ", "the send picker to open");
-    await type_in_line("1", { until: (line) => line.row_texts.length === 1 && line.row_texts[0].includes("#1"), what: "the row of workspace 1" });
+    await type_in_line("1", { until: (line) => line.row_texts.length === 1 && line.row_texts[0].startsWith("1"), what: "the row of workspace 1" });
     await press_keys("-k", "Return");
     await poll_until("the tab to hide in workspace 1", async () => {
       const now = await read_window();
@@ -259,7 +259,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     const group = await in_background(`browser.tabs.group({ tabIds: [${(await read_tab("p58_group")).id}] })`);
     await press_keys("tgw");
     await wait_cmdline((line) => line.open && line.value === "tabgroup.workspace ", "the group's send picker to open");
-    await type_in_line("1", { until: (line) => line.row_texts.length === 1 && line.row_texts[0].includes("#1"), what: "the row of workspace 1" });
+    await type_in_line("1", { until: (line) => line.row_texts.length === 1 && line.row_texts[0].startsWith("1"), what: "the row of workspace 1" });
     await press_keys("-k", "Return");
     await poll_until("the group to hide in workspace 1", async () => {
       const now = await read_window();
@@ -290,7 +290,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await settle_focus();
     await press_keys("wm");
     await wait_cmdline((line) => line.open && line.value === "tab.act --workspace ", "the send picker to open on the kept tabs");
-    await type_in_line("1", { until: (line) => line.row_texts.length === 1 && line.row_texts[0].includes("#1"), what: "the row of workspace 1" });
+    await type_in_line("1", { until: (line) => line.row_texts.length === 1 && line.row_texts[0].startsWith("1"), what: "the row of workspace 1" });
     await press_keys("-k", "Return");
     await poll_until("both tabs to hide in workspace 1", async () => {
       const now = await read_window();

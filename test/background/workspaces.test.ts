@@ -3188,6 +3188,12 @@ test("a long last title is cut without splitting a surrogate pair, and a row of 
   assert.doesNotMatch(item(`${"t".repeat(38)}\u{1F600}${"t".repeat(5)}`).description, /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
 });
 
+test("a picker row leads with the number, the sound flag and the last tab's favicon", () => {
+  const row = { id: "x", num: 3, name: "x", count: 1, here: true, muted: false, detail: { groups: [], last_title: "t", last_used: undefined, last_favicon: "data:image/png;base64,AA" } };
+  assert.deepEqual(picker_item({ ...row, sound: true }, 0).lead, { num: 3, sound: true, favicon: "data:image/png;base64,AA" });
+  assert.deepEqual(picker_item({ ...row, sound: false, detail: { ...row.detail, last_favicon: undefined as never } }, 0).lead, { num: 3 });
+});
+
 test("a private window's tab title never reaches a list, and a private asker gets nothing", async () => {
   const { fake, workspaces } = await started([{}, {}], { windows: [{ id: 1, incognito: false }, { id: 3, incognito: true }] });
   await workspaces.create(1, "a");
