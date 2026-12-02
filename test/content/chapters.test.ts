@@ -38,17 +38,20 @@ test("a page with no video id, no rows, or rows with no title lists nothing", ()
 test("a pick seeks the video to the chapter by title or place, and refuses what is no chapter", () => {
   const chapters = [{ title: "Intro", start: 0 }, { title: "Next part", start: 90 }, { title: "Next", start: 120 }];
   const video = { currentTime: 40 };
-  seek_to_chapter("Next part", chapters, video);
+  seek_to_chapter("Next part", chapters, video, false);
   assert.equal(video.currentTime, 90);
-  seek_to_chapter("3 ", chapters, video);
+  seek_to_chapter("3 ", chapters, video, false);
   assert.equal(video.currentTime, 120);
-  seek_to_chapter("next", chapters, video);
+  seek_to_chapter("next", chapters, video, false);
   assert.equal(video.currentTime, 120, "an exact title beats a longer one that holds it");
-  seek_to_chapter("part", chapters, video);
+  seek_to_chapter("part", chapters, video, false);
   assert.equal(video.currentTime, 90, "text that is no title takes the first title that holds it");
-  assert.throws(() => seek_to_chapter("4", chapters, video), /Pick a chapter/);
-  assert.throws(() => seek_to_chapter("Gone", chapters, video), /Pick a chapter/);
-  assert.throws(() => seek_to_chapter("1", [], video), /no chapters/);
-  assert.throws(() => seek_to_chapter("1", chapters, null), /No video/);
+  assert.throws(() => seek_to_chapter("4", chapters, video, false), /Pick a chapter/);
+  assert.throws(() => seek_to_chapter("Gone", chapters, video, false), /Pick a chapter/);
+  assert.throws(() => seek_to_chapter("1", [], video, false), /no chapters/);
+  assert.throws(() => seek_to_chapter("1", chapters, null, false), /No video/);
+  const at_ad = { currentTime: 3 };
+  assert.throws(() => seek_to_chapter("2", chapters, at_ad, true), /ad is playing/);
+  assert.equal(at_ad.currentTime, 3, "no seek happens during an ad");
   assert.equal(video.currentTime, 90);
 });
