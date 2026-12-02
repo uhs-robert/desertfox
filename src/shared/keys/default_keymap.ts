@@ -634,7 +634,7 @@ const ITEM_VISUAL_KEYS: ModeBindings = {
   "<A-?>": { id: "help.whichkey", label: "Show the keys" },
 };
 
-// The keys of the tab range of the focused vertical tab strip, which `v` starts there with the browser module on. No page has this mode: the module runs the keys. Motions move the far end of the range through the strip. An action key runs on the whole range, and the strip ends the range at the reply. `d` and `D` leave out the end step. A key this table does not bind ends the range and goes on as a sidebar key.
+// The keys of the tab range of the focused vertical tab strip, which `v` starts there with the browser module on. No page has this mode: the module runs the keys. Motions move the far end of the range through the strip. An action key runs on the whole range, and the strip ends the range at the reply. `x` and `X` leave out the end step. `D` is dropped, so normal mode's close of the active tab never runs on a range: the strip's own `D` row takes it. A key this table does not bind ends the range and goes on as a sidebar key.
 const range_move = (action: "down" | "up" | "first" | "last", label: string) => ({ id: "tab.visual", args: { action }, label });
 const END_RANGE = { id: "mode.set", args: { mode: "normal" }, label: "End the range" };
 const range_act = (action: string, label: string, args: Record<string, unknown> = {}) => [{ id: "tab.act", args: { action, ...args }, label }, END_RANGE];
@@ -645,8 +645,10 @@ const TAB_VISUAL_KEYS: ModeBindings = {
   k: range_move("up", "Extend to the previous tab"),
   gg: range_move("first", "Extend to the first tab"),
   G: range_move("last", "Extend to the last tab"),
-  d: { id: "tab.act", args: { action: "close" }, label: "Close the tabs, at most 10" },
-  D: { id: "tab.act", args: { action: "close", force: true }, label: "Close the tabs, any number" },
+  d: range_act("duplicate", "Duplicate the tabs"),
+  x: { id: "tab.act", args: { action: "close" }, label: "Close the tabs, at most 10" },
+  X: { id: "tab.act", args: { action: "close", force: true }, label: "Close the tabs, any number" },
+  D: null,
   ga: range_act("group", "Put the tabs in a new group"),
   gA: range_act("group", "Put the tabs in a new group"),
   gd: range_act("ungroup", "Take the tabs out of their groups"),
@@ -697,7 +699,10 @@ const SIDEBAR_KEYS: ModeBindings = {
   "<Enter>": { id: "sidebar.open", label: "Open the row" },
   l: { id: "sidebar.expand", label: "Expand the row" },
   h: { id: "sidebar.collapse", label: "Collapse the row" },
-  d: { id: "sidebar.close_item", label: "Close the tab" },
+  d: { id: "sidebar.duplicate", label: "Duplicate the tab" },
+  x: { id: "sidebar.close_item", label: "Close the tab" },
+  // Normal mode's D closes the active tab, which is not the focused row here.
+  D: { id: "sidebar.inert" },
   "/": { id: "sidebar.filter", label: "Filter the list" },
   "<Escape>": { id: "sidebar.leave", label: "Leave the sidebar" },
   v: { id: "sidebar.visual", label: "Select a range of tabs" },

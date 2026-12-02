@@ -1,4 +1,4 @@
-// Marks in the vertical tab strip, with real keys: Space marks the focused tab in Firefox's own tab selection, J and K move the focused tab or the marked tabs and the focus follows, the first Escape clears the marks, and a tab key such as d acts on the marked set with no range.
+// Marks in the vertical tab strip, with real keys: Space marks the focused tab in Firefox's own tab selection, J and K move the focused tab or the marked tabs and the focus follows, the first Escape clears the marks, and a tab key such as x acts on the marked set with no range. d copies the focused tab or the marked set, and D does nothing.
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["keys", "tabs"];
@@ -211,22 +211,94 @@ export async function run_cases(context) {
     }
   });
 
-  await run_case("a key after w or g that the tab keys do not bind does nothing with marks, so wd and gd close no tab and the marks stay", async () => {
+  await run_case("a key after w or b that the tab keys do not bind does nothing with marks, so wx, wd and bx close and copy no tab and the marks stay", async () => {
     await fresh(["a", "b", "c", "d", "e"], "b");
     await press_keys("-k", "space");
     await press_keys("jj");
     await expect_now("j to move to d", (now) => now.focused === "d");
     await press_keys("-k", "space");
     await expect_now("two marks", (now) => same(now.marked, ["b", "d"]));
+    await press_keys("wx");
     await press_keys("wd");
-    await press_keys("gd");
+    await press_keys("bx");
     await sleep(500);
     await expect_now("no tab closed and the marks kept", (now) => same(now.order, ["a", "b", "c", "d", "e"]) && same(now.marked, ["b", "d"]));
     await press_keys("-k", "Escape");
     await expect_now("Escape to clear the marks", (now) => now.marked.length === 0);
   });
 
-  await run_case("d closes the marked set, the active tab among it, with no range, and a plain d closes the focused tab", async () => {
+  // The copies carry no name, so they read as null in the order.
+  const drop_copies = () => chrome(`(async () => { const w = ${W}; for (const tab of [...w.gBrowser.tabs]) if (tab.dfname === undefined) w.gBrowser.removeTab(tab); })()`);
+
+  await run_case("d copies the marked set and the active tab, each right after its tab, and a plain d copies the focused tab with no switch", async () => {
+    on_teardown(drop_copies);
+    await fresh(["a", "b", "c", "d", "e"], "b");
+    await press_keys("-k", "space");
+    await press_keys("jj");
+    await expect_now("j to move to d", (now) => now.focused === "d");
+    await press_keys("-k", "space");
+    await expect_now("two marks", (now) => same(now.marked, ["b", "d"]));
+    await press_keys("d");
+    await expect_now("d to copy a, b and d", (now) => same(now.order, ["a", null, "b", null, "c", "d", null, "e"]) && now.active === "a");
+    await expect_now("the action to end the marks", (now) => now.marked.length === 0);
+    await drop_copies();
+    await fresh(["a", "b", "c", "d", "e"], "c");
+    await press_keys("d");
+    await expect_now("d with no marks to copy the focused tab", (now) => same(now.order, ["a", "b", "c", null, "d", "e"]) && now.active === "a" && now.focused === "c" && /^tab/.test(now.window ?? ""));
+    await steps.hold_key("d");
+    await sleep(600);
+    await expect_now("a held d to copy once", (now) => same(now.order, ["a", "b", "c", null, null, "d", "e"]));
+    await drop_copies();
+  });
+
+  await run_case("D does nothing with marks or without, and never closes the active tab", async () => {
+    await fresh(["a", "b", "c", "d", "e"], "c");
+    await press_keys("D");
+    await press_keys("-k", "space");
+    await press_keys("D");
+    await sleep(500);
+    await expect_now("D to close and copy nothing", (now) => same(now.order, ["a", "b", "c", "d", "e"]) && now.active === "a" && same(now.marked, ["c"]));
+    await press_keys("-k", "Escape");
+  });
+
+  await run_case("d copies a pinned tab unpinned after the pinned tabs, a grouped tab into its group right after it, and a tab of a split view after the split", async () => {
+    on_teardown(drop_copies);
+    await fresh(["a", "b", "c", "d", "e"], "a");
+    await chrome(`(async () => {
+      const w = ${W};
+      const by_name = (name) => [...w.gBrowser.tabs].find((tab) => tab.dfname === name);
+      w.gBrowser.pinTab(by_name("a"));
+      w.gBrowser.addTabGroup([by_name("b"), by_name("c")], { label: "D1" });
+      w.gBrowser.addTabSplitView([by_name("d"), by_name("e")]);
+      w.gBrowser.selectedTab = by_name("a");
+      w.gBrowser.selectedTab.focus();
+    })()`);
+    const cleanup = () => chrome(`(async () => { const w = ${W}; for (const tab of [...w.gBrowser.tabs]) tab.splitview?.unsplitTabs(); for (const group of [...w.gBrowser.tabGroups]) group.ungroupTabs(); for (const tab of [...w.gBrowser.tabs]) if (tab.pinned) w.gBrowser.unpinTab(tab); })()`);
+    on_teardown(cleanup);
+    const layout = () => chrome(`(async () => { const w = ${W}; return [...w.gBrowser.tabs].map((tab) => (tab.dfname ?? "copy") + (tab.pinned ? "^" : "") + (tab.group ? "@" + tab.group.label : "") + (tab.splitview ? "|" : "")); })()`);
+    const focus_on = (name) => chrome(`(async () => { const w = ${W}; w.gBrowser.tabContainer.ariaFocusedItem = [...w.gBrowser.tabs].find((tab) => tab.dfname === ${JSON.stringify(name)}); })()`);
+    const expect_layout = (what, wanted) => explain(poll_until(what, async () => same(await layout(), wanted), { timeout_ms: 5000 }).catch(async (error) => {
+      throw new Error(`${error.message}: ${JSON.stringify(await layout())}`);
+    }));
+    await expect_layout("the pinned tab, the group and the split", ["a^", "b@D1", "c@D1", "d|", "e|"]);
+    await focus_on("a");
+    await press_keys("d");
+    await expect_layout("d to copy the pinned tab unpinned after it", ["a^", "copy", "b@D1", "c@D1", "d|", "e|"]);
+    await drop_copies();
+    await focus_on("b");
+    await press_keys("d");
+    await expect_layout("d to copy the grouped tab into its group", ["a^", "b@D1", "copy@D1", "c@D1", "d|", "e|"]);
+    await drop_copies();
+    await focus_on("d");
+    await press_keys("d");
+    await expect_layout("d to copy the split's tab after the split", ["a^", "b@D1", "c@D1", "d|", "e|", "copy"]);
+    const active = await chrome(`(async () => ${W}.gBrowser.selectedTab.dfname)()`);
+    expect(active === "a", `d switched to ${active}`);
+    await drop_copies();
+    await cleanup();
+  });
+
+  await run_case("x closes the marked set, the active tab among it, with no range, and a plain x closes the focused tab", async () => {
     await fresh(["a", "b", "c", "d", "e"], "b");
     await press_keys("-k", "space");
     await expect_now("Space to mark b", (now) => same(now.marked, ["b"]));
@@ -236,11 +308,47 @@ export async function run_cases(context) {
     await expect_now("j to move to d", (now) => now.focused === "d");
     await press_keys("-k", "space");
     await expect_now("two marks", (now) => same(now.marked, ["b", "d"]));
-    await press_keys("d");
-    await expect_now("d to close the marked tabs and the active one", (now) => same(now.order, ["c", "e"]));
+    await press_keys("x");
+    await expect_now("x to close the marked tabs and the active one", (now) => same(now.order, ["c", "e"]));
     await expect_now("the action to end the marks", (now) => now.marked.length === 0);
     await fresh(["c", "e"], "e");
+    await press_keys("x");
+    await expect_now("x with no marks to close the focused tab", (now) => same(now.order, ["c"]));
+  });
+
+  await run_case("in a private window d copies the focused tab into that window, private", async () => {
+    const EXTENSION_ID = "desertfox@uhs-robert";
+    const private_access = () => chrome(`(async () => WebExtensionPolicy.getByID("${EXTENSION_ID}").privateBrowsingAllowed)()`);
+    const set_private_access = (allowed) =>
+      chrome(`(async () => {
+        const { ExtensionPermissions } = ChromeUtils.importESModule("resource://gre/modules/ExtensionPermissions.sys.mjs");
+        const { extension } = WebExtensionPolicy.getByID("${EXTENSION_ID}");
+        const change = { permissions: ["internal:privateBrowsingAllowed"], origins: [] };
+        await (${allowed} ? ExtensionPermissions.add("${EXTENSION_ID}", change, extension) : ExtensionPermissions.remove("${EXTENSION_ID}", change, extension));
+      })()`);
+    const access_before = await private_access();
+    on_teardown(() => set_private_access(access_before));
+    on_teardown(() => steps.close_private_windows({ focus_main: true }));
+    await set_private_access(true);
+    await poll_until("DesertFox to gain private window access", async () => (await private_access()) === true);
+    await chrome(`(async () => {
+      const w = ${W}.OpenBrowserWindow({ private: true });
+      await new Promise((resolve) => Services.obs.addObserver(function seen(subject) { if (subject === w) { Services.obs.removeObserver(seen, "browser-delayed-startup-finished"); resolve(); } }, "browser-delayed-startup-finished"));
+    })()`);
+    const private_strip = () => chrome(`(async () => { const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs"); const w = ${W}; return { private: PrivateBrowsingUtils.isWindowPrivate(w), count: w.gBrowser.tabs.length, vertical: w.gBrowser.tabContainer.verticalMode, all_private: w.gBrowser.tabs.every((tab) => PrivateBrowsingUtils.isBrowserPrivate(tab.linkedBrowser)), focus: w.document.commandDispatcher.focusedElement?.localName ?? null }; })()`);
+    await poll_until("the private window with a vertical strip", async () => {
+      const now = await private_strip();
+      return now.private && now.vertical && now.count === 1;
+    }, { timeout_ms: 10000 });
+    await chrome(`(async () => { const w = ${W}; w.focus(); w.gBrowser.selectedTab.focus(); w.gBrowser.tabContainer.ariaFocusedItem = w.gBrowser.selectedTab; })()`);
+    await poll_until("the private strip to take the focus", async () => (await private_strip()).focus === "tab");
     await press_keys("d");
-    await expect_now("d with no marks to close the focused tab", (now) => same(now.order, ["c"]));
+    await explain(poll_until("d to copy the private tab", async () => {
+      const now = await private_strip();
+      return now.private && now.count === 2 && now.all_private;
+    }, { timeout_ms: 5000 }).catch(async (error) => {
+      throw new Error(`${error.message}: ${JSON.stringify(await private_strip())}`);
+    }));
+    await steps.close_private_windows({ focus_main: true });
   });
 }

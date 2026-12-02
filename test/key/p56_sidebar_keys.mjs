@@ -22,7 +22,7 @@ export async function run_cases(context) {
 
   // The background writes the table with the state once the module is on.
   async function sidebar_table_ready() {
-    await poll_until("the state to carry the sidebar table", async () => ((await session_value(STATE_KEY))?.sidebar_keys?.length ?? 0) === 16, { timeout_ms: 5000 });
+    await poll_until("the state to carry the sidebar table", async () => ((await session_value(STATE_KEY))?.sidebar_keys?.length ?? 0) === 18, { timeout_ms: 5000 });
   }
 
   const focus = () =>
@@ -294,7 +294,7 @@ export async function run_cases(context) {
     }
   });
 
-  await run_case("in the open tabs panel d closes the row's tab", async () => {
+  await run_case("in the open tabs panel d does nothing and x closes the row's tab", async () => {
     await sidebar_table_ready();
     await open_page("page", "p56_close", { new_tab: true });
     await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.openTabsPanel.enabled", true); })()`);
@@ -304,7 +304,24 @@ export async function run_cases(context) {
     await into_list();
     await to_row("open tabs");
     await press_keys("d");
-    await explain(poll_until("d to close one tab", async () => (await tab_count()) === before - 1));
+    await sleep(500);
+    expect((await tab_count()) === before, `d in the open tabs panel changed the tab count to ${await tab_count()}`);
+    await press_keys("x");
+    await explain(poll_until("x to close one tab", async () => (await tab_count()) === before - 1));
+    await hide_panel();
+  });
+
+  // x, d and D close tabs in normal mode (xx, dd, D), and a row key there must not fall to them.
+  await run_case("in the history list x, d and D close no tab", async () => {
+    await sidebar_table_ready();
+    const before = await tab_count();
+    await show_panel("viewHistorySidebar");
+    await into_list();
+    await to_row("history");
+    for (const key of ["x", "x", "d", "d", "D"]) await press_keys(key);
+    await sleep(500);
+    expect((await tab_count()) === before, `x, d or D in history changed the tab count to ${await tab_count()}`);
+    await press_keys("-k", "Escape");
     await hide_panel();
   });
 
@@ -362,6 +379,42 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
     await explain(poll_until("Escape to close the which-key panel", async () => !(await host_up()), { timeout_ms: 5000 }));
     await hide_panel();
+  });
+
+  // An older module says no strip_tab_keys in its hello: the extension sends it d as the close it was. A newer module with an older extension's table closes on d too.
+  await run_case("d closes the focused strip tab for a module without strip_tab_keys and for an extension that sends the old table, and copies it otherwise", async () => {
+    await sidebar_table_ready();
+    const core_flag = (on) => chrome(`(async () => Services.desertfox_browser_module.set_hello_flag("strip_tab_keys", ${on}))()`);
+    const d_row = async () => ((await session_value(STATE_KEY))?.sidebar_keys ?? []).filter((row) => ["d", "D"].includes(row.keys.join(" "))).map((row) => `${row.keys.join(" ")} ${row.id}`).sort().join(", ");
+    await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); const w = ${W}; for (let at = 0; at < 3; at++) w.gBrowser.addTab("about:blank", { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() }); })()`);
+    on_teardown(turn_vertical_tabs_off);
+    on_teardown(() => core_flag(true));
+    on_teardown(() => chrome(`(async () => { const w = ${W}; for (const tab of [...w.gBrowser.tabs]) if (tab.linkedBrowser.currentURI.spec === "about:blank" && w.gBrowser.tabs.length > 2) w.gBrowser.removeTab(tab); })()`));
+    await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
+    const focus_last = () => chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; await new Promise((resolve) => setTimeout(resolve, 200)); w.focus(); w.gBrowser.selectedTab.focus(); w.gBrowser.tabContainer.ariaFocusedItem = w.gBrowser.tabs.at(-1); return w.document.commandDispatcher.focusedElement?.localName ?? null; })()`);
+    const pressed = async (key, count, what) => {
+      expect(/^tab/.test((await focus_last()) ?? ""), `the strip has no focus before ${what}`);
+      await press_keys(key);
+      await explain(poll_until(what, async () => (await tab_count()) === count, { timeout_ms: 5000 }));
+    };
+    let count = await tab_count();
+    await core_flag(false);
+    await explain(poll_until("the extension to send d as the close, and D as the row an older module shadows", async () => (await d_row()) === "D sidebar.inert, d sidebar.close_item", { timeout_ms: 5000 }));
+    await pressed("d", --count, "d to close the focused tab for a module without strip_tab_keys");
+    await core_flag(true);
+    await explain(poll_until("the extension to send d as the copy and the D row", async () => (await d_row()) === "D sidebar.inert, d sidebar.duplicate", { timeout_ms: 5000 }));
+    await pressed("d", ++count, "d to copy the focused tab");
+    const state = await session_value(STATE_KEY);
+    const old_table = state.sidebar_keys.filter((row) => !["d", "x", "D"].includes(row.keys.join(" "))).concat([{ keys: ["d"], id: "sidebar.close_item" }]);
+    // The extension can still be writing the state of the hello change, so the old table goes in until the module reads it.
+    const module_d = () => chrome(`(async () => Services.desertfox_browser_module.sidebar_row(${W}, ["d"])?.id ?? null)()`);
+    await explain(poll_until("the module to read the old table", async () => {
+      if ((await module_d()) === "sidebar.close_item") return true;
+      await set_session_value(STATE_KEY, { ...state, sidebar_keys: old_table });
+      await sleep(200);
+      return (await module_d()) === "sidebar.close_item";
+    }, { timeout_ms: 5000 }));
+    await pressed("d", --count, "d to close the focused tab with the old table");
   });
 
   await run_case("with no sidebar table Escape leaves the focus in the panel's search box", async () => {

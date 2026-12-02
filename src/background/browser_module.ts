@@ -4,7 +4,7 @@
 
 import { resolve_mode_parents } from "../shared/keys/mode_parents.ts";
 import { ANY_KEY, COMPILED_KEYMAP_STORAGE_KEY, current_keymap, LIVE_KEY } from "../shared/prefix_tree.ts";
-import type { CompiledKeymap, TreeBranch, TreeNode } from "../shared/prefix_tree.ts";
+import type { CompiledKeymap, TreeBranch, TreeLeaf, TreeNode } from "../shared/prefix_tree.ts";
 import type { CommandMeta, Mode } from "../shared/command.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import { panel_after_prefix } from "./list_keys.ts";
@@ -49,6 +49,7 @@ import {
   sidebar_keys_of,
   STRIP_FIND_COMMAND_IDS,
   STRIP_MARKS_COMMAND_IDS,
+  STRIP_TAB_KEYS_COMMAND_IDS,
   SIDEBAR_ONCE_KIND,
   HELD_KEYS_TAKE_KIND,
   MAX_HELD_KEY_CHARS,
@@ -178,9 +179,13 @@ export function insert_rows_of(keymap: CompiledKeymap | undefined, check_args: C
   return insert_keys_of(rows.sort((a, b) => (a.key < b.key ? -1 : 1)).slice(0, MAX_INSERT_KEY_ROWS)) ?? [];
 }
 
+// The key that closed the focused tab in an older module's sidebar.
+const OLD_MODULE_CLOSE_KEY = "d";
+
 // The sidebar mode's keys of one or two tokens (`gg`) whose leaf runs one sidebar command, in key order. The rest of the mode stays out: the module runs nothing else there.
-// The `strip_find` and `strip_marks` commands go only to a module that says that hello feature, since an older module knows none of their ids.
-export function sidebar_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs, strip_find = false, strip_marks = false): SidebarKeyRow[] {
+// The `strip_find`, `strip_marks` and `strip_tab_keys` commands go only to a module that says that hello feature, since an older module knows none of their ids.
+// An older module cannot duplicate, so a `sidebar.duplicate` row stays out, and its key goes on as an unbound key there. The default `d` is the exception: it keeps the close it had there until the module is installed again.
+export function sidebar_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs, strip_find = false, strip_marks = false, strip_tab_keys = false): SidebarKeyRow[] {
   const sidebar_tree = (keymap?.modes as Record<string, TreeNode | undefined> | undefined)?.sidebar;
   const rows: SidebarKeyRow[] = [];
   const walk = (node: TreeNode | undefined, keys: string[]): void => {
@@ -191,7 +196,12 @@ export function sidebar_rows_of(keymap: CompiledKeymap | undefined, check_args: 
     }
     if (keys.length === 0 || node.steps.length !== 1 || node.when_focus !== undefined || node.when_present !== undefined || node.otherwise !== undefined || node.otherwise_page !== undefined) return;
     const { invocation, capture, register } = node.steps[0]!;
-    if (capture === undefined && register === undefined && invocation.prompt === undefined && is_sidebar_command_id(invocation.id) && (strip_find || !STRIP_FIND_COMMAND_IDS.includes(invocation.id)) && (strip_marks || !STRIP_MARKS_COMMAND_IDS.includes(invocation.id)) && check_args(invocation.id, invocation.args)) rows.push({ keys, id: invocation.id });
+    if (capture !== undefined || register !== undefined || invocation.prompt !== undefined || !is_sidebar_command_id(invocation.id) || !check_args(invocation.id, invocation.args)) return;
+    if (!strip_tab_keys && invocation.id === "sidebar.duplicate") {
+      if (keys.join(" ") === OLD_MODULE_CLOSE_KEY) rows.push({ keys, id: "sidebar.close_item" });
+      return;
+    }
+    if ((strip_find || !STRIP_FIND_COMMAND_IDS.includes(invocation.id)) && (strip_marks || !STRIP_MARKS_COMMAND_IDS.includes(invocation.id)) && (strip_tab_keys || !STRIP_TAB_KEYS_COMMAND_IDS.includes(invocation.id))) rows.push({ keys, id: invocation.id });
   };
   walk(sidebar_tree, []);
   const sorted = rows.sort((a, b) => (a.keys.join(" ") < b.keys.join(" ") ? -1 : 1)).slice(0, MAX_KEY_ROWS);
@@ -464,12 +474,14 @@ const says_keymap_mode = (hello: ModuleHello, name: KeymapModeName): boolean => 
 const node_at = (node: TreeNode | undefined, keys: string[]): TreeNode | undefined => keys.reduce<TreeNode | undefined>((at, token) => (at?.kind === "branch" && Object.hasOwn(at.children, token) ? at.children[token] : undefined), node);
 
 // One branch of the compiled leaves on `paths`, each read from the mode tree that binds it, so a panel lists only the rows a table holds. A group takes its label from the first of `label_trees` with a labeled branch on its path.
-function branch_of_rows(paths: { keys: string[]; tree: TreeNode | undefined }[], label_trees: (TreeNode | undefined)[]): TreeBranch {
+function branch_of_rows(paths: { keys: string[]; tree: TreeNode | undefined; sent_as?: string }[], label_trees: (TreeNode | undefined)[]): TreeBranch {
   const root: TreeBranch = { kind: "branch", children: {} };
   const set = (at: TreeBranch, token: string, node: TreeNode): void => void Object.defineProperty(at.children, token, { value: node, enumerable: true, writable: true, configurable: true });
-  for (const { keys, tree } of paths) {
-    const leaf = node_at(tree, keys);
-    if (leaf?.kind !== "leaf") continue;
+  for (const { keys, tree, sent_as } of paths) {
+    const bound = node_at(tree, keys);
+    if (bound?.kind !== "leaf") continue;
+    // A row sent as another command shows that command, so the list says what the key does there. The bound leaf's own label and intent describe the other command.
+    const leaf: TreeLeaf = sent_as === undefined || bound.steps[0]?.invocation.id === sent_as ? bound : { kind: "leaf", steps: [{ ...bound.steps[0]!, invocation: { id: sent_as } }] };
     let at: TreeBranch | undefined = root;
     for (const [index, token] of keys.slice(0, -1).entries()) {
       const next: TreeNode | undefined = Object.hasOwn(at.children, token) ? at.children[token] : undefined;
@@ -545,8 +557,8 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
     if (mode_root || Object.keys(mode_panels).length > 0 || name === "devtools") mode_lists[name === "devtools" ? DEVTOOLS_ROWS_LIST : name] = { panels: mode_panels, ...(mode_root && { root: mode_root }) };
   }
   const mode_branches: Record<Exclude<WhichKeyModeSource, "devtools">, TreeBranch> = {
-    // The sidebar lists its own rows, then the normal keys it also runs (;c and the page hint keys). Its own row wins on a shared path. The rest of the normal keys do not run there.
-    sidebar: branch_of_rows([...(mode_rows?.sidebar_keys ?? []).map(({ keys }) => ({ keys, tree: modes_tree?.["sidebar"] })), ...(mode_rows?.chrome_hint_keys ?? []).map((keys) => ({ keys, tree: normal })), ...(mode_rows?.page_hint_keys ?? []).map((keys) => ({ keys, tree: normal }))], [modes_tree?.["sidebar"], normal]),
+    // The sidebar lists its own rows, then the normal keys it also runs (;c and the page hint keys). Its own row wins on a shared path. The rest of the normal keys do not run there. A key that does nothing (`sidebar.inert`) is no key to show.
+    sidebar: branch_of_rows([...(mode_rows?.sidebar_keys ?? []).filter(({ id }) => id !== "sidebar.inert").map(({ keys, id }) => ({ keys, tree: modes_tree?.["sidebar"], sent_as: id })), ...(mode_rows?.chrome_hint_keys ?? []).map((keys) => ({ keys, tree: normal })), ...(mode_rows?.page_hint_keys ?? []).map((keys) => ({ keys, tree: normal }))], [modes_tree?.["sidebar"], normal]),
     range: branch_of_rows((mode_rows?.tab_range_keys ?? []).map(({ keys }) => ({ keys, tree: modes_tree?.["tab_visual"] })), [modes_tree?.["tab_visual"], normal]),
   };
   // Item, grab and the caret modes always take Escape, so their tables hold no row for it.
@@ -769,6 +781,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   let hello_strip_find = false;
   // The same for `strip_marks`: Space, J and K in the vertical strip.
   let hello_strip_marks = false;
+  // The same for `strip_tab_keys`: d duplicates in the vertical strip.
+  let hello_strip_tab_keys = false;
   // The same for `which_key_256`: without it the module drops a table of more than 64 panels whole, so the table is trimmed to that.
   let hello_which_key_256 = false;
   // The same for `hint_grab`, the drag of `;gg`.
@@ -1022,6 +1036,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     hello_strip_find = checked_hello.ok && has_hello_feature(checked_hello.value, "strip_find");
     const had_strip_marks = hello_strip_marks;
     hello_strip_marks = checked_hello.ok && has_hello_feature(checked_hello.value, "strip_marks");
+    const had_strip_tab_keys = hello_strip_tab_keys;
+    hello_strip_tab_keys = checked_hello.ok && has_hello_feature(checked_hello.value, "strip_tab_keys");
     const had_media_mode = hello_media_mode;
     hello_media_mode = checked_hello.ok && has_hello_feature(checked_hello.value, "hint_media_mode");
     const had_media_info = hello_media_info;
@@ -1050,7 +1066,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     hello_cmdline_hints = checked_hello.ok && has_hello_feature(checked_hello.value, "cmdline_hints");
     hello_replay_stop = checked_hello.ok && has_hello_feature(checked_hello.value, "macro_replay_stop");
     const bar_changed = set_bar_seen(!!(await deps.read_bar_config?.()) && hello_bar);
-    if (bar_changed || root_list_changed || JSON.stringify(hello_devtools_table) !== JSON.stringify(had_devtools_table) || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_hint_media !== had_hint_media || hello_hint_inspect !== had_hint_inspect || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_which_key_256 !== had_which_key_256 || hello_hint_grab !== had_hint_grab || hello_media_mode !== had_media_mode || hello_media_which_key !== had_media_which_key || hello_media_info !== had_media_info || hello_grab_move !== had_grab_move || hello_item_mode !== had_item_mode || hello_item_keys_2 !== had_item_keys_2 || hello_keymap_modes.join(" ") !== had_keymap_modes || hello_caret_keys !== had_caret_keys || caret_rows_changed || which_key_limits_changed || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
+    if (bar_changed || root_list_changed || JSON.stringify(hello_devtools_table) !== JSON.stringify(had_devtools_table) || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_hint_media !== had_hint_media || hello_hint_inspect !== had_hint_inspect || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_strip_tab_keys !== had_strip_tab_keys || hello_which_key_256 !== had_which_key_256 || hello_hint_grab !== had_hint_grab || hello_media_mode !== had_media_mode || hello_media_which_key !== had_media_which_key || hello_media_info !== had_media_info || hello_grab_move !== had_grab_move || hello_item_mode !== had_item_mode || hello_item_keys_2 !== had_item_keys_2 || hello_keymap_modes.join(" ") !== had_keymap_modes || hello_caret_keys !== had_caret_keys || caret_rows_changed || which_key_limits_changed || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
   };
 
   const read_messages = async (): Promise<void> => {
@@ -1077,6 +1093,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       hello_hint_inspect = false;
       hello_strip_find = false;
       hello_strip_marks = false;
+      hello_strip_tab_keys = false;
       hello_hint_grab = false;
       hello_which_key_256 = false;
       hello_hint_media = false;
@@ -1117,7 +1134,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const stored = disabled ? undefined : await deps.read_keymap();
     const recording = (await deps.read_recording?.()) === true;
     const keymap = keymap_while_recording(stored, recording);
-    const sidebar_keys = sidebar_rows_of(keymap, deps.check_args, hello_strip_find, hello_strip_marks);
+    const sidebar_keys = sidebar_rows_of(keymap, deps.check_args, hello_strip_find, hello_strip_marks, hello_strip_tab_keys);
     const tab_range_keys = tab_range_rows_of(keymap, deps.check_args);
     const chrome_hint_keys = chrome_hint_keys_of_keymap(keymap);
     const window_keys = window_rows_of(stored, deps.check_args);

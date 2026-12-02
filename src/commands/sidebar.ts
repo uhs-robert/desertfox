@@ -21,6 +21,8 @@ const SIDEBAR_COMMANDS = {
   "sidebar.mark": { name: "sidebar_mark", label: "Mark the tab", intent: "Mark or unmark the focused tab of vertical tabs." },
   "sidebar.move_down": { name: "sidebar_move_down", label: "Move the tabs down", intent: "Move the focused or marked vertical tabs one place down." },
   "sidebar.move_up": { name: "sidebar_move_up", label: "Move the tabs up", intent: "Move the focused or marked vertical tabs one place up." },
+  "sidebar.duplicate": { name: "sidebar_duplicate", label: "Duplicate the tab", intent: "Copy the focused vertical tab, in the background." },
+  "sidebar.inert": { name: "sidebar_inert", label: "Do nothing", intent: "Take the key in the sidebar and do nothing." },
 } as const satisfies Record<SidebarCommandId, { name: string; label: string; intent: string }>;
 
 for (const [id, { name, label, intent }] of Object.entries(SIDEBAR_COMMANDS)) {
