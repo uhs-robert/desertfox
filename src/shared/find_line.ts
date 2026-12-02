@@ -13,3 +13,6 @@ export const cleaned_find_text = (text: string): string => [...text.replace(/[\p
 // The strip find (`/` in the vertical tab strip): the panel mode of its line (a search line that goes forward), and the three steps of the `find.strip` command. The index of a step in the list is the module's `step`.
 export const STRIP_FIND_STEPS = ["type", "commit", "end"] as const;
 export type StripFindStep = (typeof STRIP_FIND_STEPS)[number];
+
+// The port that the page of a line opened for the keys of another add-on's panel holds while it lives. Its end tells the panel that the line ended, which ends a search there that Escape left open.
+export const SURFACE_LINE_PORT_NAME = "desertfox_surface_line";

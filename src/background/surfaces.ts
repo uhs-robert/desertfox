@@ -37,7 +37,7 @@ export const SURFACE_ROUTES = {
   list_keys: "handle",
   read_repeat_preview: "silent",
   issue_cmdline_ticket: "silent",
-  relay: "silent",
+  relay: "handle",
   frame_cue: "silent",
   open_cmdline: "silent",
   open_panel_cmdline: "refuse",
@@ -92,7 +92,7 @@ export const command_in_surface = ({ id, args }: BoundInvocation): BoundInvocati
   return id === "copy.url" ? { id: "copy.page", ...(args && { args }) } : undefined;
 };
 
-// Where a key of a surface runs: on the surface when every step is one of its own, on the tab its window shows when every step is a background command that may go there, and nowhere otherwise, so a sequence never runs half. A step that opens the command line runs nowhere, as no line opens from a surface.
+// Where a key of a surface runs: on the surface when every step is one of its own, on the tab its window shows when every step is a background command that may go there, and nowhere otherwise, so a sequence never runs half. A step that asks for a value in the line runs nowhere.
 export function place_of(invocations: readonly BoundInvocation[], get_command: (id: string) => CommandDef | undefined): "surface" | "tab" | undefined {
   if (invocations.every((invocation) => is_own_key(ADDON_PANEL_KEYS, invocation))) return "surface";
   const may_walk = (invocation: BoundInvocation): boolean => {

@@ -49,7 +49,7 @@ async function until(condition: () => boolean): Promise<void> {
 // For a message that must not arrive: long enough for one that would.
 const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 
-async function load_host(t: TestContext, tag: string, { ticket_fails = false, run_answer = undefined as (() => Promise<unknown>) | undefined, search = undefined as ((finish: (outcome: unknown) => void) => void) | undefined, scrolling_element = undefined as unknown, command = undefined as ((id: string, args: Record<string, unknown>) => Promise<unknown>) | undefined, active_element = null as unknown, subframe = false, relay = undefined as ((message: Relayed) => unknown) | undefined, open_args = {} as Record<string, unknown>, frame_size = { width: 300, height: 200 }, window_height = 600 } = {}) {
+async function load_host(t: TestContext, tag: string, { ticket_fails = false, run_answer = undefined as (() => Promise<unknown>) | undefined, search = undefined as ((finish: (outcome: unknown) => void) => void) | undefined, scrolling_element = undefined as unknown, command = undefined as ((id: string, args: Record<string, unknown>) => Promise<unknown>) | undefined, active_element = null as unknown, subframe = false, panel = false, relay = undefined as ((message: Relayed) => unknown) | undefined, open_args = {} as Record<string, unknown>, frame_size = { width: 300, height: 200 }, window_height = 600 } = {}) {
   const modes: string[] = [];
   const handlers = new Map<string, (args: Record<string, unknown>) => unknown>();
   const sinks = new Map<string, Sink>();
@@ -80,6 +80,7 @@ async function load_host(t: TestContext, tag: string, { ticket_fails = false, ru
     },
     browser: {
       runtime: {
+        in_panel: panel,
         getURL: (path: string) => `https://extension.test/${path}`,
         sendMessage: async (message: { type: string }) => {
           if (message.type === "relay") {
@@ -837,4 +838,90 @@ test("a second open while the line is open adds nothing, and a top frame's own l
   assert.equal(top.focus_loss.size, 0, "the top frame never blocks its own focus events");
   const own = await load_host(t, "blur_own_line");
   assert.equal(own.focus_loss.size, 0, "a line drawn in the frame itself keeps its focus, so nothing is blocked");
+});
+
+// ---- Another add-on's sidebar panel: the line draws over the page, never in the panel, and the panel holds its keys until the line's end.
+// A held line that never ends must fail the test, not hang it.
+const within = <T>(promise: Promise<T>): Promise<T> => Promise.race([promise, new Promise<T>((_, reject) => setTimeout(() => reject(new Error("the line never ended")), 2000).unref())]);
+test("a panel asks the background for the line over the page, draws nothing, and the keys typed until the line has the focus go nowhere", async (t) => {
+  let answer_open!: (outcome: unknown) => void;
+  const { relays, modes, sink, elements, handlers, handed_back, answer } = await load_host(t, "panel_open", { panel: true, relay: (relayed) => (relayed.id === "cmdline.open" ? new Promise((resolve) => (answer_open = resolve)) : { ok: true }) });
+  assert.equal(elements.length, 0, "nothing drawn in the panel");
+  assert.deepEqual(modes, ["cmdline"]);
+  assert.equal(relays[0]!.id, "cmdline.open");
+  const remote_id = relays[0]!.args.remote_id;
+  // `:bd` and `:J` typed fast: no key reaches the tab, the panel or the line.
+  for (const token of ["b", "d", "J"]) assert.equal(sink.on_token_(token), "handled");
+  answer_open({ ok: true });
+  for (const token of ["x"]) assert.equal(sink.on_token_(token), "handled");
+  await settle();
+  assert.deepEqual(relays.map((relayed) => relayed.id), ["cmdline.open"], "no key is relayed");
+  assert.deepEqual(modes, ["cmdline"], "held while the line is open");
+  let settled: unknown;
+  void (answer as Promise<unknown>).then((outcome) => (settled = outcome));
+  handlers.get("cmdline.end")!({ remote_id: "an older line" });
+  await settle();
+  assert.equal(settled, undefined);
+  handlers.get("cmdline.end")!({ remote_id });
+  await until(() => settled !== undefined);
+  assert.deepEqual(settled, { ok: true });
+  assert.deepEqual(modes, ["cmdline", "normal"]);
+  assert.deepEqual(handed_back, [[]], "nothing replays as a key");
+});
+
+test("a panel's line that fails to open, or gets no answer, lets the keys go at once and draws no line in the panel", async (t) => {
+  for (const [tag, top_answer] of [["refused", { ok: false, message: "The command line did not open" }], ["no_answer", undefined], ["no_room", { ok: false, message: "No room" }]] as const) {
+    const { modes, sink, elements, handed_back, answer } = await load_host(t, `panel_fail_${tag}`, { panel: true, relay: (relayed) => (relayed.id === "cmdline.open" ? top_answer : { ok: true }) });
+    sink.on_token_("d");
+    const outcome = await within(answer as Promise<unknown>);
+    assert.deepEqual(outcome, top_answer ?? { ok: true, cancelled: true }, tag);
+    assert.deepEqual(modes, ["cmdline", "normal"], tag);
+    assert.deepEqual(handed_back, [[]], tag);
+    assert.equal(elements.length, 0, tag);
+    assert.equal(sink.on_token_("j"), "pass", `${tag}: the next key is the panel's again`);
+  }
+});
+
+test("Escape in a panel whose line never says its end lets the keys go, and a late end changes nothing", async (t) => {
+  const { relays, modes, sink, handlers, handed_back, answer } = await load_host(t, "panel_escape", { panel: true, relay: (relayed) => (relayed.id === "cmdline.open" ? { ok: true } : { ok: true }) });
+  await settle();
+  sink.on_token_("<Escape>");
+  assert.deepEqual(await within(answer as Promise<unknown>), { ok: true });
+  assert.deepEqual(modes, ["cmdline", "normal"]);
+  handlers.get("cmdline.end")!({ remote_id: relays[0]!.args.remote_id });
+  await settle();
+  assert.deepEqual([modes, handed_back], [["cmdline", "normal"], [[]]]);
+});
+
+test("a panel's line ends its open when the mode leaves the line another way, as a hidden page does", async (t) => {
+  const { sink, answer } = await load_host(t, "panel_exit", { panel: true, relay: (relayed) => (relayed.id === "cmdline.open" ? { ok: true } : undefined) });
+  await settle();
+  sink.exit();
+  assert.deepEqual(await within(answer as Promise<unknown>), { ok: true });
+});
+
+test("a panel's search runs in the panel for its line's id, Enter keeps the match, and the end of the line then ends nothing more", async (t) => {
+  const { relays, handlers, calls, modes } = await load_host(t, "panel_search", {
+    panel: true,
+    search: () => {},
+    relay: (relayed) => (relayed.id === "cmdline.open" ? { ok: true } : undefined),
+    command: async () => ({ ok: true }),
+  });
+  const remote_id = relays[0]!.args.remote_id;
+  assert.equal(relays[0]!.args.search, "forward");
+  assert.deepEqual(handlers.get("cmdline.find_text")!({ remote_id: "an older line", text: "a" }), NO_LINE);
+  await handlers.get("cmdline.find_text")!({ remote_id, text: "ab" });
+  await handlers.get("cmdline.find_end")!({ remote_id, keep: true });
+  handlers.get("cmdline.end")!({ remote_id });
+  await until(() => modes.length === 2);
+  assert.deepEqual(calls.map((call) => [call.id, call.args.keep ?? call.args.text]), [["find.live", "ab"], ["find.end", true]]);
+});
+
+test("Escape in a panel's find line clears the search when the line's end comes", async (t) => {
+  const { relays, handlers, calls, modes } = await load_host(t, "panel_search_escape", { panel: true, search: () => {}, relay: (relayed) => (relayed.id === "cmdline.open" ? { ok: true } : undefined), command: async () => ({ ok: true }) });
+  const remote_id = relays[0]!.args.remote_id;
+  await settle();
+  handlers.get("cmdline.end")!({ remote_id });
+  await until(() => modes.length === 2);
+  assert.deepEqual(calls.map((call) => [call.id, call.args.keep]), [["find.end", false]]);
 });

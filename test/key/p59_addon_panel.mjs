@@ -1,9 +1,10 @@
 // DesertFox's own page code in the sidebar panel of another add-on, which the browser module runs there (browser_module/desertfox-locked-pages.js) while the setting browser_module_addons is on.
 // The panel's own keys, the walk (a key of any other background command, which runs on the selected tab and shows its notice there), the keys that do nothing, Escape that leaves, which-key, what stays in storage, the focus, and the end of the page code: the panel hidden, its add-on switched, disabled or reloaded, the setting off and the window's privacy.
+// The command line and find from the panel: the module's line over the page, the keys typed before it has the focus, and the end of the line.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { evaluate_in_background, evaluate_in_browsing_context, install_temporary_addon } from "./rdp.mjs";
-import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
+import { module_steps, NO_EFFECT_MS, panel_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["hints", "caret", "find", "bundles", "ui", "module", "cmdline", "tabs"];
 
@@ -53,6 +54,7 @@ export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, run_line, type_in_line, wait_cmdline, on_teardown, rdp, config_copy, load_config_dir } = context;
   const steps = module_steps(context);
   const { chrome, focus_page, in_selected_page, home, session_value, close_private_windows } = steps;
+  const line = panel_steps(context, steps);
 
   // ---- The panel, read from chrome and from its own process.
   const where_is = (code) => chrome(`(async () => { const context = (${code})(); return context ? { context_id: context.id, pid: context.currentWindowGlobal?.domProcess?.osPid ?? null } : null; })()`);
@@ -233,8 +235,8 @@ export async function run_cases(context) {
     await add_web_tab("ap_dead_b");
     await show_panel();
     await focus_panel();
-    // What records or starts a mode, the content commands outside the set, the keys of the command line, and a key of the user that mixes both places.
-    const dead = [["q", "a"], ["."], ["m", "a"], ["'", "a"], ["p", "C"], ["I"], [";", "c"], [";", "x"], ["a", "a"], ["g", "F"], ["]", "]"], [":"], ["/"], ["?"], ["o"], ["O"], ["T"], ["t", "t"], ["t", "g", "a"], ["b", "f"], ["s", "h"], [",", ","], [",", '"'], [",", "m"], ["3", "q", "a"]];
+    // What records or starts a mode, the content commands outside the set, the keys that ask for a value or open the line with text in it, and a key of the user that mixes both places.
+    const dead = [["q", "a"], ["."], ["m", "a"], ["'", "a"], ["p", "C"], ["I"], [";", "c"], [";", "x"], ["a", "a"], ["g", "F"], ["]", "]"], ["o"], ["O"], ["T"], ["t", "t"], ["t", "g", "a"], ["b", "f"], [",", ","], [",", '"'], [",", "m"], ["3", "q", "a"], [";", "u"], [";", ";"], ["A"], ["a", "q"], ["s", "h"], ["t", "M"]];
     const tab_before = await tab_text();
     for (const keys of dead) {
       await press_keys(...keys);
@@ -302,14 +304,14 @@ export async function run_cases(context) {
     await press_keys(",", "?");
     await poll_until("the list of the keys", async () => (await rows()) !== "", { timeout_ms: 5000 });
     const listed = await panel_text();
-    for (const label of ["Scroll left", "Click element", "Pane"]) expect(listed.includes(label), `the list lacks ${label}: ${listed}`);
-    for (const label of ["Close tab", "Reload", "Bookmark", "Workspace", "Command line", "Media", "Macro", "Windows"]) expect(!listed.includes(label), `the list holds ${label}`);
+    for (const label of ["Scroll left", "Click element", "Pane", "Command line", "Find forward"]) expect(listed.includes(label), `the list lacks ${label}: ${listed}`);
+    for (const label of ["Close tab", "Reload", "Bookmark", "Workspace", "Macro", "Windows"]) expect(!listed.includes(label), `the list holds ${label}`);
     // Escape closes the list and keeps the panel's focus.
     await press_keys("-k", "Escape");
     await poll_until("the list to close", async () => (await rows()) === "", { timeout_ms: 3000 });
     await sleep(NO_EFFECT_MS);
     expect(await panel_focused(), "the Escape that closed the list left the panel");
-    for (const key of ["d", "w", "t"]) {
+    for (const key of ["d", "w"]) {
       await press_keys(key);
       await sleep(NO_EFFECT_MS);
       expect((await rows()) === "", `${key} shows a list`);
@@ -369,6 +371,111 @@ export async function run_cases(context) {
     await sleep(NO_EFFECT_MS);
     expect(!(await panel_marks()).includes("panelword"), "the panel marks the page's search");
     expect((await register()) === kept, `the registers hold ${await register()}`);
+  });
+
+  // ---- The line over the page.
+  const line_closed = (what) => poll_until(`${what} to close the line`, async () => (await line.state()).state !== "open", { timeout_ms: 5000 });
+  const LINE_FRAMES = `(win) => [...win.document.documentElement.children].flatMap((child) => [...(child.openOrClosedShadowRoot?.querySelectorAll("iframe") ?? [])]).length + win.document.querySelectorAll("iframe").length`;
+  // The panel's hold is over: normal mode, the focus back in the panel, and j scrolls it.
+  const panel_takes_keys_again = async (what) => {
+    await mode_is("normal");
+    await poll_until(`the panel to hold the focus after ${what}`, panel_focused, { timeout_ms: 5000 });
+    const before = await panel_scroll();
+    await press_keys("j");
+    await poll_until(`j to scroll the panel after ${what}`, async () => (await panel_scroll()) > before, { timeout_ms: 3000 });
+  };
+
+  await panel_case(": in the panel opens the line over the page and draws nothing in the panel, keys typed at once after it act nowhere, and Escape gives the panel back its keys", async () => {
+    await home("ap_line");
+    await add_web_tab("ap_line_b");
+    await show_panel();
+    await focus_panel();
+    // Measured before the hold: `:J` switched the tab and `:bd` removed the tab's bookmark.
+    await press_keys(":", "d", "d", "J", "z", "i");
+    const shown = await line.wait_open(": typed fast in the panel");
+    expect(shown.addon === EXTENSION_ID && shown.system === false, `the line runs as ${JSON.stringify(shown)}`);
+    expect((await in_panel(LINE_FRAMES)) === 0, "the panel holds a frame");
+    expect((await tab_count()) === 2 && (await selected_index()) === 0, "a key typed after : acted on the tabs");
+    expect((await chrome(`(async () => ${W}.gBrowser.selectedBrowser.browsingContext.fullZoom)()`)) === 1, "zi zoomed the tab");
+    expect((await page_keys()) === "", `the panel's page saw ${await page_keys()}`);
+    await press_keys("-k", "Escape");
+    await line_closed("Escape");
+    await panel_takes_keys_again("Escape");
+    // Nor do they run once the line has ended.
+    expect((await tab_count()) === 2 && (await selected_index()) === 0, "a key typed after : acted on the tabs after the line");
+    expect((await chrome(`(async () => ${W}.gBrowser.selectedBrowser.browsingContext.fullZoom)()`)) === 1, "zi zoomed the tab after the line");
+  });
+
+  await panel_case(": from the panel runs its command on the tab, which shows the notice, keeps no history and gives the focus back to the panel", async () => {
+    await start("ap_line_run");
+    await press_keys(":");
+    await line.wait_open(": in the panel");
+    await press_keys("set toast_ms 1700");
+    await line.line_holds("set toast_ms 1700");
+    await press_keys("-k", "Return");
+    await line_closed("Enter");
+    await tab_toast("toast_ms");
+    expect(!(await stored_text()).includes("toast_ms 1700"), `the history holds ${await stored_text()}`);
+    await panel_takes_keys_again("Enter");
+  });
+
+  await panel_case("/ in the panel searches the panel from the line over the page: Enter keeps the marks there and none in the tab or a register, and Escape in a find line clears them", async () => {
+    await start("ap_line_find");
+    const tab_marks = async () => (await in_selected_page(MARKS)) ?? [];
+    const register = () => context.in_background(`(async () => JSON.stringify(Object.entries({ ...(await browser.storage.local.get(null)), ...(await browser.storage.session.get(null)) }).filter(([key]) => key.startsWith("desertfox_register_") && key.includes("/"))))()`);
+    await in_panel(`(win) => { win.getSelection().removeAllRanges(); return true; }`);
+    await press_keys("/");
+    const shown = await line.wait_open("/ in the panel");
+    expect(shown.state === "open", "no find line");
+    await press_keys("zebra");
+    await line.line_holds("zebra");
+    await poll_until("the panel to mark what the line holds", async () => (await panel_marks()).includes("zebra"), { timeout_ms: 5000 });
+    expect((await tab_marks()).length === 0, `the tab marks ${await tab_marks()}`);
+    await press_keys("-k", "Return");
+    await line_closed("Enter");
+    await mode_is("normal");
+    await poll_until("the panel to hold the focus after Enter", panel_focused, { timeout_ms: 5000 });
+    expect((await panel_marks()).includes("zebra"), "Enter dropped the marks");
+    expect(!(await register()).includes("zebra"), `a register holds ${await register()}`);
+    await press_keys("?");
+    await line.wait_open("? in the panel");
+    await press_keys("made");
+    await poll_until("the panel to mark made", async () => (await panel_marks()).includes("made"), { timeout_ms: 5000 });
+    await press_keys("-k", "Escape");
+    await line_closed("Escape");
+    await poll_until("the end of the line to clear the marks", async () => (await panel_marks()).length === 0, { timeout_ms: 5000 });
+    await panel_takes_keys_again("Escape in the find line");
+  });
+
+  await panel_case("the panel lets its keys go when the line cannot open, when a tab switch closes it, and when the panel hid while it was open", async () => {
+    await home("ap_line_end");
+    await add_web_tab("ap_line_end_b");
+    await show_panel();
+    await focus_panel();
+    // A box with the line's id: the module refuses a second line.
+    await chrome(`(async () => { const doc = ${W}.document; const stray = doc.createXULElement("box"); stray.id = "desertfox-cmdline-panel"; doc.documentElement.appendChild(stray); })()`);
+    try {
+      await press_keys(":");
+      await sleep(NO_EFFECT_MS);
+      await panel_takes_keys_again("a line the module refused");
+    } finally {
+      await chrome(`(async () => ${W}.document.getElementById("desertfox-cmdline-panel")?.remove())()`);
+    }
+    await press_keys(":");
+    await line.wait_open(": before a tab switch");
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[1]; })()`);
+    await line_closed("the tab switch");
+    await mode_is("normal");
+    await focus_panel();
+    await panel_takes_keys_again("the tab switch");
+    await press_keys(":");
+    await line.wait_open(": before the panel hides");
+    await hide_sidebar();
+    await press_keys("-k", "Escape");
+    await line_closed("Escape with no panel");
+    await show_panel();
+    await focus_panel();
+    await panel_takes_keys_again("a new panel");
   });
 
   await panel_case("J and K from the panel switch the selected tab and keep the focus in the panel, also when a second J comes before the focus is back", async () => {

@@ -134,8 +134,8 @@ export type OpenPanelCmdline = { type: "open_panel_cmdline" };
 // From the panel's page as its line ends on Enter or Escape: the background forgets the panel. Only the page at the panel's own address is heard.
 export type ClosePanelCmdline = { type: "close_panel_cmdline" };
 
-// The panel line's data, and what the line starts with: `text` typed in, and `mode` the mode it opened from.
-export type PanelCmdlineOpened = CmdlineOpened & { text: string; mode: string };
+// The panel line's data, and what the line starts with: `text` typed in, and `mode` the mode it opened from. `surface`: the line is for the keys of another add-on's panel, which a find line searches.
+export type PanelCmdlineOpened = CmdlineOpened & { text: string; mode: string; surface?: true };
 
 // A container by name and cookie store id. The page lists the names and sends the id, because names can repeat.
 export type ContainerStore = { name: string; cookie_store_id: string };

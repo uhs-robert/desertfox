@@ -2,7 +2,7 @@
 
 The command line: press `:` and a bar opens at the bottom. Type a command, press Enter, it runs.
 
-- `host.ts`: the `cmdline` bundle (`cmdline.js`): mounts the page in an iframe, holds the keys typed before it is ready and sends the parsed command to the background.
+- `host.ts`: the `cmdline` bundle (`cmdline.js`): mounts the page in an iframe, holds early keys and sends the parsed command to the background. In a subframe or panel it is a line's remote end.
 - `style.ts`: the page's sheet (`CMDLINE_STYLE`). Pure text with no imports, so DesertBird can vendor it.
 - `cmdline.html`: the page in the iframe. `tools/build.mjs` puts `CMDLINE_STYLE` in at the `<!--cmdline-style-->` marker.
 - `page.ts`: the page (`cmdline_page.js`), in the iframe or top-level in the browser module's panel: its own matcher over the stored keymap, and Enter parses the line with `parse_command_line`.

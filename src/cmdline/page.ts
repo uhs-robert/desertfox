@@ -9,7 +9,7 @@ import type { CompiledKeymap, TreeLeaf } from "../shared/prefix_tree.ts";
 import { check_args_shape } from "../shared/registry/check_shape.ts";
 import { parse_command_line } from "../shared/registry/command_line.ts";
 import type { CmdlineOpened, PanelCmdlineOpened, CompleteItemsAnswer, ContentToBackground, HeadingItem, TabRowsActionAnswer, TabModelMessage, TabModelRequest } from "../shared/messages/index.ts";
-import { cleaned_find_text, find_direction_of, STRIP_FIND_MODE } from "../shared/find_line.ts";
+import { cleaned_find_text, find_direction_of, STRIP_FIND_MODE, SURFACE_LINE_PORT_NAME } from "../shared/find_line.ts";
 import type { StripFindStep } from "../shared/find_line.ts";
 import { TAB_MODEL_PORT_NAME } from "../shared/tab_model_port.ts";
 import { RANK_PORT_NAME } from "../shared/rank_port.ts";
@@ -116,6 +116,10 @@ async function panel_line(): Promise<void> {
   let strip_steps: Promise<unknown> = Promise.resolve();
   const run_line = (invocation: { id: string; args?: Record<string, unknown> }) => ask_background({ type: "run", invocations: [invocation], mode: "normal", from_line: true });
   const strip_step = (step: StripFindStep, text: string) => (strip_steps = strip_steps.then(() => run_line({ id: "find.strip", args: { step, text: cleaned_find_text(text) } })));
+  // A line for the keys of another add-on's panel. A find line searches that panel, and the port's end tells the panel that the line ended.
+  const surface_step = (id: "cmdline.find_text" | "cmdline.find_end", args: Record<string, unknown>) => (strip_steps = strip_steps.then(() => ask_background({ type: "relay", to: "top", id, args })));
+  // The background cuts the port when the surface gave up waiting for it, and then the line has nobody to search for or tell its end.
+  if (opened.surface) browser.runtime.connect({ name: SURFACE_LINE_PORT_NAME }).onDisconnect.addListener(() => window.close());
   // Firefox sizes the panel to the page's height, so the page takes only the height of its line and list.
   for (const element of [document.documentElement, document.body]) element.style.height = "auto";
   let to_line: ((message: HostToPage) => void) | undefined;
@@ -126,12 +130,14 @@ async function panel_line(): Promise<void> {
     // The line closes whether or not the background heard it. Escape in the strip find clears the highlight first.
     else if (message.kind === "close") void (strip_find ? strip_step("end", "") : strip_steps).then(() => ask_background({ type: "close_panel_cmdline" })).then(close_window, close_window);
     else if (message.kind === "find_text" && strip_find) void strip_step("type", message.text);
+    else if (message.kind === "find_text" && opened.surface) void surface_step("cmdline.find_text", { text: message.text });
     else if (message.kind === "submit") {
       void run_line(message.invocation);
       window.close();
     } else if (message.kind === "find_commit") {
       const text = cleaned_find_text(input.value);
       if (strip_find) void strip_step("commit", input.value).then(close_window, close_window);
+      else if (opened.surface) void surface_step("cmdline.find_end", { keep: true }).then(() => ask_background({ type: "close_panel_cmdline" })).then(close_window, close_window);
       else {
         if (text !== "") void run_line({ id: "find.page_text", args: { text, direction: search } });
         window.close();

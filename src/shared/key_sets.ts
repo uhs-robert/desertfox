@@ -7,7 +7,7 @@ import type { LeafStep, TreeBranch, TreeLeaf, TreeNode } from "./prefix_tree.ts"
 export type OwnKeys = Readonly<Record<string, Readonly<Record<string, readonly (string | boolean)[]>>>>;
 
 // The sidebar panel of another add-on. Each command acts on the panel's page, apart from the two that move the focus out of it.
-// Left out on purpose, though they act on the page: what records (marks, macros, media), what starts a mode with no way back here (items, frames, grabs), and what sends the panel's text to the web (`visual.act` search, `visual.open`). `find.open` is limited to the word at the caret, which draws no line.
+// Left out on purpose, though they act on the page: what records (marks, macros, media), what starts a mode with no way back here (items, frames, grabs), and what sends the panel's text to the web (`visual.act` search, `visual.open`). `cmdline.open` and a typed `find.open` draw the line over the page, not in the panel. Of `cmdline.open` only the bare `:` stays: a key that types text into the line (`;u`, `A`, `sh`, `tM`) would run a command of the tab or of media from the panel.
 export const ADDON_PANEL_KEYS: OwnKeys = {
   "scroll.lines": {}, "scroll.pixels": {}, "scroll.pages": {}, "scroll.to": {}, "scroll.align": {}, "page.send_key": {},
   "hint.run": {
@@ -15,7 +15,7 @@ export const ADDON_PANEL_KEYS: OwnKeys = {
     filter: ["clickable", "all", "every", "buttons", "inputs", "links", "prose", "scrollable", "headings"],
   },
   "hint.key": {}, "page.click": {},
-  "find.open": { source: ["word"] }, "find.next": {}, "find.prev": {},
+  "cmdline.open": { text: [""] }, "find.open": {}, "find.next": {}, "find.prev": {},
   "caret.move": {}, "caret.find": {}, "visual.object": {}, "visual.act": { action: ["yank", "swap"] }, "copy.links": {},
   "page.focus_input": {}, "page.focus_field": {}, "page.focus_link": {}, "page.heading": {}, "page.blur": {},
   "mode.set": { mode: ["normal", "insert", "ignore", "caret", "visual", "visual_line"] },
@@ -24,9 +24,9 @@ export const ADDON_PANEL_KEYS: OwnKeys = {
   "pane.focus": {}, "pane.focus_side": {},
 };
 
-// An arg that the table limits must be there, so a default the table does not know never passes. A value that is no plain one is a context source, whose text can be the tab's.
+// An arg that the table limits counts as empty text when it is not there (the bare `:` has no `text`), so a default the table does not know never passes. A value that is no plain one is a context source, whose text can be the tab's.
 export const is_own_key = (own: OwnKeys, { id, args = {}, prompt }: Pick<BoundInvocation, "id" | "args" | "prompt">): boolean =>
-  Object.hasOwn(own, id) && !prompt && Object.entries(own[id]!).every(([name, values]) => values.includes(args[name] as string)) && Object.values(args).every((value) => typeof value !== "object");
+  Object.hasOwn(own, id) && !prompt && Object.entries(own[id]!).every(([name, values]) => values.includes((args[name] ?? "") as string)) && Object.values(args).every((value) => typeof value !== "object");
 
 // A guarded key counts only when every choice behind its guards does, as the guards read the page.
 const every_step = ({ steps, otherwise }: TreeLeaf, passes: (step: LeafStep) => boolean): boolean => steps.every(passes) && (!otherwise || every_step(otherwise, passes));

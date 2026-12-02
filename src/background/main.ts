@@ -55,7 +55,7 @@ import { check_play_step } from "../commands/macro.ts";
 import { wire_repeat } from "../commands/command.ts";
 import { wire_tab_insert } from "../commands/mode.ts";
 import { make_strip_find_handlers, wire_find_line, wire_strip_find_line } from "../commands/find.ts";
-import { find_mode_of, STRIP_FIND_MODE } from "../shared/find_line.ts";
+import { find_mode_of, STRIP_FIND_MODE, SURFACE_LINE_PORT_NAME } from "../shared/find_line.ts";
 import { tab_visual } from "../commands/tab_visual.ts";
 import { wire_before_own_load } from "../commands/open_target.ts";
 import { create_media_quality } from "./media_quality.ts";
@@ -168,7 +168,10 @@ const cmdline_panel = create_cmdline_panel({
     await get_config();
     return cmdline.open(await cmdline.issue_ticket(tab.tab_id), tab.tab_id, frame_id, tab.window_id, tab, tab.incognito, mode);
   },
+  // A surface's frame names no tab.
+  push: (frame_id, id, args) => best_effort(send_to_tab(-1, { type: "run_in_content", invocations: [{ id, args, bundle: "cmdline" }] }, frame_id)),
 });
+browser.runtime.onConnect.addListener((port) => void (port.name === SURFACE_LINE_PORT_NAME && cmdline_panel.connect_line(port)));
 wire_find_line((tab_id, direction) => cmdline_panel.open(tab_id, "", find_mode_of(direction)));
 wire_strip_find_line((tab_id) => cmdline_panel.open(tab_id, "", STRIP_FIND_MODE));
 const run_headings_without_page = create_run_without_page((kind, args) => browser_module_call.call(kind, args));

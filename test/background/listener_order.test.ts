@@ -84,6 +84,7 @@ test("every listener of the background page registers in the first turn, in a fi
 const GOLDEN_LISTENERS = [
   "listen storage.onChanged from background/browser_deps.ts",
   "listen storage.onChanged from background/keymap_source.ts",
+  "listen runtime.onConnect from background/main.ts",
   "listen webNavigation.onCommitted from background/main.ts",
   "listen webNavigation.onCommitted from background/main.ts",
   "listen windows.onFocusChanged from background/window_focus.ts",

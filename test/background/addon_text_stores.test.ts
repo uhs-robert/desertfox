@@ -183,6 +183,7 @@ test("the module's line over the page has no tab of its own, and is no history, 
     get_tab: async () => tab,
     call: async () => ({ ok: true, value: JSON.stringify({ key: "0f8fad5b-d9cb-469f-a165-70867728950e", typed: "" }) }),
     open_line: (to, frame_id) => line_on(frame_id, to.url!),
+    push: async () => undefined,
   });
   handlers = make_handlers(panel);
   const page = { id: "desertfox@test", url: `${OWN}cmdline.html?panel=0f8fad5b-d9cb-469f-a165-70867728950e` } as unknown as Sender;

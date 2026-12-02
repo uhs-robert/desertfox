@@ -10,6 +10,7 @@ const NOT_STORAGE_KEYS: Record<string, string[]> = {
   "src/cmdline/protocol.ts": ["desertfox_cmdline"],
   "src/content/handlers/focus.ts": ["desertfox_content_loaded"],
   "src/help/practice_page.ts": ["desertfox_practice_left", "desertfox_practice_done"],
+  "src/shared/find_line.ts": ["desertfox_surface_line"],
   "src/shared/native_host.ts": ["desertfox_host"],
   "src/shared/rank_port.ts": ["desertfox_rank"],
   "src/shared/tab_model_port.ts": ["desertfox_tab_model"],

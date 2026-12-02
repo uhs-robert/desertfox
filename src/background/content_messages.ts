@@ -89,7 +89,7 @@ export type ContentDeps = {
   media_quality: ReturnType<typeof create_media_quality>;
   browser_module: Pick<ReturnType<typeof create_browser_module>, "bar_report" | "bar_active" | "bar_focus">;
   is_locked_tab: (tab_id: number) => Promise<boolean>;
-  cmdline_panel: Pick<CmdlinePanel, "opened" | "asker_of" | "closed">;
+  cmdline_panel: Pick<CmdlinePanel, "opened" | "asker_of" | "closed" | "open_for_surface" | "line_step">;
 };
 
 // The messages content scripts, bundles and the command line page send, one entry per type. A handler that checks its own sender or request (`inspect_pick`, `find_scan`) is `any`: the other guards can only answer nothing.
@@ -211,8 +211,12 @@ export const content_handlers = (deps: ContentDeps) => {
     relay: {
       from: "any",
       run: (request, sender) => {
+        // A surface asks only for the line over the page, so its relay never reaches a frame of the context tab. The page of that line sends its find steps back to the surface.
+        if (is_surface_frame(sender.frameId)) return request.id === "cmdline.open" && sender.tab?.id !== undefined ? deps.cmdline_panel.open_for_surface(sender.tab.id, sender.frameId!, request.args) : Promise.resolve(undefined);
+        const refused = { ok: false as const, message: "relay refused" };
+        if (sender.tab === undefined) return deps.cmdline_panel.line_step(sender, request.id, request.args).then((sent) => (sent ? { ok: true as const } : refused));
         const plan = relay_plan(request, sender.frameId);
-        return plan && sender.tab?.id !== undefined ? send_to_tab(sender.tab.id, { type: "run_in_content", invocations: [plan.invocation] }, plan.frame_id) : Promise.resolve({ ok: false as const, message: "relay refused" });
+        return plan && sender.tab.id !== undefined ? send_to_tab(sender.tab.id, { type: "run_in_content", invocations: [plan.invocation] }, plan.frame_id) : Promise.resolve(refused);
       },
     },
     frame_cue: {

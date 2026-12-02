@@ -74,10 +74,10 @@ test("every message type a page can send has a row of its own, and one with no r
 });
 
 // The whole list, so a new handled type is a choice a reader of this test sees.
-test("a surface may use only the types that read, write a register or run a key, and each is one the background serves locked pages", () => {
+test("a surface may use only the types that read, write a register, run a key or open the line over the page, and each is one the background serves locked pages", () => {
   const rows = Object.entries(SURFACE_ROUTES);
   const handled = rows.filter(([, route]) => route === "handle").map(([type]) => type);
-  assert.deepEqual(handled.sort(), ["find_scan", "list_keys", "read_hint_selectors", "read_keymap_state", "read_strip_patterns", "register_read", "register_write", "register_yank", "run"]);
+  assert.deepEqual(handled.sort(), ["find_scan", "list_keys", "read_hint_selectors", "read_keymap_state", "read_strip_patterns", "register_read", "register_write", "register_yank", "relay", "run"]);
   for (const type of handled) assert.equal(LOCKED_PAGE_ROUTES[type as keyof typeof LOCKED_PAGE_ROUTES], "background", type);
   for (const [type, route] of rows) if (LOCKED_PAGE_ROUTES[type as keyof typeof LOCKED_PAGE_ROUTES] === "refused") assert.equal(route, "refuse", type);
 });
@@ -102,14 +102,13 @@ test("every background command is one that walks from a panel, one that never do
 // The whole set, so a new own key is a choice a reader of this test sees.
 test("a panel's own commands are the set, each other content command runs nowhere, and only the copy of the address runs on the tab as another one", () => {
   const content = registry.list().filter((command) => command.runs_in === "content").map((command) => command.id);
-  assert.deepEqual(content.filter((id) => Object.hasOwn(ADDON_PANEL_KEYS, id)).sort(), ["caret.find", "caret.move", "copy.links", "find.next", "find.open", "find.prev", "help.whichkey", "hint.key", "hint.run", "mode.escape", "mode.normal_once", "mode.pass_next", "mode.set", "page.blur", "page.click", "page.focus_field", "page.focus_input", "page.focus_link", "page.heading", "page.send_key", "register.paste", "scroll.align", "scroll.lines", "scroll.pages", "scroll.pixels", "scroll.to", "visual.act", "visual.object"]);
+  assert.deepEqual(content.filter((id) => Object.hasOwn(ADDON_PANEL_KEYS, id)).sort(), ["caret.find", "caret.move", "cmdline.open", "copy.links", "find.next", "find.open", "find.prev", "help.whichkey", "hint.key", "hint.run", "mode.escape", "mode.normal_once", "mode.pass_next", "mode.set", "page.blur", "page.click", "page.focus_field", "page.focus_input", "page.focus_link", "page.heading", "page.send_key", "register.paste", "scroll.align", "scroll.lines", "scroll.pages", "scroll.pixels", "scroll.to", "visual.act", "visual.object"]);
   for (const id of content.filter((each) => !Object.hasOwn(ADDON_PANEL_KEYS, each))) assert.equal(place({ id }), id === "copy.url" ? "tab" : undefined, id);
 });
 
 test("an own command whose arg is limited needs a value of the list: a missing one, another one and a value read from a source run nowhere", () => {
   const limited: [string, Record<string, unknown>, Record<string, unknown>[]][] = [
     ["hint.run", { action: "here", filter: "clickable" }, [{}, { action: "here" }, { filter: "links" }, { action: "window", filter: "clickable" }, { action: "delete", filter: "every" }, { action: "prompt", filter: "links" }, { action: "here", filter: "frames" }, { action: "here", filter: "custom", selector: "a" }, { action: "enter_item", filter: "lists" }, { action: "screenshot", filter: "blocks" }, { action: "here", filter: "clickable", text: { from: "current_url" } }]],
-    ["find.open", { source: "word", direction: "forward" }, [{}, { source: "typed" }, { direction: "backward" }]],
     ["mode.set", { mode: "caret" }, [{}, { mode: "item" }, { mode: "item_visual" }]],
     ["visual.act", { action: "yank" }, [{}, { action: "search" }]],
     ["page.click", { selector: "a" }, [{ selector: { from: "clipboard" } }]],
@@ -121,7 +120,12 @@ test("an own command whose arg is limited needs a value of the list: a missing o
   for (const id of ["constructor", "toString", "__proto__", "no.such"]) assert.equal(place({ id }), undefined, id);
 });
 
-test("a key runs whole in one place or nowhere, and one that opens the command line runs nowhere", () => {
+test("a key runs whole in one place or nowhere, the command line and find are the panel's own, and a key that asks for a value runs nowhere", () => {
+  for (const args of [{}, { source: "typed" }, { direction: "backward" }]) assert.equal(place({ id: "find.open", args }), "surface", JSON.stringify(args));
+  assert.equal(place({ id: "cmdline.open" }), "surface");
+  assert.equal(place({ id: "cmdline.open", args: {} }), "surface");
+  for (const text of ["set ", "heading ", "tab.move --offset=", "media "]) assert.equal(place({ id: "cmdline.open", args: { text } }), undefined, text);
+  assert.equal(place({ id: "cmdline.open", args: { text: { from: "selection" } } }), undefined);
   assert.equal(place({ id: "scroll.lines" }, { id: "pane.focus", args: { region: "page" } }), "surface");
   assert.equal(place({ id: "tab.next" }, { id: "copy.url" }, { id: "pane.focus", args: { region: "page" } }), "tab");
   assert.equal(place({ id: "tab.next" }, { id: "scroll.lines" }), undefined);
