@@ -308,11 +308,11 @@ It works on Linux only and needs the native host and the bridge setup. See [host
 
 ## 🏜️ Known limits
 
-- Without the [browser module](docs/browser-module.md), plain keys never work on pages where Firefox blocks extensions: `about:` pages, the PDF viewer, reader view and addons.mozilla.org. The `df` keyword in the address bar and the `Alt` chords still work there. With the module (Linux, opt-in), most keys work there. Exceptions: hints on `about:` pages run only on a fixed list, and other `about:` pages show a notice. The Browser Toolbox gets no keys.
+- Without the [browser module](docs/browser-module.md), plain keys never work on pages where Firefox blocks extensions: `about:` pages, the PDF viewer, reader view and addons.mozilla.org. The `df` keyword in the address bar and the `Alt` chords still work there. With the module (Linux, opt-in), most keys work there. Exceptions: hints on `about:` pages run only on a fixed list, and other `about:` pages show a notice. The Browser Toolbox and the options page of another add-on inside `about:addons` get no keys.
 - Without the module, a plain key such as `J` is lost when it lands on a tab that has not started loading. [docs/firefox-behavior.md](docs/firefox-behavior.md#working-around-the-limits) has the PDF viewer setup and the tab switch detail.
 - Opening a `file://` link from DesertFox fails, because Firefox refuses `file:` addresses to extensions (`tabs.create` says "Illegal URL").
 - On Firefox 161 and later, DesertFox keys work on `file:///` pages only after you turn on its local files switch in `about:addons` (see [Install](#-install)). Firefox asks for this opt-in for every add-on.
-- Pages of other extensions (`moz-extension://`) get no page features without the browser module: no content script runs there. With the module, they work on such a page in a tab and in a sidebar panel (`browser_module_addons`), and not in a toolbar popup or an options page inside `about:addons`.
+- Pages of other extensions (`moz-extension://`) get no page features without the browser module: no content script runs there. With the module, they work on such a page in a tab, in a sidebar panel and in a toolbar popup (`browser_module_addons`), and not in an options page inside `about:addons`. A panel and a popup each take a smaller set of keys of their own.
 - Keyboard drag sends synthetic input. A page that accepts only real mouse input ignores it, and a drag cannot leave its frame, tab or window.
 
 ## 💛 Support
