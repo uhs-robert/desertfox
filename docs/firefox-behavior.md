@@ -717,9 +717,9 @@ Measured in Firefox 161, and read from its source (`ext-tabs.js`, `Tabbrowser.sy
 - The tabs of a collapsed group stay in `tabs.query`, so the range reads `tabGroups.query({ collapsed: true })` to skip them. `j` from the tab before a collapsed group selects the tab after it and leaves the group's tabs out.
 - `pinTab` puts the tab after the pinned tabs, and `unpinTab` puts it before the other tabs. Unpinning [A, B] in that order gives [B, A]. Pinning in strip order and unpinning in reverse, one tab at a time, keeps the order.
 
-## Marks in the vertical strip (strip-marks)
+## Selection in the vertical strip (strip-select)
 
-Read from `Tabbrowser.sys.mjs` and `tabs.mjs` in Firefox 161, and measured in the key test (`test/key/p56_sidebar_tab_marks.mjs`).
+Read from `Tabbrowser.sys.mjs` and `tabs.mjs` in Firefox 161, and measured in the key test (`test/key/p56_sidebar_tab_select.mjs`).
 
 - The strip's own Space key (`tabs.mjs`) toggles the focused tab with `addToMultiSelectedTabs` and `removeFromMultiSelectedTabs`. Adding a tab puts the active tab in the selection too, and taking the active tab out switches to another selected tab. The module's Space row does the same, and does nothing on the active tab.
 - `moveTabsBefore(tabs, target)` and `moveTabsAfter(tabs, target)` take a tab or a tab group as the target, so a tab steps over a whole group with the group as the target. A tab group label as the target stands for the group's edge: after an open group's label means inside the group, so the module never uses a label. A tab target inside a group puts the moved tab in that group. A pinned tab is forced to stay among the pinned tabs and an unpinned one among the others, so the module plans that edge itself.

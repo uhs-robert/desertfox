@@ -47,7 +47,7 @@ export function pick_group_stop(stops: GroupedTab[], current: GroupedTab, steps:
   return stops[((target % stops.length) + stops.length) % stops.length];
 }
 
-// Every command acts on the line's own tab and that tab's group. Marked tabs are not passed to commands, so there is no many-tab form yet.
+// Every command acts on the line's own tab and that tab's group. Selected tabs are not passed to commands, so there is no many-tab form yet.
 export function make_tab_group_handlers(deps: TabGroupDeps) {
   async function group_and_tab_of_current(ctx: CommandContext): Promise<{ group: GroupInfo; groups: GroupInfo[]; info: GroupTabInfo }> {
     const [info] = await deps.tab_infos([require_tab_id(ctx)]);

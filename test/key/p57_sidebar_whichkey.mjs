@@ -114,7 +114,7 @@ export async function run_cases(context) {
     await explain(poll_until("the sidebar's list", async () => (await panel_now()) !== null, { timeout_ms: 3000 }));
     const list = await panel_now();
     const has = (key, label) => list.rows.some((row) => row.startsWith(key) && row.endsWith(label));
-    expect(has("j", "Next row") && has("<Space>", "Mark the tab") && has("<Escape>", "Leave the sidebar"), `the sidebar's list is ${JSON.stringify(list)}`);
+    expect(has("j", "Next row") && has("<Space>", "Select the tab") && has("<Escape>", "Leave the sidebar"), `the sidebar's list is ${JSON.stringify(list)}`);
     expect(!list.rows.some((row) => row.startsWith("t➜")), `a normal key is in the sidebar's list: ${JSON.stringify(list)}`);
     expect((await focus()).in_panel, "Alt+? left the sidebar");
     await press_keys("j");
@@ -135,7 +135,7 @@ export async function run_cases(context) {
     await hide_sidebar();
   });
 
-  await run_case("in a tab range of the vertical strip, y, g and w show the range's own panels, also w after Space marks, and Escape and gg hide them", async () => {
+  await run_case("in a tab range of the vertical strip, y, g and w show the range's own panels, also w after Space selects, and Escape and gg hide them", async () => {
     await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
     on_teardown(async () => {
       await chrome(`(async () => ${W}.gBrowser.clearMultiSelectedTabs())()`);
@@ -171,11 +171,11 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
     await explain(poll_until("Escape to end the range", () => chrome(`(async () => ${W}.gBrowser.multiSelectedTabsCount === 0)()`)));
     await press_keys("j", "-k", "space");
-    await explain(poll_until("Space to mark the second tab", () => chrome(`(async () => ${W}.gBrowser.tabs[1].multiselected)()`)));
-    await shows("w", "the w panel after marks", send_rows);
-    // The first Escape clears the marks, as with no held key.
+    await explain(poll_until("Space to select the second tab", () => chrome(`(async () => ${W}.gBrowser.tabs[1].multiselected)()`)));
+    await shows("w", "the w panel after selecting", send_rows);
+    // The first Escape clears the selection, as with no held key.
     await press_keys("-k", "Escape");
-    await gone("Escape after w with marks");
+    await gone("Escape after w with a selection");
     await turn_vertical_tabs_off();
   });
 }

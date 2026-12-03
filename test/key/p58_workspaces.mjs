@@ -309,7 +309,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await settle_focus();
   });
 
-  // The name prompt of `wn` on a selection is a strip key, and p56_sidebar_tab_range covers it ("wn after Space marks"). Here the same send runs from the command line on a selection made at the tabs.
+  // The name prompt of `wn` on a selection is a strip key, and p56_sidebar_tab_range covers it ("wn after Space selects"). Here the same send runs from the command line on a selection made at the tabs.
   await run_case("tab.act --workspace-new on a selection sends the tabs to the new workspace, and with no name makes an unnamed one", async () => {
     for (const [name, first, second] of [["read later", "p58_n1", "p58_n2"], ["", "p58_n3", "p58_n4"]]) {
       await selection_of_two(first, second);

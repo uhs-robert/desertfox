@@ -1,4 +1,4 @@
-// The tab range in the vertical tab strip, with real keys: v makes the focused tab the active one and starts the range there. j, k and G extend it through the extension's range commands, an action key acts on the range and ends it, and Escape or a key off the range table ends it. wm and wn end the range with its tabs selected and open the command line panel, which sends them to a workspace, also from Space marks. ga, gw, bA and Wa ask the same way for a group, a workspace, a folder and a window, and WD moves the range to a new window.
+// The tab range in the vertical tab strip, with real keys: v makes the focused tab the active one and starts the range there. j, k and G extend it through the extension's range commands, an action key acts on the range and ends it, and Escape or a key off the range table ends it. wm and wn end the range with its tabs selected and open the command line panel, which sends them to a workspace, also from Space selects. ga, gw, bA and Wa ask the same way for a group, a workspace, a folder and a window, and WD moves the range to a new window.
 // Firefox's multiselection is the display. The strip keeps the focus throughout.
 import { module_steps, panel_steps } from "./browser_module_steps.mjs";
 import { evaluate_in_background } from "./rdp.mjs";
@@ -167,19 +167,19 @@ export async function run_cases(context) {
     await expect_workspaces("both tabs to hide in the new workspace", ["strip new hidden", "strip new hidden", "1", "1", "1"]);
   });
 
-  await run_case("wn after Space marks asks for a name and sends the active tab and the marks, and an empty line makes an unnamed workspace", async () => {
+  await run_case("wn after Space selects asks for a name and sends the active tab and the selected tabs, and an empty line makes an unnamed workspace", async () => {
     await no_workspaces();
     await fresh();
     await focus_moves(0);
     await press_keys("j");
     await explain(poll_until("j to reach the third tab", async () => (await strip()).focused === 2));
     await press_keys("-k", "space");
-    await expect_selected([0, 2], "Space to mark the third tab");
+    await expect_selected([0, 2], "Space to select the third tab");
     await press_keys("wn");
-    await panel.wait_open("wn after marks");
+    await panel.wait_open("wn after selecting");
     expect((await panel.line_text()) === "tab.act --workspace-new ", `the line holds ${await panel.line_text()}`);
     await press_keys("-k", "Return");
-    await expect_workspaces("the two marked tabs to hide in an unnamed workspace", ["2 hidden", "1", "2 hidden", "1", "1"]);
+    await expect_workspaces("the two selected tabs to hide in an unnamed workspace", ["2 hidden", "1", "2 hidden", "1", "1"]);
   });
 
   await run_case("a tab switch while the line of wm is open closes it, clears the selection and sends nothing", async () => {
@@ -382,16 +382,16 @@ export async function run_cases(context) {
     await explain(poll_until("u to unload both tabs, the active one after the focus left it", async () => (await pending()).every(Boolean), { timeout_ms: 8000 }));
     await ended();
     await count_stays(before_u, "a held u reopened a closed tab after the range ended");
-    // Space marks the two unloaded tabs beside the loaded first one, which stays the active tab: v would make an unloaded tab the active one and load it.
+    // Space selects the two unloaded tabs beside the loaded first one, which stays the active tab: v would make an unloaded tab the active one and load it.
     await fresh();
     await focus_moves(0);
     await press_keys("-k", "space");
     await press_keys("j");
     await press_keys("-k", "space");
-    await expect_selected([0, 1, 2], "Space to mark the two unloaded tabs");
+    await expect_selected([0, 1, 2], "Space to select the two unloaded tabs");
     await press_keys("U");
     await explain(poll_until("U to load both unloaded tabs", async () => (await pending()).every((one) => !one), { timeout_ms: 8000 }));
-    await explain(poll_until("U to end the marks", async () => (await strip()).selected.length === 1, { timeout_ms: 5000 }));
+    await explain(poll_until("U to end the selection", async () => (await strip()).selected.length === 1, { timeout_ms: 5000 }));
 
     await range_of_two();
     const before_hard = await windows();

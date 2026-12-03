@@ -26,7 +26,7 @@ function make(tabs: VisualTab[], collapsed: number[] = [], record?: RangeRecord)
 }
 
 const five = (active = 3) => [1, 2, 3, 4, 5].map((id) => tab(id, { active: id === active }));
-const run = (handler: ReturnType<typeof make>["handler"], action: "start" | "start_marked" | "down" | "up" | "first" | "last" | "end" | "keep", count = 1) => handler.run(1, { action, count });
+const run = (handler: ReturnType<typeof make>["handler"], action: "start" | "start_selected" | "down" | "up" | "first" | "last" | "end" | "keep", count = 1) => handler.run(1, { action, count });
 
 test("the visible order skips hidden tabs and tabs of a collapsed group, but keeps the active tab", () => {
   const tabs = [tab(1), tab(2, { hidden: true }), tab(3, { group_id: 9 }), tab(4, { group_id: 9, active: true }), tab(5)];
@@ -163,7 +163,7 @@ test("forgetting a window drops its record", async () => {
   assert.equal(record(), undefined);
 });
 
-test("a plain start still drops a selection and a plain range keeps no marks, as before the marks", async () => {
+test("a plain start still drops a selection and a plain range keeps no selected tabs, as before the selected tabs", async () => {
   const { handler, record, selected } = make(five().map((one) => ({ ...one, highlighted: one.id === 1 || one.id === 5 })));
   await run(handler, "start");
   assert.deepEqual([record(), selected()], [{ anchor: 3, cursor: 3 }, [3]]);
@@ -172,10 +172,10 @@ test("a plain start still drops a selection and a plain range keeps no marks, as
   assert.deepEqual([selected(), record()], [[2, 3], { anchor: 3, cursor: 2 }]);
 });
 
-test("start_marked keeps the selected tabs as marks, and every move keeps them with the range", async () => {
+test("start_selected keeps the selected tabs, and every move keeps them with the range", async () => {
   const { handler, record, selected } = make(five().map((one) => ({ ...one, highlighted: one.id === 1 || one.id === 5 })));
-  await run(handler, "start_marked");
-  assert.deepEqual([record(), selected()], [{ anchor: 3, cursor: 3, marks: [1, 5] }, [1, 3, 5]]);
+  await run(handler, "start_selected");
+  assert.deepEqual([record(), selected()], [{ anchor: 3, cursor: 3, selected: [1, 5] }, [1, 3, 5]]);
   await run(handler, "down");
   assert.deepEqual(selected(), [1, 3, 4, 5]);
   await run(handler, "up", 2);
@@ -186,21 +186,21 @@ test("start_marked keeps the selected tabs as marks, and every move keeps them w
   assert.deepEqual(selected(), [3]);
 });
 
-test("start_marked with no marks is a plain start, and moves typed faster than the replies run in order", async () => {
+test("start_selected with no selected tabs is a plain start, and moves typed faster than the replies run in order", async () => {
   const plain = make(five());
-  await run(plain.handler, "start_marked");
+  await run(plain.handler, "start_selected");
   assert.deepEqual(plain.record(), { anchor: 3, cursor: 3 });
   const { handler, selected } = make(five().map((one) => ({ ...one, highlighted: one.id === 1 })));
-  await Promise.all([run(handler, "start_marked"), run(handler, "down"), run(handler, "down"), run(handler, "up")]);
+  await Promise.all([run(handler, "start_selected"), run(handler, "down"), run(handler, "down"), run(handler, "up")]);
   assert.deepEqual(selected(), [1, 3, 4]);
 });
 
 const ended = (error: unknown) => error instanceof RuntimeRefusal && /The tab range has ended/.test(error.message);
 
-test("keep ends the range and leaves its tabs and marks selected, so the ends and moves that come late change nothing", async () => {
+test("keep ends the range and leaves its tabs and the earlier selection selected, so the ends and moves that come late change nothing", async () => {
   const tabs = five().map((one) => (one.id === 1 ? { ...one, highlighted: true } : one));
   const { handler, record, selected, log } = make(tabs);
-  await run(handler, "start_marked");
+  await run(handler, "start_selected");
   await run(handler, "down");
   await run(handler, "keep");
   assert.equal(record(), undefined);
@@ -244,8 +244,8 @@ test("a late keep of another tab, or of a range whose anchor is not the active t
 test("a new range after a keep starts from the kept selection in the strip and from the active tab alone after a plain start", async () => {
   const tabs = five().map((one) => (one.id === 4 ? { ...one, highlighted: true } : one));
   const kept = make(tabs);
-  await run(kept.handler, "start_marked");
-  assert.deepEqual(kept.record(), { anchor: 3, cursor: 3, marks: [4] });
+  await run(kept.handler, "start_selected");
+  assert.deepEqual(kept.record(), { anchor: 3, cursor: 3, selected: [4] });
   await run(kept.handler, "keep");
   await run(kept.handler, "start");
   assert.deepEqual([kept.record(), kept.selected()], [{ anchor: 3, cursor: 3 }, [3]]);

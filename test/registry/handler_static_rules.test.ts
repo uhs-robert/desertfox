@@ -75,7 +75,7 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   "sidebar.leave": [/Works only with focus in the sidebar/],
   "sidebar.find_next": [/Works only with focus in the sidebar/],
   "sidebar.find_prev": [/Works only with focus in the sidebar/],
-  "sidebar.mark": [/Works only with focus in the sidebar/],
+  "sidebar.select": [/Works only with focus in the sidebar/],
   "sidebar.move_down": [/Works only with focus in the sidebar/],
   "sidebar.move_up": [/Works only with focus in the sidebar/],
   "sidebar.duplicate": [/Works only with focus in the sidebar/],

@@ -605,7 +605,7 @@ const ITEM_KEYS: ModeBindings = {
   G: item_step("last", "Last item, or scroll to bottom"),
 };
 
-// The keys of visual item mode, which marks a range of items from the item where `v` was pressed (the anchor) to the item the cursor keys move to. `v`, `V` or Escape ends the mode back to item mode. Every other key of item mode ends the selection and then runs as in item mode (`MODE_PARENTS`).
+// The keys of visual item mode, which selects a range of items from the item where `v` was pressed (the anchor) to the item the cursor keys move to. `v`, `V` or Escape ends the mode back to item mode. Every other key of item mode ends the selection and then runs as in item mode (`MODE_PARENTS`).
 const extend_step = (direction: "down" | "up" | "left" | "right" | "first" | "last" | "next_section" | "prev_section", label: string) => ({ id: "page.item", args: { direction, extend: true }, label });
 const END_SELECTION = { id: "mode.set", args: { mode: "item" }, label: "End the selection" };
 const ITEM_VISUAL_KEYS: ModeBindings = {
@@ -708,7 +708,7 @@ const SIDEBAR_KEYS: ModeBindings = {
   v: { id: "sidebar.visual", label: "Select a range of tabs" },
   n: { id: "sidebar.find_next", label: "Next tab match" },
   N: { id: "sidebar.find_prev", label: "Previous tab match" },
-  "<Space>": { id: "sidebar.mark", label: "Mark the tab" },
+  "<Space>": { id: "sidebar.select", label: "Select the tab" },
   J: { id: "sidebar.move_down", label: "Move the tabs down" },
   K: { id: "sidebar.move_up", label: "Move the tabs up" },
 };
@@ -750,8 +750,8 @@ const DEVTOOLS_KEYS: ModeBindings = {
 
 // The keys of the command line's list mode, which Tab starts on rows that have actions. They take no text: a letter that no key binds does nothing here, and `i` goes back to typing. `list_tab` takes these keys too (`MODE_PARENTS`).
 const LIST_KEYS: ModeBindings = {
-  "<Escape>": { id: "mode.escape", label: "Clear the marks, then go back to typing" },
-  "<C-[>": { id: "mode.escape", label: "Clear the marks, then go back to typing" },
+  "<Escape>": { id: "mode.escape", label: "Clear the selection, then go back to typing" },
+  "<C-[>": { id: "mode.escape", label: "Clear the selection, then go back to typing" },
   j: { id: "list.move", args: { to: "next" }, label: "Next row" },
   k: { id: "list.move", args: { to: "prev" }, label: "Previous row" },
   "<ArrowDown>": { id: "list.move", args: { to: "next" }, label: "Next row" },
@@ -760,7 +760,7 @@ const LIST_KEYS: ModeBindings = {
   "<S-Tab>": { id: "cmdline.prev_completion", label: "Previous row, wrapping" },
   gg: { id: "list.move", args: { to: "first" }, label: "First row" },
   G: { id: "list.move", args: { to: "last" }, label: "Last row" },
-  "<Space>": { id: "list.select", args: { action: "toggle" }, label: "Mark or unmark the row" },
+  "<Space>": { id: "list.select", args: { action: "toggle" }, label: "Select or deselect the row" },
   "<Enter>": { id: "cmdline.submit" },
   "<S-Enter>": { id: "cmdline.submit", args: { where: "tab" }, label: "Run and open in a new tab" },
   i: { id: "list.leave", args: { to: "type" }, label: "Back to typing" },
@@ -769,7 +769,7 @@ const LIST_KEYS: ModeBindings = {
   "?": { id: "list.keys", label: "Show the keys" },
 };
 
-// The letters for tab rows. The keys of the marked tabs, or of the highlighted one when none is marked.
+// The letters for tab rows. The keys of the selected tabs, or of the highlighted one when none is selected.
 const LIST_TAB_KEYS: ModeBindings = {
   x: { id: "list.act", args: { action: "close" }, label: "Close the tab" },
   m: { id: "list.act", args: { action: "mute" }, label: "Mute or unmute the tab" },

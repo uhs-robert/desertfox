@@ -419,7 +419,7 @@ const extended_choice = (action: unknown, filter: unknown): Mapped | undefined =
 // ---- The tab range in the vertical strip (see docs/design/browser_module.md, "Tab range in the strip").
 
 const RANGE_MOVES: readonly unknown[] = ["down", "up", "first", "last"];
-const START_RANGE: BoundInvocation = { id: "tab.visual", args: { action: "start_marked" } };
+const START_RANGE: BoundInvocation = { id: "tab.visual", args: { action: "start_selected" } };
 const END_RANGE: BoundInvocation = { id: "tab.visual", args: { action: "end" } };
 const ends_mode = ({ id, args }: BoundInvocation): boolean => id === "mode.escape" || (id === "mode.set" && args?.["mode"] === "normal");
 const plain_leaf = (node: TreeNode | undefined): node is TreeLeaf =>
@@ -478,7 +478,7 @@ export type RangeTree = "sidebar" | "tab_visual";
 
 // What a key of the strip's range runs, or undefined for a key it does not run. In the `sidebar` tree only `sidebar.visual` counts: the module has made the focused tab the active one, so the range starts there.
 // In the `tab_visual` tree every step must move the range, act on it (at most once) or leave the mode. The strip has no page mode to leave, so a leave step, and the end of an action, become the range's own end. A refused action stops before the end, so the range stays.
-// A leaf may also end in one prompted `tab.act`, its `line`, behind a `tab.visual keep`: the line takes the focus out of the strip, so the range has to be over with its tabs still selected. Its kind is `act`, because the keys of marks with no range are the `act` rows only.
+// A leaf may also end in one prompted `tab.act`, its `line`, behind a `tab.visual keep`: the line takes the focus out of the strip, so the range has to be over with its tabs still selected. Its kind is `act`, because the keys of a selection with no range are the `act` rows only.
 export function range_run_of(keymap: CompiledKeymap | undefined, mode: RangeTree, keys: readonly string[]): { kind: TabRangeKeyKind; invocations: BoundInvocation[]; line?: BoundInvocation } | undefined {
   const leaf = leaf_at((current_keymap(keymap)?.modes as Record<string, TreeNode | undefined> | undefined)?.[mode], keys);
   if (!leaf || keys.length === 0) return undefined;
