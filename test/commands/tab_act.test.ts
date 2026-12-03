@@ -86,7 +86,7 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
     move_to_window: async (ids, window_id) => void log.push(`attach ${ids.join(",")} to ${window_id}`),
     move_to_new_window: async (ids) => void log.push(`detach ${ids.join(",")}`),
     groups_in_window: async () => groups,
-    send_to_workspace: async (_ctx, ids, name, { follow, starts, whole_group, left_out }) => void log.push(`send ${ids.join(",")} to ${starts ? "new " : ""}${name}${follow ? " and follow" : ""}${whole_group ? " as whole groups" : ""}${left_out ? `, left out ${left_out}` : ""}`),
+    send_to_workspace: async (send_ctx, ids, name, { follow, starts, whole_group, left_out }) => void log.push(`send ${ids.join(",")}${send_ctx.window_id === 5 ? "" : ` from window ${send_ctx.window_id}`} to ${starts ? "new " : ""}${name}${follow ? " and follow" : ""}${whole_group ? " as whole groups" : ""}${left_out ? `, left out ${left_out}` : ""}`),
     bookmark: async (_ctx, tabs, folder) => void log.push(`bookmark ${tabs.map((one) => one.id).join(",")}${folder === "" ? "" : ` in ${folder}`}`),
     before_close: create_last_tab({ tabs_of: async (window_id) => in_window(window_id), show_another: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace), close_ended: async () => undefined }).before_close,
   };
@@ -627,6 +627,13 @@ test("reopen and unload leave out the line's own tab and say so after they ran, 
   assert.deepEqual(loaded.log, ["load 2", "load 3"], "load takes the line's tab like any other");
 });
 
+test("unload by id skips a tab that shares the screen, the camera or the microphone", async () => {
+  const { run, log, toasts } = named_make({ sharing: [2] });
+  await run(line_ctx, { action: "unload", tabs: "1 2" });
+  assert.deepEqual(log, ["discard 1"]);
+  assert.match(toasts[0]!, /skipped 1 \(sharing\)/);
+});
+
 test("unload and close by id move the focus only when they take the line's own tab", async () => {
   const unload_other_window = named_make();
   await assert.rejects(unload_other_window.run(line_ctx, { action: "unload", tabs: "11 12 21" }), refused(/skipped 1 \(active in its window\)/));
@@ -675,6 +682,12 @@ test("group, attach, detach and the workspace actions refuse ids from several wi
   assert.deepEqual(log, []);
   await run(line_ctx, { action: "group", group: "", tabs: "1 2" });
   assert.deepEqual(log, ["group 1,2"]);
+});
+
+test("a one-window action on the tabs of another window runs in that window, not the line's", async () => {
+  const { run, log } = named_make();
+  await run(line_ctx, { action: "workspace", workspace: "mail", tabs: "11" });
+  assert.deepEqual(log, ["send 11 from window 6 to mail"]);
 });
 
 test("pin, mute, reload and copy by id take every window at once, so the toggle follows all the tabs", async () => {
