@@ -195,7 +195,8 @@ export function create_router(deps: RouterDeps): Router {
       if (place === "tab" && lost) return answer({ ok: false, refusal });
       // A sender that closed mid-command falls back to the active tab. Do not show a private refusal in a normal window, or the reverse.
       if (sender_gone && (active?.incognito === true) !== is_private) return answer({ ok: false, refusal });
-      await deps.show_refusal(context.tab_id, refusal, context.frame_id);
+      // An open line that keeps itself open shows the refusal as its own note, and a toast over the page would take the focus from it.
+      if (!(request.from_open_line && request.skip_repeat)) await deps.show_refusal(context.tab_id, refusal, context.frame_id);
       return answer({ ok: false, refusal });
     };
     // Over every step before the first runs, so a sequence never runs half.
