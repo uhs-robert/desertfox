@@ -2,10 +2,17 @@ import { CMDLINE_STYLE } from "../../src/cmdline/style.ts";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { STYLE as MODE_STYLE } from "../../src/content/mode_indicator.ts";
-import { STYLE as TOAST_STYLE } from "../../src/content/toast.ts";
-import { STYLE as HINTS_STYLE } from "../../src/content/hints/view.ts";
-import { STYLE as WHICHKEY_STYLE } from "../../src/shared/whichkey/style.ts";
+import { STYLE as MODE_STRUCTURE } from "../../src/content/mode_indicator.ts";
+import { STYLE as TOAST_STRUCTURE } from "../../src/content/toast.ts";
+import { STYLE as HINTS_STRUCTURE } from "../../src/content/hints/view.ts";
+import { STYLE as WHICHKEY_STRUCTURE } from "../../src/shared/whichkey/style.ts";
+import { NEOVIM_CMDLINE, NEOVIM_PANELS } from "../support/ui_style_files.ts";
+
+// Each surface is its structure sheet and then the style's look, as the surface holds them.
+const MODE_STYLE = MODE_STRUCTURE + NEOVIM_PANELS;
+const TOAST_STYLE = TOAST_STRUCTURE + NEOVIM_PANELS;
+const HINTS_STYLE = HINTS_STRUCTURE + NEOVIM_PANELS;
+const WHICHKEY_STYLE = WHICHKEY_STRUCTURE + NEOVIM_PANELS;
 
 // The outer var() is the user's `--desertfox-font`. Everything the font settings add sits in its fallback, so a user rule replaces the whole font.
 const SURFACE_FONT = /font: var\(--desertfox-font, calc\(14px \* var\(--desertfox-font-scale, 1\)\) var\(--desertfox-font-family, system-ui, sans-serif\)\)/;
@@ -25,7 +32,7 @@ test("the hint label takes the scale and the mono family", () => {
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 
 test("the command line takes the mono family and scales its text and its row height with a floor", () => {
-  const html = CMDLINE_STYLE;
+  const html = CMDLINE_STYLE + NEOVIM_CMDLINE;
   assert.match(html, /--desertfox-font: calc\(12px \* var\(--desertfox-font-scale, 1\)\)\/1\.4 var\(--desertfox-font-family-mono, ui-monospace, monospace\);/);
   assert.match(html, /height: max\(14px, calc\(20px \* var\(--desertfox-font-scale, 1\)\)\);/);
 });
