@@ -883,8 +883,8 @@ export async function create_session({ name: session_name, timings, sweep = true
       row_texts: items.map((item) => item.textContent),
       row_flags: items.map((item) => [...item.querySelectorAll("[class*='desertfox-cmdline-flag-']")].map((flag) => flag.className.match(/desertfox-cmdline-flag-(\w+)/)[1])),
       selected: items.find((item) => item.classList.contains("desertfox-cmdline-selected"))?.getAttribute("data-index") ?? null,
-      marked: items.filter((item) => item.classList.contains("desertfox-cmdline-item-marked")).length,
-      marked_texts: items.filter((item) => item.classList.contains("desertfox-cmdline-item-marked")).map((item) => item.textContent),
+      selected_tabs: items.filter((item) => item.classList.contains("desertfox-cmdline-item-selected")).length,
+      selected_texts: items.filter((item) => item.classList.contains("desertfox-cmdline-item-selected")).map((item) => item.textContent),
       note: note.hidden ? "" : text(note),
     };
   };
@@ -899,7 +899,7 @@ export async function create_session({ name: session_name, timings, sweep = true
       const before = await wait_cmdline((line) => !line.open || line.ready, "the command line to be ready or closed", UNREADY_LINE_WAIT_MS, { expected_timeout: true }).catch(() => read_cmdline_state());
       if (!before.open) return;
       await press_keys("-k", "Escape");
-      await wait_cmdline((after) => !after.open || after.list_open !== before.list_open || after.marked !== before.marked || after.value !== before.value, "Escape to change the command line");
+      await wait_cmdline((after) => !after.open || after.list_open !== before.list_open || after.selected_tabs !== before.selected_tabs || after.value !== before.value, "Escape to change the command line");
     }
     throw new Error("the command line stayed open after five Escape presses");
   }

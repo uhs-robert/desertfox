@@ -71,12 +71,12 @@ export function create_session(deps: SessionDeps) {
   let selected = -1;
   // True until the user types, clears or uses a completion key. A fresh line keeps Up and Down for the history, so `:` then Up still recalls the last command.
   let fresh = true;
-  // The tabs marked with `list.select`, by id. Filtering does not touch them. A tab that leaves the model drops out.
+  // The tabs selected with `list.select`, by id. Filtering does not touch them. A tab that leaves the model drops out.
   const selection = new Set<number>();
   // After a close, the tab the highlight moves to once the closed rows are gone from the list.
   let cursor_after_close: number | undefined;
   // The container prompt, open over a tab list. It keeps what the list held, so Esc brings it back, and the tab that `c` found highlighted.
-  let picking: { back: { text: string; caret: number }; highlighted_tab: number | undefined; marked: boolean } | undefined;
+  let picking: { back: { text: string; caret: number }; highlighted_tab: number | undefined; selected: boolean } | undefined;
   // List mode: the keys of the `list_tab` tree act on the rows and type nothing. Tab starts it on tab rows. Typing, `i` and Escape end it. The container prompt, which opens from it, types its own text and brings it back.
   let list_mode = false;
   const in_list_mode = () => list_mode && !picking;
@@ -259,7 +259,7 @@ export function create_session(deps: SessionDeps) {
   };
 
   // The selection, else the highlighted row. A history recall leaves `selected` set with no row behind it, so the row is read, not the index.
-  // The marks belong to a tab list. Any other list hides them, so they neither act nor clear there.
+  // The selection belongs to a tab list. Any other list hides it, so they neither act nor clear there.
   const on_tab_list = () => rows().some((row) => row.tab);
 
   const acted_tabs = (): TabMarks[] => {
@@ -278,9 +278,9 @@ export function create_session(deps: SessionDeps) {
     return kept === undefined ? undefined : rows()[kept]!.tab!.id;
   };
 
-  // The container that every tab the picker will move now uses, else none. The marks follow the model, so a tab that closed no longer counts.
+  // The container that every tab the picker will move now uses, else none. The selection follows the model, so a tab that closed no longer counts.
   const shared_store_id = (): string | undefined => {
-    const target_ids = picking?.marked ? [...selection] : [picking?.highlighted_tab];
+    const target_ids = picking?.selected ? [...selection] : [picking?.highlighted_tab];
     const store_ids = new Set(target_ids.map((id) => deps.tabs?.()?.find((item) => item.id === id)?.cookie_store_id));
     return store_ids.size === 1 ? [...store_ids][0] : undefined;
   };
@@ -290,7 +290,7 @@ export function create_session(deps: SessionDeps) {
       message = "this line has no containers";
       return { kind: "render" };
     }
-    picking = { back: saved ?? { text, caret }, highlighted_tab: rows()[highlighted()]?.tab?.id, marked: selection.size > 0 };
+    picking = { back: saved ?? { text, caret }, highlighted_tab: rows()[highlighted()]?.tab?.id, selected: selection.size > 0 };
     fresh = false;
     replace_text("");
     caret = 0;
@@ -298,10 +298,10 @@ export function create_session(deps: SessionDeps) {
     return { kind: "render" };
   };
 
-  // The containers do not change with the tabs, so ranking the same base again keeps every row, the preview and its store id where they are and only moves the mark.
-  const mark_container_rows = () => void (completion = complete(saved?.text ?? text, saved?.caret ?? caret));
+  // The containers do not change with the tabs, so ranking the same base again keeps every row, the preview and its store id where they are and only moves the highlight.
+  const rerank_container_rows = () => void (completion = complete(saved?.text ?? text, saved?.caret ?? caret));
 
-  // Back to the tab list as it was: its text and highlighted tab. The marks never left.
+  // Back to the tab list as it was: its text and highlighted tab. The selection never left.
   const leave_container_prompt = () => {
     const { back, highlighted_tab } = picking!;
     picking = undefined;
@@ -312,7 +312,7 @@ export function create_session(deps: SessionDeps) {
     if (index >= 0) preview(index);
   };
 
-  // The previewed container, else the one named exactly. The tab ids are read now: the marks, else the highlighted tab if it is still there.
+  // The previewed container, else the one named exactly. The tab ids are read now: the selection, else the highlighted tab if it is still there.
   const choose_container = (): Effect => {
     const typed = completion?.rows.filter((row) => row.name === text.trim()) ?? [];
     if (selected < 0 && typed.length > 1) {
@@ -325,9 +325,9 @@ export function create_session(deps: SessionDeps) {
       message = "pick a container";
       return { kind: "render" };
     }
-    const { highlighted_tab, marked } = picking!;
-    // Marks that all closed leave nothing to reopen: the highlighted tab was never the choice.
-    const highlighted_present = !marked && highlighted_tab !== undefined && (deps.tabs?.()?.some((tab) => tab.id === highlighted_tab) ?? true);
+    const { highlighted_tab, selected: held_selection } = picking!;
+    // A selection that all closed leaves nothing to reopen: the highlighted tab was never the choice.
+    const highlighted_present = !held_selection && highlighted_tab !== undefined && (deps.tabs?.()?.some((tab) => tab.id === highlighted_tab) ?? true);
     const tab_ids = selection.size > 0 ? [...selection] : highlighted_present ? [highlighted_tab] : [];
     leave_container_prompt();
     if (tab_ids.length === 0) message = "no tab to reopen";
@@ -371,7 +371,7 @@ export function create_session(deps: SessionDeps) {
     caret = text.length;
   };
 
-  // Marks or unmarks the highlighted tab row, then moves down so a run of keys marks a run of rows.
+  // Selects or deselects the highlighted tab row, then moves down so a run of keys selects a run of rows.
   const toggle_selected = (): Effect => {
     const id = rows()[highlighted()]?.tab?.id;
     if (id === undefined) {
@@ -409,8 +409,8 @@ export function create_session(deps: SessionDeps) {
     // The rows to draw: none while the list is closed.
     get_rows: rows,
     get_selected: highlighted,
-    // The ids of the marked tabs, which the list draws on their rows.
-    get_marked: (): ReadonlySet<number> => selection,
+    // The ids of the selected tabs, which the list draws on their rows.
+    get_selected_tabs: (): ReadonlySet<number> => selection,
     // Whether a key would act on rows that are still on their way (from the background, or the tabs, bookmarks or engines they rank): the rows of the text before, or none. The page holds it until they land.
     waits_for_rows: (command_id: string): boolean => {
       if (completion?.loading !== true) return false;
@@ -455,7 +455,7 @@ export function create_session(deps: SessionDeps) {
         for (const id of selection) if (!ids.has(id)) selection.delete(id);
       }
       if (!completion) return;
-      if (picking) return mark_container_rows();
+      if (picking) return rerank_container_rows();
       if (accepted) return follow_accepted(accepted);
       if (selected < 0) {
         completion = complete(text, caret);

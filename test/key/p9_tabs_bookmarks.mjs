@@ -9,13 +9,13 @@ export const areas = ["cmdline", "tabs"];
 
 export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep, press_keys, open_page, wait_event, wait_cmdline, read_cmdline_state, close_cmdline, close_tabs_with, poll_until, settle_focus, events, expect, url_of, take_shot, type_in_line, complete_in_line, wait_active_tab }) {
   const background = (code) => evaluate_in_background(rdp, extension_id, code);
-  // Escape in list mode clears the marks and then goes back to typing. close_cmdline waits for a change in the text, list or marks, so the steps that only change the prompt are pressed here, also from the container prompt, which Escape turns back into list mode.
+  // Escape in list mode clears the selection and then goes back to typing. close_cmdline waits for a change in the text, list or selection, so the steps that only change the prompt are pressed here, also from the container prompt, which Escape turns back into list mode.
   const close_list_line = async () => {
     for (let presses = 0; presses < 4; presses++) {
       const line = await read_cmdline_state();
       if (!line.open || !["tab: ", "container: "].includes(line.prompt)) break;
       await press_keys("-k", "Escape");
-      await wait_cmdline((after) => !after.open || after.prompt !== line.prompt || after.marked !== line.marked, "Escape to step back out of list mode");
+      await wait_cmdline((after) => !after.open || after.prompt !== line.prompt || after.selected_tabs !== line.selected_tabs, "Escape to step back out of list mode");
     }
     await close_cmdline();
   };
@@ -129,7 +129,7 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
     });
   }
 
-  await run_case("tab list: Tab starts list mode, a letter no key binds does nothing, Space marks, x closes the marked tabs, and i types again at the end of the text", async () => {
+  await run_case("tab list: Tab starts list mode, a letter no key binds does nothing, Space selects, x closes the selected tabs, and i types again at the end of the text", async () => {
     const ids = await create_tabs(["p9l_one", "p9l_two"]);
     const open_count = () => background(`browser.tabs.query({}).then((tabs) => tabs.filter((tab) => ${JSON.stringify(ids)}.includes(tab.id)).length)`);
     try {
@@ -141,11 +141,11 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
       await sleep(300);
       expect((await read_cmdline_state()).value === in_list.value, "a letter no key binds typed into the line in list mode");
       await press_keys("-k", "space");
-      await wait_cmdline((line) => line.marked === 1, "the first tab to be marked");
+      await wait_cmdline((line) => line.selected_tabs === 1, "the first tab to be selected");
       await press_keys("-k", "space");
-      await wait_cmdline((line) => line.marked === 2, "the second tab to be marked");
+      await wait_cmdline((line) => line.selected_tabs === 2, "the second tab to be selected");
       await press_keys("x");
-      await poll_until("x to close both marked tabs", async () => (await open_count()) === 0);
+      await poll_until("x to close both selected tabs", async () => (await open_count()) === 0);
       await press_keys("i");
       await wait_cmdline((line) => line.prompt !== "tab: ", "i to go back to typing");
       await type_in_line("z");
@@ -174,7 +174,7 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
     }
   });
 
-  await run_case("tab list: Space marks two tabs in list mode, c opens the container prompt, and Enter reopens them in that container", async () => {
+  await run_case("tab list: Space selects two tabs in list mode, c opens the container prompt, and Enter reopens them in that container", async () => {
     const made = await background(`(async () => {
       const fox = await browser.contextualIdentities.create({ name: "P9cWork", color: "orange", icon: "briefcase" });
       return { container: fox.cookieStoreId };
@@ -189,13 +189,13 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
       await press_keys("-k", "Tab");
       await wait_cmdline((line) => line.selected !== null && line.prompt === "tab: " && shows_row("p9c_")(line), "list mode on a p9c_ row");
       await press_keys("-k", "space");
-      await wait_cmdline((line) => line.marked === 1, "the first tab to be marked");
+      await wait_cmdline((line) => line.selected_tabs === 1, "the first tab to be selected");
       await press_keys("-k", "space");
-      await wait_cmdline((line) => line.marked === 2, "the second tab to be marked");
+      await wait_cmdline((line) => line.selected_tabs === 2, "the second tab to be selected");
       await press_keys("c");
       await wait_cmdline(shows_row("P9cWork"), "the container prompt to list P9cWork");
       await press_keys("-k", "Escape");
-      await wait_cmdline((line) => line.open && shows_row("p9c_")(line) && line.marked === 2, "Escape to bring the tab list back with the marks");
+      await wait_cmdline((line) => line.open && shows_row("p9c_")(line) && line.selected_tabs === 2, "Escape to bring the tab list back with the selection");
       expect(await in_container() === 0 && await old_open() === 2, "Escape in the container prompt reopened tabs");
       await press_keys("c");
       await wait_cmdline(shows_row("P9cWork"), "the container prompt to list P9cWork again");
@@ -203,7 +203,7 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
       await press_keys("-k", "Tab");
       await wait_cmdline((line) => line.value === "P9cWork", "Tab to complete the container name");
       await press_keys("-k", "Return");
-      await poll_until("Enter to reopen both marked tabs in the container", async () => (await in_container()) === 2, { timeout_ms: 8000 });
+      await poll_until("Enter to reopen both selected tabs in the container", async () => (await in_container()) === 2, { timeout_ms: 8000 });
       await poll_until("the old tabs to close after the reopen", async () => (await old_open()) === 0);
       expect(await background(`browser.tabs.query({ active: true, currentWindow: true }).then(([tab]) => tab.id)`) === line_tab, "a reopened tab took the focus from the line's tab");
     } finally {
@@ -233,9 +233,9 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
       await press_keys("-k", "Tab");
       await wait_cmdline((line) => line.selected !== null && line.prompt === "tab: " && shows_row("p9g_")(line), "list mode on a p9g_ row");
       await press_keys("-k", "space");
-      await wait_cmdline((line) => line.marked === 1, "the first tab to be marked");
+      await wait_cmdline((line) => line.selected_tabs === 1, "the first tab to be selected");
       await press_keys("-k", "space");
-      await wait_cmdline((line) => line.marked === 2, "the second tab to be marked");
+      await wait_cmdline((line) => line.selected_tabs === 2, "the second tab to be selected");
       await press_keys("c");
       await wait_cmdline(shows_row("P9gWork"), "the container prompt to list P9gWork");
       await type_in_line("p9gwork", { until: shows_row("P9gWork") });
@@ -269,14 +269,14 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
     const group_id = await background(`browser.tabs.group({ tabIds: ${JSON.stringify(made.ids)} })`);
     const first_index = await background(`browser.tabs.get(${made.ids[0]}).then((tab) => tab.index)`);
     const strip = () => background(`browser.tabs.query({ currentWindow: true }).then((tabs) => tabs.filter((tab) => /p9h_/.test(tab.url)).sort((a, b) => a.index - b.index).map((tab) => ({ name: /p9h_(.)/.exec(tab.url)[1], index: tab.index, group_id: tab.groupId, in_container: tab.cookieStoreId === ${JSON.stringify(made.container)} })))`);
-    // Marks survive a change of the filter, so each tab is found by its own name and marked alone. A mark previews the row in the line, so the line is emptied before the next text.
+    // The selection survives a change of the filter, so each tab is found by its own name and selected alone. Selecting a row previews it in the line, so the line is emptied before the next text.
     const clear_line = async () => {
       await press_keys(...CTRL("a"));
       await press_keys("-k", "BackSpace");
       await wait_cmdline((line) => line.value === "", "the line to be empty");
     };
     // The filter is fuzzy and can list another page too, so Tab walks to the row of the named tab. The first Tab starts list mode, and a Backspace in clear_line ends it.
-    const mark_by_name = async (letter) => {
+    const select_by_name = async (letter) => {
       const named = (line, at) => line.row_texts[at]?.includes(`p9h_${letter}`);
       await type_in_line(`tab p9h_${letter}`, { until: (line) => line.row_texts.some((_, at) => named(line, at)) });
       for (let step = 0; step < 4; step++) {
@@ -286,17 +286,17 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
         await wait_cmdline((after) => after.selected !== line.selected, "Tab to move the highlight");
       }
       await press_keys("-k", "space");
-      await wait_cmdline((line) => line.marked === 1 && line.marked_texts[0].includes(`p9h_${letter}`), `p9h_${letter} to be marked`);
+      await wait_cmdline((line) => line.selected_tabs === 1 && line.selected_texts[0].includes(`p9h_${letter}`), `p9h_${letter} to be selected`);
       await clear_line();
     };
     try {
       await open_line();
-      await mark_by_name("a");
-      await mark_by_name("c");
+      await select_by_name("a");
+      await select_by_name("c");
       await type_in_line("tab p9h_", { until: (line) => ["a", "b", "c", "d"].every((letter) => line.row_texts.some((row) => row.includes(`p9h_${letter}`))) });
-      await wait_cmdline((line) => line.marked === 2 && line.marked_texts.some((row) => row.includes("p9h_a")) && line.marked_texts.some((row) => row.includes("p9h_c")), "exactly p9h_a and p9h_c to be marked");
+      await wait_cmdline((line) => line.selected_tabs === 2 && line.selected_texts.some((row) => row.includes("p9h_a")) && line.selected_texts.some((row) => row.includes("p9h_c")), "exactly p9h_a and p9h_c to be selected");
       await press_keys("-k", "Tab");
-      await wait_cmdline((line) => line.prompt === "tab: " && line.marked === 2, "Tab to start list mode with the marks kept");
+      await wait_cmdline((line) => line.prompt === "tab: " && line.selected_tabs === 2, "Tab to start list mode with the selection kept");
       await press_keys("c");
       await wait_cmdline(shows_row("P9hWork"), "the container prompt to list P9hWork");
       await type_in_line("p9hwork", { until: shows_row("P9hWork") });

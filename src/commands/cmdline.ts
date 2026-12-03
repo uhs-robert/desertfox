@@ -88,7 +88,7 @@ define("cmdline.help", {
 define("list.act", {
   completion: "hidden",
   label: "Act on rows",
-  intent: "Act on the marked tabs. Without a mark, act on the highlighted row.",
+  intent: "Act on the selected tabs. With none selected, act on the highlighted row.",
   params: [
     {
       name: "action",
@@ -113,8 +113,8 @@ define("list.act", {
 define("list.select", {
   completion: "hidden",
   label: "Select tabs",
-  intent: "Mark or unmark the highlighted tab. Or clear every mark.",
-  params: [{ name: "action", type: "enum", values: ["toggle", "clear"], description: { toggle: "Mark or unmark the highlighted tab, then move down.", clear: "Unmark every tab." } }],
+  intent: "Select or deselect the highlighted tab. Or clear the selection.",
+  params: [{ name: "action", type: "enum", values: ["toggle", "clear"], description: { toggle: "Select or deselect the highlighted tab, then move down.", clear: "Deselect every tab." } }],
   bridge: false,
   runs_in: "content",
   repeatable: false,

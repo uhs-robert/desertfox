@@ -309,7 +309,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     // A new ranking starts at the top, so leftover wheel pixels belong to the old one.
     if (session.get_rows() !== wheel_rows_drawn) wheel.remainder_px = 0;
     wheel_rows_drawn = session.get_rows();
-    list.render(session.get_rows(), session.get_selected(), session.get_hint() === "loading", session.get_marked());
+    list.render(session.get_rows(), session.get_selected(), session.get_hint() === "loading", session.get_selected_tabs());
     fit_frame();
   };
 
@@ -439,7 +439,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   const press_now = (token: string, wait: Waits): boolean => {
     // An arrow key or a click moves the caret with no input event, so the list would rank the old word.
     if (input.value === session.get_text()) session.set_caret(input.selectionStart ?? input.value.length);
-    // The full panel takes Escape before any binding, so closing it clears no marks. A prefix panel does not: Escape ends the prefix as in normal mode.
+    // The full panel takes Escape before any binding, so closing it clears no selection. A prefix panel does not: Escape ends the prefix as in normal mode.
     if (keys.is_open_() && leaf_command(list_tree?.children[token]) === "mode.escape") {
       matcher?.reset();
       keys.close_();
