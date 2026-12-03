@@ -62,3 +62,13 @@ test("a closed line starts no load", (t) => {
   assert.deepEqual(loader.read("set "), { ready: false, failed: false });
   assert.equal(tags.length, 0);
 });
+
+test("a chunk that loads without its global is a failed load, not a loop of new tags", async (t) => {
+  const { tags, loader, ready } = setup(t);
+  loader.read("set ");
+  tags.shift()!.onload();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(ready(), 1);
+  assert.deepEqual(loader.read("set "), { ready: false, failed: true });
+  assert.equal(tags.length, 0);
+});
