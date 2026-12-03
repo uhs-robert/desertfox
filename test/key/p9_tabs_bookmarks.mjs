@@ -168,6 +168,7 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
       await press_keys("v");
       await wait_cmdline((line) => line.selected_tabs === 1 && line.note.includes("range"), "v to start a range on the row");
       await press_keys("j");
+      await wait_cmdline((line) => line.selected_tabs === 2, "the first j to extend the range");
       await press_keys("j");
       await wait_cmdline((line) => line.selected_tabs === 3, "the range to mark three rows");
       await press_keys("-k", "Escape");
@@ -367,7 +368,10 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
     // The selection survives a change of the filter, so each tab is found by its own name and selected alone. Selecting a row previews it in the line, so the line is emptied before the next text.
     const clear_line = async () => {
       // Ctrl+A marks every row in list mode, so `i` goes back to typing first.
-      if ((await read_cmdline_state()).prompt === "tab: ") await press_keys("i");
+      if ((await read_cmdline_state()).prompt === "tab: ") {
+        await press_keys("i");
+        await wait_cmdline((line) => line.prompt !== "tab: ", "i to go back to typing");
+      }
       await press_keys(...CTRL("a"));
       await press_keys("-k", "BackSpace");
       await wait_cmdline((line) => line.value === "", "the line to be empty");

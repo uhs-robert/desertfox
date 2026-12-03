@@ -131,6 +131,8 @@ export function create_session(deps: SessionDeps) {
 
   // Takes the previewed row into the line for good and ranks the new text.
   const accept = () => {
+    // The rerank below drops the rows the range ran over.
+    range = undefined;
     const tab_id = completion?.rows[selected]?.tab?.id;
     const base = saved;
     refresh();
