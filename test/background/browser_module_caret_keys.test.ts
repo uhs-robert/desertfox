@@ -12,6 +12,7 @@ import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
 import type { CompiledKeymap } from "../../src/shared/prefix_tree.ts";
+import { hello_with } from "../support/module_hello.ts";
 
 const find_command = (id: string) => registry.get(id);
 const real_check = (id: string, args: Record<string, unknown> | undefined) => {
@@ -90,24 +91,24 @@ test("no keymap gives no tables, and a mode whose keys are all unbound gives an 
 
 const many_line_keys = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`<F${index + 1}>`, { id: "caret.move", args: { unit: "line" } }]));
 
-test("a module that says k 64 gets up to 64 rows per mode, and the rest are cut in key order with one log naming the mode", (t) => {
+test("a limit of 64 gives up to 64 rows per mode, and the rest are cut in key order with one log naming the mode", (t) => {
   const warned: string[] = [];
   t.mock.method(console, "warn", (text: string) => void warned.push(text));
   const keymap = compiled({ visual_line: many_line_keys(70) });
-  const rows = caret_rows_of(keymap, real_check, { k: 64 })!.visual_line!;
+  const rows = caret_rows_of(keymap, real_check, 64)!.visual_line!;
   assert.equal(rows.length, 64);
   assert.deepEqual(rows, [...rows].sort((a, b) => (a.keys.join(" ") < b.keys.join(" ") ? -1 : 1)));
-  caret_rows_of(keymap, real_check, { k: 64 });
+  caret_rows_of(keymap, real_check, 64);
   assert.equal(warned.length, 1, warned.join("\n"));
   assert.match(warned[0]!, /first 64 visual_line mode keys/);
 });
 
-test("a module whose hello has no k, or a k under 64, never gets more than 32 rows per mode", (t) => {
+test("the default limit gives no more than 32 rows per mode", (t) => {
   t.mock.method(console, "warn", () => {});
   const keymap = compiled({ caret: many_line_keys(70), visual: many_line_keys(70), visual_line: many_line_keys(70) });
-  for (const hello of [undefined, {}, { k: 32 }, { k: 48 }] as const) {
-    const tables = caret_rows_of(keymap, real_check, hello)!;
-    for (const mode of ["caret", "visual", "visual_line"] as const) assert.equal(tables[mode]!.length, 32, `${mode} with ${JSON.stringify(hello)}`);
+  for (const limit of [undefined, 32] as const) {
+    const tables = caret_rows_of(keymap, real_check, limit)!;
+    for (const mode of ["caret", "visual", "visual_line"] as const) assert.equal(tables[mode]!.length, 32, `${mode} with ${String(limit)}`);
   }
 });
 
@@ -147,21 +148,23 @@ test("the state carries the caret tables only for a module whose hello says care
   const { module, state, say_hello } = setup();
   await module.sync();
   assert.equal(state().caret_keys, undefined, "no hello yet");
-  await say_hello({ f: "v", b: "2" });
-  assert.equal(state().caret_keys, undefined, "a module that runs the modes on its fixed table");
-  await say_hello({ f: "v", b: "102" });
+  await say_hello(hello_with());
+  assert.equal(state().caret_keys, undefined, "a module without the visual part");
+  await say_hello(hello_with("visual"));
   assert.deepEqual(pairs(state().caret_keys?.caret), [...CARET_DEFAULTS, ...FIND_DEFAULTS, "V=to_visual_line", "v=to_visual"].sort().concat(LIST_ROW));
-  await say_hello({ f: "v", b: "2" });
-  assert.equal(state().caret_keys, undefined, "a module that went back to an older file");
+  await say_hello({ f: "v", b: "102", k: 64 });
+  assert.equal(state().caret_keys, undefined, "a module that went back to a file with no level");
 });
 
-test("a module that restarts with caret_keys but no k gets its caret tables written again at 32 rows", async (t) => {
+test("a module whose hello says caret_keys gets 64 rows per caret table, and loses the tables when its visual part goes off", async (t) => {
   t.mock.method(console, "warn", () => {});
   const { state, say_hello } = setup(compiled({ caret: many_line_keys(70) }));
-  await say_hello({ f: "v", b: "102", k: 64 });
+  await say_hello(hello_with("visual"));
   assert.equal(state().caret_keys?.caret?.length, 64);
-  await say_hello({ f: "v", b: "102" });
-  assert.equal(state().caret_keys?.caret?.length, 32);
+  await say_hello(hello_with());
+  assert.equal(state().caret_keys, undefined);
+  await say_hello(hello_with("visual"));
+  assert.equal(state().caret_keys?.caret?.length, 64);
 });
 
 test("the list key follows the user's own binding per mode, and an unbound one has no row", () => {

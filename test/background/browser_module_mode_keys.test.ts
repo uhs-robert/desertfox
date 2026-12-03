@@ -12,6 +12,7 @@ import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
 import type { CompiledKeymap } from "../../src/shared/prefix_tree.ts";
+import { hello_of, hello_with } from "../support/module_hello.ts";
 
 const find_command = (id: string) => registry.get(id);
 const real_check = (id: string, args: Record<string, unknown> | undefined) => {
@@ -56,23 +57,23 @@ function setup(keymap: CompiledKeymap = compiled()) {
 }
 const leaf_keys = (tree: ScopeTree) => MODE_KEYS.filter((key) => Object.hasOwn(tree.children, key));
 
-test("an older module keeps its tree: the mode keys wait for the mode_keys flag in the hello", async () => {
+test("an older module keeps its tree: the mode keys wait for a hello that says mode_keys", async () => {
   const { module, state, say_hello } = setup();
   await module.sync();
   assert.deepEqual(leaf_keys(state().tree!), [], "no hello yet");
-  await say_hello({ bar: true });
-  assert.deepEqual(leaf_keys(state().tree!), [], "a hello of an older module");
-  await say_hello({ mode_keys: true });
+  await say_hello({ bar: true, mode_keys: true });
+  assert.deepEqual(leaf_keys(state().tree!), [], "a hello of an older module, with no level");
+  await say_hello(hello_with("commands"));
   assert.deepEqual(leaf_keys(state().tree!), MODE_KEYS, "a module that defines them");
-  await say_hello({ bar: true });
-  assert.deepEqual(leaf_keys(state().tree!), [], "a module that went back to an older file");
+  await say_hello(hello_with("statusbar"));
+  assert.deepEqual(leaf_keys(state().tree!), [], "a module whose commands part went off");
 });
 
 // The module drops a leaf or a path it does not run, so a leaf the background builds wrong only vanishes there. This test fails on such a leaf: the checked trees must equal the written ones.
 test("the trees the background writes check back unchanged, for no hello, an older hello and a hello of every feature", async () => {
   const { module, state, say_hello } = setup();
   await module.sync();
-  const every_feature = { bar: true, bar_message: true, devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, page_hints: true, firefox_pages: true, pane_moves: true, which_key_root: true, mode_keys: true, b: "ffffffff", k: 64, m: 16, r: 96, p: 2 };
+  const every_feature = hello_of();
   for (const [name, hello] of [["no hello", undefined], ["an older hello", { bar: true }], ["every feature", every_feature]] as const) {
     if (hello) await say_hello(hello);
     const { tree, address_trees } = state();

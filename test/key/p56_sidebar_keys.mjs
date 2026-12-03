@@ -381,10 +381,11 @@ export async function run_cases(context) {
     await hide_panel();
   });
 
-  // An older module says no strip_tab_keys in its hello: the extension sends it d as the close it was. A newer module with an older extension's table closes on d too.
+  // A module whose sidebar part is off says no strip_tab_keys: the extension sends it d as the close it was. A newer module with an older extension's table closes on d too.
+  // strip_find is the sidebar part's last flag, so unsetting it lists the part in the hello's `off`.
   await run_case("d closes the focused strip tab for a module without strip_tab_keys and for an extension that sends the old table, and copies it otherwise", async () => {
     await sidebar_table_ready();
-    const core_flag = (on) => chrome(`(async () => Services.desertfox_browser_module.set_hello_flag("strip_tab_keys", ${on}))()`);
+    const core_flag = (on) => chrome(`(async () => Services.desertfox_browser_module.set_hello_flag("strip_find", ${on}))()`);
     const d_row = async () => ((await session_value(STATE_KEY))?.sidebar_keys ?? []).filter((row) => ["d", "D"].includes(row.keys.join(" "))).map((row) => `${row.keys.join(" ")} ${row.id}`).sort().join(", ");
     await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); const w = ${W}; for (let at = 0; at < 3; at++) w.gBrowser.addTab("about:blank", { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() }); })()`);
     on_teardown(turn_vertical_tabs_off);

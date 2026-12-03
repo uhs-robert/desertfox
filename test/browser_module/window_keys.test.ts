@@ -8,6 +8,7 @@ import { BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/
 import { is_window_chord } from "../../src/shared/keys/window_chord.ts";
 import { COMMANDS_FILE, CORE_FILE, create_firefox, IME_ENABLED, key_event, source_of } from "./fake_firefox.ts";
 import type { FakeEvent } from "./fake_firefox.ts";
+import { hello_with } from "../support/module_hello.ts";
 
 const ROWS = [
   { key: "<A-h>", op: "pane.focus_toward", direction: "left" },
@@ -18,6 +19,7 @@ const state = (patch: Record<string, unknown> = {}) => ({ v: BROWSER_MODULE_PROT
 
 type Result = { ok: boolean; notice?: string };
 type Core = {
+  set_hello_flag(name: string, on: boolean): boolean;
   define_window_op(op: string, run: (win: unknown, direction: string) => Result): void;
   on_window_key(fn: (win: unknown) => boolean): void;
   hold_keys(win: unknown, owner: string): boolean;
@@ -467,26 +469,32 @@ test("the hello says p only while a feature runs the window keys, and the status
   const without = started({ with_op: false });
   assert.equal((without.firefox.hello() as Record<string, unknown>)["p"], undefined);
   const { firefox, core } = started();
+  // The panes file says its last flag once it started, so the panes part is not in `off`.
+  core.set_hello_flag("pane_focus_down", true);
   const hello = firefox.hello();
   assert.equal((hello as Record<string, unknown>)["p"], 2);
-  assert.deepEqual(protocol.status_of_hello(hello), { result: "matched", module_version: (hello as { module_version: string }).module_version, module_v: BROWSER_MODULE_PROTOCOL_VERSION, level: (hello as { level: number }).level, takes_window_keys: true, moves_in_devtools: true });
+  assert.deepEqual(protocol.status_of_hello(hello), { result: "matched", module_version: (hello as { module_version: string }).module_version, module_v: BROWSER_MODULE_PROTOCOL_VERSION, level: (hello as { level: number }).level, off: (hello as { off: string[] }).off, takes_window_keys: true, moves_in_devtools: true });
   core.define_window_op("tab.close", () => ({ ok: true }));
   core.define_window_op("pane.focus_toward", () => ({ ok: false }));
   assert.equal(firefox.errors.filter((line) => line.includes("a window key op")).length, 2, "an op off the list and a second op are refused");
 });
 
-test("a hello's p is read as foreign input", () => {
+// The extension reads the window keys from pane_moves. `p` still parses as foreign input, for an extension from before the level.
+test("a hello's p is read as foreign input, and the window keys follow the panes part", () => {
   const hello = (p: unknown) => ({ v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", p });
   for (const [p, level] of [[1, 1], [2, 2], [1000, protocol.MAX_PANE_LEVEL], [0, undefined], [-1, undefined], [1.5, undefined], ["1", undefined], [true, undefined], [null, undefined]] as const) {
     const checked = protocol.validate_module_hello(hello(p));
     assert.ok(checked.ok);
     assert.equal(checked.value.p, level, String(p));
-    assert.equal(protocol.module_takes_window_keys(checked.value), level !== undefined, String(p));
+    assert.equal(protocol.module_takes_window_keys(checked.value), false, String(p));
   }
-  assert.equal(protocol.takes_window_keys(protocol.status_of_hello({ ...hello(1), v: BROWSER_MODULE_PROTOCOL_VERSION + 1 })), false, "a module of another version takes nothing");
+  for (const [said, takes] of [[hello_with("panes"), true], [hello_with(), false]] as const) {
+    assert.equal(protocol.takes_window_keys(protocol.status_of_hello(said)), takes);
+    assert.equal(protocol.moves_in_devtools(protocol.status_of_hello(said)), takes);
+  }
+  assert.equal(protocol.takes_window_keys(protocol.status_of_hello({ ...hello_with("panes"), v: BROWSER_MODULE_PROTOCOL_VERSION + 1 })), false, "a module of another version takes nothing");
   assert.equal(protocol.takes_window_keys(undefined), false);
-  for (const [p, in_devtools] of [[0, false], [1, false], [2, true], [3, true]] as const) assert.equal(protocol.moves_in_devtools(protocol.status_of_hello(hello(p))), in_devtools, String(p));
-  assert.equal(protocol.moves_in_devtools(protocol.status_of_hello({ ...hello(2), v: BROWSER_MODULE_PROTOCOL_VERSION + 1 })), false);
+  assert.equal(protocol.moves_in_devtools(protocol.status_of_hello({ ...hello_with("panes"), v: BROWSER_MODULE_PROTOCOL_VERSION + 1 })), false);
   assert.equal(protocol.moves_in_devtools(undefined), false);
 });
 

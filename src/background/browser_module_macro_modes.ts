@@ -1,7 +1,7 @@
 // The key rows of the module's own modes that a macro records and replays on a locked page (see docs/design/browser_module.md, "Keys on locked pages", the recording points).
 // A mode joins `MACRO_MODE_TABLES` with the module feature that reports and replays its keys. Until then its keys record nothing, and its steps stop a locked replay with "needs a page DesertFox runs on".
 
-import { CARET_KEY_MODES } from "../shared/browser_module_protocol.ts";
+import { CARET_KEY_MODES, module_key_rows } from "../shared/browser_module_protocol.ts";
 import type { MacroMode, ModuleHello } from "../shared/browser_module_protocol.ts";
 import { mode_leaf_at } from "../shared/browser_module_scope.ts";
 import type { CheckCommandArgs } from "../shared/browser_module_scope.ts";
@@ -45,7 +45,7 @@ const item_table = (mode: "item" | "item_visual"): MacroModeTable => (keymap, ch
 };
 
 // The caret, visual and line visual modes read the tables the module runs (`caret_rows_of`), which hold only the keys with a module op. A find row (`f`) waits for its character, so its record row ends in ANY_KEY, the character the module reports with it. The row of the key list shows a list and records nothing.
-const caret_tables = Object.fromEntries(CARET_KEY_MODES.map((mode): [MacroMode, MacroModeTable] => [mode, (keymap, check_args, hello) => macro_rows_of(keymap, mode, caret_rows_of(keymap, check_args, hello)?.[mode]?.filter(({ op }) => op !== "which_key").map(caret_leaf_keys_of) ?? [])]));
+const caret_tables = Object.fromEntries(CARET_KEY_MODES.map((mode): [MacroMode, MacroModeTable] => [mode, (keymap, check_args, hello) => macro_rows_of(keymap, mode, caret_rows_of(keymap, check_args, module_key_rows(hello))?.[mode]?.filter(({ op }) => op !== "which_key").map(caret_leaf_keys_of) ?? [])]));
 
 export const MACRO_MODE_TABLES: Partial<Record<MacroMode, MacroModeTable>> = { ...caret_tables, media: media_table, item: item_table("item"), item_visual: item_table("item_visual") };
 

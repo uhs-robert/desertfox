@@ -1,6 +1,6 @@
 // The browser module's visual mode in DevTools: v selects in a text area, the mode's keys extend the selection, y copies it, Escape ends the mode.
 // Text areas: the console output, the rule view and the Network headers. Code areas: the Debugger source and the Network response. Docked and in a DevTools window.
-// Also what it leaves alone: v in the console input types there, v in the markup view goes to DevTools, a module whose hello does not say devtools_visual gets no v, and j still moves the markup tree.
+// Also what it leaves alone: v in the console input types there, v in the markup view goes to DevTools, a module whose hello lists the devtools part as off gets no v, and j still moves the markup tree.
 import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
 
 export const areas = ["tabs", "keys"];
@@ -230,15 +230,15 @@ export async function run_cases(context) {
     expect(text === "alpha", `the copy is ${JSON.stringify(text)}, not the first word`);
   });
 
-  await run_case("with no devtools rows, a module whose hello does not say devtools_visual gets no v row, so v stays DevTools' and the tree keys stay", async () => {
+  await run_case("with no devtools rows, a module whose hello lists the devtools part as off gets no v row, so v stays DevTools' and the tree keys stay", async () => {
     await home("bm_dv_flag");
     const HELLO_KEY = "desertfox_browser_module_hello";
     const own_hello = await session_value(HELLO_KEY);
-    expect(own_hello?.devtools_visual === true, `the module's hello lacks devtools_visual: ${JSON.stringify(own_hello)}`);
+    expect(own_hello?.off === undefined, `the module's hello lists parts as off: ${JSON.stringify(own_hello)}`);
     const last_table = async () => ((await session_value("desertfox_browser_module_from_extension")) ?? []).filter((message) => message.kind === "devtools.keys").at(-1)?.args.keys.map(({ key }) => key).join("");
     try {
-      await set_session_value(HELLO_KEY, Object.fromEntries(Object.entries(own_hello).filter(([name]) => name !== "devtools_visual")));
-      await poll_until("the extension to push the table without v", async () => (await last_table()) === "jkhlf;/nNgJK:", { timeout_ms: 5000 });
+      await set_session_value(HELLO_KEY, { ...own_hello, off: ["devtools"] });
+      await poll_until("the extension to push the table of the tree keys alone", async () => (await last_table()) === "jkhl", { timeout_ms: 5000 });
       await open_tab(RULE_PAGE);
       await show_tool("inspector");
       await rule_view("flag off");

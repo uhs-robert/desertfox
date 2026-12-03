@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../src/background/command_modules.ts";
 import { module_panel_key, module_panel_model, NEWER_MODULE } from "../src/help/module_panel.ts";
-import { MODULE_LEVEL } from "../src/shared/browser_module_levels.ts";
+import { MODULE_LEVEL, NEEDED_MODULE_LEVEL } from "../src/shared/browser_module_levels.ts";
 import type { ModuleStatus } from "../src/shared/browser_module_protocol.ts";
 import { module_install_command } from "../src/shared/native_host.ts";
 import { module_hash, module_page_of_hash } from "../src/shared/permission_grant.ts";
@@ -79,7 +79,9 @@ test("a module of a higher level than this DesertFox gets no command, and one of
 
 test("the update page says the module's state, and offers the command only to a module that answered and is not newer", () => {
   const cases: [ModuleStatus | undefined, RegExp, boolean][] = [
-    [MATCHED, /^The module is connected\. The command installs the module files of DesertFox 1\.0\.3\.$/, true],
+    [{ ...MATCHED, level: NEEDED_MODULE_LEVEL }, new RegExp(`^The module has level ${NEEDED_MODULE_LEVEL}, and DesertFox needs no higher level\\. The command installs the module files of DesertFox 1\\.0\\.3\\.$`), true],
+    [{ ...MATCHED, level: NEEDED_MODULE_LEVEL - 1 }, new RegExp(`^The module has level ${NEEDED_MODULE_LEVEL - 1}\\. DesertFox needs level ${NEEDED_MODULE_LEVEL}\\.$`), true],
+    [MATCHED, new RegExp(`^The module states no level\\. DesertFox needs level ${NEEDED_MODULE_LEVEL}\\.$`), true],
     [OLDER, /^The module speaks an older version of the channel\.$/, true],
     [NEWER, /^The module is newer than this DesertFox\./, false],
     [{ result: "waiting" }, /^No module is connected\. .*Otherwise run :browser_module\.install\.$/, false],

@@ -151,7 +151,7 @@ define("pane.focus_side", {
 // A module from before `pane.move` does not know the kind, so the extension refuses for it with a clear reason. With no hello at all, the call gives the usual "Needs the browser module".
 async function module_moves_panes(): Promise<boolean> {
   const hello = await read_module_hello();
-  return hello === undefined || hello.pane_moves === true;
+  return hello === undefined || has_hello_feature(hello, "pane_moves");
 }
 
 define("pane.move", {

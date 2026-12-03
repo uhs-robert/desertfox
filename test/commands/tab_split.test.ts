@@ -5,11 +5,12 @@ import "../../src/background/command_modules.ts";
 import { browser_last_tab } from "../../src/background/last_tab.ts";
 import { browser_workspaces } from "../../src/background/workspace_browser.ts";
 import { browser_module_call } from "../../src/background/browser_module_call.ts";
-import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_PROTOCOL_VERSION, BROWSER_MODULE_STATUS_STORAGE_KEY, HELLO_FEATURE_BITS } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_PROTOCOL_VERSION, BROWSER_MODULE_STATUS_STORAGE_KEY } from "../../src/shared/browser_module_protocol.ts";
 import { RuntimeRefusal } from "../../src/shared/command.ts";
 import { held_close } from "../support/held_close.ts";
 import type { CommandContext } from "../../src/shared/command.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
+import { hello_with } from "../support/module_hello.ts";
 
 const ctx: CommandContext = { tab_id: 1, window_id: 1, frame_id: 0, mode: "normal" };
 
@@ -61,11 +62,11 @@ const resize = (direction: string, answers: Record<string, string> = {}) => run_
 const HELLO = { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0" };
 
 test("pane.move sends the direction to a module whose hello says pane_moves", async () => {
-  assert.deepEqual(await move_with_hello({ ...HELLO, pane_moves: true }), { sent: ['pane.move {"direction":"left"}'] });
+  assert.deepEqual(await move_with_hello(hello_with("panes")), { sent: ['pane.move {"direction":"left"}'] });
 });
 
 test("pane.move refuses for a module whose hello lacks pane_moves, and sends nothing", async () => {
-  const { sent, refusal } = await move_with_hello(HELLO);
+  const { sent, refusal } = await move_with_hello(hello_with());
   assert.deepEqual(sent, []);
   assert.match(refusal ?? "", /Run :browser_module\.update, then restart Firefox/);
 });
@@ -79,7 +80,7 @@ test("pane.focus_side sends each direction once, with no look at the hello", asy
 });
 
 test("pane.focus_side falls back to the old calls for a module that does not know the kind", async () => {
-  const down_hello = { ...HELLO, b: (1 << HELLO_FEATURE_BITS.pane_focus_down).toString(16) };
+  const down_hello = hello_with("panes");
   for (const refusal of KIND_REFUSALS) {
     const answers = { "pane.focus_toward": refusal };
     for (const direction of ["left", "right", "down"]) assert.deepEqual((await focus_side(direction, answers, down_hello)).sent.slice(1), [`pane.focus_direction {"direction":"${direction}"}`], direction);
@@ -88,7 +89,7 @@ test("pane.focus_side falls back to the old calls for a module that does not kno
   }
 });
 
-test("pane.focus_side down refuses for an old module without the pane_focus_down bit, and sends no old call", async () => {
+test("pane.focus_side down refuses for an old module whose hello does not say pane_focus_down, and sends no old call", async () => {
   const { sent, refusal } = await focus_side("down", { "pane.focus_toward": KIND_REFUSALS[0]! });
   assert.deepEqual(sent, ['pane.focus_toward {"direction":"down"}']);
   assert.equal(refusal, "The browser module is too old to focus down. Run :browser_module.update, then restart Firefox.");

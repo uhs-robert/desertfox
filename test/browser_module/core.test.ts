@@ -15,6 +15,7 @@ import { MODULE_FIREFOX_PAGES } from "../../src/shared/firefox_pages.ts";
 import { COMMANDS_FILE, CORE_FILE, create_firefox, DEVTOOLS_FILE, FEATURE_FILE, IME_ENABLED, key_event, PAGE_KEYS_FILE, source_of } from "./fake_firefox.ts";
 import { readdirSync } from "node:fs";
 import { MODULE_FEATURES, MODULE_LEVEL } from "../../src/shared/browser_module_levels.ts";
+import type { HelloFeature } from "../../src/shared/browser_module_levels.ts";
 import { create_bar_fixture } from "./statusbar_window.ts";
 
 // The hello lists every part but these as off.
@@ -84,18 +85,21 @@ test("the module's copy of the key names, the version, the limits and the kind l
   assert.deepEqual(table_in(source, "HELLO_FEATURES"), protocol.HELLO_FEATURES);
 });
 
-test("every feature at once reads back through validate_module_hello, each from its own bit", () => {
+// The bits stay for an extension from before the level. This one reads every feature from the level and `off`.
+test("every feature at once writes each bit and reads back through validate_module_hello from the level", () => {
   const firefox = create_firefox();
   firefox.make_window().load();
   firefox.start_extension();
   const core = firefox.Services.desertfox_browser_module as { set_hello_flag(name: string, on: boolean): boolean };
-  const features = Object.keys(protocol.HELLO_FEATURE_BITS) as protocol.HelloFeature[];
+  const features = Object.keys(protocol.HELLO_FEATURE_BITS) as (keyof typeof protocol.HELLO_FEATURE_BITS)[];
   for (const name of features) assert.equal(core.set_hello_flag(name, true), true, name);
-  const { f: _codes, ...bits_only } = plain(firefox.hello()) as Record<string, unknown>;
-  const checked = protocol.validate_module_hello(bits_only);
+  for (const name of hello_flags_in(source_of(CORE_FILE))) core.set_hello_flag(name, true);
+  const checked = protocol.validate_module_hello(plain(firefox.hello()));
   assert.ok(checked.ok);
   assert.equal(checked.value.b, (features.reduce((sum, name) => sum | (1 << protocol.HELLO_FEATURE_BITS[name]), 0) >>> 0).toString(16));
-  for (const name of features) assert.ok(protocol.has_hello_feature(checked.value, name), name);
+  assert.deepEqual({ level: checked.value.level, off: checked.value.off }, { level: MODULE_LEVEL, off: undefined });
+  const every_feature = Object.values(MODULE_FEATURES).flatMap((row) => Object.keys(row)) as HelloFeature[];
+  for (const name of every_feature) assert.ok(protocol.has_hello_feature(checked.value, name), name);
 });
 
 test("the hello says k only while the caret_keys feature runs, so it never promises rows a missing file does not read", () => {
@@ -173,12 +177,16 @@ test("the core's level and parts equal browser_module_levels.ts, and each part's
   for (const [part, flag] of Object.entries(parts)) assert.ok(Object.hasOwn(MODULE_FEATURES[part as keyof typeof MODULE_FEATURES], flag), part);
 });
 
+// A feature above level 1 may have no flag: the level alone says it, while its part runs.
 test("each feature the core takes belongs to the one part whose file says it, and no other file says a flag", () => {
-  const features = Object.values(MODULE_FEATURES).flatMap((row) => Object.keys(row));
-  assert.deepEqual([...features].sort(), [...hello_flags_in(source_of(CORE_FILE)), ...Object.keys(protocol.HELLO_FEATURE_BITS)].sort());
+  const flags = [...hello_flags_in(source_of(CORE_FILE)), ...Object.keys(protocol.HELLO_FEATURE_BITS)];
+  const flagged = (row: Record<string, number>) => Object.keys(row).filter((feature) => flags.includes(feature));
+  const level_only = Object.values(MODULE_FEATURES).flatMap((row) => Object.entries(row).filter(([feature]) => !flags.includes(feature)));
+  assert.deepEqual(level_only, [["strip_range_rows", 3], ["which_key_ui_style", 5]]);
+  assert.deepEqual(Object.values(MODULE_FEATURES).flatMap(flagged).sort(), [...flags].sort());
   const said_in = (file: string) => [...new Set([...source_of(file).matchAll(/set_hello_flag\("([a-z0-9_]+)"/g)].map((match) => match[1]!))].sort();
   const part_files = Object.keys(MODULE_FEATURES).map((part) => `desertfox-${part}.js`);
-  for (const [part, row] of Object.entries(MODULE_FEATURES)) assert.deepEqual(said_in(`desertfox-${part}.js`), Object.keys(row).sort(), part);
+  for (const [part, row] of Object.entries(MODULE_FEATURES)) assert.deepEqual(said_in(`desertfox-${part}.js`), flagged(row).sort(), part);
   const others = readdirSync(new URL("../../browser_module/", import.meta.url)).filter((file) => /^desertfox-.*\.js$/.test(file) && file !== CORE_FILE && !part_files.includes(file));
   for (const file of others) assert.deepEqual(said_in(file), [], file);
 });
@@ -263,27 +271,6 @@ test("a part that starts leaves the list, and one whose start fails or returns e
     assert.equal(off.includes("firefox-pages"), true, name);
     assert.deepEqual(moves, [1], `${name}: the tab keys still run`);
     assert.equal(errors.some((line) => line.includes("the Firefox pages feature is off")), name === "a throw", name);
-  }
-});
-
-test("each feature the core says reads back through validate_module_hello as that feature alone, from b and from the frozen f", () => {
-  const firefox = create_firefox();
-  firefox.make_window().load();
-  firefox.start_extension();
-  const core = firefox.Services.desertfox_browser_module as { set_hello_flag(name: string, on: boolean): boolean };
-  const features = Object.keys(protocol.HELLO_FEATURE_BITS) as protocol.HelloFeature[];
-  for (const name of features) core.set_hello_flag(name, false);
-  const read_back = (hello: unknown) => {
-    const checked = protocol.validate_module_hello(hello);
-    assert.ok(checked.ok);
-    return features.filter((name) => protocol.has_hello_feature(checked.value, name));
-  };
-  for (const name of features) {
-    assert.equal(core.set_hello_flag(name, true), true, name);
-    const { f, b, ...rest } = plain(firefox.hello()) as Record<string, unknown>;
-    assert.deepEqual(read_back({ ...rest, b }), [name], `${name} from b only`);
-    assert.deepEqual(read_back({ ...rest, f }), Object.hasOwn(protocol.HELLO_FEATURES, name) ? [name] : [], `${name} from f only`);
-    core.set_hello_flag(name, false);
   }
 });
 

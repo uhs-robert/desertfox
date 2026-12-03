@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MAX_PAGE_LINKS, MAX_PAGE_LINKS_BYTES } from "../../src/shared/browser_module_page_links.ts";
 import { MODULE_FIREFOX_PAGES } from "../../src/shared/firefox_pages.ts";
+import { MODULE_FEATURES, MODULE_LEVEL } from "../../src/shared/browser_module_levels.ts";
+import type { HelloFeature, ModulePart } from "../../src/shared/browser_module_levels.ts";
+import { hello_of } from "../support/module_hello.ts";
 import {
   media_notice_of,
   MEDIA_KEY_ACTIONS,
@@ -75,7 +78,11 @@ import {
   MODULE_TO_EXTENSION_KINDS,
   PAGE_HINT_ACTIONS,
   status_of_hello,
-  UI_STYLE_MODULE_LEVEL,
+  module_reads_ui_style,
+  module_runs_visual_hints,
+  module_takes_window_keys,
+  moves_in_devtools,
+  takes_window_keys,
   tab_state_in,
   DEFAULT_MAX_AGE_MS,
   is_too_old,
@@ -183,26 +190,20 @@ test("check_module_args checks the shape of each arg and ignores others", () => 
   assert.equal(check_module_args("scroll.lines", { count: Number.NaN }).ok, false);
 });
 
-test("a hello's k is a whole number of 1 up, cut to the extension's own limit, and anything else means 32", () => {
-  const read = (k: unknown) => {
-    const checked = validate_module_hello({ v: V, module_version: "1", k });
-    assert.ok(checked.ok);
-    return module_key_rows(checked.value);
-  };
+test("a module whose hello says caret_keys reads 64 rows per caret table, and any other 32, whatever its k", () => {
   assert.equal(module_key_rows(undefined), 32);
-  assert.equal(read(undefined), 32);
-  assert.equal(read(64), 64);
-  assert.equal(read(48), 48);
-  assert.equal(read(1), 1);
-  assert.equal(read(65), 64);
-  assert.equal(read(1e9), 64);
-  for (const bad of [0, -3, 2.5, NaN, Infinity, "64", true, null, [64], { k: 64 }]) assert.equal(read(bad), 32, JSON.stringify(bad));
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", k: 9999 }), { ok: true, value: { v: V, module_version: "1", k: 64 } });
+  assert.equal(module_key_rows(hello_of()), 64);
+  assert.equal(module_key_rows(hello_of({ off: ["visual"] })), 32);
+  assert.equal(module_key_rows(hello_of({ level: null })), 32);
+  const checked = validate_module_hello({ ...hello_of({ off: ["visual"] }), k: 64 });
+  assert.ok(checked.ok);
+  assert.equal(module_key_rows(checked.value), 32, "k is not read");
+  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", k: 9999 }), { ok: true, value: { v: V, module_version: "1", k: 64 } }, "k still parses, for PR 5 to drop");
 });
 
-test("the range table holds 64 rows for a module of level 3 or more and 32 for a lower level or none", () => {
-  const read = (level: unknown) => {
-    const checked = validate_module_hello({ v: V, module_version: "1", level });
+test("the range table holds 64 rows for a module whose hello says strip_range_rows (level 3, part sidebar) and 32 for any other", () => {
+  const read = (level: unknown, off?: unknown) => {
+    const checked = validate_module_hello({ v: V, module_version: "1", level, ...(off !== undefined && { off }) });
     assert.ok(checked.ok);
     return module_tab_range_rows(checked.value);
   };
@@ -211,6 +212,16 @@ test("the range table holds 64 rows for a module of level 3 or more and 32 for a
   assert.equal(read(3), 64);
   assert.equal(read(4), 64);
   assert.equal(read(1e9), 64);
+  assert.equal(read(3, ["sidebar"]), 32);
+  assert.equal(read(3, ["whichkey"]), 64);
+});
+
+test("the which-key look goes to a module whose hello says which_key_ui_style (level 5, part whichkey) and to no other", () => {
+  assert.equal(module_reads_ui_style(undefined), false);
+  assert.equal(module_reads_ui_style(hello_of({ level: 4 })), false);
+  assert.equal(module_reads_ui_style(hello_of({ level: 5 })), true);
+  assert.equal(module_reads_ui_style(hello_of({ level: 5, off: ["whichkey"] })), false);
+  assert.equal(module_reads_ui_style(hello_of({ level: 5, off: ["sidebar"] })), true);
 });
 
 test("a hello is checked as foreign input", () => {
@@ -224,9 +235,9 @@ test("a hello is checked as foreign input", () => {
 
 test("the status says waiting, matched, mismatch or invalid", () => {
   assert.deepEqual(status_of_hello(undefined), { result: "waiting" });
-  assert.deepEqual(status_of_hello({ v: V, module_version: "1.0", level: UI_STYLE_MODULE_LEVEL }), { result: "matched", module_version: "1.0", module_v: V, level: UI_STYLE_MODULE_LEVEL });
-  assert.deepEqual(status_of_hello({ v: V, module_version: "1.0", level: UI_STYLE_MODULE_LEVEL - 1 }), { result: "matched", module_version: "1.0", module_v: V, level: UI_STYLE_MODULE_LEVEL - 1, style_outdated: true });
-  assert.deepEqual(status_of_hello({ v: V, module_version: "1.0" }), { result: "matched", module_version: "1.0", module_v: V, style_outdated: true }, "no level");
+  assert.deepEqual(status_of_hello({ v: V, module_version: "1.0", level: 5, off: ["panes"] }), { result: "matched", module_version: "1.0", module_v: V, level: 5, off: ["panes"] });
+  assert.deepEqual(status_of_hello({ v: V, module_version: "1.0", level: 4 }), { result: "matched", module_version: "1.0", module_v: V, level: 4, takes_window_keys: true, moves_in_devtools: true });
+  assert.deepEqual(status_of_hello({ v: V, module_version: "1.0", pane_moves: true, p: 2 }), { result: "matched", module_version: "1.0", module_v: V }, "no level, so no feature, whatever the old fields say");
   assert.equal(status_of_hello({ v: V + 1, module_version: "2.0" }).result, "mismatch");
   assert.equal(status_of_hello({ v: "x" }).result, "invalid");
 });
@@ -578,7 +589,7 @@ test("an older module never gets a table it refuses, and a newer module takes th
     const message = { v: V, id: "x".repeat(32), kind: "devtools.keys", args: { keys }, sent_at: Number.MAX_SAFE_INTEGER };
     return keys.length <= OLDER_ROWS && new TextEncoder().encode(JSON.stringify(message)).length <= OLDER_BYTES && keys.every(({ action }) => older_actions.includes(action));
   };
-  const table_for = (hello: Record<string, unknown>) => [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ flag, keys }) => (hello[flag] === true ? keys : []))];
+  const table_for = (hello: Record<string, unknown>) => [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ feature, keys }) => (hello[feature] === true ? keys : []))];
   const older_hello = { devtools_hints: true, devtools_visual: true };
   assert.ok(older_takes(table_for(older_hello)), "the table for an older module's hello");
   assert.equal(older_takes(table_for({ ...older_hello, devtools_search: true })), false, "the reason for the flag");
@@ -590,7 +601,7 @@ test("the tool and tab rows are behind devtools_tools, so a module that knows th
   assert.deepEqual(validate_module_hello({ v: V, module_version: "1", devtools_tools: true }), { ok: true, value: { v: V, module_version: "1", devtools_tools: true } });
   for (const flag of [false, "true", 1]) assert.deepEqual(validate_module_hello({ v: V, module_version: "1", devtools_tools: flag }), { ok: true, value: { v: V, module_version: "1" } });
   const with_search_only: readonly string[] = DEVTOOLS_ACTIONS.filter((action) => !["tool.prefix", "tab.next", "tab.prev"].includes(action));
-  const table_for = (hello: Record<string, unknown>) => [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ flag, keys }) => (hello[flag] === true ? keys : []))];
+  const table_for = (hello: Record<string, unknown>) => [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ feature, keys }) => (hello[feature] === true ? keys : []))];
   const search_hello = { devtools_hints: true, devtools_visual: true, devtools_search: true };
   assert.ok(table_for(search_hello).every(({ action }) => with_search_only.includes(action)));
   assert.equal(table_for({ ...search_hello, devtools_tools: true }).every(({ action }) => with_search_only.includes(action)), false, "the reason for the flag");
@@ -600,11 +611,9 @@ test("the : row is behind the c feature of the packed hello field, and the ask t
   assert.deepEqual(DEVTOOLS_CMDLINE_KEY, { key: ":", action: "cmdline.open" });
   assert.deepEqual(validate_module_hello({ v: V, module_version: "1", f: "c" }), { ok: true, value: { v: V, module_version: "1", f: "c" } });
   for (const f of [false, 1, "C", "c-", "abcdefghijklmnopq"]) assert.deepEqual(validate_module_hello({ v: V, module_version: "1", f }), { ok: true, value: { v: V, module_version: "1" } });
-  assert.equal(has_hello_feature({ f: "x c" }, "devtools_cmdline"), true);
-  assert.equal(has_hello_feature({}, "devtools_cmdline"), false);
-  assert.equal(has_hello_feature({ f: "ac cv" }, "devtools_cmdline"), false, "whole codes only");
-  assert.equal(has_hello_feature({ f: "ac c" }, "devtools_cmdline"), true);
-  const table_for = (hello: Record<string, unknown>) => [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ flag, keys }) => (hello[flag] === true ? keys : [])), ...(hello.f === "c" ? [DEVTOOLS_CMDLINE_KEY] : [])];
+  assert.equal(has_hello_feature(hello_of(), "devtools_cmdline"), true);
+  assert.equal(has_hello_feature(hello_of({ off: ["devtools"] }), "devtools_cmdline"), false);
+  const table_for = (hello: Record<string, unknown>) => [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ feature, keys }) => (hello[feature] === true ? keys : [])), ...(hello.f === "c" ? [DEVTOOLS_CMDLINE_KEY] : [])];
   const tools_hello = { devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true };
   assert.equal(table_for(tools_hello).some(({ action }) => action === "cmdline.open"), false, "a module without the flag gets no row it would refuse the table for");
   assert.ok(table_for({ ...tools_hello, f: "c" }).length <= MAX_DEVTOOLS_KEY_ROWS);
@@ -943,27 +952,62 @@ test("page_links.read names a tab and a scope only, and a full-size reply fits t
   assert.equal(reply_fits({ v: V, reply_to: "l1", ok: true, value }, row), true);
 });
 
-test("has_hello_feature matches whole codes only", () => {
-  assert.equal(has_hello_feature({ f: "v" }, "visual_mode"), true);
-  assert.equal(has_hello_feature({ f: "hk v" }, "visual_mode"), true);
-  assert.equal(has_hello_feature({ f: "v hk" }, "hint_mode_keys"), true);
-  for (const f of ["hv", "vx", "hk vx", "hv hk"]) assert.equal(has_hello_feature({ f }, "visual_mode"), false, f);
-  assert.equal(has_hello_feature({}, "visual_mode"), false);
-  assert.equal(has_hello_feature(undefined, "visual_mode"), false);
-  assert.equal(HELLO_FEATURES.visual_mode, "v");
+const features_of = (part: ModulePart): string[] => Object.keys(MODULE_FEATURES[part]);
+const every_feature = Object.values(MODULE_FEATURES).flatMap((row) => Object.keys(row)) as HelloFeature[];
+const checked_hello = (fields: Record<string, unknown>) => {
+  const checked = validate_module_hello({ v: V, module_version: "1", ...fields });
+  assert.ok(checked.ok);
+  return checked.value;
+};
+
+test("a hello with no level, a level of 0, a fraction or a string says no feature, whatever its flags, bits and codes", () => {
+  const old_fields = { bar: true, mode_keys: true, f: "hk v hb c hf hx ht rt", b: "ffffffff", k: 64, m: 16, r: 96, p: 2 };
+  for (const level of [undefined, 0, 2.5, "5", null]) {
+    const hello = checked_hello({ ...old_fields, ...(level !== undefined && { level }) });
+    assert.equal(hello.level, undefined, JSON.stringify(level));
+    assert.deepEqual(every_feature.filter((feature) => has_hello_feature(hello, feature)), [], JSON.stringify(level));
+  }
+  assert.equal(has_hello_feature(undefined, "bar"), false);
 });
 
-test("has_hello_feature reads bit n of b as 2^n, from the last hex digit up, beside the frozen code in f", () => {
-  assert.equal(has_hello_feature({ b: "1" }, "hint_mode_keys"), true);
-  assert.equal(has_hello_feature({ b: "2" }, "visual_mode"), true);
-  assert.equal(has_hello_feature({ b: "8" }, "devtools_cmdline"), true);
-  assert.equal(has_hello_feature({ b: "80" }, "rapid_toggle"), true);
-  assert.equal(has_hello_feature({ b: "0080" }, "rapid_toggle"), true, "leading zeros");
-  assert.equal(has_hello_feature({ b: "7f" }, "rapid_toggle"), false);
-  assert.equal(has_hello_feature({ b: "8" }, "rapid_toggle"), false, "a short b holds no high bit");
-  assert.equal(has_hello_feature({ b: "0", f: "rt" }, "rapid_toggle"), true, "the frozen code alone still counts");
-  assert.ok(module_toggles_rapid({ b: "84" }));
-  assert.equal(module_toggles_rapid({ b: "80" }), false);
+test("a level 1 hello with no off says every feature of minimum 1 and none above", () => {
+  const hello = checked_hello({ level: 1 });
+  assert.equal(hello.off, undefined);
+  const said = every_feature.filter((feature) => has_hello_feature(hello, feature));
+  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style"));
+  assert.equal(has_hello_feature(checked_hello({ level: 2 }), "strip_range_rows"), false, "level 3 is its minimum");
+  assert.equal(has_hello_feature(checked_hello({ level: 4 }), "which_key_ui_style"), false, "level 5 is its minimum");
+  assert.deepEqual(every_feature.filter((feature) => !has_hello_feature(checked_hello({ level: MODULE_LEVEL }), feature)), []);
+});
+
+test("each part in off turns off all its own features and no other", () => {
+  for (const part of Object.keys(MODULE_FEATURES) as ModulePart[]) {
+    const hello = checked_hello({ level: MODULE_LEVEL, off: [part] });
+    assert.deepEqual(hello.off, [part]);
+    assert.deepEqual(every_feature.filter((feature) => !has_hello_feature(hello, feature)), features_of(part), part);
+  }
+});
+
+test("off keeps the part names it knows, each once in table order, and anything that is not a list reads as empty", () => {
+  assert.deepEqual(checked_hello({ level: 1, off: ["whichkey", "later-part", 7, "devtools", "whichkey"] }).off, ["devtools", "whichkey"]);
+  assert.equal(checked_hello({ level: 1, off: ["later-part"] }).off, undefined, "an unknown name alone is ignored");
+  for (const off of ["devtools", { devtools: true }, 1, null, true]) assert.equal(checked_hello({ level: 1, off }).off, undefined, JSON.stringify(off));
+  assert.equal(has_hello_feature(checked_hello({ level: 1, off: "devtools" }), "devtools_tools"), true);
+});
+
+test("the caret and visual picks need visual_hints of chrome-hints and visual_mode of visual, so either part off turns them off", () => {
+  assert.equal(module_runs_visual_hints(hello_of()), true);
+  assert.equal(has_hello_feature(hello_of({ off: ["visual"] }), "visual_hints"), true);
+  assert.equal(module_runs_visual_hints(hello_of({ off: ["visual"] })), false);
+  assert.equal(module_runs_visual_hints(hello_of({ off: ["chrome-hints"] })), false);
+});
+
+test("the window keys and the panes in DevTools go to a module whose hello says pane_moves", () => {
+  assert.equal(module_takes_window_keys(hello_of()), true);
+  assert.equal(module_takes_window_keys(hello_of({ off: ["panes"] })), false);
+  assert.equal(module_takes_window_keys(checked_hello({ p: 2 })), false, "p is not read");
+  assert.equal(takes_window_keys(status_of_hello(hello_of({ off: ["panes"] }))), false);
+  assert.equal(moves_in_devtools(status_of_hello(hello_of())), true);
 });
 
 test("the bit table is append only: each index once, no gap, a retired index never back in use", () => {
@@ -1084,16 +1128,13 @@ test("only the caret tables and the range table take more than 32 rows: every ot
 
 test("the caret_keys feature reads back from its bit 8 and has no frozen code", () => {
   assert.equal(HELLO_FEATURE_BITS.caret_keys, 8);
-  assert.equal(has_hello_feature({ b: "100" }, "caret_keys"), true);
-  assert.equal(has_hello_feature({ b: "ff", f: "hk v hb c hf hx ht rt" }, "caret_keys"), false);
   assert.ok(!Object.hasOwn(HELLO_FEATURES, "caret_keys"));
 });
 
-test("the Space toggle needs both hb and rt in the hello", () => {
-  assert.equal(module_toggles_rapid({ f: "hk hb rt" }), true);
-  assert.equal(module_toggles_rapid({ f: "rt hb" }), true);
-  for (const f of ["hk hb", "hk rt", "hb", "rt", "hk"]) assert.equal(module_toggles_rapid({ f }), false, f);
-  assert.equal(module_toggles_rapid({}), false);
+test("the Space toggle needs a hello that says both hint_links and rapid_toggle", () => {
+  assert.equal(module_toggles_rapid(hello_of()), true);
+  assert.equal(module_toggles_rapid(hello_of({ off: ["chrome-hints"] })), false);
+  assert.equal(module_toggles_rapid(hello_of({ level: null })), false);
   assert.equal(module_toggles_rapid(undefined), false);
 });
 
@@ -1149,18 +1190,11 @@ test("zoom.apply takes a step of the list and a whole number of 1 to MAX_ZOOM_TI
   assert.deepEqual((checked.value as { args: unknown }).args, { tab_id: 4, step: "in", times: 1 });
 });
 
-test("a hello's m and r are whole numbers of 1 up, cut to 16 and 96, and anything else means 8 and 80", () => {
-  const read = (fields: Record<string, unknown>) => {
-    const checked = validate_module_hello({ v: V, module_version: "1", ...fields });
-    assert.ok(checked.ok);
-    return module_which_key_limits(checked.value);
-  };
+test("a module whose hello says which_key_root reads 16 names and 96 root rows, and any other 8 and 80, whatever its m and r", () => {
   assert.deepEqual(module_which_key_limits(undefined), { modes: 8, root_rows: 80 });
-  assert.deepEqual(read({}), { modes: 8, root_rows: 80 });
-  assert.deepEqual(read({ m: 16, r: 96 }), { modes: 16, root_rows: 96 });
-  assert.deepEqual(read({ m: 1000, r: 1e9 }), { modes: 16, root_rows: 96 }, "a module cannot raise a limit past the extension's own");
-  assert.deepEqual(read({ m: 10 }), { modes: 10, root_rows: 80 }, "each stands alone");
-  for (const junk of [0, -1, 1.5, "16", true, null, [16], {}, Number.NaN]) assert.deepEqual(read({ m: junk, r: junk }), { modes: 8, root_rows: 80 }, JSON.stringify(junk));
+  assert.deepEqual(module_which_key_limits(hello_of()), { modes: 16, root_rows: 96 });
+  assert.deepEqual(module_which_key_limits(hello_of({ off: ["whichkey"] })), { modes: 8, root_rows: 80 });
+  assert.deepEqual(module_which_key_limits(checked_hello({ m: 16, r: 96 })), { modes: 8, root_rows: 80 }, "m and r are not read");
 });
 
 test("the root list holds 96 rows and every other panel 80", () => {

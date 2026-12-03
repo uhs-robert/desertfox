@@ -74,6 +74,17 @@ Example: the scroll widget of the browser module's bar.
 5. Draw it with `textContent` only. Add a case to `test/browser_module/statusbar_draw.test.ts`, with a hostile value if the text comes from the state.
 6. Describe it in [`design/browser_module.md`](design/browser_module.md), "The status bar", and in the setting's text in `src/shared/settings_docs.ts`.
 
+## Raise the module level
+
+A change to the module channel raises the level only when an older module cannot take it.
+
+1. If an older module skips what is new and keeps the rest, keep the level and stop here. A new feature that the extension sends always needs a row and a raise.
+2. Add one line to `MODULE_LEVELS` in `src/shared/browser_module_levels.ts`, and set `MODULE_LEVEL` in `browser_module/desertfox-browser.js` to the new length.
+3. Set the minimum of the feature in `MODULE_FEATURES`. A new part also gets a row in `MODULE_PARTS` of the core. The notice and the settings page ask users to update only up to the highest minimum there, so a level with no row asks nobody.
+4. Read the feature with `has_hello_feature`. Write no other check of the level.
+5. If `MODULE_LEVELS` conflicts in a merge, keep both lines and take the higher level for your feature.
+6. Name the raise in `RELEASE.md`: users run `:browser_module.update` and restart Firefox.
+
 ## Raise a guard
 
 The guards are the `MAX_BYTES` entries in `tools/build.mjs`. The rule for `content.js` is in [`AGENTS.md`](../AGENTS.md), "Content script size". Raise another bundle's guard only when its feature needs the room, and name the feature in the commit.

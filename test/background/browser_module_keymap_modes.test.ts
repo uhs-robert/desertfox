@@ -6,7 +6,7 @@ import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { keymap_mode_rows_of } from "../../src/background/browser_module_keymap_modes.ts";
 import { MODULE_KEYMAP_MODES } from "../../src/shared/keys/compiler.ts";
 import { create_browser_module, which_key_table_of_keymap } from "../../src/background/browser_module.ts";
-import { KEYMAP_MODE_NAMES, BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_MODE_PANELS, json_bytes } from "../../src/shared/browser_module_protocol.ts";
+import { KEYMAP_MODE_NAMES, BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_MIN_INTERVAL_MS, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_MODE_PANELS, json_bytes } from "../../src/shared/browser_module_protocol.ts";
 import type { KeymapModes, ModuleState } from "../../src/shared/browser_module_protocol.ts";
 import { locked_page_command_ids, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -14,6 +14,8 @@ import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
 import type { CompiledKeymap } from "../../src/shared/prefix_tree.ts";
+import { hello_with } from "../support/module_hello.ts";
+import type { ModulePart } from "../../src/shared/browser_module_levels.ts";
 
 const find_command = (id: string) => registry.get(id);
 const real_check = (id: string, args: Record<string, unknown> | undefined) => {
@@ -138,8 +140,8 @@ test("the popup rows and panels go only to a module whose hello says popup_keyma
     later: (run) => void timers.push(run),
   });
   const state = () => data.get(BROWSER_MODULE_STATE_STORAGE_KEY) as ModuleState;
-  const say_hello = async (bits: number[]) => {
-    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", mode_keys: true, b: bits.reduce((sum, bit) => sum + 2 ** bit, 0).toString(16) });
+  const say_hello = async (parts: ModulePart[]) => {
+    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello_with("commands", ...parts));
     now += HELLO_MIN_INTERVAL_MS + 1;
     module.read_hello();
     timers.splice(0).forEach((run) => run());
@@ -148,10 +150,10 @@ test("the popup rows and panels go only to a module whose hello says popup_keyma
   await module.sync();
   assert.equal(state().keymap_modes?.popup, undefined, "no hello yet");
   assert.deepEqual(pairs(state().keymap_modes, "devtools"), DEFAULT_DEVTOOLS, "no hello yet");
-  await say_hello([HELLO_FEATURE_BITS.visual_mode]);
-  assert.equal(state().keymap_modes?.popup, undefined, "an older module");
-  assert.equal(state().which_key?.keymap_modes?.popup, undefined, "an older module got panels");
-  await say_hello([HELLO_FEATURE_BITS.visual_mode, HELLO_FEATURE_BITS.popup_keymap]);
+  await say_hello(["visual"]);
+  assert.equal(state().keymap_modes?.popup, undefined, "a module without the popup-walk part");
+  assert.equal(state().which_key?.keymap_modes?.popup, undefined, "a module without the popup-walk part got panels");
+  await say_hello(["visual", "popup-walk"]);
   assert.deepEqual(pairs(state().keymap_modes), DEFAULT_POPUP);
   assert.ok(state().which_key?.keymap_modes?.popup?.root);
 });

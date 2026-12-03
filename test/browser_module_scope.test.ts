@@ -84,10 +84,10 @@ test("the default tree keeps the background keys and leaves the page's keys to t
 test("the checked value of the default tree equals the default tree, with and without the mode keys, while recording and in a site rule's tree", () => {
   const strict = (tree: ScopeTree, name: string) => assert.deepEqual(validate_scope_tree(tree), { ok: true, value: tree }, name);
   strict(DEFAULT_TREE, "the default tree");
-  strict(scope_tree_of(compiled(), allowed, real_check, native_allowed_by({})), "without the mode keys");
+  strict(scope_tree_of(compiled(), allowed, real_check, native_allowed_by(false)), "without the mode keys");
   strict({ ...DEFAULT_TREE, records_keys: true, records_private_keys: true }, "while recording");
   const about_rule = compile_config({ config: { ...empty_config(), settings: { site_rules: [{ site: "about:preferences*", bind: { Q: { id: "page.reload" }, T: { id: "tab.next" } }, pass: "H" }] } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: [], get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
-  const site_trees = [...address_trees_of_keymap(about_rule, allowed, real_check), ...address_trees_of_keymap(about_rule, allowed, real_check, native_allowed_by({}), true)];
+  const site_trees = [...address_trees_of_keymap(about_rule, allowed, real_check), ...address_trees_of_keymap(about_rule, allowed, real_check, native_allowed_by(false), true)];
   assert.ok(site_trees.length > 0, "an about: site rule gives a tree");
   for (const entry of site_trees) strict(entry.tree, entry.sites.join(" "));
 });
@@ -631,12 +631,10 @@ test("two about: rules do not warn about each other's binds, and the Site Rules 
 });
 
 test("the mode commands are in the tree only for a hello that says mode_keys, and every other native leaf stays", () => {
-  const without = scope_tree_of(compiled(), allowed, real_check, native_allowed_by(undefined));
-  const older = scope_tree_of(compiled(), allowed, real_check, native_allowed_by({}));
-  const newer = scope_tree_of(compiled(), allowed, real_check, native_allowed_by({ mode_keys: true }));
+  const without = scope_tree_of(compiled(), allowed, real_check, native_allowed_by(false));
+  const newer = scope_tree_of(compiled(), allowed, real_check, native_allowed_by(true));
   for (const keys of [["i"], ["<S-Escape>"], ["<C-v>"]]) {
-    assert.equal(node_at(without, keys), undefined, `${keys.join("")} without a hello`);
-    assert.equal(node_at(older, keys), undefined, `${keys.join("")} with an older hello`);
+    assert.equal(node_at(without, keys), undefined, `${keys.join("")} without mode_keys`);
     assert.notEqual(node_at(newer, keys), undefined, `${keys.join("")} with mode_keys`);
   }
   assert.deepEqual(node_at(without, ["J"]), node_at(newer, ["J"]));
@@ -664,15 +662,15 @@ test("a mode key leaf reaches an about: page's tree only where the hello allows 
   const keymap = with_rules([{ site: "about:config", pass: "H" }]);
   // The caret and visual leaves wait for the `v` hello code through the check, not through this gate, so they do not count here.
   const has_mode_leaf = (tree: ScopeTree) => /"native":"mode\.(?!caret"|visual")/.test(JSON.stringify(tree.children));
-  for (const [hello, expected] of [[undefined, false], [{}, false], [{ mode_keys: true as const }, true]] as const) {
-    const gate = native_allowed_by(hello);
+  for (const expected of [false, true]) {
+    const gate = native_allowed_by(expected);
     assert.equal(has_mode_leaf(scope_tree_of(keymap, allowed, real_check, gate)), expected, "global");
     assert.equal(has_mode_leaf(address_trees_of_keymap(keymap, allowed, real_check, gate)[0]!.tree), expected, "about:config");
   }
 });
 
 test("the run check follows the trees published to the module: eight mode-key rules and a ninth that binds Q still run Q", () => {
-  const gate = native_allowed_by({});
+  const gate = native_allowed_by(false);
   const rules = [...Array.from({ length: MAX_ADDRESS_TREES }, (_, index) => ({ site: `about:a${index}`, bind: { [`${"abcdfghi"[index]}`]: { id: "mode.pass_next" } } })), { site: "about:zz", bind: { Q: { id: "page.reload" } } }];
   const keymap = with_rules(rules);
   const published_gated = address_trees_of_keymap(keymap, allowed, real_check, gate);

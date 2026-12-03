@@ -12,6 +12,7 @@ import type { ModuleHello } from "../../src/shared/browser_module_protocol.ts";
 import type { CompiledKeymap } from "../../src/shared/prefix_tree.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
+import { hello_with } from "../support/module_hello.ts";
 
 const LOCKED = locked_page_command_ids(registry.list());
 const real_check = (id: string, args: Record<string, unknown> | undefined) => {
@@ -101,7 +102,7 @@ test("a step is dropped with no recording, for a forward key, a gone tab, a regi
 });
 
 test("a window key of a module that takes them records its pane move, and neither a count, another chord nor a module without them records one", async () => {
-  const hello = { v: 1, module_version: "1.0.0", p: 1 };
+  const hello = hello_with("panes");
   const taking = world({ hello });
   await taking.recorder.start("a", false);
   await taking.native({ keys: "<A-h>", count: 0, tab_id: NORMAL_TAB });
@@ -117,7 +118,7 @@ test("a window key of a module that takes them records its pane move, and neithe
 
 test("a chord bound in both tables records the window key for a module that takes it, and the normal key for an older one", async () => {
   const keymap = compiled({ ...empty_config(), keymap: { normal: { "<A-j>": { id: "scroll.lines", args: { count: 10 } } }, window: { "<A-j>": { id: "pane.focus_side", args: { direction: "down" } } } } });
-  for (const [hello, id] of [[{ v: 1, module_version: "1.0.0", p: 1 }, "pane.focus_side"], [undefined, "scroll.lines"]] as const) {
+  for (const [hello, id] of [[hello_with("panes"), "pane.focus_side"], [undefined, "scroll.lines"]] as const) {
     const { recorder, native, steps_of } = world({ keymap, hello });
     await recorder.start("a", false);
     await native({ keys: "<A-j>", count: 0, tab_id: NORMAL_TAB });
