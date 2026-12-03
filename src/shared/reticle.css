@@ -44,3 +44,86 @@
 @keyframes reticle-edge-glow {
   0%, 55% { border-right-color: var(--reticle-accent); box-shadow: 0 0 8px var(--reticle-accent); }
 }
+
+/* Corner brackets: a one-pixel border with the middle of each side masked away. A border is at least one device pixel wide, where a 1px gradient can round away when the page is zoomed out. */
+:root[data-look="reticle"] :is(.desertfox-help-command, .desertfox-help-tip, .desertfox-help-code, .desertfox-card, .digital-clock, .weather-detail) {
+  --bracket: 0.7rem;
+  --bracket-color: var(--reticle-hairline-bright);
+  position: relative;
+  border: 1px solid var(--reticle-hairline-faint);
+  border-radius: 0;
+  background: var(--reticle-surface);
+}
+:root[data-look="reticle"] :is(.desertfox-help-command, .desertfox-help-tip, .desertfox-help-code, .desertfox-card, .digital-clock, .weather-detail)::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border: 1px solid var(--bracket-color);
+  mask: linear-gradient(black 0 0), linear-gradient(black 0 0) center / calc(100% - 2 * var(--bracket)) 100% no-repeat, linear-gradient(black 0 0) center / 100% calc(100% - 2 * var(--bracket)) no-repeat;
+  mask-composite: subtract, add;
+  pointer-events: none;
+}
+
+/* Lock-on: the page script marks the boxes in view at the first draw (lock_on.ts), so a redraw plays nothing. */
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-look="reticle"] [data-lock-on] { animation: reticle-lock-on-frame 520ms cubic-bezier(0.2, 0.7, 0.1, 1) var(--lock-on-delay, 0ms) backwards; }
+  :root[data-look="reticle"] [data-lock-on] > * { animation: reticle-lock-on-content 380ms ease-out calc(var(--lock-on-delay, 0ms) + 160ms) backwards; }
+}
+
+/* Help page */
+:root[data-look="reticle"] .desertfox-help {
+  --desertfox-font: calc(0.9375rem * var(--desertfox-font-scale, 1))/1.5 var(--desertfox-font-family, "Jura", system-ui, sans-serif);
+  font-weight: 500;
+}
+:root[data-look="reticle"] .desertfox-help h1 { font-weight: 500; letter-spacing: 0.14em; text-transform: uppercase; }
+:root[data-look="reticle"] .desertfox-help :is(h2, h3) { font-weight: 600; }
+:root[data-look="reticle"] .desertfox-help h2 { border-bottom-color: var(--reticle-hairline); }
+:root[data-look="reticle"] .desertfox-help :is(code, kbd, .desertfox-help-usage, .desertfox-help-code-body, .desertfox-help-code-lang, .desertfox-files-text) { font-family: var(--desertfox-font-family-mono, var(--desertfox-mono)); font-weight: 400; }
+:root[data-look="reticle"] .desertfox-help-sidebar { background: var(--desertfox-bg-core); border-right: 1px solid var(--reticle-hairline); }
+:root[data-look="reticle"] .desertfox-help-sidebar a { position: relative; border: 1px solid transparent; border-radius: 0; font-family: var(--reticle-font-label); font-weight: 400; letter-spacing: 0.02em; }
+:root[data-look="reticle"] .desertfox-help-sidebar a:hover { border-color: var(--reticle-hairline-faint); background: transparent; }
+:root[data-look="reticle"] .desertfox-help-sidebar a[aria-current="page"] { border-color: var(--reticle-hairline); background: transparent; color: var(--reticle-accent); }
+/* The tick on the left edge of the current row. */
+:root[data-look="reticle"] .desertfox-help-sidebar a[aria-current="page"]::before { content: ""; position: absolute; top: 50%; left: -1px; width: 0.4rem; height: 1px; background: var(--reticle-accent); translate: -100% 0; }
+:root[data-look="reticle"] .desertfox-help-sections a[aria-current="location"] { font-weight: 400; }
+:root[data-look="reticle"] .desertfox-help-sections-toggle, :root[data-look="reticle"] .desertfox-help-menu-toggle { border: 1px solid transparent; border-radius: 0; }
+:root[data-look="reticle"] :is(.desertfox-help-sections-toggle, .desertfox-help-menu-toggle):hover { border-color: var(--reticle-hairline-faint); background: transparent; }
+:root[data-look="reticle"] .desertfox-help-topbar { background: var(--desertfox-bg-core); border-bottom: 1px solid var(--reticle-hairline); }
+:root[data-look="reticle"] .desertfox-help-sidebar .desertfox-help-support { border-color: var(--reticle-hairline); border-radius: 0; }
+:root[data-look="reticle"] .desertfox-help-sidebar .desertfox-help-support-link { border-color: var(--reticle-hairline); border-radius: 0; font-family: var(--reticle-font-label); }
+:root[data-look="reticle"] .desertfox-help-sidebar .desertfox-help-support-link:hover { border-color: var(--reticle-hairline-bright); background: color-mix(in srgb, var(--reticle-accent) 12%, transparent); }
+:root[data-look="reticle"] .desertfox-help-command { border-left-width: 1px; }
+:root[data-look="reticle"] .desertfox-help-tip { border-left-width: 1px; }
+:root[data-look="reticle"] :is(.desertfox-help-usage, .desertfox-help-inline-code, .desertfox-help-badge, .desertfox-help-mode) { border: 1px solid var(--reticle-hairline-faint); border-radius: 0; background: transparent; font-family: var(--reticle-font-label); font-weight: 400; }
+:root[data-look="reticle"] .desertfox-help-usage { font-family: var(--desertfox-font-family-mono, var(--desertfox-mono)); }
+:root[data-look="reticle"] .desertfox-help-mode { border-color: var(--reticle-hairline); }
+:root[data-look="reticle"] .desertfox-help-params th { border-bottom: 1px solid var(--reticle-hairline); font-family: var(--reticle-font-label); font-weight: 400; letter-spacing: 0.08em; }
+:root[data-look="reticle"] .desertfox-help-params tr + tr { border-top-color: var(--reticle-hairline-faint); }
+:root[data-look="reticle"] :is(.desertfox-settings-row, .desertfox-transfer-snippet, .desertfox-transfer-installed) { border-bottom-color: var(--reticle-hairline-faint); }
+:root[data-look="reticle"] .desertfox-help-page :is(button, input:not([type="checkbox"], [type="radio"]), select, textarea, .desertfox-settings-input) { border-color: var(--reticle-hairline); border-radius: 0; background: transparent; }
+:root[data-look="reticle"] .desertfox-help-page :is(input:not([type="checkbox"], [type="radio"]), select, textarea, .desertfox-settings-input) { background: var(--desertfox-bg-core); }
+:root[data-look="reticle"] .desertfox-help-page :is(button, .desertfox-help-advanced-toggle, .desertfox-help-code-copy) { font-family: var(--reticle-font-label); font-weight: 400; }
+:root[data-look="reticle"] .desertfox-help-page button:hover:not(:disabled) { border-color: var(--reticle-hairline-bright); background: color-mix(in srgb, var(--reticle-accent) 12%, transparent); color: var(--desertfox-fg-core); }
+:root[data-look="reticle"] .desertfox-help-page :is(input, select, textarea, button):focus-visible { outline: 1px solid var(--reticle-accent); outline-offset: 2px; }
+
+/* New tab page */
+:root[data-look="reticle"] .desertfox-newtab { font-weight: 500; }
+:root[data-look="reticle"] .desertfox-newtab :is(.date, .lists h4, .tile-site, .weather-label, .weather-ask, .weather-more, .ip-info, .command-hint, .digital-clock .meridiem) { font-family: var(--reticle-font-label); font-weight: 400; letter-spacing: 0.04em; }
+:root[data-look="reticle"] .desertfox-newtab .date { text-transform: uppercase; letter-spacing: 0.14em; }
+:root[data-look="reticle"] .desertfox-newtab .lists h4 { text-transform: uppercase; letter-spacing: 0.08em; }
+:root[data-look="reticle"] .desertfox-newtab :is(.tile-site, .weather-label, .ip-info, .weather-ask, .command-hint) { color: var(--reticle-text-muted); }
+:root[data-look="reticle"] .desertfox-newtab .clock .bezel { stroke: var(--reticle-hairline-bright); stroke-width: 1.5; }
+:root[data-look="reticle"] .desertfox-newtab .clock .second { stroke: var(--reticle-accent); }
+:root[data-look="reticle"] .desertfox-newtab .digital-clock { padding: 0.5rem 1rem; }
+:root[data-look="reticle"] .desertfox-newtab .clock + .date, :root[data-look="reticle"] .desertfox-newtab .digital-clock + .date { border-top: 1px solid var(--reticle-hairline); }
+:root[data-look="reticle"] .desertfox-newtab .tile:hover { border-color: var(--reticle-hairline); }
+:root[data-look="reticle"] .desertfox-newtab .tile-icon { border-radius: 0; }
+:root[data-look="reticle"] .desertfox-newtab .tile-letter { border: 1px solid var(--reticle-hairline); background: transparent; font-family: var(--reticle-font-label); font-weight: 400; }
+:root[data-look="reticle"] .desertfox-newtab :is(.weather-ask, .weather-more):is(:hover, :focus-visible), :root[data-look="reticle"] .desertfox-newtab .command-hint:is(:hover, :focus-visible) { border-color: var(--reticle-hairline); border-radius: 0; }
+:root[data-look="reticle"] .desertfox-newtab .command-hint kbd { border-color: var(--reticle-hairline); border-radius: 0; background: transparent; }
+:root[data-look="reticle"] .desertfox-newtab .weather-divider { border-top-color: var(--reticle-hairline-faint); }
+:root[data-look="reticle"] .desertfox-newtab .weather-rain-bar { border-radius: 0; background: var(--reticle-hairline-faint); }
+:root[data-look="reticle"] .builtin-links { font-family: var(--reticle-font-label); letter-spacing: 0.04em; text-transform: uppercase; }
+:root[data-look="reticle"] .builtin-links a:is(:hover, :focus-visible) { border-bottom-color: var(--reticle-hairline-bright); }
+:root[data-look="reticle"] .settings-gear { border-radius: 0; }
+:root[data-look="reticle"] .settings-gear:is(:hover, :focus-visible) { outline-color: var(--reticle-hairline); }

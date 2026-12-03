@@ -24,7 +24,7 @@ test("the sheet declares no color: every line and fill is a mix of the theme's r
 });
 
 test("every rule is keyed on the look attribute, apart from the font declarations and the keyframes", () => {
-  const outside = sheet.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@font-face\s*\{[^}]*\}/g, "").replace(/@property[^{]*\{[^}]*\}/g, "");
+  const outside = sheet.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@font-face\s*\{[^}]*\}/g, "").replace(/@property[^{]*\{[^}]*\}/g, "").replace(/@media[^{]*\{/g, "");
   const selectors = [...outside.matchAll(/(^|\})\s*([^{}@]+)\{/g)].map((match) => match[2]!.trim());
   const unkeyed = selectors.filter((selector) => !selector.includes('[data-look="reticle"]') && !/^(\d+%(,\s*)?)+$/.test(selector) && selector !== "from");
   assert.deepEqual(unkeyed, []);
@@ -38,6 +38,20 @@ test("the user's font settings come before the bundled fonts in each stack", () 
 
 test("the sheet adds no theme role", () => {
   const used = new Set([...sheet.matchAll(/var\(--desertfox-([a-z-]+)/g)].map((match) => match[1]!));
-  const allowed = new Set(["primary", "bg-core", "bg-mantle", "fg-core", "font", "font-scale", "font-family", "font-family-mono"]);
+  const allowed = new Set(["primary", "bg-core", "bg-mantle", "fg-core", "font", "font-scale", "font-family", "font-family-mono", "mono"]);
   for (const name of used) assert.ok(allowed.has(name), `--desertfox-${name} is not a role or font variable the sheet may read`);
+});
+
+test("the help and new tab pages link the sheet after their own styles", () => {
+  for (const page of ["src/help/home.html", "src/newtab/newtab.html"]) {
+    const html = readFileSync(page, "utf8");
+    assert.ok(html.indexOf('href="page_base.css"') < html.lastIndexOf("</style>"), `${page} links the base first`);
+    assert.ok(html.lastIndexOf("</style>") < html.indexOf('href="reticle.css"'), `${page} does not link reticle.css after its styles`);
+  }
+});
+
+test("the lock-on and the drawer glow play only when motion is allowed", () => {
+  const plain = sheet.replace(/@media \(prefers-reduced-motion: no-preference\)[^{]*\{(?:[^{}]*\{[^}]*\})*[^}]*\}/g, "").replace(/@media \(max-width: 40rem\) and \(prefers-reduced-motion: no-preference\)\s*\{(?:[^{}]*\{[^}]*\})*[^}]*\}/g, "");
+  assert.equal(plain.match(/\banimation:/g), null, "an animation rule sits outside a no-preference block");
+  assert.equal(plain.match(/\btransition:/g), null, "a transition rule sits outside a no-preference block");
 });

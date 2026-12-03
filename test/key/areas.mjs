@@ -63,7 +63,7 @@ export const area_rules = [
   // Files the build imports, reads by path or type-checks. It stops on a missing or broken one, so no piece could run.
   {
     globs: [
-      "src/icons/**", "src/newtab/fonts/**", "src/**/*.d.ts", "src/shared/page_base.css", "src/cmdline/style.ts", "src/{help/home,newtab/newtab,popup/popup,cmdline/cmdline,devtools/devtools}.html",
+      "src/icons/**", "src/newtab/fonts/**", "src/shared/fonts/**", "src/**/*.d.ts", "src/shared/page_base.css", "src/shared/reticle.css", "src/cmdline/style.ts", "src/{help/home,newtab/newtab,popup/popup,cmdline/cmdline,devtools/devtools}.html",
       "docs/search_engines.md", "docs/images/desertfox-keycap.svg", "examples/engines.toml", "themes/{NOTICE.md,LICENSE-Apache-2.0.txt}",
     ],
     areas: area_names,
@@ -111,7 +111,7 @@ export const area_rules = [
   { globs: ["src/content/page/**", "src/content/lib/{clipboard,send_key}.ts", "src/content/site_actions/**", "src/content/item/**", "src/content/lib/item_types.ts", "src/content/item_act/**", "src/content/tree/**"], areas: ["engines", "bundles", "keys"] },
   { globs: ["src/content/text/**", "src/content/lib/field_text.ts", "src/content/editor/**", "src/background/external_editor.ts", "src/commands/text.ts"], areas: ["bundles"] },
   { globs: ["src/shared/page_bundle_tag.ts"], areas: ["bundles", "help", "newtab"] },
-  { globs: ["src/shared/{icons,key_caps,page_base}.*"], areas: ["help", "newtab"] },
+  { globs: ["src/shared/{icons,key_caps,page_base}.*", "src/shared/page/lock_on.ts"], areas: ["help", "newtab"] },
   { globs: ["src/background/{find_scan,find_worker,regex_scan}.ts"], areas: ["find"] },
   // The web caret bundle and the browser module's visual feature both run the shared motions.
   { globs: ["src/shared/{text_motion,text_object}.ts"], areas: ["caret", "find", "keys"] },

@@ -5,13 +5,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { evaluate_in_background } from "./rdp.mjs";
+import { LOOK_CASES, reticle_steps } from "./reticle_steps.mjs";
 
 const test_config_dir = join(dirname(fileURLToPath(import.meta.url)), "config");
 const NEWTAB_VIEW = `(browser.extension.getViews({ type: "tab" }).find((view) => view.location.pathname === "/newtab.html"))`;
 
 export const areas = ["newtab", "config"];
 
-export async function run_cases({ config_dir, load_config_dir, take_shot, run_case, expect, poll_until, press_keys, wait_view_takes_keys, wait_cmdline, close_cmdline, open_page, url_of, rdp, extension_id }) {
+export async function run_cases({ config_dir, load_config_dir, take_shot, run_case, expect, poll_until, press_keys, wait_view_takes_keys, wait_cmdline, close_cmdline, open_page, url_of, rdp, extension_id, on_teardown }) {
   const shot_dir = process.env.DESERTFOX_SHOT_DIR;
   const in_background = (script) => evaluate_in_background(rdp, extension_id, script);
 
@@ -138,6 +139,60 @@ export async function run_cases({ config_dir, load_config_dir, take_shot, run_ca
       await in_background(`${NEWTAB_VIEW}.document.querySelector("button.command-hint").click()`);
       await wait_cmdline((line) => line.ready, "the command line to open from the hint");
       await close_cmdline();
+    });
+
+    // The Reticle look on the cards config above: the reveal plays once per load, a redraw plays nothing, and reduced motion plays none.
+    const reticle = reticle_steps({ rdp, extension_id, poll_until }, NEWTAB_VIEW);
+    on_teardown(() => reticle.finish());
+    // The settings go through a new tab page that is open, and the look is then read on a fresh load of it.
+    const fresh_tab_in = async (look, scheme) => {
+      await close_new_tabs();
+      expect(await open_new_tab(".tiles .tile"), "no card rendered");
+      await reticle.use_case(look, scheme);
+      await close_new_tabs();
+      expect(await open_new_tab(".tiles .tile"), "no card rendered after the look changed");
+    };
+    // The animation a card's rules give it now: the reveal for a marked box, none for the rest or under reduced motion.
+    const card_animation = (selector) => in_background(`getComputedStyle(${NEWTAB_VIEW}.document.querySelector(${JSON.stringify(selector)})).animationName`);
+    const marked = () => in_background(`${NEWTAB_VIEW}.document.querySelectorAll("[data-lock-on]").length`);
+    await run_case("the Reticle look reveals the cards in view once per load, and a redraw plays nothing", async () => {
+      await fresh_tab_in("reticle", "dark");
+      await poll_until("the cards in view to be marked", async () => (await marked()) > 0, { timeout_ms: 5000 });
+      const brackets = await in_background(`getComputedStyle(${NEWTAB_VIEW}.document.querySelector(".tiles .tile"), "::after").content`);
+      expect(brackets === '""', `a card had no bracket layer: ${brackets}`);
+      expect(await card_animation("[data-lock-on]") === "reticle-lock-on-frame", `a marked card had the animation ${await card_animation("[data-lock-on]")}`);
+      await reticle.send_setting("newtab_date", false);
+      await poll_until("the redraw to drop the date", async () => !(await in_background(`!!${NEWTAB_VIEW}.document.querySelector(".date")`)), { timeout_ms: 5000 });
+      expect(await marked() === 0, `a redraw left ${await marked()} marked boxes`);
+      expect(await card_animation(".tiles .tile") === "none", `a redrawn card was given the reveal: ${await card_animation(".tiles .tile")}`);
+    });
+    await run_case("the Reticle look plays no reveal under reduced motion", async () => {
+      await reticle.reduce_motion(true);
+      await fresh_tab_in("reticle", "dark");
+      await poll_until("the cards in view to be marked", async () => (await marked()) > 0, { timeout_ms: 5000 });
+      expect(await card_animation("[data-lock-on]") === "none", `a marked card was given the reveal under reduced motion: ${await card_animation("[data-lock-on]")}`);
+      await reticle.reduce_motion(false);
+    });
+    for (const [look, scheme] of LOOK_CASES) {
+      await run_case(`new tab shots in the ${look} look, ${scheme} scheme`, async () => {
+        if (!shot_dir) return;
+        await fresh_tab_in(look, scheme);
+        await reticle.send_setting("newtab_date", true);
+        await new Promise((done) => setTimeout(done, 1500));
+        await take_shot(`${shot_dir}/newtab-analog-${look}-${scheme}.png`);
+        await reticle.send_setting("newtab_clock", "digital");
+        await new Promise((done) => setTimeout(done, 900));
+        await take_shot(`${shot_dir}/newtab-digital-${look}-${scheme}.png`);
+        await reticle.send_setting("newtab_clock", "analog");
+      });
+    }
+    await run_case("new tab shot: reduced motion", async () => {
+      if (!shot_dir) return;
+      await reticle.reduce_motion(true);
+      await fresh_tab_in("reticle", "dark");
+      await new Promise((done) => setTimeout(done, 400));
+      await take_shot(`${shot_dir}/newtab-analog-reticle-dark-reduced.png`);
+      await reticle.reduce_motion(false);
     });
   } finally {
     await close_new_tabs().catch(() => undefined);
