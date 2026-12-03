@@ -299,6 +299,7 @@ test("the open reply carries the resolved tree of each list mode: the tab letter
   const ids = (token: string) => (tree.children[token] as { steps: { invocation: { id: string } }[] } | undefined)?.steps.map((step) => step.invocation.id);
   assert.deepEqual(["x", "m", "p", "u", "c"].map(ids), [["tab.act"], ["tab.act"], ["tab.act"], ["tab.act"], ["tab.act"]]);
   assert.deepEqual(["j", "k", "<Space>", "i", "/", "q", "<Escape>", "<Enter>", "<Tab>"].map(ids), [["list.move"], ["list.move"], ["list.select"], ["list.leave"], ["list.leave"], ["list.leave"], ["mode.escape"], ["cmdline.submit"], ["cmdline.next_completion"]]);
+  assert.deepEqual(["v", "V", "<C-a>", "<C-r>"].map(ids), [["list.select"], ["list.select"], ["list.select"], ["list.select"]], "the range keys reach the row kind's tree");
   assert.equal(tree.children["g"]?.kind, "branch");
   const shared = line_list_modes(compiled).list!;
   assert.deepEqual(ids("?"), ["list.keys"]);

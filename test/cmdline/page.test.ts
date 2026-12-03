@@ -1061,3 +1061,17 @@ test("the keys panel sits above the list in the page and takes no pointer", () =
   assert.ok(html.indexOf('id="keys"') > 0 && html.indexOf('id="keys"') < html.indexOf('id="list"'));
   assert.match(CMDLINE_STYLE, /#keys \{[^}]*pointer-events: none/);
 });
+
+test("v, Ctrl+A and Ctrl+R in list mode reach list.select, are cancelled and mark rows", async (t) => {
+  const select = (action: string) => ({ kind: "leaf", steps: [{ invocation: { id: "list.select", args: { action } }, runs_in: "content", count_rule: "ignore" }] });
+  const { press, selected_rows, input } = await keys_line(t, "range_keys", { extra_keys: { v: select("range"), "<C-a>": select("all"), "<C-r>": select("invert") } });
+  const typed = input.value;
+  assert.equal(press("v"), true);
+  assert.equal(selected_rows(), 1);
+  assert.equal(press("v"), true);
+  assert.equal(press("a", { ctrlKey: true }), true, "Ctrl+A is cancelled");
+  assert.equal(selected_rows(), 2);
+  assert.equal(press("r", { ctrlKey: true }), true, "Ctrl+R is cancelled, so the page does not reload");
+  assert.equal(selected_rows(), 0);
+  assert.equal(input.value, typed);
+});

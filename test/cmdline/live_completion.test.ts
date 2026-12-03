@@ -1493,3 +1493,123 @@ test("a caret move in list mode does not rank the list again", async () => {
   assert.equal(session.get_selected(), row);
   assert.equal(session.in_list_mode(), true);
 });
+
+const range_key = (session: Session, action = "range") => session.run("list.select", { action });
+const move = (session: Session, to: string) => session.run("list.move", { to });
+
+test("v starts a range that marks as the highlight moves, and moving back shrinks it", async () => {
+  const { session } = await listed();
+  enter_list(session);
+  range_key(session);
+  assert.deepEqual(selected_tabs(session), [11]);
+  move(session, "next");
+  move(session, "next");
+  assert.deepEqual(selected_tabs(session).sort(), [11, 12, 13]);
+  move(session, "prev");
+  assert.deepEqual(selected_tabs(session).sort(), [11, 12]);
+  range_key(session);
+  move(session, "next");
+  assert.deepEqual(selected_tabs(session).sort(), [11, 12], "a second v ended the range");
+});
+
+test("a range upward keeps the marks it started with", async () => {
+  const { session } = await listed();
+  enter_list(session);
+  move(session, "next");
+  select_key(session);
+  assert.deepEqual(selected_tabs(session), [12]);
+  range_key(session);
+  move(session, "prev");
+  move(session, "prev");
+  assert.deepEqual(selected_tabs(session).sort(), [11, 12, 13]);
+  move(session, "next");
+  assert.deepEqual(selected_tabs(session).sort(), [12, 13]);
+});
+
+test("V unmarks only the marks it covers", async () => {
+  const { session } = await listed();
+  enter_list(session);
+  select_key(session);
+  select_key(session);
+  select_key(session);
+  assert.deepEqual(selected_tabs(session), [11, 12, 13]);
+  move(session, "first");
+  move(session, "next");
+  range_key(session, "unmark_range");
+  assert.deepEqual(selected_tabs(session).sort(), [11, 13]);
+  move(session, "next");
+  assert.deepEqual(selected_tabs(session), [11]);
+});
+
+test("all and invert act on the rows the filter shows, keep marks on hidden rows and return to the start when run twice", async () => {
+  const { session } = await listed();
+  enter_list(session);
+  select_key(session);
+  session.edit("tab git");
+  enter_list(session);
+  range_key(session, "all");
+  assert.deepEqual(selected_tabs(session).sort(), [11, 12, 13]);
+  range_key(session, "invert");
+  assert.deepEqual(selected_tabs(session), [11]);
+  range_key(session, "invert");
+  range_key(session, "invert");
+  assert.deepEqual(selected_tabs(session).sort(), [11]);
+  range_key(session, "invert");
+  range_key(session, "invert");
+  assert.deepEqual(selected_tabs(session), [11]);
+});
+
+test("Escape ends a range and keeps the marks, then clears them, then leaves list mode", async () => {
+  const { session } = await listed();
+  enter_list(session);
+  range_key(session);
+  move(session, "next");
+  assert.equal(session.get_hint()?.startsWith("list: tab  range"), true);
+  session.run("mode.escape", undefined);
+  assert.deepEqual(selected_tabs(session).sort(), [11, 12]);
+  assert.equal(session.get_hint()?.startsWith("list: tab  "), true);
+  assert.equal(session.get_hint()?.includes("range"), false);
+  move(session, "next");
+  assert.deepEqual(selected_tabs(session).sort(), [11, 12], "the range is over");
+  session.run("mode.escape", undefined);
+  assert.deepEqual(selected_tabs(session), []);
+  assert.equal(session.in_list_mode(), true);
+  session.run("mode.escape", undefined);
+  assert.equal(session.in_list_mode(), false);
+});
+
+test("the hint names a range that unmarks", async () => {
+  const { session } = await listed();
+  enter_list(session);
+  range_key(session, "unmark_range");
+  assert.equal(session.get_hint()?.startsWith("list: tab  unmark"), true);
+});
+
+test("a range ends on i, edit, open, a verb, and when its first tab closes", async () => {
+  const still_marks = async (end: (made: Awaited<ReturnType<typeof listed>>) => void) => {
+    const made = await listed();
+    enter_list(made.session);
+    range_key(made.session);
+    end(made);
+    // Back in list mode, a move must not mark.
+    if (!made.session.in_list_mode()) enter_list(made.session);
+    const before = selected_tabs(made.session).length;
+    move(made.session, "last");
+    return selected_tabs(made.session).length === before;
+  };
+  assert.equal(await still_marks(({ session }) => session.run("list.leave", { to: "type" })), true, "i");
+  assert.equal(await still_marks(({ session }) => session.edit("tab ")), true, "edit");
+  assert.equal(await still_marks(({ session }) => session.open("tab ")), true, "open");
+  assert.equal(await still_marks(({ session }) => act(session, "pin")), true, "a verb");
+  assert.equal(await still_marks(({ change_tabs }) => change_tabs([TABS[1]!, TABS[2]!, TABS[3]!])), true, "the anchor closes");
+});
+
+test("Space in a range moves down and extends it", async () => {
+  const { session } = await listed();
+  enter_list(session);
+  range_key(session);
+  select_key(session);
+  assert.deepEqual(selected_tabs(session).sort(), [11, 12]);
+  assert.equal(session.get_selected(), 1);
+  assert.equal(session.get_hint()?.includes("range"), true);
+});
