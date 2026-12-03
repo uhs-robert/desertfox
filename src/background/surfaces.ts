@@ -3,7 +3,8 @@
 import type { CommandDef } from "../shared/command.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
 import { BROWSER_MODULE_SURFACES_STORAGE_KEY } from "../shared/config/storage_keys.ts";
-import { ADDON_PANEL_KEYS, is_own_key } from "../shared/key_sets.ts";
+import { ADDON_PANEL_KEYS, ADDON_POPUP_KEYS, is_own_key } from "../shared/key_sets.ts";
+import type { OwnKeys } from "../shared/key_sets.ts";
 import { MAX_STATE_SURFACES } from "../shared/browser_module_protocol.ts";
 import type { ContentRequests } from "../shared/messages/map.ts";
 import { PANEL_FRAME_ID } from "./cmdline_panel.ts";
@@ -11,11 +12,18 @@ import { PANEL_FRAME_ID } from "./cmdline_panel.ts";
 export type SurfaceKind = "sidebar" | "popup";
 
 // The one switch. It gates the calls of a kind here, and the module attaches only the kinds that the config snapshot names from it.
-export const SURFACE_KINDS_ON: readonly SurfaceKind[] = ["sidebar"];
+export const SURFACE_KINDS_ON: readonly SurfaceKind[] = ["sidebar", "popup"];
 
 // The `surface_kind` of a page call.
 const KIND_OF_CODE: readonly (SurfaceKind | undefined)[] = [undefined, "sidebar", "popup"];
 export const surface_kind_of_code = (code: number | undefined): SurfaceKind | undefined => (code === undefined ? undefined : KIND_OF_CODE[code]);
+
+// The sender the background builds for a surface's call carries its kind, which no sender of the browser has.
+export type SurfaceSender = { surface_kind?: SurfaceKind };
+export const surface_kind_of_sender = (sender: object): SurfaceKind | undefined => (sender as SurfaceSender).surface_kind;
+
+// The keys of a kind. A surface of no known kind gets the popup's, which never runs a key on the tab.
+export const own_keys_of = (kind: SurfaceKind | undefined): OwnKeys => (kind === "sidebar" ? ADDON_PANEL_KEYS : ADDON_POPUP_KEYS);
 
 // A surface id is the `browserId` of the `<browser>` that shows the surface.
 export const MAX_SURFACE_ID = Number.MAX_SAFE_INTEGER - 2;
@@ -94,9 +102,10 @@ export const command_in_surface = ({ id, args }: BoundInvocation): BoundInvocati
   return id === "copy.url" ? { id: "copy.page", ...(args && { args }) } : undefined;
 };
 
-// Where a key of a surface runs: on the surface when every step is one of its own, on the tab its window shows when every step is a background command that may go there, and nowhere otherwise, so a sequence never runs half. A step that asks for a value in the line runs nowhere.
-export function place_of(invocations: readonly BoundInvocation[], get_command: (id: string) => CommandDef | undefined): "surface" | "tab" | undefined {
-  if (invocations.every((invocation) => is_own_key(ADDON_PANEL_KEYS, invocation))) return "surface";
+// Where a key of a surface runs: on the surface when every step is one of its own, from a sidebar panel on the tab its window shows when every step is a background command that may go there, and nowhere otherwise, so a sequence never runs half. A step that asks for a value in the line runs nowhere. A popup runs no key on the tab.
+export function place_of(invocations: readonly BoundInvocation[], get_command: (id: string) => CommandDef | undefined, kind: SurfaceKind | undefined): "surface" | "tab" | undefined {
+  if (invocations.every((invocation) => is_own_key(own_keys_of(kind), invocation))) return "surface";
+  if (kind !== "sidebar") return undefined;
   const may_walk = (invocation: BoundInvocation): boolean => {
     const command = get_command((command_in_surface(invocation) ?? invocation).id);
     return command?.runs_in === "background" && command.user_code !== true && !invocation.prompt && !SURFACE_NEVER_COMMANDS.includes(invocation.id);

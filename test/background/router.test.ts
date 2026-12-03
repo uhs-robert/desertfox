@@ -1214,7 +1214,7 @@ test("a step with an arg read from a context source runs with from_source set, a
 
 // Keys pressed in a sidebar panel or popup of another add-on. Its frame id is negative, and tab 7 is the tab its window shows.
 const SURFACE_FRAME = -44;
-const in_surface = { mode: "normal" as const, sender_tab_id: 7, window_id: 1, is_private: false, frame_id: SURFACE_FRAME, from_page: true as const, from_addon: true as const, skip_repeat: true };
+const in_surface = { mode: "normal" as const, sender_tab_id: 7, window_id: 1, is_private: false, frame_id: SURFACE_FRAME, surface_kind: "sidebar" as const, from_page: true as const, from_addon: true as const, skip_repeat: true };
 const SCROLL = { label: "Scroll", intent: "x", runs_in: "content", count: "repeat" } as const;
 const surface_fake = (commands: Parameters<typeof make_fake>[0], overrides: Parameters<typeof make_fake>[1] = {}) => {
   const sends: [number, number | undefined][] = [];
@@ -1257,6 +1257,18 @@ test("any other background command walks: it runs on the tab the window shows, i
   assert.deepEqual(await run({ invocations: [{ id: "tab.close" }] }), { ok: true }, "the panel's page code hears nothing of the tab");
   assert.deepEqual(refusals, [["made-up title of the tab", 0]]);
   assert.deepEqual(tabs, [7]);
+});
+
+test("a popup's key that is not its own runs nowhere and says nothing, and its own key runs in the popup", async () => {
+  const { run, sends, refusals } = surface_fake({
+    "tab.next": { label: "Next", intent: "x", runs_in: "background", run: () => assert.fail("a key of a popup walked to the tab") },
+    "scroll.lines": SCROLL,
+  });
+  assert.deepEqual(await run({ invocations: [{ id: "tab.next" }], surface_kind: "popup" }), { ok: true });
+  assert.deepEqual(await run({ invocations: [{ id: "pane.focus", args: { region: "page" } }], surface_kind: "popup" }), { ok: true });
+  assert.deepEqual([sends, refusals], [[], []]);
+  assert.deepEqual(await run({ invocations: [{ id: "scroll.lines" }], surface_kind: "popup" }), { ok: true });
+  assert.deepEqual(sends, [[7, SURFACE_FRAME]]);
 });
 
 test("a walk that is cancelled, over its limit or turned down by its arguments tells the panel nothing", async () => {

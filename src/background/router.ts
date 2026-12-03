@@ -13,6 +13,7 @@ import { create_step_recorder, type RecordStep } from "./record_step.ts";
 import { place_in_tab, type JumpEntry } from "../shared/jump_names.ts";
 import { ignore_refusal, keep_chain, refused_as, warn_and_go } from "../shared/swallow.ts";
 import { command_in_surface, is_surface_frame, place_of } from "./surfaces.ts";
+import type { SurfaceKind } from "./surfaces.ts";
 
 export type ActiveTab = { tab_id: number; window_id: number; url: string | undefined; incognito?: boolean };
 
@@ -71,6 +72,8 @@ export type RouteRequest = {
   window_id?: number;
   // Set for a surface: the privacy of the tab its call was checked against.
   is_private?: boolean;
+  // Set for a surface: its kind, which decides its own keys and whether a key runs on the tab.
+  surface_kind?: SurfaceKind;
   frame_id?: number;
   // Set by the router alone, for a key of a surface that runs on the tab its window shows: the surface's frame, where the selection is.
   walked_from?: number;
@@ -169,7 +172,7 @@ export function create_router(deps: RouterDeps): Router {
     // Read before any step: window.new, window.close and tab.attach change which tab is active.
     const first_started_ms = performance.now();
     const in_surface = is_surface_frame(requested.frame_id);
-    const place = in_surface ? place_of(requested.invocations, deps.get_command) : undefined;
+    const place = in_surface ? place_of(requested.invocations, deps.get_command, requested.surface_kind) : undefined;
     if (in_surface && place === undefined) return { ok: true };
     const request = place === undefined ? requested : { ...requested, may_prompt: false, invocations: requested.invocations.map((invocation) => ({ ...invocation, ...command_in_surface(invocation) })), ...(place === "tab" && { frame_id: 0, walked_from: requested.frame_id! }) };
     // The page code of a surface hears nothing of the tab.

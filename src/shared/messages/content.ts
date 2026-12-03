@@ -356,8 +356,8 @@ export type ReadKeymapState = {
   join: boolean;
 };
 
-// The answer to `ReadKeymapState`. `address` is the tab's, never one the page names. Undefined for a tab that is not locked. `own` is set for a sidebar panel of another add-on: the keys that are the panel's own.
-export type KeymapPageState = { address: string; recording?: string; join?: "insert"; bar?: true; own?: OwnKeys };
+// The answer to `ReadKeymapState`. `address` is the tab's, never one the page names. Undefined for a tab that is not locked. `own` is set for a sidebar panel or popup of another add-on: the keys that are its own. `kind` says which of the two.
+export type KeymapPageState = { address: string; recording?: string; join?: "insert"; bar?: true; own?: OwnKeys; kind?: "sidebar" | "popup" };
 
 // Sent by a page held for a macro replay. Answered when the outermost replay ends: ok when it finished, not ok when a step failed, a pick was cancelled or Escape stopped it. Answered at once when no replay runs.
 export type ReplayEnd = {

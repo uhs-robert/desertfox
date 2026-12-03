@@ -11,7 +11,7 @@ import { touches_settings } from "../shared/storage_watch.ts";
 import { THEME_STORAGE_KEY } from "../shared/theme/apply.ts";
 import { best_effort, keep_chain } from "../shared/swallow.ts";
 import { create_surface_rows, is_surface_id, REFUSED_SURFACE_MESSAGE, SURFACE_KINDS_ON, surface_frame_of, surface_kind_of_code, surface_of_frame, surface_route_of } from "./surfaces.ts";
-import type { SurfaceKind } from "./surfaces.ts";
+import type { SurfaceKind, SurfaceSender } from "./surfaces.ts";
 
 type SessionStorage = Pick<typeof browser.storage.session, "get" | "set" | "remove">;
 type Sender = browser.runtime.MessageSender;
@@ -290,7 +290,7 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
     if (route === "silent") return {};
     if (route === "refuse") return { value: REFUSED_SURFACE_MESSAGE };
     // No `id`, as for a tab's call, and no `documentId`: the top document of the context tab is another page.
-    const sender = { tab, frameId: surface_frame_of(surface), url: address } as Sender;
+    const sender = { tab, frameId: surface_frame_of(surface), url: address, surface_kind: kind } as Sender & SurfaceSender;
     // `from_line` would aim a key at the frame that the context tab's line was opened for.
     const { from_line: _, ...kept } = request;
     const answer = await answer_of(() => deps.dispatch("url" in kept ? { ...kept, url: address } : kept, sender));

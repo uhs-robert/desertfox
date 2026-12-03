@@ -10,7 +10,7 @@ The detail of the long entries is in the "Shared files for ..." sections of thes
 - `command.ts`: a command definition, and the `commands.json` entry cut from it, plus the value lists that a command and its content handler share.
 - `invocation.ts`: the `Invocation` every caller produces, and a key binding.
 - `keymap.ts`: keymap data as written by the user.
-- `key_sets.ts`: the keys of a place that is no page of a tab (the sidebar panel of another add-on), by command, and the filters of a tree by them.
+- `key_sets.ts`: the keys of a place that is no page of a tab (the sidebar panel and the toolbar popup of another add-on), by command, and the filters of a tree by them.
 - `window_table.ts`: the keymap's `window` table, the list of every bindable table and the keymap as the key lists show it.
 - `prefix_tree.ts`: the compiled keymap stored in `storage.local` for the content script, with its `format_version` and `current_keymap`.
 - `grab_steps.ts`: the grab step ladder (3 to 192 px, doubling), shared by the `grab_step_px` setting and the grab bundle.

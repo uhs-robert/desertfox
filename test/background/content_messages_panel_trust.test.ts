@@ -102,7 +102,7 @@ test("a surface relays only the line over the page, which goes to the panel reco
     line_step: async (...args: unknown[]) => (asked.push(["step", ...args]), true),
   };
   const relay = content_handlers({ cmdline_panel } as unknown as ContentDeps).relay.run;
-  const surface: Sender = { frameId: -44, url: "moz-extension://vault/", tab: { id: PANEL_TAB, windowId: 1 } as browser.tabs.Tab };
+  const surface: Sender = { frameId: -44, url: "moz-extension://vault/", tab: { id: PANEL_TAB, windowId: 1 } as browser.tabs.Tab, surface_kind: "sidebar" } as Sender;
   const open = { type: "relay", to: "top", id: "cmdline.open", args: { remote_id: "line", search: "forward" } } as const;
   assert.deepEqual(await relay(open as never, surface), { ok: true });
   assert.deepEqual(asked, [["open", PANEL_TAB, -44, { remote_id: "line", search: "forward" }]]);
@@ -112,5 +112,21 @@ test("a surface relays only the line over the page, which goes to the panel reco
   assert.equal(asked.length, 1);
   assert.deepEqual(await relay({ ...open, id: "cmdline.find_text", args: { text: "a" } } as never, panel_page), { ok: true }, "the line's page sends a step");
   assert.deepEqual(asked.at(-1), ["step", panel_page, "cmdline.find_text", { text: "a" }]);
+  Object.assign(globalThis, { browser: { runtime: { getURL: (path: string) => ORIGIN + path } } });
+});
+
+test("a popup's relay opens only a search line, whatever its page code sends, and a panel's opens the line it asks for", async () => {
+  const asked: unknown[] = [];
+  Object.assign(globalThis, { browser: { runtime: { getURL: (path: string) => ORIGIN + path }, tabs: { sendMessage: async () => assert.fail("nothing reaches a frame of the tab") } } });
+  const cmdline_panel = { open_for_surface: async (...args: unknown[]) => (asked.push(args[2]), { ok: true }) };
+  const relay = content_handlers({ cmdline_panel } as unknown as ContentDeps).relay.run;
+  const surface_of = (surface_kind?: string) => ({ frameId: -44, url: "moz-extension://vault/", tab: { id: PANEL_TAB, windowId: 1 }, ...(surface_kind && { surface_kind }) }) as unknown as Sender;
+  const open = (args: Record<string, unknown>) => ({ type: "relay", to: "top", id: "cmdline.open", args: { remote_id: "line", ...args } }) as never;
+  for (const search of ["forward", "backward"]) assert.deepEqual(await relay(open({ search }), surface_of("popup")), { ok: true }, search);
+  for (const args of [{}, { text: "set " }, { search: "sideways" }, { mode: "search" }]) {
+    for (const kind of ["popup", undefined]) assert.equal(await relay(open(args), surface_of(kind)), undefined, `${JSON.stringify(args)} from ${kind}`);
+  }
+  assert.deepEqual(await relay(open({}), surface_of("sidebar")), { ok: true }, "a panel's bare :");
+  assert.deepEqual(asked.map((args) => (args as { search?: string }).search), ["forward", "backward", undefined]);
   Object.assign(globalThis, { browser: { runtime: { getURL: (path: string) => ORIGIN + path } } });
 });

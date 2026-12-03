@@ -312,7 +312,7 @@
     };
     const MODULE_VERSION = "1.0.0";
     // The hello's `level`, MODULE_LEVEL in src/shared/browser_module_levels.ts. test/browser_module/core.test.ts keeps them equal.
-    const MODULE_LEVEL = 3;
+    const MODULE_LEVEL = 4;
     // The kill switch. The module takes keys only while it is true, so a broken extension or module can be turned off from about:config.
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     const REPORT_MESSAGE = "desertfox-browser-module:report";
@@ -1331,7 +1331,7 @@
     // Per window, the walk handle of the one-shot normal prefix (`key_walk` with `once`) that waits for its command. Only that handle clears it, so a walk that ended late leaves a newer walk's mark alone, and a closed window is not held.
     let once_walks = new WeakMap();
     // The panel sets of the state's `which_key.modes` (WHICH_KEY_MODE_SOURCES in the protocol): the sidebar table, the strip's tab range and the DevTools `g` group. Then `keymap:` and each keymap mode's name, whose panels sit apart in `which_key.keymap_modes`, so a mode may share a name with a set.
-    const PENDING_SOURCES = ["sidebar", "range", "devtools", "surface", "keymap:popup", "keymap:devtools", "keymap:media"];
+    const PENDING_SOURCES = ["sidebar", "range", "devtools", "surface", "addon_popup", "keymap:popup", "keymap:devtools", "keymap:media"];
     // Per window, the keys a feature set with set_pending_keys and the tab selected then.
     let outside_pending = new WeakMap();
     // A taker reset ends every walk of the window (all windows without one), and the walk's own end is not called then.

@@ -8,7 +8,7 @@ import type { CompiledKeymap, TreeBranch, TreeLeaf, TreeNode } from "../shared/p
 import type { CommandMeta, Mode } from "../shared/command.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import { panel_after_prefix, workspace_slots_of } from "./list_keys.ts";
-import { ADDON_PANEL_KEYS, only_own_keys } from "../shared/key_sets.ts";
+import { ADDON_PANEL_KEYS, ADDON_POPUP_KEYS, only_own_keys } from "../shared/key_sets.ts";
 import type { OwnKeys } from "../shared/key_sets.ts";
 import type { WhichKeyPanel } from "../shared/messages/content.ts";
 import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
@@ -468,7 +468,7 @@ export function sidebar_page_hint_keys_of(keymap: CompiledKeymap | undefined, tr
 }
 
 // The rows of the state's own tables, which the module matches outside the tree: the sidebar table, the `hint.browser` bindings and the page hint keys the sidebar also takes, and the strip's tab range and the second keys of the DevTools `g` prefix, which the module matches in code, and the rows of the keymap modes, the item, grab and caret tables and the table pushed to DevTools, for their root lists.
-export type ModeTableRows = { surface_keys?: OwnKeys; sidebar_keys: SidebarKeyRow[]; chrome_hint_keys: string[][]; page_hint_keys?: string[][]; tab_range_keys: TabRangeKeyRow[]; devtools_keys?: readonly { keys: string; label: string }[]; keymap_modes?: KeymapModes; item_keys?: ItemKeys; grab_keys?: GrabKeyRow[]; caret_keys?: CaretKeys; media_pass?: readonly string[]; devtools_table?: readonly DevtoolsKeyRow[] };
+export type ModeTableRows = { surface_keys?: OwnKeys; addon_popup_keys?: OwnKeys; sidebar_keys: SidebarKeyRow[]; chrome_hint_keys: string[][]; page_hint_keys?: string[][]; tab_range_keys: TabRangeKeyRow[]; devtools_keys?: readonly { keys: string; label: string }[]; keymap_modes?: KeymapModes; item_keys?: ItemKeys; grab_keys?: GrabKeyRow[]; caret_keys?: CaretKeys; media_pass?: readonly string[]; devtools_table?: readonly DevtoolsKeyRow[] };
 
 // What the root list of DevTools calls each action of the pushed table. The rows of `tool.prefix` are its second keys instead.
 const DEVTOOLS_ACTION_LABELS: Record<Exclude<DevtoolsAction, "tool.prefix">, string> = { "tree.down": "Next row", "tree.up": "Previous row", "tree.collapse": "Collapse the row", "tree.expand": "Expand the row", "hints.start": "Hints", "visual.start": "Start visual mode", "search.focus": "Search the Inspector", "search.next": "Next match", "search.prev": "Previous match", "tab.next": "Next tab", "tab.prev": "Previous tab", "cmdline.open": "Command line" };
@@ -572,6 +572,8 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
     range: branch_of_rows((mode_rows?.tab_range_keys ?? []).map(({ keys }) => ({ keys, tree: modes_tree?.["tab_visual"] })), [modes_tree?.["tab_visual"], normal]),
     // The sidebar panel of another add-on lists the keys of its own set, as `list_keys` once did in the panel.
     surface: (mode_rows?.surface_keys && only_own_keys(mode_rows.surface_keys, normal)) ?? { kind: "branch", children: {} },
+    // The toolbar popup lists its own set, which is smaller than the panel's. A module below level 4 never attaches a popup, so it ignores this source.
+    addon_popup: (mode_rows?.addon_popup_keys && only_own_keys(mode_rows.addon_popup_keys, normal)) ?? { kind: "branch", children: {} },
   };
   // Item, grab and the caret modes always take Escape, so their tables hold no row for it.
   const own_rows = (rows: readonly string[][], tree: TreeNode | undefined): TreeBranch => branch_of_rows([...rows, ["<Escape>"]].map((keys) => ({ keys, tree })), [tree]);
@@ -646,6 +648,16 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
       left_out.push(`the ${name} list`);
     }
   };
+  // The popup's set and list go before anything else. A module below level 4 never attaches a popup, so its table must not lose a panel set or list to them.
+  if (is_over() && modes.addon_popup) {
+    delete modes.addon_popup;
+    left_out.push("the popup keys");
+  }
+  if (is_over() && keymap_modes.addon_popup) {
+    delete keymap_modes.addon_popup;
+    list_modes.splice(list_modes.indexOf("addon_popup"), 1);
+    left_out.push("the addon_popup list");
+  }
   drop_lists_past(LEGACY_MAX_WHICH_KEY_KEYMAP_MODES);
   while (Object.keys(panels).length > 0 && is_over()) left_out.push(...drop_deepest_panels(panels, Object.keys(panels).length - 1));
   drop_lists_past(0);
@@ -1179,7 +1191,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       const fits = scope && validate_scope_tree(scope).ok ? scope : undefined;
       // The one table of the media mode: the panel groups and the state's `media_keys` list the same pass paths.
       const media_keys = hello_media_mode ? media_rows_of(keymap, fits, deps.check_args, hello_media_which_key, hello_media_info) : undefined;
-      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts, { sidebar_keys, chrome_hint_keys, page_hint_keys: sidebar_page_hint_keys_of(keymap, fits, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts), tab_range_keys, surface_keys: ADDON_PANEL_KEYS, devtools_keys: DEVTOOLS_TOOL_SECOND_KEYS, devtools_table: hello_devtools_table, ...(item_keys && { item_keys }), ...(grab_keys && { grab_keys }), ...(caret_keys && { caret_keys }), ...(keymap_modes && { keymap_modes }), ...(media_keys && { media_pass: media_keys.pass }) }, hello_hint_frames, hello_hint_visuals, hello_hint_media, hello_hint_inspect, hello_which_key_256 ? MAX_WHICH_KEY_PANELS : LEGACY_MAX_WHICH_KEY_PANELS, hello_hint_grab, hello_media_mode, hello_grab_move, hello_item_mode, hello_media_which_key, hello_which_key_limits) : undefined, check_args, media_keys };
+      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts, { sidebar_keys, chrome_hint_keys, page_hint_keys: sidebar_page_hint_keys_of(keymap, fits, hello_hint_links, hello_hint_filters, hello_hint_states, hello_hint_texts), tab_range_keys, surface_keys: ADDON_PANEL_KEYS, addon_popup_keys: ADDON_POPUP_KEYS, devtools_keys: DEVTOOLS_TOOL_SECOND_KEYS, devtools_table: hello_devtools_table, ...(item_keys && { item_keys }), ...(grab_keys && { grab_keys }), ...(caret_keys && { caret_keys }), ...(keymap_modes && { keymap_modes }), ...(media_keys && { media_pass: media_keys.pass }) }, hello_hint_frames, hello_hint_visuals, hello_hint_media, hello_hint_inspect, hello_which_key_256 ? MAX_WHICH_KEY_PANELS : LEGACY_MAX_WHICH_KEY_PANELS, hello_hint_grab, hello_media_mode, hello_grab_move, hello_item_mode, hello_media_which_key, hello_which_key_limits) : undefined, check_args, media_keys };
     };
     // Without the `v` hello feature only caret and visual mode are refused. Ignore and insert mode are the module's older `mode.set` leaves.
     // An older module refuses the whole tree for one `media.act` action it does not know, so the media mode's actions wait for `hint_media_mode`, and `info` for `media_info`.

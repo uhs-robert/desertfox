@@ -794,6 +794,7 @@ Popups:
 - The popup stays open when the window takes a key with `preventDefault`, when a chrome element is added to the window's document or to the panel, and when a label is added to the popup's own page.
 - A chrome element in the window's document or in the panel is not drawn: a screenshot showed only the label inside the popup's page. So chrome hint labels cannot show over the popup.
 - Moving the focus to the page under the popup (`selectedBrowser.focus()`) leaves it open. With it open, the module's `J` on that page switched a tab and the popup stayed open. `:` on about:robots opened the module's command line panel and the popup stayed open. The popup page did not have the focus.
+- Firefox 161.0.1 keeps an add-on popup open when the add-on opens a background tab.
 - `browserAction.openPopup()` fails with "openPopup() cannot be called while another panel is open" while a panel is open.
 - `Escape` in the text field left the popup open, and `Escape` in the password field closed it. The two are not separated: the order or the field may be the cause.
 

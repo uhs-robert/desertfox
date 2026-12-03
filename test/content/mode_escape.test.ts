@@ -12,7 +12,7 @@ class FakeElement {
 }
 const body = new FakeElement();
 const page_state: { activeElement: unknown; body: unknown } = { activeElement: body, body };
-const runtime = { in_panel: undefined as boolean | undefined, sendMessage: async (message: unknown) => void sent.push(message) };
+const runtime = { in_panel: undefined as boolean | undefined, in_sidebar: undefined as boolean | undefined, sendMessage: async (message: unknown) => void sent.push(message) };
 const sent: unknown[] = [];
 // `window.frameElement` is null in a top frame, which never hands its focus off.
 Object.assign(globalThis, { document: page_state, HTMLElement: FakeElement, window: { frameElement: null }, browser: { runtime } });
@@ -24,6 +24,7 @@ beforeEach(() => {
   sent.length = 0;
   Object.assign(page_state, { activeElement: body });
   runtime.in_panel = undefined;
+  runtime.in_sidebar = undefined;
   page_mode.key_ended_ = false;
 });
 
@@ -36,14 +37,22 @@ test("Escape in a panel of another add-on with nothing to end leaves the panel, 
   mode_escape.run({}, false);
   await settle();
   assert.deepEqual(sent, []);
-  runtime.in_panel = true;
+  runtime.in_sidebar = true;
   mode_escape.run({}, false);
   await settle();
   assert.deepEqual(sent, [LEAVE]);
 });
 
-test("Escape in a panel that ends something stays there: a held key, a half-typed sequence, a mode, a site mode, a focused element, and the next one leaves", async () => {
+test("Escape in a popup of another add-on with nothing to end sends nothing, as the module closes the popup", async () => {
   runtime.in_panel = true;
+  runtime.in_sidebar = false;
+  mode_escape.run({}, false);
+  await settle();
+  assert.deepEqual(sent, []);
+});
+
+test("Escape in a panel that ends something stays there: a held key, a half-typed sequence, a mode, a site mode, a focused element, and the next one leaves", async () => {
+  runtime.in_sidebar = true;
   site_mode.modes_ = { play: { label: "PLAY", tree: {} } } as never;
   const ends: [string, () => void, boolean][] = [
     ["a held Escape", () => undefined, true],
@@ -72,7 +81,7 @@ test("Escape asks the loaded bundles to clear the hover and the highlights, and 
   let found = true;
   bundles.api.register_handler_("hint.unhover", () => void cleared.push("unhover"));
   bundles.api.register_handler_("find.clear", () => (cleared.push("clear"), found ? { ok: true, cancelled: true } : { ok: true }));
-  runtime.in_panel = true;
+  runtime.in_sidebar = true;
   mode_escape.run({}, false);
   await settle();
   assert.deepEqual(cleared.sort(), ["clear", "unhover"]);

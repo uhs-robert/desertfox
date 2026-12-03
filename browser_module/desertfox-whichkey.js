@@ -138,7 +138,7 @@
     const MAX_WHICH_KEY_BYTES = 65536;
     const MAX_WHICH_KEY_PANELS = 256;
     const MAX_WHICH_KEY_MODE_PANELS = 16;
-    const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools", "surface"];
+    const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools", "surface", "addon_popup"];
     const MAX_KEYMAP_MODES = 16;
     const DEVTOOLS_ROWS_LIST = "devtools_rows";
     const KEYMAP_MODE_NAME = /^[a-z][a-z_]{0,23}$/;

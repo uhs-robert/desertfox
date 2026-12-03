@@ -24,6 +24,12 @@ export const ADDON_PANEL_KEYS: OwnKeys = {
   "pane.focus": {}, "pane.focus_side": {},
 };
 
+// The toolbar or address bar popup of another add-on: the panel's keys less `:` and the two that move the focus out, as no key of a popup runs on the tab. `/` and `?` still open the line over the page to search the popup.
+// Pure, so the page code's bundles that import this file drop both rows, as the background sends them.
+const without = (own: OwnKeys, ids: readonly string[]): OwnKeys => Object.fromEntries(Object.entries(own).filter(([id]) => !ids.includes(id)));
+// `F` and `;B` open a background tab, which the popup gate refuses, so no hint pick of a popup does that.
+export const ADDON_POPUP_KEYS: OwnKeys = /* @__PURE__ */ (() => ({ ...without(ADDON_PANEL_KEYS, ["cmdline.open", "pane.focus", "pane.focus_side"]), "hint.run": { ...ADDON_PANEL_KEYS["hint.run"], action: ADDON_PANEL_KEYS["hint.run"]!.action!.filter((action) => action !== "background") } }))();
+
 // An arg that the table limits counts as empty text when it is not there (the bare `:` has no `text`), so a default the table does not know never passes. A value that is no plain one is a context source, whose text can be the tab's.
 export const is_own_key = (own: OwnKeys, { id, args = {}, prompt }: Pick<BoundInvocation, "id" | "args" | "prompt">): boolean =>
   Object.hasOwn(own, id) && !prompt && Object.entries(own[id]!).every(([name, values]) => values.includes((args[name] ?? "") as string)) && Object.values(args).every((value) => typeof value !== "object");
