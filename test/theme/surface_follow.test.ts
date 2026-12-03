@@ -24,7 +24,7 @@ test("a surface whose host left the page stops following storage until it is mou
   Object.assign(globalThis, { document: { createElement: element, documentElement: root } });
   const first = create_surface("desertfox-a", "", 1).host as unknown as { isConnected: boolean; parentElement: unknown };
   await new Promise((resolve) => setTimeout(resolve, 0));
-  const first_theme = children[1]!;
+  const first_theme = children[2]!;
   mount_surface(first as unknown as HTMLElement);
   first.isConnected = false;
   first.parentElement = null;

@@ -31,12 +31,12 @@ import { create_keys_loader } from "./keys_loader.ts";
 import type { Effect, Session } from "./session.ts";
 import { status_widgets } from "./status.ts";
 import { create_word_lookup } from "../shared/completion/word_lookup.ts";
-import { follow_theme, follow_user_css } from "../shared/theme/apply.ts";
+import { follow_theme, follow_ui_style_file, follow_user_css } from "../shared/theme/apply.ts";
 
 declare const browser: MessagingBrowser;
 
 // Starts with the page, not after the round trips of `open_line`, and after the built-in styles, so the theme beats the hex defaults.
-follow_theme(".desertfox-cmdline");
+follow_ui_style_file("cmdline.css", false, follow_theme(".desertfox-cmdline"));
 follow_user_css();
 
 // The port from the host's `start`. Until it arrives there is nobody to tell.

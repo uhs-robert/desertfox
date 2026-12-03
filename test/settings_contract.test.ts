@@ -44,6 +44,7 @@ const EXPECTATIONS: Record<string, string> = {
   editor_ext: "a file extension of up to 10 letters or digits, without a dot, or empty for none",
   layout_fallback: "true or false",
   mode_indicator: '"always", "not_normal" or "off"',
+  ui_style: '"reticle" or "neovim"',
   theme: "a theme name",
   light_intensity: "a whole number from 1 to 5",
   font_family: "up to 8 font names separated by commas, at most 200 characters, or empty for none",
@@ -110,6 +111,7 @@ test("every setting keeps its listed values", () => {
     which_key_border: ["square", "round", "chamfer"],
     layout_fallback: ["true", "false"],
     mode_indicator: ["always", "not_normal", "off"],
+    ui_style: ["reticle", "neovim"],
     light_intensity: ["1", "2", "3", "4", "5"],
     new_tab_page: ["desertfox"],
     hint_key_line: ["true", "false"],
@@ -190,6 +192,7 @@ const ACCEPTS: Record<string, unknown[]> = {
   editor_ext: ["", "md", "py", "txt", "Mp4", "abcdefghij"],
   layout_fallback: [true, false],
   mode_indicator: ["always", "not_normal", "off"],
+  ui_style: ["reticle", "neovim"],
   theme: ["oasis_moonlight", "no_such_theme"],
   light_intensity: [1, 5],
   font_family: ["", "Fira Sans, sans-serif", '"Noto Sans CJK JP", serif'],
@@ -275,6 +278,7 @@ const REFUSES: Record<string, unknown[]> = {
   editor_ext: [1, true, ["md"], ".md", "../x", "abcdefghijk", "m d"],
   layout_fallback: ["true", 1],
   mode_indicator: ["normal", true],
+  ui_style: ["", "quickshell", 1, true],
   theme: ["", 1],
   light_intensity: [0, 6, 2.5, "3"],
   font_family: ["a;b", "x\ny", 5, "var(--x)"],
@@ -404,6 +408,7 @@ test("the defaults stay the same", () => {
     strip_tracking: true,
     layout_fallback: true,
     mode_indicator: "always",
+    ui_style: "reticle",
     theme: "oasis_moonlight",
     light_intensity: 3,
     font_family: "",
@@ -489,7 +494,7 @@ test("the editor schema matches its output before #85, apart from the listed cha
   // Removed: no setting can turn the first-install Quick Start page off.
   delete properties.open_quick_start_on_install;
   // Settings added since the fixture was taken.
-  for (const name of ["item_navigator", "item_hover", "item_select", "statusbar_widgets", "browser_bar", "browser_bar_left", "browser_bar_right", "browser_bar_border", "browser_bar_mode_style", "browser_focus_edge", "next_patterns", "prev_patterns", "bridge", "bridge_share_tabs", "host_auto_update", "browser_module", "browser_module_pages", "browser_module_addons", "hint_key_line", "which_key_repeat", "zoom", "blur_on_load", "editable_add", "editable_remove", "editable_remove_unsized", "escape_to_page", "scroll_selector", "focus_on_load", "hint_add", "hint_remove", "default_site_rows_off", "media_quality", "strip_tracking_params", "strip_tracking", "editor_ext", "layout_fallback", "which_key_skip", "toast_ms", "toast_error_ms", "grab_step_px", "newtab_closed_tabs", "newtab_closed_tabs_max", "newtab_top_sites", "newtab_top_sites_max", "newtab_command_hint", "newtab_weather", "newtab_weather_city", "newtab_weather_units", "newtab_ip_info", "font_family", "font_family_mono", "font_scale", "workspace_unload_minutes"]) properties[name] = JSON.parse(JSON.stringify((settings_schema(all_commands).properties as Record<string, unknown>)[name]));
+  for (const name of ["ui_style", "item_navigator", "item_hover", "item_select", "statusbar_widgets", "browser_bar", "browser_bar_left", "browser_bar_right", "browser_bar_border", "browser_bar_mode_style", "browser_focus_edge", "next_patterns", "prev_patterns", "bridge", "bridge_share_tabs", "host_auto_update", "browser_module", "browser_module_pages", "browser_module_addons", "hint_key_line", "which_key_repeat", "zoom", "blur_on_load", "editable_add", "editable_remove", "editable_remove_unsized", "escape_to_page", "scroll_selector", "focus_on_load", "hint_add", "hint_remove", "default_site_rows_off", "media_quality", "strip_tracking_params", "strip_tracking", "editor_ext", "layout_fallback", "which_key_skip", "toast_ms", "toast_error_ms", "grab_step_px", "newtab_closed_tabs", "newtab_closed_tabs_max", "newtab_top_sites", "newtab_top_sites_max", "newtab_command_hint", "newtab_weather", "newtab_weather_city", "newtab_weather_units", "newtab_ip_info", "font_family", "font_family_mono", "font_scale", "workspace_unload_minutes"]) properties[name] = JSON.parse(JSON.stringify((settings_schema(all_commands).properties as Record<string, unknown>)[name]));
   // #620 rewrote every description for a first-time reader.
   const described_now = settings_schema(all_commands).properties as Record<string, { description: string }>;
   for (const [name, property] of Object.entries(properties as Record<string, { description?: string | undefined }>)) property.description = described_now[name]?.description;

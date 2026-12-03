@@ -21,7 +21,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
       };
     })()`);
   // The toast host can stay from an earlier toast, so a case reads the text, not the host's arrival. It sits in a closed shadow root.
-  const toast_text = () => in_active_tab(`[...document.documentElement.children].find((child) => child.style.zIndex === "2147483645")?.openOrClosedShadowRoot?.textContent ?? ""`);
+  const toast_text = () => in_active_tab(`((root) => [...(root?.children ?? [])].filter((node) => node.localName !== "style").map((node) => node.textContent).join(""))([...document.documentElement.children].find((child) => child.style.zIndex === "2147483645")?.openOrClosedShadowRoot)`);
   // Firefox shows its hidden tabs panel at each hide until the user answers it, and the panel takes the focus from the page.
   // The case answers Keep Tabs Hidden, as a user does once. It reports whether the panel was open.
   const answer_hidden_tabs_notice = () =>
@@ -332,7 +332,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
       const active = await browser.sessions.getWindowValue(current.windowId, "workspace_active");
       return { nums: Object.fromEntries(entries.map((entry) => [entry.name, entry.num ?? null])), shown: entries.find((entry) => entry.id === active)?.name ?? null };
     })()`);
-  const panel_text = () => in_active_tab(`[...document.documentElement.children].find((child) => child.hasAttribute("data-desertfox-whichkey"))?.openOrClosedShadowRoot?.textContent ?? ""`);
+  const panel_text = () => in_active_tab(`((root) => [...(root?.children ?? [])].filter((node) => node.localName !== "style").map((node) => node.textContent).join(""))([...document.documentElement.children].find((child) => child.hasAttribute("data-desertfox-whichkey"))?.openOrClosedShadowRoot)`);
 
   await run_case("the w panel names every workspace with its tab count, and the numbers survive in the registry", async () => {
     await settle_focus();

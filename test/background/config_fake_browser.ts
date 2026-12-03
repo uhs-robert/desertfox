@@ -108,6 +108,7 @@ export function install_fake_browser(host: { files: Files; reply?: () => Promise
   const fake = {
     runtime: {
       id: "test@desertfox",
+      getURL: (path: string) => `moz-extension://test/${path}`,
       // Not a release version, so the host updater has nothing to match a host to.
       getManifest: () => ({ version: "test" }),
       sendNativeMessage: async (_name: string, message: WriteMessage & { toml?: string }) => {
@@ -127,7 +128,8 @@ export function install_fake_browser(host: { files: Files; reply?: () => Promise
     contextualIdentities: { query: async () => [] },
     commands: { update: async () => undefined, reset: async () => undefined },
   };
-  Object.assign(globalThis, { browser: fake });
+  // The package has no style files here, so the stored theme stays what the tests compare it with.
+  Object.assign(globalThis, { browser: fake, fetch: async () => ({ ok: false, status: 404 }) });
   return { local, session, tabs, told, sent, fake };
 }
 

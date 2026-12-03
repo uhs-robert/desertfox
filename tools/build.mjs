@@ -1,7 +1,7 @@
 import { build } from "esbuild";
 import { write_commands_json } from "./write_commands_json.mjs";
 import { grey_svg } from "./grey_svg.mjs";
-import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { refused_as } from "../src/shared/swallow.ts";
 import { BUNDLE_NAMES } from "../src/shared/bundles.ts";
 import { CMDLINE_STYLE } from "../src/cmdline/style.ts";
@@ -34,8 +34,8 @@ const MAX_BYTES = {
   "quality_probe.js": 2.5 * 1024,
   // Handlers of commands that site rows bind to keys.
   "site_actions.js": 4 * 1024,
-  // Item mode and the item finder behind `page.item`. Loads on the first j or k on a list page.
-  "item.js": 25.75 * 1024,
+  // Item mode and the item finder behind `page.item`. Loads on the first j or k on a list page. The box reads the ui style from the stored theme record.
+  "item.js": 26.25 * 1024,
   // Item actions (Space, Enter) in item mode.
   "item_act.js": 4 * 1024,
   // page.tree and the fold keys. Loads on the first press.
@@ -45,7 +45,7 @@ const MAX_BYTES = {
   // Keyboard drag.
   "grab.js": 6.5 * 1024,
   // The command line page: completion for every setting, the registry validator, and the key-capture matcher. Opened by the first `:`.
-  "cmdline_page.js": 68.5 * 1024,
+  "cmdline_page.js": 69 * 1024,
   // The which-key panel inside the command line page: the shared panel code, the row builder and a small glue. Loads on the first `?` in list mode.
   "cmdline_keys.js": 7.25 * 1024,
   // The regex page search Worker.
@@ -125,10 +125,8 @@ await copyFile("src/shared/page_base.css", `${out_dir}/page_base.css`);
 // The font is copied as is with its licence: the licence reserves the name "DSEG", so a converted or edited font could not keep it.
 for (const file of ["DSEG7Classic-Regular.ttf", "OFL-DSEG.txt"]) await copyFile(`src/newtab/fonts/${file}`, `${out_dir}/${file}`);
 
-// The Reticle look: its sheet links the fonts by the relative path fonts/. Each OFL text ships beside its font.
-await mkdir(`${out_dir}/ui_styles/reticle/fonts`, { recursive: true });
-await copyFile("src/ui_styles/reticle/pages.css", `${out_dir}/ui_styles/reticle/pages.css`);
-for (const file of ["Jura-Variable.woff2", "ShareTechMono-Regular.ttf", "OFL-Jura.txt", "OFL-ShareTechMono.txt"]) await copyFile(`src/ui_styles/reticle/fonts/${file}`, `${out_dir}/ui_styles/reticle/fonts/${file}`);
+// The ui styles: every style folder ships as it is. The background reads `panels.css` for the theme record, the command line page links `cmdline.css`, and the Reticle sheets link their fonts by the relative path `fonts/`. Each OFL text ships beside its font. The folder READMEs stay out.
+await cp("src/ui_styles", `${out_dir}/ui_styles`, { recursive: true, filter: (path) => !path.endsWith(".md") });
 
 // The theme colors ship compiled into themes.ts, so the credits and the Apache-2.0 text (section 4(a)) travel with the package.
 for (const file of ["NOTICE.md", "LICENSE-Apache-2.0.txt"]) await copyFile(`themes/${file}`, `${out_dir}/${file}`);

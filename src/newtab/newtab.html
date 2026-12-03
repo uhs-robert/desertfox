@@ -19,6 +19,7 @@
     color: var(--desertfox-fg-core);
     font: var(--desertfox-font);
     line-height: 1.25;
+    font-weight: 500;
   }
   /* One column: the clock area takes the room above the lists and centers the clock in it, and the lists shrink to a scroll area, so they never cover the clock. The page scrolls when both cannot fit. */
   .desertfox-newtab { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
@@ -46,7 +47,7 @@
   @media (max-width: 32rem) { .desertfox-newtab .tiles { grid-template-columns: minmax(0, 14rem); } }
   .desertfox-newtab .tile { flex-direction: row; align-items: center; gap: 0.75rem; box-sizing: border-box; height: 3.5rem; padding: 0 0.75rem; text-decoration: none; min-width: 0; }
   .desertfox-newtab .tile:focus-visible { outline: 2px solid var(--desertfox-primary); outline-offset: 2px; }
-  .desertfox-newtab .tile-icon { flex: none; width: 1.75rem; height: 1.75rem; object-fit: contain; }
+  .desertfox-newtab .tile-icon { flex: none; width: 1.75rem; height: 1.75rem; border-radius: 0; object-fit: contain; }
   .desertfox-newtab .tile-letter { display: flex; align-items: center; justify-content: center; color: var(--desertfox-fg-core); }
   .desertfox-newtab .tile-text { display: flex; flex-direction: column; min-width: 0; }
   .desertfox-newtab .tile-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -59,16 +60,18 @@
   .desertfox-newtab .weather-stat { display: flex; flex-direction: column; align-items: flex-end; }
   .desertfox-newtab .weather-value { font-weight: 600; color: var(--desertfox-primary); }
   .desertfox-newtab .weather-label { font-size: var(--desertfox-text-small); }
-  .desertfox-newtab .weather-ask { padding: 0.25rem 0.5rem; background: none; border: 1px solid transparent; font: inherit; font-size: var(--desertfox-text-small); cursor: pointer; }
+  .desertfox-newtab .weather-ask { padding: 0.25rem 0.5rem; background: none; border: 1px solid transparent; border-radius: 0; font: inherit; font-size: var(--desertfox-text-small); cursor: pointer; }
   /* Directly under the date, small and muted. */
   .desertfox-newtab .ip-info { margin-top: 0.5rem; text-align: center; min-height: 1.25rem; font-size: var(--desertfox-text-small); }
   .desertfox-newtab .weather-ask:hover, .desertfox-newtab .weather-ask:focus-visible { outline: none; }
-  .desertfox-newtab .weather-more { align-self: flex-end; padding: 0.25rem 0.5rem; background: none; border: 1px solid transparent; font: inherit; font-size: var(--desertfox-text-small); color: var(--desertfox-primary); cursor: pointer; }
+  .desertfox-newtab .weather-more { align-self: flex-end; padding: 0.25rem 0.5rem; background: none; border: 1px solid transparent; border-radius: 0; font: inherit; font-size: var(--desertfox-text-small); color: var(--desertfox-primary); cursor: pointer; }
   .desertfox-newtab .weather-more:hover, .desertfox-newtab .weather-more:focus-visible { outline: none; }
-  /* In place under the button, so it needs no focus trap. Its inner box scrolls, so the corner brackets on the panel stay put. That scroll keeps a short window from losing the lists under it. The padding and radius match the card, and the gap between sections is the same above and below each divider. */
-  .desertfox-newtab .weather-detail { box-sizing: border-box; max-width: min(22rem, calc(100vw - 2.5rem)); max-height: 60vh; display: flex; flex-direction: column; padding: 0.75rem; text-align: left; }
-  .desertfox-newtab .weather-detail-scroll { min-height: 0; overflow: auto; display: flex; flex-direction: column; align-items: stretch; gap: 0.625rem; }
+  /* In place under the button, so it needs no focus trap. Its own scroll keeps a short window from losing the lists under it. The padding and radius match the card, and the gap between sections is the same above and below each divider. */
+  .desertfox-newtab .weather-detail { box-sizing: border-box; max-width: min(22rem, calc(100vw - 2.5rem)); max-height: 60vh; overflow: auto; display: flex; flex-direction: column; align-items: stretch; gap: 0.625rem; padding: 0.75rem; text-align: left; }
   .desertfox-newtab .weather-detail[hidden] { display: none; }
+  /* The panel scrolls, so its overflow would clip brackets drawn over the border. The hairline moves to an inset shadow and the brackets sit on the padding edge, where they stay inside the clip. */
+  .desertfox-newtab .weather-detail { border-width: 0; }
+  .desertfox-newtab .weather-detail::after { inset: 0; }
   .desertfox-newtab .weather-strip, .desertfox-newtab .weather-air { display: flex; flex-direction: column; gap: 0.625rem; }
   .desertfox-newtab .weather-divider { align-self: stretch; margin: 0; border: 0; border-top: 1px solid transparent; }
   .desertfox-newtab .weather-facts { display: flex; justify-content: space-between; gap: 0.75rem; }
@@ -82,7 +85,7 @@
   .desertfox-newtab .weather-hour-now > .weather-label { color: var(--desertfox-fg-core); font-weight: 600; }
   .desertfox-newtab .weather-rain { display: flex; flex-direction: column; align-items: center; gap: 0.125rem; align-self: stretch; }
   .desertfox-newtab .weather-rain .weather-label:empty::before { content: "\00a0"; }
-  .desertfox-newtab .weather-rain-bar { align-self: stretch; height: 2px; overflow: hidden; }
+  .desertfox-newtab .weather-rain-bar { align-self: stretch; height: 2px; border-radius: 0; overflow: hidden; }
   .desertfox-newtab .weather-rain-bar > span { display: block; height: 100%; background: var(--desertfox-info); }
   .desertfox-newtab .weather-air-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; }
   .desertfox-newtab .weather-air-index { display: flex; align-items: center; gap: 0.5rem; }
@@ -98,11 +101,11 @@
   /* After the `.weather` rule, which has the same specificity. Below 32rem the card takes its own row above the clock. Up to 61rem it does so only while the 22rem detail is open, because the open panel would otherwise reach the centered clock and the closed card does not. */
   @media (max-width: 32rem) { .desertfox-newtab .weather { position: static; order: -1; align-self: flex-end; margin: 1rem 1.25rem 0; } }
   @media (max-width: 61rem) { .desertfox-newtab .weather:has(.weather-detail:not([hidden])) { position: static; order: -1; align-self: flex-end; margin: 1rem 1.25rem 0; } }
-  .desertfox-newtab .command-hint { flex: none; align-self: center; margin: 0.75rem 0 0; padding: 0.25rem 0.5rem; background: none; border: 1px solid transparent; font: inherit; font-size: var(--desertfox-text-small); cursor: pointer; }
+  .desertfox-newtab .command-hint { flex: none; align-self: center; margin: 0.75rem 0 0; padding: 0.25rem 0.5rem; background: none; border: 1px solid transparent; border-radius: 0; font: inherit; font-size: var(--desertfox-text-small); cursor: pointer; }
   .desertfox-newtab .command-hint:hover, .desertfox-newtab .command-hint:focus-visible { outline: none; }
-  .desertfox-newtab .command-hint kbd { padding: 0 0.4em; border: 1px solid transparent; font: inherit; font-family: var(--desertfox-font-family-mono, inherit); }
+  .desertfox-newtab .command-hint kbd { padding: 0 0.4em; border: 1px solid transparent; border-radius: 0; font: inherit; font-family: var(--desertfox-font-family-mono, inherit); }
   /* The top-left corner, mirroring the weather card. Fixed, so it stays out of the column and the page redraw never touches it. */
-  .settings-gear { position: fixed; top: 1rem; left: 1.25rem; z-index: 2; display: flex; padding: 0.25rem; color: var(--desertfox-primary); }
+  .settings-gear { position: fixed; top: 1rem; left: 1.25rem; z-index: 2; display: flex; padding: 0.25rem; border-radius: 0; color: var(--desertfox-primary); }
   .settings-gear svg { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   /* After the script-drawn page in the body column, so it has its own background. */
   .builtin-links { flex: none; padding: 0.75rem 0 1.5rem; background: var(--desertfox-bg-core); display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem 1.5rem; }
@@ -110,8 +113,6 @@
   .builtin-links a { color: var(--desertfox-primary); text-decoration: none; padding: 0.25rem 0.5rem; border-bottom: 1px solid transparent; }
   .builtin-links a:hover, .builtin-links a:focus-visible { color: var(--desertfox-primary); outline: none; }
 </style>
-<!-- Last, so the Reticle look follows the page styles it dresses. -->
-<link rel="stylesheet" href="ui_styles/reticle/pages.css">
 </head>
 <body>
 <!-- The one place the built-in link targets live. Plain anchors, so hints reach them with no extra code. -->

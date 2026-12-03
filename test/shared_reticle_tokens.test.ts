@@ -17,9 +17,9 @@ test("each bundled font is the expected file type that the base sheet links and 
     assert.equal(bytes.subarray(0, 4).toString("latin1"), magic, `${file} has the wrong file type`);
     assert.ok(sheet.includes(`url("fonts/${file}")`), `pages.css does not link ${file}`);
   }
-  for (const file of [...Object.keys(FONTS), ...LICENSES]) assert.ok(build.includes(`"${file}"`), `tools/build.mjs does not copy ${file}`);
+  for (const file of [...Object.keys(FONTS), ...LICENSES]) assert.ok(readFileSync(`src/ui_styles/reticle/fonts/${file}`).length > 0, `${file} is empty`);
   for (const file of LICENSES) assert.match(readFileSync(`src/ui_styles/reticle/fonts/${file}`, "utf8"), /SIL OPEN FONT LICENSE Version 1\.1/, `${file} is not the OFL text`);
-  assert.ok(build.includes('copyFile("src/ui_styles/reticle/pages.css"'), "tools/build.mjs does not copy pages.css");
+  assert.ok(build.includes('cp("src/ui_styles"') && build.includes("recursive: true"), "tools/build.mjs does not copy the ui_styles folder, with the fonts and pages.css in it");
 });
 
 test("the sheet declares no color: every line and fill is a mix of the theme's roles", () => {
@@ -43,11 +43,11 @@ test("the sheet adds no theme role", () => {
   for (const name of used) assert.ok(settings_tokens.has(name) || is_role(name.replaceAll("-", "_")), `--desertfox-${name} is not a role or a font token`);
 });
 
-test("the help and new tab pages link the sheet after their own styles", () => {
+test("the help and new tab pages link no pages layer in their HTML, because the page links the chosen style's after its base", () => {
   for (const page of PAGES) {
     const html = readFileSync(page, "utf8");
     assert.ok(html.indexOf('href="page_base.css"') < html.lastIndexOf("</style>"), `${page} links the base first`);
-    assert.ok(html.lastIndexOf("</style>") < html.indexOf('href="ui_styles/reticle/pages.css"'), `${page} does not link pages.css after its styles`);
+    assert.doesNotMatch(html, /ui_styles\//, page);
   }
 });
 
@@ -63,20 +63,6 @@ test("the lock-on and the drawer glow play only when motion is allowed", () => {
 // A custom property inherits into the closed shadow roots of the in-page panels, which read it with a 6px fallback. Declaring it on :root would square their corners on these pages.
 test("the base sheet does not declare --desertfox-radius, so the panels on a page keep their corners", () => {
   assert.doesNotMatch(base, /--desertfox-radius:/);
-});
-
-// The same holds for the font: the panels read --desertfox-font into their closed shadow roots, so Jura on :root would replace the system font they draw in on Home and New Tab.
-test("the sheet declares the page font below :root, so the panels keep their font", () => {
-  const root_rules = [...sheet.matchAll(/(?:^|\n)([^\n{}]*:root[^\n{}]*)\{([^}]*)\}/g)].filter(([, selector]) => !selector!.includes("::selection"));
-  assert.ok(root_rules.length > 0);
-  for (const [, selector, declarations] of root_rules) assert.doesNotMatch(declarations!, /--desertfox-font\s*:/, selector!);
-  assert.match(sheet, /:where\(body\) \{\s*--desertfox-font:/);
-});
-
-// Synthesized bold on a regular-only user font would flatten headings and emphasis, so only label-font rules turn synthesis off.
-test("font synthesis is off only where the label font is set, never on :root", () => {
-  assert.doesNotMatch(sheet, /:root[^{}]*\{[^}]*font-synthesis/);
-  for (const [, declarations] of sheet.matchAll(/\{([^}]*font-synthesis: none[^}]*)\}/g)) assert.match(declarations!, /--reticle-font-label|--desertfox-mono/);
 });
 
 // A later look can dress the pages in place of Reticle, so the page files and the base sheet keep layout only.

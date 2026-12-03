@@ -59,6 +59,7 @@ class FakeNode {
     this.append(...nodes);
   }
   getBoundingClientRect() {}
+  before() {}
   focus() {
     this.focused++;
   }
@@ -336,7 +337,7 @@ test("only the first draw of the new tab page follows the new_tab_page redirect"
     const listeners: Listener[] = [];
     const saved: Record<string, unknown> = { new_tab_page: "https://start.example/" };
     const replaced: string[] = [];
-    const node = (): Record<string, unknown> => ({ style: {}, classList: { add() {}, remove() {} }, append() {}, appendChild: (child: unknown) => child, prepend() {}, setAttribute() {}, getBoundingClientRect() {} });
+    const node = (): Record<string, unknown> => ({ style: {}, classList: { add() {}, remove() {} }, append() {}, appendChild: (child: unknown) => child, prepend() {}, before() {}, setAttribute() {}, getAttribute() {}, remove() {}, set onload(listener: () => void) { queueMicrotask(listener); }, getBoundingClientRect() {} });
     Object.assign(globalThis, {
       browser: {
         runtime: { onMessage: { addListener() {} } },

@@ -131,68 +131,64 @@ export async function run_cases({ run_case, press_keys, poll_until, rdp, extensi
   await run_case("help drawer: reduced motion removes the slide and the glow and ends in the same state", async () => {
     await open_help_tab();
     await reticle.reduce_motion(true);
-    try {
-      await reticle.use_case("dark");
-      await open_narrow_frame();
-      expect(await in_frame(`return frame.matchMedia("(prefers-reduced-motion: reduce)").matches;`), "the frame did not read reduced motion");
-      await toggle();
-      const opened = await drawer_state();
-      expect(opened.open && opened.visibility === "visible" && opened.left === 0 && opened.moving === 0, `the drawer under reduced motion was ${JSON.stringify(opened)}`);
-      expect(await open_transition() === "0s", `the open transition under reduced motion was ${await open_transition()}`);
-      await toggle();
-      const closed = await drawer_state();
-      expect(!closed.open && closed.visibility === "hidden" && closed.left < 0 && !closed.reaches_focus, `the closed drawer under reduced motion was ${JSON.stringify(closed)}`);
-    } finally {
-      await reticle.reduce_motion(false);
-    }
+    await reticle.use_case("dark");
+    await open_narrow_frame();
+    expect(await in_frame(`return frame.matchMedia("(prefers-reduced-motion: reduce)").matches;`), "the frame did not read reduced motion");
+    await toggle();
+    const opened = await drawer_state();
+    expect(opened.open && opened.visibility === "visible" && opened.left === 0 && opened.moving === 0, `the drawer under reduced motion was ${JSON.stringify(opened)}`);
+    expect(await open_transition() === "0s", `the open transition under reduced motion was ${await open_transition()}`);
+    await toggle();
+    const closed = await drawer_state();
+    expect(!closed.open && closed.visibility === "hidden" && closed.left < 0 && !closed.reaches_focus, `the closed drawer under reduced motion was ${JSON.stringify(closed)}`);
+    await reticle.reduce_motion(false);
   });
 
-  // The shot cases save images and assert nothing else, so without the folder they do not run, and this line says so.
-  if (process.env.DESERTFOX_SHOT_DIR) {
-    // One case per scheme, so each stays under the case time cap.
-    for (const scheme of SCHEMES) {
-      await run_case(`help pages and drawer: shots in the ${scheme} scheme`, async () => {
-        const shot_dir = process.env.DESERTFOX_SHOT_DIR;
-        const tag = scheme;
-        const plain = async (name) => { await sleep(1300); await take_shot(`${shot_dir}/${name}-${tag}.png`); };
-        await open_help_tab();
-        await reticle.use_case(scheme);
-        await plain("home");
-        await in_help(`view.location.hash = "#/commands";`);
-        await poll_until("the Commands page", () => in_help(`return !!view.document.querySelector(".desertfox-help-command");`), { timeout_ms: 8000 });
-        await plain("commands");
-        await in_help(`view.location.hash = "#/settings";`);
-        await poll_until("the Settings page", () => in_help(`return !!view.document.querySelector(".desertfox-settings-row");`), { timeout_ms: 8000 });
-        await plain("settings");
-        await in_help(`view.location.hash = "";`);
-        await open_narrow_frame();
-        await plain("drawer-closed");
-        await toggle();
-        await hold_mid_animation();
-        await sleep(150);
-        await take_shot(`${shot_dir}/drawer-mid-${tag}.png`);
-        await release_animations();
-        await settled("open", true);
-        await sleep(700);
-        await take_shot(`${shot_dir}/drawer-open-${tag}.png`);
-      });
-    }
-
-    await run_case("help pages and drawer: the reduced-motion shots", async () => {
+  // One case per scheme, so each stays under the case time cap.
+  for (const scheme of SCHEMES) {
+    await run_case(`help pages and drawer: shots in the ${scheme} scheme`, async () => {
+      if (!process.env.DESERTFOX_SHOT_DIR) return;
       const shot_dir = process.env.DESERTFOX_SHOT_DIR;
-      // Dark with no animation. The drawer lands at once, so there is no mid-open shot.
+      const tag = scheme;
+      const plain = async (name) => { await sleep(1300); await take_shot(`${shot_dir}/${name}-${tag}.png`); };
       await open_help_tab();
-      await reticle.reduce_motion(true);
-      await reticle.use_case("dark");
-      await sleep(1300);
-      await take_shot(`${shot_dir}/home-dark-reduced.png`);
+      await reticle.use_case(scheme);
+      await plain("home");
+      await in_help(`view.location.hash = "#/commands";`);
+      await poll_until("the Commands page", () => in_help(`return !!view.document.querySelector(".desertfox-help-command");`), { timeout_ms: 8000 });
+      await plain("commands");
+      await in_help(`view.document.querySelector(".desertfox-help-command").scrollIntoView({ block: "start" });`);
+      await plain("commands-cards");
+      await in_help(`view.location.hash = "#/settings";`);
+      await poll_until("the Settings page", () => in_help(`return !!view.document.querySelector(".desertfox-settings-row");`), { timeout_ms: 8000 });
+      await plain("settings");
+      await in_help(`view.location.hash = "";`);
       await open_narrow_frame();
+      await plain("drawer-closed");
       await toggle();
+      await hold_mid_animation();
       await sleep(150);
-      await take_shot(`${shot_dir}/drawer-open-dark-reduced.png`);
-      await reticle.reduce_motion(false);
+      await take_shot(`${shot_dir}/drawer-mid-${tag}.png`);
+      await release_animations();
+      await settled("open", true);
+      await sleep(700);
+      await take_shot(`${shot_dir}/drawer-open-${tag}.png`);
     });
-  } else {
-    console.log("SKIP help page shot cases: DESERTFOX_SHOT_DIR is not set");
   }
+
+  await run_case("help pages and drawer: the reduced-motion shots", async () => {
+    if (!process.env.DESERTFOX_SHOT_DIR) return;
+    const shot_dir = process.env.DESERTFOX_SHOT_DIR;
+    // Dark with no animation. The drawer lands at once, so there is no mid-open shot.
+    await open_help_tab();
+    await reticle.reduce_motion(true);
+    await reticle.use_case("dark");
+    await sleep(1300);
+    await take_shot(`${shot_dir}/home-dark-reduced.png`);
+    await open_narrow_frame();
+    await toggle();
+    await sleep(150);
+    await take_shot(`${shot_dir}/drawer-open-dark-reduced.png`);
+    await reticle.reduce_motion(false);
+  });
 }

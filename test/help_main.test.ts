@@ -83,14 +83,16 @@ test("the Settings route mounts the boxes in table order and takes a fresh CSS h
     scrollTo() {},
   });
   // The gate writes the sheet's `media` on every hold change, so the writes are the hold log.
-  const style_sheet = () => ({ textContent: "", append() {}, set media(value: string) { log.push(`media ${JSON.stringify(value)}`); } });
+  // A stylesheet link that loads at once, so the page hold it takes is released.
+  const loading_link = () => ({ setAttribute() {}, getAttribute() {}, remove() {}, set onload(listener: () => void) { queueMicrotask(listener); }, set onerror(_listener: () => void) {} });
+  const style_sheet = () => ({ textContent: "", append() {}, before() {}, set media(value: string) { log.push(`media ${JSON.stringify(value)}`); } });
   set_global("document", {
     head: permissive(),
     body: permissive(),
     documentElement: permissive({ scrollHeight: 0 }),
     activeElement: null,
     createElement: (tag: string) => {
-      return tag === "style" ? style_sheet() : permissive();
+      return tag === "style" ? style_sheet() : tag === "link" ? loading_link() : permissive();
     },
     createElementNS: () => permissive(),
     createTextNode: () => permissive(),

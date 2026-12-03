@@ -339,7 +339,7 @@ export const STYLE_VARIABLES: { name: string; meaning: string }[] = [
   { name: "--desertfox-font-family", meaning: "Font family list that replaces each surface's own, for example \"Fira Sans\", sans-serif. Set by the font_family setting" },
   { name: "--desertfox-font-family-mono", meaning: "Font family list of the command line, the key caps and the hint labels. Set by the font_family_mono setting" },
   { name: "--desertfox-font-scale", meaning: "A number that multiplies each surface's own text size, for example 1.2. Set by the font_scale setting" },
-  { name: "--desertfox-radius", meaning: "Corner radius of the small boxes on the help and New Tab pages (the command cards, the practice cards, the theme preview, the tiles), of the popup and of the in-page panels. Unset, the pages and the popup are square and the panels round to 6px. The command line keeps its own corners" },
+  { name: "--desertfox-radius", meaning: "Corner radius of the small boxes on the help and New Tab pages (the command cards, the practice cards, the theme preview, the key capture box, the tiles), of the popup and of the in-page panels. Unset, the pages and the popup are square and the panels round to 6px. The command line keeps its own corners" },
   ...ROLES.map((role) => ({ name: token_name(role), meaning: ROLE_MEANINGS[role] })),
 ];
 
@@ -362,7 +362,7 @@ export const STYLE_CLASSES: { name: string; meaning: string }[] = [
   { name: "desertfox-help-backdrop", meaning: "The shade behind the open help sidebar on a narrow page, which closes it on a click" },
   { name: "desertfox-help-tip", meaning: "The tip callout at the top of the Home and Commands pages" },
   { name: "desertfox-help-tip-label", meaning: "The bold \"Tip\" word that starts the callout" },
-  { name: "desertfox-help-command", meaning: "A command card on the Commands page" },
+  { name: "desertfox-help-command", meaning: "A command card on the Commands page. Its data-accent number (0 to 4) names its command group, which the neovim style uses to pick the left bar color" },
   { name: "desertfox-help-command-head", meaning: "The top row of a command card with the title on the left and the keys on the right" },
   { name: "desertfox-help-keys", meaning: "The keys a command card lists, one line per mode and key sequence" },
   { name: "desertfox-help-key-line", meaning: "One line of a command card key list: the mode pill, the key caps and a note" },

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CMDLINE_STYLE } from "../../src/cmdline/style.ts";
+import { NEOVIM_CMDLINE } from "../support/ui_style_files.ts";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { USER_CSS_STORAGE_KEY } from "../../src/shared/theme/apply.ts";
@@ -47,6 +48,10 @@ function fake_element() {
     dataset: {} as Record<string, string>,
     style: { setProperty: () => {} },
     remove: () => {},
+    // A stylesheet link goes before the theme sheet, and a loaded link holds its attributes.
+    before: () => {},
+    setAttribute: () => {},
+    getAttribute: () => undefined,
     append: (...nodes: unknown[]) => void element.children.push(...nodes),
     replaceChildren: (...nodes: unknown[]) => void (element.children = nodes),
     listeners: {} as Record<string, (event: unknown) => void>,
@@ -265,9 +270,8 @@ test("the colon preset shows a colon with the colon class", async (t) => {
 });
 
 test("the colon class styles the prompt in the primary color with the old gap", () => {
-  const rule = CMDLINE_STYLE.match(/\.desertfox-cmdline-prompt-colon \{([^}]*)\}/)![1]!;
-  assert.match(rule, /color: var\(--desertfox-primary\)/);
-  assert.match(rule, /margin-right: \.5rem/);
+  assert.match(NEOVIM_CMDLINE.match(/\.desertfox-cmdline-prompt-colon \{([^}]*)\}/)![1]!, /color: var\(--desertfox-primary\)/);
+  assert.match(CMDLINE_STYLE.match(/\.desertfox-cmdline-prompt-colon \{([^}]*)\}/)![1]!, /margin-right: \.5rem/);
 });
 
 test("the prompt keeps the page default when no prompt is configured", async (t) => {

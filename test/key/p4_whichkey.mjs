@@ -38,9 +38,31 @@ export async function run_cases(context) {
 
   await run_case("w then a pause lists the reorder, previous-workspace, new and move keys", async () => {
     await press_keys("w");
-    const text = () => in_active_tab(`[...document.documentElement.children].find((child) => child.hasAttribute("data-desertfox-whichkey"))?.openOrClosedShadowRoot?.textContent ?? ""`);
+    const text = () => in_active_tab(`((root) => [...(root?.children ?? [])].filter((node) => node.localName !== "style").map((node) => node.textContent).join(""))([...document.documentElement.children].find((child) => child.hasAttribute("data-desertfox-whichkey"))?.openOrClosedShadowRoot)`);
     await poll_until("the w panel rows", async () => { const shown = await text(); return ["Move workspace earlier", "Move workspace later", "Give the workspace a number", "Switch to the previous workspace", "New workspace", "Move the tabs to a workspace"].every((label) => shown.includes(label)); }, { timeout_ms: 5000 });
     await press_keys("-k", "Escape");
+  });
+
+  // The test build lets the test read the closed root of the panel's host. The root holds the structure sheet, the ui style, the theme and the user sheet, in that order.
+  // The sheets come back as summaries: the debugger refuses a result over 10 KB, and the Reticle sheet alone is 8 KB.
+  const panel_sheets = () => in_active_tab(`[...([...document.documentElement.children].find((child) => child.hasAttribute("data-desertfox-whichkey"))?.openOrClosedShadowRoot?.querySelectorAll("style") ?? [])].map((sheet) => ({ length: sheet.textContent.length, head: sheet.textContent.slice(0, 80), short: sheet.textContent.length < 200 ? sheet.textContent : null, colors: /(^|[^-])color:/.test(sheet.textContent), primary: sheet.textContent.includes("--desertfox-primary"), where: sheet.textContent.includes(":where(.desertfox-whichkey)") }))`);
+
+  await run_case("the panel draws the stored ui style after its structure sheet, and a changed style restyles the open panel with no reload", async () => {
+    await press_keys("g");
+    await poll_until("the panel to carry the ui style", async () => (await panel_sheets())[1]?.where === true);
+    const [structure, look, theme] = await panel_sheets();
+    expect(structure.length > 0, `the first sheet is not the structure sheet: ${structure.head}`);
+    expect(!structure.colors, "the structure sheet carries colors");
+    expect(theme.primary, "the theme sheet does not follow the ui style");
+    const stored = await evaluate_in_background(rdp, extension_id, `browser.storage.local.get("desertfox_theme").then((got) => ({ length: got.desertfox_theme.ui_style.panels.length }))`);
+    expect(stored.length === look.length, "the sheet is not the text of the stored record");
+    // A republish writes the same record with another style. The open panel must follow it with no reload.
+    await evaluate_in_background(rdp, extension_id, `browser.storage.local.get("desertfox_theme").then((got) => browser.storage.local.set({ desertfox_theme: { ...got.desertfox_theme, ui_style: { name: "probe", panels: ":where(.desertfox-whichkey) { --probe: 1; }" } } }))`);
+    await poll_until("the open panel to take the new style", async () => (await panel_sheets())[1]?.short === ":where(.desertfox-whichkey) { --probe: 1; }");
+    await press_keys("-k", "Escape");
+    await run_line(":set ui_style reticle");
+    await poll_until("the stored style to be reticle again", async () => (await evaluate_in_background(rdp, extension_id, `browser.storage.local.get("desertfox_theme").then((got) => got.desertfox_theme.ui_style?.name)`)) === "reticle");
+    await wait_cmdline((state) => !state.open, "the command line to close");
   });
 
   await run_case("g? opens the help page", async () => {
@@ -52,6 +74,48 @@ export async function run_cases(context) {
     await poll_until("the help tab to close", async () => (await evaluate_in_background(rdp, extension_id, help_tab_count)) === before);
     await settle_focus();
   });
+
+  // The page tokens of DesertFox's own pages (--desertfox-font, --desertfox-radius on :root) must not reach the panel: the title chip and the first row sit where they do on a web page.
+  const metrics_code = (document_code) => `(() => {
+    const host = [...${document_code}.documentElement.children].find((child) => child.hasAttribute("data-desertfox-whichkey"));
+    const root = host?.openOrClosedShadowRoot;
+    if (!root) return null;
+    const chip = root.querySelector(".chip");
+    const first_row = root.querySelector(".row");
+    const label = root.querySelector(".label");
+    const frame = root.querySelector(".frame");
+    const round = (value) => Math.round(value * 100) / 100;
+    return {
+      chip_height: round(chip.getBoundingClientRect().height),
+      chip_to_first_row: round(first_row.getBoundingClientRect().top - chip.getBoundingClientRect().bottom),
+      row_height: round(first_row.getBoundingClientRect().height),
+      chip_font: getComputedStyle(chip).font,
+      label_font: getComputedStyle(label).font,
+      frame_radius: getComputedStyle(frame).borderTopLeftRadius,
+    };
+  })()`;
+  const home_view = `(browser.extension.getViews({ type: "tab" }).find((candidate) => candidate.location.pathname === "/home.html"))`;
+  for (const style of ["reticle", "neovim"]) {
+    await run_case(`${style}: the which-key panel on a DesertFox page has the metrics it has on a web page`, async () => {
+      await run_line(`:set -t ui_style ${style}`);
+      await wait_cmdline((state) => !state.open, "the command line to close");
+      await open_page("page", "wk", { new_tab: true });
+      await press_keys("g");
+      await poll_until("the web page panel", async () => (await in_active_tab(metrics_code("document"))) !== null, { timeout_ms: 5000 });
+      const on_web_page = await in_active_tab(metrics_code("document"));
+      await press_keys("-k", "Escape");
+      await press_keys(",h");
+      await poll_until("the help page", () => evaluate_in_background(rdp, extension_id, `!!${home_view} && !!${home_view}.document.querySelector("h1")`).catch(() => false), { timeout_ms: 10000 });
+      await press_keys("g");
+      await poll_until("the panel on the help page", async () => (await evaluate_in_background(rdp, extension_id, metrics_code(`${home_view}.document`))) !== null, { timeout_ms: 5000 });
+      const on_home = await evaluate_in_background(rdp, extension_id, metrics_code(`${home_view}.document`));
+      await evaluate_in_background(rdp, extension_id, `(async () => { for (const tab of await browser.tabs.query({})) if (tab.url.includes("/home.html")) await browser.tabs.remove(tab.id); })()`);
+      await settle_focus();
+      expect(JSON.stringify(on_home) === JSON.stringify(on_web_page), `which-key metrics differ: web page ${JSON.stringify(on_web_page)}, DesertFox page ${JSON.stringify(on_home)}`);
+    });
+  }
+  await run_line(":set -t ui_style reticle");
+  await wait_cmdline((state) => !state.open, "the command line to close");
 
   // Escape closes the panel, and the report of the closed panel says the key arrived.
   const close_panel = async () => {

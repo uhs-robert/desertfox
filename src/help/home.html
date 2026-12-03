@@ -21,6 +21,7 @@
     background: var(--desertfox-bg-core);
     color: var(--desertfox-fg-core);
     font: var(--desertfox-font);
+    font-weight: 500;
     accent-color: var(--desertfox-primary);
   }
   .desertfox-help-page { box-sizing: border-box; flex: 1; min-width: 0; max-width: clamp(60rem, calc(60rem + (100vw - 1600px) * .5), 110rem); padding: var(--desertfox-space-3) 2rem 4rem; }
@@ -42,12 +43,12 @@
   .desertfox-help-logo { width: 1.75rem; height: 1.75rem; }
   /* The menu bar and the backdrop exist only for the narrow drawer. */
   .desertfox-help-topbar, .desertfox-help-backdrop { display: none; }
-  .desertfox-help-menu-toggle { padding: .4rem; border: 1px solid transparent; background: none; color: var(--desertfox-fg-core); cursor: pointer; }
+  .desertfox-help-menu-toggle { padding: .4rem; border: 1px solid transparent; border-radius: 0; background: none; color: var(--desertfox-fg-core); cursor: pointer; }
   .desertfox-help-menu-toggle svg { display: block; width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
-  .desertfox-help-sidebar a { display: block; box-sizing: border-box; min-height: 1.9rem; padding: .3rem .5rem; position: relative; border: 1px solid transparent; color: var(--desertfox-fg-core); line-height: 1.3; text-decoration: none; }
+  .desertfox-help-sidebar a { display: block; box-sizing: border-box; min-height: 1.9rem; padding: .3rem .5rem; position: relative; border: 1px solid transparent; border-radius: 0; color: var(--desertfox-fg-core); line-height: 1.3; text-decoration: none; }
   .desertfox-help-nav-row { display: flex; align-items: center; gap: .25rem; }
   .desertfox-help-nav-row a { flex: 1; }
-  .desertfox-help-sections-toggle { padding: .25rem .5rem; border: 1px solid transparent; background: none; color: var(--desertfox-fg-core); font: inherit; cursor: pointer; }
+  .desertfox-help-sections-toggle { padding: .25rem .5rem; border: 1px solid transparent; border-radius: 0; background: none; color: var(--desertfox-fg-core); font: inherit; cursor: pointer; }
   .desertfox-help-sections-toggle svg { display: block; width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; transition: transform 120ms; }
   .desertfox-help-sections-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
   @media (prefers-reduced-motion: reduce) { .desertfox-help-sections-toggle svg { transition: none; } }
@@ -56,14 +57,14 @@
   .desertfox-help-sections a { min-height: 0; color: var(--desertfox-primary); }
   .desertfox-help-sections a[aria-current="location"] { color: var(--desertfox-secondary); }
   .desertfox-help-sections[hidden] { display: none; }
-  .desertfox-help-sidebar .desertfox-help-support { flex: none; display: flex; flex-direction: column; gap: .35rem; margin-top: auto; padding: .6rem .7rem; border: 1px solid transparent; font-size: .85em; }
+  .desertfox-help-sidebar .desertfox-help-support { flex: none; display: flex; flex-direction: column; gap: .35rem; margin-top: auto; padding: .6rem .7rem; border: 1px solid transparent; border-radius: 0; font-size: .85em; }
   .desertfox-help-support-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .4rem; font-weight: bold; text-align: center; }
   .desertfox-help-support-heart { flex: none; transform-origin: center; width: 1.1em; height: 1.1em; fill: var(--desertfox-primary); }
   .desertfox-help-support:hover .desertfox-help-support-heart { animation: desertfox-help-heart-pulse 400ms ease-out 1; }
   @keyframes desertfox-help-heart-pulse { 50% { transform: scale(1.35); } }
   @media (prefers-reduced-motion: reduce) { .desertfox-help-support:hover .desertfox-help-support-heart { animation: none; } }
   .desertfox-help-support-note { opacity: .7; text-align: center; }
-  .desertfox-help-sidebar .desertfox-help-support-link { padding: .25rem .6rem; border: 1px solid transparent; color: var(--desertfox-primary); text-align: center; }
+  .desertfox-help-sidebar .desertfox-help-support-link { padding: .25rem .6rem; border: 1px solid transparent; border-radius: 0; color: var(--desertfox-primary); text-align: center; }
   /* Heading sizes are in em, so they follow the body size a theme sets in --desertfox-font. */
   /* The page title is primary and the section titles are plain text over a rule, so the two levels read as different things. */
   .desertfox-help h1 { margin: 0 0 var(--desertfox-space-3); color: var(--desertfox-primary); font-size: 1.85em; line-height: 1.2; }
@@ -283,8 +284,6 @@
   }
   @media (max-width: 40rem) and (prefers-reduced-motion: reduce) { .desertfox-help-sidebar, .desertfox-help-drawer-open .desertfox-help-sidebar { transition: none; } }
 </style>
-<!-- Last, so the Reticle look follows the page styles it dresses. -->
-<link rel="stylesheet" href="ui_styles/reticle/pages.css">
 </head>
 <body><script src="help.js"></script>
 <!-- moz-extension:// pages do not match <all_urls>, so keys on this page need the content script by tag. -->

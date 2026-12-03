@@ -6,25 +6,9 @@ import { LAYERS } from "../shared/layers.ts";
 import { BADGE_HOST_ATTRIBUTE, remove_badge_hosts } from "./badge_hosts.ts";
 import { create_surface, mount_surface } from "./surface.ts";
 
-// :where keeps each mode rule at the specificity of the public class, so a user's `.desertfox-mode` rule in style.css still wins.
-// The fallback after each mode token is the moonlight dark value, for a page where the stored theme has not arrived. The light variant comes from the theme sheet.
+// Structure only: the place. The mode colors are in the ui style's `panels.css`.
 export const STYLE = `
-.desertfox-mode {
-  position: fixed; right: 16px; bottom: 8px; padding: 4px 8px; pointer-events: none;
-  background: var(--desertfox-bg-core, #0c0e13); color: var(--desertfox-fg-core, #f5f5dc);
-  font: var(--desertfox-font, calc(14px * var(--desertfox-font-scale, 1)) var(--desertfox-font-family, system-ui, sans-serif)); border-radius: var(--desertfox-radius, 6px);
-}
-.desertfox-mode:where([data-mode]) { color: var(--desertfox-bg-core, #0c0e13); }
-.desertfox-mode:where([data-mode="normal"]) { background: var(--desertfox-mode-normal, #7fa3c9); }
-.desertfox-mode:where([data-mode="insert"]) { background: var(--desertfox-mode-insert, #ffa0a0); }
-.desertfox-mode:where([data-mode="ignore"]) { background: var(--desertfox-mode-ignore, #717a84); }
-.desertfox-mode:where([data-mode="caret"]) { background: var(--desertfox-mode-caret, #f0e68c); }
-.desertfox-mode:where([data-mode="media"]) { background: var(--desertfox-mode-media, #a3e39a); }
-.desertfox-mode:where([data-mode="item"]) { background: var(--desertfox-mode-item, #c695ff); }
-.desertfox-mode:where([data-mode="item_visual"]) { background: var(--desertfox-mode-item, #c695ff); }
-.desertfox-mode:where([data-mode="visual"]) { background: var(--desertfox-mode-visual, #ffba75); }
-.desertfox-mode:where([data-mode="visual_line"]) { background: var(--desertfox-mode-visual, #ffba75); }
-.desertfox-mode:where([data-mode="site"]) { background: var(--desertfox-mode-visual, #ffba75); }`;
+.desertfox-mode { position: fixed; right: 16px; bottom: 8px; padding: 4px 8px; pointer-events: none; }`;
 
 let surface: ReturnType<typeof create_surface> | undefined;
 

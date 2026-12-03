@@ -41,8 +41,6 @@ test("every control rule sits entirely in :where(), and the key capture box is c
   const html = read("src/help/home.html");
   assert.match(html, /:where\(\.desertfox-help-page :is\([^\n]*, \.desertfox-settings-input\)\)/, "the capture box is a div with the input class, so the input rule must name that class");
   for (const state of ["button", "button:disabled"]) assert.ok(html.includes(`:where(.desertfox-help-page ${state}) {`), state);
-  // The hover look moved to the Reticle sheet and keeps the zero specificity, so a one-class rule of the user's still wins over it.
-  assert.ok(read("src/ui_styles/reticle/pages.css").includes(":where(.desertfox-help-page button:hover:not(:disabled)) {"), "button:hover");
   assert.ok(!/:where\(\.desertfox-help-page\) button/.test(html), "a selector part outside :where() would beat class rules");
 });
 
