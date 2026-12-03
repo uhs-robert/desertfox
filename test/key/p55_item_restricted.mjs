@@ -212,7 +212,7 @@ export async function run_cases(context) {
     await box_on_card(2);
   });
 
-  await item_case("v j o marks a range and swaps its ends, Escape goes back to ITEM, and Ctrl+Enter opens the card in a background tab", async () => {
+  await item_case("v j o selects a range and swaps its ends, Escape goes back to ITEM, and Ctrl+Enter opens the card in a background tab", async () => {
     await open_cards();
     await start_item();
     await press_keys("v");

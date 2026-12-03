@@ -7,7 +7,7 @@ Behavior is in `docs/design/bundles.md`, section "Item files for the item bundle
 - `main.ts`: registers `page.item`, `item.start`, `item.mark`, `item.lists`, `item.current`, `item.range` and `item.cursor` with the host.
 - `pick.ts`: the pure picks (`step_from`, `pick_item`, `pick_section`, `place_of`) and the `move_item` handler. Open it for how a move chooses its item.
 - `ends.ts`: `first` and `last` of `page.item`: `list_scroller` and `follow_end`, which land on the end item while the page loads more.
-- `overlay.ts`: the box around the item and the range marks of visual item mode, in a closed shadow root.
+- `overlay.ts`: the box around the item and the selected boxes of visual item mode, in a closed shadow root.
 - `selection.ts`: the range of visual item mode: anchor and cursor ends kept by item key, never by node.
 - `hover.ts`: `hover_at` and `thumbnail`: the mouse events of a pointer resting on the item's thumbnail, and the unhover.
 - `lists.ts`: the `I` picker's lists (`lists_with_row`, `pick_list`) and `args_for_pin`, which drops the row selectors while a pin is on.

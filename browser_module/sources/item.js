@@ -414,7 +414,7 @@ function start(core) {
         record.typed = fresh_typed();
         return true;
       }
-      // A key that marks no range in item_visual ends the range, and then runs as in item mode.
+      // A key that selects no range in item_visual ends the range, and then runs as in item mode.
       if (op === undefined && record.mode === "item_visual") {
         switch_mode(record, "item");
         op = op_after(record, table_for("item"), token, event);
@@ -465,9 +465,9 @@ function start(core) {
 
   // ---- The box: the cursor's row, and in item_visual the rows of the range, drawn in the browser window's document over the tab's page.
 
-  const MAX_MARKS = 200;
+  const MAX_SELECTED = 200;
   const CURSOR_STYLE = "position: fixed; box-sizing: border-box; border: 2px solid Highlight; border-radius: 3px;";
-  const MARK_STYLE = "position: fixed; box-sizing: border-box; background: color-mix(in srgb, Highlight 18%, transparent);";
+  const SELECTED_STYLE = "position: fixed; box-sizing: border-box; background: color-mix(in srgb, Highlight 18%, transparent);";
 
   function schedule_draw(record) {
     if (record.frame || modes.get(record.win) !== record) return;
@@ -506,23 +506,23 @@ function start(core) {
     const { win } = record;
     const area = record.browser.getBoundingClientRect();
     const shown = (item) => clipped(area, drawing.window_box(win, item));
-    const marks = [];
+    const selected = [];
     if (record.mode === "item_visual" && record.anchor) {
       const items = items_of(record.root, record.list);
       const [from, to] = [items.indexOf(record.anchor), items.indexOf(record.item)].sort((a, b) => a - b);
-      if (from >= 0) for (const item of items.slice(from, Math.min(to + 1, from + MAX_MARKS))) marks.push(shown(item));
+      if (from >= 0) for (const item of items.slice(from, Math.min(to + 1, from + MAX_SELECTED))) selected.push(shown(item));
     }
-    draw_boxes(record, { cursor: shown(record.item), marks });
+    draw_boxes(record, { cursor: shown(record.item), selected });
   }
 
   // The boxes in the window's pixels, already clipped: undefined where nothing shows.
-  function draw_boxes(record, { cursor, marks }) {
+  function draw_boxes(record, { cursor, selected }) {
     const { win } = record;
     if (!record.layer) {
       record.layer = core.hint_drawing().make_layer(win.document, "", true);
       win.document.documentElement.append(record.layer.host);
     }
-    const nodes = marks.filter(Boolean).map((box) => box_node(win.document, box, MARK_STYLE));
+    const nodes = selected.filter(Boolean).map((box) => box_node(win.document, box, SELECTED_STYLE));
     if (cursor) nodes.push(box_node(win.document, cursor, CURSOR_STYLE));
     record.layer.box.replaceChildren(...nodes);
   }
@@ -633,13 +633,13 @@ function start(core) {
     return width >= 0 && height >= 0 ? { left, top, width, height } : undefined;
   }
 
-  // The view of a reply: the page's zoom, the cursor's box or null, and at most MAX_MARKS marks.
-  function checked_view({ dpr, cursor, marks }) {
-    if (typeof dpr !== "number" || !(dpr > 0 && dpr <= MAX_PIXEL_RATIO) || !Array.isArray(marks) || marks.length > MAX_MARKS) return undefined;
+  // The view of a reply: the page's zoom, the cursor's box or null, and at most MAX_SELECTED boxes of the selected rows.
+  function checked_view({ dpr, cursor, selected }) {
+    if (typeof dpr !== "number" || !(dpr > 0 && dpr <= MAX_PIXEL_RATIO) || !Array.isArray(selected) || selected.length > MAX_SELECTED) return undefined;
     const cursor_box = cursor === null ? null : checked_box(cursor);
-    const mark_boxes = marks.map(checked_box);
-    if (cursor_box === undefined || mark_boxes.includes(undefined)) return undefined;
-    return { dpr, cursor: cursor_box, marks: mark_boxes };
+    const selected_boxes = selected.map(checked_box);
+    if (cursor_box === undefined || selected_boxes.includes(undefined)) return undefined;
+    return { dpr, cursor: cursor_box, selected: selected_boxes };
   }
 
   // A box of the page in the window's pixels, clipped to the tab's content area, or undefined where none of it shows.
@@ -652,9 +652,9 @@ function start(core) {
 
   function content_boxes(record) {
     const { view } = record;
-    if (!view) return { cursor: undefined, marks: [] };
+    if (!view) return { cursor: undefined, selected: [] };
     const mapped = (box) => window_box_of(record.win, record.browser, view.dpr, box);
-    return { cursor: view.cursor && mapped(view.cursor), marks: record.mode === "item_visual" ? view.marks.map(mapped) : [] };
+    return { cursor: view.cursor && mapped(view.cursor), selected: record.mode === "item_visual" ? view.selected.map(mapped) : [] };
   }
 
   // The lists of the tab's page for `I`, lent to chrome hints: targets with the frame script's ids and their boxes in the window, or an error the user reads.

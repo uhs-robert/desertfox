@@ -8,9 +8,9 @@ import { item_rect } from "./pick.ts";
 
 // Defaults are var() fallbacks, never declarations, as in the hint labels.
 const STYLE = `
-.desertfox-item-box, .desertfox-item-mark { position: fixed; box-sizing: border-box; pointer-events: none; border: 2px solid var(--desertfox-primary, #7fa3c9); }
+.desertfox-item-box, .desertfox-item-selected { position: fixed; box-sizing: border-box; pointer-events: none; border: 2px solid var(--desertfox-primary, #7fa3c9); }
 .desertfox-item-box { border-radius: 3px; box-shadow: 0 0 0 1px var(--desertfox-bg-core, #0c0e13), 0 0 6px #0008; }
-.desertfox-item-mark { border-color: var(--desertfox-mode-item, #c695ff); }`;
+.desertfox-item-selected { border-color: var(--desertfox-mode-item, #c695ff); }`;
 
 // The mode changes in content.js, which a bundle cannot subscribe to, so a timer reads it while the box shows. The same tick puts the box back on an item that a layout shift moved, and follows a focus that a page script moved.
 const WATCH_MS = 100;
@@ -55,9 +55,9 @@ export function create_item_overlay(
   host.style.cssText = `all: initial; position: fixed; z-index: ${LAYERS.hints};`;
   const root = host.attachShadow({ mode: "closed" });
   root.append(style, box);
-  // One mark per item of the range, drawn on the same timer and scroll follow as the box.
-  const marks: HTMLElement[] = [];
-  let marked: Element[] = [];
+  // One box per selected item of the range, drawn on the same timer and scroll follow as the box.
+  const selected_boxes: HTMLElement[] = [];
+  let selected_items: Element[] = [];
   let item: Element | undefined;
   // The row's item selector, which the box follows the focus by. None while the box is the focus mark of `item.mark`, which is not a `page.item` box.
   let item_selector: string | undefined;
@@ -82,17 +82,17 @@ export function create_item_overlay(
     const rect = item && covered_rect(item, item_extent);
     // The class sets every other property, so the inline style holds only the place or the hiding.
     box.style.cssText = !rect?.width || !rect.height ? "visibility:hidden" : `left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px`;
-    while (marks.length < marked.length) root.append((marks[marks.length] = Object.assign(document.createElement("div"), { className: "desertfox-item-mark" })));
-    marks.forEach((mark, index) => {
-      const at = marked[index]?.getBoundingClientRect();
-      mark.style.cssText = at?.width ? `left:${at.left}px;top:${at.top}px;width:${at.width}px;height:${at.height}px` : "display:none";
+    while (selected_boxes.length < selected_items.length) root.append((selected_boxes[selected_boxes.length] = Object.assign(document.createElement("div"), { className: "desertfox-item-selected" })));
+    selected_boxes.forEach((selected_box, index) => {
+      const at = selected_items[index]?.getBoundingClientRect();
+      selected_box.style.cssText = at?.width ? `left:${at.left}px;top:${at.top}px;width:${at.width}px;height:${at.height}px` : "display:none";
     });
   };
   // The size of the range last sent, so a tick that finds the same size sends nothing, and a frame outside visual item mode sends nothing at all.
   let sent: number | undefined;
-  const mark = (found: ReturnType<typeof visual_now>) => {
+  const select_range = (found: ReturnType<typeof visual_now>) => {
     if (found?.range_.length !== sent) on_count((sent = found?.range_.length));
-    marked = found?.range_ ?? [];
+    selected_items = found?.range_ ?? [];
   };
 
   // Focus moving inside the item (to a link in it) keeps the box. A move the user made, by key, click or wheel, clears it. A page script's move gets the grace: the item that takes the focus gets the box, and with none the box clears once the grace runs out.
@@ -117,7 +117,7 @@ export function create_item_overlay(
     stop_hover();
     hovers = undefined;
     item = undefined;
-    mark(undefined);
+    select_range(undefined);
     user?.stop_();
     stop_following?.();
     stop_following = undefined;
@@ -136,7 +136,7 @@ export function create_item_overlay(
     }
     hovers = hover;
     drawn_in = mode();
-    mark(visual_now());
+    select_range(visual_now());
     item = target;
     item_selector = selector;
     item_extent = extent;
@@ -151,7 +151,7 @@ export function create_item_overlay(
       // A focus mark clears as soon as its element loses the focus, also inside a shadow root, which sends no focusout to the window.
       const wanted = still_wanted();
       const found = wanted ? visual_now() : undefined;
-      mark(found);
+      select_range(found);
       if (found && found.cursor_ !== item) show(found.cursor_, item_selector, undefined, item_extent);
       if (!wanted || !item?.isConnected || (!item_selector && !item.matches(":focus"))) return clear();
       follow_focus();
