@@ -3,7 +3,7 @@
 
 /* Jura and Share Tech Mono (SIL OFL 1.1, texts in fonts/). Declared here and not in a shadow root: Firefox ignores @font-face and @property there. The files load only when a rule below uses them, so the classic look never fetches them. */
 @font-face { font-family: "Jura"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("fonts/Jura-Variable.woff2") format("woff2"); }
-@font-face { font-family: "Share Tech Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url("fonts/ShareTechMono-Regular.woff2") format("woff2"); }
+@font-face { font-family: "Share Tech Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url("fonts/ShareTechMono-Regular.ttf") format("truetype"); }
 
 :root[data-look="reticle"] {
   --reticle-hairline: color-mix(in srgb, var(--desertfox-primary) 40%, var(--desertfox-bg-core));

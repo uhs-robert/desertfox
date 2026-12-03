@@ -4,16 +4,17 @@ import { test } from "node:test";
 
 const sheet = readFileSync("src/shared/reticle.css", "utf8");
 const build = readFileSync("tools/build.mjs", "utf8");
-const FONTS = ["Jura-Variable.woff2", "ShareTechMono-Regular.woff2"];
+// Share Tech Mono reserves the name "Share", so its file ships as the upstream TTF, never converted. Jura reserves no name, so its woff2 conversion is allowed.
+const FONTS = { "Jura-Variable.woff2": "wOF2", "ShareTechMono-Regular.ttf": "\u0000\u0001\u0000\u0000" };
 const LICENSES = ["OFL-Jura.txt", "OFL-ShareTechMono.txt"];
 
-test("each bundled font is a woff2 file that the sheet links and the build copies, with its licence", () => {
-  for (const file of FONTS) {
+test("each bundled font is the expected file type that the sheet links and the build copies, with its licence", () => {
+  for (const [file, magic] of Object.entries(FONTS)) {
     const bytes = readFileSync(`src/shared/fonts/${file}`);
-    assert.equal(bytes.subarray(0, 4).toString("latin1"), "wOF2", `${file} is not a woff2 file`);
+    assert.equal(bytes.subarray(0, 4).toString("latin1"), magic, `${file} has the wrong file type`);
     assert.ok(sheet.includes(`url("fonts/${file}")`), `reticle.css does not link ${file}`);
   }
-  for (const file of [...FONTS, ...LICENSES]) assert.ok(build.includes(`"${file}"`), `tools/build.mjs does not copy ${file}`);
+  for (const file of [...Object.keys(FONTS), ...LICENSES]) assert.ok(build.includes(`"${file}"`), `tools/build.mjs does not copy ${file}`);
   for (const file of LICENSES) assert.match(readFileSync(`src/shared/fonts/${file}`, "utf8"), /SIL OPEN FONT LICENSE Version 1\.1/, `${file} is not the OFL text`);
   assert.ok(build.includes('copyFile("src/shared/reticle.css"'), "tools/build.mjs does not copy reticle.css");
 });

@@ -128,7 +128,7 @@ for (const file of ["DSEG7Classic-Regular.ttf", "OFL-DSEG.txt"]) await copyFile(
 // The Reticle look: its sheet links the fonts by the relative path fonts/. Each OFL text ships beside its font.
 await copyFile("src/shared/reticle.css", `${out_dir}/reticle.css`);
 await mkdir(`${out_dir}/fonts`, { recursive: true });
-for (const file of ["Jura-Variable.woff2", "ShareTechMono-Regular.woff2", "OFL-Jura.txt", "OFL-ShareTechMono.txt"]) await copyFile(`src/shared/fonts/${file}`, `${out_dir}/fonts/${file}`);
+for (const file of ["Jura-Variable.woff2", "ShareTechMono-Regular.ttf", "OFL-Jura.txt", "OFL-ShareTechMono.txt"]) await copyFile(`src/shared/fonts/${file}`, `${out_dir}/fonts/${file}`);
 
 // The theme colors ship compiled into themes.ts, so the credits and the Apache-2.0 text (section 4(a)) travel with the package.
 for (const file of ["NOTICE.md", "LICENSE-Apache-2.0.txt"]) await copyFile(`themes/${file}`, `${out_dir}/${file}`);
