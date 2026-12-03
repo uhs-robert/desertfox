@@ -24,12 +24,13 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 667 (normal 319, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 18, popup 9, devtools 18, hint 9, cmdline 13, list 17, list_tab 5, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
+bound: 668 (normal 320, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 18, popup 9, devtools 18, hint 9, cmdline 13, list 17, list_tab 5, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
 | Key | Command | Label | Locked pages |
 | --- | --- | --- | --- |
+| `0` | `scroll.to --x 0` | Scroll to left edge | yes |
 | `h` | `scroll.pixels --dx=-50` | Scroll left | yes |
 | `l` | `scroll.pixels --dx=50` | Scroll right | yes |
 | `j` | `scroll 10` (while a list item holds the focus: `page.send_key --key=ArrowDown --key_code=40`) | Scroll down | yes |

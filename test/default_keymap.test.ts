@@ -66,3 +66,10 @@ test("normal mode: ww is the workspace picker, w1 to w9 are slots, and wn, wr an
   assert.equal(leaf_at("normal", ["w", "r"]).steps[0]!.invocation.id, "workspace.rename");
   assert.equal(leaf_at("normal", ["w", "x"]).steps[0]!.invocation.id, "workspace.close");
 });
+
+test("normal mode: 0 and ^ scroll fully left, as the counterpart to $", () => {
+  for (const key of ["0", "^"]) {
+    const invocation = leaf_of("normal", key).steps[0]!.invocation;
+    assert.deepEqual([invocation.id, invocation.args], ["scroll.to", { axis: "x", percent: 0 }], key);
+  }
+});
