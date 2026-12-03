@@ -61,11 +61,6 @@ function stored_font(settings: MergedConfig["settings"]): Pick<StoredTheme, "fon
   return Object.keys(font).length > 0 ? { font } : {};
 }
 
-// The look as the optional `look` field of the stored theme, written only for a look other than the default, so a record from before the setting reads as classic.
-function stored_look(settings: MergedConfig["settings"]): Pick<StoredTheme, "look"> {
-  return settings.look === "reticle" ? { look: "reticle" } : {};
-}
-
 export type CompileOutput = { compiled: CompiledKeymap; theme: StoredTheme; warnings: string[] };
 
 // Resolves binding text as the config build does, with the config's command aliases and engine names. Each problem goes to `problems`.
@@ -186,7 +181,7 @@ export function compile_config(input: CompileInput): CompileOutput {
   const selects_with_arrows = compiled.frame_site_globals?.item_select === "arrows" || (compiled.site_rules ?? []).some((rule) => rule.values?.["item_select"] === "arrows");
   const select_keys = selects_with_arrows ? item_select_keys(input.get_command, input.enum_sources) : undefined;
   if (select_keys) compiled.item_select_keys = select_keys;
-  return { compiled, theme: { dark: theme.dark, light: theme.light, ...stored_font(input.config.settings), ...stored_look(input.config.settings) }, warnings: [...resolve_warnings, ...warnings] };
+  return { compiled, theme: { dark: theme.dark, light: theme.light, ...stored_font(input.config.settings) }, warnings: [...resolve_warnings, ...warnings] };
 }
 
 // Each parent link's `runs`: of the commands the trees and the site rows use, the ones that run in the mode a taken key runs in. A command with no `modes` runs in normal mode, as `mode_problem` reads it.

@@ -19,6 +19,7 @@
     color: var(--desertfox-fg-core);
     font: var(--desertfox-font);
     line-height: 1.25;
+    font-weight: 500;
   }
   /* One column: the clock area takes the room above the lists and centers the clock in it, and the lists shrink to a scroll area, so they never cover the clock. The page scrolls when both cannot fit. */
   .desertfox-newtab { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
@@ -110,8 +111,28 @@
   .builtin-links { font-size: calc(16px * var(--desertfox-font-scale, 1)); font-family: var(--desertfox-font-family, inherit); }
   .builtin-links a { color: var(--desertfox-primary); text-decoration: none; padding: 0.25rem 0.5rem; border-bottom: 1px solid transparent; }
   .builtin-links a:hover, .builtin-links a:focus-visible { border-bottom-color: var(--desertfox-border); color: var(--desertfox-primary); outline: none; }
+  /* The Reticle styling of the page. The tokens are in page_base.css. */
+  .desertfox-newtab :is(.date, .lists h4, .tile-site, .weather-label, .weather-ask, .weather-more, .ip-info, .command-hint, .digital-clock .meridiem) { font-family: var(--reticle-font-label); font-weight: 400; letter-spacing: 0.04em; }
+  .desertfox-newtab .date { text-transform: uppercase; letter-spacing: 0.14em; }
+  .desertfox-newtab .lists h4 { text-transform: uppercase; letter-spacing: 0.08em; }
+  .desertfox-newtab :is(.tile-site, .weather-label, .ip-info, .weather-ask, .command-hint) { color: var(--reticle-text-muted); }
+  .desertfox-newtab .clock .bezel { stroke: var(--reticle-hairline-bright); stroke-width: 1.5; }
+  .desertfox-newtab .clock .second { stroke: var(--reticle-accent); }
+  .desertfox-newtab .digital-clock { padding: 0.5rem 1rem; }
+  .desertfox-newtab .clock + .date, .desertfox-newtab .digital-clock + .date { border-top: 1px solid var(--reticle-hairline); }
+  .desertfox-newtab .tile:hover { border-color: var(--reticle-hairline); }
+  .desertfox-newtab .tile-icon { border-radius: 0; }
+  .desertfox-newtab .tile-letter { border: 1px solid var(--reticle-hairline); background: transparent; font-family: var(--reticle-font-label); font-weight: 400; }
+  .desertfox-newtab :is(.weather-ask, .weather-more):is(:hover, :focus-visible), .desertfox-newtab .command-hint:is(:hover, :focus-visible) { border-color: var(--reticle-hairline); border-radius: 0; }
+  .desertfox-newtab .command-hint kbd { border-color: var(--reticle-hairline); border-radius: 0; background: transparent; }
+  .desertfox-newtab .weather-divider { border-top-color: var(--reticle-hairline-faint); }
+  .desertfox-newtab .weather-rain-bar { border-radius: 0; background: var(--reticle-hairline-faint); }
+  .builtin-links { font-family: var(--reticle-font-label); letter-spacing: 0.04em; text-transform: uppercase; }
+  .builtin-links a:is(:hover, :focus-visible) { border-bottom-color: var(--reticle-hairline-bright); }
+  .settings-gear { border-radius: 0; }
+  .settings-gear:is(:hover, :focus-visible) { outline-color: var(--reticle-hairline); }
 </style>
-<!-- Last, so its rules, all keyed on data-look="reticle", follow the page styles they replace. Classic never matches them. -->
+<!-- Last, so the brackets and the reveal follow the page styles they replace. -->
 <link rel="stylesheet" href="reticle.css">
 </head>
 <body>

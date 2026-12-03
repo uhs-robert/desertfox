@@ -15,12 +15,13 @@
   body { margin: 0; }
   /* Set here, below the base, so the theme sheet that follows can still replace it. */
   .desertfox-help {
-    --desertfox-font: calc(0.9375rem * var(--desertfox-font-scale, 1))/1.5 var(--desertfox-font-family, system-ui, sans-serif);
+    --desertfox-font: calc(0.9375rem * var(--desertfox-font-scale, 1))/1.5 var(--desertfox-font-family, "Jura", system-ui, sans-serif);
     display: flex;
     min-height: 100vh;
     background: var(--desertfox-bg-core);
     color: var(--desertfox-fg-core);
     font: var(--desertfox-font);
+    font-weight: 500;
     accent-color: var(--desertfox-primary);
   }
   .desertfox-help-page { box-sizing: border-box; flex: 1; min-width: 0; max-width: clamp(60rem, calc(60rem + (100vw - 1600px) * .5), 110rem); padding: var(--desertfox-space-3) 2rem 4rem; }
@@ -274,9 +275,9 @@
     .desertfox-help-sidebar {
       position: fixed; top: 0; bottom: 0; left: 0; z-index: 3; align-self: stretch; width: min(16rem, 85vw); height: auto;
       visibility: hidden; transform: translateX(-100%); transition: transform 150ms ease-out, visibility 0s 150ms;
-      box-shadow: 0 0 1.5rem color-mix(in srgb, var(--desertfox-bg-core) 70%, transparent);
     }
-    .desertfox-help-drawer-open .desertfox-help-sidebar { visibility: visible; transform: none; transition: transform 150ms ease-out; }
+    /* Opening is slower than closing, and the edge glows once (sidebar.ts sets data-opening) before it settles to the hairline. */
+    .desertfox-help-drawer-open .desertfox-help-sidebar { visibility: visible; transform: none; transition: transform 260ms cubic-bezier(0.2, 0.7, 0.2, 1); }
     .desertfox-help-drawer-open .desertfox-help-backdrop { position: fixed; inset: 0; z-index: 2; display: block; background: color-mix(in srgb, var(--desertfox-bg-core) 60%, transparent); }
     .desertfox-help-page { padding: 1rem; }
     /* Five param columns leave each one a few letters wide, so each param stacks as labelled lines. */
@@ -306,8 +307,43 @@
     .desertfox-help-params td:nth-child(5)::before { content: "flags"; }
   }
   @media (max-width: 40rem) and (prefers-reduced-motion: reduce) { .desertfox-help-sidebar, .desertfox-help-drawer-open .desertfox-help-sidebar { transition: none; } }
+  @media (max-width: 40rem) and (prefers-reduced-motion: no-preference) { .desertfox-help-sidebar[data-opening] { animation: reticle-edge-glow 460ms ease-out; } }
+  /* The Reticle styling of the page: thin lines in the theme's own hairline colors, labels in the label font. The tokens are in page_base.css. */
+  @keyframes reticle-edge-glow {
+    0%, 55% { border-right-color: var(--reticle-accent); box-shadow: 0 0 8px var(--reticle-accent); }
+  }
+  .desertfox-help h1 { font-weight: 500; letter-spacing: 0.14em; text-transform: uppercase; }
+  .desertfox-help :is(h2, h3) { font-weight: 600; }
+  .desertfox-help h2 { border-bottom-color: var(--reticle-hairline); }
+  .desertfox-help :is(code, kbd, .desertfox-help-usage, .desertfox-help-code-body, .desertfox-help-code-lang, .desertfox-files-text) { font-family: var(--desertfox-font-family-mono, var(--desertfox-mono)); font-weight: 400; }
+  .desertfox-help-sidebar { background: var(--desertfox-bg-core); border-right: 1px solid var(--reticle-hairline); }
+  .desertfox-help-sidebar a { position: relative; border: 1px solid transparent; border-radius: 0; font-family: var(--reticle-font-label); font-weight: 400; letter-spacing: 0.02em; }
+  .desertfox-help-sidebar a:hover { border-color: var(--reticle-hairline-faint); background: transparent; }
+  .desertfox-help-sidebar a[aria-current="page"] { border-color: var(--reticle-hairline); background: transparent; color: var(--reticle-accent); }
+  /* The tick on the left edge of the current row. */
+  .desertfox-help-sidebar a[aria-current="page"]::before { content: ""; position: absolute; top: 50%; left: -1px; width: 0.4rem; height: 1px; background: var(--reticle-accent); translate: -100% 0; }
+  .desertfox-help-sections a[aria-current="location"] { font-weight: 400; }
+  .desertfox-help-sections-toggle, .desertfox-help-menu-toggle { border: 1px solid transparent; border-radius: 0; }
+  :is(.desertfox-help-sections-toggle, .desertfox-help-menu-toggle):hover { border-color: var(--reticle-hairline-faint); background: transparent; }
+  .desertfox-help-topbar { background: var(--desertfox-bg-core); border-bottom: 1px solid var(--reticle-hairline); }
+  .desertfox-help-sidebar .desertfox-help-support { border-color: var(--reticle-hairline); border-radius: 0; }
+  .desertfox-help-sidebar .desertfox-help-support-link { border-color: var(--reticle-hairline); border-radius: 0; font-family: var(--reticle-font-label); }
+  .desertfox-help-sidebar .desertfox-help-support-link:hover { border-color: var(--reticle-hairline-bright); background: color-mix(in srgb, var(--reticle-accent) 12%, transparent); }
+  .desertfox-help-command { border-left-width: 1px; }
+  .desertfox-help-tip { border-left-width: 1px; }
+  :is(.desertfox-help-usage, .desertfox-help-inline-code, .desertfox-help-badge, .desertfox-help-mode) { border: 1px solid var(--reticle-hairline-faint); border-radius: 0; background: transparent; font-family: var(--reticle-font-label); font-weight: 400; }
+  .desertfox-help-usage { font-family: var(--desertfox-font-family-mono, var(--desertfox-mono)); }
+  .desertfox-help-mode { border-color: var(--reticle-hairline); }
+  .desertfox-help-params th { border-bottom: 1px solid var(--reticle-hairline); font-family: var(--reticle-font-label); font-weight: 400; letter-spacing: 0.08em; }
+  .desertfox-help-params tr + tr { border-top-color: var(--reticle-hairline-faint); }
+  :is(.desertfox-settings-row, .desertfox-transfer-snippet, .desertfox-transfer-installed) { border-bottom-color: var(--reticle-hairline-faint); }
+  .desertfox-help-page :is(button, input:not([type="checkbox"], [type="radio"]), select, textarea, .desertfox-settings-input) { border-color: var(--reticle-hairline); border-radius: 0; background: transparent; }
+  .desertfox-help-page :is(input:not([type="checkbox"], [type="radio"]), select, textarea, .desertfox-settings-input) { background: var(--desertfox-bg-core); }
+  .desertfox-help-page :is(button, .desertfox-help-advanced-toggle, .desertfox-help-code-copy) { font-family: var(--reticle-font-label); font-weight: 400; }
+  .desertfox-help-page button:hover:not(:disabled) { border-color: var(--reticle-hairline-bright); background: color-mix(in srgb, var(--reticle-accent) 12%, transparent); color: var(--desertfox-fg-core); }
+  .desertfox-help-page :is(input, select, textarea, button):focus-visible { outline: 1px solid var(--reticle-accent); outline-offset: 2px; }
 </style>
-<!-- Last, so its rules, all keyed on data-look="reticle", follow the page styles they replace. Classic never matches them. -->
+<!-- Last, so the brackets and the reveal follow the page styles they replace. -->
 <link rel="stylesheet" href="reticle.css">
 </head>
 <body><script src="help.js"></script>

@@ -27,8 +27,7 @@ for (const file of ["src/shared/whichkey/render.ts", "src/shared/whichkey/timer.
   });
 }
 
-test("the command line sheet declares its Share Tech Mono face from the copied fonts folder and leaves look attributes out", () => {
+test("the command line sheet declares its Share Tech Mono face from the copied fonts folder", () => {
   const source = readFileSync(new URL("../src/cmdline/style.ts", import.meta.url), "utf8");
   assert.match(source, /url\("fonts\/ShareTechMono-Regular\.ttf"\)/);
-  assert.doesNotMatch(source, /data-look/);
 });

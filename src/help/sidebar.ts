@@ -196,7 +196,7 @@ export function sidebar(current: PageId, model: HelpModel, guide: Block[], advan
 const DRAWER_OPEN_CLASS = "desertfox-help-drawer-open";
 export const SIDEBAR_ID = "desertfox-help-sidebar";
 
-// How long the Reticle look plays the glow on the edge of a drawer that just opened (reticle.css).
+// How long the drawer plays the glow on the edge of a drawer that just opened (home.html).
 const OPENING_MS = 460;
 let opening_timer: ReturnType<typeof setTimeout> | undefined;
 

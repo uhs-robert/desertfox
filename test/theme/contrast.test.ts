@@ -53,7 +53,7 @@ const BRACKET_FLOOR = 3;
 const MUTED_FLOOR = 3;
 const HAIRLINE_FLOOR = 1.5;
 const FAINT_FLOOR = 1.2;
-const reticle_sheet = readFileSync("src/shared/reticle.css", "utf8");
+const reticle_sheet = readFileSync("src/shared/page_base.css", "utf8");
 const to_hex = (channels: number[]) => `#${channels.map((channel) => Math.round(channel).toString(16).padStart(2, "0")).join("")}`;
 const to_channels = (color: string) => [1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16));
 function evaluate(expression: string, colors: RoleColors, tokens: Record<string, string>): string {

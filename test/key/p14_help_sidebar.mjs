@@ -1,7 +1,7 @@
 // Key test cases of the help sidebar groups. run.mjs calls run_cases with its helpers.
-// Set DESERTFOX_SHOT_DIR to save a shot of the sidebar with Commands open and one with Quick Start open, and the Reticle shots: Home, Commands and the narrow drawer (closed, mid-open, open) in Classic and Reticle, dark and light, plus a reduced-motion run.
+// Set DESERTFOX_SHOT_DIR to save a shot of the sidebar with Commands open and one with Quick Start open, and the Home, Commands and narrow drawer shots (closed, mid-open, open), dark and light, plus a reduced-motion run.
 import { evaluate_in_background } from "./rdp.mjs";
-import { LOOK_CASES, reticle_steps } from "./reticle_steps.mjs";
+import { SCHEMES, reticle_steps } from "./reticle_steps.mjs";
 
 export const areas = ["help"];
 
@@ -72,9 +72,9 @@ export async function run_cases({ run_case, press_keys, poll_until, rdp, extensi
     await evaluate_in_background(rdp, extension_id, `browser.tabs.create({ url: browser.runtime.getURL("home.html"), active: true }).then(() => true)`);
     await poll_until("the help page to render", () => in_help(`return !!view && !!view.document.querySelector("h1");`).catch(() => false), { timeout_ms: 10000 });
   };
-  const open_narrow_frame = async (look) => {
+  const open_narrow_frame = async () => {
     await in_help(`view.document.querySelector("#narrow-frame")?.remove(); const frame = view.document.createElement("iframe"); frame.id = "narrow-frame"; frame.src = "home.html"; frame.style.cssText = "position:fixed;top:0;left:0;width:380px;height:100vh;border:0;z-index:99"; view.document.body.append(frame);`);
-    await poll_until("the narrow frame to draw its drawer in the " + look + " look", () => in_frame(`return !!frame.document.querySelector(".desertfox-help-sidebar") && frame.document.documentElement.getAttribute("data-look") === ${JSON.stringify(look === "reticle" ? "reticle" : null)};`).catch(() => false), { timeout_ms: 10000 });
+    await poll_until("the narrow frame to draw its drawer", () => in_frame(`return !!frame.document.querySelector(".desertfox-help-sidebar");`).catch(() => false), { timeout_ms: 10000 });
   };
   const drawer_state = () => in_frame(`
     const bar = frame.document.querySelector(".desertfox-help-sidebar");
@@ -91,78 +91,48 @@ export async function run_cases({ run_case, press_keys, poll_until, rdp, extensi
   // Holds each running animation of the frame part way, so a shot shows the same frame every run. A slide stops at 12 percent of its time, where the ease-out curve is about a third of the way, and the edge glow at 130 ms.
   const hold_mid_animation = () => in_frame(`for (const animation of frame.document.getAnimations()) { animation.pause(); animation.currentTime = animation.transitionProperty ? animation.effect.getComputedTiming().duration * 0.12 : 130; }`);
   const release_animations = () => in_frame(`for (const animation of frame.document.getAnimations()) animation.finish();`);
-  const reticle = reticle_steps({ rdp, extension_id, poll_until }, view);
+  const reticle = reticle_steps({ rdp, extension_id }, view);
   on_teardown(async () => {
     await reticle.finish();
     await close_help_tabs();
   });
 
-  // The Commands page holds the most boxes, so it shows what the bracket layers and fonts cost. The look attribute is flipped on the live page, which restyles every box and lays them out again; the median of five runs is logged.
-  await run_case("Commands page: the Reticle look restyles and repaints the page in about the time Classic takes", async () => {
+  await run_case("help drawer: slides in over 260 ms, closes with hidden links, and ends right after a fast double toggle", async () => {
     await open_help_tab();
-    await in_help(`view.location.hash = "#/commands";`);
-    await poll_until("the Commands page", () => in_help(`return !!view.document.querySelector(".desertfox-help-command");`), { timeout_ms: 8000 });
-    await reticle.use_case("classic", "dark");
-    const measure = (look) => evaluate_in_background(rdp, extension_id, `(async () => {
-      const view = ${view};
-      const root = view.document.documentElement;
-      const runs = [];
-      for (let run = 0; run < 5; run++) {
-        root.removeAttribute("data-look");
-        await new Promise((done) => view.requestAnimationFrame(() => view.requestAnimationFrame(done)));
-        const start = view.performance.now();
-        if (${JSON.stringify(look)} === "reticle") root.setAttribute("data-look", "reticle");
-        view.document.body.getBoundingClientRect();
-        await new Promise((done) => view.requestAnimationFrame(() => view.requestAnimationFrame(done)));
-        runs.push(view.performance.now() - start);
-      }
-      return { boxes: view.document.querySelectorAll(".desertfox-help-command").length, median_ms: Math.round(runs.sort((a, b) => a - b)[2]) };
-    })()`);
-    const classic = await measure("classic");
-    const reticle_look = await measure("reticle");
-    console.log(`RETICLE_MEASURE commands page: ${classic.boxes} boxes, classic ${classic.median_ms} ms, reticle ${reticle_look.median_ms} ms`);
-    expect(reticle_look.median_ms < classic.median_ms + 400, `the Reticle look took ${reticle_look.median_ms} ms against ${classic.median_ms} ms`);
-  });
-
-  await run_case("help drawer: Classic slides in 150 ms and Reticle in 260 ms, closes with hidden links, and ends right after a fast double toggle", async () => {
-    await open_help_tab();
-    const durations = {};
-    for (const look of ["classic", "reticle"]) {
-      await reticle.use_case(look, "dark");
-      await open_narrow_frame(look);
-      const closed = await drawer_state();
-      expect(!closed.open && closed.visibility === "hidden" && closed.left < 0 && closed.moving === 0 && !closed.reaches_focus && !closed.glow, `the ${look} drawer at page load was ${JSON.stringify(closed)}`);
-      await toggle();
-      durations[look] = await open_transition();
-      const opening = await drawer_state();
-      expect(opening.open && opening.visibility === "visible", `the ${look} drawer did not open at once: ${JSON.stringify(opening)}`);
-      expect(opening.glow, `the ${look} drawer did not carry the glow flag after the open click`);
-      await settled("open", true);
-      const open = await drawer_state();
-      expect(open.left === 0 && open.visibility === "visible", `the ${look} drawer after the slide was ${JSON.stringify(open)}`);
-      await poll_until("the glow flag to end", async () => !(await drawer_state()).glow, { timeout_ms: 2000 });
-      await toggle();
-      await poll_until("the drawer to hide after the close ends", async () => { const state = await drawer_state(); return !state.open && state.visibility === "hidden" && state.moving === 0; }, { timeout_ms: 4000 });
-      const closed_again = await drawer_state();
-      expect(!closed_again.reaches_focus && closed_again.left < 0, `the closed ${look} drawer still takes focus or sits on screen: ${JSON.stringify(closed_again)}`);
-      // Two clicks in one task end closed, and three end open, with the transition reversed in between.
-      await in_frame(`const button = frame.document.querySelector(".desertfox-help-menu-toggle"); button.click(); button.click();`);
-      await sleep(500);
-      const doubled = await drawer_state();
-      expect(!doubled.open && doubled.visibility === "hidden" && !doubled.reaches_focus && !doubled.glow, `the ${look} drawer after a double toggle was ${JSON.stringify(doubled)}`);
-      await in_frame(`const button = frame.document.querySelector(".desertfox-help-menu-toggle"); button.click(); button.click(); button.click();`);
-      await settled("open", true);
-      const tripled = await drawer_state();
-      expect(tripled.open && tripled.visibility === "visible" && tripled.left === 0, `the ${look} drawer after a triple toggle was ${JSON.stringify(tripled)}`);
-    }
-    expect(durations.classic.startsWith("0.15s") && durations.reticle.startsWith("0.26s"), `the open slide lasted ${JSON.stringify(durations)}`);
+    await reticle.use_case("dark");
+    await open_narrow_frame();
+    const closed = await drawer_state();
+    expect(!closed.open && closed.visibility === "hidden" && closed.left < 0 && closed.moving === 0 && !closed.reaches_focus && !closed.glow, `the drawer at page load was ${JSON.stringify(closed)}`);
+    await toggle();
+    const duration = await open_transition();
+    const opening = await drawer_state();
+    expect(opening.open && opening.visibility === "visible", `the drawer did not open at once: ${JSON.stringify(opening)}`);
+    expect(opening.glow, `the drawer did not carry the glow flag after the open click`);
+    await settled("open", true);
+    const open = await drawer_state();
+    expect(open.left === 0 && open.visibility === "visible", `the drawer after the slide was ${JSON.stringify(open)}`);
+    await poll_until("the glow flag to end", async () => !(await drawer_state()).glow, { timeout_ms: 2000 });
+    await toggle();
+    await poll_until("the drawer to hide after the close ends", async () => { const state = await drawer_state(); return !state.open && state.visibility === "hidden" && state.moving === 0; }, { timeout_ms: 4000 });
+    const closed_again = await drawer_state();
+    expect(!closed_again.reaches_focus && closed_again.left < 0, `the closed drawer still takes focus or sits on screen: ${JSON.stringify(closed_again)}`);
+    // Two clicks in one task end closed, and three end open, with the transition reversed in between.
+    await in_frame(`const button = frame.document.querySelector(".desertfox-help-menu-toggle"); button.click(); button.click();`);
+    await sleep(500);
+    const doubled = await drawer_state();
+    expect(!doubled.open && doubled.visibility === "hidden" && !doubled.reaches_focus && !doubled.glow, `the drawer after a double toggle was ${JSON.stringify(doubled)}`);
+    await in_frame(`const button = frame.document.querySelector(".desertfox-help-menu-toggle"); button.click(); button.click(); button.click();`);
+    await settled("open", true);
+    const tripled = await drawer_state();
+    expect(tripled.open && tripled.visibility === "visible" && tripled.left === 0, `the drawer after a triple toggle was ${JSON.stringify(tripled)}`);
+    expect(duration.startsWith("0.26s"), `the open slide lasted ${duration}`);
   });
 
   await run_case("help drawer: reduced motion removes the slide and the glow and ends in the same state", async () => {
     await open_help_tab();
     await reticle.reduce_motion(true);
-    await reticle.use_case("reticle", "dark");
-    await open_narrow_frame("reticle");
+    await reticle.use_case("dark");
+    await open_narrow_frame();
     expect(await in_frame(`return frame.matchMedia("(prefers-reduced-motion: reduce)").matches;`), "the frame did not read reduced motion");
     await toggle();
     const opened = await drawer_state();
@@ -174,15 +144,15 @@ export async function run_cases({ run_case, press_keys, poll_until, rdp, extensi
     await reticle.reduce_motion(false);
   });
 
-  // One case per look and scheme, so each stays under the case time cap.
-  for (const [look, scheme] of LOOK_CASES) {
-    await run_case(`help pages and drawer: shots in the ${look} look, ${scheme} scheme`, async () => {
+  // One case per scheme, so each stays under the case time cap.
+  for (const scheme of SCHEMES) {
+    await run_case(`help pages and drawer: shots in the ${scheme} scheme`, async () => {
       if (!process.env.DESERTFOX_SHOT_DIR) return;
       const shot_dir = process.env.DESERTFOX_SHOT_DIR;
-      const tag = `${look}-${scheme}`;
+      const tag = scheme;
       const plain = async (name) => { await sleep(1300); await take_shot(`${shot_dir}/${name}-${tag}.png`); };
       await open_help_tab();
-      await reticle.use_case(look, scheme);
+      await reticle.use_case(scheme);
       await plain("home");
       await in_help(`view.location.hash = "#/commands";`);
       await poll_until("the Commands page", () => in_help(`return !!view.document.querySelector(".desertfox-help-command");`), { timeout_ms: 8000 });
@@ -191,7 +161,7 @@ export async function run_cases({ run_case, press_keys, poll_until, rdp, extensi
       await poll_until("the Settings page", () => in_help(`return !!view.document.querySelector(".desertfox-settings-row");`), { timeout_ms: 8000 });
       await plain("settings");
       await in_help(`view.location.hash = "";`);
-      await open_narrow_frame(look);
+      await open_narrow_frame();
       await plain("drawer-closed");
       await toggle();
       await hold_mid_animation();
@@ -207,16 +177,16 @@ export async function run_cases({ run_case, press_keys, poll_until, rdp, extensi
   await run_case("help pages and drawer: the reduced-motion shots", async () => {
     if (!process.env.DESERTFOX_SHOT_DIR) return;
     const shot_dir = process.env.DESERTFOX_SHOT_DIR;
-    // Reticle dark with no animation. The drawer lands at once, so there is no mid-open shot.
+    // Dark with no animation. The drawer lands at once, so there is no mid-open shot.
     await open_help_tab();
     await reticle.reduce_motion(true);
-    await reticle.use_case("reticle", "dark");
+    await reticle.use_case("dark");
     await sleep(1300);
-    await take_shot(`${shot_dir}/home-reticle-dark-reduced.png`);
-    await open_narrow_frame("reticle");
+    await take_shot(`${shot_dir}/home-dark-reduced.png`);
+    await open_narrow_frame();
     await toggle();
     await sleep(150);
-    await take_shot(`${shot_dir}/drawer-open-reticle-dark-reduced.png`);
+    await take_shot(`${shot_dir}/drawer-open-dark-reduced.png`);
     await reticle.reduce_motion(false);
   });
 }

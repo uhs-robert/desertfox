@@ -7,7 +7,7 @@ export const areas = ["cmdline"];
 export async function run_cases({ run_case, press_keys, send_keys, wait_cmdline, close_cmdline, poll_until, open_page, rdp, extension_id, take_shot, expect, sleep, on_teardown, settle_focus }) {
   const view = `(browser.extension.getViews({ type: "tab" }).find((candidate) => candidate.location.pathname === "/home.html"))`;
   const in_background = (code) => evaluate_in_background(rdp, extension_id, code);
-  const reticle = reticle_steps({ rdp, extension_id, poll_until }, view);
+  const reticle = reticle_steps({ rdp, extension_id }, view);
   on_teardown(() => reticle.finish());
 
   await in_background(`browser.tabs.create({ url: browser.runtime.getURL("home.html"), active: false })`);
@@ -16,7 +16,7 @@ export async function run_cases({ run_case, press_keys, send_keys, wait_cmdline,
 
   for (const scheme of ["dark", "light"]) {
     await run_case(`the tab list in the ${scheme} scheme`, async () => {
-      await reticle.use_case("classic", scheme);
+      await reticle.use_case(scheme);
       await settle_focus();
       await press_keys(":");
       await wait_cmdline((line) => line.ready, "the command line to open");

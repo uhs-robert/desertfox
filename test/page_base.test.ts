@@ -32,7 +32,7 @@ test("the help page keeps a 16px root, whatever the font scale and sets its font
   const html = read("src/help/home.html");
   assert.match(html, /html \{[^}]*font-size: 16px/);
   const rule = /\n  \.desertfox-help \{([^}]*)\}/.exec(html)![1]!;
-  assert.match(rule, /--desertfox-font: calc\(0\.9375rem \* var\(--desertfox-font-scale, 1\)\)\/1\.5 var\(--desertfox-font-family, system-ui, sans-serif\);/);
+  assert.match(rule, /--desertfox-font: calc\(0\.9375rem \* var\(--desertfox-font-scale, 1\)\)\/1\.5 var\(--desertfox-font-family, "Jura", system-ui, sans-serif\);/);
   assert.match(rule, /font: var\(--desertfox-font\);/);
   assert.ok(!/(^|[\s;])font-size:/.test(rule), "a font-size longhand would beat the theme's --desertfox-font");
 });

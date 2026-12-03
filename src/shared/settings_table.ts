@@ -117,8 +117,6 @@ export const SETTINGS_TABLE = {
   // The theme names are examples, not an enum: a theme file in the config directory takes any name. `desktop` follows the theme the desktop pushed over the bridge.
   theme: { kind: "custom", schema: { type: "string", minLength: 1, examples: [DESKTOP_THEME, ...BUILT_IN_THEME_NAMES] }, default: "oasis_moonlight" },
   light_intensity: { kind: "enum", values: LIGHT_INTENSITIES, default: 3 },
-  // The shape of the surfaces, apart from their colors. `classic` is the plain look. `reticle` draws hairlines and corner brackets from the theme's own colors.
-  look: { kind: "enum", values: ["classic", "reticle"], default: "classic" },
   // Empty keeps each surface's own family. Checked and stored as canonical CSS by `parse_font_family`.
   font_family: { kind: "custom", schema: { type: "string", maxLength: 200, examples: ["Fira Sans, sans-serif"] }, default: "" },
   font_family_mono: { kind: "custom", schema: { type: "string", maxLength: 200, examples: ["Fira Code, monospace"] }, default: "" },

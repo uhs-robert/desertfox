@@ -14,7 +14,7 @@ export const read_only_note = (reload_key: string): string => `You cannot change
 
 // A group takes the settings whose name starts with one of its prefixes. A setting that matches none lands in the last group. `intro` is the one sentence under the group's heading.
 export const GROUPS: { title: string; intro: string; prefixes: string[] }[] = [
-  { title: "Appearance", intro: "Colors, the look, the mode badge and the which-key panel.", prefixes: ["theme", "light_", "look", "mode_indicator", "which_key_"] },
+  { title: "Appearance", intro: "Colors, the mode badge and the which-key panel.", prefixes: ["theme", "light_", "mode_indicator", "which_key_"] },
   { title: "New tab", intro: "What the new tab page shows.", prefixes: ["newtab_", "new_tab_page", "home_page"] },
   { title: "Search", intro: "Which search engine runs by default and how a search opens.", prefixes: ["default_engine", "search_", "container_"] },
   { title: "Command line and completion", intro: "How the command line looks and what it suggests as you type.", prefixes: ["cmdline_", "completion_", "open_completion", "history_completion_"] },
