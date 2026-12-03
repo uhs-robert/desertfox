@@ -3,7 +3,7 @@
 
 import { FINDER_PARAM } from "../shared/anything_ref.ts";
 import type { Invocation } from "../shared/invocation.ts";
-import type { ContainerStore, TabItem, TabRowsAction } from "../shared/messages/content.ts";
+import type { ContainerStore, TabItem } from "../shared/messages/content.ts";
 import type { ParseResult } from "../shared/registry/index.ts";
 import { rank } from "../shared/score.ts";
 import { marks_of } from "../shared/completion/sources.ts";
@@ -19,9 +19,9 @@ export type Effect =
   | { kind: "find_commit" }
   // Open the help page at this command.
   | { kind: "help"; command_id: string }
-  // `list.act` on the selected tabs, or the highlighted one: the page asks the background to run the action on these ids, which the key press fixed.
-  // The rows change when the model patch arrives. `reopen` carries the container's store id.
-  | { kind: "tab_rows_action"; action: TabRowsAction; tab_ids: number[]; cookie_store_id?: string }
+  // A tab verb on the selected tabs, or the highlighted one: the page runs `tab.act` with `tabs` set to these ids, which the key press fixed, and keeps the line open.
+  // The rows change when the model patch arrives, so the ids never follow them.
+  | { kind: "run_tab_act"; invocation: Invocation }
   // `list.keys`: the page shows its keys panel. The page closes an open panel itself, before the matcher.
   | { kind: "keys" };
 
@@ -55,7 +55,7 @@ export const LIST_MODE = "list_tab";
 const NO_ROWS: Completion["rows"] = [];
 
 // The commands that act on the list's rows, so they can wait for rows on their way (`waits_for_rows`). Enter acts on rows only in the finder, and Up and Down only once the line is edited.
-export const ROW_COMMANDS: ReadonlySet<string> = new Set(["cmdline.next_completion", "cmdline.prev_completion", "cmdline.history", "cmdline.submit", "list.act", "list.select", "list.move"]);
+export const ROW_COMMANDS: ReadonlySet<string> = new Set(["cmdline.next_completion", "cmdline.prev_completion", "cmdline.history", "cmdline.submit", "tab.act", "list.select", "list.move"]);
 
 export function create_session(deps: SessionDeps) {
   const cursor = create_history_cursor(deps.history);
@@ -75,9 +75,10 @@ export function create_session(deps: SessionDeps) {
   const selection = new Set<number>();
   // After a close, the tab the highlight moves to once the closed rows are gone from the list.
   let cursor_after_close: number | undefined;
-  // The container prompt, open over a tab list. It keeps what the list held, so Esc brings it back, and the tab that `c` found highlighted.
-  let picking: { back: { text: string; caret: number }; highlighted_tab: number | undefined; selected: boolean } | undefined;
-  // List mode: the keys of the `list_tab` tree act on the rows and type nothing. Tab starts it on tab rows. Typing, `i` and Escape end it. The container prompt, which opens from it, types its own text and brings it back.
+  // The picker for a verb that asks for a value (the container of `c`, the group of `ga`), open over a tab list. It keeps what the list held, so Esc brings it back, and the tab that was highlighted.
+  // `ids` are the tabs the verb acts on, fixed when the key was pressed. `source` says where the rows come from: the line's containers, or the completion of the param as the command line gives it.
+  let picking: { back: { text: string; caret: number }; highlighted_tab: number | undefined; ids: number[]; args: Record<string, unknown>; param: string; source: "containers" | "completion" } | undefined;
+  // List mode: the keys of the `list_tab` tree act on the rows and type nothing. Tab starts it on tab rows. Typing, `i` and Escape end it. A picker, which opens from it, types its own text and brings it back.
   let list_mode = false;
   const in_list_mode = () => list_mode && !picking;
   // The text and caret the list was ranked for. While a row is previewed, `text` differs from it.
@@ -92,12 +93,18 @@ export function create_session(deps: SessionDeps) {
     refused_text = undefined;
   };
 
-  // The container prompt ranks the containers by name. Any other line ranks as the page's completer does.
-  const complete = (at_text: string, at_caret: number): Completion | undefined =>
-    picking
-      ? { rows: rank(at_text, container_rows()), start: 0, end: at_text.length, usage: "Enter reopens the tabs in this container, Esc goes back", listing: true }
-      : deps.complete?.(at_text, at_caret);
-  // Each row carries its store id, because names can repeat.
+  // The picker lists what the command line would offer for the param, in a line that holds only the value. Any other line ranks as the page's completer does.
+  const complete = (at_text: string, at_caret: number): Completion | undefined => {
+    if (!picking) return deps.complete?.(at_text, at_caret);
+    const usage = `Enter picks the ${picking.param}, Esc goes back`;
+    if (picking.source === "containers") return { rows: rank(at_text, container_rows()), start: 0, end: at_text.length, usage, listing: true };
+    const lead = picker_lead(picking).length;
+    const offered = deps.complete?.(picker_lead(picking) + at_text, lead + at_caret);
+    return offered && { ...offered, start: Math.max(0, offered.start - lead), end: Math.max(0, offered.end - lead), usage, listing: true };
+  };
+  // The command line the picker stands for, up to the value. The open quote lets a typed value hold spaces, as the line of a prompt does.
+  const picker_lead = ({ args, param }: { args: Record<string, unknown>; param: string }) => `tab.act --${String(args.action).replaceAll("_", "-")} --${param}="`;
+  // Each row carries its store id, which the mark of the tabs' own container reads.
   const container_rows = (): Row[] =>
     (deps.containers ?? []).map((container) => ({ name: container.name, insert: container.name, description: "", args: "", also_named: [], keywords: [], usage: `reopen in ${container.name}`, cookie_store_id: container.cookie_store_id, ...(picking && shared_store_id() === container.cookie_store_id ? { current: true as const } : {}) }));
 
@@ -160,7 +167,7 @@ export function create_session(deps: SessionDeps) {
   let status = "";
 
   const submit = (where?: unknown): Effect => {
-    if (picking) return choose_container();
+    if (picking) return choose_value();
     if (refused_text === text) {
       message = NOT_PICKABLE;
       return { kind: "render" };
@@ -278,19 +285,19 @@ export function create_session(deps: SessionDeps) {
     return kept === undefined ? undefined : rows()[kept]!.tab!.id;
   };
 
-  // The container that every tab the picker will move now uses, else none. The selection follows the model, so a tab that closed no longer counts.
+  // The container that every tab the picker acts on still uses, else none. The ids stay as the key press fixed them, and a tab that closed no longer counts for the mark.
   const shared_store_id = (): string | undefined => {
-    const target_ids = picking?.selected ? [...selection] : [picking?.highlighted_tab];
-    const store_ids = new Set(target_ids.map((id) => deps.tabs?.()?.find((item) => item.id === id)?.cookie_store_id));
+    const store_ids = new Set((deps.tabs?.() ?? []).filter((item) => picking?.ids.includes(item.id)).map((item) => item.cookie_store_id));
     return store_ids.size === 1 ? [...store_ids][0] : undefined;
   };
 
-  const open_container_prompt = (): Effect => {
-    if (!deps.containers?.length) {
+  const open_picker = (args: Record<string, unknown>, param: string, ids: number[]): Effect => {
+    const source = param === "container" ? "containers" : "completion";
+    if (source === "containers" && !deps.containers?.length) {
       message = "this line has no containers";
       return { kind: "render" };
     }
-    picking = { back: saved ?? { text, caret }, highlighted_tab: rows()[highlighted()]?.tab?.id, selected: selection.size > 0 };
+    picking = { back: saved ?? { text, caret }, highlighted_tab: rows()[highlighted()]?.tab?.id, ids, args, param, source };
     fresh = false;
     replace_text("");
     caret = 0;
@@ -298,11 +305,11 @@ export function create_session(deps: SessionDeps) {
     return { kind: "render" };
   };
 
-  // The containers do not change with the tabs, so ranking the same base again keeps every row, the preview and its store id where they are and only moves the highlight.
-  const rerank_container_rows = () => void (completion = complete(saved?.text ?? text, saved?.caret ?? caret));
+  // The picker's rows do not change with the tabs, so ranking the same base again keeps every row, the preview and its insert where they are and only moves the highlight.
+  const rerank_picker_rows = () => void (completion = complete(saved?.text ?? text, saved?.caret ?? caret));
 
   // Back to the tab list as it was: its text and highlighted tab. The selection never left.
-  const leave_container_prompt = () => {
+  const leave_picker = () => {
     const { back, highlighted_tab } = picking!;
     picking = undefined;
     replace_text(back.text);
@@ -312,49 +319,47 @@ export function create_session(deps: SessionDeps) {
     if (index >= 0) preview(index);
   };
 
-  // The previewed container, else the one named exactly. The tab ids are read now: the selection, else the highlighted tab if it is still there.
-  const choose_container = (): Effect => {
-    const typed = completion?.rows.filter((row) => row.name === text.trim()) ?? [];
-    if (selected < 0 && typed.length > 1) {
-      message = "several containers have that name, pick a row";
-      return { kind: "render" };
-    }
-    const chosen = completion?.rows[selected] ?? typed[0];
-    const cookie_store_id = (chosen as Partial<{ cookie_store_id: string }> | undefined)?.cookie_store_id;
-    if (cookie_store_id === undefined) {
-      message = "pick a container";
-      return { kind: "render" };
-    }
-    const { highlighted_tab, selected: held_selection } = picking!;
-    // A selection that all closed leaves nothing to reopen: the highlighted tab was never the choice.
-    const highlighted_present = !held_selection && highlighted_tab !== undefined && (deps.tabs?.()?.some((tab) => tab.id === highlighted_tab) ?? true);
-    const tab_ids = selection.size > 0 ? [...selection] : highlighted_present ? [highlighted_tab] : [];
-    leave_container_prompt();
-    if (tab_ids.length === 0) message = "no tab to reopen";
-    return tab_ids.length === 0 ? { kind: "render" } : { kind: "tab_rows_action", action: "reopen", tab_ids, cookie_store_id };
+  // The tab ids go with the verb as `tabs`. A value the command still needs shows as the line's note.
+  const run_tab_act = (args: Record<string, unknown>, ids: readonly number[]): Effect => {
+    const invocation = { id: "tab.act", args: { ...args, tabs: ids.join(" ") } };
+    const problem = deps.precheck?.(invocation);
+    message = problem;
+    return problem === undefined ? { kind: "run_tab_act", invocation } : { kind: "render" };
   };
 
-  // Mute and pin: any tab off turns all on, else all off. Unload: the loaded tabs unload, or all load when none is loaded.
-  const act_on_rows = (action: unknown): Effect => {
+  // The line the picker stands for, read as a typed command. A row's insert brings its own quotes, and typed text gets them here.
+  // Two containers with one name give the first, which is the one `tab.act` finds by name, and the note says so.
+  const choose_value = (): Effect => {
+    const { args, ids, source } = picking!;
+    const value = text.trimStart().startsWith('"') ? text : `"${text}"`;
+    const parsed = deps.parse(picker_lead(picking!).slice(0, -1) + value);
+    if (parsed.kind !== "invocation") {
+      message = parsed.kind === "error" ? parsed.error : "pick a value";
+      return { kind: "render" };
+    }
+    const name = text.trim();
+    const repeated = source === "containers" && (completion?.rows.filter((row) => row.name === name).length ?? 0) > 1;
+    leave_picker();
+    const effect = run_tab_act({ ...args, ...parsed.invocation.args }, ids);
+    if (repeated && effect.kind !== "render") message = `several containers are named ${name}, used the first`;
+    return effect;
+  };
+
+  // Mute, pin and the other verbs run on the selected tabs, else the highlighted one, and a verb that asks for a value opens its picker first.
+  const act_on_rows = (args: Record<string, unknown> | undefined, prompt_param: string | undefined): Effect => {
     const tabs = acted_tabs();
     if (tabs.length === 0) {
       message = "select a tab row first";
       return { kind: "render" };
     }
-    if (action === "reopen") return open_container_prompt();
-    const ids = (chosen: readonly TabMarks[]) => chosen.map((tab) => tab.id);
-    const without = (flag: "muted" | "pinned") => tabs.some((tab) => !tab.flags.includes(flag));
-    if (action === "close") {
-      const closing = new Set(ids(tabs));
+    const ids = tabs.map((tab) => tab.id);
+    if (prompt_param !== undefined) return open_picker(args ?? {}, prompt_param, ids);
+    if (args?.action === "close") {
+      const closing = new Set(ids);
       const highlighted_tab = rows()[highlighted()]?.tab?.id;
       cursor_after_close = highlighted_tab !== undefined && closing.has(highlighted_tab) ? row_to_keep(closing) : undefined;
-      return { kind: "tab_rows_action", action, tab_ids: ids(tabs) };
     }
-    if (action === "mute") return { kind: "tab_rows_action", action: without("muted") ? "mute" : "unmute", tab_ids: ids(tabs) };
-    if (action === "pin") return { kind: "tab_rows_action", action: without("pinned") ? "pin" : "unpin", tab_ids: ids(tabs) };
-    // The active tab is the line's own and cannot unload, so it must not keep `u` from loading the others.
-    const loaded = tabs.filter((tab) => !tab.flags.includes("discarded") && tab.status !== "%");
-    return loaded.length > 0 ? { kind: "tab_rows_action", action: "unload", tab_ids: ids(loaded) } : { kind: "tab_rows_action", action: "load", tab_ids: ids(tabs) };
+    return run_tab_act(args ?? {}, ids);
   };
 
   // Rows move like Up and Down: they stop at the ends. The first and last row skip muted ones.
@@ -384,7 +389,7 @@ export function create_session(deps: SessionDeps) {
 
   const walk_history = (direction: unknown): Effect => {
     if (deps.search) return { kind: "render" };
-    // The container prompt has no history, so Up and Down with no row to step to must not replace the typed name.
+    // The picker has no history, so Up and Down with no row to step to must not replace the typed name.
     if (picking && rows().length === 0) return { kind: "render" };
     if (!fresh && rows().length > 0) return step_selection(direction);
     const next = direction === "next" ? cursor.next() : cursor.prev(text);
@@ -401,8 +406,8 @@ export function create_session(deps: SessionDeps) {
     get_text: () => text,
     get_caret: () => caret,
     get_message: () => message,
-    // The prompt text while the container prompt or list mode is open, else undefined and the page keeps its own.
-    get_prompt: (): string | undefined => (picking ? "container: " : list_mode ? "tab: " : undefined),
+    // The prompt text while a picker or list mode is open, else undefined and the page keeps its own.
+    get_prompt: (): string | undefined => (picking ? `${picking.param}: ` : list_mode ? "tab: " : undefined),
     // The keymap mode the next key reads: the tab list's letters in list mode, else the typing keys.
     get_mode: (): "cmdline" | typeof LIST_MODE => (in_list_mode() ? LIST_MODE : "cmdline"),
     in_list_mode,
@@ -455,7 +460,7 @@ export function create_session(deps: SessionDeps) {
         for (const id of selection) if (!ids.has(id)) selection.delete(id);
       }
       if (!completion) return;
-      if (picking) return rerank_container_rows();
+      if (picking) return rerank_picker_rows();
       if (accepted) return follow_accepted(accepted);
       if (selected < 0) {
         completion = complete(text, caret);
@@ -508,7 +513,7 @@ export function create_session(deps: SessionDeps) {
       refresh();
     },
     // `command_id` is a leaf of the `cmdline` keymap. Ids this piece does not own do nothing.
-    run: (command_id: string, args: Record<string, unknown> | undefined): Effect => {
+    run: (command_id: string, args: Record<string, unknown> | undefined, prompt?: { param: string }): Effect => {
       switch (command_id) {
         case "cmdline.submit":
           return submit(args?.where);
@@ -526,8 +531,8 @@ export function create_session(deps: SessionDeps) {
           return { kind: "render" };
         case "list.keys":
           return { kind: "keys" };
-        case "list.act":
-          return act_on_rows(args?.action);
+        case "tab.act":
+          return act_on_rows(args, prompt?.param);
         case "list.select":
           if (args?.action !== "clear") return toggle_selected();
           selection.clear();
@@ -543,7 +548,7 @@ export function create_session(deps: SessionDeps) {
           return { kind: "render" };
         case "mode.escape":
           if (picking) {
-            leave_container_prompt();
+            leave_picker();
             return { kind: "render" };
           }
           if (selection.size > 0 && (in_list_mode() || on_tab_list())) {

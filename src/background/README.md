@@ -102,7 +102,7 @@ The detail of the long entries moved to the "Background files" section of the `d
 - `text_origin.ts`: which page a text came from, by its sender. The stores that write to disk (`register_store.ts`, `cmdline_service.ts`, `macro_recorder.ts`) ask it.
 - `sessions_transfer.ts`: answers the page messages `export_sessions` and `import_sessions` from the session store.
 - `history_cache.ts`: the 20000 newest history rows, newest first, kept for history completion.
-- `complete_items.ts`: `complete_items` answers the command line page with the lists it asks for (bookmarks, windows, folders, sessions, registers, engines), and `tab_rows_action` its row keys.
+- `complete_items.ts`: `complete_items` answers the command line page with the lists it asks for (bookmarks, windows, folders, sessions, registers, engines).
 - `first_install.ts`: opens the help page at Quick Start when `runtime.onInstalled` gives reason `install`. Nothing else opens it.
 - `tab_discard.ts`: the one place that calls `tabs.discard`.
 - `workspaces.ts`: the pure side of workspaces: the name and number registry, the reconcile, switch, close, move and unload plans, and the reorder rule.

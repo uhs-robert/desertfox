@@ -7,7 +7,7 @@ import type { KeysPanel, KeysPanelDeps } from "../../src/cmdline/keys_panel_type
 import type { TreeBranch, TreeLeaf } from "../../src/shared/prefix_tree.ts";
 
 const leaf = (id: string, label?: string): TreeLeaf => ({ kind: "leaf", steps: [{ invocation: { id }, runs_in: "content", count_rule: "ignore" }], ...(label && { label }) });
-const KIND_TREE: TreeBranch = { kind: "branch", children: { x: leaf("list.act", "Close the tab"), j: leaf("list.move", "Next row"), g: { kind: "branch", label: "Go", children: { g: leaf("list.move", "First row") } } } };
+const KIND_TREE: TreeBranch = { kind: "branch", children: { x: leaf("tab.act", "Close the tab"), j: leaf("list.move", "Next row"), g: { kind: "branch", label: "Go", children: { g: leaf("list.move", "First row") } } } };
 const SHARED_TREE: TreeBranch = { kind: "branch", children: { j: KIND_TREE.children.j!, g: KIND_TREE.children.g! } };
 
 // Just enough DOM for the panel: elements that keep their children, and a host with a shadow root.

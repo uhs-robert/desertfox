@@ -35,7 +35,6 @@ export type ContentRequests = Checked<{
   close_panel_cmdline: Entry<content.ClosePanelCmdline, Void>;
   record_cmdline: Entry<content.RecordCmdline, Void>;
   complete_items: Entry<content.CompleteItems, content.CompleteItemsAnswer | undefined>;
-  tab_rows_action: Entry<content.TabRowsActionRequest, content.TabRowsActionAnswer | undefined>;
   open_help: Entry<content.OpenHelp, Void>;
   record_step: Entry<content.RecordStep, Void>;
   read_keymap: Entry<content.ReadKeymap, string | undefined>;

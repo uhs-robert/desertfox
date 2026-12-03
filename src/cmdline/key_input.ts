@@ -5,7 +5,7 @@ import type { Effect, Session } from "./session.ts";
 
 export type TokenMatcher = { feed: (mode: string, token: string) => MatchResult; reset: () => void };
 
-type Step = { id: string; args?: Record<string, unknown> };
+type Step = { id: string; args?: Record<string, unknown>; prompt?: { param: string } };
 
 export type KeyOutcome =
   | { kind: "effect"; effect: Effect }
@@ -30,7 +30,7 @@ export function run_token(matcher: TokenMatcher, session: Session, token: string
 export function run_steps(session: Session, steps: readonly Step[], waits?: Waits): KeyOutcome {
   for (const [index, step] of steps.entries()) {
     if (waits?.(step.id)) return { kind: "hold", steps: steps.slice(index) };
-    const effect = session.run(step.id, step.args);
+    const effect = session.run(step.id, step.args, step.prompt);
     if (effect.kind !== "render") return { kind: "effect", effect };
   }
   return { kind: "effect", effect: { kind: "render" } };

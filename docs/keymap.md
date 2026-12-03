@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 668 (normal 320, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 18, popup 9, devtools 18, hint 9, cmdline 13, list 17, list_tab 5, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
+bound: 688 (normal 320, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 18, popup 9, devtools 18, hint 9, cmdline 13, list 17, list_tab 25, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -659,11 +659,31 @@ List mode is the command line with its keys on the list rows: Tab starts it on t
 
 | Key | Command | Label |
 | --- | --- | --- |
-| `x` | `list.act close` | Close the tab |
-| `m` | `list.act mute` | Mute or unmute the tab |
-| `p` | `list.act pin` | Pin or unpin the tab |
-| `u` | `list.act unload` | Unload or load the tab |
-| `c` | `list.act reopen` | Reopen the tab in a container |
+| `d` | `tab.act --duplicate` | Duplicate the tabs |
+| `x` | `tab.act --close` | Close the tabs, at most 10 |
+| `X` | `tab.act --close --force` | Close the tabs, any number |
+| `ga` | `tab.act --group` (prompts) | Add the tabs to a group |
+| `gA` | `tab.act --group` | Put the tabs in a new group |
+| `gd` | `tab.act --ungroup` | Take the tabs out of their groups |
+| `gw` | `tab.act --group-workspace` (prompts) | Move the groups of the tabs to a workspace |
+| `yy` | `tab.act --copy --plain` | Copy the tabs as plain addresses |
+| `ym` | `tab.act --copy` | Copy the tabs as Markdown |
+| `yo` | `tab.act --copy --org` | Copy the tabs as an Org list |
+| `yt` | `tab.act --copy --title` | Copy the tabs as titles |
+| `p` | `tab.act --pin` | Toggle the pin of the tabs |
+| `m` | `tab.act --mute` | Toggle the mute of the tabs |
+| `r` | `tab.act --reload` | Reload the tabs |
+| `R` | `tab.act --reload --hard` | Reload the tabs, skipping the cache |
+| `u` | `tab.act --unload` | Unload the tabs |
+| `U` | `tab.act --load` | Load the tabs |
+| `wn` | `tab.act --workspace-new` (prompts) | New workspace with the tabs |
+| `wm` | `tab.act --workspace` (prompts) | Move the tabs to a workspace |
+| `Wa` | `tab.act --attach` (prompts) | Move the tabs to another window |
+| `WD` | `tab.act --detach` | Move the tabs to a new window |
+| `ba` | `tab.act --bookmark` | Bookmark the tabs |
+| `bA` | `tab.act --bookmark` (prompts) | Bookmark the tabs, pick the folder |
+| `bd` | `tab.act --unbookmark` | Remove the bookmarks of the tabs |
+| `c` | `tab.act --reopen` (prompts) | Reopen the tabs in a container |
 
 Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_tab mode.
 

@@ -37,7 +37,7 @@ function make() {
     get_config: () => Promise.resolve({ search_engines: {}, settings: {} }),
     media_discovery: { key_ran: async () => {} },
     macro_replay: { wait_unless_from: async () => {} },
-    cmdline: { target_of: async () => undefined, opened_on_addon_page: async () => false },
+    cmdline: { target_of: async () => undefined, opened_on_addon_page: async () => false, is_opener: async () => false },
     cmdline_panel: panel,
     router: { run: async (request: Record<string, unknown>) => (requests.push(request), { ok: true }) },
     router_deps: {},

@@ -54,7 +54,6 @@ export const SURFACE_ROUTES = {
   close_panel_cmdline: "refuse",
   record_cmdline: "refuse",
   complete_items: "refuse",
-  tab_rows_action: "refuse",
   open_help: "silent",
   record_step: "silent",
   read_keymap: "refuse",

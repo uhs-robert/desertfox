@@ -297,7 +297,7 @@ test("the open reply carries the resolved tree of each list mode: the tab letter
   const { compiled } = compile_config({ config: empty_config(), default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: { search_engines: ["site"], containers: [] } });
   const tree = line_list_modes(compiled).list_tab!;
   const ids = (token: string) => (tree.children[token] as { steps: { invocation: { id: string } }[] } | undefined)?.steps.map((step) => step.invocation.id);
-  assert.deepEqual(["x", "m", "p", "u", "c"].map(ids), [["list.act"], ["list.act"], ["list.act"], ["list.act"], ["list.act"]]);
+  assert.deepEqual(["x", "m", "p", "u", "c"].map(ids), [["tab.act"], ["tab.act"], ["tab.act"], ["tab.act"], ["tab.act"]]);
   assert.deepEqual(["j", "k", "<Space>", "i", "/", "q", "<Escape>", "<Enter>", "<Tab>"].map(ids), [["list.move"], ["list.move"], ["list.select"], ["list.leave"], ["list.leave"], ["list.leave"], ["mode.escape"], ["cmdline.submit"], ["cmdline.next_completion"]]);
   assert.equal(tree.children["g"]?.kind, "branch");
   const shared = line_list_modes(compiled).list!;
@@ -308,13 +308,13 @@ test("the open reply carries the resolved tree of each list mode: the tab letter
 });
 
 test("a user binding in [list] reaches the list_tab tree of the open reply, and an unbind in [list_tab] drops the key", () => {
-  const config = { ...empty_config(), keymap: { list: { z: { id: "list.move", args: { to: "last" } } }, list_tab: { x: null, s: { id: "list.act", args: { action: "pin" } } } } as never };
+  const config = { ...empty_config(), keymap: { list: { z: { id: "list.move", args: { to: "last" } } }, list_tab: { x: null, s: { id: "tab.act", args: { action: "pin" } } } } as never };
   const { compiled, warnings } = compile_config({ config, default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: { search_engines: ["site"], containers: [] } });
   assert.deepEqual(warnings, []);
   const tree = line_list_modes(compiled).list_tab!;
   const ids = (token: string) => (tree.children[token] as { steps: { invocation: { id: string } }[] } | undefined)?.steps.map((step) => step.invocation.id);
   assert.deepEqual(ids("z"), ["list.move"], "a [list] key arrives in the child tree");
-  assert.deepEqual(ids("s"), ["list.act"], "a [list_tab] key arrives");
+  assert.deepEqual(ids("s"), ["tab.act"], "a [list_tab] key arrives");
   assert.equal(tree.children["x"], undefined, "[list_tab] x = \"\" drops the key");
   assert.deepEqual(ids("j"), ["list.move"], "the other defaults stay");
 });

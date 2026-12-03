@@ -474,4 +474,31 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     });
     await settle_focus();
   });
+
+  await run_case("list mode: ga opens the group picker inside the line, and Enter groups the highlighted tab and stays in list mode", async () => {
+    await settle_focus();
+    await open_page("page", "p58_ga", { new_tab: true });
+    const read_tab = () => in_background(`browser.tabs.query({}).then(async (tabs) => {
+      const found = tabs.find((tab) => tab.url.includes("p58_ga"));
+      const group = found && found.groupId !== -1 ? await browser.tabGroups.get(found.groupId) : undefined;
+      return { id: found.id, group: found.groupId, title: group?.title ?? null };
+    })`);
+    const tab_id = (await read_tab()).id;
+    await settle_focus();
+    await press_keys(":");
+    await wait_cmdline((line) => line.ready, "the line");
+    await type_in_line("tab p58_ga", { until: (line) => line.row_texts.some((row) => row.includes("p58_ga")) });
+    await press_keys("-k", "Tab");
+    await wait_cmdline((line) => line.prompt === "tab: " && line.selected !== null, "list mode on the p58_ga row");
+    await press_keys("ga");
+    await wait_cmdline((line) => line.prompt === "group: ", "ga to open the group picker in the line");
+    await type_in_line("p58_picked");
+    await press_keys("-k", "Return");
+    await poll_until("Enter to put the tab in the group", async () => (await read_tab()).title === "p58_picked");
+    await wait_cmdline((line) => line.open && line.prompt === "tab: ", "the line to stay open in list mode");
+    await press_keys("-k", "Escape");
+    await wait_cmdline((line) => line.prompt !== "tab: ", "Escape to leave list mode");
+    await close_cmdline();
+    await in_background(`browser.tabs.remove(${tab_id}).catch(() => {})`);
+  });
 }

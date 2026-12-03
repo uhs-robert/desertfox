@@ -136,6 +136,7 @@ export const content_handlers = (deps: ContentDeps) => {
         if (sender.tab?.id !== undefined && sender.frameId !== undefined && !in_surface) void media_discovery.key_ran(sender.tab.id, sender.frameId, request.mode).catch(warn_and_go("media_discovery.key_ran"));
         const answer = get_config().then(async (config) => {
           const asker = from_line ? await asker_of(sender) : undefined;
+          const from_open_line = asker !== undefined && (await cmdline.is_opener(asker.tab_id, asker.frame_id));
           // Read before the panel's record goes. The sender is the browser's word, so a page that leaves `from_line` out still counts.
           const from_addon = await line_is_from_addon(sender, asker);
           // The panel's line has no tab, and runs its command from the tab it was opened over.
@@ -160,7 +161,7 @@ export const content_handlers = (deps: ContentDeps) => {
             mode: request.mode,
             may_prompt: true,
             ...(request.repeat === true && { repeat: true as const }),
-            ...(in_surface || (request.from_hints === true && request.invocations.length === 1 && request.invocations[0]?.id === "open.url") ? { skip_repeat: true } : {}),
+            ...(in_surface || request.skip_repeat === true || (request.from_hints === true && request.invocations.length === 1 && request.invocations[0]?.id === "open.url") ? { skip_repeat: true } : {}),
             ...(tab_id === undefined ? {} : { sender_tab_id: tab_id }),
             ...(in_surface && sender.tab && { is_private: sender.tab.incognito, ...(sender.tab.windowId !== undefined && { window_id: sender.tab.windowId }) }),
             ...(surface_kind && { surface_kind }),
@@ -169,6 +170,7 @@ export const content_handlers = (deps: ContentDeps) => {
             ...(!deps.is_own_page(sender) && !from_recorded_panel && { from_page: true }),
             ...(from_addon && { from_addon }),
             ...(from_line && { from_line: true as const }),
+            ...(from_open_line && { from_open_line: true as const }),
             ...(from_recorded_panel && { from_panel: true as const }),
           });
         });
@@ -263,7 +265,6 @@ export const content_handlers = (deps: ContentDeps) => {
       },
     },
     complete_items: { from: "any", run: async (request, sender) => complete_items.answer(request.kind, await asker_of(sender)) },
-    tab_rows_action: { from: "any", run: async (request, sender) => complete_items.tab_rows_action(request.action, request.tab_ids, await asker_of(sender), request.cookie_store_id) },
     open_help: {
       from: "any",
       run: async (request, sender) => {

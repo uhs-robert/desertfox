@@ -63,9 +63,9 @@ function fake_element() {
 // Just enough DOM for the command line page. `head` records what is appended, `parent` what is posted to the web page.
 type StorageListener = (changes: Record<string, { newValue?: unknown }>, area: string) => void;
 // `keys_chunk`: whether the keys panel script loads (the default) or fails. `keys_opens_on_prefix`: whether the stand-in panel shows for a held prefix at once, as the real one does after its delay.
-type PageSetup = { keys_chunk?: "loads" | "fails" | "fails_once"; keys_opens_on_prefix?: boolean; keymap?: unknown; with_tab_command?: boolean; without_prompt?: boolean; prompt?: string; widgets?: string[]; extra_commands?: unknown[]; list_modes?: unknown };
+type PageSetup = { keys_chunk?: "loads" | "fails" | "fails_once"; keys_opens_on_prefix?: boolean; keymap?: unknown; with_tab_command?: boolean; without_prompt?: boolean; prompt?: string; widgets?: string[]; extra_commands?: unknown[]; list_modes?: unknown; run_answer?: (message: unknown) => Promise<unknown> };
 
-async function load_page(t: TestContext, tag: string, { keys_chunk = "loads", keys_opens_on_prefix = true, keymap = KEYMAP, with_tab_command = false, without_prompt = false, prompt: configured, widgets, extra_commands = [], list_modes }: PageSetup = {}) {
+async function load_page(t: TestContext, tag: string, { keys_chunk = "loads", keys_opens_on_prefix = true, keymap = KEYMAP, with_tab_command = false, without_prompt = false, prompt: configured, widgets, extra_commands = [], list_modes, run_answer }: PageSetup = {}) {
   // The classes on the body, as `toggle` left them.
   const body_classes = new Set<string>();
   const window_listeners: ((event: unknown) => void)[] = [];
@@ -95,7 +95,7 @@ async function load_page(t: TestContext, tag: string, { keys_chunk = "loads", ke
   const storage_listeners: StorageListener[] = [];
   // Every message the page sends to the background, in order.
   const to_background: string[] = [];
-  const sent: { type: string; command_id?: string }[] = [];
+  const sent: { type: string; command_id?: string; [field: string]: unknown }[] = [];
   // The `complete_items` asks that wait for the test to answer them.
   const item_asks: ((items: unknown[]) => void)[] = [];
   // The tab model ports the page opened. `deliver` plays a message from the background.
@@ -176,6 +176,7 @@ async function load_page(t: TestContext, tag: string, { keys_chunk = "loads", ke
         sendMessage: async (message: { type: string; ticket?: string }) => {
           to_background.push(message.type);
           sent.push(message);
+          if (message.type === "run" && run_answer) return run_answer(message);
           if (message.type === "complete_items") return new Promise((resolve) => void item_asks.push((items) => resolve({ items })));
           if (message.type === "open_cmdline" && message.ticket === TICKET && (with_tab_command || extra_commands.length > 0)) return { ...opened_answer, commands: [...OPENED.commands, ...(with_tab_command ? [TAB_COMMAND] : []), ...extra_commands] };
           return message.type === "open_cmdline" && message.ticket === TICKET ? opened_answer : undefined;
@@ -787,7 +788,7 @@ test("the rank port closes with the line, and a port the background closes leave
 
 test("Tab starts list mode on tab rows: the cue shows, letters act or do nothing and never type, and i types again", async (t) => {
   const key = (id: string, args?: Record<string, unknown>) => ({ kind: "leaf", steps: [{ invocation: { id, ...(args && { args }) }, runs_in: "content", count_rule: "ignore" }] });
-  const list_tab = { kind: "branch", children: { j: key("list.move", { to: "next" }), x: key("list.act", { action: "close" }), i: key("list.leave", { to: "type" }), "<Escape>": key("mode.escape") } };
+  const list_tab = { kind: "branch", children: { j: key("list.move", { to: "next" }), x: key("tab.act", { action: "close", force: false }), i: key("list.leave", { to: "type" }), "<Escape>": key("mode.escape") } };
   const cmdline = (KEYMAP.modes.cmdline as { children: Record<string, unknown> }).children;
   const keymap = { ...KEYMAP, modes: { ...KEYMAP.modes, cmdline: { kind: "branch", children: { ...cmdline, "<Tab>": key("cmdline.next_completion", { into_list: true }) } }, list_tab: { kind: "branch", children: { x: list_tab.children.x } } } };
   const { body_classes, list, note, prompt, input, sent, model_ports, post_start, press } = await load_page(t, "list_mode", { with_tab_command: true, keymap, list_modes: { list_tab } });
@@ -812,7 +813,44 @@ test("Tab starts list mode on tab rows: the cue shows, letters act or do nothing
   assert.equal(body_classes.has("desertfox-cmdline-list"), false);
   assert.equal(prompt.textContent, ">> ");
   assert.equal(press("q"), false, "typing again: the browser types the letter");
+  assert.equal(sent.some((message) => message.type === "run"), false);
+});
+
+// What a tab verb in the line sends: `tab.act` through the router, with the ids the key press fixed, and neither `.` nor a macro may keep it.
+const RUN_CLOSE = { type: "run", invocations: [{ id: "tab.act", args: { action: "close", force: false, tabs: "1" } }], mode: "normal", from_line: true, skip_repeat: true };
+
+test("a tab verb in list mode sends one run message that skips repeat, and the line stays open in list mode", async (t) => {
+  const { press, sent, body_classes } = await keys_line(t, "verb_run", { run_answer: async () => ({ ok: true }) });
+  assert.equal(press("x"), true);
+  await until(() => sent.some((message) => message.type === "run"));
+  assert.deepEqual(sent.filter((message) => message.type === "run"), [RUN_CLOSE]);
+  assert.equal(body_classes.has("desertfox-cmdline-list"), true);
   assert.equal(sent.some((message) => message.type === "tab_rows_action"), false);
+});
+
+test("a refusal of the run shows as the line's note, and an ok answer leaves the note alone", async (t) => {
+  const refusing = await keys_line(t, "verb_refused", { run_answer: async () => ({ ok: false, refusal: { id: "tab.act", message: "Refused to close 11 tabs" } }) });
+  refusing.press("x");
+  await until(() => refusing.note.textContent === "Refused to close 11 tabs");
+  const ok = await keys_line(t, "verb_ok", { run_answer: async () => ({ ok: true }) });
+  const before = ok.note.textContent;
+  ok.press("x");
+  await until(() => ok.sent.some((message) => message.type === "run"));
+  await settle();
+  assert.equal(ok.note.textContent, before);
+});
+
+test("an answer that arrives after the line ended is dropped", async (t) => {
+  let answer: (value: unknown) => void = () => {};
+  const { press, sent, note, to_parent } = await keys_line(t, "verb_late", { run_answer: () => new Promise((resolve) => void (answer = resolve)) });
+  press("x");
+  await until(() => sent.some((message) => message.type === "run"));
+  press("q");
+  await until(() => to_parent.some((message) => JSON.stringify(message).includes("close")));
+  const before = note.textContent;
+  answer({ ok: false, refusal: { id: "tab.act", message: "too late" } });
+  await settle();
+  assert.equal(note.textContent, before);
 });
 
 // A line in list mode over two tab rows, with `?` bound and `g` a prefix of `gg`. `keys_key` is the key bound to `list.keys`.
@@ -822,7 +860,7 @@ async function keys_line(t: TestContext, tag: string, { keys_key = "?", delay_ms
     kind: "branch",
     children: {
       j: key("list.move", { to: "next" }),
-      x: key("list.act", { action: "close" }),
+      x: key("tab.act", { action: "close", force: false }),
       i: key("list.leave", { to: "type" }),
       q: key("list.leave", { to: "close" }),
       "<Space>": key("list.select", { action: "toggle" }),

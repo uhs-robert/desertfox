@@ -8,7 +8,7 @@ import { COMPILED_KEYMAP_STORAGE_KEY, token_label } from "../shared/prefix_tree.
 import type { CompiledKeymap, TreeBranch, TreeLeaf, TreeNode } from "../shared/prefix_tree.ts";
 import { check_args_shape } from "../shared/registry/check_shape.ts";
 import { parse_command_line } from "../shared/registry/command_line.ts";
-import type { CmdlineOpened, PanelCmdlineOpened, CompleteItemsAnswer, ContentToBackground, HeadingItem, TabRowsActionAnswer, TabModelMessage, TabModelRequest } from "../shared/messages/index.ts";
+import type { CmdlineOpened, PanelCmdlineOpened, CompleteItemsAnswer, ContentToBackground, HeadingItem, RunResponse, TabModelMessage, TabModelRequest } from "../shared/messages/index.ts";
 import { cleaned_find_text, find_direction_of, STRIP_FIND_MODE, SURFACE_LINE_PORT_NAME } from "../shared/find_line.ts";
 import type { StripFindStep } from "../shared/find_line.ts";
 import { TAB_MODEL_PORT_NAME } from "../shared/tab_model_port.ts";
@@ -345,14 +345,18 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     end_line({ kind: "close" });
   };
 
-  // The rows change only when the model's patch arrives, so the answer carries just the refusal.
-  const run_tab_rows_action = (effect: Extract<Effect, { kind: "tab_rows_action" }>) => {
-    void ask_background<TabRowsActionAnswer | undefined>({ type: "tab_rows_action", action: effect.action, tab_ids: effect.tab_ids, ...(effect.cookie_store_id === undefined ? {} : { cookie_store_id: effect.cookie_store_id }) })
-      .then(
-        (answer) => session.set_message(answer ? answer.refusal : "could not change the tabs"),
-        () => session.set_message("could not change the tabs"),
-      )
-      .finally(render);
+  // The line stays open, and the rows change only when the model's patch arrives. `skip_repeat` keeps `.` and a macro from replaying ids the user no longer sees.
+  // The answer of a line that ended meanwhile is dropped: there is no note to show it in.
+  const run_tab_act = (effect: Extract<Effect, { kind: "run_tab_act" }>) => {
+    const settled = (note: string | undefined) => {
+      if (late_keys) return;
+      if (note !== undefined) session.set_message(note);
+      render();
+    };
+    void ask_background<RunResponse | undefined>({ type: "run", invocations: [effect.invocation], mode: "normal", from_line: true, skip_repeat: true }).then(
+      (answer) => settled(answer === undefined || answer.ok ? undefined : answer.refusal.message),
+      () => settled("could not change the tabs"),
+    );
   };
 
   const carry_out = (effect: Effect) => {
@@ -362,7 +366,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     }
     else if (effect.kind === "find_commit") end_line({ kind: "find_commit" });
     else if (effect.kind === "help") show_help(effect.command_id);
-    else if (effect.kind === "tab_rows_action") run_tab_rows_action(effect);
+    else if (effect.kind === "run_tab_act") run_tab_act(effect);
     // No render: the rows stay as they are while the panel opens. The key that completed the binding, whatever its alias or length, closes an open panel.
     else if (effect.kind === "keys") keys.is_open_() ? keys.close_() : keys.show_all_();
     else if (effect.kind === "submit") {

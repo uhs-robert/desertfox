@@ -28,7 +28,7 @@ function make() {
     get_config: () => Promise.resolve({ search_engines: {}, settings: {} }),
     media_discovery: { key_ran: async () => {} },
     macro_replay: { wait_unless_from: async () => {} },
-    cmdline: { target_of: async () => undefined, opened_on_addon_page: async () => false },
+    cmdline: { target_of: async () => undefined, opened_on_addon_page: async () => false, is_opener: async () => false },
     cmdline_panel: { asker_of: async (sender: Sender) => (sender === panel_page ? { tab_id: 4, frame_id: -1, window_id: 1, incognito: false } : undefined), closed: async () => {} },
     router: create_router(router_deps),
     router_deps: {},
