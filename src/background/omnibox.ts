@@ -15,6 +15,8 @@ import { create_word_lookup } from "../shared/completion/word_lookup.ts";
 import type { CommandMeta } from "../shared/command.ts";
 import type { CompiledKeymap } from "../shared/prefix_tree.ts";
 import type { SearchEngine } from "../shared/config.ts";
+import type { SettingSource } from "../shared/completion/sources.ts";
+import * as setting_completion from "../shared/setting_completion.ts";
 import { engine_items } from "./complete_items.ts";
 import type { TextOrigin } from "./text_origin.ts";
 
@@ -58,6 +60,9 @@ export function engines_only_live(engines: Record<string, SearchEngine>) {
 }
 
 // The completer and keys column over what the background loaded.
+// The background carries the setting rows already, so its completer never waits for them.
+const loaded_settings: SettingSource = () => ({ ready: true, api: setting_completion });
+
 export type CompleterInput = {
   commands: readonly CommandMeta[];
   command_aliases: Readonly<Record<string, string>>;
@@ -67,7 +72,7 @@ export type CompleterInput = {
 };
 export function build_completer(input: CompleterInput) {
   const lookup = create_word_lookup(input.commands, input.command_aliases);
-  return { complete: create_completer(lookup, input.commands, input.command_aliases, input.sources, "normal", engines_only_live(input.search_engines)), keys: key_labels(input.keymap, input.commands, "normal") };
+  return { complete: create_completer(lookup, input.commands, input.command_aliases, input.sources, "normal", engines_only_live(input.search_engines), [], undefined, [], undefined, loaded_settings), keys: key_labels(input.keymap, input.commands, "normal") };
 }
 
 export function create_omnibox(deps: OmniboxDeps) {

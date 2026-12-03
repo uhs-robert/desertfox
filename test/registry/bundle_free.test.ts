@@ -12,6 +12,7 @@ const ENTRIES_WITHOUT_REGISTRY = {
   ui: "src/content/ui/main.ts",
   cmdline_page: "src/cmdline/page.ts",
   cmdline_keys: "src/cmdline/keys_panel.ts",
+  cmdline_settings: "src/cmdline/setting_completion_chunk.ts",
   find_worker: "src/background/find_worker.ts",
   help: "src/help/main.ts",
   newtab: "src/newtab/main.ts",

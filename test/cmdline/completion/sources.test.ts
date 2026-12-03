@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { SettingSource } from "../../../src/shared/completion/sources.ts";
+import * as setting_completion from "../../../src/shared/setting_completion.ts";
 import { create_completer } from "../../../src/shared/completion/sources.ts";
 import { create_word_lookup } from "../../../src/shared/completion/word_lookup.ts";
 import type { CommandMeta } from "../../../src/shared/command.ts";
@@ -8,6 +10,7 @@ import { COMMAND_ALIASES, COMMANDS, SOURCES, lookup } from "./fixtures.ts";
 const SET: CommandMeta = { id: "settings.set", name: "set", label: "Set a setting", intent: "Change a setting.", params: [{ name: "name", type: "string", strict: true, values: ["which_key_border", "newtab_date"] }, { name: "value", type: "string", rest: true, main: true, optional: true, value_of: "name" }] };
 const UNSET: CommandMeta = { id: "settings.unset", name: "unset", label: "Unset a setting", intent: "Drop a change.", params: [{ name: "name", type: "string", main: true, strict: true, values: ["all", "which_key_border"] }] };
 
+const loaded: SettingSource = () => ({ ready: true, api: setting_completion });
 const complete = create_completer(lookup, COMMANDS, COMMAND_ALIASES, SOURCES);
 const names = (text: string) => complete(text, text.length).rows.map((row) => row.name);
 
@@ -99,6 +102,13 @@ test("set offers the setting names, then the values the setting lists", () => {
     [...COMMANDS, SET, UNSET],
     {},
     SOURCES,
+    "normal",
+    undefined,
+    [],
+    undefined,
+    [],
+    undefined,
+    loaded,
   );
   const rows = (text: string) => complete_set(text, text.length).rows.map((row) => row.name);
   assert.ok(rows("set ").includes("which_key_border"));
@@ -116,7 +126,7 @@ test("set offers the setting names, then the values the setting lists", () => {
   assert.deepEqual(rows("set open_completion \"history bookmarks\" "), []);
   assert.ok(rows("set theme ").includes("oasis_moonlight"));
   assert.ok(!rows("set ").includes("search_prefixes"));
-  const with_themes = create_completer(create_word_lookup([...COMMANDS, SET, UNSET], {}), [...COMMANDS, SET, UNSET], {}, SOURCES, "normal", undefined, ["my_dusk"]);
+  const with_themes = create_completer(create_word_lookup([...COMMANDS, SET, UNSET], {}), [...COMMANDS, SET, UNSET], {}, SOURCES, "normal", undefined, ["my_dusk"], undefined, [], undefined, loaded);
   const theme_rows = with_themes("set theme ", 10).rows.map((row) => row.name);
   assert.ok(theme_rows.includes("my_dusk"), "an imported or file theme is offered");
   assert.ok(theme_rows.includes("oasis_moonlight"), "the built-in names stay");
@@ -126,14 +136,14 @@ test("set offers the setting names, then the values the setting lists", () => {
 });
 
 test("set font_family and font_family_mono offer the installed fonts, quoted when they hold a space", () => {
-  const with_fonts = create_completer(create_word_lookup([...COMMANDS, SET, UNSET], {}), [...COMMANDS, SET, UNSET], {}, SOURCES, "normal", undefined, [], undefined, ["Fira Code", "Hack"]);
+  const with_fonts = create_completer(create_word_lookup([...COMMANDS, SET, UNSET], {}), [...COMMANDS, SET, UNSET], {}, SOURCES, "normal", undefined, [], undefined, ["Fira Code", "Hack"], undefined, loaded);
   const names = (text: string) => with_fonts(text, text.length).rows.map((row) => row.name);
   assert.deepEqual(names("set font_family "), ["Fira Code", "Hack"]);
   assert.deepEqual(names("set font_family_mono ha"), ["Hack"]);
   assert.equal(with_fonts("set font_family fi", 18).rows[0]?.insert, '"Fira Code" ');
   assert.deepEqual(names("set font_scale "), []);
   assert.deepEqual(names("set theme ").includes("Hack"), false);
-  const without = create_completer(create_word_lookup([...COMMANDS, SET, UNSET], {}), [...COMMANDS, SET, UNSET], {}, SOURCES);
+  const without = create_completer(create_word_lookup([...COMMANDS, SET, UNSET], {}), [...COMMANDS, SET, UNSET], {}, SOURCES, "normal", undefined, [], undefined, [], undefined, loaded);
   assert.deepEqual(without("set font_family ", 16).rows, []);
 });
 
@@ -158,6 +168,11 @@ const whole_text = create_completer(
   SOURCES,
   "normal",
   { read: (kind) => ({ loading: false, items: (LIVE_ITEMS[kind as keyof typeof LIVE_ITEMS] ?? []) as never }) },
+  [],
+  undefined,
+  [],
+  undefined,
+  loaded,
 );
 const picks = (text: string) => whole_text(text, text.length).rows.map((row) => row.insert);
 
@@ -247,4 +262,19 @@ test("a flag value row of the current container is a current row, matched by nam
   assert.deepEqual(marked("search -c=", 10).rows.map((row) => [row.name, row.current === true]), [["Work", false], ["Home", true]]);
   assert.equal(marked("mode ", 5).rows.some((row) => row.current), false);
   assert.equal(complete("search -c=", 10).rows.some((row) => row.current), false);
+});
+
+test("a setting completion whose rows are not in yet is loading, and one whose load failed lists nothing", () => {
+  const lookup_set = create_word_lookup([...COMMANDS, SET, UNSET], {});
+  const waiting = (failed: boolean) => create_completer(lookup_set, [...COMMANDS, SET, UNSET], {}, SOURCES, "normal", undefined, [], undefined, [], undefined, () => ({ ready: false, failed }));
+  assert.deepEqual([waiting(false)("set ", 4).loading, waiting(false)("set ", 4).rows], [true, []]);
+  const failed = waiting(true)("set ", 4);
+  assert.deepEqual([failed.loading, failed.rows], [undefined, []]);
+});
+
+test("a command that takes no setting never asks for the rows", () => {
+  let asked = 0;
+  const counting = create_completer(lookup, COMMANDS, COMMAND_ALIASES, SOURCES, "normal", undefined, [], undefined, [], undefined, () => (asked++, { ready: false, failed: false }));
+  counting("tab.close ", 10);
+  assert.equal(asked, 0);
 });
