@@ -145,3 +145,14 @@ define("list.leave", {
   modes: ["list", "list_tab"],
   bundle: "cmdline",
 });
+
+define("list.keys", {
+  completion: "hidden",
+  label: "Show the list keys",
+  intent: "Show the keys of list mode in a panel above the rows. The key or Escape closes it.",
+  bridge: false,
+  runs_in: "content",
+  repeatable: false,
+  modes: ["list", "list_tab"],
+  bundle: "cmdline",
+});

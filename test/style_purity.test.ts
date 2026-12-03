@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 // DesertBird vendors these files, so they may import nothing from the browser, the DOM or the extension.
-const SHARED_STYLE_FILES = ["src/cmdline/style.ts", "src/content/whichkey/style.ts", "src/content/whichkey/layout.ts"];
+const SHARED_STYLE_FILES = ["src/cmdline/style.ts", "src/shared/whichkey/style.ts", "src/shared/whichkey/layout.ts"];
 
 for (const file of SHARED_STYLE_FILES) {
   test(`${file} has no imports and no browser or DOM use`, () => {
@@ -19,7 +19,7 @@ test("the command line page keeps its sheet marker for the build", () => {
 });
 
 // browser_module/sources/whichkey.js bundles these into chrome code, which has no page, no `browser` and another document.
-for (const file of ["src/content/whichkey/render.ts", "src/content/whichkey/timer.ts"]) {
+for (const file of ["src/shared/whichkey/render.ts", "src/shared/whichkey/timer.ts"]) {
   test(`${file} reads no page or extension global`, () => {
     const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
     assert.doesNotMatch(source, /\b(document|window|browser|chrome|globalThis|location)\./);

@@ -46,6 +46,7 @@ function fake_element() {
     children: [] as unknown[],
     dataset: {} as Record<string, string>,
     style: { setProperty: () => {} },
+    remove: () => {},
     append: (...nodes: unknown[]) => void element.children.push(...nodes),
     replaceChildren: (...nodes: unknown[]) => void (element.children = nodes),
     listeners: {} as Record<string, (event: unknown) => void>,
@@ -56,9 +57,10 @@ function fake_element() {
 
 // Just enough DOM for the command line page. `head` records what is appended, `parent` what is posted to the web page.
 type StorageListener = (changes: Record<string, { newValue?: unknown }>, area: string) => void;
-type PageSetup = { keymap?: unknown; with_tab_command?: boolean; without_prompt?: boolean; prompt?: string; widgets?: string[]; extra_commands?: unknown[]; list_modes?: unknown };
+// `keys_chunk`: whether the keys panel script loads (the default) or fails. `keys_opens_on_prefix`: whether the stand-in panel shows for a held prefix at once, as the real one does after its delay.
+type PageSetup = { keys_chunk?: "loads" | "fails"; keys_opens_on_prefix?: boolean; keymap?: unknown; with_tab_command?: boolean; without_prompt?: boolean; prompt?: string; widgets?: string[]; extra_commands?: unknown[]; list_modes?: unknown };
 
-async function load_page(t: TestContext, tag: string, { keymap = KEYMAP, with_tab_command = false, without_prompt = false, prompt: configured, widgets, extra_commands = [], list_modes }: PageSetup = {}) {
+async function load_page(t: TestContext, tag: string, { keys_chunk = "loads", keys_opens_on_prefix = true, keymap = KEYMAP, with_tab_command = false, without_prompt = false, prompt: configured, widgets, extra_commands = [], list_modes }: PageSetup = {}) {
   // The classes on the body, as `toggle` left them.
   const body_classes = new Set<string>();
   const window_listeners: ((event: unknown) => void)[] = [];
@@ -69,6 +71,22 @@ async function load_page(t: TestContext, tag: string, { keymap = KEYMAP, with_ta
   const to_parent: unknown[] = [];
   const opened_answer = { ...(without_prompt ? { ...OPENED, prompt: undefined } : { ...OPENED, ...(configured !== undefined && { prompt: configured }) }), ...(widgets && { statusbar_widgets: widgets }), ...(list_modes !== undefined && { list_modes }) };
   const head: { textContent: string }[] = [];
+  // The script tags the page added, and what it asked of the keys panel, in order. `keys_shown` is what the stand-in says is shown.
+  const script_tags: string[] = [];
+  const keys_log: string[] = [];
+  let keys_shown: "all" | "prefix" | undefined;
+  const stand_in_panel = () => ({
+    show_all_: () => void (keys_log.push("all"), (keys_shown = "all")),
+    follow_prefix_: (typed: string[] | undefined) => {
+      keys_log.push(`prefix:${typed?.join("") ?? "-"}`);
+      // The full panel stays while a prefix passes, as in the real panel.
+      if (typed && keys_opens_on_prefix && keys_shown !== "all") keys_shown = "prefix";
+      else if (!typed && keys_shown === "prefix") keys_shown = undefined;
+    },
+    close_: () => void (keys_log.push("close"), (keys_shown = undefined)),
+    is_open_: () => keys_shown === "all",
+    is_shown_: () => keys_shown !== undefined,
+  });
   const storage_listeners: StorageListener[] = [];
   // Every message the page sends to the background, in order.
   const to_background: string[] = [];
@@ -120,7 +138,15 @@ async function load_page(t: TestContext, tag: string, { keymap = KEYMAP, with_ta
       body: { classList: { toggle: (name: string, on: boolean) => void (on ? body_classes.add(name) : body_classes.delete(name)) } },
       hasFocus: () => has_focus,
       documentElement: { style: { visibility: "" } },
-      head: { append: (element: { textContent: string }) => void head.push(element) },
+      head: {
+        append: (element: { textContent: string; src?: string; onload?: () => void; onerror?: () => void }) => {
+          if (element.src === undefined) return void head.push(element);
+          script_tags.push(element.src);
+          if (keys_chunk === "fails") return void queueMicrotask(() => element.onerror?.());
+          (globalThis as Record<string, unknown>).desertfox_cmdline_keys = stand_in_panel;
+          queueMicrotask(() => element.onload?.());
+        },
+      },
       createElement: fake_element,
     },
     browser: {
@@ -161,6 +187,7 @@ async function load_page(t: TestContext, tag: string, { keymap = KEYMAP, with_ta
 
   const ports: MessagePort[] = [];
   t.after(() => ports.forEach((port) => port.close()));
+  t.after(() => void delete (globalThis as Record<string, unknown>).desertfox_cmdline_keys);
   // Posts a start the way the host does, or the way a page script can, and returns the end the sender keeps.
   const post_start = (ticket: string | undefined, text: string, tokens: string[] = [], extra: Record<string, unknown> = {}) => {
     const channel = new MessageChannel();
@@ -185,7 +212,7 @@ async function load_page(t: TestContext, tag: string, { keymap = KEYMAP, with_ta
     has_focus = focused;
     if (!focused) other_window_listeners.blur?.();
   };
-  return { body_classes, set_focus, input, list, panel, note, prompt, status, to_parent, to_background, sent, item_asks, model_ports, head, storage_listeners, post_start, press_enter, press };
+  return { body_classes, set_focus, input, list, panel, note, prompt, status, to_parent, to_background, sent, item_asks, model_ports, head, storage_listeners, post_start, press_enter, press, script_tags, keys_log, keys_is_open: () => keys_shown !== undefined };
 }
 
 // Port messages arrive on a later turn, and later still on a busy machine.
@@ -782,4 +809,201 @@ test("Tab starts list mode on tab rows: the cue shows, letters act or do nothing
   assert.equal(prompt.textContent, ">> ");
   assert.equal(press("q"), false, "typing again: the browser types the letter");
   assert.equal(sent.some((message) => message.type === "tab_rows_action"), false);
+});
+
+// A line in list mode over two tab rows, with `?` bound and `g` a prefix of `gg`. `keys_key` is the key bound to `list.keys`.
+async function keys_line(t: TestContext, tag: string, { keys_key = "?", delay_ms, extra_keys = {}, extra_g = {}, ...setup }: PageSetup & { keys_key?: string | null; delay_ms?: number; extra_keys?: Record<string, unknown>; extra_g?: Record<string, unknown> } = {}) {
+  const key = (id: string, args?: Record<string, unknown>) => ({ kind: "leaf", steps: [{ invocation: { id, ...(args && { args }) }, runs_in: "content", count_rule: "ignore" }] });
+  const list_tab = {
+    kind: "branch",
+    children: {
+      j: key("list.move", { to: "next" }),
+      x: key("list.act", { action: "close" }),
+      i: key("list.leave", { to: "type" }),
+      q: key("list.leave", { to: "close" }),
+      "<Space>": key("list.select", { action: "toggle" }),
+      "<Escape>": key("mode.escape"),
+      g: { kind: "branch", children: { g: key("list.move", { to: "first" }), ...extra_g } },
+      ...(keys_key === null ? {} : { [keys_key]: key("list.keys") }),
+      ...extra_keys,
+    },
+  };
+  const cmdline = (KEYMAP.modes.cmdline as { children: Record<string, unknown> }).children;
+  const keymap = { ...KEYMAP, ...(delay_ms !== undefined && { which_key_delay_ms: delay_ms }), modes: { ...KEYMAP.modes, cmdline: { kind: "branch", children: { ...cmdline, "<Tab>": key("cmdline.next_completion", { into_list: true }) } }, list_tab } };
+  const page = await load_page(t, tag, { with_tab_command: true, keymap, list_modes: { list_tab, list: { kind: "branch", children: { j: list_tab.children.j } } }, ...setup });
+  const host = page.post_start(TICKET, "tab ");
+  await host.opened();
+  host.port.postMessage({ desertfox_cmdline: { kind: "focused" } });
+  await until(() => page.model_ports.length === 1);
+  page.press("a");
+  page.model_ports[0]!.deliver({ type: "snapshot", rev: 0, tabs: [ROW, { ...ROW, id: 2, index: 1, title: "Alpine" }], groups: [] });
+  await until(() => page.list.children.length === 2);
+  page.press("Tab");
+  await until(() => page.body_classes.has("desertfox-cmdline-list"));
+  assert.equal(page.body_classes.has("desertfox-cmdline-list"), true);
+  // Counts how often the rows are drawn again.
+  const counted = { redraws: 0 };
+  const draw = page.list.replaceChildren;
+  page.list.replaceChildren = (...nodes: unknown[]) => (counted.redraws++, draw(...nodes));
+  const marked_rows = () => (page.list.children as { className: string }[]).filter((row) => row.className.includes("desertfox-cmdline-item-marked")).length;
+  return { ...page, counted, marked_rows };
+}
+
+test("? loads the keys chunk once and shows the panel, and the tab rows are not drawn again", async (t) => {
+  const { press, list, input, script_tags, keys_log, keys_is_open, counted } = await keys_line(t, "keys_open");
+  const rows_before = [...list.children];
+  const focus_before = input.focus_count;
+  assert.equal(press("?"), true);
+  await until(() => keys_is_open());
+  assert.deepEqual([script_tags, keys_log], [["cmdline_keys.js"], ["all"]]);
+  assert.equal(counted.redraws, 0);
+  assert.deepEqual(list.children, rows_before);
+  assert.equal(input.focus_count, focus_before, "the panel never takes the focus");
+  press("?");
+  assert.deepEqual([keys_log, keys_is_open()], [["all", "prefix:-", "close"], false]);
+  assert.equal(counted.redraws, 0, "closing it draws no row either");
+  press("?");
+  await until(() => keys_is_open());
+  assert.deepEqual([script_tags.length, keys_log.at(-1)], [1, "all"]);
+});
+
+test("Escape closes the open panel and nothing else: the marks stay, and the next Escape clears them", async (t) => {
+  const { press, keys_log, keys_is_open, marked_rows, body_classes } = await keys_line(t, "keys_escape");
+  press("<Space>".replace("<Space>", " "));
+  assert.equal(marked_rows(), 1);
+  press("?");
+  await until(() => keys_is_open());
+  assert.equal(press("Escape"), true);
+  assert.deepEqual([keys_log, keys_is_open(), marked_rows(), body_classes.has("desertfox-cmdline-list")], [["all", "close"], false, 1, true]);
+  press("Escape");
+  assert.deepEqual([marked_rows(), body_classes.has("desertfox-cmdline-list")], [0, true]);
+  press("Escape");
+  assert.equal(body_classes.has("desertfox-cmdline-list"), false);
+});
+
+test("other list keys act while the panel shows and leave it open", async (t) => {
+  const { press, keys_log, keys_is_open, marked_rows } = await keys_line(t, "keys_other_keys");
+  press("?");
+  await until(() => keys_is_open());
+  press(" ");
+  assert.deepEqual([marked_rows(), keys_is_open(), keys_log], [1, true, ["all", "prefix:-"]]);
+});
+
+test("a held prefix loads the chunk and shows its panel, and the key that completes it hides the panel", async (t) => {
+  const { press, script_tags, keys_log, keys_is_open } = await keys_line(t, "keys_prefix", { delay_ms: 300 });
+  assert.equal(press("g"), true);
+  await until(() => keys_is_open());
+  assert.deepEqual([script_tags, keys_log], [["cmdline_keys.js"], ["prefix:g"]]);
+  press("g");
+  assert.deepEqual([keys_log, keys_is_open()], [["prefix:g", "prefix:-"], false]);
+});
+
+test("with the delay off a held prefix loads no chunk", async (t) => {
+  const { press, script_tags, keys_log } = await keys_line(t, "keys_prefix_off", { delay_ms: 0 });
+  press("g");
+  press("g");
+  await settle();
+  assert.deepEqual([script_tags, keys_log], [[], []]);
+});
+
+test("Escape on a prefix whose panel is up ends the prefix and clears the marks, as with no panel", async (t) => {
+  const { press, keys_log, keys_is_open, marked_rows } = await keys_line(t, "keys_prefix_escape", { delay_ms: 300 });
+  press(" ");
+  press("g");
+  await until(() => keys_is_open());
+  press("Escape");
+  assert.deepEqual([marked_rows(), keys_log.at(-1)], [0, "prefix:-"]);
+  press("g");
+  assert.equal(keys_log.at(-1), "prefix:g", "a lone g after Escape is a first key again");
+});
+
+test("Escape on a prefix that shows no panel yet ends it as today: the marks clear", async (t) => {
+  const { press, keys_log, marked_rows } = await keys_line(t, "keys_prefix_escape_early", { delay_ms: 300, keys_opens_on_prefix: false });
+  press(" ");
+  press("g");
+  await until(() => keys_log.length > 0);
+  press("Escape");
+  assert.equal(marked_rows(), 0);
+  assert.equal(keys_log.at(-1), "prefix:-");
+});
+
+test("Backspace with a panel up only dismisses it, and with none up it acts as before", async (t) => {
+  const { press, keys_log, keys_is_open, marked_rows } = await keys_line(t, "keys_backspace", { delay_ms: 300 });
+  press(" ");
+  press("?");
+  await until(() => keys_is_open());
+  assert.equal(press("Backspace"), true);
+  assert.deepEqual([keys_is_open(), keys_log.at(-1), marked_rows()], [false, "close", 1]);
+  press("g");
+  await until(() => keys_is_open());
+  assert.equal(press("Backspace"), true, "a prefix panel too");
+  assert.deepEqual([keys_is_open(), keys_log.at(-1)], [false, "close"]);
+  assert.equal(press("Backspace"), false, "with no panel the key is left to the browser");
+});
+
+test("the panel hides when the line leaves list mode or closes", async (t) => {
+  const left = await keys_line(t, "keys_leave");
+  left.press("?");
+  await until(() => left.keys_is_open());
+  left.press("i");
+  assert.equal(left.keys_is_open(), false);
+  const closed = await keys_line(t, "keys_close");
+  closed.press("?");
+  await until(() => closed.keys_is_open());
+  closed.press("q");
+  assert.equal(closed.keys_is_open(), false);
+});
+
+test("a chunk that fails to load says so, and the line keeps working", async (t) => {
+  const { press, note, keys_is_open } = await keys_line(t, "keys_chunk_fails", { keys_chunk: "fails" });
+  press("?");
+  await until(() => note.textContent === "keys unavailable");
+  assert.equal(note.textContent, "keys unavailable");
+  assert.equal(keys_is_open(), false);
+  assert.equal(press("j"), true);
+});
+
+test("the note names the bound key, and a remapped key opens and closes the panel", async (t) => {
+  const { press, note, keys_is_open } = await keys_line(t, "keys_remapped", { keys_key: "K" });
+  assert.equal(note.textContent, "list: tab  K keys  i type");
+  press("K");
+  await until(() => keys_is_open());
+  assert.equal(press("?"), true, "an unbound key does nothing");
+  assert.equal(keys_is_open(), true);
+  press("K");
+  assert.equal(keys_is_open(), false);
+});
+
+test("any alias of the keys command closes the panel", async (t) => {
+  const { press, keys_is_open } = await keys_line(t, "keys_alias", { extra_keys: { K: { kind: "leaf", steps: [{ invocation: { id: "list.keys" }, runs_in: "content", count_rule: "ignore" }] } } });
+  press("?");
+  await until(() => keys_is_open());
+  press("K");
+  assert.equal(keys_is_open(), false);
+  press("K");
+  await until(() => keys_is_open());
+  press("?");
+  assert.equal(keys_is_open(), false);
+});
+
+test("a keys binding of two keys is in the note and toggles the panel", async (t) => {
+  const { press, note, keys_is_open } = await keys_line(t, "keys_sequence", { keys_key: null, extra_g: { "?": { kind: "leaf", steps: [{ invocation: { id: "list.keys" }, runs_in: "content", count_rule: "ignore" }] } } });
+  assert.equal(note.textContent, "list: tab  g? keys  i type");
+  press("g");
+  press("?");
+  await until(() => keys_is_open());
+  press("g");
+  press("?");
+  assert.equal(keys_is_open(), false);
+});
+
+test("the note says nothing of keys when none is bound", async (t) => {
+  const { note } = await keys_line(t, "keys_unbound", { keys_key: null });
+  assert.equal(note.textContent, "list: tab  i type");
+});
+
+test("the keys panel sits above the list in the page and takes no pointer", () => {
+  const html = readFileSync(new URL("../../src/cmdline/cmdline.html", import.meta.url), "utf8");
+  assert.ok(html.indexOf('id="keys"') > 0 && html.indexOf('id="keys"') < html.indexOf('id="list"'));
+  assert.match(CMDLINE_STYLE, /#keys \{[^}]*pointer-events: none/);
 });

@@ -94,6 +94,8 @@ export type WhichKeyRow = {
   muted?: true;
   // The workspace this window shows. The panel draws it in the accent color and the key still does nothing.
   current?: true;
+  // A rule between two groups of rows, drawn across every column. It has no key, label or description.
+  divider?: true;
   // The guarded leaf of a key with `when_focus` or `when_present`. The background has no page, so the which-key bundle runs `leaf_for_page` on it to hide the row or relabel it.
   chain?: TreeLeaf;
 };
@@ -168,8 +170,8 @@ export type CmdlineOpened = {
   statusbar_widgets: Settings["statusbar_widgets"];
   // The keys column: command id to the keys that run it bare in the mode the line opened from (`key_labels`).
   keys: Record<string, string>;
-  // The trees of list mode, one per row kind, with the shared `list` keys already in. The stored keymap holds only each kind's own letters, and the page has no resolver (`mode_parents.ts`).
-  list_modes: Partial<Record<(typeof LIST_KIND_MODES)[number], TreeBranch>>;
+  // The trees of list mode, one per row kind, with the shared `list` keys already in, and the raw `list` tree that the keys panel compares them with. The stored keymap holds only each kind's own letters, and the page has no resolver (`mode_parents.ts`).
+  list_modes: Partial<Record<(typeof LIST_KIND_MODES)[number] | "list", TreeBranch>>;
   // What the widgets show, taken when the line opens. `tab_index` is zero-based and `tab_count` covers the line's window.
   status: { url: string; tab_index: number; tab_count: number };
 };

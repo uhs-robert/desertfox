@@ -15,7 +15,7 @@ const MAX_BYTES = {
   // Caret and visual mode.
   "caret.js": 32.5 * 1024,
   // The which-key panel. Loads on a pause in a prefix, or at once after the one-shot normal prefix.
-  "whichkey.js": 10 * 1024,
+  "whichkey.js": 10.5 * 1024,
   // The command line host in the page, and the remote end for a subframe. Loads on the first `:`.
   "cmdline.js": 7 * 1024,
   // The mode badge and the toast.
@@ -45,7 +45,9 @@ const MAX_BYTES = {
   // Keyboard drag.
   "grab.js": 6.5 * 1024,
   // The command line page: completion for every setting, the registry validator, and the key-capture matcher. Opened by the first `:`.
-  "cmdline_page.js": 68500,
+  "cmdline_page.js": 69888,
+  // The which-key panel inside the command line page: the shared panel code, the row builder and a small glue. Loads on the first `?` in list mode.
+  "cmdline_keys.js": 7.25 * 1024,
   // The regex page search Worker.
   "find_worker.js": 2 * 1024,
   // The history rank Worker. Loads once per background start, never in a page.
@@ -95,6 +97,8 @@ const minified_entries = {
   // Injected into every frame at each navigation by the media_quality rule (background/media_quality.ts).
   quality_probe: "src/content/quality/probe_main.ts",
   cmdline_page: "src/cmdline/page.ts",
+  // The keys panel of the command line page. The page adds its script tag on the first `?` or held key in list mode. Builds after the page, so it moves no earlier bundle's names.
+  cmdline_keys: "src/cmdline/keys_panel.ts",
   // Not an injected bundle: the background starts it as a Worker for each regex page search (find_scan.ts).
   find_worker: "src/background/find_worker.ts",
   // Started the same way, once, to hold the history and rank the lists of `open`, `history` and the finder (rank_service.ts).

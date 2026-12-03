@@ -10,7 +10,8 @@ import { hide_panel, show_panel } from "./panel.ts";
 import { rows_for_page } from "./guarded_rows.ts";
 import { relay } from "../relay.ts";
 import { create_which_key_session } from "./session.ts";
-import { create_which_key_timer } from "./timer.ts";
+import type { PendingPrefix } from "../key_flow.ts";
+import { create_which_key_timer } from "../../shared/whichkey/timer.ts";
 import { refused_as, warn_and_go } from "../../shared/swallow.ts";
 
 declare const browser: MessagingBrowser;
@@ -50,7 +51,7 @@ const session = create_which_key_session(
 );
 let delay_ms: number | undefined;
 let skip: readonly string[] | undefined;
-const follow_prefix = create_which_key_timer(
+const follow_prefix = create_which_key_timer<PendingPrefix>(
   () => delay_ms,
   (prefix, is_current, drawn) => (prefix ? void session.show_prefix_(prefix, is_current, drawn).catch(warn_and_go("whichkey.show_prefix")) : session.hide()),
   () => skip,

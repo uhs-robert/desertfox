@@ -5,8 +5,8 @@ import type { WhichKeyPanel } from "../../shared/messages/content.ts";
 import { KEY_TEST_BUILD } from "../../shared/key_test_build.ts";
 import { LAYERS } from "../../shared/layers.ts";
 import { create_surface, mount_surface } from "../surface.ts";
-import { fit_chip, render_panel } from "./render.ts";
-import { STYLE } from "./style.ts";
+import { fit_chip, render_panel } from "../../shared/whichkey/render.ts";
+import { STYLE } from "../../shared/whichkey/style.ts";
 
 const FOOTER = [["ESC", "close"], ["←", "back"]] as const;
 

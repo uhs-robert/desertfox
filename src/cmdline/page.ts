@@ -4,8 +4,8 @@
 // On a locked page the browser module shows it top-level in a panel instead (`panel_line`). It then has no host script, and stands in for one itself.
 
 import { create_matcher, event_to_token } from "../shared/keys/index.ts";
-import { COMPILED_KEYMAP_STORAGE_KEY } from "../shared/prefix_tree.ts";
-import type { CompiledKeymap, TreeLeaf } from "../shared/prefix_tree.ts";
+import { COMPILED_KEYMAP_STORAGE_KEY, token_label } from "../shared/prefix_tree.ts";
+import type { CompiledKeymap, TreeBranch, TreeLeaf, TreeNode } from "../shared/prefix_tree.ts";
 import { check_args_shape } from "../shared/registry/check_shape.ts";
 import { parse_command_line } from "../shared/registry/command_line.ts";
 import type { CmdlineOpened, PanelCmdlineOpened, CompleteItemsAnswer, ContentToBackground, HeadingItem, TabRowsActionAnswer, TabModelMessage, TabModelRequest } from "../shared/messages/index.ts";
@@ -26,7 +26,8 @@ import { unwrap, wrap } from "./protocol.ts";
 import { create_list } from "./list.ts";
 import { wheel_rows } from "./wheel.ts";
 import type { Wheel_state } from "./wheel.ts";
-import { create_session, ROW_COMMANDS } from "./session.ts";
+import { create_session, LIST_MODE, ROW_COMMANDS } from "./session.ts";
+import { create_keys_loader } from "./keys_loader.ts";
 import type { Effect, Session } from "./session.ts";
 import { status_widgets } from "./status.ts";
 import { create_word_lookup } from "../shared/completion/word_lookup.ts";
@@ -169,6 +170,20 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   // The stored keymap holds each list mode's own letters. The background sends the trees with the shared keys in.
   const keymap_with_lists = keymap && { ...keymap, modes: { ...keymap.modes, ...opened.list_modes } };
   const matcher: TokenMatcher | undefined = keymap_with_lists?.modes.cmdline ? create_matcher(keymap_with_lists) : undefined;
+  const list_tree = keymap_with_lists?.modes[LIST_MODE];
+  const leaf_command = (node: TreeNode | undefined) => (node?.kind === "leaf" ? node.steps[0]?.invocation.id : undefined);
+  // The keys of the shortest binding of a command, a sequence such as `g?` included.
+  const binding_of = (branch: TreeBranch | undefined, id: string): string[] | undefined => {
+    const entries = Object.entries(branch?.children ?? {});
+    const direct = entries.find(([, node]) => leaf_command(node) === id);
+    if (direct) return [direct[0]];
+    for (const [token, node] of entries) {
+      const rest = node.kind === "branch" ? binding_of(node, id) : undefined;
+      if (rest) return [token, ...rest];
+    }
+    return undefined;
+  };
+  const keys_label = binding_of(list_tree, "list.keys")?.map(token_label).join("");
   // The headings are in the page, so the host script reads them and answers over the port.
   let headings_reply: ((items: HeadingItem[]) => void) | undefined;
   const ask_headings = () =>
@@ -223,7 +238,17 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     },
     on_ready: () => sources_changed(),
   });
+  // The keys panel above the list: `?` and a held prefix. Its chunk loads on first use. It draws no row, so the tab rows are never rebuilt for it.
+  const keys = create_keys_loader(
+    document,
+    { host_: document.querySelector<HTMLElement>("#keys")!, opened_: opened, mode_name_: LIST_MODE, keymap_: keymap, close_key_: keys_label, resized_: () => fit_frame() },
+    () => {
+      session.set_message("keys unavailable");
+      render();
+    },
+  );
   const close_sources = () => {
+    keys.close_();
     live.close();
     ranked.end();
     model_port?.disconnect();
@@ -234,6 +259,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     history: start.search ? [] : opened.history,
     parse: (text) => parse_command_line(lookup, text, opened.sources),
     has_help,
+    keys_key: keys_label,
     command_id_of: (word) => lookup.find(word)?.id,
     has_param: (command_id, name) => lookup.find(command_id)?.params?.some((param) => param.name === name) === true,
     tabs: () => model?.items(true),
@@ -251,6 +277,10 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   let wheel_rows_drawn: unknown;
   let told_height = 0;
   let told_text = "";
+  // The host holds the frame at the height the panel needs, so the list and the keys panel grow upward and the line stays put.
+  const fit_frame = () => {
+    if (panel.offsetHeight !== told_height) tell_host({ kind: "resize", height: (told_height = panel.offsetHeight) });
+  };
   const render = () => {
     // The search runs in the host's frame, so it needs each edit as it happens.
     if (start.search && session.get_text() !== told_text) tell_host({ kind: "find_text", text: (told_text = session.get_text()) });
@@ -262,6 +292,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     document.body.classList.toggle("desertfox-cmdline-list", session.in_list_mode());
     // Back from list mode the caret was off, so it goes to the end of the text.
     if (was_in_list_mode && !session.in_list_mode()) input.setSelectionRange(input.value.length, input.value.length);
+    if (!session.in_list_mode()) keys.close_();
     was_in_list_mode = session.in_list_mode();
     const message = session.get_message();
     // The error colour is for errors only. Without one the note shows the usage or "no match".
@@ -273,8 +304,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     if (session.get_rows() !== wheel_rows_drawn) wheel.remainder_px = 0;
     wheel_rows_drawn = session.get_rows();
     list.render(session.get_rows(), session.get_selected(), session.get_hint() === "loading", session.get_marked());
-    // The host holds the frame at the height the panel needs, so the list grows upward and the line stays put.
-    if (panel.offsetHeight !== told_height) tell_host({ kind: "resize", height: (told_height = panel.offsetHeight) });
+    fit_frame();
   };
 
   // Keys typed here before `focused` wait behind the ones the host forwarded, which may still be on the port.
@@ -327,6 +357,8 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     else if (effect.kind === "find_commit") end_line({ kind: "find_commit" });
     else if (effect.kind === "help") show_help(effect.command_id);
     else if (effect.kind === "tab_rows_action") run_tab_rows_action(effect);
+    // No render: the rows stay as they are while the panel opens. The key that completed the binding, whatever its alias or length, closes an open panel.
+    else if (effect.kind === "keys") keys.is_open_() ? keys.close_() : keys.show_all_();
     else if (effect.kind === "submit") {
       close_sources();
       void ask_background({ type: "record_cmdline", text: effect.text });
@@ -345,6 +377,11 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   };
   const settle = (outcome: KeyOutcome): boolean => {
     if (outcome.kind === "hold") hold(outcome.steps);
+    // In list mode a half-typed key waits for its panel and draws no row. In typing mode it only redraws.
+    else if (outcome.kind === "pending") {
+      if (session.in_list_mode()) keys.follow_prefix_(outcome.typed.length > 0 ? outcome.typed : undefined);
+      else render();
+    }
     else if (outcome.kind === "effect") carry_out(outcome.effect);
     return outcome.kind !== "unbound";
   };
@@ -396,7 +433,20 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   const press_now = (token: string, wait: Waits): boolean => {
     // An arrow key or a click moves the caret with no input event, so the list would rank the old word.
     if (input.value === session.get_text()) session.set_caret(input.selectionStart ?? input.value.length);
+    // The full panel takes Escape before any binding, so closing it clears no marks. A prefix panel does not: Escape ends the prefix as in normal mode.
+    if (keys.is_open_() && leaf_command(list_tree?.children[token]) === "mode.escape") {
+      matcher?.reset();
+      keys.close_();
+      return true;
+    }
+    // Backspace only dismisses a panel. In list mode it would otherwise reach the input and re-rank the rows.
+    if (token === "<Backspace>" && session.in_list_mode() && keys.is_shown_()) {
+      matcher?.reset();
+      keys.close_();
+      return true;
+    }
     const outcome = matcher ? run_token(matcher, session, token, wait) : run_token_without_keymap(session, token, wait);
+    if (outcome.kind !== "pending") keys.follow_prefix_(undefined);
     // In list mode a letter that no key binds does nothing, so it never types.
     if (outcome.kind === "unbound" && session.in_list_mode() && [...token].length === 1) return true;
     return settle(outcome);

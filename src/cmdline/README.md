@@ -8,6 +8,9 @@ The command line: press `:` and a bar opens at the bottom. Type a command, press
 - `page.ts`: the page (`cmdline_page.js`), in the iframe or top-level in the browser module's panel: its own matcher over the stored keymap, and Enter parses the line with `parse_command_line`.
 - `session.ts`: the text, the inline message, the completion list, the history walk and list mode, apart from the DOM. Pure.
 - Completion: what the list offers is in `src/shared/completion/` (see its README), because the omnibox in the background builds the same rows.
+- `keys_panel.ts`: the keys panel of list mode, a lazy chunk (`cmdline_keys.js`): `?` shows the row kind's keys, a held prefix shows the keys that follow it. Draws with `src/shared/whichkey/`.
+- `keys_loader.ts`: adds the chunk's script tag on first use and keeps what the page wants shown until it arrives.
+- `keys_panel_types.ts`: the hand-off between the page and the chunk: the global's name and the shapes both read.
 - `list.ts`: draws the list rows as a window that follows the selection.
 - `status.ts`: the labels and the security state of the status widgets (`status_widgets`). Pure.
 - `key_input.ts`: one key token to an effect, or to text when no key is bound. A step that `waits` (the session's `waits_for_rows`) comes back as a hold with the steps left. Pure.

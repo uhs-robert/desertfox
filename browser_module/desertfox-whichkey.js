@@ -1,7 +1,7 @@
 // Generated from browser_module/sources/whichkey.js by tools/build_browser_module.ts (just browser-module). Do not edit: change the source and build again.
 "use strict";
 (() => {
-  // src/content/whichkey/style.ts
+  // src/shared/whichkey/style.ts
   var CHAMFER_PX = 8;
   var chamfer = (cut) => `polygon(${cut}px 0, calc(100% - ${cut}px) 0, 100% ${cut}px, 100% calc(100% - ${cut}px), calc(100% - ${cut}px) 100%, ${cut}px 100%, 0 calc(100% - ${cut}px), 0 ${cut}px)`;
   var STYLE = `
@@ -27,6 +27,7 @@
 .rows { display: grid; column-gap: 24px; }
 .row { display: flex; height: calc(22px * var(--desertfox-font-scale, 1)); line-height: calc(22px * var(--desertfox-font-scale, 1)); white-space: nowrap; overflow: hidden; }
 .muted { opacity: .5; }
+.divider { grid-column: 1 / -1; height: 1px; margin: calc(10px * var(--desertfox-font-scale, 1)) 0; background: var(--border); }
 .current .key, .current .label { color: var(--desertfox-accent, #e0a458); }
 .key { color: var(--secondary); min-width: 3ch; }
 .arrow { color: var(--dim); padding-right: 8px; }
@@ -36,7 +37,7 @@
 .repeat { margin-top: 4px; font-style: normal; white-space: nowrap; }
 .footer span { font-style: normal; color: var(--secondary); font-size: 0.8em; margin: 0 4px 0 14px; }`;
 
-  // src/content/whichkey/layout.ts
+  // src/shared/whichkey/layout.ts
   var ROW_HEIGHT_PX = 22;
   var RESERVED_HEIGHT_PX = 96;
   var MAX_ROWS_PER_COLUMN = 20;
@@ -54,7 +55,7 @@
     return shown(Math.max(0, chain.length - 1));
   }
 
-  // src/content/whichkey/render.ts
+  // src/shared/whichkey/render.ts
   function render_panel(doc, { rows, border, repeat }, footer_keys, viewport_height_px) {
     const element = (tag, class_name, text = "") => Object.assign(doc.createElement(tag), { className: class_name, textContent: text });
     const columns = choose_columns(rows.length, viewport_height_px);
@@ -62,6 +63,7 @@
     list.style.gridTemplateColumns = `repeat(${columns}, auto)`;
     list.append(
       ...rows.map((row) => {
+        if (row.divider) return element("div", "row divider");
         const line = element("div", row.more ? "row group" : row.muted ? "row muted" : row.current ? "row current" : "row");
         line.title = row.description;
         line.append(element("span", "key", row.keys), element("span", "arrow", "➜"), element("span", "label", row.command));
@@ -90,7 +92,7 @@
     return dropped;
   }
 
-  // src/content/whichkey/timer.ts
+  // src/shared/whichkey/timer.ts
   function create_which_key_timer(get_delay_ms, ask, get_skip) {
     let timer;
     let epoch = 0;

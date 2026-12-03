@@ -64,7 +64,7 @@ The detail of the long entries moved to the "Background files" section of the `d
 - `keymap_source.ts`: the compiled keymap from `storage.local`, held in memory after the first read.
 - `page_keymap.ts`: answers `read_keymap` (resolver: `shared/site/page_keymap_resolve.ts`) and the other per-site reads (hint selectors, quality, item start).
 - `site_zoom.ts`: the `zoom` setting, applied on a tab's load through `tabs.setZoom`.
-- `list_keys.ts`: answers which-key: the title and a row per next key under a typed prefix, for the active page.
+- `list_keys.ts`: answers which-key: the title and a row per next key under a typed prefix, for the active page. The row order and labels are in `src/shared/whichkey/rows.ts`.
 - `chapter_list.ts`: asks the tab for the chapters of its video, for the `chapters` list of `chapter`.
 - `bundle_loader.ts`: injects a bundle into a frame when the content script asks, once per document.
 - `selection_ask.ts`: reads a frame's selection for a `selection` source (the browser module on about: pages) and the top frame's scroll offset for a `jumps` command.

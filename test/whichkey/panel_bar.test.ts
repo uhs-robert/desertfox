@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { create_bundle_host } from "../../src/content/bundle_host.ts";
 import { create_relayed_panel } from "../../src/content/whichkey/relayed_panel.ts";
-import { STYLE } from "../../src/content/whichkey/style.ts";
+import { STYLE } from "../../src/shared/whichkey/style.ts";
 import type { WhichKeyPanel } from "../../src/shared/messages/content.ts";
 
 test("with the status bar up the panel sits 16px above it, and without it the page keeps room for the mode badge", () => {

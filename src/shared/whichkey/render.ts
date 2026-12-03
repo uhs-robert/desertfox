@@ -1,6 +1,6 @@
 // The panel's element tree, built in a given document with textContent only. The page bundle (panel.ts) and the browser module's which-key (browser_module/sources/whichkey.js) both draw with it, so the two panels match.
 
-import type { WhichKeyPanel } from "../../shared/messages/content.ts";
+import type { WhichKeyPanel } from "../messages/content.ts";
 import { choose_columns, fit_title } from "./layout.ts";
 
 export type PanelFooter = readonly (readonly [key: string, word: string])[];
@@ -13,6 +13,7 @@ export function render_panel(doc: Document, { rows, border, repeat }: Pick<Which
   list.style.gridTemplateColumns = `repeat(${columns}, auto)`;
   list.append(
     ...rows.map((row) => {
+      if (row.divider) return element("div", "row divider");
       const line = element("div", row.more ? "row group" : row.muted ? "row muted" : row.current ? "row current" : "row");
       line.title = row.description;
       line.append(element("span", "key", row.keys), element("span", "arrow", "➜"), element("span", "label", row.command));
