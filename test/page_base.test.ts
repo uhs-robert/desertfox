@@ -40,11 +40,18 @@ test("the help page keeps a 16px root, whatever the font scale and sets its font
 test("every control rule sits entirely in :where(), and the key capture box is covered", () => {
   const html = read("src/help/home.html");
   assert.match(html, /:where\(\.desertfox-help-page :is\([^\n]*, \.desertfox-settings-input\)\)/, "the capture box is a div with the input class, so the input rule must name that class");
-  for (const state of ["button", "button:hover:not(:disabled)", "button:disabled"]) assert.ok(html.includes(`:where(.desertfox-help-page ${state}) {`), state);
+  for (const state of ["button", "button:disabled"]) assert.ok(html.includes(`:where(.desertfox-help-page ${state}) {`), state);
+  // The hover look moved to the Reticle sheet and keeps the zero specificity, so a one-class rule of the user's still wins over it.
+  assert.ok(read("src/ui_styles/reticle/pages.css").includes(":where(.desertfox-help-page button:hover:not(:disabled)) {"), "button:hover");
   assert.ok(!/:where\(\.desertfox-help-page\) button/.test(html), "a selector part outside :where() would beat class rules");
 });
 
 test("heading sizes follow the body size", () => {
   const html = read("src/help/home.html");
   for (const level of ["h1", "h2", "h3"]) assert.match(html, new RegExp(`\\.desertfox-help ${level} \\{[^}]*font-size: [\\d.]+em`), level);
+});
+
+test("an invalid field keeps its error border over the control border", () => {
+  const html = read("src/help/home.html");
+  assert.match(html, /\.desertfox-help-page \.desertfox-settings-input\[aria-invalid="true"\] \{ border-color: var\(--desertfox-error\); \}/);
 });

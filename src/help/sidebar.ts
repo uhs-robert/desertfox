@@ -196,9 +196,23 @@ export function sidebar(current: PageId, model: HelpModel, guide: Block[], advan
 const DRAWER_OPEN_CLASS = "desertfox-help-drawer-open";
 export const SIDEBAR_ID = "desertfox-help-sidebar";
 
+// How long the drawer plays the glow on the edge of a drawer that just opened (home.html).
+const OPENING_MS = 460;
+let opening_timer: ReturnType<typeof setTimeout> | undefined;
+
+// data-opening marks only a drawer that a toggle opened, never one that a page load drew, and only until the glow ends. A close ends it at once.
 function set_drawer_open(help: HTMLElement, open: boolean): void {
+  const was_open = help.classList.contains(DRAWER_OPEN_CLASS);
   help.classList.toggle(DRAWER_OPEN_CLASS, open);
   help.querySelector(".desertfox-help-menu-toggle")?.setAttribute("aria-expanded", String(open));
+  if (open === was_open) return;
+  const drawer = help.querySelector(".desertfox-help-sidebar");
+  clearTimeout(opening_timer);
+  if (!open) drawer?.removeAttribute("data-opening");
+  else if (drawer) {
+    drawer.setAttribute("data-opening", "");
+    opening_timer = setTimeout(() => drawer.removeAttribute("data-opening"), OPENING_MS);
+  }
 }
 
 // Below the narrow breakpoint the sidebar is a drawer behind the menu button. Above it CSS hides the bar and the backdrop and ignores the open class.

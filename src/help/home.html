@@ -33,7 +33,7 @@
     position: sticky; top: 0; align-self: flex-start;
     box-sizing: border-box; flex: none; width: 12rem; height: 100vh; padding: 1rem; overflow-y: auto;
     display: flex; flex-direction: column; gap: .25rem; overscroll-behavior: contain;
-    background: color-mix(in srgb, var(--desertfox-fg-core) 6%, var(--desertfox-bg-core));
+    background: var(--desertfox-bg-core); border-right: 1px solid transparent;
   }
   .desertfox-help-sidebar > * { flex-shrink: 0; }
   .desertfox-help-brand { display: flex; flex-wrap: wrap; overflow-wrap: anywhere; align-items: center; gap: .5rem; margin-bottom: .75rem; color: var(--desertfox-primary); font-weight: bold; }
@@ -42,89 +42,66 @@
   .desertfox-help-logo { width: 1.75rem; height: 1.75rem; }
   /* The menu bar and the backdrop exist only for the narrow drawer. */
   .desertfox-help-topbar, .desertfox-help-backdrop { display: none; }
-  .desertfox-help-menu-toggle { padding: .4rem; border: 0; border-radius: var(--desertfox-radius); background: none; color: var(--desertfox-fg-core); cursor: pointer; }
-  .desertfox-help-menu-toggle:hover { background: color-mix(in srgb, var(--desertfox-fg-core) 12%, transparent); }
+  .desertfox-help-menu-toggle { padding: .4rem; border: 1px solid transparent; background: none; color: var(--desertfox-fg-core); cursor: pointer; }
   .desertfox-help-menu-toggle svg { display: block; width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
-  .desertfox-help-sidebar a { display: block; box-sizing: border-box; min-height: 1.9rem; padding: .3rem .5rem; border-radius: var(--desertfox-radius); color: var(--desertfox-fg-core); line-height: 1.3; text-decoration: none; }
-  .desertfox-help-sidebar a:hover { background: color-mix(in srgb, var(--desertfox-fg-core) 12%, transparent); }
-  .desertfox-help-sidebar a[aria-current="page"] { color: var(--desertfox-primary); background: color-mix(in srgb, var(--desertfox-primary) 15%, transparent); }
+  .desertfox-help-sidebar a { display: block; box-sizing: border-box; min-height: 1.9rem; padding: .3rem .5rem; position: relative; border: 1px solid transparent; color: var(--desertfox-fg-core); line-height: 1.3; text-decoration: none; }
   .desertfox-help-nav-row { display: flex; align-items: center; gap: .25rem; }
   .desertfox-help-nav-row a { flex: 1; }
-  .desertfox-help-sections-toggle { padding: .25rem .5rem; border: 0; border-radius: var(--desertfox-radius); background: none; color: var(--desertfox-fg-core); font: inherit; cursor: pointer; }
+  .desertfox-help-sections-toggle { padding: .25rem .5rem; border: 1px solid transparent; background: none; color: var(--desertfox-fg-core); font: inherit; cursor: pointer; }
   .desertfox-help-sections-toggle svg { display: block; width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; transition: transform 120ms; }
   .desertfox-help-sections-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
   @media (prefers-reduced-motion: reduce) { .desertfox-help-sections-toggle svg { transition: none; } }
-  .desertfox-help-sections-toggle:hover { background: color-mix(in srgb, var(--desertfox-fg-core) 12%, transparent); }
   .desertfox-help-sections { display: flex; flex-direction: column; margin-left: 1rem; font-size: .9em; }
   /* Section links read like body links. The one for the section on screen takes secondary (sidebar.ts sets aria-current="location" as the page scrolls). */
   .desertfox-help-sections a { min-height: 0; color: var(--desertfox-primary); }
-  .desertfox-help-sections a[aria-current="location"] { color: var(--desertfox-secondary); font-weight: 600; }
+  .desertfox-help-sections a[aria-current="location"] { color: var(--desertfox-secondary); }
   .desertfox-help-sections[hidden] { display: none; }
-  .desertfox-help-sidebar .desertfox-help-support { flex: none; display: flex; flex-direction: column; gap: .35rem; margin-top: auto; padding: .6rem .7rem; border: 1px solid var(--desertfox-primary); border-radius: calc(var(--desertfox-radius) * 2); font-size: .85em; }
+  .desertfox-help-sidebar .desertfox-help-support { flex: none; display: flex; flex-direction: column; gap: .35rem; margin-top: auto; padding: .6rem .7rem; border: 1px solid transparent; font-size: .85em; }
   .desertfox-help-support-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .4rem; font-weight: bold; text-align: center; }
   .desertfox-help-support-heart { flex: none; transform-origin: center; width: 1.1em; height: 1.1em; fill: var(--desertfox-primary); }
   .desertfox-help-support:hover .desertfox-help-support-heart { animation: desertfox-help-heart-pulse 400ms ease-out 1; }
   @keyframes desertfox-help-heart-pulse { 50% { transform: scale(1.35); } }
   @media (prefers-reduced-motion: reduce) { .desertfox-help-support:hover .desertfox-help-support-heart { animation: none; } }
   .desertfox-help-support-note { opacity: .7; text-align: center; }
-  .desertfox-help-sidebar .desertfox-help-support-link { padding: .25rem .6rem; border: 1px solid var(--desertfox-primary); border-radius: 999px; color: var(--desertfox-primary); text-align: center; }
-  .desertfox-help-sidebar .desertfox-help-support-link:hover { background: color-mix(in srgb, var(--desertfox-primary) 15%, transparent); }
+  .desertfox-help-sidebar .desertfox-help-support-link { padding: .25rem .6rem; border: 1px solid transparent; color: var(--desertfox-primary); text-align: center; }
   /* Heading sizes are in em, so they follow the body size a theme sets in --desertfox-font. */
   /* The page title is primary and the section titles are plain text over a rule, so the two levels read as different things. */
   .desertfox-help h1 { margin: 0 0 var(--desertfox-space-3); color: var(--desertfox-primary); font-size: 1.85em; line-height: 1.2; }
-  .desertfox-help h2 { margin: var(--desertfox-space-4) 0 var(--desertfox-space-3); padding-bottom: var(--desertfox-space-1); border-bottom: 1px solid var(--desertfox-border); font-size: 1.35em; line-height: 1.3; }
+  .desertfox-help h2 { margin: var(--desertfox-space-4) 0 var(--desertfox-space-3); padding-bottom: var(--desertfox-space-1); border-bottom: 1px solid transparent; font-size: 1.35em; line-height: 1.3; }
   .desertfox-help h1:focus, .desertfox-help h2:focus { outline: none; }
   .desertfox-help h3 { margin: 0 0 var(--desertfox-space-1); font-size: 1.1em; }
-  /* data-accent (commands_view.ts) picks the bar color per command group. A card with none, such as a site rule, takes primary. */
-  .desertfox-help-command { --bar: var(--desertfox-primary); }
-  .desertfox-help-command[data-accent="1"] { --bar: var(--desertfox-accent); }
-  .desertfox-help-command[data-accent="2"] { --bar: var(--desertfox-info); }
-  .desertfox-help-command[data-accent="3"] { --bar: var(--desertfox-ok); }
-  .desertfox-help-command[data-accent="4"] { --bar: var(--desertfox-secondary); }
   .desertfox-help-command {
     margin: var(--desertfox-space-3) 0;
     padding: .75rem 1rem;
-    border: 1px solid var(--desertfox-border);
-    border-left: 4px solid var(--bar);
-    border-radius: var(--desertfox-radius);
-    background: var(--desertfox-bg-mantle);
   }
   .desertfox-help-command p { margin: var(--desertfox-space-1) 0; }
   .desertfox-help-command-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--desertfox-space-1) var(--desertfox-space-3); }
   .desertfox-help-command-head h3 { margin: 0; }
   .desertfox-help-keys { display: flex; flex-direction: column; align-items: flex-end; gap: var(--desertfox-space-1); font-size: .9em; }
   .desertfox-help-key-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--desertfox-space-2); }
-  .desertfox-help-usage, .desertfox-help code {
-    font-family: ui-monospace, monospace;
-  }
-  .desertfox-help kbd { font-family: var(--desertfox-font-family-mono, ui-monospace, monospace); }
-  .desertfox-help-usage { margin: var(--desertfox-space-2) 0; padding: .35rem .6rem; border: 1px solid var(--desertfox-border); border-radius: var(--desertfox-radius); background: var(--desertfox-bg-core); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .desertfox-help-usage { margin: var(--desertfox-space-2) 0; padding: .35rem .6rem; white-space: pre-wrap; overflow-wrap: anywhere; }
   .desertfox-help-code {
-    --code-bg: var(--desertfox-bg-mantle);
-    --code-border: var(--desertfox-border);
-    margin: .75rem 0; background: var(--code-bg); border: 1px solid var(--code-border); border-radius: var(--desertfox-radius);
+    margin: .75rem 0;
   }
   .desertfox-help-inline-code {
-    padding: .1em .35em; font-size: .9em; border-radius: calc(var(--desertfox-radius) / 2);
-    background: var(--desertfox-bg-mantle);
-    border: 1px solid var(--desertfox-border);
+    padding: .1em .35em; font-size: .9em;
   }
   .desertfox-help-code-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .25rem .5rem .25rem 1rem; min-height: 1.75rem; }
-  .desertfox-help-code-lang { font: .8em ui-monospace, monospace; opacity: .6; }
+  .desertfox-help-code-lang { font-size: .8em; line-height: normal; opacity: .6; }
   .desertfox-help-code-copy {
-    margin-left: auto; padding: .1rem .6rem; font: .8em var(--desertfox-font-family, system-ui, sans-serif); color: inherit; cursor: pointer;
-    background: transparent; border: 1px solid var(--code-border); border-radius: var(--desertfox-radius);
+    margin-left: auto; padding: .1rem .6rem; font-size: .8em; line-height: normal; color: inherit; cursor: pointer;
+    background: transparent; border-style: solid; border-width: 1px;
   }
-  .desertfox-help-code-copy:hover, .desertfox-help-code-copy:focus-visible { border-color: var(--desertfox-primary); color: var(--desertfox-primary); }
+  .desertfox-help-code-copy:focus-visible { color: var(--desertfox-primary); }
   .desertfox-help-advanced-toggle {
     padding: .25rem .8rem; font: inherit; color: inherit; cursor: pointer;
-    background: transparent; border: 1px solid color-mix(in srgb, var(--desertfox-fg-core) 25%, transparent); border-radius: var(--desertfox-radius);
+    background: transparent; border-style: solid; border-width: 1px;
   }
-  .desertfox-help-advanced-toggle:hover, .desertfox-help-advanced-toggle:focus-visible { border-color: var(--desertfox-primary); color: var(--desertfox-primary); }
-  .desertfox-help-code-body { margin: 0; padding: 0 1rem .75rem; font-family: ui-monospace, monospace; white-space: pre; overflow-x: auto; scrollbar-color: color-mix(in srgb, var(--desertfox-fg-core) 35%, transparent) transparent; }
+  .desertfox-help-advanced-toggle:focus-visible { color: var(--desertfox-primary); }
+  .desertfox-help-code-body { margin: 0; padding: 0 1rem .75rem; white-space: pre; overflow-x: auto; scrollbar-color: color-mix(in srgb, var(--desertfox-fg-core) 35%, transparent) transparent; }
   .desertfox-help [hidden] { display: none; }
   .desertfox-help kbd { color: var(--desertfox-primary); }
-  .desertfox-help-mode { padding: 0 .55rem; border-radius: 999px; background: color-mix(in srgb, var(--desertfox-primary) 18%, transparent); font-size: .8em; line-height: 1.5; }
+  .desertfox-help-mode { padding: 0 .55rem; font-size: .8em; line-height: 1.5; }
   .desertfox-help-muted { opacity: .6; }
   /* A lesson fills the view, so a jump to its heading leaves only its own targets on screen and their hint labels stay one letter. */
   .desertfox-practice-lesson { min-height: 100vh; }
@@ -132,9 +109,9 @@
   .desertfox-practice-strip { overflow-x: auto; max-width: 80ch; }
   .desertfox-practice-strip p { max-width: none; white-space: nowrap; }
   .desertfox-practice-board { display: flex; gap: var(--desertfox-space-2); max-width: none; margin: 0 0 1rem; }
-  .desertfox-practice-column { flex: 1; display: flex; flex-direction: column; gap: var(--desertfox-space-2); padding: var(--desertfox-space-2); border: 2px solid transparent; border-radius: var(--desertfox-radius); background: var(--desertfox-bg-mantle); }
+  .desertfox-practice-column { flex: 1; display: flex; flex-direction: column; gap: var(--desertfox-space-2); padding: var(--desertfox-space-2); border: 2px solid transparent; border-radius: var(--desertfox-radius, 0); background: var(--desertfox-bg-mantle); }
   .desertfox-practice-column > strong { color: var(--desertfox-primary); padding-left: 3.5rem; }
-  .desertfox-practice-card { padding: var(--desertfox-space-2); border: 1px solid var(--desertfox-border); border-radius: var(--desertfox-radius); background: var(--desertfox-bg-core); cursor: grab; }
+  .desertfox-practice-card { padding: var(--desertfox-space-2); border: 1px solid var(--desertfox-border); border-radius: var(--desertfox-radius, 0); background: var(--desertfox-bg-core); cursor: grab; }
   .desertfox-practice-list { list-style: none; margin: 0; padding: 0; }
   .desertfox-practice-list-item { padding: var(--desertfox-space-2); border-bottom: 1px solid var(--desertfox-border); }
   .desertfox-practice-list-item h3, .desertfox-practice-list-item p { margin: 0; }
@@ -142,31 +119,30 @@
   .desertfox-help-shadowed { opacity: .5; }
   .desertfox-help-current { outline: 2px solid var(--desertfox-primary); }
   .desertfox-help-tip {
-    margin: 0 0 1rem; padding: .6rem .9rem; border-left: 4px solid var(--desertfox-primary); border-radius: var(--desertfox-radius);
-    background: var(--desertfox-bg-mantle);
+    margin: 0 0 1rem; padding: .6rem .9rem;
   }
   .desertfox-help-tip-label { color: var(--desertfox-primary); }
   .desertfox-help-warnings { color: var(--desertfox-warn); }
   .desertfox-help table { border-collapse: collapse; margin: .5rem 0; }
   .desertfox-help-params, .desertfox-help-site-rules { width: 100%; }
   .desertfox-help-params { table-layout: fixed; }
-  .desertfox-help-params th { color: color-mix(in srgb, var(--desertfox-fg-core) 70%, transparent); font-size: .85em; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .desertfox-help-params th { color: color-mix(in srgb, var(--desertfox-fg-core) 70%, transparent); font-size: .85em; text-transform: uppercase; }
   .desertfox-help-params th:nth-child(1) { width: 14%; }
   .desertfox-help-params th:nth-child(2) { width: 10%; }
   .desertfox-help-params th:nth-child(3) { width: 16%; }
   .desertfox-help-params th:nth-child(4) { width: 30%; }
-  .desertfox-help-params tr + tr { border-top: 1px solid color-mix(in srgb, var(--desertfox-border) 60%, transparent); }
+  .desertfox-help-params tr + tr { border-top: 1px solid transparent; }
   .desertfox-help-engines { width: 100%; table-layout: fixed; overflow-wrap: anywhere; }
   .desertfox-help-engines th:nth-child(1) { width: 24%; }
   .desertfox-help-engines th:nth-child(2) { width: 28%; }
   .desertfox-help-engines th:nth-child(3) { width: 20%; }
   .desertfox-help-engines summary { cursor: pointer; }
-  .desertfox-help-badge { display: inline-block; padding: 0 .4rem; border-radius: var(--desertfox-radius); font-size: .8em; background: color-mix(in srgb, var(--desertfox-fg-core) 15%, transparent); }
+  .desertfox-help-badge { display: inline-block; padding: 0 .4rem; font-size: .8em; }
   .desertfox-settings-row[data-changed="true"] .desertfox-help-badge { background: color-mix(in srgb, var(--desertfox-ok) 20%, transparent); color: var(--desertfox-ok); }
   .desertfox-help th, .desertfox-help td { padding: .3rem 1rem .3rem 0; text-align: left; vertical-align: top; }
   .desertfox-help-params :is(th, td) { overflow-wrap: anywhere; }
   /* overflow-wrap: anywhere lowers the cell's minimum width, so a long URL wraps and the tag column stays on screen. */
-  .desertfox-settings-row { display: flex; flex-direction: column; gap: .25rem; padding: .6rem 0; border-bottom: 1px solid color-mix(in srgb, var(--desertfox-fg-core) 15%, transparent); }
+  .desertfox-settings-row { display: flex; flex-direction: column; gap: .25rem; padding: .6rem 0; border-bottom: 1px solid transparent; }
   .desertfox-settings-head { display: flex; align-items: center; gap: .5rem; }
   .desertfox-settings-doc { margin: 0; }
   .desertfox-site-rules .desertfox-help-site-rules td:first-child { overflow-wrap: anywhere; }
@@ -187,31 +163,30 @@
   .desertfox-settings-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem; }
   /* One look for every form control. :where() keeps the specificity at zero, so a class rule below (Copy, the section toggles) still wins. */
   :where(.desertfox-help-page :is(input:not([type="checkbox"], [type="radio"]), select, textarea, .desertfox-settings-input)) {
-    max-width: 100%; box-sizing: border-box; padding: .25rem .5rem; border: 1px solid var(--desertfox-border); border-radius: var(--desertfox-radius);
-    background: var(--desertfox-bg-core); color: var(--desertfox-fg-core); font: inherit;
+    max-width: 100%; box-sizing: border-box; padding: .25rem .5rem; border-style: solid; border-width: 1px;
+    color: var(--desertfox-fg-core); font: inherit;
   }
   :where(.desertfox-help-page button) {
-    padding: .2rem .75rem; border: 1px solid var(--desertfox-border); border-radius: var(--desertfox-radius);
-    background: var(--desertfox-bg-mantle); color: var(--desertfox-fg-core); font: inherit; cursor: pointer;
+    padding: .2rem .75rem; border-style: solid; border-width: 1px;
+    color: var(--desertfox-fg-core); font: inherit; cursor: pointer;
   }
-  :where(.desertfox-help-page button:hover:not(:disabled)) { border-color: var(--desertfox-primary); color: var(--desertfox-primary); }
   :where(.desertfox-help-page button:disabled) { opacity: .4; cursor: default; }
-  .desertfox-help-page :is(input, select, textarea, button):focus-visible { outline: 2px solid var(--desertfox-primary); outline-offset: 1px; }
-  .desertfox-settings-input[aria-invalid="true"] { border-color: var(--desertfox-error); }
+  /* Under .desertfox-help-page so it outranks the control border rule below, which also starts there. */
+  .desertfox-help-page .desertfox-settings-input[aria-invalid="true"] { border-color: var(--desertfox-error); }
   .desertfox-settings-order-row { display: flex; align-items: center; gap: .4rem; margin-bottom: .2rem; }
   .desertfox-settings-links .desertfox-settings-order-row { flex-wrap: wrap; }
   .desertfox-transfer-input { display: none; }
   .desertfox-transfer-installed.desertfox-files-row { flex-direction: row; align-items: center; gap: .5rem; }
-  .desertfox-files-text { width: 100%; box-sizing: border-box; font-family: monospace; }
-  .desertfox-transfer-snippet, .desertfox-transfer-installed { display: flex; flex-direction: column; gap: .25rem; padding: .6rem 0; border-bottom: 1px solid color-mix(in srgb, var(--desertfox-fg-core) 15%, transparent); }
-  .desertfox-transfer-code { max-height: 16rem; overflow: auto; margin: 0; padding: .5rem; border-radius: var(--desertfox-radius); background: color-mix(in srgb, var(--desertfox-fg-core) 8%, var(--desertfox-bg-core)); white-space: pre-wrap; }
+  .desertfox-files-text { width: 100%; box-sizing: border-box; }
+  .desertfox-transfer-snippet, .desertfox-transfer-installed { display: flex; flex-direction: column; gap: .25rem; padding: .6rem 0; border-bottom: 1px solid transparent; }
+  .desertfox-transfer-code { max-height: 16rem; overflow: auto; margin: 0; padding: .5rem; border-radius: var(--desertfox-radius, 0); background: color-mix(in srgb, var(--desertfox-fg-core) 8%, var(--desertfox-bg-core)); white-space: pre-wrap; }
   .desertfox-transfer-warning { color: var(--desertfox-warn); font-weight: bold; }
-  .desertfox-theme-preview { display: flex; flex-direction: column; gap: .5rem; padding: .75rem; border: 1px solid var(--desertfox-border); border-radius: var(--desertfox-radius); background: var(--desertfox-bg-core); color: var(--desertfox-fg-core); }
+  .desertfox-theme-preview { display: flex; flex-direction: column; gap: .5rem; padding: .75rem; border: 1px solid var(--desertfox-border); border-radius: var(--desertfox-radius, 0); background: var(--desertfox-bg-core); color: var(--desertfox-fg-core); }
   .desertfox-preview-columns { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; }
   .desertfox-preview-line, .desertfox-preview-toasts { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-bottom: .5rem; }
   .desertfox-preview-toasts { flex-direction: column; align-items: flex-start; }
   .desertfox-preview-hint { padding: 0 .3rem; border-radius: 3px; background: var(--desertfox-primary); color: var(--desertfox-bg-core); font-weight: bold; }
-  .desertfox-preview-badge { padding: 0 .5rem; border-radius: var(--desertfox-radius); color: var(--desertfox-bg-core); font-weight: bold; }
+  .desertfox-preview-badge { padding: 0 .5rem; border-radius: 6px; color: var(--desertfox-bg-core); font-weight: bold; }
   .desertfox-preview-mode-normal { background: var(--desertfox-mode-normal); }
   .desertfox-preview-mode-insert { background: var(--desertfox-mode-insert); }
   .desertfox-preview-mode-ignore { background: var(--desertfox-mode-ignore); }
@@ -222,17 +197,19 @@
   .desertfox-preview-mode-command { background: var(--desertfox-mode-command); }
   .desertfox-preview-search { background: var(--desertfox-search-bg); color: var(--desertfox-search-fg); }
   .desertfox-preview-search-current { background: var(--desertfox-search-current-bg); color: var(--desertfox-search-current-fg); }
-  .desertfox-preview-toast { padding: .3rem .6rem; border: 1px solid; border-left-width: 4px; border-radius: var(--desertfox-radius); background: var(--desertfox-bg-mantle); color: var(--desertfox-fg-core); }
+  /* The preview draws the in-page panels as the page's panels look, with their own corners and font, not the page's. */
+  .desertfox-preview-toast, .desertfox-preview-whichkey, .desertfox-preview-badge { font-family: var(--desertfox-font-family, system-ui, sans-serif); }
+  .desertfox-preview-toast { padding: .3rem .6rem; border: 1px solid; border-left-width: 4px; border-radius: 6px; background: var(--desertfox-bg-mantle); color: var(--desertfox-fg-core); }
   .desertfox-preview-toast-success { border-color: var(--desertfox-ok); }
   .desertfox-preview-toast-info { border-color: var(--desertfox-info); }
   .desertfox-preview-toast-warning { border-color: var(--desertfox-warn); }
   .desertfox-preview-toast-error { border-color: var(--desertfox-error); }
-  .desertfox-preview-whichkey { padding: .5rem .75rem; border: 1px solid color-mix(in srgb, var(--desertfox-primary) 60%, var(--desertfox-bg-core)); border-radius: var(--desertfox-radius); background: var(--desertfox-bg-core); color: var(--desertfox-fg-core); }
+  .desertfox-preview-whichkey { padding: .5rem .75rem; border: 1px solid color-mix(in srgb, var(--desertfox-primary) 60%, var(--desertfox-bg-core)); border-radius: 6px; background: var(--desertfox-bg-core); color: var(--desertfox-fg-core); }
   .desertfox-preview-whichkey-key { display: inline-block; min-width: 2ch; color: var(--desertfox-secondary); }
   .desertfox-preview-whichkey-group { color: var(--desertfox-primary); font-weight: bold; }
-  .desertfox-settings-preview { margin-top: .4rem; padding: .4rem .6rem; border: 1px solid var(--desertfox-bg-mantle); border-radius: var(--desertfox-radius); background: var(--desertfox-bg-mantle); overflow-wrap: anywhere; }
+  .desertfox-settings-preview { margin-top: .4rem; padding: .4rem .6rem; border: 1px solid var(--desertfox-bg-mantle); border-radius: var(--desertfox-radius, 0); background: var(--desertfox-bg-mantle); overflow-wrap: anywhere; }
   .desertfox-settings-message:empty { display: none; }
-  .desertfox-host-start:not(:empty) { margin-bottom: 1rem; padding: 0 1rem .75rem; border: 1px solid var(--desertfox-warn); border-radius: var(--desertfox-radius); }
+  .desertfox-host-start:not(:empty) { margin-bottom: 1rem; padding: 0 1rem .75rem; border: 1px solid var(--desertfox-warn); border-radius: var(--desertfox-radius, 0); }
   .desertfox-settings-error { color: var(--desertfox-error); }
   .desertfox-keys-tools { margin-bottom: .5rem; }
   .desertfox-engines-form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: flex-end; margin-bottom: .4rem; }
@@ -241,7 +218,7 @@
   .desertfox-keys-table { width: 100%; }
   .desertfox-keys-row { cursor: pointer; }
   .desertfox-keys-row:hover { background: color-mix(in srgb, var(--desertfox-fg-core) 8%, transparent); }
-  .desertfox-keys-editor-cell { padding: .5rem .6rem; border: 1px solid var(--desertfox-primary); border-radius: var(--desertfox-radius); }
+  .desertfox-keys-editor-cell { padding: .5rem .6rem; border: 1px solid var(--desertfox-primary); border-radius: var(--desertfox-radius, 0); }
   .desertfox-keys-editor-line { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: .4rem; }
   .desertfox-keys-capture { min-width: 12rem; min-height: 1.6rem; cursor: text; }
   .desertfox-keys-capture:focus { outline: 2px solid var(--desertfox-primary); }
@@ -266,7 +243,7 @@
     .desertfox-help { flex-direction: column; }
     .desertfox-help-topbar {
       position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: .5rem; padding: .4rem 1rem;
-      background: color-mix(in srgb, var(--desertfox-fg-core) 6%, var(--desertfox-bg-core));
+      background: var(--desertfox-bg-core); border-bottom: 1px solid transparent;
     }
     .desertfox-help-topbar .desertfox-help-brand { margin: 0; }
     /* Hidden by visibility, not display, so the slide can run. Hidden content stays out of the tab order and away from hints.
@@ -274,7 +251,6 @@
     .desertfox-help-sidebar {
       position: fixed; top: 0; bottom: 0; left: 0; z-index: 3; align-self: stretch; width: min(16rem, 85vw); height: auto;
       visibility: hidden; transform: translateX(-100%); transition: transform 150ms ease-out, visibility 0s 150ms;
-      box-shadow: 0 0 1.5rem color-mix(in srgb, var(--desertfox-bg-core) 70%, transparent);
     }
     .desertfox-help-drawer-open .desertfox-help-sidebar { visibility: visible; transform: none; transition: transform 150ms ease-out; }
     .desertfox-help-drawer-open .desertfox-help-backdrop { position: fixed; inset: 0; z-index: 2; display: block; background: color-mix(in srgb, var(--desertfox-bg-core) 60%, transparent); }
@@ -307,6 +283,8 @@
   }
   @media (max-width: 40rem) and (prefers-reduced-motion: reduce) { .desertfox-help-sidebar, .desertfox-help-drawer-open .desertfox-help-sidebar { transition: none; } }
 </style>
+<!-- Last, so the Reticle look follows the page styles it dresses. -->
+<link rel="stylesheet" href="ui_styles/reticle/pages.css">
 </head>
 <body><script src="help.js"></script>
 <!-- moz-extension:// pages do not match <all_urls>, so keys on this page need the content script by tag. -->

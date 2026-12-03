@@ -130,11 +130,15 @@ function fact(icon: FactIcon, label: string, value: string): HTMLElement {
 export function draw_weather_detail(detail: WeatherDetail, utc_offset_seconds: number, format: ClockFormat, now_ms: number): HTMLElement {
   const panel = document.createElement("div");
   panel.className = "weather-detail";
+  // The scroll sits on this inner box, so the panel's corner brackets stay put while the content scrolls.
+  const scroll = document.createElement("div");
+  scroll.className = "weather-detail-scroll";
   const strip = draw_hours_strip(detail.hours, utc_offset_seconds, format, now_ms);
-  if (strip) panel.append(strip);
+  if (strip) scroll.append(strip);
   const facts = document.createElement("div");
   facts.className = "weather-facts";
   facts.append(fact("uv", "UV index", String(Math.round(detail.uv_index))), fact("sunrise", "Sunrise", clock_text(detail.sunrise, format)), fact("sunset", "Sunset", clock_text(detail.sunset, format)));
-  panel.append(facts);
+  scroll.append(facts);
+  panel.append(scroll);
   return panel;
 }

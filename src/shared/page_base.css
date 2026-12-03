@@ -13,7 +13,6 @@
   --desertfox-warn: #f0c674;
   --desertfox-error: #ff9a9a;
   --desertfox-font: calc(1rem * var(--desertfox-font-scale, 1))/1.5 var(--desertfox-font-family, system-ui, sans-serif);
-  --desertfox-radius: 6px;
   --desertfox-mono: ui-monospace, monospace;
   --desertfox-space-1: 0.25rem;
   --desertfox-space-2: 0.5rem;
@@ -44,19 +43,17 @@ html { font-size: 15px; }
 .desertfox-keycaps { display: inline-flex; flex-wrap: wrap; gap: var(--desertfox-space-1); vertical-align: middle; }
 .desertfox-keycap {
   display: inline-block; min-width: 1.4em; padding: 0.05em 0.4em; box-sizing: border-box;
-  border: 1px solid var(--desertfox-border); border-bottom-width: 2px; border-radius: calc(var(--desertfox-radius) / 2);
+  border: 1px solid var(--desertfox-border); border-bottom-width: 2px; border-radius: calc(var(--desertfox-radius, 0px) / 2);
   background: var(--desertfox-bg-mantle); color: var(--desertfox-primary);
   font: 0.9em var(--desertfox-font-family-mono, var(--desertfox-mono)); text-align: center;
 }
 
 .desertfox-card {
   display: flex; flex-direction: column; gap: var(--desertfox-space-2); padding: var(--desertfox-space-3);
-  border: 1px solid var(--desertfox-border); border-radius: calc(var(--desertfox-radius) * 1.5);
-  background: var(--desertfox-bg-mantle); color: var(--desertfox-fg-core);
+  color: var(--desertfox-fg-core);
 }
 .desertfox-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--desertfox-space-2); font-weight: bold; }
 .desertfox-card-body { display: flex; flex-direction: column; gap: var(--desertfox-space-1); }
-.desertfox-card:hover { border-color: var(--desertfox-primary); }
 .desertfox-card:focus-visible, .desertfox-card:focus-within { outline: 2px solid var(--desertfox-primary); outline-offset: 2px; }
 
 .desertfox-pill {
