@@ -29,9 +29,9 @@ export function group_of(name: string): string {
 export function module_status_text(status: ModuleStatus | undefined): string {
   if (status === undefined) return "";
   switch (status.result) {
-    case "waiting": return "No hello from the module yet. If you installed it, restart Firefox.";
-    case "matched": return `The module (version ${status.module_version}) is connected.${status.style_outdated ? " Its which-key panel cannot take the ui_style setting yet. Rerun the module install script (browser_module/install.sh) and restart Firefox." : ""}`;
-    case "mismatch": return `The module speaks version ${status.module_v} of the channel, DesertFox speaks version ${BROWSER_MODULE_PROTOCOL_VERSION}. The module stays idle. Update whichever is older.`;
+    case "waiting": return "No module is connected. Run :browser_module.install. If you installed it, restart Firefox and check desertfox.browser_module.enabled in about:config.";
+    case "matched": return `The module (version ${status.module_version}) is connected.${status.style_outdated ? " Its which-key panel cannot take the ui_style setting yet. Run :browser_module.update, then restart Firefox." : ""}`;
+    case "mismatch": return `The module speaks version ${status.module_v} of the channel, DesertFox speaks version ${BROWSER_MODULE_PROTOCOL_VERSION}. The module stays idle. ${status.module_v < BROWSER_MODULE_PROTOCOL_VERSION ? "Run :browser_module.update, then restart Firefox." : "Update DesertFox."}`;
     case "invalid": return `DesertFox ignored the module's hello: ${status.problem}.`;
   }
 }

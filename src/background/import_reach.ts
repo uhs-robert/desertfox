@@ -15,12 +15,12 @@ import { CONSENT_SETTINGS } from "../shared/settings_schema.ts";
 
 export const ROW_CAP = 12;
 
-// Commands by what they reach. A test checks that each id is a registered command and that no registered `settings.*`, `native.*` or `permissions.*` command is missing.
-const GROUP_PREFIXES: readonly (readonly [KeyGroup, string])[] = [["settings", "settings."], ["host", "native."], ["host", "permissions."]];
+// Commands by what they reach. A test checks that each id is a registered command and that no registered `settings.*`, `native.*`, `permissions.*` or `browser_module.*` command is missing.
+const GROUP_PREFIXES: readonly (readonly [KeyGroup, string])[] = [["settings", "settings."], ["host", "native."], ["host", "permissions."], ["host", "browser_module."]];
 const GROUP_IDS: Record<KeyGroup, readonly string[]> = {
   clipboard_or_page: ["page.clipboard", "page.send_key", "page.click", "open.clipboard"],
   settings: ["settings.set", "settings.toggle", "settings.unset"],
-  host: ["native.install", "native.update", "permissions.grant", "text.edit_external", "browser.open_firefox_page", "config.reload", "debug.restart"],
+  host: ["native.install", "native.update", "permissions.grant", "browser_module.install", "browser_module.update", "text.edit_external", "browser.open_firefox_page", "config.reload", "debug.restart"],
 };
 // Commands the bridge never runs (`never_listed`) that reach nothing off the device, read no clipboard and need no listing. `register.paste` reads the clipboard only for the `+` register, which its argument decides. A test forces every such command into a group or into this list.
 export const LOCAL_ONLY_IDS: readonly string[] = [

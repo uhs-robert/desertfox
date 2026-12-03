@@ -58,3 +58,19 @@ export function release_install_command(version: string, hashes: InstallHashes):
   ].join("; ");
   return `sh -c '${body}'`;
 }
+
+// The options of browser_module/install.sh. The page tells the user where to type one, and tests build the same form.
+export type ModuleInstallOption = "--uninstall" | "--no-loader" | "--run-existing";
+
+// Pipes the module tar of the release into root's shell. Root writes it into its own `mktemp -d` folder (mode 0700), checks
+// that copy against the signed build's hash and only then unpacks it and runs its install.sh, so no user can swap the file
+// between the check and the run. The body follows the quoting rule of `release_install_command`.
+export function module_install_command(version: string, module_tar: string, option?: ModuleInstallOption): string {
+  const tar_url = `https://github.com/${REPO}/releases/download/v${version}/desertfox-module.tar`;
+  const body = [
+    `d=$(mktemp -d) || exit 1`,
+    `trap "rm -rf $d" EXIT`,
+    `cd $d && cat > b.tar && echo "${module_tar}  b.tar" | sha256sum -c && tar -xf b.tar --no-same-owner && bash install.sh${option === undefined ? "" : ` ${option}`}`,
+  ].join("; ");
+  return `curl -fsSL ${tar_url} | sudo sh -c '${body}'`;
+}

@@ -19,6 +19,7 @@ import { update_config_source } from "./settings_view.ts";
 import { section_anchor } from "./sections.ts";
 import { close_drawer_on_escape, close_drawer_on_window_blur } from "./sidebar.ts";
 import { mount_grant_panel } from "./grant_panel.ts";
+import { mount_module_panel } from "./module_panel.ts";
 import { create_settings_boxes } from "./settings_boxes.ts";
 import { SITE_KEYS_CAPTURE_CLASS } from "./site_keys_page.ts";
 import { create_key_capture } from "./keys_page.ts";
@@ -214,3 +215,4 @@ browser.storage.onChanged.addListener((changes, area) => {
   if (change && current && takes_window_keys(change.newValue as ModuleStatus | undefined) !== window_keys_taken) void draw(false).catch(warn_and_go("help.window_keys"));
 });
 mount_grant_panel(open_user_css_hold());
+mount_module_panel(open_user_css_hold());

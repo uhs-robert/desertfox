@@ -9,7 +9,7 @@ const OLDER_MODULE_ERRORS: ReadonlySet<string> = new Set(["the kind is not on th
 
 async function panel_call(kind: string, args: ModuleArgs = {}): Promise<void> {
   const result = await browser_module_call.call(kind, args);
-  if (!result.ok) throw new RuntimeRefusal(OLDER_MODULE_ERRORS.has(result.error) ? "Needs a newer browser module" : result.error);
+  if (!result.ok) throw new RuntimeRefusal(OLDER_MODULE_ERRORS.has(result.error) ? "Needs a newer browser module. Run :browser_module.update, then restart Firefox" : result.error);
 }
 
 define("sidebar_panel.toggle", {

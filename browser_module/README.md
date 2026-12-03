@@ -41,7 +41,7 @@ The browser module: plain scripts that Firefox loads with browser privileges fro
 
 Rules:
 
-- This folder stays outside `src/` and `dist/`, so the xpi never holds it. Nothing in `src/` or `host/` installs, downloads or loads it.
+- This folder stays outside `src/` and `dist/`, so the xpi never holds it. Nothing in `src/` or `host/` installs, downloads or loads it. The extension only shows a command that the user pastes.
 - A new feature is a new `desertfox-<feature>.js` file that sorts after `desertfox-browser.js`. `install.sh` and the key test's Firefox copy (`test/key/firefox_copy.mjs`) take every file of that pattern.
 - The core keeps a copy of the protocol's key names, version, limits and kind lists. `test/browser_module/core.test.ts` fails when the copy drifts. A new kind goes in both.
 - A file in `sources/` is bundled by `tools/build_browser_module.ts` into a committed `desertfox-*.js`. `install.sh` builds nothing, and `just test` fails when the committed file is stale.

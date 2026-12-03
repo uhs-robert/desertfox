@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 // @ts-expect-error The tool is plain JavaScript without types.
 import { module_tar, ustar } from "../../tools/module_tar.mjs";
+import { module_install_command } from "../../src/shared/native_host.ts";
 import { make_tmp_dir } from "../support/tmp_dir.ts";
 
 const repo = join(import.meta.dirname, "..", "..");
@@ -147,7 +148,7 @@ test("the unpacked tar installs and uninstalls the module with its own install.s
   // A user namespace maps the test user to root, so the root checks pass with no sudo.
   const as_root = (...args: string[]) => run("unshare", ["-r", join(source, "install.sh"), ...args], { cwd: "/", env: { ...process.env, DESERTFOX_FIREFOX_DIR: firefox } });
   const said = as_root();
-  assert.ok(said.includes(`Remove everything this script wrote with: sudo ${join(source, "install.sh")} --uninstall\n`), said);
+  assert.ok(said.includes("Remove everything this script wrote with its option --uninstall. The page of :browser_module.install in DesertFox shows how.\n"), said);
   assert.match(said, /Restart at once after an update too/);
   assert.deepEqual(readdirSync(join(firefox, "chrome.d")).sort(), module_names.toSorted());
   for (const name of module_names) assert.ok(readFileSync(join(firefox, "chrome.d", name)).equals(readFileSync(join(module_dir, name))), name);
@@ -155,4 +156,32 @@ test("the unpacked tar installs and uninstalls the module with its own install.s
   as_root("--uninstall");
   assert.deepEqual(readdirSync(join(firefox, "chrome.d")), []);
   assert.ok(!existsSync(join(firefox, "mozilla.cfg")));
+});
+
+// The pasted command with `unshare -r` for sudo and the tar on stdin for curl. The folder goes in by the form the page's fold names.
+test("the pasted command installs from a good tar and runs nothing from a changed or empty one", { skip: !namespaces_work }, (t) => {
+  const tar = module_tar(module_dir);
+  const firefox = make_tmp_dir("desertfox-module-command-firefox-", t);
+  mkdirSync(join(firefox, "defaults/pref"), { recursive: true });
+  for (const name of [".", "defaults", "defaults/pref"]) chmodSync(join(firefox, name), 0o755);
+  const root_tmp = make_tmp_dir("desertfox-module-command-tmp-", t);
+  const paste = (input: Buffer, option?: "--uninstall") => {
+    const command = module_install_command("1.2.3", createHash("sha256").update(tar).digest("hex"), option);
+    const body = command.split(" | sudo sh -c '")[1]!.slice(0, -1).replace("bash install.sh", `DESERTFOX_FIREFOX_DIR=${firefox} bash install.sh`);
+    return spawnSync("unshare", ["-r", "sh", "-c", body], { cwd: "/", input, encoding: "utf8", env: { ...process.env, TMPDIR: root_tmp } });
+  };
+  const changed = Buffer.from(tar);
+  changed[600] = changed[600]! ^ 1;
+  for (const [name, input] of [["changed", changed], ["empty", Buffer.alloc(0)]] as const) {
+    const result = paste(input);
+    assert.notEqual(result.status, 0, name);
+    assert.ok(!existsSync(join(firefox, "chrome.d")), `${name} wrote nothing`);
+    assert.deepEqual(readdirSync(root_tmp), [], `${name} left no download behind`);
+  }
+  const installed = paste(tar);
+  assert.equal(installed.status, 0, installed.stderr);
+  assert.deepEqual(readdirSync(join(firefox, "chrome.d")).sort(), module_names.toSorted());
+  assert.deepEqual(readdirSync(root_tmp), []);
+  assert.equal(paste(tar, "--uninstall").status, 0);
+  assert.deepEqual(readdirSync(join(firefox, "chrome.d")), []);
 });

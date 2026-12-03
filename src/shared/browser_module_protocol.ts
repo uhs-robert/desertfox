@@ -29,7 +29,7 @@ export const MAX_KEY_ROWS = 32;
 export const MAX_TAB_RANGE_ROWS = 64;
 // The module level (src/shared/browser_module_levels.ts) whose modules read MAX_TAB_RANGE_ROWS rows. Raise it with MODULE_LEVELS only if another branch took level 3 first.
 export const TAB_RANGE_ROWS_LEVEL = 3;
-// The module level whose which-key panel reads its look from the packaged `ui_styles/<name>/panels.css`. The extension sends the state's `ui_style` only to a module of this level or more, and the settings page tells the user to rerun the install script below it.
+// The module level whose which-key panel reads its look from the packaged `ui_styles/<name>/panels.css`. The extension sends the state's `ui_style` only to a module of this level or more, and the settings page tells the user to run :browser_module.update below it.
 export const UI_STYLE_MODULE_LEVEL = 5;
 export const MAX_STATE_TABS = 1024;
 export const MAX_KEY_CHARS = 24;

@@ -55,7 +55,7 @@ export const FIND_TEXT_PATTERN = `^(?:[^\\x00-\\x1f\\x7f-\\x9f\\xad\\u200b-\\u20
 const FIND_DIRECTIONS = ["forward", "backward"] as const satisfies readonly FindDirection[];
 const SHOWN_TEXT_CHARS = 40;
 export const FIND_PRIVATE_REFUSAL = "Find is off in private tabs";
-export const FIND_NEEDS_NEWER_MODULE = "Find needs a newer browser module. Run its install script again";
+export const FIND_NEEDS_NEWER_MODULE = "Find does not run in your browser module. Run :browser_module.update, then restart Firefox";
 
 // The Finder's `nsITypeAheadFind` codes.
 const FINDER_NOT_FOUND = 1;

@@ -46,6 +46,7 @@ The detail of the long entries is in "Help files for the help page" in `docs/des
 - `site_rules_list_view.ts`: the Site Rules page.
 - `user_css_gate.ts`: `create_user_css_gate` keeps the user CSS sheet off the page while a review, consent card or the grant panel shows.
 - `grant_panel.ts`: the panel that `:permissions.grant <permission>` and `:native.install` open (`#grant/<permission>?<nonce>`). It sits outside the body.
+- `module_panel.ts`: the panel that `:browser_module.install` and `:browser_module.update` open (`#module/<page>?<nonce>`): the pasted module command. `module_panel_model` has no DOM.
 - `main.ts`: loads the inputs, renders the route in the hash and draws again on `hashchange` and on a settings change (`follow_settings`). It mounts the Settings boxes through `settings_boxes.ts`.
 - `home.html`: the page and its styles. It links `page_base.css` first and loads `content.js` by script tag. Other bundles load on first use.
 - The sidebar ends with a support card linking GitHub Sponsors and Ko-fi (`support_card` in `sidebar.ts`).

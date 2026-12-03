@@ -67,7 +67,7 @@ test("pane.move sends the direction to a module whose hello says pane_moves", as
 test("pane.move refuses for a module whose hello lacks pane_moves, and sends nothing", async () => {
   const { sent, refusal } = await move_with_hello(HELLO);
   assert.deepEqual(sent, []);
-  assert.match(refusal ?? "", /Rerun its install script/);
+  assert.match(refusal ?? "", /Run :browser_module\.update, then restart Firefox/);
 });
 
 test("pane.move with no hello leaves the refusal to the module call, which needs the module", async () => {
@@ -91,7 +91,7 @@ test("pane.focus_side falls back to the old calls for a module that does not kno
 test("pane.focus_side down refuses for an old module without the pane_focus_down bit, and sends no old call", async () => {
   const { sent, refusal } = await focus_side("down", { "pane.focus_toward": KIND_REFUSALS[0]! });
   assert.deepEqual(sent, ['pane.focus_toward {"direction":"down"}']);
-  assert.equal(refusal, "The browser module is too old to focus down. Rerun its install script.");
+  assert.equal(refusal, "The browser module is too old to focus down. Run :browser_module.update, then restart Firefox.");
 });
 
 test("pane.focus_side shows any other refusal and makes no second move", async () => {
@@ -114,7 +114,7 @@ test("pane.resize falls back to the split resize for a module that does not know
     const answers = { "pane.resize_focused": refusal };
     assert.deepEqual((await resize("narrow", answers)).sent.slice(1), ['pane.resize {"steps":-3}']);
     assert.equal((await resize("widen", { ...answers, "pane.resize": "This tab is not in a split view" })).refusal, "This tab is not in a split view");
-    assert.deepEqual(await resize("taller", answers), { sent: ['pane.resize_focused {"axis":"height","steps":3}'], refusal: "The browser module is too old to change the height. Rerun its install script." });
+    assert.deepEqual(await resize("taller", answers), { sent: ['pane.resize_focused {"axis":"height","steps":3}'], refusal: "The browser module is too old to change the height. Run :browser_module.update, then restart Firefox." });
   }
 });
 

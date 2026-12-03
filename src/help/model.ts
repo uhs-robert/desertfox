@@ -243,6 +243,7 @@ export function build_help_model(commands: CommandMeta[], compiled: CompiledKeym
 const GROUP_TITLES: Record<string, string> = {
   bookmark: "Bookmarks",
   browser: "Browser",
+  browser_module: "Browser module",
   caret: "Caret mode",
   chapter: "Video chapters",
   cmdline: "Command line",

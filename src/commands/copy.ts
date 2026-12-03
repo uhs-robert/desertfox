@@ -148,7 +148,7 @@ export function make_copy_page_links_handler(deps: CopyPageLinksDeps) {
     const register = args.register ?? "";
     if (register === BLACK_HOLE_REGISTER) return;
     const read = await deps.ask_links(ctx, args.scope);
-    if (!read.ok) throw new RuntimeRefusal(read.error === MODULE_LACKS_LINKS ? "Needs a newer browser module" : read.error);
+    if (!read.ok) throw new RuntimeRefusal(read.error === MODULE_LACKS_LINKS ? "Needs a newer browser module. Run :browser_module.update, then restart Firefox" : read.error);
     const pairs = parse_page_links(read.value);
     if (pairs === undefined) throw new RuntimeRefusal("The browser module sent links that could not be read");
     const patterns = (await deps.strip_patterns())(page.url);

@@ -71,13 +71,13 @@ export const browser_permission_deps = (permission: GrantablePermission): Permis
   };
 };
 
-const PANEL_STYLE =
+export const PANEL_STYLE =
   "position:fixed;top:1rem;right:1rem;z-index:2147483000;box-sizing:border-box;width:min(36rem,calc(100vw - 2rem));padding:1rem 1.25rem;" +
   "background:var(--desertfox-bg-core,#0c0e13);color:var(--desertfox-fg-core,#f5f5dc);border:1px solid var(--desertfox-primary,#7fa3c9);" +
   "border-radius:var(--desertfox-radius,6px);font:var(--desertfox-font,calc(15px*var(--desertfox-font-scale,1))/1.5 var(--desertfox-font-family,system-ui,sans-serif));box-shadow:0 4px 24px rgba(0,0,0,.5)";
-const BUTTON_STYLE = "font:inherit;padding:.25rem .75rem;cursor:pointer";
+export const BUTTON_STYLE = "font:inherit;padding:.25rem .75rem;cursor:pointer";
 
-function element(tag: string, text?: string, style?: string): HTMLElement {
+export function element(tag: string, text?: string, style?: string): HTMLElement {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
   if (style !== undefined) node.style.cssText = style;
@@ -85,7 +85,7 @@ function element(tag: string, text?: string, style?: string): HTMLElement {
 }
 
 // `just release_stamp` writes the file and the build copies it, so a signed build carries it and an unstamped build has none.
-async function read_install_hashes(version: string): Promise<InstallHashes | undefined> {
+export async function read_install_hashes(version: string): Promise<InstallHashes | undefined> {
   try {
     return install_hashes_of(await (await fetch(browser.runtime.getURL("host_sha256.json"))).json(), version);
   } catch {
@@ -121,12 +121,8 @@ function download_check_note(): HTMLElement {
   return note;
 }
 
-// The host install command for this build's channel, with a Copy button.
-async function append_install_steps(panel: HTMLElement): Promise<void> {
-  const install_type = (await browser.management.getSelf()).installType;
-  const version = browser.runtime.getManifest().version;
-  const channel = host_channel(install_type, version);
-  const { text, command, checked } = install_step(channel, channel === "main" ? undefined : await read_install_hashes(version));
+// A command to paste into a terminal and its Copy button.
+export function command_with_copy(command: string): HTMLElement[] {
   const code = element("pre", command, "white-space:pre-wrap;word-break:break-all;margin:.5rem 0;padding:.5rem;background:rgba(127,127,127,.15)");
   const copy = element("button", "Copy command", BUTTON_STYLE);
   copy.addEventListener("click", () => {
@@ -134,7 +130,16 @@ async function append_install_steps(panel: HTMLElement): Promise<void> {
       copy.textContent = copied ? "Copied" : "Copy failed, select the text instead";
     });
   });
-  panel.append(element("p", text), code, copy);
+  return [code, copy];
+}
+
+// The host install command for this build's channel, with a Copy button.
+async function append_install_steps(panel: HTMLElement): Promise<void> {
+  const install_type = (await browser.management.getSelf()).installType;
+  const version = browser.runtime.getManifest().version;
+  const channel = host_channel(install_type, version);
+  const { text, command, checked } = install_step(channel, channel === "main" ? undefined : await read_install_hashes(version));
+  panel.append(element("p", text), ...command_with_copy(command));
   if (checked) panel.append(download_check_note());
   // Without the signed hashes the host cannot update itself either, so the consent has nothing to allow.
   if (!checked) return;
