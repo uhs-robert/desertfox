@@ -19,7 +19,7 @@ test("the command pipes the release tar into root's shell, which checks its own 
   assert.equal(
     module_install_command("1.0.2.95", HASH),
     "curl -fsSL https://github.com/uhs-robert/desertfox/releases/download/v1.0.2.95/desertfox-module.tar | sudo sh -c " +
-      `'d=$(mktemp -d) || exit 1; trap "rm -rf $d" EXIT; cd $d && cat > b.tar && echo "${HASH}  b.tar" | sha256sum -c && tar -xf b.tar --no-same-owner && bash install.sh'`,
+      `'d=$(mktemp -d) || exit 1; clean() { rm -rf -- "$d"; }; trap clean EXIT; cd "$d" && cat > b.tar && echo "${HASH}  b.tar" | sha256sum -c && tar -xf b.tar --no-same-owner && bash install.sh'`,
   );
   assert.match(module_install_command("1.0.3", HASH), /download\/v1\.0\.3\/desertfox-module\.tar \| sudo sh -c '/);
 });
