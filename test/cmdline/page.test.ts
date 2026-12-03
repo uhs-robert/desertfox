@@ -832,6 +832,7 @@ test("a refusal of the run shows as the line's note, and an ok answer leaves the
   const refusing = await keys_line(t, "verb_refused", { run_answer: async () => ({ ok: false, refusal: { id: "tab.act", message: "Refused to close 11 tabs" } }) });
   refusing.press("x");
   await until(() => refusing.note.textContent === "Refused to close 11 tabs");
+  assert.equal(refusing.note.textContent, "Refused to close 11 tabs");
   const ok = await keys_line(t, "verb_ok", { run_answer: async () => ({ ok: true }) });
   const before = ok.note.textContent;
   ok.press("x");

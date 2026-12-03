@@ -237,10 +237,14 @@ test("the keys of the new modes compile and resolve to their commands", () => {
   assert.equal(leaf_id("list", "g", "g"), 'list.move {"to":"first"}');
   // The list leaves and the range's leaves come from one table of verbs: a verb has the same action and args in both.
   const verb_args = (mode: "list_tab" | "tab_visual", keys: string[]) => {
-    return leaf_id(mode as never, ...keys)?.split(",").find((step) => step.startsWith("tab.act"));
+    let node: { children?: Record<string, unknown>; steps?: { invocation: { id: string; args?: Record<string, unknown> } }[] } | undefined = compiled.modes[mode];
+    for (const token of keys) node = node?.children?.[token] as typeof node;
+    const step = node?.steps?.find((one) => one.invocation.id === "tab.act");
+    assert.ok(step, `${mode} ${keys.join("")} runs tab.act`);
+    return step.invocation.args;
   };
   for (const keys of [["d"], ["x"], ["X"], ["p"], ["m"], ["r"], ["R"], ["u"], ["U"], ["g", "a"], ["g", "A"], ["g", "d"], ["g", "w"], ["y", "y"], ["y", "m"], ["y", "o"], ["y", "t"], ["w", "n"], ["w", "m"], ["W", "a"], ["W", "D"], ["b", "a"], ["b", "A"], ["b", "d"]]) {
-    assert.equal(verb_args("list_tab", keys), verb_args("tab_visual" as never, keys), keys.join(""));
+    assert.deepEqual(verb_args("list_tab", keys), verb_args("tab_visual", keys), keys.join(""));
   }
   assert.equal(leaf_id("list", "<Space>"), 'list.select {"action":"toggle"}');
   assert.equal(leaf_id("list", "<C-[>"), "mode.escape {}", "Ctrl+[ takes the Escape step in list mode");
