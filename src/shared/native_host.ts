@@ -69,8 +69,9 @@ export function module_install_command(version: string, module_tar: string, opti
   const tar_url = `https://github.com/${REPO}/releases/download/v${version}/desertfox-module.tar`;
   const body = [
     `d=$(mktemp -d) || exit 1`,
-    `trap "rm -rf $d" EXIT`,
-    `cd $d && cat > b.tar && echo "${module_tar}  b.tar" | sha256sum -c && tar -xf b.tar --no-same-owner && bash install.sh${option === undefined ? "" : ` ${option}`}`,
+    `clean() { rm -rf -- "$d"; }`,
+    `trap clean EXIT`,
+    `cd "$d" && cat > b.tar && echo "${module_tar}  b.tar" | sha256sum -c && tar -xf b.tar --no-same-owner && bash install.sh${option === undefined ? "" : ` ${option}`}`,
   ].join("; ");
   return `curl -fsSL ${tar_url} | sudo sh -c '${body}'`;
 }
