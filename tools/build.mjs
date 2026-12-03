@@ -125,6 +125,11 @@ await copyFile("src/shared/page_base.css", `${out_dir}/page_base.css`);
 // The font is copied as is with its licence: the licence reserves the name "DSEG", so a converted or edited font could not keep it.
 for (const file of ["DSEG7Classic-Regular.ttf", "OFL-DSEG.txt"]) await copyFile(`src/newtab/fonts/${file}`, `${out_dir}/${file}`);
 
+// The Reticle look: its sheet links the fonts by the relative path fonts/. Each OFL text ships beside its font.
+await mkdir(`${out_dir}/ui_styles/reticle/fonts`, { recursive: true });
+await copyFile("src/ui_styles/reticle/pages.css", `${out_dir}/ui_styles/reticle/pages.css`);
+for (const file of ["Jura-Variable.woff2", "ShareTechMono-Regular.ttf", "OFL-Jura.txt", "OFL-ShareTechMono.txt"]) await copyFile(`src/ui_styles/reticle/fonts/${file}`, `${out_dir}/ui_styles/reticle/fonts/${file}`);
+
 // The theme colors ship compiled into themes.ts, so the credits and the Apache-2.0 text (section 4(a)) travel with the package.
 for (const file of ["NOTICE.md", "LICENSE-Apache-2.0.txt"]) await copyFile(`themes/${file}`, `${out_dir}/${file}`);
 
