@@ -26,7 +26,7 @@ const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta
 
 test("the command line takes the mono family and scales its text and its row height with a floor", () => {
   const html = CMDLINE_STYLE;
-  assert.match(html, /--desertfox-font: calc\(12px \* var\(--desertfox-font-scale, 1\)\)\/1\.4 var\(--desertfox-font-family-mono, ui-monospace, monospace\);/);
+  assert.match(html, /--desertfox-font: calc\(12px \* var\(--desertfox-font-scale, 1\)\)\/1\.4 var\(--desertfox-font-family-mono, "Share Tech Mono", ui-monospace, monospace\);/);
   assert.match(html, /height: max\(14px, calc\(20px \* var\(--desertfox-font-scale, 1\)\)\);/);
 });
 

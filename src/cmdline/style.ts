@@ -1,6 +1,8 @@
 // The command line page's sheet. Pure text, so another host can import it. The build puts it into cmdline.html at the marker.
 // Colors are `--desertfox-*` theme variables with hex fallbacks.
 export const CMDLINE_STYLE = `
+      /* Share Tech Mono is the command line's own face. The page links no other sheet, so it is declared here. A host without fonts/ falls back to the monospace stack. */
+      @font-face { font-family: "Share Tech Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url("fonts/ShareTechMono-Regular.ttf") format("truetype"); }
       html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
       body { display: flex; flex-direction: column; justify-content: flex-end; }
       /* The defaults sit on an inner element, like every DesertFox surface. */
@@ -17,13 +19,18 @@ export const CMDLINE_STYLE = `
         --desertfox-selection: #24364d;
         --desertfox-bg-mantle: #141c24;
         --desertfox-secondary: #f0e68c;
-        --desertfox-font: calc(12px * var(--desertfox-font-scale, 1))/1.4 var(--desertfox-font-family-mono, ui-monospace, monospace);
+        --desertfox-font: calc(12px * var(--desertfox-font-scale, 1))/1.4 var(--desertfox-font-family-mono, "Share Tech Mono", ui-monospace, monospace);
+        /* Hairlines are blends of theme roles, so no new color exists. */
+        --reticle-hairline: color-mix(in srgb, var(--desertfox-primary) 40%, var(--desertfox-bg-core));
+        --reticle-hairline-faint: color-mix(in srgb, var(--desertfox-primary) 22%, var(--desertfox-bg-core));
+        --reticle-tick: color-mix(in srgb, var(--desertfox-primary) 16%, var(--desertfox-bg-core));
         box-sizing: border-box;
         flex: none;
         background: var(--desertfox-bg-core);
         color: var(--desertfox-fg-core);
         font: var(--desertfox-font);
-        border-top: 2px solid var(--desertfox-primary);
+        border-top: 1px solid var(--reticle-hairline);
+        font-synthesis: none;
         container-type: inline-size;
       }
       /* The keys panel of list mode: it never takes a click or the focus from the input. */
@@ -31,10 +38,9 @@ export const CMDLINE_STYLE = `
       .desertfox-cmdline-note { padding: 0 .75rem; color: var(--desertfox-fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       /* List mode: the keys act on rows and type nothing, so the caret goes and the input dims. */
       .desertfox-cmdline-list .desertfox-cmdline-input { caret-color: transparent; opacity: .6; }
-      .desertfox-cmdline-list .desertfox-cmdline-selected { box-shadow: inset 3px 0 0 var(--desertfox-secondary); }
-      .desertfox-cmdline-error .desertfox-cmdline-note { color: var(--desertfox-error); }
-      .desertfox-cmdline-row { display: flex; align-items: center; padding: .25rem .75rem; background: var(--desertfox-bg-mantle, #141c24); }
-      .desertfox-cmdline-prompt { color: var(--desertfox-secondary); font-weight: bold; white-space: pre; }
+            .desertfox-cmdline-error .desertfox-cmdline-note { color: var(--desertfox-error); }
+      .desertfox-cmdline-row { display: flex; align-items: center; padding: .25rem .75rem; background: color-mix(in srgb, var(--desertfox-bg-mantle, #141c24) 40%, var(--desertfox-bg-core)); box-shadow: inset 0 1px 0 var(--reticle-hairline-faint); }
+      .desertfox-cmdline-prompt { color: var(--desertfox-primary); white-space: pre; }
       .desertfox-cmdline-prompt-colon { color: var(--desertfox-primary); font-weight: normal; margin-right: .5rem; }
       .desertfox-cmdline-input { flex: 1; background: transparent; color: inherit; border: 0; outline: 0; font: inherit; }
       /* Not focusable and not selectable, so a click or Tab never moves the caret out of the input. The input keeps the room: the area is capped by the address cut and hides on a narrow line. */
@@ -44,8 +50,8 @@ export const CMDLINE_STYLE = `
       .desertfox-cmdline-status-warn { color: var(--desertfox-warn); }
       /* Each row is 20px at the default scale. The keys column is last and never shrinks: --desertfox-keys-width is its widest text. */
       .desertfox-cmdline-list { overflow: hidden; }
-      .desertfox-cmdline-item { display: flex; align-items: center; gap: .75rem; height: max(14px, calc(20px * var(--desertfox-font-scale, 1))); padding: 0 .75rem; white-space: nowrap; }
-      .desertfox-cmdline-selected { background: var(--desertfox-selection); color: var(--desertfox-secondary, #f0e68c); }
+      .desertfox-cmdline-item { display: flex; align-items: center; gap: .75rem; height: max(14px, calc(20px * var(--desertfox-font-scale, 1))); padding: 0 .75rem; white-space: nowrap; box-shadow: inset 0 -1px 0 var(--reticle-hairline-faint); }
+      .desertfox-cmdline-selected { background: var(--reticle-tick); color: var(--desertfox-fg-core); box-shadow: inset 2px 0 0 var(--desertfox-primary), inset 0 -1px 0 var(--reticle-hairline-faint); }
       .desertfox-cmdline-unavailable { opacity: .5; }
       .desertfox-cmdline-item-discarded:not(.desertfox-cmdline-selected) .desertfox-cmdline-name { color: var(--desertfox-fg-dim); }
       /* Tab rows lead with fixed-width cells, so the names line up. The flag icons are masks, so they take the text color. */
@@ -78,7 +84,7 @@ export const CMDLINE_STYLE = `
       .desertfox-cmdline-favicon:has(img:not([hidden]))::before { display: none; }
       .desertfox-cmdline-name { flex: 0 0 var(--desertfox-name-width); box-sizing: border-box; max-width: 85%; overflow: hidden; text-overflow: ellipsis; }
       .desertfox-cmdline-link:hover { text-decoration: underline; color: var(--desertfox-primary); cursor: pointer; }
-      .desertfox-cmdline-name b { color: var(--desertfox-secondary, #f0e68c); }
+      .desertfox-cmdline-name b { color: var(--desertfox-primary); }
       /* The description takes the space that is left, so it is the first to shrink. */
       .desertfox-cmdline-description { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--desertfox-fg-comment); }
       /* The comment color is too faint on the selection color, so a selected row reads its description in the core text color. */
