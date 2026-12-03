@@ -60,13 +60,12 @@ const shared_files = [
 
 // First match wins, so order matters: the no-area rule sits before folder globs such as help/**, and the helpers that other areas import before their folders. `areas.test.ts` fails when a file's first rule lacks an area of a later rule that names the file too, and when a file selects less than a file that imports it.
 export const area_rules = [
-  // Style sheets are served as files, so no piece reads a rule in one. CSS inside a .ts module stays code and has its area rules.
-  { globs: ["src/**/README.md", "src/**/*.css"], areas: [] },
+  { globs: ["src/**/README.md"], areas: [] },
   { globs: shared_files, areas: area_names },
   // Files the build imports, reads by path or type-checks. It stops on a missing or broken one, so no piece could run.
   {
     globs: [
-      "src/icons/**", "src/newtab/fonts/**", "src/ui_styles/*/fonts/**", "src/**/*.d.ts", "src/cmdline/style.ts", "src/{help/home,newtab/newtab,popup/popup,cmdline/cmdline,devtools/devtools}.html",
+      "src/icons/**", "src/newtab/fonts/**", "src/ui_styles/**", "src/**/*.d.ts", "src/shared/page_base.css", "src/cmdline/style.ts", "src/{help/home,newtab/newtab,popup/popup,cmdline/cmdline,devtools/devtools}.html",
       "docs/search_engines.md", "docs/images/desertfox-keycap.svg", "examples/engines.toml", "themes/{NOTICE.md,LICENSE-Apache-2.0.txt}",
     ],
     areas: area_names,
@@ -114,7 +113,7 @@ export const area_rules = [
   { globs: ["src/content/page/**", "src/content/lib/{clipboard,send_key}.ts", "src/content/site_actions/**", "src/content/item/**", "src/content/lib/item_types.ts", "src/content/item_act/**", "src/content/tree/**"], areas: ["engines", "bundles", "keys"] },
   { globs: ["src/content/text/**", "src/content/lib/field_text.ts", "src/content/editor/**", "src/background/external_editor.ts", "src/commands/text.ts"], areas: ["bundles"] },
   { globs: ["src/shared/page_bundle_tag.ts"], areas: ["bundles", "help", "newtab"] },
-  { globs: ["src/shared/{icons,key_caps}.*", "src/shared/page/lock_on.ts"], areas: ["help", "newtab"] },
+  { globs: ["src/shared/{icons,key_caps,page_base}.*", "src/shared/page/lock_on.ts"], areas: ["help", "newtab"] },
   { globs: ["src/background/{find_scan,find_worker,regex_scan}.ts"], areas: ["find"] },
   // The web caret bundle and the browser module's visual feature both run the shared motions.
   { globs: ["src/shared/{text_motion,text_object}.ts"], areas: ["caret", "find", "keys"] },
@@ -271,10 +270,13 @@ export function decision_of_path(path, piece_areas) {
   const piece = /^test\/key\/(p\d+_.*)\.mjs$/.exec(path)?.[1];
   if (piece_areas.has(piece)) return { kind: "piece", piece };
   const areas = areas_of_file(path);
-  if (areas !== null) return { kind: "areas", areas };
+  if (areas !== null) return { kind: "areas", areas, style_sheet: /^src\/.*\.css$/.test(path) };
   if (matches(no_effect_patterns, path)) return { kind: "no_effect" };
   return { kind: matches(harness_patterns, path) ? "harness" : "uncovered" };
 }
+
+// A style sheet under `src/` keeps its areas, so a diff that also changes code still runs them. A diff of only style sheets and no-effect files runs nothing, as AGENTS.md says. CSS in a .ts module, and CSS under `test/`, is not a style sheet here.
+const exempt_alone = (decision) => decision.kind === "no_effect" || decision.style_sheet === true || (decision.kind === "areas" && decision.areas.length === 0);
 
 // Pieces to run for a list of changed paths. A piece whose `areas` line is missing or spans lines reads as no areas, so any product change runs it.
 export function select_pieces(changed_paths, piece_areas) {
@@ -286,7 +288,13 @@ export function select_pieces(changed_paths, piece_areas) {
   const hit = new Set(of_kind("areas").flatMap(({ areas }) => areas));
   const chosen = ([name, areas]) => harness_changed || uncovered.length > 0 || piece_files.includes(name) || (hit.size > 0 && areas.length === 0) || areas.some((area) => hit.has(area));
   const pieces = [...piece_areas].filter(chosen).map(([name]) => name);
-  return { area_paths: of_kind("areas").map(({ path }) => path), harness_changed, uncovered, piece_files, areas: area_names.filter((area) => hit.has(area)), pieces };
+  return { area_paths: of_kind("areas").map(({ path }) => path), harness_changed, uncovered, piece_files, areas: area_names.filter((area) => hit.has(area)), exempt_only: decisions.length > 0 && decisions.every(exempt_alone), pieces };
+}
+
+// The choice for a whole diff: `select_pieces` treats every path alone, so only here can a diff of nothing but style sheets and no-effect files run no piece.
+export function select_pieces_for_diff(changed_paths, piece_areas) {
+  const selection = select_pieces(changed_paths, piece_areas);
+  return selection.exempt_only ? { ...selection, pieces: [] } : selection;
 }
 
 // -z keeps a path with special characters as it is. Without it, git quotes the path and no rule matches its name.
@@ -305,8 +313,8 @@ function changed_paths_since(base, head) {
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const [base = "origin/main", head] = process.argv.slice(2);
   const piece_areas = read_piece_areas();
-  const { area_paths, harness_changed, uncovered, piece_files, areas, pieces } = select_pieces(changed_paths_since(base, head), piece_areas);
-  if (pieces.length === 0 && area_paths.length === 0) console.error(`key-test-changed: no change against ${base} that can affect a piece, so no piece runs.`);
+  const { area_paths, harness_changed, uncovered, piece_files, areas, exempt_only, pieces } = select_pieces_for_diff(changed_paths_since(base, head), piece_areas);
+  if (pieces.length === 0 && (area_paths.length === 0 || exempt_only)) console.error(`key-test-changed: no change against ${base} that can affect a piece, so no piece runs.`);
   else {
     console.error(`key-test-changed: against ${base}: ${area_paths.length} product file(s), ${piece_files.length} piece file(s), harness ${harness_changed ? "changed" : "unchanged"}; areas: ${areas.join(", ") || "none"}`);
     if (uncovered.length > 0) console.error(`key-test-changed: no rule in test/key/areas.mjs covers ${uncovered.join(", ")}, so every piece runs.`);

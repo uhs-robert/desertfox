@@ -8,7 +8,7 @@ import { make_tmp_dir } from "../support/tmp_dir.ts";
 
 // The .mjs modules carry no types, so they load through a dynamic import.
 const areas_module_path = join(import.meta.dirname, "areas.mjs");
-const { area_names, area_rules, areas_of_file, decision_of_path, read_piece_areas, rules_of_file, select_pieces } = await import(areas_module_path);
+const { area_names, area_rules, areas_of_file, decision_of_path, read_piece_areas, rules_of_file, select_pieces, select_pieces_for_diff } = await import(areas_module_path);
 
 const repo_dir = join(import.meta.dirname, "..", "..");
 const tracked_files: string[] = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8", cwd: repo_dir }).split("\0").filter(Boolean);
@@ -68,8 +68,12 @@ test("a shared file selects every piece, a docs file none, a missing src change 
   assert.equal(select_pieces(["src/background/main.ts"], piece_areas).pieces.length, piece_areas.size);
   assert.deepEqual(select_pieces(["src/help/README.md"], piece_areas).pieces, []);
   assert.deepEqual(select_pieces(["docs/design.md"], piece_areas).pieces, []);
-  assert.deepEqual(select_pieces(["src/shared/page_base.css", "src/ui_styles/reticle/panels.css", "src/help/README.md"], piece_areas).pieces, []);
-  assert.equal(select_pieces(["src/shared/whichkey/style.ts"], piece_areas).pieces.length > 0, true);
+  assert.deepEqual(select_pieces_for_diff(["src/shared/page_base.css", "src/ui_styles/reticle/panels.css", "src/help/README.md"], piece_areas).pieces, []);
+  assert.deepEqual(select_pieces_for_diff(["src/help/sidebar.css"], piece_areas).pieces, []);
+  assert.ok(select_pieces_for_diff(["src/help/sidebar.css", "src/shared/hints/labels.ts"], piece_areas).pieces.includes("p14_help_sidebar"));
+  assert.equal(select_pieces_for_diff(["src/shared/page_base.css", "src/shared/hints/labels.ts"], piece_areas).pieces.length, piece_areas.size);
+  assert.ok(select_pieces_for_diff(["test/key/fixtures/addon_pages/csp.css"], piece_areas).pieces.length === piece_areas.size);
+  assert.ok(select_pieces(["src/shared/whichkey/style.ts"], piece_areas).pieces.length > 0);
   assert.ok(select_pieces(["src/shared/hints/labels.ts"], piece_areas).pieces.includes("p5_hints"));
   assert.equal(select_pieces(["src/manifest.json"], piece_areas).pieces.length, piece_areas.size);
   assert.equal(select_pieces(["test/key/harness.mjs"], piece_areas).pieces.length, piece_areas.size);
@@ -216,7 +220,7 @@ test("a file that the build reads by path selects every piece", () => {
   const build_text = readFileSync(join(repo_dir, "tools/build.mjs"), "utf8");
   const folders = ["", ...[...build_text.matchAll(/`([\w./-]+\/)\$\{/g)].map((match) => match[1]!)];
   const literals = [...build_text.matchAll(/["'`]([\w./-]+\.\w+)["'`]/g)].map((match) => match[1]!);
-  const read = new Set(folders.flatMap((folder) => literals.map((literal) => folder + literal)).filter((path) => tracked_files.includes(path) && !path.endsWith(".ts") && !path.endsWith(".css")));
+  const read = new Set(folders.flatMap((folder) => literals.map((literal) => folder + literal)).filter((path) => tracked_files.includes(path) && !path.endsWith(".ts")));
   for (const path of ["src/icons/desertfox.svg", "src/help/home.html", "src/newtab/fonts/OFL-DSEG.txt", "themes/NOTICE.md", "docs/search_engines.md"]) assert.ok(read.has(path), `the scan of build.mjs misses ${path}`);
   for (const path of [...read, "src/icons/deleted.svg"]) assert.deepEqual(selected_by(path), every_piece, path);
 });
