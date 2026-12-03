@@ -24,6 +24,7 @@ export async function run_cases({ config_dir, load_config_dir, take_shot, run_ca
   const parts_of_page = () => in_background(`(() => { const page = ${NEWTAB_VIEW}.document; return { clock: !!page.querySelector("svg.clock"), ticks: page.querySelectorAll("svg.clock line").length, second_hand: page.querySelector("svg.clock .second")?.style.transform ?? "", date: page.querySelector(".date")?.textContent ?? "" }; })()`);
 
   const reticle = reticle_steps({ rdp, extension_id }, NEWTAB_VIEW);
+  let cases_passed = false;
   try {
 
     const hidden_config = mkdtempSync(join(tmpdir(), "desertfox-widgets-"));
@@ -202,16 +203,16 @@ export async function run_cases({ config_dir, load_config_dir, take_shot, run_ca
     } else {
       console.log("SKIP new tab shot cases: DESERTFOX_SHOT_DIR is not set");
     }
+    cases_passed = true;
   } finally {
-    // `finish` sends its theme reset through a new tab page's view, so it runs while one is open and before they close.
-    try {
-      await open_new_tab(".tiles .tile");
-      await reticle.finish();
-    } finally {
-      await close_new_tabs().catch(() => undefined);
-    }
+    // `finish` sends its theme reset through a new tab page's view, so it runs while one is open. A failed reset is thrown only when the cases passed, so it never replaces the failure already in flight, and the rest of the cleanup runs either way.
+    let reset_error;
+    await open_new_tab(".tiles .tile").catch(() => false);
+    await reticle.finish().catch((error) => { reset_error = error; });
+    await close_new_tabs().catch(() => undefined);
     await in_background(`(async () => { await browser.storage.local.remove("favicon_cache"); for (const host of ["firefox-source-docs.mozilla.org", "example.net", "wiki.archlinux.org", "news.ycombinator.com", "doc.rust-lang.org"]) for (const mark of await browser.bookmarks.search({ url: "https://" + host + "/" })) await browser.bookmarks.remove(mark.id); })()`).catch(() => undefined);
     await open_page("page", "widgets_restore", { new_tab: true });
     await load_config_dir(config_dir);
+    if (reset_error && cases_passed) throw reset_error;
   }
 }
