@@ -21,6 +21,14 @@ const PANEL_NOW = `(async () => {
   const box = root.querySelector(".frame")?.getBoundingClientRect();
   return { title: root.querySelector(".chip")?.textContent ?? "", rows: [...root.querySelectorAll(".row")].map((row) => row.textContent), footer: root.querySelector(".footer")?.textContent ?? "", width: box?.width ?? 0, height: box?.height ?? 0 };
 })()`;
+// Two computed styles of the panel's parts, which differ between the ui styles: the chip's text case and the frame's background, read through the closed shadow root.
+const PANEL_LOOK = `(async () => {
+  const host = [...${W}.document.documentElement.children].find((child) => child.className === "desertfox-whichkey-host");
+  const root = host?.openOrClosedShadowRoot;
+  if (!root) return null;
+  const chip = getComputedStyle(root.querySelector(".chip"));
+  return { transform: chip.textTransform, chip_radius: chip.borderTopLeftRadius, visibility: host.style.visibility, sheets: root.adoptedStyleSheets.length };
+})()`;
 // The page code's own panel. The key-test build marks its host.
 const PAGE_PANEL = `(win) => [...win.document.documentElement.children].some((child) => child.hasAttribute("data-desertfox-whichkey") && child.isConnected)`;
 
@@ -95,6 +103,29 @@ export async function run_cases(context) {
     expect((await panel_now()) === null, "the panel came back with the tab");
     await close_selected_tab();
   });
+
+  // The module reads the stored style's `panels.css` from the add-on package for its panel. Reticle sets the chip in capitals with square corners, and neovim fills it with rounded corners.
+  for (const style of ["reticle", "neovim"]) {
+    await run_case(`on about:preferences the panel draws the ${style} look, in the dark and the light scheme`, async () => {
+      await home(`wk_style_${style}`);
+      await run_line(`:set -t ui_style ${style}`);
+      await poll_until(`the state to name ${style}`, async () => (await session_value(STATE_KEY))?.ui_style === style);
+      on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("ui.systemUsesDarkTheme"))()`));
+      for (const scheme of ["dark", "light"]) {
+        await chrome(`(async () => Services.prefs.setIntPref("ui.systemUsesDarkTheme", ${scheme === "dark" ? 1 : 0}))()`);
+        await open_tab("about:preferences");
+        await ready("about:preferences");
+        await shows_g("about:preferences");
+        await poll_until(`the ${style} look to show`, async () => (await chrome(PANEL_LOOK))?.visibility === "", { timeout_ms: 3000 });
+        const look = await chrome(PANEL_LOOK);
+        expect(look.transform === (style === "reticle" ? "uppercase" : "none") && look.chip_radius === (style === "reticle" ? "0px" : "3px"), `the ${style} panel drew ${JSON.stringify(look)}`);
+        await shot(`${style}-${scheme}`);
+        await press_keys("-k", "Escape");
+        await gone("Escape");
+        await close_selected_tab();
+      }
+    });
+  }
 
   await run_case("on about:preferences the w panel lists the reorder, previous-workspace, new and move keys with plain labels, and asks the extension for the live workspace rows", async () => {
     await home("wk_prefs_w");

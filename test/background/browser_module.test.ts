@@ -8,7 +8,7 @@ import { create_module_call } from "../../src/background/browser_module_call.ts"
 import { apply_mode_report, create_tab_modes } from "../../src/background/tab_modes.ts";
 import type { TabModeRecord } from "../../src/background/tab_modes.ts";
 import { DEVTOOLS_CMDLINE_KEY, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY, DEVTOOLS_SEARCH_KEYS, DEVTOOLS_TOOL_KEYS, DEVTOOLS_TREE_KEYS, DEVTOOLS_VISUAL_KEY, DEVTOOLS_VISUAL_KEYS, EXTENSION_TO_MODULE_KINDS, MAX_ERROR_CHARS, MESSAGE_MIN_GAP_MS, MODULE_TO_EXTENSION_KINDS, validate_message } from "../../src/shared/browser_module_protocol.ts";
-import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY, DEFAULT_MAX_AGE_MS, HELLO_MIN_INTERVAL_MS, MAX_KEY_ROWS, MAX_NOTICE_COUNT, NOTICE_MIN_GAP_MS } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY, DEFAULT_MAX_AGE_MS, HELLO_MIN_INTERVAL_MS, MAX_KEY_ROWS, MAX_NOTICE_COUNT, NOTICE_MIN_GAP_MS, UI_STYLE_MODULE_LEVEL } from "../../src/shared/browser_module_protocol.ts";
 import type { KindTable } from "../../src/shared/browser_module_protocol.ts";
 import { HELLO_FEATURE_BITS, MAX_REPLAY_TABS, validate_module_state } from "../../src/shared/browser_module_protocol.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, COMPILED_KEYMAP_VERSION } from "../../src/shared/prefix_tree.ts";
@@ -117,7 +117,15 @@ function setup(options: { on?: boolean; disabled?: boolean; records?: Record<str
     timers.splice(0).forEach((run) => run());
     await flush();
   };
-  return { data, config, timers, module, flush, calls, replies, statuses, hello_reads, bar_changes, raise_bar };
+  // A hello of the given module level, read by the extension.
+  const say_level = async (level?: number) => {
+    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", ...(level !== undefined && { level }) });
+    config.now += HELLO_MIN_INTERVAL_MS + 1;
+    module.read_hello();
+    timers.splice(0).forEach((run) => run());
+    await flush();
+  };
+  return { data, config, timers, module, flush, calls, replies, statuses, hello_reads, bar_changes, raise_bar, say_level };
 }
 const status_of = (data: Map<string, unknown>) => (data.get(BROWSER_MODULE_STATUS_STORAGE_KEY) as { result: string } | undefined)?.result;
 
@@ -186,7 +194,7 @@ test("a tab change patches one tab, and a removed record drops it", async () => 
 
 test("a hello event on the session area reads the hello and nothing else does", async () => {
   const { data, module, flush, hello_reads } = setup();
-  data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "0.2" });
+  data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "0.2", level: UI_STYLE_MODULE_LEVEL });
   module.storage_changed({ [BROWSER_MODULE_HELLO_STORAGE_KEY]: {} }, "sync");
   module.storage_changed({ other: {} }, "session");
   module.storage_changed({ [BROWSER_MODULE_HELLO_STORAGE_KEY]: {} }, "local");
@@ -675,6 +683,39 @@ test("the state carries the bar theme from the stored theme and a theme change r
   await module.sync();
   await flush();
   assert.equal("bar_theme" in state_of(data), false, "no theme, no field");
+});
+
+test("the state carries the name of the stored ui style only to a module of the ui style level, only when it is on the fixed list, and a change republishes it", async () => {
+  const colors = { dark: THEME_COLORS, light: THEME_COLORS };
+  const { data, config, module, flush, say_level } = setup({ theme: { ...colors, ui_style: { name: "neovim", panels: "a { color: red }" } } });
+  await say_level(UI_STYLE_MODULE_LEVEL);
+  assert.equal((state_of(data) as { ui_style?: string }).ui_style, "neovim");
+  assert.equal(JSON.stringify(state_of(data)).includes("color: red"), false, "the style text stays out of the state");
+  config.theme = { ...colors, ui_style: { name: "reticle", panels: "" } };
+  module.storage_changed({ desertfox_theme: {} }, "local");
+  await flush();
+  assert.equal((state_of(data) as { ui_style?: string }).ui_style, "reticle");
+  for (const name of ["../neovim", 3, undefined]) {
+    config.theme = { ...colors, ui_style: { name, panels: "" } };
+    await module.sync();
+    await flush();
+    assert.equal("ui_style" in state_of(data), false, String(name));
+  }
+});
+
+test("a module below the ui style level, or with no level, gets no ui_style, and the field comes when its hello rises", async () => {
+  const colors = { dark: THEME_COLORS, light: THEME_COLORS };
+  const { data, say_level } = setup({ theme: { ...colors, ui_style: { name: "neovim", panels: "" } } });
+  await say_level();
+  assert.equal("ui_style" in state_of(data), false, "a hello with no level");
+  await say_level(UI_STYLE_MODULE_LEVEL - 1);
+  assert.equal("ui_style" in state_of(data), false, "one level below");
+  assert.equal((data.get(BROWSER_MODULE_STATUS_STORAGE_KEY) as { style_outdated?: true }).style_outdated, true);
+  await say_level(UI_STYLE_MODULE_LEVEL);
+  assert.equal((state_of(data) as { ui_style?: string }).ui_style, "neovim", "the state is written again at the level");
+  assert.equal("style_outdated" in (data.get(BROWSER_MODULE_STATUS_STORAGE_KEY) as object), false);
+  await say_level(UI_STYLE_MODULE_LEVEL - 1);
+  assert.equal("ui_style" in state_of(data), false, "a module that went back to an older file");
 });
 
 test("the top frame's count does not show for a child frame, whichever comes first", async () => {

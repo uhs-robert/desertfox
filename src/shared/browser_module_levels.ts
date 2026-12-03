@@ -6,6 +6,7 @@ export const MODULE_LEVELS: readonly string[] = [
   "The panel of another add-on reports its mode and keys to the status bar and the which-key lists, and the which-key table may grow to 64 KB.",
   "The strip's range table may hold 64 rows, so the extension sends a module of this level the keys of every container.",
   "This is the first level with page code in the toolbar popup of another add-on. Its which-key lists show the keys of the popup's own set.",
+  "The which-key panel reads its look from the packaged ui_styles file of the style the state names.",
 ];
 export const MODULE_LEVEL = MODULE_LEVELS.length;
 

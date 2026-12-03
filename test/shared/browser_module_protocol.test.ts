@@ -75,6 +75,7 @@ import {
   MODULE_TO_EXTENSION_KINDS,
   PAGE_HINT_ACTIONS,
   status_of_hello,
+  UI_STYLE_MODULE_LEVEL,
   tab_state_in,
   DEFAULT_MAX_AGE_MS,
   is_too_old,
@@ -223,7 +224,9 @@ test("a hello is checked as foreign input", () => {
 
 test("the status says waiting, matched, mismatch or invalid", () => {
   assert.deepEqual(status_of_hello(undefined), { result: "waiting" });
-  assert.deepEqual(status_of_hello({ v: V, module_version: "1.0" }), { result: "matched", module_version: "1.0", module_v: V });
+  assert.deepEqual(status_of_hello({ v: V, module_version: "1.0", level: UI_STYLE_MODULE_LEVEL }), { result: "matched", module_version: "1.0", module_v: V });
+  assert.deepEqual(status_of_hello({ v: V, module_version: "1.0", level: UI_STYLE_MODULE_LEVEL - 1 }), { result: "matched", module_version: "1.0", module_v: V, style_outdated: true });
+  assert.deepEqual(status_of_hello({ v: V, module_version: "1.0" }), { result: "matched", module_version: "1.0", module_v: V, style_outdated: true }, "no level");
   assert.equal(status_of_hello({ v: V + 1, module_version: "2.0" }).result, "mismatch");
   assert.equal(status_of_hello({ v: "x" }).result, "invalid");
 });
