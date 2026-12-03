@@ -67,14 +67,22 @@ export function make_window_handlers(deps: WindowDeps) {
       if (ctx.window_id === undefined || ctx.tab_id === undefined) throw new RuntimeRefusal("no active tab");
       await deps.move_tabs_to_window([ctx.tab_id], (await attach_target(ctx, args.window)).id);
     },
-    // The selected tabs of the window go where a bare `attach` goes, the first of them shown.
-    attach_many: async (ctx: CommandContext, tab_ids: number[]) => {
-      await deps.move_tabs_to_window(tab_ids, (await attach_target(ctx, "")).id);
-    },
+    // The window the selected tabs go to, checked before anything moves. An empty text is where a bare `attach` goes.
+    attach_target_id: async (ctx: CommandContext, window_text: string): Promise<number> => (await attach_target(ctx, window_text)).id,
     undo_close: async () => {
       if (!(await deps.restore_last_closed_window())) throw new RuntimeRefusal("no closed window to restore");
     },
   };
+}
+
+// Moves the tabs to the end of their kind (pinned or not) in the window, in the given order.
+async function place_tabs(tab_ids: number[], window_id: number): Promise<void> {
+  // Firefox ignores a move of a pinned tab past the pinned area, so pinned tabs go to the end of the pinned tabs instead.
+  const tabs = await Promise.all(tab_ids.map((id) => browser.tabs.get(id)));
+  const ids_where = (pinned: boolean) => tabs.filter((tab) => tab.pinned === pinned).map((tab) => tab.id!);
+  const pinned_ids = ids_where(true);
+  if (pinned_ids.length > 0) await browser.tabs.move(pinned_ids, { windowId: window_id, index: (await browser.tabs.query({ windowId: window_id, pinned: true })).length });
+  if (pinned_ids.length < tabs.length) await browser.tabs.move(ids_where(false), { windowId: window_id, index: -1 });
 }
 
 export const browser_window_deps: WindowDeps = {
@@ -86,12 +94,7 @@ export const browser_window_deps: WindowDeps = {
   windows: () => browser.windows.getAll({ populate: true }),
   recent_window_ids: () => read_recent_window_ids(browser.storage.session),
   move_tabs_to_window: async (tab_ids, window_id) => {
-    // Firefox ignores a move of a pinned tab past the pinned area, so pinned tabs go to the end of the pinned tabs instead.
-    const tabs = await Promise.all(tab_ids.map((id) => browser.tabs.get(id)));
-    const ids_where = (pinned: boolean) => tabs.filter((tab) => tab.pinned === pinned).map((tab) => tab.id!);
-    const pinned_ids = ids_where(true);
-    if (pinned_ids.length > 0) await browser.tabs.move(pinned_ids, { windowId: window_id, index: (await browser.tabs.query({ windowId: window_id, pinned: true })).length });
-    if (pinned_ids.length < tabs.length) await browser.tabs.move(ids_where(false), { windowId: window_id, index: -1 });
+    await place_tabs(tab_ids, window_id);
     await browser.windows.update(window_id, { focused: true });
     await browser.tabs.update(tab_ids[0]!, { active: true });
   },
@@ -104,7 +107,17 @@ export const browser_window_deps: WindowDeps = {
 };
 
 const handlers = make_window_handlers(browser_window_deps);
-export const attach_many_tabs = handlers.attach_many;
+export const attach_target_id = handlers.attach_target_id;
+export const { move_tabs_to_window } = browser_window_deps;
+
+// A new window with the first tab, and the rest after it by the rule of `move_tabs_to_window`. Firefox makes the window of the tab's privacy, focused and showing the first tab.
+export async function move_tabs_to_new_window([first, ...rest]: number[]): Promise<void> {
+  const pinned = (await browser.tabs.get(first!)).pinned;
+  const window = await browser.windows.create({ tabId: first! });
+  // Firefox unpins the tab that makes a window.
+  if (pinned) await browser.tabs.update(first!, { pinned: true });
+  if (rest.length > 0) await place_tabs(rest, window.id!);
+}
 
 define("window.new", {
   label: "New window",

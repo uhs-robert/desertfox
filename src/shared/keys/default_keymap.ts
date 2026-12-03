@@ -639,7 +639,7 @@ const range_move = (action: "down" | "up" | "first" | "last", label: string) => 
 const END_RANGE = { id: "mode.set", args: { mode: "normal" }, label: "End the range" };
 const range_act = (action: string, label: string, args: Record<string, unknown> = {}) => [{ id: "tab.act", args: { action, ...args }, label }, END_RANGE];
 // The line takes the focus, which would clear the range, so the range ends first and its tabs stay selected for `tab.act`.
-const range_send = (action: string, label: string) => [{ id: "tab.visual", args: { action: "keep" }, label }, END_RANGE, { id: "tab.act", args: { action }, prompt: { param: "workspace" } }];
+const range_ask = (action: string, label: string, param: string) => [{ id: "tab.visual", args: { action: "keep" }, label }, END_RANGE, { id: "tab.act", args: { action }, prompt: { param } }];
 const TAB_VISUAL_KEYS: ModeBindings = {
   j: range_move("down", "Extend to the next tab"),
   k: range_move("up", "Extend to the previous tab"),
@@ -649,9 +649,10 @@ const TAB_VISUAL_KEYS: ModeBindings = {
   x: { id: "tab.act", args: { action: "close" }, label: "Close the tabs, at most 10" },
   X: { id: "tab.act", args: { action: "close", force: true }, label: "Close the tabs, any number" },
   D: null,
-  ga: range_act("group", "Put the tabs in a new group"),
+  ga: range_ask("group", "Add the tabs to a group", "group"),
   gA: range_act("group", "Put the tabs in a new group"),
   gd: range_act("ungroup", "Take the tabs out of their groups"),
+  gw: range_ask("group_workspace", "Move the groups of the tabs to a workspace", "workspace"),
   yy: range_act("copy", "Copy the tabs as plain addresses", { format: "plain" }),
   ym: range_act("copy", "Copy the tabs as Markdown", { format: "markdown" }),
   yo: range_act("copy", "Copy the tabs as an Org list", { format: "org" }),
@@ -664,10 +665,14 @@ const TAB_VISUAL_KEYS: ModeBindings = {
   U: range_act("load", "Load the tabs"),
   // Drops the whole `w` group of normal mode, whose other keys act on the window and not on the tabs.
   w: null,
-  wn: range_send("workspace_new", "New workspace with the tabs"),
-  wm: range_send("workspace", SEND_LABEL),
-  W: range_act("attach", "Move the tabs to another window"),
+  wn: range_ask("workspace_new", "New workspace with the tabs", "workspace"),
+  wm: range_ask("workspace", SEND_LABEL, "workspace"),
+  // Drops the whole `W` group of normal mode, as `w` above.
+  W: null,
+  Wa: range_ask("attach", "Move the tabs to another window", "window"),
+  WD: range_act("detach", "Move the tabs to a new window"),
   ba: range_act("bookmark", "Bookmark the tabs"),
+  bA: range_ask("bookmark", "Bookmark the tabs, pick the folder", "folder"),
   bd: range_act("unbookmark", "Remove the bookmarks of the tabs"),
   "<Escape>": { id: "mode.escape" },
   "<C-[>": { id: "mode.escape" },

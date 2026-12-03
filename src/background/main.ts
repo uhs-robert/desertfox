@@ -113,7 +113,7 @@ import { ConfigRefusal } from "./config_reload.ts";
 import { DEFAULT_KEYMAP } from "../shared/keys/default_keymap.ts";
 import { command_meta } from "../shared/registry/index.ts";
 import { registry } from "../shared/registry/builtin.ts";
-import { print_command } from "../shared/registry/print_command.ts";
+import { prompt_text } from "../shared/registry/print_command.ts";
 import { create_tab_modes, shortcut_allowed } from "./tab_modes.ts";
 import type { SlotTable } from "./slots.ts";
 
@@ -474,7 +474,7 @@ const browser_module = create_browser_module({
     open_line: create_range_line({
       text_of: async ({ id, args, prompt }) => {
         const command = registry.get(id)!;
-        return print_command(command, args ?? {}, { open_param: prompt!.param, sources: await router_deps.get_enum_sources(command) });
+        return prompt_text(command, args ?? {}, prompt!.param, await router_deps.get_enum_sources(command));
       },
       open: (tab_id, text) => cmdline_panel.open(tab_id, text, "normal", false, true),
       refuse: (tab_id, id, message) => router_deps.show_refusal(tab_id, { id, message }),

@@ -107,7 +107,15 @@ test("a missing required param without a prompt is refused, an explicit prompt o
   assert.match(log[0]!, /^refuse 7 .*url/);
   assert.equal(log.length, 1);
   assert.deepEqual(await create_router(deps).run({ invocations: [{ id: "open.url", prompt: { param: "url" } }], mode: "normal", may_prompt: true }), { ok: true });
-  assert.deepEqual(log.slice(1), ["cmdline 7 0 open --url="]);
+  assert.deepEqual(log.slice(1), ['cmdline 7 0 open --url="']);
+});
+
+test("a prompt of an empty string flag opens it in a double quote, and an enum flag or a filled one opens bare", async () => {
+  const { deps, log } = make_fake({
+    "tab.act": { label: "Act", intent: "x", name: "act", params: [{ name: "group", type: "string", default: "" }, { name: "color", type: "enum", values: ["red", "blue"], default: "red" }], runs_in: "background", run: () => assert.fail() },
+  });
+  for (const prompt of [{ param: "group" }, { param: "color" }, { param: "group", prefill: { from: "current_url" } as const }]) await create_router(deps).run({ invocations: [{ id: "tab.act", prompt }], mode: "normal", may_prompt: true });
+  assert.deepEqual(log, ['cmdline 7 0 act --group="', "cmdline 7 0 act --color=", "cmdline 7 0 act --group=https://example.org/"]);
 });
 
 test("a prompt opens the line with the prefill resolved now, and runs nothing", async () => {
@@ -118,7 +126,7 @@ test("a prompt opens the line with the prefill resolved now, and runs nothing", 
   await create_router(deps).run({ invocations: [binding], mode: "normal", may_prompt: true });
   const bare = { id: "open.url", prompt: { param: "url" } };
   await create_router(deps).run({ invocations: [bare], mode: "normal", may_prompt: true });
-  assert.deepEqual(log, ["cmdline 7 0 open --url=https://example.org/ --where=tab", "cmdline 7 0 open --url="]);
+  assert.deepEqual(log, ["cmdline 7 0 open --url=https://example.org/ --where=tab", 'cmdline 7 0 open --url="']);
 });
 
 test("a prompt with an empty selection prefills empty, and a count is dropped", async () => {

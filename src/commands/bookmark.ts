@@ -88,17 +88,18 @@ export function make_bookmark_handlers(deps: BookmarkDeps) {
       const title = (await deps.tab_title_for_url(ctx.tab_id, args.url)) || args.url;
       await deps.create({ url: args.url, title, ...parent });
     },
-    // The selected tabs, filed in the default folder. A tab that is not a web page or already has a bookmark is skipped and counted.
-    add_many: async (ctx: CommandContext, tabs: readonly { url: string; title: string }[]) => {
+    // The selected tabs, filed in `folder` or with an empty one in the default folder. A tab that is not a web page or already has a bookmark is skipped and counted.
+    add_many: async (ctx: CommandContext, tabs: readonly { url: string; title: string }[], folder_text = "") => {
+      const folder = folder_text.trim() === "" ? undefined : await writable_folder(folder_text);
       let added = 0;
       for (const tab of tabs) {
         if (!is_web_address(tab.url) || (await bookmarks_at(tab.url)).length > 0) continue;
-        await deps.create({ url: tab.url, title: tab.title || tab.url });
+        await deps.create({ url: tab.url, title: tab.title || tab.url, ...(folder && { parent_id: folder.id }) });
         added++;
       }
       const skipped = tabs.length - added;
       if (added === 0) throw new RuntimeRefusal(`Nothing to bookmark, ${skipped} skipped`);
-      await deps.toast(ctx, "success", `Bookmarked ${added}${skipped > 0 ? `, skipped ${skipped}` : ""}`);
+      await deps.toast(ctx, "success", `Bookmarked ${added}${folder ? ` in ${folder.path}` : ""}${skipped > 0 ? `, skipped ${skipped}` : ""}`);
     },
     // The unmanaged bookmarks of each address, once, read from the address the selection holds. A page with none, with only managed ones or that is no web page is skipped and counted once. A search Firefox refuses (a file: page) counts as none, so no page stops the others.
     remove_many: async (ctx: CommandContext, tabs: readonly { id: number; url: string }[]) => {

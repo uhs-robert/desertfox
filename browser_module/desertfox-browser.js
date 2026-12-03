@@ -181,6 +181,8 @@
     const FROM_EXTENSION_STORAGE_KEY = "desertfox_browser_module_from_extension";
     const FROM_MODULE_STORAGE_KEY = "desertfox_browser_module_from_module";
     const MAX_KEY_ROWS = 32;
+    // The range table (`tab_range_keys`) holds more: every action key and a row per container key. The extension sends this many from module level 3 on.
+    const MAX_TAB_RANGE_ROWS = 64;
     // The most rows desertfox-visual.js reads per caret mode table, said in the hello as `k` while that file runs. test/browser_module/visual.test.ts keeps it equal to MAX_CARET_KEY_ROWS there.
     const CARET_KEY_ROWS = 64;
     const MAX_SIDEBAR_KEY_TOKENS = 2;
@@ -310,7 +312,7 @@
     };
     const MODULE_VERSION = "1.0.0";
     // The hello's `level`, MODULE_LEVEL in src/shared/browser_module_levels.ts. test/browser_module/core.test.ts keeps them equal.
-    const MODULE_LEVEL = 2;
+    const MODULE_LEVEL = 3;
     // The kill switch. The module takes keys only while it is true, so a broken extension or module can be turned off from about:config.
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     const REPORT_MESSAGE = "desertfox-browser-module:report";
@@ -400,7 +402,7 @@
         if (!/^\d{1,10}$/.test(id) || !is_record(tab) || typeof tab.mode !== "string" || typeof tab.live !== "boolean") return undefined;
         tabs.set(id, { mode: tab.mode, live: tab.live });
       }
-      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, hint_reload: value.hint_reload === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), pane_groups: read_key_list(value.pane_groups, MAX_PANE_GROUPS, 1), sidebar_groups: read_key_list(value.sidebar_groups, MAX_SIDEBAR_GROUPS, 1), insert_keys: read_insert_keys(value.insert_keys), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind } : undefined)), keymap_modes: read_keymap_modes(value.keymap_modes), window_keys: read_window_keys(value.window_keys) };
+      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, hint_reload: value.hint_reload === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), pane_groups: read_key_list(value.pane_groups, MAX_PANE_GROUPS, 1), sidebar_groups: read_key_list(value.sidebar_groups, MAX_SIDEBAR_GROUPS, 1), insert_keys: read_insert_keys(value.insert_keys), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind } : undefined), MAX_TAB_RANGE_ROWS), keymap_modes: read_keymap_modes(value.keymap_modes), window_keys: read_window_keys(value.window_keys) };
     }
 
     // keymap_modes_of: per mode, rows of 1 to MAX_SEQUENCE_KEYS key tokens with an op of that mode's own list, frozen, so a feature that gets them cannot change the state. A row with an op this version does not know is skipped. A bad table leaves that mode out, and its surface keeps the fixed keys. A name not on the list is ignored.
@@ -509,9 +511,9 @@
     const read_sidebar_keys = (value) => read_key_rows(value, (row) => (typeof row.id === "string" ? { id: row.id } : undefined));
 
     // sidebar_keys_of and tab_range_keys_of: rows of one or two key tokens, each with what `entry_of` reads of it. A bad row empties the table.
-    function read_key_rows(value, entry_of) {
+    function read_key_rows(value, entry_of, max_rows = MAX_KEY_ROWS) {
       const rows = new Map();
-      if (!Array.isArray(value) || value.length > MAX_KEY_ROWS) return rows;
+      if (!Array.isArray(value) || value.length > max_rows) return rows;
       for (const row of value) {
         const keys = is_record(row) && Array.isArray(row.keys) ? row.keys : [];
         const entry = is_record(row) ? entry_of(row) : undefined;

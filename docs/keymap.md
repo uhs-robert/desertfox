@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 648 (normal 319, media 27, item 26, item_visual 18, tab_visual 29, grab 11, sidebar 18, popup 9, devtools 18, hint 9, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
+bound: 651 (normal 319, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 18, popup 9, devtools 18, hint 9, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -492,9 +492,10 @@ Every key of item mode that this table does not bind also works here: it switche
 | `d` | `tab.act --duplicate ; mode normal` | Duplicate the tabs |
 | `x` | `tab.act --close` | Close the tabs, at most 10 |
 | `X` | `tab.act --close --force` | Close the tabs, any number |
-| `ga` | `tab.act --group ; mode normal` | Put the tabs in a new group |
+| `ga` | `tab.visual --keep ; mode normal ; tab.act --group` (prompts) | Add the tabs to a group |
 | `gA` | `tab.act --group ; mode normal` | Put the tabs in a new group |
 | `gd` | `tab.act --ungroup ; mode normal` | Take the tabs out of their groups |
+| `gw` | `tab.visual --keep ; mode normal ; tab.act --group-workspace` (prompts) | Move the groups of the tabs to a workspace |
 | `yy` | `tab.act --copy --plain ; mode normal` | Copy the tabs as plain addresses |
 | `ym` | `tab.act --copy ; mode normal` | Copy the tabs as Markdown |
 | `yo` | `tab.act --copy --org ; mode normal` | Copy the tabs as an Org list |
@@ -507,8 +508,10 @@ Every key of item mode that this table does not bind also works here: it switche
 | `U` | `tab.act --load ; mode normal` | Load the tabs |
 | `wn` | `tab.visual --keep ; mode normal ; tab.act --workspace-new` (prompts) | New workspace with the tabs |
 | `wm` | `tab.visual --keep ; mode normal ; tab.act --workspace` (prompts) | Move the tabs to a workspace |
-| `W` | `tab.act --attach ; mode normal` | Move the tabs to another window |
+| `Wa` | `tab.visual --keep ; mode normal ; tab.act --attach` (prompts) | Move the tabs to another window |
+| `WD` | `tab.act --detach ; mode normal` | Move the tabs to a new window |
 | `ba` | `tab.act --bookmark ; mode normal` | Bookmark the tabs |
+| `bA` | `tab.visual --keep ; mode normal ; tab.act --bookmark` (prompts) | Bookmark the tabs, pick the folder |
 | `bd` | `tab.act --unbookmark ; mode normal` | Remove the bookmarks of the tabs |
 | `<Escape>` | `mode.escape` | Escape |
 | `<C-[>` | `mode.escape` | Escape |
