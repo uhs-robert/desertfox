@@ -12,7 +12,7 @@ const NEWTAB_VIEW = `(browser.extension.getViews({ type: "tab" }).find((view) =>
 
 export const areas = ["newtab", "config"];
 
-export async function run_cases({ config_dir, load_config_dir, take_shot, run_case, expect, poll_until, press_keys, wait_view_takes_keys, wait_cmdline, close_cmdline, open_page, url_of, rdp, extension_id, on_teardown }) {
+export async function run_cases({ config_dir, load_config_dir, take_shot, run_case, expect, poll_until, press_keys, wait_view_takes_keys, wait_cmdline, close_cmdline, open_page, url_of, rdp, extension_id }) {
   const shot_dir = process.env.DESERTFOX_SHOT_DIR;
   const in_background = (script) => evaluate_in_background(rdp, extension_id, script);
 
@@ -23,6 +23,7 @@ export async function run_cases({ config_dir, load_config_dir, take_shot, run_ca
   const close_new_tabs = () => in_background(`(async () => { for (const tab of await browser.tabs.query({})) if (tab.url.endsWith("/newtab.html")) await browser.tabs.remove(tab.id); })()`);
   const parts_of_page = () => in_background(`(() => { const page = ${NEWTAB_VIEW}.document; return { clock: !!page.querySelector("svg.clock"), ticks: page.querySelectorAll("svg.clock line").length, second_hand: page.querySelector("svg.clock .second")?.style.transform ?? "", date: page.querySelector(".date")?.textContent ?? "" }; })()`);
 
+  const reticle = reticle_steps({ rdp, extension_id }, NEWTAB_VIEW);
   try {
 
     const hidden_config = mkdtempSync(join(tmpdir(), "desertfox-widgets-"));
@@ -142,8 +143,6 @@ export async function run_cases({ config_dir, load_config_dir, take_shot, run_ca
     });
 
     // The Reticle style on the cards config above: the reveal plays once per load, a redraw plays nothing, and reduced motion plays none.
-    const reticle = reticle_steps({ rdp, extension_id }, NEWTAB_VIEW);
-    on_teardown(() => reticle.finish());
     // The settings go through a new tab page that is open, and the page is then read on a fresh load of it.
     const fresh_tab_in = async (scheme) => {
       await close_new_tabs();
@@ -204,7 +203,13 @@ export async function run_cases({ config_dir, load_config_dir, take_shot, run_ca
       console.log("SKIP new tab shot cases: DESERTFOX_SHOT_DIR is not set");
     }
   } finally {
-    await close_new_tabs().catch(() => undefined);
+    // `finish` sends its theme reset through a new tab page's view, so it runs while one is open and before they close.
+    try {
+      await open_new_tab(".tiles .tile");
+      await reticle.finish();
+    } finally {
+      await close_new_tabs().catch(() => undefined);
+    }
     await in_background(`(async () => { await browser.storage.local.remove("favicon_cache"); for (const host of ["firefox-source-docs.mozilla.org", "example.net", "wiki.archlinux.org", "news.ycombinator.com", "doc.rust-lang.org"]) for (const mark of await browser.bookmarks.search({ url: "https://" + host + "/" })) await browser.bookmarks.remove(mark.id); })()`).catch(() => undefined);
     await open_page("page", "widgets_restore", { new_tab: true });
     await load_config_dir(config_dir);
