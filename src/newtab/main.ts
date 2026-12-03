@@ -1,7 +1,7 @@
 import { effective_settings, resolve_new_tab_page } from "../shared/config.ts";
 import { load_effective_config } from "../shared/config/config_load.ts";
 import { render_new_tab } from "./render.ts";
-import { follow_theme, follow_user_css } from "../shared/theme/apply.ts";
+import { follow_theme_and_look, follow_user_css } from "../shared/theme/apply.ts";
 import { follow_settings } from "../shared/storage_watch.ts";
 import { listen_for_bundle_requests } from "../shared/page_bundle_tag.ts";
 
@@ -21,6 +21,6 @@ async function draw(first: boolean): Promise<void> {
 }
 
 listen_for_bundle_requests();
-follow_theme(":root");
+follow_theme_and_look(":root");
 follow_user_css();
 follow_settings(draw);

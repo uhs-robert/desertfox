@@ -7,7 +7,7 @@ import { BROWSER_MODULE_STATUS_STORAGE_KEY, WARNINGS_STORAGE_KEY } from "../shar
 import { takes_window_keys } from "../shared/browser_module_protocol.ts";
 import type { ModuleStatus } from "../shared/browser_module_protocol.ts";
 import { shown_keymap } from "../shared/window_table.ts";
-import { follow_theme, follow_user_css } from "../shared/theme/apply.ts";
+import { follow_theme_and_look, follow_user_css } from "../shared/theme/apply.ts";
 import { follow_settings } from "../shared/storage_watch.ts";
 import type { Block } from "./blocks.ts";
 import { build_help_model } from "./model.ts";
@@ -197,7 +197,7 @@ window.addEventListener("hashchange", () => {
   } else show_route(current.model_, current.guide, current.engines, "moved");
 });
 listen_for_bundle_requests();
-follow_theme(":root, .desertfox-help");
+follow_theme_and_look(":root, .desertfox-help");
 const open_user_css_hold = create_user_css_gate(follow_user_css());
 const boxes = create_settings_boxes({ send: (message) => browser.runtime.sendMessage(message), on_changed: browser.storage.onChanged as never, key_capture, command_names, files_session, host_start_session, open_hold: open_user_css_hold });
 follow_settings(draw);

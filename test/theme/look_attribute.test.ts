@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { follow_theme, THEME_STORAGE_KEY } from "../../src/shared/theme/apply.ts";
+import { follow_theme_and_look, THEME_STORAGE_KEY } from "../../src/shared/theme/apply.ts";
 import type { StoredTheme } from "../../src/shared/theme/apply.ts";
 import { load_theme } from "../../src/shared/theme/load.ts";
 
@@ -27,9 +27,9 @@ function fake_page() {
   return { attributes, writes, fire, settled };
 }
 
-test("follow_theme writes data-look for the reticle look and removes it when the look goes back to classic", async () => {
+test("follow_theme_and_look writes data-look for the reticle look and removes it when the look goes back to classic", async () => {
   const page = fake_page();
-  follow_theme(".x");
+  follow_theme_and_look(".x");
   await page.settled();
   assert.deepEqual(page.writes, [], "a classic theme leaves the page alone");
   page.fire({ ...stored, look: "reticle" });
@@ -41,7 +41,7 @@ test("follow_theme writes data-look for the reticle look and removes it when the
 
 test("a stored theme from before the look setting reads as classic", async () => {
   const page = fake_page();
-  follow_theme(".x");
+  follow_theme_and_look(".x");
   await page.settled();
   page.fire({ dark: moonlight.dark, light: moonlight.light });
   assert.equal(page.attributes.has("data-look"), false);

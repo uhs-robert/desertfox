@@ -48,24 +48,30 @@ function hold_page_for_first_read(): () => void {
   };
 }
 
-// A page that is not a shadow root. The sheet goes at the end of the head, so it follows the built-in styles. The look is an attribute on the elements the selector names, because a style rule cannot select on a custom property.
-export function follow_theme(selector: string): HTMLStyleElement {
+// A page that is not a shadow root. The sheet goes at the end of the head, so it follows the built-in styles. `on_theme` runs with each stored theme before the page shows.
+export function follow_theme(selector: string, on_theme?: (theme: StoredTheme | undefined) => void): HTMLStyleElement {
   const sheet = document.createElement("style");
   document.head.append(sheet);
   const release = hold_page_for_first_read();
-  let look_written = false;
   watch_stored<StoredTheme>(THEME_STORAGE_KEY, (theme) => {
     sheet.textContent = theme ? theme_css(theme, selector) : "";
-    if (theme?.look || look_written) {
-      look_written = Boolean(theme?.look);
-      document.querySelectorAll(selector).forEach((node) => {
-        if (theme?.look) node.setAttribute("data-look", theme.look);
-        else node.removeAttribute("data-look");
-      });
-    }
+    on_theme?.(theme);
     release();
   });
   return sheet;
+}
+
+// The look is an attribute on the elements the selector names, because a style rule cannot select on a custom property. A classic theme writes nothing until a look was written before. A separate function, so the command line page, which has no look yet, bundles none of it.
+export function follow_theme_and_look(selector: string): HTMLStyleElement {
+  let look_written = false;
+  return follow_theme(selector, (theme) => {
+    if (!theme?.look && !look_written) return;
+    look_written = Boolean(theme?.look);
+    document.querySelectorAll(selector).forEach((node) => {
+      if (theme?.look) node.setAttribute("data-look", theme.look);
+      else node.removeAttribute("data-look");
+    });
+  });
 }
 
 // The user's own CSS on a page that is not a shadow root. Call it after `follow_theme`, so the user rules follow the theme sheet and win.
