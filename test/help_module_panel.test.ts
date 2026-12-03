@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../src/background/command_modules.ts";
-import { module_panel_model, NEWER_MODULE } from "../src/help/module_panel.ts";
+import { module_panel_key, module_panel_model, NEWER_MODULE } from "../src/help/module_panel.ts";
+import { MODULE_LEVEL } from "../src/shared/browser_module_levels.ts";
 import type { ModuleStatus } from "../src/shared/browser_module_protocol.ts";
 import { module_install_command } from "../src/shared/native_host.ts";
 import { module_hash, module_page_of_hash } from "../src/shared/permission_grant.ts";
@@ -66,6 +67,16 @@ test("neither page offers a command to a module newer than this DesertFox", () =
   }
 });
 
+test("a module of a higher level than this DesertFox gets no command, and one of this level or with no level does", () => {
+  const matched_at = (level: number): ModuleStatus => ({ result: "matched", module_version: "0.3", module_v: 1, level });
+  const higher = matched_at(MODULE_LEVEL + 1);
+  for (const page of ["install", "update"] as const) {
+    assert.equal(module_panel_model(page, "1.0.3", HASH, higher).command, undefined, page);
+    assert.ok(module_panel_model(page, "1.0.3", HASH, higher).before.includes(NEWER_MODULE), page);
+    for (const status of [matched_at(MODULE_LEVEL), MATCHED]) assert.equal(module_panel_model(page, "1.0.3", HASH, status).command, module_install_command("1.0.3", HASH), page);
+  }
+});
+
 test("the update page says the module's state, and offers the command only to a module that answered and is not newer", () => {
   const cases: [ModuleStatus | undefined, RegExp, boolean][] = [
     [MATCHED, /^The module is connected\. The command installs the module files of DesertFox 1\.0\.3\.$/, true],
@@ -88,6 +99,10 @@ test("each command opens its own page with a fresh nonce, and the route accepts 
   assert.notEqual(module_hash("install", 1), module_hash("install", 2));
   assert.equal(module_page_of_hash(module_hash("update", 7)), "update");
   assert.equal(module_page_of_hash("#module/install"), "install");
-  for (const hash of ["", "#/", "#module/", "#module/remove", "#modules/install", "#grant/nativeMessaging"]) assert.equal(module_page_of_hash(hash), undefined, hash);
+  for (const hash of ["", "#/", "#module/", "#module/remove", "#modules/install", "#grant/nativeMessaging"]) {
+    assert.equal(module_page_of_hash(hash), undefined, hash);
+    assert.equal(module_panel_key(hash), undefined, hash);
+  }
+  assert.notEqual(module_panel_key(module_hash("update", 1)), module_panel_key(module_hash("update", 2)), "a second run builds the panel again");
   for (const id of ["browser_module.install", "browser_module.update"]) assert.equal(registry.find(id)?.runs_in, "background", id);
 });

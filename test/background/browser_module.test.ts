@@ -203,7 +203,7 @@ test("a hello event on the session area reads the hello and nothing else does", 
   assert.equal(status_of(data), undefined);
   module.storage_changed({ [BROWSER_MODULE_HELLO_STORAGE_KEY]: {} }, "session");
   await flush();
-  assert.deepEqual(data.get(BROWSER_MODULE_STATUS_STORAGE_KEY), { result: "matched", module_version: "0.2", module_v: 1 });
+  assert.deepEqual(data.get(BROWSER_MODULE_STATUS_STORAGE_KEY), { result: "matched", module_version: "0.2", module_v: 1, level: UI_STYLE_MODULE_LEVEL });
   assert.equal(hello_reads(), 1);
 });
 

@@ -3,6 +3,7 @@
 // The extension never runs the command. It only shows it.
 
 import { BROWSER_MODULE_PROTOCOL_VERSION, BROWSER_MODULE_STATUS_STORAGE_KEY, type ModuleStatus } from "../shared/browser_module_protocol.ts";
+import { MODULE_LEVEL } from "../shared/browser_module_levels.ts";
 import { host_channel, module_install_command } from "../shared/native_host.ts";
 import { module_page_of_hash, type ModulePage } from "../shared/permission_grant.ts";
 import { BUTTON_STYLE, command_with_copy, create_panel_controller, element, PANEL_STYLE, read_install_hashes, type PanelController } from "./grant_panel.ts";
@@ -40,8 +41,12 @@ const folds_for = (version: string): ModuleFold[] => [
   },
 ];
 
-// Profiles share one module, so the command of an older extension would downgrade it for every profile.
-const module_is_newer = (status: ModuleStatus | undefined): boolean => status?.result === "mismatch" && status.module_v > BROWSER_MODULE_PROTOCOL_VERSION;
+// Profiles share one module, so the command of an older extension downgrades it for every profile. A module of the same
+// level with newer files, or one whose level the page cannot read (the setting is off), still gets the command.
+function module_is_newer(status: ModuleStatus | undefined): boolean {
+  if (status?.result !== "matched" && status?.result !== "mismatch") return false;
+  return status.module_v > BROWSER_MODULE_PROTOCOL_VERSION || (status.level ?? 0) > MODULE_LEVEL;
+}
 
 // The update page's line about the module, and whether a command may follow it. The command needs a module that answered.
 function update_state(status: ModuleStatus | undefined, version: string): { line: string; offers_command: boolean } {
@@ -49,7 +54,7 @@ function update_state(status: ModuleStatus | undefined, version: string): { line
   switch (status.result) {
     case "waiting": return { line: "No module is connected. If you installed it, restart Firefox and check desertfox.browser_module.enabled in about:config. Otherwise run :browser_module.install.", offers_command: false };
     case "invalid": return { line: module_status_text(status), offers_command: false };
-    case "matched": return { line: `The module is connected. The command installs the module files of DesertFox ${version}.`, offers_command: true };
+    case "matched": return module_is_newer(status) ? { line: NEWER_MODULE, offers_command: false } : { line: `The module is connected. The command installs the module files of DesertFox ${version}.`, offers_command: true };
     case "mismatch": return module_is_newer(status) ? { line: NEWER_MODULE, offers_command: false } : { line: "The module speaks an older version of the channel.", offers_command: true };
   }
 }
@@ -98,10 +103,13 @@ async function build_panel(page: ModulePage, on_close: () => void): Promise<HTML
   return panel;
 }
 
+// The whole hash, nonce included, so a second run of the command reads the module's state again.
+export const module_panel_key = (hash: string): string | undefined => (module_page_of_hash(hash) === undefined ? undefined : hash);
+
 // Mounted like the grant panel, outside the body, and it holds the user CSS off too, so no style rule can hide part of a command that runs as root.
 export function mount_module_panel(user_css_hold: UserCssHold = NO_USER_CSS_HOLD): void {
   const controller: PanelController = create_panel_controller<HTMLElement>({
-    wanted: () => module_page_of_hash(location.hash),
+    wanted: () => module_panel_key(location.hash),
     build: () => build_panel(module_page_of_hash(location.hash)!, () => controller.close()),
     show: (panel) => {
       user_css_hold.set(true);
