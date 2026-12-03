@@ -40,7 +40,7 @@ test("the help page takes the family, its key caps the mono family, and its copy
   assert.match(html, /html \{[^}]*font-size: 16px; \}/, "the scale must not touch the root");
   assert.doesNotMatch(html, /html \{[^}]*font-scale/);
   assert.match(html, /\.desertfox-help :is\(code, kbd, [^)]*\) \{ font-family: var\(--desertfox-font-family-mono, var\(--desertfox-mono\)\);/);
-  assert.match(html, /\.desertfox-help-page :is\(button, [^)]*\.desertfox-help-code-copy\) \{ font-family: var\(--reticle-font-label\);/);
+  assert.match(html, /:where\(\.desertfox-help-page :is\(button, [^)]*\.desertfox-help-code-copy\)\) \{ font-family: var\(--reticle-font-label\);/);
 });
 
 test("the shared page base takes the family and the mono family for key caps", () => {
