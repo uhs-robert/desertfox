@@ -212,14 +212,16 @@ export function create_session(deps: SessionDeps) {
     list_shown = true;
     const count = rows().length;
     const target = next_pickable(selected < 0 ? (step === 1 ? -1 : count) : selected, step, true);
+    // A finder list mixes rows: only a tab row starts list mode.
+    const tab_target = into_list && target !== undefined && rows()[target]?.tab !== undefined;
     if (target === undefined) {
       if (count > 0) refuse_muted();
-    } else if (count === 1 && selected < 0 && !(into_list && on_tab_list())) {
+    } else if (count === 1 && selected < 0 && !tab_target) {
       preview(0);
       accept();
     } else {
       preview(target);
-      if (into_list && on_tab_list()) list_mode = true;
+      if (tab_target) list_mode = true;
     }
     return { kind: "render" };
   };

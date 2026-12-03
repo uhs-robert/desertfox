@@ -9,11 +9,11 @@ export const areas = ["cmdline", "tabs"];
 
 export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep, press_keys, open_page, wait_event, wait_cmdline, read_cmdline_state, close_cmdline, close_tabs_with, poll_until, settle_focus, events, expect, url_of, take_shot, type_in_line, complete_in_line, wait_active_tab }) {
   const background = (code) => evaluate_in_background(rdp, extension_id, code);
-  // Escape in list mode clears the marks and then goes back to typing. close_cmdline waits for a change in the text, list or marks, so the step that only changes the prompt is pressed here.
+  // Escape in list mode clears the marks and then goes back to typing. close_cmdline waits for a change in the text, list or marks, so the steps that only change the prompt are pressed here, also from the container prompt, which Escape turns back into list mode.
   const close_list_line = async () => {
-    for (let presses = 0; presses < 3; presses++) {
+    for (let presses = 0; presses < 4; presses++) {
       const line = await read_cmdline_state();
-      if (!line.open || line.prompt !== "tab: ") break;
+      if (!line.open || !["tab: ", "container: "].includes(line.prompt)) break;
       await press_keys("-k", "Escape");
       await wait_cmdline((after) => !after.open || after.prompt !== line.prompt || after.marked !== line.marked, "Escape to step back out of list mode");
     }
