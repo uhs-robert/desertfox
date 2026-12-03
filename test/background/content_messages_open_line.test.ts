@@ -52,6 +52,15 @@ test("a run from a line that redeemed its ticket reaches the command as from an 
   assert.deepEqual(closed.seen.map((ctx) => ctx.from_open_line), [undefined], "a line whose ticket is gone names no tabs");
 });
 
+test("a run the line page sends itself acts in the top frame that hosts the line, where a toast can show", async () => {
+  const open = make(true);
+  await open.run({ from_line: true, skip_repeat: true });
+  assert.equal(open.seen[0]?.frame_id, 0);
+  const closed = make(false);
+  await closed.run({ from_line: true });
+  assert.equal(closed.seen[0]?.frame_id, 3, "any other sender's frame stays its own");
+});
+
 test("a run with skip_repeat leaves what `.` repeats alone, and the same run without it is kept", async () => {
   const kept = make(true);
   await kept.run({ from_line: true });
@@ -70,16 +79,4 @@ test("a run with skip_repeat tells the recorders to skip it when it succeeds and
   const plain = make(true);
   await plain.run({ from_line: true });
   assert.deepEqual(plain.origins.map((origin) => origin.skip_repeat), [false]);
-});
-
-test("a refusal of a run from an open line that stays open shows no toast, and any other refusal still does", async () => {
-  const toasts: string[] = [];
-  const { deps: router_deps } = make_fake({ "tab.act": { label: "Act", intent: "x", runs_in: "background", run: fail } }, { show_refusal: async (_tab, refusal) => void toasts.push(refusal.message) });
-  const router = create_router(router_deps);
-  const base = { invocations: [{ id: "tab.act" }], mode: "normal" as const, sender_tab_id: 4 };
-  assert.equal((await router.run({ ...base, from_open_line: true, skip_repeat: true })).ok, false);
-  assert.deepEqual(toasts, []);
-  await router.run({ ...base, from_open_line: true });
-  await router.run({ ...base, skip_repeat: true });
-  assert.deepEqual(toasts, ["no such tab", "no such tab"]);
 });

@@ -36,6 +36,8 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
     for (const page_id of page_ids) await wait_event(mark, (event) => event.type === "tree_read" && event.page_id === page_id, `the content script on ${page_id}`);
     return ids;
   };
+  // The reporter sends "toast" when the host appears and "toast_gone" when it leaves, so the last of the two says whether one shows.
+  const toast_shows = (page_id) => events.findLast((event) => event.page_id === page_id && (event.type === "toast" || event.type === "toast_gone"))?.type === "toast";
   const shows_row = (text) => (line) => line.row_texts.some((row) => row.includes(text));
   // The list draws a status flag on a row once the tab model patch has arrived, so a flag shows that the effect of a key reached the list.
   const row_has_flag = (text, flag) => (line) => line.row_texts.some((row, index) => row.includes(text) && line.row_flags[index].includes(flag));
@@ -194,6 +196,29 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
       await wait_cmdline((line) => line.open && line.prompt === "tab: " && line.selected_tabs === 2, "the line to stay open in list mode with the selection");
     } finally {
       await background(`browser.tabs.remove(${JSON.stringify(ids)}).catch(() => {})`);
+      await close_list_line().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
+    }
+  });
+
+  await run_case("tab list: yy in list mode shows its toast over the page, the line keeps the focus, and p then pins the tab", async () => {
+    const [tab_id] = await create_tabs(["p9y_target"]);
+    const pinned = () => background(`browser.tabs.get(${tab_id}).then((tab) => tab.pinned)`);
+    try {
+      await open_line();
+      await type_in_line("tab p9y_target", { until: shows_row("p9y_target") });
+      await press_keys("-k", "Tab");
+      await wait_cmdline((line) => line.selected !== null && line.prompt === "tab: " && shows_row("p9y_target")(line), "list mode on the p9y_target row");
+      // The toast host stays up for a while and a new message reuses it, so the toast of a case before must leave first.
+      const host_page = new URL(await background(`browser.tabs.query({ active: true, currentWindow: true }).then(([tab]) => tab.url)`)).searchParams.get("id");
+      await poll_until("the toast before to leave", () => !toast_shows(host_page), { timeout_ms: 8000 });
+      const mark = events.length;
+      await press_keys("yy");
+      await wait_event(mark, (event) => event.type === "toast" && event.page_id === host_page, "the copy toast in the page that hosts the line");
+      await press_keys("p");
+      await poll_until("p after yy to pin the tab, so the line kept the focus", async () => (await pinned()) === true);
+      await wait_cmdline((line) => line.open && line.prompt === "tab: ", "the line to stay open in list mode");
+    } finally {
+      await background(`browser.tabs.remove(${tab_id}).catch(() => {})`);
       await close_list_line().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
     }
   });

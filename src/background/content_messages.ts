@@ -142,12 +142,15 @@ export const content_handlers = (deps: ContentDeps) => {
           // The panel's line has no tab, and runs its command from the tab it was opened over.
           const panel_tab_id = sender.tab === undefined ? asker?.tab_id : undefined;
           const from_recorded_panel = panel_tab_id !== undefined;
+          // A tab verb of list mode, which the line page sends itself and stays open for.
+          const keeps_line_open = from_open_line && request.skip_repeat === true;
           // Enter ends the panel's line. Its command can open a new panel, which the record must not outlive.
-          if (from_recorded_panel) await deps.cmdline_panel.closed(sender);
+          if (from_recorded_panel && !keeps_line_open) await deps.cmdline_panel.closed(sender);
           const tab_id = sender.tab?.id ?? panel_tab_id;
           await macro_replay.wait_unless_from(in_surface ? undefined : tab_id);
           // A line drawn in the top frame for a subframe's keys runs its command in that subframe, if that frame is still there.
-          const frame_id = (from_line ? await cmdline.target_of(tab_id) : undefined) ?? sender.frameId;
+          // The line page of a tab has no content script, so its own run acts and toasts in the top frame that hosts it.
+          const frame_id = (from_line ? await cmdline.target_of(tab_id) : undefined) ?? (from_open_line && !from_recorded_panel ? 0 : sender.frameId);
           const page = sender.tab?.url ? { url: sender.tab.url, ...(sender.tab.title ? { title: sender.tab.title } : {}) } : undefined;
           const settled = with_site_engines(request.invocations, config.search_engines, page);
           if ("unfit_letter" in settled) {

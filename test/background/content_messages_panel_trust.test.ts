@@ -15,7 +15,7 @@ Object.assign(globalThis, { browser: { runtime: { getURL: (path: string) => ORIG
 type Sender = browser.runtime.MessageSender;
 const panel_page: Sender = { id: ID, url: `${ORIGIN}cmdline.html?panel=${KEY}` };
 
-function make() {
+function make(is_opener = false) {
   const requests: Record<string, unknown>[] = [];
   const store = new Map<string, unknown>();
   const panel = create_cmdline_panel({
@@ -37,15 +37,15 @@ function make() {
     get_config: () => Promise.resolve({ search_engines: {}, settings: {} }),
     media_discovery: { key_ran: async () => {} },
     macro_replay: { wait_unless_from: async () => {} },
-    cmdline: { target_of: async () => undefined, opened_on_addon_page: async () => false, is_opener: async () => false },
+    cmdline: { target_of: async () => undefined, opened_on_addon_page: async () => false, is_opener: async () => is_opener },
     cmdline_panel: panel,
     router: { run: async (request: Record<string, unknown>) => (requests.push(request), { ok: true }) },
     router_deps: {},
   } as unknown as ContentDeps;
   return {
     panel,
-    run: async (sender: Sender) => {
-      await content_handlers(deps).run.run({ type: "run", mode: "normal", invocations: [{ id: "open.url", args: {} }], from_line: true } as never, sender);
+    run: async (sender: Sender, extra: Record<string, unknown> = {}) => {
+      await content_handlers(deps).run.run({ type: "run", mode: "normal", invocations: [{ id: "open.url", args: {} }], from_line: true, ...extra } as never, sender);
       return requests.at(-1)!;
     },
   };
@@ -129,4 +129,17 @@ test("a popup's relay opens only a search line, whatever its page code sends, an
   assert.deepEqual(await relay(open({}), surface_of("sidebar")), { ok: true }, "a panel's bare :");
   assert.deepEqual(asked.map((args) => (args as { search?: string }).search), ["forward", "backward", undefined]);
   Object.assign(globalThis, { browser: { runtime: { getURL: (path: string) => ORIGIN + path } } });
+});
+
+test("a tab verb of list mode keeps the panel's record, so the next verb still comes from the open line, and Enter forgets it", async () => {
+  const { panel, run } = make(true);
+  await panel.open(PANEL_TAB, "");
+  await panel.opened(panel_page);
+  for (let verb = 0; verb < 2; verb++) {
+    const request = await run(panel_page, { skip_repeat: true });
+    assert.equal(request["from_open_line"], true, `verb ${verb + 1}`);
+    assert.equal(request["from_panel"], true, `verb ${verb + 1}`);
+  }
+  await run(panel_page);
+  assert.equal(await panel.asker_of(panel_page), undefined);
 });
