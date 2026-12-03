@@ -360,6 +360,16 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     ]
   },
   {
+    "name": "look",
+    "settable": true,
+    "is_toggle": false,
+    "expectation": "\"classic\" or \"reticle\"",
+    "values": [
+      "classic",
+      "reticle"
+    ]
+  },
+  {
     "name": "font_family",
     "settable": true,
     "is_toggle": false,

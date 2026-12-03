@@ -12,7 +12,8 @@ export const THEME_STORAGE_KEY = "desertfox_theme";
 export const USER_CSS_STORAGE_KEY = "desertfox_user_css";
 
 // The light set is already the one `light_intensity` picked. `font` holds the font custom properties that are set (`--desertfox-font-family`, `--desertfox-font-family-mono`, `--desertfox-font-scale`) with their CSS values, already canonical, so this size-guarded module carries no names for them. A record written before the font settings has none and reads as unset.
-export type StoredTheme = { dark: RoleColors; light: RoleColors; font?: Record<`--desertfox-font-${string}`, string> };
+// `look` names a look other than the default. Absent reads as classic, so a record from before the setting needs no migration.
+export type StoredTheme = { dark: RoleColors; light: RoleColors; font?: Record<`--desertfox-font-${string}`, string>; look?: "reticle" };
 
 // Dark is the base block and light sits under the system's light scheme. A value that is not a string is skipped, because the stored
 // value can come from a hand-edited local theme. `selector` is the inner element of the surface: a block on the host would lose to the hex blocks that pages still declare there.
@@ -47,13 +48,21 @@ function hold_page_for_first_read(): () => void {
   };
 }
 
-// A page that is not a shadow root. The sheet goes at the end of the head, so it follows the built-in styles.
+// A page that is not a shadow root. The sheet goes at the end of the head, so it follows the built-in styles. The look is an attribute on the elements the selector names, because a style rule cannot select on a custom property.
 export function follow_theme(selector: string): HTMLStyleElement {
   const sheet = document.createElement("style");
   document.head.append(sheet);
   const release = hold_page_for_first_read();
+  let look_written = false;
   watch_stored<StoredTheme>(THEME_STORAGE_KEY, (theme) => {
     sheet.textContent = theme ? theme_css(theme, selector) : "";
+    if (theme?.look || look_written) {
+      look_written = Boolean(theme?.look);
+      document.querySelectorAll(selector).forEach((node) => {
+        if (theme?.look) node.setAttribute("data-look", theme.look);
+        else node.removeAttribute("data-look");
+      });
+    }
     release();
   });
   return sheet;

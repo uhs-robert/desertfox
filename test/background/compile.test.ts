@@ -188,3 +188,12 @@ test("the stored theme carries the font settings that are set, in canonical form
   assert.deepEqual(compile({ font_family: "Fira Sans, serif", font_family_mono: "Fira Code", font_scale: 120 }).font, { "--desertfox-font-family": '"Fira Sans", serif', "--desertfox-font-family-mono": '"Fira Code"', "--desertfox-font-scale": "1.2" });
   assert.equal("font" in compile({ font_family: "a;b" }), false);
 });
+
+test("the stored theme carries look only for reticle, so a record from before the setting reads as classic", () => {
+  const { registry } = make_fake(commands);
+  const compile = (settings: Record<string, unknown>) =>
+    compile_config({ config: { ...empty_config(), settings }, default_keymap: {}, get_command: (id) => registry.get(id), enum_sources: { search_engines: [], containers: [] } }).theme;
+  assert.equal("look" in compile({}), false);
+  assert.equal("look" in compile({ look: "classic" }), false);
+  assert.equal(compile({ look: "reticle" }).look, "reticle");
+});

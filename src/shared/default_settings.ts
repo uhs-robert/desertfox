@@ -33,6 +33,7 @@ export const DEFAULT_LAYOUT_FALLBACK: Settings["layout_fallback"] = true;
 export const DEFAULT_MODE_INDICATOR: Settings["mode_indicator"] = "always";
 export const DEFAULT_THEME: Settings["theme"] = "oasis_moonlight";
 export const DEFAULT_LIGHT_INTENSITY: Settings["light_intensity"] = 3;
+export const DEFAULT_LOOK: Settings["look"] = "classic";
 export const DEFAULT_FONT_FAMILY: Settings["font_family"] = "";
 export const DEFAULT_FONT_FAMILY_MONO: Settings["font_family_mono"] = "";
 export const DEFAULT_FONT_SCALE: Settings["font_scale"] = 100;
@@ -110,6 +111,7 @@ export const DEFAULT_SETTINGS: Settings = {
   mode_indicator: DEFAULT_MODE_INDICATOR,
   theme: DEFAULT_THEME,
   light_intensity: DEFAULT_LIGHT_INTENSITY,
+  look: DEFAULT_LOOK,
   font_family: DEFAULT_FONT_FAMILY,
   font_family_mono: DEFAULT_FONT_FAMILY_MONO,
   font_scale: DEFAULT_FONT_SCALE,
