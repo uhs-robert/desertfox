@@ -58,7 +58,7 @@ function fake_element() {
 // Just enough DOM for the command line page. `head` records what is appended, `parent` what is posted to the web page.
 type StorageListener = (changes: Record<string, { newValue?: unknown }>, area: string) => void;
 // `keys_chunk`: whether the keys panel script loads (the default) or fails. `keys_opens_on_prefix`: whether the stand-in panel shows for a held prefix at once, as the real one does after its delay.
-type PageSetup = { keys_chunk?: "loads" | "fails"; keys_opens_on_prefix?: boolean; keymap?: unknown; with_tab_command?: boolean; without_prompt?: boolean; prompt?: string; widgets?: string[]; extra_commands?: unknown[]; list_modes?: unknown };
+type PageSetup = { keys_chunk?: "loads" | "fails" | "fails_once"; keys_opens_on_prefix?: boolean; keymap?: unknown; with_tab_command?: boolean; without_prompt?: boolean; prompt?: string; widgets?: string[]; extra_commands?: unknown[]; list_modes?: unknown };
 
 async function load_page(t: TestContext, tag: string, { keys_chunk = "loads", keys_opens_on_prefix = true, keymap = KEYMAP, with_tab_command = false, without_prompt = false, prompt: configured, widgets, extra_commands = [], list_modes }: PageSetup = {}) {
   // The classes on the body, as `toggle` left them.
@@ -142,7 +142,7 @@ async function load_page(t: TestContext, tag: string, { keys_chunk = "loads", ke
         append: (element: { textContent: string; src?: string; onload?: () => void; onerror?: () => void }) => {
           if (element.src === undefined) return void head.push(element);
           script_tags.push(element.src);
-          if (keys_chunk === "fails") return void queueMicrotask(() => element.onerror?.());
+          if (keys_chunk === "fails" || (keys_chunk === "fails_once" && script_tags.length === 1)) return void queueMicrotask(() => element.onerror?.());
           (globalThis as Record<string, unknown>).desertfox_cmdline_keys = stand_in_panel;
           queueMicrotask(() => element.onload?.());
         },
@@ -961,6 +961,17 @@ test("a chunk that fails to load says so, and the line keeps working", async (t)
   assert.equal(note.textContent, "keys unavailable");
   assert.equal(keys_is_open(), false);
   assert.equal(press("j"), true);
+});
+
+test("a later load that works clears the failure note without redrawing the rows", async (t) => {
+  const { press, note, keys_is_open, list } = await keys_line(t, "keys_chunk_recovers", { keys_chunk: "fails_once" });
+  press("?");
+  await until(() => note.textContent === "keys unavailable");
+  const rows = [...list.children];
+  press("?");
+  await until(() => keys_is_open());
+  assert.notEqual(note.textContent, "keys unavailable");
+  assert.deepEqual([...list.children], rows, "the rows are the same elements");
 });
 
 test("the note names the bound key, and a remapped key opens and closes the panel", async (t) => {

@@ -3,7 +3,7 @@
 import { KEYS_PANEL_FILE, KEYS_PANEL_GLOBAL } from "./keys_panel_types.ts";
 import type { KeysPanel, KeysPanelDeps } from "./keys_panel_types.ts";
 
-export function create_keys_loader(doc: Document, deps: KeysPanelDeps, failed: () => void): KeysPanel {
+export function create_keys_loader(doc: Document, deps: KeysPanelDeps, reported: (loaded: boolean) => void): KeysPanel {
   let panel: KeysPanel | undefined;
   let loading = false;
   let wants_all = false;
@@ -22,11 +22,12 @@ export function create_keys_loader(doc: Document, deps: KeysPanelDeps, failed: (
     } catch {
       wants_all = false;
       wants_prefix = undefined;
-      failed();
+      reported(false);
       return;
     } finally {
       loading = false;
     }
+    reported(true);
     apply();
   };
   return {
@@ -46,6 +47,7 @@ export function create_keys_loader(doc: Document, deps: KeysPanelDeps, failed: (
       panel?.close_();
     },
     is_open_: () => (panel ? panel.is_open_() : wants_all),
-    is_shown_: () => (panel ? panel.is_shown_() : wants_all),
+    // No panel is drawn until the chunk is in, so nothing is shown while it loads.
+    is_shown_: () => panel?.is_shown_() ?? false,
   };
 }
