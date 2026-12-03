@@ -469,7 +469,7 @@ test("the hello says p only while a feature runs the window keys, and the status
   const { firefox, core } = started();
   const hello = firefox.hello();
   assert.equal((hello as Record<string, unknown>)["p"], 2);
-  assert.deepEqual(protocol.status_of_hello(hello), { result: "matched", module_version: (hello as { module_version: string }).module_version, module_v: BROWSER_MODULE_PROTOCOL_VERSION, takes_window_keys: true, moves_in_devtools: true });
+  assert.deepEqual(protocol.status_of_hello(hello), { result: "matched", module_version: (hello as { module_version: string }).module_version, module_v: BROWSER_MODULE_PROTOCOL_VERSION, level: (hello as { level: number }).level, takes_window_keys: true, moves_in_devtools: true });
   core.define_window_op("tab.close", () => ({ ok: true }));
   core.define_window_op("pane.focus_toward", () => ({ ok: false }));
   assert.equal(firefox.errors.filter((line) => line.includes("a window key op")).length, 2, "an op off the list and a second op are refused");

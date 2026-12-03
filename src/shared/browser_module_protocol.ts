@@ -1257,8 +1257,9 @@ export function validate_module_hello(value: unknown): Checked<ModuleHello> {
 }
 
 // What the settings page shows. `waiting`: no valid hello yet.
+// `level` is the hello's module level, when it says one.
 // `takes_window_keys` says the module takes the keymap's `window` table, for the lists that show keys, and `moves_in_devtools` that it does so inside DevTools too.
-export type ModuleStatus = { result: "waiting" } | { result: "matched" | "mismatch"; module_version: string; module_v: number; takes_window_keys?: true; moves_in_devtools?: true; style_outdated?: true } | { result: "invalid"; problem: string };
+export type ModuleStatus = { result: "waiting" } | { result: "matched" | "mismatch"; module_version: string; module_v: number; level?: number; takes_window_keys?: true; moves_in_devtools?: true; style_outdated?: true } | { result: "invalid"; problem: string };
 
 export const takes_window_keys = (status: ModuleStatus | undefined): boolean => status?.result === "matched" && status.takes_window_keys === true;
 export const moves_in_devtools = (status: ModuleStatus | undefined): boolean => status?.result === "matched" && status.moves_in_devtools === true;
@@ -1271,7 +1272,7 @@ export function status_of_hello(hello: unknown): ModuleStatus {
   const checked = validate_module_hello(hello);
   if (!checked.ok) return { result: "invalid", problem: checked.problem };
   const matched = checked.value.v === BROWSER_MODULE_PROTOCOL_VERSION;
-  return { result: matched ? "matched" : "mismatch", module_version: checked.value.module_version, module_v: checked.value.v, ...(matched && module_takes_window_keys(checked.value) && { takes_window_keys: true as const }), ...(matched && module_moves_in_devtools(checked.value) && { moves_in_devtools: true as const }), ...(matched && !module_reads_ui_style(checked.value) && { style_outdated: true as const }) };
+  return { result: matched ? "matched" : "mismatch", module_version: checked.value.module_version, module_v: checked.value.v, ...(checked.value.level !== undefined && { level: checked.value.level }), ...(matched && module_takes_window_keys(checked.value) && { takes_window_keys: true as const }), ...(matched && module_moves_in_devtools(checked.value) && { moves_in_devtools: true as const }), ...(matched && !module_reads_ui_style(checked.value) && { style_outdated: true as const }) };
 }
 
 // The two-way messages for later pieces. Either side may start a call. Each side owns one key and is its only writer: chrome writes the from-module list, the extension writes the from-extension list. A list holds at most MAX_MESSAGES messages and `message_list_bytes` of its kinds, newest last, and its writer rewrites it whole. A reader ignores a message it has already seen (by id) and any field it does not know, so a rewrite is safe and an older reader still parses a newer message.

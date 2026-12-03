@@ -55,7 +55,7 @@ define("native.update", {
 // The extension never installs the module: both pages only show a command that the user pastes into a terminal.
 define("browser_module.install", {
   label: "Install browser module",
-  intent: "Open the page that installs the browser module. The module is an optional part for Linux that runs keys on pages an extension cannot reach. The page shows a command that you paste into a terminal.",
+  intent: "Open the page with the browser module install command. The module is an optional part for Linux that runs keys on pages an extension cannot reach. The page shows a command that you paste into a terminal.",
   bridge: false,
   advanced: true,
   runs_in: "background",
