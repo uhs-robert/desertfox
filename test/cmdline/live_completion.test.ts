@@ -78,15 +78,17 @@ const BOOKMARKS: BookmarkRows = {
   folders: ["Bookmarks Toolbar", "Bookmarks Toolbar / Work", "Other Bookmarks / Work"],
 };
 
-// No live tab row is muted today. A test marks one, as the window rows of another window are.
-const wrap_muted = <Complete extends (...args: never[]) => { rows: { tab?: { id: number } }[] } | undefined>(complete: Complete, tab_id: number | undefined): Complete =>
-  tab_id === undefined ? complete : (((...args: never[]) => {
+// Lets a test shape the rows the completer returns, for example to mute a tab row, which no live row is today.
+type Shaped = { rows: { tab?: { id: number } }[] };
+const wrap_rows = <Complete extends (...args: never[]) => Shaped | undefined>(complete: Complete, shape: ((rows: Shaped["rows"]) => Shaped["rows"]) | undefined): Complete =>
+  shape === undefined ? complete : (((...args: never[]) => {
     const result = complete(...args);
-    return result && { ...result, rows: result.rows.map((row) => (row.tab?.id === tab_id ? { ...row, muted: true } : row)) };
+    return result && { ...result, rows: shape(result.rows) };
   }) as Complete);
+const mute_tab = (tab_id: number) => (rows: Shaped["rows"]) => rows.map((row) => (row.tab?.id === tab_id ? { ...row, muted: true } : row));
 
 // The background answers when the test says so.
-function make(containers: { name: string; cookie_store_id: string }[] = STORES, history: string[] = [], mute_tab_id?: number) {
+function make(containers: { name: string; cookie_store_id: string }[] = STORES, history: string[] = [], shape_rows?: (rows: Shaped["rows"]) => Shaped["rows"]) {
   const asks: { kind: string; answer: (items: TabItem[] | BookmarkRows | BookmarkItem[] | EngineItem[] | HistoryItems | OpenItems | WindowItem[] | HeadingItem[] | SessionItem[]) => void }[] = [];
   // The tab model has no reply to await. The first read is its cue to connect, and `answer` is the snapshot arriving.
   let tab_items: TabItem[] | undefined;
@@ -120,7 +122,7 @@ function make(containers: { name: string; cookie_store_id: string }[] = STORES, 
     parse: (text) => parse_command_line(lookup, text, SOURCES),
     tabs: () => tab_items,
     containers,
-    complete: wrap_muted(create_completer(lookup, COMMANDS, {}, SOURCES, "normal", live, [], ranked), mute_tab_id),
+    complete: wrap_rows(create_completer(lookup, COMMANDS, {}, SOURCES, "normal", live, [], ranked), shape_rows),
   });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   return { session, live, asks, settle, change_tabs: (items: TabItem[]) => { tab_items = items; session.source_ready(); } };
@@ -713,8 +715,8 @@ test("a page with no headings lists nothing and says no match", async () => {
   assert.equal(session.get_hint(), "no match");
 });
 
-async function listed(tabs: TabItem[] = TABS, containers?: { name: string; cookie_store_id: string }[], history?: string[], mute_tab_id?: number) {
-  const made = make(containers, history, mute_tab_id);
+async function listed(tabs: TabItem[] = TABS, containers?: { name: string; cookie_store_id: string }[], history?: string[], shape_rows?: Parameters<typeof make>[2]) {
+  const made = make(containers, history, shape_rows);
   made.session.edit("tab ");
   made.asks[0]!.answer(tabs);
   await made.settle();
@@ -1629,7 +1631,7 @@ test("a click on a row ends the range", async () => {
 });
 
 test("range, all and invert skip a muted row", async () => {
-  const { session } = await listed(TABS, undefined, undefined, 12);
+  const { session } = await listed(TABS, undefined, undefined, mute_tab(12));
   enter_list(session);
   range_key(session);
   move(session, "last");
@@ -1640,4 +1642,22 @@ test("range, all and invert skip a muted row", async () => {
   assert.deepEqual(selected_tabs(session).sort(), [11, 13, 14], "all");
   range_key(session, "invert");
   assert.deepEqual(selected_tabs(session), [], "invert");
+});
+
+test("a range that moves onto a row that is not a tab marks only the tabs between, so the tab it left is unmarked", async () => {
+  const history_row = { name: "history", insert: "x", description: "", args: "", also_named: [], keywords: [], usage: "" };
+  const { session } = await listed(TABS, undefined, undefined, (rows) => [...rows.slice(0, 2), history_row as never, ...rows.slice(2)]);
+  enter_list(session);
+  range_key(session);
+  move(session, "next");
+  move(session, "next");
+  assert.deepEqual(selected_tabs(session).sort(), [11, 12]);
+  move(session, "next");
+  assert.deepEqual(selected_tabs(session).sort(), [11, 12, 13]);
+  move(session, "prev");
+  assert.deepEqual(selected_tabs(session).sort(), [11, 12], "on the history row");
+  move(session, "prev");
+  assert.deepEqual(selected_tabs(session).sort(), [11, 12]);
+  move(session, "prev");
+  assert.deepEqual(selected_tabs(session), [11]);
 });

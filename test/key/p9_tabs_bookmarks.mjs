@@ -176,7 +176,7 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
       await press_keys("x");
       await poll_until("x to close the three marked tabs", async () => (await open_count()) === 1);
     } finally {
-      await background(`browser.tabs.remove(${JSON.stringify(ids)}).catch(() => {})`);
+      for (const id of ids) await background(`browser.tabs.remove(${id}).catch(() => {})`);
       await close_list_line().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
     }
   });

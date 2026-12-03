@@ -142,20 +142,22 @@ export function create_session(deps: SessionDeps) {
   // The tab ids of the rows a mark can land on, in list order. Muted rows (tabs of another window) never take a mark.
   const markable_ids = (): number[] => rows().flatMap((row) => (row.tab !== undefined && !row.muted ? [row.tab.id] : []));
 
-  // Marks every row from the range's anchor to the highlight. An anchor that left the rows ends the range.
+  // Marks every markable row from the range's anchor row to the highlighted row, whatever kind that row is. An anchor that left the rows ends the range.
   const apply_range = () => {
     if (!range) return;
-    const ids = markable_ids();
-    const from = ids.indexOf(range.anchor);
+    const all = rows();
+    const from = all.findIndex((row) => row.tab?.id === range!.anchor);
     if (from < 0) {
       range = undefined;
       return;
     }
-    const to = ids.indexOf(rows()[highlighted()]?.tab?.id ?? -1);
+    const to = highlighted();
     if (to < 0) return;
+    const covered = new Set(all.slice(Math.min(from, to), Math.max(from, to) + 1).flatMap((row) => (row.tab !== undefined && !row.muted ? [row.tab.id] : [])));
     selection.clear();
     for (const id of range.base) selection.add(id);
-    for (const id of ids.slice(Math.min(from, to), Math.max(from, to) + 1)) {
+    for (const id of markable_ids()) {
+      if (!covered.has(id)) continue;
       if (range.unmark) selection.delete(id);
       else selection.add(id);
     }
