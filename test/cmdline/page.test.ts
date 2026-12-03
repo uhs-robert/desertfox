@@ -845,8 +845,8 @@ async function keys_line(t: TestContext, tag: string, { keys_key = "?", delay_ms
   const counted = { redraws: 0 };
   const draw = page.list.replaceChildren;
   page.list.replaceChildren = (...nodes: unknown[]) => (counted.redraws++, draw(...nodes));
-  const marked_rows = () => (page.list.children as { className: string }[]).filter((row) => row.className.includes("desertfox-cmdline-item-marked")).length;
-  return { ...page, counted, marked_rows };
+  const selected_rows = () => (page.list.children as { className: string }[]).filter((row) => row.className.includes("desertfox-cmdline-item-selected")).length;
+  return { ...page, counted, selected_rows };
 }
 
 test("? loads the keys chunk once and shows the panel, and the tab rows are not drawn again", async (t) => {
@@ -867,26 +867,26 @@ test("? loads the keys chunk once and shows the panel, and the tab rows are not 
   assert.deepEqual([script_tags.length, keys_log.at(-1)], [1, "all"]);
 });
 
-test("Escape closes the open panel and nothing else: the marks stay, and the next Escape clears them", async (t) => {
-  const { press, keys_log, keys_is_open, marked_rows, body_classes } = await keys_line(t, "keys_escape");
+test("Escape closes the open panel and nothing else: the selection stays, and the next Escape clears it", async (t) => {
+  const { press, keys_log, keys_is_open, selected_rows, body_classes } = await keys_line(t, "keys_escape");
   press("<Space>".replace("<Space>", " "));
-  assert.equal(marked_rows(), 1);
+  assert.equal(selected_rows(), 1);
   press("?");
   await until(() => keys_is_open());
   assert.equal(press("Escape"), true);
-  assert.deepEqual([keys_log, keys_is_open(), marked_rows(), body_classes.has("desertfox-cmdline-list")], [["all", "close"], false, 1, true]);
+  assert.deepEqual([keys_log, keys_is_open(), selected_rows(), body_classes.has("desertfox-cmdline-list")], [["all", "close"], false, 1, true]);
   press("Escape");
-  assert.deepEqual([marked_rows(), body_classes.has("desertfox-cmdline-list")], [0, true]);
+  assert.deepEqual([selected_rows(), body_classes.has("desertfox-cmdline-list")], [0, true]);
   press("Escape");
   assert.equal(body_classes.has("desertfox-cmdline-list"), false);
 });
 
 test("other list keys act while the panel shows and leave it open", async (t) => {
-  const { press, keys_log, keys_is_open, marked_rows } = await keys_line(t, "keys_other_keys");
+  const { press, keys_log, keys_is_open, selected_rows } = await keys_line(t, "keys_other_keys");
   press("?");
   await until(() => keys_is_open());
   press(" ");
-  assert.deepEqual([marked_rows(), keys_is_open(), keys_log], [1, true, ["all", "prefix:-"]]);
+  assert.deepEqual([selected_rows(), keys_is_open(), keys_log], [1, true, ["all", "prefix:-"]]);
 });
 
 test("a held prefix loads the chunk and shows its panel, and the key that completes it hides the panel", async (t) => {
@@ -906,34 +906,34 @@ test("with the delay off a held prefix loads no chunk", async (t) => {
   assert.deepEqual([script_tags, keys_log], [[], []]);
 });
 
-test("Escape on a prefix whose panel is up ends the prefix and clears the marks, as with no panel", async (t) => {
-  const { press, keys_log, keys_is_open, marked_rows } = await keys_line(t, "keys_prefix_escape", { delay_ms: 300 });
+test("Escape on a prefix whose panel is up ends the prefix and clears the selection, as with no panel", async (t) => {
+  const { press, keys_log, keys_is_open, selected_rows } = await keys_line(t, "keys_prefix_escape", { delay_ms: 300 });
   press(" ");
   press("g");
   await until(() => keys_is_open());
   press("Escape");
-  assert.deepEqual([marked_rows(), keys_log.at(-1)], [0, "prefix:-"]);
+  assert.deepEqual([selected_rows(), keys_log.at(-1)], [0, "prefix:-"]);
   press("g");
   assert.equal(keys_log.at(-1), "prefix:g", "a lone g after Escape is a first key again");
 });
 
-test("Escape on a prefix that shows no panel yet ends it as today: the marks clear", async (t) => {
-  const { press, keys_log, marked_rows } = await keys_line(t, "keys_prefix_escape_early", { delay_ms: 300, keys_opens_on_prefix: false });
+test("Escape on a prefix that shows no panel yet ends it as today: the selection clears", async (t) => {
+  const { press, keys_log, selected_rows } = await keys_line(t, "keys_prefix_escape_early", { delay_ms: 300, keys_opens_on_prefix: false });
   press(" ");
   press("g");
   await until(() => keys_log.length > 0);
   press("Escape");
-  assert.equal(marked_rows(), 0);
+  assert.equal(selected_rows(), 0);
   assert.equal(keys_log.at(-1), "prefix:-");
 });
 
 test("Backspace with a panel up only dismisses it, and with none up it acts as before", async (t) => {
-  const { press, keys_log, keys_is_open, marked_rows } = await keys_line(t, "keys_backspace", { delay_ms: 300 });
+  const { press, keys_log, keys_is_open, selected_rows } = await keys_line(t, "keys_backspace", { delay_ms: 300 });
   press(" ");
   press("?");
   await until(() => keys_is_open());
   assert.equal(press("Backspace"), true);
-  assert.deepEqual([keys_is_open(), keys_log.at(-1), marked_rows()], [false, "close", 1]);
+  assert.deepEqual([keys_is_open(), keys_log.at(-1), selected_rows()], [false, "close", 1]);
   press("g");
   await until(() => keys_is_open());
   assert.equal(press("Backspace"), true, "a prefix panel too");
