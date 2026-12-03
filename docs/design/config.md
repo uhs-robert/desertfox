@@ -99,7 +99,7 @@ The TOML parser (`smol-toml`) is a dev dependency of the tool only. None of it r
 
 ### Styles
 
-Every surface (which-key, the command line, hints and the mode indicator) draws from CSS custom properties, for example `--desertfox-bg-core`, `--desertfox-fg-core`, `--desertfox-primary` (titles and groups), `--desertfox-secondary` (keys), `--desertfox-font` and `--desertfox-radius`. The variables are the stable way to restyle DesertFox. Documented class names use the same `desertfox-` prefix.
+Every surface (which-key, the command line, hints and the mode indicator) draws from CSS custom properties, for example `--desertfox-bg-core`, `--desertfox-fg-core`, `--desertfox-primary` (titles and groups), `--desertfox-secondary` (keys), `--desertfox-font`. `--desertfox-radius` sets the corners of the small boxes on the help page and of the popup only. The variables are the stable way to restyle DesertFox. Documented class names use the same `desertfox-` prefix.
 
 - The defaults are declared on an inner element of each surface, not on the shadow host. The host sits in the page, so page CSS can match the host, but a variable set on the host or on `:root` does not reach the inner element, which sets every role token itself. The long prefix and the inner element together keep page CSS out.
 - Exception: the help and new tab pages read their fallback tokens from `:where(:root)` in `page_base.css`, so a variable set on `:root` reaches them. The shadow-root surfaces keep the rule above.

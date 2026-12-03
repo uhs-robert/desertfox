@@ -339,7 +339,7 @@ export const STYLE_VARIABLES: { name: string; meaning: string }[] = [
   { name: "--desertfox-font-family", meaning: "Font family list that replaces each surface's own, for example \"Fira Sans\", sans-serif. Set by the font_family setting" },
   { name: "--desertfox-font-family-mono", meaning: "Font family list of the command line, the key caps and the hint labels. Set by the font_family_mono setting" },
   { name: "--desertfox-font-scale", meaning: "A number that multiplies each surface's own text size, for example 1.2. Set by the font_scale setting" },
-  { name: "--desertfox-radius", meaning: "Corner radius" },
+  { name: "--desertfox-radius", meaning: "Corner radius of the small boxes on the help page (the practice cards, the theme preview, the key capture box) and of the popup. It is 0 on the pages. Cards, the which-key panel, the toast and the command line keep their own corners" },
   ...ROLES.map((role) => ({ name: token_name(role), meaning: ROLE_MEANINGS[role] })),
 ];
 
@@ -370,7 +370,7 @@ export const STYLE_CLASSES: { name: string; meaning: string }[] = [
   { name: "desertfox-help-inline-code", meaning: "A code snippet inside a sentence on the help page" },
   { name: "desertfox-keycaps", meaning: "The row of key caps that shows a key sequence, on the help and new tab pages" },
   { name: "desertfox-keycap", meaning: "One key cap in a key sequence" },
-  { name: "desertfox-card", meaning: "A card on the help and new tab pages, with a head row, a body, and a primary ring on hover and focus" },
+  { name: "desertfox-card", meaning: "A card on the help and new tab pages, with a head row, a body, and a primary ring on focus" },
   { name: "desertfox-card-head", meaning: "The top row of a card, for its title and a small control" },
   { name: "desertfox-card-body", meaning: "The content of a card under its head" },
   { name: "desertfox-pill", meaning: "A small rounded link or label with a primary outline" },
