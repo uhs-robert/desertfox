@@ -10,11 +10,11 @@ import type { CommandContext } from "../../src/shared/command.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
 import { parse_command_line } from "../../src/shared/registry/command_line.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
-import { print_command } from "../../src/shared/registry/print_command.ts";
+import { print_command, prompt_text } from "../../src/shared/registry/print_command.ts";
 import "../../src/background/command_modules.ts";
 
 const ctx = { tab_id: 3, window_id: 5 } as CommandContext;
-const tab = (id: number, over: Partial<ActTab> = {}): ActTab => ({ id, index: id - 1, active: false, pinned: false, muted: false, hidden: false, group_id: -1, url: `https://t${id}.test/`, title: `T${id}`, cookie_store_id: "firefox-default", incognito: false, ...over });
+const tab = (id: number, over: Partial<ActTab> = {}): ActTab => ({ id, index: id - 1, active: false, pinned: false, muted: false, hidden: false, group_id: -1, split_id: -1, url: `https://t${id}.test/`, title: `T${id}`, cookie_store_id: "firefox-default", incognito: false, ...over });
 
 // `loaded` is how Firefox sees the tabs: ids in `discarded` start unloaded, ids in `audible` or `sharing` carry that flag, and ids in `firefox_declines` stay loaded when discarded.
 type Loaded = { discarded?: number[]; audible?: number[]; sharing?: number[]; firefox_declines?: number[] };
@@ -27,6 +27,7 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
   const discard_tab = (id: number): DiscardTab => ({ id, window_id: 5, index: id - 1, active: id === active_id, audible: (loaded.audible ?? []).includes(id), discarded: discarded.has(id), sharing: (loaded.sharing ?? []).includes(id) });
   const refused_urls = new Set<string>();
   const join_refused = { value: false };
+  const groups: { id: number; title: string }[] = [];
   const deps: TabActDeps = {
     selected_tabs: async () => window_tabs.filter((one) => selected_ids.includes(one.id)),
     window_tabs: async () => window_tabs,
@@ -50,9 +51,9 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
     group: {
       tab_infos: async (ids) => ids.map((id) => ({ id, window_id: 5, pinned: window_tabs.find((one) => one.id === id)!.pinned, group_id: -1 })),
       group_window: async () => 5,
-      group: async (ids) => (log.push(`group ${ids.join(",")}`), 50),
+      group: async (ids, group_id) => (log.push(`group ${ids.join(",")}${group_id === undefined ? "" : ` into ${group_id}`}`), group_id ?? 50),
       ungroup: async (ids) => void log.push(`ungroup ${ids.join(",")}`),
-      update_group: async () => {},
+      update_group: async (group_id, props) => void log.push(`update ${group_id} ${JSON.stringify(props)}`),
     },
     discard: {
       read_tab: async (id) => (window_tabs.some((one) => one.id === id) ? discard_tab(id) : undefined),
@@ -74,12 +75,18 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
     toast: async (toast_ctx, kind, message) => void toasts.push(`${kind} on ${toast_ctx.tab_id}: ${message}`),
     unbookmark: async (_ctx, tabs) => void log.push(`unbookmark ${tabs.map((one) => one.id).join(",")}`),
     copy: async (_ctx, ids, format) => void log.push(`copy ${ids.join(",")} ${format}`),
-    attach: async (_ctx, ids) => void log.push(`attach ${ids.join(",")}`),
-    send_to_workspace: async (_ctx, ids, name, { follow, starts }) => void log.push(`send ${ids.join(",")} to ${starts ? "new " : ""}${name}${follow ? " and follow" : ""}`),
-    bookmark: async (_ctx, tabs) => void log.push(`bookmark ${tabs.map((one) => one.id).join(",")}`),
+    window_target: async (_ctx, text) => {
+      if (text.trim() === "9") throw new RuntimeRefusal("No window 9");
+      return text.trim() === "" ? 70 : 70 + Number.parseInt(text, 10);
+    },
+    move_to_window: async (ids, window_id) => void log.push(`attach ${ids.join(",")} to ${window_id}`),
+    move_to_new_window: async (ids) => void log.push(`detach ${ids.join(",")}`),
+    groups_in_window: async () => groups,
+    send_to_workspace: async (_ctx, ids, name, { follow, starts, whole_group, left_out }) => void log.push(`send ${ids.join(",")} to ${starts ? "new " : ""}${name}${follow ? " and follow" : ""}${whole_group ? " as whole groups" : ""}${left_out ? `, left out ${left_out}` : ""}`),
+    bookmark: async (_ctx, tabs, folder) => void log.push(`bookmark ${tabs.map((one) => one.id).join(",")}${folder === "" ? "" : ` in ${folder}`}`),
     before_close: create_last_tab({ tabs_of: async () => window_tabs, show_another: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace), close_ended: async () => undefined }).before_close,
   };
-  return { run: make_tab_act_handler(deps), log, toasts, refused_urls, join_refused, deps };
+  return { run: make_tab_act_handler(deps), log, toasts, refused_urls, join_refused, deps, groups };
 }
 
 const strip = (count: number, active_id = 3) => Array.from({ length: count }, (_, at) => tab(at + 1, { active: at + 1 === active_id }));
@@ -104,7 +111,7 @@ test("reload, copy, attach, bookmark and unbookmark take every selected tab, cop
   for (const action of ["reload", "attach", "bookmark", "unbookmark"] as const) await run(ctx, { action });
   await run(ctx, { action: "copy" });
   await run(ctx, { action: "copy", format: "org" });
-  assert.deepEqual(log, ["reload 2", "reload 3", "reload 4", "attach 2,3,4", "bookmark 2,3,4", "unbookmark 2,3,4", "copy 2,3,4 markdown", "copy 2,3,4 org"]);
+  assert.deepEqual(log, ["reload 2", "reload 3", "reload 4", "attach 2,3,4 to 70", "bookmark 2,3,4", "unbookmark 2,3,4", "copy 2,3,4 markdown", "copy 2,3,4 org"]);
 });
 
 test("reload with hard skips the cache for every tab", async () => {
@@ -430,4 +437,137 @@ test("reopen refuses an unknown container and a private window, and the schema n
   assert.equal(check_args(command, { action: "reopen", container: "work" }).ok, true);
   assert.equal(check_args(command, { action: "reopen", container: "work", force: true }).ok, true);
   assert.equal(check_args(command, { action: "pin", container: "work" }).ok, false);
+});
+
+test("group with a name joins the group of this workspace that holds it, starts one of a new name, and with none starts an untitled one", async () => {
+  const tabs = [...strip(4), tab(5, { group_id: 40 }), tab(6, { group_id: 41, hidden: true })];
+  const each = async (text: string) => {
+    const made = make(tabs, [2, 3]);
+    made.groups.push({ id: 40, title: "Work" }, { id: 41, title: "Away" });
+    await made.run(ctx, { action: "group", group: text });
+    return made.log;
+  };
+  // Away has no shown tab here, so its name starts a new group, as tabgroup.add does.
+  assert.deepEqual(await Promise.all(["Work", " Work ", " Fresh ", "Away", ""].map(each)), [["group 2,3 into 40"], ["group 2,3 into 40"], ["group 2,3", 'update 50 {"title":"Fresh"}'], ["group 2,3", 'update 50 {"title":"Away"}'], ["group 2,3"]]);
+});
+
+test("group refuses a title two groups share, and a pinned tab refuses the whole selection", async () => {
+  const twice = make([...strip(3), tab(4, { group_id: 40 }), tab(5, { group_id: 41 })], [2, 3]);
+  twice.groups.push({ id: 40, title: "Work" }, { id: 41, title: "Work" });
+  await assert.rejects(twice.run(ctx, { action: "group", group: "Work" }), refused(/Several groups are titled "Work", name one with its id, for example "Work #40"/));
+  const pinned = make(strip(4).map((one) => (one.id === 2 ? { ...one, pinned: true } : one)), [2, 3]);
+  pinned.groups.push({ id: 40, title: "Work" });
+  await assert.rejects(pinned.run(ctx, { action: "group", group: "Fresh" }), refused(/pinned tab cannot join a group/));
+  assert.deepEqual([twice.log, pinned.log], [[], []]);
+});
+
+test("group_workspace sends every shown tab of each group that holds a selected tab as whole groups, and counts the selected tabs in no group", async () => {
+  const tabs = [tab(1, { group_id: 40, active: true }), tab(2, { group_id: 40 }), tab(3, { group_id: 40, hidden: true }), tab(4), tab(5, { group_id: 41 }), tab(6, { group_id: 41 }), tab(7), tab(8, { group_id: 42 })];
+  const { run, log } = make(tabs, [2, 4, 6, 7]);
+  await run(ctx, { action: "group_workspace", workspace: "mail", follow: true });
+  assert.deepEqual(log, ["send 5,6 to mail and follow as whole groups, left out 2 tabs in no group and 1 group with tabs in another workspace"]);
+  const all_grouped = make(tabs, [5, 8]);
+  await all_grouped.run(ctx, { action: "group_workspace", workspace: "mail" });
+  assert.deepEqual(all_grouped.log, ["send 5,6,8 to mail as whole groups"]);
+});
+
+test("group_workspace refuses when every selected group has a tab in another workspace, and a selected tab of another workspace counts for no group", async () => {
+  const tabs = [tab(1, { group_id: 40, active: true }), tab(2, { group_id: 40, hidden: true }), tab(3), tab(4, { group_id: 41, hidden: true }), tab(5, { group_id: 41, hidden: true })];
+  const spanning = make(tabs, [1, 3]);
+  await assert.rejects(spanning.run(ctx, { action: "group_workspace", workspace: "mail" }), refused(/^The selected 1 group has tabs in another workspace$/));
+  const only_hidden = make(tabs, [3, 4]);
+  await assert.rejects(only_hidden.run(ctx, { action: "group_workspace", workspace: "mail" }), refused(/No selected tab is in a group/));
+  assert.deepEqual([spanning.log, only_hidden.log], [[], []]);
+});
+
+test("group_workspace refuses a selection with no tab in a group and sends nothing", async () => {
+  const { run, log } = make([...strip(3), tab(4, { group_id: 40 })], [1, 2]);
+  await assert.rejects(run(ctx, { action: "group_workspace", workspace: "mail" }), refused(/No selected tab is in a group/));
+  assert.deepEqual(log, []);
+});
+
+test("attach moves the selection to the named window or the one used last, and refuses an unknown window before anything moves", async () => {
+  const { run, log } = make(strip(5), [2, 3]);
+  await run(ctx, { action: "attach", window: "2 Mail" });
+  await run(ctx, { action: "attach", window: "" });
+  await assert.rejects(run(ctx, { action: "attach", window: "9" }), refused(/No window 9/));
+  assert.deepEqual(log, ["attach 2,3 to 72", "attach 2,3 to 70"]);
+  const every_shown = make([...strip(3), tab(4, { hidden: true })], [1, 2, 3], [], {}, true);
+  await assert.rejects(every_shown.run(ctx, { action: "attach", window: "9" }), refused(/No window 9/));
+  assert.deepEqual(every_shown.log, [], "no workspace switched for a refused window");
+});
+
+test("detach moves the selection to a new window in strip order, and refuses a selection of every tab in the window", async () => {
+  const tabs = [tab(1, { pinned: true }), ...strip(5).slice(1)];
+  const { run, log } = make(tabs, [1, 3, 4]);
+  await run(ctx, { action: "detach" });
+  assert.deepEqual(log, ["detach 1,3,4"]);
+  const every = make(strip(3), [1, 2, 3]);
+  await assert.rejects(every.run(ctx, { action: "detach" }), refused(/holds every tab in the window/));
+  assert.deepEqual(every.log, []);
+});
+
+test("a move of every shown tab shows another workspace first, refuses with no other workspace while a hidden tab stays, and attach of every tab of the window goes", async () => {
+  for (const action of ["attach", "detach"] as const) {
+    const shown_other = make([...strip(3), tab(4, { hidden: true })], [1, 2, 3], [], {}, true);
+    await shown_other.run(ctx, { action });
+    const no_other = make([...strip(3), tab(4, { hidden: true })], [1, 2, 3]);
+    await assert.rejects(no_other.run(ctx, { action }), refused(/holds every shown tab in the window/));
+    const beside_pinned = make([tab(1, { pinned: true }), tab(2, { active: true }), tab(3), tab(4, { hidden: true })], [2, 3]);
+    await beside_pinned.run(ctx, { action });
+    const moved = action === "attach" ? "attach 1,2,3 to 70" : "detach 1,2,3";
+    assert.deepEqual([shown_other.log, no_other.log, beside_pinned.log], [["show another in 5 for 1,2,3", moved], ["show another in 5 for 1,2,3"], ["show another in 5 for 2,3", action === "attach" ? "attach 2,3 to 70" : "detach 2,3"]], action);
+  }
+  const whole_window = make(strip(3), [1, 2, 3]);
+  await whole_window.run(ctx, { action: "attach", window: "" });
+  assert.deepEqual(whole_window.log, ["attach 1,2,3 to 70"]);
+});
+
+test("attach and detach move no selected tab of another workspace, and a tab whose close is under way stays out of the move", async () => {
+  const tabs = [...strip(4), tab(5, { hidden: true })];
+  for (const action of ["attach", "detach"] as const) {
+    const { run, log } = make(tabs, [2, 5]);
+    await run(ctx, { action });
+    assert.deepEqual(log, [action === "attach" ? "attach 2 to 70" : "detach 2"], action);
+  }
+  const { run, log, deps } = make(strip(4), [2, 3]);
+  let end_close = () => {};
+  const closing = deps.before_close(5, [2], () => new Promise<void>((resolve) => (end_close = resolve)));
+  await run(ctx, { action: "attach" });
+  end_close();
+  await closing;
+  assert.deepEqual(log, ["attach 3 to 70"]);
+});
+
+test("a selected tab of a split view brings its partner into the last shown tab rule, as Firefox moves the pair whole", async () => {
+  const pair = (id: number, over: Partial<ActTab> = {}) => tab(id, { split_id: 7, ...over });
+  for (const action of ["attach", "detach"] as const) {
+    const moved = action === "attach" ? "attach 1 to 70" : "detach 1";
+    const no_other = make([pair(1, { active: true }), pair(2), tab(3, { hidden: true })], [1]);
+    await assert.rejects(no_other.run(ctx, { action }), refused(/holds every shown tab in the window/));
+    const other = make([pair(1, { active: true }), pair(2), tab(3, { hidden: true })], [1], [], {}, true);
+    await other.run(ctx, { action });
+    assert.deepEqual([no_other.log, other.log], [["show another in 5 for 1,2"], ["show another in 5 for 1,2", moved]], action);
+  }
+  const whole_window = make([pair(1, { active: true }), pair(2)], [1]);
+  await assert.rejects(whole_window.run(ctx, { action: "detach" }), refused(/holds every tab in the window/));
+});
+
+test("bookmark passes the folder it was given, and an empty one for the default folder", async () => {
+  const { run, log } = make(strip(4), [2, 3]);
+  await run(ctx, { action: "bookmark", folder: "Toolbar/Dev" });
+  await run(ctx, { action: "bookmark" });
+  assert.deepEqual(log, ["bookmark 2,3 in Toolbar/Dev", "bookmark 2,3"]);
+});
+
+test("the prompted params open as flags after the action, in a double quote, and a window pick reads back whole", () => {
+  const command = registry.get("tab.act")!;
+  assert.deepEqual(
+    ([["group", "group"], ["attach", "window"], ["bookmark", "folder"], ["group_workspace", "workspace"]] as const).map(([action, param]) => prompt_text(command, { action }, param)),
+    ['tab.act --group --group="', 'tab.act --attach --window="', 'tab.act --bookmark --folder="', "tab.act --group-workspace "],
+  );
+  const parsed = parse_command_line({ find: () => command }, 'tab.act --attach --window="2 Mail"');
+  assert.equal(parsed.kind === "invocation" && parsed.invocation.args?.["window"], "2 Mail");
+  assert.equal(check_args(command, { action: "attach", window: "x" }).ok, false);
+  assert.equal(check_args(command, { action: "group_workspace" }).ok, false, "the workspace is required");
 });

@@ -156,7 +156,7 @@ export async function run_cases(context) {
     await gone("Escape in the range");
     await fresh();
     const go = await shows("g", "the range's g panel", (now) => now.title === "+Go");
-    expect(go.rows.length === 4 && ["A", "a", "d"].every((key) => go.rows.some((row) => row.startsWith(key))) && go.rows.some((row) => row.startsWith("g") && row.endsWith("Extend to the first tab")), `the range's g panel lists ${JSON.stringify(go)}`);
+    expect(go.rows.length === 5 && ["A", "a", "d", "w"].every((key) => go.rows.some((row) => row.startsWith(key))) && go.rows.some((row) => row.startsWith("g") && row.endsWith("Extend to the first tab")), `the range's g panel lists ${JSON.stringify(go)}`);
     await press_keys("g");
     await gone("gg in the range");
     await press_keys("g", "-M", "alt", "?", "-m", "alt");

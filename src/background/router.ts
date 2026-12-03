@@ -6,7 +6,7 @@ import type { Outcome, Refusal, RunResponse, BackgroundToContent } from "../shar
 import { check_args } from "../shared/registry/check_args.ts";
 import type { EnumSources } from "../shared/registry/check_args.ts";
 import { is_context_source } from "../shared/registry/params.ts";
-import { print_command } from "../shared/registry/print_command.ts";
+import { prompt_text } from "../shared/registry/print_command.ts";
 import { apply_count } from "./count.ts";
 import type { RepeatMemory } from "./repeat_memory.ts";
 import { create_step_recorder, type RecordStep } from "./record_step.ts";
@@ -345,7 +345,7 @@ export function create_router(deps: RouterDeps): Router {
     // so the rest of the sequence does not run against a page that is still loading, and no refusal shows.
     const had_page = await deps.has_content_script(tab_id, frame_id ?? 0);
     try {
-      return outcome_of_reply(await deps.open_cmdline(tab_id, frame_id ?? 0, print_command(command, typed, { open_param, sources: await deps.get_enum_sources(command) }), pages.from_addon));
+      return outcome_of_reply(await deps.open_cmdline(tab_id, frame_id ?? 0, prompt_text(command, typed, open_param, await deps.get_enum_sources(command)), pages.from_addon));
     } catch {
       return had_page ? cancelled : refuse(`${command.label} needs a page DesertFox runs on`);
     }

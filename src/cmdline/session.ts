@@ -156,8 +156,10 @@ export function create_session(deps: SessionDeps) {
       return { kind: "render" };
     }
     if (deps.search) return text === "" ? { kind: "close" } : { kind: "find_commit" };
-    const line = text.replace(/^[\s:]+/, "").trim();
-    if (line === "") return { kind: "close" };
+    const typed_line = text.replace(/^[\s:]+/, "").trim();
+    if (typed_line === "") return { kind: "close" };
+    // A prompt opens a flag value in a double quote (`--group="`), so the line closes one left open at its end.
+    const line = deps.parse(typed_line).kind === "error" && deps.parse(`${typed_line}"`).kind !== "error" ? `${typed_line}"` : typed_line;
     const parsed = deps.parse(line);
     if (parsed.kind === "error") {
       message = parsed.error;

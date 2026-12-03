@@ -26,6 +26,7 @@ import {
   has_hello_feature,
   module_key_rows,
   module_which_key_limits,
+  module_tab_range_rows,
   DEVTOOLS_HINT_KEY,
   DEVTOOLS_HINT_SEMICOLON_KEY,
   DEVTOOLS_SEARCH_KEYS,
@@ -57,6 +58,7 @@ import {
   validate_scope_tree,
   MAX_HELLO_KEY_ROWS,
   MAX_KEY_ROWS,
+  MAX_TAB_RANGE_ROWS,
   MAX_MESSAGE_LIST_BYTES,
   MAX_KIND_BYTES,
   MAX_SNAPSHOT_BYTES,
@@ -195,6 +197,19 @@ test("a hello's k is a whole number of 1 up, cut to the extension's own limit, a
   assert.equal(read(1e9), 64);
   for (const bad of [0, -3, 2.5, NaN, Infinity, "64", true, null, [64], { k: 64 }]) assert.equal(read(bad), 32, JSON.stringify(bad));
   assert.deepEqual(validate_module_hello({ v: V, module_version: "1", k: 9999 }), { ok: true, value: { v: V, module_version: "1", k: 64 } });
+});
+
+test("the range table holds 64 rows for a module of level 3 or more and 32 for a lower level or none", () => {
+  const read = (level: unknown) => {
+    const checked = validate_module_hello({ v: V, module_version: "1", level });
+    assert.ok(checked.ok);
+    return module_tab_range_rows(checked.value);
+  };
+  assert.equal(module_tab_range_rows(undefined), 32);
+  for (const level of [undefined, 1, 2, 0, -1, 2.5, "3", null]) assert.equal(read(level), 32, JSON.stringify(level));
+  assert.equal(read(3), 64);
+  assert.equal(read(4), 64);
+  assert.equal(read(1e9), 64);
 });
 
 test("a hello is checked as foreign input", () => {
@@ -1014,7 +1029,7 @@ test("the strip's range kinds carry key text only, and a run grows only the opti
 test("the range table takes key rows of a known kind, and a bad row, a kind it does not know or a row that begins another refuses it whole", () => {
   const rows = [{ keys: ["j"], kind: "move" }, { keys: ["g", "a"], kind: "act" }, { keys: ["<Escape>"], kind: "end" }];
   assert.deepEqual(tab_range_keys_of(rows), rows);
-  for (const bad of ["j", [{ keys: ["j"], kind: "jump" }], [{ keys: ["j"] }], [{ keys: [], kind: "move" }], [{ keys: ["g", "g", "g"], kind: "move" }], [{ keys: ["two words"], kind: "move" }], [{ keys: ["g"], kind: "move" }, { keys: ["g", "g"], kind: "move" }], Array.from({ length: MAX_KEY_ROWS + 1 }, (_, index) => ({ keys: [`<F${index + 1}>`], kind: "move" }))]) {
+  for (const bad of ["j", [{ keys: ["j"], kind: "jump" }], [{ keys: ["j"] }], [{ keys: [], kind: "move" }], [{ keys: ["g", "g", "g"], kind: "move" }], [{ keys: ["two words"], kind: "move" }], [{ keys: ["g"], kind: "move" }, { keys: ["g", "g"], kind: "move" }], Array.from({ length: MAX_TAB_RANGE_ROWS + 1 }, (_, index) => ({ keys: [`<F${index + 1}>`], kind: "move" }))]) {
     assert.equal(tab_range_keys_of(bad), undefined, JSON.stringify(bad).slice(0, 60));
   }
   const kept = validate_module_state(state({ tab_range_keys: rows }));
@@ -1052,12 +1067,13 @@ test("the caret tables take rows per mode: an unknown op or an arrow key skips i
   assert.ok(without.ok && without.value.caret_keys === undefined, "a bad field is left out and the state stays");
 });
 
-test("only the caret tables take more than 32 rows: every other table drops a 33rd", () => {
+test("only the caret tables and the range table take more than 32 rows: every other table drops a 33rd", () => {
   const fkeys = (count: number) => Array.from({ length: count }, (_, index) => [`<F${index + 1}>`]);
   const rows_of = (count: number, row: (keys: string[]) => object) => fkeys(count).map(row);
   assert.equal(sidebar_keys_of(rows_of(MAX_KEY_ROWS, (keys) => ({ keys, id: "sidebar.down" })))?.length, MAX_KEY_ROWS);
   assert.equal(sidebar_keys_of(rows_of(MAX_KEY_ROWS + 1, (keys) => ({ keys, id: "sidebar.down" }))), undefined);
-  assert.equal(tab_range_keys_of(rows_of(MAX_KEY_ROWS + 1, (keys) => ({ keys, kind: "move" }))), undefined);
+  assert.equal(tab_range_keys_of(rows_of(MAX_TAB_RANGE_ROWS, (keys) => ({ keys, kind: "move" })))?.length, MAX_TAB_RANGE_ROWS);
+  assert.equal(tab_range_keys_of(rows_of(MAX_TAB_RANGE_ROWS + 1, (keys) => ({ keys, kind: "move" }))), undefined);
   assert.equal(item_keys_of({ item: rows_of(MAX_KEY_ROWS + 1, (keys) => ({ keys, op: "next" })) }), undefined);
   assert.equal(keymap_modes_of({ popup: rows_of(MAX_KEY_ROWS + 1, (keys) => ({ keys, op: "close" })) }), undefined);
   assert.equal(caret_keys_of({ caret: rows_of(MAX_KEY_ROWS + 1, (keys) => ({ keys, op: "line_down" })) })?.caret?.length, MAX_KEY_ROWS + 1);

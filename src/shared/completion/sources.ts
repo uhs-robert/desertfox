@@ -237,10 +237,11 @@ function tab_rows(tabs: readonly TabItem[], usage: string): Row[] {
 }
 
 // The number first, as in a tab row, so the handler reads the leading number and a typed `2` finds window 2.
-function window_rows(windows: readonly WindowItem[], usage: string): Row[] {
+// A flag value ends at a space, so there the number and title go in quoted whole.
+function window_rows(windows: readonly WindowItem[], usage: string, in_flag: boolean): Row[] {
   return windows.map((window) => ({
     name: `${window.number} ${window.title}`,
-    insert: `${window.number} ${/["'\\]/.test(window.title) ? quote_word(window.title) : window.title} `,
+    insert: in_flag ? `${quote_word(`${window.number} ${window.title}`)} ` : `${window.number} ${/["'\\]/.test(window.title) ? quote_word(window.title) : window.title} `,
     description: "",
     args: "",
     also_named: [],
@@ -416,7 +417,7 @@ export function create_completer(
           : kind === "engines"
             ? engine_rows(read.items as EngineItem[], usage, context.command.id !== "engine.show", context.word)
             : kind === "windows"
-              ? window_rows(read.items as WindowItem[], usage)
+              ? window_rows(read.items as WindowItem[], usage, context.kind === "flag_value")
               : kind === "headings"
                 ? heading_rows(read.items as HeadingItem[], usage)
                 : kind === "bookmarks"

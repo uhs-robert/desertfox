@@ -34,6 +34,12 @@ test("a plain send says nothing", () => {
   assert.equal(send_notice(plain_send, "w1"), undefined);
 });
 
+test("what the caller left out turns a plain send into one notice, beside the send's own skips and in another window too", () => {
+  assert.equal(send_notice({ ...plain_send, sent: 2 }, "w1", "1 tab in no group"), "Sent 2 tabs to workspace mail, skipped 1 tab in no group");
+  assert.equal(send_notice({ ...plain_send, pinned: 1 }, "w1", "1 tab in no group"), "Sent 1 tab to workspace mail, skipped 1 pinned and 1 tab in no group");
+  assert.equal(send_notice({ ...plain_send, other_window: { tried: 1 } }, undefined, "2 tabs in no group"), "Sent 1 tab to mail in another window, skipped 2 tabs in no group");
+});
+
 test("a send to a new name says it started that workspace", () => {
   assert.equal(send_notice({ ...plain_send, started: true }, "w1"), "Sent 1 tab to new workspace mail");
 });
