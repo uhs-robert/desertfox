@@ -21,7 +21,7 @@
 .frame::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: color-mix(in srgb, var(--primary) 65%, var(--fg));
   mask: linear-gradient(90deg, black 12px, transparent 0 calc(100% - 12px), black 0), linear-gradient(black 12px, transparent 0 calc(100% - 12px), black 0); mask-composite: intersect; }
 .body { position: relative; box-sizing: border-box; background: var(--surface); color: var(--fg); padding: 14px 14px 8px; overflow: auto; max-height: calc(100vh - 98px * var(--desertfox-font-scale, 1)); }
-.round, .round .body { border-radius: var(--desertfox-radius, 6px); }
+.round, .round .body { border-radius: 6px; }
 .chamfer { clip-path: ${chamfer(CHAMFER_PX)}; }
 .chamfer .body { clip-path: ${chamfer(CHAMFER_PX - 1)}; }
 .title { position: relative; width: fit-content; height: 12px; margin: 0 12px -1px; padding: 0 4px; z-index: 1;

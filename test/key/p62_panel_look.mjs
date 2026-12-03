@@ -26,7 +26,7 @@ export async function run_cases(context) {
 
   for (const scheme of ["dark", "light"]) {
     await set_scheme(scheme);
-    for (const border of ["square", "chamfer"]) {
+    for (const border of ["square", "round", "chamfer"]) {
       await run_case(`which-key panel and badge in ${scheme} with ${border} corners`, async () => {
         await set(`:set -t which_key_border ${border}`);
         await open_page("page", "pl", { new_tab: true });
