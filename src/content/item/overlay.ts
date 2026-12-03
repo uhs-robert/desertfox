@@ -39,7 +39,7 @@ function covered_rect(item: Element, extent?: string) {
   return new DOMRect(left, top, right - left, bottom - top);
 }
 
-// `mode` is the frame's mode. `watch_user` starts a watch for a key press, click or wheel, which marks a focus move as the user's. `on_follow` hears of each item the box follows the focus to. `visual_now` finds the cursor and the range of visual item mode again after the page redrew its list, and gives nothing outside that mode. The range gets a mark on each item, and `on_count` hears its size.
+// `mode` is the frame's mode. `watch_user` starts a watch for a key press, click or wheel, which marks a focus move as the user's. `on_follow` hears of each item the box follows the focus to. `visual_now` finds the cursor and the range of visual item mode again after the page redrew its list, and gives nothing outside that mode. The range gets a selected box on each item, and `on_count` hears its size.
 export function create_item_overlay(
   mode: () => string,
   watch_user: () => UserLeft,
