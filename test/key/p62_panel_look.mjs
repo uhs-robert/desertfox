@@ -8,9 +8,15 @@ const SCHEME_PREF = "layout.css.prefers-color-scheme.content-override";
 const MOTION_PREF = "ui.prefersReducedMotion";
 
 export async function run_cases(context) {
-  const { rdp, take_shot, run_case, send_keys, press_keys, poll_until, open_page, wait_event, events, expect, sleep, run_line, wait_cmdline, hint_label_count } = context;
+  const { rdp, take_shot, run_case, send_keys, press_keys, poll_until, open_page, wait_event, events, expect, sleep, run_line, wait_cmdline, hint_label_count, in_active_tab, on_teardown } = context;
   const shot_dir = process.env.DESERTFOX_SHOT_DIR;
   const pref = (name, value) => evaluate_in_chrome(rdp, `Services.prefs.setIntPref(${JSON.stringify(name)}, ${value})`);
+  // Both prefs are cleared when the run ends, whether or not a case below fails.
+  const clear_pref = (name) => evaluate_in_chrome(rdp, `Services.prefs.clearUserPref(${JSON.stringify(name)})`);
+  on_teardown(() => clear_pref(SCHEME_PREF));
+  on_teardown(() => clear_pref(MOTION_PREF));
+  // One computed style of a node in the which-key panel's closed shadow root, or null when the panel or the node is missing.
+  const panel_style = (selector, property) => in_active_tab(`(() => { const host = [...document.documentElement.children].find((child) => child.hasAttribute("data-desertfox-whichkey")); const node = host?.openOrClosedShadowRoot?.querySelector(${JSON.stringify(selector)}); return node ? getComputedStyle(node)[${JSON.stringify(property)}] : null; })()`);
   const set_scheme = (scheme) => pref(SCHEME_PREF, scheme === "dark" ? 0 : 1);
   // Catppuccin has a dark set (Mocha) and a light one (Latte).
   const set = async (line) => { await run_line(line); await wait_cmdline((state) => !state.open, "the command line to close"); await sleep(400); };
@@ -31,6 +37,10 @@ export async function run_cases(context) {
         await set(`:set -t which_key_border ${border}`);
         await open_page("page", "pl", { new_tab: true });
         await open_panel("pl");
+        const radius = await panel_style(".frame", "borderTopLeftRadius");
+        const clip = await panel_style(".frame", "clipPath");
+        expect(radius === (border === "round" ? "6px" : "0px"), `the ${border} frame had radius ${radius}`);
+        expect((clip !== "none") === (border === "chamfer"), `the ${border} frame had clip-path ${clip}`);
         await shot(`whichkey-${scheme}-${border}`);
         await escape();
       });
@@ -65,12 +75,15 @@ export async function run_cases(context) {
     await pref(MOTION_PREF, 1);
     await open_page("page", "pl_rm", { new_tab: true });
     await open_panel("pl_rm");
-    expect(true, "");
+    const reduced = await panel_style(".desertfox-whichkey", "animationName");
+    expect(reduced === "none", `the panel fade ran under reduced motion: ${reduced}`);
     await shot("whichkey-reduced-motion");
     await escape();
-    await evaluate_in_chrome(rdp, `Services.prefs.clearUserPref(${JSON.stringify(MOTION_PREF)})`);
+    await clear_pref(MOTION_PREF);
+    await open_page("page", "pl_motion", { new_tab: true });
+    await open_panel("pl_motion");
+    const normal = await panel_style(".desertfox-whichkey", "animationName");
+    expect(normal === "desertfox-fade-in", `the panel fade was missing with motion allowed: ${normal}`);
+    await escape();
   });
-
-  await evaluate_in_chrome(rdp, `Services.prefs.clearUserPref(${JSON.stringify(SCHEME_PREF)})`);
-  await set(":set -t theme moonlight").catch(() => undefined);
 }

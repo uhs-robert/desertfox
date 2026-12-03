@@ -116,3 +116,35 @@ test("a Reticle hairline stays visible and the faint one stays quieter, in every
     assert.ok(faint >= FAINT_FLOOR && faint < line, `${name}: faint ${faint.toFixed(2)} against ${line.toFixed(2)}`);
   }
 });
+
+// The command line and the in-page panels blend roles in their own style sheets. The blends repeat here, so a change in either place shows up as a failing floor.
+const blend = (first: string, share: number, second: string) => to_hex(to_channels(first).map((channel, at) => channel * share + to_channels(second)[at]! * (1 - share)));
+// Accent text (primary and secondary) is a theme color picked for hue. A few light themes already sit under 3 on the panel colors (worst today: 2.63, primary on the selected row), so 2.5 holds today and catches a drop.
+const ACCENT_TEXT_FLOOR = 2.5;
+// fg_core on the panel colors is 3.82 at worst (tokyo_night light 1, on the selected row), under the 4.5 it has on bg_core.
+const CORE_TEXT_FLOOR = 3.5;
+const panel_surface = (colors: RoleColors) => blend(colors.bg_mantle, 0.4, colors.bg_core);
+const selected_row = (colors: RoleColors) => blend(colors.primary, 0.16, colors.bg_core);
+
+test("command line text is readable on its row, the selected row and the panel surface in every built-in theme", () => {
+  for (const [name, colors] of built_in_sets) {
+    const row = panel_surface(colors);
+    const selected = selected_row(colors);
+    const checks: [string, string, string][] = [
+      ["fg_core on the row", colors.fg_core, row],
+      ["primary prompt on the row", colors.primary, row],
+      ["fg_core on the selected row", colors.fg_core, selected],
+      ["primary match on the selected row", colors.primary, selected],
+    ];
+    for (const [label, text, ground] of checks) assert.ok(contrast(text, ground) >= (text === colors.fg_core ? CORE_TEXT_FLOOR : ACCENT_TEXT_FLOOR), `${name}: ${label} ${contrast(text, ground).toFixed(2)}`);
+  }
+});
+
+test("which-key keys, titles and chips are readable on the panel surface in every built-in theme", () => {
+  for (const [name, colors] of built_in_sets) {
+    const surface = panel_surface(colors);
+    for (const [label, text] of [["fg_core", colors.fg_core], ["primary", colors.primary], ["secondary", colors.secondary]] as const) {
+      assert.ok(contrast(text, surface) >= (text === colors.fg_core ? CORE_TEXT_FLOOR : ACCENT_TEXT_FLOOR), `${name}: ${label} on the surface ${contrast(text, surface).toFixed(2)}`);
+    }
+  }
+});

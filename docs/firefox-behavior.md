@@ -711,7 +711,7 @@ Results:
 
 Question: can an in-page panel (a closed shadow root that the content script adds to a page) use a bundled font and a registered custom property?
 
-Setup: Firefox 161.0.1, key piece `test/key/p60_reticle_probe.mjs`. A content script added a closed shadow root and measured the width of the same digits in a test font and in plain monospace: a different width means the font loaded. The `moz-extension:` rows ran with the font in `web_accessible_resources`, which the piece does not set. A property counts as registered when a paused animation a quarter through reads 25.
+Setup: Firefox 161.0.1, a throwaway key piece (deleted once these results were written down). A content script added a closed shadow root and measured the width of the same digits in a test font and in plain monospace: a different width means the font loaded. The `moz-extension:` rows ran without the font in `web_accessible_resources`. A property counts as registered when a paused animation a quarter through reads 25.
 
 Results:
 - An `@font-face` rule inside the closed shadow root never loads, from a page address or from a `moz-extension:` address.
