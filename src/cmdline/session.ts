@@ -7,6 +7,7 @@ import type { ContainerStore, TabItem } from "../shared/messages/content.ts";
 import type { ParseResult } from "../shared/registry/index.ts";
 import { rank } from "../shared/score.ts";
 import { marks_of } from "../shared/completion/sources.ts";
+import { quote_word } from "../shared/completion/tokenize.ts";
 import type { Completion, Row, TabMarks } from "../shared/completion/sources.ts";
 import { create_history_cursor } from "./history_cursor.ts";
 
@@ -327,11 +328,11 @@ export function create_session(deps: SessionDeps) {
     return problem === undefined ? { kind: "run_tab_act", invocation } : { kind: "render" };
   };
 
-  // The line the picker stands for, read as a typed command. A row's insert brings its own quotes, and typed text gets them here.
+  // The line the picker stands for, read as a typed command. A row's insert brings its own quotes, and typed text is quoted here by the command line's rules.
   // Two containers with one name give the first, which is the one `tab.act` finds by name, and the note says so.
   const choose_value = (): Effect => {
     const { args, ids, source } = picking!;
-    const value = text.trimStart().startsWith('"') ? text : `"${text}"`;
+    const value = text.trimStart().startsWith('"') ? text : text === "" ? '""' : quote_word(text);
     const parsed = deps.parse(picker_lead(picking!).slice(0, -1) + value);
     if (parsed.kind !== "invocation") {
       message = parsed.kind === "error" ? parsed.error : "pick a value";

@@ -86,6 +86,15 @@ test("Enter on typed text runs the verb with that text, a space and all", async 
   assert.equal(accepted(args).ok, true);
 });
 
+test("Enter on typed text with a quote and a backslash runs the verb with that exact text, and an empty line runs an empty value", async () => {
+  const { session } = await make();
+  ask(session, "group", "group");
+  session.edit('Say "Hi" \\ there');
+  assert.deepEqual(args_of(enter(session)), { action: "group", group: 'Say "Hi" \\ there', tabs: "11" });
+  ask(session, "group", "group");
+  assert.deepEqual(args_of(enter(session)), { action: "group", group: "", tabs: "11" });
+});
+
 test("each picker row kind runs a value that the command accepts: workspace, window, folder and container", async () => {
   for (const [action, param, row_name, expected] of [
     ["workspace", "workspace", "reading list", "reading list"],
