@@ -3,7 +3,7 @@
 // The extension never runs the command. It only shows it.
 
 import { BROWSER_MODULE_PROTOCOL_VERSION, BROWSER_MODULE_STATUS_STORAGE_KEY, type ModuleStatus } from "../shared/browser_module_protocol.ts";
-import { MODULE_LEVEL } from "../shared/browser_module_levels.ts";
+import { MODULE_LEVEL, NEEDED_MODULE_LEVEL } from "../shared/browser_module_levels.ts";
 import { host_channel, module_install_command } from "../shared/native_host.ts";
 import { module_page_of_hash, type ModulePage } from "../shared/permission_grant.ts";
 import { BUTTON_STYLE, command_with_copy, create_panel_controller, element, PANEL_STYLE, read_install_hashes, type PanelController } from "./grant_panel.ts";
@@ -48,13 +48,19 @@ function module_is_newer(status: ModuleStatus | undefined): boolean {
   return status.module_v > BROWSER_MODULE_PROTOCOL_VERSION || (status.level ?? 0) > MODULE_LEVEL;
 }
 
+function matched_level_line(level: number, version: string): string {
+  if (level === 0) return `The module states no level. DesertFox needs level ${NEEDED_MODULE_LEVEL}.`;
+  if (level < NEEDED_MODULE_LEVEL) return `The module has level ${level}. DesertFox needs level ${NEEDED_MODULE_LEVEL}.`;
+  return `The module has level ${level}, and DesertFox needs no higher level. The command installs the module files of DesertFox ${version}.`;
+}
+
 // The update page's line about the module, and whether a command may follow it. The command needs a module that answered.
 function update_state(status: ModuleStatus | undefined, version: string): { line: string; offers_command: boolean } {
   if (status === undefined) return { line: "The setting browser_module is off, so DesertFox does not know the module. Turn it on, or run :browser_module.install.", offers_command: false };
   switch (status.result) {
     case "waiting": return { line: "No module is connected. If you installed it, restart Firefox and check desertfox.browser_module.enabled in about:config. Otherwise run :browser_module.install.", offers_command: false };
     case "invalid": return { line: module_status_text(status), offers_command: false };
-    case "matched": return module_is_newer(status) ? { line: NEWER_MODULE, offers_command: false } : { line: `The module is connected. The command installs the module files of DesertFox ${version}.`, offers_command: true };
+    case "matched": return module_is_newer(status) ? { line: NEWER_MODULE, offers_command: false } : { line: matched_level_line(status.level ?? 0, version), offers_command: true };
     case "mismatch": return module_is_newer(status) ? { line: NEWER_MODULE, offers_command: false } : { line: "The module speaks an older version of the channel.", offers_command: true };
   }
 }

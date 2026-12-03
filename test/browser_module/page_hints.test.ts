@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as protocol from "../../src/shared/browser_module_protocol.ts";
+import { hello_of } from "../support/module_hello.ts";
 import { key_event } from "./fake_firefox.ts";
 import { Node } from "./chrome_dom.ts";
 import { box, browser_with_dialog, button, chrome_document, chrome_window, plain, settle, started } from "./chrome_windows.ts";
@@ -1530,11 +1531,11 @@ test("each action of hx goes only with its own filters: any other pair, or no fi
   }
 });
 
-test("the new actions are in the protocol's list and the hello code hx is a known feature", () => {
+test("the new actions are in the protocol's list and hint_states is a feature of the chrome-hints part", () => {
   for (const action of ["hover", "double_click", "download"]) assert.ok(protocol.PAGE_HINT_ACTIONS.includes(action as never), action);
   assert.equal(protocol.HELLO_FEATURES.hint_states, "hx");
-  assert.ok(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hx" } as never, "hint_states"));
-  assert.equal(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hf hb" } as never, "hint_states"), false);
+  assert.ok(protocol.has_hello_feature(hello_of(), "hint_states"));
+  assert.equal(protocol.has_hello_feature(hello_of({ off: ["chrome-hints"] }), "hint_states"), false);
 });
 
 test("a download saves nothing when the link's address changed between the mark and the Enter, even to another web address", async () => {
@@ -1664,12 +1665,12 @@ test("a text copy goes only with the every filter and never repeats", async () =
   }
 });
 
-test("the text copy actions are in the protocol's list and the hello code ht is a known feature", () => {
+test("the text copy actions are in the protocol's list and hint_texts is a feature of the chrome-hints part", () => {
   for (const action of ["copy_text", "copy_html", "copy_selector"]) assert.ok(protocol.PAGE_HINT_ACTIONS.includes(action as never), action);
   assert.ok(protocol.PAGE_HINT_ACTIONS.includes("copy_image"));
   assert.equal(protocol.HELLO_FEATURES.hint_texts, "ht");
-  assert.ok(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk ht" } as never, "hint_texts"));
-  assert.equal(protocol.has_hello_feature({ v: 1, module_version: "1", f: "hk hf hx" } as never, "hint_texts"), false);
+  assert.ok(protocol.has_hello_feature(hello_of(), "hint_texts"));
+  assert.equal(protocol.has_hello_feature(hello_of({ off: ["chrome-hints"] }), "hint_texts"), false);
 });
 
 test("a text or markup copy of a box with a password field in a template is refused, as the markup carries the template, and the copied text is trimmed", async () => {
@@ -1927,10 +1928,9 @@ test("caret and visual take the prose filter only, and any other filter or none 
 test("caret and visual are in the protocol's action list and have no frozen hello code", () => {
   for (const action of ["caret", "visual"]) assert.ok(protocol.PAGE_HINT_ACTIONS.includes(action as never), action);
   assert.ok(!Object.hasOwn(protocol.HELLO_FEATURES, "visual_hints"));
-  const bits = (...names: protocol.HelloFeature[]) => ({ b: names.reduce((sum, name) => sum | (1 << protocol.HELLO_FEATURE_BITS[name]), 0).toString(16) });
-  assert.equal(protocol.module_runs_visual_hints(bits("visual_hints", "visual_mode")), true);
-  assert.equal(protocol.module_runs_visual_hints(bits("visual_hints")), false);
-  assert.equal(protocol.module_runs_visual_hints(bits("visual_mode")), false);
+  assert.equal(protocol.module_runs_visual_hints(hello_of()), true);
+  assert.equal(protocol.module_runs_visual_hints(hello_of({ off: ["visual"] })), false);
+  assert.equal(protocol.module_runs_visual_hints(hello_of({ off: ["chrome-hints"] })), false);
 });
 
 // ---- The start of a typed `hint` line (`page_hints.start_line`).

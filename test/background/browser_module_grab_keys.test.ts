@@ -5,7 +5,7 @@ import { compile_config } from "../../src/background/compile.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { grab_rows_of } from "../../src/background/browser_module_grab_keys.ts";
 import { create_browser_module } from "../../src/background/browser_module.ts";
-import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS, grab_keys_of, validate_module_state } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_MIN_INTERVAL_MS, grab_keys_of, validate_module_state } from "../../src/shared/browser_module_protocol.ts";
 import type { GrabKeyRow, ModuleState } from "../../src/shared/browser_module_protocol.ts";
 import { locked_page_command_ids } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -13,6 +13,8 @@ import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
 import type { CompiledKeymap } from "../../src/shared/prefix_tree.ts";
+import { hello_with } from "../support/module_hello.ts";
+import type { ModulePart } from "../../src/shared/browser_module_levels.ts";
 
 const find_command = (id: string) => registry.get(id);
 const real_check = (id: string, args: Record<string, unknown> | undefined) => {
@@ -72,8 +74,8 @@ test("the table goes only to a module whose hello says hint_grab_move", async ()
     later: (run) => void timers.push(run),
   });
   const state = () => data.get(BROWSER_MODULE_STATE_STORAGE_KEY) as ModuleState;
-  const say_hello = async (bits: number[]) => {
-    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", mode_keys: true, b: bits.reduce((sum, bit) => sum + 2 ** bit, 0).toString(16) });
+  const say_hello = async (parts: ModulePart[]) => {
+    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello_with("commands", ...parts));
     now += HELLO_MIN_INTERVAL_MS + 1;
     module.read_hello();
     timers.splice(0).forEach((run) => run());
@@ -81,8 +83,8 @@ test("the table goes only to a module whose hello says hint_grab_move", async ()
   };
   await module.sync();
   assert.equal(state().grab_keys, undefined, "no hello yet");
-  await say_hello([HELLO_FEATURE_BITS.hint_grab]);
-  assert.equal(state().grab_keys, undefined, "a module with `;gg` only");
-  await say_hello([HELLO_FEATURE_BITS.hint_grab, HELLO_FEATURE_BITS.hint_grab_move]);
+  await say_hello(["chrome-hints"]);
+  assert.equal(state().grab_keys, undefined, "a module without the grab part");
+  await say_hello(["chrome-hints", "grab"]);
   assert.deepEqual(pairs(state().grab_keys), DEFAULT_ROWS);
 });

@@ -7,7 +7,6 @@ import type { AddressTree, MacroMode, NativeLeaf, PageHintAction, PageHintFilter
 import { CAPTURE_NATIVES, check_module_args, GRAB_SOURCE_FILTERS, is_key_token, is_module_command_id, MAX_ADDRESS_TREES, MAX_ADDRESS_TREE_SITES, MAX_COUNT, MAX_SEQUENCE_KEYS, MODE_KEY_COMMAND_IDS, validate_scope_tree } from "./browser_module_protocol.ts";
 import { about_pattern_of, matches_about_pattern } from "./match_pattern.ts";
 import { normal_tree_for, unguarded_columns_for } from "./site/site_columns.ts";
-import type { ModuleHello } from "./browser_module_protocol.ts";
 import { keymap_while_recording, with_stop_for_record } from "./macro_stop_key.ts";
 import { create_matcher } from "./keys/matcher.ts";
 import { resolve_mode_parents } from "./keys/mode_parents.ts";
@@ -73,9 +72,9 @@ const MODE_ENTRIES: Readonly<Record<string, Pick<NativeLeaf, "native" | "args">>
   visual: { native: "mode.visual", args: { line: 0 } },
   visual_line: { native: "mode.visual", args: { line: 1 } },
 };
-// Whether the module that said this hello runs a native command. A command added after the first module version waits for its hello flag, so an older module never gets a tree with a command it does not define (it refuses the whole tree for one). With no hello yet only the first commands are on.
+// Whether the module runs a native command, given whether its hello says `mode_keys`. A command added after the first module version waits for that feature, so an older module never gets a tree with a command it does not define (it refuses the whole tree for one). With no hello yet only the first commands are on.
 export type NativeAllowed = (id: string) => boolean;
-export const native_allowed_by = (hello: Pick<ModuleHello, "mode_keys"> | undefined): NativeAllowed => (id) => hello?.mode_keys === true || !(MODE_KEY_COMMAND_IDS as readonly string[]).includes(id);
+export const native_allowed_by = (takes_mode_keys: boolean): NativeAllowed => (id) => takes_mode_keys || !(MODE_KEY_COMMAND_IDS as readonly string[]).includes(id);
 const ALL_NATIVE: NativeAllowed = () => true;
 
 // A percent seek has no default count, so its args fail the check without one. The leaf stays a native with the count left out, and the module fills the typed count (`50a%`) through the count rule.

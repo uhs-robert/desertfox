@@ -8,9 +8,10 @@ import { create_module_call } from "../../src/background/browser_module_call.ts"
 import { apply_mode_report, create_tab_modes } from "../../src/background/tab_modes.ts";
 import type { TabModeRecord } from "../../src/background/tab_modes.ts";
 import { DEVTOOLS_CMDLINE_KEY, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY, DEVTOOLS_SEARCH_KEYS, DEVTOOLS_TOOL_KEYS, DEVTOOLS_TREE_KEYS, DEVTOOLS_VISUAL_KEY, DEVTOOLS_VISUAL_KEYS, EXTENSION_TO_MODULE_KINDS, MAX_ERROR_CHARS, MESSAGE_MIN_GAP_MS, MODULE_TO_EXTENSION_KINDS, validate_message } from "../../src/shared/browser_module_protocol.ts";
-import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY, DEFAULT_MAX_AGE_MS, HELLO_MIN_INTERVAL_MS, MAX_KEY_ROWS, MAX_NOTICE_COUNT, NOTICE_MIN_GAP_MS, UI_STYLE_MODULE_LEVEL } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY, DEFAULT_MAX_AGE_MS, HELLO_MIN_INTERVAL_MS, MAX_KEY_ROWS, MAX_NOTICE_COUNT, NOTICE_MIN_GAP_MS } from "../../src/shared/browser_module_protocol.ts";
+import { hello_of, hello_with } from "../support/module_hello.ts";
 import type { KindTable } from "../../src/shared/browser_module_protocol.ts";
-import { HELLO_FEATURE_BITS, MAX_REPLAY_TABS, validate_module_state } from "../../src/shared/browser_module_protocol.ts";
+import { MAX_REPLAY_TABS, validate_module_state } from "../../src/shared/browser_module_protocol.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, COMPILED_KEYMAP_VERSION } from "../../src/shared/prefix_tree.ts";
 import type { CompiledKeymap, TreeLeaf, TreeNode } from "../../src/shared/prefix_tree.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
@@ -110,16 +111,16 @@ function setup(options: { on?: boolean; disabled?: boolean; records?: Record<str
   };
   const hello_reads = () => config.gets.filter((key) => key === BROWSER_MODULE_HELLO_STORAGE_KEY).length;
   // The module says it built the bar, and the extension has read it.
-  const raise_bar = async (message = true) => {
-    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", bar: true, ...(message && { bar_message: true }) });
+  const raise_bar = async () => {
+    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello_with("statusbar"));
     config.now += HELLO_MIN_INTERVAL_MS + 1;
     module.read_hello();
     timers.splice(0).forEach((run) => run());
     await flush();
   };
   // A hello of the given module level, read by the extension.
-  const say_level = async (level?: number) => {
-    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", ...(level !== undefined && { level }) });
+  const say_level = async (level?: number, off?: string[]) => {
+    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", ...(level !== undefined && { level }), ...(off && { off }) });
     config.now += HELLO_MIN_INTERVAL_MS + 1;
     module.read_hello();
     timers.splice(0).forEach((run) => run());
@@ -194,7 +195,7 @@ test("a tab change patches one tab, and a removed record drops it", async () => 
 
 test("a hello event on the session area reads the hello and nothing else does", async () => {
   const { data, module, flush, hello_reads } = setup();
-  data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "0.2", level: UI_STYLE_MODULE_LEVEL });
+  data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "0.2", level: 5, off: ["panes"] });
   module.storage_changed({ [BROWSER_MODULE_HELLO_STORAGE_KEY]: {} }, "sync");
   module.storage_changed({ other: {} }, "session");
   module.storage_changed({ [BROWSER_MODULE_HELLO_STORAGE_KEY]: {} }, "local");
@@ -203,7 +204,7 @@ test("a hello event on the session area reads the hello and nothing else does", 
   assert.equal(status_of(data), undefined);
   module.storage_changed({ [BROWSER_MODULE_HELLO_STORAGE_KEY]: {} }, "session");
   await flush();
-  assert.deepEqual(data.get(BROWSER_MODULE_STATUS_STORAGE_KEY), { result: "matched", module_version: "0.2", module_v: 1, level: UI_STYLE_MODULE_LEVEL });
+  assert.deepEqual(data.get(BROWSER_MODULE_STATUS_STORAGE_KEY), { result: "matched", module_version: "0.2", module_v: 1, level: 5, off: ["panes"] });
   assert.equal(hello_reads(), 1);
 });
 
@@ -575,7 +576,7 @@ test("the bar is active only with the module setting, the bar setting and a hell
   assert.equal(await settle(), false, "no hello yet");
   data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1" });
   assert.equal(await settle(), false, "an older module that has no bar");
-  data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", bar: true });
+  data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello_with("statusbar"));
   assert.equal(await settle(), true);
   const reads = config.gets.length;
   assert.equal(await module.bar_active(), true);
@@ -583,9 +584,9 @@ test("the bar is active only with the module setting, the bar setting and a hell
   config.bar_setting = false;
   assert.equal(await settle(), false);
   config.bar_setting = true;
-  data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 2, module_version: "1", bar: true });
+  data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { ...hello_with("statusbar"), v: 2 });
   assert.equal(await settle(), false, "another protocol version claims nothing");
-  data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", bar: true });
+  data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello_with("statusbar"));
   assert.equal(await settle(), true);
   config.on = false;
   assert.equal(await settle(), false);
@@ -596,7 +597,7 @@ test("a flip of the bar tells the pages once, from a hello, from the setting and
   await module.sync();
   await flush();
   assert.equal(bar_changes.count, 0);
-  data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", bar: true });
+  data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello_with("statusbar"));
   config.now += HELLO_MIN_INTERVAL_MS + 1;
   module.read_hello();
   await flush();
@@ -636,7 +637,7 @@ test("the state carries the bar settings while the bar setting is on and none wh
 test("the bar's reports are dropped when the bar goes away, and a load that keeps the old page keeps them", async () => {
   const records: Record<string, TabModeRecord> = { [`${TAB_MODE_STORAGE_PREFIX}3`]: { top_mode: "normal", live: true } };
   const { data, config, module, flush, raise_bar } = setup({ records });
-  data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", bar: true });
+  data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello_with("statusbar"));
   await module.sync();
   await flush();
   await raise_bar();
@@ -688,7 +689,7 @@ test("the state carries the bar theme from the stored theme and a theme change r
 test("the state carries the name of the stored ui style only to a module of the ui style level, only when it is on the fixed list, and a change republishes it", async () => {
   const colors = { dark: THEME_COLORS, light: THEME_COLORS };
   const { data, config, module, flush, say_level } = setup({ theme: { ...colors, ui_style: { name: "neovim", panels: "a { color: red }" } } });
-  await say_level(UI_STYLE_MODULE_LEVEL);
+  await say_level(5);
   assert.equal((state_of(data) as { ui_style?: string }).ui_style, "neovim");
   assert.equal(JSON.stringify(state_of(data)).includes("color: red"), false, "the style text stays out of the state");
   config.theme = { ...colors, ui_style: { name: "reticle", panels: "" } };
@@ -703,18 +704,20 @@ test("the state carries the name of the stored ui style only to a module of the 
   }
 });
 
-test("a module below the ui style level, or with no level, gets no ui_style, and the field comes when its hello rises", async () => {
+test("a module below the ui style level, with no level or with the which-key part off, gets no ui_style, and the field comes when its hello rises", async () => {
   const colors = { dark: THEME_COLORS, light: THEME_COLORS };
   const { data, say_level } = setup({ theme: { ...colors, ui_style: { name: "neovim", panels: "" } } });
   await say_level();
   assert.equal("ui_style" in state_of(data), false, "a hello with no level");
-  await say_level(UI_STYLE_MODULE_LEVEL - 1);
+  await say_level(5 - 1);
   assert.equal("ui_style" in state_of(data), false, "one level below");
-  assert.equal((data.get(BROWSER_MODULE_STATUS_STORAGE_KEY) as { style_outdated?: true }).style_outdated, true);
-  await say_level(UI_STYLE_MODULE_LEVEL);
+  await say_level(5);
   assert.equal((state_of(data) as { ui_style?: string }).ui_style, "neovim", "the state is written again at the level");
-  assert.equal("style_outdated" in (data.get(BROWSER_MODULE_STATUS_STORAGE_KEY) as object), false);
-  await say_level(UI_STYLE_MODULE_LEVEL - 1);
+  await say_level(5, ["whichkey"]);
+  assert.equal("ui_style" in state_of(data), false, "the which-key part off");
+  await say_level(5);
+  assert.equal((state_of(data) as { ui_style?: string }).ui_style, "neovim");
+  await say_level(5 - 1);
   assert.equal("ui_style" in state_of(data), false, "a module that went back to an older file");
 });
 
@@ -892,28 +895,10 @@ test("each new matched hello gets the DevTools key table once, and a mismatched 
   assert.equal(pushes().length, 1, "the setting turned on again sends it to the module that is still there");
 });
 
-test("the hint key goes in the DevTools table only for a module whose hello says devtools_hints, since an older module refuses the whole table", async () => {
-  const { data, config, module, flush, timers } = setup({ kinds: { from_module: MODULE_TO_EXTENSION_KINDS, from_extension: EXTENSION_TO_MODULE_KINDS } });
-  const pushes = () => outbox_of(data).filter((message) => message.kind === "devtools.keys");
-  const hello = async (value: unknown) => {
-    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, value);
-    config.now += HELLO_MIN_INTERVAL_MS + 1;
-    module.storage_changed({ [BROWSER_MODULE_HELLO_STORAGE_KEY]: { newValue: value } }, "session");
-    await flush();
-    timers.splice(0).forEach((run) => run());
-    await flush();
-  };
-  await module.sync();
-  await hello({ v: 1, module_version: "1", devtools_hints: "yes" });
-  assert.deepEqual(pushes().at(-1)!.args, { keys: DEVTOOLS_TREE_KEYS }, "a flag that is not true is no flag");
-  await hello({ v: 1, module_version: "1", devtools_hints: true });
-  assert.deepEqual(pushes().at(-1)!.args, { keys: [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY] });
-  assert.ok(validate_message(pushes().at(-1), EXTENSION_TO_MODULE_KINDS).ok);
-});
-
-test("the v row and the mode's keys go only to a module whose hello says devtools_visual, the mode's keys first", async () => {
+test("the rows past the tree keys and the visual keys go only to a module whose hello says the devtools part, since an older module refuses the whole table", async () => {
   const { data, config, module, flush, timers } = setup({ kinds: { from_module: MODULE_TO_EXTENSION_KINDS, from_extension: EXTENSION_TO_MODULE_KINDS } });
   const devtools_pushes = () => outbox_of(data).filter((message) => message.kind === "devtools.keys" || message.kind === "devtools.visual_keys");
+  const pushes = () => devtools_pushes().filter((message) => message.kind === "devtools.keys");
   const hello = async (value: unknown) => {
     data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, value);
     config.now += HELLO_MIN_INTERVAL_MS + 1;
@@ -923,80 +908,23 @@ test("the v row and the mode's keys go only to a module whose hello says devtool
     await flush();
   };
   await module.sync();
-  await hello({ v: 1, module_version: "1", devtools_hints: true });
-  assert.deepEqual(devtools_pushes().map((message) => message.kind), ["devtools.keys"], "an older module gets no visual keys");
-  assert.ok(!(devtools_pushes().at(-1)!.args as { keys: { key: string }[] }).keys.some(({ key }) => key === "v"));
-  await hello({ v: 1, module_version: "1", devtools_hints: true, devtools_visual: true });
+  await hello({ v: 1, module_version: "1", devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "c" });
+  assert.deepEqual(pushes().at(-1)!.args, { keys: DEVTOOLS_TREE_KEYS }, "a hello with no level says no feature, whatever its flags");
+  await hello(hello_of({ off: ["devtools"] }));
+  assert.deepEqual(pushes().at(-1)!.args, { keys: DEVTOOLS_TREE_KEYS }, "the devtools part off");
+  assert.deepEqual(devtools_pushes().map((message) => message.kind), ["devtools.keys", "devtools.keys"], "no visual keys without the part");
+  await hello(hello_of());
   const [visual, keys] = devtools_pushes().slice(-2);
   assert.equal(visual!.kind, "devtools.visual_keys");
   assert.deepEqual(visual!.args, { keys: DEVTOOLS_VISUAL_KEYS });
-  assert.deepEqual(keys!.args, { keys: [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY, DEVTOOLS_VISUAL_KEY] });
+  assert.deepEqual(keys!.args, { keys: [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY, DEVTOOLS_VISUAL_KEY, ...DEVTOOLS_SEARCH_KEYS, ...DEVTOOLS_TOOL_KEYS, DEVTOOLS_CMDLINE_KEY] });
   for (const message of [visual, keys]) assert.ok(validate_message(message, EXTENSION_TO_MODULE_KINDS).ok);
-});
-
-test("the search rows go only to a module whose hello says devtools_search, so a module before them keeps its table", async () => {
-  const { data, config, module, flush, timers } = setup({ kinds: { from_module: MODULE_TO_EXTENSION_KINDS, from_extension: EXTENSION_TO_MODULE_KINDS } });
-  const pushes = () => outbox_of(data).filter((message) => message.kind === "devtools.keys");
-  const hello = async (value: unknown) => {
-    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, value);
-    config.now += HELLO_MIN_INTERVAL_MS + 1;
-    module.storage_changed({ [BROWSER_MODULE_HELLO_STORAGE_KEY]: { newValue: value } }, "session");
-    await flush();
-    timers.splice(0).forEach((run) => run());
-    await flush();
-  };
-  await module.sync();
-  await hello({ v: 1, module_version: "1", devtools_hints: true, devtools_visual: true });
-  assert.deepEqual(pushes().at(-1)!.args, { keys: [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY, DEVTOOLS_VISUAL_KEY] }, "an older module gets the 7 rows it knows");
-  await hello({ v: 1, module_version: "1", devtools_search: "yes" });
-  assert.deepEqual(pushes().at(-1)!.args, { keys: DEVTOOLS_TREE_KEYS }, "a flag that is not true is no flag");
-  await hello({ v: 1, module_version: "1", devtools_hints: true, devtools_visual: true, devtools_search: true });
-  assert.deepEqual(pushes().at(-1)!.args, { keys: [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY, DEVTOOLS_VISUAL_KEY, ...DEVTOOLS_SEARCH_KEYS] });
-  assert.ok(validate_message(pushes().at(-1), EXTENSION_TO_MODULE_KINDS).ok);
-});
-
-test("the tool and tab rows go only to a module whose hello says devtools_tools", async () => {
-  const { data, config, module, flush, timers } = setup({ kinds: { from_module: MODULE_TO_EXTENSION_KINDS, from_extension: EXTENSION_TO_MODULE_KINDS } });
-  const pushes = () => outbox_of(data).filter((message) => message.kind === "devtools.keys");
-  const hello = async (value: unknown) => {
-    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, value);
-    config.now += HELLO_MIN_INTERVAL_MS + 1;
-    module.storage_changed({ [BROWSER_MODULE_HELLO_STORAGE_KEY]: { newValue: value } }, "session");
-    await flush();
-    timers.splice(0).forEach((run) => run());
-    await flush();
-  };
-  await module.sync();
-  await hello({ v: 1, module_version: "1", devtools_search: true });
-  assert.deepEqual(pushes().at(-1)!.args, { keys: [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_SEARCH_KEYS] });
-  await hello({ v: 1, module_version: "1", devtools_search: true, devtools_tools: true });
-  assert.deepEqual(pushes().at(-1)!.args, { keys: [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_SEARCH_KEYS, ...DEVTOOLS_TOOL_KEYS] });
-  assert.ok(validate_message(pushes().at(-1), EXTENSION_TO_MODULE_KINDS).ok);
-});
-
-test("the : row goes only to a module whose hello says the c feature", async () => {
-  const { data, config, module, flush, timers } = setup({ kinds: { from_module: MODULE_TO_EXTENSION_KINDS, from_extension: EXTENSION_TO_MODULE_KINDS } });
-  const pushes = () => outbox_of(data).filter((message) => message.kind === "devtools.keys");
-  const hello = async (value: unknown) => {
-    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, value);
-    config.now += HELLO_MIN_INTERVAL_MS + 1;
-    module.storage_changed({ [BROWSER_MODULE_HELLO_STORAGE_KEY]: { newValue: value } }, "session");
-    await flush();
-    timers.splice(0).forEach((run) => run());
-    await flush();
-  };
-  await module.sync();
-  await hello({ v: 1, module_version: "1", devtools_search: true, devtools_tools: true });
-  assert.equal(JSON.stringify(pushes().at(-1)!.args).includes("cmdline.open"), false);
-  await hello({ v: 1, module_version: "1", devtools_search: true, devtools_tools: true, f: "c" });
-  assert.deepEqual(pushes().at(-1)!.args, { keys: [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_SEARCH_KEYS, ...DEVTOOLS_TOOL_KEYS, DEVTOOLS_CMDLINE_KEY] });
-  assert.ok(validate_message(pushes().at(-1), EXTENSION_TO_MODULE_KINDS).ok);
 });
 
 test("a hello that changes while the DevTools table is on its way still gets its own table", async () => {
   const { data, config, module, flush, timers } = setup({ kinds: { from_module: MODULE_TO_EXTENSION_KINDS, from_extension: EXTENSION_TO_MODULE_KINDS } });
   const visual_pushes = () => outbox_of(data).filter((message) => message.kind === "devtools.visual_keys");
-  const newer = { v: 1, module_version: "1", devtools_hints: true, devtools_visual: true };
+  const newer = hello_of();
   // The module rewrites its hello, adding a feature, while the write of the older hello's table is in flight.
   const write = data.set.bind(data);
   let overtaken = false;
@@ -1009,7 +937,7 @@ test("a hello that changes while the DevTools table is on its way still gets its
     return write(key, value);
   };
   await module.sync();
-  data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", devtools_hints: true });
+  data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello_of({ off: ["devtools"] }));
   config.now += HELLO_MIN_INTERVAL_MS + 1;
   module.storage_changed({ [BROWSER_MODULE_HELLO_STORAGE_KEY]: { newValue: {} } }, "session");
   for (let turn = 0; turn < 3; turn++) {
@@ -1076,18 +1004,6 @@ test("the bar going away takes the toasts with it", async () => {
   assert.equal("toast" in state_of(data).tabs["3"]!, false, "the old message does not return");
 });
 
-test("a module whose hello has no bar_message gets no toast, so the notification shows", async () => {
-  const { data, module, flush, raise_bar } = setup({ records: { [`${TAB_MODE_STORAGE_PREFIX}3`]: { top_mode: "normal", live: true } } });
-  await module.sync();
-  await flush();
-  await raise_bar(false);
-  assert.equal(await module.bar_active(), true);
-  assert.equal(await module.show_toast(3, false, false, "hello", "info"), false);
-  assert.equal("toast" in state_of(data).tabs["3"]!, false);
-  await raise_bar(true);
-  assert.equal(await module.show_toast(3, false, false, "hello", "info"), true);
-});
-
 test("a toast on a tab with no record survives a full sync and is cleared when the tab closes", async () => {
   const { data, module, flush, raise_bar } = setup();
   await module.sync();
@@ -1118,8 +1034,8 @@ async function deliver(world: ReturnType<typeof setup>, list: unknown[]) {
 
 // The module says it runs the modes, and the extension has read the hello.
 const settle = async (world: ReturnType<typeof setup>) => { for (let turn = 0; turn < 4; turn++) await world.flush(); };
-async function raise_visual(world: ReturnType<typeof setup>, hello: Record<string, unknown> = {}) {
-  world.data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", bar: true, f: "v", ...hello });
+async function raise_visual(world: ReturnType<typeof setup>, visual = true) {
+  world.data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, visual ? hello_with("statusbar", "visual") : hello_with("statusbar"));
   world.config.now += HELLO_MIN_INTERVAL_MS + 1;
   world.module.read_hello();
   world.timers.splice(0).forEach((run) => run());
@@ -1144,7 +1060,7 @@ test("a visual report shows the mode in the tab's entry, and normal takes it out
 test("a visual report is ignored without the hello flag, for a bad mode, and for a tab with DesertFox's own page code", async () => {
   const none = setup({ kinds: VISUAL_KINDS });
   await none.module.sync();
-  await raise_visual(none, { f: undefined });
+  await raise_visual(none, false);
   await deliver(none, [visual_report("v1", 7, "caret")]);
   assert.equal("7" in state_of(none.data).tabs, false, "an older module that sends none, or a stray one, shows nothing");
   const bad = setup({ kinds: VISUAL_KINDS });
@@ -1168,7 +1084,7 @@ test("a tab's visual mode goes when the tab closes, and when the module's hello 
   assert.equal("7" in state_of(world.data).tabs, false);
   await deliver(world, [visual_report("v2", 8, "visual")]);
   assert.equal(state_of(world.data).tabs["8"]!.mode, "visual");
-  await raise_visual(world, { f: undefined });
+  await raise_visual(world, false);
   await world.module.sync();
   assert.equal("8" in state_of(world.data).tabs, false, "a module that restarted without the feature shows no stale mode");
 });
@@ -1323,10 +1239,10 @@ test("without the toast and tab deps a notice shows nothing and fails nothing", 
 });
 
 // The tabs a macro replay reached, which the module holds keys on, go out only to a module that says `macro_replay_stop`.
-async function replay_world(hello_bits: string | undefined) {
+async function replay_world(stops: boolean) {
   const world = setup();
   await world.module.sync();
-  world.data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", ...(hello_bits && { b: hello_bits }) });
+  world.data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, stops ? hello_with("commands") : hello_with());
   world.config.now += HELLO_MIN_INTERVAL_MS + 1;
   world.module.read_hello();
   world.timers.splice(0).forEach((run) => run());
@@ -1334,10 +1250,9 @@ async function replay_world(hello_bits: string | undefined) {
   return world;
 }
 const replay_in = (data: Map<string, unknown>) => (data.get(BROWSER_MODULE_STATE_STORAGE_KEY) as { replay?: unknown }).replay;
-const STOP_BIT = (1 << HELLO_FEATURE_BITS.macro_replay_stop).toString(16);
 
 test("each change of the reached tabs writes the field alone, a finished field then a cleared one, and a full sync keeps the running one", async () => {
-  const world = await replay_world(STOP_BIT);
+  const world = await replay_world(true);
   const before = state_of(world.data);
   await world.module.replay_changed({ tabs: [4] });
   assert.deepEqual(state_of(world.data), { ...before, replay: { tabs: [4] } });
@@ -1350,7 +1265,7 @@ test("each change of the reached tabs writes the field alone, a finished field t
 });
 
 test("a background restart writes no replay field, so the module drops what it held", async () => {
-  const world = await replay_world(STOP_BIT);
+  const world = await replay_world(true);
   // The session storage outlives the background, so the state still lists the tab. The new background published nothing.
   world.data.set(BROWSER_MODULE_STATE_STORAGE_KEY, { ...(world.data.get(BROWSER_MODULE_STATE_STORAGE_KEY) as object), replay: { tabs: [4] } });
   await world.module.sync();
@@ -1358,7 +1273,7 @@ test("a background restart writes no replay field, so the module drops what it h
 });
 
 test("an older module, with no macro_replay_stop in its hello, gets no tab numbers", async () => {
-  const world = await replay_world(undefined);
+  const world = await replay_world(false);
   await world.module.replay_changed({ tabs: [4] });
   await world.module.sync();
   assert.equal(replay_in(world.data), undefined);
@@ -1379,7 +1294,7 @@ test("a sync that runs while the replay ends writes the field it last published,
   const gate = { wait: Promise.resolve() };
   const world = setup({ more: { read_keymap: async () => (await gate.wait, keymap({ J: leaf("tab.next") })) } });
   await world.module.sync();
-  world.data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { v: 1, module_version: "1", b: STOP_BIT });
+  world.data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello_with("commands"));
   world.config.now += HELLO_MIN_INTERVAL_MS + 1;
   world.module.read_hello();
   world.timers.splice(0).forEach((run) => run());

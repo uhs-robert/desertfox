@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_PROTOCOL_VERSION as V, MESSAGE_MIN_GAP_MS } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_HELLO_STORAGE_KEY, CONFIG_STATUS_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
+import { hello_with } from "../support/module_hello.ts";
 
 const PDF = "https://example.org/paper.pdf";
 
@@ -101,7 +102,7 @@ test("a config publish tells a locked tab to read its keymap again", async () =>
 test("the status bar coming up tells a locked tab to read its keymap again", async () => {
   const { session, area_of, settle, pushed } = await env();
   const before = pushed("tree_updated");
-  await area_of(session, "session").set({ [BROWSER_MODULE_HELLO_STORAGE_KEY]: { v: V, module_version: "1", bar: true } });
+  await area_of(session, "session").set({ [BROWSER_MODULE_HELLO_STORAGE_KEY]: hello_with("statusbar") });
   // The hello is read at most once a second, so under load the push can come a turn later.
   for (let turn = 0; turn < 14 && pushed("tree_updated") === before; turn++) await settle();
   assert.ok(pushed("tree_updated") > before);

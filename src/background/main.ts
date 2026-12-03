@@ -63,8 +63,9 @@ import { MEDIA_PANEL_HANDLER } from "../shared/bundles.ts";
 import { create_tab_insert } from "./tab_insert.ts";
 import { ask_item_start, create_tab_item } from "./tab_item.ts";
 import { mode_step_sender, tab_steps } from "./tab_steps.ts";
-import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, SLOT_TABLE_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
+import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, MODULE_NOTICE_STORAGE_KEY, SLOT_TABLE_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
 import { attach_browser_module, browser_module_call, module_holds_window_keys, read_module_hello } from "./browser_module_call.ts";
+import { create_module_notice } from "./browser_module_notice.ts";
 import type { CheckedArgs } from "../shared/command.ts";
 import { create_register_read, create_run_without_page, read_module_headings } from "./browser_module_page_keys.ts";
 import { create_workspaces_read } from "./browser_module_workspaces.ts";
@@ -174,6 +175,12 @@ const cmdline_panel = create_cmdline_panel({
 browser.runtime.onConnect.addListener((port) => void (port.name === SURFACE_LINE_PORT_NAME && cmdline_panel.connect_line(port)));
 wire_find_line((tab_id, direction) => cmdline_panel.open(tab_id, "", find_mode_of(direction)));
 wire_strip_find_line((tab_id) => cmdline_panel.open(tab_id, "", STRIP_FIND_MODE));
+const module_notice = create_module_notice({
+  load: async () => (await browser.storage.local.get(MODULE_NOTICE_STORAGE_KEY))[MODULE_NOTICE_STORAGE_KEY] as { wanted?: unknown } | undefined,
+  save: (memory) => browser.storage.local.set({ [MODULE_NOTICE_STORAGE_KEY]: memory }),
+  active_tab: async () => (await browser.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.id,
+  show_toast: (tab_id, id, text, kind) => show_toast_on_tab({ tab_id }, id, text, kind),
+});
 const run_headings_without_page = create_run_without_page((kind, args) => browser_module_call.call(kind, args));
 const run_line_hints = create_line_hints({ read_hello: read_module_hello, call: (kind, args) => browser_module_call.call(kind, args), start: (start, chosen) => chrome_hints.start_line(start, chosen) });
 const router_deps = { ...make_router_deps(get_config, repeat_memory, (tab_id, text, from_addon) => cmdline_panel.open(tab_id, text, "normal", from_addon)), record_step, run_without_page: async (command_id: string, args: CheckedArgs, tab_id: number, from_panel: boolean) => (await run_headings_without_page(command_id, args, tab_id)) ?? run_line_hints(command_id, args, tab_id, from_panel) };
@@ -480,6 +487,7 @@ const browser_module = create_browser_module({
   },
   on_status: (status) => {
     browser_module_call.status_changed(status);
+    void module_notice.status_changed(status).catch(warn_and_go("browser_module_notice.status_changed"));
     void browser_module_rpc.module_status_changed(status)?.catch(warn_and_go("browser_module_rpc.module_status_changed"));
   },
   // A web page's yank never raises a desktop notification, so a module notice that no page or bar can show is dropped.

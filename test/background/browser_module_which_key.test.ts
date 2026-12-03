@@ -9,11 +9,12 @@ import { grab_rows_of } from "../../src/background/browser_module_grab_keys.ts";
 import { keymap_mode_rows_of } from "../../src/background/browser_module_keymap_modes.ts";
 import { item_rows_of } from "../../src/background/browser_module_item_keys.ts";
 import { panel_after_prefix } from "../../src/background/list_keys.ts";
-import { BROWSER_MODULE_HELLO_STORAGE_KEY, MEDIA_MODE_ACTIONS, BROWSER_MODULE_STATE_STORAGE_KEY, DEVTOOLS_CMDLINE_KEY, DEVTOOLS_FLAGGED_KEYS, DEVTOOLS_TOOL_SECOND_KEYS, DEVTOOLS_TREE_KEYS, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS, KEYMAP_MODE_NAMES, LEGACY_MAX_WHICH_KEY_KEYMAP_MODES, MAX_WHICH_KEY_KEYMAP_MODES, MAX_WHICH_KEY_ROOT_ROWS, MAX_WHICH_KEY_ROWS, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_LABEL_CHARS, MAX_WHICH_KEY_MODE_PANELS, MAX_WHICH_KEY_PANELS, WHICH_KEY_LIST_MODES, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_HELLO_STORAGE_KEY, MEDIA_MODE_ACTIONS, BROWSER_MODULE_STATE_STORAGE_KEY, DEVTOOLS_CMDLINE_KEY, DEVTOOLS_FLAGGED_KEYS, DEVTOOLS_TOOL_SECOND_KEYS, DEVTOOLS_TREE_KEYS, HELLO_MIN_INTERVAL_MS, KEYMAP_MODE_NAMES, LEGACY_MAX_WHICH_KEY_KEYMAP_MODES, MAX_WHICH_KEY_KEYMAP_MODES, MAX_WHICH_KEY_ROOT_ROWS, MAX_WHICH_KEY_ROWS, MAX_WHICH_KEY_BYTES, MAX_WHICH_KEY_LABEL_CHARS, MAX_WHICH_KEY_MODE_PANELS, MAX_WHICH_KEY_PANELS, WHICH_KEY_LIST_MODES, which_key_table_of } from "../../src/shared/browser_module_protocol.ts";
 import { MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import type { ModuleState, ScopeTree, WhichKeyLimits, WhichKeyTable } from "../../src/shared/browser_module_protocol.ts";
 import { resolve_mode_parents } from "../../src/shared/keys/mode_parents.ts";
 import { keymap_while_recording } from "../../src/shared/macro_stop_key.ts";
+import { hello_of, hello_with } from "../support/module_hello.ts";
 import { address_trees_of_keymap, locked_page_command_ids, native_allowed_by, page_hint_action_of, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
 import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
@@ -157,7 +158,7 @@ test("a panel shows the page panel's rows for the same keys: the label, the grou
 });
 
 // The rows of every mode with a root list of its own.
-const all_mode_rows_of = (keymap = DEFAULT_KEYMAP_COMPILED) => ({ ...mode_rows_of(keymap), item_keys: item_rows_of(keymap, real_check, true)!, grab_keys: grab_rows_of(keymap, real_check)!, caret_keys: caret_rows_of(keymap, real_check, { k: 64 })!, devtools_table: [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ keys }) => keys), DEVTOOLS_CMDLINE_KEY] });
+const all_mode_rows_of = (keymap = DEFAULT_KEYMAP_COMPILED) => ({ ...mode_rows_of(keymap), item_keys: item_rows_of(keymap, real_check, true)!, grab_keys: grab_rows_of(keymap, real_check)!, caret_keys: caret_rows_of(keymap, real_check, 64)!, devtools_table: [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ keys }) => keys), DEVTOOLS_CMDLINE_KEY] });
 
 const ALL_LIMITS: WhichKeyLimits = { modes: MAX_WHICH_KEY_KEYMAP_MODES, root_rows: MAX_WHICH_KEY_ROOT_ROWS };
 
@@ -202,21 +203,19 @@ test("the DevTools list follows the rows the hello lets the module take", async 
     await module.sync();
     return state()?.which_key?.keymap_modes?.devtools?.root?.rows.map((row) => row.keys);
   };
-  const base = { v: 1, module_version: "1", which_key_root: true };
-  assert.deepEqual(await keys(base), ["j", "k", "h", "l"]);
-  assert.deepEqual(await keys({ ...base, devtools_tools: true }), ["j", "k", "h", "l", "g t", "g T", "J", "K"]);
+  assert.deepEqual(await keys(hello_with("whichkey")), ["j", "k", "h", "l"]);
+  assert.deepEqual((await keys(hello_with("whichkey", "devtools")))?.filter((key) => ["g t", "g T", "J", "K", "/"].includes(key)), ["/", "g t", "g T", "J", "K"]);
 });
 
-test("a new hello with another DevTools feature of as many rows rebuilds the DevTools list", async () => {
-  const base = { v: 1, module_version: "1", which_key_root: true };
-  const { module, config, state, data, timers } = setup({ hello: { ...base, devtools_tools: true } });
+test("a new hello with the devtools part off rebuilds the DevTools list", async () => {
+  const { module, config, state, data, timers } = setup({ hello: hello_with("whichkey", "devtools") });
   await module.sync();
-  data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { ...base, devtools_search: true });
+  data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello_with("whichkey"));
   config.now += HELLO_MIN_INTERVAL_MS + 1;
   module.read_hello();
   timers.splice(0).forEach((run) => run());
   for (let turn = 0; turn < 4; turn++) await module.tab_changed("0", undefined);
-  assert.deepEqual(state()?.which_key?.keymap_modes?.devtools?.root?.rows.map((row) => row.keys), ["j", "k", "h", "l", "/", "n", "N"]);
+  assert.deepEqual(state()?.which_key?.keymap_modes?.devtools?.root?.rows.map((row) => row.keys), ["j", "k", "h", "l"]);
 });
 
 test("the default table stays small beside its cap", () => {
@@ -289,8 +288,7 @@ function keymap_with_groups(groups: number): CompiledKeymap {
 test("a module without which_key_256 gets at most 64 panels and one with it gets up to 256", async (t) => {
   t.mock.method(console, "warn", () => undefined);
   const wide = keymap_with_groups(200);
-  const bit_14 = (1 << HELLO_FEATURE_BITS.which_key_256).toString(16);
-  for (const [hello, expected] of [[{ v: 1, module_version: "1", which_key_root: true, f: "v" }, 64], [{ v: 1, module_version: "1", which_key_root: true, b: bit_14 }, 239]] as const) {
+  for (const [hello, expected] of [[hello_with("visual"), 64], [hello_with("whichkey", "visual"), 239]] as const) {
     const { module, config, state } = setup({ hello });
     config.keymap = wide;
     await module.sync();
@@ -327,7 +325,7 @@ test("panels of real density over the byte limit trim deepest first and the tabl
 });
 
 // The state the background writes, with the default keymap and the locked-page commands.
-function setup({ which_key_delay_ms = DEFAULT_KEYMAP_COMPILED.which_key_delay_ms, on = true, disabled = false, with_lookup = true, hello = { v: 1, module_version: "1", which_key_root: true, f: "v" } as Record<string, unknown> | null } = {}) {
+function setup({ which_key_delay_ms = DEFAULT_KEYMAP_COMPILED.which_key_delay_ms, on = true, disabled = false, with_lookup = true, hello = hello_with("whichkey", "visual") as Record<string, unknown> | null } = {}) {
   const data = new Map<string, unknown>();
   const timers: (() => void)[] = [];
   if (hello) data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello);
@@ -361,13 +359,13 @@ function setup({ which_key_delay_ms = DEFAULT_KEYMAP_COMPILED.which_key_delay_ms
 }
 
 test("the state carries the table beside the tree, and a keymap change rewrites it", async () => {
-  const { module, config, state } = setup();
+  const { module, config, state } = setup({ hello: hello_with("whichkey", "visual") });
   await module.sync();
   // No hello yet, so the mode keys are not in the tree and not in the table.
   // Nor `aa` and the media actions that wait for `hint_media_mode` (`am`, `ac`, `ar`, `ai`, `a,`, `a.`).
   const pre_mode_check = (id: string, args: Record<string, unknown> | undefined) => (id === "media.act" && MEDIA_MODE_ACTIONS.includes(String(args?.["action"])) ? undefined : real_check(id, args));
-  const pre_hello_tree = scope_tree_of(DEFAULT_KEYMAP_COMPILED, LOCKED, pre_mode_check, native_allowed_by(undefined));
-  assert.deepEqual(state()?.which_key, which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, find_command, false, false, false, false, { ...mode_rows_of(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, false), surface_keys: ADDON_PANEL_KEYS, addon_popup_keys: ADDON_POPUP_KEYS, devtools_table: DEVTOOLS_TREE_KEYS, keymap_modes: keymap_mode_rows_of(DEFAULT_KEYMAP_COMPILED, real_check, [])! }));
+  const pre_hello_tree = scope_tree_of(DEFAULT_KEYMAP_COMPILED, LOCKED, pre_mode_check, native_allowed_by(false));
+  assert.deepEqual(state()?.which_key, which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, find_command, false, false, false, false, { ...mode_rows_of(DEFAULT_KEYMAP_COMPILED, pre_hello_tree, false), surface_keys: ADDON_PANEL_KEYS, addon_popup_keys: ADDON_POPUP_KEYS, devtools_table: DEVTOOLS_TREE_KEYS, caret_keys: caret_rows_of(DEFAULT_KEYMAP_COMPILED, real_check, 64)!, keymap_modes: keymap_mode_rows_of(DEFAULT_KEYMAP_COMPILED, real_check, [])! }, false, false, false, false, MAX_WHICH_KEY_PANELS, false, false, false, false, false, { modes: MAX_WHICH_KEY_KEYMAP_MODES, root_rows: MAX_WHICH_KEY_ROOT_ROWS }));
   assert.ok(state()?.which_key?.modes?.sidebar?.["g"], "the state's table has no sidebar panels");
   config.keymap = { ...config.keymap, which_key_border: "round" };
   await module.sync();
@@ -419,7 +417,7 @@ test("a hello that gains the flag rewrites the state with the leaf, and one that
   const { module, state, config, data, timers } = setup({ hello: null });
   await module.sync();
   assert.deepEqual(root_leaf_keys(state()), []);
-  for (const [hello, leaf_keys] of [[{ v: 1, module_version: "1", which_key_root: true }, ["<A-?>"]], [{ v: 1, module_version: "2" }, []]] as const) {
+  for (const [hello, leaf_keys] of [[hello_with("whichkey"), ["<A-?>"]], [{ v: 1, module_version: "2" }, []]] as const) {
     data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello);
     config.now += HELLO_MIN_INTERVAL_MS + 1;
     timers.splice(0).forEach((run) => run());
@@ -442,15 +440,13 @@ async function mode_leaves_for(hello: Record<string, unknown> | null) {
   return MODE_LEAF_KEYS.map((keys) => leaf_at(world.state()?.tree, keys));
 }
 
-test("the f code v turns the caret and visual leaves on", async () => {
-  const leaves = await mode_leaves_for({ v: 1, module_version: "1", f: "v" });
+test("the visual part turns the caret and visual leaves on", async () => {
+  const leaves = await mode_leaves_for(hello_with("visual"));
   assert.deepEqual(leaves.map((node) => (node as { native: string }).native), ["mode.caret", "mode.visual", "mode.caret"]);
-  const beside = await mode_leaves_for({ v: 1, module_version: "1", f: "hk v" });
-  assert.ok(beside.every((node) => node !== undefined), "v beside another code");
 });
 
-test("a hello without the v code keeps the mode leaves off, and hv or vx does not count as v", async () => {
-  for (const hello of [{ v: 1, module_version: "1", f: "hk" }, { v: 1, module_version: "1", f: "hv" }, { v: 1, module_version: "1", f: "vx" }, { v: 1, module_version: "1", f: "hv vx" }, { v: 1, module_version: "1" }]) {
+test("a hello without the visual part, or with no level, keeps the mode leaves off", async () => {
+  for (const hello of [hello_of({ off: ["visual"] }), { v: 1, module_version: "1", f: "v", b: "2" }]) {
     assert.ok((await mode_leaves_for(hello)).every((node) => node === undefined), JSON.stringify(hello));
   }
 });
@@ -460,17 +456,17 @@ test("an older module with no f, and a state with no hello yet, get no mode leav
   assert.ok((await mode_leaves_for(null)).every((node) => node === undefined));
 });
 
-test("a module with mode_keys but no v code gets the insert leaves and no caret or visual leaves", async () => {
-  const world = setup({ hello: { v: 1, module_version: "1", mode_keys: true } });
+test("a module with the commands part but not the visual part gets the insert leaves and no caret or visual leaves", async () => {
+  const world = setup({ hello: hello_with("commands") });
   await world.module.sync();
   assert.ok(MODE_LEAF_KEYS.every((keys) => leaf_at(world.state()?.tree, keys) === undefined));
   assert.deepEqual(leaf_at(world.state()?.tree, ["i"]), { native: "mode.insert", args: {} });
 });
 
-test("an about: page's tree has no caret or visual leaf for a hello without the v code, and has them with it", async () => {
+test("an about: page's tree has no caret or visual leaf for a hello without the visual part, and has them with it", async () => {
   const keymap = compile_config({ config: { ...empty_config(), settings: { site_rules: [{ site: "about:config", bind: { Q: { id: "page.reload" } } }] } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: [], get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
-  for (const [f, expected] of [[undefined, false], ["v", true]] as const) {
-    const { module, state, config } = setup({ hello: { v: 1, module_version: "1", mode_keys: true, ...(f && { f }) } });
+  for (const [hello, expected] of [[hello_with("commands"), false], [hello_with("commands", "visual"), true]] as const) {
+    const { module, state, config } = setup({ hello });
     config.keymap = keymap;
     await module.sync();
     assert.ok(state()?.address_trees?.[0]?.tree.children["Q"], "the about: tree is there");
@@ -491,7 +487,7 @@ test("a module without the hb feature gets panels with no link-only hint keys, a
 test("the help.whichkey leaf follows the hello flag on an about: page's tree too", async () => {
   const keymap = compile_config({ config: { ...empty_config(), settings: { site_rules: [{ site: "about:config", bind: { Q: { id: "page.reload" } } }] } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: [], get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
   const root_leaves = (state: ModuleState | undefined) => Object.entries(state?.address_trees?.[0]?.tree.children ?? {}).filter(([, node]) => typeof node === "object" && "native" in node && node.native === "help.whichkey").map(([token]) => token);
-  for (const [hello, expected] of [[{ v: 1, module_version: "1", which_key_root: true }, ["<A-?>"]], [{ v: 1, module_version: "1" }, []]] as const) {
+  for (const [hello, expected] of [[hello_with("whichkey"), ["<A-?>"]], [hello_of({ off: ["whichkey"] }), []]] as const) {
     const { module, state, config } = setup({ hello: { ...hello } });
     config.keymap = { ...keymap, which_key_delay_ms: 500 };
     await module.sync();
@@ -502,14 +498,14 @@ test("the help.whichkey leaf follows the hello flag on an about: page's tree too
 });
 
 test("the module's own hello decides whether the hover, double click and download keys are listed", async () => {
-  const keys_in = async (f: string, path: string) => {
-    const { module, state } = setup({ hello: { v: 1, module_version: "1", f } });
+  const keys_in = async (hints: boolean, path: string) => {
+    const { module, state } = setup({ hello: hints ? hello_of() : hello_of({ off: ["chrome-hints"] }) });
     await module.sync();
     return state()?.which_key?.panels[path]?.rows.map((row) => row.keys) ?? [];
   };
   for (const [path, key] of [["; h", "b"], ["; 2", "b"], ["; d", "l"]] as const) {
-    assert.ok((await keys_in("hb hf hx", path)).includes(key), `${path} ${key} missing with hx`);
-    assert.ok(!(await keys_in("hb hf", path)).includes(key), `${path} ${key} listed without hx`);
+    assert.ok((await keys_in(true, path)).includes(key), `${path} ${key} missing with hint_states`);
+    assert.ok(!(await keys_in(false, path)).includes(key), `${path} ${key} listed without the chrome-hints part`);
   }
 });
 
@@ -609,7 +605,7 @@ test("a panel set over its limit loses its deepest panels, and the other sets, t
   assert.ok(table.root && Object.keys(table.panels).length > 0);
 });
 
-test("the text copy keys are listed only for a module that says ht, in the table and from the module's own hello", async () => {
+test("the text copy keys are listed only for a module that says hint_texts, in the table and from the module's own hello", async () => {
   const rows = (table: ReturnType<typeof table_of>, path: string) => table!.panels[path]?.rows.map((row) => row.keys) ?? [];
   const with_texts = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, true, true, true);
   const without = which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, true, true, true, false);
@@ -617,13 +613,13 @@ test("the text copy keys are listed only for a module that says ht, in the table
     assert.ok(rows(with_texts, "; y").includes(key), `; y ${key} missing with ht`);
     assert.ok(!rows(without, "; y").includes(key), `; y ${key} listed without ht`);
   }
-  const keys_in = async (f: string) => {
-    const { module, state } = setup({ hello: { v: 1, module_version: "1", f } });
+  const keys_in = async (hello: Record<string, unknown>) => {
+    const { module, state } = setup({ hello });
     await module.sync();
     return state()?.which_key?.panels["; y"]?.rows.map((row) => row.keys) ?? [];
   };
-  assert.ok((await keys_in("hb hf hx ht")).includes("t"));
-  assert.ok(!(await keys_in("hb hf hx")).includes("t"));
+  assert.ok((await keys_in(hello_of())).includes("t"));
+  assert.ok(!(await keys_in(hello_of({ off: ["chrome-hints"] }))).includes("t"));
 });
 
 const settle = async (module: { tab_changed: (id: string, record: undefined) => Promise<void> }) => {
@@ -731,7 +727,7 @@ test("each caret mode's list holds the keys the module runs there, the list key 
   for (const mode of ["caret", "visual", "visual_line"] as const) {
     const rows = table.keymap_modes![mode]!.root!.rows;
     const keys = rows.map((row) => row.keys);
-    const sent = caret_rows_of(DEFAULT_KEYMAP_COMPILED, real_check, { k: 64 })![mode]!;
+    const sent = caret_rows_of(DEFAULT_KEYMAP_COMPILED, real_check, 64)![mode]!;
     assert.deepEqual([...keys].sort(), [...new Set([...sent.map((row) => row.keys[0]!), "<Escape>"])].sort(), mode);
     assert.ok(keys.includes("<A-?>"));
     for (const key of ["/", "n", "N", "*", "#", "<C-[>", "<ArrowDown>"]) assert.ok(!keys.includes(key), `${mode} lists ${key}`);
@@ -813,9 +809,8 @@ test("with no panel left to drop, the lists go one by one and the root list stay
   assert.ok(warn.mock.calls.some((call) => /the caret list$/.test(String(call.arguments[0]))), String(warn.mock.calls[0]?.arguments[0]));
 });
 
-test("the state's table follows the m and r of each new hello, and back", async () => {
-  const base = { v: 1, module_version: "1", which_key_root: true, b: (2 ** HELLO_FEATURE_BITS.caret_keys).toString(16), k: 64 };
-  const { module, config, state, data, timers } = setup({ hello: base });
+test("the state's table follows the which_key_root of each new hello, and back", async () => {
+  const { module, config, state, data, timers } = setup({ hello: hello_with("visual") });
   config.keymap = with_first_keys(40);
   const say = async (hello: Record<string, unknown>) => {
     data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello);
@@ -827,14 +822,12 @@ test("the state's table follows the m and r of each new hello, and back", async 
     return [Object.keys(table.keymap_modes!).includes("visual_line"), table.root!.rows.length];
   };
   await module.sync();
-  // Without `item_mode` and the other features the caret modes sit inside the first eight names, so `m` 5 is what cuts them.
-  assert.deepEqual(await say({ ...base, m: 5 }), [false, 80]);
-  assert.deepEqual(await say({ ...base, m: 16 }), [true, 80], "m alone");
-  assert.deepEqual(await say({ ...base, m: 16, r: 96 }), [true, 96], "r alone");
-  assert.deepEqual(await say({ ...base, m: 5 }), [false, 80], "a module that went back");
-  // A limit below and one above the default, so a forgotten reset shows in both.
-  assert.deepEqual(await say({ ...base, m: 1, r: 96 }), [false, 96]);
-  assert.deepEqual(Object.keys(state()!.which_key!.keymap_modes!), ["sidebar"]);
+  // Without `item_mode` and the other features the caret modes sit inside the first eight names.
+  assert.deepEqual(await say(hello_with("visual")), [true, 80]);
+  assert.deepEqual(await say({ ...hello_with("visual"), m: 16, r: 96 }), [true, 80], "m and r are not read");
+  assert.deepEqual(await say(hello_with("visual", "whichkey")), [true, 96]);
+  assert.deepEqual(await say(hello_with("visual")), [true, 80], "a module that went back");
+  assert.deepEqual(await say(hello_with("visual", "whichkey")), [true, 96]);
   config.on = false;
   await module.sync();
   assert.equal(state(), undefined);

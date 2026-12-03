@@ -70,7 +70,6 @@ import {
   MAX_INSERT_KEY_ROWS,
   MODE_KEY_COMMAND_IDS,
   MAX_KEY_ROWS,
-  MAX_HELLO_KEY_ROWS,
   module_key_rows,
   module_which_key_limits,
   module_tab_range_rows,
@@ -296,8 +295,7 @@ const warned_caret_cuts = new Set<string>();
 export const caret_leaf_keys_of = ({ keys, op }: CaretKeyRow): string[] => (FIND_CHAR_OPS.includes(op) ? [...keys, ANY_KEY] : keys);
 
 // Each caret mode's keys of one or two tokens whose plain leaf runs one command with a module op, in key order, with the rows of the key list last, so a cut drops them before any move. The reserved keys stay out (arrows and Escape). Undefined with no current keymap, so the module keeps its fixed tables. A mode the compiler dropped, because the user unbound all its keys, gets an empty table.
-export function caret_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs, hello?: Pick<ModuleHello, "k">): CaretKeys | undefined {
-  const row_limit = module_key_rows(hello) >= MAX_HELLO_KEY_ROWS ? MAX_HELLO_KEY_ROWS : MAX_KEY_ROWS;
+export function caret_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs, row_limit = MAX_KEY_ROWS): CaretKeys | undefined {
   const current = current_keymap(keymap);
   if (current === undefined) return undefined;
   const tables: CaretKeys = {};
@@ -476,7 +474,7 @@ export type ModeTableRows = { surface_keys?: OwnKeys; addon_popup_keys?: OwnKeys
 const DEVTOOLS_ACTION_LABELS: Record<Exclude<DevtoolsAction, "tool.prefix">, string> = { "tree.down": "Next row", "tree.up": "Previous row", "tree.collapse": "Collapse the row", "tree.expand": "Expand the row", "hints.start": "Hints", "visual.start": "Start visual mode", "search.focus": "Search the Inspector", "search.next": "Next match", "search.prev": "Previous match", "tab.next": "Next tab", "tab.prev": "Previous tab", "cmdline.open": "Command line" };
 
 // The rows the module takes in DevTools: those past the tree keys go only to a module whose hello names their feature, since an older module refuses a table with an action it does not know.
-const devtools_table_for = (hello: ModuleHello | undefined): DevtoolsKeyRow[] => [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ flag, keys }) => (hello?.[flag] === true ? keys : [])), ...(has_hello_feature(hello, "devtools_cmdline") ? [DEVTOOLS_CMDLINE_KEY] : [])];
+const devtools_table_for = (hello: ModuleHello | undefined): DevtoolsKeyRow[] => [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ feature, keys }) => (has_hello_feature(hello, feature) ? keys : [])), ...(has_hello_feature(hello, "devtools_cmdline") ? [DEVTOOLS_CMDLINE_KEY] : [])];
 
 const says_keymap_mode = (hello: ModuleHello, name: KeymapModeName): boolean => {
   const feature = KEYMAP_MODE_FEATURES[name];
@@ -863,13 +861,13 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   // The visual table goes first, so the module knows the mode's keys before `v` can start it.
   const send_devtools_tables = async (stored_hello: unknown): Promise<boolean> => {
     const hello = validate_module_hello(stored_hello);
-    const flags = hello.ok ? hello.value : undefined;
-    if (flags?.devtools_visual === true && !(await send_now("devtools.visual_keys", { keys: DEVTOOLS_VISUAL_KEYS })).ok) return false;
-    return (await send_now("devtools.keys", { keys: devtools_table_for(flags) })).ok;
+    const said = hello.ok ? hello.value : undefined;
+    if (has_hello_feature(said, "devtools_visual") && !(await send_now("devtools.visual_keys", { keys: DEVTOOLS_VISUAL_KEYS })).ok) return false;
+    return (await send_now("devtools.keys", { keys: devtools_table_for(said) })).ok;
   };
   const bar_built = (stored_hello: unknown): boolean => {
     const hello = validate_module_hello(stored_hello);
-    return hello.ok && hello.value.v === BROWSER_MODULE_PROTOCOL_VERSION && hello.value.bar === true;
+    return hello.ok && hello.value.v === BROWSER_MODULE_PROTOCOL_VERSION && has_hello_feature(hello.value, "bar");
   };
   const visual_built = (stored_hello: unknown): boolean => {
     const hello = validate_module_hello(stored_hello);
@@ -877,7 +875,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   };
   const root_list_built = (stored_hello: unknown): boolean => {
     const hello = validate_module_hello(stored_hello);
-    return hello.ok && hello.value.v === BROWSER_MODULE_PROTOCOL_VERSION && hello.value.which_key_root === true;
+    return hello.ok && hello.value.v === BROWSER_MODULE_PROTOCOL_VERSION && has_hello_feature(hello.value, "which_key_root");
   };
   // A change of the answer tells the pages to ask again. The bar going away also drops what the tabs reported, which would otherwise show again, stale, when the bar returns.
   const set_bar_seen = (now: boolean): boolean => {
@@ -1043,7 +1041,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     // The rewrite takes the dropped reports out of the state too.
     hello_bar = bar_built(hello);
     const checked_hello = validate_module_hello(hello);
-    hello_message = hello_bar && checked_hello.ok && checked_hello.value.bar_message === true;
+    hello_message = hello_bar && checked_hello.ok && has_hello_feature(checked_hello.value, "bar_message");
     const root_list_changed = hello_root_list !== root_list_built(hello);
     hello_root_list = root_list_built(hello);
     const visual_changed = hello_visual !== visual_built(hello);
@@ -1051,7 +1049,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     // A module that went away takes its modes with it.
     if (!hello_visual) visual_modes.clear();
     const had_mode_keys = hello_mode_keys;
-    hello_mode_keys = checked_hello.ok && checked_hello.value.mode_keys === true;
+    hello_mode_keys = checked_hello.ok && has_hello_feature(checked_hello.value, "mode_keys");
     const had_hint_links = hello_hint_links;
     hello_hint_links = checked_hello.ok && has_hello_feature(checked_hello.value, "hint_links");
     const had_hint_filters = hello_hint_filters;
@@ -1191,12 +1189,12 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const keymap_modes = keymap_mode_rows_of(keymap, deps.check_args, hello_keymap_modes);
     const grab_keys = hello_grab_move ? grab_rows_of(keymap, deps.check_args) : undefined;
     const item_keys = hello_item_mode ? item_rows_of(keymap, deps.check_args, hello_item_keys_2) : undefined;
-    const caret_keys = hello_caret_keys ? caret_rows_of(keymap, deps.check_args, { k: hello_caret_key_rows }) : undefined;
+    const caret_keys = hello_caret_keys ? caret_rows_of(keymap, deps.check_args, hello_caret_key_rows) : undefined;
     // A tree over its cap is left out, and the module falls back to the single keys, which stay.
     // The root list keys stay with the page until the module says it shows the list and the table carries the list.
     const line_commands = deps.locked_commands && (hello_cmdline_hints ? new Set([...deps.locked_commands, HINT_LINE_WORD]) : deps.locked_commands);
     const locked_keys = (check_args: CheckCommandArgs) => {
-      const scope = keymap && line_commands && scope_tree_of(keymap, line_commands, check_args, native_allowed_by({ ...(hello_mode_keys && { mode_keys: true as const }) }));
+      const scope = keymap && line_commands && scope_tree_of(keymap, line_commands, check_args, native_allowed_by(hello_mode_keys));
       const fits = scope && validate_scope_tree(scope).ok ? scope : undefined;
       // The one table of the media mode: the panel groups and the state's `media_keys` list the same pass paths.
       const media_keys = hello_media_mode ? media_rows_of(keymap, fits, deps.check_args, hello_media_which_key, hello_media_info) : undefined;
@@ -1224,7 +1222,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       return validate_scope_tree(flagged).ok ? flagged : tree;
     };
     // The pages of site rules take the same checked leaves, so the root list leaf follows the same hello rule there.
-    const address_trees = fits && line_commands ? address_trees_of_keymap(stored, line_commands, locked.check_args, native_allowed_by({ ...(hello_mode_keys && { mode_keys: true as const }) }), recording) : [];
+    const address_trees = fits && line_commands ? address_trees_of_keymap(stored, line_commands, locked.check_args, native_allowed_by(hello_mode_keys), recording) : [];
     const normal_once_keys = normal_once_keys_of_keymap(keymap);
     const focus_keys = fits ? focus_keys_of_keymap(keymap, fits) : [];
     const pane_groups = pane_groups_of_keymap(keymap);

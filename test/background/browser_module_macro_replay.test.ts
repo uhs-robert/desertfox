@@ -14,7 +14,8 @@ import type { MacroReplayDeps, ReplayStart, StepPlace } from "../../src/backgrou
 import type { PageReady, PageWatch } from "../../src/background/page_ready.ts";
 import { compile_config } from "../../src/background/compile.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
-import { HELLO_FEATURE_BITS, MODE_REPLAY_NOT_HERE, notice_refusal } from "../../src/shared/browser_module_protocol.ts";
+import { MODE_REPLAY_NOT_HERE, notice_refusal } from "../../src/shared/browser_module_protocol.ts";
+import { hello_with } from "../support/module_hello.ts";
 import type { ModuleArgs, ModuleHello } from "../../src/shared/browser_module_protocol.ts";
 import { address_trees_of_keymap, counted_steps, locked_page_command_ids, native_allowed_by, without_list_guard } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -36,7 +37,7 @@ const compiled = (config: ReturnType<typeof empty_config> = empty_config()): Com
 const DEFAULT = compiled();
 const LOCKED_TAB = 3;
 const WEB_TAB = 4;
-const REPLAY_HELLO: ModuleHello = { v: 1, module_version: "1.0.0", b: (1 << HELLO_FEATURE_BITS.macro_replay).toString(16) };
+const REPLAY_HELLO: ModuleHello = hello_with("commands");
 
 // The step a key records, as the recorder stores it: the leaf's own steps with the count.
 function step_of(keys: string[], count?: number): BoundInvocation {
@@ -149,13 +150,13 @@ test("a mark step never resolves to a binding of its own at the mark's letter", 
   const keymap = structuredClone(DEFAULT);
   const marks = (keymap.modes.normal as TreeBranch).children["m"] as TreeBranch;
   marks.children["t"] = { kind: "leaf", steps: [{ invocation: { id: "scroll.to", args: { percent: 0, axis: "y" } }, runs_in: "content", count_rule: "ignore" }] };
-  const allowed = native_allowed_by(undefined);
+  const allowed = native_allowed_by(false);
   assert.equal(native_keys_of(keymap, { id: "mark.add", args: { key: "t" } }, real_check, allowed), undefined, "m t would run mt");
   assert.deepEqual(native_keys_of(keymap, { id: "mark.add", args: { key: "u" } }, real_check, allowed), ["m", "u"]);
 });
 
 test("native_keys_of takes the shortest path and checks the args with their defaults filled", () => {
-  const allowed = native_allowed_by(undefined);
+  const allowed = native_allowed_by(false);
   assert.deepEqual(native_keys_of(DEFAULT, SCROLL, real_check, allowed), ["j"]);
   assert.equal(native_keys_of(DEFAULT, { id: SCROLL.id, args: { ...SCROLL.args, count: 77 } }, real_check, allowed), undefined, "no key scrolls 77 lines");
   assert.deepEqual(native_keys_of(DEFAULT, { id: "mark.jump", args: { key: "b" } }, real_check, allowed)?.at(-1), "b");
@@ -363,7 +364,7 @@ test("Escape that lands before the step is sent sends no step", async () => {
 
 // ---- Steps of the module's own modes (`macro.mode_replay_step`).
 
-const MODE_HELLO: ModuleHello = { v: 1, module_version: "1.0.0", b: ((1 << HELLO_FEATURE_BITS.macro_replay) | (1 << HELLO_FEATURE_BITS.macro_mode_keys)).toString(16) };
+const MODE_HELLO: ModuleHello = hello_with("commands");
 const MUTE: BoundInvocation = { id: "media.act", args: { action: "mute" } };
 // Every media action has an `a` key, so a step only the mode runs needs the user to unbind that key. `a%` goes too, for the percent step.
 const MEDIA_MODE_ONLY = compiled({ ...empty_config(), keymap: { normal: { am: null, "a%": null } } } as never);
@@ -405,9 +406,9 @@ test("a step a normal key runs natively stays a normal step, the media keys incl
   ]);
 });
 
-test("the router keeps a mode step for a module without macro_mode_keys, a page with page code, a step no row runs and a module that replays no such mode", async () => {
-  const older = module_world({ keymap: MEDIA_MODE_ONLY });
-  assert.equal(await older.run(MUTE, older.place()), undefined, "an older module keeps the needs-a-page stop");
+test("the router keeps a mode step for a module without the commands part, a page with page code, a step no row runs and a module that replays no such mode", async () => {
+  const older = module_world({ keymap: MEDIA_MODE_ONLY, hello: hello_with("media", "visual") });
+  assert.equal(await older.run(MUTE, older.place()), undefined, "a module without macro_mode_keys keeps the needs-a-page stop");
   assert.equal(await older.run({ id: "caret.move", args: { unit: "char", direction: "forward" } }, older.place()), undefined, "and for a caret key");
   assert.deepEqual(older.calls, []);
   const { run, calls, place } = module_world({ keymap: MEDIA_MODE_ONLY, hello: MODE_HELLO });
@@ -499,7 +500,7 @@ test("item mode's real rows record the presses and Escape, and replay only the m
 });
 
 test("the list key of a caret mode is no record row and no replay row", () => {
-  const rows = macro_mode_rows(DEFAULT, real_check, undefined, { v: 1, module_version: "1", k: 64 });
+  const rows = macro_mode_rows(DEFAULT, real_check, undefined, hello_with("visual"));
   for (const mode of ["caret", "visual", "visual_line"] as const) {
     const keys = [...rows[mode]!.record, ...rows[mode]!.replay].map((each) => each.join(" "));
     assert.ok(keys.includes("j") && !keys.includes("<A-?>"), mode);
@@ -512,14 +513,14 @@ test("the caret mode record rows follow the row limit of the module's hello, 32 
   const keymap = compiled({ ...empty_config(), keymap: { caret: { ...unbound, ...many } } as never });
   const count_in = (hello?: ModuleHello) => macro_mode_rows(keymap, real_check, undefined, hello).caret!.record.filter((keys) => keys[0]!.startsWith("<F")).length;
   assert.equal(count_in(undefined), 32);
-  assert.equal(count_in({ v: 1, module_version: "1", k: 64 }), 64);
+  assert.equal(count_in(hello_with("visual")), 64);
 });
 
 test("with k 64 a caret key past row 32 records through mode_step and replays through the module, and with no k it does neither", async () => {
   const unbound = Object.fromEntries(Object.keys(DEFAULT_KEYMAP.caret!).map((key) => [key, ""]));
   const many = Object.fromEntries(Array.from({ length: 70 }, (_, index) => [`<F${index + 1}>`, index === 39 ? { id: "caret.move", args: { unit: "word" } } : { id: "caret.move", args: { unit: "line" } }]));
   const keymap = compiled({ ...empty_config(), keymap: { caret: { ...unbound, ...many } } as never });
-  const wide: ModuleHello = { ...MODE_HELLO, k: 64 };
+  const wide: ModuleHello = hello_with("commands", "visual");
   for (const [hello, recorded, rows] of [[wide, 1, "caret:<F40>\nvisual:w\nvisual_line:w"], [MODE_HELLO, 0, "visual:w\nvisual_line:w"]] as const) {
     const values = new Map<string, unknown>();
     const session = {

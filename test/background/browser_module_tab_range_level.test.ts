@@ -4,7 +4,7 @@ import "../../src/background/command_modules.ts";
 import { compile_config } from "../../src/background/compile.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { create_browser_module, tab_range_rows_of } from "../../src/background/browser_module.ts";
-import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_MIN_INTERVAL_MS, MAX_KEY_ROWS, MAX_TAB_RANGE_ROWS, TAB_RANGE_ROWS_LEVEL } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_MIN_INTERVAL_MS, MAX_KEY_ROWS, MAX_TAB_RANGE_ROWS } from "../../src/shared/browser_module_protocol.ts";
 import type { ModuleState } from "../../src/shared/browser_module_protocol.ts";
 import { locked_page_command_ids } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -65,21 +65,25 @@ test("the range rows fill 32 under the old cap and 64 under the level 3 cap, con
   assert.equal(tab_range_rows_of(keymap, real_check).length, MAX_KEY_ROWS, "the default limit is the old cap");
 });
 
-test("the state holds 32 range rows until a hello of level 3, then 64, and 32 again when the hello drops back", async () => {
+test("the state holds 32 range rows until a hello says strip_range_rows, then 64, and 32 again when the hello drops back", async () => {
   const { state, say_hello } = setup(compiled({ container_keys }));
-  await say_hello({ f: "v", b: "2" });
+  await say_hello({});
   assert.equal(state().tab_range_keys?.length, MAX_KEY_ROWS, "a hello without a level");
-  await say_hello({ f: "v", b: "2", level: TAB_RANGE_ROWS_LEVEL - 1 });
+  await say_hello({ level: 2 });
   assert.equal(state().tab_range_keys?.length, MAX_KEY_ROWS, "level 2");
-  await say_hello({ f: "v", b: "2", level: TAB_RANGE_ROWS_LEVEL });
+  await say_hello({ level: 3 });
   assert.equal(state().tab_range_keys?.length, MAX_TAB_RANGE_ROWS, "level 3 writes the table again");
-  await say_hello({ f: "v", b: "2" });
+  await say_hello({ level: 3, off: ["sidebar"] });
+  assert.equal(state().tab_range_keys?.length, MAX_KEY_ROWS, "level 3 with the sidebar part off");
+  await say_hello({ level: 3 });
+  assert.equal(state().tab_range_keys?.length, MAX_TAB_RANGE_ROWS);
+  await say_hello({});
   assert.equal(state().tab_range_keys?.length, MAX_KEY_ROWS, "a module that went back to an older file");
 });
 
 test("switching the module off forgets the level, so a hello without one gets the old cap when it comes back", async () => {
   const { module, state, say_hello, switch_on } = setup(compiled({ container_keys }));
-  await say_hello({ f: "v", b: "2", level: TAB_RANGE_ROWS_LEVEL });
+  await say_hello({ level: 3 });
   assert.equal(state().tab_range_keys?.length, MAX_TAB_RANGE_ROWS);
   switch_on(false);
   await module.sync();

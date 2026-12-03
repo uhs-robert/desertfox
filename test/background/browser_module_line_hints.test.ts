@@ -7,7 +7,8 @@ import { create_browser_module } from "../../src/background/browser_module.ts";
 import { create_line_hints } from "../../src/background/browser_module_line_hints.ts";
 import type { LineHintDeps } from "../../src/background/browser_module_line_hints.ts";
 import type { CallResult } from "../../src/background/browser_module_call.ts";
-import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_FEATURE_BITS, HELLO_MIN_INTERVAL_MS } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_MIN_INTERVAL_MS } from "../../src/shared/browser_module_protocol.ts";
+import { hello_of, hello_saying, hello_with } from "../support/module_hello.ts";
 import type { ModuleArgs, ModuleHello, ModuleState } from "../../src/shared/browser_module_protocol.ts";
 import { locked_page_command_ids } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -34,9 +35,7 @@ function typed_args(line: string): CheckedArgs {
   return args;
 }
 
-const bit = (name: keyof typeof HELLO_FEATURE_BITS): number => 1 << HELLO_FEATURE_BITS[name];
-const hello_with = (...names: (keyof typeof HELLO_FEATURE_BITS)[]): ModuleHello => ({ v: 1, module_version: "1", b: names.reduce((sum, name) => sum + bit(name), 0).toString(16) });
-const WITH_LINE = hello_with("cmdline_hints", "hint_links", "hint_filters");
+const WITH_LINE: ModuleHello = hello_saying("cmdline_hints");
 
 function stubs(options: { hello?: ModuleHello | undefined; minted?: CallResult; started?: { ok: true } | { ok: false; error: string } } = {}) {
   const calls: { kind: string; args: ModuleArgs }[] = [];
@@ -55,18 +54,18 @@ test("a typed hint line over the panel asks the module for a token for the line'
   const { run, calls, starts } = stubs();
   assert.deepEqual(await run("hint.run", typed_args("hint --links --rapid --action=background"), 7, true), { ok: true });
   assert.deepEqual(calls, [{ kind: "page_hints.start_line", args: { tab_id: 7 } }]);
-  assert.deepEqual(starts, [{ start: 4242, chosen: { ok: true, action: "background", rapid: true } }]);
+  assert.deepEqual(starts, [{ start: 4242, chosen: { ok: true, action: "background", rapid: true, rapid_toggle: true } }]);
 });
 
 test("a hint line with only the args a key maps works, and any other arg refuses before the module hears of it", async () => {
   const { run, calls, starts } = stubs();
-  for (const line of ["hint", "hint --links", "hint --inputs", "hint --images --action=tab"]) assert.deepEqual(await run("hint.run", typed_args(line), 7, true), { ok: true }, line);
-  assert.equal(starts.length, 4);
+  for (const line of ["hint", "hint --links", "hint --inputs", "hint --images --action=tab", "hint --frames"]) assert.deepEqual(await run("hint.run", typed_args(line), 7, true), { ok: true }, line);
+  assert.equal(starts.length, 5);
   const before = calls.length;
-  // A grab, a selector, a text filter, a register, a prompt, item mode, a delete, a rapid click, a caret start and a frame filter need page code.
-  for (const line of ["hint --grab", "hint --custom a", "hint --text=x", "hint --register=a", "hint --prompt", "hint --lists", "hint --delete", "hint --rapid", "hint --caret", "hint --frames"]) assert.deepEqual(await run("hint.run", typed_args(line), 7, true), REFUSED, line);
+  // A grab, a selector, a text filter, a register, a prompt, item mode, a delete, a rapid click and a caret start need page code, or a part that is off here.
+  for (const line of ["hint --grab", "hint --custom a", "hint --text=x", "hint --register=a", "hint --prompt", "hint --lists", "hint --delete", "hint --rapid", "hint --caret"]) assert.deepEqual(await run("hint.run", typed_args(line), 7, true), REFUSED, line);
   assert.equal(calls.length, before, "no refused line reached the module");
-  assert.equal(starts.length, 4);
+  assert.equal(starts.length, 5);
 });
 
 test("a run the panel's page did not send, another command and an older module are left to the router, and the module hears nothing", async () => {
@@ -80,7 +79,7 @@ test("a run the panel's page did not send, another command and an older module a
   assert.equal(await other.run("scroll.lines", { lines: 1 }, 7, true), undefined);
   assert.equal(await other.run("heading.go", { heading: "x" }, 7, true), undefined);
   assert.deepEqual(other.calls, []);
-  for (const hello of [undefined, hello_with("hint_links", "hint_filters"), { v: 1, module_version: "1", f: "hk hb hf hx ht rt" }]) {
+  for (const hello of [undefined, hello_of({ off: ["chrome-hints"] }), { v: 1, module_version: "1", f: "hk hb hf hx ht rt", b: "ffffffff" }]) {
     const { run, calls, starts } = stubs({ hello });
     assert.equal(await run("hint.run", hinted, 7, true), undefined, JSON.stringify(hello));
     assert.deepEqual([calls, starts], [[], []]);
@@ -109,7 +108,7 @@ test("a token the module made badly is never used: only a positive whole number 
 test("a session that fails to collect shows the failure, and the rapid toggle follows the module's feature", async () => {
   const failed = stubs({ started: { ok: false, error: "Nothing to hint here" } });
   assert.deepEqual(await failed.run("hint.run", typed_args("hint --links"), 7, true), { ok: false, message: "Nothing to hint here" });
-  const toggling = stubs({ hello: hello_with("cmdline_hints", "hint_links", "hint_filters", "rapid_toggle") });
+  const toggling = stubs({ hello: WITH_LINE });
   await toggling.run("hint.run", typed_args("hint --links --action=background"), 7, true);
   assert.deepEqual(toggling.starts[0]?.chosen, { ok: true, action: "background", rapid_toggle: true });
 });
@@ -152,11 +151,11 @@ test("the state holds the `;;` key only for a module whose hello says cmdline_hi
   const has_line_key = () => state().tree?.line_keys?.includes("; ;") === true;
   await module.sync();
   assert.equal(has_line_key(), false, "no hello yet");
-  await say_hello({ f: "v", b: "2" });
-  assert.equal(has_line_key(), false, "a module without the bit");
-  await say_hello({ f: "v", b: (bit("cmdline_hints") + 2).toString(16) });
+  await say_hello(hello_with("visual"));
+  assert.equal(has_line_key(), false, "a module without the chrome-hints part");
+  await say_hello(hello_with("visual", "chrome-hints"));
   assert.equal(has_line_key(), true);
   assert.equal(state().tree?.children[";"] !== undefined, true);
-  await say_hello({ f: "v", b: "2" });
-  assert.equal(has_line_key(), false, "a module that went back to an older file");
+  await say_hello(hello_with("visual"));
+  assert.equal(has_line_key(), false, "a module whose chrome-hints part went off");
 });

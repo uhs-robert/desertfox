@@ -17,6 +17,8 @@ import { GRAB_STEPS_PX } from "./grab_steps.ts";
 import { UI_STYLE_NAMES } from "./ui_style_names.ts";
 import type { UiStyleName } from "./ui_style_names.ts";
 import { is_window_chord } from "./keys/window_chord.ts";
+import { MODULE_FEATURES } from "./browser_module_levels.ts";
+import type { HelloFeature, ModulePart } from "./browser_module_levels.ts";
 
 // The major version. It moves only for a breaking change, and a different value means the module claims nothing. Anything added later is an optional field that validators ignore when they do not know it.
 export const BROWSER_MODULE_PROTOCOL_VERSION = 1;
@@ -25,12 +27,8 @@ export const BROWSER_MODULE_PROTOCOL_VERSION = 1;
 export { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY } from "./config/storage_keys.ts";
 
 export const MAX_KEY_ROWS = 32;
-// The rows of the strip's range table (`tab_range_keys`). It holds every action key and a row per container key, so it outgrew MAX_KEY_ROWS. A module reads this many from TAB_RANGE_ROWS_LEVEL on.
+// The rows of the strip's range table (`tab_range_keys`). It holds every action key and a row per container key, so it outgrew MAX_KEY_ROWS. A module reads this many when its hello says `strip_range_rows`.
 export const MAX_TAB_RANGE_ROWS = 64;
-// The module level (src/shared/browser_module_levels.ts) whose modules read MAX_TAB_RANGE_ROWS rows. Raise it with MODULE_LEVELS only if another branch took level 3 first.
-export const TAB_RANGE_ROWS_LEVEL = 3;
-// The module level whose which-key panel reads its look from the packaged `ui_styles/<name>/panels.css`. The extension sends the state's `ui_style` only to a module of this level or more, and the settings page tells the user to run :browser_module.update below it.
-export const UI_STYLE_MODULE_LEVEL = 5;
 export const MAX_STATE_TABS = 1024;
 export const MAX_KEY_CHARS = 24;
 export const MAX_HELLO_BYTES = 1024;
@@ -237,13 +235,13 @@ export const DEVTOOLS_TOOL_SECOND_KEYS: readonly { keys: string; label: string }
 ];
 // Pushed only to a module whose hello says the `devtools_cmdline` feature, for the same reason. `:` opens the command line panel over the toolbox's inspected tab.
 export const DEVTOOLS_CMDLINE_KEY: DevtoolsKeyRow = { key: ":", action: "cmdline.open" };
-// The rows past the tree keys, each list behind the hello flag of its feature. A new feature adds its flag and rows here, and the background pushes them.
+// The rows past the tree keys, each list behind the hello feature that runs it. A new feature adds its row of MODULE_FEATURES and its rows here, and the background pushes them.
 export const DEVTOOLS_FLAGGED_KEYS = [
-  { flag: "devtools_hints", keys: [DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY] },
-  { flag: "devtools_visual", keys: [DEVTOOLS_VISUAL_KEY] },
-  { flag: "devtools_search", keys: DEVTOOLS_SEARCH_KEYS },
-  { flag: "devtools_tools", keys: DEVTOOLS_TOOL_KEYS },
-] as const satisfies readonly { flag: keyof ModuleHello; keys: readonly DevtoolsKeyRow[] }[];
+  { feature: "devtools_hints", keys: [DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY] },
+  { feature: "devtools_visual", keys: [DEVTOOLS_VISUAL_KEY] },
+  { feature: "devtools_search", keys: DEVTOOLS_SEARCH_KEYS },
+  { feature: "devtools_tools", keys: DEVTOOLS_TOOL_KEYS },
+] as const satisfies readonly { feature: HelloFeature; keys: readonly DevtoolsKeyRow[] }[];
 // The keys of visual mode in DevTools, a push of their own (`devtools.visual_keys`), so a module before visual mode keeps its tree table. Each op moves the end of the selection or copies it.
 // The module copies on its own, so no text ever comes back. Escape ends the mode in the module, as it ends the hints, since a one-character key cannot name it.
 export const DEVTOOLS_VISUAL_OPS = ["char.back", "char.forward", "line.down", "line.up", "word.forward", "word.back", "line.start", "line.end", "copy"] as const;
@@ -569,16 +567,16 @@ export const MAX_WHICH_KEY_LABEL_CHARS = 60;
 export const MAX_WHICH_KEY_SKIP = 64;
 export const MAX_WHICH_KEY_DELAY_MS = 60_000;
 export const WHICH_KEY_BORDERS = ["square", "round", "chamfer"] as const satisfies readonly WhichKeyBorder[];
-// `bar` says the module built its status bar. `devtools_hints` says it runs hints in DevTools, so it may get the `hints.start` row. `devtools_visual` says it runs visual mode there, so it may get the `visual.start` row and the visual table. `bar_message` says the bar draws the `toast` of a tab, so a module without it keeps the desktop notice. `devtools_search` says it runs the Inspector search keys, so it may get the `search.` rows. `devtools_tools` says it runs the tool and tab keys there, so it may get the `tool.prefix`, `tab.next` and `tab.prev` rows. `page_hints` says it runs hints on Firefox's own pages. `firefox_pages` says it answers `firefox_page.open`. `pane_moves` says it answers `pane.move`. The `pane_focus_down` bit says `pane.focus_direction` takes `down`. `which_key_root` says it shows the which-key root list. `b` is the bit set of HELLO_FEATURE_BITS that the module runs, `f` lists the frozen codes of HELLO_FEATURES among them, and `has_hello_feature` is the one reader of both.
-export type ModuleHello = { v: number; module_version: string; bar?: true; bar_message?: true; devtools_hints?: true; devtools_visual?: true; devtools_search?: true; devtools_tools?: true; page_hints?: true; firefox_pages?: true; pane_moves?: true; which_key_root?: true; mode_keys?: true; f?: string; b?: string; k?: number; m?: number; r?: number; p?: number; level?: number };
-// Each feature after the flags above says itself in the hello as one bit of `b`, not as a flag of its own: an extension from before the cap went to 1024 bytes refuses a hello over 320 bytes, and the flags already fill most of that.
+// `bar` says the module built its status bar. `devtools_hints` says it runs hints in DevTools, so it may get the `hints.start` row. `devtools_visual` says it runs visual mode there, so it may get the `visual.start` row and the visual table. `bar_message` says the bar draws the `toast` of a tab, so a module without it keeps the desktop notice. `devtools_search` says it runs the Inspector search keys, so it may get the `search.` rows. `devtools_tools` says it runs the tool and tab keys there, so it may get the `tool.prefix`, `tab.next` and `tab.prev` rows. `page_hints` says it runs hints on Firefox's own pages. `firefox_pages` says it answers `firefox_page.open`. `pane_moves` says it answers `pane.move`. The `pane_focus_down` bit says `pane.focus_direction` takes `down`. `which_key_root` says it shows the which-key root list. `b` is the bit set of HELLO_FEATURE_BITS that the module runs, and `f` lists the frozen codes of HELLO_FEATURES among them.
+export type ModuleHello = { v: number; module_version: string; bar?: true; bar_message?: true; devtools_hints?: true; devtools_visual?: true; devtools_search?: true; devtools_tools?: true; page_hints?: true; firefox_pages?: true; pane_moves?: true; which_key_root?: true; mode_keys?: true; f?: string; b?: string; k?: number; m?: number; r?: number; p?: number; level?: number; off?: ModulePart[] };
+// The flags above, the bits of `b`, the codes of `f` and the numbers `k`, `m`, `r` and `p` serve an extension from before the level. This one reads only `level` and `off`, through `has_hello_feature`.
 // `k`: the most key rows that the module reads in its caret tables (`caret_keys`: caret, visual and visual_line), a whole number. It is no limit for the other tables. A hello without it, or with a value that is not a whole number of at least 1, says MAX_KEY_ROWS. A larger value reads as MAX_HELLO_KEY_ROWS, the most the extension ever sends, so the privileged side cannot raise a table cap past the extension's own.
 // `m`: the most names that the module reads in `which_key.keymap_modes`, a whole number, as `k` is. Without it LEGACY_MAX_WHICH_KEY_KEYMAP_MODES, and at most MAX_WHICH_KEY_KEYMAP_MODES.
 // `r`: the most rows that the module reads in `which_key.root`, a whole number, as `k` is. Without it MAX_WHICH_KEY_ROWS, and at most MAX_WHICH_KEY_ROOT_ROWS.
-// `level`: the module level, a whole number. A hello without it says 0. The range table holds MAX_TAB_RANGE_ROWS rows from TAB_RANGE_ROWS_LEVEL on, else MAX_KEY_ROWS, because an older module empties a longer table.
-// `p`: the pane level, a whole number. A module that takes `window_keys` says 1, one that takes them inside DevTools too says 2, and a hello without it, or with a value that is not a whole number of at least 1, says 0. Only the key lists and the macro recorder read it, so they say what the chord does with this module. A larger value reads as MAX_PANE_LEVEL.
+// `level`: the module level, a whole number. A hello without it, or with a value that is not a whole number of at least 1, says 0. `off`: the parts of MODULE_FEATURES that do not run. A name this version does not know is dropped, and a value that is not a list reads as empty.
+// `p`: the pane level, a whole number. A module that takes `window_keys` says 1, one that takes them inside DevTools too says 2, and a hello without it, or with a value that is not a whole number of at least 1, says 0. A larger value reads as MAX_PANE_LEVEL.
 // `b` is lowercase hex, most significant digit first, and bit n is worth 2^n, so "29" holds bits 0, 3 and 5. The module writes no leading zero digit.
-// Adding a feature: append a name with the next free index to HELLO_FEATURE_BITS here and in the core's copy in desertfox-browser.js, describe it below, and read it with `has_hello_feature(hello, name)`. It gets no code in HELLO_FEATURES. An index is never moved or reused: a feature that goes away moves its index to RETIRED_HELLO_FEATURE_BITS, so a hello from an older module never reads as a newer feature.
+// The bit list is closed. A new feature is a row of MODULE_FEATURES in browser_module_levels.ts, read with `has_hello_feature`.
 // `hint_mode_keys`: the chrome and page sessions send each key as a token and the targets' texts (`chrome_hints.texts`).
 // `hint_filters`: a page session takes the `buttons`, `every`, `prose`, `inputs`, `scrollable`, `headings` and `swipeable` filters and the `focus` action.
 // `hint_states`: a page session takes the `hover`, `double_click` and `download` actions. The last two always wait for the user's Enter.
@@ -611,32 +609,25 @@ export type ModuleHello = { v: number; module_version: string; bar?: true; bar_m
 // `macro_replay`: the module answers `macro.replay_step`, so a macro replayed on a locked page runs its native steps (the scrolls, the marks, the page keys) there. Without it such a step stops the replay with "needs a page DesertFox runs on".
 // `hint_reload`: a chrome hint session or a page session reads its targets again, on `chrome_hints.reload` or on its own after a rapid pick, and sends them with their `read` number on `chrome_hints.targets` and `chrome_hints.texts`. A draw then names its read (`read`, 0 when left out), a key names the read that shows (a DevTools session that reads again on `devtools_hints.reload` names read 0 too, since a module can have this bit without that kind), and `reload: 1` on a draw puts "r: reload" in the key line.
 export const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, media_which_key: 22, media_info: 23, item_keys_2: 24, popup_keymap: 25, item_ranges: 26, macro_replay: 27, macro_replay_stop: 28, macro_mode_keys: 29, hint_reload: 30, strip_tab_keys: 31 } as const;
-export type HelloFeature = keyof typeof HELLO_FEATURE_BITS;
 export const RETIRED_HELLO_FEATURE_BITS: readonly number[] = [];
-// 8 digits hold 32 bits, the most that a hello with every flag and the real module version carries under the 320 byte cap of an extension from before the cap went to 1024. With `k`, `m`, `r`, `p` and the longest version of 32 characters the worst case is 345 bytes, which fits the 1024 cap but not the legacy one. A longer `b` is dropped alone, so the rest of the hello still counts. Every bit is taken. A 33rd feature needs a new field, not a longer `b`.
+// 8 digits hold 32 bits, and every bit is taken. With `k`, `m`, `r`, `p`, the level, every part in `off` and a 32 character version the worst case is 501 bytes, under the 1024 byte cap. A longer `b` is dropped alone, so the rest of the hello still counts.
 export const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
 // The codes that the hello's `f` carried before `b`, frozen: an extension from before `b` reads only `f`, so the module keeps writing these codes beside the bits, and no feature joins this list.
 export const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" } as const satisfies Partial<Record<HelloFeature, string>>;
 export const MAX_HELLO_FEATURE_CHARS = 64;
 const KNOWN_FEATURES: readonly string[] = Object.values(HELLO_FEATURES);
 
-function has_feature_bit(bits: string, index: number): boolean {
-  const digit = bits[bits.length - 1 - (index >> 2)];
-  return digit !== undefined && (parseInt(digit, 16) & (1 << (index & 3))) !== 0;
-}
-
-// Whether the hello says this feature: its bit in `b`, or its frozen code in `f` for a module from before `b`. Whole codes only: "hv" and "vx" never match "v".
-export function has_hello_feature(hello: Pick<ModuleHello, "f" | "b"> | undefined, feature: HelloFeature): boolean {
-  if (typeof hello?.b === "string" && has_feature_bit(hello.b, HELLO_FEATURE_BITS[feature])) return true;
-  const code: string | undefined = (HELLO_FEATURES as Partial<Record<HelloFeature, string>>)[feature];
-  return code !== undefined && typeof hello?.f === "string" && hello.f.split(" ").includes(code);
+// Whether the hello says this feature: its level is at least the feature's minimum in MODULE_FEATURES, and the feature's part is not in `off`. A hello with no level says no feature.
+export function has_hello_feature(hello: Pick<ModuleHello, "level" | "off"> | undefined, feature: HelloFeature): boolean {
+  for (const [part, row] of Object.entries(MODULE_FEATURES) as [ModulePart, Record<string, number>][]) if (Object.hasOwn(row, feature)) return (hello?.level ?? 0) >= row[feature]! && !(hello?.off ?? []).includes(part);
+  return false;
 }
 
 // Whether the module follows the Space toggle of a page hint session: `rapid_toggle` stands on `hint_links`, so a module with only one of them gets none.
-export const module_toggles_rapid = (hello: Pick<ModuleHello, "f" | "b"> | undefined): boolean => has_hello_feature(hello, "hint_links") && has_hello_feature(hello, "rapid_toggle");
+export const module_toggles_rapid = (hello: Pick<ModuleHello, "level" | "off"> | undefined): boolean => has_hello_feature(hello, "hint_links") && has_hello_feature(hello, "rapid_toggle");
 
 // Whether the module takes the caret and visual picks of `;v` and `;V`: the actions start its own modes, so it needs both features.
-export const module_runs_visual_hints = (hello: Pick<ModuleHello, "f" | "b"> | undefined): boolean => has_hello_feature(hello, "visual_hints") && has_hello_feature(hello, "visual_mode");
+export const module_runs_visual_hints = (hello: Pick<ModuleHello, "level" | "off"> | undefined): boolean => has_hello_feature(hello, "visual_hints") && has_hello_feature(hello, "visual_mode");
 
 // The known codes of a hello's `f`, joined by one space, or undefined. A value that is not codes of one or two lowercase letters is dropped whole, and a code this version does not know is skipped, so a newer module can add codes.
 function hello_features_of(value: unknown): string | undefined {
@@ -655,22 +646,19 @@ const MAX_HELLO_LEVEL = 1000;
 const hello_number_of = (value: unknown, max: number): number | undefined => (typeof value === "number" && Number.isInteger(value) && value >= 1 ? Math.min(value, max) : undefined);
 
 // The key rows per caret table that the module's hello says it reads.
-export const module_key_rows = (hello: Pick<ModuleHello, "k"> | undefined): number => hello?.k ?? MAX_KEY_ROWS;
+export const module_key_rows = (hello: Pick<ModuleHello, "level" | "off"> | undefined): number => (has_hello_feature(hello, "caret_keys") ? MAX_HELLO_KEY_ROWS : MAX_KEY_ROWS);
 
 // How much of the which-key table the module's hello says it reads.
 export type WhichKeyLimits = { modes: number; root_rows: number };
-export const module_which_key_limits = (hello: Pick<ModuleHello, "m" | "r"> | undefined): WhichKeyLimits => ({ modes: hello?.m ?? LEGACY_MAX_WHICH_KEY_KEYMAP_MODES, root_rows: hello?.r ?? MAX_WHICH_KEY_ROWS });
+export const module_which_key_limits = (hello: Pick<ModuleHello, "level" | "off"> | undefined): WhichKeyLimits => (has_hello_feature(hello, "which_key_root") ? { modes: MAX_WHICH_KEY_KEYMAP_MODES, root_rows: MAX_WHICH_KEY_ROOT_ROWS } : { modes: LEGACY_MAX_WHICH_KEY_KEYMAP_MODES, root_rows: MAX_WHICH_KEY_ROWS });
 
-// The range table rows that the module's level reads.
-export const module_tab_range_rows = (hello: Pick<ModuleHello, "level"> | undefined): number => ((hello?.level ?? 0) >= TAB_RANGE_ROWS_LEVEL ? MAX_TAB_RANGE_ROWS : MAX_KEY_ROWS);
+// The range table rows that the module's hello says it reads.
+export const module_tab_range_rows = (hello: Pick<ModuleHello, "level" | "off"> | undefined): number => (has_hello_feature(hello, "strip_range_rows") ? MAX_TAB_RANGE_ROWS : MAX_KEY_ROWS);
 
 export const MAX_PANE_LEVEL = 9;
 
 // Whether the module takes the state's `window_keys`.
-export const module_takes_window_keys = (hello: Pick<ModuleHello, "p"> | undefined): boolean => (hello?.p ?? 0) >= 1;
-
-// Whether it also takes them in a DevTools window and moves between the panes inside DevTools.
-const module_moves_in_devtools = (hello: Pick<ModuleHello, "p">): boolean => (hello.p ?? 0) >= 2;
+export const module_takes_window_keys = (hello: Pick<ModuleHello, "level" | "off"> | undefined): boolean => has_hello_feature(hello, "pane_moves");
 
 // What the module takes for a tab id the state does not list.
 export const ABSENT_TAB: TabState = { mode: "normal", live: false };
@@ -1233,6 +1221,9 @@ export function surfaces_of(value: unknown): Record<string, SurfaceState> | unde
   return Object.keys(surfaces).length > 0 ? surfaces : undefined;
 }
 
+// The known part names of a hello's `off`, each once. A value that is not a list reads as empty, so a newer module can add parts.
+const hello_parts_of = (value: unknown): ModulePart[] => (Array.isArray(value) ? (Object.keys(MODULE_FEATURES) as ModulePart[]).filter((part) => value.includes(part)) : []);
+
 // What the module writes. The value comes from chrome code, so the extension treats it as foreign input: a size cap first, then the fields it reads. An older or newer module may send more fields, which are ignored.
 export function validate_module_hello(value: unknown): Checked<ModuleHello> {
   if (!is_record(value)) return bad("hello must be a table");
@@ -1253,26 +1244,27 @@ export function validate_module_hello(value: unknown): Checked<ModuleHello> {
   const which_key_root_rows = hello_number_of(value.r, MAX_WHICH_KEY_ROOT_ROWS);
   const pane_level = hello_number_of(value.p, MAX_PANE_LEVEL);
   const level = hello_number_of(value.level, MAX_HELLO_LEVEL);
-  return { ok: true, value: { v: value.v, module_version: version, ...(value.bar === true && { bar: true as const }), ...(value.bar_message === true && { bar_message: true as const }), ...(value.devtools_hints === true && { devtools_hints: true as const }), ...(value.devtools_visual === true && { devtools_visual: true as const }), ...(value.devtools_search === true && { devtools_search: true as const }), ...(value.devtools_tools === true && { devtools_tools: true as const }), ...(value.page_hints === true && { page_hints: true as const }), ...(value.firefox_pages === true && { firefox_pages: true as const }), ...(value.pane_moves === true && { pane_moves: true as const }), ...(value.which_key_root === true && { which_key_root: true as const }), ...(value.mode_keys === true && { mode_keys: true as const }), ...(features && { f: features }), ...(feature_bits && { b: feature_bits }), ...(key_rows !== undefined && { k: key_rows }), ...(which_key_modes !== undefined && { m: which_key_modes }), ...(which_key_root_rows !== undefined && { r: which_key_root_rows }), ...(pane_level !== undefined && { p: pane_level }), ...(level !== undefined && { level }) } };
+  const off = hello_parts_of(value.off);
+  return { ok: true, value: { v: value.v, module_version: version, ...(value.bar === true && { bar: true as const }), ...(value.bar_message === true && { bar_message: true as const }), ...(value.devtools_hints === true && { devtools_hints: true as const }), ...(value.devtools_visual === true && { devtools_visual: true as const }), ...(value.devtools_search === true && { devtools_search: true as const }), ...(value.devtools_tools === true && { devtools_tools: true as const }), ...(value.page_hints === true && { page_hints: true as const }), ...(value.firefox_pages === true && { firefox_pages: true as const }), ...(value.pane_moves === true && { pane_moves: true as const }), ...(value.which_key_root === true && { which_key_root: true as const }), ...(value.mode_keys === true && { mode_keys: true as const }), ...(features && { f: features }), ...(feature_bits && { b: feature_bits }), ...(key_rows !== undefined && { k: key_rows }), ...(which_key_modes !== undefined && { m: which_key_modes }), ...(which_key_root_rows !== undefined && { r: which_key_root_rows }), ...(pane_level !== undefined && { p: pane_level }), ...(level !== undefined && { level }), ...(off.length > 0 && { off }) } };
 }
 
 // What the settings page shows. `waiting`: no valid hello yet.
-// `level` is the hello's module level, when it says one.
+// `level` is the hello's module level, when it says one, and `off` the parts that do not run.
 // `takes_window_keys` says the module takes the keymap's `window` table, for the lists that show keys, and `moves_in_devtools` that it does so inside DevTools too.
-export type ModuleStatus = { result: "waiting" } | { result: "matched" | "mismatch"; module_version: string; module_v: number; level?: number; takes_window_keys?: true; moves_in_devtools?: true; style_outdated?: true } | { result: "invalid"; problem: string };
+export type ModuleStatus = { result: "waiting" } | { result: "matched" | "mismatch"; module_version: string; module_v: number; level?: number; off?: ModulePart[]; takes_window_keys?: true; moves_in_devtools?: true } | { result: "invalid"; problem: string };
 
 export const takes_window_keys = (status: ModuleStatus | undefined): boolean => status?.result === "matched" && status.takes_window_keys === true;
 export const moves_in_devtools = (status: ModuleStatus | undefined): boolean => status?.result === "matched" && status.moves_in_devtools === true;
 
-// Whether the module draws the which-key look from the packaged ui_styles files. A hello without a level says 0.
-export const module_reads_ui_style = (hello: Pick<ModuleHello, "level"> | undefined): boolean => (hello?.level ?? 0) >= UI_STYLE_MODULE_LEVEL;
+// Whether the module draws the which-key look from the packaged ui_styles files.
+export const module_reads_ui_style = (hello: Pick<ModuleHello, "level" | "off"> | undefined): boolean => has_hello_feature(hello, "which_key_ui_style");
 
 export function status_of_hello(hello: unknown): ModuleStatus {
   if (hello === undefined) return { result: "waiting" };
   const checked = validate_module_hello(hello);
   if (!checked.ok) return { result: "invalid", problem: checked.problem };
   const matched = checked.value.v === BROWSER_MODULE_PROTOCOL_VERSION;
-  return { result: matched ? "matched" : "mismatch", module_version: checked.value.module_version, module_v: checked.value.v, ...(checked.value.level !== undefined && { level: checked.value.level }), ...(matched && module_takes_window_keys(checked.value) && { takes_window_keys: true as const }), ...(matched && module_moves_in_devtools(checked.value) && { moves_in_devtools: true as const }), ...(matched && !module_reads_ui_style(checked.value) && { style_outdated: true as const }) };
+  return { result: matched ? "matched" : "mismatch", module_version: checked.value.module_version, module_v: checked.value.v, ...(checked.value.level !== undefined && { level: checked.value.level }), ...(checked.value.off && { off: checked.value.off }), ...(matched && module_takes_window_keys(checked.value) && { takes_window_keys: true as const, moves_in_devtools: true as const }) };
 }
 
 // The two-way messages for later pieces. Either side may start a call. Each side owns one key and is its only writer: chrome writes the from-module list, the extension writes the from-extension list. A list holds at most MAX_MESSAGES messages and `message_list_bytes` of its kinds, newest last, and its writer rewrites it whole. A reader ignores a message it has already seen (by id) and any field it does not know, so a rewrite is safe and an older reader still parses a newer message.

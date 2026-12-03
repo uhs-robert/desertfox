@@ -5,6 +5,7 @@ import type { Ask, PageRequests } from "../shared/messages/map.ts";
 import type { SettingTag } from "../shared/setting_list.ts";
 import { BROWSER_MODULE_PROTOCOL_VERSION } from "../shared/browser_module_protocol.ts";
 import type { ModuleStatus } from "../shared/browser_module_protocol.ts";
+import { NEEDED_MODULE_LEVEL } from "../shared/browser_module_levels.ts";
 import { SETTING_DOCS, SETTING_HELP } from "../shared/settings_docs.ts";
 import { FILE_WRITTEN_SETTINGS, is_setting_name, SETTING_SPECS } from "../shared/settings_schema.ts";
 
@@ -25,12 +26,20 @@ export function group_of(name: string): string {
   return (GROUPS.find((group) => group.prefixes.some((prefix) => name.startsWith(prefix))) ?? GROUPS.at(-1)!).title;
 }
 
+// `statusbar` is in `off` whenever the bar is turned off, so it is no fault to report.
+function matched_module_text(level: number, parts_off: string[]): string {
+  const parts = parts_off.join(", ");
+  if (level >= NEEDED_MODULE_LEVEL) return parts_off.length === 0 ? `The module (level ${level}) is connected.` : `The module (level ${level}) is connected. These parts do not run: ${parts}. Restart Firefox. If they stay off, run :browser_module.update and restart again.`;
+  const level_line = level === 0 ? "The module is connected, but it states no level, so most of its features stay off. Run :browser_module.update, then restart Firefox." : `The module (level ${level}) is connected, but DesertFox needs level ${NEEDED_MODULE_LEVEL} for some features. Run :browser_module.update, then restart Firefox.`;
+  return parts_off.length === 0 ? level_line : `${level_line} These parts do not run: ${parts}.`;
+}
+
 // The line under the browser module row: what became of the module's hello. Nothing before the setting is on.
 export function module_status_text(status: ModuleStatus | undefined): string {
   if (status === undefined) return "";
   switch (status.result) {
     case "waiting": return "No module is connected. Run :browser_module.install. If you installed it, restart Firefox and check desertfox.browser_module.enabled in about:config.";
-    case "matched": return `The module (version ${status.module_version}) is connected.${status.style_outdated ? " Its which-key panel cannot take the ui_style setting yet. Run :browser_module.update, then restart Firefox." : ""}`;
+    case "matched": return matched_module_text(status.level ?? 0, (status.off ?? []).filter((part) => part !== "statusbar"));
     case "mismatch": return `The module speaks version ${status.module_v} of the channel, DesertFox speaks version ${BROWSER_MODULE_PROTOCOL_VERSION}. The module stays idle. ${status.module_v < BROWSER_MODULE_PROTOCOL_VERSION ? "Run :browser_module.update, then restart Firefox." : "Update DesertFox."}`;
     case "invalid": return `DesertFox ignored the module's hello: ${status.problem}.`;
   }

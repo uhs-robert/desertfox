@@ -137,4 +137,4 @@ Work from the lightest step to the heaviest. Stop at the first one that fixes th
 - The loader does not check who owns the module files. Install them with the command of `:browser_module.install` or with `install.sh`. Both set root as the owner.
 - If the status bar fails to draw, every bar stays off until you restart Firefox.
 - Panes are verified only on Firefox 161.
-- An older module with a newer DesertFox shows a toast that asks you to run the install script again.
+- With an older module, the features that it lacks stay off. DesertFox shows one notice for each new level it needs, and the settings page says the same.

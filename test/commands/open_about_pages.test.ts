@@ -5,12 +5,13 @@ import { attach_browser_module, browser_module_call } from "../../src/background
 import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY } from "../../src/shared/browser_module_protocol.ts";
 import type { ModuleArgs } from "../../src/shared/browser_module_protocol.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
+import { hello_with } from "../support/module_hello.ts";
 
 // A matched module whose hello says firefox_pages, answering every request ok through the real call machinery.
 const requests: { kind: string; args: ModuleArgs }[] = [];
 const opened: string[] = [];
 const session_values: Record<string, unknown> = {
-  [BROWSER_MODULE_HELLO_STORAGE_KEY]: { v: 1, module_version: "1.0.0", firefox_pages: true },
+  [BROWSER_MODULE_HELLO_STORAGE_KEY]: hello_with("firefox-pages"),
   [BROWSER_MODULE_STATUS_STORAGE_KEY]: { result: "matched", module_version: "1.0.0", module_v: 1 },
 };
 const empty = async () => ({});

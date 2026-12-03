@@ -550,16 +550,16 @@ export async function run_cases(context) {
     await expect_no_layer("after the pick in the window");
   });
 
-  await run_case("with no devtools rows, a module whose hello does not say devtools_hints gets no hint key, so f stays DevTools' and the tree keys stay", async () => {
+  await run_case("with no devtools rows, a module whose hello lists the devtools part as off gets no hint key, so f stays DevTools' and the tree keys stay", async () => {
     await home("bm_dt_hints_flag");
     const HELLO_KEY = "desertfox_browser_module_hello";
     const own_hello = await session_value(HELLO_KEY);
-    expect(own_hello?.devtools_hints === true, `the module's hello lacks devtools_hints: ${JSON.stringify(own_hello)}`);
+    expect(own_hello?.off === undefined, `the module's hello lists parts as off: ${JSON.stringify(own_hello)}`);
     const last_table = async () => ((await session_value("desertfox_browser_module_from_extension")) ?? []).filter((message) => message.kind === "devtools.keys").at(-1)?.args.keys.map(({ key }) => key).join("");
     // Teardowns run at the piece's end, and the cases after this one need the hint key back.
     try {
-      await set_session_value(HELLO_KEY, Object.fromEntries(Object.entries(own_hello).filter(([name]) => name !== "devtools_hints")));
-      await poll_until("the extension to push the table without the hint key", async () => (await last_table()) === "jkhlv/nNgJK:", { timeout_ms: 5000 });
+      await set_session_value(HELLO_KEY, { ...own_hello, off: ["devtools"] });
+      await poll_until("the extension to push the table of the tree keys alone", async () => (await last_table()) === "jkhl", { timeout_ms: 5000 });
       await open_tab(TREE_PAGE);
       await show_tool("inspector");
       await markup_on_section();
