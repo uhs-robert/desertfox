@@ -8,12 +8,16 @@ This page is the user guide: install, uninstall, what it unlocks, its settings a
 
 - Linux and a Firefox install folder that root can write to. The default is `/usr/lib/firefox`. Set `DESERTFOX_FIREFOX_DIR` to use another folder (see Install).
 - DesertFox 1.0.3, or a beta after 1.0.2.88.
-- A loader, which is the part that makes Firefox run the module files. If Firefox has none, `install.sh` adds one. See "What the script sets up" below.
+- A loader, which is the part that makes Firefox run the module files. If Firefox has none, the install script adds one. See "What the script sets up" below.
 - The Firefox install folder, `defaults/pref` and `chrome.d` must be real folders, owned by root and not writable by group or others. The script refuses any other folder, and the loader that `install.sh` adds runs nothing from a `chrome.d` that anyone else can write. Check that for any other loader.
 
 ## Install
 
-From a checkout of the repository, run:
+Run `:browser_module.install`. The page shows one command. Copy it and run it in a terminal. `sudo` asks for your password. The command downloads the module of your DesertFox version from GitHub. Root stores the download in a private folder and compares its hash with the hash in the signed add-on. If they differ, nothing from it runs.
+
+The page also says where to put an option such as `--no-loader`, and where to name another Firefox folder.
+
+From a checkout of the repository, run this instead:
 
 ```
 sudo browser_module/install.sh
@@ -25,7 +29,9 @@ For another folder, name the variable after `sudo`, because `sudo` can drop the 
 sudo DESERTFOX_FIREFOX_DIR=/path/to/firefox browser_module/install.sh
 ```
 
-Run it again, and restart Firefox, after every pull that changes `browser_module/`. The script copies each `desertfox-*.js` file into `chrome.d` and removes installed ones that the checkout no longer has.
+The script copies each `desertfox-*.js` file into `chrome.d` and removes installed ones that the new version no longer has.
+
+To update, run `:browser_module.update`, run the command it shows and restart Firefox at once. Until the restart, new windows can mix old and new module files. From a checkout, run the script again after every pull that changes `browser_module/`.
 
 Then turn on both switches and restart Firefox:
 
@@ -42,9 +48,9 @@ The script copies the module files into `chrome.d` in the Firefox install folder
 
 This affects every user of the machine. The Firefox install folder is shared, so the loader runs those files for every user and every profile. The module stays off until both switches above are on in a profile. Any other script in `chrome.d` has no switch and runs in every window.
 
-To copy the module files and nothing else, run `sudo browser_module/install.sh --no-loader`. Then you own the loader. `chrome.d` must exist already and a loader of yours must run it, or the module never starts.
+To copy the module files and nothing else, use the option `--no-loader`. Then you own the loader. `chrome.d` must exist already and a loader of yours must run it, or the module never starts.
 
-A Firefox update that replaces the install folder drops the loader and the module. Run the script again. It refuses a read-only install folder, such as a Snap install.
+A Firefox update that replaces the install folder drops the loader and the module. Run the command of `:browser_module.install` again. It refuses a read-only install folder, such as a Snap install.
 
 ### When the script stops
 
@@ -55,6 +61,8 @@ The script checks everything before it writes. When a check fails, it changes no
 - A pref file it cannot read for certain, or a folder that is a link, not owned by root or writable by others. Fix the folder or the file the message names.
 
 ## Uninstall
+
+Run the command of `:browser_module.install` with the option `--uninstall`, as the page says. From a checkout, run:
 
 ```
 sudo browser_module/install.sh --uninstall
@@ -70,8 +78,8 @@ On a locked page (an `about:` page, the PDF viewer, Reader View, `view-source:`,
 - Page keys on locked pages: insert mode, pass-next, ignore, registers and paste, marks and the jump list, page search, macros, the which-key panel, the command line in a panel, headings with `sh`, and copying the page address, links and text (`yL`, `yl`, `;yt`, `;yh`, `;yc`). Site rules can name an `about:` page, for example `about:config`.
 - Hints on locked pages, and `;c`, which labels the controls of Firefox itself: toolbars, tabs, menus, permission prompts, the downloads panel, dialogs, the Library, Page Info, address bar results and sidebar rows. A hint that grants something only marks the control, and you type Enter yourself.
 - Page code in the PDF viewer, Reader View (also `gr`), `view-source:`, the JSON viewer and `blob:` pages, with `browser_module_pages`. Hints, caret and visual mode and item mode work there. In the PDF viewer, DesertFox keys override the viewer's own keys, such as `j` and `k`. `<S-Escape>` turns on ignore mode for the tab, and the viewer gets its own keys back.
-- Zoom in the PDF viewer: `zi`, `zo`, `zm`, `zr` and `z=`. The viewer zooms in its own steps, and `z=` returns to its automatic fit. `zI`, `zO` and a given level are refused there. Run `install.sh` again after an update, or the zoom keys show a notice.
-- Page code on the tab page, sidebar panel and toolbar popup of another add-on, with `browser_module_addons`. On a tab page, hints, scrolling, caret mode, find and the command line work as on a web page, a password manager's page included. A sidebar panel has keys of its own: scrolling, hints, caret and visual mode, copying from the panel, fields, links and headings, insert and ignore mode, find (`/`, `?`, `*`, `#`, `n` and `N`), and the keys that focus a pane. Which-key (`,?`) lists these alone, over the page, and a key that you rebind to one of their commands works. In caret and visual mode a panel shows no list of keys. The status bar shows the panel's mode while the panel has the focus. The panel itself draws no list of keys and no mode. Escape with nothing to end leaves the panel for the page. A key of any other background command acts on the selected tab, as from Firefox's own sidebar, and shows its notice there. So `J`, `gt` and `dd` act on tabs and keep the focus in the panel, and `yy` copies the address of the tab, which it keeps as on that tab. The bare `:`, `/` and `?` open DesertFox's line over the page, not in the panel. `:` acts on the selected tab, and `/` and `?` search the panel. Keys typed before the line has the focus do nothing. Every other key does nothing in a panel: each key that asks for a value (`o`, `T`, `tga`) and each key that opens the line with text in it (`;u`, `A`, `sh`, `tM`), `.`, macros, marks, the jump list keys (`<C-o>`, `<C-i>`, `[j`, `]j`), screenshots, media keys, item mode, grabs, frames, snippets, the external editor, `;c`, `]]` and `[[`, and a key of yours that mixes a panel's command with one of the tab. Keys typed after one of these, such as an address after `o`, run as keys. While a macro records, a key in a panel runs and is left out of the macro. A toolbar popup has a smaller set of keys of its own: the panel's set, less `:`, the keys that focus a pane, and the hint picks into a background tab (`F` and `;B`). So a popup takes scrolling, hints, caret and visual mode, copying from the popup, fields, links and headings, insert and ignore mode, and find (`/`, `?`, `*`, `#`, `n` and `N`). Which-key (`,?`) lists exactly these keys over the page, and no key that does nothing in a popup. A key that you rebind to one of their commands works. `/` and `?` open DesertFox's line over the page and search the popup. Every other key does nothing in a popup, with no notice, and the popup's page does not get it: `:`, `F`, `;B`, every key that acts on a tab, each key that asks for a value or opens the line with text in it, and a key of yours that mixes a popup's command with another. The status bar shows the popup's mode while the popup has the focus. The popup draws no list of keys and no mode. In caret and visual mode a popup shows no list of keys. The first Escape ends a mode that Escape ends (insert, caret, visual or hints) and keeps the popup open. Any other Escape closes the popup, also one that comes with a half-typed key, a count, `<C-v>` or a search highlight. An options page inside `about:addons` gets none of this, and neither does a privileged add-on. Run `install.sh` again after an update that brings this.
+- Zoom in the PDF viewer: `zi`, `zo`, `zm`, `zr` and `z=`. The viewer zooms in its own steps, and `z=` returns to its automatic fit. `zI`, `zO` and a given level are refused there. If the module is older than this feature, the zoom keys show a notice.
+- Page code on the tab page, sidebar panel and toolbar popup of another add-on, with `browser_module_addons`. On a tab page, hints, scrolling, caret mode, find and the command line work as on a web page, a password manager's page included. A sidebar panel has keys of its own: scrolling, hints, caret and visual mode, copying from the panel, fields, links and headings, insert and ignore mode, find (`/`, `?`, `*`, `#`, `n` and `N`), and the keys that focus a pane. Which-key (`,?`) lists these alone, over the page, and a key that you rebind to one of their commands works. In caret and visual mode a panel shows no list of keys. The status bar shows the panel's mode while the panel has the focus. The panel itself draws no list of keys and no mode. Escape with nothing to end leaves the panel for the page. A key of any other background command acts on the selected tab, as from Firefox's own sidebar, and shows its notice there. So `J`, `gt` and `dd` act on tabs and keep the focus in the panel, and `yy` copies the address of the tab, which it keeps as on that tab. The bare `:`, `/` and `?` open DesertFox's line over the page, not in the panel. `:` acts on the selected tab, and `/` and `?` search the panel. Keys typed before the line has the focus do nothing. Every other key does nothing in a panel: each key that asks for a value (`o`, `T`, `tga`) and each key that opens the line with text in it (`;u`, `A`, `sh`, `tM`), `.`, macros, marks, the jump list keys (`<C-o>`, `<C-i>`, `[j`, `]j`), screenshots, media keys, item mode, grabs, frames, snippets, the external editor, `;c`, `]]` and `[[`, and a key of yours that mixes a panel's command with one of the tab. Keys typed after one of these, such as an address after `o`, run as keys. While a macro records, a key in a panel runs and is left out of the macro. A toolbar popup has a smaller set of keys of its own: the panel's set, less `:`, the keys that focus a pane, and the hint picks into a background tab (`F` and `;B`). So a popup takes scrolling, hints, caret and visual mode, copying from the popup, fields, links and headings, insert and ignore mode, and find (`/`, `?`, `*`, `#`, `n` and `N`). Which-key (`,?`) lists exactly these keys over the page, and no key that does nothing in a popup. A key that you rebind to one of their commands works. `/` and `?` open DesertFox's line over the page and search the popup. Every other key does nothing in a popup, with no notice, and the popup's page does not get it: `:`, `F`, `;B`, every key that acts on a tab, each key that asks for a value or opens the line with text in it, and a key of yours that mixes a popup's command with another. The status bar shows the popup's mode while the popup has the focus. The popup draws no list of keys and no mode. In caret and visual mode a popup shows no list of keys. The first Escape ends a mode that Escape ends (insert, caret, visual or hints) and keeps the popup open. Any other Escape closes the popup, also one that comes with a half-typed key, a count, `<C-v>` or a search highlight. An options page inside `about:addons` gets none of this, and neither does a privileged add-on. If the module is older than this setting, run `:browser_module.update`.
 - Caret and visual mode, and item mode, on locked `about:` pages and restricted hosts.
 - Sidebar keys: walk rows, counts, hints and which-key for prefixes. In the vertical tab strip, find, select, move, duplicate (`d`), close (`x`), container keys and ranges. On the Customize page of the sidebar, `j`, `k`, `gg` and `G` move between its controls.
 - Workspaces: the module hides the strip label of a tab group whose tabs are all hidden. It also moves the hidden workspaces of a window into another window when you close the window by other means, such as Firefox's own close button.
@@ -111,7 +119,7 @@ Work from the lightest step to the heaviest. Stop at the first one that fixes th
 
    Remove that line once Firefox works again. Firefox applies `user.js` at each start, so the line keeps the module off.
 
-3. Remove the module files. Safe mode does not turn off AutoConfig, so only removing files helps. Run `sudo browser_module/install.sh --uninstall` from the checkout, or delete them by hand. The script also removes the loader when it can (step 4):
+3. Remove the module files. Safe mode does not turn off AutoConfig, so only removing files helps. Run the command of `:browser_module.install` with `--uninstall`, or `sudo browser_module/install.sh --uninstall` from a checkout, or delete them by hand. The script also removes the loader when it can (step 4):
 
    ```
    sudo sh -c 'rm -f /usr/lib/firefox/chrome.d/desertfox-*.js'
@@ -126,7 +134,7 @@ Work from the lightest step to the heaviest. Stop at the first one that fixes th
 - The Browser Toolbox gets no keys. The options page of another add-on inside `about:addons` gets none of DesertFox's page code.
 - Hints run only on a fixed list of `about:` pages. It covers most pages, such as `about:preferences`, `about:addons`, `about:config`, `about:downloads`, `about:memory`, `about:logins` and `about:cache`. A page that is not on the list shows "Hints do not run on this page". Some pages stay off the list. They have buttons that restore a session, delete a profile, restart Firefox or crash a process. Others only show text, such as `about:license`. Others are not reviewed yet, and `about:compat` belongs to an add-on. Pages that a later Firefox adds start off the list too.
 - Where you want arrow keys on a control, an OS-level tool such as `keyd` can turn a held Tab into an arrow-key modifier, for example so that Tab with `h`, `j`, `k` and `l` sends the arrow keys.
-- The loader does not check who owns the module files. Install them with `install.sh`, which sets root as the owner.
+- The loader does not check who owns the module files. Install them with the command of `:browser_module.install` or with `install.sh`. Both set root as the owner.
 - If the status bar fails to draw, every bar stays off until you restart Firefox.
 - Panes are verified only on Firefox 161.
 - An older module with a newer DesertFox shows a toast that asks you to run the install script again.

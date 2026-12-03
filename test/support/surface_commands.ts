@@ -2,6 +2,7 @@
 export const COMMANDS_THAT_WALK: readonly string[] = [
   "bookmark.add", "bookmark.edit_url", "bookmark.move", "bookmark.open", "bookmark.open_folder", "bookmark.remove", "bookmark.rename",
   "browser.close_all", "browser.focus_page", "browser.open_firefox_page",
+  "browser_module.install", "browser_module.update",
   "config.reload",
   "copy.page", "copy.page_links", "copy.tabs",
   "debug.perf", "debug.restart",

@@ -13,7 +13,7 @@ export const ZOOM_MAX = 5;
 // The PDF viewer zooms in its own steps. A change of PDF_LARGE_DELTA, which zm and zr make, is PDF_LARGE_STEPS of them, and any other change is in proportion.
 export const PDF_LARGE_STEPS = 3;
 const PDF_LARGE_DELTA = 0.5;
-export const PDF_NEEDS_MODULE = "This page did not zoom. The PDF viewer needs the browser module, with its install script run again after an update";
+export const PDF_NEEDS_MODULE = "This page did not zoom. The PDF viewer needs the browser module. If you have it, run :browser_module.update, then restart Firefox";
 export const PDF_NO_LEVEL = "This page takes no zoom level. The PDF viewer only zooms in, out and back to its automatic fit";
 
 export type PdfZoom = { step: (typeof ZOOM_STEPS)[number]; times: number };

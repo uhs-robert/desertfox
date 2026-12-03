@@ -46,7 +46,7 @@ test("an older module's refusal of the kind asks for a newer one, and any other 
   assert.equal(!older.error.ok && older.error.problem, "the kind is not on the allow list");
   for (const error of ["the kind is not on the allow list", "no handler for this kind"]) {
     assert.ok(source_of("desertfox-browser.js").includes(`"${error}"`), `the module no longer answers "${error}"`);
-    for (const id of ["sidebar_panel.toggle", "sidebar_panel.close"]) assert.equal((await run_with({ ok: false, error }, id, { panel: "history" })).refusal, "Needs a newer browser module");
+    for (const id of ["sidebar_panel.toggle", "sidebar_panel.close"]) assert.equal((await run_with({ ok: false, error }, id, { panel: "history" })).refusal, "Needs a newer browser module. Run :browser_module.update, then restart Firefox");
   }
   for (const error of ["Needs the browser module", "The open tabs panel is off in Firefox"]) assert.equal((await run_with({ ok: false, error }, "sidebar_panel.toggle", { panel: "open_tabs" })).refusal, error);
 });

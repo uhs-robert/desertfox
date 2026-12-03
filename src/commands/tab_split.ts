@@ -102,7 +102,7 @@ define("pane.resize", {
     const { axis, sign } = RESIZES[args.direction];
     const steps = sign * args.steps;
     return pane_call_or("pane.resize_focused", { axis, steps }, async () => {
-      if (axis === "height") throw new RuntimeRefusal("The browser module is too old to change the height. Rerun its install script.");
+      if (axis === "height") throw new RuntimeRefusal("The browser module is too old to change the height. Run :browser_module.update, then restart Firefox.");
       // The left pane of a split view, and a refusal with no split.
       await pane_call("pane.resize", { steps });
     });
@@ -135,7 +135,7 @@ async function module_focuses_down(): Promise<boolean> {
 // What a module from before `pane.focus_toward` can do instead. It has no up, and the page is what is above its one lower pane, DevTools at the bottom.
 async function focus_toward_in_old_module(direction: (typeof PANE_FOCUS_DIRECTIONS)[number]): Promise<void> {
   if (direction === "up") return pane_call("pane.focus_region", { region: "page" });
-  if (direction === "down" && !(await module_focuses_down())) throw new RuntimeRefusal("The browser module is too old to focus down. Rerun its install script.");
+  if (direction === "down" && !(await module_focuses_down())) throw new RuntimeRefusal("The browser module is too old to focus down. Run :browser_module.update, then restart Firefox.");
   await pane_call("pane.focus_direction", { direction });
 }
 
@@ -161,7 +161,7 @@ define("pane.move", {
   bridge: false,
   runs_in: "background",
   run: async (_ctx, args) => {
-    if (!(await module_moves_panes())) throw new RuntimeRefusal("The browser module is too old to move panes. Rerun its install script.");
+    if (!(await module_moves_panes())) throw new RuntimeRefusal("The browser module is too old to move panes. Run :browser_module.update, then restart Firefox.");
     await pane_call("pane.move", { direction: args.direction });
   },
 });

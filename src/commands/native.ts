@@ -5,18 +5,23 @@ import { FIREFOX_PAGE_NOTICE_STORAGE_KEY } from "../shared/config/storage_keys.t
 import { HELP_PAGE_FILE } from "../shared/page/help_route.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import { define } from "../shared/registry/builtin.ts";
-import { grant_hash, GRANTABLE_PERMISSIONS } from "../shared/permission_grant.ts";
-import type { GrantablePermission } from "../shared/permission_grant.ts";
+import { grant_hash, GRANTABLE_PERMISSIONS, module_hash } from "../shared/permission_grant.ts";
+import type { GrantablePermission, ModulePage } from "../shared/permission_grant.ts";
 import { browser_module_call, read_module_hello } from "../background/browser_module_call.ts";
 import { FIREFOX_PAGE_WHERE } from "../shared/browser_module_protocol.ts";
 import { FIREFOX_PAGES, MODULE_FIREFOX_PAGES } from "../shared/firefox_pages.ts";
 import { FIREFOX_PAGE_OPEN_KIND, make_open_firefox_page_handler } from "./firefox_page.ts";
 import { open_help_url } from "./help_tab.ts";
 
-async function open_grant_panel(ctx: Parameters<typeof open_help_url>[0], permission: GrantablePermission): Promise<void> {
+type HelpContext = Parameters<typeof open_help_url>[0];
+
+async function open_help_panel(ctx: HelpContext, hash: string): Promise<void> {
   const help_page_url = browser.runtime.getURL(HELP_PAGE_FILE);
-  await open_help_url(ctx, help_page_url, help_page_url + grant_hash(permission, Date.now()));
+  await open_help_url(ctx, help_page_url, help_page_url + hash);
 }
+
+const open_grant_panel = (ctx: HelpContext, permission: GrantablePermission): Promise<void> => open_help_panel(ctx, grant_hash(permission, Date.now()));
+const open_module_panel = (ctx: HelpContext, page: ModulePage): Promise<void> => open_help_panel(ctx, module_hash(page, Date.now()));
 
 define("native.install", {
   label: "Install native host",
@@ -45,6 +50,27 @@ define("native.update", {
     }
     await show_toast_on_tab(ctx, "host_update", outcome.updated ? `Native host updated to ${outcome.version}` : `Native host is already at ${outcome.version}`, "success");
   },
+});
+
+// The extension never installs the module: both pages only show a command that the user pastes into a terminal.
+define("browser_module.install", {
+  label: "Install browser module",
+  intent: "Open the page that installs the browser module. The module is an optional part for Linux that runs keys on pages an extension cannot reach. The page shows a command that you paste into a terminal.",
+  bridge: false,
+  advanced: true,
+  runs_in: "background",
+  repeatable: false,
+  run: (ctx) => open_module_panel(ctx, "install"),
+});
+
+define("browser_module.update", {
+  label: "Update browser module",
+  intent: "Open the page that updates the browser module. It shows the state of the module and a command that you paste into a terminal. Restart Firefox after the command.",
+  bridge: false,
+  advanced: true,
+  runs_in: "background",
+  repeatable: false,
+  run: (ctx) => open_module_panel(ctx, "update"),
 });
 
 // Firefox grants an optional permission only from a click on a page of the add-on, so the command opens the panel and the button asks.
