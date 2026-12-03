@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 688 (normal 320, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 18, popup 9, devtools 18, hint 9, cmdline 13, list 17, list_tab 25, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
+bound: 692 (normal 320, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 18, popup 9, devtools 18, hint 9, cmdline 13, list 21, list_tab 25, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -646,6 +646,10 @@ In the vertical tab strip, the container key groups of normal mode (`c` and `C` 
 | `gg` | `list.move first` | First row |
 | `G` | `list.move last` | Last row |
 | `<Space>` | `list.select toggle` | Select or deselect the row |
+| `v` | `list.select range` | Select a range of rows |
+| `V` | `list.select unmark_range` | Deselect a range of rows |
+| `<C-a>` | `list.select all` | Select every row |
+| `<C-r>` | `list.select invert` | Invert the selection |
 | `<Enter>` | `cmdline.submit` | Submit |
 | `<S-Enter>` | `cmdline.submit --tab` | Run and open in a new tab |
 | `i` | `list.leave type` | Back to typing |

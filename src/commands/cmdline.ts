@@ -88,8 +88,22 @@ define("cmdline.help", {
 define("list.select", {
   completion: "hidden",
   label: "Select tabs",
-  intent: "Select or deselect the highlighted tab. Or clear the selection.",
-  params: [{ name: "action", type: "enum", values: ["toggle", "clear"], description: { toggle: "Select or deselect the highlighted tab, then move down.", clear: "Deselect every tab." } }],
+  intent: "Select or deselect tabs: one, a range, all or the inverse.",
+  params: [
+    {
+      name: "action",
+      type: "enum",
+      values: ["toggle", "clear", "range", "unmark_range", "all", "invert"],
+      description: {
+        toggle: "Select or deselect the highlighted tab, then move down.",
+        clear: "Deselect every tab.",
+        range: "Start or end a range that selects as the highlight moves.",
+        unmark_range: "Start or end a range that deselects as the highlight moves.",
+        all: "Select every tab the list shows.",
+        invert: "Flip the selection of every tab the list shows.",
+      },
+    },
+  ],
   bridge: false,
   runs_in: "content",
   repeatable: false,

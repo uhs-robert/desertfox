@@ -157,6 +157,52 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
     }
   });
 
+  await run_case("tab list: v with j marks a range, Space extends it, Escape ends it and keeps the marks, and x closes them", async () => {
+    const ids = await create_tabs(["p9r_one", "p9r_two", "p9r_three", "p9r_four"]);
+    const open_count = () => background(`browser.tabs.query({}).then((tabs) => tabs.filter((tab) => ${JSON.stringify(ids)}.includes(tab.id)).length)`);
+    try {
+      await open_line();
+      await type_in_line("tab p9r_", { until: shows_row("p9r_") });
+      await press_keys("-k", "Tab");
+      await wait_cmdline((line) => line.prompt === "tab: " && line.selected !== null && line.note.startsWith("list: tab"), "list mode on a p9r_ row");
+      await press_keys("v");
+      await wait_cmdline((line) => line.selected_tabs === 1 && line.note.includes("range"), "v to start a range on the row");
+      await press_keys("j");
+      await press_keys("j");
+      await wait_cmdline((line) => line.selected_tabs === 3, "the range to mark three rows");
+      await press_keys("-k", "Escape");
+      await wait_cmdline((line) => line.open && line.prompt === "tab: " && line.selected_tabs === 3 && !line.note.includes("range") && line.note.startsWith("list: tab"), "Escape to end the range and keep the marks");
+      await press_keys("x");
+      await poll_until("x to close the three marked tabs", async () => (await open_count()) === 1);
+    } finally {
+      await background(`browser.tabs.remove(${JSON.stringify(ids)}).catch(() => {})`);
+      await close_list_line().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
+    }
+  });
+
+  await run_case("tab list: Space in a range moves down and extends it, and Ctrl+A then Ctrl+R mark every row and then none without reloading the page", async () => {
+    const ids = await create_tabs(["p9s_one", "p9s_two", "p9s_three"]);
+    try {
+      await open_line();
+      await type_in_line("tab p9s_", { until: shows_row("p9s_") });
+      await press_keys("-k", "Tab");
+      await wait_cmdline((line) => line.prompt === "tab: " && line.selected !== null, "list mode on a p9s_ row");
+      await press_keys("v");
+      await wait_cmdline((line) => line.selected_tabs === 1, "v to mark the row");
+      await press_keys("-k", "space");
+      await wait_cmdline((line) => line.selected_tabs === 2 && line.note.includes("range"), "Space to move down and extend the range");
+      await press_keys("-k", "Escape");
+      await wait_cmdline((line) => !line.note.includes("range"), "Escape to end the range");
+      await press_keys(...CTRL("a"));
+      await wait_cmdline((line) => line.selected_tabs === line.rows, "Ctrl+A to mark every row");
+      await press_keys(...CTRL("r"));
+      await wait_cmdline((line) => line.open && line.prompt === "tab: " && line.selected_tabs === 0, "Ctrl+R to invert to no marks with the line still open");
+    } finally {
+      await background(`browser.tabs.remove(${JSON.stringify(ids)}).catch(() => {})`);
+      await close_list_line().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
+    }
+  });
+
   await run_case("tab list: Tab starts list mode, u unloads the highlighted tab and keeps the list open, and U loads it", async () => {
     const [tab_id] = await create_tabs(["p9u_target"]);
     const discarded = () => background(`browser.tabs.get(${tab_id}).then((tab) => tab.discarded)`);
@@ -320,11 +366,13 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
     const strip = () => background(`browser.tabs.query({ currentWindow: true }).then((tabs) => tabs.filter((tab) => /p9h_/.test(tab.url)).sort((a, b) => a.index - b.index).map((tab) => ({ name: /p9h_(.)/.exec(tab.url)[1], index: tab.index, group_id: tab.groupId, in_container: tab.cookieStoreId === ${JSON.stringify(made.container)} })))`);
     // The selection survives a change of the filter, so each tab is found by its own name and selected alone. Selecting a row previews it in the line, so the line is emptied before the next text.
     const clear_line = async () => {
+      // Ctrl+A marks every row in list mode, so `i` goes back to typing first.
+      if ((await read_cmdline_state()).prompt === "tab: ") await press_keys("i");
       await press_keys(...CTRL("a"));
       await press_keys("-k", "BackSpace");
       await wait_cmdline((line) => line.value === "", "the line to be empty");
     };
-    // The filter is fuzzy and can list another page too, so Tab walks to the row of the named tab. The first Tab starts list mode, and a Backspace in clear_line ends it.
+    // The filter is fuzzy and can list another page too, so Tab walks to the row of the named tab. The first Tab starts list mode, and `i` in clear_line ends it.
     const select_by_name = async (letter) => {
       const named = (line, at) => line.row_texts[at]?.includes(`p9h_${letter}`);
       await type_in_line(`tab p9h_${letter}`, { until: (line) => line.row_texts.some((_, at) => named(line, at)) });

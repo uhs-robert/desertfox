@@ -74,6 +74,8 @@ export function create_session(deps: SessionDeps) {
   let fresh = true;
   // The tabs selected with `list.select`, by id. Filtering does not touch them. A tab that leaves the model drops out.
   const selection = new Set<number>();
+  // A range in progress (`v`, `V`): the tab it started on, the marks it started with and whether it unmarks. Each move rebuilds the selection from `base`, so moving back shrinks the range.
+  let range: { anchor: number; base: number[]; unmark: boolean } | undefined;
   // After a close, the tab the highlight moves to once the closed rows are gone from the list.
   let cursor_after_close: number | undefined;
   // The picker for a verb that asks for a value (the container of `c`, the group of `ga`), open over a tab list. It keeps what the list held, so Esc brings it back, and the tab that was highlighted.
@@ -135,6 +137,28 @@ export function create_session(deps: SessionDeps) {
     if (tab_id !== undefined && base) accepted = { tab_id, base };
   };
 
+  // The tab ids of the rows a mark can land on, in list order. Muted rows (tabs of another window) never take a mark.
+  const markable_ids = (): number[] => rows().flatMap((row) => (row.tab !== undefined && !row.muted ? [row.tab.id] : []));
+
+  // Marks every row from the range's anchor to the highlight. An anchor that left the rows ends the range.
+  const apply_range = () => {
+    if (!range) return;
+    const ids = markable_ids();
+    const from = ids.indexOf(range.anchor);
+    if (from < 0) {
+      range = undefined;
+      return;
+    }
+    const to = ids.indexOf(rows()[highlighted()]?.tab?.id ?? -1);
+    if (to < 0) return;
+    selection.clear();
+    for (const id of range.base) selection.add(id);
+    for (const id of ids.slice(Math.min(from, to), Math.max(from, to) + 1)) {
+      if (range.unmark) selection.delete(id);
+      else selection.add(id);
+    }
+  };
+
   // The line shows the row in place of the span the list was ranked for.
   const preview = (index: number) => {
     const row = completion?.rows[index];
@@ -145,6 +169,7 @@ export function create_session(deps: SessionDeps) {
     selected = index;
     replace_text(base.text.slice(0, completion.start) + row.insert + base.text.slice(completion.end));
     caret = completion.start + row.insert.length;
+    apply_range();
   };
 
   // The accepted tab's row, found again by id in the list ranked for the text before the accept. Its new number goes into the line, or the typed text returns when the tab is gone.
@@ -348,6 +373,7 @@ export function create_session(deps: SessionDeps) {
 
   // Mute, pin and the other verbs run on the selected tabs, else the highlighted one, and a verb that asks for a value opens its picker first.
   const act_on_rows = (args: Record<string, unknown> | undefined, prompt_param: string | undefined): Effect => {
+    range = undefined;
     const tabs = acted_tabs();
     if (tabs.length === 0) {
       message = "select a tab row first";
@@ -374,11 +400,14 @@ export function create_session(deps: SessionDeps) {
 
   const leave_list = () => {
     list_mode = false;
+    range = undefined;
     caret = text.length;
   };
 
   // Selects or deselects the highlighted tab row, then moves down so a run of keys selects a run of rows.
   const toggle_selected = (): Effect => {
+    // In a range Space is `j`: the move extends the range.
+    if (range) return step_selection("next");
     const id = rows()[highlighted()]?.tab?.id;
     if (id === undefined) {
       message = "select a tab row first";
@@ -386,6 +415,28 @@ export function create_session(deps: SessionDeps) {
     }
     if (!selection.delete(id)) selection.add(id);
     return step_selection("next");
+  };
+
+  // `v` and `V` start a range at the highlighted tab, or end the one that is on. `all` and `invert` act on the markable rows of the ranking and end any range.
+  const mark_rows = (action: unknown): Effect => {
+    if (action === "range" || action === "unmark_range") {
+      if (range) range = undefined;
+      else {
+        const anchor = rows()[highlighted()]?.tab?.id;
+        if (anchor === undefined) message = "select a tab row first";
+        else {
+          range = { anchor, base: [...selection], unmark: action === "unmark_range" };
+          apply_range();
+        }
+      }
+      return { kind: "render" };
+    }
+    range = undefined;
+    for (const id of markable_ids()) {
+      if (action === "all") selection.add(id);
+      else if (!selection.delete(id)) selection.add(id);
+    }
+    return { kind: "render" };
   };
 
   const walk_history = (direction: unknown): Effect => {
@@ -429,7 +480,7 @@ export function create_session(deps: SessionDeps) {
     // For the note row: the selected row's usage, else "no match" for an empty list, else the typed command's usage.
     get_hint: (): string | undefined => {
       if (deps.search) return status;
-      if (in_list_mode()) return `list: tab  ${deps.keys_key ? `${deps.keys_key} keys  ` : ""}i type`;
+      if (in_list_mode()) return `list: tab  ${range ? (range.unmark ? "unmark  " : "range  ") : ""}${deps.keys_key ? `${deps.keys_key} keys  ` : ""}i type`;
       const row = completion?.rows[highlighted()];
       if (row) return row.usage;
       if (completion?.loading) return "loading";
@@ -439,6 +490,7 @@ export function create_session(deps: SessionDeps) {
     edit: (next: string, next_caret = next.length) => {
       fresh = false;
       if (!picking) list_mode = false;
+      range = undefined;
       replace_text(next);
       caret = next_caret;
       cursor.reset();
@@ -447,6 +499,7 @@ export function create_session(deps: SessionDeps) {
     // The text the line opens with, as opposed to typing. The line stays fresh.
     open: (initial: string) => {
       list_mode = false;
+      range = undefined;
       replace_text(initial);
       caret = initial.length;
       refresh();
@@ -459,6 +512,7 @@ export function create_session(deps: SessionDeps) {
       if (present) {
         const ids = new Set(present.map((tab) => tab.id));
         for (const id of selection) if (!ids.has(id)) selection.delete(id);
+        if (range) range = ids.has(range.anchor) ? { ...range, base: range.base.filter((id) => ids.has(id)) } : undefined;
       }
       if (!completion) return;
       if (picking) return rerank_picker_rows();
@@ -535,7 +589,9 @@ export function create_session(deps: SessionDeps) {
         case "tab.act":
           return act_on_rows(args, prompt?.param);
         case "list.select":
-          if (args?.action !== "clear") return toggle_selected();
+          if (args?.action === "toggle") return toggle_selected();
+          if (args?.action !== "clear") return mark_rows(args?.action);
+          range = undefined;
           selection.clear();
           return { kind: "render" };
         case "cmdline.help":
@@ -550,6 +606,10 @@ export function create_session(deps: SessionDeps) {
         case "mode.escape":
           if (picking) {
             leave_picker();
+            return { kind: "render" };
+          }
+          if (range) {
+            range = undefined;
             return { kind: "render" };
           }
           if (selection.size > 0 && (in_list_mode() || on_tab_list())) {

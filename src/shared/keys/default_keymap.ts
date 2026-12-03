@@ -765,7 +765,7 @@ const DEVTOOLS_KEYS: ModeBindings = {
   "?": { id: "help.whichkey", label: "Show the keys" },
 };
 
-// The keys of the command line's list mode, which Tab starts on rows that have actions. They take no text: a letter that no key binds does nothing here, and `i` goes back to typing. `list_tab` takes these keys too (`MODE_PARENTS`).
+// The keys of the command line's list mode, which Tab starts on rows that have actions. They take no text: a letter that no key binds does nothing here, and `i` goes back to typing. `v` and `V` start a range that selects or deselects as the highlight moves, `<C-a>` selects every shown row and `<C-r>` inverts them. `list_tab` takes these keys too (`MODE_PARENTS`).
 const LIST_KEYS: ModeBindings = {
   "<Escape>": { id: "mode.escape", label: "Clear the selection, then go back to typing" },
   "<C-[>": { id: "mode.escape", label: "Clear the selection, then go back to typing" },
@@ -778,6 +778,10 @@ const LIST_KEYS: ModeBindings = {
   gg: { id: "list.move", args: { to: "first" }, label: "First row" },
   G: { id: "list.move", args: { to: "last" }, label: "Last row" },
   "<Space>": { id: "list.select", args: { action: "toggle" }, label: "Select or deselect the row" },
+  v: { id: "list.select", args: { action: "range" }, label: "Select a range of rows" },
+  V: { id: "list.select", args: { action: "unmark_range" }, label: "Deselect a range of rows" },
+  "<C-a>": { id: "list.select", args: { action: "all" }, label: "Select every row" },
+  "<C-r>": { id: "list.select", args: { action: "invert" }, label: "Invert the selection" },
   "<Enter>": { id: "cmdline.submit" },
   "<S-Enter>": { id: "cmdline.submit", args: { where: "tab" }, label: "Run and open in a new tab" },
   i: { id: "list.leave", args: { to: "type" }, label: "Back to typing" },

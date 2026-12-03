@@ -248,6 +248,10 @@ test("the keys of the new modes compile and resolve to their commands", () => {
   }
   assert.equal(leaf_id("list", "<Space>"), 'list.select {"action":"toggle"}');
   assert.equal(leaf_id("list", "<C-[>"), "mode.escape {}", "Ctrl+[ takes the Escape step in list mode");
+  for (const [key, action] of [["v", "range"], ["V", "unmark_range"], ["<C-a>", "all"], ["<C-r>", "invert"]] as const) {
+    assert.equal(leaf_id("list", key), `list.select {"action":"${action}"}`, key);
+    assert.equal(DEFAULT_KEYMAP.list_tab?.[key], undefined, `${key} comes to list_tab through its parent`);
+  }
   assert.deepEqual(DEFAULT_KEYMAP.mode_parents?.list_tab, { parent: "list" });
 });
 
