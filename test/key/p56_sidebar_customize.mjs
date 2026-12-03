@@ -74,7 +74,7 @@ export async function run_cases(context) {
     await steps.turn_on_module();
     expect((await module_status()).features.includes("desertfox-sidebar.js"), `the sidebar feature is not loaded: ${JSON.stringify(await module_status())}`);
     await open_page("page", "p56_a", { new_tab: false });
-    await poll_until("the state to carry the sidebar table", async () => ((await session_value(STATE_KEY))?.sidebar_keys?.length ?? 0) === 16, { timeout_ms: 5000 });
+    await poll_until("the state to carry the sidebar table", async () => ((await session_value(STATE_KEY))?.sidebar_keys?.length ?? 0) === 18, { timeout_ms: 5000 });
   });
 
   await run_case("opening Customize focuses its first control, and j, k, G and gg move between the controls", async () => {
