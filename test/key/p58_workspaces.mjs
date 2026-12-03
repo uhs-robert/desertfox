@@ -462,9 +462,9 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await press_keys(":");
     await wait_cmdline((line) => line.ready, "the line");
     await type_in_line("tab p58_row", { until: (line) => line.row_texts.some((row) => row.includes("p58_row")) });
-    await press_keys("-k", "Down");
-    await wait_cmdline((line) => line.selected !== null, "a highlighted row");
-    await press_keys("-M", "alt", "x", "-m", "alt");
+    await press_keys("-k", "Tab");
+    await wait_cmdline((line) => line.prompt === "tab: " && line.selected !== null && line.note.startsWith("list: tab"), "list mode on the highlighted row");
+    await press_keys("x");
     await poll_until("the row's tab to close", () => in_background(`browser.tabs.get(${row_id}).then(() => false, () => true)`));
     const open = await in_background(`browser.tabs.query({}).then((tabs) => tabs.map((tab) => tab.id))`);
     expect(hidden.every((id) => open.includes(id)), `the hidden tabs closed too: ${JSON.stringify({ hidden, open })}`);
