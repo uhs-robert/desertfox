@@ -44,10 +44,12 @@ const MAX_BYTES = {
   "next_page.js": 20.5 * 1024,
   // Keyboard drag.
   "grab.js": 6.5 * 1024,
-  // The command line page: completion for every setting, the registry validator, and the key-capture matcher. Opened by the first `:`.
-  "cmdline_page.js": 70 * 1024,
+  // The command line page: the registry validator, the completion sources and the key-capture matcher. Opened by the first `:`. Setting completion is a separate chunk.
+  "cmdline_page.js": 60.5 * 1024,
   // The which-key panel inside the command line page: the shared panel code, the row builder and a small glue. Loads on the first `?` in list mode.
   "cmdline_keys.js": 7.25 * 1024,
+  // The setting completion rows of the command line page, generated from the settings. Loads on the first `set`, `toggle` or `unset` completion.
+  "cmdline_settings.js": 11.5 * 1024,
   // The regex page search Worker.
   "find_worker.js": 2 * 1024,
   // The history rank Worker. Loads once per background start, never in a page.
@@ -99,6 +101,8 @@ const minified_entries = {
   cmdline_page: "src/cmdline/page.ts",
   // The keys panel of the command line page. The page adds its script tag on the first `?` or held key in list mode. Builds after the page, so it moves no earlier bundle's names.
   cmdline_keys: "src/cmdline/keys_panel.ts",
+  // The setting completion rows of the command line page. The page adds its script tag on the first setting completion.
+  cmdline_settings: "src/cmdline/setting_completion_chunk.ts",
   // Not an injected bundle: the background starts it as a Worker for each regex page search (find_scan.ts).
   find_worker: "src/background/find_worker.ts",
   // Started the same way, once, to hold the history and rank the lists of `open`, `history` and the finder (rank_service.ts).

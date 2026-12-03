@@ -28,6 +28,7 @@ import { wheel_rows } from "./wheel.ts";
 import type { Wheel_state } from "./wheel.ts";
 import { create_session, LIST_MODE, ROW_COMMANDS } from "./session.ts";
 import { create_keys_loader } from "./keys_loader.ts";
+import { create_setting_completion_loader } from "./setting_completion_loader.ts";
 import type { Effect, Session } from "./session.ts";
 import { status_widgets } from "./status.ts";
 import { create_word_lookup } from "../shared/completion/word_lookup.ts";
@@ -249,7 +250,10 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
       if (session.get_message() === KEYS_UNAVAILABLE) (session.set_message(undefined), draw_note());
     },
   );
+  // The setting rows load on the first `set`, `toggle` or `unset` completion. Until they land, that completion is loading.
+  const setting_rows = create_setting_completion_loader(document, () => sources_changed());
   const close_sources = () => {
+    setting_rows.close();
     keys.close_();
     live.close();
     ranked.end();
@@ -266,7 +270,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     has_param: (command_id, name) => lookup.find(command_id)?.params?.some((param) => param.name === name) === true,
     tabs: () => model?.items(true),
     containers: opened.container_stores,
-    complete: start.search ? undefined : create_completer(lookup, opened.commands, opened.command_aliases, opened.sources, opened_from, live, opened.theme_names, ranked, opened.font_names, opened.current_cookie_store_id === undefined ? undefined : opened.container_stores.find((store) => store.cookie_store_id === opened.current_cookie_store_id)?.name),
+    complete: start.search ? undefined : create_completer(lookup, opened.commands, opened.command_aliases, opened.sources, opened_from, live, opened.theme_names, ranked, opened.font_names, opened.current_cookie_store_id === undefined ? undefined : opened.container_stores.find((store) => store.cookie_store_id === opened.current_cookie_store_id)?.name, setting_rows.read),
     // Only a missing value is caught here. The router still checks everything else when it runs the command.
     precheck: (invocation) => {
       const command = lookup.find(invocation.id);

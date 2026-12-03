@@ -10,7 +10,8 @@ import { flag_alternatives, usage_line } from "../registry/usage.ts";
 import { always_default, bare_word_param, default_of, flag_params, is_dynamic_values, positional_params, static_values, subject_param } from "../registry/params.ts";
 import { FOLDER_PATH_SEPARATOR, in_folder, pick_filter_folder, rows_in_folder } from "../folder_pick.ts";
 import { rank } from "../score.ts";
-import { completion_of, is_setting_name, SETTING_COMPLETION, type SettingCompletion } from "../setting_completion.ts";
+import type * as setting_completion from "../setting_completion.ts";
+import type { SettingCompletion } from "../setting_completion.ts";
 import type { Ranked } from "../score.ts";
 import type { RankSource } from "../rank_port.ts";
 import type { BookmarkItem, BookmarkRows, EngineItem, HeadingItem, SessionItem, TabContainer, TabItem, WindowItem } from "../messages/content.ts";
@@ -184,27 +185,36 @@ function value_rows(command: Command, param: ParamDef, sources: EnumSources, cur
   }));
 }
 
+// The generated setting rows (`setting_completion.ts`) are about 11 KB, so the command line page loads them on first use instead of bundling them. The completer asks for them by the text it completes: a load that failed is not tried again for the same text, so a refresh after the failure cannot loop.
+export type SettingCompletionApi = typeof setting_completion;
+export type SettingRead = { ready: true; api: SettingCompletionApi } | { ready: false; failed: boolean };
+export type SettingSource = (text: string) => SettingRead;
+
 // `set`, `toggle` and `unset` take setting names first. The words after the name of a setting that lists values offer those values.
-function setting_rows(context: Extract<CursorContext, { kind: "subject" }>, text: string, usage: string, theme_names: readonly string[], font_names: readonly string[]): Row[] | undefined {
+function setting_rows(context: Extract<CursorContext, { kind: "subject" }>, text: string, usage: string, theme_names: readonly string[], font_names: readonly string[], settings: SettingSource | undefined): { rows: Row[]; loading?: true } | undefined {
   const command_id = context.command.id;
   if (command_id !== "settings.set" && command_id !== "settings.unset" && command_id !== "settings.toggle") return undefined;
+  const read = settings?.(text);
+  if (!read) return { rows: [] };
+  if (!read.ready) return read.failed ? { rows: [] } : { rows: [], loading: true };
+  const { completion_of, is_setting_name, SETTING_COMPLETION } = read.api;
   const row = (name: string, insert: string, description: string): Row => ({ name, insert, description, args: "", also_named: [], keywords: [], usage });
   if (context.position === 0) {
     const wanted = (setting: SettingCompletion) => setting.settable && (command_id !== "settings.toggle" || setting.is_toggle);
     const names = SETTING_COMPLETION.filter(wanted).map((setting) => row(setting.name, `${setting.name} `, setting.expectation));
-    return command_id === "settings.unset" ? [row("all", "all ", "Drop every live change."), ...names] : names;
+    return { rows: command_id === "settings.unset" ? [row("all", "all ", "Drop every live change."), ...names] : names };
   }
   const typed = tokenize(text.slice(0, context.start));
   const setting = Array.isArray(typed) ? typed[1]?.text : undefined;
-  if (command_id !== "settings.set" || setting === undefined || !is_setting_name(setting)) return [];
+  if (command_id !== "settings.set" || setting === undefined || !is_setting_name(setting)) return { rows: [] };
   const spec = completion_of(setting);
-  if (context.position > 1 && !spec.is_list) return [];
+  if (context.position > 1 && !spec.is_list) return { rows: [] };
   const after = tokenize(text.slice(context.end));
   const other_words = [...(Array.isArray(typed) ? typed.slice(2) : []), ...(Array.isArray(after) ? after : [])];
   // Split on whitespace as `parse_setting_text` does: a quoted token can hold several items.
   const already_typed = new Set(other_words.flatMap((token) => token.text.split(/\s+/)));
   // The generated list holds the built-in themes. The config's theme files and imports are known only at runtime, and so are the installed fonts.
-  return spec.values.concat(setting === "theme" ? theme_names : setting.startsWith("font_family") ? font_names : []).filter((value) => !already_typed.has(value)).map((value) => row(value, `${quote_word(value)} `, ""));
+  return { rows: spec.values.concat(setting === "theme" ? theme_names : setting.startsWith("font_family") ? font_names : []).filter((value) => !already_typed.has(value)).map((value) => row(value, `${quote_word(value)} `, "")) };
 }
 
 const FLAGS: TabFlag[] = ["pinned", "audible", "muted", "discarded", "split"];
@@ -368,6 +378,7 @@ export function create_completer(
   ranked?: Pick<RankedClient, "read">,
   font_names: readonly string[] = [],
   current_container?: string,
+  settings?: SettingSource,
 ) {
   const all_commands = command_rows(commands, command_aliases, opened_from);
   // The last ranked list, which stays drawn while the next answer is on its way.
@@ -395,8 +406,8 @@ export function create_completer(
     if (context.kind === "command") return { ...span, rows: rank(context.word, all_commands, undefined, true), listing: true };
     const usage = usage_line(context.command);
     if (context.kind === "flag") return { ...span, usage, rows: rank(context.word, flag_rows(context.command, context.typed)), listing: true };
-    const settings = context.kind === "subject" ? setting_rows(context, text, usage, theme_names, font_names) : undefined;
-    if (settings) return { ...span, usage, rows: rank(context.word, settings), listing: settings.length > 0 };
+    const setting_result = context.kind === "subject" ? setting_rows(context, text, usage, theme_names, font_names, settings) : undefined;
+    if (setting_result) return { ...span, usage, rows: rank(context.word, setting_result.rows), listing: setting_result.rows.length > 0 || setting_result.loading === true, ...(setting_result.loading ? { loading: true } : {}) };
     const param = context.kind === "flag_value" ? context.param : context.position === 0 ? first_word_param(context.command, context.engine_settled) : undefined;
     // A new workspace cannot take the name of a listed one.
     const names_new_workspace = context.kind === "subject" && context.typed.action === "workspace_new";
