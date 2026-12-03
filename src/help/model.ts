@@ -362,7 +362,7 @@ export const STYLE_CLASSES: { name: string; meaning: string }[] = [
   { name: "desertfox-help-backdrop", meaning: "The shade behind the open help sidebar on a narrow page, which closes it on a click" },
   { name: "desertfox-help-tip", meaning: "The tip callout at the top of the Home and Commands pages" },
   { name: "desertfox-help-tip-label", meaning: "The bold \"Tip\" word that starts the callout" },
-  { name: "desertfox-help-command", meaning: "A command card on the Commands page. Its data-accent number (0 to 4) picks the left bar color by group" },
+  { name: "desertfox-help-command", meaning: "A command card on the Commands page" },
   { name: "desertfox-help-command-head", meaning: "The top row of a command card with the title on the left and the keys on the right" },
   { name: "desertfox-help-keys", meaning: "The keys a command card lists, one line per mode and key sequence" },
   { name: "desertfox-help-key-line", meaning: "One line of a command card key list: the mode pill, the key caps and a note" },

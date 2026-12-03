@@ -534,7 +534,6 @@ test("a command card shows its keys in the head, one cap per key, and a dash whe
   assert.equal(head.find_all(by_class("desertfox-keycap")).map((cap) => cap.textContent).join(" "), "g t");
   const none = unbound!.find_all(by_class("desertfox-help-keys"))[0]!.children[0] as FakeNode;
   assert.equal(none.attributes["aria-label"], "no keys");
-  assert.equal(bound!.attributes["data-accent"], "0");
 });
 
 test("a keys inline draws one cap per key and a code inline stays a code chip", () => {

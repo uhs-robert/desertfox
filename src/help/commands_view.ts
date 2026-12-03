@@ -33,10 +33,8 @@ function params_table(command: CommandRow): HTMLElement | string {
 
 export const command_anchor = (id: string): string => `command-${id}`;
 
-// The card color cycles over the groups, so a reader sees where one group ends. The stylesheet maps the number to a role color.
-const GROUP_ACCENTS = 5;
 
-function command_card(command: CommandRow, group_index: number): HTMLElement {
+function command_card(command: CommandRow): HTMLElement {
   const card = el(
     "section",
     "desertfox-help-command",
@@ -46,7 +44,6 @@ function command_card(command: CommandRow, group_index: number): HTMLElement {
     params_table(command),
   );
   card.id = command_anchor(command.id);
-  card.setAttribute("data-accent", String(group_index % GROUP_ACCENTS));
   return card;
 }
 
@@ -67,6 +64,6 @@ export function commands_page(model: HelpModel, advanced: boolean, hidden_count:
     el("p", undefined, "Every command DesertFox has. Run a command from the command line or with a key. Search this page with the browser's find (Ctrl+F)."),
     block_node(model.tip),
     ...(hidden_count > 0 || advanced ? [advanced_toggle(advanced, hidden_count)] : []),
-    ...model.groups.flatMap((group, index) => [section_heading("commands", sections[index]!), ...group.commands.map((command) => command_card(command, index))]),
+    ...model.groups.flatMap((group, index) => [section_heading("commands", sections[index]!), ...group.commands.map((command) => command_card(command))]),
   ];
 }
