@@ -339,3 +339,16 @@ test("while rows are on their way, the keys that act on them wait, and Enter and
   session.edit("one");
   assert.equal(session.waits_for_rows("cmdline.submit"), false);
 });
+
+test("Tab with into_list starts list mode only when the row it lands on is a tab, so a bookmark row in a mixed list keeps plain Tab", () => {
+  const row = (name: string, tab?: { id: number; status: string; flags: never[] }) => ({ name, insert: name, description: "", args: "", also_named: [], keywords: [], usage: name, ...(tab && { tab }) });
+  const rows = [row("a bookmark"), row("a tab", { id: 7, status: "", flags: [] })];
+  const session = create_session({ history: [], parse: () => ({ kind: "error", error: "no" }), complete: () => ({ rows: rows as never, start: 0, end: 0, listing: true }) });
+  session.edit("x");
+  session.run("cmdline.next_completion", { into_list: true });
+  assert.equal(session.get_selected(), 0);
+  assert.equal(session.in_list_mode(), false, "the bookmark row starts no list mode");
+  session.run("cmdline.next_completion", { into_list: true });
+  assert.equal(session.get_selected(), 1);
+  assert.equal(session.in_list_mode(), true, "the tab row does");
+});
