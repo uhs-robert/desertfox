@@ -42,6 +42,7 @@ The detail of the long entries is in the "Shared files for ..." sections of thes
 - `theme/`: the theme roles, the base16 reader, the theme lookup (`load.ts`, never imported by a page or content bundle) and the stored theme as CSS. See its README.
 - `config_build/`: the pure config build over raw file text. The background runs it. Nothing outside the background imports it at runtime. See its README.
 - `page_base.css`: the base sheet of the help and new tab pages: the fallback palette, the type and spacing tokens and the key cap styles, at zero specificity.
+- `reticle.css`: the Reticle look of the help and new tab pages, keyed on `data-look`. `fonts/` holds its two bundled fonts and their OFL texts.
 - `key_caps.ts`: `key_caps(text)` draws a key sequence as a row of `kbd.desertfox-keycap` caps.
 - `icons.ts`: the inline SVG icons the extension pages draw (`chevron_icon`, `menu_icon`, `heart_icon`). The brand mark stays the file `icons/desertfox.svg`.
 - `swallow.ts`: one helper per reason to drop an error (`ignore_refusal`, `best_effort`, `keep_chain`, `refused_as`, `warn_and_go`). The content script imports it: keep it free of classes and strings.

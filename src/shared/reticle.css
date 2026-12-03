@@ -1,0 +1,46 @@
+/* The Reticle look for the help and new tab pages, ported from the peak repo. Pages link it after page_base.css, and every rule is keyed on :root[data-look="reticle"], which follow_theme writes.
+   It declares no color: lines and fills are mixes of the theme's own roles. */
+
+/* Jura and Share Tech Mono (SIL OFL 1.1, texts in fonts/). Declared here and not in a shadow root: Firefox ignores @font-face and @property there. The files load only when a rule below uses them, so the classic look never fetches them. */
+@font-face { font-family: "Jura"; font-style: normal; font-weight: 300 700; font-display: swap; src: url("fonts/Jura-Variable.woff2") format("woff2"); }
+@font-face { font-family: "Share Tech Mono"; font-style: normal; font-weight: 400; font-display: swap; src: url("fonts/ShareTechMono-Regular.woff2") format("woff2"); }
+
+:root[data-look="reticle"] {
+  --reticle-hairline: color-mix(in srgb, var(--desertfox-primary) 40%, var(--desertfox-bg-core));
+  --reticle-hairline-faint: color-mix(in srgb, var(--desertfox-primary) 22%, var(--desertfox-bg-core));
+  --reticle-hairline-bright: color-mix(in srgb, var(--desertfox-primary) 65%, var(--desertfox-fg-core));
+  --reticle-accent: var(--desertfox-primary);
+  --reticle-surface: color-mix(in srgb, var(--desertfox-bg-mantle) 40%, var(--desertfox-bg-core));
+  --reticle-text-muted: color-mix(in srgb, var(--desertfox-fg-core) 80%, var(--desertfox-bg-core));
+
+  /* The setting's family still wins: it is the first name in each stack. The scale is the page's own. */
+  --desertfox-font: calc(1rem * var(--desertfox-font-scale, 1))/1.5 var(--desertfox-font-family, "Jura", system-ui, sans-serif);
+  --desertfox-mono: "Share Tech Mono", ui-monospace, monospace;
+  --reticle-font-label: var(--desertfox-font-family-mono, "Share Tech Mono", ui-monospace, monospace);
+  --desertfox-radius: 0;
+
+  /* Share Tech Mono has one weight, so a bold label would be synthesized smear. */
+  font-synthesis: none;
+}
+
+:root[data-look="reticle"] ::selection {
+  background: color-mix(in srgb, var(--reticle-accent) 35%, transparent);
+  color: var(--desertfox-fg-core);
+}
+
+/* Registered so the keyframes can interpolate them. The initial values apply only outside the look, because the box rules set both. */
+@property --bracket { syntax: "<length-percentage>"; inherits: true; initial-value: 0px; }
+@property --bracket-color { syntax: "<color>"; inherits: true; initial-value: transparent; }
+
+/* Each box's brackets start as full accent edges and pull back to the corners while the content fades up. */
+@keyframes reticle-lock-on-frame {
+  0% { --bracket: 50%; --bracket-color: var(--reticle-accent); opacity: 0; }
+  12% { --bracket: 50%; --bracket-color: var(--reticle-accent); opacity: 1; }
+  70% { --bracket-color: var(--reticle-accent); }
+  100% { --bracket: 0.7rem; --bracket-color: var(--reticle-hairline-bright); }
+}
+@keyframes reticle-lock-on-content { from { opacity: 0; } }
+/* The edge of a freshly opened drawer: accent while it slides, then back to the hairline. */
+@keyframes reticle-edge-glow {
+  0%, 55% { border-right-color: var(--reticle-accent); box-shadow: 0 0 8px var(--reticle-accent); }
+}
