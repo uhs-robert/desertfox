@@ -27,9 +27,9 @@ define("tab.visual", {
     {
       name: "action",
       type: "enum",
-      values: ["start", "start_marked", "down", "up", "first", "last", "end", "keep"],
-      value_labels: { start: "to start the range", start_marked: "to start the range from the marked tabs", down: "to the next tab", up: "to the previous tab", first: "to the first tab", last: "to the last tab", end: "to end the range", keep: "to end the range and keep the tabs selected" },
-      description: { start: "Anchor the range at the active tab.", start_marked: "Start the range and keep the selected tabs as marks.", down: "Extend to the next tab.", up: "Extend to the previous tab.", first: "Extend to the first tab.", last: "Extend to the last tab.", end: "Clear the range to the active tab.", keep: "End the range and leave its tabs selected." },
+      values: ["start", "start_selected", "down", "up", "first", "last", "end", "keep"],
+      value_labels: { start: "to start the range", start_selected: "to start the range from the selected tabs", down: "to the next tab", up: "to the previous tab", first: "to the first tab", last: "to the last tab", end: "to end the range", keep: "to end the range and keep the tabs selected" },
+      description: { start: "Anchor the range at the active tab.", start_selected: "Start the range and keep the selected tabs.", down: "Extend to the next tab.", up: "Extend to the previous tab.", first: "Extend to the first tab.", last: "Extend to the last tab.", end: "Clear the range to the active tab.", keep: "End the range and leave its tabs selected." },
     },
     { name: "count", type: "int", min: 1, default: 1, when: { action: ["down", "up"] }, description: "Move this many tabs." },
   ],

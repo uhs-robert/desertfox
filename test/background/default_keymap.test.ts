@@ -495,7 +495,7 @@ test("the sidebar mode binds the keys of the browser module, and ,e focuses the 
     "v sidebar.visual",
     "n sidebar.find_next",
     "N sidebar.find_prev",
-    "<Space> sidebar.mark",
+    "<Space> sidebar.select",
     "J sidebar.move_down",
     "K sidebar.move_up",
   ]);
@@ -520,14 +520,14 @@ test("the default keymap gives the browser module one sidebar row per sidebar ke
   }, true);
   assert.deepEqual(with_find.filter((row) => row.id.startsWith("sidebar.find_")).map((row) => `${row.keys.join(" ")} ${row.id}`).sort(), ["N sidebar.find_prev", "n sidebar.find_next"]);
   // A module without the `strip_marks` feature gets none of Space, J and K, so it keeps its whole table.
-  const mark_ids = ["sidebar.mark", "sidebar.move_down", "sidebar.move_up"];
-  assert.ok(!rows.some((row) => mark_ids.includes(row.id)) && !with_find.some((row) => mark_ids.includes(row.id)));
-  const with_marks = sidebar_rows_of(compiled, (id, args) => {
+  const select_ids = ["sidebar.select", "sidebar.move_down", "sidebar.move_up"];
+  assert.ok(!rows.some((row) => select_ids.includes(row.id)) && !with_find.some((row) => select_ids.includes(row.id)));
+  const with_select = sidebar_rows_of(compiled, (id, args) => {
     const command = registry.get(id);
     const checked = command && check_args(command, args);
     return checked?.ok ? checked.args : undefined;
   }, false, true);
-  assert.deepEqual(with_marks.filter((row) => mark_ids.includes(row.id)).map((row) => `${row.keys.join(" ")} ${row.id}`).sort(), ["<Space> sidebar.mark", "J sidebar.move_down", "K sidebar.move_up"]);
+  assert.deepEqual(with_select.filter((row) => select_ids.includes(row.id)).map((row) => `${row.keys.join(" ")} ${row.id}`).sort(), ["<Space> sidebar.select", "J sidebar.move_down", "K sidebar.move_up"]);
   assert.deepEqual(rows.map((row) => `${row.keys.join(" ")} ${row.id}`).sort(), [
     "<Enter> sidebar.open",
     "<Escape> sidebar.leave",

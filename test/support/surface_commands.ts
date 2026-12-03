@@ -21,7 +21,7 @@ export const COMMANDS_THAT_WALK: readonly string[] = [
   "register.list",
   "session.delete", "session.open", "session.rename", "session.save",
   "settings.set", "settings.toggle", "settings.unset",
-  "sidebar.close_item", "sidebar.collapse", "sidebar.down", "sidebar.duplicate", "sidebar.expand", "sidebar.filter", "sidebar.find_next", "sidebar.find_prev", "sidebar.first", "sidebar.inert", "sidebar.last", "sidebar.leave", "sidebar.mark", "sidebar.move_down", "sidebar.move_up", "sidebar.open", "sidebar.up", "sidebar.visual",
+  "sidebar.close_item", "sidebar.collapse", "sidebar.down", "sidebar.duplicate", "sidebar.expand", "sidebar.filter", "sidebar.find_next", "sidebar.find_prev", "sidebar.first", "sidebar.inert", "sidebar.last", "sidebar.leave", "sidebar.move_down", "sidebar.move_up", "sidebar.open", "sidebar.select", "sidebar.up", "sidebar.visual",
   "sidebar_panel.close", "sidebar_panel.toggle",
   "tab.act", "tab.alternate", "tab.alternate_any_window", "tab.attach", "tab.close", "tab.detach", "tab.duplicate", "tab.goto", "tab.goto_audible", "tab.load", "tab.move", "tab.mute", "tab.next", "tab.pin", "tab.prev", "tab.reopen_in_container", "tab.split_other", "tab.split_swap", "tab.switch", "tab.undo_close", "tab.unload",
   "tabgroup.add", "tabgroup.close", "tabgroup.collapse", "tabgroup.color", "tabgroup.expand", "tabgroup.name", "tabgroup.next", "tabgroup.prev", "tabgroup.remove", "tabgroup.toggle", "tabgroup.workspace",

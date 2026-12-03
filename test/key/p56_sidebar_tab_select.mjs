@@ -1,4 +1,4 @@
-// Marks in the vertical tab strip, with real keys: Space marks the focused tab in Firefox's own tab selection, J and K move the focused tab or the marked tabs and the focus follows, the first Escape clears the marks, and a tab key such as x acts on the marked set with no range. d copies the focused tab or the marked set, and D does nothing.
+// Selection in the vertical tab strip, with real keys: Space selects the focused tab in Firefox's own tab selection, J and K move the focused tab or the selected tabs and the focus follows, the first Escape clears the selection, and a tab key such as x acts on the selected set with no range. d copies the focused tab or the selected set, and D does nothing.
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["keys", "tabs"];
@@ -11,13 +11,13 @@ export async function run_cases(context) {
   const steps = module_steps(context);
   const { chrome, turn_vertical_tabs_off, session_value, module_status } = steps;
 
-  // The strip by the names the setup gave each tab (a to e), in strip order: the order, the active tab, the marked tabs, the tab with the strip's focus, and what holds the window's focus.
+  // The strip by the names the setup gave each tab (a to e), in strip order: the order, the active tab, the selected tabs, the tab with the strip's focus, and what holds the window's focus.
   const strip = () =>
     chrome(`(async () => {
       const w = ${W};
       const tabs = [...w.gBrowser.tabs];
       const name = (tab) => tab?.dfname ?? null;
-      return { order: tabs.map(name), active: name(w.gBrowser.selectedTab), marked: tabs.filter((tab) => tab.multiselected && !tab.selected).map(name), focused: name(w.gBrowser.tabContainer.ariaFocusedItem), window: w.document.commandDispatcher.focusedElement?.localName ?? null };
+      return { order: tabs.map(name), active: name(w.gBrowser.selectedTab), selected_tabs: tabs.filter((tab) => tab.multiselected && !tab.selected).map(name), focused: name(w.gBrowser.tabContainer.ariaFocusedItem), window: w.document.commandDispatcher.focusedElement?.localName ?? null };
     })()`);
   const explain = async (wait) => {
     try {
@@ -43,7 +43,7 @@ export async function run_cases(context) {
       w.gBrowser.selectedTab.focus();
       w.gBrowser.tabContainer.ariaFocusedItem = by_name(${JSON.stringify(focus_on)});
     })()`);
-    await expect_now("the strip to be fresh", (now) => same(now.order, order) && now.active === order[0] && now.marked.length === 0 && now.focused === focus_on && /^tab/.test(now.window ?? ""));
+    await expect_now("the strip to be fresh", (now) => same(now.order, order) && now.active === order[0] && now.selected_tabs.length === 0 && now.focused === focus_on && /^tab/.test(now.window ?? ""));
   }
 
   await setup("turn the module on, open five pages, name the tabs and turn the strip vertical", async () => {
@@ -57,28 +57,28 @@ export async function run_cases(context) {
       await turn_vertical_tabs_off();
     });
     await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
-    await poll_until("the state to carry the mark rows", async () => {
+    await poll_until("the state to carry the select rows", async () => {
       const state = await session_value(STATE_KEY);
-      return ["sidebar.mark", "sidebar.move_down", "sidebar.move_up"].every((id) => (state?.sidebar_keys ?? []).some((row) => row.id === id));
+      return ["sidebar.select", "sidebar.move_down", "sidebar.move_up"].every((id) => (state?.sidebar_keys ?? []).some((row) => row.id === id));
     }, { timeout_ms: 5000 });
   });
 
-  await run_case("Space marks the focused tab and a second Space takes the mark off, and Space on the active tab does nothing", async () => {
+  await run_case("Space selects the focused tab and a second Space takes it off, and Space on the active tab does nothing", async () => {
     await fresh();
     await press_keys("j");
     await expect_now("j to move the strip's focus", (now) => now.focused === "b");
     await press_keys("-k", "space");
-    await expect_now("Space to mark the tab", (now) => same(now.marked, ["b"]));
+    await expect_now("Space to select the tab", (now) => same(now.selected_tabs, ["b"]));
     await press_keys("j");
     await press_keys("-k", "space");
-    await expect_now("a second Space to mark another tab", (now) => same(now.marked, ["b", "c"]));
+    await expect_now("a second Space to select another tab", (now) => same(now.selected_tabs, ["b", "c"]));
     await press_keys("k");
     await press_keys("-k", "space");
-    await expect_now("Space to unmark the tab", (now) => same(now.marked, ["c"]));
+    await expect_now("Space to deselect the tab", (now) => same(now.selected_tabs, ["c"]));
     await press_keys("k");
     await press_keys("-k", "space");
     const now = await strip();
-    expect(now.active === "a" && same(now.marked, ["c"]), `Space on the active tab changed the marks or the active tab: ${JSON.stringify(now)}`);
+    expect(now.active === "a" && same(now.selected_tabs, ["c"]), `Space on the active tab changed the selection or the active tab: ${JSON.stringify(now)}`);
     expect(/^tab/.test(now.window ?? ""), `Space took the focus out of the strip: ${JSON.stringify(now)}`);
   });
 
@@ -94,38 +94,38 @@ export async function run_cases(context) {
     expect(same(now.order, ["b", "a", "c", "d", "e"]) && now.focused === "b" && now.active === "a", `K at the start changed the strip: ${JSON.stringify(now)}`);
   });
 
-  await run_case("J and K move every marked tab one place and keep the gaps, and Escape clears the marks first", async () => {
+  await run_case("J and K move every selected tab one place and keep the gaps, and Escape clears the selection first", async () => {
     await fresh(["a", "b", "c", "d", "e"], "a");
     await press_keys("j");
     await press_keys("j");
     await press_keys("-k", "space");
-    await expect_now("Space to mark c", (now) => same(now.marked, ["c"]));
+    await expect_now("Space to select c", (now) => same(now.selected_tabs, ["c"]));
     await press_keys("J");
-    await expect_now("J to move the active a and the marked c down", (now) => same(now.order, ["b", "a", "d", "c", "e"]));
+    await expect_now("J to move the active a and the selected c down", (now) => same(now.order, ["b", "a", "d", "c", "e"]));
     await press_keys("J");
     await expect_now("a second J to move them again", (now) => same(now.order, ["b", "d", "a", "e", "c"]));
     await press_keys("J");
     await press_keys("K");
     await expect_now("K to move them back up, since c at the end stopped J", (now) => same(now.order, ["b", "a", "d", "c", "e"]));
     await press_keys("-k", "Escape");
-    await expect_now("the first Escape to clear the marks", (now) => now.marked.length === 0 && /^tab/.test(now.window ?? ""));
+    await expect_now("the first Escape to clear the selection", (now) => now.selected_tabs.length === 0 && /^tab/.test(now.window ?? ""));
     await press_keys("-k", "Escape");
     await explain(poll_until("the second Escape to leave the strip", async () => !/^tab/.test((await strip()).window ?? "tab")));
   });
 
-  await run_case("a v range with marks takes both, and Escape ends the range and the marks", async () => {
+  await run_case("a v range with a selection takes both, and Escape ends the range and the selection", async () => {
     await fresh(["a", "b", "c", "d", "e"], "b");
     await press_keys("-k", "space");
-    await expect_now("Space to mark b", (now) => same(now.marked, ["b"]));
+    await expect_now("Space to select b", (now) => same(now.selected_tabs, ["b"]));
     await press_keys("j");
     await press_keys("j");
     await expect_now("j to move to d", (now) => now.focused === "d");
     await press_keys("v");
-    await expect_now("v to start the range at d with the marks put back", (now) => now.active === "d" && same(now.marked, ["a", "b"]));
+    await expect_now("v to start the range at d with the selection put back", (now) => now.active === "d" && same(now.selected_tabs, ["a", "b"]));
     await press_keys("j");
-    await expect_now("j to extend the range to e and keep the marks", (now) => same(now.marked, ["a", "b", "e"]));
+    await expect_now("j to extend the range to e and keep the selection", (now) => same(now.selected_tabs, ["a", "b", "e"]));
     await press_keys("-k", "Escape");
-    await expect_now("Escape to end the range and the marks", (now) => now.marked.length === 0);
+    await expect_now("Escape to end the range and the selection", (now) => now.selected_tabs.length === 0);
   });
 
   await run_case("with a pinned tab and real tab groups J and K stop at the pinned edge and at a group's edge, step over a group as a whole and never change a tab's group", async () => {
@@ -211,53 +211,53 @@ export async function run_cases(context) {
     }
   });
 
-  await run_case("a key after w or b that the tab keys do not bind does nothing with marks, so wx, wd and bx close and copy no tab and the marks stay", async () => {
+  await run_case("a key after w or b that the tab keys do not bind does nothing with a selection, so wx, wd and bx close and copy no tab and the selection stays", async () => {
     await fresh(["a", "b", "c", "d", "e"], "b");
     await press_keys("-k", "space");
     await press_keys("jj");
     await expect_now("j to move to d", (now) => now.focused === "d");
     await press_keys("-k", "space");
-    await expect_now("two marks", (now) => same(now.marked, ["b", "d"]));
+    await expect_now("two selected tabs", (now) => same(now.selected_tabs, ["b", "d"]));
     await press_keys("wx");
     await press_keys("wd");
     await press_keys("bx");
     await sleep(500);
-    await expect_now("no tab closed and the marks kept", (now) => same(now.order, ["a", "b", "c", "d", "e"]) && same(now.marked, ["b", "d"]));
+    await expect_now("no tab closed and the selection kept", (now) => same(now.order, ["a", "b", "c", "d", "e"]) && same(now.selected_tabs, ["b", "d"]));
     await press_keys("-k", "Escape");
-    await expect_now("Escape to clear the marks", (now) => now.marked.length === 0);
+    await expect_now("Escape to clear the selection", (now) => now.selected_tabs.length === 0);
   });
 
   // The copies carry no name, so they read as null in the order.
   const drop_copies = () => chrome(`(async () => { const w = ${W}; for (const tab of [...w.gBrowser.tabs]) if (tab.dfname === undefined) w.gBrowser.removeTab(tab); })()`);
 
-  await run_case("d copies the marked set and the active tab, each right after its tab, and a plain d copies the focused tab with no switch", async () => {
+  await run_case("d copies the selected set and the active tab, each right after its tab, and a plain d copies the focused tab with no switch", async () => {
     on_teardown(drop_copies);
     await fresh(["a", "b", "c", "d", "e"], "b");
     await press_keys("-k", "space");
     await press_keys("jj");
     await expect_now("j to move to d", (now) => now.focused === "d");
     await press_keys("-k", "space");
-    await expect_now("two marks", (now) => same(now.marked, ["b", "d"]));
+    await expect_now("two selected tabs", (now) => same(now.selected_tabs, ["b", "d"]));
     await press_keys("d");
     await expect_now("d to copy a, b and d", (now) => same(now.order, ["a", null, "b", null, "c", "d", null, "e"]) && now.active === "a");
-    await expect_now("the action to end the marks", (now) => now.marked.length === 0);
+    await expect_now("the action to end the selection", (now) => now.selected_tabs.length === 0);
     await drop_copies();
     await fresh(["a", "b", "c", "d", "e"], "c");
     await press_keys("d");
-    await expect_now("d with no marks to copy the focused tab", (now) => same(now.order, ["a", "b", "c", null, "d", "e"]) && now.active === "a" && now.focused === "c" && /^tab/.test(now.window ?? ""));
+    await expect_now("d with no selection to copy the focused tab", (now) => same(now.order, ["a", "b", "c", null, "d", "e"]) && now.active === "a" && now.focused === "c" && /^tab/.test(now.window ?? ""));
     await steps.hold_key("d");
     await sleep(600);
     await expect_now("a held d to copy once", (now) => same(now.order, ["a", "b", "c", null, null, "d", "e"]));
     await drop_copies();
   });
 
-  await run_case("D does nothing with marks or without, and never closes the active tab", async () => {
+  await run_case("D does nothing with a selection or without, and never closes the active tab", async () => {
     await fresh(["a", "b", "c", "d", "e"], "c");
     await press_keys("D");
     await press_keys("-k", "space");
     await press_keys("D");
     await sleep(500);
-    await expect_now("D to close and copy nothing", (now) => same(now.order, ["a", "b", "c", "d", "e"]) && now.active === "a" && same(now.marked, ["c"]));
+    await expect_now("D to close and copy nothing", (now) => same(now.order, ["a", "b", "c", "d", "e"]) && now.active === "a" && same(now.selected_tabs, ["c"]));
     await press_keys("-k", "Escape");
   });
 
@@ -298,22 +298,22 @@ export async function run_cases(context) {
     await cleanup();
   });
 
-  await run_case("x closes the marked set, the active tab among it, with no range, and a plain x closes the focused tab", async () => {
+  await run_case("x closes the selected set, the active tab among it, with no range, and a plain x closes the focused tab", async () => {
     await fresh(["a", "b", "c", "d", "e"], "b");
     await press_keys("-k", "space");
-    await expect_now("Space to mark b", (now) => same(now.marked, ["b"]));
+    await expect_now("Space to select b", (now) => same(now.selected_tabs, ["b"]));
     await press_keys("j");
     await expect_now("j to move to c", (now) => now.focused === "c");
     await press_keys("j");
     await expect_now("j to move to d", (now) => now.focused === "d");
     await press_keys("-k", "space");
-    await expect_now("two marks", (now) => same(now.marked, ["b", "d"]));
+    await expect_now("two selected tabs", (now) => same(now.selected_tabs, ["b", "d"]));
     await press_keys("x");
-    await expect_now("x to close the marked tabs and the active one", (now) => same(now.order, ["c", "e"]));
-    await expect_now("the action to end the marks", (now) => now.marked.length === 0);
+    await expect_now("x to close the selected tabs and the active one", (now) => same(now.order, ["c", "e"]));
+    await expect_now("the action to end the selection", (now) => now.selected_tabs.length === 0);
     await fresh(["c", "e"], "e");
     await press_keys("x");
-    await expect_now("x with no marks to close the focused tab", (now) => same(now.order, ["c"]));
+    await expect_now("x with no selection to close the focused tab", (now) => same(now.order, ["c"]));
   });
 
   await run_case("in a private window d copies the focused tab into that window, private", async () => {

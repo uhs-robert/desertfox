@@ -18,9 +18,9 @@ const SIDEBAR_COMMANDS = {
   "sidebar.visual": { name: "sidebar_visual", label: "Select a range of tabs", intent: "Start a tab range at the focused tab of vertical tabs." },
   "sidebar.find_next": { name: "sidebar_find_next", label: "Next tab match", intent: "Go to the next tab that matches the strip find." },
   "sidebar.find_prev": { name: "sidebar_find_prev", label: "Previous tab match", intent: "Go to the previous tab that matches the strip find." },
-  "sidebar.mark": { name: "sidebar_mark", label: "Mark the tab", intent: "Mark or unmark the focused tab of vertical tabs." },
-  "sidebar.move_down": { name: "sidebar_move_down", label: "Move the tabs down", intent: "Move the focused or marked vertical tabs one place down." },
-  "sidebar.move_up": { name: "sidebar_move_up", label: "Move the tabs up", intent: "Move the focused or marked vertical tabs one place up." },
+  "sidebar.select": { name: "sidebar_select", label: "Select the tab", intent: "Select or deselect the tab." },
+  "sidebar.move_down": { name: "sidebar_move_down", label: "Move the tabs down", intent: "Move the focused or selected vertical tabs one place down." },
+  "sidebar.move_up": { name: "sidebar_move_up", label: "Move the tabs up", intent: "Move the focused or selected vertical tabs one place up." },
   "sidebar.duplicate": { name: "sidebar_duplicate", label: "Duplicate the tab", intent: "Copy the focused vertical tab, in the background." },
   "sidebar.inert": { name: "sidebar_inert", label: "Do nothing", intent: "Take the key in the sidebar and do nothing." },
 } as const satisfies Record<SidebarCommandId, { name: string; label: string; intent: string }>;

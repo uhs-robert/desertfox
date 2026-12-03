@@ -25,7 +25,7 @@ const SIDEBAR_KEYS = [
   { keys: ["/"], id: "sidebar.filter" },
   { keys: ["<Escape>"], id: "sidebar.leave" },
 ];
-const MARK_ROWS = [...SIDEBAR_KEYS, { keys: ["<Space>"], id: "sidebar.mark" }, { keys: ["J"], id: "sidebar.move_down" }, { keys: ["K"], id: "sidebar.move_up" }];
+const SELECT_ROWS = [...SIDEBAR_KEYS, { keys: ["<Space>"], id: "sidebar.select" }, { keys: ["J"], id: "sidebar.move_down" }, { keys: ["K"], id: "sidebar.move_up" }];
 const state = (patch: Record<string, unknown> = {}) => ({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, sidebar_keys: SIDEBAR_KEYS, ...patch });
 
 type Listener = (event: FakeEvent) => void;
@@ -2512,20 +2512,20 @@ test("in the vertical strip a key no row binds falls through too, and the strip'
   const { strip_tabs, tab_container, focus, press, advanced, runs } = fall_setup({ vertical: true });
   focus(strip_tabs[0]!);
   tab_container.ariaFocusedItem = strip_tabs[0]!;
-  // This table has no strip marks rows, as one written for a module before them: J is still the next tab.
+  // This table has no strip select rows, as one written for a module before them: J is still the next tab.
   assert.ok(press("J").prevented);
   assert.ok(press("t").prevented);
   assert.deepEqual([advanced, runs(), tab_container.ariaFocusedItem], [[1], [{ keys: "t", count: 0 }], strip_tabs[0]]);
 });
 
-test("with the strip marks rows J moves the tab in the strip and is no tab switch there, while a panel still falls through to the next tab", () => {
-  const strip = fall_setup({ vertical: true, written: state({ tree: FALL_TREE, sidebar_keys: MARK_ROWS }) });
+test("with the strip select rows J moves the tab in the strip and is no tab switch there, while a panel still falls through to the next tab", () => {
+  const strip = fall_setup({ vertical: true, written: state({ tree: FALL_TREE, sidebar_keys: SELECT_ROWS }) });
   Object.assign(strip.win.gBrowser, { moveTabsAfter: () => undefined });
   strip.focus(strip.strip_tabs[0]!);
   strip.tab_container.ariaFocusedItem = strip.strip_tabs[0]!;
   assert.ok(strip.press("J").prevented);
   assert.deepEqual(strip.advanced, []);
-  const panel = fall_setup({ written: state({ tree: FALL_TREE, sidebar_keys: MARK_ROWS }) });
+  const panel = fall_setup({ written: state({ tree: FALL_TREE, sidebar_keys: SELECT_ROWS }) });
   panel.focus(panel_row(panel.panel_doc));
   assert.ok(panel.press("J").prevented);
   assert.deepEqual(panel.advanced, [1]);
@@ -3400,11 +3400,11 @@ test("with the module's pref off d is not taken, asks nothing and closes nothing
   assert.deepEqual([removed, asked_ids()], [[], []]);
 });
 
-// ---- The marks in the vertical strip: Space, J, K, Escape and the tab keys that act on the marks.
+// ---- The selection in the vertical strip: Space, J, K, Escape and the tab keys that act on the selection.
 
 // Six tabs: t0 pinned, t1, then a group of t2 and t3 with its label, t4, and a collapsed group of t5 and t6 that shows its label only. The fake keeps Firefox's selection and moves.
-function marks_setup(options: Parameters<typeof setup>[0] = {}) {
-  const env = range_setup({ written: range_state({ sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }] }), ...options });
+function selection_setup(options: Parameters<typeof setup>[0] = {}) {
+  const env = range_setup({ written: range_state({ sidebar_keys: [...SELECT_ROWS, { keys: ["v"], id: "sidebar.visual" }] }), ...options });
   const { win, main_doc, tab_container, firefox } = env;
   const tab = (name: string) => make_node(main_doc, "tab", { id: name, inside: "tabbrowser-tabs", pinned: false, multiselected: false });
   const tabs = ["t0", "t1", "t2", "t3", "t4"].map(tab);
@@ -3455,36 +3455,36 @@ function marks_setup(options: Parameters<typeof setup>[0] = {}) {
   };
   Object.assign(gb, { moveTabsBefore: move(true), moveTabsAfter: move(false) });
   const names = () => items.map((item) => item.id);
-  const marked = () => (gb["selectedTabs"] as FakeNode[]).filter((each) => each !== gb["selectedTab"]).map((each) => each.id);
+  const selected_tabs = () => (gb["selectedTabs"] as FakeNode[]).filter((each) => each !== gb["selectedTab"]).map((each) => each.id);
   // The active tab is `active`, the strip holds the focus on it, and the strip's own focus sits on `item`.
   const at = (active: string, item = active) => {
     gb["selectedTab"] = by_name(active);
     env.focus(by_name(active));
     tab_container.ariaFocusedItem = by_name(item);
   };
-  return { ...env, items, tabs, hidden, open_label, closed_label, by_name, names, marked, moves, at, firefox };
+  return { ...env, items, tabs, hidden, open_label, closed_label, by_name, names, selected_tabs, moves, at, firefox };
 }
 
-test("Space marks the focused tab in the selection and takes the mark off again, and the key does nothing on the active tab or a group label", () => {
-  const { at, press, marked, by_name, tab_container } = marks_setup();
+test("Space selects the focused tab and deselects it again, and the key does nothing on the active tab or a group label", () => {
+  const { at, press, selected_tabs, by_name, tab_container } = selection_setup();
   at("t1", "t3");
   assert.ok(press("Space").prevented);
-  assert.deepEqual(marked(), ["t3"]);
+  assert.deepEqual(selected_tabs(), ["t3"]);
   tab_container.ariaFocusedItem = by_name("t4");
   press("Space");
-  assert.deepEqual(marked(), ["t3", "t4"]);
+  assert.deepEqual(selected_tabs(), ["t3", "t4"]);
   press("Space");
-  assert.deepEqual(marked(), ["t3"]);
+  assert.deepEqual(selected_tabs(), ["t3"]);
   tab_container.ariaFocusedItem = by_name("t1");
   assert.ok(press("Space").prevented);
-  assert.equal(by_name("t1").multiselected, false, "the active tab was marked, so unmarking it would switch tabs");
+  assert.equal(by_name("t1").multiselected, false, "the active tab was selected, so deselecting it would switch tabs");
   tab_container.ariaFocusedItem = by_name("open-label");
   assert.ok(press("Space").prevented);
-  assert.deepEqual(marked(), ["t3"]);
+  assert.deepEqual(selected_tabs(), ["t3"]);
 });
 
-test("Space and J fall through in a panel, where only the strip has marks", () => {
-  const env = marks_setup();
+test("Space and J fall through in a panel, where only the strip has a selection", () => {
+  const env = selection_setup();
   env.focus(panel_row(env.panel_doc));
   assert.equal(env.press("Space").prevented, false);
   assert.equal(env.press("J").prevented, false);
@@ -3492,7 +3492,7 @@ test("Space and J fall through in a panel, where only the strip has marks", () =
 });
 
 test("J and K step a tab over a whole group, collapsed or open, and stop at the end of the strip", () => {
-  const { at, press, names, tab_container, by_name, moves } = marks_setup();
+  const { at, press, names, tab_container, by_name, moves } = selection_setup();
   at("t1");
   assert.ok(press("J").prevented);
   assert.deepEqual(moves, [["t1", "after", "open-group"]]);
@@ -3510,7 +3510,7 @@ test("J and K step a tab over a whole group, collapsed or open, and stop at the 
 });
 
 test("a tab never changes group: the first and the last tab of a group stay in it, and a group label takes J and K and does nothing", () => {
-  const { at, press, names, by_name, moves, tab_container } = marks_setup();
+  const { at, press, names, by_name, moves, tab_container } = selection_setup();
   const before = names();
   at("t1", "t2");
   assert.ok(press("K").prevented);
@@ -3525,7 +3525,7 @@ test("a tab never changes group: the first and the last tab of a group stay in i
 });
 
 test("a move stops at the pinned edge in both directions", () => {
-  const { at, press, names, moves } = marks_setup();
+  const { at, press, names, moves } = selection_setup();
   const before = names();
   at("t0");
   assert.ok(press("J").prevented);
@@ -3534,29 +3534,29 @@ test("a move stops at the pinned edge in both directions", () => {
   assert.deepEqual([names(), moves], [before, []]);
 });
 
-test("J and K move every marked tab one place and keep the gaps, and stop as a whole when one is at the end or at a group edge", () => {
-  const env = marks_setup();
+test("J and K move every selected tab one place and keep the gaps, and stop as a whole when one is at the end or at a group edge", () => {
+  const env = selection_setup();
   const { at, press, names, items, tabs, by_name, tab_container } = env;
   tabs[2]!.group = undefined;
   tabs[3]!.group = undefined;
   items.splice(0, items.length, tabs[1]!, tabs[2]!, tabs[3]!, tabs[4]!);
   at("t1", "t3");
   press("Space");
-  assert.deepEqual(env.marked(), ["t3"]);
+  assert.deepEqual(env.selected_tabs(), ["t3"]);
   tab_container.ariaFocusedItem = by_name("t4");
   assert.ok(press("J").prevented);
-  assert.deepEqual(names(), ["t2", "t1", "t4", "t3"], "the marked t1 and t3 each moved one place down, and the focused t4 went up between them");
+  assert.deepEqual(names(), ["t2", "t1", "t4", "t3"], "the selected t1 and t3 each moved one place down, and the focused t4 went up between them");
   assert.equal(tab_container.ariaFocusedItem, by_name("t4"), "the focus stayed on its own row");
   press("J");
-  assert.deepEqual(names(), ["t2", "t1", "t4", "t3"], "t3 is at the end, so no mark moved");
+  assert.deepEqual(names(), ["t2", "t1", "t4", "t3"], "t3 is at the end, so no tab moved");
   press("K");
   assert.deepEqual(names(), ["t1", "t2", "t3", "t4"]);
   press("K");
-  assert.deepEqual(names(), ["t1", "t2", "t3", "t4"], "t1 is first, so no mark moved");
+  assert.deepEqual(names(), ["t1", "t2", "t3", "t4"], "t1 is first, so no tab moved");
 });
 
-test("marks that include a tab at a group edge move nothing", () => {
-  const { at, press, names, by_name, tab_container } = marks_setup();
+test("a selection that includes a tab at a group edge move nothing", () => {
+  const { at, press, names, by_name, tab_container } = selection_setup();
   at("t1", "t3");
   press("Space");
   tab_container.ariaFocusedItem = by_name("t4");
@@ -3566,21 +3566,21 @@ test("marks that include a tab at a group edge move nothing", () => {
   assert.deepEqual(names(), before, "t3 cannot leave its group, so t4 and t1 stayed");
 });
 
-test("the first Escape clears the marks and the second leaves the sidebar", () => {
-  const { at, press, marked, by_name, tab_container, page } = marks_setup();
+test("the first Escape clears the selection and the second leaves the sidebar", () => {
+  const { at, press, selected_tabs, by_name, tab_container, page } = selection_setup();
   at("t1", "t3");
   press("Space");
   tab_container.ariaFocusedItem = by_name("t4");
   press("Space");
-  assert.deepEqual(marked(), ["t3", "t4"]);
+  assert.deepEqual(selected_tabs(), ["t3", "t4"]);
   assert.ok(press("Escape").prevented);
-  assert.deepEqual([marked(), page.focused], [[], 0]);
+  assert.deepEqual([selected_tabs(), page.focused], [[], 0]);
   assert.ok(press("Escape").prevented);
   assert.equal(page.focused, 1);
 });
 
-test("a tab key with marks sends the range's start and then the key at once, closes nothing itself, and the range ends with the reply", async () => {
-  const { at, press, marked, by_name, tab_container, runs, kinds, answer, removed } = marks_setup();
+test("a tab key with a selection sends the range's start and then the key at once, closes nothing itself, and the range ends with the reply", async () => {
+  const { at, press, selected_tabs, by_name, tab_container, runs, kinds, answer, removed } = selection_setup();
   at("t1", "t3");
   press("Space");
   tab_container.ariaFocusedItem = by_name("t4");
@@ -3588,29 +3588,29 @@ test("a tab key with marks sends the range's start and then the key at once, clo
   assert.ok(press("d").prevented);
   await settle();
   assert.deepEqual([kinds(), runs(), removed], [["tab_range.start", "tab_range.key"], [{ keys: "v" }, { keys: "d" }], []], "d closed the one tab, or a key waited for a reply");
-  assert.deepEqual(marked(), ["t3", "t4"], "the module changed the marks itself");
+  assert.deepEqual(selected_tabs(), ["t3", "t4"], "the module changed the selection itself");
   await answer(true, "off");
   tab_container.ariaFocusedItem = by_name("t1");
   press("j");
   assert.equal(tab_container.ariaFocusedItem, by_name("open-label"), "j after the action moved no focus, so the range stayed");
 });
 
-test("a refused tab key ends the module's range too, so the next j moves the focus, and the marks stay", async () => {
-  const { at, press, marked, by_name, tab_container, answer, runs } = marks_setup();
+test("a refused tab key ends the module's range too, so the next j moves the focus, and the selection stays", async () => {
+  const { at, press, selected_tabs, by_name, tab_container, answer, runs } = selection_setup();
   at("t1", "t3");
   press("Space");
   press("p");
   await settle();
   await answer(false);
-  assert.deepEqual(marked(), ["t3"]);
+  assert.deepEqual(selected_tabs(), ["t3"]);
   tab_container.ariaFocusedItem = by_name("t1");
   press("j");
   assert.equal(tab_container.ariaFocusedItem, by_name("open-label"));
   assert.deepEqual(runs(), [{ keys: "v" }, { keys: "p" }]);
 });
 
-test("a two-key tab row with marks takes the sidebar's held g", async () => {
-  const { at, press, runs } = marks_setup();
+test("a two-key tab row with a selection takes the sidebar's held g", async () => {
+  const { at, press, runs } = selection_setup();
   at("t1", "t3");
   press("Space");
   assert.ok(press("g").prevented);
@@ -3619,10 +3619,10 @@ test("a two-key tab row with marks takes the sidebar's held g", async () => {
   assert.deepEqual(runs(), [{ keys: "v" }, { keys: "g a" }]);
 });
 
-test("with marks a key after the first key of a two-key row that the row does not bind is spent, for the module's own held key and the sidebar's g, and gg stays the sidebar's", async () => {
-  const written = range_state({ sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }], tab_range_keys: [...RANGE_KEYS.filter(({ keys }) => keys[0] !== "w"), { keys: ["w", "m"], kind: "act" }] });
+test("with a selection a key after the first key of a two-key row that the row does not bind is spent, for the module's own held key and the sidebar's g, and gg stays the sidebar's", async () => {
+  const written = range_state({ sidebar_keys: [...SELECT_ROWS, { keys: ["v"], id: "sidebar.visual" }], tab_range_keys: [...RANGE_KEYS.filter(({ keys }) => keys[0] !== "w"), { keys: ["w", "m"], kind: "act" }] });
   for (const first of ["w", "g"]) {
-    const env = marks_setup({ written });
+    const env = selection_setup({ written });
     env.at("t1", "t3");
     env.press("Space");
     assert.ok(env.press(first).prevented);
@@ -3630,7 +3630,7 @@ test("with marks a key after the first key of a two-key row that the row does no
     await settle();
     assert.deepEqual([env.kinds(), env.removed, pending_of(env)], [[], [], null], `${first}d acted`);
   }
-  const env = marks_setup({ written });
+  const env = selection_setup({ written });
   env.at("t1", "t3");
   env.press("Space");
   env.press("g");
@@ -3639,9 +3639,9 @@ test("with marks a key after the first key of a two-key row that the row does no
   assert.deepEqual(env.kinds(), [], "gg started a range");
 });
 
-test("with marks the key of help.whichkey after a first key draws the sidebar list and ends the pending key, and another stray key stays spent", async () => {
-  const written = range_state({ tree: LIST_TREE, sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }] });
-  const env = marks_setup({ written });
+test("with a selection the key of help.whichkey after a first key draws the sidebar list and ends the pending key, and another stray key stays spent", async () => {
+  const written = range_state({ tree: LIST_TREE, sidebar_keys: [...SELECT_ROWS, { keys: ["v"], id: "sidebar.visual" }] });
+  const env = selection_setup({ written });
   const lists = watch_lists(env);
   env.at("t1", "t3");
   env.press("Space");
@@ -3652,7 +3652,7 @@ test("with marks the key of help.whichkey after a first key draws the sidebar li
   env.press("a");
   await settle();
   assert.deepEqual(env.runs(), [{ keys: "v" }, { keys: "g a" }], "the next key did not start fresh");
-  const spent = marks_setup({ written });
+  const spent = selection_setup({ written });
   const spent_lists = watch_lists(spent);
   spent.at("t1", "t3");
   spent.press("Space");
@@ -3662,9 +3662,9 @@ test("with marks the key of help.whichkey after a first key draws the sidebar li
   assert.deepEqual([spent_lists, spent.kinds()], [[], []]);
 });
 
-test("with marks the auto-repeat of a held first key or of a spent key does nothing, and a held d that was not spent still acts", async () => {
-  const written = range_state({ sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }], tab_range_keys: [...RANGE_KEYS.filter(({ keys }) => keys[0] !== "w"), { keys: ["w", "m"], kind: "act" }] });
-  const env = marks_setup({ written });
+test("with a selection the auto-repeat of a held first key or of a spent key does nothing, and a held d that was not spent still acts", async () => {
+  const written = range_state({ sidebar_keys: [...SELECT_ROWS, { keys: ["v"], id: "sidebar.visual" }], tab_range_keys: [...RANGE_KEYS.filter(({ keys }) => keys[0] !== "w"), { keys: ["w", "m"], kind: "act" }] });
+  const env = selection_setup({ written });
   env.at("t1", "t3");
   env.press("Space");
   env.press("w");
@@ -3676,43 +3676,43 @@ test("with marks the auto-repeat of a held first key or of a spent key does noth
   env.press("Escape");
   env.press("Escape", { repeat: true });
   await settle();
-  assert.deepEqual([env.kinds(), env.removed, env.marked()], [[], [], ["t3"]], "a repeat acted on the marks");
+  assert.deepEqual([env.kinds(), env.removed, env.selected_tabs()], [[], [], ["t3"]], "a repeat acted on the selection");
   env.press("d");
   await settle();
   assert.deepEqual(env.kinds(), ["tab_range.start", "tab_range.key"], "a fresh d does not act");
 });
 
-test("with marks the auto-repeat of the sidebar's held g keeps it held, d is then spent, and a second g press still makes gg", async () => {
-  const env = marks_setup({ written: range_state({ sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }] }) });
+test("with a selection the auto-repeat of the sidebar's held g keeps it held, d is then spent, and a second g press still makes gg", async () => {
+  const env = selection_setup({ written: range_state({ sidebar_keys: [...SELECT_ROWS, { keys: ["v"], id: "sidebar.visual" }] }) });
   env.at("t1", "t3");
   env.press("Space");
   env.press("g");
   for (let again = 0; again < 3; again++) assert.ok(env.press("g", { repeat: true }).prevented);
   env.press("d");
   await settle();
-  assert.deepEqual([env.kinds(), env.removed], [[], []], "a held g then d acted on the marks");
+  assert.deepEqual([env.kinds(), env.removed], [[], []], "a held g then d acted on the selection");
   env.press("g");
   assert.ok(env.press("g").prevented);
   await settle();
   assert.deepEqual([env.kinds(), pending_of(env)], [[], null], "gg did not stay the sidebar's");
 });
 
-test("with marks gp and gr run as without marks and act on no marked tab", async () => {
+test("with a selection gp and gr run as without a selection and act on no selected tab", async () => {
   const tree = { children: { g: { children: { p: "forward", r: "forward" } } } };
-  const written = range_state({ tree, sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }], tab_range_keys: [...RANGE_KEYS, { keys: ["r"], kind: "act" }] });
-  const env = marks_setup({ written });
+  const written = range_state({ tree, sidebar_keys: [...SELECT_ROWS, { keys: ["v"], id: "sidebar.visual" }], tab_range_keys: [...RANGE_KEYS, { keys: ["r"], kind: "act" }] });
+  const env = selection_setup({ written });
   const runs = () => (plain(env.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as { kind?: string; args?: unknown }[]).filter((message) => message.kind === "run").map((message) => message.args);
   env.at("t1", "t3");
   env.press("Space");
   press_all(env.press, "gp");
   press_all(env.press, "gr");
   await settle();
-  assert.deepEqual([runs(), env.kinds()], [[{ keys: "g p", count: 0 }, { keys: "g r", count: 0 }], []], "gp or gr acted on the marks");
+  assert.deepEqual([runs(), env.kinds()], [[{ keys: "g p", count: 0 }, { keys: "g r", count: 0 }], []], "gp or gr acted on the selection");
 });
 
-test("with marks a pair that normal mode binds runs as without marks: gt and 3gt reach the walk, and gd stays spent", async () => {
-  const written = range_state({ tree: ONCE_TREE, sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }] });
-  const env = marks_setup({ written });
+test("with a selection a pair that normal mode binds runs as without a selection: gt and 3gt reach the walk, and gd stays spent", async () => {
+  const written = range_state({ tree: ONCE_TREE, sidebar_keys: [...SELECT_ROWS, { keys: ["v"], id: "sidebar.visual" }] });
+  const env = selection_setup({ written });
   const runs = () => (plain(env.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as { kind?: string; args?: unknown }[]).filter((message) => message.kind === "run").map((message) => message.args);
   env.at("t1", "t3");
   env.press("Space");
@@ -3727,15 +3727,15 @@ test("with marks a pair that normal mode binds runs as without marks: gt and 3gt
   assert.deepEqual([runs().length, env.kinds(), env.removed], [2, [], []], "gd acted");
 });
 
-test("the first key of a two-key tab row with marks shows as the range's pending key until its second key, a key off the row or a focus move", async () => {
-  const ends: [string, (env: ReturnType<typeof marks_setup>) => unknown][] = [
+test("the first key of a two-key tab row with a selection shows as the range's pending key until its second key, a key off the row or a focus move", async () => {
+  const ends: [string, (env: ReturnType<typeof selection_setup>) => unknown][] = [
     ["wm", (env) => env.press("m")],
     ["Escape", (env) => env.press("Escape")],
     ["a tab switch", (env) => env.strip_events.fire("TabSelect", key_event("TabSelect"))],
     ["a focus move", (env) => env.focus(env.page)],
   ];
   for (const [why, end] of ends) {
-    const env = marks_setup({ written: range_state({ sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }], tab_range_keys: [...RANGE_KEYS.filter(({ keys }) => keys[0] !== "w"), { keys: ["w", "m"], kind: "act" }] }) });
+    const env = selection_setup({ written: range_state({ sidebar_keys: [...SELECT_ROWS, { keys: ["v"], id: "sidebar.visual" }], tab_range_keys: [...RANGE_KEYS.filter(({ keys }) => keys[0] !== "w"), { keys: ["w", "m"], kind: "act" }] }) });
     env.at("t1", "t3");
     env.press("Space");
     assert.ok(env.press("w").prevented);
@@ -3747,28 +3747,28 @@ test("the first key of a two-key tab row with marks shows as the range's pending
   }
 });
 
-test("with no mark row in the table the tab keys keep their old meaning even with a selection", async () => {
-  const env = marks_setup({ written: range_state() });
+test("with no select row in the table the tab keys keep their old meaning even with a selection", async () => {
+  const env = selection_setup({ written: range_state() });
   env.at("t1", "t3");
   env.by_name("t4").multiselected = true;
   assert.ok(env.press("d").prevented);
   assert.deepEqual([env.runs(), env.removed], [[], [env.by_name("t3")]]);
 });
 
-test("v with marks puts them back after the switch to the focused tab and sends the start and the moves at once", async () => {
-  const { at, press, marked, runs } = marks_setup();
+test("v with a selection puts them back after the switch to the focused tab and sends the start and the moves at once", async () => {
+  const { at, press, selected_tabs, runs } = selection_setup();
   at("t1", "t4");
   press("Space");
   assert.ok(press("v").prevented);
-  assert.deepEqual(marked(), ["t1"], "the marks did not survive the switch to t4, where the extension's start reads them");
+  assert.deepEqual(selected_tabs(), ["t1"], "the selection did not survive the switch to t4, where the extension's start reads them");
   press("j");
   press("j");
   await settle();
   assert.deepEqual(runs(), [{ keys: "v" }, { keys: "j" }, { keys: "j" }]);
 });
 
-test("with no marks d still closes the focused tab, and the module says the strip marks in its hello", () => {
-  const env = marks_setup();
+test("with no selection d still closes the focused tab, and the module says the strip_marks feature in its hello", () => {
+  const env = selection_setup();
   env.at("t1", "t3");
   assert.ok(env.press("d").prevented);
   assert.deepEqual(env.removed, [env.by_name("t3")]);
@@ -3980,8 +3980,8 @@ test("the module says strip_tab_keys in its hello", () => {
 });
 
 test("in a range J and K move the selected tabs and D does nothing, and the range goes on", async () => {
-  const written = range_state({ sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }, { keys: ["D"], id: "sidebar.inert" }] });
-  const { at, press, by_name, tab_container, runs, moves } = marks_setup({ written });
+  const written = range_state({ sidebar_keys: [...SELECT_ROWS, { keys: ["v"], id: "sidebar.visual" }, { keys: ["D"], id: "sidebar.inert" }] });
+  const { at, press, by_name, tab_container, runs, moves } = selection_setup({ written });
   at("t1", "t4");
   assert.ok(press("v").prevented);
   await settle();
@@ -4016,9 +4016,9 @@ test("the repeats of a held range action are spent until the next fresh key: bef
   assert.equal(walk_runs().length, 1, "a fresh u after the range is the walk's again");
 });
 
-test("with marks the repeats of a held action are spent after the reply too", async () => {
-  const written = range_state({ tree: TAB_KEY_TREE, sidebar_keys: [...MARK_ROWS, { keys: ["v"], id: "sidebar.visual" }, { keys: ["x"], id: "sidebar.close_item" }], tab_range_keys: [...RANGE_KEYS, { keys: ["u"], kind: "act" }] });
-  const env = marks_setup({ written });
+test("with a selection the repeats of a held action are spent after the reply too", async () => {
+  const written = range_state({ tree: TAB_KEY_TREE, sidebar_keys: [...SELECT_ROWS, { keys: ["v"], id: "sidebar.visual" }, { keys: ["x"], id: "sidebar.close_item" }], tab_range_keys: [...RANGE_KEYS, { keys: ["u"], kind: "act" }] });
+  const env = selection_setup({ written });
   (env.firefox.Services.focus as { activeWindow: unknown }).activeWindow = env.win;
   env.at("t1", "t3");
   env.press("Space");
@@ -4057,8 +4057,8 @@ test("an older module given the D row does nothing on D, with nothing selected a
 });
 
 test("in a range a two-key sidebar binding of a move moves the tabs and keeps the range, Escape after its first key keeps the range, and another pair ends it", async () => {
-  const rows = [...MARK_ROWS.filter(({ keys }) => keys[0] !== "J"), { keys: ["v"], id: "sidebar.visual" }, { keys: ["z", "J"], id: "sidebar.move_down" }];
-  const { at, press, by_name, tab_container, runs, moves } = marks_setup({ written: range_state({ sidebar_keys: rows }) });
+  const rows = [...SELECT_ROWS.filter(({ keys }) => keys[0] !== "J"), { keys: ["v"], id: "sidebar.visual" }, { keys: ["z", "J"], id: "sidebar.move_down" }];
+  const { at, press, by_name, tab_container, runs, moves } = selection_setup({ written: range_state({ sidebar_keys: rows }) });
   at("t1", "t4");
   assert.ok(press("v").prevented);
   await settle();

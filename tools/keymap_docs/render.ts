@@ -87,7 +87,7 @@ const MODE_NOTES: Partial<Record<KeymapMode, string>> = {
   list:
     "List mode is the command line with its keys on the list rows: Tab starts it on tab rows, and a letter acts on the row instead of typing. A letter that no key binds does nothing, and `i` goes back to typing.",
   list_tab:
-    "Each key acts on the marked tabs, or on the highlighted tab when none is marked.",
+    "Each key acts on the selected tabs, or on the highlighted tab when none is selected.",
   tab_visual:
     "These keys are the tab range of the focused vertical tab strip, which `v` starts there with the browser module on. A key this table does not bind ends the range and goes on as a sidebar key. A tab range also takes `c` and a container key (from `container_keys`, `c` by default), which reopens every tab of the range in that container (at most 10 unless `--force`) and ends the range. A tab already in the container stays. There is no `C` row: it ends the range and acts on the focused tab. These rows depend on the user's config, so they are not in the table.",
 };

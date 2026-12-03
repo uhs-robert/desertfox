@@ -556,7 +556,7 @@ These keys are the tab range of the focused vertical tab strip, which `v` starts
 | `v` | `sidebar_visual` | Select a range of tabs |
 | `n` | `sidebar_find_next` | Next tab match |
 | `N` | `sidebar_find_prev` | Previous tab match |
-| `<Space>` | `sidebar_mark` | Mark the tab |
+| `<Space>` | `sidebar_select` | Select the tab |
 | `J` | `sidebar_move_down` | Move the tabs down |
 | `K` | `sidebar_move_up` | Move the tabs up |
 
@@ -635,8 +635,8 @@ In the vertical tab strip, the container key groups of normal mode (`c` and `C` 
 
 | Key | Command | Label |
 | --- | --- | --- |
-| `<Escape>` | `mode.escape` | Clear the marks, then go back to typing |
-| `<C-[>` | `mode.escape` | Clear the marks, then go back to typing |
+| `<Escape>` | `mode.escape` | Clear the selection, then go back to typing |
+| `<C-[>` | `mode.escape` | Clear the selection, then go back to typing |
 | `j` | `list.move next` | Next row |
 | `k` | `list.move prev` | Previous row |
 | `<ArrowDown>` | `list.move next` | Next row |
@@ -645,7 +645,7 @@ In the vertical tab strip, the container key groups of normal mode (`c` and `C` 
 | `<S-Tab>` | `cmdline.prev_completion` | Previous row, wrapping |
 | `gg` | `list.move first` | First row |
 | `G` | `list.move last` | Last row |
-| `<Space>` | `list.select toggle` | Mark or unmark the row |
+| `<Space>` | `list.select toggle` | Select or deselect the row |
 | `<Enter>` | `cmdline.submit` | Submit |
 | `<S-Enter>` | `cmdline.submit --tab` | Run and open in a new tab |
 | `i` | `list.leave type` | Back to typing |
@@ -667,7 +667,7 @@ List mode is the command line with its keys on the list rows: Tab starts it on t
 
 Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_tab mode.
 
-Each key acts on the marked tabs, or on the highlighted tab when none is marked.
+Each key acts on the selected tabs, or on the highlighted tab when none is selected.
 
 ### caret
 

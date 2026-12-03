@@ -551,7 +551,7 @@ function closing_windows(switch_fails: readonly number[] = []) {
   return { log, options: { before_close, read_tab, tab_actions } };
 }
 
-test("tab_rows_action close of marks over several windows runs the last tab rule in each window", async () => {
+test("tab_rows_action close of selected tabs over several windows runs the last tab rule in each window", async () => {
   const { log, options } = closing_windows();
   assert.deepEqual(await make(options).service.tab_rows_action("close", [1, 3, 8], NORMAL_LINE), {});
   assert.deepEqual(log.filter((line) => line.startsWith("show")), ["show another in 11 for 3"], "window 10 keeps tab 2, and window 12 has no other workspace");
@@ -583,7 +583,7 @@ test("tab_rows_action close drops a tab whose close is under way with no refusal
   assert.deepEqual(log, ["close 1", "close 8"]);
   void options.before_close(11, [3], held_close().run);
   await service.tab_rows_action("close", [7, 3], NORMAL_LINE);
-  assert.deepEqual(log.slice(2).filter((line) => line.startsWith("close")), ["close 7"], "the rest of the window's marks close");
+  assert.deepEqual(log.slice(2).filter((line) => line.startsWith("close")), ["close 7"], "the rest of the window's selected tabs close");
 });
 
 test("tab_rows_action close from a private line closes the last shown tab of its window, which has no workspaces", async () => {

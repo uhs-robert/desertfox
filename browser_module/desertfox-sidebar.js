@@ -8,7 +8,7 @@
 // Digits before a key are a count, read here and not by the extension: before j, k, h or l it repeats the move, up to 100 times. Before G, gg and the other rows it is dropped. Before a key that falls through, the digits go into the walk, so `3gt` and `3:` run as on a page. Digits typed in a search box stay text.
 // `/` in the strip opens the extension's command line as a find of the strip's tabs (`strip_find.ask`). Each key, Enter and Escape reach this file as `strip_find.search`, which matches tab titles and addresses and highlights them. n and N move between the matches.
 // `v` in the strip starts a tab range at the focused tab, and the range's keys go back to the extension, which runs them.
-// Space in the strip marks the focused tab in Firefox's own tab selection, so the tab keys of the range (d, yy, p and the rest) act on the marks with no range, and J and K move the focused tab or the marked tabs. The first Escape clears the marks.
+// Space in the strip selects the focused tab in Firefox's own tab selection, so the tab keys of the range (d, yy, p and the rest) act on the selected tabs with no range, and J and K move the focused tab or the selected tabs. The first Escape clears the selection.
 // The first keys of a longer row, of the sidebar table, a `hint.browser` binding or the range, go to the core (`set_pending_keys`), so the which-key panel lists what can follow.
 // In a window it asks the core to load it into the core sandbox, where it starts once per process and attaches to every browser window, open or opened later.
 
@@ -43,8 +43,8 @@
     if (once_missing) core.log_once(`the core has no ${once_missing}, so <A-o> stays off in the sidebar`);
     const range_missing = ["tab_range_row", "tab_range_end", "send"].find((name) => typeof core[name] !== "function");
     if (range_missing) core.log_once(`the core has no ${range_missing}, so v starts no tab range in the strip`);
-    // The tab keys act on the marks through a range the module starts itself, which needs the keys of the `v` row.
-    const marks_route_missing = range_missing || typeof core.sidebar_keys_for !== "function";
+    // The tab keys act on the selected tabs through a range the module starts itself, which needs the keys of the `v` row.
+    const selection_route_missing = range_missing || typeof core.sidebar_keys_for !== "function";
 
     // The keys of a text field in a panel come from the insert table, as on a page. An older core lacks the calls, and the field keeps only the Escape of the sidebar table.
     const field_keys_missing = ["insert_row", "show_root_list", "hide_root_list"].find((name) => typeof core[name] !== "function");
@@ -74,7 +74,7 @@
     const VISUAL = "sidebar.visual";
     const FIND_NEXT = "sidebar.find_next";
     const FIND_PREV = "sidebar.find_prev";
-    const MARK = "sidebar.mark";
+    const SELECT = "sidebar.select";
     const MOVE_DOWN = "sidebar.move_down";
     const MOVE_UP = "sidebar.move_up";
     const DUPLICATE = "sidebar.duplicate";
@@ -82,7 +82,7 @@
     // The sidebar rows that run inside a tab range and keep it: they move the selected tabs or do nothing, so the range still holds the same tabs.
     const KEEPS_RANGE = new Set([MOVE_DOWN, MOVE_UP, INERT]);
     // The rows that mean something in the strip only. Outside it they stay unbound, so J and Space fall through to the page keys.
-    const STRIP_ONLY = new Set([FIND_NEXT, FIND_PREV, MARK, MOVE_DOWN, MOVE_UP]);
+    const STRIP_ONLY = new Set([FIND_NEXT, FIND_PREV, SELECT, MOVE_DOWN, MOVE_UP]);
     const ESCAPE = "<Escape>";
     const { is_field, deep_active } = core;
     const has_function = (object, name) => typeof object?.[name] === "function";
@@ -300,15 +300,15 @@
       return true;
     }
 
-    // ---- The marks. Firefox's own tab selection holds them, so `tab.act` acts on them and the tabs wear the native look. The active tab is always in the selection, so it alone is no mark.
+    // ---- The selection. Firefox's own tab selection holds it, so `tab.act` acts on it and the tabs wear the native look. The active tab is always in the selection, so it alone is no selection.
 
-    const marked_tabs = (win) => {
+    const selected_tabs = (win) => {
       const tabs = win.gBrowser.selectedTabs;
       return Array.isArray(tabs) && tabs.length > 1 ? tabs : [];
     };
 
-    // Space. A group label takes no mark. The active tab stays in the selection, since taking it out would switch tabs.
-    function strip_mark(win) {
+    // Space. A group label cannot be selected. The active tab stays in the selection, since taking it out would switch tabs.
+    function strip_select(win) {
       const where = strip_items(win);
       const { gBrowser } = win;
       if (!where || !has_function(gBrowser, "addToMultiSelectedTabs") || !has_function(gBrowser, "removeFromMultiSelectedTabs")) return false;
@@ -319,16 +319,16 @@
       return true;
     }
 
-    // The first Escape clears the marks. Returns whether it did.
-    function clear_marks(win) {
-      if (marked_tabs(win).length === 0 || !has_function(win.gBrowser, "clearMultiSelectedTabs")) return false;
+    // The first Escape clears the selection. Returns whether it did.
+    function clear_selection(win) {
+      if (selected_tabs(win).length === 0 || !has_function(win.gBrowser, "clearMultiSelectedTabs")) return false;
       win.gBrowser.clearMultiSelectedTabs();
       return true;
     }
 
     // The moves of `moving` one place on, as { tab, target } steps in the order to run them, or undefined when any tab cannot step.
     // A tab never changes group: it steps over a whole group in its way, and stops at the edge of its own. It never crosses between the pinned and the other tabs.
-    // The marked tabs step one by one, the one nearest the end first, so each keeps the gap it had. One that cannot step stops the whole move.
+    // The selected tabs step one by one, the one nearest the end first, so each keeps the gap it had. One that cannot step stops the whole move.
     function plan_move(items, moving, down) {
       const layout = [...items];
       const steps = [];
@@ -353,14 +353,14 @@
       return steps;
     }
 
-    // J and K: the marked tabs, else the focused tab. The focus stays on the row it had, which moves with its tab.
+    // J and K: the selected tabs, else the focused tab. The focus stays on the row it had, which moves with its tab.
     const strip_move = (down) => (win) => {
       const where = strip_items(win);
       const { gBrowser } = win;
       if (!where || !has_function(gBrowser, down ? "moveTabsAfter" : "moveTabsBefore")) return false;
       if (!is_tab(where.current)) return true;
-      const marked = marked_tabs(win);
-      const moving = marked.length > 0 ? where.items.filter((item) => marked.includes(item)) : [where.current];
+      const selected = selected_tabs(win);
+      const moving = selected.length > 0 ? where.items.filter((item) => selected.includes(item)) : [where.current];
       const steps = plan_move(where.items, moving, down);
       if (!steps) return true;
       for (const { tab, target } of steps) gBrowser[down ? "moveTabsAfter" : "moveTabsBefore"]([tab], target);
@@ -570,8 +570,8 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     function leave(win, place) {
       // The highlight ends with the strip's Escape too, and the text stays for n and N.
       if (place.kind === "strip" && finds.has(win)) clear_highlight(win, finds.get(win));
-      // Marks go first, and a second Escape leaves.
-      if (place.kind === "strip" && clear_marks(win)) return true;
+      // The selection clears first, and a second Escape leaves.
+      if (place.kind === "strip" && clear_selection(win)) return true;
       if (place.field) {
         const list = list_of(place.doc);
         if (has_function(list, "focus")) {
@@ -688,7 +688,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       "sidebar.filter": { panel: not_in_customize(panel_filter), strip: strip_filter },
       [FIND_NEXT]: { panel: () => false, strip: strip_find_again(false) },
       [FIND_PREV]: { panel: () => false, strip: strip_find_again(true) },
-      [MARK]: { panel: () => false, strip: strip_mark },
+      [SELECT]: { panel: () => false, strip: strip_select },
       [MOVE_DOWN]: { panel: () => false, strip: strip_move(true) },
       [MOVE_UP]: { panel: () => false, strip: strip_move(false) },
       [LEAVE]: { panel: leave, strip: leave },
@@ -860,7 +860,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     const snapshot = (event) => ({ key: event.key, code: event.code, shiftKey: event.shiftKey, ctrlKey: event.ctrlKey, altKey: event.altKey, metaKey: event.metaKey });
     function drop_held(record) {
       record.pending = undefined;
-      record.mark_held = undefined;
+      record.selection_held = undefined;
       record.hint_held = [];
       record.count = [];
       record.held_event = undefined;
@@ -1081,7 +1081,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     // The reply's `value` says when the extension's range is over: after an action, or for a key that came once it was. A refused start leaves no range either. A refused action keeps it.
     const RANGE_OFF = "off";
 
-    // An `implicit` range is one the module starts for a tab key typed with marks and no range. It ends with the reply to that key, whether the action ran or not.
+    // An `implicit` range is one the module starts for a tab key typed with a selection and no range. It ends with the reply to that key, whether the action ran or not.
     function send_range_key(win, range, request, keys) {
       const sent = core.send(request, { keys: keys.join(" ") }, (reply) => {
         if (range === undefined || ranges.get(win) !== range) return;
@@ -1099,35 +1099,35 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const where = strip_items(win);
       if (range_missing || !where || !is_tab(where.current) || !core.tab_range_end(win)) return false;
       // Firefox moves the focus to the new tab only from the old one. From the strip's container it blurs it, and the focus would leave the strip.
-      // The switch clears the selection, so the marks are read first and put back before the start, which keeps the selection as the range's marks.
-      const marks = marked_tabs(win);
+      // The switch clears the selection, so the selected tabs are read first and put back before the start, which keeps the selection as the range's selected tabs.
+      const selected = selected_tabs(win);
       if (has_function(where.current, "focus")) where.current.focus();
       win.gBrowser.selectedTab = where.current;
-      for (const tab of marks) if (!tab.multiselected && has_function(win.gBrowser, "addToMultiSelectedTabs")) win.gBrowser.addToMultiSelectedTabs(tab);
+      for (const tab of selected) if (!tab.multiselected && has_function(win.gBrowser, "addToMultiSelectedTabs")) win.gBrowser.addToMultiSelectedTabs(tab);
       const range = { pending: undefined };
       ranges.set(win, range);
       send_range_key(win, range, RANGE_START, keys);
       return true;
     }
 
-    // A tab key of the range table (d, yy, p) typed in the strip with marks and no range: the module starts a range at the active tab and sends the key behind the start, so the extension's action reads the marks. The first key of a two-key row waits in `record.mark_held`, or in the sidebar's own held key when both tables begin with it (g of gg and ga).
+    // A tab key of the range table (d, yy, p) typed in the strip with a selection and no range: the module starts a range at the active tab and sends the key behind the start, so the extension's action reads the selection. The first key of a two-key row waits in `record.selection_held`, or in the sidebar's own held key when both tables begin with it (g of gg and ga).
     // True when the key is taken.
-    function marks_key(win, record, place, token, event) {
-      const held = record.mark_held;
-      record.mark_held = undefined;
-      if (place.kind !== "strip" || marks_route_missing || record.hint_held.length > 0) return false;
+    function selection_key(win, record, place, token, event) {
+      const held = record.selection_held;
+      record.selection_held = undefined;
+      if (place.kind !== "strip" || selection_route_missing || record.hint_held.length > 0) return false;
       // The auto-repeat of a held first key keeps it pending, and the repeat of a spent key is spent again.
       if (event.repeat && held !== undefined && token === held) {
-        record.mark_held = held;
+        record.selection_held = held;
         return true;
       }
-      if (event.repeat && token === record.mark_spent) return true;
-      if (!event.repeat) record.mark_spent = undefined;
-      const marks = marked_tabs(win);
-      // An extension with no mark row clears a selection at its range start, so the keys act on the marks only when it sends one.
-      const start_keys = marks.length > 0 && core.sidebar_keys_for(win, MARK) ? core.sidebar_keys_for(win, VISUAL) : undefined;
+      if (event.repeat && token === record.selection_spent) return true;
+      if (!event.repeat) record.selection_spent = undefined;
+      const selected = selected_tabs(win);
+      // An extension with no select row clears a selection at its range start, so the keys act on the selected tabs only when it sends one.
+      const start_keys = selected.length > 0 && core.sidebar_keys_for(win, SELECT) ? core.sidebar_keys_for(win, VISUAL) : undefined;
       if (!start_keys) return false;
-      // The sidebar's own held key (g of gg and gt) is a range prefix only when the range table opens a group with it. Its pair is the sidebar's when the sidebar's table binds it (gg), and runs as without marks when normal mode binds it (gt).
+      // The sidebar's own held key (g of gg and gt) is a range prefix only when the range table opens a group with it. Its pair is the sidebar's when the sidebar's table binds it (gg), and runs as without a selection when normal mode binds it (gt).
       const sidebar_first = record.pending !== undefined && core.tab_range_row(win, [record.pending])?.prefix ? record.pending : undefined;
       // The repeat of the sidebar's held first key keeps it held, so a held g does not complete gg.
       if (event.repeat && token === sidebar_first) return true;
@@ -1138,10 +1138,10 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         drop_held(record);
         // With no range, `j` and the rest are the sidebar's, so the list is the sidebar's.
         if (!fall_missing && asks_key_list(tree_node_at(win, [token])) && show_sidebar_list(win, place, event)) return true;
-        record.mark_spent = token;
+        record.selection_spent = token;
         return true;
       }
-      // A pair the walk's tree binds (gt, gp, gr) runs as without marks, so its second key does not act on the marks alone.
+      // A pair the walk's tree binds (gt, gp, gr) runs as without a selection, so its second key does not act on the selected tabs alone.
       if (sidebar_first !== undefined && pair?.kind !== "act") return false;
       const keys = pair?.kind === "act" ? [first, token] : [token];
       const row = pair?.kind === "act" ? pair : core.tab_range_row(win, [token]);
@@ -1155,7 +1155,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         return true;
       }
       if (row?.prefix && !core.sidebar_row(win, [token])) {
-        record.mark_held = token;
+        record.selection_held = token;
         return true;
       }
       return false;
@@ -1247,7 +1247,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const range = ranges.get(win);
       if (range?.pending !== undefined) return { source: "range", keys: [range.pending] };
       if (range?.sidebar_held !== undefined) return { source: "sidebar", keys: [range.sidebar_held] };
-      if (record.mark_held !== undefined) return { source: "range", keys: [record.mark_held] };
+      if (record.selection_held !== undefined) return { source: "range", keys: [record.selection_held] };
       // The held keys of a binding such as `g x B` run longer than the sidebar's one held key, which they begin.
       const keys = record.hint_held.length > 0 && !record.hints_inert ? record.hint_held : record.pending === undefined ? [] : [record.pending];
       return keys.length > 0 ? { source: "sidebar", keys: [...keys] } : undefined;
@@ -1386,7 +1386,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         event.stopPropagation();
         return;
       }
-      if (marks_key(win, record, place, token, event)) {
+      if (selection_key(win, record, place, token, event)) {
         event.preventDefault();
         event.stopPropagation();
         return;
