@@ -169,7 +169,7 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
       await poll_until("u to unload the highlighted tab", async () => (await discarded()) === true);
       await wait_cmdline(row_has_flag("p9u_target", "discarded"), "the list to show the unloaded flag");
       await press_keys("u");
-      await sleep(400);
+      await wait_cmdline((line) => /already unloaded/.test(line.note), "the second u to be refused, since the tab is already unloaded");
       expect((await discarded()) === true, "a second u loaded the tab again: u only unloads");
       await press_keys("U");
       await poll_until("U to load the tab again, so the list was kept open", async () => (await discarded()) === false);
