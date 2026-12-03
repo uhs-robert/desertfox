@@ -707,6 +707,19 @@ Results:
 - The labels in a docked toolbox showed in a screenshot taken 700 ms after they were in the documents, and not in one taken at once.
 - A tool tab (`.devtools-tab`) selects its tool on mousedown: `element.click()` does nothing. A `mousedown`, `mouseup`, `click` sequence made by chrome code selects it. The same sequence on a markup `.tag-line` selects its node, and the markup view keeps the keyboard focus, so j then moves on from it.
 
+## Fonts and registered properties in a page's shadow root (reticle-look)
+
+Question: can an in-page panel (a closed shadow root that the content script adds to a page) use a bundled font and a registered custom property?
+
+Setup: Firefox 161.0.1, a throwaway key piece (deleted once these results were written down). A content script added a closed shadow root and measured the width of the same digits in a test font and in plain monospace: a different width means the font loaded. The `moz-extension:` rows ran without the font in `web_accessible_resources`. A property counts as registered when a paused animation a quarter through reads 25.
+
+Results:
+- An `@font-face` rule inside the closed shadow root never loads, from a page address or from a `moz-extension:` address.
+- An `@font-face` rule in a document-level `<style>` loads, and text inside the closed shadow root then uses the font.
+- A `moz-extension:` font loads under the page CSP `font-src 'none'`. The same font from the page's own origin is blocked by that CSP. The extension font needs a `web_accessible_resources` entry and does not load without one.
+- An `@property` rule inside the closed shadow root is ignored: the property reads empty. The same rule in a document-level `<style>` works.
+- `CSS.registerProperty` called from the content script registers the property for the whole document, and a shadow root animation then interpolates it. It adds no node to the page.
+
 ## Tab range (tab-visual)
 
 Measured in Firefox 161, and read from its source (`ext-tabs.js`, `Tabbrowser.sys.mjs`).
