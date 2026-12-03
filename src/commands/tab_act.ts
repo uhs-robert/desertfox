@@ -122,7 +122,7 @@ export function make_tab_act_handler(deps: TabActDeps) {
   // Tabs named by id (`explicit`) never move the focus: the active tab of a window is skipped, which keeps the line's own tab where it is.
   async function change_loaded(ctx: CommandContext, window_id: number, tabs: ActTab[], unloaded: boolean, explicit: boolean): Promise<void> {
     const active = tabs.find((tab) => tab.active);
-    const options = explicit ? {} : { selection: true, ...(active && { leave_active: active.id }) };
+    const options = { selection: true, ...(!explicit && active && { leave_active: active.id }) };
     const result = await set_unloaded(deps.discard, tabs.map((tab) => tab.id), unloaded, options);
     await report_loaded(deps, ctx, window_id, unloaded ? "unloaded" : "loaded", result);
   }
@@ -267,7 +267,11 @@ export function make_tab_act_handler(deps: TabActDeps) {
     if (windows.size > 1 && ONE_WINDOW_ACTIONS.includes(args.action)) throw new RuntimeRefusal(`The tabs are in ${windows.size} windows, and this action works on one window`);
     if (args.action === "close" && !(args.force ?? false) && targets.length > CLOSE_LIMIT) throw close_limit_refusal(targets.length);
     if (PER_WINDOW_ACTIONS.includes(args.action)) await in_each_window(windows, (window_id, tabs) => act({ ...ctx, window_id }, window_id, tabs, args, true));
-    else await act(ctx, [...windows.keys()][0]!, [...windows.values()].flat(), args, true);
+    else {
+      // A one-window action reads its window from the context, and the tabs can sit in a window other than the line's.
+      const [first_window] = windows.keys();
+      await act(ONE_WINDOW_ACTIONS.includes(args.action) ? { ...ctx, window_id: first_window } : ctx, first_window!, [...windows.values()].flat(), args, true);
+    }
     if (targets.length < found.length) throw new RuntimeRefusal("The tab of this line was left out");
   }
 
