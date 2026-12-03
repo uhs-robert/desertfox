@@ -175,7 +175,8 @@
     color: var(--desertfox-fg-core); font: inherit; cursor: pointer;
   }
   :where(.desertfox-help-page button:disabled) { opacity: .4; cursor: default; }
-  .desertfox-settings-input[aria-invalid="true"] { border-color: var(--desertfox-error); }
+  /* Under .desertfox-help-page so it outranks the control border rule below, which also starts there. */
+  .desertfox-help-page .desertfox-settings-input[aria-invalid="true"] { border-color: var(--desertfox-error); }
   .desertfox-settings-order-row { display: flex; align-items: center; gap: .4rem; margin-bottom: .2rem; }
   .desertfox-settings-links .desertfox-settings-order-row { flex-wrap: wrap; }
   .desertfox-transfer-input { display: none; }

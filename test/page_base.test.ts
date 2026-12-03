@@ -48,3 +48,8 @@ test("heading sizes follow the body size", () => {
   const html = read("src/help/home.html");
   for (const level of ["h1", "h2", "h3"]) assert.match(html, new RegExp(`\\.desertfox-help ${level} \\{[^}]*font-size: [\\d.]+em`), level);
 });
+
+test("an invalid field keeps its error border over the control border", () => {
+  const html = read("src/help/home.html");
+  assert.match(html, /\.desertfox-help-page \.desertfox-settings-input\[aria-invalid="true"\] \{ border-color: var\(--desertfox-error\); \}/);
+});
