@@ -5,7 +5,7 @@ import { SCHEMES, reticle_steps } from "./reticle_steps.mjs";
 
 export const areas = ["help"];
 
-export async function run_cases({ run_case, press_keys, poll_until, rdp, extension_id, take_shot, expect, sleep, on_teardown }) {
+export async function run_cases({ run_case, press_keys, poll_until, rdp, extension_id, take_shot, expect, sleep, on_teardown, run_line, wait_cmdline, send_keys, open_page }) {
   const view = `(browser.extension.getViews({ type: "tab" }).find((candidate) => candidate.location.pathname === "/home.html"))`;
   const in_help = (code) => evaluate_in_background(rdp, extension_id, `(() => { const view = ${view}; ${code} })()`);
   const close_help_tabs = () => evaluate_in_background(rdp, extension_id, `(async () => { for (const tab of await browser.tabs.query({})) if (tab.url.includes("/home.html")) await browser.tabs.remove(tab.id); })()`);
@@ -188,5 +188,21 @@ export async function run_cases({ run_case, press_keys, poll_until, rdp, extensi
     await sleep(150);
     await take_shot(`${shot_dir}/drawer-open-dark-reduced.png`);
     await reticle.reduce_motion(false);
+  });
+
+  // The page sets --desertfox-radius to 0 on its root. The which-key panel must not inherit it into its shadow root.
+  await run_case("which-key on the help page keeps the round border's corners", async () => {
+    await open_page("page", "p14_round", { new_tab: true });
+    await run_line(":set -t which_key_border round");
+    await wait_cmdline((state) => !state.open, "the command line to close");
+    await close_help_tabs();
+    await press_keys(",h");
+    await poll_until("the help page to render", () => in_help(`return !!view && !!view.document.querySelector("h1");`).catch(() => false), { timeout_ms: 10000 });
+    await press_keys("g");
+    const radius = () => in_help(`const host = [...view.document.documentElement.children].find((child) => child.hasAttribute("data-desertfox-whichkey")); const frame = host?.openOrClosedShadowRoot?.querySelector(".frame"); return frame ? view.getComputedStyle(frame).borderTopLeftRadius : null;`);
+    await poll_until("the which-key panel on the help page", async () => (await radius()) !== null);
+    const shown = await radius();
+    expect(shown !== "0px", `the round which-key frame on the help page had radius ${shown}`);
+    await send_keys("-k", "Escape");
   });
 }
