@@ -28,7 +28,7 @@ export async function run_cases({ run_case, on_teardown, expect, open_page, pres
 
   const in_tab = (code) => in_background(`browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => browser.tabs.executeScript(tab.id, { code: ${JSON.stringify(code)} }))`).then((answer) => answer?.[0]);
   const toast_layer = 2147483647 - 2;
-  const toast_text = () => in_tab(`(() => { const host = [...document.documentElement.children].find((child) => child.style.zIndex === "${toast_layer}"); return host?.openOrClosedShadowRoot?.textContent ?? ""; })()`);
+  const toast_text = () => in_tab(`(() => { const host = [...document.documentElement.children].find((child) => child.style.zIndex === "${toast_layer}"); return ((root) => [...(root?.children ?? [])].filter((node) => node.localName !== "style").map((node) => node.textContent).join(""))(host?.openOrClosedShadowRoot); })()`);
   const bottom_of = (id) => in_tab(`Math.round(document.getElementById("${id}").getBoundingClientRect().bottom - innerHeight)`);
 
   const heading_top_of = (id) => in_tab(`document.getElementById("${id}")?.getBoundingClientRect().top`);

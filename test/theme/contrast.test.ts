@@ -85,16 +85,16 @@ test("the Reticle tokens are read from the sheet", () => {
   assert.ok(built_in_sets.length >= 29 * 2);
 });
 
-// Reticle text is never harder to read than the old page look: the card fill is a mix toward bg_mantle (the old card), and muted text is stronger than the 65 percent mix the new tab page uses.
-test("Reticle text is no harder to read than the old page text in every built-in theme", () => {
+// Reticle text is never harder to read than Classic's: the card fill is a mix toward bg_mantle (the Classic card), and muted text is stronger than the 65 percent mix the new tab page uses.
+test("Reticle text is no harder to read than Classic text in every built-in theme", () => {
   for (const [name, colors] of built_in_sets) {
     const surface = reticle_at("surface", colors);
-    const old_card = contrast(colors.fg_core, colors.bg_mantle);
-    assert.ok(contrast(colors.fg_core, surface) >= Math.min(4.5, old_card), `${name}: fg_core on surface ${contrast(colors.fg_core, surface).toFixed(2)} against the old card ${old_card.toFixed(2)}`);
+    const classic_card = contrast(colors.fg_core, colors.bg_mantle);
+    assert.ok(contrast(colors.fg_core, surface) >= Math.min(4.5, classic_card), `${name}: fg_core on surface ${contrast(colors.fg_core, surface).toFixed(2)} against the Classic card ${classic_card.toFixed(2)}`);
     const muted = reticle_at("text-muted", colors);
-    const old_muted = to_hex(to_channels(colors.fg_core).map((channel, at) => channel * 0.65 + to_channels(colors.bg_core)[at]! * 0.35));
-    for (const [ground, old_ground] of [[colors.bg_core, colors.bg_core], [surface, colors.bg_mantle]] as const) {
-      assert.ok(contrast(muted, ground) >= Math.max(MUTED_FLOOR, contrast(old_muted, old_ground)), `${name}: muted text ${contrast(muted, ground).toFixed(2)}`);
+    const classic_muted = to_hex(to_channels(colors.fg_core).map((channel, at) => channel * 0.65 + to_channels(colors.bg_core)[at]! * 0.35));
+    for (const [ground, classic_ground] of [[colors.bg_core, colors.bg_core], [surface, colors.bg_mantle]] as const) {
+      assert.ok(contrast(muted, ground) >= Math.max(MUTED_FLOOR, contrast(classic_muted, classic_ground)), `${name}: muted text ${contrast(muted, ground).toFixed(2)}`);
     }
   }
 });
@@ -114,5 +114,45 @@ test("a Reticle hairline stays visible and the faint one stays quieter, in every
     const faint = contrast(reticle_at("hairline-faint", colors), colors.bg_core);
     assert.ok(line >= HAIRLINE_FLOOR, `${name}: hairline ${line.toFixed(2)}`);
     assert.ok(faint >= FAINT_FLOOR && faint < line, `${name}: faint ${faint.toFixed(2)} against ${line.toFixed(2)}`);
+  }
+});
+
+// The command line and the in-page panels blend roles in their own style files. The blends repeat here, and the checks below tie them to the files, so a change in either place shows up as a failing test.
+const blend = (first: string, share: number, second: string) => to_hex(to_channels(first).map((channel, at) => channel * share + to_channels(second)[at]! * (1 - share)));
+// Accent text (primary and secondary) is a theme color picked for hue. A few light themes already sit under 3 on the panel colors (worst today: 2.63, primary on the selected row), so 2.5 holds today and catches a drop.
+const ACCENT_TEXT_FLOOR = 2.5;
+// fg_core on the panel colors is 3.82 at worst (tokyo_night light 1, on the selected row), under the 4.5 it has on bg_core.
+const CORE_TEXT_FLOOR = 3.5;
+const panel_surface = (colors: RoleColors) => blend(colors.bg_mantle, 0.4, colors.bg_core);
+const selected_row = (colors: RoleColors) => blend(colors.primary, 0.16, colors.bg_core);
+
+test("the blends above are the ones the Reticle panel and command line files declare", () => {
+  const panels = readFileSync("src/ui_styles/reticle/panels.css", "utf8");
+  const cmdline = readFileSync("src/ui_styles/reticle/cmdline.css", "utf8");
+  assert.match(panels, /--surface: color-mix\(in srgb, var\(--desertfox-bg-mantle, var\(--bg\)\) 40%, var\(--bg\)\)/);
+  assert.match(cmdline, /--reticle-tick: color-mix\(in srgb, var\(--desertfox-primary\) 16%, var\(--desertfox-bg-core\)\)/);
+  assert.match(cmdline, /\.desertfox-cmdline-row \{ background: color-mix\(in srgb, var\(--desertfox-bg-mantle, #141c24\) 40%, var\(--desertfox-bg-core\)\)/);
+});
+
+test("command line text is readable on its row, the selected row and the panel surface in every built-in theme", () => {
+  for (const [name, colors] of built_in_sets) {
+    const row = panel_surface(colors);
+    const selected = selected_row(colors);
+    const checks: [string, string, string][] = [
+      ["fg_core on the row", colors.fg_core, row],
+      ["primary prompt on the row", colors.primary, row],
+      ["fg_core on the selected row", colors.fg_core, selected],
+      ["primary match on the selected row", colors.primary, selected],
+    ];
+    for (const [label, text, ground] of checks) assert.ok(contrast(text, ground) >= (text === colors.fg_core ? CORE_TEXT_FLOOR : ACCENT_TEXT_FLOOR), `${name}: ${label} ${contrast(text, ground).toFixed(2)}`);
+  }
+});
+
+test("which-key keys, titles and chips are readable on the panel surface in every built-in theme", () => {
+  for (const [name, colors] of built_in_sets) {
+    const surface = panel_surface(colors);
+    for (const [label, text] of [["fg_core", colors.fg_core], ["primary", colors.primary], ["secondary", colors.secondary]] as const) {
+      assert.ok(contrast(text, surface) >= (text === colors.fg_core ? CORE_TEXT_FLOOR : ACCENT_TEXT_FLOOR), `${name}: ${label} on the surface ${contrast(text, surface).toFixed(2)}`);
+    }
   }
 });

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { KEYS_PANEL_GLOBAL } from "../../src/cmdline/keys_panel_types.ts";
+import { FIRST_READ_DEADLINE_MS } from "../../src/shared/theme/apply.ts";
 import type { KeysPanel, KeysPanelDeps } from "../../src/cmdline/keys_panel_types.ts";
 import type { TreeBranch, TreeLeaf } from "../../src/shared/prefix_tree.ts";
 
@@ -33,7 +34,7 @@ async function load_panel(t: TestContext, extra: Partial<KeysPanelDeps> = {}) {
   const factory = (globalThis as unknown as Record<string, (deps: KeysPanelDeps) => KeysPanel>)[KEYS_PANEL_GLOBAL]!;
   const deps = { host_: host as never, mode_name_: "list_tab", opened_: { commands: [], list_modes: { list_tab: KIND_TREE, list: SHARED_TREE } } as never, keymap_: { which_key_delay_ms: 5 } as never, close_key_: "?", resized_: () => void resized++, ...extra } satisfies KeysPanelDeps;
   const panel = factory(deps);
-  return { panel, host, shadow, surface: shadow.children[1]!, resized: () => resized };
+  return { panel, host, shadow, surface: shadow.children[2]!, resized: () => resized };
 }
 
 test("the chunk registers its factory under the name the page reads", async (t) => {
@@ -65,6 +66,33 @@ test("the sheet takes the panel out of the page flow and gives it no pointer", a
   const sheet = shadow.children[0]!.textContent;
   assert.match(sheet, /\.desertfox-whichkey \{ position: static;[^}]*pointer-events: none/);
   assert.match(sheet, /\.body \{[^}]*overflow: hidden/);
+});
+
+test("the panel takes its look from the stored ui style and stays hidden until that first read returns", async (t) => {
+  let answer: (value: Record<string, unknown>) => void = () => {};
+  const listeners: ((changes: Record<string, { newValue?: unknown }>, area: string) => void)[] = [];
+  Object.assign(globalThis, { browser: { storage: { local: { get: () => new Promise((resolve) => (answer = resolve)) }, onChanged: { addListener: (listener: (typeof listeners)[number]) => void listeners.push(listener) } } } });
+  t.after(() => void delete (globalThis as Record<string, unknown>).browser);
+  const { shadow, surface } = await load_panel(t);
+  const look = shadow.children[1]!;
+  assert.equal(surface.style.visibility, "hidden", "no frame before the look is known");
+  assert.equal(look.textContent, "");
+  answer({ desertfox_theme: { dark: {}, light: {}, ui_style: { name: "neovim", panels: ".key { color: red }" } } });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(look.textContent, ".key { color: red }");
+  assert.equal(surface.style.visibility, "");
+  for (const listener of listeners) listener({ desertfox_theme: { newValue: { dark: {}, light: {}, ui_style: { name: "reticle", panels: ".key { color: blue }" } } } }, "local");
+  assert.equal(look.textContent, ".key { color: blue }", "a ui_style change restyles the open panel");
+});
+
+test("a look read that never returns shows the panel at the deadline", async (t) => {
+  Object.assign(globalThis, { browser: { storage: { local: { get: () => new Promise(() => {}) }, onChanged: { addListener: () => {} } } } });
+  t.after(() => void delete (globalThis as Record<string, unknown>).browser);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { surface } = await load_panel(t);
+  assert.equal(surface.style.visibility, "hidden");
+  t.mock.timers.tick(FIRST_READ_DEADLINE_MS);
+  assert.equal(surface.style.visibility, "");
 });
 
 test("close hides the panel and tells the page", async (t) => {

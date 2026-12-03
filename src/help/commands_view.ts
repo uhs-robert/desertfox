@@ -33,8 +33,10 @@ function params_table(command: CommandRow): HTMLElement | string {
 
 export const command_anchor = (id: string): string => `command-${id}`;
 
+// The card number cycles over the groups, so a ui style can color the cards by group. The neovim pages layer maps the number to a role color.
+const GROUP_ACCENTS = 5;
 
-function command_card(command: CommandRow): HTMLElement {
+function command_card(command: CommandRow, group_index: number): HTMLElement {
   const card = el(
     "section",
     "desertfox-help-command",
@@ -44,6 +46,7 @@ function command_card(command: CommandRow): HTMLElement {
     params_table(command),
   );
   card.id = command_anchor(command.id);
+  card.setAttribute("data-accent", String(group_index % GROUP_ACCENTS));
   return card;
 }
 
@@ -64,6 +67,6 @@ export function commands_page(model: HelpModel, advanced: boolean, hidden_count:
     el("p", undefined, "Every command DesertFox has. Run a command from the command line or with a key. Search this page with the browser's find (Ctrl+F)."),
     block_node(model.tip),
     ...(hidden_count > 0 || advanced ? [advanced_toggle(advanced, hidden_count)] : []),
-    ...model.groups.flatMap((group, index) => [section_heading("commands", sections[index]!), ...group.commands.map((command) => command_card(command))]),
+    ...model.groups.flatMap((group, index) => [section_heading("commands", sections[index]!), ...group.commands.map((command) => command_card(command, index))]),
   ];
 }

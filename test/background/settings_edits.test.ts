@@ -54,7 +54,7 @@ function install_fake_browser(config_file: { value: unknown }) {
   const session_area = area(session, 2);
   Object.assign(globalThis, {
     browser: {
-      runtime: { id: "test@desertfox" },
+      runtime: { id: "test@desertfox", getURL: (path: string) => `moz-extension://test/${path}` },
       // No native permission, so the autoconfig mirror stays quiet and writes nothing.
       permissions: { contains: async () => false },
       storage: {
@@ -66,6 +66,8 @@ function install_fake_browser(config_file: { value: unknown }) {
       commands: { update: async () => undefined, reset: async () => undefined },
     },
   });
+  // The packaged style files, as the background reads them.
+  Object.assign(globalThis, { fetch: async (url: string) => ({ ok: true, text: async () => `panels of ${url.split("/ui_styles/")[1]}` }) });
   return { local, session, sets };
 }
 
@@ -275,6 +277,18 @@ test("a pushed theme is stored always and republishes only while theme is deskto
   await startup.set_desktop_theme("oasis_dune");
   assert.deepEqual((local[THEME_STORAGE_KEY] as { dark: unknown }).dark, dark_of("oasis_abyss"));
   assert.equal(local[DESKTOP_THEME_STORAGE_KEY], "oasis_dune");
+});
+
+test("publish stores the chosen ui style beside the theme, and a :set of ui_style restyles through the same record", async () => {
+  const { local } = install_fake_browser({ value: files_config({}) });
+  const startup = fresh_config_service();
+  await startup.get_config();
+  const stored = () => (local[THEME_STORAGE_KEY] as { ui_style?: { name: string; panels: string } }).ui_style;
+  assert.deepEqual(stored(), { name: "reticle", panels: "panels of reticle/panels.css" });
+  await change_temp(startup, (current) => ({ ...current, ui_style: "neovim" }));
+  assert.deepEqual(stored(), { name: "neovim", panels: "panels of neovim/panels.css" });
+  await change_temp(startup, ({ ui_style: _dropped, ...rest }) => rest);
+  assert.equal(stored()?.name, "reticle");
 });
 
 test("theme desktop with nothing pushed shows oasis_moonlight", async () => {

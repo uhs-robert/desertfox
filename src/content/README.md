@@ -35,6 +35,7 @@ Entries:
 - `lib/`: code that more than one bundle (or `content.js` and a bundle) needs. See its README.
 - `handlers/`: one plain function per content command. `handler_map.ts` is the only id-to-code link.
 - `surface.ts`, `toast.ts`: the top-layer shadow-root host and the toast surface.
+- `panel_fonts.ts`: adds the ui style's panel faces to the page's font set from the packaged bytes, under private family names. `surface.ts` starts it and holds each surface until it ends.
 - `ui_proxy.ts`: `show_toast_` and `show_mode_label`, calls into the `ui` bundle.
 - `scroll_target.ts`, `scroll_box.ts`, `align_target.ts`, `smooth_behavior.ts`: scroll box choice, align target, smooth or instant.
 - `editable.ts`, `hidden_frame.ts`: the frame's editable rules and the hidden input frame size test.

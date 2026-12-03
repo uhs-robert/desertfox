@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { STYLE as MODE_STYLE } from "../../src/content/mode_indicator.ts";
-import { STYLE as TOAST_STYLE } from "../../src/content/toast.ts";
-import { STYLE as PANEL_STYLE } from "../../src/shared/whichkey/style.ts";
+import { STYLE as PANEL_STRUCTURE } from "../../src/shared/whichkey/style.ts";
+import { NEOVIM_PANELS } from "../support/ui_style_files.ts";
+
+const PANEL_STYLE = PANEL_STRUCTURE + NEOVIM_PANELS;
+const TOAST_STYLE = NEOVIM_PANELS;
+const MODE_STYLE = NEOVIM_PANELS;
 
 const THEME_DECLARATION = /--desertfox-(bg|fg|font|radius)\s*:/;
 

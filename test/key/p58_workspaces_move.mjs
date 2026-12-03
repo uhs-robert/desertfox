@@ -64,7 +64,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     ).catch(() => undefined);
 
   // The toast sits in a closed shadow root.
-  const toast_text = () => in_active_tab(`[...document.documentElement.children].find((child) => child.style.zIndex === "2147483645")?.openOrClosedShadowRoot?.textContent ?? ""`);
+  const toast_text = () => in_active_tab(`((root) => [...(root?.children ?? [])].filter((node) => node.localName !== "style").map((node) => node.textContent).join(""))([...document.documentElement.children].find((child) => child.style.zIndex === "2147483645")?.openOrClosedShadowRoot)`);
 
   // A DesertFox test page in a new window, ready for keys.
   async function open_window(id) {
@@ -166,7 +166,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
   await run_case("the w panel lists the workspace another window shows as dim, with the reason in words", async () => {
     await settle_focus({ tab_id: home_tab_id });
     await press_keys("w");
-    const text = () => in_active_tab(`[...document.documentElement.children].find((child) => child.hasAttribute("data-desertfox-whichkey"))?.openOrClosedShadowRoot?.textContent ?? ""`);
+    const text = () => in_active_tab(`((root) => [...(root?.children ?? [])].filter((node) => node.localName !== "style").map((node) => node.textContent).join(""))([...document.documentElement.children].find((child) => child.hasAttribute("data-desertfox-whichkey"))?.openOrClosedShadowRoot)`);
     await poll_until("the panel to say that the other window shows a workspace", async () => /\(\d+\) shown in another window/.test(await text()));
     const dim = await in_active_tab(`[...document.documentElement.children].find((child) => child.hasAttribute("data-desertfox-whichkey"))?.openOrClosedShadowRoot?.querySelectorAll(".row.muted").length ?? 0`);
     expect(dim === 1, `${dim} dim rows`);

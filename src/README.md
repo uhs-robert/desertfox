@@ -27,7 +27,7 @@ The code map. Read a folder's README before you change or research code in it.
 - [`help/`](help/README.md): the help page.
 - [`newtab/`](newtab/README.md): the new tab page.
 - [`popup/`](popup/README.md): the toolbar popup.
-- [`ui_styles/`](ui_styles/README.md): the look sheets that dress the pages and the popup.
+- [`ui_styles/`](ui_styles/README.md): the look sheets, one folder per `ui_style`: they dress the panels, the command line, the pages and the popup.
 - `icons/`: the extension icon. The build writes the grey off copy (`tools/grey_svg.mjs`).
 - [`shared/`](shared/README.md): what every folder shares: types and constants, settings, themes, search engines and URL math (`url_build.ts`).
   - [`shared/completion/`](shared/completion/README.md): what the command line list offers (tokenizer, sources, clients of the background's models), plus the tab rows.

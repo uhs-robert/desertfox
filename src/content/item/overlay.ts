@@ -1,16 +1,17 @@
-// The box that `page.item` draws around the item it moved to, in a closed shadow root so the page cannot restyle it. It does not use `create_surface`: that module and the theme code it pulls in would take the bundle from about 3 KB to over 10 KB. So the box has the default colors and takes no user theme, and it sits at the top of the page's stacking order, not in the top layer. It follows scroll and resize with the follower the hint labels use, and clears itself when the user moves the focus off the item or the mode is no longer wanted. When a page script moves the focus, the box follows it to the item that takes it.
+// The box that `page.item` draws around the item it moved to, in a closed shadow root so the page cannot restyle it. It does not use `create_surface`: that module and the theme code it pulls in would take the bundle from about 3 KB to over 10 KB. So the box has the default colors and takes no user theme, and it sits at the top of the page's stacking order, not in the top layer. Its look is the ui style's `panels.css` text from the stored record, read here directly and followed as it changes. The host stays hidden until the first read returns, so no box draws without its look. It follows scroll and resize with the follower the hint labels use, and clears itself when the user moves the focus off the item or the mode is no longer wanted. When a page script moves the focus, the box follows it to the item that takes it.
 
 import { LAYERS } from "../../shared/layers.ts";
+import { watch_stored } from "../../shared/storage_watch.ts";
+import { FIRST_READ_DEADLINE_MS, PANEL_HOST_TOKEN_RESET, THEME_STORAGE_KEY } from "../../shared/theme/apply.ts";
+import type { StoredTheme } from "../../shared/theme/apply.ts";
 import { follow_windows } from "../lib/follow.ts";
 import type { UserLeft } from "../user_left.ts";
 import { hover_at } from "./hover.ts";
 import { item_rect } from "./pick.ts";
 
-// Defaults are var() fallbacks, never declarations, as in the hint labels.
+// Structure only. The border, radius and shadow are the ui style's.
 const STYLE = `
-.desertfox-item-box, .desertfox-item-selected { position: fixed; box-sizing: border-box; pointer-events: none; border: 2px solid var(--desertfox-primary, #7fa3c9); }
-.desertfox-item-box { border-radius: 3px; box-shadow: 0 0 0 1px var(--desertfox-bg-core, #0c0e13), 0 0 6px #0008; }
-.desertfox-item-selected { border-color: var(--desertfox-mode-item, #c695ff); }`;
+.desertfox-item-box, .desertfox-item-selected { position: fixed; box-sizing: border-box; pointer-events: none; }`;
 
 // The mode changes in content.js, which a bundle cannot subscribe to, so a timer reads it while the box shows. The same tick puts the box back on an item that a layout shift moved, and follows a focus that a page script moved.
 const WATCH_MS = 100;
@@ -52,9 +53,16 @@ export function create_item_overlay(
   box.className = "desertfox-item-box";
   const style = document.createElement("style");
   style.textContent = STYLE;
-  host.style.cssText = `all: initial; position: fixed; z-index: ${LAYERS.hints};`;
+  const look = document.createElement("style");
+  host.style.cssText = `all: initial; ${PANEL_HOST_TOKEN_RESET} position: fixed; z-index: ${LAYERS.hints}; visibility: hidden;`;
+  const reveal = () => (host.style.visibility = "");
+  watch_stored<StoredTheme>(THEME_STORAGE_KEY, (theme) => {
+    look.textContent = theme?.ui_style?.panels ?? "";
+    reveal();
+  });
+  setTimeout(reveal, FIRST_READ_DEADLINE_MS);
   const root = host.attachShadow({ mode: "closed" });
-  root.append(style, box);
+  root.append(style, look, box);
   // One box per selected item of the range, drawn on the same timer and scroll follow as the box.
   const selected_boxes: HTMLElement[] = [];
   let selected_items: Element[] = [];

@@ -905,11 +905,9 @@ test("the panel reads strip, divider, facts, and the air row joins under its own
     card.click();
     await settle();
     const panel = card.slot.querySelector(".weather-detail")!;
-    assert.deepEqual(panel.children.map((child) => child.class_name), ["weather-detail-scroll"]);
-    const scroll = panel.children[0]!;
-    assert.deepEqual(scroll.children.map((child) => child.class_name), ["weather-strip", "weather-facts", "weather-air"]);
-    assert.deepEqual(scroll.children[0]!.children.map((child) => child.class_name), ["weather-hours", "weather-divider"]);
-    assert.deepEqual(scroll.children[2]!.children.map((child) => child.class_name), ["weather-divider", "weather-air-row"]);
+    assert.deepEqual(panel.children.map((child) => child.class_name), ["weather-strip", "weather-facts", "weather-air"]);
+    assert.deepEqual(panel.children[0]!.children.map((child) => child.class_name), ["weather-hours", "weather-divider"]);
+    assert.deepEqual(panel.children[2]!.children.map((child) => child.class_name), ["weather-divider", "weather-air-row"]);
     assert.deepEqual(panel.querySelectorAll(".weather-fact-text").slice(0, 3).map((node) => node.textContent), ["UV index2", "Sunrise7:42 AM", "Sunset3:31 PM"]);
     assert.equal(panel.querySelector(".weather-aqi-dot")!.class_name, "weather-aqi-dot weather-aqi-level-1");
     const first_rain = panel.querySelector(".weather-rain")!;

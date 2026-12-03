@@ -56,11 +56,11 @@ function fake_surface_dom() {
   return appended;
 }
 
-test("a surface holds its built-in style, then the theme sheet, then user CSS, and both follow storage changes", async () => {
+test("a surface holds its built-in style, the ui style, then the theme sheet, then user CSS, and both follow storage changes", async () => {
   const fire = fake_browser({ [THEME_STORAGE_KEY]: stored, [USER_CSS_STORAGE_KEY]: "a { color: red }" });
   const children = fake_surface_dom();
   create_surface("desertfox-test", "built-in", 1);
-  const [built_in, theme_sheet, user_sheet] = children;
+  const [built_in, , theme_sheet, user_sheet] = children;
   assert.equal(built_in!.textContent, "built-in");
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.match(theme_sheet!.textContent, /^\.desertfox-test \{ --desertfox-bg-core:/);

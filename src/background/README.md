@@ -26,6 +26,7 @@ The detail of the long entries moved to the "Background files" section of the `d
 - `hold_on_arrival.ts`: holds the keys of a page that loads in a replay's tab before the keymap reply reaches it, so no key slips in before the replay's own hold.
 - `storage_keys.ts` and `config_load.ts` live in `shared/config/`, because the help, new tab and popup pages read them too.
 - `config_store.ts`: `get_config`, `publish` and the one change queue for every `set`, key edit and swap. `publish` keeps the edit layers on top of a swap.
+- `ui_style_source.ts`: reads the packaged `ui_styles/<name>/panels.css` once per name for the stored theme record, and falls back to reticle.
 - `config_swap.ts`: `apply_files`, the one swap of a reload, import, editor save and setting write, with `import_config`, `remove_snippet` and `save_config_file`.
 - `config_file_writes.ts`: the host write pipeline: the per-path record, the batch write loop, the gate on the batch's end state, replay of a refused write and the question for a refused file.
 - `config_setting_writes.ts`: the setting, site, theme and engine writes (`set_in_settings_file`, `commit_folder_files`, `change_engine_file`). Each plans a change and the pipeline sends it.

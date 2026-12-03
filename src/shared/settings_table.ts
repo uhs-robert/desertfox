@@ -8,6 +8,7 @@ import type { BoundInvocation } from "./invocation.ts";
 import { GRAB_STEPS_PX } from "./grab_steps.ts";
 import { BUILT_IN_PAGE, DEFAULT_SITE_ROW_NAMES, FALLBACK_ENGINE_NAME } from "./table_constants.ts";
 import { BUILT_IN_THEME_NAMES } from "./theme_names.ts";
+import { DEFAULT_UI_STYLE, UI_STYLE_NAMES } from "./ui_style_names.ts";
 import { DESKTOP_THEME, LIGHT_INTENSITIES } from "./theme/roles.ts";
 import { BROWSER_BAR_BORDERS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS } from "./browser_bar_lists.ts";
 
@@ -114,6 +115,7 @@ export const SETTINGS_TABLE = {
   editor_ext: { kind: "custom", schema: { type: "string", pattern: "^[A-Za-z0-9]{0,10}$" }, default: "", per_site: true },
   layout_fallback: { kind: "boolean", default: true },
   mode_indicator: { kind: "enum", values: ["always", "not_normal", "off"], default: "always" },
+  ui_style: { kind: "enum", values: UI_STYLE_NAMES, default: DEFAULT_UI_STYLE },
   // The theme names are examples, not an enum: a theme file in the config directory takes any name. `desktop` follows the theme the desktop pushed over the bridge.
   theme: { kind: "custom", schema: { type: "string", minLength: 1, examples: [DESKTOP_THEME, ...BUILT_IN_THEME_NAMES] }, default: "oasis_moonlight" },
   light_intensity: { kind: "enum", values: LIGHT_INTENSITIES, default: 3 },

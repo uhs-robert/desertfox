@@ -9,7 +9,7 @@ export const FILES_CONFIG_STORAGE_KEY = "desertfox_files_config";
 // Calls `on_value` with the stored value now and again at every change. A failed first read calls it with undefined, so a caller that waits
 // on the first read never waits forever. Nothing is called when storage is unavailable.
 export function watch_stored<T>(key: string, on_value: (value: T | undefined) => void): void {
-  if (typeof browser === "undefined") return;
+  if (typeof browser === "undefined" || !browser.storage) return;
   void browser.storage.local.get(key).then((stored) => on_value(stored[key] as T | undefined), () => on_value(undefined));
   browser.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && key in changes) on_value(changes[key]!.newValue as T | undefined);

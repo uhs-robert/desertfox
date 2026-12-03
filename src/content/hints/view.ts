@@ -16,34 +16,13 @@ export const label_key_line = ({ widens = false, rapid, reloads_ = true }: KeyLi
 export const KEY_LINE_LABELS = label_key_line({ rapid: "off" });
 export const KEY_LINE_TEXT = "Enter: pick \u00b7 Tab: next \u00b7 Backspace: labels";
 
-// The overlay text font. A user `--desertfox-font` replaces all of it.
-const UI_FONT = "var(--desertfox-font, calc(14px * var(--desertfox-font-scale, 1)) var(--desertfox-font-family, system-ui, sans-serif))";
-
-// A filled label in the brand color. The 1px border keeps the box size of the older outlined label. Typed letters fade to half the text color.
-// Defaults are var() fallbacks, never declarations: a declaration here would shadow a value the page or host sets.
+// Structure only: the place and the size of each part. The look is in the ui style's `panels.css`. The active label swaps the two
+// look tokens `--label-text` and `--primary` inline (`mark_active`), so every ui style declares them on `.desertfox-hints`.
 export const STYLE = `
-.desertfox-hints {
-  --primary: var(--desertfox-primary, #7fa3c9);
-  --label-text: var(--desertfox-bg-core, #0c0e13);
-  font: bold calc(12px * var(--desertfox-font-scale, 1))/1 var(--desertfox-font-family-mono, ui-monospace, monospace);
-}
-.desertfox-hint {
-  position: fixed; padding: 2px 4px; border-radius: 3px; text-transform: uppercase;
-  background: var(--primary); color: var(--label-text); border: 1px solid var(--primary); box-shadow: 0 1px 3px #0008;
-}
-.desertfox-hint b { opacity: .6; font-weight: inherit; }
-.desertfox-hint-text {
-  position: fixed; left: 50%; bottom: calc(48px * var(--desertfox-font-scale, 1)); transform: translateX(-50%); padding: 4px 10px; border-radius: 3px; white-space: pre;
-  background: var(--primary); color: var(--label-text); font: inherit;
-}
-.desertfox-hint-keys {
-  position: fixed; right: 16px; bottom: 8px; padding: 4px 8px; pointer-events: none; white-space: pre;
-  background: var(--desertfox-bg-core, #0c0e13); color: var(--desertfox-fg-core, #f5f5dc); font: ${UI_FONT}; border-radius: var(--desertfox-radius, 6px);
-}
-.desertfox-hint-message {
-  position: fixed; left: 50%; bottom: calc(48px * var(--desertfox-font-scale, 1)); transform: translateX(-50%); padding: 8px 12px;
-  background: var(--desertfox-bg-core, #0c0e13); color: var(--desertfox-fg-core, #f5f5dc); font: ${UI_FONT}; border-radius: var(--desertfox-radius, 6px);
-}`;
+.desertfox-hint { position: fixed; padding: 2px 4px; }
+.desertfox-hint-text { position: fixed; left: 50%; bottom: calc(48px * var(--desertfox-font-scale, 1)); transform: translateX(-50%); padding: 4px 10px; white-space: pre; }
+.desertfox-hint-keys { position: fixed; right: 16px; bottom: 8px; padding: 4px 8px; pointer-events: none; white-space: pre; }
+.desertfox-hint-message { position: fixed; left: 50%; bottom: calc(48px * var(--desertfox-font-scale, 1)); transform: translateX(-50%); padding: 8px 12px; }`;
 
 // Where the element sits on the top page: its anchor box plus the box of every frame around it. Undefined when the element has no box to anchor to.
 export function top_page_position(found: Found): { left: number; top: number } | undefined {

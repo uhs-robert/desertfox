@@ -74,7 +74,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, op
       await press_keys("r", "c");
       await wait_event(mark, (event) => event.type === "toast" && event.page_id === "d_clear", "the refusal toast");
       // The toast text sits in a closed shadow root, which the extension's own script reads through openOrClosedShadowRoot.
-      const toast_text = await in_active_tab(`[...document.documentElement.children].find((child) => child.style.zIndex === "2147483645")?.openOrClosedShadowRoot?.textContent ?? ""`);
+      const toast_text = await in_active_tab(`((root) => [...(root?.children ?? [])].filter((node) => node.localName !== "style").map((node) => node.textContent).join(""))([...document.documentElement.children].find((child) => child.style.zIndex === "2147483645")?.openOrClosedShadowRoot)`);
       expect(/:permissions\.grant browsingData/.test(toast_text), `the toast does not name the grant command: ${toast_text}`);
       const kept = await read_site_data();
       expect(!is_clear(kept) && kept.cookie.includes("kt_cookie"), `a refused rc cleared site data: ${JSON.stringify(kept)}`);

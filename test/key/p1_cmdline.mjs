@@ -4,9 +4,11 @@
 const ALT = (key) => ["-M", "alt", key, "-m", "alt"];
 const CTRL = (key) => ["-M", "ctrl", key, "-m", "ctrl"];
 
+import { evaluate_in_page_frames } from "./rdp.mjs";
+
 export const areas = ["cmdline"];
 
-export async function run_cases({ run_case, setup, expect, send_keys, press_keys, settle_focus, wait_tab_quiet, open_page, events, wait_event, wait_cmdline, close_cmdline, poll_until, expect_absent, scroll_report_wait_ms, scroll_of, last_scroll_y, in_background, clear_notices, open_cmdline, type_in_line, run_line, type_in_address_bar }) {
+export async function run_cases({ rdp, run_case, setup, expect, send_keys, press_keys, settle_focus, wait_tab_quiet, open_page, events, wait_event, wait_cmdline, close_cmdline, poll_until, expect_absent, scroll_report_wait_ms, scroll_of, last_scroll_y, in_background, clear_notices, open_cmdline, type_in_line, run_line, type_in_address_bar }) {
   await setup("open the page the command line cases use", () => open_page("page", "cmd", { new_tab: false }));
 
   const open_line = async () => {
@@ -29,6 +31,21 @@ export async function run_cases({ run_case, setup, expect, send_keys, press_keys
     const before = last_scroll_y("cmd");
     await scroll_down_and_wait("j to scroll after the line closed");
     expect(last_scroll_y("cmd") > before, "j did not scroll");
+  });
+
+  // The page links its ui style file after the structure sheet and shows only once it has loaded, so the first paint already has the look.
+  await run_case("the command line page carries the ui style look from its linked file", async () => {
+    await open_line();
+    const look = (frame_window) => {
+      const document = frame_window.document;
+      const link = document.querySelector('link[rel="stylesheet"]');
+      const line = frame_window.getComputedStyle(document.querySelector(".desertfox-cmdline"));
+      return { loaded: !!link?.sheet, href: link?.getAttribute("href"), border: line.borderTopWidth, background: line.backgroundColor, visible: document.documentElement.style.visibility };
+    };
+    const [state] = await evaluate_in_page_frames(rdp, "cmdline.html", look.toString());
+    expect(state.loaded && state.href === "ui_styles/reticle/cmdline.css", `the look link: ${JSON.stringify(state)}`);
+    expect(state.border === "1px" && state.background !== "rgba(0, 0, 0, 0)" && state.visible !== "hidden", `the page is not dressed: ${JSON.stringify(state)}`);
+    await close_cmdline();
   });
 
   // Race: the key after Enter reaches the frame while the focus moves back to the page, so the frame hands it back before it goes.

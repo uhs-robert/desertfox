@@ -25,7 +25,7 @@ test("a hung read reveals the surface at the deadline, and a late read still app
   settle["desertfox_user_css"]!();
   await Promise.resolve();
   await Promise.resolve();
-  assert.match(children[1]!.textContent, /--desertfox-primary/);
-  assert.equal(children[2]!.textContent, ".a { color: red }");
+  assert.match(children[2]!.textContent, /--desertfox-primary/);
+  assert.equal(children[3]!.textContent, ".a { color: red }");
   assert.equal(host.style.visibility, "");
 });

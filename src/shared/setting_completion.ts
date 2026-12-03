@@ -309,6 +309,16 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     ]
   },
   {
+    "name": "ui_style",
+    "settable": true,
+    "is_toggle": false,
+    "expectation": "\"reticle\" or \"neovim\"",
+    "values": [
+      "reticle",
+      "neovim"
+    ]
+  },
+  {
     "name": "theme",
     "settable": true,
     "is_toggle": false,

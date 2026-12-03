@@ -33,6 +33,26 @@ export async function run_cases({ events, wait_event, run_line, config_copy, loa
     expect((await focused()) === "", "j moved the focus in normal mode");
   });
 
+  // The test build lets the test read the closed root of the box's host. It holds the structure sheet, the ui style of the stored record and the box.
+  const box_sheets = () => in_active_tab(`(() => { for (const child of document.documentElement.children) { const root = child.openOrClosedShadowRoot; if (root?.querySelector(".desertfox-item-box")) return { sheets: [...root.querySelectorAll("style")].map((sheet) => sheet.textContent), hidden: getComputedStyle(child).visibility === "hidden" }; } return null; })()`);
+
+  await run_case("the item box draws the stored ui style after its structure sheet, and a changed style restyles it with no reload", async () => {
+    await open_list("im_style");
+    await press_keys("I");
+    await expect_badge("ITEM");
+    await poll_until("the box to carry the ui style", async () => (await box_sheets())?.sheets[1]?.includes(":where(.desertfox-item-box") === true);
+    const drawn = await box_sheets();
+    expect(drawn.sheets[0].includes("position: fixed") && !/border:|box-shadow/.test(drawn.sheets[0]), `the first sheet is not the structure sheet: ${drawn.sheets[0].slice(0, 80)}`);
+    expect(!drawn.hidden, "the box is hidden after its first read");
+    const stored = await in_background(`browser.storage.local.get("desertfox_theme").then((got) => got.desertfox_theme.ui_style)`);
+    expect(stored?.panels === drawn.sheets[1], "the box sheet is not the text of the stored record");
+    await in_background(`browser.storage.local.get("desertfox_theme").then((got) => browser.storage.local.set({ desertfox_theme: { ...got.desertfox_theme, ui_style: { name: "probe", panels: ":where(.desertfox-item-box) { --probe: 1; }" } } }))`);
+    await poll_until("the open box to take the new style", async () => (await box_sheets())?.sheets[1] === ":where(.desertfox-item-box) { --probe: 1; }");
+    await press_keys("-k", "Escape");
+    await expect_badge("NORMAL");
+    await run_line(":set ui_style reticle");
+  });
+
   await run_case("a key that item mode does not bind goes to the page", async () => {
     await open_list("im_pass");
     await run_line("mode item");

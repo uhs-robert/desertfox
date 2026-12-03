@@ -5,7 +5,7 @@ The pure parts of the which-key panel. The `whichkey` bundle in `src/content/whi
 Behavior is in `docs/design/interfaces_pages.md`, section "Which-key files for the which-key panel".
 
 - `render.ts`: the panel's element tree in a given document, text only.
-- `style.ts`: the panel's sheet (`STYLE`). Pure text with no imports.
+- `style.ts`: the panel's structure sheet (`STYLE`): place, rows, clipping and the corner shapes. The look is in `src/ui_styles/<name>/panels.css`. Pure text with no imports.
 - `layout.ts`: the column count and the title fit. Pure, with no imports.
 - `timer.ts`: starts the panel after a pause in a half-typed sequence.
 - `rows.ts`: the rows of a panel from a keymap tree: labels, display order and the title chain. The background reads it for `list_keys`.

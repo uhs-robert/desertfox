@@ -31,6 +31,7 @@ export const DEFAULT_MEDIA_QUALITY: Settings["media_quality"] = "auto";
 export const DEFAULT_EDITOR_EXT: Settings["editor_ext"] = "";
 export const DEFAULT_LAYOUT_FALLBACK: Settings["layout_fallback"] = true;
 export const DEFAULT_MODE_INDICATOR: Settings["mode_indicator"] = "always";
+export const DEFAULT_UI_STYLE: Settings["ui_style"] = "reticle";
 export const DEFAULT_THEME: Settings["theme"] = "oasis_moonlight";
 export const DEFAULT_LIGHT_INTENSITY: Settings["light_intensity"] = 3;
 export const DEFAULT_FONT_FAMILY: Settings["font_family"] = "";
@@ -108,6 +109,7 @@ export const DEFAULT_SETTINGS: Settings = {
   editor_ext: DEFAULT_EDITOR_EXT,
   layout_fallback: DEFAULT_LAYOUT_FALLBACK,
   mode_indicator: DEFAULT_MODE_INDICATOR,
+  ui_style: DEFAULT_UI_STYLE,
   theme: DEFAULT_THEME,
   light_intensity: DEFAULT_LIGHT_INTENSITY,
   font_family: DEFAULT_FONT_FAMILY,

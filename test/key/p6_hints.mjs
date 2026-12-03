@@ -228,7 +228,7 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, press_
 
   // `sh` opens the command line with `heading ` typed. The list lives in the extension's frame, which the page cannot read, so these cases check what a pick does to the page.
   const toast_layer = 2147483647 - 2;
-  const toast_text = async () => await in_active_tab(`(() => { const host = [...document.documentElement.children].find((child) => child.style.zIndex === "${toast_layer}"); return host?.openOrClosedShadowRoot?.textContent ?? ""; })()`);
+  const toast_text = async () => await in_active_tab(`(() => { const host = [...document.documentElement.children].find((child) => child.style.zIndex === "${toast_layer}"); return ((root) => [...(root?.children ?? [])].filter((node) => node.localName !== "style").map((node) => node.textContent).join(""))(host?.openOrClosedShadowRoot); })()`);
   const scroll_y = async () => await in_active_tab(`Math.round(scrollY)`);
   const top_of = async (id) => await in_active_tab(`Math.round(document.getElementById(${JSON.stringify(id)}).getBoundingClientRect().top)`);
   const tab_key = ["-k", "Tab"];

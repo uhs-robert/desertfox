@@ -17,8 +17,8 @@
   }
   .desertfox-popup-header { display: flex; align-items: center; gap: .5em; padding-bottom: .5em; border-bottom: 1px solid var(--reticle-hairline-faint); }
   .desertfox-popup-icon { width: 1.8em; height: 1.8em; }
-  .desertfox-popup-wordmark { font: inherit; font-size: 1.15em; font-family: var(--reticle-font-label); font-synthesis: none; letter-spacing: .14em; text-transform: uppercase; }
-  .desertfox-popup-version { margin-left: auto; font-family: var(--reticle-font-label); font-synthesis: none; font-size: .85em; letter-spacing: .04em; color: var(--reticle-text-muted); text-decoration: none; }
+  .desertfox-popup-wordmark { font: inherit; font-size: 1.15em; font-family: var(--reticle-font-label); letter-spacing: .14em; text-transform: uppercase; }
+  .desertfox-popup-version { margin-left: auto; font-family: var(--reticle-font-label); font-size: .85em; letter-spacing: .04em; color: var(--reticle-text-muted); text-decoration: none; }
   .desertfox-popup-version:hover, .desertfox-popup-version:focus-visible { color: var(--reticle-accent); text-decoration: underline; outline: none; }
   .desertfox-popup-host-dot { flex: none; width: .8em; height: .8em; box-sizing: border-box; border: 1px solid var(--reticle-text-muted); border-radius: 50%; }
   .desertfox-popup-host-dot-up { border-color: var(--reticle-accent); background: var(--reticle-accent); }
@@ -26,7 +26,7 @@
   .desertfox-popup-legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .desertfox-popup-segment { position: relative; flex: 1; display: block; text-align: center; cursor: pointer; }
   .desertfox-popup-segment input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: inherit; }
-  .desertfox-popup-segment-text { display: block; padding: .4em 0; border-radius: var(--desertfox-radius, 0); color: var(--reticle-text-muted); font-family: var(--reticle-font-label); font-synthesis: none; letter-spacing: .12em; text-transform: uppercase; }
+  .desertfox-popup-segment-text { display: block; padding: .4em 0; border-radius: var(--desertfox-radius, 0); color: var(--reticle-text-muted); font-family: var(--reticle-font-label); letter-spacing: .12em; text-transform: uppercase; }
   .desertfox-popup-segment input:checked + .desertfox-popup-segment-text { background: var(--reticle-accent); color: var(--desertfox-bg-core); }
   .desertfox-popup-segment input:checked { cursor: default; }
   .desertfox-popup-segment input:not(:checked):hover + .desertfox-popup-segment-text { color: var(--desertfox-fg-core); }
@@ -34,7 +34,7 @@
   /* The card's frame and corner brackets come from the box rules in the Reticle sheet. */
   .desertfox-popup-card { display: flex; flex-direction: column; gap: .25em; padding: .6em .7em; }
   .desertfox-popup-host { font-weight: bold; overflow-wrap: anywhere; }
-  .desertfox-popup-state, .desertfox-popup-detail { font-family: var(--reticle-font-label); font-synthesis: none; font-size: .85em; letter-spacing: .04em; color: var(--reticle-text-muted); }
+  .desertfox-popup-state, .desertfox-popup-detail { font-family: var(--reticle-font-label); font-size: .85em; letter-spacing: .04em; color: var(--reticle-text-muted); }
   .desertfox-popup-row {
     display: flex; align-items: center; justify-content: space-between; gap: .5em; box-sizing: border-box; width: 100%; padding: .5em .7em;
     border: 1px solid var(--reticle-hairline); border-radius: var(--desertfox-radius, 0); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
@@ -48,7 +48,7 @@
   .desertfox-popup-rule { border-style: dashed; }
   .desertfox-popup-keys-for-site:disabled { border-color: transparent; padding-left: 0; padding-right: 0; opacity: .6; }
   .desertfox-popup-keys-for-site:disabled::after { display: none; }
-  .desertfox-popup-theme { display: flex; align-items: center; justify-content: space-between; gap: .5em; padding: 0 .2em; color: var(--reticle-text-muted); font-family: var(--reticle-font-label); font-synthesis: none; letter-spacing: .08em; text-transform: uppercase; }
+  .desertfox-popup-theme { display: flex; align-items: center; justify-content: space-between; gap: .5em; padding: 0 .2em; color: var(--reticle-text-muted); font-family: var(--reticle-font-label); letter-spacing: .08em; text-transform: uppercase; }
   .desertfox-popup-theme-select { min-width: 0; max-width: 11em; padding: .25em .4em; border: 1px solid var(--reticle-hairline); border-radius: var(--desertfox-radius, 0); background: var(--desertfox-bg-core); color: var(--desertfox-fg-core); font: inherit; text-transform: none; letter-spacing: normal; }
   .desertfox-popup-theme-select:focus-visible { outline: 1px solid var(--reticle-accent); outline-offset: 2px; }
   .desertfox-popup-link::after { content: ""; flex: none; width: .45em; height: .45em; border: solid var(--reticle-text-muted); border-width: 1px 1px 0 0; transform: rotate(45deg); }
@@ -63,7 +63,7 @@
   .desertfox-popup-support { justify-content: center; margin-top: .15rem; border-style: dashed; color: var(--reticle-accent); }
   .desertfox-popup-support .desertfox-popup-glyph { fill: currentColor; }
   .desertfox-popup-notice:empty { display: none; }
-  .desertfox-popup-notice { padding: 0 .2em; font-family: var(--reticle-font-label); font-synthesis: none; font-size: .85em; letter-spacing: .04em; color: var(--reticle-text-muted); }
+  .desertfox-popup-notice { padding: 0 .2em; font-family: var(--reticle-font-label); font-size: .85em; letter-spacing: .04em; color: var(--reticle-text-muted); }
 </style>
 <!-- Last, so the card's brackets follow the popup styles. The popup is always Reticle, so it links the look sheet itself and no setting turns it off. -->
 <link rel="stylesheet" href="ui_styles/reticle/pages.css">

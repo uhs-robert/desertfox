@@ -21,6 +21,8 @@ import { DEFAULT_SITE_ROWS } from "./default_site_rows.ts";
 import { DESKTOP_THEME } from "../shared/theme/roles.ts";
 import { THEME_STORAGE_KEY, USER_CSS_STORAGE_KEY } from "../shared/theme/apply.ts";
 import { CONFIG_STATUS_STORAGE_KEY, DESKTOP_THEME_STORAGE_KEY, DISABLED_STORAGE_KEY, LAYERED_CONFIG_STORAGE_KEY, SLOT_TABLE_STORAGE_KEY, WARNINGS_STORAGE_KEY } from "../shared/config/storage_keys.ts";
+import { load_ui_style, read_packaged_text } from "./ui_style_source.ts";
+import { DEFAULT_SETTINGS } from "../shared/config.ts";
 import { OFF_KEYMAP } from "./toolbar.ts";
 import { apply_slot_plan, plan_slots, read_slot_map, release_slots, SLOT_COUNT, slot_table, store_slot_map } from "./slots.ts";
 import type { SlotPlan } from "./slots.ts";
@@ -119,13 +121,15 @@ export function create_config_store(deps: Pick<Services, "snippets" | "autoconfi
     const all_warnings = [...step.load_warnings, ...layer_warnings, ...warnings, ...step.slots.warnings, ...(await read_fold_notes())];
     for (const warning of all_warnings) console.warn(`desertfox: ${warning}`);
 
+    // Read before the write, so the record never reaches a page without the look it names.
+    const ui_style = await load_ui_style(config.settings.ui_style ?? DEFAULT_SETTINGS.ui_style, read_packaged_text);
     await browser.storage.local.set({
       [COMPILED_KEYMAP_STORAGE_KEY]: disabled ? OFF_KEYMAP : compiled,
       [WARNINGS_STORAGE_KEY]: all_warnings,
       [CONFIG_STATUS_STORAGE_KEY]: build_config_status(step.loaded.source, step.loaded.config.settings, edits),
       [LAYERED_CONFIG_STORAGE_KEY]: layered?.stored.config ?? null,
       [SLOT_TABLE_STORAGE_KEY]: step.slots.table,
-      [THEME_STORAGE_KEY]: theme,
+      [THEME_STORAGE_KEY]: ui_style ? { ...theme, ui_style } : theme,
       [USER_CSS_STORAGE_KEY]: config.css,
     });
     drop_keymap();

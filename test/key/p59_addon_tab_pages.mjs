@@ -116,7 +116,7 @@ export async function run_cases(context) {
     await poll_until("n to show the match's place", async () => /1 of 1/.test(await shown_text()), { timeout_ms: 5000 });
   }
   const shown_text = async () =>
-    `${await steps.bar_message()} ${await in_selected_page(`(win) => [...win.document.documentElement.children].map((child) => child.openOrClosedShadowRoot?.textContent ?? "").join(" ")`)}`;
+    `${await steps.bar_message()} ${await in_selected_page(`(win) => [...win.document.documentElement.children].map((child) => ((root) => [...(root?.children ?? [])].filter((node) => node.localName !== "style").map((node) => node.textContent).join(""))(child.openOrClosedShadowRoot)).join(" ")`)}`;
   // What the disk holds of registers and typed lines.
   const stored_text = () =>
     context.in_background(`(async () => JSON.stringify(Object.entries(await browser.storage.local.get(null)).filter(([key]) => key.startsWith("desertfox_register_") || key === "desertfox_cmdline_history")))()`);

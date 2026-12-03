@@ -200,8 +200,6 @@ export async function run_cases({ config_dir, load_config_dir, take_shot, run_ca
           await reticle.reduce_motion(false);
         }
       });
-    } else {
-      console.log("SKIP new tab shot cases: DESERTFOX_SHOT_DIR is not set");
     }
     cases_passed = true;
   } finally {
