@@ -921,6 +921,15 @@ test("the container key opens a container prompt over the tab list, and Enter on
   assert.equal(session.get_prompt(), undefined);
 });
 
+test("the container key's own args, such as force, reach the run with the picked container", async () => {
+  const { session } = await listed();
+  session.run("cmdline.next_completion", undefined);
+  session.run("tab.act", { action: "reopen", force: true }, { param: "container" });
+  session.edit("shop");
+  session.run("cmdline.next_completion", undefined);
+  assert.deepEqual(enter(session), ran("reopen", [11], { force: true, container: "Shopping" }));
+});
+
 test("two containers with one name give the first, and the line says so, whether the name is typed or a row is picked", async () => {
   const typed = await listed();
   typed.session.run("cmdline.next_completion", undefined);
