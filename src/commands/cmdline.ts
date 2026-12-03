@@ -1,6 +1,8 @@
 import { define } from "../shared/registry/builtin.ts";
 import { WHERE, WHERE_SHORT } from "./open_target.ts";
 
+const INTO_LIST = { name: "into_list", type: "bool", default: false, description: "Start list mode when the rows have actions." } as const;
+
 define("cmdline.open", {
   completion: "hidden",
   label: "Command line",
@@ -16,22 +18,24 @@ define("cmdline.open", {
 define("cmdline.next_completion", {
   completion: "hidden",
   label: "Next completion",
-  intent: "Select the next completion in the command line.",
+  intent: "Select the next completion in the command line. With into_list, on rows that have actions it also starts list mode.",
+  params: [INTO_LIST],
   bridge: false,
   runs_in: "content",
   repeatable: false,
-  modes: ["cmdline"],
+  modes: ["cmdline", "list", "list_tab"],
   bundle: "cmdline",
 });
 
 define("cmdline.prev_completion", {
   completion: "hidden",
   label: "Previous completion",
-  intent: "Select the previous completion in the command line.",
+  intent: "Select the previous completion in the command line. With into_list, on rows that have actions it also starts list mode.",
+  params: [INTO_LIST],
   bridge: false,
   runs_in: "content",
   repeatable: false,
-  modes: ["cmdline"],
+  modes: ["cmdline", "list", "list_tab"],
   bundle: "cmdline",
 });
 
@@ -43,7 +47,7 @@ define("cmdline.submit", {
   bridge: false,
   runs_in: "content",
   repeatable: false,
-  modes: ["cmdline"],
+  modes: ["cmdline", "list", "list_tab"],
   bundle: "cmdline",
 });
 
@@ -84,7 +88,7 @@ define("cmdline.help", {
 define("list.act", {
   completion: "hidden",
   label: "Act on rows",
-  intent: "Act on the selected tabs. Without a selection, act on the highlighted row.",
+  intent: "Act on the marked tabs. Without a mark, act on the highlighted row.",
   params: [
     {
       name: "action",
@@ -102,7 +106,7 @@ define("list.act", {
   bridge: false,
   runs_in: "content",
   repeatable: false,
-  modes: ["cmdline"],
+  modes: ["list_tab"],
   bundle: "cmdline",
 });
 
@@ -114,6 +118,30 @@ define("list.select", {
   bridge: false,
   runs_in: "content",
   repeatable: false,
-  modes: ["cmdline"],
+  modes: ["list", "list_tab"],
+  bundle: "cmdline",
+});
+
+define("list.move", {
+  completion: "hidden",
+  label: "Move in the list",
+  intent: "Move the highlight in list mode. The row goes into the line.",
+  params: [{ name: "to", type: "enum", values: ["next", "prev", "first", "last"], description: { next: "Go to the row below, stopping at the last.", prev: "Go to the row above, stopping at the first.", first: "Go to the first row.", last: "Go to the last row." } }],
+  bridge: false,
+  runs_in: "content",
+  repeatable: false,
+  modes: ["list", "list_tab"],
+  bundle: "cmdline",
+});
+
+define("list.leave", {
+  completion: "hidden",
+  label: "Leave list mode",
+  intent: "Leave list mode: back to typing, or close the line.",
+  params: [{ name: "to", type: "enum", values: ["type", "close"], description: { type: "Go back to typing, with the caret at the end.", close: "Close the line." } }],
+  bridge: false,
+  runs_in: "content",
+  repeatable: false,
+  modes: ["list", "list_tab"],
   bundle: "cmdline",
 });

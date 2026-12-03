@@ -7,8 +7,18 @@ const ALT = (key) => ["-M", "alt", key, "-m", "alt"];
 
 export const areas = ["cmdline", "tabs"];
 
-export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep, press_keys, open_page, wait_event, wait_cmdline, close_cmdline, close_tabs_with, poll_until, settle_focus, events, expect, url_of, take_shot, type_in_line, complete_in_line, wait_active_tab }) {
+export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep, press_keys, open_page, wait_event, wait_cmdline, read_cmdline_state, close_cmdline, close_tabs_with, poll_until, settle_focus, events, expect, url_of, take_shot, type_in_line, complete_in_line, wait_active_tab }) {
   const background = (code) => evaluate_in_background(rdp, extension_id, code);
+  // Escape in list mode clears the marks and then goes back to typing. close_cmdline waits for a change in the text, list or marks, so the step that only changes the prompt is pressed here.
+  const close_list_line = async () => {
+    for (let presses = 0; presses < 3; presses++) {
+      const line = await read_cmdline_state();
+      if (!line.open || line.prompt !== "tab: ") break;
+      await press_keys("-k", "Escape");
+      await wait_cmdline((after) => !after.open || after.prompt !== line.prompt || after.marked !== line.marked, "Escape to step back out of list mode");
+    }
+    await close_cmdline();
+  };
   // Opens the line on a page that has the keys. The tab before may have been switched or closed by the case before.
   const open_line = async () => {
     await settle_focus();
@@ -119,26 +129,52 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
     });
   }
 
-  await run_case("tab list: A-u unloads the highlighted tab, keeps the list open, and A-u again loads it", async () => {
+  await run_case("tab list: Tab starts list mode, a letter no key binds does nothing, Space marks, x closes the marked tabs, and i types again at the end of the text", async () => {
+    const ids = await create_tabs(["p9l_one", "p9l_two"]);
+    const open_count = () => background(`browser.tabs.query({}).then((tabs) => tabs.filter((tab) => ${JSON.stringify(ids)}.includes(tab.id)).length)`);
+    try {
+      await open_line();
+      await type_in_line("tab p9l_", { until: shows_row("p9l_") });
+      await press_keys("-k", "Tab");
+      const in_list = await wait_cmdline((line) => line.prompt === "tab: " && line.selected !== null && line.note.startsWith("list: tab"), "list mode on a p9l_ row");
+      await press_keys("z");
+      await sleep(300);
+      expect((await read_cmdline_state()).value === in_list.value, "a letter no key binds typed into the line in list mode");
+      await press_keys("-k", "space");
+      await wait_cmdline((line) => line.marked === 1, "the first tab to be marked");
+      await press_keys("-k", "space");
+      await wait_cmdline((line) => line.marked === 2, "the second tab to be marked");
+      await press_keys("x");
+      await poll_until("x to close both marked tabs", async () => (await open_count()) === 0);
+      await press_keys("i");
+      await wait_cmdline((line) => line.prompt !== "tab: ", "i to go back to typing");
+      await type_in_line("z");
+    } finally {
+      await background(`browser.tabs.remove(${JSON.stringify(ids)}).catch(() => {})`);
+      await close_list_line().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
+    }
+  });
+
+  await run_case("tab list: Tab starts list mode, u unloads the highlighted tab and keeps the list open, and u again loads it", async () => {
     const [tab_id] = await create_tabs(["p9u_target"]);
     const discarded = () => background(`browser.tabs.get(${tab_id}).then((tab) => tab.discarded)`);
     try {
       await open_line();
       await type_in_line("tab p9u_target", { until: shows_row("p9u_target") });
-      await press_keys("-k", "Down");
+      await press_keys("-k", "Tab");
       await wait_cmdline((line) => line.selected !== null && shows_row("p9u_target")(line), "the p9u_target row to be highlighted");
-      await press_keys(...ALT("u"));
-      await poll_until("A-u to unload the highlighted tab", async () => (await discarded()) === true);
+      await press_keys("u");
+      await poll_until("u to unload the highlighted tab", async () => (await discarded()) === true);
       await wait_cmdline(row_has_flag("p9u_target", "discarded"), "the list to show the unloaded flag");
-      await press_keys(...ALT("u"));
-      await poll_until("the second A-u to load the tab again, so the list was kept open", async () => (await discarded()) === false);
+      await press_keys("u");
+      await poll_until("the second u to load the tab again, so the list was kept open", async () => (await discarded()) === false);
     } finally {
       await background(`browser.tabs.remove(${tab_id})`);
-      await close_cmdline().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
+      await close_list_line().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
     }
   });
 
-  await run_case("tab list: C-Space marks two tabs, A-c opens the container prompt, and Enter reopens them in that container", async () => {
+  await run_case("tab list: Space marks two tabs in list mode, c opens the container prompt, and Enter reopens them in that container", async () => {
     const made = await background(`(async () => {
       const fox = await browser.contextualIdentities.create({ name: "P9cWork", color: "orange", icon: "briefcase" });
       return { container: fox.cookieStoreId };
@@ -150,18 +186,18 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
     try {
       await open_line();
       await type_in_line("tab p9c_", { until: shows_row("p9c_") });
-      await press_keys("-k", "Down");
-      await wait_cmdline((line) => line.selected !== null && shows_row("p9c_")(line), "a p9c_ row to be highlighted");
-      await press_keys(...CTRL(" "));
+      await press_keys("-k", "Tab");
+      await wait_cmdline((line) => line.selected !== null && line.prompt === "tab: " && shows_row("p9c_")(line), "list mode on a p9c_ row");
+      await press_keys("-k", "space");
       await wait_cmdline((line) => line.marked === 1, "the first tab to be marked");
-      await press_keys(...CTRL(" "));
+      await press_keys("-k", "space");
       await wait_cmdline((line) => line.marked === 2, "the second tab to be marked");
-      await press_keys(...ALT("c"));
+      await press_keys("c");
       await wait_cmdline(shows_row("P9cWork"), "the container prompt to list P9cWork");
       await press_keys("-k", "Escape");
       await wait_cmdline((line) => line.open && shows_row("p9c_")(line) && line.marked === 2, "Escape to bring the tab list back with the marks");
       expect(await in_container() === 0 && await old_open() === 2, "Escape in the container prompt reopened tabs");
-      await press_keys(...ALT("c"));
+      await press_keys("c");
       await wait_cmdline(shows_row("P9cWork"), "the container prompt to list P9cWork again");
       await type_in_line("p9cwork", { until: shows_row("P9cWork") });
       await press_keys("-k", "Tab");
@@ -176,11 +212,11 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
         await browser.tabs.remove([...tabs.map((tab) => tab.id), ...${JSON.stringify(made.ids ?? [])}]).catch(() => {});
         await browser.contextualIdentities.remove(${JSON.stringify(made.container)});
       })()`);
-      await close_cmdline().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
+      await close_list_line().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
     }
   });
 
-  await run_case("tab list: A-c reopens a whole group's tabs in the container and the new tabs keep the group, their place and their workspace tag", async () => {
+  await run_case("tab list: c reopens a whole group's tabs in the container and the new tabs keep the group, their place and their workspace tag", async () => {
     const made = await background(`(async () => {
       const fox = await browser.contextualIdentities.create({ name: "P9gWork", color: "orange", icon: "briefcase" });
       return { container: fox.cookieStoreId };
@@ -194,13 +230,13 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
     try {
       await open_line();
       await type_in_line("tab p9g_", { until: shows_row("p9g_") });
-      await press_keys("-k", "Down");
-      await wait_cmdline((line) => line.selected !== null && shows_row("p9g_")(line), "a p9g_ row to be highlighted");
-      await press_keys(...CTRL(" "));
+      await press_keys("-k", "Tab");
+      await wait_cmdline((line) => line.selected !== null && line.prompt === "tab: " && shows_row("p9g_")(line), "list mode on a p9g_ row");
+      await press_keys("-k", "space");
       await wait_cmdline((line) => line.marked === 1, "the first tab to be marked");
-      await press_keys(...CTRL(" "));
+      await press_keys("-k", "space");
       await wait_cmdline((line) => line.marked === 2, "the second tab to be marked");
-      await press_keys(...ALT("c"));
+      await press_keys("c");
       await wait_cmdline(shows_row("P9gWork"), "the container prompt to list P9gWork");
       await type_in_line("p9gwork", { until: shows_row("P9gWork") });
       await press_keys("-k", "Tab");
@@ -220,11 +256,11 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
         await browser.tabs.remove([...tabs.map((tab) => tab.id), ...${JSON.stringify(made.ids ?? [])}]).catch(() => {});
         await browser.contextualIdentities.remove(${JSON.stringify(made.container)});
       })()`);
-      await close_cmdline().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
+      await close_list_line().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
     }
   });
 
-  await run_case("tab list: A-c on the first and third tab of a four-tab group keeps all four in the group and in their order", async () => {
+  await run_case("tab list: c on the first and third tab of a four-tab group keeps all four in the group and in their order", async () => {
     const made = await background(`(async () => {
       const fox = await browser.contextualIdentities.create({ name: "P9hWork", color: "orange", icon: "briefcase" });
       return { container: fox.cookieStoreId };
@@ -239,17 +275,17 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
       await press_keys("-k", "BackSpace");
       await wait_cmdline((line) => line.value === "", "the line to be empty");
     };
-    // The filter is fuzzy and can list another page too, so Down walks to the row of the named tab.
+    // The filter is fuzzy and can list another page too, so Tab walks to the row of the named tab. The first Tab starts list mode, and a Backspace in clear_line ends it.
     const mark_by_name = async (letter) => {
       const named = (line, at) => line.row_texts[at]?.includes(`p9h_${letter}`);
       await type_in_line(`tab p9h_${letter}`, { until: (line) => line.row_texts.some((_, at) => named(line, at)) });
       for (let step = 0; step < 4; step++) {
         const line = await wait_cmdline(() => true, "the list");
         if (line.selected !== null && named(line, Number(line.selected))) break;
-        await press_keys("-k", "Down");
-        await wait_cmdline((after) => after.selected !== line.selected, "Down to move the highlight");
+        await press_keys("-k", "Tab");
+        await wait_cmdline((after) => after.selected !== line.selected, "Tab to move the highlight");
       }
-      await press_keys(...CTRL(" "));
+      await press_keys("-k", "space");
       await wait_cmdline((line) => line.marked === 1 && line.marked_texts[0].includes(`p9h_${letter}`), `p9h_${letter} to be marked`);
       await clear_line();
     };
@@ -259,7 +295,9 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
       await mark_by_name("c");
       await type_in_line("tab p9h_", { until: (line) => ["a", "b", "c", "d"].every((letter) => line.row_texts.some((row) => row.includes(`p9h_${letter}`))) });
       await wait_cmdline((line) => line.marked === 2 && line.marked_texts.some((row) => row.includes("p9h_a")) && line.marked_texts.some((row) => row.includes("p9h_c")), "exactly p9h_a and p9h_c to be marked");
-      await press_keys(...ALT("c"));
+      await press_keys("-k", "Tab");
+      await wait_cmdline((line) => line.prompt === "tab: " && line.marked === 2, "Tab to start list mode with the marks kept");
+      await press_keys("c");
       await wait_cmdline(shows_row("P9hWork"), "the container prompt to list P9hWork");
       await type_in_line("p9hwork", { until: shows_row("P9hWork") });
       await press_keys("-k", "Tab");
@@ -276,7 +314,7 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
         await browser.tabs.remove([...tabs.map((tab) => tab.id), ...${JSON.stringify(made.ids ?? [])}]).catch(() => {});
         await browser.contextualIdentities.remove(${JSON.stringify(made.container)});
       })()`);
-      await close_cmdline().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
+      await close_list_line().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
     }
   });
 

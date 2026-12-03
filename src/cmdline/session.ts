@@ -48,7 +48,7 @@ export type SessionDeps = {
 const NO_ROWS: Completion["rows"] = [];
 
 // The commands that act on the list's rows, so they can wait for rows on their way (`waits_for_rows`). Enter acts on rows only in the finder, and Up and Down only once the line is edited.
-export const ROW_COMMANDS: ReadonlySet<string> = new Set(["cmdline.next_completion", "cmdline.prev_completion", "cmdline.history", "cmdline.submit", "list.act", "list.select"]);
+export const ROW_COMMANDS: ReadonlySet<string> = new Set(["cmdline.next_completion", "cmdline.prev_completion", "cmdline.history", "cmdline.submit", "list.act", "list.select", "list.move"]);
 
 export function create_session(deps: SessionDeps) {
   const cursor = create_history_cursor(deps.history);
@@ -68,8 +68,11 @@ export function create_session(deps: SessionDeps) {
   const selection = new Set<number>();
   // After a close, the tab the highlight moves to once the closed rows are gone from the list.
   let cursor_after_close: number | undefined;
-  // The container prompt, open over a tab list. It keeps what the list held, so Esc brings it back, and the tab that `<A-c>` found highlighted.
+  // The container prompt, open over a tab list. It keeps what the list held, so Esc brings it back, and the tab that `c` found highlighted.
   let picking: { back: { text: string; caret: number }; highlighted_tab: number | undefined; marked: boolean } | undefined;
+  // List mode: the keys of the `list_tab` tree act on the rows and type nothing. Tab starts it on tab rows. Typing, `i` and Escape end it. The container prompt, which opens from it, types its own text and brings it back.
+  let list_mode = false;
+  const in_list_mode = () => list_mode && !picking;
   // The text and caret the list was ranked for. While a row is previewed, `text` differs from it.
   let saved: { text: string; caret: number } | undefined;
 
@@ -202,7 +205,7 @@ export function create_session(deps: SessionDeps) {
   };
 
   // Tab and Shift-Tab wrap around and step over muted rows. A single match goes into the line at once, and then the list ranks the new text.
-  const cycle = (step: 1 | -1): Effect => {
+  const cycle = (step: 1 | -1, into_list = false): Effect => {
     fresh = false;
     cursor_after_close = undefined;
     if (!completion) refresh();
@@ -211,10 +214,13 @@ export function create_session(deps: SessionDeps) {
     const target = next_pickable(selected < 0 ? (step === 1 ? -1 : count) : selected, step, true);
     if (target === undefined) {
       if (count > 0) refuse_muted();
-    } else if (count === 1 && selected < 0) {
+    } else if (count === 1 && selected < 0 && !(into_list && on_tab_list())) {
       preview(0);
       accept();
-    } else preview(target);
+    } else {
+      preview(target);
+      if (into_list && on_tab_list()) list_mode = true;
+    }
     return { kind: "render" };
   };
 
@@ -337,9 +343,23 @@ export function create_session(deps: SessionDeps) {
     }
     if (action === "mute") return { kind: "tab_rows_action", action: without("muted") ? "mute" : "unmute", tab_ids: ids(tabs) };
     if (action === "pin") return { kind: "tab_rows_action", action: without("pinned") ? "pin" : "unpin", tab_ids: ids(tabs) };
-    // The active tab is the line's own and cannot unload, so it must not keep `<A-u>` from loading the others.
+    // The active tab is the line's own and cannot unload, so it must not keep `u` from loading the others.
     const loaded = tabs.filter((tab) => !tab.flags.includes("discarded") && tab.status !== "%");
     return loaded.length > 0 ? { kind: "tab_rows_action", action: "unload", tab_ids: ids(loaded) } : { kind: "tab_rows_action", action: "load", tab_ids: ids(tabs) };
+  };
+
+  // Rows move like Up and Down: they stop at the ends. The first and last row skip muted ones.
+  const move_in_list = (to: unknown): Effect => {
+    if (to === "next" || to === "prev") return step_selection(to);
+    cursor_after_close = undefined;
+    const target = to === "first" ? next_pickable(-1, 1, false) : next_pickable(rows().length, -1, false);
+    if (target !== undefined) preview(target);
+    return { kind: "render" };
+  };
+
+  const leave_list = () => {
+    list_mode = false;
+    caret = text.length;
   };
 
   // Marks or unmarks the highlighted tab row, then moves down so a run of keys marks a run of rows.
@@ -372,8 +392,11 @@ export function create_session(deps: SessionDeps) {
     get_text: () => text,
     get_caret: () => caret,
     get_message: () => message,
-    // The prompt text while the container prompt is open, else undefined and the page keeps its own.
-    get_prompt: (): string | undefined => (picking ? "container: " : undefined),
+    // The prompt text while the container prompt or list mode is open, else undefined and the page keeps its own.
+    get_prompt: (): string | undefined => (picking ? "container: " : list_mode ? "tab: " : undefined),
+    // The keymap mode the next key reads: the tab list's letters in list mode, else the typing keys.
+    get_mode: (): "cmdline" | "list_tab" => (in_list_mode() ? "list_tab" : "cmdline"),
+    in_list_mode,
     // The rows to draw: none while the list is closed.
     get_rows: rows,
     get_selected: highlighted,
@@ -391,6 +414,7 @@ export function create_session(deps: SessionDeps) {
     // For the note row: the selected row's usage, else "no match" for an empty list, else the typed command's usage.
     get_hint: (): string | undefined => {
       if (deps.search) return status;
+      if (in_list_mode()) return "list: tab  i type";
       const row = completion?.rows[highlighted()];
       if (row) return row.usage;
       if (completion?.loading) return "loading";
@@ -399,6 +423,7 @@ export function create_session(deps: SessionDeps) {
     // The user typed or the page inserted a key: the history walk and any preview start over.
     edit: (next: string, next_caret = next.length) => {
       fresh = false;
+      if (!picking) list_mode = false;
       replace_text(next);
       caret = next_caret;
       cursor.reset();
@@ -406,6 +431,7 @@ export function create_session(deps: SessionDeps) {
     },
     // The text the line opens with, as opposed to typing. The line stays fresh.
     open: (initial: string) => {
+      list_mode = false;
       replace_text(initial);
       caret = initial.length;
       refresh();
@@ -467,7 +493,8 @@ export function create_session(deps: SessionDeps) {
     },
     // The caret moved without a change to the text, for example by an arrow key or a click.
     set_caret: (next_caret: number) => {
-      if (next_caret === caret) return;
+      // A caret move in list mode types nothing, and ranking again would drop the highlighted row.
+      if (next_caret === caret || in_list_mode()) return;
       caret = next_caret;
       refresh();
     },
@@ -479,9 +506,15 @@ export function create_session(deps: SessionDeps) {
         case "cmdline.history":
           return walk_history(args?.direction);
         case "cmdline.next_completion":
-          return cycle(1);
+          return cycle(1, args?.into_list === true);
         case "cmdline.prev_completion":
-          return cycle(-1);
+          return cycle(-1, args?.into_list === true);
+        case "list.move":
+          return move_in_list(args?.to);
+        case "list.leave":
+          if (args?.to === "close") return { kind: "close" };
+          leave_list();
+          return { kind: "render" };
         case "list.act":
           return act_on_rows(args?.action);
         case "list.select":
@@ -502,8 +535,12 @@ export function create_session(deps: SessionDeps) {
             leave_container_prompt();
             return { kind: "render" };
           }
-          if (selection.size > 0 && on_tab_list()) {
+          if (selection.size > 0 && (in_list_mode() || on_tab_list())) {
             selection.clear();
+            return { kind: "render" };
+          }
+          if (in_list_mode()) {
+            leave_list();
             return { kind: "render" };
           }
           if (rows().length === 0) return { kind: "close" };

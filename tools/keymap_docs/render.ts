@@ -7,7 +7,7 @@ import { UNLISTED_KEYMAP_MODES } from "../../src/shared/keymap.ts";
 import { print_command } from "../../src/shared/registry/print_command.ts";
 import { cell, code } from "./splice.ts";
 
-const MODE_ORDER: readonly KeymapMode[] = ["normal", "media", "item", "item_visual", "tab_visual", "grab", "sidebar", "popup", "devtools", "hint", "cmdline", "caret", "visual", "visual_line", "insert", "ignore", "browser", "window"];
+const MODE_ORDER: readonly KeymapMode[] = ["normal", "media", "item", "item_visual", "tab_visual", "grab", "sidebar", "popup", "devtools", "hint", "cmdline", "list", "list_tab", "caret", "visual", "visual_line", "insert", "ignore", "browser", "window"];
 
 type Lookup = { get(id: string): CommandDef | undefined };
 
@@ -84,6 +84,10 @@ const MODE_NOTES: Partial<Record<KeymapMode, string>> = {
     "In the vertical tab strip, the container key groups of normal mode (`c` and `C` by default, from `container_keys` and `container_prefixes`) also work. The prefix makes the focused tab the active one and opens the group's which-key panel. The key then acts on that tab. Escape or a key the group lacks puts the old active tab back. These rows depend on the user's config, so they are not in the table.",
   window:
     "These keys need the browser module. It takes them in the whole Firefox window, text fields, the address bar, the sidebar and DevTools included, docked or in its own window, ahead of every other key on the same chord. Without a module that takes them, the same chord in the browser table runs. A page in ignore mode keeps them. Pass-next and a site's off and only rules do not stop them on web pages. A key you bind on one of these chords in another table, a site row that passes the chord and an unbind in `[browser]` take the default row away everywhere. On `<A-j>` and `<A-k>` the default chord of the browser table still beats a normal, insert or site row key and a pass on a page. A row of your own in `[window]` wins over every other table, and an empty text unbinds one.",
+  list:
+    "List mode is the command line with its keys on the list rows: Tab starts it on tab rows, and a letter acts on the row instead of typing. A letter that no key binds does nothing, and `i` goes back to typing.",
+  list_tab:
+    "Each key acts on the marked tabs, or on the highlighted tab when none is marked.",
   tab_visual:
     "These keys are the tab range of the focused vertical tab strip, which `v` starts there with the browser module on. A key this table does not bind ends the range and goes on as a sidebar key. A tab range also takes `c` and a container key (from `container_keys`, `c` by default), which reopens every tab of the range in that container (at most 10 unless `--force`) and ends the range. A tab already in the container stays. There is no `C` row: it ends the range and acts on the focused tab. These rows depend on the user's config, so they are not in the table.",
 };

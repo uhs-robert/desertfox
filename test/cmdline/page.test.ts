@@ -56,16 +56,18 @@ function fake_element() {
 
 // Just enough DOM for the command line page. `head` records what is appended, `parent` what is posted to the web page.
 type StorageListener = (changes: Record<string, { newValue?: unknown }>, area: string) => void;
-type PageSetup = { keymap?: unknown; with_tab_command?: boolean; without_prompt?: boolean; prompt?: string; widgets?: string[]; extra_commands?: unknown[] };
+type PageSetup = { keymap?: unknown; with_tab_command?: boolean; without_prompt?: boolean; prompt?: string; widgets?: string[]; extra_commands?: unknown[]; list_modes?: unknown };
 
-async function load_page(t: TestContext, tag: string, { keymap = KEYMAP, with_tab_command = false, without_prompt = false, prompt: configured, widgets, extra_commands = [] }: PageSetup = {}) {
+async function load_page(t: TestContext, tag: string, { keymap = KEYMAP, with_tab_command = false, without_prompt = false, prompt: configured, widgets, extra_commands = [], list_modes }: PageSetup = {}) {
+  // The classes on the body, as `toggle` left them.
+  const body_classes = new Set<string>();
   const window_listeners: ((event: unknown) => void)[] = [];
   // The page window's other listeners, such as `blur`, by type.
   const other_window_listeners: Record<string, () => void> = {};
   let has_focus = false;
   const input_listeners: Record<string, (event: unknown) => void> = {};
   const to_parent: unknown[] = [];
-  const opened_answer = { ...(without_prompt ? { ...OPENED, prompt: undefined } : { ...OPENED, ...(configured !== undefined && { prompt: configured }) }), ...(widgets && { statusbar_widgets: widgets }) };
+  const opened_answer = { ...(without_prompt ? { ...OPENED, prompt: undefined } : { ...OPENED, ...(configured !== undefined && { prompt: configured }) }), ...(widgets && { statusbar_widgets: widgets }), ...(list_modes !== undefined && { list_modes }) };
   const head: { textContent: string }[] = [];
   const storage_listeners: StorageListener[] = [];
   // Every message the page sends to the background, in order.
@@ -115,7 +117,7 @@ async function load_page(t: TestContext, tag: string, { keymap = KEYMAP, with_ta
       querySelector: (selector: string) => (selector === "#line" ? input : selector === "#list" ? list : selector === "#note" ? note : selector === ".desertfox-cmdline" ? panel : selector === ".desertfox-cmdline-prompt" ? prompt : selector === "#status" ? status : { textContent: "", hidden: true }),
       // The page listens for keys on the document. The fake sends them through the input's table.
       addEventListener: (type: string, listener: (event: unknown) => void) => void (input_listeners[type] = listener),
-      body: { classList: { toggle: () => {} } },
+      body: { classList: { toggle: (name: string, on: boolean) => void (on ? body_classes.add(name) : body_classes.delete(name)) } },
       hasFocus: () => has_focus,
       documentElement: { style: { visibility: "" } },
       head: { append: (element: { textContent: string }) => void head.push(element) },
@@ -183,7 +185,7 @@ async function load_page(t: TestContext, tag: string, { keymap = KEYMAP, with_ta
     has_focus = focused;
     if (!focused) other_window_listeners.blur?.();
   };
-  return { set_focus, input, list, panel, note, prompt, status, to_parent, to_background, sent, item_asks, model_ports, head, storage_listeners, post_start, press_enter, press };
+  return { body_classes, set_focus, input, list, panel, note, prompt, status, to_parent, to_background, sent, item_asks, model_ports, head, storage_listeners, post_start, press_enter, press };
 }
 
 // Port messages arrive on a later turn, and later still on a busy machine.
@@ -750,4 +752,34 @@ test("the rank port closes with the line, and a port the background closes leave
   dropped.rank_port.drop();
   await until(() => dropped.note.textContent === "no match");
   assert.equal(dropped.note.textContent, "no match");
+});
+
+test("Tab starts list mode on tab rows: the cue shows, letters act or do nothing and never type, and i types again", async (t) => {
+  const key = (id: string, args?: Record<string, unknown>) => ({ kind: "leaf", steps: [{ invocation: { id, ...(args && { args }) }, runs_in: "content", count_rule: "ignore" }] });
+  const list_tab = { kind: "branch", children: { j: key("list.move", { to: "next" }), x: key("list.act", { action: "close" }), i: key("list.leave", { to: "type" }), "<Escape>": key("mode.escape") } };
+  const cmdline = (KEYMAP.modes.cmdline as { children: Record<string, unknown> }).children;
+  const keymap = { ...KEYMAP, modes: { ...KEYMAP.modes, cmdline: { kind: "branch", children: { ...cmdline, "<Tab>": key("cmdline.next_completion", { into_list: true }) } }, list_tab: { kind: "branch", children: { x: list_tab.children.x } } } };
+  const { body_classes, list, note, prompt, input, sent, model_ports, post_start, press } = await load_page(t, "list_mode", { with_tab_command: true, keymap, list_modes: { list_tab } });
+  const host = post_start(TICKET, "tab ");
+  await host.opened();
+  host.port.postMessage({ desertfox_cmdline: { kind: "focused" } });
+  await until(() => model_ports.length === 1);
+  press("a");
+  model_ports[0]!.deliver({ type: "snapshot", rev: 0, tabs: [ROW, { ...ROW, id: 2, index: 1, title: "Alpine" }], groups: [] });
+  await until(() => list.children.length === 2);
+  press("Tab");
+  await settle();
+  assert.equal(body_classes.has("desertfox-cmdline-list"), true);
+  assert.equal(prompt.textContent, "tab: ");
+  assert.equal(note.textContent, "list: tab  i type");
+  const typed = input.value;
+  assert.equal(press("q"), true, "a letter no key binds is cancelled");
+  assert.equal(input.value, typed);
+  assert.equal(press("j"), true);
+  assert.equal(press("a", { ctrlKey: true }), false, "a chord is left to the browser");
+  assert.equal(press("i"), true);
+  assert.equal(body_classes.has("desertfox-cmdline-list"), false);
+  assert.equal(prompt.textContent, ">> ");
+  assert.equal(press("q"), false, "typing again: the browser types the letter");
+  assert.equal(sent.some((message) => message.type === "tab_rows_action"), false);
 });

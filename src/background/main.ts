@@ -10,7 +10,7 @@ import { effective_settings } from "../shared/config.ts";
 import { container_names, read_disabled, container_stores, make_router_deps, page_of, reinject_deps } from "./browser_deps.ts";
 import { HELP_PAGE_FILE } from "../shared/page/help_route.ts";
 import { open_quick_start_on_install } from "./first_install.ts";
-import { create_cmdline_service, line_key_text } from "./cmdline_service.ts";
+import { create_cmdline_service, line_key_text, line_list_modes } from "./cmdline_service.ts";
 import { create_frame_cue } from "./frame_cue.ts";
 import { stored_keymap } from "./keymap_source.ts";
 import { listed_by_search } from "./history_cache.ts";
@@ -282,6 +282,7 @@ const cmdline = create_cmdline_service({
     return { commands: registry.list().map(command_meta), help_ids: [...built_in_ids], command_aliases: config.command_aliases, theme_names: Object.keys(config.local_themes ?? {}).filter((name) => !built_in_theme_names().includes(name)), font_names: await refused_as(font_names.read(), []), prompt: settings.cmdline_prompt, all_windows: settings.completion_all_windows, statusbar_widgets: settings.statusbar_widgets };
   },
   key_text: async (mode) => line_key_text(await listed_keymap(), registry.list().map(command_meta), mode),
+  list_modes: async () => line_list_modes(await listed_keymap()),
 });
 
 const frame_cue = create_frame_cue({

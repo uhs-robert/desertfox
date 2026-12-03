@@ -27,6 +27,9 @@ export const CMDLINE_STYLE = `
         container-type: inline-size;
       }
       .desertfox-cmdline-note { padding: 0 .75rem; color: var(--desertfox-fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      /* List mode: the keys act on rows and type nothing, so the caret goes and the input dims. */
+      .desertfox-cmdline-list .desertfox-cmdline-input { caret-color: transparent; opacity: .6; }
+      .desertfox-cmdline-list .desertfox-cmdline-selected { box-shadow: inset 3px 0 0 var(--desertfox-secondary); }
       .desertfox-cmdline-error .desertfox-cmdline-note { color: var(--desertfox-error); }
       .desertfox-cmdline-row { display: flex; align-items: center; padding: .25rem .75rem; background: var(--desertfox-bg-mantle, #141c24); }
       .desertfox-cmdline-prompt { color: var(--desertfox-secondary); font-weight: bold; white-space: pre; }
