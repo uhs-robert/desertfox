@@ -789,7 +789,7 @@ const LIST_KEYS: ModeBindings = {
 // The letters for tab rows: the verbs of the tab range, and `c`, which reopens in a container. They act on the selected rows, or on the highlighted one when none is selected.
 const LIST_TAB_KEYS: ModeBindings = {
   ...list_verbs(["d", "x", "X", "ga", "gA", "gd", "gw", "yy", "ym", "yo", "yt", "p", "m", "r", "R", "u", "U", "wn", "wm", "Wa", "WD", "ba", "bA", "bd"]),
-  c: { id: "tab.act", args: { action: "reopen" }, prompt: { param: "container" }, label: "Reopen the tabs in a container" },
+  c: { id: "tab.act", args: { action: "reopen", force: true }, prompt: { param: "container" }, label: "Reopen the tabs in a container" },
 };
 
 // The hints that pick a player or a control, and the command line. A normal key that is not about media stays out, so its letter reaches the site (`t` is YouTube's theater mode).

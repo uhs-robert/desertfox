@@ -683,7 +683,7 @@ List mode is the command line with its keys on the list rows: Tab starts it on t
 | `ba` | `tab.act --bookmark` | Bookmark the tabs |
 | `bA` | `tab.act --bookmark` (prompts) | Bookmark the tabs, pick the folder |
 | `bd` | `tab.act --unbookmark` | Remove the bookmarks of the tabs |
-| `c` | `tab.act --reopen` (prompts) | Reopen the tabs in a container |
+| `c` | `tab.act --reopen --force` (prompts) | Reopen the tabs in a container |
 
 Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_tab mode.
 

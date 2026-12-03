@@ -231,7 +231,7 @@ test("the keys of the new modes compile and resolve to their commands", () => {
   assert.equal(leaf_id("list_tab", "p"), 'tab.act {"action":"pin"}');
   assert.equal(leaf_id("list_tab", "u"), 'tab.act {"action":"unload"}', "u only unloads");
   assert.equal(leaf_id("list_tab", "U"), 'tab.act {"action":"load"}');
-  assert.equal(leaf_id("list_tab", "c"), 'tab.act {"action":"reopen"}');
+  assert.equal(leaf_id("list_tab", "c"), 'tab.act {"action":"reopen","force":true}', "c in list mode reopens any number of tabs");
   assert.equal(leaf_id("list_tab", "g", "a"), 'tab.act {"action":"group"}');
   assert.equal(leaf_id("list_tab", "w", "m"), 'tab.act {"action":"workspace"}');
   assert.equal(leaf_id("list", "g", "g"), 'list.move {"to":"first"}');
