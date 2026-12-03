@@ -339,7 +339,7 @@ export const STYLE_VARIABLES: { name: string; meaning: string }[] = [
   { name: "--desertfox-font-family", meaning: "Font family list that replaces each surface's own, for example \"Fira Sans\", sans-serif. Set by the font_family setting" },
   { name: "--desertfox-font-family-mono", meaning: "Font family list of the command line, the key caps and the hint labels. Set by the font_family_mono setting" },
   { name: "--desertfox-font-scale", meaning: "A number that multiplies each surface's own text size, for example 1.2. Set by the font_scale setting" },
-  { name: "--desertfox-radius", meaning: "Corner radius of the small boxes on the help page (the practice cards, the theme preview), of the popup and of the in-page panels. Unset, the pages and the popup are square and the panels round to 6px. Cards and the command line keep their own corners" },
+  { name: "--desertfox-radius", meaning: "Corner radius of the small boxes on the help and New Tab pages (the command cards, the practice cards, the theme preview, the tiles), of the popup and of the in-page panels. Unset, the pages and the popup are square and the panels round to 6px. The command line keeps its own corners" },
   ...ROLES.map((role) => ({ name: token_name(role), meaning: ROLE_MEANINGS[role] })),
 ];
 
