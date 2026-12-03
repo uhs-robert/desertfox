@@ -121,7 +121,7 @@
   --bracket-color: var(--reticle-hairline-bright);
   position: relative;
   border: 1px solid var(--reticle-hairline-faint);
-  border-radius: 0;
+  border-radius: var(--desertfox-radius, 0);
   background: var(--reticle-surface);
 }
 :where(.desertfox-help-command, .desertfox-help-tip, .desertfox-help-code, .desertfox-card, .digital-clock, .weather-detail, .desertfox-popup-card)::after {
