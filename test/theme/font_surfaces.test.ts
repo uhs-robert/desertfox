@@ -34,13 +34,13 @@ test("the popup takes the family and the scale", () => {
   assert.match(read("src/popup/popup.html"), /--desertfox-font: calc\(14px \* var\(--desertfox-font-scale, 1\)\)\/1\.4 var\(--desertfox-font-family, system-ui, sans-serif\);/);
 });
 
-test("the help page takes the family, its key caps the mono family, and its copy button the family", () => {
+test("the help page takes the family, its key caps the mono family, and its copy button the label family", () => {
   const html = read("src/help/home.html");
   assert.match(html, /--desertfox-font: calc\(0\.9375rem \* var\(--desertfox-font-scale, 1\)\)\/1\.5 var\(--desertfox-font-family, "Jura", system-ui, sans-serif\);/);
   assert.match(html, /html \{[^}]*font-size: 16px; \}/, "the scale must not touch the root");
   assert.doesNotMatch(html, /html \{[^}]*font-scale/);
-  assert.match(html, /\.desertfox-help kbd \{ font-family: var\(--desertfox-font-family-mono, ui-monospace, monospace\); \}/);
-  assert.match(html, /\.desertfox-help-code-copy \{[^}]*font: \.8em var\(--desertfox-font-family, system-ui, sans-serif\)/);
+  assert.match(html, /\.desertfox-help :is\(code, kbd, [^)]*\) \{ font-family: var\(--desertfox-font-family-mono, var\(--desertfox-mono\)\);/);
+  assert.match(html, /\.desertfox-help-page :is\(button, [^)]*\.desertfox-help-code-copy\) \{ font-family: var\(--reticle-font-label\);/);
 });
 
 test("the shared page base takes the family and the mono family for key caps", () => {

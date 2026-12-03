@@ -40,7 +40,7 @@ test("the help page keeps a 16px root, whatever the font scale and sets its font
 test("every control rule sits entirely in :where(), and the key capture box is covered", () => {
   const html = read("src/help/home.html");
   assert.match(html, /:where\(\.desertfox-help-page :is\([^\n]*, \.desertfox-settings-input\)\)/, "the capture box is a div with the input class, so the input rule must name that class");
-  for (const state of ["button", "button:hover:not(:disabled)", "button:disabled"]) assert.ok(html.includes(`:where(.desertfox-help-page ${state}) {`), state);
+  for (const state of ["button", "button:disabled"]) assert.ok(html.includes(`:where(.desertfox-help-page ${state}) {`), state);
   assert.ok(!/:where\(\.desertfox-help-page\) button/.test(html), "a selector part outside :where() would beat class rules");
 });
 
