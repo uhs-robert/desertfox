@@ -11,11 +11,11 @@ import { step_from } from "../../src/content/item/pick.ts";
 const MESSAGE_PREFIX = "desertfox-browser-module:item-";
 const MAX_LISTS = 32;
 const MIN_SIDE_PX = 4;
-// The rows of a range that get a mark, as the about: record caps them.
-const MAX_MARKS = 200;
+// The rows of a range that get a selected box, as the about: record caps them.
+const MAX_SELECTED = 200;
 // A row's step reads the boxes of the rows near the cursor only, as on the about: pages.
 const STEP_REACH = 64;
-// The addresses of a range stay under chrome's reply limit of 64 KB, with room for MAX_MARKS mark boxes in the same reply.
+// The addresses of a range stay under chrome's reply limit of 64 KB, with room for MAX_SELECTED selected boxes in the same reply.
 const MAX_LINK_BYTES = 44000;
 // A press that waits is checked again at the user's Enter: the element moved at most this far.
 const MOVED_PX = 2;
@@ -135,15 +135,15 @@ function end_record(tell) {
   if (tell) sendAsyncMessage(MESSAGE_PREFIX + "gone", { inner: ended.inner, session: ended.session });
 }
 
-// The view chrome draws: the page's zoom, the cursor's box, and in a range the box of each marked row.
+// The view chrome draws: the page's zoom, the cursor's box, and in a range the box of each selected row.
 function view_of(owner) {
   const items = items_of(owner.root, owner.list);
-  let marks = [];
+  let selected = [];
   if (owner.anchor) {
     const [from, to] = [items.indexOf(owner.anchor), items.indexOf(owner.item)].sort((a, b) => a - b);
-    if (from >= 0) marks = items.slice(from, Math.min(to + 1, from + MAX_MARKS)).map(box_of);
+    if (from >= 0) selected = items.slice(from, Math.min(to + 1, from + MAX_SELECTED)).map(box_of);
   }
-  return { dpr: content.devicePixelRatio, cursor: owner.item.isConnected ? box_of(owner.item) : null, marks };
+  return { dpr: content.devicePixelRatio, cursor: owner.item.isConnected ? box_of(owner.item) : null, selected };
 }
 
 // A scroll, a resize or a change of the page moves the rows under chrome's box, so chrome hears the view again, once a frame.

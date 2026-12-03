@@ -30,7 +30,7 @@
   var MESSAGE_PREFIX = "desertfox-browser-module:item-";
   var MAX_LISTS = 32;
   var MIN_SIDE_PX = 4;
-  var MAX_MARKS = 200;
+  var MAX_SELECTED = 200;
   var STEP_REACH = 64;
   var MAX_LINK_BYTES = 44e3;
   var MOVED_PX = 2;
@@ -134,12 +134,12 @@
   }
   function view_of(owner) {
     const items = items_of(owner.root, owner.list);
-    let marks = [];
+    let selected = [];
     if (owner.anchor) {
       const [from, to] = [items.indexOf(owner.anchor), items.indexOf(owner.item)].sort((a, b) => a - b);
-      if (from >= 0) marks = items.slice(from, Math.min(to + 1, from + MAX_MARKS)).map(box_of);
+      if (from >= 0) selected = items.slice(from, Math.min(to + 1, from + MAX_SELECTED)).map(box_of);
     }
-    return { dpr: content.devicePixelRatio, cursor: owner.item.isConnected ? box_of(owner.item) : null, marks };
+    return { dpr: content.devicePixelRatio, cursor: owner.item.isConnected ? box_of(owner.item) : null, selected };
   }
   function report_later(owner) {
     if (owner.frame) return;
@@ -713,9 +713,9 @@
       run_op(record, op, Math.min(MAX_COUNT, Math.max(1, count)));
       return { ok: true };
     }
-    const MAX_MARKS = 200;
+    const MAX_SELECTED = 200;
     const CURSOR_STYLE = "position: fixed; box-sizing: border-box; border: 2px solid Highlight; border-radius: 3px;";
-    const MARK_STYLE = "position: fixed; box-sizing: border-box; background: color-mix(in srgb, Highlight 18%, transparent);";
+    const SELECTED_STYLE = "position: fixed; box-sizing: border-box; background: color-mix(in srgb, Highlight 18%, transparent);";
     function schedule_draw(record) {
       if (record.frame || modes.get(record.win) !== record) return;
       record.frame = record.win.requestAnimationFrame(() => {
@@ -749,21 +749,21 @@
       const { win } = record;
       const area = record.browser.getBoundingClientRect();
       const shown = (item) => clipped(area, drawing.window_box(win, item));
-      const marks = [];
+      const selected = [];
       if (record.mode === "item_visual" && record.anchor) {
         const items = items_of(record.root, record.list);
         const [from, to] = [items.indexOf(record.anchor), items.indexOf(record.item)].sort((a, b) => a - b);
-        if (from >= 0) for (const item of items.slice(from, Math.min(to + 1, from + MAX_MARKS))) marks.push(shown(item));
+        if (from >= 0) for (const item of items.slice(from, Math.min(to + 1, from + MAX_SELECTED))) selected.push(shown(item));
       }
-      draw_boxes(record, { cursor: shown(record.item), marks });
+      draw_boxes(record, { cursor: shown(record.item), selected });
     }
-    function draw_boxes(record, { cursor, marks }) {
+    function draw_boxes(record, { cursor, selected }) {
       const { win } = record;
       if (!record.layer) {
         record.layer = core2.hint_drawing().make_layer(win.document, "", true);
         win.document.documentElement.append(record.layer.host);
       }
-      const nodes = marks.filter(Boolean).map((box) => box_node(win.document, box, MARK_STYLE));
+      const nodes = selected.filter(Boolean).map((box) => box_node(win.document, box, SELECTED_STYLE));
       if (cursor) nodes.push(box_node(win.document, cursor, CURSOR_STYLE));
       record.layer.box.replaceChildren(...nodes);
     }
@@ -857,12 +857,12 @@
       const [left, top, width, height] = value;
       return width >= 0 && height >= 0 ? { left, top, width, height } : void 0;
     }
-    function checked_view({ dpr, cursor, marks }) {
-      if (typeof dpr !== "number" || !(dpr > 0 && dpr <= MAX_PIXEL_RATIO) || !Array.isArray(marks) || marks.length > MAX_MARKS) return void 0;
+    function checked_view({ dpr, cursor, selected }) {
+      if (typeof dpr !== "number" || !(dpr > 0 && dpr <= MAX_PIXEL_RATIO) || !Array.isArray(selected) || selected.length > MAX_SELECTED) return void 0;
       const cursor_box = cursor === null ? null : checked_box(cursor);
-      const mark_boxes = marks.map(checked_box);
-      if (cursor_box === void 0 || mark_boxes.includes(void 0)) return void 0;
-      return { dpr, cursor: cursor_box, marks: mark_boxes };
+      const selected_boxes = selected.map(checked_box);
+      if (cursor_box === void 0 || selected_boxes.includes(void 0)) return void 0;
+      return { dpr, cursor: cursor_box, selected: selected_boxes };
     }
     function window_box_of(win, browser, dpr, box) {
       const rect = browser.getBoundingClientRect();
@@ -872,9 +872,9 @@
     }
     function content_boxes(record) {
       const { view } = record;
-      if (!view) return { cursor: void 0, marks: [] };
+      if (!view) return { cursor: void 0, selected: [] };
       const mapped = (box) => window_box_of(record.win, record.browser, view.dpr, box);
-      return { cursor: view.cursor && mapped(view.cursor), marks: record.mode === "item_visual" ? view.marks.map(mapped) : [] };
+      return { cursor: view.cursor && mapped(view.cursor), selected: record.mode === "item_visual" ? view.selected.map(mapped) : [] };
     }
     async function content_lists(win, browser) {
       if (core2.content_pages?.()?.labels(browser) !== "restricted") return { error: LIST_ERRORS.not_here };

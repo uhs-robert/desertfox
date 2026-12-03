@@ -197,18 +197,18 @@ test("a pick names a list of the last lists pass on the same document only, once
   assert.equal(run.ask("begin", { session: 7, list: rows[1]![0] })!.cursor !== undefined, true, "the ARIA list did not start");
 });
 
-test("in a range the marks are the rows from the anchor to the cursor, at most 200, and other_end swaps the two", () => {
+test("in a range the selected boxes are the rows from the anchor to the cursor, at most 200, and other_end swaps the two", () => {
   const run = tab();
   run.begin();
   run.op("visual");
   const ranged = run.op("down", 2);
-  assert.deepEqual(ranged.marks, [
+  assert.deepEqual(ranged.selected, [
     [0, 50, 800, 90],
     [0, 150, 800, 90],
     [0, 250, 800, 90],
   ]);
   assert.deepEqual(run.op("other_end").cursor, [0, 50, 800, 90]);
-  assert.deepEqual(run.op("end_visual").marks, []);
+  assert.deepEqual(run.op("end_visual").selected, []);
 });
 
 test("other_end after the page took the anchor away keeps the cursor and leaves a range of its row", () => {
@@ -219,7 +219,7 @@ test("other_end after the page took the anchor away keeps the cursor and leaves 
   run.page.items[0]!.item.remove();
   run.page.list.query[":scope > li"] = run.page.items.slice(1).map(({ item }) => item);
   const swapped = run.op("other_end");
-  assert.deepEqual([swapped.cursor, swapped.marks], [[0, 250, 800, 90], [[0, 250, 800, 90]]]);
+  assert.deepEqual([swapped.cursor, swapped.selected], [[0, 250, 800, 90], [[0, 250, 800, 90]]]);
   assert.deepEqual(run.op("up").cursor, [0, 150, 800, 90], "the mode did not go on");
 });
 
@@ -300,7 +300,7 @@ test("the links of a range are the rows' web addresses, from the anchor to the c
   assert.deepEqual(run.op("links").links, ["https://addons.mozilla.org/en-US/firefox/addon/a2/"]);
 });
 
-test("the links of a long range stop at the cap, so the reply with its 200 marks of fractional boxes stays under chrome's 64 KB", () => {
+test("the links of a long range stop at the cap, so the reply with its 200 selected boxes of fractional boxes stays under chrome's 64 KB", () => {
   const run = tab({ rows: 300 });
   const long = "x".repeat(400);
   run.page.items.forEach(({ item, main }, index) => {
@@ -312,7 +312,7 @@ test("the links of a long range stop at the cap, so the reply with its 200 marks
   run.op("last");
   const reply = run.op("links");
   const links = reply.links as string[];
-  assert.equal((reply.marks as unknown[]).length, 200);
+  assert.equal((reply.selected as unknown[]).length, 200);
   assert.ok(links.length > 50 && links.length < 300, `${links.length} links`);
   assert.ok(new TextEncoder().encode(JSON.stringify(reply)).length < 65536, "the reply passed chrome's limit");
 });

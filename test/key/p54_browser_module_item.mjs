@@ -1,5 +1,5 @@
 // Item mode on about: pages through the browser module: I labels the lists of about:addons and a pick starts ITEM there, one list starts at once on about:downloads and about:config, j k G and a count move the box, Enter opens an add-on's details and the mode ends with its list, and Enter on a download row goes on to Firefox's list.
-// On about:config a Space on a boolean marks its toggle and writes nothing until the user's own Enter, J still switches tabs, and v j o Escape Escape mark a range and end it.
+// On about:config a Space on a boolean marks its toggle and writes nothing until the user's own Enter, J still switches tabs, and v j o Escape Escape select a range and end it.
 // On about:firefoxview I starts at once on the open-tabs list, found through its shadow roots, j moves the box between its rows and Enter on a row opens that tab.
 // On about:processes and about:support I starts at once, and an Enter on a process row marks it and writes nothing until the user's own Enter.
 import { module_steps } from "./browser_module_steps.mjs";
@@ -220,7 +220,7 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  await run_case("in item mode on about:config J switches tabs, which ends the mode, and v j o Escape Escape mark a range and end it", async () => {
+  await run_case("in item mode on about:config J switches tabs, which ends the mode, and v j o Escape Escape select a range and end it", async () => {
     await config_rows();
     await press_keys("I");
     await poll_until("ITEM in the bar", mode_is("ITEM"), { timeout_ms: 8000 });

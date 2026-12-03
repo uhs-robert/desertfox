@@ -406,14 +406,14 @@ test("with no press lent, Enter presses nothing and the mode goes on", () => {
   assert.equal(w.owner(), "item");
 });
 
-test("v marks a range from the anchor, o swaps its ends, v ends it, and a key the range does not bind ends it and runs as in item mode", () => {
+test("v selects a range from the anchor, o swaps its ends, v ends it, and a key the range does not bind ends it and runs as in item mode", () => {
   const w = world();
   w.run();
   w.typed("j", "v");
   assert.deepEqual(w.reported(), ["item", "item_visual"]);
   w.typed("j", "j");
   w.paint();
-  assert.equal(w.hosts.at(-1)!.nodes.length, 4, "three marks and the cursor");
+  assert.equal(w.hosts.at(-1)!.nodes.length, 4, "three selected boxes and the cursor");
   assert.equal(w.cursor(), 3);
   w.typed("o");
   w.paint();
@@ -826,7 +826,7 @@ function content_world({ labels = "restricted", drawing = true, macro = false } 
     const request = asked()[index]!;
     firefox.emit_message(ITEM_PREFIX + (REPLY_NAMES[request.name] ?? "state"), from, { req: request.data.req, inner: request.data.inner, ...fields });
   };
-  const view = (top: number, marks: number[][] = []) => ({ dpr: 1, cursor: [0, top, 600, 30], marks });
+  const view = (top: number, selected: number[][] = []) => ({ dpr: 1, cursor: [0, top, 600, 30], selected });
   const key = (name: string, patch: Record<string, unknown> = {}) => w.type(name, { target: a.browser, originalTarget: a.browser, ...patch });
   const start = async () => {
     w.run({ content_list: 3, inner: 10 });
@@ -886,7 +886,7 @@ test("mode.item on a restricted host list reports ITEM, draws the frame script's
 });
 
 test("a reply in a bad shape, a refusal or no reply ends the mode, and a reply from another tab or document counts as none", async () => {
-  const bad_views = [{ dpr: 1, cursor: "x", marks: [] }, { dpr: 1, cursor: [0, 0, -1, 1], marks: [] }, { dpr: 99, cursor: [0, 0, 1, 1], marks: [] }, { dpr: 1, cursor: null, marks: [...Array(201)].map(() => [0, 0, 1, 1]) }, { error: "gone" }, { dpr: 1, cursor: [0, 0, 1, 1], marks: [], pad: "x".repeat(70000) }];
+  const bad_views = [{ dpr: 1, cursor: "x", selected: [] }, { dpr: 1, cursor: [0, 0, -1, 1], selected: [] }, { dpr: 99, cursor: [0, 0, 1, 1], selected: [] }, { dpr: 1, cursor: null, selected: [...Array(201)].map(() => [0, 0, 1, 1]) }, { error: "gone" }, { dpr: 1, cursor: [0, 0, 1, 1], selected: [], pad: "x".repeat(70000) }];
   for (const fields of bad_views) {
     const w = content_world();
     await w.start();

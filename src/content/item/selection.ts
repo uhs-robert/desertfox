@@ -61,7 +61,7 @@ export function create_selection(deps: SelectionDeps) {
       const end = end_at(keys, items.indexOf(item));
       if (end[1] >= 0) ends = [before ? ends![0]! : end, end];
     },
-    // Finds both ends again after a redraw and hands back the cursor's item, for the box, the items of the range in document order, for the marks and the count, and the whole list with its keys and the range's places in it, for the actions.
+    // Finds both ends again after a redraw and hands back the cursor's item, for the box, the items of the range in document order, for the selected boxes and the count, and the whole list with its keys and the range's places in it, for the actions.
     tick_: () => {
       const found = resolve();
       if (!found) return undefined;
