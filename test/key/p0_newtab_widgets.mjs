@@ -5,13 +5,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { evaluate_in_background } from "./rdp.mjs";
+import { SCHEMES, reticle_steps } from "./reticle_steps.mjs";
 
 const test_config_dir = join(dirname(fileURLToPath(import.meta.url)), "config");
 const NEWTAB_VIEW = `(browser.extension.getViews({ type: "tab" }).find((view) => view.location.pathname === "/newtab.html"))`;
 
 export const areas = ["newtab", "config"];
 
-export async function run_cases({ config_dir, load_config_dir, take_shot, run_case, expect, poll_until, press_keys, wait_view_takes_keys, wait_cmdline, close_cmdline, open_page, url_of, rdp, extension_id }) {
+export async function run_cases({ config_dir, load_config_dir, take_shot, run_case, expect, poll_until, press_keys, wait_view_takes_keys, wait_cmdline, close_cmdline, open_page, url_of, rdp, extension_id, on_teardown }) {
   const shot_dir = process.env.DESERTFOX_SHOT_DIR;
   const in_background = (script) => evaluate_in_background(rdp, extension_id, script);
 
@@ -139,6 +140,69 @@ export async function run_cases({ config_dir, load_config_dir, take_shot, run_ca
       await wait_cmdline((line) => line.ready, "the command line to open from the hint");
       await close_cmdline();
     });
+
+    // The Reticle style on the cards config above: the reveal plays once per load, a redraw plays nothing, and reduced motion plays none.
+    const reticle = reticle_steps({ rdp, extension_id }, NEWTAB_VIEW);
+    on_teardown(() => reticle.finish());
+    // The settings go through a new tab page that is open, and the page is then read on a fresh load of it.
+    const fresh_tab_in = async (scheme) => {
+      await close_new_tabs();
+      expect(await open_new_tab(".tiles .tile"), "no card rendered");
+      await reticle.use_case(scheme);
+      await close_new_tabs();
+      expect(await open_new_tab(".tiles .tile"), "no card rendered after the scheme changed");
+    };
+    // The animation a card's rules give it now: the reveal for a marked box, none for the rest or under reduced motion.
+    const card_animation = (selector) => in_background(`getComputedStyle(${NEWTAB_VIEW}.document.querySelector(${JSON.stringify(selector)})).animationName`);
+    const marked = () => in_background(`${NEWTAB_VIEW}.document.querySelectorAll("[data-lock-on]").length`);
+    await run_case("the page reveals the cards in view once per load, and a redraw plays nothing", async () => {
+      await fresh_tab_in("dark");
+      await poll_until("the cards in view to be marked", async () => (await marked()) > 0, { timeout_ms: 5000 });
+      const brackets = await in_background(`getComputedStyle(${NEWTAB_VIEW}.document.querySelector(".tiles .tile"), "::after").content`);
+      expect(brackets === '""', `a card had no bracket layer: ${brackets}`);
+      expect(await card_animation("[data-lock-on]") === "reticle-lock-on-frame", `a marked card had the animation ${await card_animation("[data-lock-on]")}`);
+      await reticle.send_setting("newtab_date", false);
+      await poll_until("the redraw to drop the date", async () => !(await in_background(`!!${NEWTAB_VIEW}.document.querySelector(".date")`)), { timeout_ms: 5000 });
+      expect(await marked() === 0, `a redraw left ${await marked()} marked boxes`);
+      expect(await card_animation(".tiles .tile") === "none", `a redrawn card was given the reveal: ${await card_animation(".tiles .tile")}`);
+    });
+    await run_case("the page plays no reveal under reduced motion", async () => {
+      await reticle.reduce_motion(true);
+      try {
+        await fresh_tab_in("dark");
+        await poll_until("the cards in view to be marked", async () => (await marked()) > 0, { timeout_ms: 5000 });
+        expect(await card_animation("[data-lock-on]") === "none", `a marked card was given the reveal under reduced motion: ${await card_animation("[data-lock-on]")}`);
+      } finally {
+        await reticle.reduce_motion(false);
+      }
+    });
+    // The shot cases save images and assert nothing else, so without the folder they do not run, and this line says so.
+    if (shot_dir) {
+      for (const scheme of SCHEMES) {
+        await run_case(`new tab shots in the ${scheme} scheme`, async () => {
+          await fresh_tab_in(scheme);
+          await reticle.send_setting("newtab_date", true);
+          await new Promise((done) => setTimeout(done, 1500));
+          await take_shot(`${shot_dir}/newtab-analog-${scheme}.png`);
+          await reticle.send_setting("newtab_clock", "digital");
+          await new Promise((done) => setTimeout(done, 900));
+          await take_shot(`${shot_dir}/newtab-digital-${scheme}.png`);
+          await reticle.send_setting("newtab_clock", "analog");
+        });
+      }
+      await run_case("new tab shot: reduced motion", async () => {
+        await reticle.reduce_motion(true);
+        try {
+          await fresh_tab_in("dark");
+          await new Promise((done) => setTimeout(done, 400));
+          await take_shot(`${shot_dir}/newtab-analog-dark-reduced.png`);
+        } finally {
+          await reticle.reduce_motion(false);
+        }
+      });
+    } else {
+      console.log("SKIP new tab shot cases: DESERTFOX_SHOT_DIR is not set");
+    }
   } finally {
     await close_new_tabs().catch(() => undefined);
     await in_background(`(async () => { await browser.storage.local.remove("favicon_cache"); for (const host of ["firefox-source-docs.mozilla.org", "example.net", "wiki.archlinux.org", "news.ycombinator.com", "doc.rust-lang.org"]) for (const mark of await browser.bookmarks.search({ url: "https://" + host + "/" })) await browser.bookmarks.remove(mark.id); })()`).catch(() => undefined);
