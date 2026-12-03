@@ -198,7 +198,7 @@ test("a module whose hello says caret_keys reads 64 rows per caret table, and an
   const checked = validate_module_hello({ ...hello_of({ off: ["visual"] }), k: 64 });
   assert.ok(checked.ok);
   assert.equal(module_key_rows(checked.value), 32, "k is not read");
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", k: 9999 }), { ok: true, value: { v: V, module_version: "1", k: 64 } }, "k still parses, for PR 5 to drop");
+  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", k: 9999 }), { ok: true, value: { v: V, module_version: "1", k: 64 } }, "a hello with k still validates and keeps k");
 });
 
 test("the range table holds 64 rows for a module whose hello says strip_range_rows (level 3, part sidebar) and 32 for any other", () => {
@@ -580,6 +580,9 @@ test("the search rows are three more DevTools actions behind devtools_search, an
   for (const flag of [false, "true", 1]) assert.deepEqual(validate_module_hello({ v: V, module_version: "1", devtools_search: flag }), { ok: true, value: { v: V, module_version: "1" } });
 });
 
+// The table the background builds for a hello, through the same gate (`has_hello_feature`).
+const devtools_table_of = (hello: ReturnType<typeof hello_of>) => [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ feature, keys }) => (has_hello_feature(hello, feature) ? keys : [])), ...(has_hello_feature(hello, "devtools_cmdline") ? [DEVTOOLS_CMDLINE_KEY] : [])];
+
 // A module from before the search keys read the table with 8 rows and 512 bytes at most and without the search actions. The flag keeps its table to rows it knows, and the newer reader still takes that older table.
 test("an older module never gets a table it refuses, and a newer module takes the table of an older extension", () => {
   const OLDER_ROWS = 8;
@@ -589,11 +592,10 @@ test("an older module never gets a table it refuses, and a newer module takes th
     const message = { v: V, id: "x".repeat(32), kind: "devtools.keys", args: { keys }, sent_at: Number.MAX_SAFE_INTEGER };
     return keys.length <= OLDER_ROWS && new TextEncoder().encode(JSON.stringify(message)).length <= OLDER_BYTES && keys.every(({ action }) => older_actions.includes(action));
   };
-  const table_for = (hello: Record<string, unknown>) => [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ feature, keys }) => (hello[feature] === true ? keys : []))];
-  const older_hello = { devtools_hints: true, devtools_visual: true };
-  assert.ok(older_takes(table_for(older_hello)), "the table for an older module's hello");
-  assert.equal(older_takes(table_for({ ...older_hello, devtools_search: true })), false, "the reason for the flag");
-  assert.ok(validate_message({ v: V, id: "d1", kind: "devtools.keys", args: { keys: table_for(older_hello) } }, EXTENSION_TO_MODULE_KINDS).ok);
+  const older_hello = hello_of({ off: ["devtools"] });
+  assert.ok(older_takes(devtools_table_of(older_hello)), "the table for a hello with devtools off");
+  assert.equal(older_takes(devtools_table_of(hello_of())), false, "the reason for the gate");
+  assert.ok(validate_message({ v: V, id: "d1", kind: "devtools.keys", args: { keys: devtools_table_of(older_hello) } }, EXTENSION_TO_MODULE_KINDS).ok);
 });
 
 test("the tool and tab rows are behind devtools_tools, so a module that knows the search rows but not these keeps a table it takes", () => {
@@ -601,10 +603,8 @@ test("the tool and tab rows are behind devtools_tools, so a module that knows th
   assert.deepEqual(validate_module_hello({ v: V, module_version: "1", devtools_tools: true }), { ok: true, value: { v: V, module_version: "1", devtools_tools: true } });
   for (const flag of [false, "true", 1]) assert.deepEqual(validate_module_hello({ v: V, module_version: "1", devtools_tools: flag }), { ok: true, value: { v: V, module_version: "1" } });
   const with_search_only: readonly string[] = DEVTOOLS_ACTIONS.filter((action) => !["tool.prefix", "tab.next", "tab.prev"].includes(action));
-  const table_for = (hello: Record<string, unknown>) => [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ feature, keys }) => (hello[feature] === true ? keys : []))];
-  const search_hello = { devtools_hints: true, devtools_visual: true, devtools_search: true };
-  assert.ok(table_for(search_hello).every(({ action }) => with_search_only.includes(action)));
-  assert.equal(table_for({ ...search_hello, devtools_tools: true }).every(({ action }) => with_search_only.includes(action)), false, "the reason for the flag");
+  assert.ok(devtools_table_of(hello_of({ off: ["devtools"] })).every(({ action }) => with_search_only.includes(action)));
+  assert.equal(devtools_table_of(hello_of()).every(({ action }) => with_search_only.includes(action)), false, "the reason for the gate");
 });
 
 test("the : row is behind the c feature of the packed hello field, and the ask takes a tab id or none", () => {
@@ -613,11 +613,10 @@ test("the : row is behind the c feature of the packed hello field, and the ask t
   for (const f of [false, 1, "C", "c-", "abcdefghijklmnopq"]) assert.deepEqual(validate_module_hello({ v: V, module_version: "1", f }), { ok: true, value: { v: V, module_version: "1" } });
   assert.equal(has_hello_feature(hello_of(), "devtools_cmdline"), true);
   assert.equal(has_hello_feature(hello_of({ off: ["devtools"] }), "devtools_cmdline"), false);
-  const table_for = (hello: Record<string, unknown>) => [...DEVTOOLS_TREE_KEYS, ...DEVTOOLS_FLAGGED_KEYS.flatMap(({ feature, keys }) => (hello[feature] === true ? keys : [])), ...(hello.f === "c" ? [DEVTOOLS_CMDLINE_KEY] : [])];
-  const tools_hello = { devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true };
-  assert.equal(table_for(tools_hello).some(({ action }) => action === "cmdline.open"), false, "a module without the flag gets no row it would refuse the table for");
-  assert.ok(table_for({ ...tools_hello, f: "c" }).length <= MAX_DEVTOOLS_KEY_ROWS);
-  assert.ok(validate_message({ v: V, id: "c1", kind: "devtools.keys", args: { keys: table_for({ ...tools_hello, f: "c" }) } }, EXTENSION_TO_MODULE_KINDS).ok);
+  assert.equal(devtools_table_of(hello_of({ off: ["devtools"] })).some(({ action }) => action === "cmdline.open"), false, "a module with devtools off gets no row it would refuse the table for");
+  assert.ok(devtools_table_of(hello_of()).some(({ action }) => action === "cmdline.open"));
+  assert.ok(devtools_table_of(hello_of()).length <= MAX_DEVTOOLS_KEY_ROWS);
+  assert.ok(validate_message({ v: V, id: "c1", kind: "devtools.keys", args: { keys: devtools_table_of(hello_of()) } }, EXTENSION_TO_MODULE_KINDS).ok);
   assert.deepEqual(MODULE_TO_EXTENSION_KINDS["devtools_cmdline.ask"], { args: { tab_id: "optional_int" }, reply: true, max_bytes: 256 });
   const ask = (args: unknown) => validate_message({ v: V, id: "a1", kind: "devtools_cmdline.ask", args, sent_at: Date.now() }, MODULE_TO_EXTENSION_KINDS).ok;
   assert.ok(ask({ tab_id: 3 }));
