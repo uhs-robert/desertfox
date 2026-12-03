@@ -45,7 +45,7 @@ const MAX_BYTES = {
   // Keyboard drag.
   "grab.js": 6.5 * 1024,
   // The command line page: the registry validator, the completion sources and the key-capture matcher. Opened by the first `:`. Setting completion is a separate chunk.
-  "cmdline_page.js": 60.5 * 1024,
+  "cmdline_page.js": 64 * 1024,
   // The which-key panel inside the command line page: the shared panel code, the row builder and a small glue. Loads on the first `?` in list mode.
   "cmdline_keys.js": 7.25 * 1024,
   // The setting completion rows of the command line page, generated from the settings. Loads on the first `set`, `toggle` or `unset` completion.

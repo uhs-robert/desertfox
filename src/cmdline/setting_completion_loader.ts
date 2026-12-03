@@ -13,7 +13,10 @@ export function create_setting_completion_loader(doc: Document, on_ready: () => 
     loading = true;
     try {
       await new Promise<void>((resolve, reject) => doc.head.append(Object.assign(doc.createElement("script"), { src: SETTING_COMPLETION_FILE, onload: () => resolve(), onerror: reject })));
-      api = (globalThis as unknown as Record<string, SettingCompletionApi | undefined>)[SETTING_COMPLETION_GLOBAL]!;
+      const landed = (globalThis as unknown as Record<string, SettingCompletionApi | undefined>)[SETTING_COMPLETION_GLOBAL];
+      // A script that loads without handing over the rows counts as a failed load, or each read would append another tag.
+      if (!landed) throw new Error("the setting completion chunk did not set its global");
+      api = landed;
     } catch {
       failed_text = text;
     } finally {
