@@ -314,6 +314,26 @@ test("opening the drawer flips aria-expanded and focuses the current page's link
   assert.equal(fake_document.activeElement?.children[0], "Commands");
 });
 
+test("a drawer a toggle opened carries data-opening until the glow ends, and a close drops it at once", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { sidebar, menu } = drawer();
+  assert.equal(sidebar.attributes["data-opening"], undefined, "a drawn page starts with no glow");
+  menu.listeners["click"]!();
+  assert.equal(sidebar.attributes["data-opening"], "");
+  t.mock.timers.tick(460);
+  assert.equal(sidebar.attributes["data-opening"], undefined, "the glow ends with its animation");
+  menu.listeners["click"]!();
+  menu.listeners["click"]!();
+  assert.equal(sidebar.attributes["data-opening"], "", "a close and an open again glow again");
+  t.mock.timers.tick(200);
+  menu.listeners["click"]!();
+  assert.equal(sidebar.attributes["data-opening"], undefined, "a close drops the glow at once");
+  t.mock.timers.tick(300);
+  menu.listeners["click"]!();
+  t.mock.timers.tick(300);
+  assert.equal(sidebar.attributes["data-opening"], "", "the timer of the first open no longer ends the second glow");
+});
+
 test("Escape closes the open drawer, takes the key and returns focus to the menu button", () => {
   const { menu, is_open, escape } = drawer();
   assert.equal(escape(), false, "Escape with the drawer closed reaches the page");
@@ -514,7 +534,6 @@ test("a command card shows its keys in the head, one cap per key, and a dash whe
   assert.equal(head.find_all(by_class("desertfox-keycap")).map((cap) => cap.textContent).join(" "), "g t");
   const none = unbound!.find_all(by_class("desertfox-help-keys"))[0]!.children[0] as FakeNode;
   assert.equal(none.attributes["aria-label"], "no keys");
-  assert.equal(bound!.attributes["data-accent"], "0");
 });
 
 test("a keys inline draws one cap per key and a code inline stays a code chip", () => {

@@ -30,8 +30,12 @@ import { parse_route } from "../shared/page/help_route.ts";
 import type { PageId, Route } from "../shared/page/help_route.ts";
 import { refused_as, warn_and_go } from "../shared/swallow.ts";
 import { listen_for_bundle_requests } from "../shared/page_bundle_tag.ts";
+import { mark_lock_on_once } from "../shared/page/lock_on.ts";
 
 declare const browser: MessagingBrowser;
+
+// The boxes that the Reticle sheet draws brackets on in the help page.
+const LOCK_ON_BOXES = ".desertfox-help-command, .desertfox-help-tip, .desertfox-help-code";
 
 let stop_section_hold: (() => void) | undefined;
 // Its one window listener is registered below, ahead of `content.js` and the drawer's Escape handler.
@@ -179,7 +183,10 @@ let shown_page: PageId | undefined;
 
 async function draw(first: boolean): Promise<void> {
   current = await load_inputs();
-  if (first) show_route(current.model_, current.guide, current.engines, "first");
+  if (first) {
+    show_route(current.model_, current.guide, current.engines, "first");
+    mark_lock_on_once(document.body, LOCK_ON_BOXES);
+  }
   else if (!KEEPS_STATE_PAGES.includes(parse_route(location.hash).page)) show_route(current.model_, current.guide, current.engines, "refresh");
   else update_config_source(current.model_);
 }
