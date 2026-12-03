@@ -96,7 +96,7 @@ if (!report_tree_read()) {
 `;
 
 const page = (title, body = "", head = "") =>
-  `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>${head}</head><body style="margin:0"><h1>${title}</h1>${body}<script>${REPORTER}</script></body></html>`;
+  `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>${head}</head><body><h1>${title}</h1>${body}<script>${REPORTER}</script></body></html>`;
 
 const tall_filler = '<div style="height:6000px;background:linear-gradient(#fff,#ccc)"></div>';
 
@@ -158,6 +158,51 @@ export function create_event_log() {
   return { events, push, wait_for };
 }
 
+// The font probe page (p63_panel_font_probe): a page script that looks for anything of DesertFox's fonts a page can see, and posts each new view as a font_spy report.
+// The scripts are files, not inline, so the page works under a CSP that refuses inline script.
+// The policy of each font probe page, by page id.
+const FONT_PAGE_POLICIES = { fp_font_src_none: "font-src 'none'", fp_default_self: "default-src 'self'" };
+const FONT_SPY = `
+const spy_page_id = new URLSearchParams(location.search).get("id") ?? "none";
+const fetches = [];
+const violations = [];
+const font_events = [];
+const page_fetch = window.fetch;
+window.fetch = function (input, init) { const address = String(input?.url ?? input); if (!address.endsWith("/report")) fetches.push(address); return page_fetch.call(this, input, init); };
+document.addEventListener("securitypolicyviolation", (event) => violations.push({ directive: event.violatedDirective, blocked: event.blockedURI, source: event.sourceFile }));
+for (const type of ["loading", "loadingdone", "loadingerror"]) document.fonts.addEventListener(type, (event) => font_events.push({ type, families: [...event.fontfaces].map((face) => face.family) }));
+const resource_names = [];
+new PerformanceObserver((list) => { for (const entry of list.getEntries()) resource_names.push(entry.entryType + " " + entry.initiatorType + " " + entry.name); }).observe({ type: "resource", buffered: true });
+const face_view = (face) => {
+  const view = {};
+  for (let proto = Object.getPrototypeOf(face); proto && proto !== Object.prototype; proto = Object.getPrototypeOf(proto))
+    for (const name of Object.getOwnPropertyNames(proto)) { if (name === "constructor") continue; try { const value = face[name]; if (typeof value !== "function" && !(value instanceof Promise)) view[name] = String(value); } catch (error) { view[name] = "throws " + error; } }
+  return view;
+};
+const sheet_view = (sheet) => { let rules; try { rules = [...sheet.cssRules].map((rule) => rule.cssText); } catch (error) { rules = "throws " + error; } return { href: sheet.href, owner: sheet.ownerNode?.nodeName, rules }; };
+const snapshot = () => ({
+  size: document.fonts.size,
+  faces: [...document.fonts].map(face_view),
+  check_share_tech: document.fonts.check('14px "Share Tech Mono"'),
+  check_jura: document.fonts.check('14px "Jura"'),
+  check_absent: document.fonts.check('14px "No Such Face Here"'),
+  resources: [...new Set([...resource_names, ...performance.getEntries().map((entry) => entry.entryType + " " + (entry.initiatorType ?? "") + " " + entry.name)])].filter((name) => !name.endsWith("/report")),
+  sheets: [...document.styleSheets].map(sheet_view),
+  adopted: document.adoptedStyleSheets.length,
+  fetches, violations, font_events,
+  html_has_extension_address: document.documentElement.outerHTML.includes("moz-extension"),
+});
+let last_view = "";
+const post_view = () => {
+  const view = snapshot();
+  const text = JSON.stringify(view);
+  if (text === last_view) return;
+  // Marked sent only after the server took it, so a failed report is tried again at the next tick. A rejection is left to the page console.
+  page_fetch("/report", { method: "POST", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ page_id: spy_page_id, type: "font_spy", view, text }) }).then((response) => { if (response.ok) last_view = text; });
+};
+setInterval(post_view, 250);
+`;
+
 export function start_server() {
   const event_log = create_event_log();
   const { events } = event_log;
@@ -195,6 +240,21 @@ export function start_server() {
       header.writeUInt16LE(1, 32); header.writeUInt16LE(8, 34); header.write("data", 36); header.writeUInt32LE(samples, 40);
       response.writeHead(200, { "content-type": "audio/wav" });
       return response.end(Buffer.concat([header, Buffer.alloc(samples, 0x80)]));
+    }
+    if (url.pathname === "/reporter.js" || url.pathname === "/font_spy.js") {
+      response.writeHead(200, { "content-type": "text/javascript" });
+      return response.end(url.pathname === "/reporter.js" ? REPORTER : FONT_SPY);
+    }
+    if (url.pathname === "/font_page.css") {
+      response.writeHead(200, { "content-type": "text/css" });
+      return response.end('body { margin: 0; } .mono { font: 20px "Share Tech Mono", serif; } .sans { font: 20px "Jura", serif; }');
+    }
+    if (url.pathname === "/font_page") {
+      const policy = FONT_PAGE_POLICIES[url.searchParams.get("id")];
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...(policy && { "content-security-policy": policy }) });
+      const id = url.searchParams.get("id") ?? "none";
+      const samples = '<p class="mono">Page text naming Share Tech Mono 0123456789</p><p class="sans">Page text naming Jura 0123456789</p>';
+      return response.end(`<!doctype html><html><head><meta charset="utf-8"><title>font_page ${id}</title><link rel="stylesheet" href="/font_page.css"><script src="/font_spy.js"></script></head><body><h1>font_page ${id}</h1><p>csp: ${policy ?? "none"}</p>${samples}<script src="/reporter.js"></script></body></html>`);
     }
     if (url.pathname === "/sortable.js") {
       response.writeHead(200, { "content-type": "text/javascript" });

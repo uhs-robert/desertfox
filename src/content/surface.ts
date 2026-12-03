@@ -4,6 +4,7 @@
 import { LAYER_ATTRIBUTE, RESTACKED_EVENT } from "../shared/layers.ts";
 import { FIRST_READ_DEADLINE_MS, PANEL_HOST_TOKEN_RESET, theme_css, THEME_STORAGE_KEY, USER_CSS_STORAGE_KEY } from "../shared/theme/apply.ts";
 import { watch_stored } from "../shared/storage_watch.ts";
+import { load_style_fonts } from "./panel_fonts.ts";
 import type { StoredTheme } from "../shared/theme/apply.ts";
 
 // Each surface holds, after its built-in structure, the ui style sheet (the look), a theme sheet and then a user CSS sheet, so user CSS wins and the theme's tokens beat any default the look sets. Every surface of the
@@ -16,10 +17,13 @@ const sheets_of_host = new WeakMap<HTMLElement, Sheets>();
 let theme: StoredTheme | undefined;
 let user_css = "";
 let watching = false;
-// Each surface is hidden until the first reads return, or the deadline passes, so the var() fallbacks and the fallback face never show and a hung read cannot
+// Each surface is hidden until the first reads return and the style's fonts are in the page's font set, or the deadline passes, so the var() fallbacks and the fallback face never show and a hung read cannot
 // hide a surface for good. The content script has no synchronous storage. A read that returns after the deadline still applies.
-let first_reads_pending = 2;
+let first_reads_pending = 3;
 let waiting_for_reads = true;
+// The first font load that counts is the one of the latest record, so a style change while it is pending moves the gate to the new style's faces.
+let fonts_gate_open = false;
+let latest_font_load = 0;
 
 const reveal = (host: HTMLElement) => { host.style.visibility = ""; };
 
@@ -51,7 +55,16 @@ function watch_once(): void {
   let user_css_read = false;
   watch_stored<StoredTheme>(THEME_STORAGE_KEY, (value) => {
     theme = value;
+    const fonts = load_style_fonts(theme?.ui_style?.name);
+    const this_load = ++latest_font_load;
     if (!theme_read) { theme_read = true; first_read_done(); }
+    if (!fonts_gate_open) {
+      void fonts.then(() => {
+        if (this_load !== latest_font_load || fonts_gate_open) return;
+        fonts_gate_open = true;
+        first_read_done();
+      });
+    }
     drop_hidden_surfaces();
     surfaces.forEach(fill_theme);
   });
