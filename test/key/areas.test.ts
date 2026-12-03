@@ -73,7 +73,8 @@ test("a shared file selects every piece, a docs file none, a missing src change 
   assert.ok(select_pieces_for_diff(["src/help/sidebar.css", "src/shared/hints/labels.ts"], piece_areas).pieces.includes("p14_help_sidebar"));
   assert.equal(select_pieces_for_diff(["src/shared/page_base.css", "src/shared/hints/labels.ts"], piece_areas).pieces.length, piece_areas.size);
   assert.ok(select_pieces_for_diff(["test/key/fixtures/addon_pages/csp.css"], piece_areas).pieces.length === piece_areas.size);
-  assert.ok(select_pieces(["src/shared/whichkey/style.ts"], piece_areas).pieces.length > 0);
+  assert.deepEqual(areas_of_file("src/shared/whichkey/style.ts"), ["whichkey", "module", "keys", "tabs", "hints", "caret", "cmdline"]);
+  for (const path of ["src/ui_styles/reticle/fonts/Jura-Variable.woff2", "src/ui_styles/reticle/fonts/ShareTechMono-Regular.ttf"]) assert.deepEqual(selected_by(path), every_piece, path);
   assert.ok(select_pieces(["src/shared/hints/labels.ts"], piece_areas).pieces.includes("p5_hints"));
   assert.equal(select_pieces(["src/manifest.json"], piece_areas).pieces.length, piece_areas.size);
   assert.equal(select_pieces(["test/key/harness.mjs"], piece_areas).pieces.length, piece_areas.size);
