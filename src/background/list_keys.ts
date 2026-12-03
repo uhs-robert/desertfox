@@ -5,13 +5,12 @@ import type { PageInfo } from "../shared/engines/index.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
 import { only_own_keys } from "../shared/key_sets.ts";
 import type { OwnKeys } from "../shared/key_sets.ts";
-import type { WhichKeyBorder } from "../shared/config.ts";
 import type { ListKeys, MarkItem, RegisterItem, WhichKeyPanel, WhichKeyRow } from "../shared/messages/content.ts";
 import { PREVIOUS_MARK } from "../shared/mark_names.ts";
 import { mark_text, shorten_address } from "../shared/mark_text.ts";
 import type { QuickmarkTable } from "../shared/quickmark_names.ts";
 import { UNNAMED_REGISTER } from "../shared/register_names.ts";
-import { ANY_KEY, LIVE_KEY, token_label } from "../shared/prefix_tree.ts";
+import { ANY_KEY, token_label } from "../shared/prefix_tree.ts";
 import { stored_keymap } from "./keymap_source.ts";
 import type { CompiledKeymap, TreeBranch, TreeLeaf, TreeNode } from "../shared/prefix_tree.ts";
 
@@ -20,65 +19,15 @@ import { page_mode_trees_for } from "./page_keymap.ts";
 import { shown_steps } from "../shared/keys/mode_parents.ts";
 import { normal_tree_for, site_columns_for } from "../shared/site/site_columns.ts";
 import { warn_and_go } from "../shared/swallow.ts";
+import { compare_rows, panel_after_prefix } from "../shared/whichkey/rows.ts";
 import type { WorkspaceRow } from "./workspaces.ts";
 
 // The modes where the matcher reads `"` as the register prefix.
 const REGISTER_PREFIX_MODES: readonly string[] = ["normal", "caret", "visual", "visual_line"];
 
+export { panel_after_prefix };
+
 type KeymapStorage = Pick<typeof browser.storage.local, "get">;
-
-// The bundle has no command registry, so each leaf of a guard chain carries the label and intent it would show as a row, with the precedence of `row_of`.
-function described(leaf: TreeLeaf, find_command: (id: string) => CommandMeta | undefined): TreeLeaf {
-  const first = shown_steps(leaf)[0];
-  const command = first && find_command(first.invocation.id);
-  const label = leaf.label ?? command?.label ?? first?.invocation.id;
-  const intent = leaf.intent ?? command?.intent;
-  return { ...leaf, ...(label && { label }), ...(intent && { intent }), ...(leaf.otherwise && { otherwise: described(leaf.otherwise, find_command) }) };
-}
-
-function row_of(token: string, node: TreeNode, find_command: (id: string) => CommandMeta | undefined): WhichKeyRow {
-  if (node.kind === "branch") return { keys: token, command: `+${node.label ?? token}`, description: "", more: true };
-  const first = shown_steps(node)[0];
-  const command = first && find_command(first.invocation.id);
-  const row: WhichKeyRow = { keys: token_label(token), command: node.label ?? command?.label ?? first?.invocation.id ?? "", description: node.intent ?? command?.intent ?? "", more: false };
-  return node.when_focus || node.when_present ? { ...row, chain: described(node, find_command) } : row;
-}
-
-// Display order: letters (case-blind, so `t` before `T`), other plain keys, keys with a modifier, groups, Escape last.
-// Within a class the order is by key, in code point order. Groups sort by name, case-blind, without the `+`.
-function display_rank(row: WhichKeyRow): number {
-  if (row.keys === "<Escape>") return 4;
-  if (row.more) return 3;
-  if (/^<[SACM]+-/.test(row.keys)) return 2;
-  return /^[a-zA-Z]$/.test(row.keys) ? 0 : 1;
-}
-
-const compare_code_points = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
-
-function compare_rows(left: WhichKeyRow, right: WhichKeyRow): number {
-  const by_class = display_rank(left) - display_rank(right);
-  if (by_class !== 0) return by_class;
-  if (left.more) return compare_code_points(left.command.slice(1).toLowerCase(), right.command.slice(1).toLowerCase());
-  if (display_rank(left) !== 0) return compare_code_points(left.keys, right.keys);
-  return compare_code_points(left.keys.toLowerCase(), right.keys.toLowerCase()) || compare_code_points(right.keys, left.keys);
-}
-
-// A prefix that no longer leads anywhere gives no rows. The title is the chain of groups, each part like the group's own row:
-// `["+Go", "+Close tabs"]`. A group without a name shows its key. The panel joins the chain.
-export function panel_after_prefix(root: TreeBranch | undefined, prefix: string[], find_command: (id: string) => CommandMeta | undefined, border: WhichKeyBorder = "square"): WhichKeyPanel {
-  let node: TreeNode | undefined = root;
-  const chain: string[] = [];
-  for (const token of prefix) {
-    node = node?.kind === "branch" ? node.children[token] : undefined;
-    if (node?.kind === "branch") chain.push(`+${node.label ?? token}`);
-  }
-  if (node?.kind !== "branch") return { title: [], rows: [], border };
-  const rows = Object.entries(node.children)
-    .filter(([token]) => token !== LIVE_KEY)
-    .map(([token, child]) => row_of(token, child, find_command))
-    .sort(compare_rows);
-  return { title: chain.length === 0 ? ["keys"] : chain, rows, border };
-}
 
 // What the active page can run. Keys whose command needs slots the page cannot fill are left out, and so are groups left empty.
 // `site_engine_label_of` answers for a `site_keys` key: the label of the engine the page selects, or undefined when none fits. Without it such a key is hidden.

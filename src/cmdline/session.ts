@@ -21,7 +21,9 @@ export type Effect =
   | { kind: "help"; command_id: string }
   // `list.act` on the selected tabs, or the highlighted one: the page asks the background to run the action on these ids, which the key press fixed.
   // The rows change when the model patch arrives. `reopen` carries the container's store id.
-  | { kind: "tab_rows_action"; action: TabRowsAction; tab_ids: number[]; cookie_store_id?: string };
+  | { kind: "tab_rows_action"; action: TabRowsAction; tab_ids: number[]; cookie_store_id?: string }
+  // `list.keys`: the page shows its keys panel. The page closes an open panel itself, before the matcher.
+  | { kind: "keys" };
 
 export type SessionDeps = {
   history: readonly string[];
@@ -43,7 +45,12 @@ export type SessionDeps = {
   command_id_of?: (word: string) => string | undefined;
   // Whether the help page has a card for a command. Snippets have none. Without it every command has one.
   has_help?: (command_id: string) => boolean;
+  // The label of the key bound to `list.keys` in list mode, which the note names. Undefined when none is bound.
+  keys_key?: string | undefined;
 };
+
+// The keymap mode of the row kind the line lists. Tab rows are the only kind. A new kind picks its mode here and the page reads it from here too.
+export const LIST_MODE = "list_tab";
 
 const NO_ROWS: Completion["rows"] = [];
 
@@ -397,7 +404,7 @@ export function create_session(deps: SessionDeps) {
     // The prompt text while the container prompt or list mode is open, else undefined and the page keeps its own.
     get_prompt: (): string | undefined => (picking ? "container: " : list_mode ? "tab: " : undefined),
     // The keymap mode the next key reads: the tab list's letters in list mode, else the typing keys.
-    get_mode: (): "cmdline" | "list_tab" => (in_list_mode() ? "list_tab" : "cmdline"),
+    get_mode: (): "cmdline" | typeof LIST_MODE => (in_list_mode() ? LIST_MODE : "cmdline"),
     in_list_mode,
     // The rows to draw: none while the list is closed.
     get_rows: rows,
@@ -416,7 +423,7 @@ export function create_session(deps: SessionDeps) {
     // For the note row: the selected row's usage, else "no match" for an empty list, else the typed command's usage.
     get_hint: (): string | undefined => {
       if (deps.search) return status;
-      if (in_list_mode()) return "list: tab  i type";
+      if (in_list_mode()) return `list: tab  ${deps.keys_key ? `${deps.keys_key} keys  ` : ""}i type`;
       const row = completion?.rows[highlighted()];
       if (row) return row.usage;
       if (completion?.loading) return "loading";
@@ -517,6 +524,8 @@ export function create_session(deps: SessionDeps) {
           if (args?.to === "close") return { kind: "close" };
           leave_list();
           return { kind: "render" };
+        case "list.keys":
+          return { kind: "keys" };
         case "list.act":
           return act_on_rows(args?.action);
         case "list.select":

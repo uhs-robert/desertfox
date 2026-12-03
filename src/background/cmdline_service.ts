@@ -36,10 +36,10 @@ export type CmdlineServiceDeps = {
 // The keys column of a line opened from `mode`. The trees are the global ones, as the help page reads them: the line does not know the page's site rows. A child mode lists the keys it takes from its parent too.
 export const line_key_text = (keymap: CompiledKeymap | undefined, commands: readonly CommandMeta[], mode: string): CmdlineOpened["keys"] => Object.fromEntries(key_labels(keymap && with_resolved_modes(keymap), commands, mode));
 
-// The resolved tree of each row kind's list mode, so the page needs no resolver.
+// The resolved tree of each row kind's list mode, so the page needs no resolver, and the raw `list` tree, so the page tells a kind's own keys from the shared ones.
 export function line_list_modes(keymap: CompiledKeymap | undefined): CmdlineOpened["list_modes"] {
   const modes = keymap && with_resolved_modes(keymap).modes;
-  return Object.fromEntries(LIST_KIND_MODES.flatMap((mode) => (modes?.[mode] ? [[mode, modes[mode]]] : [])));
+  return Object.fromEntries([...LIST_KIND_MODES, "list" as const].flatMap((mode) => (modes?.[mode] ? [[mode, modes[mode]]] : [])));
 }
 
 // A repeated command moves to the newest place instead of filling the cap with copies.

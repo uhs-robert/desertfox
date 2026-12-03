@@ -26,6 +26,8 @@ export const CMDLINE_STYLE = `
         border-top: 2px solid var(--desertfox-primary);
         container-type: inline-size;
       }
+      /* The keys panel of list mode: it never takes a click or the focus from the input. */
+      #keys { pointer-events: none; user-select: none; }
       .desertfox-cmdline-note { padding: 0 .75rem; color: var(--desertfox-fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       /* List mode: the keys act on rows and type nothing, so the caret goes and the input dims. */
       .desertfox-cmdline-list .desertfox-cmdline-input { caret-color: transparent; opacity: .6; }

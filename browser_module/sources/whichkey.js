@@ -4,9 +4,9 @@
 // The rows come from the state's `which_key` table (src/shared/browser_module_protocol.ts), read as foreign input. It builds DOM with createElement and textContent only, and no text of the state reaches markup or a style rule except as a checked color.
 // It writes nothing and sends nothing itself: the half-typed keys never leave the module. At the first key of a sequence it asks for the live workspace rows through desertfox-workspace-rows.js, which it loads into the core's sandbox, and puts them on the rows the table marks with a `slot`.
 
-import { STYLE } from "../../src/content/whichkey/style.ts";
-import { fit_chip, render_panel } from "../../src/content/whichkey/render.ts";
-import { create_which_key_timer } from "../../src/content/whichkey/timer.ts";
+import { STYLE } from "../../src/shared/whichkey/style.ts";
+import { fit_chip, render_panel } from "../../src/shared/whichkey/render.ts";
+import { create_which_key_timer } from "../../src/shared/whichkey/timer.ts";
 
 const scope = globalThis;
 const core = Services.desertfox_browser_module;

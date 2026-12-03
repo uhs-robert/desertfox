@@ -30,6 +30,7 @@ export const STYLE = `
 .rows { display: grid; column-gap: 24px; }
 .row { display: flex; height: calc(22px * var(--desertfox-font-scale, 1)); line-height: calc(22px * var(--desertfox-font-scale, 1)); white-space: nowrap; overflow: hidden; }
 .muted { opacity: .5; }
+.divider { grid-column: 1 / -1; height: 1px; margin: calc(10px * var(--desertfox-font-scale, 1)) 0; background: var(--border); }
 .current .key, .current .label { color: var(--desertfox-accent, #e0a458); }
 .key { color: var(--secondary); min-width: 3ch; }
 .arrow { color: var(--dim); padding-right: 8px; }

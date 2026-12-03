@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { STYLE as MODE_STYLE } from "../../src/content/mode_indicator.ts";
 import { STYLE as TOAST_STYLE } from "../../src/content/toast.ts";
 import { STYLE as HINTS_STYLE } from "../../src/content/hints/view.ts";
-import { STYLE as WHICHKEY_STYLE } from "../../src/content/whichkey/style.ts";
+import { STYLE as WHICHKEY_STYLE } from "../../src/shared/whichkey/style.ts";
 
 // The outer var() is the user's `--desertfox-font`. Everything the font settings add sits in its fallback, so a user rule replaces the whole font.
 const SURFACE_FONT = /font: var\(--desertfox-font, calc\(14px \* var\(--desertfox-font-scale, 1\)\) var\(--desertfox-font-family, system-ui, sans-serif\)\)/;

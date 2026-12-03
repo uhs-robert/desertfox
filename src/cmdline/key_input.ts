@@ -11,6 +11,8 @@ export type KeyOutcome =
   | { kind: "effect"; effect: Effect }
   // No binding: the token is text, or a key the line ignores.
   | { kind: "unbound" }
+  // A half-typed sequence: the matcher keeps it for the next token. `typed` is empty for a bare count.
+  | { kind: "pending"; typed: string[] }
   // A step must wait for the list's rows (`waits`). It and the steps after it have not run.
   | { kind: "hold"; steps: Step[] };
 
@@ -20,8 +22,7 @@ export type Waits = ((command_id: string) => boolean) | undefined;
 export function run_token(matcher: TokenMatcher, session: Session, token: string, waits?: Waits): KeyOutcome {
   const result = matcher.feed(session.get_mode(), token);
   if (result.kind_ === "no_match") return { kind: "unbound" };
-  // Swallowed, and the matcher stays on the sequence for the next token.
-  if (result.kind_ === "pending") return { kind: "effect", effect: { kind: "render" } };
+  if (result.kind_ === "pending") return { kind: "pending", typed: result.typed_ };
   return run_steps(session, result.leaf.steps.map((step) => step.invocation), waits);
 }
 

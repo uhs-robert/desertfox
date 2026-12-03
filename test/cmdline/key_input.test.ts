@@ -63,7 +63,7 @@ test("forwarded editing keys move the caret and delete, as in a text field", () 
 test("a user sequence in cmdline mode waits for its second key", () => {
   const { matcher, session } = setup({ "<C-x>": { kind: "branch", children: { "<C-k>": leaf("cmdline.clear") } } });
   session.edit("open x");
-  assert.deepEqual(run_token(matcher, session, "<C-x>"), { kind: "effect", effect: { kind: "render" } });
+  assert.deepEqual(run_token(matcher, session, "<C-x>"), { kind: "pending", typed: ["<C-x>"] });
   run_token(matcher, session, "<C-k>");
   assert.equal(session.get_text(), "");
 });

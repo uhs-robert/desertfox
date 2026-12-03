@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { create_bundle_host } from "../../src/content/bundle_host.ts";
-import { create_which_key_timer } from "../../src/content/whichkey/timer.ts";
+import { create_which_key_timer } from "../../src/shared/whichkey/timer.ts";
 import type { PendingPrefix } from "../../src/content/key_flow.ts";
 
 const DELAY_MS = 20;

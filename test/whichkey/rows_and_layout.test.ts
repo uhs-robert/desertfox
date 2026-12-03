@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { list_keys, panel_after_prefix } from "../../src/background/list_keys.ts";
-import { choose_columns, fit_title } from "../../src/content/whichkey/layout.ts";
+import { choose_columns, fit_title } from "../../src/shared/whichkey/layout.ts";
 import type { CommandMeta } from "../../src/shared/command.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, COMPILED_KEYMAP_VERSION } from "../../src/shared/prefix_tree.ts";
 import type { CompiledKeymap, TreeBranch, TreeNode } from "../../src/shared/prefix_tree.ts";

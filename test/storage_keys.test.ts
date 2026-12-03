@@ -7,6 +7,7 @@ const KEY_FILES = ["src/background/slots.ts", "src/shared/config/storage_keys.ts
 // Names that start with `desertfox_` but are not storage keys: native host and port names, a message mark, a page flag and the practice page's session keys.
 const NOT_STORAGE_KEYS: Record<string, string[]> = {
   "src/background/bridge.ts": ["desertfox_bridge"],
+  "src/cmdline/keys_panel_types.ts": ["desertfox_cmdline_keys"],
   "src/cmdline/protocol.ts": ["desertfox_cmdline"],
   "src/content/handlers/focus.ts": ["desertfox_content_loaded"],
   "src/help/practice_page.ts": ["desertfox_practice_left", "desertfox_practice_done"],

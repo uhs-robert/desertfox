@@ -300,6 +300,10 @@ test("the open reply carries the resolved tree of each list mode: the tab letter
   assert.deepEqual(["x", "m", "p", "u", "c"].map(ids), [["list.act"], ["list.act"], ["list.act"], ["list.act"], ["list.act"]]);
   assert.deepEqual(["j", "k", "<Space>", "i", "/", "q", "<Escape>", "<Enter>", "<Tab>"].map(ids), [["list.move"], ["list.move"], ["list.select"], ["list.leave"], ["list.leave"], ["list.leave"], ["mode.escape"], ["cmdline.submit"], ["cmdline.next_completion"]]);
   assert.equal(tree.children["g"]?.kind, "branch");
+  const shared = line_list_modes(compiled).list!;
+  assert.deepEqual(ids("?"), ["list.keys"]);
+  assert.equal(shared.children["x"], undefined, "the raw list tree holds no letter of a row kind");
+  assert.deepEqual(Object.keys(shared.children).filter((token) => tree.children[token] === undefined), [], "every shared key reaches the row kind's tree");
   assert.deepEqual(line_list_modes(undefined), {});
 });
 

@@ -13,7 +13,7 @@ The rules for a definition and the notes per module are in "Commands files for t
 - `bookmark.ts`: the `bookmark.*` commands: add, open, remove, rename, edit_url, move and open_folder.
 - `browser.ts`: `browser.focus_page`, `frame.exit` and `browser.close_all`.
 - `caret.ts`: `caret.move` and `caret.find`. The code sits in a bundle.
-- `cmdline.ts`: the `cmdline.*` commands and the list mode commands `list.act`, `list.select`, `list.move` and `list.leave`. The code sits in the `cmdline` bundle.
+- `cmdline.ts`: the `cmdline.*` commands and the list mode commands `list.act`, `list.select`, `list.move`, `list.leave` and `list.keys`. The code sits in the `cmdline` bundle.
 - `command.ts`: `command.repeat`, which replays the stored request through a router that `main.ts` wires in.
 - `config.ts`: `config.reload` and `debug.restart`.
 - `copy.ts`: `copy.url` and `copy.links`, `copy.page`, the background variant of `copy.url` that a locked page runs, and `copy.page_links`, the one of `copy.links`.

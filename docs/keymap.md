@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 666 (normal 319, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 18, popup 9, devtools 18, hint 9, cmdline 13, list 16, list_tab 5, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
+bound: 667 (normal 319, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 18, popup 9, devtools 18, hint 9, cmdline 13, list 17, list_tab 5, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -650,6 +650,7 @@ In the vertical tab strip, the container key groups of normal mode (`c` and `C` 
 | `i` | `list.leave type` | Back to typing |
 | `/` | `list.leave type` | Back to typing |
 | `q` | `list.leave close` | Close the line |
+| `?` | `list.keys` | Show the keys |
 
 List mode is the command line with its keys on the list rows: Tab starts it on tab rows, and a letter acts on the row instead of typing. A letter that no key binds does nothing, and `i` goes back to typing.
 

@@ -765,6 +765,7 @@ const LIST_KEYS: ModeBindings = {
   i: { id: "list.leave", args: { to: "type" }, label: "Back to typing" },
   "/": { id: "list.leave", args: { to: "type" }, label: "Back to typing" },
   q: { id: "list.leave", args: { to: "close" }, label: "Close the line" },
+  "?": { id: "list.keys", label: "Show the keys" },
 };
 
 // The letters for tab rows. The keys of the marked tabs, or of the highlighted one when none is marked.
