@@ -88,7 +88,7 @@ Each piece exports `export const areas = ["hints", ...]`, the feature areas it e
 | `module` | the extension side of the browser module. Every module piece is selected by it or by an area those rules share, and a unit test checks that |
 
 - The table in `areas.mjs` is `area_rules`. The first matching rule wins, so order matters. `areas.test.ts` fails when the first rule lacks an area of a later rule for the same file, and when a src file selects less than a file that imports it. An importer that every piece runs is skipped, and where all importers are skipped, the files that import those count. Give the imported file the importer's areas, or list it in the test's exceptions with the reason.
-- A rule with no areas (README files) selects nothing.
+- A rule with no areas (README files and the CSS files under `src/`) selects nothing. CSS inside a `.ts` module, such as `src/shared/whichkey/style.ts`, is code and keeps its areas.
 - The shared rule lists the key path and the command contract (for example `background/main.ts`, `shared/messages/*.ts`, `content/editable.ts`, and `manifest.json`), the key table, the settings, bundle loading, scrolling and the module protocol. A change to one of these files selects every area, so every piece runs.
 - A src file that matches no rule fails `test/key/areas.test.ts`. Add its glob to `area_rules`. The same test fails when a piece has no `areas` or names an unknown area.
 - A new piece needs its `areas` line. A new feature needs a name in `area_names`, a rule and the pieces that list it.
