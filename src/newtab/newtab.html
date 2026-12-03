@@ -70,6 +70,9 @@
   /* In place under the button, so it needs no focus trap. Its own scroll keeps a short window from losing the lists under it. The padding and radius match the card, and the gap between sections is the same above and below each divider. */
   .desertfox-newtab .weather-detail { box-sizing: border-box; max-width: min(22rem, calc(100vw - 2.5rem)); max-height: 60vh; overflow: auto; display: flex; flex-direction: column; align-items: stretch; gap: 0.625rem; padding: 0.75rem; text-align: left; }
   .desertfox-newtab .weather-detail[hidden] { display: none; }
+  /* The panel scrolls, so its overflow would clip brackets drawn over the border. The hairline moves to an inset shadow and the brackets sit on the padding edge, where they stay inside the clip. */
+  .desertfox-newtab .weather-detail { border-width: 0; box-shadow: inset 0 0 0 1px var(--reticle-hairline-faint); }
+  .desertfox-newtab .weather-detail::after { inset: 0; }
   .desertfox-newtab .weather-strip, .desertfox-newtab .weather-air { display: flex; flex-direction: column; gap: 0.625rem; }
   .desertfox-newtab .weather-divider { align-self: stretch; margin: 0; border: 0; border-top: 1px solid var(--reticle-hairline-faint); }
   .desertfox-newtab .weather-facts { display: flex; justify-content: space-between; gap: 0.75rem; }
