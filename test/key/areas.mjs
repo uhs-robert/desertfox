@@ -288,7 +288,7 @@ export function select_pieces(changed_paths, piece_areas) {
   const hit = new Set(of_kind("areas").flatMap(({ areas }) => areas));
   const chosen = ([name, areas]) => harness_changed || uncovered.length > 0 || piece_files.includes(name) || (hit.size > 0 && areas.length === 0) || areas.some((area) => hit.has(area));
   const pieces = [...piece_areas].filter(chosen).map(([name]) => name);
-  return { area_paths: of_kind("areas").map(({ path }) => path), harness_changed, uncovered, piece_files, areas: area_names.filter((area) => hit.has(area)), exempt_only: decisions.length > 0 && decisions.every(exempt_alone), pieces };
+  return { area_paths: of_kind("areas").map(({ path }) => path), harness_changed, uncovered, piece_files, areas: area_names.filter((area) => hit.has(area)), exempt_only: decisions.length > 0 && decisions.every(exempt_alone), style_sheets: decisions.filter((decision) => decision.style_sheet === true).length, pieces };
 }
 
 // The choice for a whole diff: `select_pieces` treats every path alone, so only here can a diff of nothing but style sheets and no-effect files run no piece.
@@ -313,8 +313,9 @@ function changed_paths_since(base, head) {
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const [base = "origin/main", head] = process.argv.slice(2);
   const piece_areas = read_piece_areas();
-  const { area_paths, harness_changed, uncovered, piece_files, areas, exempt_only, pieces } = select_pieces_for_diff(changed_paths_since(base, head), piece_areas);
-  if (pieces.length === 0 && (area_paths.length === 0 || exempt_only)) console.error(`key-test-changed: no change against ${base} that can affect a piece, so no piece runs.`);
+  const { area_paths, harness_changed, uncovered, piece_files, areas, exempt_only, style_sheets, pieces } = select_pieces_for_diff(changed_paths_since(base, head), piece_areas);
+  if (pieces.length === 0 && exempt_only && style_sheets > 0) console.error(`key-test-changed: against ${base} the pieces were skipped automatically for a CSS-only diff. Check the selector names, animation names and values the key pieces assert.`);
+  else if (pieces.length === 0 && (area_paths.length === 0 || exempt_only)) console.error(`key-test-changed: no change against ${base} that can affect a piece, so no piece runs.`);
   else {
     console.error(`key-test-changed: against ${base}: ${area_paths.length} product file(s), ${piece_files.length} piece file(s), harness ${harness_changed ? "changed" : "unchanged"}; areas: ${areas.join(", ") || "none"}`);
     if (uncovered.length > 0) console.error(`key-test-changed: no rule in test/key/areas.mjs covers ${uncovered.join(", ")}, so every piece runs.`);
