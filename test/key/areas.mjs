@@ -120,6 +120,8 @@ export const area_rules = [
   { globs: ["src/content/whichkey/**", "src/content/which_key_timer.ts"], areas: ["whichkey"] },
   // The panel files, the row builder included, also draw the browser module's panel and the command line page's keys panel.
   { globs: ["src/shared/whichkey/**"], areas: ["whichkey", "module", "keys", "tabs", "hints", "caret", "cmdline"] },
+  // The Reticle pieces of the in-page panels and the browser module's which-key panel.
+  { globs: ["src/shared/panel_look.ts"], areas: ["ui", "keys", "hints", "engines", "bundles"] },
   // The gate runs on each prefix key.
   { globs: ["src/content/gate.ts"], areas: ["whichkey", "keys"] },
   // The router times each background command and `debug.perf` reads the timings, so every key runs through the timing hook.
