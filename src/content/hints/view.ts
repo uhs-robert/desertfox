@@ -1,6 +1,7 @@
 // Draws the labels in a closed shadow root and keeps them over their elements.
 
 import { LAYERS } from "../../shared/layers.ts";
+import { PANEL_FONT, PANEL_MONO } from "../../shared/panel_look.ts";
 import { create_surface, mount_surface } from "../surface.ts";
 import type { Found } from "../lib/candidates.ts";
 import { anchor_box } from "../lib/visible.ts";
@@ -16,33 +17,34 @@ export const label_key_line = ({ widens = false, rapid, reloads_ = true }: KeyLi
 export const KEY_LINE_LABELS = label_key_line({ rapid: "off" });
 export const KEY_LINE_TEXT = "Enter: pick \u00b7 Tab: next \u00b7 Backspace: labels";
 
-// The overlay text font. A user `--desertfox-font` replaces all of it.
-const UI_FONT = "var(--desertfox-font, calc(14px * var(--desertfox-font-scale, 1)) var(--desertfox-font-family, system-ui, sans-serif))";
 
+// Reticle: square labels filled in the brand color (filled stays: a hairline label would not read over a page), the key line and the message in hairline boxes. No fade: the overlay repaints on every scroll.
 // A filled label in the brand color. The 1px border keeps the box size of the older outlined label. Typed letters fade to half the text color.
 // Defaults are var() fallbacks, never declarations: a declaration here would shadow a value the page or host sets.
 export const STYLE = `
 .desertfox-hints {
   --primary: var(--desertfox-primary, #7fa3c9);
   --label-text: var(--desertfox-bg-core, #0c0e13);
-  font: bold calc(12px * var(--desertfox-font-scale, 1))/1 var(--desertfox-font-family-mono, ui-monospace, monospace);
+  font: bold calc(12px * var(--desertfox-font-scale, 1))/1 var(--desertfox-font-family-mono, ${PANEL_MONO});
+  --surface: color-mix(in srgb, var(--desertfox-bg-mantle, var(--desertfox-bg-core, #0c0e13)) 40%, var(--desertfox-bg-core, #0c0e13));
+  --hairline: color-mix(in srgb, var(--primary) 40%, var(--desertfox-bg-core, #0c0e13));
 }
 .desertfox-hint {
-  position: fixed; padding: 2px 4px; border-radius: 3px; text-transform: uppercase;
-  background: var(--primary); color: var(--label-text); border: 1px solid var(--primary); box-shadow: 0 1px 3px #0008;
+  position: fixed; padding: 2px 4px; text-transform: uppercase;
+  background: var(--primary); color: var(--label-text); border: 1px solid var(--primary); box-shadow: 0 1px 3px color-mix(in srgb, var(--label-text) 55%, transparent);
 }
 .desertfox-hint b { opacity: .6; font-weight: inherit; }
 .desertfox-hint-text {
-  position: fixed; left: 50%; bottom: calc(48px * var(--desertfox-font-scale, 1)); transform: translateX(-50%); padding: 4px 10px; border-radius: 3px; white-space: pre;
+  position: fixed; left: 50%; bottom: calc(48px * var(--desertfox-font-scale, 1)); transform: translateX(-50%); padding: 4px 10px; white-space: pre;
   background: var(--primary); color: var(--label-text); font: inherit;
 }
 .desertfox-hint-keys {
   position: fixed; right: 16px; bottom: 8px; padding: 4px 8px; pointer-events: none; white-space: pre;
-  background: var(--desertfox-bg-core, #0c0e13); color: var(--desertfox-fg-core, #f5f5dc); font: ${UI_FONT}; border-radius: var(--desertfox-radius, 6px);
+  background: var(--surface); color: var(--desertfox-fg-core, #f5f5dc); font: ${PANEL_FONT}; border: 1px solid var(--hairline);
 }
 .desertfox-hint-message {
   position: fixed; left: 50%; bottom: calc(48px * var(--desertfox-font-scale, 1)); transform: translateX(-50%); padding: 8px 12px;
-  background: var(--desertfox-bg-core, #0c0e13); color: var(--desertfox-fg-core, #f5f5dc); font: ${UI_FONT}; border-radius: var(--desertfox-radius, 6px);
+  background: var(--surface); color: var(--desertfox-fg-core, #f5f5dc); font: ${PANEL_FONT}; border: 1px solid var(--hairline);
 }`;
 
 // Where the element sits on the top page: its anchor box plus the box of every frame around it. Undefined when the element has no box to anchor to.

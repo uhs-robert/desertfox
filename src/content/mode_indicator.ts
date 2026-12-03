@@ -3,16 +3,18 @@
 
 import { KEY_TEST_BUILD } from "../shared/key_test_build.ts";
 import { LAYERS } from "../shared/layers.ts";
+import { PANEL_FONT } from "../shared/panel_look.ts";
 import { BADGE_HOST_ATTRIBUTE, remove_badge_hosts } from "./badge_hosts.ts";
 import { create_surface, mount_surface } from "./surface.ts";
 
+// Reticle keeps the badge filled with the mode color, so every theme's mode colors stay readable, and drops the rounding. It plays no fade: each mode change mounts the badge again, and a fade would replay on every change.
 // :where keeps each mode rule at the specificity of the public class, so a user's `.desertfox-mode` rule in style.css still wins.
 // The fallback after each mode token is the moonlight dark value, for a page where the stored theme has not arrived. The light variant comes from the theme sheet.
 export const STYLE = `
 .desertfox-mode {
   position: fixed; right: 16px; bottom: 8px; padding: 4px 8px; pointer-events: none;
   background: var(--desertfox-bg-core, #0c0e13); color: var(--desertfox-fg-core, #f5f5dc);
-  font: var(--desertfox-font, calc(14px * var(--desertfox-font-scale, 1)) var(--desertfox-font-family, system-ui, sans-serif)); border-radius: var(--desertfox-radius, 6px);
+  font: ${PANEL_FONT}; text-transform: uppercase; letter-spacing: .08em;
 }
 .desertfox-mode:where([data-mode]) { color: var(--desertfox-bg-core, #0c0e13); }
 .desertfox-mode:where([data-mode="normal"]) { background: var(--desertfox-mode-normal, #7fa3c9); }

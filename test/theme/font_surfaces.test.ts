@@ -8,7 +8,7 @@ import { STYLE as HINTS_STYLE } from "../../src/content/hints/view.ts";
 import { STYLE as WHICHKEY_STYLE } from "../../src/shared/whichkey/style.ts";
 
 // The outer var() is the user's `--desertfox-font`. Everything the font settings add sits in its fallback, so a user rule replaces the whole font.
-const SURFACE_FONT = /font: var\(--desertfox-font, calc\(14px \* var\(--desertfox-font-scale, 1\)\) var\(--desertfox-font-family, system-ui, sans-serif\)\)/;
+const SURFACE_FONT = /font: var\(--desertfox-font, calc\(14px \* var\(--desertfox-font-scale, 1\)\) var\(--desertfox-font-family, ui-monospace, "DejaVu Sans Mono", Consolas, "Liberation Mono", monospace\)\)/;
 
 test("each in-page surface puts the font settings inside the fallback of --desertfox-font", () => {
   for (const [name, style] of Object.entries({ MODE_STYLE, TOAST_STYLE, HINTS_STYLE, WHICHKEY_STYLE })) assert.match(style, SURFACE_FONT, name);
@@ -19,7 +19,7 @@ test("the surfaces never declare a font variable", () => {
 });
 
 test("the hint label takes the scale and the mono family", () => {
-  assert.match(HINTS_STYLE, /font: bold calc\(12px \* var\(--desertfox-font-scale, 1\)\)\/1 var\(--desertfox-font-family-mono, ui-monospace, monospace\)/);
+  assert.match(HINTS_STYLE, /font: bold calc\(12px \* var\(--desertfox-font-scale, 1\)\)\/1 var\(--desertfox-font-family-mono, ui-monospace, "DejaVu Sans Mono", Consolas, "Liberation Mono", monospace\)/);
 });
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");

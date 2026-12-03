@@ -15,7 +15,7 @@ const MAX_BYTES = {
   // Caret and visual mode.
   "caret.js": 32.5 * 1024,
   // The which-key panel. Loads on a pause in a prefix, or at once after the one-shot normal prefix.
-  "whichkey.js": 10.5 * 1024,
+  "whichkey.js": 11 * 1024,
   // The command line host in the page, and the remote end for a subframe. Loads on the first `:`.
   "cmdline.js": 7 * 1024,
   // The mode badge and the toast.
@@ -35,7 +35,7 @@ const MAX_BYTES = {
   // Handlers of commands that site rows bind to keys.
   "site_actions.js": 4 * 1024,
   // Item mode and the item finder behind `page.item`. Loads on the first j or k on a list page.
-  "item.js": 25.75 * 1024,
+  "item.js": 26.25 * 1024,
   // Item actions (Space, Enter) in item mode.
   "item_act.js": 4 * 1024,
   // page.tree and the fold keys. Loads on the first press.
@@ -47,7 +47,7 @@ const MAX_BYTES = {
   // The command line page: completion for every setting, the registry validator, and the key-capture matcher. Opened by the first `:`.
   "cmdline_page.js": 68.5 * 1024,
   // The which-key panel inside the command line page: the shared panel code, the row builder and a small glue. Loads on the first `?` in list mode.
-  "cmdline_keys.js": 7.25 * 1024,
+  "cmdline_keys.js": 7.75 * 1024,
   // The regex page search Worker.
   "find_worker.js": 2 * 1024,
   // The history rank Worker. Loads once per background start, never in a page.

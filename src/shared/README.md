@@ -43,6 +43,7 @@ The detail of the long entries is in the "Shared files for ..." sections of thes
 - `theme/`: the theme roles, the base16 reader, the theme lookup (`load.ts`, never imported by a page or content bundle) and the stored theme as CSS. See its README.
 - `config_build/`: the pure config build over raw file text. The background runs it. Nothing outside the background imports it at runtime. See its README.
 - `page_base.css`: the base sheet of the help and new tab pages: the fallback palette, the type and spacing tokens and the key cap styles, at zero specificity.
+- `panel_look.ts`: the Reticle pieces the in-page panels share: the monospace stack, the font rule, the corner mask and the fade. The which-key sheet repeats them as literals.
 - `reticle.css`: the corner brackets, reveal and selection color that the help and new tab pages share. `fonts/` holds the two bundled fonts and their OFL texts, which `page_base.css` declares.
 - `key_caps.ts`: `key_caps(text)` draws a key sequence as a row of `kbd.desertfox-keycap` caps.
 - `icons.ts`: the inline SVG icons the extension pages draw (`chevron_icon`, `menu_icon`, `heart_icon`). The brand mark stays the file `icons/desertfox.svg`.

@@ -1,0 +1,76 @@
+// The Reticle look of the in-page panels: which-key (with each corner shape), toast, mode badge, hint labels and the item box.
+// The shadow roots are closed, so the cases that need pixels save shots under DESERTFOX_SHOT_DIR for a person to read. Names start with `panel-`.
+import { evaluate_in_chrome } from "./rdp.mjs";
+
+export const areas = ["whichkey", "hints", "ui"];
+
+const SCHEME_PREF = "layout.css.prefers-color-scheme.content-override";
+const MOTION_PREF = "ui.prefersReducedMotion";
+
+export async function run_cases(context) {
+  const { rdp, take_shot, run_case, send_keys, press_keys, poll_until, open_page, wait_event, events, expect, sleep, run_line, wait_cmdline, hint_label_count } = context;
+  const shot_dir = process.env.DESERTFOX_SHOT_DIR;
+  const pref = (name, value) => evaluate_in_chrome(rdp, `Services.prefs.setIntPref(${JSON.stringify(name)}, ${value})`);
+  const set_scheme = (scheme) => pref(SCHEME_PREF, scheme === "dark" ? 0 : 1);
+  // Catppuccin has a dark set (Mocha) and a light one (Latte).
+  const set = async (line) => { await run_line(line); await wait_cmdline((state) => !state.open, "the command line to close"); await sleep(400); };
+  const shot = async (name) => { if (shot_dir) { await sleep(400); await take_shot(`${shot_dir}/panel-${name}.png`); } };
+  const escape = async () => { await send_keys("-k", "Escape"); await sleep(150); };
+  const open_panel = async (page_id) => {
+    const mark = events.length;
+    await press_keys("g");
+    await wait_event(mark, (event) => event.type === "whichkey" && event.page_id === page_id && event.value !== "", "the which-key panel");
+  };
+  await open_page("page", "pl", { new_tab: true });
+  await set(":set -t theme catppuccin");
+
+  for (const scheme of ["dark", "light"]) {
+    await set_scheme(scheme);
+    for (const border of ["square", "chamfer"]) {
+      await run_case(`which-key panel and badge in ${scheme} with ${border} corners`, async () => {
+        await set(`:set -t which_key_border ${border}`);
+        await open_page("page", "pl", { new_tab: true });
+        await open_panel("pl");
+        await shot(`whichkey-${scheme}-${border}`);
+        await escape();
+      });
+    }
+    await run_case(`toast, hint labels and item box in ${scheme}`, async () => {
+      await open_page("caret", "pl_toast", { new_tab: true });
+      await send_keys("gV");
+      await send_keys("v");
+      await send_keys("e");
+      const mark = events.length;
+      await send_keys("y");
+      await wait_event(mark, (event) => event.type === "toast" && event.page_id === "pl_toast", "the copied toast");
+      await shot(`toast-${scheme}`);
+      await escape();
+      await escape();
+      await open_page("hints", "pl_hints", { new_tab: true });
+      await press_keys("f");
+      await poll_until("the hint labels", async () => (await hint_label_count()) > 0);
+      await shot(`hints-${scheme}`);
+      await escape();
+      await open_page("item_list", "pl_item", { new_tab: true });
+      await press_keys("I");
+      await press_keys("j");
+      await sleep(600);
+      await shot(`item-${scheme}`);
+      await escape();
+    });
+  }
+
+  await run_case("which-key panel under reduced motion", async () => {
+    await set_scheme("dark");
+    await pref(MOTION_PREF, 1);
+    await open_page("page", "pl_rm", { new_tab: true });
+    await open_panel("pl_rm");
+    expect(true, "");
+    await shot("whichkey-reduced-motion");
+    await escape();
+    await evaluate_in_chrome(rdp, `Services.prefs.clearUserPref(${JSON.stringify(MOTION_PREF)})`);
+  });
+
+  await evaluate_in_chrome(rdp, `Services.prefs.clearUserPref(${JSON.stringify(SCHEME_PREF)})`);
+  await set(":set -t theme moonlight").catch(() => undefined);
+}

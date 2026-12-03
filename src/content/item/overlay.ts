@@ -2,15 +2,18 @@
 
 import { LAYERS } from "../../shared/layers.ts";
 import { follow_windows } from "../lib/follow.ts";
+import { corner_mask } from "../../shared/panel_look.ts";
 import type { UserLeft } from "../user_left.ts";
 import { hover_at } from "./hover.ts";
 import { item_rect } from "./pick.ts";
 
 // Defaults are var() fallbacks, never declarations, as in the hint labels.
+// Reticle: a thin line in the item color with brackets at the four corners, over a one-pixel halo in the theme background so the line reads on any page. `div::after` is every box, the only elements in the root. No fade: the box follows the focus and the timer moves it.
 const STYLE = `
-.desertfox-item-box, .desertfox-item-selected { position: fixed; box-sizing: border-box; pointer-events: none; border: 2px solid var(--desertfox-primary, #7fa3c9); }
-.desertfox-item-box { border-radius: 3px; box-shadow: 0 0 0 1px var(--desertfox-bg-core, #0c0e13), 0 0 6px #0008; }
-.desertfox-item-selected { border-color: var(--desertfox-mode-item, #c695ff); }`;
+.desertfox-item-box, .desertfox-item-selected { --line: var(--desertfox-primary, #7fa3c9); position: fixed; box-sizing: border-box; pointer-events: none; border: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+.desertfox-item-box { box-shadow: 0 0 0 1px var(--desertfox-bg-core, #0c0e13); }
+.desertfox-item-selected { --line: var(--desertfox-mode-item, #c695ff); }
+div::after { content: ""; position: absolute; inset: -1px; border: 2px solid var(--line); mask: ${corner_mask("10px")}; }`;
 
 // The mode changes in content.js, which a bundle cannot subscribe to, so a timer reads it while the box shows. The same tick puts the box back on an item that a layout shift moved, and follows a focus that a page script moved.
 const WATCH_MS = 100;

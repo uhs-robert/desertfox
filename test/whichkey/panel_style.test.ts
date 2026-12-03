@@ -10,7 +10,6 @@ for (const [surface, style] of [["panel", PANEL_STYLE], ["toast", TOAST_STYLE], 
   test(`the ${surface} declares no theme variable, so a value set on the page or host reaches it`, () => {
     assert.doesNotMatch(style, THEME_DECLARATION);
     assert.match(style, /var\(--desertfox-bg-core, #(222|0c0e13)\)/);
-    assert.match(style, /var\(--desertfox-radius, 6px\)|--bg: var/);
   });
 }
 
