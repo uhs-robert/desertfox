@@ -78,7 +78,7 @@ export const area_rules = [
   { globs: ["src/shared/bound_keys.ts"], areas: ["help", "newtab", "cmdline", "tabs", "config", "keys", "bundles", "ui"] },
   { globs: ["src/shared/key_docs.ts"], areas: ["help", "newtab", "config"] },
   { globs: ["src/shared/{config_file_path,setting_list,settings_docs,settings_plan}.ts"], areas: ["help", "config"] },
-  { globs: ["src/shared/group_name.ts"], areas: ["tabs", "cmdline"] },
+  { globs: ["src/shared/group_name.ts"], areas: ["tabs", "cmdline", "keys"] },
   { globs: ["src/shared/registry/summary.ts"], areas: ["config", "cmdline", "omnibox"] },
   { globs: ["src/shared/engine_fields.ts", "src/background/{settings_file,toml_key_edit,toml_table_edit}.ts"], areas: ["config", "engines", "help"] },
   { globs: ["src/background/config_transfer.ts"], areas: ["config", "engines"] },

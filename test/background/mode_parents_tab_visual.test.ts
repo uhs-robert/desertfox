@@ -33,8 +33,8 @@ test("gv is free in normal mode, and a binding of the removed tab.visual_enter w
 
 test("each motion and action key is bound, and an action ends the range except close", () => {
   for (const key of ["j", "k", "gg", "G"]) assert.deepEqual(ids_of(own.get(key)), ["tab.visual"], key);
-  for (const key of ["d", "p", "m", "r", "R", "u", "U", "W", "ba", "bd"]) assert.deepEqual(ids_of(own.get(key)), ["tab.act", "mode.set"], key);
-  for (const key of ["ga", "gA", "gd", "yy", "ym", "yo", "yt"]) assert.deepEqual(ids_of(own.get(key)), ["tab.act", "mode.set"], key);
+  for (const key of ["d", "p", "m", "r", "R", "u", "U", "WD", "ba", "bd"]) assert.deepEqual(ids_of(own.get(key)), ["tab.act", "mode.set"], key);
+  for (const key of ["gA", "gd", "yy", "ym", "yo", "yt"]) assert.deepEqual(ids_of(own.get(key)), ["tab.act", "mode.set"], key);
   for (const key of ["x", "X"]) assert.deepEqual(ids_of(own.get(key)), ["tab.act"], key);
   assert.equal(own.get("o"), undefined);
   const args_of = (key: string) => own.get(key)?.steps[0]?.invocation.args;
@@ -45,18 +45,25 @@ test("each motion and action key is bound, and an action ends the range except c
   assert.deepEqual([args_of("yy"), args_of("ym"), args_of("yo"), args_of("yt")].map((args) => (args as { format?: string }).format), ["plain", "markdown", "org", "title"]);
   assert.equal(own.get("yu"), undefined, "yu is gone");
   assert.equal(own.get("b"), undefined, "b alone is a prefix now");
-  assert.deepEqual(["ga", "gA", "gd", "R", "u", "U", "ba", "bd"].map((key) => args_of(key)), [{ action: "group" }, { action: "group" }, { action: "ungroup" }, { action: "reload", hard: true }, { action: "unload" }, { action: "load" }, { action: "bookmark" }, { action: "unbookmark" }]);
+  assert.deepEqual(["gA", "gd", "R", "u", "U", "WD", "ba", "bd"].map((key) => args_of(key)), [{ action: "group", group: "" }, { action: "ungroup" }, { action: "reload", hard: true }, { action: "unload" }, { action: "load" }, { action: "detach" }, { action: "bookmark", folder: "" }, { action: "unbookmark" }]);
   assert.deepEqual(ids_of(own.get("<Escape>")), ["mode.escape"]);
 });
 
-test("the range's w group holds wn and wm only, each keeps the range and asks last, and W hides the window group", () => {
+test("the range's w and W groups hold wn, wm, Wa and WD only, and each prompted key keeps the range and asks last", () => {
   const taken = leaves_of(resolved.tab_visual);
-  assert.deepEqual([...taken.keys()].filter((key) => /^w/i.test(key)).sort(), ["W", "wm", "wn"]);
-  for (const [key, action] of [["wn", "workspace_new"], ["wm", "workspace"]] as const) {
+  assert.deepEqual([...taken.keys()].filter((key) => /^w/i.test(key)).sort(), ["WD", "Wa", "wm", "wn"]);
+  const prompted = [["wn", "workspace_new", "workspace"], ["wm", "workspace", "workspace"], ["Wa", "attach", "window"], ["ga", "group", "group"], ["gw", "group_workspace", "workspace"], ["bA", "bookmark", "folder"]] as const;
+  for (const [key, action, param] of prompted) {
     const steps = taken.get(key)!.steps.map(({ invocation }) => invocation);
-    assert.deepEqual(steps.map(({ id, args, prompt }) => [id, args?.["action"] ?? args?.["mode"], prompt?.param]), [["tab.visual", "keep", undefined], ["mode.set", "normal", undefined], ["tab.act", action, "workspace"]], key);
+    assert.deepEqual(steps.map(({ id, args, prompt }) => [id, args?.["action"] ?? args?.["mode"], prompt?.param]), [["tab.visual", "keep", undefined], ["mode.set", "normal", undefined], ["tab.act", action, param]], key);
   }
-  assert.deepEqual(own.get("W")?.steps[0]?.invocation.args, { action: "attach" });
+});
+
+test("a user's own W leaf in the range stays and drops Wa and WD", () => {
+  const compile = (keymap: Record<string, unknown>) => leaves_of(with_resolved_modes(compile_config({ config: { ...empty_config(), keymap } as never, default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: { search_engines: ["site"], containers: [] } }).compiled).modes.tab_visual);
+  const taken = compile({ tab_visual: { W: { id: "tab.act", args: { action: "attach" } } } });
+  assert.deepEqual([...taken.keys()].filter((key) => key.startsWith("W")), ["W"]);
+  assert.deepEqual(taken.get("W")!.steps[0]!.invocation.args, { action: "attach", window: "" });
 });
 
 test("a new normal w key stays out of the range, and a user can unbind the range's own", () => {

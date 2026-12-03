@@ -21,7 +21,11 @@ function bookmark_fake(already: string[] = []) {
   const toasts: string[] = [];
   const deps = {
     nodes_for_url: async (url: string) => urls.filter((one) => one === url).map((one, at) => ({ id: `${at}`, url: one, type: "bookmark" })),
-    create: async (bookmark: { url: string }) => void urls.push(bookmark.url),
+    create: async (bookmark: { url: string; parent_id?: string }) => void urls.push(bookmark.parent_id === undefined ? bookmark.url : `${bookmark.url} in ${bookmark.parent_id}`),
+    folders: async () => [
+      { id: "f-dev", path: "Bookmarks Toolbar/Dev", managed: false, bookmarks: [] },
+      { id: "f-corp", path: "Bookmarks Toolbar/Corp", managed: true, bookmarks: [] },
+    ],
     toast: async (_ctx: CommandContext, _kind: string, message: string) => void toasts.push(message),
   } as unknown as BookmarkDeps;
   return { add_many: make_bookmark_handlers(deps).add_many, urls, toasts };
@@ -39,6 +43,15 @@ test("bookmarking a range skips pages that are not web pages, already have a boo
   await add_many(ctx, tabs);
   assert.deepEqual(urls, ["https://old.test/", "https://a.test/", "https://b.test/"]);
   assert.deepEqual(toasts, ["Bookmarked 2, skipped 3"]);
+});
+
+test("bookmarking a range into a folder files each new page there and names it, and a managed folder refuses before any bookmark", async () => {
+  const { add_many, urls, toasts } = bookmark_fake(["https://old.test/"]);
+  const tabs = [{ url: "https://a.test/", title: "A" }, { url: "https://old.test/", title: "Old" }];
+  await add_many(ctx, tabs, "Bookmarks Toolbar/Dev");
+  await assert.rejects(add_many(ctx, [{ url: "https://c.test/", title: "C" }], "Bookmarks Toolbar/Corp"), (error) => error instanceof RuntimeRefusal && error.message === "Bookmarks Toolbar/Corp is managed and cannot be changed");
+  assert.deepEqual(urls, ["https://old.test/", "https://a.test/ in f-dev"]);
+  assert.deepEqual(toasts, ["Bookmarked 1 in Bookmarks Toolbar/Dev, skipped 1"]);
 });
 
 test("bookmarking a range with nothing new refuses and names the skipped count", async () => {

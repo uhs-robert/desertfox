@@ -25,7 +25,7 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   // The stub window has one tab, so a close range holds every tab.
   // The stub keeps no tab value, so a send to a new workspace finds none of its tags.
   // The stub tab is in no group, holds no bookmark, cannot be unloaded and is already loaded.
-  "tab.act": [/holds every shown tab in the window/, /closed or left the window before they were sent/, /is in a group/, /^Nothing to remove/, /^unloaded 0 tabs/, /^loaded 0 tabs/],
+  "tab.act": [/holds every shown tab in the window/, /holds every tab in the window/, /closed or left the window before they were sent/, /is in a group/, /^Nothing to remove/, /^unloaded 0 tabs/, /^loaded 0 tabs/],
   "page.reader": [/cannot show this page in Reader View/],
   "help.key": [/has no normal-mode binding/],
   // The stub has no browser module, and only the module opens the shortcuts view or replaces a tab.

@@ -121,3 +121,19 @@ test("a subject carries the flags typed before it", () => {
   const context = at_end("tab.close -l foo");
   assert.deepEqual(context.kind === "subject" && context.typed, { left: true });
 });
+
+test("a value in an open double quote is a flag value: the word is what follows the quote, and a pick replaces the quote and the rest of the line", () => {
+  assert.equal(shape('search --container="Wo'), "flag_value:Wo:19-22");
+  assert.equal(shape('search --container="'), "flag_value::19-20");
+  const mid = 'search --container="Wo rest';
+  const context = cursor_context(mid, 'search --container="Wo'.length, lookup.find);
+  assert.equal(context.kind, "flag_value");
+  assert.equal(context.kind === "flag_value" && context.word, "Wo");
+  assert.equal(context.kind === "flag_value" && context.end, mid.length);
+});
+
+test("an open quote gives nothing for an unknown flag, a closed quote or a quote with a backslash", () => {
+  assert.equal(shape('search --nope="Wo'), "none");
+  assert.equal(shape('search --container="Wo"'), "none");
+  assert.equal(shape('search --container="W\\o'), "none");
+});

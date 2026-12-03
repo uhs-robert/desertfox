@@ -72,6 +72,7 @@ import {
   MAX_HELLO_KEY_ROWS,
   module_key_rows,
   module_which_key_limits,
+  module_tab_range_rows,
   MAX_NOTICE_COUNT,
   MAX_STATE_TABS,
   MAX_STATE_SURFACES,
@@ -216,7 +217,8 @@ export function sidebar_rows_of(keymap: CompiledKeymap | undefined, check_args: 
 // ---- The tab range in the vertical strip: `v` there starts it, and the keys of the `tab_visual` mode drive it, each sent back by the module (`range_run_of`).
 
 // The `tab_visual` keys of one or two tokens that the strip's range runs, in key order. Each leaf's args must pass the schema, as for the sidebar table.
-export function tab_range_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs): TabRangeKeyRow[] {
+// `row_limit` is what the module's hello says it reads (`module_tab_range_rows`).
+export function tab_range_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs, row_limit = MAX_KEY_ROWS): TabRangeKeyRow[] {
   const range_tree = (current_keymap(keymap)?.modes as Record<string, TreeNode | undefined> | undefined)?.["tab_visual"];
   const rows: TabRangeKeyRow[] = [];
   const container_rows: TabRangeKeyRow[] = [];
@@ -234,8 +236,8 @@ export function tab_range_rows_of(keymap: CompiledKeymap | undefined, check_args
   walk(range_tree, []);
   const by_keys = (a: TabRangeKeyRow, b: TabRangeKeyRow) => (a.keys.join(" ") < b.keys.join(" ") ? -1 : 1);
   // The container rows are per user and the cap drops the whole table when passed, so they fill only the room the base rows leave and the last of them go first.
-  const base = rows.sort(by_keys).slice(0, MAX_KEY_ROWS);
-  const sorted = [...base, ...container_rows.sort(by_keys).slice(0, MAX_KEY_ROWS - base.length)].sort(by_keys);
+  const base = rows.sort(by_keys).slice(0, row_limit);
+  const sorted = [...base, ...container_rows.sort(by_keys).slice(0, row_limit - base.length)].sort(by_keys);
   return tab_range_keys_of(sorted) ?? [];
 }
 
@@ -830,6 +832,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   let hello_caret_key_rows = MAX_KEY_ROWS;
   // How much of the which-key table that hello says the module reads (`m` and `r`).
   let hello_which_key_limits = module_which_key_limits(undefined);
+  let hello_tab_range_rows = module_tab_range_rows(undefined);
   // Whether that hello says the module starts hints for a typed `hint` line, so `;;` opens the line there.
   let hello_cmdline_hints = false;
   // Whether that hello says the module holds keys on the tabs of the state's `replay`. An older module ignores the field, so it gets no tab numbers.
@@ -1083,11 +1086,13 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const had_which_key_limits = JSON.stringify(hello_which_key_limits);
     hello_which_key_limits = module_which_key_limits(checked_hello.ok ? checked_hello.value : undefined);
     const which_key_limits_changed = JSON.stringify(hello_which_key_limits) !== had_which_key_limits;
+    const had_tab_range_rows = hello_tab_range_rows;
+    hello_tab_range_rows = module_tab_range_rows(checked_hello.ok ? checked_hello.value : undefined);
     const had_cmdline_hints = hello_cmdline_hints;
     hello_cmdline_hints = checked_hello.ok && has_hello_feature(checked_hello.value, "cmdline_hints");
     hello_replay_stop = checked_hello.ok && has_hello_feature(checked_hello.value, "macro_replay_stop");
     const bar_changed = set_bar_seen(!!(await deps.read_bar_config?.()) && hello_bar);
-    if (bar_changed || root_list_changed || JSON.stringify(hello_devtools_table) !== JSON.stringify(had_devtools_table) || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_hint_media !== had_hint_media || hello_hint_inspect !== had_hint_inspect || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_strip_tab_keys !== had_strip_tab_keys || hello_which_key_256 !== had_which_key_256 || hello_hint_grab !== had_hint_grab || hello_media_mode !== had_media_mode || hello_media_which_key !== had_media_which_key || hello_media_info !== had_media_info || hello_grab_move !== had_grab_move || hello_item_mode !== had_item_mode || hello_item_keys_2 !== had_item_keys_2 || hello_keymap_modes.join(" ") !== had_keymap_modes || hello_caret_keys !== had_caret_keys || caret_rows_changed || which_key_limits_changed || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
+    if (bar_changed || root_list_changed || JSON.stringify(hello_devtools_table) !== JSON.stringify(had_devtools_table) || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_hint_media !== had_hint_media || hello_hint_inspect !== had_hint_inspect || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_strip_tab_keys !== had_strip_tab_keys || hello_which_key_256 !== had_which_key_256 || hello_hint_grab !== had_hint_grab || hello_media_mode !== had_media_mode || hello_media_which_key !== had_media_which_key || hello_media_info !== had_media_info || hello_grab_move !== had_grab_move || hello_item_mode !== had_item_mode || hello_item_keys_2 !== had_item_keys_2 || hello_keymap_modes.join(" ") !== had_keymap_modes || hello_caret_keys !== had_caret_keys || caret_rows_changed || which_key_limits_changed || hello_tab_range_rows !== had_tab_range_rows || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
   };
 
   const read_messages = async (): Promise<void> => {
@@ -1129,6 +1134,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       hello_caret_keys = false;
       hello_caret_key_rows = MAX_KEY_ROWS;
       hello_which_key_limits = module_which_key_limits(undefined);
+      hello_tab_range_rows = module_tab_range_rows(undefined);
       hello_cmdline_hints = false;
       hello_replay_stop = false;
       devtools_keys_sent = false;
@@ -1158,7 +1164,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const recording = (await deps.read_recording?.()) === true;
     const keymap = keymap_while_recording(stored, recording);
     const sidebar_keys = sidebar_rows_of(keymap, deps.check_args, hello_strip_find, hello_strip_marks, hello_strip_tab_keys);
-    const tab_range_keys = tab_range_rows_of(keymap, deps.check_args);
+    const tab_range_keys = tab_range_rows_of(keymap, deps.check_args, hello_tab_range_rows);
     const chrome_hint_keys = chrome_hint_keys_of_keymap(keymap);
     const window_keys = window_rows_of(stored, deps.check_args);
     const keymap_modes = keymap_mode_rows_of(keymap, deps.check_args, hello_keymap_modes);

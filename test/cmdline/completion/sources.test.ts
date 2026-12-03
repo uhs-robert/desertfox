@@ -142,6 +142,7 @@ const WHOLE_TEXT_COMMANDS: CommandMeta[] = [
   { id: "tab.switch", name: "tab", label: "Switch tab", intent: "Switch tab.", params: [{ name: "tab", type: "string", rest: true, main: true, values: { from: "tabs" } }] },
   { id: "bookmark.open", name: "bookmark", label: "Open bookmark", intent: "Open bookmark.", params: [{ name: "bookmark", type: "string", rest: true, main: true, values: { from: "bookmarks" } }] },
   { id: "tab.attach", label: "Attach tab", intent: "Attach tab.", params: [{ name: "window", type: "string", rest: true, main: true, default: "", values: { from: "windows" } }] },
+  { id: "tab.act", label: "Act on tabs", intent: "Act on tabs.", params: [{ name: "window", type: "string", default: "", values: { from: "windows" } }] },
   ...COMMANDS.filter((command) => command.id === "open.search"),
   SET,
 ];
@@ -178,6 +179,18 @@ test("a bookmark title with several words completes on all of them", () => {
 
 test("a window title with several words completes on all of them", () => {
   assert.deepEqual(picks("tab.attach Work Win"), ["1 Work Window "]);
+});
+
+test("a flag value in the double quote a prompt opens completes on all its words, and the pick replaces the quote", () => {
+  assert.deepEqual(picks('tab.act --window="Work Win'), ['"1 Work Window" ']);
+  assert.deepEqual(picks('tab.act --window="'), ['"1 Work Window" ', '"2 Home" ']);
+  const found = whole_text('tab.act --window="Work Win', 26);
+  assert.deepEqual([found.start, found.end], [17, 26]);
+});
+
+test("a window picked as a flag value goes in quoted whole, because the value ends at a space", () => {
+  assert.deepEqual(picks("tab.act --window=Work"), ['"1 Work Window" ']);
+  assert.deepEqual(picks("tab.act --window=Ho"), ['"2 Home" ']);
 });
 
 test("search and set keep one word per position", () => {

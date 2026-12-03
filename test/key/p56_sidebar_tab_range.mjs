@@ -1,4 +1,4 @@
-// The tab range in the vertical tab strip, with real keys: v makes the focused tab the active one and starts the range there. j, k and G extend it through the extension's range commands, an action key acts on the range and ends it, and Escape or a key off the range table ends it. wm and wn end the range with its tabs selected and open the command line panel, which sends them to a workspace, also from Space marks.
+// The tab range in the vertical tab strip, with real keys: v makes the focused tab the active one and starts the range there. j, k and G extend it through the extension's range commands, an action key acts on the range and ends it, and Escape or a key off the range table ends it. wm and wn end the range with its tabs selected and open the command line panel, which sends them to a workspace, also from Space marks. ga, gw, bA and Wa ask the same way for a group, a workspace, a folder and a window, and WD moves the range to a new window.
 // Firefox's multiselection is the display. The strip keeps the focus throughout.
 import { module_steps, panel_steps } from "./browser_module_steps.mjs";
 import { evaluate_in_background } from "./rdp.mjs";
@@ -70,10 +70,13 @@ export async function run_cases(context) {
     await explain(poll_until("j to move the strip's focus", async () => (await strip()).focused === from + 1));
   }
 
+  let web_url;
   await setup("turn the module on, open five pages and turn the strip vertical", async () => {
     await steps.turn_on_module();
     expect((await module_status()).features.includes("desertfox-sidebar.js"), `the sidebar feature is not loaded: ${JSON.stringify(await module_status())}`);
     await open_page("page", "p56r_a", { new_tab: false });
+    // The mark tells the strip's window from the ones WD opens.
+    web_url = await chrome(`(async () => { const w = ${W}; w.p56r_main = true; return w.gBrowser.tabs[0].linkedBrowser.currentURI.spec; })()`);
     for (const page of ["p56r_b", "p56r_c", "p56r_d", "p56r_e"]) await open_page("page", page, { new_tab: true });
     await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
     on_teardown(turn_vertical_tabs_off);
@@ -212,7 +215,7 @@ export async function run_cases(context) {
     await explain(poll_until("five tabs again", async () => (await strip()).count === 5));
   });
 
-  await run_case("a key after w that the range does not bind does nothing, so wx closes and wd copies no tab, the range goes on and Escape after w keeps it", async () => {
+  await run_case("a key after w or W that the range does not bind does nothing, so wx closes, wd copies and Wc closes nothing, the range goes on and Escape after w keeps it", async () => {
     await fresh();
     const { count } = await strip();
     await press_keys("v");
@@ -222,13 +225,15 @@ export async function run_cases(context) {
     await press_keys("x");
     await press_keys("w");
     await press_keys("d");
+    await press_keys("W");
+    await press_keys("c");
     await press_keys("j");
-    await expect_selected([0, 1, 2], "j after wx and wd to extend the range, so neither ended it");
+    await expect_selected([0, 1, 2], "j after wx, wd and Wc to extend the range, so none ended it");
     await press_keys("w");
     await press_keys("-k", "Escape");
     await press_keys("j");
     await expect_selected([0, 1, 2, 3], "j after w and Escape to extend the range, so Escape dropped only the w");
-    expect((await strip()).count === count, "wx or wd closed or copied tabs");
+    expect((await strip()).count === count, "wx, wd or Wc closed or copied tabs");
   });
 
   await run_case("a key off the range table ends the range, D does nothing and keeps it, d copies the range and ends it, and x closes the range", async () => {
@@ -427,5 +432,261 @@ export async function run_cases(context) {
     await press_keys("X");
     await explain(poll_until("X to close the 11 tabs", async () => (await strip()).count === 1, { timeout_ms: 8000 }));
     await back_to(5);
+  });
+
+  // Five fresh web pages in place of the strip's tabs, loaded and known to the module, the first one active, none pinned or grouped. A load under way can take a key from the strip. The pages open from the browser, because a page opened by the harness waits for the focus, which the strip holds.
+  async function web_strip(prefix) {
+    await chrome(`(async () => {
+      const w = ${W};
+      const system = Services.scriptSecurityManager.getSystemPrincipal();
+      const old = [...w.gBrowser.tabs];
+      for (const at of [0, 1, 2, 3, 4]) w.gBrowser.addTab(${JSON.stringify(web_url)}.replace(/id=[^&]*/, "id=${prefix}" + at), { triggeringPrincipal: system });
+      w.gBrowser.selectedTab = w.gBrowser.tabs[old.length];
+      for (const tab of old) { if (tab.pinned) w.gBrowser.unpinTab(tab); w.gBrowser.removeTab(tab); }
+    })()`);
+    await explain(poll_until("five web pages", () => chrome(`(async () => { const tabs = ${W}.gBrowser.tabs; return tabs.length === 5 && tabs.every((tab) => tab.linkedBrowser.currentURI.spec.includes("id=${prefix}") && !tab.hasAttribute("busy")); })()`), { timeout_ms: 8000 }));
+    // The module takes a key in the strip only for a tab its state knows.
+    await explain(poll_until("the module state to know the five tabs", async () => {
+      const ids = await background(`(async () => (await browser.tabs.query({ currentWindow: true })).map((tab) => String(tab.id)))()`);
+      const known = (await session_value(STATE_KEY))?.tabs ?? {};
+      return ids.length === 5 && ids.every((id) => Object.hasOwn(known, id));
+    }, { timeout_ms: 8000 }));
+  }
+  // The page ids of the window's tabs in strip order, `-` for a page of none.
+  const ids_in = (window_code) => chrome(`(async () => (${window_code}).gBrowser.tabs.map((tab) => /id=([^&]*)/.exec(tab.linkedBrowser.currentURI.spec)?.[1] ?? "-"))()`);
+  const panel_rows = () => panel.in_panel(`(win) => [...win.document.querySelectorAll(".desertfox-cmdline-item")].map((item) => item.textContent)`);
+  const range_of = async (keys, wanted) => {
+    await fresh();
+    await press_keys("v");
+    if (keys) await press_keys(keys);
+    await expect_selected(wanted, `${keys || "v"} to make the range`);
+  };
+  // The window that is not the strip's, which WD opens.
+  const OTHER = `[...Services.wm.getEnumerator("navigator:browser")].find((each) => !each.p56r_main && !each.closed)`;
+  // Closing a window of several tabs can ask first, so its tabs close one by one and the last one takes the window.
+  const close_other_windows = async () => {
+    await chrome(`(async () => { for (const w of [...Services.wm.getEnumerator("navigator:browser")]) if (!w.p56r_main && !w.closed) for (const tab of [...w.gBrowser.tabs].reverse()) w.gBrowser.removeTab(tab); })()`);
+    await poll_until("one window again", () => chrome(`(async () => [...Services.wm.getEnumerator("navigator:browser")].filter((w) => !w.closed).length === 1)()`), { timeout_ms: 8000 });
+  };
+  on_teardown(close_other_windows);
+  const group_of = (at) => chrome(`(async () => ${W}.gBrowser.tabs[${at}].group?.label ?? null)()`);
+
+  await run_case("ga lists the groups here, joins a collapsed one by its name or starts one of a new name with a space, and the range ends with the line, its tabs still selected", async () => {
+    await web_strip("p56ga");
+    await chrome(`(async () => { const w = ${W}; const group = w.gBrowser.addTabGroup([w.gBrowser.tabs[4]], { label: "p56join" }); group.collapsed = true; })()`);
+    await range_of("j", [0, 1]);
+    await press_keys("ga");
+    await panel.wait_open("ga in the range");
+    expect((await panel.line_text()) === 'tab.act --group --group="', `the line holds ${await panel.line_text()}`);
+    await expect_selected([0, 1], "the tabs to stay selected under the line");
+    await explain(poll_until("the line to list the group of this window", async () => (await panel_rows())?.some((row) => row.includes("p56join")), { timeout_ms: 5000 }));
+    await panel.type_in_line("p56join");
+    await panel.line_holds('tab.act --group --group="p56join');
+    await press_keys("-k", "Return");
+    await explain(poll_until("ga to put both tabs in the collapsed group", async () => (await chrome(`(async () => ${W}.gBrowser.tabs.filter((tab) => tab.group?.label === "p56join").length)()`)) === 3, { timeout_ms: 5000 }));
+    await explain(poll_until("the strip to keep its focus once the line closes", async () => (await panel.state()).state !== "open" && /^tab/.test((await strip()).window ?? "")));
+    await web_strip("p56gb");
+    await range_of("j", [0, 1]);
+    await press_keys("ga");
+    await panel.wait_open("ga for a new group");
+    await panel.type_in_line("Read later");
+    await panel.line_holds('tab.act --group --group="Read later');
+    await press_keys("-k", "Return");
+    await explain(poll_until("ga to start a group of the typed name with both tabs", async () => JSON.stringify([await group_of(0), await group_of(1), await group_of(2)]) === JSON.stringify(["Read later", "Read later", null]), { timeout_ms: 5000 }));
+  });
+
+  await run_case("ga with a pinned tab in the range refuses for every tab and groups none", async () => {
+    await web_strip("p56gp");
+    await fresh();
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.pinTab(w.gBrowser.tabs[0]); })()`);
+    await press_keys("v");
+    await press_keys("j");
+    await expect_selected([0, 1], "a range of the pinned tab and the next one");
+    await press_keys("ga");
+    await panel.wait_open("ga with a pinned tab");
+    await panel.type_in_line("p56pinned");
+    await panel.line_holds('tab.act --group --group="p56pinned');
+    await press_keys("-k", "Return");
+    await explain(poll_until("the line to close", async () => (await panel.state()).state !== "open"));
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect((await chrome(`(async () => ${W}.gBrowser.tabs.some((tab) => tab.group))()`)) === false, "a tab joined a group");
+  });
+
+  await run_case("gw sends the whole group of a selected tab to a workspace, the group stays a group, and a selected tab in no group stays", async () => {
+    await no_workspaces();
+    await web_strip("p56gw");
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.addTabGroup(w.gBrowser.tabs.slice(1, 3), { label: "p56sent" }); })()`);
+    await fresh();
+    await focus_moves(0);
+    await focus_moves(1);
+    await press_keys("v");
+    await press_keys("j");
+    await expect_selected([2, 3], "a range of the group's second tab and a loose tab");
+    await press_keys("gw");
+    await panel.wait_open("gw in the range");
+    expect((await panel.line_text()) === "tab.act --group-workspace ", `the line holds ${await panel.line_text()}`);
+    await panel.type_in_line("p56away");
+    await panel.line_holds("tab.act --group-workspace p56away");
+    await press_keys("-k", "Return");
+    // A group that hides whole moves after the shown tabs.
+    await expect_workspaces("both tabs of the group to hide in the new workspace and the loose tab to stay", ["1", "1", "1", "p56away hidden", "p56away hidden"]);
+    const hidden = await chrome(`(async () => ${W}.gBrowser.tabs.filter((tab) => tab.hidden).map((tab) => [/id=([^&]*)/.exec(tab.linkedBrowser.currentURI.spec)?.[1], tab.group?.label ?? null].join(" ")))()`);
+    expect(JSON.stringify(hidden) === JSON.stringify(["p56gw1 p56sent", "p56gw2 p56sent"]), `the hidden tabs are not the whole group: ${JSON.stringify(hidden)}`);
+    await no_workspaces();
+  });
+
+  await run_case("bA lists the folders, files both tabs in the one typed with a space, and toasts the count", async () => {
+    await web_strip("p56ba");
+    const folder = await chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); return (await PlacesUtils.bookmarks.insert({ parentGuid: PlacesUtils.bookmarks.unfiledGuid, type: PlacesUtils.bookmarks.TYPE_FOLDER, title: "p56 folder" })).guid; })()`);
+    const urls = await ids_in(W);
+    on_teardown(() => chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); await PlacesUtils.bookmarks.remove(${JSON.stringify(folder)}); })()`));
+    await range_of("j", [0, 1]);
+    await press_keys("bA");
+    await panel.wait_open("bA in the range");
+    expect((await panel.line_text()) === 'tab.act --bookmark --folder="', `the line holds ${await panel.line_text()}`);
+    await explain(poll_until("the line to list the folder", async () => (await panel_rows())?.some((row) => row.includes("p56 folder")), { timeout_ms: 5000 }));
+    await panel.type_in_line("p56 folder");
+    await panel.line_holds('tab.act --bookmark --folder="p56 folder');
+    await press_keys("-k", "Return");
+    const filed = () => chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); const found = []; await PlacesUtils.bookmarks.fetch({ parentGuid: ${JSON.stringify(folder)} }, (each) => found.push(each.url.href)); return found.map((href) => /id=([^&]*)/.exec(href)?.[1]); })()`);
+    await explain(poll_until("bA to file both tabs in the folder", async () => JSON.stringify((await filed()).toSorted()) === JSON.stringify(urls.slice(0, 2).toSorted()), { timeout_ms: 5000 }));
+  });
+
+  await run_case("WD moves eleven tabs to a new window in order, pinned first, and refuses a range of every tab, which stays, and Wa there lists the strip's window and moves three back in order", async () => {
+    await close_other_windows();
+    await web_strip("p56wd");
+    await back_to(12);
+    await fresh();
+    await press_keys("v");
+    await press_keys("G");
+    await expect_selected([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], "G to extend the range over every tab");
+    await press_keys("WD");
+    await count_stays(12, "WD moved a range of every tab");
+    await expect_selected([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], "the refused WD to keep the range");
+    await press_keys("-k", "Escape");
+    await fresh();
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.pinTab(w.gBrowser.tabs[0]); })()`);
+    const before = await ids_in(W);
+    await press_keys("v");
+    await press_keys("G");
+    await press_keys("k");
+    await expect_selected([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "G and k to make a range of the first eleven tabs");
+    await press_keys("WD");
+    await explain(poll_until("WD to move the eleven tabs to a new window", async () => (await chrome(`(async () => ${OTHER}?.gBrowser.tabs.length ?? 0)()`)) === 11, { timeout_ms: 8000 }));
+    const moved = await ids_in(OTHER);
+    expect(JSON.stringify(moved) === JSON.stringify(before.slice(0, 11)), `the new window does not hold the tabs in order: ${JSON.stringify({ before, moved })}`);
+    expect((await chrome(`(async () => ${OTHER}.gBrowser.tabs[0].pinned)()`)) === true, "the pinned tab is not pinned first in the new window");
+    // The new window has the focus, so the strip there takes the keys and W reads it.
+    await explain(poll_until("the new window to be the one used last", () => chrome(`(async () => ${W} === ${OTHER})()`), { timeout_ms: 8000 }));
+    await range_of("jj", [0, 1, 2]);
+    await press_keys("Wa");
+    await panel.wait_open("Wa in the range");
+    expect((await panel.line_text()) === 'tab.act --attach --window="', `the line holds ${await panel.line_text()}`);
+    await explain(poll_until("the line to list the strip's window alone", async () => (await panel_rows())?.length === 1, { timeout_ms: 5000 }));
+    await press_keys("-k", "Tab");
+    await explain(poll_until("Tab to take the window row quoted", async () => /^tab\.act --attach --window="\d+ [^"]*" ?$/.test((await panel.line_text()) ?? "")));
+    await press_keys("-k", "Return");
+    const main = `[...Services.wm.getEnumerator("navigator:browser")].find((w) => w.p56r_main)`;
+    await explain(poll_until("Wa to move the three tabs back to the strip's window in order", async () => JSON.stringify(await ids_in(main)) === JSON.stringify([before[11], ...before.slice(0, 3)]), { timeout_ms: 8000 }));
+    await close_other_windows();
+  });
+
+  await run_case("WD of every shown tab in a window that hides another workspace shows that workspace and keeps the window", async () => {
+    await close_other_windows();
+    await no_workspaces();
+    await web_strip("p56ws");
+    await fresh();
+    await focus_moves(0);
+    await focus_moves(1);
+    await focus_moves(2);
+    await press_keys("v");
+    await press_keys("j");
+    await expect_selected([3, 4], "a range of the last two tabs");
+    await press_keys("wm");
+    await panel.wait_open("wm to make another workspace");
+    await panel.type_in_line("p56other");
+    await panel.line_holds("tab.act --workspace p56other");
+    await press_keys("-k", "Return");
+    await expect_workspaces("the last two tabs to hide in another workspace", ["1", "1", "1", "p56other hidden", "p56other hidden"]);
+    await range_of("jj", [0, 1, 2]);
+    await press_keys("WD");
+    await explain(poll_until("WD to move the three shown tabs to a new window", async () => (await chrome(`(async () => ${OTHER}?.gBrowser.tabs.length ?? 0)()`)) === 3, { timeout_ms: 8000 }));
+    await explain(poll_until("the strip's window to stay open and show the other workspace", async () => JSON.stringify(await chrome(`(async () => { const main = [...Services.wm.getEnumerator("navigator:browser")].find((w) => w.p56r_main && !w.closed); return main ? main.gBrowser.tabs.map((tab) => tab.hidden) : null; })()`)) === "[false,false]", { timeout_ms: 8000 }));
+    await close_other_windows();
+    await no_workspaces();
+  });
+
+  await run_case("WD of two tabs of a group takes them out of it and the rest stays grouped, and WD and Wa of one tab of a split view move the pair whole", async () => {
+    await close_other_windows();
+    const shape = (code) => chrome(`(async () => (${code}).gBrowser.tabs.map((tab) => [/id=([^&]*)/.exec(tab.linkedBrowser.currentURI.spec)?.[1] ?? "-", tab.group?.label ?? "", tab.splitview ? "split" : ""].filter(Boolean).join(" ")))()`);
+    const main = `[...Services.wm.getEnumerator("navigator:browser")].find((w) => w.p56r_main)`;
+    // Plain j also stops on a group's label, which is no tab, so it goes on until the tab has the focus.
+    const focus_on = async (id) => {
+      const at = (await ids_in(W)).indexOf(id);
+      await fresh();
+      await explain(poll_until(`j to move the strip's focus to ${id}`, async () => {
+        if ((await strip()).focused === at) return true;
+        await press_keys("j");
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        return (await strip()).focused === at;
+      }, { timeout_ms: 8000 }));
+    };
+    await web_strip("p56pa");
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.addTabGroup(w.gBrowser.tabs.slice(1, 4), { label: "p56part" }); })()`);
+    await focus_on("p56pa1");
+    await press_keys("v");
+    await press_keys("j");
+    await press_keys("WD");
+    await explain(poll_until("WD to move the two grouped tabs", async () => (await chrome(`(async () => ${OTHER}?.gBrowser.tabs.length ?? 0)()`)) === 2, { timeout_ms: 8000 }));
+    const [left, moved] = [await shape(main), await shape(OTHER)];
+    expect(JSON.stringify(moved) === JSON.stringify(["p56pa1", "p56pa2"]) && left.includes("p56pa3 p56part"), `the group did not split as Firefox splits it: ${JSON.stringify({ left, moved })}`);
+    await close_other_windows();
+
+    // Firefox puts a new split view after the other tabs.
+    await web_strip("p56pb");
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.addTabSplitView([w.gBrowser.tabs[1], w.gBrowser.tabs[2]]); })()`);
+    await explain(poll_until("the split view", async () => (await shape(W)).filter((tab) => tab.endsWith("split")).length === 2));
+    await focus_on("p56pb1");
+    await press_keys("v");
+    await expect_selected([(await ids_in(W)).indexOf("p56pb1")], "a range of one tab of the split view");
+    await press_keys("WD");
+    await poll_until("WD to move both tabs of the split view, still split", async () => JSON.stringify(await shape(OTHER).catch(() => null)) === JSON.stringify(["p56pb1 split", "p56pb2 split"]), { timeout_ms: 8000 }).catch(async (error) => {
+      throw new Error(`${error.message}: ${JSON.stringify({ main: await shape(main), other: await shape(OTHER).catch(() => null) })}`);
+    });
+    await explain(poll_until("the new window to be the one used last", () => chrome(`(async () => ${W} === ${OTHER})()`), { timeout_ms: 8000 }));
+    // A third tab keeps the window open after the pair leaves.
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.addTab("about:blank", { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() }); })()`);
+    await range_of("", [0]);
+    await press_keys("Wa");
+    await panel.wait_open("Wa on one tab of a split view");
+    await press_keys("-k", "Return");
+    await explain(poll_until("Wa to move both tabs of the split view back, still split", async () => JSON.stringify((await shape(main)).slice(-2)) === JSON.stringify(["p56pb1 split", "p56pb2 split"]), { timeout_ms: 8000 }));
+    await close_other_windows();
+  });
+
+  await run_case("WD of one tab of a split view that is the last shown pair in a window that hides another workspace shows that workspace and keeps the window", async () => {
+    await close_other_windows();
+    await no_workspaces();
+    await web_strip("p56sp");
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.addTabSplitView([w.gBrowser.tabs[3], w.gBrowser.tabs[4]]); })()`);
+    await range_of("jj", [0, 1, 2]);
+    await press_keys("wm");
+    await panel.wait_open("wm to send the loose tabs away");
+    await panel.type_in_line("p56rest");
+    await press_keys("-k", "Return");
+    await expect_workspaces("the three loose tabs to hide, so the split view is all the window shows", ["p56rest hidden", "p56rest hidden", "p56rest hidden", "1", "1"]);
+    // fresh() would select the first tab, which is hidden now, and the window would follow it.
+    await chrome(`(async () => { const w = ${W}; const tab = w.gBrowser.tabs[3]; w.gBrowser.selectedTab = tab; w.gBrowser.clearMultiSelectedTabs(); await new Promise((resolve) => setTimeout(resolve, 200)); tab.focus(); w.gBrowser.tabContainer.ariaFocusedItem = tab; })()`);
+    await explain(poll_until("the split view's first tab to take the strip's focus", async () => {
+      const now = await strip();
+      return now.active === 3 && now.focused === 3 && /^tab/.test(now.window ?? "");
+    }));
+    await press_keys("v");
+    await expect_selected([3], "a range of one tab of the split view");
+    await press_keys("WD");
+    await explain(poll_until("WD to move the split view to a new window", async () => (await chrome(`(async () => ${OTHER}?.gBrowser.tabs.length ?? 0)()`)) === 2, { timeout_ms: 8000 }));
+    await explain(poll_until("the strip's window to stay open and show the other workspace", async () => JSON.stringify(await chrome(`(async () => { const main = [...Services.wm.getEnumerator("navigator:browser")].find((w) => w.p56r_main && !w.closed); return main ? main.gBrowser.tabs.map((tab) => tab.hidden) : null; })()`)) === "[false,false,false]", { timeout_ms: 8000 }));
+    await close_other_windows();
+    await no_workspaces();
   });
 }

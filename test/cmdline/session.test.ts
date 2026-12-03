@@ -7,6 +7,7 @@ import { parse_command_line } from "../../src/shared/registry/index.ts";
 const lookup = create_word_lookup([
   { id: "scroll.by", name: "scroll", label: "Scroll", intent: "", params: [{ name: "count", type: "int", default: 1 }] },
   { id: "tab.next", name: "nexttab", aliases: ["nt"], label: "Next", intent: "" },
+  { id: "tab.act", label: "Act", intent: "", params: [{ name: "group", type: "string", default: "" }] },
 ]);
 const make = (history: string[] = []) => create_session({ history, parse: (text) => parse_command_line(lookup, text) });
 
@@ -14,6 +15,17 @@ test("Enter on a valid line submits the invocation and the trimmed text", () => 
   const session = make();
   session.edit("  nt ");
   assert.deepEqual(session.run("cmdline.submit", undefined), { kind: "submit", invocation: { id: "tab.next" }, text: "nt" });
+});
+
+test("Enter closes a double quote a prompt left open, so a typed name keeps its spaces, and a name with its own quote needs the backslash", () => {
+  const submitted = (text: string) => {
+    const session = make();
+    session.edit(text);
+    return session.run("cmdline.submit", undefined);
+  };
+  assert.deepEqual(submitted('tab.act --group="Read later'), { kind: "submit", invocation: { id: "tab.act", args: { group: "Read later" } }, text: 'tab.act --group="Read later"' });
+  assert.deepEqual(submitted('tab.act --group="Say \\"hi\\"'), { kind: "submit", invocation: { id: "tab.act", args: { group: 'Say "hi"' } }, text: 'tab.act --group="Say \\"hi\\""' });
+  assert.deepEqual(submitted("tab.act --group='Read later"), { kind: "render" }, "an open single quote is left to the error");
 });
 
 test("a leading colon is ignored", () => {

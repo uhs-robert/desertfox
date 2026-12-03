@@ -246,7 +246,14 @@ export function panel_steps({ rdp, poll_until, press_keys }, { chrome }) {
       throw new Error(`${error.message}: it holds ${JSON.stringify(await line_text())}`, { cause: error });
     }
   }
-  return { state, in_panel, line_text, line_holds, wait_open };
+  // The panel's form of the harness's `type_in_line`: the line holds the focus first, and the text has landed after.
+  async function type_in_line(text) {
+    await poll_until("the panel line to hold the focus", async () => (await state()).focused && (await in_panel(`(win) => win.document.hasFocus() && win.document.activeElement?.id === "line"`)) === true);
+    const before = await line_text();
+    await press_keys(text);
+    await line_holds(before + text);
+  }
+  return { state, in_panel, line_text, line_holds, type_in_line, wait_open };
 }
 
 // A PDF of `pages` pages of text lines, so the viewer's page box scrolls.
