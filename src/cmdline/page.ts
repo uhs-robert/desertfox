@@ -80,6 +80,7 @@ const FALLBACK_ROW_HEIGHT_PX = 24;
 
 // How long a key that acts on the list waits for rows on their way before it runs anyway, so a lost answer never stalls the line.
 const HOLD_LIMIT_MS = 1000;
+const KEYS_UNAVAILABLE = "keys unavailable";
 
 // Page scripts can post a `start` too, to this frame or to a copy they embed. Only the background knows whether the
 // ticket is live, so every `start` is tried and the first one it accepts wins.
@@ -242,9 +243,10 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   const keys = create_keys_loader(
     document,
     { host_: document.querySelector<HTMLElement>("#keys")!, opened_: opened, mode_name_: LIST_MODE, keymap_: keymap, close_key_: keys_label, resized_: () => fit_frame() },
-    () => {
-      session.set_message("keys unavailable");
-      render();
+    // A load that fails says so. A later one that works drops that note. Only the note is redrawn, because render rebuilds the tab rows.
+    (loaded) => {
+      if (!loaded) return void (session.set_message(KEYS_UNAVAILABLE), render());
+      if (session.get_message() === KEYS_UNAVAILABLE) (session.set_message(undefined), draw_note());
     },
   );
   const close_sources = () => {
@@ -281,6 +283,15 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   const fit_frame = () => {
     if (panel.offsetHeight !== told_height) tell_host({ kind: "resize", height: (told_height = panel.offsetHeight) });
   };
+  const draw_note = () => {
+    const message = session.get_message();
+    // The error colour is for errors only. Without one the note shows the usage or "no match".
+    const shown = message ?? session.get_hint() ?? "";
+    note.textContent = shown;
+    note.hidden = shown === "";
+    document.body.classList.toggle("desertfox-cmdline-error", message !== undefined);
+  };
+
   const render = () => {
     // The search runs in the host's frame, so it needs each edit as it happens.
     if (start.search && session.get_text() !== told_text) tell_host({ kind: "find_text", text: (told_text = session.get_text()) });
@@ -294,12 +305,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     if (was_in_list_mode && !session.in_list_mode()) input.setSelectionRange(input.value.length, input.value.length);
     if (!session.in_list_mode()) keys.close_();
     was_in_list_mode = session.in_list_mode();
-    const message = session.get_message();
-    // The error colour is for errors only. Without one the note shows the usage or "no match".
-    const shown = message ?? session.get_hint() ?? "";
-    note.textContent = shown;
-    note.hidden = shown === "";
-    document.body.classList.toggle("desertfox-cmdline-error", message !== undefined);
+    draw_note();
     // A new ranking starts at the top, so leftover wheel pixels belong to the old one.
     if (session.get_rows() !== wheel_rows_drawn) wheel.remainder_px = 0;
     wheel_rows_drawn = session.get_rows();

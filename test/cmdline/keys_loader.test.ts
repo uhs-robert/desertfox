@@ -11,6 +11,7 @@ function setup(t: { after: (fn: () => void) => void }) {
     follow_prefix_: () => {},
     close_: () => void (state.log.push("close"), (state.shown = false)),
     is_open_: () => state.shown,
+    is_shown_: () => state.shown,
   };
   t.after(() => void delete (globalThis as Record<string, unknown>)[KEYS_PANEL_GLOBAL]);
   const doc = {
@@ -24,8 +25,8 @@ function setup(t: { after: (fn: () => void) => void }) {
     },
     createElement: () => ({}),
   };
-  const failures = { count: 0 };
-  const loader = create_keys_loader(doc as never, {} as never, () => void failures.count++);
+  const failures = { count: 0, loaded: 0 };
+  const loader = create_keys_loader(doc as never, {} as never, (loaded) => void (loaded ? failures.loaded++ : failures.count++));
   return { state, loader, failures };
 }
 const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -68,4 +69,24 @@ test("a line that closes while the chunk loads draws nothing when it arrives", a
   loader.follow_prefix_(undefined);
   await settled();
   assert.deepEqual([state.log, state.shown], [[], false]);
+});
+
+test("while the chunk loads, a pending display is open but not shown", async (t) => {
+  const { loader } = setup(t);
+  loader.show_all_();
+  assert.deepEqual([loader.is_open_(), loader.is_shown_()], [true, false]);
+  await settled();
+  assert.deepEqual([loader.is_open_(), loader.is_shown_()], [true, true]);
+});
+
+test("a load that works reports it, and a failed one does not", async (t) => {
+  const { state, loader, failures } = setup(t);
+  state.loads = false;
+  loader.show_all_();
+  await settled();
+  assert.equal(failures.loaded, 0);
+  state.loads = true;
+  loader.show_all_();
+  await settled();
+  assert.equal(failures.loaded, 1);
 });
