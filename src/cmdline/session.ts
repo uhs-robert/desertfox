@@ -264,8 +264,8 @@ export function create_session(deps: SessionDeps) {
 
   const acted_tabs = (): TabMarks[] => {
     if (selection.size > 0 && on_tab_list()) return (deps.tabs?.() ?? []).filter((tab) => selection.has(tab.id)).map(marks_of);
-    const marks = rows()[highlighted()]?.tab;
-    return marks ? [marks] : [];
+    const highlighted_tab = rows()[highlighted()]?.tab;
+    return highlighted_tab ? [highlighted_tab] : [];
   };
 
   // The first row below the highlight that stays, else the first one above it.

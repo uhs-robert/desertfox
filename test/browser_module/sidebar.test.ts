@@ -3555,7 +3555,7 @@ test("J and K move every selected tab one place and keep the gaps, and stop as a
   assert.deepEqual(names(), ["t1", "t2", "t3", "t4"], "t1 is first, so no tab moved");
 });
 
-test("a selection that includes a tab at a group edge move nothing", () => {
+test("a selection that includes a tab at a group edge moves nothing", () => {
   const { at, press, names, by_name, tab_container } = selection_setup();
   at("t1", "t3");
   press("Space");
