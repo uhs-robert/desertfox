@@ -1,23 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bookmark_usage, bookmark_rows, bookmark_view, create_complete_items, engine_items, folder_items, folder_nodes, listed_windows, read_container_identities, read_containers } from "../../src/background/complete_items.ts";
-import { create_last_tab } from "../../src/background/last_tab.ts";
-import { held_close } from "../support/held_close.ts";
-import type { BeforeClose } from "../../src/background/last_tab.ts";
 import { bookmark_items, closed_tab_rows, flatten_bookmarks, listed_favicon, listed_tabs } from "../../src/shared/completion/tab_rows.ts";
 import { anything_items, history_items, history_list, OPEN_TAB_BOOST, open_items, reads_history, site_items, usage_boost, usage_by_url } from "../../src/background/completion_rank.ts";
 import type { HistoryNode, OpenSettings } from "../../src/background/completion_rank.ts";
 import type { RankSource } from "../../src/shared/rank_port.ts";
 import { refused_as } from "../../src/shared/swallow.ts";
 import { MAX_BOOST } from "../../src/shared/score.ts";
-import type { TabActionDeps } from "../../src/background/tab_actions.ts";
 import type { AnythingItems, SessionItem } from "../../src/shared/messages/content.ts";
-import type { DiscardDeps } from "../../src/background/tab_discard.ts";
 import type { FolderNode, WindowLike } from "../../src/background/complete_items.ts";
 import type { BookmarkNode, ContainerMarks, LineScope, TabLike } from "../../src/shared/completion/tab_rows.ts";
-
-type TabActions = Pick<TabActionDeps, "set_muted" | "set_pinned" | "remove" | "open_tab" | "join_group">;
-const NO_ACTIONS: TabActions = { set_muted: async () => {}, set_pinned: async () => {}, remove: async () => {}, open_tab: async () => 0, join_group: async () => {} };
 
 const tab = (id: number, index: number, window_id: number, incognito: boolean, title = `Tab ${id}`): TabLike => ({ id, index, windowId: window_id, title, url: `https://site${id}.test/`, incognito });
 const NORMAL_LINE: LineScope & { tab_id: number; frame_id: number } = { tab_id: 1, frame_id: 3, window_id: 10, incognito: false };
@@ -39,12 +31,11 @@ const window_of = (id: number, incognito: boolean, title: string, type = "normal
   incognito,
   tabs: [{ active: false, title: "background tab" }, { active: true, title, url: `https://w${id}.test/`, lastAccessed: id }],
 });
-const CLOSE_STAYS: BeforeClose = (_window_id, tab_ids, close) => close("stays", [...tab_ids]);
 
 // Two normal windows and one private window, in `windows.getAll` order.
 const WINDOWS = [window_of(10, false, "Mail"), window_of(20, true, "Secret"), window_of(11, false, "Docs\n tab")];
 
-function make({ openers = [1, 2], tabs = ALL_TABS, bookmarks = [] as BookmarkNode[], fail = false, page = undefined as { url: string } | undefined, frame_url = undefined as string | undefined, history = [] as HistoryNode[], open = { sources: ["bookmarks", "history"], history_max: 10 } as OpenSettings, read_tab = (async () => undefined) as (id: number) => Promise<TabLike | undefined>, discard = {} as DiscardDeps, tab_actions = NO_ACTIONS as TabActions, before_close = CLOSE_STAYS, sessions = [] as SessionItem[], folders = [] as FolderNode[], registers = { normal: [], private: [] } as { normal: SessionItem[]; private: SessionItem[] }, containers = new Map() as ContainerMarks, on_containers = () => {}, list_max = 20, closed = [] as { session_id: string; title: string; url: string }[], quickmark_urls = {} as Record<string, string> } = {}) {
+function make({ openers = [1, 2], tabs = ALL_TABS, bookmarks = [] as BookmarkNode[], fail = false, page = undefined as { url: string } | undefined, frame_url = undefined as string | undefined, history = [] as HistoryNode[], open = { sources: ["bookmarks", "history"], history_max: 10 } as OpenSettings, sessions = [] as SessionItem[], folders = [] as FolderNode[], registers = { normal: [], private: [] } as { normal: SessionItem[]; private: SessionItem[] }, containers = new Map() as ContainerMarks, on_containers = () => {}, list_max = 20, closed = [] as { session_id: string; title: string; url: string }[], quickmark_urls = {} as Record<string, string> } = {}) {
   const view_privacy: boolean[] = [];
   const history_reads: number[] = [];
   const asked: (number | undefined)[] = [];
@@ -104,10 +95,6 @@ function make({ openers = [1, 2], tabs = ALL_TABS, bookmarks = [] as BookmarkNod
       return containers;
     },
     previous_tab: async () => undefined,
-    read_tab,
-    discard,
-    tab_actions,
-    before_close,
     search_engines: async () => ENGINES,
     page_of: async () => page,
     line_frame_url: async () => frame_url,
@@ -212,10 +199,6 @@ test("a tab that navigates or closes while the lookup runs gets nothing", async 
     is_opener: async (tab_id) => opened.has(tab_id),
     containers: async () => new Map(),
     previous_tab: async () => undefined,
-    read_tab: async () => undefined,
-    discard: {} as DiscardDeps,
-    tab_actions: NO_ACTIONS,
-    before_close: CLOSE_STAYS,
     search_engines: async () => ENGINES,
     page_of: async () => undefined,
     line_frame_url: async () => undefined,
@@ -466,294 +449,6 @@ test("a private line lists private tabs with their favicon and flags and no cont
 test("a popup window is not listed, and it still counts a place so the numbers stay put", () => {
   const with_popup = [window_of(10, false, "Mail"), window_of(30, false, "Popup", "popup"), window_of(11, false, "Docs")];
   assert.deepEqual(listed_windows(with_popup, NORMAL_LINE).map(({ number, title }) => ({ number, title })), [{ number: 3, title: "Docs" }]);
-});
-
-// A tab that Firefox can discard: it keeps what it read before, as a real one does, except a loading tab loses its address.
-function discardable(initial: TabLike) {
-  let current: TabLike = { ...initial };
-  const log: string[] = [];
-  const deps: DiscardDeps = {
-    read_tab: async () => ({ id: 1, window_id: 10, index: 0, active: !!current.active, audible: !!current.audible, discarded: !!current.discarded }),
-    tabs_in_window: async () => [],
-    alternate_of: async () => undefined,
-    activate: async () => {},
-    discard: async () => {
-      log.push("discard");
-      current = { ...current, discarded: true, url: "about:blank", title: "about:blank" };
-    },
-    reload: async () => {
-      log.push("reload");
-      current = { ...current, discarded: false, url: "https://site1.test/", title: "Tab 1" };
-    },
-  };
-  return { deps, log, read_tab: async (id: number) => (id === 1 ? current : id === 4 ? { ...tab(4, 0, 20, true) } : undefined) };
-}
-
-// Tabs that exist, as the browser knows them. A call that names a closed tab rejects, after it acted on the others of a list.
-function fake_tab_actions(existing: Set<number>) {
-  const log: string[] = [];
-  const act = (name: string) => async (ids: number[], ...rest: unknown[]) => {
-    log.push(`${name} ${ids.join(",")}${rest.length ? ` ${rest.join(",")}` : ""}`);
-    if (ids.some((id) => !existing.has(id))) throw new Error("Invalid tab ID");
-  };
-  const actions: TabActions = { set_muted: act("mute"), set_pinned: act("pin"), remove: async (ids) => void (await act("close")(ids)), open_tab: async (open) => (log.push(`open ${open.url} ${open.cookie_store_id} ${open.active}`), 100), join_group: async (id, group) => void log.push(`join ${id} ${group}`) };
-  return { actions, log };
-}
-
-const reading = (existing: Set<number>) => async (id: number) => (existing.has(id) ? (id >= 4 ? tab(id, 0, 20, true) : tab(id, 0, 10, false)) : undefined);
-
-test("tab_rows_action closes, mutes and pins the ids it is given, and answers with no refusal", async () => {
-  const existing = new Set([1, 2, 3]);
-  const fake = fake_tab_actions(existing);
-  const { service } = make({ read_tab: reading(existing), tab_actions: fake.actions });
-  assert.deepEqual(await service.tab_rows_action("close", [2, 3], NORMAL_LINE), {});
-  assert.deepEqual(await service.tab_rows_action("mute", [2, 3], NORMAL_LINE), {});
-  assert.deepEqual(await service.tab_rows_action("unmute", [2], NORMAL_LINE), {});
-  assert.deepEqual(await service.tab_rows_action("pin", [3], NORMAL_LINE), {});
-  assert.deepEqual(await service.tab_rows_action("unpin", [3, 3], NORMAL_LINE), {});
-  assert.deepEqual(fake.log, ["close 2", "close 3", "mute 2,3 true", "mute 2 false", "pin 3 true", "pin 3 false"]);
-});
-
-test("tab_rows_action skips a selected tab that is already gone and acts on the rest", async () => {
-  const existing = new Set([2, 3]);
-  const fake = fake_tab_actions(existing);
-  const { service } = make({ read_tab: reading(existing), tab_actions: fake.actions });
-  assert.deepEqual(await service.tab_rows_action("close", [99, 2, 3], NORMAL_LINE), {});
-  assert.deepEqual(fake.log, ["close 2", "close 3"]);
-});
-
-test("tab_rows_action closes the rest when one tab closes during the action", async () => {
-  const existing = new Set([2, 3]);
-  const fake = fake_tab_actions(new Set([3]));
-  const { service } = make({ read_tab: reading(existing), tab_actions: fake.actions });
-  assert.deepEqual(await service.tab_rows_action("close", [2, 3], NORMAL_LINE), {});
-  assert.deepEqual(fake.log, ["close 2", "close 3"]);
-});
-
-// Window 10 shows tabs 1 and 2 and hides 6, window 11 shows tab 3 and hides 7, window 12 shows tab 8 alone, and private window 20 shows 4 and hides 5.
-function closing_windows(switch_fails: readonly number[] = []) {
-  const windows: Record<number, { shown: number[]; hidden: number[] }> = { 10: { shown: [1, 2], hidden: [6] }, 11: { shown: [3], hidden: [7] }, 12: { shown: [8], hidden: [] }, 20: { shown: [4], hidden: [5] } };
-  const log: string[] = [];
-  const { before_close } = create_last_tab({
-    tabs_of: async (window_id) => [...windows[window_id]!.shown.map((id, at) => ({ id, active: at === 0, hidden: false, pinned: false })), ...windows[window_id]!.hidden.map((id) => ({ id, active: false, hidden: true, pinned: false }))],
-    show_another: async (window_id, closing) => {
-      log.push(`show another in ${window_id} for ${closing.join(",")}`);
-      if (switch_fails.includes(window_id)) throw new Error("the switch failed");
-      return window_id !== 20;
-    },
-    close_ended: async () => undefined,
-  });
-  const read_tab = async (id: number) => {
-    const window_id = Number(Object.keys(windows).find((each) => [...windows[Number(each)]!.shown, ...windows[Number(each)]!.hidden].includes(id)));
-    return tab(id, 0, window_id, window_id === 20);
-  };
-  const tab_actions: TabActions = { ...NO_ACTIONS, remove: async (ids) => void log.push(`close ${ids.join(",")}`) };
-  return { log, options: { before_close, read_tab, tab_actions } };
-}
-
-test("tab_rows_action close of selected tabs over several windows runs the last tab rule in each window", async () => {
-  const { log, options } = closing_windows();
-  assert.deepEqual(await make(options).service.tab_rows_action("close", [1, 3, 8], NORMAL_LINE), {});
-  assert.deepEqual(log.filter((line) => line.startsWith("show")), ["show another in 11 for 3"], "window 10 keeps tab 2, and window 12 has no other workspace");
-  assert.deepEqual(log.filter((line) => line.startsWith("close")).toSorted(), ["close 1", "close 3", "close 8"]);
-});
-
-test("tab_rows_action close keeps the tabs of a window whose workspace does not switch, closes the rest, says so and logs the cause", async (t) => {
-  const { log, options } = closing_windows([11]);
-  const warnings: unknown[][] = [];
-  const { warn } = console;
-  console.warn = (...parts) => void warnings.push(parts);
-  t.after(() => void (console.warn = warn));
-  assert.deepEqual(await make(options).service.tab_rows_action("close", [3, 1, 8], NORMAL_LINE), { refusal: "Tabs of 1 window stayed open, showing another workspace failed" });
-  assert.deepEqual(log.filter((line) => line.startsWith("close")).toSorted(), ["close 1", "close 8"]);
-  assert.deepEqual(warnings.map(([label, error]) => [label, (error as Error).message]), [["desertfox: complete_items.close", "the switch failed"]]);
-});
-
-test("tab_rows_action close drops a tab whose close is under way with no refusal, and the tab closes again once that close ended", async () => {
-  const { log, options } = closing_windows();
-  const { service } = make(options);
-  const other = held_close();
-  const waiting = options.before_close(12, [8], other.run);
-  assert.deepEqual(await service.tab_rows_action("close", [8], NORMAL_LINE), {});
-  assert.deepEqual(await service.tab_rows_action("close", [1, 8], NORMAL_LINE), {});
-  assert.deepEqual(log, ["close 1"]);
-  other.resolve();
-  await waiting;
-  await service.tab_rows_action("close", [8], NORMAL_LINE);
-  assert.deepEqual(log, ["close 1", "close 8"]);
-  void options.before_close(11, [3], held_close().run);
-  await service.tab_rows_action("close", [7, 3], NORMAL_LINE);
-  assert.deepEqual(log.slice(2).filter((line) => line.startsWith("close")), ["close 7"], "the rest of the window's selected tabs close");
-});
-
-test("tab_rows_action close from a private line closes the last shown tab of its window, which has no workspaces", async () => {
-  const { log, options } = closing_windows();
-  assert.deepEqual(await make(options).service.tab_rows_action("close", [4], PRIVATE_LINE), {});
-  assert.deepEqual(log, ["show another in 20 for 4", "close 4"]);
-});
-
-test("tab_rows_action reports a mute that failed because a tab closed during it", async () => {
-  const existing = new Set([2, 3]);
-  const fake = fake_tab_actions(new Set([3]));
-  const { service } = make({ read_tab: reading(existing), tab_actions: fake.actions });
-  assert.deepEqual(await service.tab_rows_action("mute", [2, 3], NORMAL_LINE), { refusal: "a tab changed before the action ran" });
-  assert.deepEqual(fake.log, ["mute 2,3 true"]);
-});
-
-test("tab_rows_action unloads and loads, and names what Firefox refused", async () => {
-  const tab_1 = discardable(tab(1, 0, 10, false));
-  const { service } = make({ read_tab: tab_1.read_tab, discard: tab_1.deps });
-  assert.deepEqual(await service.tab_rows_action("unload", [1], { ...NORMAL_LINE, tab_id: 2 }), {});
-  assert.deepEqual(await service.tab_rows_action("load", [1], { ...NORMAL_LINE, tab_id: 2 }), {});
-  assert.deepEqual(tab_1.log, ["discard", "reload"]);
-  const playing = discardable({ ...tab(1, 0, 10, false), audible: true });
-  const { service: refusing } = make({ read_tab: playing.read_tab, discard: playing.deps });
-  assert.deepEqual(await refusing.tab_rows_action("unload", [1], NORMAL_LINE), { refusal: "unloaded 0 tabs, skipped 1 (audible)" });
-  assert.deepEqual(playing.log, []);
-});
-
-test("tab_rows_action answers nothing for a line without a ticket, and runs nothing", async () => {
-  const existing = new Set([2]);
-  const fake = fake_tab_actions(existing);
-  const { service } = make({ openers: [], read_tab: reading(existing), tab_actions: fake.actions });
-  assert.equal(await service.tab_rows_action("close", [2], NORMAL_LINE), undefined);
-  assert.equal(await service.tab_rows_action("close", [2], undefined), undefined);
-  assert.deepEqual(fake.log, []);
-});
-
-test("tab_rows_action refuses a ticket that was used after the line closed", async () => {
-  const existing = new Set([2, 3]);
-  const fake = fake_tab_actions(existing);
-  const { service, opened } = make({ read_tab: reading(existing), tab_actions: fake.actions });
-  assert.deepEqual(await service.tab_rows_action("close", [2], NORMAL_LINE), {});
-  opened.delete(NORMAL_LINE.tab_id);
-  assert.equal(await service.tab_rows_action("close", [3], NORMAL_LINE), undefined);
-  assert.deepEqual(fake.log, ["close 2"]);
-});
-
-test("tab_rows_action refuses the whole message when one id is a tab of the other privacy", async () => {
-  const existing = new Set([2, 4]);
-  const fake = fake_tab_actions(existing);
-  const { service } = make({ read_tab: reading(existing), tab_actions: fake.actions });
-  assert.equal(await service.tab_rows_action("close", [2, 4], NORMAL_LINE), undefined);
-  assert.equal(await service.tab_rows_action("mute", [4], NORMAL_LINE), undefined);
-  assert.deepEqual(fake.log, []);
-  assert.deepEqual(await service.tab_rows_action("close", [4], PRIVATE_LINE), {});
-  assert.deepEqual(fake.log, ["close 4"]);
-});
-
-test("tab_rows_action refuses a bad action or id list", async () => {
-  const existing = new Set([2]);
-  const fake = fake_tab_actions(existing);
-  const { service } = make({ read_tab: reading(existing), tab_actions: fake.actions });
-  for (const [action, ids] of [["bury", [2]], [undefined, [2]], ["close", "2"], ["close", ["2"]], ["close", [1.5]], ["close", Array.from({ length: 5001 }, (_, id) => id)]] as const) {
-    assert.equal(await service.tab_rows_action(action, ids, NORMAL_LINE), undefined);
-  }
-  assert.deepEqual(fake.log, []);
-});
-
-test("tab_rows_action refuses when the line loses its ticket while the tabs are read", async () => {
-  const existing = new Set([2]);
-  const fake = fake_tab_actions(existing);
-  let service: ReturnType<typeof make>["service"] | undefined;
-  const made = make({
-    read_tab: async (id) => {
-      made.opened.delete(NORMAL_LINE.tab_id);
-      return reading(existing)(id);
-    },
-    tab_actions: fake.actions,
-  });
-  service = made.service;
-  assert.equal(await service.tab_rows_action("close", [2], NORMAL_LINE), undefined);
-  assert.deepEqual(fake.log, []);
-});
-
-// Tabs 2 to 5 sit in window 10 with their own addresses. Tab 1 is the line's own.
-const in_store = (id: number, store: string | undefined): TabLike => ({ ...tab(id, id, 10, false), cookieStoreId: store });
-const READING_STORES = (stores: Record<number, string | undefined>) => async (id: number) => (id in stores ? in_store(id, stores[id]) : undefined);
-const WORK = new Map([["firefox-container-1", { color: "blue", icon: "briefcase" }]]);
-
-test("tab_rows_action reopens the tabs in a container, leaving out the line's own tab and the tabs already there", async () => {
-  const fake = fake_tab_actions(new Set([1, 2, 3, 4]));
-  const { service } = make({ read_tab: READING_STORES({ 1: undefined, 2: undefined, 3: "firefox-container-1", 4: "firefox-default" }), tab_actions: fake.actions, containers: WORK });
-  assert.deepEqual(await service.tab_rows_action("reopen", [1, 2, 3, 4], NORMAL_LINE, "firefox-container-1"), { refusal: "reopened 2, 1 already there, line tab left out" });
-  assert.deepEqual(fake.log, ["open https://site2.test/ firefox-container-1 false", "close 2", "open https://site4.test/ firefox-container-1 false", "close 4"]);
-});
-
-test("tab_rows_action reopens with no note when every tab moves, into the default store too", async () => {
-  const fake = fake_tab_actions(new Set([2, 3]));
-  const { service } = make({ read_tab: READING_STORES({ 2: "firefox-container-1", 3: "firefox-container-1" }), tab_actions: fake.actions, containers: WORK });
-  assert.deepEqual(await service.tab_rows_action("reopen", [2, 3], NORMAL_LINE, "firefox-default"), {});
-  assert.deepEqual(fake.log, ["open https://site2.test/ firefox-default false", "close 2", "open https://site3.test/ firefox-default false", "close 3"]);
-});
-
-test("tab_rows_action reopens a grouped tab back into its group before the old tab closes", async () => {
-  const fake = fake_tab_actions(new Set([2]));
-  const read_tab = async (id: number) => (id === 2 ? { ...(await in_store(id, undefined)), groupId: 7 } : undefined);
-  const { service } = make({ read_tab, tab_actions: fake.actions, containers: WORK });
-  assert.deepEqual(await service.tab_rows_action("reopen", [2], NORMAL_LINE, "firefox-container-1"), {});
-  assert.deepEqual(fake.log, ["open https://site2.test/ firefox-container-1 false", "join 100 7", "close 2"]);
-});
-
-test("tab_rows_action goes on past a tab that fails to reopen and counts the rest", async () => {
-  const log: string[] = [];
-  const actions: TabActions = {
-    ...NO_ACTIONS,
-    open_tab: async (open) => {
-      if (open.url.includes("site3")) throw new Error("privileged page");
-      log.push(`open ${open.url} ${open.active}`);
-      return 100;
-    },
-    remove: async (ids) => void log.push(`close ${ids.join(",")}`),
-  };
-  const { service } = make({ read_tab: READING_STORES({ 2: undefined, 3: undefined, 4: undefined }), tab_actions: actions, containers: WORK });
-  assert.deepEqual(await service.tab_rows_action("reopen", [2, 3, 4], NORMAL_LINE, "firefox-container-1"), { refusal: "reopened 2, 1 failed" });
-  assert.deepEqual(log, ["open https://site2.test/ false", "close 2", "open https://site4.test/ false", "close 4"]);
-});
-
-test("tab_rows_action does not reopen a tab that closed before the message arrived", async () => {
-  const fake = fake_tab_actions(new Set([2]));
-  const { service } = make({ read_tab: READING_STORES({ 2: undefined }), tab_actions: fake.actions, containers: WORK });
-  assert.deepEqual(await service.tab_rows_action("reopen", [2, 99], NORMAL_LINE, "firefox-container-1"), {});
-  assert.deepEqual(fake.log, ["open https://site2.test/ firefox-container-1 false", "close 2"]);
-});
-
-test("tab_rows_action refuses a reopen with an unknown or missing store id, and runs nothing", async () => {
-  const fake = fake_tab_actions(new Set([2]));
-  const { service } = make({ read_tab: READING_STORES({ 2: undefined }), tab_actions: fake.actions, containers: WORK });
-  assert.equal(await service.tab_rows_action("reopen", [2], NORMAL_LINE, "firefox-container-99"), undefined);
-  assert.equal(await service.tab_rows_action("reopen", [2], NORMAL_LINE, undefined), undefined);
-  assert.equal(await service.tab_rows_action("reopen", [2], NORMAL_LINE, 7), undefined);
-  assert.deepEqual(fake.log, []);
-});
-
-test("tab_rows_action refuses a reopen from a ticketless sender, with foreign ids, and from a private line", async () => {
-  const fake = fake_tab_actions(new Set([2, 4]));
-  const stores = { 2: undefined, 4: undefined };
-  const read_tab = async (id: number) => (id === 4 ? { ...tab(4, 0, 20, true) } : id in stores ? in_store(id, undefined) : undefined);
-  const { service } = make({ read_tab, tab_actions: fake.actions, containers: WORK });
-  assert.equal(await service.tab_rows_action("reopen", [2, 4], NORMAL_LINE, "firefox-container-1"), undefined);
-  assert.equal(await service.tab_rows_action("reopen", [4], PRIVATE_LINE, "firefox-default"), undefined);
-  const { service: ticketless } = make({ openers: [], read_tab, tab_actions: fake.actions, containers: WORK });
-  assert.equal(await ticketless.tab_rows_action("reopen", [2], NORMAL_LINE, "firefox-container-1"), undefined);
-  assert.equal(await ticketless.tab_rows_action("reopen", [2], undefined, "firefox-container-1"), undefined);
-  assert.deepEqual(fake.log, []);
-});
-
-test("tab_rows_action names the tabs that were already there when none moved", async () => {
-  const fake = fake_tab_actions(new Set([2, 3]));
-  const { service } = make({ read_tab: READING_STORES({ 2: "firefox-container-1", 3: "firefox-container-1" }), tab_actions: fake.actions, containers: WORK });
-  assert.deepEqual(await service.tab_rows_action("reopen", [2, 3], NORMAL_LINE, "firefox-container-1"), { refusal: "reopened 0, 2 already there" });
-  assert.deepEqual(fake.log, []);
-});
-
-test("tab_rows_action refuses a reopen when the line loses its ticket during the container lookup", async () => {
-  const fake = fake_tab_actions(new Set([2]));
-  let close_line = () => {};
-  const { service, opened } = make({ read_tab: READING_STORES({ 2: undefined }), tab_actions: fake.actions, containers: WORK, on_containers: () => close_line() });
-  close_line = () => opened.delete(NORMAL_LINE.tab_id);
-  assert.equal(await service.tab_rows_action("reopen", [2], NORMAL_LINE, "firefox-container-1"), undefined);
-  assert.deepEqual(fake.log, []);
 });
 
 test("the sessions list goes to a normal line only, and a failed read gives an empty list", async () => {

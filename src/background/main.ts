@@ -19,12 +19,9 @@ import { clear_on_history_removed } from "./history_clear.ts";
 import { make_favicon_cache } from "../shared/page/icon_cache.ts";
 import { make_favicon_saver, redraw_icon_png } from "./favicon_saver.ts";
 import { shared_previous_tabs } from "./previous_tab.ts";
-import { browser_last_tab } from "./last_tab.ts";
 import { shared_last_used_tabs } from "./last_used_tab.ts";
-import { browser_discard_deps } from "./tab_discard.ts";
 import { browser_workspaces, wire_workspace_events } from "./workspace_browser.ts";
 import { browser_complete_items_deps, create_complete_items, fallback_history } from "./complete_items.ts";
-import { browser_tab_action_deps } from "./tab_actions.ts";
 import { create_open_help } from "./open_help.ts";
 import { mark_list_rows, quickmark_list_rows } from "../shared/mark_text.ts";
 import { start_bridge } from "./bridge_browser.ts";
@@ -326,10 +323,6 @@ const complete_items = create_complete_items({
   here_workspaces: (window_id) => browser_workspaces.here_listing(window_id),
   send_workspaces: (window_id) => browser_workspaces.send_listing(window_id),
   quickmark_table: async (is_private) => browser_quickmark_store.table((await get_config()).quickmarks, is_private),
-  read_tab: (tab_id) => ignore_refusal(browser.tabs.get(tab_id)),
-  discard: browser_discard_deps,
-  tab_actions: browser_tab_action_deps,
-  before_close: browser_last_tab.before_close,
   open_settings: async () => {
     const { open_completion, history_completion_max } = effective_settings((await get_config()).settings);
     return { sources: open_completion, history_max: history_completion_max };

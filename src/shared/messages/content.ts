@@ -25,6 +25,8 @@ export type RunRequest = {
   from_hints?: true;
   // Set by the command line host. A line that draws in the top frame for a subframe's keys runs the command in that subframe.
   from_line?: true;
+  // Set by the command line for a run it keeps open. `.` and a macro never keep it, so a list of tab ids it named never replays.
+  skip_repeat?: true;
   // The key press was a held key's repeat (`event.repeat`). An older extension ignores it.
   repeat?: boolean;
 };
@@ -189,25 +191,10 @@ export type CompleteItems = {
   kind: "bookmarks" | "engines" | "windows" | "sessions" | "registers" | "folders" | "marks" | "quickmarks" | "saved_quickmarks" | "quality_levels" | "headings" | "chapters" | "workspaces" | "here_workspaces" | "send_workspaces";
 };
 
-// From the command line page when a row key acts on tabs of the list. `tab_ids` were captured at the key press, so a later change of the list does not change them. The answer is undefined unless the sender is a tab whose line
-// redeemed a ticket and every id that still names a tab is of the sender's own privacy. An id with no tab is skipped. `refusal` says why some tabs did not change.
-// `reopen` also carries `cookie_store_id`, the container to reopen the tabs in. The background also leaves out the line's own tab and tabs already in that container, and refuses a private line and a store id it does not know.
-// Its answer counts the tabs that moved when some did not.
-export type TabRowsAction = "close" | "unload" | "load" | "mute" | "unmute" | "pin" | "unpin" | "reopen";
-
-export type TabRowsActionRequest = {
-  type: "tab_rows_action";
-  action: TabRowsAction;
-  tab_ids: number[];
-  cookie_store_id?: string;
-};
-
-export type TabRowsActionAnswer = { refusal?: string };
-
 // A tab's container, drawn as a mark in the container's color. Absent for the default container and for private tabs.
 export type TabContainer = { color: string; icon: string };
 
-// `id` is the browser's tab id, which the row keys send back in `tab_rows_action`. `number` is the tab's place in its window's tab bar, counted from 1. `favicon` is a data: URL of at most 32768 characters and is absent otherwise.
+// `id` is the browser's tab id, which the row keys send back in `tab.act`. `number` is the tab's place in its window's tab bar, counted from 1. `favicon` is a data: URL of at most 32768 characters and is absent otherwise.
 // The flags are present only when true, which keeps the answer small.
 export type TabItem = {
   id: number;

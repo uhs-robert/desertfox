@@ -13,7 +13,7 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
   const close_list_line = async () => {
     for (let presses = 0; presses < 4; presses++) {
       const line = await read_cmdline_state();
-      if (!line.open || !["tab: ", "container: "].includes(line.prompt)) break;
+      if (!line.open || !["tab: ", "container: ", "group: "].includes(line.prompt)) break;
       await press_keys("-k", "Escape");
       await wait_cmdline((after) => !after.open || after.prompt !== line.prompt || after.selected_tabs !== line.selected_tabs, "Escape to step back out of list mode");
     }
@@ -155,7 +155,7 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
     }
   });
 
-  await run_case("tab list: Tab starts list mode, u unloads the highlighted tab and keeps the list open, and u again loads it", async () => {
+  await run_case("tab list: Tab starts list mode, u unloads the highlighted tab and keeps the list open, and U loads it", async () => {
     const [tab_id] = await create_tabs(["p9u_target"]);
     const discarded = () => background(`browser.tabs.get(${tab_id}).then((tab) => tab.discarded)`);
     try {
@@ -167,9 +167,33 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
       await poll_until("u to unload the highlighted tab", async () => (await discarded()) === true);
       await wait_cmdline(row_has_flag("p9u_target", "discarded"), "the list to show the unloaded flag");
       await press_keys("u");
-      await poll_until("the second u to load the tab again, so the list was kept open", async () => (await discarded()) === false);
+      await sleep(400);
+      expect((await discarded()) === true, "a second u loaded the tab again: u only unloads");
+      await press_keys("U");
+      await poll_until("U to load the tab again, so the list was kept open", async () => (await discarded()) === false);
     } finally {
       await background(`browser.tabs.remove(${tab_id})`);
+      await close_list_line().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
+    }
+  });
+
+  await run_case("tab list: Space selects two tabs in list mode, p pins both through tab.act, and the line stays open in list mode", async () => {
+    const ids = await create_tabs(["p9p_one", "p9p_two"]);
+    const pinned = () => background(`browser.tabs.query({}).then((tabs) => tabs.filter((tab) => ${JSON.stringify(ids)}.includes(tab.id) && tab.pinned).length)`);
+    try {
+      await open_line();
+      await type_in_line("tab p9p_", { until: shows_row("p9p_") });
+      await press_keys("-k", "Tab");
+      await wait_cmdline((line) => line.selected !== null && line.prompt === "tab: " && shows_row("p9p_")(line), "list mode on a p9p_ row");
+      await press_keys("-k", "space");
+      await wait_cmdline((line) => line.selected_tabs === 1, "the first tab to be selected");
+      await press_keys("-k", "space");
+      await wait_cmdline((line) => line.selected_tabs === 2, "the second tab to be selected");
+      await press_keys("p");
+      await poll_until("p to pin both selected tabs", async () => (await pinned()) === 2);
+      await wait_cmdline((line) => line.open && line.prompt === "tab: " && line.selected_tabs === 2, "the line to stay open in list mode with the selection");
+    } finally {
+      await background(`browser.tabs.remove(${JSON.stringify(ids)}).catch(() => {})`);
       await close_list_line().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
     }
   });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { edit_forwarded, run_token, run_token_without_keymap } from "../../src/cmdline/key_input.ts";
+import { edit_forwarded, run_steps, run_token, run_token_without_keymap } from "../../src/cmdline/key_input.ts";
 import { create_session } from "../../src/cmdline/session.ts";
 import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import { create_matcher } from "../../src/shared/keys/index.ts";
@@ -90,4 +90,19 @@ test("a cmdline binding with several commands runs them in order", () => {
   session.edit("open x");
   assert.deepEqual(run_token(matcher, session, "<C-k>"), { kind: "effect", effect: { kind: "close" } });
   assert.equal(session.get_text(), "");
+});
+
+test("a step's prompt reaches the session, so a verb that asks opens its picker", () => {
+  const row = (id: number) => ({ name: `T${id}`, insert: `${id} `, description: "", args: "", also_named: [], keywords: [], usage: "", positions: [], tab: { id, status: "", flags: [] } });
+  const session = create_session({
+    history: [],
+    parse: () => ({ kind: "error", error: "no" }),
+    complete: () => ({ rows: [row(5), row(6)], start: 0, end: 0, listing: true }),
+    tabs: () => [],
+  });
+  session.edit("tab ");
+  session.run("cmdline.next_completion", undefined);
+  const outcome = run_steps(session, [{ id: "tab.act", args: { action: "group" }, prompt: { param: "group" } }]);
+  assert.deepEqual(outcome, { kind: "effect", effect: { kind: "render" } });
+  assert.equal(session.get_prompt(), "group: ");
 });

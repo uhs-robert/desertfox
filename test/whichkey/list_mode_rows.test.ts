@@ -20,7 +20,8 @@ function rows_for(keymap: Record<string, unknown> = {}) {
 test("the kind's own keys come first, then a divider, then the shared keys", () => {
   const rows = rows_for();
   const divider = rows.findIndex((row) => row.divider);
-  assert.deepEqual(rows.slice(0, divider).map((row) => row.keys), ["c", "m", "p", "u", "x"]);
+  assert.deepEqual(rows.slice(0, divider).map((row) => row.keys), ["c", "d", "m", "p", "r", "R", "u", "U", "x", "X", "b", "y", "g", "W", "w"]);
+  assert.ok(rows.slice(0, divider).filter((row) => !row.more).every((row) => row.command !== ""), "every verb row, the prompt verbs too, carries its label");
   assert.ok(divider > 0 && rows.slice(divider + 1).length > 0);
   assert.equal(rows.filter((row) => row.divider).length, 1);
   assert.equal(rows[divider]!.keys, "");
@@ -49,13 +50,13 @@ test("a rebound key shows its own label, and an unbound key shows no row", () =>
 });
 
 test("with only one group there is no divider", () => {
-  const keymap = { kind: "branch" as const, children: { x: { kind: "leaf" as const, steps: [{ invocation: { id: "list.act" }, runs_in: "content" as const, count_rule: "ignore" as const }] } } };
+  const keymap = { kind: "branch" as const, children: { x: { kind: "leaf" as const, steps: [{ invocation: { id: "tab.act" }, runs_in: "content" as const, count_rule: "ignore" as const }] } } };
   assert.deepEqual(list_mode_rows(keymap, undefined, find_command).map((row) => row.divider), [undefined]);
   assert.deepEqual(list_mode_rows(keymap, keymap, find_command).map((row) => row.divider), [undefined]);
 });
 
 test("a group of keys shows as one row", () => {
   const rows = rows_for().filter((row) => !row.divider);
-  assert.equal(rows.filter((row) => row.more).length, 1);
-  assert.equal(rows.find((row) => row.more)!.keys, "g");
+  assert.deepEqual(rows.filter((row) => row.more).map((row) => row.keys), ["b", "y", "g", "W", "w"]);
+  assert.equal(rows.filter((row) => row.keys === "g").length, 1, "the g verbs and the shared gg are one group");
 });

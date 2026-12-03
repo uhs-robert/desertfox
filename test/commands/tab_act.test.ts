@@ -4,7 +4,7 @@ import type { DiscardTab } from "../../src/background/tab_discard.ts";
 import { create_last_tab } from "../../src/background/last_tab.ts";
 import { held_close } from "../support/held_close.ts";
 import { CLOSE_LIMIT, make_tab_act_handler } from "../../src/commands/tab_act.ts";
-import type { ActTab, TabActDeps } from "../../src/commands/tab_act.ts";
+import type { ActTab, TabActDeps, WindowTab } from "../../src/commands/tab_act.ts";
 import { RuntimeRefusal } from "../../src/shared/command.ts";
 import type { CommandContext } from "../../src/shared/command.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
@@ -19,18 +19,22 @@ const tab = (id: number, over: Partial<ActTab> = {}): ActTab => ({ id, index: id
 // `loaded` is how Firefox sees the tabs: ids in `discarded` start unloaded, ids in `audible` or `sharing` carry that flag, and ids in `firefox_declines` stay loaded when discarded.
 type Loaded = { discarded?: number[]; audible?: number[]; sharing?: number[]; firefox_declines?: number[] };
 
-function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[] = [], containers: Record<string, string> = { work: "store-work" }, has_other_workspace = false, loaded: Loaded = {}) {
+// `other_windows` are tabs of windows besides window 5, which `tabs_by_id` can name.
+function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[] = [], containers: Record<string, string> = { work: "store-work" }, has_other_workspace = false, loaded: Loaded = {}, other_windows: WindowTab[] = []) {
+  const in_window = (window_id: number): ActTab[] => (window_id === 5 ? window_tabs : other_windows.filter((one) => one.window_id === window_id));
+  const named: WindowTab[] = [...window_tabs.map((one) => ({ ...one, window_id: 5 })), ...other_windows];
   const log: string[] = [];
   const toasts: string[] = [];
   const discarded = new Set(loaded.discarded ?? []);
   let active_id = window_tabs.find((one) => one.active)?.id;
-  const discard_tab = (id: number): DiscardTab => ({ id, window_id: 5, index: id - 1, active: id === active_id, audible: (loaded.audible ?? []).includes(id), discarded: discarded.has(id), sharing: (loaded.sharing ?? []).includes(id) });
+  const discard_tab = (id: number): DiscardTab => ({ id, window_id: named.find((one) => one.id === id)?.window_id ?? 5, index: id - 1, active: id === active_id || other_windows.some((one) => one.id === id && one.active), audible: (loaded.audible ?? []).includes(id), discarded: discarded.has(id), sharing: (loaded.sharing ?? []).includes(id) });
   const refused_urls = new Set<string>();
   const join_refused = { value: false };
   const groups: { id: number; title: string }[] = [];
   const deps: TabActDeps = {
     selected_tabs: async () => window_tabs.filter((one) => selected_ids.includes(one.id)),
-    window_tabs: async () => window_tabs,
+    tabs_by_id: async (ids) => ids.flatMap((id) => named.filter((one) => one.id === id)),
+    window_tabs: async (window_id) => in_window(window_id),
     collapsed_group_ids: async () => new Set(collapsed),
     activate: async (id) => void log.push(`activate ${id}`),
     reload: async (id, bypass_cache) => void log.push(`reload ${id}${bypass_cache ? " hard" : ""}`),
@@ -56,7 +60,7 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
       update_group: async (group_id, props) => void log.push(`update ${group_id} ${JSON.stringify(props)}`),
     },
     discard: {
-      read_tab: async (id) => (window_tabs.some((one) => one.id === id) ? discard_tab(id) : undefined),
+      read_tab: async (id) => (named.some((one) => one.id === id) ? discard_tab(id) : undefined),
       tabs_in_window: async () => window_tabs.map((one) => discard_tab(one.id)),
       alternate_of: async () => undefined,
       activate: async (id) => {
@@ -84,7 +88,7 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
     groups_in_window: async () => groups,
     send_to_workspace: async (_ctx, ids, name, { follow, starts, whole_group, left_out }) => void log.push(`send ${ids.join(",")} to ${starts ? "new " : ""}${name}${follow ? " and follow" : ""}${whole_group ? " as whole groups" : ""}${left_out ? `, left out ${left_out}` : ""}`),
     bookmark: async (_ctx, tabs, folder) => void log.push(`bookmark ${tabs.map((one) => one.id).join(",")}${folder === "" ? "" : ` in ${folder}`}`),
-    before_close: create_last_tab({ tabs_of: async () => window_tabs, show_another: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace), close_ended: async () => undefined }).before_close,
+    before_close: create_last_tab({ tabs_of: async (window_id) => in_window(window_id), show_another: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace), close_ended: async () => undefined }).before_close,
   };
   return { run: make_tab_act_handler(deps), log, toasts, refused_urls, join_refused, deps, groups };
 }
@@ -570,4 +574,124 @@ test("the prompted params open as flags after the action, in a double quote, and
   assert.equal(parsed.kind === "invocation" && parsed.invocation.args?.["window"], "2 Mail");
   assert.equal(check_args(command, { action: "attach", window: "x" }).ok, false);
   assert.equal(check_args(command, { action: "group_workspace" }).ok, false, "the workspace is required");
+});
+
+// The command line names tabs by id. Tab 3 is the line's own and the active tab of window 5. Window 6 holds tabs 11 and 12, and window 7 holds tab 21.
+const line_ctx = { ...ctx, from_open_line: true } as CommandContext;
+const elsewhere = (id: number, window_id: number, over: Partial<ActTab> = {}): WindowTab => ({ ...tab(id, { index: id % 10, ...over }), window_id });
+const OTHER_WINDOWS = [elsewhere(11, 6), elsewhere(12, 6, { active: true }), elsewhere(21, 7, { active: true })];
+const named_make = (loaded: Loaded = {}, others: WindowTab[] = OTHER_WINDOWS, has_other_workspace = false) => make(strip(6), [1], [], { work: "store-work" }, has_other_workspace, loaded, others);
+
+test("tabs acts on exactly those ids and not on the window's selection, gone ids skipped, and the order of the ids does not matter", async () => {
+  const { run, log } = named_make();
+  await run(line_ctx, { action: "pin", tabs: "5 99 2" });
+  await run(line_ctx, { action: "mute", tabs: "4" });
+  assert.deepEqual(log, ["pin 2 true", "pin 5 true", "mute 4 true"]);
+  await assert.rejects(run(line_ctx, { action: "pin", tabs: "98 99" }), refused(/No tabs selected/));
+});
+
+test("tabs is refused unless the background marked the request as from an open line, and nothing runs", async () => {
+  const { run, log } = named_make();
+  await assert.rejects(run(ctx, { action: "close", tabs: "1 2" }), refused(/open command line/));
+  await assert.rejects(run({ ...ctx, from_line: true } as CommandContext, { action: "close", tabs: "1 2" }), refused(/open command line/));
+  await assert.rejects(run({ ...line_ctx, tab_id: undefined }, { action: "close", tabs: "1 2" }), RuntimeRefusal);
+  await assert.rejects(run({ ...line_ctx, tab_id: 99 }, { action: "close", tabs: "1 2" }), refused(/tab of this line is gone/));
+  assert.deepEqual(log, []);
+});
+
+test("one id of the other privacy refuses the whole call, and a private line acts on private tabs", async () => {
+  const private_tab = elsewhere(31, 8, { incognito: true });
+  const { run, log } = named_make({}, [...OTHER_WINDOWS, private_tab]);
+  await assert.rejects(run(line_ctx, { action: "mute", tabs: "1 31" }), refused(/differ in privacy/));
+  await assert.rejects(run({ ...line_ctx, tab_id: 31, window_id: 8 }, { action: "mute", tabs: "31 1" }), refused(/differ in privacy/));
+  assert.deepEqual(log, []);
+  const private_line = make(strip(2).map((one) => ({ ...one, incognito: true })), [], [], {}, false, {}, [private_tab]);
+  await private_line.run({ ...line_ctx, tab_id: 1 }, { action: "mute", tabs: "1 31" });
+  assert.deepEqual(private_line.log, ["mute 1,31 true"]);
+});
+
+test("reopen and unload leave out the line's own tab and say so after they ran, and a call with only that tab refuses", async () => {
+  const reopened = named_make();
+  await assert.rejects(reopened.run(line_ctx, { action: "reopen", container: "work", tabs: "2 3 4" }), refused(/line was left out/));
+  assert.deepEqual(reopened.log, ["open https://t2.test/ at 1 in store-work", "remove 2", "open https://t4.test/ at 3 in store-work", "remove 4"]);
+  const unloaded = named_make();
+  await assert.rejects(unloaded.run(line_ctx, { action: "unload", tabs: "1 3" }), refused(/line was left out/));
+  assert.deepEqual(unloaded.log, ["discard 1"], "the line's tab stays loaded and the focus stays on it");
+  for (const action of ["reopen", "unload"] as const) {
+    const only = named_make();
+    await assert.rejects(only.run(line_ctx, { action, container: "work", tabs: "3" }), refused(/only the tab of this line/i));
+    assert.deepEqual(only.log, []);
+  }
+  const loaded = named_make({ discarded: [2, 3] });
+  await loaded.run(line_ctx, { action: "load", tabs: "3 2" });
+  assert.deepEqual(loaded.log, ["load 2", "load 3"], "load takes the line's tab like any other");
+});
+
+test("unload and close by id move the focus only when they take the line's own tab", async () => {
+  const unload_other_window = named_make();
+  await assert.rejects(unload_other_window.run(line_ctx, { action: "unload", tabs: "11 12 21" }), refused(/skipped 1 \(active in its window\)/));
+  assert.deepEqual(unload_other_window.log, ["discard 11"], "the active tab of another window stays loaded, so the focus never moves there");
+  assert.match(unload_other_window.toasts[0]!, /unloaded 1 tab, skipped 1/);
+  const close_others = named_make();
+  await close_others.run(line_ctx, { action: "close", tabs: "1 2 5" });
+  assert.deepEqual(close_others.log.filter((line) => line.startsWith("activate")), [], "the line's tab is active and outside the range");
+  assert.deepEqual(close_others.log.filter((line) => line.startsWith("remove")), ["remove 1", "remove 2", "remove 5"]);
+  const close_own = named_make();
+  await close_own.run(line_ctx, { action: "close", tabs: "2 3" });
+  assert.deepEqual(close_own.log.filter((line) => line.startsWith("activate") || line.startsWith("remove")), ["activate 4", "remove 2", "remove 3"], "closing the line's tab ends the line as a key does");
+});
+
+// Windows 6 and 7 each show their named tabs and hide one more tab, so closing the shown ones ends the workspace there.
+const with_hidden = [elsewhere(11, 6, { index: 0 }), elsewhere(12, 6, { index: 1 }), elsewhere(13, 6, { index: 2, hidden: true }), elsewhere(21, 7, { index: 0 }), elsewhere(22, 7, { index: 1, hidden: true })];
+
+test("close by id applies the last shown tab rule in each window", async () => {
+  const windows = named_make({}, with_hidden, true);
+  await windows.run(line_ctx, { action: "close", tabs: "1 11 12 21" });
+  assert.deepEqual(windows.log.filter((line) => line.startsWith("show")), ["show another in 6 for 11,12", "show another in 7 for 21"]);
+  assert.deepEqual(windows.log.filter((line) => line.startsWith("remove")), ["remove 1", "remove 11", "remove 12", "remove 21"]);
+});
+
+test("a window that cannot show another workspace refuses its close, and the other windows still close", async () => {
+  const windows = named_make({}, with_hidden, false);
+  await assert.rejects(windows.run(line_ctx, { action: "close", tabs: "1 11 12 21" }), refused(/every shown tab in the window.*every shown tab in the window/));
+  assert.deepEqual(windows.log.filter((line) => line.startsWith("remove")), ["remove 1"]);
+});
+
+test("close by id keeps the limit of 10 over all windows, and force lifts it", async () => {
+  const many = Array.from({ length: 12 }, (_, at) => elsewhere(40 + at, 6, { index: at }));
+  const { run, log } = named_make({}, [...many, elsewhere(60, 6, { index: 12, hidden: true })], true);
+  const ids = many.map((one) => one.id).join(" ");
+  await assert.rejects(run(line_ctx, { action: "close", tabs: ids }), refused(/limit is 10/));
+  assert.deepEqual(log, []);
+  await run(line_ctx, { action: "close", tabs: ids, force: true });
+  assert.ok((log as string[]).some((line) => line.startsWith("remove")));
+});
+
+test("group, attach, detach and the workspace actions refuse ids from several windows with one note, and one window is fine", async () => {
+  const { run, log } = named_make();
+  for (const args of [{ action: "group", group: "" }, { action: "attach", window: "" }, { action: "detach" }, { action: "workspace", workspace: "mail" }, { action: "workspace_new", workspace: "" }, { action: "group_workspace", workspace: "mail" }] as const) {
+    await assert.rejects(run(line_ctx, { ...args, tabs: "1 11" }), refused(/in 2 windows/));
+  }
+  assert.deepEqual(log, []);
+  await run(line_ctx, { action: "group", group: "", tabs: "1 2" });
+  assert.deepEqual(log, ["group 1,2"]);
+});
+
+test("pin, mute, reload and copy by id take every window at once, so the toggle follows all the tabs", async () => {
+  const { run, log } = named_make({}, [elsewhere(11, 6, { pinned: true }), elsewhere(12, 6, { pinned: true })]);
+  await run(line_ctx, { action: "pin", tabs: "11 12 1" });
+  await run(line_ctx, { action: "copy", tabs: "1 11", format: "plain" });
+  assert.deepEqual(log, ["pin 1 true", "pin 11 true", "pin 12 true", "copy 1,11 plain"]);
+});
+
+test("the schema takes tabs for list mode and caps the count, and the other rows of the command are unchanged", () => {
+  const command = registry.get("tab.act")!;
+  assert.ok(command.modes?.includes("list_tab"));
+  assert.equal(check_args(command, { action: "pin", tabs: "1 2 3" }).ok, true);
+  assert.equal(check_args(command, { action: "pin" }).ok, true);
+  assert.equal(check_args(command, { action: "pin", tabs: "" }).ok, false, "an empty text is not a list of ids, and absent keeps the selection");
+  for (const bad of ["1,2", "a", "1  2", " 1", "1 ", "-1"]) assert.equal(check_args(command, { action: "pin", tabs: bad }).ok, false, bad);
+  const count = (length: number) => Array.from({ length }, (_, at) => at + 1).join(" ");
+  assert.equal(check_args(command, { action: "pin", tabs: count(5000) }).ok, true);
+  assert.equal(check_args(command, { action: "pin", tabs: count(5001) }).ok, false);
 });

@@ -632,43 +632,60 @@ const ITEM_VISUAL_KEYS: ModeBindings = {
 // The keys of the tab range of the focused vertical tab strip, which `v` starts there with the browser module on. No page has this mode: the module runs the keys. Motions move the far end of the range through the strip. An action key runs on the whole range, and the strip ends the range at the reply. `x` and `X` leave out the end step. `D` is dropped, so normal mode's close of the active tab never runs on a range: the strip's own `D` row takes it. A key this table does not bind ends the range and goes on as a sidebar key.
 const range_move = (action: "down" | "up" | "first" | "last", label: string) => ({ id: "tab.visual", args: { action }, label });
 const END_RANGE = { id: "mode.set", args: { mode: "normal" }, label: "End the range" };
-const range_act = (action: string, label: string, args: Record<string, unknown> = {}) => [{ id: "tab.act", args: { action, ...args }, label }, END_RANGE];
+// The verbs of the tab range and of the command line's tab rows. Each key runs one `tab.act` action. A verb with `ask` opens the line for that param. One with `ends_range: false` closes tabs, which ends the range by itself.
+type TabVerb = { action: string; label: string; args?: Record<string, unknown>; ask?: string; ends_range?: false };
+const TAB_VERBS: Record<string, TabVerb> = {
+  d: { action: "duplicate", label: "Duplicate the tabs" },
+  x: { action: "close", label: "Close the tabs, at most 10", ends_range: false },
+  X: { action: "close", args: { force: true }, label: "Close the tabs, any number", ends_range: false },
+  ga: { action: "group", label: "Add the tabs to a group", ask: "group" },
+  gA: { action: "group", label: "Put the tabs in a new group" },
+  gd: { action: "ungroup", label: "Take the tabs out of their groups" },
+  gw: { action: "group_workspace", label: "Move the groups of the tabs to a workspace", ask: "workspace" },
+  yy: { action: "copy", args: { format: "plain" }, label: "Copy the tabs as plain addresses" },
+  ym: { action: "copy", args: { format: "markdown" }, label: "Copy the tabs as Markdown" },
+  yo: { action: "copy", args: { format: "org" }, label: "Copy the tabs as an Org list" },
+  yt: { action: "copy", args: { format: "title" }, label: "Copy the tabs as titles" },
+  p: { action: "pin", label: "Toggle the pin of the tabs" },
+  m: { action: "mute", label: "Toggle the mute of the tabs" },
+  r: { action: "reload", label: "Reload the tabs" },
+  R: { action: "reload", args: { hard: true }, label: "Reload the tabs, skipping the cache" },
+  u: { action: "unload", label: "Unload the tabs" },
+  U: { action: "load", label: "Load the tabs" },
+  wn: { action: "workspace_new", label: "New workspace with the tabs", ask: "workspace" },
+  wm: { action: "workspace", label: SEND_LABEL, ask: "workspace" },
+  Wa: { action: "attach", label: "Move the tabs to another window", ask: "window" },
+  WD: { action: "detach", label: "Move the tabs to a new window" },
+  ba: { action: "bookmark", label: "Bookmark the tabs" },
+  bA: { action: "bookmark", label: "Bookmark the tabs, pick the folder", ask: "folder" },
+  bd: { action: "unbookmark", label: "Remove the bookmarks of the tabs" },
+};
+const verb_args = (verb: TabVerb) => ({ action: verb.action, ...verb.args });
 // The line takes the focus, which would clear the range, so the range ends first and its tabs stay selected for `tab.act`.
-const range_ask = (action: string, label: string, param: string) => [{ id: "tab.visual", args: { action: "keep" }, label }, END_RANGE, { id: "tab.act", args: { action }, prompt: { param } }];
+const range_leaf = (key: string) => {
+  const verb = TAB_VERBS[key]!;
+  const act = { id: "tab.act", args: verb_args(verb), label: verb.label };
+  if (verb.ends_range === false) return act;
+  return verb.ask === undefined ? [act, END_RANGE] : [{ id: "tab.visual", args: { action: "keep" }, label: verb.label }, END_RANGE, { id: "tab.act", args: { action: verb.action }, prompt: { param: verb.ask } }];
+};
+const range_verbs = (keys: string[]): ModeBindings => Object.fromEntries(keys.map((key) => [key, range_leaf(key)]));
+// The line holds the tab ids itself, so a verb is one step. It keeps its args and, for a verb that asks, the param the line asks for.
+const list_verbs = (keys: string[]): ModeBindings =>
+  Object.fromEntries(keys.map((key) => [key, { id: "tab.act", args: verb_args(TAB_VERBS[key]!), label: TAB_VERBS[key]!.label, ...(TAB_VERBS[key]!.ask !== undefined && { prompt: { param: TAB_VERBS[key]!.ask! } }) }]));
 const TAB_VISUAL_KEYS: ModeBindings = {
   j: range_move("down", "Extend to the next tab"),
   k: range_move("up", "Extend to the previous tab"),
   gg: range_move("first", "Extend to the first tab"),
   G: range_move("last", "Extend to the last tab"),
-  d: range_act("duplicate", "Duplicate the tabs"),
-  x: { id: "tab.act", args: { action: "close" }, label: "Close the tabs, at most 10" },
-  X: { id: "tab.act", args: { action: "close", force: true }, label: "Close the tabs, any number" },
+  ...range_verbs(["d", "x", "X"]),
   D: null,
-  ga: range_ask("group", "Add the tabs to a group", "group"),
-  gA: range_act("group", "Put the tabs in a new group"),
-  gd: range_act("ungroup", "Take the tabs out of their groups"),
-  gw: range_ask("group_workspace", "Move the groups of the tabs to a workspace", "workspace"),
-  yy: range_act("copy", "Copy the tabs as plain addresses", { format: "plain" }),
-  ym: range_act("copy", "Copy the tabs as Markdown", { format: "markdown" }),
-  yo: range_act("copy", "Copy the tabs as an Org list", { format: "org" }),
-  yt: range_act("copy", "Copy the tabs as titles", { format: "title" }),
-  p: range_act("pin", "Toggle the pin of the tabs"),
-  m: range_act("mute", "Toggle the mute of the tabs"),
-  r: range_act("reload", "Reload the tabs"),
-  R: range_act("reload", "Reload the tabs, skipping the cache", { hard: true }),
-  u: range_act("unload", "Unload the tabs"),
-  U: range_act("load", "Load the tabs"),
+  ...range_verbs(["ga", "gA", "gd", "gw", "yy", "ym", "yo", "yt", "p", "m", "r", "R", "u", "U"]),
   // Drops the whole `w` group of normal mode, whose other keys act on the window and not on the tabs.
   w: null,
-  wn: range_ask("workspace_new", "New workspace with the tabs", "workspace"),
-  wm: range_ask("workspace", SEND_LABEL, "workspace"),
+  ...range_verbs(["wn", "wm"]),
   // Drops the whole `W` group of normal mode, as `w` above.
   W: null,
-  Wa: range_ask("attach", "Move the tabs to another window", "window"),
-  WD: range_act("detach", "Move the tabs to a new window"),
-  ba: range_act("bookmark", "Bookmark the tabs"),
-  bA: range_ask("bookmark", "Bookmark the tabs, pick the folder", "folder"),
-  bd: range_act("unbookmark", "Remove the bookmarks of the tabs"),
+  ...range_verbs(["Wa", "WD", "ba", "bA", "bd"]),
   "<Escape>": { id: "mode.escape" },
   "<C-[>": { id: "mode.escape" },
   "?": { id: "help.whichkey", label: "Show the keys" },
@@ -769,13 +786,10 @@ const LIST_KEYS: ModeBindings = {
   "?": { id: "list.keys", label: "Show the keys" },
 };
 
-// The letters for tab rows. The keys of the selected tabs, or of the highlighted one when none is selected.
+// The letters for tab rows: the verbs of the tab range, and `c`, which reopens in a container. They act on the selected rows, or on the highlighted one when none is selected.
 const LIST_TAB_KEYS: ModeBindings = {
-  x: { id: "list.act", args: { action: "close" }, label: "Close the tab" },
-  m: { id: "list.act", args: { action: "mute" }, label: "Mute or unmute the tab" },
-  p: { id: "list.act", args: { action: "pin" }, label: "Pin or unpin the tab" },
-  u: { id: "list.act", args: { action: "unload" }, label: "Unload or load the tab" },
-  c: { id: "list.act", args: { action: "reopen" }, label: "Reopen the tab in a container" },
+  ...list_verbs(["d", "x", "X", "ga", "gA", "gd", "gw", "yy", "ym", "yo", "yt", "p", "m", "r", "R", "u", "U", "wn", "wm", "Wa", "WD", "ba", "bA", "bd"]),
+  c: { id: "tab.act", args: { action: "reopen" }, prompt: { param: "container" }, label: "Reopen the tabs in a container" },
 };
 
 // The hints that pick a player or a control, and the command line. A normal key that is not about media stays out, so its letter reaches the site (`t` is YouTube's theater mode).

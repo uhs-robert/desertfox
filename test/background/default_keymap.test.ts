@@ -225,11 +225,23 @@ test("the keys of the new modes compile and resolve to their commands", () => {
   assert.equal(leaf_id("cmdline", "<Tab>"), 'cmdline.next_completion {"into_list":true}');
   assert.equal(leaf_id("cmdline", "<S-Tab>"), 'cmdline.prev_completion {"into_list":true}');
   for (const key of ["<C-Space>", "<A-u>", "<A-x>", "<A-m>", "<A-p>", "<A-c>"]) assert.equal(DEFAULT_KEYMAP.cmdline?.[key], undefined, key);
-  assert.equal(leaf_id("list_tab", "x"), 'list.act {"action":"close"}');
-  assert.equal(leaf_id("list_tab", "m"), 'list.act {"action":"mute"}');
-  assert.equal(leaf_id("list_tab", "p"), 'list.act {"action":"pin"}');
-  assert.equal(leaf_id("list_tab", "u"), 'list.act {"action":"unload"}');
-  assert.equal(leaf_id("list_tab", "c"), 'list.act {"action":"reopen"}');
+  assert.equal(leaf_id("list_tab", "x"), 'tab.act {"action":"close","force":false}');
+  assert.equal(leaf_id("list_tab", "X"), 'tab.act {"action":"close","force":true}');
+  assert.equal(leaf_id("list_tab", "m"), 'tab.act {"action":"mute"}');
+  assert.equal(leaf_id("list_tab", "p"), 'tab.act {"action":"pin"}');
+  assert.equal(leaf_id("list_tab", "u"), 'tab.act {"action":"unload"}', "u only unloads");
+  assert.equal(leaf_id("list_tab", "U"), 'tab.act {"action":"load"}');
+  assert.equal(leaf_id("list_tab", "c"), 'tab.act {"action":"reopen"}');
+  assert.equal(leaf_id("list_tab", "g", "a"), 'tab.act {"action":"group"}');
+  assert.equal(leaf_id("list_tab", "w", "m"), 'tab.act {"action":"workspace"}');
+  assert.equal(leaf_id("list", "g", "g"), 'list.move {"to":"first"}');
+  // The list leaves and the range's leaves come from one table of verbs: a verb has the same action and args in both.
+  const verb_args = (mode: "list_tab" | "tab_visual", keys: string[]) => {
+    return leaf_id(mode as never, ...keys)?.split(",").find((step) => step.startsWith("tab.act"));
+  };
+  for (const keys of [["d"], ["x"], ["X"], ["p"], ["m"], ["r"], ["R"], ["u"], ["U"], ["g", "a"], ["g", "A"], ["g", "d"], ["g", "w"], ["y", "y"], ["y", "m"], ["y", "o"], ["y", "t"], ["w", "n"], ["w", "m"], ["W", "a"], ["W", "D"], ["b", "a"], ["b", "A"], ["b", "d"]]) {
+    assert.equal(verb_args("list_tab", keys), verb_args("tab_visual" as never, keys), keys.join(""));
+  }
   assert.equal(leaf_id("list", "<Space>"), 'list.select {"action":"toggle"}');
   assert.equal(leaf_id("list", "<C-[>"), "mode.escape {}", "Ctrl+[ takes the Escape step in list mode");
   assert.deepEqual(DEFAULT_KEYMAP.mode_parents?.list_tab, { parent: "list" });

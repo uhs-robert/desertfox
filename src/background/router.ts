@@ -83,6 +83,8 @@ export type RouteRequest = {
   from_addon?: true;
   // Set when the command line submitted the request (`CommandContext.from_line`).
   from_line?: true;
+  // Set when the background checked that the line is open (`CommandContext.from_open_line`).
+  from_open_line?: true;
   // Set only for a request the command line panel's own page sent: the background checked its sender, which the `from_line` of a message body does not prove.
   from_panel?: true;
   // Set by keys and Firefox shortcuts: a missing value opens the command line. A snippet's `desertfox.run` leaves it
@@ -162,7 +164,7 @@ export function create_router(deps: RouterDeps): Router {
     const same_tab = tab_id !== undefined && tab_id === request.sender_tab_id;
     // A surface is in no tab, so it stays the target whatever tab the window shows by now.
     const frame_id = same_tab || is_surface_frame(request.frame_id) ? (request.frame_id ?? 0) : 0;
-    const context: CommandContext = { tab_id, window_id: active?.window_id, frame_id, mode: request.mode, ...(request.from_page && { from_page: true }), ...(request.from_line && { from_line: true }) };
+    const context: CommandContext = { tab_id, window_id: active?.window_id, frame_id, mode: request.mode, ...(request.from_page && { from_page: true }), ...(request.from_line && { from_line: true }), ...(request.from_open_line && { from_open_line: true }) };
     return { active, context, sender_gone: pinned && sender === undefined, lost };
   }
 
@@ -181,9 +183,9 @@ export function create_router(deps: RouterDeps): Router {
     const first_now = await read_now(request, true, pages);
     const is_private = first_now.active?.incognito === true;
     const held_repeat = request.repeat === true;
-    // Neither `.` nor a macro keeps what a key did in a surface, also when it failed.
+    // Neither `.` nor a macro keeps what a key did in a surface or what the command line ran on tab ids, also when it failed.
     const skip_repeat = request.skip_repeat === true || in_surface;
-    const unrecorded = in_surface && { skip_repeat };
+    const unrecorded = skip_repeat && { skip_repeat };
     const prompted = new Set<BoundInvocation>();
     const fail_at = async (index: number, message: string): Promise<RunResponse> => {
       await record_step(request.invocations, { ok: false, message, failed_step: index }, { is_private, from_addon: pages.from_addon, held_repeat, ...unrecorded });

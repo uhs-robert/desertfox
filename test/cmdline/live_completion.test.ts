@@ -41,7 +41,7 @@ COMMANDS.push({ id: "heading.go", name: "heading", label: "Go to heading", inten
 COMMANDS.push({ id: "chapter.go", name: "chapter", label: "Go to chapter", intent: "Seek to a chapter.", params: [{ name: "chapter", type: "string", rest: true, main: true, values: { from: "chapters" } }] });
 COMMANDS.push({ id: "workspace.open", name: "workspace.open", label: "Open workspace", intent: "Open a workspace.", params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "workspaces" } }] });
 COMMANDS.push({ id: "workspace.close", name: "workspace.close", label: "Close workspace", intent: "Close a workspace.", params: [{ name: "name", type: "string", rest: true, main: true, optional: true, values: { from: "here_workspaces" } }] });
-COMMANDS.push({ id: "tab.act", name: "tab.act", label: "Act on tabs", intent: "Send tabs.", params: [{ name: "action", type: "enum", values: ["workspace", "workspace_new"], default: "workspace" }, { name: "workspace", type: "string", rest: true, main: true, values: { from: "send_workspaces" } }] });
+COMMANDS.push({ id: "tab.act", name: "tab.act", label: "Act on tabs", intent: "Send tabs.", params: [{ name: "action", type: "enum", values: ["workspace", "workspace_new", "reopen"], default: "workspace" }, { name: "workspace", type: "string", rest: true, main: true, values: { from: "send_workspaces" } }, { name: "container", type: "string", short: "c", values: { from: "containers" }, when: { action: ["reopen"] } }] });
 COMMANDS.push({ id: "session.open", name: "session.open", label: "Open tab session", intent: "Open a session.", params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "sessions" } }] });
 COMMANDS.push({ id: "mark.list", name: "marks", label: "List marks", intent: "List marks.", params: [{ name: "mark", type: "string", rest: true, main: true, values: { from: "marks" } }] });
 COMMANDS.push({ id: "media.act", name: "media", label: "Control media", intent: "Control media.", params: [{ name: "action", type: "string", values: ["speed", "quality"], strict: true }, { name: "value", type: "string", main: true }] });
@@ -488,21 +488,23 @@ test("the window number shows on tab rows only when the list spans more than one
 });
 
 type Session = ReturnType<typeof make>["session"];
-const unload_key = (session: Session) => session.run("list.act", { action: "unload" });
-const act = (session: Session, action: string) => session.run("list.act", { action });
+const act = (session: Session, action: string, extra: Record<string, unknown> = {}) => session.run("tab.act", { action, ...extra });
+const unload_key = (session: Session) => act(session, "unload");
+// What a verb on tab ids asks the page to run: the keymap's args with the ids the key press fixed.
+const ran = (action: string, ids: number[], extra: Record<string, unknown> = {}) => ({ kind: "run_tab_act", invocation: { id: "tab.act", args: { action, ...extra, tabs: ids.join(" ") } } });
 const select_key = (session: Session, action = "toggle") => session.run("list.select", { action });
 const selected_tabs = (session: Session) => [...session.get_selected_tabs()];
 
-test("the row key on a loaded tab row asks to unload it, and on an unloaded row to load it, and the list and selection stay", async () => {
+test("a verb on a tab row runs on that tab whatever its state, and the list and selection stay", async () => {
   const { session, live, asks, settle } = make();
   session.edit("tab ");
   asks[0]!.answer([...TABS.slice(0, 2), { id: 23, number: 3, title: "Old", url: "https://o.test/", discarded: true }]);
   await settle();
   session.run("cmdline.next_completion", undefined);
-  assert.deepEqual(unload_key(session), { kind: "tab_rows_action", action: "unload", tab_ids: [11] });
+  assert.deepEqual(unload_key(session), ran("unload", [11]));
   session.run("cmdline.next_completion", undefined);
   session.run("cmdline.next_completion", undefined);
-  assert.deepEqual(unload_key(session), { kind: "tab_rows_action", action: "load", tab_ids: [23] });
+  assert.deepEqual(act(session, "load"), ran("load", [23]));
   assert.equal(session.get_selected(), 2);
   assert.equal(session.get_rows().length, 3);
   assert.equal(live.read("tabs").loading, false);
@@ -757,17 +759,17 @@ test("the selection survives a filter, and an action takes the hidden selected t
   session.run("cmdline.next_completion", undefined);
   session.run("cmdline.next_completion", undefined);
   select_key(session);
-  assert.deepEqual(act(session, "close"), { kind: "tab_rows_action", action: "close", tab_ids: [11, 12, 13] });
+  assert.deepEqual(act(session, "close"), ran("close", [11, 12, 13]));
 });
 
 test("with a selection the actions ignore the highlighted row, and without one they act on it", async () => {
   const { session } = await listed();
   session.run("cmdline.next_completion", undefined);
-  assert.deepEqual(act(session, "pin"), { kind: "tab_rows_action", action: "pin", tab_ids: [11] });
+  assert.deepEqual(act(session, "pin"), ran("pin", [11]));
   session.run("cmdline.next_completion", undefined);
   select_key(session);
   session.run("cmdline.next_completion", undefined);
-  assert.deepEqual(act(session, "pin"), { kind: "tab_rows_action", action: "pin", tab_ids: [12] });
+  assert.deepEqual(act(session, "pin"), ran("pin", [12]));
 });
 
 test("the ids of an action are fixed at the key press: a model patch after it changes nothing in it", async () => {
@@ -777,9 +779,9 @@ test("the ids of an action are fixed at the key press: a model patch after it ch
   select_key(session);
   const effect = act(session, "close");
   change_tabs([TABS[2]!, TABS[3]!]);
-  assert.deepEqual(effect, { kind: "tab_rows_action", action: "close", tab_ids: [11, 12] });
+  assert.deepEqual(effect, ran("close", [11, 12]));
   assert.deepEqual(selected_tabs(session), []);
-  assert.deepEqual(act(session, "close"), { kind: "tab_rows_action", action: "close", tab_ids: [13] });
+  assert.deepEqual(act(session, "close"), ran("close", [13]));
 });
 
 test("a patch before the key press decides the ids: a selected tab that closed is not in the action", async () => {
@@ -790,7 +792,7 @@ test("a patch before the key press decides the ids: a selected tab that closed i
   select_key(session);
   change_tabs([TABS[0]!, TABS[2]!, TABS[3]!]);
   assert.deepEqual(selected_tabs(session), [11, 13]);
-  assert.deepEqual(act(session, "mute"), { kind: "tab_rows_action", action: "mute", tab_ids: [11, 13] });
+  assert.deepEqual(act(session, "mute"), ran("mute", [11, 13]));
 });
 
 test("a selected tab that leaves the model drops out of the selection, also while it is filtered out", async () => {
@@ -803,27 +805,22 @@ test("a selected tab that leaves the model drops out of the selection, also whil
   assert.deepEqual(selected_tabs(session), [11]);
 });
 
-test("mute and pin turn all on when any is off, else all off, and unload unloads the loaded tabs or loads all", async () => {
+test("mute, pin, unload and load run on every selected tab, and the command decides what turns on or off", async () => {
   const tabs: TabItem[] = [TABS[0]!, { ...TABS[1]!, muted: true, pinned: true }, { ...TABS[2]!, discarded: true }, { ...TABS[3]!, discarded: true }];
   const { session } = await listed(tabs);
   session.run("cmdline.next_completion", undefined);
   select_key(session);
   select_key(session);
-  assert.deepEqual(act(session, "mute"), { kind: "tab_rows_action", action: "mute", tab_ids: [11, 12] });
-  assert.deepEqual(act(session, "pin"), { kind: "tab_rows_action", action: "pin", tab_ids: [11, 12] });
-  assert.deepEqual(unload_key(session), { kind: "tab_rows_action", action: "unload", tab_ids: [11, 12] });
-  select_key(session);
-  select_key(session);
+  assert.deepEqual(act(session, "mute"), ran("mute", [11, 12]));
+  assert.deepEqual(act(session, "pin"), ran("pin", [11, 12]));
+  assert.deepEqual(act(session, "unload"), ran("unload", [11, 12]));
+  assert.deepEqual(act(session, "load"), ran("load", [11, 12]));
   select_key(session, "clear");
   session.edit("tab ");
   session.run("cmdline.next_completion", undefined);
   session.run("cmdline.next_completion", undefined);
-  assert.deepEqual(act(session, "mute"), { kind: "tab_rows_action", action: "unmute", tab_ids: [12] });
-  assert.deepEqual(act(session, "pin"), { kind: "tab_rows_action", action: "unpin", tab_ids: [12] });
-  session.run("cmdline.next_completion", undefined);
-  select_key(session);
-  select_key(session, "toggle");
-  assert.deepEqual(unload_key(session), { kind: "tab_rows_action", action: "load", tab_ids: [13, 14] });
+  assert.deepEqual(act(session, "mute"), ran("mute", [12]));
+  assert.deepEqual(act(session, "pin"), ran("pin", [12]));
 });
 
 test("escape clears a non-empty selection first, and a second escape does what it does without one", async () => {
@@ -855,7 +852,7 @@ test("after a close the highlight goes to the first row below the closed rows, e
   select_key(below.session);
   below.session.run("cmdline.history", { direction: "prev" });
   below.session.run("cmdline.history", { direction: "prev" });
-  assert.deepEqual(act(below.session, "close"), { kind: "tab_rows_action", action: "close", tab_ids: [12, 13] });
+  assert.deepEqual(act(below.session, "close"), ran("close", [12, 13]));
   below.change_tabs([TABS[0]!, TABS[3]!]);
   assert.equal(below.session.get_rows()[below.session.get_selected()]?.tab?.id, 14);
 
@@ -863,14 +860,14 @@ test("after a close the highlight goes to the first row below the closed rows, e
   above.session.run("cmdline.prev_completion", undefined);
   select_key(above.session);
   assert.equal(above.session.get_selected(), 3);
-  assert.deepEqual(act(above.session, "close"), { kind: "tab_rows_action", action: "close", tab_ids: [14] });
+  assert.deepEqual(act(above.session, "close"), ran("close", [14]));
   above.change_tabs([TABS[0]!, TABS[1]!, TABS[2]!]);
   assert.equal(above.session.get_rows()[above.session.get_selected()]?.tab?.id, 13);
 
   const single = await listed();
   single.session.run("cmdline.next_completion", undefined);
   single.session.run("cmdline.next_completion", undefined);
-  assert.deepEqual(act(single.session, "close"), { kind: "tab_rows_action", action: "close", tab_ids: [12] });
+  assert.deepEqual(act(single.session, "close"), ran("close", [12]));
   single.change_tabs([TABS[0]!, TABS[2]!, TABS[3]!]);
   assert.equal(single.session.get_rows()[single.session.get_selected()]?.tab?.id, 13);
 });
@@ -887,17 +884,7 @@ test("the selection acts and clears on a tab list only: another list hides it", 
   assert.equal(session.run("mode.escape", undefined).kind, "render");
   assert.deepEqual(selected_tabs(session), [11]);
   session.edit("tab ");
-  assert.equal(act(session, "close").kind, "tab_rows_action");
-});
-
-test("unload leaves the active tab out of the loaded count, so it can still load the others", async () => {
-  const tabs: TabItem[] = [{ ...TABS[0]!, active: true }, { ...TABS[1]!, discarded: true }, { ...TABS[2]!, discarded: true }, TABS[3]!];
-  const { session } = await listed(tabs);
-  session.run("cmdline.next_completion", undefined);
-  select_key(session);
-  select_key(session);
-  select_key(session);
-  assert.deepEqual(unload_key(session), { kind: "tab_rows_action", action: "load", tab_ids: [11, 12, 13] });
+  assert.equal(act(session, "close").kind, "run_tab_act");
 });
 
 test("a close of other tabs leaves no target behind for a later close of the highlighted tab", async () => {
@@ -915,7 +902,7 @@ test("a close of other tabs leaves no target behind for a later close of the hig
   assert.equal(session.get_selected(), -1);
 });
 
-const reopen_key = (session: Session) => act(session, "reopen");
+const reopen_key = (session: Session) => session.run("tab.act", { action: "reopen" }, { param: "container" });
 const enter = (session: Session) => session.run("cmdline.submit", undefined);
 
 test("the container key opens a container prompt over the tab list, and Enter on a previewed container reopens the selected tabs in it", async () => {
@@ -930,17 +917,34 @@ test("the container key opens a container prompt over the tab list, and Enter on
   session.edit("shop");
   assert.deepEqual(names(session), ["Shopping"]);
   session.run("cmdline.next_completion", undefined);
-  assert.deepEqual(enter(session), { kind: "tab_rows_action", action: "reopen", tab_ids: [11, 12], cookie_store_id: "firefox-container-2" });
+  assert.deepEqual(enter(session), ran("reopen", [11, 12], { action: "reopen", container: "Shopping" }));
   assert.equal(session.get_prompt(), undefined);
 });
 
-test("the container prompt sends the store id of the row, so two containers with one name stay apart", async () => {
+test("two containers with one name give the first, and the line says so, whether the name is typed or a row is picked", async () => {
+  const typed = await listed();
+  typed.session.run("cmdline.next_completion", undefined);
+  reopen_key(typed.session);
+  typed.session.edit("Work");
+  assert.deepEqual(enter(typed.session), ran("reopen", [11], { container: "Work" }));
+  assert.equal(typed.session.get_message(), "several containers are named Work, used the first");
+  const picked = await listed();
+  picked.session.run("cmdline.next_completion", undefined);
+  reopen_key(picked.session);
+  picked.session.edit("work");
+  assert.equal(picked.session.get_rows().length, 2);
+  picked.session.pick(1);
+  assert.deepEqual(enter(picked.session), ran("reopen", [11], { container: "Work" }));
+  assert.equal(picked.session.get_message(), "several containers are named Work, used the first");
+});
+
+test("a container with a name of its own gives no note", async () => {
   const { session } = await listed();
   session.run("cmdline.next_completion", undefined);
   reopen_key(session);
-  session.edit("work");
-  session.run("cmdline.prev_completion", undefined);
-  assert.deepEqual(enter(session), { kind: "tab_rows_action", action: "reopen", tab_ids: [11], cookie_store_id: "firefox-container-3" });
+  session.edit("Shopping");
+  assert.deepEqual(enter(session), ran("reopen", [11], { container: "Shopping" }));
+  assert.equal(session.get_message(), undefined);
 });
 
 test("with nothing selected the prompt reopens the tab that was highlighted, and a typed exact name picks the container", async () => {
@@ -949,17 +953,16 @@ test("with nothing selected the prompt reopens the tab that was highlighted, and
   session.run("cmdline.next_completion", undefined);
   reopen_key(session);
   session.edit("default");
-  assert.deepEqual(enter(session), { kind: "tab_rows_action", action: "reopen", tab_ids: [12], cookie_store_id: "firefox-default" });
+  assert.deepEqual(enter(session), ran("reopen", [12], { container: "default" }));
 });
 
-test("Enter in the prompt with no container chosen keeps the prompt and says so", async () => {
+test("Enter on a name that no container has still runs, and the command refuses it with a note on the line", async () => {
   const { session } = await listed();
   session.run("cmdline.next_completion", undefined);
   reopen_key(session);
   session.edit("zzz");
-  assert.deepEqual(enter(session), { kind: "render" });
-  assert.equal(session.get_message(), "pick a container");
-  assert.equal(session.get_prompt(), "container: ");
+  assert.deepEqual(enter(session), ran("reopen", [11], { container: "zzz" }));
+  assert.equal(session.get_prompt(), undefined);
 });
 
 test("escape in the prompt returns to the tab list with the selection, the filter and the highlight kept, and the C1 escape order holds after it", async () => {
@@ -986,7 +989,7 @@ test("escape in the prompt returns to the tab list with the selection, the filte
   assert.equal(session.run("mode.escape", undefined).kind, "close");
 });
 
-test("the ids are read when Enter is pressed: a tab that closed during the prompt drops out, and a closed highlighted tab ends the reopen", async () => {
+test("the ids are fixed when the key is pressed: a tab that closed during the prompt stays in the run, and the background skips it", async () => {
   const selected_case = await listed();
   selected_case.session.run("cmdline.next_completion", undefined);
   select_key(selected_case.session);
@@ -994,15 +997,14 @@ test("the ids are read when Enter is pressed: a tab that closed during the promp
   reopen_key(selected_case.session);
   selected_case.change_tabs([TABS[1]!, TABS[2]!, TABS[3]!]);
   selected_case.session.run("cmdline.next_completion", undefined);
-  assert.deepEqual(enter(selected_case.session), { kind: "tab_rows_action", action: "reopen", tab_ids: [12], cookie_store_id: "firefox-default" });
+  assert.deepEqual(enter(selected_case.session), ran("reopen", [11, 12], { container: "default" }));
 
   const single = await listed();
   single.session.run("cmdline.next_completion", undefined);
   reopen_key(single.session);
   single.change_tabs([TABS[1]!, TABS[2]!, TABS[3]!]);
   single.session.run("cmdline.next_completion", undefined);
-  assert.deepEqual(enter(single.session), { kind: "render" });
-  assert.equal(single.session.get_message(), "no tab to reopen");
+  assert.deepEqual(enter(single.session), ran("reopen", [11], { container: "default" }));
   assert.equal(single.session.get_prompt(), undefined);
 });
 
@@ -1029,43 +1031,6 @@ test("while the container prompt is open the tab keys do nothing to tabs", async
   assert.deepEqual(selected_tabs(session), [11]);
 });
 
-test("a click on a container row keeps that row's store id when two containers share a name", async () => {
-  const { session } = await listed();
-  session.run("cmdline.next_completion", undefined);
-  reopen_key(session);
-  session.edit("work");
-  assert.equal(session.get_rows().length, 2);
-  session.pick(1);
-  assert.deepEqual(enter(session), { kind: "tab_rows_action", action: "reopen", tab_ids: [11], cookie_store_id: "firefox-container-3" });
-  reopen_key(session);
-  session.edit("work");
-  session.pick(0);
-  assert.deepEqual(enter(session), { kind: "tab_rows_action", action: "reopen", tab_ids: [11], cookie_store_id: "firefox-container-1" });
-});
-
-test("a typed name that two containers share is refused until a row is chosen", async () => {
-  const { session } = await listed();
-  session.run("cmdline.next_completion", undefined);
-  reopen_key(session);
-  session.edit("Work");
-  assert.deepEqual(enter(session), { kind: "render" });
-  assert.equal(session.get_message(), "several containers have that name, pick a row");
-  assert.equal(session.get_prompt(), "container: ");
-});
-
-test("when every selected tab closes during the prompt, Enter reopens nothing, not the highlighted tab", async () => {
-  const { session, change_tabs } = await listed();
-  session.run("cmdline.next_completion", undefined);
-  select_key(session);
-  session.run("cmdline.prev_completion", undefined);
-  assert.deepEqual(selected_tabs(session), [11]);
-  reopen_key(session);
-  change_tabs([TABS[1]!, TABS[2]!, TABS[3]!]);
-  session.edit("default");
-  assert.deepEqual(enter(session), { kind: "render" });
-  assert.equal(session.get_message(), "no tab to reopen");
-});
-
 test("Up and Down in the container prompt with no matching container leave the typed text alone", async () => {
   const { session } = await listed(TABS, undefined, ["open a", "tab 2"]);
   session.run("cmdline.next_completion", undefined);
@@ -1076,8 +1041,6 @@ test("Up and Down in the container prompt with no matching container leave the t
   assert.equal(session.get_text(), "zzz");
   session.run("cmdline.history", { direction: "next" });
   assert.equal(session.get_text(), "zzz");
-  assert.deepEqual(enter(session), { kind: "render" });
-  assert.equal(session.get_message(), "pick a container");
 });
 
 const VISITS: HistoryItems = { rows: Array.from({ length: 30 }, (_, index) => ({ title: `Visit ${index}`, url: `https://v${index}.test/` })), max: 5 };
@@ -1438,7 +1401,7 @@ test("a single tab match starts list mode too, and a plain Tab still takes it in
   enter_list(one.session);
   assert.equal(one.session.in_list_mode(), true);
   assert.equal(one.session.get_selected(), 0);
-  assert.deepEqual(act(one.session, "close"), { kind: "tab_rows_action", action: "close", tab_ids: [11] });
+  assert.deepEqual(act(one.session, "close"), ran("close", [11]));
   const plain = await listed([TABS[0]!]);
   plain.session.run("cmdline.next_completion", undefined);
   assert.equal(plain.session.in_list_mode(), false);
@@ -1501,8 +1464,8 @@ test("x acts in list mode on the selected tabs, and c opens the container prompt
   enter_list(session);
   session.run("list.move", { to: "next" });
   select_key(session);
-  assert.deepEqual(act(session, "close"), { kind: "tab_rows_action", action: "close", tab_ids: [12] });
-  act(session, "reopen");
+  assert.deepEqual(act(session, "close"), ran("close", [12]));
+  reopen_key(session);
   assert.equal(session.get_mode(), "cmdline", "the container prompt types its own text");
   assert.equal(session.get_prompt(), "container: ");
   session.edit("Pers");

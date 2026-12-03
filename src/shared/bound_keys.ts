@@ -138,7 +138,7 @@ export const BINDINGS = {
   tab_alternate: { mode: "normal", id: "tab.alternate", args: {}, prefer: "gl" },
   tab_next: { mode: "normal", id: "tab.next", args: {}, prefer: "J" },
   tab_previous: { mode: "normal", id: "tab.prev", args: {}, prefer: "K" },
-  list_close: { mode: "list_tab", id: "list.act", args: { action: "close" } },
+  list_close: { mode: "list_tab", id: "tab.act", args: { action: "close" } },
   media_enter: { mode: "normal", id: "media.act", args: { action: "enter" } },
   media_play: { mode: "media", id: "media.act", args: { action: "play_pause" }, prefer: "<Space>" },
   media_forward: { mode: "media", id: "media.act", args: { action: "seek", value: "up" } },

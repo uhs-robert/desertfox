@@ -1565,7 +1565,6 @@ export const LOCKED_PAGE_ROUTES = {
   close_panel_cmdline: "refused",
   record_cmdline: "refused",
   complete_items: "refused",
-  tab_rows_action: "refused",
   open_help: "background",
   record_step: "background",
   read_keymap: "snapshot",

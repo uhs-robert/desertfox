@@ -4,16 +4,10 @@
 
 import type { SearchEngine } from "../shared/config.ts";
 import type { PageInfo } from "../shared/engines/index.ts";
-import type { BookmarkRows, ClosedTabRow, CompleteItemsAnswer, EngineItem, FolderItem, HeadingItem, RegisterItem, SessionItem, TabContainer, TabRowsAction, TabRowsActionAnswer, WindowItem } from "../shared/messages/content.ts";
+import type { BookmarkRows, ClosedTabRow, CompleteItemsAnswer, EngineItem, FolderItem, HeadingItem, RegisterItem, SessionItem, TabContainer, WindowItem } from "../shared/messages/content.ts";
 import { PANEL_FRAME_ID } from "./cmdline_panel.ts";
 import { available_engine_names } from "./availability.ts";
 import { FOLDER_PATH_SEPARATOR } from "../shared/folder_pick.ts";
-import { DEFAULT_COOKIE_STORE_ID } from "../shared/container_store.ts";
-import type { BeforeClose } from "./last_tab.ts";
-import { close_tabs, reopen_tabs_in_container, set_muted, set_pinned } from "./tab_actions.ts";
-import type { TabActionDeps } from "./tab_actions.ts";
-import { describe_result, set_unloaded } from "./tab_discard.ts";
-import type { DiscardDeps } from "./tab_discard.ts";
 import { history_row } from "./history_cache.ts";
 import { with_usage, usage_by_url, history_items } from "./completion_rank.ts";
 import { bookmark_items, closed_tab_rows, flatten_bookmarks, is_bookmark_node, listed_tabs, one_line } from "../shared/completion/tab_rows.ts";
@@ -182,16 +176,7 @@ export type CompleteItemsDeps = typeof browser_complete_items_deps & {
   quickmark_table: (is_private: boolean) => Promise<Record<string, string>>;
   open_settings: () => Promise<OpenSettings>;
   history_list_max: () => Promise<number>;
-  read_tab: (tab_id: number) => Promise<TabLike | undefined>;
-  discard: DiscardDeps;
-  tab_actions: Pick<TabActionDeps, "set_muted" | "set_pinned" | "remove" | "open_tab" | "join_group">;
-  before_close: BeforeClose;
 };
-
-const TAB_ROWS_ACTIONS: readonly string[] = ["close", "unload", "load", "mute", "unmute", "pin", "unpin", "reopen"] satisfies TabRowsAction[];
-const is_tab_rows_action = (action: unknown): action is TabRowsAction => typeof action === "string" && TAB_ROWS_ACTIONS.includes(action);
-// A bound on one message, far above any real tab count.
-const MAX_ACTION_TABS = 5000;
 
 export type Asker = LineScope & { tab_id: number; frame_id: number };
 
@@ -237,58 +222,8 @@ export function create_complete_items(deps: CompleteItemsDeps) {
     return (await deps.bookmark_view(asker.incognito)).rows;
   };
 
-  // Each window closes on its own, so one whose workspace does not switch keeps its tabs and the rest close.
-  const close_by_window = async (found: readonly { id: number; tab: TabLike | undefined }[]): Promise<TabRowsActionAnswer> => {
-    const by_window = new Map<number, number[]>();
-    for (const { id, tab } of found) if (tab?.windowId !== undefined) by_window.set(tab.windowId, [...(by_window.get(tab.windowId) ?? []), id]);
-    const close_in = async (window_id: number, ids: number[]): Promise<boolean> => {
-      await deps.before_close(window_id, ids, (_outcome, fresh_ids) => close_tabs(deps.tab_actions, fresh_ids));
-      return true;
-    };
-    const closes = await Promise.all([...by_window].map(([window_id, ids]) => close_in(window_id, ids).catch(warn_and_go("complete_items.close", false))));
-    const failed = closes.filter((closed) => !closed).length;
-    return failed === 0 ? {} : { refusal: `Tabs of ${failed} ${failed === 1 ? "window" : "windows"} stayed open, showing another workspace failed` };
-  };
-
   return {
     rank_inputs,
-    // Runs a row key on the tab ids the page captured at the key press. Undefined for a sender that is not an opener, for a bad argument and when
-    // any id names a tab of the other privacy: nothing runs then. An id with no tab is skipped, also one that closes while the action runs.
-    // `reopen` also needs `cookie_store_id`, a container the browser lists or the default store. A private line, a tab id of the other privacy and an unknown store give nothing.
-    // It leaves out the line's own tab, because closing it ends the line, and tabs already in the container. The answer names what moved and what was skipped when some tabs stayed.
-    tab_rows_action: async (action: unknown, tab_ids: unknown, asker: Asker | undefined, cookie_store_id?: unknown): Promise<TabRowsActionAnswer | undefined> => {
-      if (!is_tab_rows_action(action) || !Array.isArray(tab_ids) || tab_ids.length > MAX_ACTION_TABS || !tab_ids.every(Number.isInteger) || !asker || !(await deps.is_opener(asker.tab_id, asker.frame_id))) return undefined;
-      const unique_ids = [...new Set(tab_ids as number[])];
-      const found = await Promise.all(unique_ids.map(async (id) => ({ id, tab: await deps.read_tab(id) })));
-      // The reads take time: the line may have lost its ticket meanwhile.
-      if (found.some(({ tab }) => tab && tab.incognito !== asker.incognito) || !(await deps.is_opener(asker.tab_id, asker.frame_id))) return undefined;
-      const ids = found.filter(({ tab }) => tab).map(({ id }) => id);
-      if (action === "reopen") {
-        if (asker.incognito || typeof cookie_store_id !== "string" || !(cookie_store_id === DEFAULT_COOKIE_STORE_ID || (await deps.containers()).has(cookie_store_id))) return undefined;
-        if (!(await deps.is_opener(asker.tab_id, asker.frame_id))) return undefined;
-        const movable = found.flatMap(({ id, tab }) =>
-          tab && id !== asker.tab_id && tab.windowId !== undefined ? [{ id, window_id: tab.windowId, index: tab.index, pinned: tab.pinned === true, url: tab.url, cookie_store_id: tab.cookieStoreId, group_id: tab.groupId ?? -1 }] : [],
-        );
-        const { reopened, group_lost } = await reopen_tabs_in_container(deps.tab_actions, movable, cookie_store_id);
-        const left_out = ids.includes(asker.tab_id) ? 1 : 0;
-        const already_there = movable.filter((tab) => tab.cookie_store_id === cookie_store_id).length;
-        const failed = ids.length - reopened.length - left_out - already_there;
-        const skipped = [already_there > 0 ? `${already_there} already there` : "", left_out > 0 ? "line tab left out" : "", failed > 0 ? `${failed} failed` : "", group_lost.length > 0 ? `${group_lost.length} lost their group` : ""].filter(Boolean);
-        return skipped.length === 0 ? {} : { refusal: [`reopened ${reopened.length}`, ...skipped].join(", ") };
-      }
-      try {
-        if (action === "close") return await close_by_window(found);
-        if (action === "mute" || action === "unmute") await set_muted(deps.tab_actions, ids, action === "mute");
-        else if (action === "pin" || action === "unpin") await set_pinned(deps.tab_actions, ids, action === "pin");
-        else {
-          const result = await set_unloaded(deps.discard, ids, action === "unload");
-          return result.skipped.length > 0 ? { refusal: describe_result(action === "unload" ? "unloaded" : "loaded", result) } : {};
-        }
-      } catch {
-        return { refusal: "a tab changed before the action ran" };
-      }
-      return {};
-    },
     // Undefined for a sender that is not a tab, for a tab that opened no line and for a tab that closed or navigated
     // while the lookup ran. A failed browser call gives an empty list.
     answer: async (kind: unknown, asker: Asker | undefined): Promise<CompleteItemsAnswer | undefined> => {

@@ -85,31 +85,6 @@ define("cmdline.help", {
   bundle: "cmdline",
 });
 
-define("list.act", {
-  completion: "hidden",
-  label: "Act on rows",
-  intent: "Act on the selected tabs. With none selected, act on the highlighted row.",
-  params: [
-    {
-      name: "action",
-      type: "enum",
-      values: ["unload", "close", "mute", "pin", "reopen"],
-      description: {
-        unload: "Unload the loaded tabs, or load all when none is loaded.",
-        close: "Close the tabs and move the highlight to the next row.",
-        mute: "Mute all when any is not muted, else unmute all.",
-        pin: "Pin all when any is not pinned, else unpin all.",
-        reopen: "Ask for a container, then reopen the tabs in it.",
-      },
-    },
-  ],
-  bridge: false,
-  runs_in: "content",
-  repeatable: false,
-  modes: ["list_tab"],
-  bundle: "cmdline",
-});
-
 define("list.select", {
   completion: "hidden",
   label: "Select tabs",

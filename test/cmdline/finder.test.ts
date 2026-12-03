@@ -187,8 +187,8 @@ test("row keys act on the highlighted tab row", async () => {
   const { session, type } = make();
   await type("alpha");
   assert.equal(session.get_rows()[0]?.tab?.id, 2);
-  const effect = session.run("list.act", { action: "close" });
-  assert.deepEqual(effect, { kind: "tab_rows_action", action: "close", tab_ids: [2] });
+  const effect = session.run("tab.act", { action: "close", force: false });
+  assert.deepEqual(effect, { kind: "run_tab_act", invocation: { id: "tab.act", args: { action: "close", force: false, tabs: "2" } } });
 });
 
 test("an engine keyword with a space and more text puts that engine's row before the default row", () => {
