@@ -139,6 +139,7 @@ test("a tab verb of list mode keeps the panel's record, so the next verb still c
     const request = await run(panel_page, { skip_repeat: true });
     assert.equal(request["from_open_line"], true, `verb ${verb + 1}`);
     assert.equal(request["from_panel"], true, `verb ${verb + 1}`);
+    assert.equal("frame_id" in request, false, "the panel's run keeps its own frame, not the tab's top frame");
   }
   await run(panel_page);
   assert.equal(await panel.asker_of(panel_page), undefined);
