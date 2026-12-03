@@ -202,6 +202,13 @@ export async function run_cases({ config_copy, load_config_dir, config_dir, take
       // The Warnings row is absent while the page has no warnings, and Reload config is a button.
       expect((await popup_eval(`[...document.querySelectorAll(".desertfox-popup-row")].some((button) => button.textContent.startsWith("Warnings"))`)) === false, "the Warnings row shows with no warnings");
       expect((await popup_eval(`document.querySelector(".desertfox-popup-action")?.textContent`)) === "Reload config", "Reload config is a button");
+      // The Reticle look: the card draws its corner brackets, the wordmark and the state line use the label font, corners are square, and the bundled font has loaded.
+      const look = await popup_eval(`(async () => {
+        await document.fonts.load('14px "Share Tech Mono"');
+        const style = (selector, pseudo) => getComputedStyle(document.querySelector(selector), pseudo);
+        return { brackets: style(".desertfox-popup-card", "::after").content, label_font: style(".desertfox-popup-wordmark").fontFamily, corner: style(".desertfox-popup-segments").borderTopLeftRadius, body_font: style(".desertfox-popup").fontFamily, loaded: document.fonts.check('14px "Share Tech Mono"') };
+      })()`);
+      expect(look.brackets === '""' && look.label_font.includes("Share Tech Mono") && look.corner === "0px" && look.body_font.startsWith('Jura') && look.loaded, `the popup look was ${JSON.stringify(look)}`);
       await shoot("off");
       await ask({ type: "toolbar_set_disabled", disabled: false });
       await wait_state(false, "DesertFox to be on");
