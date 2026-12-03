@@ -5,7 +5,7 @@ import type { Ask, PageRequests } from "../shared/messages/map.ts";
 import type { SettingTag } from "../shared/setting_list.ts";
 import { BROWSER_MODULE_PROTOCOL_VERSION } from "../shared/browser_module_protocol.ts";
 import type { ModuleStatus } from "../shared/browser_module_protocol.ts";
-import { NEEDED_MODULE_LEVEL } from "../shared/browser_module_levels.ts";
+import { MODULE_LEVEL, NEEDED_MODULE_LEVEL } from "../shared/browser_module_levels.ts";
 import { SETTING_DOCS, SETTING_HELP } from "../shared/settings_docs.ts";
 import { FILE_WRITTEN_SETTINGS, is_setting_name, SETTING_SPECS } from "../shared/settings_schema.ts";
 
@@ -29,7 +29,12 @@ export function group_of(name: string): string {
 // `statusbar` is in `off` whenever the bar is turned off, so it is no fault to report.
 function matched_module_text(level: number, parts_off: string[]): string {
   const parts = parts_off.join(", ");
-  if (level >= NEEDED_MODULE_LEVEL) return parts_off.length === 0 ? `The module (level ${level}) is connected.` : `The module (level ${level}) is connected. These parts do not run: ${parts}. Restart Firefox. If they stay off, run :browser_module.update and restart again.`;
+  if (level >= NEEDED_MODULE_LEVEL) {
+    if (parts_off.length === 0) return `The module (level ${level}) is connected.`;
+    // The update page refuses a module newer than this build, so the fix there is a newer DesertFox.
+    const fix = level > MODULE_LEVEL ? "update DesertFox" : "run :browser_module.update";
+    return `The module (level ${level}) is connected. These parts do not run: ${parts}. Restart Firefox. If they stay off, ${fix} and restart again.`;
+  }
   const level_line = level === 0 ? "The module is connected, but it states no level, so most of its features stay off. Run :browser_module.update, then restart Firefox." : `The module (level ${level}) is connected, but DesertFox needs level ${NEEDED_MODULE_LEVEL} for some features. Run :browser_module.update, then restart Firefox.`;
   return parts_off.length === 0 ? level_line : `${level_line} These parts do not run: ${parts}.`;
 }
