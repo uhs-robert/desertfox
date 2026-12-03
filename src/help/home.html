@@ -300,9 +300,9 @@
   :is(.desertfox-help-inline-code, .desertfox-help-badge, .desertfox-help-mode) { font-family: var(--reticle-font-label); }
   .desertfox-help-mode { border-color: var(--reticle-hairline); }
   .desertfox-help-params th { border-bottom: 1px solid var(--reticle-hairline); font-family: var(--reticle-font-label); font-weight: 400; letter-spacing: 0.08em; }
-  .desertfox-help-page :is(button, input:not([type="checkbox"], [type="radio"]), select, textarea, .desertfox-settings-input) { border-color: var(--reticle-hairline); border-radius: 0; background: transparent; }
-  .desertfox-help-page :is(input:not([type="checkbox"], [type="radio"]), select, textarea, .desertfox-settings-input) { background: var(--desertfox-bg-core); }
-  .desertfox-help-page :is(button, .desertfox-help-advanced-toggle, .desertfox-help-code-copy) { font-family: var(--reticle-font-label); font-weight: 400; }
+  :where(.desertfox-help-page :is(button, input:not([type="checkbox"], [type="radio"]), select, textarea, .desertfox-settings-input)) { border-color: var(--reticle-hairline); border-radius: 0; background: transparent; }
+  :where(.desertfox-help-page :is(input:not([type="checkbox"], [type="radio"]), select, textarea, .desertfox-settings-input)) { background: var(--desertfox-bg-core); }
+  :where(.desertfox-help-page :is(button, .desertfox-help-advanced-toggle, .desertfox-help-code-copy)) { font-family: var(--reticle-font-label); font-weight: 400; }
   .desertfox-help-page button:hover:not(:disabled) { border-color: var(--reticle-hairline-bright); background: color-mix(in srgb, var(--reticle-accent) 12%, transparent); color: var(--desertfox-fg-core); }
   .desertfox-help-page :is(input, select, textarea, button):focus-visible { outline: 1px solid var(--reticle-accent); outline-offset: 2px; }
 </style>
