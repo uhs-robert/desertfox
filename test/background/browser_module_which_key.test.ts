@@ -776,6 +776,27 @@ test("over the byte cap the lists past the eighth go before any prefix panel, an
   assert.ok(saw_lists_go && saw_panels_go, "the keymaps did not reach the cap");
 });
 
+test("over the byte cap the popup's set and list go before any panel, panel set or other list", (t) => {
+  t.mock.method(console, "warn", () => undefined);
+  const grown = (groups: number): CompiledKeymap => {
+    const leaf = { ...DEFAULT_KEYMAP_COMPILED.modes.normal!.children["J"]!, label: "x".repeat(60) };
+    const children = Object.fromEntries(Array.from({ length: groups }, (_, index) => [`x${index}`, { kind: "branch" as const, children: Object.fromEntries(Array.from({ length: 5 }, (_, row) => [`k${row}`, leaf])) }]));
+    const normal = { ...DEFAULT_KEYMAP_COMPILED.modes.normal!, children: { ...DEFAULT_KEYMAP_COMPILED.modes.normal!.children, "<F20>": { kind: "branch" as const, children } } };
+    return { ...DEFAULT_KEYMAP_COMPILED, modes: { ...DEFAULT_KEYMAP_COMPILED.modes, normal } } as CompiledKeymap;
+  };
+  const default_table = full_table();
+  const other_lists = WHICH_KEY_LIST_MODES.filter((name) => name !== "addon_popup");
+  let saw_popup_go = false;
+  for (let groups = 1; groups <= 100; groups++) {
+    const table = full_table(grown(groups));
+    const popup_kept = table.modes?.addon_popup !== undefined || table.keymap_modes?.addon_popup !== undefined;
+    const lost_other = Object.keys(table.panels).length < Object.keys(default_table.panels).length + 1 + groups || !other_lists.every((name) => table.keymap_modes?.[name] !== undefined) || table.modes?.surface === undefined || table.modes?.sidebar === undefined;
+    if (!popup_kept) saw_popup_go = true;
+    assert.ok(!(popup_kept && lost_other), `${groups} groups lost a panel, a panel set or a list while the popup's stayed`);
+  }
+  assert.ok(saw_popup_go, "the keymaps did not reach the cap");
+});
+
 test("with no panel left to drop, the lists go one by one and the root list stays", (t) => {
   const warn = t.mock.method(console, "warn", () => undefined);
   // Wide labels: a list of 80 rows comes to about 17 KB, and the byte cap holds three and a half of them.

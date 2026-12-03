@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { evaluate_in_background, evaluate_in_browsing_context, install_temporary_addon } from "./rdp.mjs";
 import { module_steps, NO_EFFECT_MS, panel_steps } from "./browser_module_steps.mjs";
 
-export const areas = ["hints", "caret", "find", "bundles", "ui", "module", "cmdline", "tabs"];
+export const areas = ["hints", "caret", "find", "bundles", "ui", "module", "cmdline", "tabs", "scroll"];
 
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 // The popup's <browser>, once its panel is open.
@@ -107,7 +107,7 @@ export async function run_cases(context) {
     await poll_until("the popup's row to be live", async () => (await live_surfaces()) >= 1, { timeout_ms: 5000 });
     await wait_takes_keys();
   }
-  // Firefox loses a key that arrives soon after a popup's content loads, also with the module off (3-flake-probe.md). This presses F4, a key that does nothing in a popup, until the popup's window hears it, as `wait_takes_keys` does for a tab.
+  // Firefox can drop a key that arrives right after a popup loads, with the module off too. This presses F4, a key that does nothing in a popup, until the popup's window hears it, as `wait_takes_keys` does for a tab.
   async function wait_takes_keys() {
     await in_popup(`(win) => { win.__heard = false; win.addEventListener("keydown", (event) => event.key === "F4" && (win.__heard = true), true); return true; }`);
     const until = Date.now() + 5000;

@@ -646,6 +646,16 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
       left_out.push(`the ${name} list`);
     }
   };
+  // The popup's set and list go before anything else. A module of level 2 never attaches a popup, so its table must not lose a panel set or list to them.
+  if (is_over() && modes.addon_popup) {
+    delete modes.addon_popup;
+    left_out.push("the popup keys");
+  }
+  if (is_over() && keymap_modes.addon_popup) {
+    delete keymap_modes.addon_popup;
+    list_modes.splice(list_modes.indexOf("addon_popup"), 1);
+    left_out.push("the addon_popup list");
+  }
   drop_lists_past(LEGACY_MAX_WHICH_KEY_KEYMAP_MODES);
   while (Object.keys(panels).length > 0 && is_over()) left_out.push(...drop_deepest_panels(panels, Object.keys(panels).length - 1));
   drop_lists_past(0);
