@@ -106,6 +106,15 @@
 :root[data-look="reticle"] .desertfox-help-page button:hover:not(:disabled) { border-color: var(--reticle-hairline-bright); background: color-mix(in srgb, var(--reticle-accent) 12%, transparent); color: var(--desertfox-fg-core); }
 :root[data-look="reticle"] .desertfox-help-page :is(input, select, textarea, button):focus-visible { outline: 1px solid var(--reticle-accent); outline-offset: 2px; }
 
+/* The narrow drawer: it opens slower than Classic's 150ms and its edge glows once, then settles to the hairline. Closing keeps Classic's timing, which also holds visibility until the slide ends. Reduced motion keeps Classic's rule, which has no transition. */
+@media (max-width: 40rem) {
+  :root[data-look="reticle"] .desertfox-help-sidebar { box-shadow: none; }
+}
+@media (max-width: 40rem) and (prefers-reduced-motion: no-preference) {
+  :root[data-look="reticle"] .desertfox-help-drawer-open .desertfox-help-sidebar { transition: transform 260ms cubic-bezier(0.2, 0.7, 0.2, 1); }
+  :root[data-look="reticle"] .desertfox-help-sidebar[data-opening] { animation: reticle-edge-glow 460ms ease-out; }
+}
+
 /* New tab page */
 :root[data-look="reticle"] .desertfox-newtab { font-weight: 500; }
 :root[data-look="reticle"] .desertfox-newtab :is(.date, .lists h4, .tile-site, .weather-label, .weather-ask, .weather-more, .ip-info, .command-hint, .digital-clock .meridiem) { font-family: var(--reticle-font-label); font-weight: 400; letter-spacing: 0.04em; }
