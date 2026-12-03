@@ -14,6 +14,8 @@ import { about_pattern_of } from "./match_pattern.ts";
 import { MARK_ADD_KEY, MARK_JUMP_KEY } from "./mark_names.ts";
 import { clock } from "./media.ts";
 import { GRAB_STEPS_PX } from "./grab_steps.ts";
+import { UI_STYLE_NAMES } from "./ui_style_names.ts";
+import type { UiStyleName } from "./ui_style_names.ts";
 import { is_window_chord } from "./keys/window_chord.ts";
 
 // The major version. It moves only for a breaking change, and a different value means the module claims nothing. Anything added later is an optional field that validators ignore when they do not know it.
@@ -27,6 +29,8 @@ export const MAX_KEY_ROWS = 32;
 export const MAX_TAB_RANGE_ROWS = 64;
 // The module level (src/shared/browser_module_levels.ts) whose modules read MAX_TAB_RANGE_ROWS rows. Raise it with MODULE_LEVELS only if another branch took level 3 first.
 export const TAB_RANGE_ROWS_LEVEL = 3;
+// The module level whose which-key panel reads its look from the packaged `ui_styles/<name>/panels.css`. The extension sends the state's `ui_style` only to a module of this level or more, and the settings page tells the user to rerun the install script below it.
+export const UI_STYLE_MODULE_LEVEL = 5;
 export const MAX_STATE_TABS = 1024;
 export const MAX_KEY_CHARS = 24;
 export const MAX_HELLO_BYTES = 1024;
@@ -484,7 +488,7 @@ export type BarConfig = { left: BarWidget[]; right: BarWidget[]; border: (typeof
 // `which_key` holds the which-key panels of the tree, drawn by the module where no DesertFox page code runs.
 // `hint_reload` says the extension takes a second read of a hint session's targets. Without it the module never reads a session again.
 // `hint_mode_keys` says the extension runs a module session's keys through the hint mode picker (`/`, Tab, Shift-Tab, Enter), and holds the rows of HintModeKeyRow. An older module ignores it, and a module that finds none keeps to labels.
-export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: Record<string, TabState>; bar_theme?: BarTheme; bar?: BarConfig; blur_on_load?: boolean; tree?: ScopeTree; address_trees?: AddressTree[]; sidebar_keys?: SidebarKeyRow[]; chrome_hint_keys?: string[][]; page_hints?: true; hint_reload?: true; which_key?: WhichKeyTable; normal_once_keys?: string[]; focus_keys?: string[]; pane_groups?: string[]; sidebar_groups?: string[]; insert_keys?: InsertKeyRow[]; hint_mode_keys?: HintModeKeyRow[]; tab_range_keys?: TabRangeKeyRow[]; caret_keys?: CaretKeys; media_keys?: MediaKeys; grab_step_px?: number; grab_keys?: GrabKeyRow[]; item_keys?: ItemKeys; keymap_modes?: KeymapModes; replay?: ReplayField; window_keys?: WindowKeyRow[]; surfaces?: Record<string, SurfaceState> };
+export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: Record<string, TabState>; bar_theme?: BarTheme; ui_style?: UiStyleName; bar?: BarConfig; blur_on_load?: boolean; tree?: ScopeTree; address_trees?: AddressTree[]; sidebar_keys?: SidebarKeyRow[]; chrome_hint_keys?: string[][]; page_hints?: true; hint_reload?: true; which_key?: WhichKeyTable; normal_once_keys?: string[]; focus_keys?: string[]; pane_groups?: string[]; sidebar_groups?: string[]; insert_keys?: InsertKeyRow[]; hint_mode_keys?: HintModeKeyRow[]; tab_range_keys?: TabRangeKeyRow[]; caret_keys?: CaretKeys; media_keys?: MediaKeys; grab_step_px?: number; grab_keys?: GrabKeyRow[]; item_keys?: ItemKeys; keymap_modes?: KeymapModes; replay?: ReplayField; window_keys?: WindowKeyRow[]; surfaces?: Record<string, SurfaceState> };
 // `surfaces`: the entries of SurfaceState. An older module ignores the field, so a panel then shows no mode and no list of keys.
 // `window_keys`: the chords the module takes in the whole browser window, ahead of every other key, from the keymap's `window` table. An older module ignores the field, so its chords keep what they ran before, and the hello's `p` says which module takes them.
 // `replay`: the tabs a running macro replay reached, for a module with the `macro_replay_stop` feature. There the module holds the keys the tree binds and sends Escape as `macro.replay_stop`, as a page holds them (`replay_hold`). `finished` says the replay ran every step, so the held keys run. The field gone, or there without the tab, drops them. An older module ignores the field.
@@ -841,6 +845,11 @@ function bar_colors_of(value: unknown): BarColors | undefined {
   return Object.fromEntries([...BAR_ROLES, ...BAR_OPTIONAL_ROLES.filter((role) => is_color(value[role]))].map((role) => [role, value[role]])) as BarColors;
 }
 
+// The name of the ui style whose `panels.css` the module reads from the add-on package for its which-key panel. Only a name on the fixed list passes, so the module never builds a path from foreign text. Anything else reads as absent, and the module then draws the Reticle look.
+export function ui_style_of(value: unknown): UiStyleName | undefined {
+  return UI_STYLE_NAMES.find((name) => name === value);
+}
+
 export function bar_theme_of(value: unknown): BarTheme | undefined {
   if (!is_record(value)) return undefined;
   const [dark, light] = [bar_colors_of(value.dark), bar_colors_of(value.light)];
@@ -1183,6 +1192,7 @@ export function validate_module_state(value: unknown): Checked<ModuleState> {
   }
   // The theme is optional and a bad one is left out, as the bar fields are.
   const bar_theme = bar_theme_of(value.bar_theme);
+  const ui_style = ui_style_of(value.ui_style);
   const bar = bar_config_of(value.bar);
   // A tree of the wrong shape fails the state, as a bad key row does: the module must not take keys from half a tree. A leaf or a path it does not run is dropped alone (`kept_tree`).
   const tree = value.tree === undefined ? undefined : validate_scope_tree(value.tree);
@@ -1207,7 +1217,7 @@ export function validate_module_state(value: unknown): Checked<ModuleState> {
   const replay = replay_of(value.replay);
   const window_keys = window_keys_of(value.window_keys);
   const surfaces = surfaces_of(value.surfaces);
-  return { ok: true, value: { v: value.v, enabled: value.enabled, keys, tabs, ...(bar_theme && { bar_theme }), ...(bar && { bar }), ...(value.blur_on_load === undefined ? {} : { blur_on_load: value.blur_on_load }), ...(tree && { tree: tree.value }), ...(address_trees && { address_trees }), ...(sidebar_keys && { sidebar_keys }), ...(chrome_hint_keys && { chrome_hint_keys }), ...(value.page_hints === true && { page_hints: true as const }), ...(value.hint_reload === true && { hint_reload: true as const }), ...(which_key && { which_key }), ...(normal_once_keys && { normal_once_keys }), ...(focus_keys && { focus_keys }), ...(pane_groups && { pane_groups }), ...(sidebar_groups && { sidebar_groups }), ...(insert_keys && { insert_keys }), ...(hint_mode_keys && { hint_mode_keys }), ...(tab_range_keys && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(grab_step_px !== undefined && { grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(replay && { replay }), ...(window_keys && { window_keys }), ...(surfaces && { surfaces }) } };
+  return { ok: true, value: { v: value.v, enabled: value.enabled, keys, tabs, ...(bar_theme && { bar_theme }), ...(ui_style && { ui_style }), ...(bar && { bar }), ...(value.blur_on_load === undefined ? {} : { blur_on_load: value.blur_on_load }), ...(tree && { tree: tree.value }), ...(address_trees && { address_trees }), ...(sidebar_keys && { sidebar_keys }), ...(chrome_hint_keys && { chrome_hint_keys }), ...(value.page_hints === true && { page_hints: true as const }), ...(value.hint_reload === true && { hint_reload: true as const }), ...(which_key && { which_key }), ...(normal_once_keys && { normal_once_keys }), ...(focus_keys && { focus_keys }), ...(pane_groups && { pane_groups }), ...(sidebar_groups && { sidebar_groups }), ...(insert_keys && { insert_keys }), ...(hint_mode_keys && { hint_mode_keys }), ...(tab_range_keys && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(grab_step_px !== undefined && { grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(replay && { replay }), ...(window_keys && { window_keys }), ...(surfaces && { surfaces }) } };
 }
 
 // The panels' entries, or undefined for a field of the wrong shape or past the cap. A bad entry is left out, as a bad bar field is.
@@ -1248,17 +1258,20 @@ export function validate_module_hello(value: unknown): Checked<ModuleHello> {
 
 // What the settings page shows. `waiting`: no valid hello yet.
 // `takes_window_keys` says the module takes the keymap's `window` table, for the lists that show keys, and `moves_in_devtools` that it does so inside DevTools too.
-export type ModuleStatus = { result: "waiting" } | { result: "matched" | "mismatch"; module_version: string; module_v: number; takes_window_keys?: true; moves_in_devtools?: true } | { result: "invalid"; problem: string };
+export type ModuleStatus = { result: "waiting" } | { result: "matched" | "mismatch"; module_version: string; module_v: number; takes_window_keys?: true; moves_in_devtools?: true; style_outdated?: true } | { result: "invalid"; problem: string };
 
 export const takes_window_keys = (status: ModuleStatus | undefined): boolean => status?.result === "matched" && status.takes_window_keys === true;
 export const moves_in_devtools = (status: ModuleStatus | undefined): boolean => status?.result === "matched" && status.moves_in_devtools === true;
+
+// Whether the module draws the which-key look from the packaged ui_styles files. A hello without a level says 0.
+export const module_reads_ui_style = (hello: Pick<ModuleHello, "level"> | undefined): boolean => (hello?.level ?? 0) >= UI_STYLE_MODULE_LEVEL;
 
 export function status_of_hello(hello: unknown): ModuleStatus {
   if (hello === undefined) return { result: "waiting" };
   const checked = validate_module_hello(hello);
   if (!checked.ok) return { result: "invalid", problem: checked.problem };
   const matched = checked.value.v === BROWSER_MODULE_PROTOCOL_VERSION;
-  return { result: matched ? "matched" : "mismatch", module_version: checked.value.module_version, module_v: checked.value.v, ...(matched && module_takes_window_keys(checked.value) && { takes_window_keys: true as const }), ...(matched && module_moves_in_devtools(checked.value) && { moves_in_devtools: true as const }) };
+  return { result: matched ? "matched" : "mismatch", module_version: checked.value.module_version, module_v: checked.value.v, ...(matched && module_takes_window_keys(checked.value) && { takes_window_keys: true as const }), ...(matched && module_moves_in_devtools(checked.value) && { moves_in_devtools: true as const }), ...(matched && !module_reads_ui_style(checked.value) && { style_outdated: true as const }) };
 }
 
 // The two-way messages for later pieces. Either side may start a call. Each side owns one key and is its only writer: chrome writes the from-module list, the extension writes the from-extension list. A list holds at most MAX_MESSAGES messages and `message_list_bytes` of its kinds, newest last, and its writer rewrites it whole. A reader ignores a message it has already seen (by id) and any field it does not know, so a rewrite is safe and an older reader still parses a newer message.

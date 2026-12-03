@@ -13,6 +13,7 @@ import { empty_config } from "../../src/shared/config/config_load.ts";
 import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
+import { UI_STYLE_NAMES } from "../../src/shared/ui_style_names.ts";
 import { plain } from "./chrome_windows.ts";
 import { COMMANDS_FILE, create_firefox, IME_DISABLED, IME_ENABLED, key_event, source_of } from "./fake_firefox.ts";
 import type { FakeEvent } from "./fake_firefox.ts";
@@ -45,6 +46,7 @@ class FakeElement {
   style = {
     cssText: "",
     gridTemplateColumns: "",
+    visibility: "",
     setProperty: (name: string, value: string) => void this.style_values.set(name, value),
     removeProperty: (name: string) => void this.style_values.delete(name),
   };
@@ -95,8 +97,20 @@ class FakeElement {
 
 type Core = { show_root_list(win: unknown): void; hide_root_list(win: unknown): void; module_pending(win: unknown): unknown; shut_down(): void; watch_pending(fn: (win: unknown) => void): () => void; set_pending_keys(win: unknown, source: unknown, keys: unknown, options?: { held?: boolean }): boolean };
 
-function make_chrome_window(firefox: ReturnType<typeof create_firefox>, { fail_progress = false, dark = true } = {}) {
+const BASE_URL = "moz-extension://0123abcd-0000-4000-8000-00000000cafe/";
+// A look file value that no answer ever comes for.
+const HANG = "\0hang";
+const LOOK_FILES: Record<string, string | undefined> = { [`${BASE_URL}ui_styles/reticle/panels.css`]: "/*reticle look*/", [`${BASE_URL}ui_styles/neovim/panels.css`]: "/*neovim look*/" };
+
+function make_chrome_window(firefox: ReturnType<typeof create_firefox>, { fail_progress = false, dark = true, look_files = LOOK_FILES } = {}) {
+  // The addresses the panel asked the package for, and a package that answers from `look_files`.
+  const fetched: string[] = [];
   const window = firefox.make_window();
+  // The look read's deadline (1500 ms) waits for the test to fire it, apart from the window's other timers, and the clock that spaces a retry moves only when the test says so.
+  const deadlines: Array<{ run: () => void; live: boolean }> = [];
+  const plain_set_timeout = window.win.setTimeout;
+  const plain_clear_timeout = window.win.clearTimeout;
+  let clock_ms = 0;
   const root = new FakeElement("html");
   root.setAttribute("windowtype", "navigator:browser");
   const progress_listeners = new Set<{ onLocationChange(progress: unknown, request: unknown, location: unknown, flags: number): void }>();
@@ -104,6 +118,16 @@ function make_chrome_window(firefox: ReturnType<typeof create_firefox>, { fail_p
   Object.assign(window.win, {
     innerHeight: 800,
     TextEncoder,
+    performance: { now: () => clock_ms },
+    setTimeout: (run: () => void, ms: number) => (ms === 1500 ? -deadlines.push({ run, live: true }) : plain_set_timeout(run)),
+    clearTimeout: (handle: number) => (handle < 0 ? void (deadlines[-handle - 1]!.live = false) : plain_clear_timeout(handle)),
+    fetch: async (url: string) => {
+      fetched.push(url);
+      const text = look_files[url];
+      if (text === HANG) return new Promise(() => {});
+      if (text === undefined) throw new Error("no such file");
+      return { ok: true, text: async () => text };
+    },
     matchMedia: () => ({ matches: dark }),
     CSSStyleSheet: class {
       text = "";
@@ -146,13 +170,15 @@ function make_chrome_window(firefox: ReturnType<typeof create_firefox>, { fail_p
     first.browser.innerWindowID++;
     for (const listener of [...progress_listeners]) listener.onLocationChange({ isTopLevel: true }, null, null, flags);
   };
-  return { window, root, first, second, press, type, on_tab, host, shown, load_document, progress_listeners };
+  const fire_look_deadline = () => deadlines.filter((one) => one.live).forEach((one) => ((one.live = false), one.run()));
+  const advance_clock = (ms: number) => void (clock_ms += ms);
+  return { window, root, first, second, press, type, on_tab, host, shown, load_document, progress_listeners, fetched, fire_look_deadline, advance_clock };
 }
 
-function started({ written = state() as unknown, fail_progress = false, dark = true } = {}) {
+function started({ written = state() as unknown, fail_progress = false, dark = true, look_files = LOOK_FILES } = {}) {
   const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE), [WHICH_KEY_FILE]: source_of(WHICH_KEY_FILE) } });
   firefox.start_extension();
-  const chrome = make_chrome_window(firefox, { fail_progress, dark });
+  const chrome = make_chrome_window(firefox, { fail_progress, dark, look_files });
   if (written !== null) firefox.write_state(written);
   const core = firefox.Services.desertfox_browser_module as Core;
   return { firefox, core, ...chrome };
@@ -1145,4 +1171,102 @@ test("the workspace rows file's copy of the limits equals src/shared, and the ki
   assert.equal(constant("MAX_WORKSPACE_SLOT"), String(protocol.MAX_WORKSPACE_SLOT));
   assert.equal(constant("MAX_WHICH_KEY_LABEL_CHARS"), String(protocol.MAX_WHICH_KEY_LABEL_CHARS));
   assert.equal(constant("WORKSPACE_ROWS_BYTES"), String(protocol.MODULE_TO_EXTENSION_KINDS["workspaces.read"]!.max_bytes));
+});
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const look_text = (host: FakeElement | undefined) => (host?.shadow?.adoptedStyleSheets[0] as { text: string } | undefined)?.text ?? "";
+
+test("the panel draws the look of the stored style from the package, inside its own shadow root, and stays hidden until it is read", async () => {
+  const { type, host, window, fetched, firefox } = started({ written: state({ ui_style: "neovim" }) });
+  type("g");
+  window.run_timers();
+  assert.ok([...host()!.style_values.keys()].every((name) => /^--desertfox-(bg-core|fg-core|primary|secondary)$/.test(name)), "the host carries the theme colors and no look rule");
+  assert.equal(host()!.style.visibility, "hidden");
+  await settle();
+  assert.deepEqual(fetched, [`${BASE_URL}ui_styles/neovim/panels.css`]);
+  assert.match(look_text(host()), /\/\*neovim look\*\//);
+  assert.ok(look_text(host()).indexOf("/*neovim look*/") < look_text(host()).indexOf("--desertfox-statusbar-height"), "the module's own rules follow the look");
+  assert.equal(host()!.style.visibility, "");
+  assert.deepEqual(firefox.errors, []);
+});
+
+test("a state with no style, an unknown name or a name that is not text reads as Reticle, and no other path is ever read", async () => {
+  for (const given of [undefined, "quickshell", "../../neovim", "reticle/../neovim", 7, null, {}]) {
+    const { type, host, window, fetched } = started({ written: state({ ui_style: given }) });
+    type("g");
+    window.run_timers();
+    await settle();
+    assert.deepEqual(fetched, [`${BASE_URL}ui_styles/reticle/panels.css`], String(given));
+    assert.match(look_text(host()), /\/\*reticle look\*\//);
+  }
+});
+
+test("the look is read once per name, and a new style restyles the open panel", async () => {
+  const { type, press, host, window, fetched, firefox } = started({ written: state({ ui_style: "neovim" }) });
+  type("g");
+  window.run_timers();
+  await settle();
+  assert.equal(fetched.length, 1);
+  press("Escape");
+  firefox.write_state(state({ ui_style: "reticle" }));
+  type("g");
+  window.run_timers();
+  await settle();
+  assert.match(look_text(host()), /\/\*reticle look\*\//);
+  assert.doesNotMatch(look_text(host()), /neovim look/);
+  assert.equal(fetched.length, 2);
+});
+
+test("a look that cannot be read leaves the panel with its structure, shown, and the module running", async () => {
+  const { type, host, window, shown, firefox } = started({ look_files: {} });
+  type("g");
+  window.run_timers();
+  await settle();
+  assert.doesNotMatch(look_text(host()), /look\*\//);
+  assert.equal(host()!.style.visibility, "");
+  assert.equal(shown()?.title, "+Go");
+  assert.deepEqual(firefox.errors, []);
+});
+
+test("a read that never answers shows the panel with its structure at the deadline, and a later sequence reads again once the retry time has passed", async () => {
+  const files = { ...LOOK_FILES, [`${BASE_URL}ui_styles/reticle/panels.css`]: HANG };
+  const { type, press, host, window, fetched, fire_look_deadline, advance_clock } = started({ look_files: files });
+  type("g");
+  window.run_timers();
+  await settle();
+  assert.equal(host()!.style.visibility, "hidden", "hidden while the first read is under way");
+  fire_look_deadline();
+  await settle();
+  assert.equal(host()!.style.visibility, "");
+  assert.doesNotMatch(look_text(host()), /look\*\//);
+  press("Escape");
+  type("g");
+  window.run_timers();
+  await settle();
+  assert.equal(fetched.length, 1, "no second read before the retry time");
+  files[`${BASE_URL}ui_styles/reticle/panels.css`] = "/*reticle look*/";
+  advance_clock(30000);
+  press("Escape");
+  type("g");
+  window.run_timers();
+  await settle();
+  assert.equal(fetched.length, 2);
+  assert.match(look_text(host()), /\/\*reticle look\*\//);
+  assert.equal(host()!.style.visibility, "");
+});
+
+test("a look over the size cap is not drawn", async () => {
+  const { type, host, window } = started({ look_files: { [`${BASE_URL}ui_styles/reticle/panels.css`]: "x".repeat(65537) } });
+  type("g");
+  window.run_timers();
+  await settle();
+  assert.doesNotMatch(look_text(host()), /xxxx/);
+});
+
+test("the feature's copy of the style names equals src/shared", () => {
+  const source = source_of("sources/whichkey.js");
+  assert.deepEqual(JSON.parse(/const UI_STYLE_NAMES = (\[[^\]]*\]);/.exec(source)![1]!), [...UI_STYLE_NAMES]);
+  assert.match(source, /const FALLBACK_UI_STYLE = "reticle";/);
+  assert.equal(protocol.ui_style_of("neovim"), "neovim");
+  assert.equal(protocol.ui_style_of("../neovim"), undefined);
 });

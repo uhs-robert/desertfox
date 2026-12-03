@@ -6,36 +6,24 @@
   var chamfer = (cut) => `polygon(${cut}px 0, calc(100% - ${cut}px) 0, 100% ${cut}px, 100% calc(100% - ${cut}px), calc(100% - ${cut}px) 100%, ${cut}px 100%, 0 calc(100% - ${cut}px), 0 ${cut}px)`;
   var STYLE = `
 .desertfox-whichkey {
-  --bg: var(--desertfox-bg-core, #0c0e13);
-  --fg: var(--desertfox-fg-core, #f5f5dc);
-  --primary: var(--desertfox-primary, #7fa3c9);
-  --secondary: var(--desertfox-secondary, #f0e68c);
-  --border: color-mix(in srgb, var(--primary) 60%, var(--bg));
-  --dim: color-mix(in srgb, var(--fg) 55%, var(--bg));
   position: fixed; right: 16px; bottom: calc(44px * var(--desertfox-font-scale, 1)); max-width: calc(100vw - 32px);
-  font: var(--desertfox-font, calc(14px * var(--desertfox-font-scale, 1)) var(--desertfox-font-family, system-ui, sans-serif));
 }
 .desertfox-whichkey.bar { bottom: 16px; }
-.frame { background: var(--border); padding: 1px; }
-.body { box-sizing: border-box; background: var(--bg); color: var(--fg); padding: 14px 14px 8px; overflow: auto; max-height: calc(100vh - 98px * var(--desertfox-font-scale, 1)); }
+.body { box-sizing: border-box; padding: 14px 14px 8px; overflow: auto; max-height: calc(100vh - 98px * var(--desertfox-font-scale, 1)); }
 .round, .round .body { border-radius: var(--desertfox-radius, 6px); }
 .chamfer { clip-path: ${chamfer(CHAMFER_PX)}; }
 .chamfer .body { clip-path: ${chamfer(CHAMFER_PX - 1)}; }
-.title { position: relative; width: fit-content; height: 12px; margin: 0 12px -1px; padding: 0 4px; z-index: 1;
-  background: linear-gradient(to bottom, transparent 11px, var(--bg) 11px, var(--bg) 12px, transparent 12px); }
-.chip { box-sizing: border-box; max-width: calc(100vw - 64px); overflow: hidden; text-overflow: ellipsis; background: var(--primary); color: var(--bg); font-weight: bold; padding: 2px 7px; border-radius: 3px; white-space: nowrap; }
+.title { position: relative; width: fit-content; height: 12px; margin: 0 12px -1px; padding: 0 4px; z-index: 1; }
+.chip { box-sizing: border-box; max-width: calc(100vw - 64px); overflow: hidden; text-overflow: ellipsis; padding: 2px 7px; white-space: nowrap; }
 .rows { display: grid; column-gap: 24px; }
 .row { display: flex; height: calc(22px * var(--desertfox-font-scale, 1)); line-height: calc(22px * var(--desertfox-font-scale, 1)); white-space: nowrap; overflow: hidden; }
-.muted { opacity: .5; }
-.divider { grid-column: 1 / -1; height: 1px; margin: calc(10px * var(--desertfox-font-scale, 1)) 0; background: var(--border); }
-.current .key, .current .label { color: var(--desertfox-accent, #e0a458); }
-.key { color: var(--secondary); min-width: 3ch; }
-.arrow { color: var(--dim); padding-right: 8px; }
+.divider { grid-column: 1 / -1; height: 1px; margin: calc(10px * var(--desertfox-font-scale, 1)) 0; }
+.key { min-width: 3ch; }
+.arrow { padding-right: 8px; }
 .label { overflow: hidden; text-overflow: ellipsis; }
-.group .label { color: var(--primary); font-weight: bold; }
-.footer { margin-top: 6px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--fg) 15%, var(--bg)); text-align: center; color: var(--dim); font-style: italic; }
-.repeat { margin-top: 4px; font-style: normal; white-space: nowrap; }
-.footer span { font-style: normal; color: var(--secondary); font-size: 0.8em; margin: 0 4px 0 14px; }`;
+.footer { margin-top: 6px; padding-top: 6px; text-align: center; }
+.repeat { margin-top: 4px; white-space: nowrap; }
+.footer span { margin: 0 4px 0 14px; }`;
 
   // src/shared/whichkey/layout.ts
   var ROW_HEIGHT_PX = 22;
@@ -155,6 +143,10 @@
     const MAX_WORKSPACE_SLOT = 32;
     const WHICH_KEY_BORDERS = ["square", "round", "chamfer"];
     const THEME_ROLES = ["bg_core", "fg_core", "primary", "secondary"];
+    const UI_STYLE_NAMES = ["reticle", "neovim"];
+    const FALLBACK_UI_STYLE = "reticle";
+    const EXTENSION_BASE_URL = /^moz-extension:\/\/[0-9a-f-]+\/$/;
+    const MAX_LOOK_BYTES = 65536;
     const COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
     const HTML_NS = "http://www.w3.org/1999/xhtml";
     const HOST_CLASS = "desertfox-whichkey-host";
@@ -256,8 +248,60 @@
         const raw = typeof holder?.deserialize === "function" ? holder.deserialize(win, true) : holder;
         const fits = is_record(raw) && raw.v === PROTOCOL_VERSION;
         cached = { holder, table: fits ? read_table(raw.which_key) : void 0, theme: fits && is_record(raw.bar_theme) ? raw.bar_theme : void 0 };
+        use_style(fits ? raw.ui_style : void 0, extension);
+      } else {
+        ensure_look(extension);
       }
       return cached;
+    }
+    const LOOK_READ_TIMEOUT_MS = 1500;
+    const LOOK_RETRY_MS = 3e4;
+    const looks = /* @__PURE__ */ new Map();
+    const reading = /* @__PURE__ */ new Set();
+    const failed_at = /* @__PURE__ */ new Map();
+    let style_name = FALLBACK_UI_STYLE;
+    const sheet_text = () => STYLE + (looks.get(style_name) ?? "") + MODULE_CSS;
+    const look_pending = () => reading.has(style_name) && !failed_at.has(style_name);
+    function use_style(given, extension) {
+      style_name = UI_STYLE_NAMES.find((name) => name === given) ?? FALLBACK_UI_STYLE;
+      ensure_look(extension);
+      show_look();
+    }
+    function ensure_look(extension) {
+      if (looks.has(style_name) || reading.has(style_name)) return;
+      const failed = failed_at.get(style_name);
+      if (failed === void 0 || win.performance.now() - failed >= LOOK_RETRY_MS) void read_look(style_name, extension);
+    }
+    async function read_look(name, extension) {
+      reading.add(name);
+      let timer;
+      try {
+        const base = extension?.baseURI?.spec;
+        if (typeof base !== "string" || !EXTENSION_BASE_URL.test(base)) throw new Error("no add-on address");
+        const deadline = new Promise((_, reject) => {
+          timer = win.setTimeout(() => reject(new Error("the look read timed out")), LOOK_READ_TIMEOUT_MS);
+        });
+        const read = async () => {
+          const response = await win.fetch(`${base}ui_styles/${name}/panels.css`);
+          if (!response.ok) throw new Error(`the look file answered ${response.status}`);
+          const text = await response.text();
+          if (text.length > MAX_LOOK_BYTES) throw new Error("the look file is over the size cap");
+          return text;
+        };
+        looks.set(name, await Promise.race([read(), deadline]));
+        failed_at.delete(name);
+      } catch (_) {
+        failed_at.set(name, win.performance.now());
+      } finally {
+        win.clearTimeout(timer);
+        reading.delete(name);
+      }
+      show_look();
+    }
+    function show_look() {
+      if (!surface) return;
+      surface.sheet.replaceSync(sheet_text());
+      surface.host.style.visibility = look_pending() ? "hidden" : "";
     }
     let surface;
     const color_scheme = win.matchMedia("(prefers-color-scheme: dark)");
@@ -267,12 +311,13 @@
       host.style.cssText = `all: initial; position: fixed; inset: 0; pointer-events: none; z-index: ${Z_INDEX};`;
       const root = host.attachShadow({ mode: "closed" });
       const sheet = new win.CSSStyleSheet();
-      sheet.replaceSync(STYLE + MODULE_CSS);
+      sheet.replaceSync(sheet_text());
       root.adoptedStyleSheets = [sheet];
+      if (look_pending()) host.style.visibility = "hidden";
       const text = doc.createElementNS(HTML_NS, "div");
       text.className = "desertfox-whichkey";
       root.append(text);
-      return { host, text };
+      return { host, text, sheet };
     }
     function apply_theme(host, theme) {
       const scheme = is_record(theme) ? theme[color_scheme.matches ? "dark" : "light"] : void 0;

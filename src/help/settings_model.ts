@@ -14,7 +14,7 @@ export const read_only_note = (reload_key: string): string => `You cannot change
 
 // A group takes the settings whose name starts with one of its prefixes. A setting that matches none lands in the last group. `intro` is the one sentence under the group's heading.
 export const GROUPS: { title: string; intro: string; prefixes: string[] }[] = [
-  { title: "Appearance", intro: "Colors, the mode badge and the which-key panel.", prefixes: ["theme", "light_", "mode_indicator", "which_key_"] },
+  { title: "Appearance", intro: "Colors, the mode badge and the which-key panel.", prefixes: ["theme", "light_", "mode_indicator", "ui_style", "which_key_"] },
   { title: "New tab", intro: "What the new tab page shows.", prefixes: ["newtab_", "new_tab_page", "home_page"] },
   { title: "Search", intro: "Which search engine runs by default and how a search opens.", prefixes: ["default_engine", "search_", "container_"] },
   { title: "Command line and completion", intro: "How the command line looks and what it suggests as you type.", prefixes: ["cmdline_", "completion_", "open_completion", "history_completion_"] },
@@ -30,7 +30,7 @@ export function module_status_text(status: ModuleStatus | undefined): string {
   if (status === undefined) return "";
   switch (status.result) {
     case "waiting": return "No hello from the module yet. If you installed it, restart Firefox.";
-    case "matched": return `The module (version ${status.module_version}) is connected.`;
+    case "matched": return `The module (version ${status.module_version}) is connected.${status.style_outdated ? " Its which-key panel cannot take the ui_style setting yet. Rerun the module install script (browser_module/install.sh) and restart Firefox." : ""}`;
     case "mismatch": return `The module speaks version ${status.module_v} of the channel, DesertFox speaks version ${BROWSER_MODULE_PROTOCOL_VERSION}. The module stays idle. Update whichever is older.`;
     case "invalid": return `DesertFox ignored the module's hello: ${status.problem}.`;
   }

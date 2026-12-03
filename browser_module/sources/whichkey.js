@@ -57,6 +57,11 @@ function start(win, core, undo) {
   const MAX_WORKSPACE_SLOT = 32;
   const WHICH_KEY_BORDERS = ["square", "round", "chamfer"];
   const THEME_ROLES = ["bg_core", "fg_core", "primary", "secondary"];
+  // The ui styles the module may draw, a copy of UI_STYLE_NAMES in src/shared/ui_style_names.ts. A name from the state is checked against this list, and the path is built from the list's own entry, never from the state's text.
+  const UI_STYLE_NAMES = ["reticle", "neovim"];
+  const FALLBACK_UI_STYLE = "reticle";
+  const EXTENSION_BASE_URL = /^moz-extension:\/\/[0-9a-f-]+\/$/;
+  const MAX_LOOK_BYTES = 65536;
   const COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
   const HTML_NS = "http://www.w3.org/1999/xhtml";
   const HOST_CLASS = "desertfox-whichkey-host";
@@ -174,8 +179,70 @@ function start(win, core, undo) {
       const raw = typeof holder?.deserialize === "function" ? holder.deserialize(win, true) : holder;
       const fits = is_record(raw) && raw.v === PROTOCOL_VERSION;
       cached = { holder, table: fits ? read_table(raw.which_key) : undefined, theme: fits && is_record(raw.bar_theme) ? raw.bar_theme : undefined };
+      use_style(fits ? raw.ui_style : undefined, extension);
+    } else {
+      ensure_look(extension);
     }
     return cached;
+  }
+
+  // ---- The look: the style's `panels.css` from the add-on package, read once per name and drawn inside the panel's own shadow root.
+
+  // A read that has not answered by then counts as failed, so the host cannot stay hidden. A failed name is read again at a later sequence, once this long has passed.
+  const LOOK_READ_TIMEOUT_MS = 1500;
+  const LOOK_RETRY_MS = 30000;
+
+  // Name to the file's text, kept only for a read that worked. `reading` holds the names with a read under way, and `failed_at` the time of each name's last failed read.
+  const looks = new Map();
+  const reading = new Set();
+  const failed_at = new Map();
+  let style_name = FALLBACK_UI_STYLE;
+  const sheet_text = () => STYLE + (looks.get(style_name) ?? "") + MODULE_CSS;
+  // Only a first read hides the panel. A name that failed shows structure only while a retry runs.
+  const look_pending = () => reading.has(style_name) && !failed_at.has(style_name);
+  function use_style(given, extension) {
+    style_name = UI_STYLE_NAMES.find((name) => name === given) ?? FALLBACK_UI_STYLE;
+    ensure_look(extension);
+    show_look();
+  }
+  function ensure_look(extension) {
+    if (looks.has(style_name) || reading.has(style_name)) return;
+    const failed = failed_at.get(style_name);
+    if (failed === undefined || win.performance.now() - failed >= LOOK_RETRY_MS) void read_look(style_name, extension);
+  }
+  async function read_look(name, extension) {
+    // Marked before the read, so a second state before it ends starts no second read.
+    reading.add(name);
+    let timer;
+    try {
+      const base = extension?.baseURI?.spec;
+      if (typeof base !== "string" || !EXTENSION_BASE_URL.test(base)) throw new Error("no add-on address");
+      const deadline = new Promise((_, reject) => {
+        timer = win.setTimeout(() => reject(new Error("the look read timed out")), LOOK_READ_TIMEOUT_MS);
+      });
+      const read = async () => {
+        const response = await win.fetch(`${base}ui_styles/${name}/panels.css`);
+        if (!response.ok) throw new Error(`the look file answered ${response.status}`);
+        const text = await response.text();
+        if (text.length > MAX_LOOK_BYTES) throw new Error("the look file is over the size cap");
+        return text;
+      };
+      looks.set(name, await Promise.race([read(), deadline]));
+      failed_at.delete(name);
+    } catch (_) {
+      // The panel keeps its structure only until a later read works.
+      failed_at.set(name, win.performance.now());
+    } finally {
+      win.clearTimeout(timer);
+      reading.delete(name);
+    }
+    show_look();
+  }
+  // The sheet takes the look once it is there. The host stays hidden until a first read ends, so no frame shows without a look.
+  function show_look() {
+    if (!surface) return;
+    surface.sheet.replaceSync(sheet_text());
+    surface.host.style.visibility = look_pending() ? "hidden" : "";
   }
 
   // ---- The panel: one host on the window's root, a closed shadow root, no pointer.
@@ -190,12 +257,13 @@ function start(win, core, undo) {
     const root = host.attachShadow({ mode: "closed" });
     // A constructed sheet: no inline style or style element that a chrome document's policy could refuse.
     const sheet = new win.CSSStyleSheet();
-    sheet.replaceSync(STYLE + MODULE_CSS);
+    sheet.replaceSync(sheet_text());
     root.adoptedStyleSheets = [sheet];
+    if (look_pending()) host.style.visibility = "hidden";
     const text = doc.createElementNS(HTML_NS, "div");
     text.className = "desertfox-whichkey";
     root.append(text);
-    return { host, text };
+    return { host, text, sheet };
   }
 
   function apply_theme(host, theme) {
