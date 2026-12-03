@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { add_to_history, create_cmdline_service, HISTORY_LIMIT, line_key_text } from "../../src/background/cmdline_service.ts";
+import { add_to_history, create_cmdline_service, HISTORY_LIMIT, line_key_text, line_list_modes } from "../../src/background/cmdline_service.ts";
 import "../../src/background/command_modules.ts";
 import { compile_config } from "../../src/background/compile.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -44,6 +44,7 @@ function make({ slow_set = false, stuck_ticket = "" } = {}) {
     container_stores: async () => [{ name: "default", cookie_store_id: "firefox-default" }],
     page_config: async () => ({ commands: [{ id: "my.snippet", label: "Mine", intent: "page" }], help_ids: ["tab.next"], command_aliases: { g: "open.search" }, theme_names: [], font_names: ["Fira Code"], prompt: ">> ", all_windows: false, statusbar_widgets: ["url", "tabs"] }),
     key_text: async (mode) => ({ "tab.next": `keys of ${mode}` }),
+    list_modes: async () => ({ list_tab: { kind: "branch", children: {} } }),
     tab_count: async (window_id) => (window_id === 10 ? 4 : 0),
     frame_exists: async (_tab_id, frame_id) => !gone_frames.has(frame_id),
   });
@@ -290,4 +291,26 @@ test("the opened answer names the store id of the tab the line opened over, and 
   assert.equal(opened?.current_cookie_store_id, "firefox-container-2");
   const private_opened = await service.open(await service.issue_ticket(7), 7, LINE_FRAME, 10, { cookieStoreId: "firefox-private" }, true);
   assert.equal("current_cookie_store_id" in private_opened!, false);
+});
+
+test("the open reply carries the resolved tree of each list mode: the tab letters and the shared keys", () => {
+  const { compiled } = compile_config({ config: empty_config(), default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: { search_engines: ["site"], containers: [] } });
+  const tree = line_list_modes(compiled).list_tab!;
+  const ids = (token: string) => (tree.children[token] as { steps: { invocation: { id: string } }[] } | undefined)?.steps.map((step) => step.invocation.id);
+  assert.deepEqual(["x", "m", "p", "u", "c"].map(ids), [["list.act"], ["list.act"], ["list.act"], ["list.act"], ["list.act"]]);
+  assert.deepEqual(["j", "k", "<Space>", "i", "/", "q", "<Escape>", "<Enter>", "<Tab>"].map(ids), [["list.move"], ["list.move"], ["list.select"], ["list.leave"], ["list.leave"], ["list.leave"], ["mode.escape"], ["cmdline.submit"], ["cmdline.next_completion"]]);
+  assert.equal(tree.children["g"]?.kind, "branch");
+  assert.deepEqual(line_list_modes(undefined), {});
+});
+
+test("a user binding in [list] reaches the list_tab tree of the open reply, and an unbind in [list_tab] drops the key", () => {
+  const config = { ...empty_config(), keymap: { list: { z: { id: "list.move", args: { to: "last" } } }, list_tab: { x: null, s: { id: "list.act", args: { action: "pin" } } } } as never };
+  const { compiled, warnings } = compile_config({ config, default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: { search_engines: ["site"], containers: [] } });
+  assert.deepEqual(warnings, []);
+  const tree = line_list_modes(compiled).list_tab!;
+  const ids = (token: string) => (tree.children[token] as { steps: { invocation: { id: string } }[] } | undefined)?.steps.map((step) => step.invocation.id);
+  assert.deepEqual(ids("z"), ["list.move"], "a [list] key arrives in the child tree");
+  assert.deepEqual(ids("s"), ["list.act"], "a [list_tab] key arrives");
+  assert.equal(tree.children["x"], undefined, "[list_tab] x = \"\" drops the key");
+  assert.deepEqual(ids("j"), ["list.move"], "the other defaults stay");
 });

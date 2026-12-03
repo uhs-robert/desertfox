@@ -18,7 +18,7 @@ export type KeyOutcome =
 export type Waits = ((command_id: string) => boolean) | undefined;
 
 export function run_token(matcher: TokenMatcher, session: Session, token: string, waits?: Waits): KeyOutcome {
-  const result = matcher.feed("cmdline", token);
+  const result = matcher.feed(session.get_mode(), token);
   if (result.kind_ === "no_match") return { kind: "unbound" };
   // Swallowed, and the matcher stays on the sequence for the next token.
   if (result.kind_ === "pending") return { kind: "effect", effect: { kind: "render" } };

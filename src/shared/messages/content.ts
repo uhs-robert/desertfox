@@ -1,12 +1,12 @@
 // Messages that content scripts, bundles and the command line page send to the background with `runtime.sendMessage`. The `type` field selects the shape.
 
 import type { BundleName } from "../bundles.ts";
-import type { CommandMeta, Mode } from "../command.ts";
+import type { CommandMeta, LIST_KIND_MODES, Mode } from "../command.ts";
 import type { WhichKeyBorder } from "../config.ts";
 import type { Settings } from "../settings_table.ts";
 import type { BoundInvocation, Invocation } from "../invocation.ts";
 import type { OwnKeys } from "../key_sets.ts";
-import type { TreeLeaf } from "../prefix_tree.ts";
+import type { TreeBranch, TreeLeaf } from "../prefix_tree.ts";
 import type { HintFramesCollect, HintFramesLabels } from "./tab.ts";
 
 // Why a command did not run. The content script shows `message` as a toast,
@@ -168,6 +168,8 @@ export type CmdlineOpened = {
   statusbar_widgets: Settings["statusbar_widgets"];
   // The keys column: command id to the keys that run it bare in the mode the line opened from (`key_labels`).
   keys: Record<string, string>;
+  // The trees of list mode, one per row kind, with the shared `list` keys already in. The stored keymap holds only each kind's own letters, and the page has no resolver (`mode_parents.ts`).
+  list_modes: Partial<Record<(typeof LIST_KIND_MODES)[number], TreeBranch>>;
   // What the widgets show, taken when the line opens. `tab_index` is zero-based and `tab_count` covers the line's window.
   status: { url: string; tab_index: number; tab_count: number };
 };

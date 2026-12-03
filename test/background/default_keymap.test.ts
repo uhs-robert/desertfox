@@ -123,7 +123,7 @@ test("visual item mode: v enters it from item mode and v or Escape leaves it", (
   assert.deepEqual(DEFAULT_KEYMAP.item_visual?.v, { id: "mode.set", args: { mode: "item" }, label: "End the selection" });
   assert.deepEqual(DEFAULT_KEYMAP.item_visual?.V, DEFAULT_KEYMAP.item_visual?.v, "V ends the selection as v does");
   assert.deepEqual(DEFAULT_KEYMAP.item_visual?.["<Escape>"], { id: "mode.escape" });
-  assert.deepEqual(DEFAULT_KEYMAP.mode_parents, { item: { parent: "normal" }, media: { parent: "normal", only: ["f", ":", "A", ";M", ";m", ";ym"] }, item_visual: { parent: "item", leave: true }, tab_visual: { parent: "normal", leave: true } });
+  assert.deepEqual(DEFAULT_KEYMAP.mode_parents, { item: { parent: "normal" }, media: { parent: "normal", only: ["f", ":", "A", ";M", ";m", ";ym"] }, item_visual: { parent: "item", leave: true }, tab_visual: { parent: "normal", leave: true }, list_tab: { parent: "list" } });
 });
 
 test("visual item mode takes the other item keys, each after a step back to item mode", () => {
@@ -175,7 +175,7 @@ test("zz, zt and zb align the focused field", () => {
 test("the keys of the new modes compile and resolve to their commands", () => {
   const { warnings, compiled } = compile(DEFAULT_KEYMAP);
   assert.deepEqual(warnings, []);
-  const leaf_id = (mode: "normal" | "hint" | "cmdline" | "caret" | "visual" | "visual_line", ...tokens: string[]) => {
+  const leaf_id = (mode: "normal" | "hint" | "cmdline" | "list" | "list_tab" | "caret" | "visual" | "visual_line", ...tokens: string[]) => {
     let node: { kind: string; children?: Record<string, unknown>; steps?: { invocation: { id: string; args?: Record<string, unknown> } }[] } | undefined = compiled.modes[mode];
     for (const token of tokens) node = node?.children?.[token] as typeof node;
     return node?.steps?.map((step) => `${step.invocation.id} ${JSON.stringify(step.invocation.args ?? {})}`).join(",");
@@ -219,14 +219,20 @@ test("the keys of the new modes compile and resolve to their commands", () => {
   assert.deepEqual(DEFAULT_KEYMAP.normal?.tp, { id: "tab.pin" });
   assert.equal(DEFAULT_KEYMAP.normal?.tn, undefined);
   assert.equal(DEFAULT_KEYMAP.normal?.["<A-p>"], undefined);
-  for (const key of ["<Tab>", "<C-n>", "<A-ArrowDown>"]) assert.equal(leaf_id("cmdline", key), "cmdline.next_completion {}", key);
-  for (const key of ["<S-Tab>", "<C-p>", "<A-ArrowUp>"]) assert.equal(leaf_id("cmdline", key), "cmdline.prev_completion {}", key);
-  assert.equal(leaf_id("cmdline", "<C-Space>"), 'list.select {"action":"toggle"}');
-  assert.equal(leaf_id("cmdline", "<A-u>"), 'list.act {"action":"unload"}');
-  assert.equal(leaf_id("cmdline", "<A-x>"), 'list.act {"action":"close"}');
-  assert.equal(leaf_id("cmdline", "<A-m>"), 'list.act {"action":"mute"}');
-  assert.equal(leaf_id("cmdline", "<A-p>"), 'list.act {"action":"pin"}');
-  assert.equal(leaf_id("cmdline", "<A-c>"), 'list.act {"action":"reopen"}');
+  for (const key of ["<C-n>", "<A-ArrowDown>"]) assert.equal(leaf_id("cmdline", key), 'cmdline.next_completion {"into_list":false}', key);
+  for (const key of ["<C-p>", "<A-ArrowUp>"]) assert.equal(leaf_id("cmdline", key), 'cmdline.prev_completion {"into_list":false}', key);
+  // Tab starts list mode on tab rows. The old Alt row keys and Ctrl+Space are gone, with no alias.
+  assert.equal(leaf_id("cmdline", "<Tab>"), 'cmdline.next_completion {"into_list":true}');
+  assert.equal(leaf_id("cmdline", "<S-Tab>"), 'cmdline.prev_completion {"into_list":true}');
+  for (const key of ["<C-Space>", "<A-u>", "<A-x>", "<A-m>", "<A-p>", "<A-c>"]) assert.equal(DEFAULT_KEYMAP.cmdline?.[key], undefined, key);
+  assert.equal(leaf_id("list_tab", "x"), 'list.act {"action":"close"}');
+  assert.equal(leaf_id("list_tab", "m"), 'list.act {"action":"mute"}');
+  assert.equal(leaf_id("list_tab", "p"), 'list.act {"action":"pin"}');
+  assert.equal(leaf_id("list_tab", "u"), 'list.act {"action":"unload"}');
+  assert.equal(leaf_id("list_tab", "c"), 'list.act {"action":"reopen"}');
+  assert.equal(leaf_id("list", "<Space>"), 'list.select {"action":"toggle"}');
+  assert.equal(leaf_id("list", "<C-[>"), "mode.escape {}", "Ctrl+[ takes the Escape step in list mode");
+  assert.deepEqual(DEFAULT_KEYMAP.mode_parents?.list_tab, { parent: "list" });
 });
 
 test("no default binds a command that does not exist", () => {
@@ -369,9 +375,10 @@ test("hint modifier variants whose action needs another filter are not bound", (
 test("the cmdline keys are single tokens and the selection keys each have one binding, so none shadows another", () => {
   const cmdline = DEFAULT_KEYMAP.cmdline ?? {};
   for (const key of Object.keys(cmdline)) assert.match(key, /^<[^<>]+>$/, key);
-  const selection_keys = ["<C-Space>", "<A-u>", "<A-x>", "<A-m>", "<A-p>", "<A-c>"];
-  for (const key of selection_keys) assert.ok(!Array.isArray(cmdline[key]), key);
-  assert.equal(new Set(selection_keys.map((key) => JSON.stringify(cmdline[key]))).size, selection_keys.length);
+  const letters = ["x", "m", "p", "u", "c"];
+  const list_tab = DEFAULT_KEYMAP.list_tab ?? {};
+  for (const key of letters) assert.ok(!Array.isArray(list_tab[key]), key);
+  assert.equal(new Set(letters.map((key) => JSON.stringify(list_tab[key]))).size, letters.length);
 });
 
 test("a user key that extends a real default leaf drops it with one warning", () => {

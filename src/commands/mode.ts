@@ -55,7 +55,7 @@ define("mode.escape", {
   bridge: true,
   runs_in: "content",
   repeatable: false,
-  modes: ["normal", "insert", "hint", "cmdline", "caret", "visual", "visual_line", "media", "item", "item_visual", "tab_visual"],
+  modes: ["normal", "insert", "hint", "cmdline", "list", "list_tab", "caret", "visual", "visual_line", "media", "item", "item_visual", "tab_visual"],
 });
 
 define("mode.pass_next", {

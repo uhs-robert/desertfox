@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 651 (normal 319, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 18, popup 9, devtools 18, hint 9, cmdline 19, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
+bound: 666 (normal 319, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 18, popup 9, devtools 18, hint 9, cmdline 13, list 16, list_tab 5, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -617,10 +617,10 @@ In the vertical tab strip, the container key groups of normal mode (`c` and `C` 
 | Key | Command | Label |
 | --- | --- | --- |
 | `<Escape>` | `mode.escape` | Escape |
-| `<Tab>` | `cmdline.next_completion` | Next completion |
+| `<Tab>` | `cmdline.next_completion --into-list` | Next row, and on tab rows start list mode |
 | `<C-n>` | `cmdline.next_completion` | Next completion |
 | `<A-ArrowDown>` | `cmdline.next_completion` | Next completion |
-| `<S-Tab>` | `cmdline.prev_completion` | Previous completion |
+| `<S-Tab>` | `cmdline.prev_completion --into-list` | Previous row, and on tab rows start list mode |
 | `<C-p>` | `cmdline.prev_completion` | Previous completion |
 | `<A-ArrowUp>` | `cmdline.prev_completion` | Previous completion |
 | `<Enter>` | `cmdline.submit` | Submit |
@@ -629,12 +629,43 @@ In the vertical tab strip, the container key groups of normal mode (`c` and `C` 
 | `<ArrowDown>` | `cmdline.history next` | History |
 | `<C-u>` | `cmdline.clear` | Clear line |
 | `<C-h>` | `cmdline.help` | Command help |
-| `<A-u>` | `list.act unload` | Unload or load the tab |
-| `<C-Space>` | `list.select toggle` | Mark or unmark the tab |
-| `<A-x>` | `list.act close` | Close the tab |
-| `<A-m>` | `list.act mute` | Mute or unmute the tab |
-| `<A-p>` | `list.act pin` | Pin or unpin the tab |
-| `<A-c>` | `list.act reopen` | Reopen the tab in a container |
+
+### list
+
+| Key | Command | Label |
+| --- | --- | --- |
+| `<Escape>` | `mode.escape` | Clear the marks, then go back to typing |
+| `<C-[>` | `mode.escape` | Clear the marks, then go back to typing |
+| `j` | `list.move next` | Next row |
+| `k` | `list.move prev` | Previous row |
+| `<ArrowDown>` | `list.move next` | Next row |
+| `<ArrowUp>` | `list.move prev` | Previous row |
+| `<Tab>` | `cmdline.next_completion` | Next row, wrapping |
+| `<S-Tab>` | `cmdline.prev_completion` | Previous row, wrapping |
+| `gg` | `list.move first` | First row |
+| `G` | `list.move last` | Last row |
+| `<Space>` | `list.select toggle` | Mark or unmark the row |
+| `<Enter>` | `cmdline.submit` | Submit |
+| `<S-Enter>` | `cmdline.submit --tab` | Run and open in a new tab |
+| `i` | `list.leave type` | Back to typing |
+| `/` | `list.leave type` | Back to typing |
+| `q` | `list.leave close` | Close the line |
+
+List mode is the command line with its keys on the list rows: Tab starts it on tab rows, and a letter acts on the row instead of typing. A letter that no key binds does nothing, and `i` goes back to typing.
+
+### list_tab
+
+| Key | Command | Label |
+| --- | --- | --- |
+| `x` | `list.act close` | Close the tab |
+| `m` | `list.act mute` | Mute or unmute the tab |
+| `p` | `list.act pin` | Pin or unpin the tab |
+| `u` | `list.act unload` | Unload or load the tab |
+| `c` | `list.act reopen` | Reopen the tab in a container |
+
+Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_tab mode.
+
+Each key acts on the marked tabs, or on the highlighted tab when none is marked.
 
 ### caret
 

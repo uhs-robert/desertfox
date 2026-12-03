@@ -161,7 +161,7 @@ const LESSONS = [
     steps: [
       "Press {hint_background} and type the letters on \"Settings\". It opens in a new tab behind this one. Do the same for \"Commands\".",
       "{tab_close} closes the tab you are on, and that brings you back here. Press {tab_switch} and type [settings]. A list of your tabs narrows as you type. Press the Down arrow until the Settings row is highlighted, then Enter. You are on the Settings tab. Now press {tab_close}.",
-      "A tab can also close from the list. Press {tab_switch} and type [comm]. Press the Down arrow until the Commands row is highlighted, then {list_close} to close that tab, and {escape}.",
+      "A tab can also close from the list. Press {tab_switch} and type [comm]. Press Tab until the Commands row is highlighted. Tab starts list mode, where a letter acts on the row. Press {list_close} to close that tab, then {escape} twice.",
     ],
     notes: ["{tab_alternate} returns to the tab you used last, without closing one.", "{tab_next} and {tab_previous} move to the next and previous tab.", "{find_anything} also searches bookmarks and history. {tab_switch} lists tabs only."],
     checks: { opened: "opened two tabs in the background", returned: "left this tab and came back", closed: "closed the other tab from the list" },

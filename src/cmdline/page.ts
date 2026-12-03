@@ -166,7 +166,9 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   const help_ids = new Set(opened.help_ids);
   const has_help = (id: string) => help_ids.has(id);
   const list = create_list(document.querySelector<HTMLElement>("#list")!, (id) => opened.keys[id] ?? "", has_help);
-  const matcher: TokenMatcher | undefined = keymap?.modes.cmdline ? create_matcher(keymap) : undefined;
+  // The stored keymap holds each list mode's own letters. The background sends the trees with the shared keys in.
+  const keymap_with_lists = keymap && { ...keymap, modes: { ...keymap.modes, ...opened.list_modes } };
+  const matcher: TokenMatcher | undefined = keymap_with_lists?.modes.cmdline ? create_matcher(keymap_with_lists) : undefined;
   // The headings are in the page, so the host script reads them and answers over the port.
   let headings_reply: ((items: HeadingItem[]) => void) | undefined;
   const ask_headings = () =>
@@ -245,6 +247,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     },
   });
 
+  let was_in_list_mode = false;
   let wheel_rows_drawn: unknown;
   let told_height = 0;
   let told_text = "";
@@ -256,6 +259,10 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
       input.setSelectionRange(session.get_caret(), session.get_caret());
     }
     prompt.textContent = session.get_prompt() ?? line_prompt;
+    document.body.classList.toggle("desertfox-cmdline-list", session.in_list_mode());
+    // Back from list mode the caret was off, so it goes to the end of the text.
+    if (was_in_list_mode && !session.in_list_mode()) input.setSelectionRange(input.value.length, input.value.length);
+    was_in_list_mode = session.in_list_mode();
     const message = session.get_message();
     // The error colour is for errors only. Without one the note shows the usage or "no match".
     const shown = message ?? session.get_hint() ?? "";
@@ -382,14 +389,17 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   // Behind a held key, a key the line types and a key bound to a row command wait too, so the text and the rows they act on stay in order.
   // Any other key acts at once: a bound key such as Ctrl+U runs, and the browser keeps its own keys (paste, select all, Shift with an arrow), which a replay cannot do.
   const waits_behind_held = (token: string): boolean => {
-    const bound = matcher ? keymap?.modes.cmdline?.children[token] : undefined;
+    const bound = matcher ? keymap_with_lists?.modes[session.get_mode()]?.children[token] : undefined;
     if (bound) return bound.kind === "leaf" && bound.steps.some((step) => ROW_COMMANDS.has(step.invocation.id));
     return token === "<Enter>" || edit_forwarded({ text: "", start: 0, end: 0 }, token) !== undefined;
   };
   const press_now = (token: string, wait: Waits): boolean => {
     // An arrow key or a click moves the caret with no input event, so the list would rank the old word.
     if (input.value === session.get_text()) session.set_caret(input.selectionStart ?? input.value.length);
-    return settle(matcher ? run_token(matcher, session, token, wait) : run_token_without_keymap(session, token, wait));
+    const outcome = matcher ? run_token(matcher, session, token, wait) : run_token_without_keymap(session, token, wait);
+    // In list mode a letter that no key binds does nothing, so it never types.
+    if (outcome.kind === "unbound" && session.in_list_mode() && [...token].length === 1) return true;
+    return settle(outcome);
   };
 
   // A key that reached the host script, not this page, so the line types it here.

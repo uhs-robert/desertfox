@@ -200,7 +200,7 @@ test("practice: every lesson key comes from the keymap, and each lesson names it
     list: ["I", "j", "k", "<Enter>", "<Escape>", "gg", "G"],
     copy: [";yt", ";V", "as", "y"],
     "command-line": [":", "H"],
-    tabs: ["F", "T", "dd", "<A-x>", "gl"],
+    tabs: ["F", "T", "dd", "x", "gl"],
     video: ["aa", "<Space>", "H"],
     marks: ["m", "'", "<C-o>"],
     ignore: ["<C-v>", "<S-Escape>"],

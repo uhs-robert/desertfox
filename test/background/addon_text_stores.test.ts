@@ -57,6 +57,7 @@ beforeEach(() => {
     container_stores: async () => [],
     page_config: async () => ({}) as never,
     key_text: async () => ({}),
+    list_modes: async () => ({}),
     tab_count: async () => 1,
     frame_exists: async () => true,
   });

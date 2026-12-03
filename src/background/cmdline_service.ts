@@ -3,7 +3,7 @@
 import type { CmdlineOpened } from "../shared/messages/content.ts";
 import { CMDLINE_ADDON_LINE_STORAGE_PREFIX, CMDLINE_HISTORY_STORAGE_KEY, CMDLINE_LATEST_TICKET_STORAGE_PREFIX, CMDLINE_OPENER_STORAGE_PREFIX, CMDLINE_TARGET_STORAGE_PREFIX, CMDLINE_TICKET_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
 import { keep_chain } from "../shared/swallow.ts";
-import { MODES } from "../shared/command.ts";
+import { LIST_KIND_MODES, MODES } from "../shared/command.ts";
 import type { CommandMeta, Mode } from "../shared/command.ts";
 import { key_labels } from "../shared/completion/keys.ts";
 import { with_resolved_modes } from "../shared/keys/mode_parents.ts";
@@ -27,6 +27,7 @@ export type CmdlineServiceDeps = {
   page_config: () => Promise<Pick<CmdlineOpened, "commands" | "help_ids" | "command_aliases" | "theme_names" | "font_names" | "prompt" | "all_windows" | "statusbar_widgets">>;
   // The keys column for a line opened from `mode`.
   key_text: (mode: string) => Promise<CmdlineOpened["keys"]>;
+  list_modes: () => Promise<CmdlineOpened["list_modes"]>;
   tab_count: (window_id: number) => Promise<number>;
   // False once the frame is gone from the tab.
   frame_exists: (tab_id: number, frame_id: number) => Promise<boolean>;
@@ -34,6 +35,12 @@ export type CmdlineServiceDeps = {
 
 // The keys column of a line opened from `mode`. The trees are the global ones, as the help page reads them: the line does not know the page's site rows. A child mode lists the keys it takes from its parent too.
 export const line_key_text = (keymap: CompiledKeymap | undefined, commands: readonly CommandMeta[], mode: string): CmdlineOpened["keys"] => Object.fromEntries(key_labels(keymap && with_resolved_modes(keymap), commands, mode));
+
+// The resolved tree of each row kind's list mode, so the page needs no resolver.
+export function line_list_modes(keymap: CompiledKeymap | undefined): CmdlineOpened["list_modes"] {
+  const modes = keymap && with_resolved_modes(keymap).modes;
+  return Object.fromEntries(LIST_KIND_MODES.flatMap((mode) => (modes?.[mode] ? [[mode, modes[mode]]] : [])));
+}
 
 // A repeated command moves to the newest place instead of filling the cap with copies.
 export function add_to_history(history: readonly string[], text: string): string[] {
@@ -103,7 +110,7 @@ export function create_cmdline_service(deps: CmdlineServiceDeps) {
       const status = { url: tab.url ?? "", tab_index: tab.index ?? 0, tab_count: await deps.tab_count(window_id) };
       // The mode comes from the page, so only a known mode names a tree.
       const keys = await deps.key_text(MODES.includes(mode as Mode) ? (mode as Mode) : "normal");
-      return { history: await read(), sources: await deps.sources(), container_stores: incognito ? [] : await deps.container_stores(), ...(!incognito && tab.cookieStoreId ? { current_cookie_store_id: tab.cookieStoreId } : {}), window_id, status, keys, ...(await deps.page_config()) };
+      return { history: await read(), list_modes: await deps.list_modes(), sources: await deps.sources(), container_stores: incognito ? [] : await deps.container_stores(), ...(!incognito && tab.cookieStoreId ? { current_cookie_store_id: tab.cookieStoreId } : {}), window_id, status, keys, ...(await deps.page_config()) };
     },
     // Whether this frame of the tab redeemed the tab's latest ticket, and the tab has not closed or navigated since.
     is_opener: async (tab_id: number | undefined, frame_id: number | undefined): Promise<boolean> => {

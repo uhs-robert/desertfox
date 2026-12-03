@@ -491,10 +491,10 @@ const BASE_SECTIONS: KeymapConfig = {
   },
   cmdline: {
     "<Escape>": { id: "mode.escape" },
-    "<Tab>": { id: "cmdline.next_completion" },
+    "<Tab>": { id: "cmdline.next_completion", args: { into_list: true }, label: "Next row, and on tab rows start list mode" },
     "<C-n>": { id: "cmdline.next_completion" },
     "<A-ArrowDown>": { id: "cmdline.next_completion" },
-    "<S-Tab>": { id: "cmdline.prev_completion" },
+    "<S-Tab>": { id: "cmdline.prev_completion", args: { into_list: true }, label: "Previous row, and on tab rows start list mode" },
     "<C-p>": { id: "cmdline.prev_completion" },
     "<A-ArrowUp>": { id: "cmdline.prev_completion" },
     "<Enter>": { id: "cmdline.submit" },
@@ -503,12 +503,6 @@ const BASE_SECTIONS: KeymapConfig = {
     "<ArrowDown>": { id: "cmdline.history", args: { direction: "next" } },
     "<C-u>": { id: "cmdline.clear" },
     "<C-h>": { id: "cmdline.help" },
-    "<A-u>": { id: "list.act", args: { action: "unload" }, label: "Unload or load the tab" },
-    "<C-Space>": { id: "list.select", args: { action: "toggle" }, label: "Mark or unmark the tab" },
-    "<A-x>": { id: "list.act", args: { action: "close" }, label: "Close the tab" },
-    "<A-m>": { id: "list.act", args: { action: "mute" }, label: "Mute or unmute the tab" },
-    "<A-p>": { id: "list.act", args: { action: "pin" }, label: "Pin or unpin the tab" },
-    "<A-c>": { id: "list.act", args: { action: "reopen" }, label: "Reopen the tab in a container" },
   },
   caret: {
     "<A-?>": { id: "help.whichkey", label: "Show the keys" },
@@ -753,10 +747,39 @@ const DEVTOOLS_KEYS: ModeBindings = {
   "?": { id: "help.whichkey", label: "Show the keys" },
 };
 
+// The keys of the command line's list mode, which Tab starts on rows that have actions. They take no text: a letter that no key binds does nothing here, and `i` goes back to typing. `list_tab` takes these keys too (`MODE_PARENTS`).
+const LIST_KEYS: ModeBindings = {
+  "<Escape>": { id: "mode.escape", label: "Clear the marks, then go back to typing" },
+  "<C-[>": { id: "mode.escape", label: "Clear the marks, then go back to typing" },
+  j: { id: "list.move", args: { to: "next" }, label: "Next row" },
+  k: { id: "list.move", args: { to: "prev" }, label: "Previous row" },
+  "<ArrowDown>": { id: "list.move", args: { to: "next" }, label: "Next row" },
+  "<ArrowUp>": { id: "list.move", args: { to: "prev" }, label: "Previous row" },
+  "<Tab>": { id: "cmdline.next_completion", label: "Next row, wrapping" },
+  "<S-Tab>": { id: "cmdline.prev_completion", label: "Previous row, wrapping" },
+  gg: { id: "list.move", args: { to: "first" }, label: "First row" },
+  G: { id: "list.move", args: { to: "last" }, label: "Last row" },
+  "<Space>": { id: "list.select", args: { action: "toggle" }, label: "Mark or unmark the row" },
+  "<Enter>": { id: "cmdline.submit" },
+  "<S-Enter>": { id: "cmdline.submit", args: { where: "tab" }, label: "Run and open in a new tab" },
+  i: { id: "list.leave", args: { to: "type" }, label: "Back to typing" },
+  "/": { id: "list.leave", args: { to: "type" }, label: "Back to typing" },
+  q: { id: "list.leave", args: { to: "close" }, label: "Close the line" },
+};
+
+// The letters for tab rows. The keys of the marked tabs, or of the highlighted one when none is marked.
+const LIST_TAB_KEYS: ModeBindings = {
+  x: { id: "list.act", args: { action: "close" }, label: "Close the tab" },
+  m: { id: "list.act", args: { action: "mute" }, label: "Mute or unmute the tab" },
+  p: { id: "list.act", args: { action: "pin" }, label: "Pin or unpin the tab" },
+  u: { id: "list.act", args: { action: "unload" }, label: "Unload or load the tab" },
+  c: { id: "list.act", args: { action: "reopen" }, label: "Reopen the tab in a container" },
+};
+
 // The hints that pick a player or a control, and the command line. A normal key that is not about media stays out, so its letter reaches the site (`t` is YouTube's theater mode).
 const MEDIA_KEYS_OF_NORMAL: readonly string[] = ["f", ":", "A", ";M", ";m", ";ym"];
 
 // Each child mode takes the keys of its parent that it does not bind itself (`src/shared/keys/mode_parents.ts`).
-const MODE_PARENTS: KeymapConfig["mode_parents"] = { item: { parent: "normal" }, media: { parent: "normal", only: MEDIA_KEYS_OF_NORMAL }, item_visual: { parent: "item", leave: true }, tab_visual: { parent: "normal", leave: true } };
+const MODE_PARENTS: KeymapConfig["mode_parents"] = { item: { parent: "normal" }, media: { parent: "normal", only: MEDIA_KEYS_OF_NORMAL }, item_visual: { parent: "item", leave: true }, tab_visual: { parent: "normal", leave: true }, list_tab: { parent: "list" } };
 
-export const DEFAULT_KEYMAP: KeymapConfig = { ...BASE_SECTIONS, media: MEDIA_KEYS, grab: GRAB_KEYS, sidebar: SIDEBAR_KEYS, popup: POPUP_KEYS, devtools: DEVTOOLS_KEYS, item: ITEM_KEYS, item_visual: ITEM_VISUAL_KEYS, tab_visual: TAB_VISUAL_KEYS, mode_parents: MODE_PARENTS };
+export const DEFAULT_KEYMAP: KeymapConfig = { ...BASE_SECTIONS, media: MEDIA_KEYS, grab: GRAB_KEYS, sidebar: SIDEBAR_KEYS, popup: POPUP_KEYS, devtools: DEVTOOLS_KEYS, item: ITEM_KEYS, item_visual: ITEM_VISUAL_KEYS, tab_visual: TAB_VISUAL_KEYS, list: LIST_KEYS, list_tab: LIST_TAB_KEYS, mode_parents: MODE_PARENTS };

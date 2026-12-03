@@ -419,13 +419,13 @@ export async function run_cases({ run_case, expect, press_keys, poll_until, wait
       let line = await wait_cmdline((state) => state.open, "the tab list");
       for (let step = 0; step < 5 && !(line.row_texts[line.selected] ?? "").includes(hash); step++) {
         const before = line.selected;
-        await press_keys("-k", "Down");
-        line = await wait_cmdline((state) => state.selected !== before, "the Down arrow to move to the next row");
+        await press_keys("-k", "Tab");
+        line = await wait_cmdline((state) => state.selected !== before, "Tab to move to the next row");
       }
-      expect((line.row_texts[line.selected] ?? "").includes(hash), `the Down arrow did not reach the ${hash} row: ${JSON.stringify(line.row_texts)}`);
+      expect((line.row_texts[line.selected] ?? "").includes(hash), `Tab did not reach the ${hash} row: ${JSON.stringify(line.row_texts)}`);
     }
     await poll_until("the Settings tab to sit just before the Practice tab", async () => await evaluate(`browser.tabs.query({ currentWindow: true }).then((tabs) => tabs.find((tab) => tab.url.endsWith("#/settings")).index === tabs.find((tab) => /home\\.html#.*practice/.test(tab.url)).index - 1)`));
-    // Typed text narrows the list loosely, so the Down arrow steps to the wanted row, as the lesson says.
+    // Typed text narrows the list loosely, so Tab steps to the wanted row, as the lesson says.
     await list_tabs("settings", "#/settings");
     await highlight("#/settings");
     await press_keys("-k", "Return");
@@ -439,8 +439,11 @@ export async function run_cases({ run_case, expect, press_keys, poll_until, wait
     await wait_done("tabs", "returned");
     await list_tabs("comm", "#/commands");
     await highlight("#/commands");
-    await press_keys(...ALT("x"));
-    await poll_until("Alt+X to close the Commands tab", async () => (await open_pages()) === 0);
+    await press_keys("x");
+    await poll_until("x to close the Commands tab", async () => (await open_pages()) === 0);
+    // The first Escape goes back from list mode to typing, which only changes the prompt.
+    await press_keys("-k", "Escape");
+    await wait_cmdline((line) => line.prompt !== "tab: ", "Escape to leave list mode");
     await close_cmdline();
     expect(await practice_tab_active(), "closing a tab from the list left the Practice tab");
     await wait_done("tabs", "closed");

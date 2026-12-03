@@ -1414,3 +1414,110 @@ test("a marked tab that closes while the container prompt is open leaves the sha
   assert.deepEqual(current_names(session), [in_store(stores).find((tab) => tab.id === first)!.cookie_store_id]);
   assert.equal((session.get_rows()[session.get_selected()] as unknown as { cookie_store_id: string }).cookie_store_id, previewed);
 });
+
+const enter_list = (session: Session) => session.run("cmdline.next_completion", { into_list: true });
+
+test("Tab with into_list starts list mode on tab rows and selects the first row, while a plain Tab or other rows only select", async () => {
+  const { session } = await listed();
+  session.run("cmdline.next_completion", undefined);
+  assert.equal(session.in_list_mode(), false);
+  assert.equal(session.get_mode(), "cmdline");
+  enter_list(session);
+  assert.equal(session.in_list_mode(), true);
+  assert.equal(session.get_mode(), "list_tab");
+  assert.equal(session.get_prompt(), "tab: ");
+  assert.equal(session.get_hint(), "list: tab  i type");
+  const commands = make();
+  commands.session.edit("tab.sw");
+  enter_list(commands.session);
+  assert.equal(commands.session.in_list_mode(), false, "command rows have no actions");
+});
+
+test("a single tab match starts list mode too, and a plain Tab still takes it into the line", async () => {
+  const one = await listed([TABS[0]!]);
+  enter_list(one.session);
+  assert.equal(one.session.in_list_mode(), true);
+  assert.equal(one.session.get_selected(), 0);
+  assert.deepEqual(act(one.session, "close"), { kind: "tab_rows_action", action: "close", tab_ids: [11] });
+  const plain = await listed([TABS[0]!]);
+  plain.session.run("cmdline.next_completion", undefined);
+  assert.equal(plain.session.in_list_mode(), false);
+});
+
+test("list.move steps without wrapping and jumps to the first and last row", async () => {
+  const { session } = await listed();
+  enter_list(session);
+  session.run("list.move", { to: "next" });
+  assert.equal(session.get_selected(), 1);
+  session.run("list.move", { to: "last" });
+  assert.equal(session.get_selected(), 3);
+  session.run("list.move", { to: "next" });
+  assert.equal(session.get_selected(), 3, "the last row holds");
+  session.run("list.move", { to: "first" });
+  assert.equal(session.get_selected(), 0);
+  session.run("list.move", { to: "prev" });
+  assert.equal(session.get_selected(), 0);
+});
+
+test("Escape in list mode clears the marks, then returns to typing with the text and list kept, and a second Escape hides the list", async () => {
+  const { session } = await listed();
+  enter_list(session);
+  select_key(session);
+  select_key(session);
+  assert.deepEqual(marked(session), [11, 12]);
+  const row_text = session.get_text();
+  session.run("mode.escape", undefined);
+  assert.deepEqual(marked(session), []);
+  assert.equal(session.in_list_mode(), true);
+  session.run("mode.escape", undefined);
+  assert.equal(session.in_list_mode(), false);
+  assert.equal(session.get_text(), row_text);
+  assert.equal(session.get_rows().length, 4);
+  session.run("mode.escape", undefined);
+  assert.equal(session.get_rows().length, 0);
+  assert.equal(session.run("mode.escape", undefined).kind, "close");
+});
+
+test("i returns to typing with the marks kept, q closes, and typing or a new line ends list mode", async () => {
+  const { session } = await listed();
+  enter_list(session);
+  select_key(session);
+  session.run("list.leave", { to: "type" });
+  assert.equal(session.in_list_mode(), false);
+  assert.deepEqual(marked(session), [11]);
+  assert.equal(session.get_caret(), session.get_text().length);
+  enter_list(session);
+  assert.equal(session.run("list.leave", { to: "close" }).kind, "close");
+  session.edit("tab g");
+  assert.equal(session.in_list_mode(), false, "an edit ends list mode");
+  enter_list(session);
+  assert.equal(session.in_list_mode(), true);
+  session.open("tab ");
+  assert.equal(session.in_list_mode(), false);
+});
+
+test("x acts in list mode on the marked tabs, and c opens the container prompt, which Escape leaves back into list mode", async () => {
+  const { session } = await listed();
+  enter_list(session);
+  session.run("list.move", { to: "next" });
+  select_key(session);
+  assert.deepEqual(act(session, "close"), { kind: "tab_rows_action", action: "close", tab_ids: [12] });
+  act(session, "reopen");
+  assert.equal(session.get_mode(), "cmdline", "the container prompt types its own text");
+  assert.equal(session.get_prompt(), "container: ");
+  session.edit("Pers");
+  assert.equal(session.in_list_mode(), false);
+  session.run("mode.escape", undefined);
+  assert.equal(session.in_list_mode(), true);
+  assert.equal(session.get_mode(), "list_tab");
+  assert.equal(session.get_prompt(), "tab: ");
+});
+
+test("a caret move in list mode does not rank the list again", async () => {
+  const { session } = await listed();
+  enter_list(session);
+  const row = session.get_selected();
+  session.set_caret(1);
+  assert.equal(session.get_selected(), row);
+  assert.equal(session.in_list_mode(), true);
+});
