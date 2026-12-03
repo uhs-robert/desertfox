@@ -160,6 +160,7 @@ const BASE_SECTIONS: KeymapConfig = {
     gg: { id: "page.send_key", args: { key: "Home", key_code: 36 }, when_present: FOCUSED_LIST_ITEM, label: "First item, or scroll to top", fallback: { id: "scroll.to", args: { percent: 0 }, label: "First item, or scroll to top" } },
     G: { id: "page.send_key", args: { key: "End", key_code: 35 }, when_present: FOCUSED_LIST_ITEM, label: "Last item, or scroll to bottom", fallback: { id: "scroll.to", args: { percent: 100 }, label: "Last item, or scroll to bottom" } },
     $: { id: "scroll.to", args: { percent: 100, axis: "x" }, label: "Scroll to right edge" },
+    "0": { id: "scroll.to", args: { percent: 0, axis: "x" }, label: "Scroll to left edge" },
     "^": { id: "scroll.to", args: { percent: 0, axis: "x" }, label: "Scroll to left edge" },
     "<C-d>": { id: "scroll.pages", args: { fraction: 0.5 }, label: "Scroll half page down" },
     "<C-u>": { id: "scroll.pages", args: { fraction: -0.5 }, label: "Scroll half page up" },
