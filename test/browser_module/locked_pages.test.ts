@@ -1739,6 +1739,7 @@ test("DesertFox's own id passes for a popup browser and for nothing else: each c
     "the popup surface not listed": { config: { ...ADDONS_ON, surfaces: ["sidebar"] } },
     "a private window with no access": { private_browser: true },
     "a panel still showing": { panel_patch: { state: "showing" } },
+    "DesertFox's own command line panel": { panel_patch: { id: "desertfox-cmdline-panel" } },
   };
   for (const [name, options] of Object.entries(cases)) {
     const each = with_own_popup(options);

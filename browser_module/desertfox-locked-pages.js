@@ -112,10 +112,13 @@
     const POPUP_KIND = 2;
     const SURFACE_NAMES = { [SIDEBAR_KIND]: "sidebar", [POPUP_KIND]: "popup" };
     const panel_of_popup = (browser) => browser.closest?.("panel") ?? undefined;
+    // DesertFox's own command line panel builds its <browser> as a popup too (desertfox-cmdline-panel.js). It holds DesertFox's own page, which must never get page code.
+    const CMDLINE_PANEL_ID = "desertfox-cmdline-panel";
     function is_popup(browser) {
       if (browser.getAttribute?.("webextension-view-type") !== "popup" || !browser.isRemoteBrowser) return false;
       const win = window_of(browser);
-      return !!win && browser.ownerDocument === win.document && panel_of_popup(browser) !== undefined;
+      const panel = panel_of_popup(browser);
+      return !!win && browser.ownerDocument === win.document && panel !== undefined && panel.id !== CMDLINE_PANEL_ID;
     }
     const surface_kind_of = (browser) => (is_sidebar_panel(browser) ? SIDEBAR_KIND : is_popup(browser) ? POPUP_KIND : undefined);
     // The <browser> that shows the surface of this id now, as the kind it attached as, or undefined once it hid.
