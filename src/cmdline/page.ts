@@ -366,7 +366,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     void ask_background<RunResponse | undefined>({ type: "run", invocations: [effect.invocation], mode: "normal", from_line: true, skip_repeat: true }).then(
       (answer) => {
         if (answer !== undefined && !answer.ok) session.cancel_move(pending_move);
-        else setTimeout(() => session.cancel_move(pending_move), MOVE_PATCH_WAIT_MS);
+        else if (pending_move) setTimeout(() => session.cancel_move(pending_move), MOVE_PATCH_WAIT_MS);
         settled(answer === undefined || answer.ok ? undefined : answer.refusal.message);
       },
       () => {

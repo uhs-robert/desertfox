@@ -456,6 +456,7 @@ export function create_session(deps: SessionDeps) {
     selection.clear();
     const move: PendingMove = { key: make_mark_key(kind, refs[0]!), refs, to: target, side: side as "before" | "after" };
     // Marks that already sit there change no order, so no patch comes and the highlight has nothing to wait for.
+    cursor_after_move = undefined;
     if (sits_beside(move)) return effect;
     cursor_after_move = move;
     return { ...effect, move };

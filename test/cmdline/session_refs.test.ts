@@ -320,3 +320,19 @@ test("a moved tab that leaves the model before it arrives elsewhere does not end
   refresh([tab_row(6), tab_row(5), tab_row(7), tab_row(8)]);
   assert.equal(highlighted_ref(session), "5");
 });
+
+test("a second drop that already sits in place ends the wait of the first", () => {
+  const muted_row = row_of("tab", "7", { tab: { id: 7, status: "", flags: [] }, muted: true });
+  const { session, refresh } = make([tab_row(5), tab_row(6), muted_row]);
+  enter_list(session);
+  mark(session);
+  const first = move_verb(session);
+  assert.equal(first.kind === "run_verb" && first.move !== undefined, true);
+  // Mark every markable row without moving the highlight, which would end the first wait by itself.
+  session.run("list.select", { action: "all" });
+  assert.equal(highlighted_ref(session), "6");
+  const second = move_verb(session);
+  assert.equal(second.kind === "run_verb" && second.move, undefined, "marks 5 and 6 already sit before row 7");
+  refresh([tab_row(6), tab_row(5), muted_row]);
+  assert.equal(highlighted_ref(session), "6", "the first drop's tab does not pull the highlight");
+});
