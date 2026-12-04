@@ -164,8 +164,8 @@ const BASE_SECTIONS: KeymapConfig = {
     "^": { id: "scroll.to", args: { percent: 0, axis: "x" }, label: "Scroll to left edge" },
     "<C-d>": { id: "scroll.pages", args: { fraction: 0.5 }, label: "Scroll half page down" },
     "<C-u>": { id: "scroll.pages", args: { fraction: -0.5 }, label: "Scroll half page up" },
-    "<C-f>": { id: "find.open", label: "Find forward (setting ctrl_find)" },
-    "<C-g>": { id: "find.next", label: "Next match (setting ctrl_find)" },
+    "<C-f>": { id: "find.open", label: "Find forward" },
+    "<C-g>": { id: "find.next", label: "Next match" },
 
     H: { id: "page.back" },
     L: { id: "page.forward" },
@@ -769,6 +769,7 @@ const DEVTOOLS_KEYS: ModeBindings = {
 // The keys of the command line's list mode, which Tab starts on rows that have actions. They take no text: a letter that no key binds does nothing here, and `i` goes back to typing. `v` and `V` start a range that selects or deselects as the highlight moves, `<C-a>` selects every shown row and `<C-r>` inverts them. `list_tab` takes these keys too (`MODE_PARENTS`).
 const LIST_KEYS: ModeBindings = {
   "<Escape>": { id: "mode.escape", label: "Clear the selection, then go back to typing" },
+  "<C-c>": { id: "cmdline.close", label: "Close the line (copies when text is selected)" },
   "<C-[>": { id: "mode.escape", label: "Clear the selection, then go back to typing" },
   j: { id: "list.move", args: { to: "next" }, label: "Next row" },
   k: { id: "list.move", args: { to: "prev" }, label: "Previous row" },
