@@ -32,7 +32,7 @@ async function load_panel(t: TestContext, extra: Partial<KeysPanelDeps> = {}) {
   t.after(() => void delete (globalThis as Record<string, unknown>)[KEYS_PANEL_GLOBAL]);
   await import(`../../src/cmdline/keys_panel.ts?${t.name}`);
   const factory = (globalThis as unknown as Record<string, (deps: KeysPanelDeps) => KeysPanel>)[KEYS_PANEL_GLOBAL]!;
-  const deps = { host_: host as never, mode_name_: "list_tab", opened_: { commands: [], list_modes: { list_tab: KIND_TREE, list: SHARED_TREE } } as never, keymap_: { which_key_delay_ms: 5 } as never, close_key_: "?", resized_: () => void resized++, ...extra } satisfies KeysPanelDeps;
+  const deps = { host_: host as never, mode_name_: () => "list_tab", opened_: { commands: [], list_modes: { list_tab: KIND_TREE, list: SHARED_TREE } } as never, keymap_: { which_key_delay_ms: 5 } as never, close_key_: "?", resized_: () => void resized++, ...extra } satisfies KeysPanelDeps;
   const panel = factory(deps);
   return { panel, host, shadow, surface: shadow.children[2]!, resized: () => resized };
 }

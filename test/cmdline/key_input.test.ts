@@ -93,7 +93,7 @@ test("a cmdline binding with several commands runs them in order", () => {
 });
 
 test("a step's prompt reaches the session, so a verb that asks opens its picker", () => {
-  const row = (id: number) => ({ name: `T${id}`, insert: `${id} `, description: "", args: "", also_named: [], keywords: [], usage: "", positions: [], tab: { id, status: "", flags: [] } });
+  const row = (id: number) => ({ name: `T${id}`, insert: `${id} `, description: "", args: "", also_named: [], keywords: [], usage: "", positions: [], kind: "tab" as const, row_ref: String(id), tab: { id, status: "", flags: [] } });
   const session = create_session({
     history: [],
     parse: () => ({ kind: "error", error: "no" }),

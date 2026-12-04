@@ -26,7 +26,8 @@ import { unwrap, wrap } from "./protocol.ts";
 import { create_list } from "./list.ts";
 import { wheel_rows } from "./wheel.ts";
 import type { Wheel_state } from "./wheel.ts";
-import { create_session, LIST_MODE, ROW_COMMANDS } from "./session.ts";
+import { DEFAULT_LIST_KIND, LIST_KINDS } from "./list_kinds.ts";
+import { create_session, ROW_COMMANDS } from "./session.ts";
 import { create_keys_loader } from "./keys_loader.ts";
 import { create_setting_completion_loader } from "./setting_completion_loader.ts";
 import type { Effect, Session } from "./session.ts";
@@ -172,7 +173,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   // The stored keymap holds each list mode's own letters. The background sends the trees with the shared keys in.
   const keymap_with_lists = keymap && { ...keymap, modes: { ...keymap.modes, ...opened.list_modes } };
   const matcher: TokenMatcher | undefined = keymap_with_lists?.modes.cmdline ? create_matcher(keymap_with_lists) : undefined;
-  const list_tree = keymap_with_lists?.modes[LIST_MODE];
+  const list_tree = keymap_with_lists?.modes[LIST_KINDS[DEFAULT_LIST_KIND].mode];
   const leaf_command = (node: TreeNode | undefined) => (node?.kind === "leaf" ? node.steps[0]?.invocation.id : undefined);
   // The keys of the shortest binding of a command, a sequence such as `g?` included.
   const binding_of = (branch: TreeBranch | undefined, id: string): string[] | undefined => {
@@ -243,7 +244,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   // The keys panel above the list: `?` and a held prefix. Its chunk loads on first use. It draws no row, so the tab rows are never rebuilt for it.
   const keys = create_keys_loader(
     document,
-    { host_: document.querySelector<HTMLElement>("#keys")!, opened_: opened, mode_name_: LIST_MODE, keymap_: keymap, close_key_: keys_label, resized_: () => fit_frame() },
+    { host_: document.querySelector<HTMLElement>("#keys")!, opened_: opened, mode_name_: () => session.get_list_mode(), keymap_: keymap, close_key_: keys_label, resized_: () => fit_frame() },
     // A load that fails says so. A later one that works drops that note. Only the note is redrawn, because render rebuilds the tab rows.
     (loaded) => {
       if (!loaded) return void (session.set_message(KEYS_UNAVAILABLE), render());
@@ -313,7 +314,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     // A new ranking starts at the top, so leftover wheel pixels belong to the old one.
     if (session.get_rows() !== wheel_rows_drawn) wheel.remainder_px = 0;
     wheel_rows_drawn = session.get_rows();
-    list.render(session.get_rows(), session.get_selected(), session.get_hint() === "loading", session.get_selected_tabs());
+    list.render(session.get_rows(), session.get_selected(), session.get_hint() === "loading", session.get_marks());
     fit_frame();
   };
 
@@ -351,7 +352,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
 
   // The line stays open, and the rows change only when the model's patch arrives. `skip_repeat` keeps `.` and a macro from replaying ids the user no longer sees.
   // The answer of a line that ended meanwhile is dropped: there is no note to show it in.
-  const run_tab_act = (effect: Extract<Effect, { kind: "run_tab_act" }>) => {
+  const run_verb = (effect: Extract<Effect, { kind: "run_verb" }>) => {
     const settled = (note: string | undefined) => {
       if (late_keys) return;
       if (note !== undefined) session.set_message(note);
@@ -370,7 +371,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     }
     else if (effect.kind === "find_commit") end_line({ kind: "find_commit" });
     else if (effect.kind === "help") show_help(effect.command_id);
-    else if (effect.kind === "run_tab_act") run_tab_act(effect);
+    else if (effect.kind === "run_verb") run_verb(effect);
     // No render: the rows stay as they are while the panel opens. The key that completed the binding, whatever its alias or length, closes an open panel.
     else if (effect.kind === "keys") keys.is_open_() ? keys.close_() : keys.show_all_();
     else if (effect.kind === "submit") {

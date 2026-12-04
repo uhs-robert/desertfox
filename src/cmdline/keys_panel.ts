@@ -36,9 +36,9 @@ function create_keys_panel(deps: KeysPanelDeps): KeysPanel {
   });
   root.append(Object.assign(document.createElement("style"), { textContent: STYLE + IN_LINE_STYLE }), look, surface);
   const list_modes = deps.opened_.list_modes as Record<string, TreeBranch | undefined>;
-  const kind_tree = list_modes[deps.mode_name_]!;
+  const kind_tree = () => list_modes[deps.mode_name_()]!;
   const find_command = (id: string) => deps.opened_.commands.find((command) => command.id === id);
-  const title = `${deps.mode_name_.replace(/^list_/, "")} keys`;
+  const title = () => `${deps.mode_name_().replace(/^list_/, "")} keys`;
   const footer = [...(deps.close_key_ ? [[deps.close_key_, "close"] as const] : []), ["ESC", "close"] as const];
   const border = deps.keymap_?.which_key_border ?? "square";
   // The full panel stays until its key or Escape, and a prefix panel drawn over it gives it back when the prefix ends. A prefix panel alone goes with the typed keys.
@@ -59,12 +59,12 @@ function create_keys_panel(deps: KeysPanelDeps): KeysPanel {
     surface.replaceChildren();
     deps.resized_();
   };
-  const show_full = () => draw("all", { title: [title], rows: list_mode_rows(kind_tree, list_modes.list, find_command), border: border });
+  const show_full = () => draw("all", { title: [title()], rows: list_mode_rows(kind_tree(), list_modes.list, find_command), border: border });
   const follow = create_which_key_timer(
     () => deps.keymap_?.which_key_delay_ms,
     (prefix, _is_current, drawn) => {
       if (!prefix) return shown === "prefix" ? (full_open ? show_full() : hide()) : undefined;
-      const panel = panel_after_prefix(kind_tree, prefix.typed_, find_command, border);
+      const panel = panel_after_prefix(kind_tree(), prefix.typed_, find_command, border);
       if (panel.rows.length === 0) return;
       draw("prefix", panel);
       drawn();

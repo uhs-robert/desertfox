@@ -500,9 +500,9 @@ type Session = ReturnType<typeof make>["session"];
 const act = (session: Session, action: string, extra: Record<string, unknown> = {}) => session.run("tab.act", { action, ...extra });
 const unload_key = (session: Session) => act(session, "unload");
 // What a verb on tab ids asks the page to run: the keymap's args with the ids the key press fixed.
-const ran = (action: string, ids: number[], extra: Record<string, unknown> = {}) => ({ kind: "run_tab_act", invocation: { id: "tab.act", args: { action, ...extra, tabs: ids.join(" ") } } });
+const ran = (action: string, ids: number[], extra: Record<string, unknown> = {}) => ({ kind: "run_verb", invocation: { id: "tab.act", args: { action, ...extra, tabs: ids.join(" ") } } });
 const select_key = (session: Session, action = "toggle") => session.run("list.select", { action });
-const selected_tabs = (session: Session) => [...session.get_selected_tabs()];
+const selected_tabs = (session: Session) => [...session.get_marks()].map((key) => Number(key.replace("tab:", "")));
 
 test("a verb on a tab row runs on that tab whatever its state, and the list and selection stay", async () => {
   const { session, live, asks, settle } = make();
@@ -893,7 +893,7 @@ test("the selection acts and clears on a tab list only: another list hides it", 
   assert.equal(session.run("mode.escape", undefined).kind, "render");
   assert.deepEqual(selected_tabs(session), [11]);
   session.edit("tab ");
-  assert.equal(act(session, "close").kind, "run_tab_act");
+  assert.equal(act(session, "close").kind, "run_verb");
 });
 
 test("a close of other tabs leaves no target behind for a later close of the highlighted tab", async () => {
