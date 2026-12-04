@@ -1588,6 +1588,21 @@ test("Escape ends a range and drops its rows but keeps the marks made before it,
   assert.equal(session.in_list_mode(), false);
 });
 
+test("Escape in a range that unmarks gives back the marks it started with", async () => {
+  const { session } = await listed();
+  enter_list(session);
+  session.run("list.select", { action: "all" });
+  const all = selected_tabs(session).sort();
+  assert.ok(all.length >= 3);
+  range_key(session, "unmark_range");
+  move(session, "next");
+  assert.ok(selected_tabs(session).length < all.length);
+  session.run("mode.escape", undefined);
+  assert.deepEqual(selected_tabs(session).sort(), all);
+  session.run("mode.escape", undefined);
+  assert.deepEqual(selected_tabs(session), []);
+});
+
 test("the range key ends a range and keeps its rows as marks that M can then drop", async () => {
   const { session } = await listed();
   enter_list(session);

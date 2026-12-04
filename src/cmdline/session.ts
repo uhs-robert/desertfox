@@ -24,9 +24,13 @@ export type Effect =
   | { kind: "help"; command_id: string }
   // A verb on the marked rows, or the highlighted one: the page runs it with the kind's target args (for tabs, `tabs` set to the ids), which the key press fixed, and keeps the line open.
   // The rows change when the source's patch arrives, so the refs never follow them.
-  | { kind: "run_verb"; invocation: Invocation }
+  // `move` is set for a drop. The page hands it back to `cancel_move` when the answer says no patch will follow.
+  | { kind: "run_verb"; invocation: Invocation; move?: PendingMove }
   // `list.keys`: the page shows its keys panel. The page closes an open panel itself, before the matcher.
   | { kind: "keys" };
+
+// A drop that waits for its patch: the key of the row the highlight goes to, the moved refs, and where they must sit once the patch lands.
+export type PendingMove = { key: string; refs: readonly string[]; to: string; side: "before" | "after" };
 
 export type SessionDeps = {
   history: readonly string[];
@@ -77,8 +81,8 @@ export function create_session(deps: SessionDeps) {
   let range: { anchor: string; base: string[]; unmark: boolean } | undefined;
   // After a removing verb, the mark key of the row the highlight moves to once the removed rows are gone from the list.
   let cursor_after_close: string | undefined;
-  // After a drop, the mark key of the first moved row and the live order the drop started from. The highlight goes there once the order changes.
-  let cursor_after_move: { key: string; refs: readonly string[]; order_before: string } | undefined;
+  // After a drop, the mark key of the first moved row and where the moved rows must sit. The highlight goes there once they do.
+  let cursor_after_move: PendingMove | undefined;
   // The picker for a verb that asks for a value (the container of `c`, the group of `ga`), open over a list. It keeps what the list held, so Esc brings it back, and the row that was highlighted.
   // `refs` are the rows the verb acts on, fixed when the key was pressed. `source` says where the rows come from: the line's containers, or the completion of the param as the command line gives it.
   let picking: { back: { text: string; caret: number }; highlighted_key: string | undefined; kind: RowKind; verb_id: string; refs: string[]; args: Record<string, unknown>; param: string; source: "containers" | "completion" } | undefined;
@@ -434,25 +438,48 @@ export function create_session(deps: SessionDeps) {
     if (destination === undefined) return note(`select a ${LIST_KINDS[kind].name} row to drop beside`);
     // A highlighted row that is marked too has no place to land beside: the block takes its place among the rows that stay, before the next unmarked row, else after the last one before it.
     const stays = (ref: string | undefined) => ref !== undefined && !refs.includes(ref);
-    const next_stays = row_refs.findIndex((ref, index) => index > at && stays(ref));
-    const previous_stays = row_refs.findLastIndex((ref, index) => index < at && stays(ref));
+    // The partner of a moving split view moves with it, so it is no place to land beside. A run of split rows pairs up from its start.
+    const is_partner_of_moving = (index: number) => {
+      const split = (at_index: number) => rows()[at_index]?.tab?.flags.includes("split") === true;
+      if (!split(index)) return false;
+      let start = index;
+      while (start > 0 && split(start - 1)) start--;
+      const partner = (index - start) % 2 === 1 ? index - 1 : index + 1;
+      return refs.includes(row_refs[partner] ?? "");
+    };
+    const next_stays = row_refs.findIndex((ref, index) => index > at && stays(ref) && !is_partner_of_moving(index));
+    const previous_stays = row_refs.findLastIndex((ref, index) => index < at && stays(ref) && !is_partner_of_moving(index));
     const [target, side] = !refs.includes(destination) ? [destination, row_refs.findIndex((ref) => ref !== undefined && refs.includes(ref)) > at ? "before" : "after"] : next_stays >= 0 ? [row_refs[next_stays]!, "before"] : [row_refs[previous_stays], "after"];
     if (target === undefined) return note("every row is marked, nothing to move");
     const effect = run_verb(kind, verb_id, { ...args, to: target, side }, refs, skipped);
-    if (effect.kind === "run_verb") {
-      selection.clear();
-      cursor_after_move = { key: make_mark_key(kind, refs[0]!), refs, order_before: (LIST_KINDS[kind].live_refs(deps) ?? []).join(" ") };
-    }
-    return effect;
+    if (effect.kind !== "run_verb") return effect;
+    selection.clear();
+    const move: PendingMove = { key: make_mark_key(kind, refs[0]!), refs, to: target, side: side as "before" | "after" };
+    // Marks that already sit there change no order, so no patch comes and the highlight has nothing to wait for.
+    if (sits_beside(move)) return effect;
+    cursor_after_move = move;
+    return { ...effect, move };
   };
 
-  // Once the tabs have moved, the highlight follows the first of them. A patch that leaves the order as it was does not count, and neither does one that lacks a moved tab: a tab that crosses windows leaves the model before it arrives in the other one.
+  // The moved rows form the run beside the destination on the chosen side. A split row in the run may be the partner of a moved tab, which moves along without being marked.
+  const sits_beside = ({ refs, to, side }: PendingMove): boolean => {
+    const items = deps.tabs?.() ?? [];
+    const at = items.findIndex((item) => String(item.id) === to);
+    if (at < 0) return false;
+    const step = side === "after" ? 1 : -1;
+    const found = new Set<string>();
+    for (let index = at + step; index >= 0 && index < items.length; index += step) {
+      const item = items[index]!;
+      if (refs.includes(String(item.id))) found.add(String(item.id));
+      else if (!item.split) break;
+    }
+    return found.size === refs.length;
+  };
+
+  // Once the tabs sit beside the destination, the highlight follows the first of them. Any other order change does not count, and neither does a patch that lacks a moved tab: a tab that crosses windows leaves the model before it arrives in the other one.
   const land_on_moved_tab = () => {
-    if (!cursor_after_move || !completion) return;
-    const { key, refs, order_before } = cursor_after_move;
-    const live = LIST_KINDS[kind_of_mark(key)].live_refs(deps) ?? [];
-    if (live.join(" ") === order_before || !refs.every((ref) => live.includes(ref))) return;
-    const index = completion.rows.findIndex((row) => mark_key(row) === key);
+    if (!cursor_after_move || !completion || !sits_beside(cursor_after_move)) return;
+    const index = completion.rows.findIndex((row) => mark_key(row) === cursor_after_move!.key);
     if (index < 0) return;
     cursor_after_move = undefined;
     const kept_message = message;
@@ -621,10 +648,9 @@ export function create_session(deps: SessionDeps) {
       rank_for_source();
       land_on_moved_tab();
     },
-    // The drop that is waiting for its patch, so the page can end it when the answer says nothing will come.
-    get_pending_move: () => cursor_after_move,
-    cancel_move: (pending: unknown) => {
-      if (pending !== undefined && pending === cursor_after_move) cursor_after_move = undefined;
+    // Ends the wait of that drop, and of no other: the answer of a refused mute must not end a drop's wait.
+    cancel_move: (move: PendingMove | undefined) => {
+      if (move !== undefined && move === cursor_after_move) cursor_after_move = undefined;
     },
     set_message: (next: string | undefined) => {
       message = next;
