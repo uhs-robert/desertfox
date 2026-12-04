@@ -139,11 +139,11 @@
     // The maker's principal, which a blob: of HTML carries. A blob: of JSON or a PDF shows under its viewer's principal instead: the JSON viewer's stays out, and the PDF viewer's is the "pdf" kind.
     const BLOB_MAKER_PRINCIPAL = /^(?:https?|file):/;
 
-    // A page of another add-on, shown in its tab. A blob:, about:blank or view-source: document of an add-on has another address and stays out.
+    // A page of another add-on, shown in its tab. DesertFox's own page counts only as the toolbar popup (`in_popup`): its tab pages load content.js themselves. A blob:, about:blank or view-source: document of an add-on has another address and stays out.
     const ADDON_PAGE = /^moz-extension:\/\//;
     // A privileged add-on's page reaches APIs no other add-on has, so it stays out. An id with no policy counts as privileged.
     const is_privileged_addon = (id) => Components.utils.getGlobalForObject(Services).WebExtensionPolicy.getByID(id)?.isPrivileged !== false;
-    const is_addon_page = (principal, address) => principal.addonId !== EXTENSION_ID && ADDON_PAGE.test(principal.spec) && ADDON_PAGE.test(address) && !is_privileged_addon(principal.addonId);
+    const is_addon_page = (principal, address, in_popup) => (principal.addonId !== EXTENSION_ID || in_popup === true) && ADDON_PAGE.test(principal.spec) && ADDON_PAGE.test(address) && !is_privileged_addon(principal.addonId);
 
     // The host of a web address, or of the web page a view-source: or blob: address names, without a final dot.
     const web_host_of = (address) => /^(?:view-source:|blob:)?https?:\/\/(?:[^/?#@]*@)?([^/?#:]*)/i.exec(address)?.[1]?.toLowerCase().replace(/\.$/, "");
@@ -155,7 +155,7 @@
       return typeof excluded_host !== "function" || excluded_host(host);
     }
 
-    // The page kinds that get page code, read from the document chrome sees, never from the frame's word. A principal that is the system's is never one of them, and an extension's is only the "addon" kind, which is never DesertFox.
+    // The page kinds that get page code, read from the document chrome sees, never from the frame's word. A principal that is the system's is never one of them, and an extension's is only the "addon" kind, which is never DesertFox except in its own toolbar popup.
     // The JSON viewer's sandbox holds the viewer's resource://devtools principal, the one principal that reaches its DOM. That reach can also load devtools files. Page code never loads one: it fetches only its own extension files, and the one address it navigates to is a page link the user asks to follow (`]]`).
     // The frame's copy (`is_locked_page`) has no account host test, because the host list lives here in chrome. Chrome refuses the attach, so the frame starts nothing.
     function page_kind_of(browser, inner) {
@@ -163,7 +163,7 @@
       const principal = global?.documentPrincipal;
       if (!principal || global.innerWindowId !== inner || principal.isSystemPrincipal) return undefined;
       const address = global.documentURI?.spec ?? "";
-      if (principal.addonId) return is_addon_page(principal, address) ? "addon" : undefined;
+      if (principal.addonId) return is_addon_page(principal, address, is_popup(browser)) ? "addon" : undefined;
       if (principal.spec.startsWith("resource://pdf.js/")) return "pdf";
       if (principal.spec.startsWith("about:reader?") && address.startsWith("about:reader?")) return "reader";
       if (VIEW_SOURCE_OF_PAGE.test(principal.spec) && VIEW_SOURCE_OF_PAGE.test(address)) return on_account_host(address) ? undefined : "source";
@@ -692,7 +692,7 @@
     const BLOB_MAKER_PRINCIPAL = /^(?:https?|file):/;
     const ADDON_PAGE = /^moz-extension:\/\//;
     const is_privileged_addon = (id) => Cu.getGlobalForObject(Services).WebExtensionPolicy.getByID(id)?.isPrivileged !== false;
-    const is_addon_page = (principal, address) => principal.addonId !== EXTENSION_ID && ADDON_PAGE.test(principal.spec) && ADDON_PAGE.test(address) && !is_privileged_addon(principal.addonId);
+    const is_addon_page = (principal, address, in_popup) => (principal.addonId !== EXTENSION_ID || in_popup === true) && ADDON_PAGE.test(principal.spec) && ADDON_PAGE.test(address) && !is_privileged_addon(principal.addonId);
 
     // The page code of each document of this tab, by inner window id: the shown one, and any in the back-forward cache (`suspended`), which Back brings back under a new attach.
     const pages = new Map();
@@ -707,13 +707,13 @@
         return false;
       }
     };
-    // The same rule chrome checks again (`page_kind_of`): the PDF viewer, Reader View, view-source: of a web or file page, the JSON viewer on a web or file document, a blob: that a web page made and another add-on's page, never a page under the system principal or DesertFox's own. The setting for add-on pages is chrome's to check.
-    function is_locked_page(doc) {
+    // The same rule chrome checks again (`page_kind_of`): the PDF viewer, Reader View, view-source: of a web or file page, the JSON viewer on a web or file document, a blob: that a web page made and another add-on's page, never a page under the system principal. DesertFox's own page counts only in its toolbar popup. The frame cannot tell a popup, so it asks for its own page (`in_popup` true), chrome decides, and the page code starts only on chrome's word that the browser is a popup's (`popup` in the attach). The setting for add-on pages is chrome's to check.
+    function is_locked_page(doc, in_popup) {
       const principal = doc?.nodePrincipal;
       if (!principal || principal.isSystemPrincipal) return false;
       const { spec } = principal;
       const address = doc.documentURI;
-      if (principal.addonId) return is_addon_page(principal, address);
+      if (principal.addonId) return is_addon_page(principal, address, in_popup);
       return (
         spec.startsWith("resource://pdf.js/") ||
         (spec.startsWith("about:reader?") && address.startsWith("about:reader?")) ||
@@ -727,7 +727,7 @@
 
     // With the pref off, or its add-on stopped, a page Back restores drops the code it held instead of asking.
     function ask_to_attach() {
-      if (!is_locked_page(content.document)) return drop(pages.get(inner_of(content)));
+      if (!is_locked_page(content.document, true)) return drop(pages.get(inner_of(content)));
       if (!module_on()) return drop(pages.get(inner_of(content)));
       sendAsyncMessage(MESSAGE.attach, { inner: inner_of(content) });
     }
@@ -858,7 +858,7 @@
 
     addMessageListener(MESSAGE.attached, ({ data }) => {
       try {
-        if (!module_on() || inner_of(content) !== data.inner || !BASE_URL.test(data.base_url) || !is_locked_page(content.document)) return;
+        if (!module_on() || inner_of(content) !== data.inner || !BASE_URL.test(data.base_url) || !is_locked_page(content.document, data.popup === true)) return;
         const cached = pages.get(data.inner);
         if (cached?.suspended && cached.mark === data.mark) {
           // Back brought the document out of the cache: the same sandbox goes on under the new attach, with fresh snapshots. Code of a DesertFox that reloaded since has another mark and starts again.
