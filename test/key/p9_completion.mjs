@@ -72,6 +72,17 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, press_
     await close_tabs_with("id=engine_family");
   });
 
+  await run_case("set which_key_delay_m: Tab takes the setting name, so the lazy setting chunk loaded in the real browser", async () => {
+    await open_line();
+    await type_in_line("set which_key_delay_m", { until: (line) => line.rows > 0, what: "rows for the typed setting" });
+    // Only the setting rows hold which_key_delay_ms, and they come from the chunk. A Tab before the chunk loads previews another row or none, so it repeats.
+    await poll_until("Tab to take which_key_delay_ms from the setting rows", async () => {
+      await press_keys("-k", "Tab");
+      return (await wait_cmdline((line) => line.open, "the command line to stay open")).value.includes("which_key_delay_ms");
+    }, { timeout_ms: 8000 });
+    await close_cmdline();
+  });
+
   await run_case("Escape hides the list, typing shows it again, and Escape twice more closes the line so the page takes j again", async () => {
     // The tab left active by the case before depends on Firefox, so the page is read from the active tab.
     await settle_focus();
