@@ -84,7 +84,7 @@ export type TabRangeRunDeps = Pick<ModuleRunDeps, "read_keymap" | "run"> & {
   // Opens the command line for a row that ends in a prompt, and shows the notice when it cannot. The answer comes once the line is open, not once it closes.
   open_line: (tab_id: number, invocation: BoundInvocation) => Promise<void>;
   // `sidebar.drop` (`strip_drop`): where the selected tabs land for the focused tab the module named, or the note when no tab is selected. Throws for a bad id.
-  plan_drop?: (focus_tab_id: unknown) => Promise<DropPlan & { tab_id: number }>;
+  plan_drop?: (focus_tab_id: unknown, label?: boolean) => Promise<DropPlan & { tab_id: number }>;
   // Shows a note of the drop as a refusal on that tab.
   show_note?: (tab_id: number, message: string) => Promise<unknown>;
 };
@@ -92,6 +92,8 @@ export type TabRangeRunDeps = Pick<ModuleRunDeps, "read_keymap" | "run"> & {
 // What a range key's reply says, as its `value`: the range goes on, or it is over and the module drops its own.
 export const RANGE_ON = "on";
 export const RANGE_OFF = "off";
+// The reply of a `sidebar.drop` that moved tabs. Every other reply of a drop (a note, a skipped or expired key) moved none, so the module leaves its focus and selection alone.
+export const RANGE_DROPPED = "dropped";
 
 // The handlers of `tab_range.start` and `tab_range.key`, the keys of a tab range in the vertical strip. Each throws for a refusal, which keeps the module's range (a refused action, a close over the limit), except a refused start.
 // The keys run one at a time in the order they came, so a move typed fast behind `v` never lands before the start. Each waits at most `wait_ms` from its arrival, its time in the queue included. So one stuck run cannot hold every later key.
@@ -136,7 +138,7 @@ export function create_tab_range_run(deps: TabRangeRunDeps, wait_ms = ACTION_WAI
   };
   const run_in = (tree: RangeTree) => (args: ModuleArgs): Promise<string> => {
     // The kind row checked that `keys` is text.
-    const { keys: typed, focus_tab_id } = args as { keys: string; focus_tab_id?: number };
+    const { keys: typed, focus_tab_id, focus_label } = args as { keys: string; focus_tab_id?: number; focus_label?: number };
     const keys = typed.split(" ");
     const arrival = ++arrivals;
     const before = queue;
@@ -149,24 +151,28 @@ export function create_tab_range_run(deps: TabRangeRunDeps, wait_ms = ACTION_WAI
       if (run.kind !== "end" && (late_runs > 0 || (tree === "tab_visual" && anchor === undefined))) return RANGE_OFF;
       if (expired() || (tree === "sidebar" && arrival <= newest_under_line)) return RANGE_OFF;
       let invocations = run.invocations;
+      // The tab the plan read the window from, so the move acts on that window and not on whichever one has the focus when it runs.
+      let planned_in: number | undefined;
       if (run.drop) {
         if (!deps.plan_drop || !deps.show_note) throw new RuntimeRefusal("The drop is not set up here");
-        const plan = await deps.plan_drop(focus_tab_id);
+        const plan = await deps.plan_drop(focus_tab_id, focus_label === 1);
+        if (expired()) return RANGE_OFF;
         if (plan.kind === "note") {
           await deps.show_note(plan.tab_id, plan.text);
           return RANGE_OFF;
         }
-        invocations = [{ id: "tab.act", args: { action: "move", to: String(plan.to), side: plan.side } }];
+        invocations = [{ id: "tab.act", args: { action: "move", to: String(plan.to), side: plan.side, ...(plan.outside && { outside: true }) } }];
+        planned_in = plan.tab_id;
       }
       // The router pins the first step to the checked anchor, so a tab switch after the check cannot aim the action at another tab or window.
       try {
-        const response = await deps.run({ invocations, mode: "normal", may_prompt: false, ...(anchor !== undefined && { sender_tab_id: anchor }) });
+        const response = await deps.run({ invocations, mode: "normal", may_prompt: false, ...((anchor ?? planned_in) !== undefined && { sender_tab_id: (anchor ?? planned_in)! }) });
         if (!response.ok) throw new Error(response.refusal.message);
         if (run.line && anchor !== undefined && !expired()) await deps.open_line(anchor, run.line);
       } finally {
         if (run.line) newest_under_line = arrivals;
       }
-      return run.kind === "move" ? RANGE_ON : RANGE_OFF;
+      return run.kind === "move" ? RANGE_ON : run.drop ? RANGE_DROPPED : RANGE_OFF;
     });
     queue = keep_chain(turn);
     return turn;

@@ -10,6 +10,7 @@ import { rank } from "../shared/score.ts";
 import { kind_of_mark, make_mark_key, mark_key, ref_of_mark } from "../shared/completion/sources.ts";
 import { quote_word } from "../shared/completion/tokenize.ts";
 import type { Completion, Row, RowKind } from "../shared/completion/sources.ts";
+import { plan_drop_place } from "../shared/tab_drop_plan.ts";
 import { create_history_cursor } from "./history_cursor.ts";
 import { DEFAULT_LIST_KIND, kind_of_verb, LIST_KINDS } from "./list_kinds.ts";
 
@@ -436,20 +437,17 @@ export function create_session(deps: SessionDeps) {
     };
     if (refs.length === 0) return note(`mark ${LIST_KINDS[kind].name} rows first, then move to where they go`);
     if (destination === undefined) return note(`select a ${LIST_KINDS[kind].name} row to drop beside`);
-    // A highlighted row that is marked too has no place to land beside: the block takes its place among the rows that stay, before the next unmarked row, else after the last one before it.
-    const stays = (ref: string | undefined) => ref !== undefined && !refs.includes(ref);
-    // The partner of a moving split view moves with it, so it is no place to land beside. A run of split rows pairs up from its start.
-    const is_partner_of_moving = (index: number) => {
+    // A run of split rows pairs up from its start, so each pair is one split view.
+    const split_key = (index: number): number | undefined => {
       const split = (at_index: number) => rows()[at_index]?.tab?.flags.includes("split") === true;
-      if (!split(index)) return false;
+      if (!split(index)) return undefined;
       let start = index;
       while (start > 0 && split(start - 1)) start--;
-      const partner = (index - start) % 2 === 1 ? index - 1 : index + 1;
-      return refs.includes(row_refs[partner] ?? "");
+      return start + Math.floor((index - start) / 2) * 2;
     };
-    const next_stays = row_refs.findIndex((ref, index) => index > at && stays(ref) && !is_partner_of_moving(index));
-    const previous_stays = row_refs.findLastIndex((ref, index) => index < at && stays(ref) && !is_partner_of_moving(index));
-    const [target, side] = !refs.includes(destination) ? [destination, row_refs.findIndex((ref) => ref !== undefined && refs.includes(ref)) > at ? "before" : "after"] : next_stays >= 0 ? [row_refs[next_stays]!, "before"] : [row_refs[previous_stays], "after"];
+    const place = plan_drop_place(row_refs.map((ref, index) => ({ ref, marked: ref !== undefined && refs.includes(ref), ...(split_key(index) !== undefined && { split_key: split_key(index)! }) })), at);
+    const target = place && row_refs[place.index];
+    const side = place?.side;
     if (target === undefined) return note("every row is marked, nothing to move");
     const effect = run_verb(kind, verb_id, { ...args, to: target, side }, refs, skipped);
     if (effect.kind !== "run_verb") return effect;

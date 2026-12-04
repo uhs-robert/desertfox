@@ -1,34 +1,33 @@
 // The extension's end of M in the browser module's vertical tab strip (`sidebar.drop`, hello feature `strip_drop`). The module names the focused tab. The selection and the order come from here, since the module is foreign input.
-// The move itself is the `move` action of `tab.act`: this file only picks its destination and side by the rule of the command line's tab list (src/cmdline/session.ts, `drop_at_cursor`).
+// The move itself is the `move` action of `tab.act`: this file only picks its destination and side.
 
 import { RuntimeRefusal } from "../shared/command.ts";
+import { plan_drop_place } from "../shared/tab_drop_plan.ts";
 
-export type StripTab = { id: number; hidden: boolean; highlighted: boolean; split_id: number };
+export type StripTab = { id: number; hidden: boolean; highlighted: boolean; split_id: number; group_id: number };
 
-export type DropPlan = { kind: "move"; to: number; side: "before" | "after" } | { kind: "note"; text: string };
+// `outside` says the drop is beside a whole group, so tabs that join the group at its edge are taken out again.
+export type DropPlan = { kind: "move"; to: number; side: "before" | "after"; outside?: true } | { kind: "note"; text: string };
 
 export const NO_MARKS_NOTE = "mark tabs with Space first, then move to where they go";
 export const ALL_MARKED_NOTE = "every tab is marked, nothing to move";
 
 // `tabs` are the tabs of the active window in strip order, the selected ones highlighted. The active tab is always selected, so it alone is no mark.
-// Marks above the focused tab land after it, marks below land before it, and the topmost mark decides when both sit around it. A focused tab that is marked too has no place to land beside: the block takes its place among the tabs that stay, before the next one that stays, else after the last one before it.
-// A split view moves whole, so the partner of a marked tab is no place to land beside.
-export function plan_drop(tabs: readonly StripTab[], focus_id: number): DropPlan {
+// The side and gather rule is the tab list's (`plan_drop_place`).
+// With `label` the focused row is a group label: `focus_id` is any tab of that group, and the drop lands before the group when the topmost mark sits at or below its first tab, else after it.
+export function plan_drop(tabs: readonly StripTab[], focus_id: number, label = false): DropPlan {
   const at = tabs.findIndex((tab) => tab.id === focus_id);
   if (at < 0) throw new RuntimeRefusal("The focused tab is not in this window");
-  const marked = tabs.filter((tab) => tab.highlighted);
-  if (marked.length < 2) return { kind: "note", text: NO_MARKS_NOTE };
-  if (!tabs[at]!.highlighted) {
-    const topmost = tabs.findIndex((tab) => tab.highlighted);
-    return { kind: "move", to: focus_id, side: topmost > at ? "before" : "after" };
+  if (tabs.filter((tab) => tab.highlighted).length < 2) return { kind: "note", text: NO_MARKS_NOTE };
+  if (label) {
+    const group_id = tabs[at]!.group_id;
+    if (group_id === -1) throw new RuntimeRefusal("The focused tab is in no group");
+    const members = tabs.flatMap((tab, index) => (tab.group_id === group_id ? [index] : []));
+    const above = tabs.findIndex((tab) => tab.highlighted) < members[0]!;
+    return above ? { kind: "move", to: tabs[members.at(-1)!]!.id, side: "after", outside: true } : { kind: "move", to: tabs[members[0]!]!.id, side: "before", outside: true };
   }
-  const moving_splits = new Set(marked.map((tab) => tab.split_id).filter((id) => id !== -1));
-  const stays = (tab: StripTab) => !tab.highlighted && !tab.hidden && !moving_splits.has(tab.split_id);
-  const next = tabs.findIndex((tab, index) => index > at && stays(tab));
-  if (next >= 0) return { kind: "move", to: tabs[next]!.id, side: "before" };
-  const previous = tabs.findLastIndex((tab, index) => index < at && stays(tab));
-  if (previous >= 0) return { kind: "move", to: tabs[previous]!.id, side: "after" };
-  return { kind: "note", text: ALL_MARKED_NOTE };
+  const place = plan_drop_place(tabs.map((tab) => ({ ref: String(tab.id), marked: tab.highlighted, hidden: tab.hidden, ...(tab.split_id !== -1 && { split_key: tab.split_id }) })), at);
+  return place ? { kind: "move", to: tabs[place.index]!.id, side: place.side } : { kind: "note", text: ALL_MARKED_NOTE };
 }
 
 // A drop is a real reorder of the user's tabs, so a held M must not repeat it faster than a person presses it.
@@ -43,14 +42,14 @@ export type StripDropDeps = {
 // Reads the window and plans the drop for the focused tab id the module sent. The id is a destination only once it is found among the active window's tabs.
 export function create_strip_drop(deps: StripDropDeps) {
   let last_at = -Infinity;
-  return async (focus_tab_id: unknown): Promise<DropPlan & { tab_id: number }> => {
+  return async (focus_tab_id: unknown, label = false): Promise<DropPlan & { tab_id: number }> => {
     if (typeof focus_tab_id !== "number" || !Number.isInteger(focus_tab_id)) throw new RuntimeRefusal("The drop needs the focused tab");
     const now = deps.now();
     if (now - last_at < DROP_MIN_GAP_MS) throw new RuntimeRefusal("The drop came too soon after the one before");
     last_at = now;
     const window = await deps.active_window();
     if (!window) throw new RuntimeRefusal("No active tab");
-    return { ...plan_drop(window.tabs, focus_tab_id), tab_id: window.active_tab_id };
+    return { ...plan_drop(window.tabs, focus_tab_id, label), tab_id: window.active_tab_id };
   };
 }
 
@@ -59,6 +58,6 @@ export const browser_strip_drop_deps: Omit<StripDropDeps, "now"> = {
     const [active] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
     if (active?.id === undefined) return undefined;
     const tabs = await browser.tabs.query({ windowId: active.windowId });
-    return { active_tab_id: active.id, tabs: tabs.toSorted((a, b) => a.index - b.index).map((tab) => ({ id: tab.id!, hidden: !!tab.hidden, highlighted: tab.highlighted, split_id: tab.splitViewId ?? -1 })) };
+    return { active_tab_id: active.id, tabs: tabs.toSorted((a, b) => a.index - b.index).map((tab) => ({ id: tab.id!, hidden: !!tab.hidden, highlighted: tab.highlighted, split_id: tab.splitViewId ?? -1, group_id: tab.groupId ?? -1 })) };
   },
 };

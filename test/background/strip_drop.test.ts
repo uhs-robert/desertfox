@@ -4,8 +4,8 @@ import { ALL_MARKED_NOTE, create_strip_drop, DROP_MIN_GAP_MS, NO_MARKS_NOTE, pla
 import type { StripTab } from "../../src/background/strip_drop.ts";
 
 // "a b c d e" in strip order, with the names in `marked` selected. `split` pairs a tab name with a split view id.
-function strip(marked: string[], split: Record<string, number> = {}, hidden: string[] = []): StripTab[] {
-  return [...("abcde")].map((name, index) => ({ id: index + 1, hidden: hidden.includes(name), highlighted: marked.includes(name), split_id: split[name] ?? -1 }));
+function strip(marked: string[], split: Record<string, number> = {}, hidden: string[] = [], group: Record<string, number> = {}): StripTab[] {
+  return [...("abcde")].map((name, index) => ({ id: index + 1, hidden: hidden.includes(name), highlighted: marked.includes(name), split_id: split[name] ?? -1, group_id: group[name] ?? -1 }));
 }
 const id_of = (name: string) => "abcde".indexOf(name) + 1;
 
@@ -29,6 +29,18 @@ test("a focused tab that is marked gathers the block before the next tab that st
 test("the gather skips a hidden tab and the partner of a marked split view", () => {
   assert.deepEqual(plan_drop(strip(["a", "b"], {}, ["c"]), id_of("a")), { kind: "move", to: id_of("d"), side: "before" });
   assert.deepEqual(plan_drop(strip(["a", "b"], { b: 7, c: 7 }), id_of("a")), { kind: "move", to: id_of("d"), side: "before" });
+});
+
+test("a focused tab that is an unmarked partner of a moving split view gathers the block, and never becomes the destination", () => {
+  assert.deepEqual(plan_drop(strip(["a", "d"], { a: 7, b: 7 }), id_of("b")), { kind: "move", to: id_of("c"), side: "before" });
+});
+
+test("a group label drops after the group when the topmost mark is above it, else before it, and says the drop is outside", () => {
+  const group = { c: 9, d: 9 };
+  assert.deepEqual(plan_drop(strip(["a", "e"], {}, [], group), id_of("c"), true), { kind: "move", to: id_of("d"), side: "after", outside: true });
+  assert.deepEqual(plan_drop(strip(["e", "d"], {}, [], group), id_of("c"), true), { kind: "move", to: id_of("c"), side: "before", outside: true });
+  assert.deepEqual(plan_drop(strip(["a"], {}, [], group), id_of("c"), true), { kind: "note", text: NO_MARKS_NOTE });
+  assert.throws(() => plan_drop(strip(["a", "b"]), id_of("c"), true), /in no group/);
 });
 
 test("a focused tab that is no tab of the window is refused", () => {

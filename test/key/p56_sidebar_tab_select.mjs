@@ -352,12 +352,13 @@ export async function run_cases(context) {
     await press_keys("M");
     await expect_now("M to gather the range and the selection before d", (now) => same(now.order, ["a", "b", "c", "e", "d"]));
     await expect_now("the selection cleared", (now) => now.selected_tabs.length === 0);
+    const focus_before = (await strip()).focused;
     await press_keys("j");
-    await sleep(300);
+    await expect_now("j to move the focus", (now) => now.focused !== focus_before);
     expect((await strip()).selected_tabs.length === 0, "a range was still running after M");
   });
 
-  await run_case("M on a group label drops the selected tabs beside the group, outside it", async () => {
+  await run_case("M on a group label drops the selected tabs after the group, outside it when they sit above it", async () => {
     await fresh(["a", "b", "c", "d", "e"], "b");
     await chrome(`(async () => {
       const w = ${W};
@@ -374,6 +375,34 @@ export async function run_cases(context) {
       await explain(poll_until("e to be selected and the focus on the label", async () => (await strip()).selected_tabs.includes("e") && (await strip()).focused === null, { timeout_ms: 5000 }));
       await press_keys("M");
       await poll_until("M to drop a and e after the group, outside it", async () => same(await layout(), ["b", "c@G1", "d@G1", "a", "e"]), { timeout_ms: 5000 }).catch(async (error) => {
+        throw new Error(`${error.message}: ${JSON.stringify(await layout())}`);
+      });
+    } finally {
+      await chrome(`(async () => { for (const group of [...${W}.gBrowser.tabGroups]) group.ungroupTabs(); })()`);
+    }
+  });
+
+  await run_case("M on a group label drops the selected tabs before the group, outside it, when they sit below it", async () => {
+    await fresh(["a", "b", "c", "d", "e"], "b");
+    await chrome(`(async () => {
+      const w = ${W};
+      const by_name = (name) => [...w.gBrowser.tabs].find((tab) => tab.dfname === name);
+      const group = w.gBrowser.addTabGroup([by_name("a"), by_name("b")], { label: "G1" });
+      // Firefox puts a new group at the end of the strip.
+      w.gBrowser.moveTabBefore(group, by_name("c"));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      w.gBrowser.selectedTab = by_name("e");
+      w.gBrowser.addToMultiSelectedTabs(by_name("d"));
+      w.focus();
+      w.gBrowser.selectedTab.focus();
+      w.gBrowser.tabContainer.ariaFocusedItem = [...w.gBrowser.tabGroups].find((group) => group.label === "G1").labelElement;
+    })()`);
+    try {
+      const layout = () => chrome(`(async () => [...${W}.gBrowser.tabs].map((tab) => tab.dfname + (tab.group ? "@" + tab.group.label : "")))()`);
+      await explain(poll_until("d to be selected and the focus on the label", async () => (await strip()).selected_tabs.includes("d") && (await strip()).focused === null, { timeout_ms: 5000 }));
+      expect(same(await layout(), ["a@G1", "b@G1", "c", "d", "e"]), `the layout is not as built: ${JSON.stringify(await layout())}`);
+      await press_keys("M");
+      await poll_until("M to drop d and e before the group, outside it", async () => same(await layout(), ["d", "e", "a@G1", "b@G1", "c"]), { timeout_ms: 5000 }).catch(async (error) => {
         throw new Error(`${error.message}: ${JSON.stringify(await layout())}`);
       });
     } finally {

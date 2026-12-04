@@ -310,6 +310,16 @@ test("a gather skips the partner of a moving split view when it picks the destin
   assert.equal(highlighted_ref(session), "6");
   assert.deepEqual(move_verb(session), { kind: "run_verb", invocation: { id: "tab.act", args: { action: "move", to: "8", side: "before", tabs: "6" } }, move: { key: "tab:6", refs: ["6"], to: "8", side: "before" } });
 });
+test("a highlighted partner of a moving split view is no destination, so the block gathers beside the rows that stay", () => {
+  const split_row = (id: number) => row_of("tab", String(id), { tab: { id, status: "", flags: ["split"] } });
+  const { session } = make([tab_row(5), split_row(6), split_row(7), tab_row(8)], [5, 6, 7, 8]);
+  enter_list(session);
+  session.run("list.move", { to: "next" });
+  mark(session);
+  assert.equal(highlighted_ref(session), "7");
+  assert.deepEqual(move_verb(session), { kind: "run_verb", invocation: { id: "tab.act", args: { action: "move", to: "8", side: "before", tabs: "6" } }, move: { key: "tab:6", refs: ["6"], to: "8", side: "before" } });
+});
+
 test("a moved tab that leaves the model before it arrives elsewhere does not end the wait", () => {
   const { session, refresh } = make([tab_row(5), tab_row(6), tab_row(7), tab_row(8)]);
   enter_list(session);

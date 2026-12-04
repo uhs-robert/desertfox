@@ -296,7 +296,7 @@
       "page_hints.want": { args: { start: "int", keys: "text", count: "int" }, reply: true, max_bytes: 512 },
       "visual.report": { args: { tab_id: "int", mode: "visual_mode" }, reply: false, max_bytes: 256 },
       "notice.show": { args: { tab_id: "int", notice: "module_notice", n: "notice_count", ns: "notice_counts" }, reply: false, max_bytes: 256 },
-      "tab_range.start": { args: { keys: "text", focus_tab_id: "optional_int" }, reply: true, max_bytes: 512 },
+      "tab_range.start": { args: { keys: "text", focus_tab_id: "optional_int", focus_label: "optional_int" }, reply: true, max_bytes: 512 },
       "tab_range.key": { args: { keys: "text" }, reply: true, max_bytes: 512 },
       "register.read": { args: { tab_id: "int", name: "text" }, reply: true, max_bytes: 10240 },
       page_position: { args: { tab_id: "int", op: "position_op", key: "optional_text", steps: "optional_int", left: "int", top: "int" }, reply: true, max_bytes: 512 },
