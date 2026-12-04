@@ -22,7 +22,7 @@ export async function run_cases(context) {
 
   // The background writes the table with the state once the module is on.
   async function sidebar_table_ready() {
-    await poll_until("the state to carry the sidebar table", async () => ((await session_value(STATE_KEY))?.sidebar_keys?.length ?? 0) === 18, { timeout_ms: 5000 });
+    await poll_until("the state to carry the sidebar table", async () => ((await session_value(STATE_KEY))?.sidebar_keys?.length ?? 0) === 19, { timeout_ms: 5000 });
   }
 
   const focus = () =>
