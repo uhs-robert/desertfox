@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { ALL_MARKED_NOTE, create_strip_drop, DROP_MIN_GAP_MS, NO_MARKS_NOTE, plan_drop } from "../../src/background/strip_drop.ts";
+import type { StripTab } from "../../src/background/strip_drop.ts";
+
+// "a b c d e" in strip order, with the names in `marked` selected. `split` pairs a tab name with a split view id.
+function strip(marked: string[], split: Record<string, number> = {}, hidden: string[] = []): StripTab[] {
+  return [...("abcde")].map((name, index) => ({ id: index + 1, hidden: hidden.includes(name), highlighted: marked.includes(name), split_id: split[name] ?? -1 }));
+}
+const id_of = (name: string) => "abcde".indexOf(name) + 1;
+
+test("marks above the focused tab land after it, marks below land before it, and the topmost mark decides when both sit around it", () => {
+  assert.deepEqual(plan_drop(strip(["a", "b"]), id_of("d")), { kind: "move", to: id_of("d"), side: "after" });
+  assert.deepEqual(plan_drop(strip(["d", "e"]), id_of("b")), { kind: "move", to: id_of("b"), side: "before" });
+  assert.deepEqual(plan_drop(strip(["a", "e"]), id_of("c")), { kind: "move", to: id_of("c"), side: "after" });
+});
+
+test("the active tab alone is no mark, so M with no marks gives the note", () => {
+  assert.deepEqual(plan_drop(strip(["a"]), id_of("c")), { kind: "note", text: NO_MARKS_NOTE });
+  assert.deepEqual(plan_drop(strip([]), id_of("c")), { kind: "note", text: NO_MARKS_NOTE });
+});
+
+test("a focused tab that is marked gathers the block before the next tab that stays, else after the last one before it", () => {
+  assert.deepEqual(plan_drop(strip(["a", "b", "c"]), id_of("b")), { kind: "move", to: id_of("d"), side: "before" });
+  assert.deepEqual(plan_drop(strip(["c", "d", "e"]), id_of("d")), { kind: "move", to: id_of("b"), side: "after" });
+  assert.deepEqual(plan_drop(strip(["a", "b", "c", "d", "e"]), id_of("c")), { kind: "note", text: ALL_MARKED_NOTE });
+});
+
+test("the gather skips a hidden tab and the partner of a marked split view", () => {
+  assert.deepEqual(plan_drop(strip(["a", "b"], {}, ["c"]), id_of("a")), { kind: "move", to: id_of("d"), side: "before" });
+  assert.deepEqual(plan_drop(strip(["a", "b"], { b: 7, c: 7 }), id_of("a")), { kind: "move", to: id_of("d"), side: "before" });
+});
+
+test("a focused tab that is no tab of the window is refused", () => {
+  assert.throws(() => plan_drop(strip(["a", "b"]), 99), /not in this window/);
+});
+
+test("the drop reads the window again for each key, takes only a whole number and refuses a repeat inside the gap", async () => {
+  let reads = 0;
+  let now = 1000;
+  const drop = create_strip_drop({
+    active_window: async () => (reads++, { active_tab_id: 1, tabs: strip(["a", "b"]) }),
+    now: () => now,
+  });
+  for (const bad of [undefined, "3", 1.5, null, {}]) await assert.rejects(drop(bad), /needs the focused tab/);
+  assert.equal(reads, 0, "a bad id read the window");
+  assert.deepEqual(await drop(3), { kind: "move", to: 3, side: "after", tab_id: 1 });
+  now += DROP_MIN_GAP_MS - 1;
+  await assert.rejects(drop(3), /too soon/);
+  now += 1;
+  assert.deepEqual(await drop(4), { kind: "move", to: 4, side: "after", tab_id: 1 });
+  assert.equal(reads, 2);
+});
+
+test("with no active tab the drop is refused", async () => {
+  const drop = create_strip_drop({ active_window: async () => undefined, now: () => 0 });
+  await assert.rejects(drop(1), /No active tab/);
+});

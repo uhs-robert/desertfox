@@ -79,10 +79,12 @@
     const MOVE_UP = "sidebar.move_up";
     const DUPLICATE = "sidebar.duplicate";
     const INERT = "sidebar.inert";
+    const DROP = "sidebar.drop";
     // The sidebar rows that run inside a tab range and keep it: they move the selected tabs or do nothing, so the range still holds the same tabs.
-    const KEEPS_RANGE = new Set([MOVE_DOWN, MOVE_UP, INERT]);
+    // The drop is the exception that ends it once it is sent: the end key clears the selection, which would take the range's tabs away before the drop read them, so the drop goes first.
+    const KEEPS_RANGE = new Set([MOVE_DOWN, MOVE_UP, INERT, DROP]);
     // The rows that mean something in the strip only. Outside it they stay unbound, so J and Space fall through to the page keys.
-    const STRIP_ONLY = new Set([FIND_NEXT, FIND_PREV, SELECT, MOVE_DOWN, MOVE_UP]);
+    const STRIP_ONLY = new Set([FIND_NEXT, FIND_PREV, SELECT, MOVE_DOWN, MOVE_UP, DROP]);
     const ESCAPE = "<Escape>";
     const { is_field, deep_active } = core;
     const has_function = (object, name) => typeof object?.[name] === "function";
@@ -367,6 +369,49 @@
       where.strip.ariaFocusedItem = where.current;
       return true;
     };
+
+    // The tab a drop lands beside, and for a group label the group with the side the selection comes from. The focused tab is the destination of a tab row. For a label it is the group's tab on that side: the extension picks the side from the order again, and Firefox lets a tab moved past the edge of a group join it, so the module pulls the tabs back out once the move is done (`leave_group`).
+    function drop_destination({ items, index, current }, selected) {
+      if (is_tab(current)) return { tab: current };
+      const group = current?.group;
+      const members = Array.isArray(group?.tabs) ? group.tabs.filter(is_tab) : items.filter((item) => is_tab(item) && item.group === group);
+      if (members.length === 0) return undefined;
+      const topmost = items.findIndex((item) => selected.includes(item));
+      const after = topmost >= 0 && topmost < index;
+      return { tab: after ? members.at(-1) : members[0], label: { group, after, members_before: new Set(members) } };
+    }
+
+    // The tabs the drop put into the label's group go back out beside it, on the side they came from, in their order.
+    function leave_group(win, { group, after, members_before }, selected) {
+      const joined = selected.filter((tab) => tab.isConnected && tab.group === group && !members_before.has(tab));
+      const method = after ? "moveTabsAfter" : "moveTabsBefore";
+      if (joined.length > 0 && has_function(win.gBrowser, method)) win.gBrowser[method](joined, group);
+    }
+
+    // M. The extension reads the selection and the order, picks the side and runs the `tab.act` move, and shows the note when no tab is selected. The module names only the destination.
+    // The reply says it ran, so the focus goes to the first moved tab and the selection clears. The first Escape would clear it anyway, but the drop is its end.
+    function strip_drop(win, _place, keys) {
+      const where = strip_items(win);
+      if (!where || range_missing || !has_function(win.gBrowser, "clearMultiSelectedTabs")) return false;
+      const selected = selected_tabs(win);
+      const drop = drop_destination(where, selected);
+      if (!drop) return true;
+      const destination = drop.tab;
+      const first_moved = where.items.find((item) => selected.includes(item));
+      records.get(win).spent_key = keys.at(-1);
+      const focus_tab_id = ExtensionParent.apiManager.global.tabTracker.getId(destination);
+      const sent = core.send(RANGE_START, { keys: keys.join(" "), focus_tab_id }, (reply) => {
+        if (!reply.ok) return core.log_once(`the drop of the selected tabs was refused: ${reply.error}`);
+        if (!first_moved?.isConnected) return;
+        if (drop.label) leave_group(win, drop.label, selected);
+        const now = strip_items(win);
+        if (now) now.strip.ariaFocusedItem = first_moved;
+        clear_selection(win);
+      });
+      if (!sent.ok) core.log_once(`the drop of the selected tabs was not sent: ${sent.problem}`);
+      else end_range(win, true);
+      return true;
+    }
 
     function all_tabs_panel(win) {
       if (!has_function(win.gTabsPanel, "showAllTabsPanel")) return false;
@@ -691,6 +736,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       [SELECT]: { panel: () => false, strip: strip_select },
       [MOVE_DOWN]: { panel: () => false, strip: strip_move(true) },
       [MOVE_UP]: { panel: () => false, strip: strip_move(false) },
+      [DROP]: { panel: () => false, strip: strip_drop },
       [LEAVE]: { panel: leave, strip: leave },
       [VISUAL]: { panel: () => false, strip: (win, place, keys) => start_range(win, keys) },
     };

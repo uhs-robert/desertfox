@@ -296,7 +296,7 @@
       "page_hints.want": { args: { start: "int", keys: "text", count: "int" }, reply: true, max_bytes: 512 },
       "visual.report": { args: { tab_id: "int", mode: "visual_mode" }, reply: false, max_bytes: 256 },
       "notice.show": { args: { tab_id: "int", notice: "module_notice", n: "notice_count", ns: "notice_counts" }, reply: false, max_bytes: 256 },
-      "tab_range.start": { args: { keys: "text" }, reply: true, max_bytes: 512 },
+      "tab_range.start": { args: { keys: "text", focus_tab_id: "optional_int" }, reply: true, max_bytes: 512 },
       "tab_range.key": { args: { keys: "text" }, reply: true, max_bytes: 512 },
       "register.read": { args: { tab_id: "int", name: "text" }, reply: true, max_bytes: 10240 },
       page_position: { args: { tab_id: "int", op: "position_op", key: "optional_text", steps: "optional_int", left: "int", top: "int" }, reply: true, max_bytes: 512 },
@@ -307,7 +307,7 @@
     };
     const MODULE_VERSION = "1.0.0";
     // The hello's `level`, MODULE_LEVEL in src/shared/browser_module_levels.ts. test/browser_module/core.test.ts keeps them equal.
-    const MODULE_LEVEL = 5;
+    const MODULE_LEVEL = 6;
     // The kill switch. The module takes keys only while it is true, so a broken extension or module can be turned off from about:config.
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     const REPORT_MESSAGE = "desertfox-browser-module:report";

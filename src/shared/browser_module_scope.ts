@@ -475,10 +475,11 @@ export const is_row_of = (row: readonly string[], keys: readonly string[]): bool
 // The trees a key of the strip's tab range comes from: `sidebar` for the key that starts it, `tab_visual` for a key of the range.
 export type RangeTree = "sidebar" | "tab_visual";
 
-// What a key of the strip's range runs, or undefined for a key it does not run. In the `sidebar` tree only `sidebar.visual` counts: the module has made the focused tab the active one, so the range starts there.
+// What a key of the strip's range runs, or undefined for a key it does not run. In the `sidebar` tree only `sidebar.visual` and `sidebar.drop` count. For `sidebar.visual` the module has made the focused tab the active one, so the range starts there.
 // In the `tab_visual` tree every step must move the range, act on it (at most once) or leave the mode. The strip has no page mode to leave, so a leave step, and the end of an action, become the range's own end. A refused action stops before the end, so the range stays.
 // A leaf may also end in one prompted `tab.act`, its `line`, behind a `tab.visual keep`: the line takes the focus out of the strip, so the range has to be over with its tabs still selected. Its kind is `act`, because the keys of a selection with no range are the `act` rows only.
-export function range_run_of(keymap: CompiledKeymap | undefined, mode: RangeTree, keys: readonly string[]): { kind: TabRangeKeyKind; invocations: BoundInvocation[]; line?: BoundInvocation } | undefined {
+// `drop` marks the `sidebar.drop` leaf (`strip_drop`): it has no invocation of its own, since the extension builds the `tab.act` move from the focused tab the module names.
+export function range_run_of(keymap: CompiledKeymap | undefined, mode: RangeTree, keys: readonly string[]): { kind: TabRangeKeyKind; invocations: BoundInvocation[]; line?: BoundInvocation; drop?: true } | undefined {
   const leaf = leaf_at((current_keymap(keymap)?.modes as Record<string, TreeNode | undefined> | undefined)?.[mode], keys);
   if (!leaf || keys.length === 0) return undefined;
   const invocations = leaf.steps.map((step) => step.invocation);
@@ -488,7 +489,11 @@ export function range_run_of(keymap: CompiledKeymap | undefined, mode: RangeTree
     const keeps_range = keep?.id === "tab.visual" && keep.args?.["action"] === "keep" && more.length === 0;
     return mode === "tab_visual" && line?.id === "tab.act" && keeps_range ? { kind: "act", invocations: [keep], line } : undefined;
   }
-  if (mode === "sidebar") return invocations.length === 1 && invocations[0]!.id === "sidebar.visual" ? { kind: "move", invocations: [START_RANGE] } : undefined;
+  if (mode === "sidebar") {
+    if (invocations.length !== 1) return undefined;
+    if (invocations[0]!.id === "sidebar.drop") return { kind: "act", invocations: [], drop: true };
+    return invocations[0]!.id === "sidebar.visual" ? { kind: "move", invocations: [START_RANGE] } : undefined;
+  }
   const moves = invocations.filter(({ id, args }) => id === "tab.visual" && RANGE_MOVES.includes(args?.["action"]));
   const acts = invocations.filter(({ id }) => id === "tab.act");
   const mode_leaves = invocations.filter(ends_mode);

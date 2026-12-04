@@ -61,6 +61,7 @@ test("typed names are the dotted id except the family words and one-word command
     "sidebar.close_item=sidebar_close_item",
     "sidebar.collapse=sidebar_collapse",
     "sidebar.down=sidebar_down",
+    "sidebar.drop=sidebar_drop",
     "sidebar.duplicate=sidebar_duplicate",
     "sidebar.expand=sidebar_expand",
     "sidebar.filter=sidebar_filter",

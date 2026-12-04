@@ -518,6 +518,7 @@ test("the sidebar mode binds the keys of the browser module, and ,e focuses the 
     "<Space> sidebar.select",
     "J sidebar.move_down",
     "K sidebar.move_up",
+    "M sidebar.drop",
   ]);
   const normal = DEFAULT_KEYMAP.normal! as Record<string, { id: string; args?: Record<string, unknown> }>;
   assert.deepEqual(normal[",e"], { id: "pane.focus", args: { region: "sidebar" }, label: "Focus the sidebar" });
@@ -572,6 +573,16 @@ test("the default keymap gives the browser module one sidebar row per sidebar ke
   const tab_key_rows = (table: typeof rows) => table.filter((row) => ["d", "x", "D"].includes(row.keys.join(" "))).map((row) => `${row.keys.join(" ")} ${row.id}`).sort();
   assert.deepEqual(tab_key_rows(rows), ["D sidebar.inert", "d sidebar.close_item", "x sidebar.close_item"]);
   assert.deepEqual(tab_key_rows(with_tab_keys), ["D sidebar.inert", "d sidebar.duplicate", "x sidebar.close_item"]);
+  // A module without the `strip_drop` feature gets no M row, so M stays the normal key `quickmark.add` there.
+  const real = (id: string, args: Record<string, unknown> | undefined) => {
+    const command = registry.get(id);
+    const checked = command && check_args(command, args);
+    return checked?.ok ? checked.args : undefined;
+  };
+  const m_rows = (table: typeof rows) => table.filter((row) => row.keys.join(" ") === "M").map((row) => row.id);
+  assert.deepEqual(m_rows(sidebar_rows_of(compiled, real, true, true, true)), []);
+  assert.deepEqual(m_rows(sidebar_rows_of(compiled, real, true, true, true, true)), ["sidebar.drop"]);
+  assert.equal((DEFAULT_KEYMAP.normal as Record<string, { id: string }>)["M"]!.id, "quickmark.add");
 });
 
 test("which-key reads Focus left and Focus right for eh and el", () => {

@@ -22,6 +22,7 @@ const SIDEBAR_COMMANDS = {
   "sidebar.move_down": { name: "sidebar_move_down", label: "Move the tabs down", intent: "Move the focused or selected vertical tabs one place down." },
   "sidebar.move_up": { name: "sidebar_move_up", label: "Move the tabs up", intent: "Move the focused or selected vertical tabs one place up." },
   "sidebar.duplicate": { name: "sidebar_duplicate", label: "Duplicate the tab", intent: "Copy the focused vertical tab, in the background." },
+  "sidebar.drop": { name: "sidebar_drop", label: "Drop the selected tabs here", intent: "Move the Space-selected tabs beside the focused tab." },
   "sidebar.inert": { name: "sidebar_inert", label: "Do nothing", intent: "Take the key in the sidebar and do nothing." },
 } as const satisfies Record<SidebarCommandId, { name: string; label: string; intent: string }>;
 

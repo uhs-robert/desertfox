@@ -91,3 +91,21 @@ test("switching the module off forgets the level, so a hello without one gets th
   await module.sync();
   assert.equal(state().tab_range_keys?.length, MAX_KEY_ROWS, "no hello yet after the reset");
 });
+
+// The same hello gate for the M row of the strip (`strip_drop`, level 6): an older module keeps M as the normal key.
+test("the state carries the M row of the strip only for a hello of level 6 with the sidebar part on, and drops it when the hello falls back", async () => {
+  const { state, say_hello } = setup();
+  const m_rows = () => (state().sidebar_keys ?? []).filter((row) => row.keys.join(" ") === "M").map((row) => row.id);
+  await say_hello({});
+  assert.deepEqual(m_rows(), [], "a hello without a level");
+  await say_hello({ level: 5 });
+  assert.deepEqual(m_rows(), [], "level 5");
+  await say_hello({ level: 6 });
+  assert.deepEqual(m_rows(), ["sidebar.drop"], "level 6");
+  await say_hello({ level: 6, off: ["sidebar"] });
+  assert.deepEqual(m_rows(), [], "level 6 with the sidebar part off");
+  await say_hello({ level: 6 });
+  assert.deepEqual(m_rows(), ["sidebar.drop"]);
+  await say_hello({ level: 5 });
+  assert.deepEqual(m_rows(), [], "a module that went back to an older file");
+});

@@ -59,7 +59,7 @@ export async function run_cases(context) {
     await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
     await poll_until("the state to carry the select rows", async () => {
       const state = await session_value(STATE_KEY);
-      return ["sidebar.select", "sidebar.move_down", "sidebar.move_up"].every((id) => (state?.sidebar_keys ?? []).some((row) => row.id === id));
+      return ["sidebar.select", "sidebar.move_down", "sidebar.move_up", "sidebar.drop"].every((id) => (state?.sidebar_keys ?? []).some((row) => row.id === id));
     }, { timeout_ms: 5000 });
   });
 
@@ -296,6 +296,89 @@ export async function run_cases(context) {
     expect(active === "a", `d switched to ${active}`);
     await drop_copies();
     await cleanup();
+  });
+
+  // M drops the tabs selected with Space beside the focused row through the extension's `tab.act` move, so these cases cover the whole route: the key, the module's `tab_range.start` with the focused tab, the extension's side rule and Firefox's own move.
+  await run_case("M drops the selected tabs below the focused tab when they sit above it, puts the focus on the first moved tab and clears the selection", async () => {
+    await fresh(["a", "b", "c", "d", "e"], "b");
+    await press_keys("-k", "space");
+    await expect_now("Space to select b", (now) => same(now.selected_tabs, ["b"]));
+    await press_keys("j");
+    await press_keys("j");
+    await expect_now("j to move to d", (now) => now.focused === "d");
+    await press_keys("M");
+    await expect_now("M to drop the active a and the selected b after d", (now) => same(now.order, ["c", "d", "a", "b", "e"]));
+    await expect_now("the focus on the first moved tab and the selection cleared", (now) => now.focused === "a" && now.selected_tabs.length === 0 && /^tab/.test(now.window ?? ""));
+  });
+
+  await run_case("M drops the selected tabs above the focused tab when they sit below it", async () => {
+    await fresh(["a", "b", "c", "d", "e"], "e");
+    // A tab switch clears the selection, so c becomes active first and e joins it.
+    await chrome(`(async () => {
+      const w = ${W};
+      const by_name = (name) => [...w.gBrowser.tabs].find((tab) => tab.dfname === name);
+      w.gBrowser.selectedTab = by_name("c");
+      w.gBrowser.addToMultiSelectedTabs(by_name("e"));
+      w.focus();
+      w.gBrowser.selectedTab.focus();
+      w.gBrowser.tabContainer.ariaFocusedItem = by_name("a");
+    })()`);
+    await expect_now("c active, e selected and the focus on a", (now) => now.active === "c" && same(now.selected_tabs, ["e"]) && now.focused === "a");
+    await press_keys("M");
+    await expect_now("M to drop c and e before a", (now) => same(now.order, ["c", "e", "a", "b", "d"]));
+    await expect_now("the focus on the first moved tab", (now) => now.focused === "c" && now.selected_tabs.length === 0);
+  });
+
+  await run_case("M with no tab selected moves nothing and keeps the focus", async () => {
+    await fresh(["a", "b", "c", "d", "e"], "c");
+    await press_keys("M");
+    await sleep(500);
+    const now = await strip();
+    expect(same(now.order, ["a", "b", "c", "d", "e"]) && now.focused === "c" && now.active === "a" && /^tab/.test(now.window ?? ""), `M with no selection changed the strip: ${JSON.stringify(now)}`);
+  });
+
+  await run_case("in a range M ends the range and drops its tabs, and the next j extends nothing", async () => {
+    await fresh(["a", "b", "c", "d", "e"], "e");
+    await press_keys("-k", "space");
+    await expect_now("Space to select e", (now) => same(now.selected_tabs, ["e"]));
+    await press_keys("k");
+    await press_keys("k");
+    await press_keys("k");
+    await expect_now("k to move to b", (now) => now.focused === "b");
+    await press_keys("v");
+    await expect_now("v to start the range at b with the selection put back", (now) => now.active === "b" && same(now.selected_tabs, ["a", "e"]));
+    await press_keys("j");
+    await expect_now("j to extend the range to c", (now) => same(now.selected_tabs, ["a", "c", "e"]));
+    await press_keys("M");
+    await expect_now("M to gather the range and the selection before d", (now) => same(now.order, ["a", "b", "c", "e", "d"]));
+    await expect_now("the selection cleared", (now) => now.selected_tabs.length === 0);
+    await press_keys("j");
+    await sleep(300);
+    expect((await strip()).selected_tabs.length === 0, "a range was still running after M");
+  });
+
+  await run_case("M on a group label drops the selected tabs beside the group, outside it", async () => {
+    await fresh(["a", "b", "c", "d", "e"], "b");
+    await chrome(`(async () => {
+      const w = ${W};
+      const by_name = (name) => [...w.gBrowser.tabs].find((tab) => tab.dfname === name);
+      w.gBrowser.addTabGroup([by_name("c"), by_name("d")], { label: "G1" });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      w.gBrowser.addToMultiSelectedTabs(by_name("e"));
+      w.focus();
+      w.gBrowser.selectedTab.focus();
+      w.gBrowser.tabContainer.ariaFocusedItem = [...w.gBrowser.tabGroups].find((group) => group.label === "G1").labelElement;
+    })()`);
+    try {
+      const layout = () => chrome(`(async () => [...${W}.gBrowser.tabs].map((tab) => tab.dfname + (tab.group ? "@" + tab.group.label : "")))()`);
+      await explain(poll_until("e to be selected and the focus on the label", async () => (await strip()).selected_tabs.includes("e") && (await strip()).focused === null, { timeout_ms: 5000 }));
+      await press_keys("M");
+      await poll_until("M to drop a and e after the group, outside it", async () => same(await layout(), ["b", "c@G1", "d@G1", "a", "e"]), { timeout_ms: 5000 }).catch(async (error) => {
+        throw new Error(`${error.message}: ${JSON.stringify(await layout())}`);
+      });
+    } finally {
+      await chrome(`(async () => { for (const group of [...${W}.gBrowser.tabGroups]) group.ungroupTabs(); })()`);
+    }
   });
 
   await run_case("x closes the selected set, the active tab among it, with no range, and a plain x closes the focused tab", async () => {

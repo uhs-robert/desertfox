@@ -375,7 +375,7 @@ export const MAX_INSERT_KEY_ROWS = 8;
 export type InsertKeyRow = { key: string; id: InsertKeyCommandId };
 
 // The commands of Firefox's own sidebar. The module runs them only with the focus in the vertical tab strip or in the history, bookmarks or open tabs panel. None takes args.
-export const SIDEBAR_COMMAND_IDS = ["sidebar.down", "sidebar.up", "sidebar.first", "sidebar.last", "sidebar.open", "sidebar.expand", "sidebar.collapse", "sidebar.close_item", "sidebar.filter", "sidebar.leave", "sidebar.visual", "sidebar.find_next", "sidebar.find_prev", "sidebar.select", "sidebar.move_down", "sidebar.move_up", "sidebar.duplicate", "sidebar.inert"] as const;
+export const SIDEBAR_COMMAND_IDS = ["sidebar.down", "sidebar.up", "sidebar.first", "sidebar.last", "sidebar.open", "sidebar.expand", "sidebar.collapse", "sidebar.close_item", "sidebar.filter", "sidebar.leave", "sidebar.visual", "sidebar.find_next", "sidebar.find_prev", "sidebar.select", "sidebar.move_down", "sidebar.move_up", "sidebar.duplicate", "sidebar.inert", "sidebar.drop"] as const;
 // The commands of the `strip_find` hello feature: a module without it knows neither id, so the extension leaves their rows out.
 export const STRIP_FIND_COMMAND_IDS: readonly SidebarCommandId[] = ["sidebar.find_next", "sidebar.find_prev"];
 // The commands of the `strip_marks` hello feature: Space selects a tab of the strip, and J and K move the focused tab or the selected ones. A module without it knows none of the ids, so the extension leaves their rows out and the older module keeps its whole sidebar table.
@@ -383,6 +383,8 @@ export const STRIP_MARKS_COMMAND_IDS: readonly SidebarCommandId[] = ["sidebar.se
 // The command of the `strip_tab_keys` hello feature: `sidebar.duplicate` copies the focused tab of the strip. A module without it knows no copy.
 // `sidebar.inert` takes its key and does nothing, so the key never falls to normal mode. It needs no feature: every module shadows a row whose id it does not know, which does the same nothing.
 export const STRIP_TAB_KEYS_COMMAND_IDS: readonly SidebarCommandId[] = ["sidebar.duplicate"];
+// The command of the `strip_drop` hello feature: `sidebar.drop` moves the selected tabs of the strip beside the focused row. A module without it knows no drop, so M stays `quickmark.add` there.
+export const STRIP_DROP_COMMAND_IDS: readonly SidebarCommandId[] = ["sidebar.drop"];
 export type SidebarCommandId = (typeof SIDEBAR_COMMAND_IDS)[number];
 export const is_sidebar_command_id = (id: unknown): id is SidebarCommandId => (SIDEBAR_COMMAND_IDS as readonly unknown[]).includes(id);
 // `gg` needs two keys. The module holds one pending key, so no row is longer.
@@ -1281,7 +1283,8 @@ export const MODULE_TO_EXTENSION_KINDS: KindTable = {
   // An action the module ran on the tab `tab_id` (a fact chrome reads) asks for a toast there, as the same action shows on a web page. `notice` names a fixed text and `n` its count, and `ns` up to MAX_NOTICE_COUNTS more numbers for a notice that shows several (`media_info`). An older extension refuses the kind and shows nothing, and the module ignores that refusal, as it waits on no reply to a push.
   "notice.show": { args: { tab_id: "int", notice: "module_notice", n: "notice_count", ns: "notice_counts" }, reply: false, max_bytes: PANE_CALL_BYTES },
   // The strip's tab range (`tab_range_keys`). `tab_range.start` carries the keys of the `sidebar.visual` row, once the module has made the focused tab the active one. `tab_range.key` carries the keys of a row of the range table. The background matches the keys again in the `sidebar` or the `tab_visual` tree and runs the range commands in the active tab. A reply, so the module learns whether the start or the action ran. An older extension refuses both kinds, but it writes no range table, so no module sends them.
-  "tab_range.start": { args: { keys: "text" }, reply: true, max_bytes: RUN_BYTES },
+  // `focus_tab_id` is set only by a `sidebar.drop` start (`strip_drop`): the tab the strip's focus is on, or for a group label row the tab of that group on the side the drop lands. The extension reads the selection and the order itself, and takes the id as a destination only after it finds it among the tabs of the active window.
+  "tab_range.start": { args: { keys: "text", focus_tab_id: "optional_int" }, reply: true, max_bytes: RUN_BYTES },
   "tab_range.key": { args: { keys: "text" }, reply: true, max_bytes: RUN_BYTES },
   // `<C-r>` in a text field: the register `name` (one key, which the extension checks again) of the tab `tab_id` (a fact chrome reads). The reply value is the register's text, cleaned and capped by the extension (`REGISTER_TEXT_CHARS`), and a refusal for a macro, an empty or an unknown register. The text goes into the field the user typed in and nowhere else.
   "register.read": { args: { tab_id: "int", name: "text" }, reply: true, max_bytes: REGISTER_REPLY_BYTES },

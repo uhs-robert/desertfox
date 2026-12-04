@@ -730,6 +730,7 @@ const SIDEBAR_KEYS: ModeBindings = {
   "<Space>": { id: "sidebar.select", label: "Select the tab" },
   J: { id: "sidebar.move_down", label: "Move the tabs down" },
   K: { id: "sidebar.move_up", label: "Move the tabs up" },
+  M: { id: "sidebar.drop", label: "Drop the selected tabs here" },
 };
 
 // The keys the browser module walks Firefox's own menus and panels with. This mode never runs in a page. The extension writes these rows into the module's state. The module leaves Enter and Escape to Firefox while they keep these commands, so they act as Firefox's own keys.

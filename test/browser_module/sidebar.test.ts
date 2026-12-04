@@ -4089,3 +4089,112 @@ test("in a range a two-key sidebar binding of a move moves the tabs and keeps th
   await settle();
   assert.deepEqual(runs().map((args) => args?.["keys"]), ["v", "j", "<Escape>"], "z then a key that makes no keeping pair did not end the range");
 });
+
+// ---- M in the strip (`sidebar.drop`, hello feature `strip_drop`): the module names the focused tab, and the extension picks the side and runs the move.
+
+const DROP_ROWS = [...SELECT_ROWS, { keys: ["v"], id: "sidebar.visual" }, { keys: ["M"], id: "sidebar.drop" }];
+
+function drop_setup() {
+  const env = selection_setup({ written: range_state({ sidebar_keys: DROP_ROWS }) });
+  type Tracker = { getId(tab: unknown): number };
+  const chrome_utils = (env.win as unknown as { ChromeUtils: { importESModule(url: string): { ExtensionParent: { apiManager: { global: { tabTracker: Tracker } } } } } }).ChromeUtils;
+  const tracker = chrome_utils.importESModule("x").ExtensionParent.apiManager.global.tabTracker;
+  const starts = () => (env.runs() as { keys?: string; focus_tab_id?: number }[]);
+  return { ...env, id_of: (name: string) => tracker.getId(env.by_name(name)), starts };
+}
+
+test("M sends the focused tab's id with the key and never moves a tab itself, and the reply puts the focus on the first selected tab and clears the selection", async () => {
+  const { at, press, runs, answer, selected_tabs, tab_container, by_name, names, id_of, starts } = drop_setup();
+  at("t1", "t3");
+  press("Space");
+  tab_container.ariaFocusedItem = by_name("t4");
+  press("Space");
+  assert.deepEqual(selected_tabs(), ["t3", "t4"]);
+  tab_container.ariaFocusedItem = by_name("t3");
+  const before = names();
+  assert.ok(press("M").prevented);
+  await settle();
+  assert.deepEqual(starts(), [{ keys: "M", focus_tab_id: id_of("t3") }]);
+  assert.deepEqual(names(), before, "the module moved a tab: the extension's move is the only one");
+  assert.equal(runs().length, 1);
+  await answer(true, "off");
+  assert.equal(tab_container.ariaFocusedItem, by_name("t1"), "the focus is on the first selected tab");
+  assert.deepEqual(selected_tabs(), []);
+});
+
+test("M on a group label names the group's last tab when the selection is above it and the first when it is below", async () => {
+  const { at, press, tab_container, by_name, open_label, id_of, starts, answer } = drop_setup();
+  at("t1", "t4");
+  press("Space");
+  tab_container.ariaFocusedItem = open_label;
+  press("M");
+  await settle();
+  await answer(true, "off");
+  at("t4", "t1");
+  tab_container.ariaFocusedItem = open_label;
+  press("M");
+  await settle();
+  const sent = starts().map((args) => args.focus_tab_id);
+  assert.equal(sent[0], id_of("t3"), "the active t1 sits above the label, so the drop lands after the group's last tab");
+  assert.equal(sent[1], id_of("t2"), "the active t4 sits below the label, so the drop lands before the group's first tab");
+  assert.ok(by_name("t2"));
+});
+
+test("M with no selection still asks the extension, which shows the note, and keeps the focus where it was", async () => {
+  const { at, press, answer, tab_container, by_name, starts } = drop_setup();
+  at("t1", "t3");
+  press("M");
+  await settle();
+  assert.equal(starts().length, 1);
+  await answer(true, "off");
+  assert.equal(tab_container.ariaFocusedItem, by_name("t3"));
+});
+
+test("a refused drop leaves the selection and the focus alone", async () => {
+  const { at, press, answer, selected_tabs, tab_container, by_name } = drop_setup();
+  at("t1", "t3");
+  press("Space");
+  tab_container.ariaFocusedItem = by_name("t4");
+  press("M");
+  await settle();
+  await answer(false);
+  assert.deepEqual(selected_tabs(), ["t3"]);
+  assert.equal(tab_container.ariaFocusedItem, by_name("t4"));
+});
+
+test("without a sidebar.drop row M is not taken in the strip, so it falls through as the normal key", () => {
+  const { at, press } = selection_setup({ written: range_state({ sidebar_keys: SELECT_ROWS }) });
+  at("t1", "t3");
+  assert.equal(press("M").prevented, false);
+});
+
+test("after a drop on a group label the tabs that joined the group step back out beside it, and tabs that were members stay", async () => {
+  const { at, press, tab_container, by_name, open_label, answer, moves, tabs } = drop_setup();
+  at("t1", "t4");
+  press("Space");
+  tab_container.ariaFocusedItem = open_label;
+  press("M");
+  await settle();
+  // Firefox lets a tab dropped past the edge of a group join it.
+  const group = open_label.group;
+  by_name("t1").group = group;
+  by_name("t4").group = group;
+  await answer(true, "off");
+  assert.deepEqual(moves, [["t1", "after", "open-group"], ["t4", "after", "open-group"]]);
+  assert.equal(tabs.length, 5);
+});
+
+test("M in a range sends the drop first and the range's end behind it, so the end's clearing never takes the range's tabs before the drop reads them", async () => {
+  const { at, press, answer, runs, kinds, tab_container, by_name } = drop_setup();
+  at("t1", "t3");
+  assert.ok(press("v").prevented);
+  await settle();
+  await answer(true, "on");
+  tab_container.ariaFocusedItem = by_name("t4");
+  assert.ok(press("M").prevented);
+  await settle();
+  assert.deepEqual(kinds(), ["tab_range.start", "tab_range.start", "tab_range.key"]);
+  assert.equal((runs()[1] as { keys: string }).keys, "M");
+  assert.equal(typeof (runs()[1] as { focus_tab_id: number }).focus_tab_id, "number");
+  assert.equal(press("j").prevented, true, "the strip still takes keys");
+});

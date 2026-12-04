@@ -942,9 +942,11 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   const hello = checked_hello({ level: 1 });
   assert.equal(hello.off, undefined);
   const said = every_feature.filter((feature) => has_hello_feature(hello, feature));
-  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style"));
+  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop"));
   assert.equal(has_hello_feature(checked_hello({ level: 2 }), "strip_range_rows"), false, "level 3 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 4 }), "which_key_ui_style"), false, "level 5 is its minimum");
+  assert.equal(has_hello_feature(checked_hello({ level: 5 }), "strip_drop"), false, "level 6 is its minimum");
+  assert.equal(has_hello_feature(checked_hello({ level: 6 }), "strip_drop"), true);
   assert.deepEqual(every_feature.filter((feature) => !has_hello_feature(checked_hello({ level: MODULE_LEVEL }), feature)), []);
 });
 
@@ -1151,4 +1153,12 @@ test("the root list holds 96 rows and every other panel 80", () => {
   assert.equal(which_key_table_of({ ...table, root: panel(96) })?.root?.rows.length, 96);
   assert.equal(which_key_table_of({ ...table, root: panel(97) }), undefined);
   assert.equal(which_key_table_of({ ...table, hint: panel(81) }), undefined);
+});
+
+test("tab_range.start takes the focused tab id of a drop only as a whole number, and still starts with no id", () => {
+  const start = (args: Record<string, unknown>) => validate_message({ v: V, id: "m1", kind: "tab_range.start", args }, MODULE_TO_EXTENSION_KINDS);
+  assert.equal(start({ keys: "M", focus_tab_id: 12 }).ok, true);
+  assert.equal(start({ keys: "v" }).ok, true);
+  for (const bad of ["12", 1.5, null, {}, [12], true]) assert.equal(start({ keys: "M", focus_tab_id: bad }).ok, false, JSON.stringify(bad));
+  assert.deepEqual(start({ keys: "M", focus_tab_id: 12, later_arg: "x" }), { ok: true, value: { v: V, id: "m1", kind: "tab_range.start", args: { keys: "M", focus_tab_id: 12 } } });
 });
