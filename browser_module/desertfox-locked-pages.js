@@ -144,9 +144,11 @@
 
     // A page of another add-on, shown in its tab. DesertFox's own page counts only as the toolbar popup (`in_popup`): its tab pages load content.js themselves. A blob:, about:blank or view-source: document of an add-on has another address and stays out.
     const ADDON_PAGE = /^moz-extension:\/\//;
+    // DesertFox's own toolbar popup page (browser_action in src/manifest.json). No other page of ours counts, whatever browser shows it.
+    const OWN_POPUP_PAGE = /^moz-extension:\/\/[0-9a-f-]{36}\/popup\.html$/;
     // A privileged add-on's page reaches APIs no other add-on has, so it stays out. An id with no policy counts as privileged.
     const is_privileged_addon = (id) => Components.utils.getGlobalForObject(Services).WebExtensionPolicy.getByID(id)?.isPrivileged !== false;
-    const is_addon_page = (principal, address, in_popup) => (principal.addonId !== EXTENSION_ID || in_popup === true) && ADDON_PAGE.test(principal.spec) && ADDON_PAGE.test(address) && !is_privileged_addon(principal.addonId);
+    const is_addon_page = (principal, address, in_popup) => (principal.addonId !== EXTENSION_ID || (in_popup === true && OWN_POPUP_PAGE.test(address))) && ADDON_PAGE.test(principal.spec) && ADDON_PAGE.test(address) && !is_privileged_addon(principal.addonId);
 
     // The host of a web address, or of the web page a view-source: or blob: address names, without a final dot.
     const web_host_of = (address) => /^(?:view-source:|blob:)?https?:\/\/(?:[^/?#@]*@)?([^/?#:]*)/i.exec(address)?.[1]?.toLowerCase().replace(/\.$/, "");
@@ -694,8 +696,10 @@
     const BLOB_OF_PAGE = /^blob:(?:https?|file):/;
     const BLOB_MAKER_PRINCIPAL = /^(?:https?|file):/;
     const ADDON_PAGE = /^moz-extension:\/\//;
+    // DesertFox's own toolbar popup page (browser_action in src/manifest.json). No other page of ours counts, whatever browser shows it.
+    const OWN_POPUP_PAGE = /^moz-extension:\/\/[0-9a-f-]{36}\/popup\.html$/;
     const is_privileged_addon = (id) => Cu.getGlobalForObject(Services).WebExtensionPolicy.getByID(id)?.isPrivileged !== false;
-    const is_addon_page = (principal, address, in_popup) => (principal.addonId !== EXTENSION_ID || in_popup === true) && ADDON_PAGE.test(principal.spec) && ADDON_PAGE.test(address) && !is_privileged_addon(principal.addonId);
+    const is_addon_page = (principal, address, in_popup) => (principal.addonId !== EXTENSION_ID || (in_popup === true && OWN_POPUP_PAGE.test(address))) && ADDON_PAGE.test(principal.spec) && ADDON_PAGE.test(address) && !is_privileged_addon(principal.addonId);
 
     // The page code of each document of this tab, by inner window id: the shown one, and any in the back-forward cache (`suspended`), which Back brings back under a new attach.
     const pages = new Map();
@@ -710,7 +714,7 @@
         return false;
       }
     };
-    // The same rule chrome checks again (`page_kind_of`): the PDF viewer, Reader View, view-source: of a web or file page, the JSON viewer on a web or file document, a blob: that a web page made and another add-on's page, never a page under the system principal. DesertFox's own page counts only in its toolbar popup. The frame cannot tell a popup, so it asks for its own page (`in_popup` true), chrome decides, and the page code starts only on chrome's word that the browser is a popup's (`popup` in the attach). The setting for add-on pages is chrome's to check.
+    // The same rule chrome checks again (`page_kind_of`): the PDF viewer, Reader View, view-source: of a web or file page, the JSON viewer on a web or file document, a blob: that a web page made and another add-on's page, never a page under the system principal. DesertFox's own page counts only in its toolbar popup. The frame cannot tell a popup, so it asks for popup.html of ours (`in_popup` true) and for no other page of ours. Chrome decides, and the page code starts only on chrome's word that the browser is a popup's (`popup` in the attach). The setting for add-on pages is chrome's to check.
     function is_locked_page(doc, in_popup) {
       const principal = doc?.nodePrincipal;
       if (!principal || principal.isSystemPrincipal) return false;

@@ -193,7 +193,7 @@ test("the feature's copies of the snapshot keys, the version and the bundle name
   const message_tables = [...source.matchAll(/const MESSAGE = (\{[^}]*\});/g)].map((match) => plain(vm.runInNewContext(`(${match[1]})`)));
   assert.equal(message_tables.length, 2);
   assert.deepEqual(message_tables[0], message_tables[1]);
-  for (const name of ["JSON_VIEWER_PRINCIPAL", "VIEW_SOURCE_OF_PAGE", "JSON_VIEWER_DOCUMENT", "BLOB_OF_PAGE", "BLOB_MAKER_PRINCIPAL", "ADDON_PAGE", "is_addon_page"]) {
+  for (const name of ["JSON_VIEWER_PRINCIPAL", "VIEW_SOURCE_OF_PAGE", "JSON_VIEWER_DOCUMENT", "BLOB_OF_PAGE", "BLOB_MAKER_PRINCIPAL", "ADDON_PAGE", "OWN_POPUP_PAGE", "is_addon_page"]) {
     const copies = [...source.matchAll(new RegExp(`const ${name} = (.+);`, "g"))].map((match) => match[1]);
     assert.equal(copies.length, 2, name);
     assert.equal(copies[0], copies[1], `the two halves' ${name}`);
@@ -248,9 +248,7 @@ test("Reader View gets page code, and no other page does: about: pages, extensio
     const each = locked({ page });
     await each.load();
     assert.equal(each.frame.sandboxes.length, 0, page.uri);
-    // DesertFox's own page is the one the frame lets ask, because only chrome can tell a popup. Chrome refuses a tab.
-    const own = page.principal.addonId === "desertfox@uhs-robert";
-    assert.deepEqual(each.frame.sent.map(({ name }) => name), own ? ["desertfox-browser-module:locked-attach"] : [], `${page.uri} asks ${own ? "chrome only" : "nothing"}`);
+    assert.deepEqual(each.frame.sent, [], `${page.uri} asks nothing`);
   }
   // The frame asks, but chrome sees a document that is not the PDF viewer.
   const lying = locked();
@@ -921,8 +919,7 @@ test("DesertFox's own page, a privileged add-on, an add-on with no policy and an
     const name = `${page.principal.addonId} ${page.principal.spec} on ${page.uri}`;
     const each = locked({ page, config: ADDONS_ON });
     await each.load();
-    const own = page.principal.addonId === "desertfox@uhs-robert" && page.uri === page.principal.spec;
-    assert.deepEqual(each.frame.sent.map(({ name }) => name), own ? ["desertfox-browser-module:locked-attach"] : [], `the frame asks ${own ? "chrome only" : "nothing"} for ${name}`);
+    assert.deepEqual(each.frame.sent, [], `the frame asks nothing for ${name}`);
     // The frame says it shows an allowed page, and chrome sees another document.
     const lying = locked({ page: addon_page(), config: ADDONS_ON });
     Object.assign(lying.browser, { browsingContext: { currentWindowGlobal: { innerWindowId: 5, documentPrincipal: page.principal, documentURI: { spec: page.uri } } } });
@@ -1707,7 +1704,8 @@ test("a popup gets page code only once its panel shows: the page that loads in t
 });
 
 const OWN_ID = "desertfox@uhs-robert";
-const own_page = () => panel_page({ addonId: OWN_ID });
+const OWN_POPUP_ADDRESS = `${ADDON_BASE}popup.html`;
+const own_page = (uri = OWN_POPUP_ADDRESS) => panel_page({ addonId: OWN_ID, spec: uri }, uri);
 function with_own_popup(options: Parameters<typeof with_popup>[0] = {}) {
   const each = with_popup({ state: "open", ...options });
   Object.assign(each.shown, own_page());
@@ -1754,7 +1752,7 @@ test("DesertFox's own page in a tab, a sidebar panel or an options page still ge
   const own = addon_page({ addonId: OWN_ID });
   const own_tab = locked({ page: own, config: ADDONS_ON });
   await own_tab.load();
-  assert.equal(own_tab.frame.sandboxes.length, 0, "chrome refuses a tab");
+  assert.deepEqual(own_tab.frame.sent, [], "the frame of a tab asks nothing for help.html");
   assert.deepEqual(calls_of(own_tab.from_module()), []);
   // A frame that claims a popup, for a document that chrome sees in a tab.
   const forged = locked({ page: addon_page(), config: ADDONS_ON });
@@ -1784,27 +1782,47 @@ test("in a popup only DesertFox's own extension document passes: another add-on'
   }
 });
 
-test("the frame asks for DesertFox's own page, and starts only when chrome's attach names a popup", async () => {
+test("the frame asks only for popup.html of ours, and starts only when chrome's attach names a popup", async () => {
   const each = with_own_popup({ state: "closed" });
   await each.load();
   assert.equal(each.frame.sandboxes.length, 0, "chrome refused the hidden panel");
   await each.show();
   assert.equal(each.frame.sandboxes.length, 1);
-  const tab_page = locked({ page: addon_page({ addonId: OWN_ID }), config: ADDONS_ON });
-  tab_page.firefox.frames.add(() => undefined);
+  const tab_page = locked({ page: addon_page({ addonId: OWN_ID, spec: OWN_POPUP_ADDRESS }, OWN_POPUP_ADDRESS), config: ADDONS_ON });
   await tab_page.load();
-  assert.equal(tab_page.frame.sandboxes.length, 0, "chrome refuses a tab");
+  assert.equal(tab_page.frame.sandboxes.length, 0, "chrome refuses popup.html in a tab");
   // Chrome's attach for a tab browser carries no popup word, so the frame starts nothing from it.
   tab_page.frame.deliver("desertfox-browser-module:locked-attached", { inner: 5, attach_id: 1, mark: "m", base_url: "moz-extension://0123abcd-0000-4000-8000-00000000cafe/", snapshots: {} });
   await settle();
   assert.equal(tab_page.frame.sandboxes.length, 0, "no popup word");
 });
 
+test("another page of ours in another add-on's popup is refused on both sides: the frame asks nothing and chrome attaches nothing", async () => {
+  const addresses = ["cmdline.html", "help/home.html", "newtab/newtab.html", "popup.html?x=1", "popup.html#x", "popup.html/", "other/popup.html", "Popup.html", "popup.htm"].map((path) => `${ADDON_BASE}${path}`);
+  for (const address of addresses) {
+    const frame_side = with_own_popup({ state: "open" });
+    Object.assign(frame_side.shown, own_page(address));
+    frame_side.frame.show(frame_side.shown);
+    await frame_side.load();
+    await frame_side.show();
+    assert.deepEqual(frame_side.frame.sent, [], `the frame asks nothing for ${address}`);
+    assert.equal(frame_side.frame.sandboxes.length, 0, address);
+    // The frame says popup.html, and chrome reads another address in the same popup.
+    const chrome_side = with_own_popup({ state: "open" });
+    const real = own_page(address);
+    Object.defineProperty(chrome_side.context, "currentWindowGlobal", { get: () => ({ innerWindowId: chrome_side.shown.inner, documentPrincipal: real.principal, documentURI: { spec: real.uri } }) });
+    await chrome_side.load();
+    await chrome_side.show();
+    assert.equal(chrome_side.frame.sandboxes.length, 0, `chrome refuses ${address}`);
+    assert.deepEqual(calls_of(chrome_side.from_module()), [], address);
+  }
+});
+
 test("the two halves pass the popup test to the one principal check, and the check names DesertFox's own id once", () => {
   assert.match(source, /is_addon_page\(principal, address, is_popup\(browser\)\)/);
   assert.match(source, /is_addon_page\(principal, address, in_popup\)/);
   assert.match(source, /is_locked_page\(content\.document, data\.popup === true\)/);
-  assert.equal(source.match(/\(principal\.addonId !== EXTENSION_ID \|\| in_popup === true\)/g)?.length, 2);
+  assert.equal(source.match(/\(principal\.addonId !== EXTENSION_ID \|\| \(in_popup === true && OWN_POPUP_PAGE\.test\(address\)\)\)/g)?.length, 2);
   assert.equal(source.match(/principal\.addonId !== EXTENSION_ID/g)?.length, 2);
 });
 
