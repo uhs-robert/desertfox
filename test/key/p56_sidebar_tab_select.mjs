@@ -410,6 +410,32 @@ export async function run_cases(context) {
     }
   });
 
+  await run_case("M on a group label with the active tab as the group's last member drops beside the group and leaves the staying members whole", async () => {
+    await fresh(["a", "b", "c", "d", "e"], "b");
+    await chrome(`(async () => {
+      const w = ${W};
+      const by_name = (name) => [...w.gBrowser.tabs].find((tab) => tab.dfname === name);
+      w.gBrowser.addTabGroup([by_name("b"), by_name("c"), by_name("d")], { label: "G1" });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      w.gBrowser.selectedTab = by_name("d");
+      w.gBrowser.addToMultiSelectedTabs(by_name("a"));
+      w.focus();
+      w.gBrowser.selectedTab.focus();
+      w.gBrowser.tabContainer.ariaFocusedItem = [...w.gBrowser.tabGroups].find((group) => group.label === "G1").labelElement;
+    })()`);
+    try {
+      const layout = () => chrome(`(async () => [...${W}.gBrowser.tabs].map((tab) => tab.dfname + (tab.group ? "@" + tab.group.label : "")))()`);
+      // Firefox puts a new group at the end of the strip, so e sits before it.
+      expect(same(await layout(), ["a", "e", "b@G1", "c@G1", "d@G1"]), `the layout is not as built: ${JSON.stringify(await layout())}`);
+      await press_keys("M");
+      await poll_until("M to drop a and d after the staying members, both outside the group", async () => same(await layout(), ["e", "b@G1", "c@G1", "a", "d"]), { timeout_ms: 5000 }).catch(async (error) => {
+        throw new Error(`${error.message}: ${JSON.stringify(await layout())}`);
+      });
+    } finally {
+      await chrome(`(async () => { for (const group of [...${W}.gBrowser.tabGroups]) group.ungroupTabs(); })()`);
+    }
+  });
+
   await run_case("x closes the selected set, the active tab among it, with no range, and a plain x closes the focused tab", async () => {
     await fresh(["a", "b", "c", "d", "e"], "b");
     await press_keys("-k", "space");

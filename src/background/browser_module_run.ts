@@ -167,7 +167,7 @@ export function create_tab_range_run(deps: TabRangeRunDeps, wait_ms = ACTION_WAI
       }
       // The router pins the first step to the checked anchor, so a tab switch after the check cannot aim the action at another tab or window.
       try {
-        const response = await deps.run({ invocations, mode: "normal", may_prompt: false, ...((anchor ?? planned_in) !== undefined && { sender_tab_id: (anchor ?? planned_in)! }), ...(planned_in !== undefined && { from_open_line: true as const }) });
+        const response = await deps.run({ invocations, mode: "normal", may_prompt: false, ...((anchor ?? planned_in) !== undefined && { sender_tab_id: (anchor ?? planned_in)! }), ...(planned_in !== undefined && { from_open_line: true as const, skip_repeat: true }) });
         if (!response.ok) throw new Error(response.refusal.message);
         if (run.line && anchor !== undefined && !expired()) await deps.open_line(anchor, run.line);
       } finally {

@@ -46,6 +46,13 @@ test("a drop before a group with outside on takes them out first to last", async
   assert.deepEqual(ungrouped, [1, 5]);
 });
 
+test("a moved member of the group goes out with the tabs that joined, so the group keeps its staying members whole", async () => {
+  const { run, layout, ungrouped } = setup();
+  await run(ctx, { action: "move", tabs: "1 4", to: "3", side: "after", outside: true });
+  assert.deepEqual(layout(), ["2", "3@", "1", "4", "5"]);
+  assert.deepEqual(ungrouped, [4, 1]);
+});
+
 test("without outside the tabs keep the group they joined", async () => {
   const { run, layout, ungrouped } = setup();
   await run(ctx, { action: "move", tabs: "1 2", to: "4", side: "after" });

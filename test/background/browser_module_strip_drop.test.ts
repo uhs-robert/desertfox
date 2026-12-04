@@ -42,6 +42,7 @@ test("M runs the tab.act move at the planned tab and side, with args the one val
   assert.equal(invocation!.id, "tab.act");
   assert.deepEqual(invocation!.args, { action: "move", to: "42", side: "before", tabs: "5 6" });
   assert.equal(check_args(registry.get("tab.act")!, invocation!.args).ok, true);
+  assert.equal(runs[0]!.skip_repeat, true, "a replay or a macro must not run the drop with its ids");
   assert.equal(runs[0]!.from_open_line, true, "the planned ids go through the path an open line uses, so the move acts on them and not on the selection at that moment");
   assert.equal(runs[0]!.sender_tab_id, 7, "the move runs in the window the plan read, not the one that has the focus when it runs");
 });
