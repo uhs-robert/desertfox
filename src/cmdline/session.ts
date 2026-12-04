@@ -687,6 +687,8 @@ export function create_session(deps: SessionDeps) {
       switch (command_id) {
         case "cmdline.submit":
           return submit(args?.where);
+        case "cmdline.close":
+          return { kind: "close" };
         case "cmdline.history":
           return walk_history(args?.direction);
         case "cmdline.next_completion":

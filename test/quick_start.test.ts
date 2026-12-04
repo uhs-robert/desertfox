@@ -79,7 +79,7 @@ test("quick start: the default keymap gives the keys it always gave", () => {
 });
 
 test("quick start: a binding that spells out a default still matches", () => {
-  const { "/": _find, ...rest } = DEFAULT_KEYMAP.normal!;
+  const { "/": _find, "<C-f>": _ctrl_find, ...rest } = DEFAULT_KEYMAP.normal!;
   const spelled = { ...DEFAULT_KEYMAP, normal: { ...rest, "<A-/>": { id: "find.open", args: { direction: "forward" } } } };
   assert.ok(codes_of(quick_start_blocks(compile(spelled), all_commands)).includes("<A-/>"));
 });

@@ -1,6 +1,6 @@
 // DesertFox's keys in Firefox's tab-modal print dialog (browser_module/desertfox-print-dialog.js): the settings pane and the preview run the page's walk.
 // In the settings j, k, 5j, G and gg scroll the pane and never change the focused printer drop-down, ;c and f still label the dialog, a text field types its keys, Escape there leaves the field before a second one closes the dialog, and : and o open no command line. gi, ]i and v move no focus into the tab page under the dialog.
-// With the preview focused, ;c and f label the settings and the preview, and picks move the focus between them. There G, gg and Ctrl+F scroll the clone, which Firefox's own page count follows, and the tab under the dialog stays put.
+// With the preview focused, ;c and f label the settings and the preview, and picks move the focus between them. There G, gg and Ctrl+D scroll the clone, which Firefox's own page count follows, and the tab under the dialog stays put.
 // ]], [[ and a count move the preview by sheets, from the settings and the preview.
 // The page is the harness page, served and several sheets long: a data: page prints as one blank sheet.
 import { CTRL } from "./harness.mjs";
@@ -209,7 +209,7 @@ export async function run_cases(context) {
     }
   });
 
-  await run_case("with the preview focused G, gg and Ctrl+F scroll it, Firefox's page count follows, and the tab under the dialog stays put", async () => {
+  await run_case("with the preview focused G, gg and Ctrl+D scroll it, Firefox's page count follows, and the tab under the dialog stays put", async () => {
     await open_print("pd_preview", "preview");
     const tab_scroll = await page_scroll();
     const pages = () => in_print(`({ preview }) => ({ current: Number(preview.getAttribute("current-page")), count: Number(preview.getAttribute("sheet-count")) })`);
@@ -221,8 +221,9 @@ export async function run_cases(context) {
     }, { timeout_ms: 5000 });
     await press_keys("g", "g");
     await poll_until("gg to show the first sheet", async () => (await pages()).current === 1, { timeout_ms: 5000 });
-    await press_keys(...CTRL("f"));
-    await poll_until("Ctrl+F to show the second sheet", async () => (await pages()).current === 2, { timeout_ms: 5000 });
+    await press_keys(...CTRL("d"));
+    await press_keys(...CTRL("d"));
+    await poll_until("two Ctrl+D (one page) to show the second sheet", async () => (await pages()).current === 2, { timeout_ms: 5000 });
     expect(await dialog_open(), "a preview key closed the dialog");
     expect((await page_scroll()) === tab_scroll, "a preview key scrolled the tab under the dialog");
   });

@@ -64,7 +64,7 @@ function advanced_toggle(advanced: boolean, count: number): HTMLElement {
 export function commands_page(model: HelpModel, advanced: boolean, hidden_count: number): HTMLElement[] {
   const sections = page_sections("commands", model);
   return [
-    el("p", undefined, "Every command DesertFox has. Run a command from the command line or with a key. Search this page with the browser's find (Ctrl+F)."),
+    el("p", undefined, "Every command DesertFox has. Run a command from the command line or with a key. Search this page with find."),
     block_node(model.tip),
     ...(hidden_count > 0 || advanced ? [advanced_toggle(advanced, hidden_count)] : []),
     ...model.groups.flatMap((group, index) => [section_heading("commands", sections[index]!), ...group.commands.map((command) => command_card(command, index))]),

@@ -210,7 +210,7 @@ test("the find keys run on a locked page as their background variants, and only 
   for (const keys of ["/", "?"]) assert.ok(DEFAULT_TREE.line_keys?.includes(keys), keys);
   for (const keys of ["*", "#", "n", "N"]) assert.equal(DEFAULT_TREE.line_keys?.includes(keys), false, keys);
   // A private window leaves the two line keys to Firefox's quick find.
-  assert.deepEqual(DEFAULT_TREE.find_keys, ["/", "?"]);
+  assert.deepEqual(DEFAULT_TREE.find_keys, ["<C-f>", "/", "?"]);
   assert.deepEqual(validate_scope_tree({ children: {}, find_keys: ["a  b", "/"] }), { ok: true, value: { children: {}, find_keys: ["/"] } }, "a bad path is dropped alone");
   const variants = (keys: string) => {
     const resolved = resolve_run(compiled(), keys, 0, allowed);

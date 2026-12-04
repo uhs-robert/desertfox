@@ -75,6 +75,7 @@ const SINK_DRIVEN_IDS = new Set([
   "cmdline.submit",
   "cmdline.history",
   "cmdline.clear",
+  "cmdline.close",
   "cmdline.help",
   "list.keys",
   "list.leave",

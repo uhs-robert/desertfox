@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 693 (normal 320, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 18, popup 9, devtools 18, hint 9, cmdline 13, list 21, list_tab 26, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
+bound: 692 (normal 320, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 18, popup 9, devtools 18, hint 9, cmdline 12, list 21, list_tab 26, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -41,8 +41,8 @@ bound: 693 (normal 320, media 27, item 26, item_visual 18, tab_visual 32, grab 1
 | `^` | `scroll.to --x 0` | Scroll to left edge | yes |
 | `<C-d>` | `scroll.pages --fraction=0.5` | Scroll half page down | yes |
 | `<C-u>` | `scroll.pages --fraction=-0.5` | Scroll half page up | yes |
-| `<C-f>` | `scroll.pages` | Scroll page down | yes |
-| `<C-b>` | `scroll.pages --fraction=-1` | Scroll page up | yes |
+| `<C-f>` | `find` | Find forward (setting ctrl_find) | yes |
+| `<C-g>` | `find.next` | Next match (setting ctrl_find) | yes |
 | `H` | `page.back` | Back | yes |
 | `L` | `page.forward` | Forward | yes |
 | `<C-o>` | `page.jump --older` | Jump back | yes |
@@ -618,11 +618,10 @@ In the vertical tab strip, the container key groups of normal mode (`c` and `C` 
 | Key | Command | Label |
 | --- | --- | --- |
 | `<Escape>` | `mode.escape` | Escape |
+| `<C-c>` | `cmdline.close` | Close the line (copies when text is selected) |
 | `<Tab>` | `cmdline.next_completion --into-list` | Next row, and on tab rows start list mode |
-| `<C-n>` | `cmdline.next_completion` | Next completion |
 | `<A-ArrowDown>` | `cmdline.next_completion` | Next completion |
 | `<S-Tab>` | `cmdline.prev_completion --into-list` | Previous row, and on tab rows start list mode |
-| `<C-p>` | `cmdline.prev_completion` | Previous completion |
 | `<A-ArrowUp>` | `cmdline.prev_completion` | Previous completion |
 | `<Enter>` | `cmdline.submit` | Submit |
 | `<S-Enter>` | `cmdline.submit --tab` | Run and open in a new tab |

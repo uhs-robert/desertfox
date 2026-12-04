@@ -51,6 +51,7 @@ export const DEFAULT_COMPLETION_ALL_WINDOWS: Settings["completion_all_windows"] 
 export const DEFAULT_WORKSPACE_UNLOAD_MINUTES: Settings["workspace_unload_minutes"] = 60;
 export const DEFAULT_ITEM_NAVIGATOR: Settings["item_navigator"] = "shipped";
 export const DEFAULT_ITEM_HOVER: Settings["item_hover"] = true;
+export const DEFAULT_CTRL_FIND: Settings["ctrl_find"] = true;
 export const DEFAULT_ITEM_SELECT: Settings["item_select"] = "off";
 export const DEFAULT_CMDLINE_PROMPT: Settings["cmdline_prompt"] = "caret";
 export const DEFAULT_OPEN_COMPLETION: Settings["open_completion"] = ["bookmarks","history"];
@@ -129,6 +130,7 @@ export const DEFAULT_SETTINGS: Settings = {
   workspace_unload_minutes: DEFAULT_WORKSPACE_UNLOAD_MINUTES,
   item_navigator: DEFAULT_ITEM_NAVIGATOR,
   item_hover: DEFAULT_ITEM_HOVER,
+  ctrl_find: DEFAULT_CTRL_FIND,
   item_select: DEFAULT_ITEM_SELECT,
   cmdline_prompt: DEFAULT_CMDLINE_PROMPT,
   open_completion: DEFAULT_OPEN_COMPLETION,

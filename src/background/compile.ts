@@ -26,6 +26,7 @@ import { compile_keymap, devtools_key_problem, keeps_empty_root } from "../share
 import { COUNT_MODES } from "../shared/keys/matcher.ts";
 import { default_rows_left_on } from "./default_site_rows.ts";
 import type { DefaultSiteRow } from "./default_site_rows.ts";
+import { shipped_keymap_for } from "./ctrl_find.ts";
 import { without_hover } from "./item_hover.ts";
 import { item_select_keys } from "./item_select.ts";
 import { with_item_landings } from "./item_landings.ts";
@@ -122,7 +123,8 @@ export function compile_config(input: CompileInput): CompileOutput {
   const user_keymap = with_keymap_edits(input, resolve_warnings);
   const hover = input.config.settings.item_hover ?? DEFAULT_SETTINGS.item_hover;
   // The shipped item keys ask for the hover like the shipped rows do, and lose the arg together with them.
-  const default_keymap = hover || !input.default_keymap.item ? input.default_keymap : { ...input.default_keymap, item: without_hover(input.default_keymap.item) };
+  const shipped_keymap = shipped_keymap_for(input.default_keymap, input.config.settings);
+  const default_keymap = hover || !shipped_keymap.item ? shipped_keymap : { ...shipped_keymap, item: without_hover(shipped_keymap.item) };
   const keymap = merge_keymaps(default_keymap, user_keymap);
   const user_rows = with_resolved_binds(input.config.settings.site_rules ?? DEFAULT_SETTINGS.site_rules, input, resolve_warnings).map(with_item_landings);
   // The shipped rows rank after the user's, so a user row decides each column first.

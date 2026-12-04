@@ -37,6 +37,7 @@ The detail of the long entries moved to the "Background files" section of the `d
 - `compile.ts`: compiles the config into the keymap, with the args check per binding. Open it for key edits, site rows and the keymap build.
 - `shared/config/config_load.ts`: reads the files config that `config.reload` stored (`pick_config`, `load_effective_config`). Open it for what a page reads as the config.
 - `edit_layers.ts`: the browser edit layers other than settings, one `storage.local` key and one load check per kind in `EDIT_LAYERS`.
+- `ctrl_find.ts`: `shipped_keymap_for` drops the shipped `<C-f>` and `<C-g>` rows when the `ctrl_find` setting is off, for compile, the key editor and the help page.
 - `item_hover.ts`: `without_hover` takes the `hover` arg off the `page.item` steps of a shipped row, for the `item_hover` setting off.
 - `item_landings.ts`: `with_item_landings` gives a site row with an item selector the item-mode landing keys (`I`, `zt`, `zz`, `zb`, `}`, `{`). `compile.ts` applies it to user and shipped rows.
 - `item_select.ts`: the `item_select` setting set to `arrows`.
