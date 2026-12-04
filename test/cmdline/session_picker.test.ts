@@ -60,7 +60,7 @@ async function make() {
 const ask = (session: Awaited<ReturnType<typeof make>>["session"], action: string, param: string) => session.run("tab.act", { action }, { param });
 const enter = (session: Awaited<ReturnType<typeof make>>["session"]) => session.run("cmdline.submit", undefined);
 const names = (session: Awaited<ReturnType<typeof make>>["session"]) => session.get_rows().map((row) => row.name);
-const args_of = (effect: ReturnType<ReturnType<typeof create_session>["run"]>) => (effect.kind === "run_tab_act" ? effect.invocation.args : undefined);
+const args_of = (effect: ReturnType<ReturnType<typeof create_session>["run"]>) => (effect.kind === "run_verb" ? effect.invocation.args : undefined);
 const accepted = (args: Record<string, unknown> | undefined) => check_args(registry.get("tab.act")!, args ?? {}, SOURCES);
 
 test("the group picker lists the groups, ranks what is typed, and Enter on a row runs the verb with that group on the fixed ids", async () => {
@@ -130,12 +130,12 @@ test("Escape in the picker goes back to the tab list with the selection and the 
   const { session } = await make();
   session.run("list.select", { action: "toggle" });
   session.run("list.select", { action: "toggle" });
-  const selection = [...session.get_selected_tabs()];
+  const selection = [...session.get_marks()];
   const highlighted = session.get_rows()[session.get_selected()]?.tab?.id;
   ask(session, "group", "group");
   assert.equal(session.run("mode.escape", undefined).kind, "render");
   assert.equal(session.get_prompt(), undefined);
-  assert.deepEqual([...session.get_selected_tabs()], selection);
+  assert.deepEqual([...session.get_marks()], selection);
   assert.equal(session.get_rows()[session.get_selected()]?.tab?.id, highlighted);
   assert.equal(session.get_text().startsWith("tab "), true);
 });

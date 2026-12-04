@@ -2,14 +2,16 @@
 // history walk. A key from the keymap arrives as a command id and becomes an effect for the page to carry out.
 
 import { FINDER_PARAM } from "../shared/anything_ref.ts";
+import type { LIST_KIND_MODES } from "../shared/command.ts";
 import type { Invocation } from "../shared/invocation.ts";
 import type { ContainerStore, TabItem } from "../shared/messages/content.ts";
 import type { ParseResult } from "../shared/registry/index.ts";
 import { rank } from "../shared/score.ts";
-import { marks_of } from "../shared/completion/sources.ts";
+import { kind_of_mark, make_mark_key, mark_key, ref_of_mark } from "../shared/completion/sources.ts";
 import { quote_word } from "../shared/completion/tokenize.ts";
-import type { Completion, Row, TabMarks } from "../shared/completion/sources.ts";
+import type { Completion, Row, RowKind } from "../shared/completion/sources.ts";
 import { create_history_cursor } from "./history_cursor.ts";
+import { DEFAULT_LIST_KIND as DEFAULT_KIND, kind_of_verb, LIST_KINDS } from "./list_kinds.ts";
 
 export type Effect =
   | { kind: "render" }
@@ -20,9 +22,9 @@ export type Effect =
   | { kind: "find_commit" }
   // Open the help page at this command.
   | { kind: "help"; command_id: string }
-  // A tab verb on the selected tabs, or the highlighted one: the page runs `tab.act` with `tabs` set to these ids, which the key press fixed, and keeps the line open.
-  // The rows change when the model patch arrives, so the ids never follow them.
-  | { kind: "run_tab_act"; invocation: Invocation }
+  // A verb on the marked rows, or the highlighted one: the page runs it with the kind's target args (for tabs, `tabs` set to the ids), which the key press fixed, and keeps the line open.
+  // The rows change when the source's patch arrives, so the refs never follow them.
+  | { kind: "run_verb"; invocation: Invocation }
   // `list.keys`: the page shows its keys panel. The page closes an open panel itself, before the matcher.
   | { kind: "keys" };
 
@@ -50,13 +52,10 @@ export type SessionDeps = {
   keys_key?: string | undefined;
 };
 
-// The keymap mode of the row kind the line lists. Tab rows are the only kind. A new kind picks its mode here and the page reads it from here too.
-export const LIST_MODE = "list_tab";
-
 const NO_ROWS: Completion["rows"] = [];
 
 // The commands that act on the list's rows, so they can wait for rows on their way (`waits_for_rows`). Enter acts on rows only in the finder, and Up and Down only once the line is edited.
-export const ROW_COMMANDS: ReadonlySet<string> = new Set(["cmdline.next_completion", "cmdline.prev_completion", "cmdline.history", "cmdline.submit", "tab.act", "list.select", "list.move"]);
+export const ROW_COMMANDS: ReadonlySet<string> = new Set(["cmdline.next_completion", "cmdline.prev_completion", "cmdline.history", "cmdline.submit", ...Object.values(LIST_KINDS).map((kind) => kind.verb_id), "list.select", "list.move"]);
 
 export function create_session(deps: SessionDeps) {
   const cursor = create_history_cursor(deps.history);
@@ -72,18 +71,23 @@ export function create_session(deps: SessionDeps) {
   let selected = -1;
   // True until the user types, clears or uses a completion key. A fresh line keeps Up and Down for the history, so `:` then Up still recalls the last command.
   let fresh = true;
-  // The tabs selected with `list.select`, by id. Filtering does not touch them. A tab that leaves the model drops out.
-  const selection = new Set<number>();
-  // A range in progress (`v`, `V`): the tab it started on, the marks it started with and whether it unmarks. Each move rebuilds the selection from `base`, so moving back shrinks the range.
-  let range: { anchor: number; base: number[]; unmark: boolean } | undefined;
-  // After a close, the tab the highlight moves to once the closed rows are gone from the list.
-  let cursor_after_close: number | undefined;
-  // The picker for a verb that asks for a value (the container of `c`, the group of `ga`), open over a tab list. It keeps what the list held, so Esc brings it back, and the tab that was highlighted.
-  // `ids` are the tabs the verb acts on, fixed when the key was pressed. `source` says where the rows come from: the line's containers, or the completion of the param as the command line gives it.
-  let picking: { back: { text: string; caret: number }; highlighted_tab: number | undefined; ids: number[]; args: Record<string, unknown>; param: string; source: "containers" | "completion" } | undefined;
-  // List mode: the keys of the `list_tab` tree act on the rows and type nothing. Tab starts it on tab rows. Typing, `i` and Escape end it. A picker, which opens from it, types its own text and brings it back.
-  let list_mode = false;
-  const in_list_mode = () => list_mode && !picking;
+  // The rows marked with `list.select`, by mark key (kind and row ref, see `mark_key`). Filtering does not touch them. A row that leaves its source drops out.
+  const selection = new Set<string>();
+  // A range in progress (`v`, `V`): the mark key it started on, the marks it started with and whether it unmarks. Each move rebuilds the selection from `base`, so moving back shrinks the range.
+  let range: { anchor: string; base: string[]; unmark: boolean } | undefined;
+  // After a removing verb, the mark key of the row the highlight moves to once the removed rows are gone from the list.
+  let cursor_after_close: string | undefined;
+  // The picker for a verb that asks for a value (the container of `c`, the group of `ga`), open over a list. It keeps what the list held, so Esc brings it back, and the row that was highlighted.
+  // `refs` are the rows the verb acts on, fixed when the key was pressed. `source` says where the rows come from: the line's containers, or the completion of the param as the command line gives it.
+  let picking: { back: { text: string; caret: number }; highlighted_key: string | undefined; kind: RowKind; refs: string[]; args: Record<string, unknown>; param: string; source: "containers" | "completion" } | undefined;
+  // List mode: the keys of the kind's mode act on the rows and type nothing. Tab starts it on a row of a kind that has one, and `list_kind` is that kind. Typing, `i` and Escape end it. A picker, which opens from it, types its own text and brings it back.
+  let list_kind: RowKind | undefined;
+  const in_list_mode = () => list_kind !== undefined && !picking;
+  // The kind the keys act for: the highlighted row's when it has one, else the kind the list mode started with. In a mixed list the mode follows the cursor.
+  const active_kind = (): RowKind | undefined => {
+    const row_kind = rows()[highlighted()]?.kind;
+    return row_kind ?? list_kind;
+  };
   // The text and caret the list was ranked for. While a row is previewed, `text` differs from it.
   let saved: { text: string; caret: number } | undefined;
 
@@ -106,7 +110,7 @@ export function create_session(deps: SessionDeps) {
     return offered && { ...offered, start: Math.max(0, offered.start - lead), end: Math.max(0, offered.end - lead), usage, listing: true };
   };
   // The command line the picker stands for, up to the value. The open quote lets a typed value hold spaces, as the line of a prompt does.
-  const picker_lead = ({ args, param }: { args: Record<string, unknown>; param: string }) => `tab.act --${String(args.action).replaceAll("_", "-")} --${param}="`;
+  const picker_lead = ({ args, param, kind }: { args: Record<string, unknown>; param: string; kind: RowKind }) => `${LIST_KINDS[kind].verb_id} --${String(args.action).replaceAll("_", "-")} --${param}="`;
   // Each row carries its store id, which the mark of the tabs' own container reads.
   const container_rows = (): Row[] =>
     (deps.containers ?? []).map((container) => ({ name: container.name, insert: container.name, description: "", args: "", also_named: [], keywords: [], usage: `reopen in ${container.name}`, cookie_store_id: container.cookie_store_id, ...(picking && shared_store_id() === container.cookie_store_id ? { current: true as const } : {}) }));
@@ -126,40 +130,41 @@ export function create_session(deps: SessionDeps) {
     cursor_after_close = undefined;
   };
 
-  // The tab row the user accepted (a click, or Tab with one match) and the text before it. The line holds the tab's number, so a model change renumbers it.
-  let accepted: { tab_id: number; base: { text: string; caret: number } } | undefined;
+  // The row the user accepted (a click, or Tab with one match) by mark key, and the text before it. The line holds a tab's number, so a model change renumbers it.
+  let accepted: { key: string; base: { text: string; caret: number } } | undefined;
 
   // Takes the previewed row into the line for good and ranks the new text.
   const accept = () => {
     // The rerank below drops the rows the range ran over.
     range = undefined;
-    const tab_id = completion?.rows[selected]?.tab?.id;
+    const row = completion?.rows[selected];
+    const key = row && mark_key(row);
     const base = saved;
     refresh();
-    if (tab_id !== undefined && base) accepted = { tab_id, base };
+    if (key !== undefined && base) accepted = { key, base };
   };
 
-  // The tab ids of the rows a mark can land on, in list order. Muted rows (tabs of another window) never take a mark.
-  const markable_ids = (): number[] => rows().flatMap((row) => (row.tab !== undefined && !row.muted ? [row.tab.id] : []));
+  // The mark keys of the rows a mark can land on, in list order. Muted rows (tabs of another window) never take a mark.
+  const markable_keys = (): string[] => rows().flatMap((row) => (!row.muted ? mark_key(row) ?? [] : []));
 
   // Marks every markable row from the range's anchor row to the highlighted row, whatever kind that row is. An anchor that left the rows ends the range.
   const apply_range = () => {
     if (!range) return;
     const all = rows();
-    const from = all.findIndex((row) => row.tab?.id === range!.anchor);
+    const from = all.findIndex((row) => mark_key(row) === range!.anchor);
     if (from < 0) {
       range = undefined;
       return;
     }
     const to = highlighted();
     if (to < 0) return;
-    const covered = new Set(all.slice(Math.min(from, to), Math.max(from, to) + 1).flatMap((row) => (row.tab !== undefined && !row.muted ? [row.tab.id] : [])));
+    const covered = new Set(all.slice(Math.min(from, to), Math.max(from, to) + 1).flatMap((row) => (!row.muted ? mark_key(row) ?? [] : [])));
     selection.clear();
-    for (const id of range.base) selection.add(id);
-    for (const id of markable_ids()) {
-      if (!covered.has(id)) continue;
-      if (range.unmark) selection.delete(id);
-      else selection.add(id);
+    for (const key of range.base) selection.add(key);
+    for (const key of markable_keys()) {
+      if (!covered.has(key)) continue;
+      if (range.unmark) selection.delete(key);
+      else selection.add(key);
     }
   };
 
@@ -176,11 +181,11 @@ export function create_session(deps: SessionDeps) {
     apply_range();
   };
 
-  // The accepted tab's row, found again by id in the list ranked for the text before the accept. Its new number goes into the line, or the typed text returns when the tab is gone.
-  const follow_accepted = ({ tab_id, base }: NonNullable<typeof accepted>) => {
+  // The accepted row, found again by mark key in the list ranked for the text before the accept. Its new insert goes into the line, or the typed text returns when the row is gone.
+  const follow_accepted = ({ key, base }: NonNullable<typeof accepted>) => {
     const kept_message = message;
     const ranked = complete(base.text, base.caret);
-    const row = ranked?.rows.find((candidate) => candidate.tab?.id === tab_id);
+    const row = ranked?.rows.find((candidate) => mark_key(candidate) === key);
     if (ranked && row) {
       replace_text(base.text.slice(0, ranked.start) + row.insert + base.text.slice(ranked.end));
       caret = ranked.start + row.insert.length;
@@ -189,7 +194,7 @@ export function create_session(deps: SessionDeps) {
       caret = base.caret;
     }
     refresh();
-    if (row) accepted = { tab_id, base };
+    if (row) accepted = { key, base };
     message = kept_message;
   };
 
@@ -248,6 +253,12 @@ export function create_session(deps: SessionDeps) {
     return undefined;
   };
 
+  // Marks belong to one kind of list: starting list mode on another kind drops them.
+  const enter_list = (kind: RowKind) => {
+    for (const key of selection) if (kind_of_mark(key) !== kind) selection.delete(key);
+    list_kind = kind;
+  };
+
   // Tab and Shift-Tab wrap around and step over muted rows. A single match goes into the line at once, and then the list ranks the new text.
   const cycle = (step: 1 | -1, into_list = false): Effect => {
     fresh = false;
@@ -256,16 +267,16 @@ export function create_session(deps: SessionDeps) {
     list_shown = true;
     const count = rows().length;
     const target = next_pickable(selected < 0 ? (step === 1 ? -1 : count) : selected, step, true);
-    // A finder list mixes rows: only a tab row starts list mode.
-    const tab_target = into_list && target !== undefined && rows()[target]?.tab !== undefined;
+    // A finder list mixes rows: only a row of a kind with a list mode starts it.
+    const target_kind = into_list && target !== undefined ? rows()[target]?.kind : undefined;
     if (target === undefined) {
       if (count > 0) refuse_muted();
-    } else if (count === 1 && selected < 0 && !tab_target) {
+    } else if (count === 1 && selected < 0 && target_kind === undefined) {
       preview(0);
       accept();
     } else {
       preview(target);
-      if (tab_target) list_mode = true;
+      if (target_kind !== undefined) enter_list(target_kind);
     }
     return { kind: "render" };
   };
@@ -295,39 +306,47 @@ export function create_session(deps: SessionDeps) {
     return { kind: "render" };
   };
 
-  // The selection, else the highlighted row. A history recall leaves `selected` set with no row behind it, so the row is read, not the index.
-  // The selection belongs to a tab list. Any other list hides it, so they neither act nor clear there.
-  const on_tab_list = () => rows().some((row) => row.tab);
+  // The marked rows of the kind the keys act for, else the highlighted row. A history recall leaves `selected` set with no row behind it, so the row is read, not the index.
+  // Marks belong to their list: a list with no row of a kind hides its marks, so they neither act nor clear there. In a mixed list the verb acts on the marked rows of one kind and the rest is counted as skipped.
+  const on_marked_list = () => rows().some((row) => row.kind !== undefined);
 
-  const acted_tabs = (): TabMarks[] => {
-    if (selection.size > 0 && on_tab_list()) return (deps.tabs?.() ?? []).filter((tab) => selection.has(tab.id)).map(marks_of);
-    const highlighted_tab = rows()[highlighted()]?.tab;
-    return highlighted_tab ? [highlighted_tab] : [];
+  const acted_rows = (kind: RowKind): { refs: string[]; skipped: number } => {
+    if (selection.size > 0 && on_marked_list()) {
+      const live = LIST_KINDS[kind].live_refs(deps) ?? [];
+      const marked = new Set([...selection].filter((key) => kind_of_mark(key) === kind).map(ref_of_mark));
+      return { refs: live.filter((ref) => marked.has(ref)), skipped: [...selection].filter((key) => kind_of_mark(key) !== kind).length };
+    }
+    const row = rows()[highlighted()];
+    return { refs: row?.kind === kind && row.row_ref !== undefined ? [row.row_ref] : [], skipped: 0 };
   };
 
   // The first row below the highlight that stays, else the first one above it.
-  const row_to_keep = (closing: ReadonlySet<number>): number | undefined => {
-    const stays = (index: number) => rows()[index]?.tab && !closing.has(rows()[index]!.tab!.id);
+  const row_to_keep = (closing: ReadonlySet<string>): string | undefined => {
+    const stays = (index: number) => {
+      const key = mark_key(rows()[index]!);
+      return key !== undefined && !closing.has(key);
+    };
     const at = highlighted();
     if (at < 0) return undefined;
     const indexes = rows().map((_, index) => index);
     const kept = indexes.slice(at).find(stays) ?? indexes.slice(0, at).findLast(stays);
-    return kept === undefined ? undefined : rows()[kept]!.tab!.id;
+    return kept === undefined ? undefined : mark_key(rows()[kept]!);
   };
 
   // The container that every tab the picker acts on still uses, else none. The ids stay as the key press fixed them, and a tab that closed no longer counts for the mark.
   const shared_store_id = (): string | undefined => {
-    const store_ids = new Set((deps.tabs?.() ?? []).filter((item) => picking?.ids.includes(item.id)).map((item) => item.cookie_store_id));
+    const store_ids = new Set((deps.tabs?.() ?? []).filter((item) => picking?.refs.includes(String(item.id))).map((item) => item.cookie_store_id));
     return store_ids.size === 1 ? [...store_ids][0] : undefined;
   };
 
-  const open_picker = (args: Record<string, unknown>, param: string, ids: number[]): Effect => {
+  const open_picker = (kind: RowKind, args: Record<string, unknown>, param: string, refs: string[]): Effect => {
     const source = param === "container" ? "containers" : "completion";
     if (source === "containers" && !deps.containers?.length) {
       message = "this line has no containers";
       return { kind: "render" };
     }
-    picking = { back: saved ?? { text, caret }, highlighted_tab: rows()[highlighted()]?.tab?.id, ids, args, param, source };
+    const highlighted_row = rows()[highlighted()];
+    picking = { back: saved ?? { text, caret }, highlighted_key: highlighted_row && mark_key(highlighted_row), kind, refs, args, param, source };
     fresh = false;
     replace_text("");
     caret = 0;
@@ -338,29 +357,29 @@ export function create_session(deps: SessionDeps) {
   // The picker's rows do not change with the tabs, so ranking the same base again keeps every row, the preview and its insert where they are and only moves the highlight.
   const rerank_picker_rows = () => void (completion = complete(saved?.text ?? text, saved?.caret ?? caret));
 
-  // Back to the tab list as it was: its text and highlighted tab. The selection never left.
+  // Back to the list as it was: its text and highlighted row. The selection never left.
   const leave_picker = () => {
-    const { back, highlighted_tab } = picking!;
+    const { back, highlighted_key } = picking!;
     picking = undefined;
     replace_text(back.text);
     caret = back.caret;
     refresh();
-    const index = completion?.rows.findIndex((row) => row.tab?.id === highlighted_tab) ?? -1;
+    const index = completion?.rows.findIndex((row) => mark_key(row) === highlighted_key) ?? -1;
     if (index >= 0) preview(index);
   };
 
-  // The tab ids go with the verb as `tabs`. A value the command still needs shows as the line's note.
-  const run_tab_act = (args: Record<string, unknown>, ids: readonly number[]): Effect => {
-    const invocation = { id: "tab.act", args: { ...args, tabs: ids.join(" ") } };
+  // The kind's target args name the rows. A value the command still needs shows as the line's note, else the count of marked rows of other kinds that the verb skipped.
+  const run_verb = (kind: RowKind, args: Record<string, unknown>, refs: readonly string[], skipped = 0): Effect => {
+    const invocation = { id: LIST_KINDS[kind].verb_id, args: { ...args, ...LIST_KINDS[kind].target(refs) } };
     const problem = deps.precheck?.(invocation);
-    message = problem;
-    return problem === undefined ? { kind: "run_tab_act", invocation } : { kind: "render" };
+    message = problem ?? (skipped > 0 ? `skipped ${skipped} marked row${skipped === 1 ? "" : "s"} of another kind` : undefined);
+    return problem === undefined ? { kind: "run_verb", invocation } : { kind: "render" };
   };
 
   // The line the picker stands for, read as a typed command. A row's insert brings its own quotes, and typed text is quoted here by the command line's rules.
   // Two containers with one name give the first, which is the one `tab.act` finds by name, and the note says so.
   const choose_value = (): Effect => {
-    const { args, ids, source } = picking!;
+    const { args, kind, refs, source } = picking!;
     const value = text.trimStart().startsWith('"') ? text : text === "" ? '""' : quote_word(text);
     const parsed = deps.parse(picker_lead(picking!).slice(0, -1) + value);
     if (parsed.kind !== "invocation") {
@@ -370,27 +389,27 @@ export function create_session(deps: SessionDeps) {
     const name = text.trim();
     const repeated = source === "containers" && (completion?.rows.filter((row) => row.name === name).length ?? 0) > 1;
     leave_picker();
-    const effect = run_tab_act({ ...args, ...parsed.invocation.args }, ids);
+    const effect = run_verb(kind, { ...args, ...parsed.invocation.args }, refs);
     if (repeated && effect.kind !== "render") message = `several containers are named ${name}, used the first`;
     return effect;
   };
 
-  // Mute, pin and the other verbs run on the selected tabs, else the highlighted one, and a verb that asks for a value opens its picker first.
-  const act_on_rows = (args: Record<string, unknown> | undefined, prompt_param: string | undefined): Effect => {
+  // Mute, pin and the other verbs run on the marked rows of the kind, else the highlighted one, and a verb that asks for a value opens its picker first.
+  const act_on_rows = (kind: RowKind, args: Record<string, unknown> | undefined, prompt_param: string | undefined): Effect => {
     range = undefined;
-    const tabs = acted_tabs();
-    if (tabs.length === 0) {
-      message = "select a tab row first";
+    const { refs, skipped } = acted_rows(active_kind() ?? kind);
+    if (refs.length === 0) {
+      message = `select a ${LIST_KINDS[kind].name} row first`;
       return { kind: "render" };
     }
-    const ids = tabs.map((tab) => tab.id);
-    if (prompt_param !== undefined) return open_picker(args ?? {}, prompt_param, ids);
-    if (args?.action === "close") {
-      const closing = new Set(ids);
-      const highlighted_tab = rows()[highlighted()]?.tab?.id;
-      cursor_after_close = highlighted_tab !== undefined && closing.has(highlighted_tab) ? row_to_keep(closing) : undefined;
+    if (prompt_param !== undefined) return open_picker(kind, args ?? {}, prompt_param, refs);
+    if (LIST_KINDS[kind].removes(args)) {
+      const closing = new Set(refs.map((ref) => make_mark_key(kind, ref)));
+      const highlighted_row = rows()[highlighted()];
+      const highlighted_key = highlighted_row && mark_key(highlighted_row);
+      cursor_after_close = highlighted_key !== undefined && closing.has(highlighted_key) ? row_to_keep(closing) : undefined;
     }
-    return run_tab_act(args ?? {}, ids);
+    return run_verb(kind, args ?? {}, refs, skipped);
   };
 
   // Rows move like Up and Down: they stop at the ends. The first and last row skip muted ones.
@@ -403,31 +422,36 @@ export function create_session(deps: SessionDeps) {
   };
 
   const leave_list = () => {
-    list_mode = false;
+    list_kind = undefined;
     range = undefined;
     caret = text.length;
   };
 
-  // Selects or deselects the highlighted tab row, then moves down so a run of keys selects a run of rows.
+  // The word of the "select a ... row first" note: the kind the keys act for.
+  const no_row_note = () => `select a ${LIST_KINDS[active_kind() ?? DEFAULT_KIND].name} row first`;
+
+  // Selects or deselects the highlighted row, then moves down so a run of keys selects a run of rows.
   const toggle_selected = (): Effect => {
     // In a range Space is `j`: the move extends the range.
     if (range) return step_selection("next");
-    const id = rows()[highlighted()]?.tab?.id;
-    if (id === undefined) {
-      message = "select a tab row first";
+    const highlighted_row = rows()[highlighted()];
+    const key = highlighted_row && mark_key(highlighted_row);
+    if (key === undefined) {
+      message = no_row_note();
       return { kind: "render" };
     }
-    if (!selection.delete(id)) selection.add(id);
+    if (!selection.delete(key)) selection.add(key);
     return step_selection("next");
   };
 
-  // `v` and `V` start a range at the highlighted tab, or end the one that is on. `all` and `invert` act on the markable rows of the ranking and end any range.
+  // `v` and `V` start a range at the highlighted row, or end the one that is on. `all` and `invert` act on the markable rows of the ranking and end any range.
   const mark_rows = (action: unknown): Effect => {
     if (action === "range" || action === "unmark_range") {
       if (range) range = undefined;
       else {
-        const anchor = rows()[highlighted()]?.tab?.id;
-        if (anchor === undefined) message = "select a tab row first";
+        const anchor_row = rows()[highlighted()];
+        const anchor = anchor_row && mark_key(anchor_row);
+        if (anchor === undefined) message = no_row_note();
         else {
           range = { anchor, base: [...selection], unmark: action === "unmark_range" };
           apply_range();
@@ -436,9 +460,9 @@ export function create_session(deps: SessionDeps) {
       return { kind: "render" };
     }
     range = undefined;
-    for (const id of markable_ids()) {
-      if (action === "all") selection.add(id);
-      else if (!selection.delete(id)) selection.add(id);
+    for (const key of markable_keys()) {
+      if (action === "all") selection.add(key);
+      else if (!selection.delete(key)) selection.add(key);
     }
     return { kind: "render" };
   };
@@ -463,15 +487,17 @@ export function create_session(deps: SessionDeps) {
     get_caret: () => caret,
     get_message: () => message,
     // The prompt text while a picker or list mode is open, else undefined and the page keeps its own.
-    get_prompt: (): string | undefined => (picking ? `${picking.param}: ` : list_mode ? "tab: " : undefined),
-    // The keymap mode the next key reads: the tab list's letters in list mode, else the typing keys.
-    get_mode: (): "cmdline" | typeof LIST_MODE => (in_list_mode() ? LIST_MODE : "cmdline"),
+    get_prompt: (): string | undefined => (picking ? `${picking.param}: ` : list_kind ? `${LIST_KINDS[list_kind].name}: ` : undefined),
+    // The keymap mode the next key reads: the letters of the highlighted row's kind in list mode, else the typing keys.
+    get_mode: (): "cmdline" | (typeof LIST_KIND_MODES)[number] => (in_list_mode() ? LIST_KINDS[active_kind()!].mode : "cmdline"),
+    // The keymap mode of the kind the keys panel shows.
+    get_list_mode: (): string => LIST_KINDS[active_kind() ?? DEFAULT_KIND].mode,
     in_list_mode,
     // The rows to draw: none while the list is closed.
     get_rows: rows,
     get_selected: highlighted,
-    // The ids of the selected tabs, which the list draws on their rows.
-    get_selected_tabs: (): ReadonlySet<number> => selection,
+    // The mark keys of the marked rows, which the list draws on their rows.
+    get_marks: (): ReadonlySet<string> => selection,
     // Whether a key would act on rows that are still on their way (from the background, or the tabs, bookmarks or engines they rank): the rows of the text before, or none. The page holds it until they land.
     waits_for_rows: (command_id: string): boolean => {
       if (completion?.loading !== true) return false;
@@ -484,7 +510,7 @@ export function create_session(deps: SessionDeps) {
     // For the note row: the selected row's usage, else "no match" for an empty list, else the typed command's usage.
     get_hint: (): string | undefined => {
       if (deps.search) return status;
-      if (in_list_mode()) return `list: tab  ${range ? (range.unmark ? "unmark  " : "range  ") : ""}${deps.keys_key ? `${deps.keys_key} keys  ` : ""}i type`;
+      if (in_list_mode()) return `list: ${LIST_KINDS[list_kind!].name}  ${range ? (range.unmark ? "unmark  " : "range  ") : ""}${deps.keys_key ? `${deps.keys_key} keys  ` : ""}i type`;
       const row = completion?.rows[highlighted()];
       if (row) return row.usage;
       if (completion?.loading) return "loading";
@@ -493,7 +519,7 @@ export function create_session(deps: SessionDeps) {
     // The user typed or the page inserted a key: the history walk and any preview start over.
     edit: (next: string, next_caret = next.length) => {
       fresh = false;
-      if (!picking) list_mode = false;
+      if (!picking) list_kind = undefined;
       range = undefined;
       replace_text(next);
       caret = next_caret;
@@ -502,22 +528,19 @@ export function create_session(deps: SessionDeps) {
     },
     // The text the line opens with, as opposed to typing. The line stays fresh.
     open: (initial: string) => {
-      list_mode = false;
+      list_kind = undefined;
       range = undefined;
       replace_text(initial);
       caret = initial.length;
       refresh();
     },
     // Tabs or bookmarks arrived or changed. The list ranks again. A closed list stays closed.
-    // A previewed tab row stays on the same tab by id: its number in the line follows the tab, and a tab that is gone ends the preview.
+    // A previewed marked row stays on the same row by mark key: its number in the line follows the tab, and a row that is gone ends the preview.
     // Any other previewed row stays as it is.
     source_ready: () => {
-      const present = deps.tabs?.();
-      if (present) {
-        const ids = new Set(present.map((tab) => tab.id));
-        for (const id of selection) if (!ids.has(id)) selection.delete(id);
-        if (range) range = ids.has(range.anchor) ? { ...range, base: range.base.filter((id) => ids.has(id)) } : undefined;
-      }
+      const gone = (key: string) => LIST_KINDS[kind_of_mark(key)].live_refs(deps)?.includes(ref_of_mark(key)) === false;
+      for (const key of selection) if (gone(key)) selection.delete(key);
+      if (range) range = gone(range.anchor) ? undefined : { ...range, base: range.base.filter((key) => !gone(key)) };
       if (!completion) return;
       if (picking) return rerank_picker_rows();
       if (accepted) return follow_accepted(accepted);
@@ -525,14 +548,15 @@ export function create_session(deps: SessionDeps) {
         completion = complete(text, caret);
         return;
       }
-      const tab_id = completion.rows[selected]?.tab?.id;
-      if (tab_id === undefined || !saved) return;
+      const selected_row = completion.rows[selected];
+      const key = selected_row && mark_key(selected_row);
+      if (key === undefined || !saved) return;
       const base = saved;
       // The inline note belongs to the last action, not to the text, so the rebuild keeps it.
       const kept_message = message;
       completion = complete(base.text, base.caret);
-      const index = completion?.rows.findIndex((row) => row.tab?.id === tab_id) ?? -1;
-      const next = index < 0 && cursor_after_close !== undefined ? completion?.rows.findIndex((row) => row.tab?.id === cursor_after_close) ?? -1 : -1;
+      const index = completion?.rows.findIndex((row) => mark_key(row) === key) ?? -1;
+      const next = index < 0 && cursor_after_close !== undefined ? completion?.rows.findIndex((row) => mark_key(row) === cursor_after_close) ?? -1 : -1;
       if (index < 0) cursor_after_close = undefined;
       if (index >= 0 || next >= 0) preview(index >= 0 ? index : next);
       else {
@@ -590,8 +614,6 @@ export function create_session(deps: SessionDeps) {
           return { kind: "render" };
         case "list.keys":
           return { kind: "keys" };
-        case "tab.act":
-          return act_on_rows(args, prompt?.param);
         case "list.select":
           if (args?.action === "toggle") return toggle_selected();
           if (args?.action !== "clear") return mark_rows(args?.action);
@@ -616,7 +638,7 @@ export function create_session(deps: SessionDeps) {
             range = undefined;
             return { kind: "render" };
           }
-          if (selection.size > 0 && (in_list_mode() || on_tab_list())) {
+          if (selection.size > 0 && (in_list_mode() || on_marked_list())) {
             selection.clear();
             return { kind: "render" };
           }
@@ -627,8 +649,10 @@ export function create_session(deps: SessionDeps) {
           if (rows().length === 0) return { kind: "close" };
           list_shown = false;
           return { kind: "render" };
-        default:
-          return { kind: "render" };
+        default: {
+          const verb_kind = kind_of_verb(command_id);
+          return verb_kind ? act_on_rows(verb_kind, args, prompt?.param) : { kind: "render" };
+        }
       }
     },
   };

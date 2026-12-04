@@ -28,6 +28,9 @@ export type TabFlag = "pinned" | "audible" | "muted" | "discarded" | "split";
 // `window_number` is present only when the list spans more than one window.
 export type TabMarks = { id: number; status: string; flags: TabFlag[]; favicon?: string; container?: TabContainer; window_number?: number };
 
+// The kinds of row that list mode can mark and act on. A kind adds its name here and registers in `src/cmdline/list_kinds.ts`.
+export type RowKind = "tab";
+
 export type RowLead = Pick<TabMarks, "status" | "flags" | "favicon"> & { num: number };
 
 export type Row = {
@@ -53,6 +56,10 @@ export type Row = {
   tag?: string;
   // How much use raises the row's score, see `Candidate.boost`.
   boost?: number;
+  // Set on a markable row only, with `row_ref`. List mode marks and acts on rows by them.
+  kind?: RowKind;
+  // Names the row within its kind and stays the same while the list is re-ranked: the tab id of a tab row. Not the finder's `ref`, which encodes a row of any kind for the `anything` command.
+  row_ref?: string;
   // Set on a tab row only. The list draws the cells before the name from it.
   tab?: TabMarks;
   // The row names what the line is about now, such as the container of the tab, and draws like the current tab.
@@ -221,6 +228,12 @@ const FLAGS: TabFlag[] = ["pinned", "audible", "muted", "discarded", "split"];
 
 const omit_window = ({ window_number, ...marks }: TabMarks): TabMarks => marks;
 
+// The key a mark is stored under: the kind keeps refs of different kinds apart.
+export const make_mark_key = (kind: RowKind, ref: string): string => `${kind}:${ref}`;
+export const mark_key = (row: Pick<Row, "kind" | "row_ref">): string | undefined => (row.kind !== undefined && row.row_ref !== undefined ? make_mark_key(row.kind, row.row_ref) : undefined);
+export const kind_of_mark = (key: string): RowKind => key.slice(0, key.indexOf(":")) as RowKind;
+export const ref_of_mark = (key: string): string => key.slice(key.indexOf(":") + 1);
+
 export const marks_of = (tab: TabItem): TabMarks => ({
   id: tab.id,
   status: tab.active ? "%" : tab.alternate ? "#" : "",
@@ -236,6 +249,8 @@ function tab_rows(tabs: readonly TabItem[], usage: string): Row[] {
   const spans_windows = new Set(tabs.map((tab) => tab.window_number)).size > 1;
   return tabs.map((tab) => ({
     name: `${tab.number}: ${tab.title}`,
+    kind: "tab" as const,
+    row_ref: String(tab.id),
     tab: spans_windows ? marks_of(tab) : omit_window(marks_of(tab)),
     insert: `${tab.number} ${/["'\\]/.test(tab.title) ? quote_word(tab.title) : tab.title} `,
     description: tab.url,

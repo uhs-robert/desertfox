@@ -341,7 +341,7 @@ test("while rows are on their way, the keys that act on them wait, and Enter and
 });
 
 test("Tab with into_list starts list mode only when the row it lands on is a tab, so a bookmark row in a mixed list keeps plain Tab", () => {
-  const row = (name: string, tab?: { id: number; status: string; flags: never[] }) => ({ name, insert: name, description: "", args: "", also_named: [], keywords: [], usage: name, ...(tab && { tab }) });
+  const row = (name: string, tab?: { id: number; status: string; flags: never[] }) => ({ name, insert: name, description: "", args: "", also_named: [], keywords: [], usage: name, ...(tab && { tab, kind: "tab", row_ref: String(tab.id) }) });
   const rows = [row("a bookmark"), row("a tab", { id: 7, status: "", flags: [] })];
   const session = create_session({ history: [], parse: () => ({ kind: "error", error: "no" }), complete: () => ({ rows: rows as never, start: 0, end: 0, listing: true }) });
   session.edit("x");

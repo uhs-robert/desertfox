@@ -11,8 +11,8 @@ export type KeysPanelDeps = {
   host_: HTMLElement;
   // The panel reads the commands and the resolved list trees (the raw `list` tree tells the kind's own keys from the shared ones) from what the background sent.
   opened_: CmdlineOpened;
-  // The keymap mode of the row kind, such as `list_tab`.
-  mode_name_: string;
+  // The keymap mode of the row kind the keys act for, such as `list_tab`. Read each time the panel draws, because the kind follows the highlighted row.
+  mode_name_: () => string;
   // For the panel's delay, the prefixes that show none, and the border.
   keymap_: CompiledKeymap | undefined;
   // The label of the key that opens the panel, which the footer says closes it.

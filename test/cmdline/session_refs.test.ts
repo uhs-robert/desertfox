@@ -1,0 +1,160 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { create_session } from "../../src/cmdline/session.ts";
+import { LIST_KINDS } from "../../src/cmdline/list_kinds.ts";
+import type { ListKind } from "../../src/cmdline/list_kinds.ts";
+import type { Row } from "../../src/shared/completion/sources.ts";
+import type { TabItem } from "../../src/shared/messages/content.ts";
+
+// Rows and the tab model that the test reorders and shrinks, as a source refresh does.
+const tab_item = (id: number) => ({ id, number: id, title: `T${id}`, url: "https://x.test/", cookie_store_id: "c" }) as TabItem;
+const row_of = (kind: "tab" | "mark", ref: string, extra: Partial<Row> = {}): Row => ({ name: `${kind} ${ref}`, insert: `${kind}${ref} `, description: "", args: "", also_named: [], keywords: [], usage: "", kind: kind as never, row_ref: ref, ...extra });
+const tab_row = (id: number) => row_of("tab", String(id), { tab: { id, status: "", flags: [] } });
+
+function make(initial: Row[], initial_tabs: number[] = initial.map((row) => Number(row.row_ref))) {
+  let rows = initial;
+  let tabs = initial_tabs.map(tab_item);
+  const session = create_session({
+    history: [],
+    parse: () => ({ kind: "error", error: "no" }),
+    complete: () => ({ rows: rows as never, start: 0, end: 0, listing: true }),
+    tabs: () => tabs,
+  });
+  session.edit("t");
+  return {
+    session,
+    refresh: (next_rows: Row[], next_tabs: number[] = next_rows.map((row) => Number(row.row_ref))) => {
+      rows = next_rows;
+      tabs = next_tabs.map(tab_item);
+      session.source_ready();
+    },
+  };
+}
+
+const enter_list = (session: ReturnType<typeof make>["session"]) => session.run("cmdline.next_completion", { into_list: true });
+const mark = (session: ReturnType<typeof make>["session"]) => session.run("list.select", { action: "toggle" });
+const marks = (session: ReturnType<typeof make>["session"]) => [...session.get_marks()].sort();
+const highlighted_ref = (session: ReturnType<typeof make>["session"]) => session.get_rows()[session.get_selected()]?.row_ref;
+
+test("a mark is stored under its kind and ref", () => {
+  const { session } = make([tab_row(5), tab_row(6)]);
+  enter_list(session);
+  mark(session);
+  assert.deepEqual(marks(session), ["tab:5"]);
+  assert.equal(session.get_prompt(), "tab: ");
+  assert.equal(session.get_mode(), "list_tab");
+});
+
+test("a refresh that re-ranks the rows keeps the cursor and the marks on their refs", () => {
+  const { session, refresh } = make([tab_row(5), tab_row(6), tab_row(7)]);
+  enter_list(session);
+  mark(session);
+  assert.equal(highlighted_ref(session), "6");
+  refresh([tab_row(7), tab_row(6), tab_row(5)]);
+  assert.equal(highlighted_ref(session), "6");
+  assert.equal(session.get_selected(), 1);
+  assert.deepEqual(marks(session), ["tab:5"]);
+  assert.equal(session.in_list_mode(), true);
+});
+
+test("a tab closed under the cursor drops its mark and ends the preview, and a mark elsewhere stays", () => {
+  const { session, refresh } = make([tab_row(5), tab_row(6), tab_row(7)]);
+  enter_list(session);
+  mark(session);
+  mark(session);
+  assert.deepEqual(marks(session), ["tab:5", "tab:6"]);
+  assert.equal(highlighted_ref(session), "7");
+  refresh([tab_row(5), tab_row(6)]);
+  assert.equal(session.get_selected(), -1);
+  assert.deepEqual(marks(session), ["tab:5", "tab:6"]);
+  refresh([tab_row(6)]);
+  assert.deepEqual(marks(session), ["tab:6"]);
+});
+
+test("a range is rebuilt from the row positions after a refresh re-ranks the rows", () => {
+  const { session, refresh } = make([tab_row(5), tab_row(6), tab_row(7)]);
+  enter_list(session);
+  session.run("list.select", { action: "range" });
+  session.run("list.move", { to: "next" });
+  session.run("list.move", { to: "next" });
+  assert.deepEqual(marks(session), ["tab:5", "tab:6", "tab:7"]);
+  refresh([tab_row(7), tab_row(5), tab_row(6)]);
+  assert.equal(highlighted_ref(session), "7");
+  assert.deepEqual(marks(session), ["tab:5", "tab:7"], "the anchor and the highlight are now one row apart");
+});
+
+test("a click that accepts a row ends the range and keeps the marks", () => {
+  const { session } = make([tab_row(5), tab_row(6), tab_row(7)]);
+  enter_list(session);
+  session.run("list.select", { action: "range" });
+  session.run("list.move", { to: "next" });
+  assert.equal(session.get_hint()?.includes("range"), true);
+  session.pick(2);
+  assert.equal(session.get_hint()?.includes("range"), false);
+  assert.deepEqual(marks(session), ["tab:5", "tab:6", "tab:7"], "the marks the click extended stay");
+});
+
+test("a verb builds its invocation from the kind's target and acts on the marked rows", () => {
+  const { session } = make([tab_row(5), tab_row(6), tab_row(7)]);
+  enter_list(session);
+  mark(session);
+  mark(session);
+  const effect = session.run("tab.act", { action: "mute" });
+  assert.deepEqual(effect, { kind: "run_verb", invocation: { id: "tab.act", args: { action: "mute", tabs: "5 6" } } });
+});
+
+test("a removing verb moves the cursor to the first row that stays", () => {
+  const { session, refresh } = make([tab_row(5), tab_row(6), tab_row(7)]);
+  enter_list(session);
+  session.run("tab.act", { action: "close" });
+  refresh([tab_row(6), tab_row(7)]);
+  assert.equal(highlighted_ref(session), "6");
+});
+
+// A second kind registered for the test, as a kind PR registers its own.
+function with_mark_kind(run: () => void) {
+  const registry = LIST_KINDS as Record<string, ListKind>;
+  registry.mark = { name: "mark", mode: "list_mark" as never, verb_id: "mark.delete", live_refs: () => ["a", "b"], target: (refs) => ({ pattern: refs.join("") }), removes: () => true };
+  try {
+    run();
+  } finally {
+    delete registry.mark;
+  }
+}
+
+test("marks drop when list mode starts on another kind", () => {
+  with_mark_kind(() => {
+    const { session } = make([tab_row(5), row_of("mark", "a")], [5]);
+    enter_list(session);
+    mark(session);
+    assert.equal(highlighted_ref(session), "a");
+    assert.equal(session.get_mode(), "list_mark", "the mode follows the highlighted row");
+    assert.deepEqual(marks(session), ["tab:5"], "the highlight alone changes no mark");
+    session.run("list.leave", { to: "typing" });
+    session.run("cmdline.next_completion", { into_list: true });
+    assert.equal(session.get_mode(), "list_tab");
+    assert.deepEqual(marks(session), ["tab:5"], "the list starts on the same kind again");
+    session.run("list.leave", { to: "typing" });
+    session.run("cmdline.next_completion", { into_list: true });
+    assert.equal(highlighted_ref(session), "a");
+    assert.deepEqual(marks(session), [], "the list starts on another kind");
+  });
+});
+
+test("in a mixed list a verb acts on the marked rows of the highlighted row's kind and the note counts the others", () => {
+  with_mark_kind(() => {
+    const { session } = make([tab_row(5), row_of("mark", "a"), row_of("mark", "b")], [5]);
+    enter_list(session);
+    mark(session);
+    mark(session);
+    mark(session);
+    assert.deepEqual(marks(session), ["mark:a", "mark:b", "tab:5"]);
+    session.run("list.move", { to: "last" });
+    const effect = session.run("mark.delete", undefined);
+    assert.deepEqual(effect, { kind: "run_verb", invocation: { id: "mark.delete", args: { pattern: "ab" } } });
+    assert.equal(session.get_message(), "skipped 1 marked row of another kind");
+    session.run("list.move", { to: "first" });
+    assert.deepEqual(session.run("tab.act", { action: "mute" }), { kind: "run_verb", invocation: { id: "tab.act", args: { action: "mute", tabs: "5" } } });
+    assert.equal(session.get_message(), "skipped 2 marked rows of another kind");
+  });
+});

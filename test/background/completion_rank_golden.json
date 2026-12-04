@@ -321,47 +321,47 @@
  },
  "anything \"\"": {
   "count": 28,
-  "sha256": "23ae9d337b2b0ded0ae9a6cc3496a56f0ba5ace66d5806bb6b01d6a95c487d57"
+  "sha256": "be49030aa4853b9cd527762ef97cd06623edd1fb94d38043a451d1c270cc2723"
  },
  "anything \" \"": {
   "count": 28,
-  "sha256": "23ae9d337b2b0ded0ae9a6cc3496a56f0ba5ace66d5806bb6b01d6a95c487d57"
+  "sha256": "be49030aa4853b9cd527762ef97cd06623edd1fb94d38043a451d1c270cc2723"
  },
  "anything \"f\"": {
   "count": 100,
-  "sha256": "23d1b59e67050dbdb43ac216ed3d6ce7caad32d58d5f1012b9d5a2823a8e61ad"
+  "sha256": "c9510afdccd4ab0124cf012892a82211a02e2f6486ced0f1cdab038009795aa9"
  },
  "anything \"fi\"": {
   "count": 100,
-  "sha256": "6b99a60247ec5e21474049d44f28d96dda0fd64fa033a200aaf5baff0956d138"
+  "sha256": "613ee62ca92eb7bafab8807f886bf1e9ca8e52113f8ce758051c96ce20e8a462"
  },
  "anything \"fir\"": {
   "count": 100,
-  "sha256": "5ba0d8d1d9a4a48dbe8d07ad9de71e2e5f7986438fad8e8c6de837ebbb98f471"
+  "sha256": "6a781f3e202096f456694764036f5726361f30c77c8091bda48aa02eaa7c971e"
  },
  "anything \"fire\"": {
   "count": 100,
-  "sha256": "9e7cbde004195db097df7a40a6346ac7d3057b811099a7cf3d6220639ff509e6"
+  "sha256": "f719ea4935e8ea0e8b7556f384b63f926a494a347bfa461134f2a3ecd18d9785"
  },
  "anything \"firef\"": {
   "count": 100,
-  "sha256": "bb8f7a9ba3fc03029216231a9584fda729e70e0cee3bc4063eb40e3ad9572dd2"
+  "sha256": "d219b67da5d56974a07a0b9886b76f4304c1370d5f99f7896c32d93b8e3299ea"
  },
  "anything \"firefox\"": {
   "count": 100,
-  "sha256": "c709680ca22a68b1d9e85dec6204d0390ca0814545338b2d577693226b685f83"
+  "sha256": "442f8ddd22c71a94ca89d06808cf91328076b530e4da72612b7be00c83b14962"
  },
  "anything \"g\"": {
   "count": 100,
-  "sha256": "21c216ff0360b2e35b8935d299fecbdaa81e5121ea1d025c21cd48c4f1e25ad9"
+  "sha256": "4187f85b2c47764ee2c2e64dc31c25f61f862193a973feef8f31a5454c2512e8"
  },
  "anything \"gi\"": {
   "count": 100,
-  "sha256": "8a02ea1af92c587ea30a352240ca293293666aa390e0ee8c41b665c02aa3c4b0"
+  "sha256": "daad9b9b75b300d870cdc605f94950bb5d992d8fc265cfad009d583bcb597b27"
  },
  "anything \"git\"": {
   "count": 100,
-  "sha256": "7bf18bbaff0598b5a45a9c20f5e15dac4987d7056294e52279ed5d426fe2ea04"
+  "sha256": "a66359ffc13fb8ab91e476095d69981f0f7eb55d110405a10edb57b85c74ba84"
  },
  "anything \"github\"": {
   "count": 100,
@@ -389,27 +389,27 @@
  },
  "anything \"rust.\"": {
   "count": 100,
-  "sha256": "9d49474df4b0e3811f3b810f3f16f865d13898bd8fa3e2a4f0c3acbaa3738280"
+  "sha256": "e83d3c415126065630a215147ecc860e187f61893094329e936db128f46c2ade"
  },
  "anything \"Rust\"": {
   "count": 100,
-  "sha256": "8ac8045080bb73dd7ce94053d9f6a5ad5b8bd457a08cf689263a5403d2b3647b"
+  "sha256": "c989011d92ea18ceba37b4c17ac5acedc9d7dc5d242949ef47d0d05998fb9367"
  },
  "anything \"RUST\"": {
   "count": 100,
-  "sha256": "8ac8045080bb73dd7ce94053d9f6a5ad5b8bd457a08cf689263a5403d2b3647b"
+  "sha256": "c989011d92ea18ceba37b4c17ac5acedc9d7dc5d242949ef47d0d05998fb9367"
  },
  "anything \"docs\"": {
   "count": 100,
-  "sha256": "24fdd961baf1eb93a2239a195ec22b48dfa528de1ded83558dc2708bcc95b305"
+  "sha256": "0d9aa7450a57b3445847733fe4b6b023b72c55445eb257f54967b8854dcbb698"
  },
  "anything \"docs.rs\"": {
   "count": 100,
-  "sha256": "aba979a3e7c1d68f6dc2dc918d2cbf133cf1f12dfed5c32d688c5d55aa282a59"
+  "sha256": "df95fce7b96257465c74e9d8ca3d03f2d66bfccafe44880848bbd54c393acebd"
  },
  "anything \"Docs.rs\"": {
   "count": 100,
-  "sha256": "aba979a3e7c1d68f6dc2dc918d2cbf133cf1f12dfed5c32d688c5d55aa282a59"
+  "sha256": "df95fce7b96257465c74e9d8ca3d03f2d66bfccafe44880848bbd54c393acebd"
  },
  "anything \"GitHub\"": {
   "count": 100,
@@ -425,7 +425,7 @@
  },
  "anything \"bm\"": {
   "count": 100,
-  "sha256": "74c92d65c52f5302cf538a19ab54268ff5a42eea6cdecb6a227f7ccb678f0989"
+  "sha256": "9b906d086df7fbb0ad82f4fba45c79865f939a84024fa35097556732a22c3c63"
  },
  "anything \"bookmark 12\"": {
   "count": 85,
@@ -437,15 +437,15 @@
  },
  "anything \"tab\"": {
   "count": 100,
-  "sha256": "111b1b014753648a5a184fbcaf5c1c9827228b781af9e5809b25de5de0888a3c"
+  "sha256": "d6cdf3ca969292923ffd5611c6d51f2b8fcb53ec6c85f2aeafabe84f5f6ec65f"
  },
  "anything \"tab close\"": {
   "count": 100,
-  "sha256": "fb4c066a888b80ce9ea46a7bdcc82f120b3acca2e90fa4fd1a8332b71f1baebb"
+  "sha256": "b17f53b4d32e200cf89cbb6390b43b236f451dfad6018599ea28d0cd0b48237c"
  },
  "anything \"café\"": {
   "count": 100,
-  "sha256": "c8903d787fecace3936d5230aae6b763483fd7e03225b2ba2397e7268323c9f6"
+  "sha256": "1d6dc4d48d382f318d5f1c91d82d66611e0aac78bcf524c51186c975e510ffae"
  },
  "anything \"zürich\"": {
   "count": 100,
@@ -457,11 +457,11 @@
  },
  "anything \"m\"": {
   "count": 100,
-  "sha256": "e29496ea186d2f89e7da3e0e3a63813da2171349afee33297832549851f30a21"
+  "sha256": "35d9814fafa0b29879e3f5200480473966184359fc325e845f695c14c2e5209d"
  },
  "anything \"r\"": {
   "count": 100,
-  "sha256": "d03394ea8955242fe2d59fee1e7c53db52939125c491c7321013f1d9ad80e46f"
+  "sha256": "89d584db68a087ccc7c3fdddcda270ac59b49a664d47ec7262d24d58ac45dc8b"
  },
  "anything \"worker port\"": {
   "count": 100,
