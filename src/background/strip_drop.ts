@@ -7,7 +7,8 @@ import { plan_drop_place } from "../shared/tab_drop_plan.ts";
 export type StripTab = { id: number; hidden: boolean; highlighted: boolean; split_id: number; group_id: number };
 
 // `outside` says the drop is beside a whole group, so tabs that join the group at its edge are taken out again.
-export type DropPlan = { kind: "move"; to: number; side: "before" | "after"; outside?: true } | { kind: "note"; text: string };
+// `ids` are the tabs the plan read as selected, in strip order, so the move acts on them and not on a selection that changed since.
+export type DropPlan = { kind: "move"; to: number; side: "before" | "after"; outside?: true; ids: number[] } | { kind: "note"; text: string };
 
 export const NO_MARKS_NOTE = "mark tabs with Space first, then move to where they go";
 export const ALL_MARKED_NOTE = "every tab is marked, nothing to move";
@@ -18,7 +19,8 @@ export const ALL_MARKED_NOTE = "every tab is marked, nothing to move";
 export function plan_drop(tabs: readonly StripTab[], focus_id: number, label = false): DropPlan {
   const at = tabs.findIndex((tab) => tab.id === focus_id);
   if (at < 0) throw new RuntimeRefusal("The focused tab is not in this window");
-  if (tabs.filter((tab) => tab.highlighted).length < 2) return { kind: "note", text: NO_MARKS_NOTE };
+  const ids = tabs.filter((tab) => tab.highlighted).map((tab) => tab.id);
+  if (ids.length < 2) return { kind: "note", text: NO_MARKS_NOTE };
   if (label) {
     const group_id = tabs[at]!.group_id;
     if (group_id === -1) throw new RuntimeRefusal("The focused tab is in no group");
@@ -29,10 +31,10 @@ export function plan_drop(tabs: readonly StripTab[], focus_id: number, label = f
     const stays = (index: number) => !tabs[index]!.highlighted && !moving_splits.has(tabs[index]!.split_id);
     const edge = (above ? members.toReversed() : members).find(stays);
     if (edge === undefined) return { kind: "note", text: ALL_MARKED_NOTE };
-    return { kind: "move", to: tabs[edge]!.id, side: above ? "after" : "before", outside: true };
+    return { kind: "move", to: tabs[edge]!.id, side: above ? "after" : "before", outside: true, ids };
   }
   const place = plan_drop_place(tabs.map((tab) => ({ ref: String(tab.id), marked: tab.highlighted, hidden: tab.hidden, ...(tab.split_id !== -1 && { split_key: tab.split_id }) })), at);
-  return place ? { kind: "move", to: tabs[place.index]!.id, side: place.side } : { kind: "note", text: ALL_MARKED_NOTE };
+  return place ? { kind: "move", to: tabs[place.index]!.id, side: place.side, ids } : { kind: "note", text: ALL_MARKED_NOTE };
 }
 
 // A drop is a real reorder of the user's tabs, so a held M must not repeat it faster than a person presses it.
