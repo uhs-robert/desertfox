@@ -12,7 +12,7 @@ const TICKET = "issued-ticket";
 const leaf = (id: string) => ({ kind: "leaf", steps: [{ invocation: { id }, runs_in: "content", count_rule: "ignore" }] });
 const KEYMAP = {
   format_version: COMPILED_KEYMAP_VERSION,
-  modes: { cmdline: { kind: "branch", children: { "<Enter>": leaf("cmdline.submit"), "<Escape>": leaf("mode.escape"), "<Tab>": leaf("cmdline.next_completion"), "<C-n>": leaf("cmdline.next_completion"), "<C-u>": leaf("cmdline.clear") } } },
+  modes: { cmdline: { kind: "branch", children: { "<Enter>": leaf("cmdline.submit"), "<Escape>": leaf("mode.escape"), "<Tab>": leaf("cmdline.next_completion"), "<C-n>": leaf("cmdline.next_completion"), "<C-c>": leaf("cmdline.close"), "<C-u>": leaf("cmdline.clear") } } },
 };
 const OPENED = {
   history: ["open https://private.example"],
@@ -387,6 +387,20 @@ test("a forwarded Enter ends the line, so keys typed in the frame before the hos
   host.port.postMessage({ desertfox_cmdline: { kind: "drain" } });
   await until(() => late_keys_of(host.received) !== undefined);
   assert.deepEqual([host.submits(), late_keys_of(host.received)], [submit_of("my.jira"), ["j"]]);
+});
+
+test("Ctrl-C closes the line when no text is selected and is left to the browser to copy when text is selected", async (t) => {
+  const { input, post_start, press } = await load_page(t, "ctrl_c_close");
+  const host = post_start(TICKET, "open here");
+  await host.opened();
+  host.port.postMessage({ desertfox_cmdline: { kind: "focused" } });
+  await settle();
+  const closes = () => host.received.filter((data) => (data as { desertfox_cmdline: { kind: string } }).desertfox_cmdline.kind === "close").length;
+  input.setSelectionRange(2, 6);
+  assert.deepEqual([press("c", { ctrlKey: true }), closes()], [false, 0]);
+  input.setSelectionRange(4, 4);
+  assert.equal(press("c", { ctrlKey: true }), true);
+  await until(() => closes() === 1);
 });
 
 test("the one-shot normal prefix closes the line, drops its text and goes back to the host ahead of the keys after it", async (t) => {

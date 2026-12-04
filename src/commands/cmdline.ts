@@ -63,6 +63,17 @@ define("cmdline.history", {
   bundle: "cmdline",
 });
 
+define("cmdline.close", {
+  completion: "hidden",
+  label: "Close line",
+  intent: "Close the command line. The default key Ctrl+C leaves the key to the browser while text in the line is selected, so it copies.",
+  bridge: false,
+  runs_in: "content",
+  repeatable: false,
+  modes: ["cmdline", "list", "list_tab"],
+  bundle: "cmdline",
+});
+
 define("cmdline.clear", {
   completion: "hidden",
   label: "Clear line",

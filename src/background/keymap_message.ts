@@ -15,6 +15,7 @@ import type { SlotMap } from "./slots.ts";
 import type { EnumSources } from "../shared/registry/check_args.ts";
 import type { Registry } from "../shared/registry/index.ts";
 import { print_command } from "../shared/registry/print_command.ts";
+import { shipped_keymap_for } from "./ctrl_find.ts";
 import { config_entry_resolver } from "./compile.ts";
 import type { CompileOutput } from "./compile.ts";
 import { by_spelling, normalized_keys, spelling_of } from "./edit_layers.ts";
@@ -220,12 +221,15 @@ function with_skipped_rows(rows: BindingRow[], compiled: CompileOutput): Binding
 // Why a set would not land, or undefined when it lands. A move checks with its old key freed, so a full set of slots has room for the new chord.
 function set_refusal(state: KeymapState, deps: KeymapMessageDeps, request: { mode: KeymapMode; keys: string; text: string; old_keys: string | undefined }): { ok: false; message: string; problems: string[] } | undefined {
   const { mode, keys, old_keys } = request;
-  const checked = old_keys === undefined ? state : { ...state, layers: { ...state.layers, keymap: without_binding(state.layers.keymap, state.config, deps.default_keymap, taken_in(state, deps.default_keymap, deps.registry), mode, old_keys) } };
+  const checked = old_keys === undefined ? state : { ...state, layers: { ...state.layers, keymap: without_binding(state.layers.keymap, state.config, shipped_of(deps, state.config), taken_in(state, shipped_of(deps, state.config), deps.registry), mode, old_keys) } };
   const verdict = check_candidate(checked, deps.registry, request);
   if (verdict.saves) return undefined;
   const problems = [...verdict.problems, ...verdict.warnings];
   return { ok: false, message: `${mode} "${keys}" not saved: ${problems[0] ?? "the compile skips it"}`, problems };
 }
+
+// The shipped keys in force: the settings can drop some of them.
+const shipped_of = (deps: KeymapMessageDeps, config: MergedConfig): KeymapConfig => shipped_keymap_for(deps.default_keymap, config.settings);
 
 const sources_of = (config: MergedConfig): EnumSources => ({ search_engines: Object.keys(config.search_engines) });
 
@@ -234,13 +238,13 @@ const taken_in = (state: KeymapState, default_keymap: KeymapConfig, registry: Re
 const failure = (error: unknown): { ok: false; message: string } => ({ ok: false, message: error instanceof Error ? error.message : String(error) });
 
 export function create_keymap_messages(deps: KeymapMessageDeps) {
-  const rows_of = (config: MergedConfig, edits: KeymapEdits, taken: TakenKeys) => binding_rows(deps.default_keymap, config.keymap, edits, deps.registry, sources_of(config), taken);
+  const rows_of = (config: MergedConfig, edits: KeymapEdits, taken: TakenKeys) => binding_rows(shipped_of(deps, config), config.keymap, edits, deps.registry, sources_of(config), taken);
 
   async function list(): Promise<ListBindingsAnswer> {
     try {
       const state = await deps.read_keymap_state();
       const compiled = state.compile(state.layers);
-      return { ok: true, bindings: with_skipped_rows(rows_of(state.config, state.layers.keymap, taken_keys(compiled.compiled, deps.default_keymap, deps.registry, sources_of(state.config))), compiled) };
+      return { ok: true, bindings: with_skipped_rows(rows_of(state.config, state.layers.keymap, taken_keys(compiled.compiled, shipped_of(deps, state.config), deps.registry, sources_of(state.config))), compiled) };
     } catch (error) {
       return failure(error);
     }
@@ -251,7 +255,7 @@ export function create_keymap_messages(deps: KeymapMessageDeps) {
       let state = await deps.read_keymap_state();
       const from = is_mode(request.mode) && typeof request.move_from === "string" ? normalized_keys(request.mode, request.move_from) : undefined;
       // A move frees the old key first, so a full set of slots has room for the new chord.
-      if (from && !("problem" in from) && is_mode(request.mode)) state = { ...state, layers: { ...state.layers, keymap: without_binding(state.layers.keymap, state.config, deps.default_keymap, taken_in(state, deps.default_keymap, deps.registry), request.mode, from.keys) } };
+      if (from && !("problem" in from) && is_mode(request.mode)) state = { ...state, layers: { ...state.layers, keymap: without_binding(state.layers.keymap, state.config, shipped_of(deps, state.config), taken_in(state, shipped_of(deps, state.config), deps.registry), request.mode, from.keys) } };
       return { ok: true, ...check_candidate(state, deps.registry, request) };
     } catch (error) {
       return failure(error);
@@ -287,8 +291,8 @@ export function create_keymap_messages(deps: KeymapMessageDeps) {
       await deps.change_layers("keymap", (current, state) => {
         const { config } = state;
         // A key only an edit binds is unbound by dropping the edit. Unbinding a file or default binding takes an empty text.
-        const taken = taken_in(state, deps.default_keymap, deps.registry);
-        const underlying = has_underlying(config, deps.default_keymap, taken, mode, keys);
+        const taken = taken_in(state, shipped_of(deps, state.config), deps.registry);
+        const underlying = has_underlying(config, shipped_of(deps, config), taken, mode, keys);
         already_unbound = action === "remove" && underlying && current[mode]?.[keys] === "";
         const text = action === "set" ? request.text : action === "remove" && underlying ? "" : undefined;
         if (old_keys !== undefined && typeof request.move_from_text === "string") {
@@ -300,7 +304,7 @@ export function create_keymap_messages(deps: KeymapMessageDeps) {
           if (refused) return undefined;
         }
         const set = with_key_edit(current, mode, keys, text);
-        const next = old_keys === undefined ? set : without_binding(set, config, deps.default_keymap, taken, mode, old_keys);
+        const next = old_keys === undefined ? set : without_binding(set, config, shipped_of(deps, config), taken, mode, old_keys);
         row = rows_of(config, next, taken).find((candidate) => candidate.mode === mode && candidate.keys === keys);
         changed = JSON.stringify(next) !== JSON.stringify(current);
         return changed ? next : undefined;

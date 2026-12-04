@@ -526,6 +526,16 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     ]
   },
   {
+    "name": "ctrl_find",
+    "settable": true,
+    "is_toggle": true,
+    "expectation": "true or false",
+    "values": [
+      "true",
+      "false"
+    ]
+  },
+  {
     "name": "item_select",
     "settable": true,
     "is_toggle": false,

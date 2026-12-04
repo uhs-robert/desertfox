@@ -164,8 +164,8 @@ const BASE_SECTIONS: KeymapConfig = {
     "^": { id: "scroll.to", args: { percent: 0, axis: "x" }, label: "Scroll to left edge" },
     "<C-d>": { id: "scroll.pages", args: { fraction: 0.5 }, label: "Scroll half page down" },
     "<C-u>": { id: "scroll.pages", args: { fraction: -0.5 }, label: "Scroll half page up" },
-    "<C-f>": { id: "scroll.pages", args: { fraction: 1 }, label: "Scroll page down" },
-    "<C-b>": { id: "scroll.pages", args: { fraction: -1 }, label: "Scroll page up" },
+    "<C-f>": { id: "find.open", label: "Find forward (setting ctrl_find)" },
+    "<C-g>": { id: "find.next", label: "Next match (setting ctrl_find)" },
 
     H: { id: "page.back" },
     L: { id: "page.forward" },
@@ -492,11 +492,10 @@ const BASE_SECTIONS: KeymapConfig = {
   },
   cmdline: {
     "<Escape>": { id: "mode.escape" },
+    "<C-c>": { id: "cmdline.close", label: "Close the line (copies when text is selected)" },
     "<Tab>": { id: "cmdline.next_completion", args: { into_list: true }, label: "Next row, and on tab rows start list mode" },
-    "<C-n>": { id: "cmdline.next_completion" },
     "<A-ArrowDown>": { id: "cmdline.next_completion" },
     "<S-Tab>": { id: "cmdline.prev_completion", args: { into_list: true }, label: "Previous row, and on tab rows start list mode" },
-    "<C-p>": { id: "cmdline.prev_completion" },
     "<A-ArrowUp>": { id: "cmdline.prev_completion" },
     "<Enter>": { id: "cmdline.submit" },
     "<S-Enter>": { id: "cmdline.submit", args: { where: "tab" }, label: "Run and open in a new tab" },

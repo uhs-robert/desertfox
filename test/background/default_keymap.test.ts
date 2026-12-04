@@ -59,7 +59,7 @@ test("every prompting default names a real param", () => {
 
 test("the approved keys are all bound", () => {
   const normal = Object.keys(DEFAULT_KEYMAP.normal ?? {});
-  for (const key of ["h", "j", "k", "l", "gg", "G", "<C-d>", "<C-u>", "<C-f>", "<C-b>", "H", "L", "J", "K", "gt", "gT", "rr", "rh", "R", "xx", "dd", "u", "yy", "gu", "gU", "gi", "zi", "zo", "zz", "zt", "zb", "<S-Escape>", "<Escape>", "<C-v>", "<F1>", "o", "O", "tt", "f", "F", ":", "g?"]) {
+  for (const key of ["h", "j", "k", "l", "gg", "G", "<C-d>", "<C-u>", "<C-f>", "<C-g>", "H", "L", "J", "K", "gt", "gT", "rr", "rh", "R", "xx", "dd", "u", "yy", "gu", "gU", "gi", "zi", "zo", "zz", "zt", "zb", "<S-Escape>", "<Escape>", "<C-v>", "<F1>", "o", "O", "tt", "f", "F", ":", "g?"]) {
     assert.ok(normal.includes(key), key);
   }
   assert.deepEqual(Object.keys(DEFAULT_KEYMAP.browser ?? {}), ["<A-j>", "<A-k>", "<A-,>", "<A-o>"]);
@@ -219,8 +219,8 @@ test("the keys of the new modes compile and resolve to their commands", () => {
   assert.deepEqual(DEFAULT_KEYMAP.normal?.tp, { id: "tab.pin" });
   assert.equal(DEFAULT_KEYMAP.normal?.tn, undefined);
   assert.equal(DEFAULT_KEYMAP.normal?.["<A-p>"], undefined);
-  for (const key of ["<C-n>", "<A-ArrowDown>"]) assert.equal(leaf_id("cmdline", key), 'cmdline.next_completion {"into_list":false}', key);
-  for (const key of ["<C-p>", "<A-ArrowUp>"]) assert.equal(leaf_id("cmdline", key), 'cmdline.prev_completion {"into_list":false}', key);
+  for (const key of ["<A-ArrowDown>"]) assert.equal(leaf_id("cmdline", key), 'cmdline.next_completion {"into_list":false}', key);
+  for (const key of ["<A-ArrowUp>"]) assert.equal(leaf_id("cmdline", key), 'cmdline.prev_completion {"into_list":false}', key);
   // Tab starts list mode on tab rows. The old Alt row keys and Ctrl+Space are gone, with no alias.
   assert.equal(leaf_id("cmdline", "<Tab>"), 'cmdline.next_completion {"into_list":true}');
   assert.equal(leaf_id("cmdline", "<S-Tab>"), 'cmdline.prev_completion {"into_list":true}');
