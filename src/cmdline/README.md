@@ -10,7 +10,7 @@ The command line: press `:` and a bar opens at the bottom. Type a command, press
 - Completion: what the list offers is in `src/shared/completion/` (see its README), because the omnibox in the background builds the same rows.
 - `keys_panel.ts`: the keys panel of list mode, a lazy chunk (`cmdline_keys.js`): `?` shows the row kind's keys, a held prefix shows the keys that follow it. Draws with `src/shared/whichkey/`.
 - `keys_loader.ts`: adds the chunk's script tag on first use and keeps what the page wants shown until it arrives.
-- `setting_completion_chunk.ts`, `setting_completion_loader.ts`, `setting_completion_types.ts`: the setting completion rows as a lazy chunk (`cmdline_settings.js`), the loader that adds its script tag on the first setting completion, and the hand-off between them.
+- `setting_completion_loader.ts`, `setting_completion_chunk.ts`, `setting_completion_types.ts`: the lazy chunk of setting rows (`cmdline_settings.js`) and its loader.
 - `keys_panel_types.ts`: the hand-off between the page and the chunk: the global's name and the shapes both read.
 - `list.ts`: draws the list rows as a window that follows the selection.
 - `status.ts`: the labels and the security state of the status widgets (`status_widgets`). Pure.
