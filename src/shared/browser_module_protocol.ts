@@ -364,7 +364,7 @@ export function media_notice_of(text: unknown): MediaNotice | undefined {
 }
 const MAX_MEDIA_NOTICE_CHARS = 128;
 
-// The commands that set a mode of the module itself, behind the hello feature `mode_keys`. An older module defines none of them, and one unknown native leaf makes it refuse the whole tree, so the extension leaves them out until the hello says the flag.
+// The commands that set a mode of the module itself, behind the hello feature `mode_keys`. An older module defines none of them, and one unknown native leaf makes it refuse the whole tree, so the extension leaves them out until the hello says the feature.
 export const MODE_KEY_COMMAND_IDS = ["mode.insert", "mode.pass_next", "mode.set"] as const;
 // The values `mode.set` takes on a locked page. The other modes need DesertFox's page code.
 export const MODULE_MODES = ["ignore", "insert"] as const;

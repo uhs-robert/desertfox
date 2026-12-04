@@ -3094,7 +3094,12 @@ test("/ in a panel still focuses the search box and asks the extension for nothi
   assert.deepEqual(sent("strip_find.ask"), []);
 });
 
-const sidebar_off = (firefox: { hello(): unknown }) => ((firefox.hello() as { off?: string[] } | undefined)?.off ?? []).includes("sidebar");
+// Whether the hello lists the sidebar part as off. A missing hello fails the test, so no assertion passes without one.
+const sidebar_off = (firefox: { hello(): unknown }) => {
+  const hello = firefox.hello() as { off?: string[] } | undefined;
+  assert.ok(hello !== undefined, "the module said no hello");
+  return (hello.off ?? []).includes("sidebar");
+};
 
 test("the module says the strip find in its hello, and a window that closes drops its highlight", async () => {
   const { firefox, search, marks, win, own } = find_setup();
