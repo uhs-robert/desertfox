@@ -200,7 +200,7 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
       await press_keys("-k", "space");
       await wait_cmdline((line) => line.selected_tabs === 2 && line.note.includes("range"), "Space to move down and extend the range");
       await press_keys("-k", "Escape");
-      await wait_cmdline((line) => !line.note.includes("range"), "Escape to end the range");
+      await wait_cmdline((line) => !line.note.includes("range") && line.selected_tabs === 2, "Escape to end the range and keep its marks");
       await press_keys(...CTRL("a"));
       await wait_cmdline((line) => line.selected_tabs === line.rows, "Ctrl+A to mark every row");
       await press_keys(...CTRL("r"));

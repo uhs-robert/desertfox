@@ -1567,7 +1567,7 @@ test("all and invert act on the rows the filter shows, keep marks on hidden rows
   assert.deepEqual(selected_tabs(session), [11]);
 });
 
-test("Escape ends a range and drops its rows but keeps the marks made before it, then clears them, then leaves list mode", async () => {
+test("Escape ends a range and keeps its rows as marks, as the range key does, then clears them, then leaves list mode", async () => {
   const { session } = await listed();
   enter_list(session);
   session.run("list.select", { action: "toggle" });
@@ -1577,10 +1577,10 @@ test("Escape ends a range and drops its rows but keeps the marks made before it,
   assert.equal(session.get_hint()?.startsWith("list: tab  range"), true);
   assert.deepEqual(selected_tabs(session).sort(), [11, 12, 13]);
   session.run("mode.escape", undefined);
-  assert.deepEqual(selected_tabs(session), [11]);
+  assert.deepEqual(selected_tabs(session).sort(), [11, 12, 13]);
   assert.equal(session.get_hint()?.includes("range"), false);
   move(session, "next");
-  assert.deepEqual(selected_tabs(session), [11], "the range is over");
+  assert.deepEqual(selected_tabs(session).sort(), [11, 12, 13], "the range is over");
   session.run("mode.escape", undefined);
   assert.deepEqual(selected_tabs(session), []);
   assert.equal(session.in_list_mode(), true);
@@ -1588,7 +1588,7 @@ test("Escape ends a range and drops its rows but keeps the marks made before it,
   assert.equal(session.in_list_mode(), false);
 });
 
-test("Escape in a range that unmarks gives back the marks it started with", async () => {
+test("Escape in a range that unmarks keeps the rows it unmarked as unmarked", async () => {
   const { session } = await listed();
   enter_list(session);
   session.run("list.select", { action: "all" });
@@ -1596,9 +1596,10 @@ test("Escape in a range that unmarks gives back the marks it started with", asyn
   assert.ok(all.length >= 3);
   range_key(session, "unmark_range");
   move(session, "next");
-  assert.ok(selected_tabs(session).length < all.length);
+  const left = selected_tabs(session).sort();
+  assert.ok(left.length < all.length);
   session.run("mode.escape", undefined);
-  assert.deepEqual(selected_tabs(session).sort(), all);
+  assert.deepEqual(selected_tabs(session).sort(), left);
   session.run("mode.escape", undefined);
   assert.deepEqual(selected_tabs(session), []);
 });

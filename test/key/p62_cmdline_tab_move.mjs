@@ -128,7 +128,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await leave_line();
   });
 
-  await run_case("a visual range turns into marks on its toggle key, and Escape clears the marks", async () => {
+  await run_case("a visual range turns into marks on its toggle key, and Escape ends a range the same way, then clears the marks", async () => {
     await reset();
     await activate_first();
     await open_list();
@@ -148,7 +148,9 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await press_keys("j");
     await wait_cmdline((line) => line.selected_tabs === 2, "a new range to mark two rows");
     await press_keys("-k", "Escape");
-    await wait_cmdline((line) => line.selected_tabs === 0 && line.prompt === "tab: ", "Escape to clear the marks and stay in list mode");
+    await wait_cmdline((line) => line.selected_tabs === 2 && line.prompt === "tab: " && !line.note.includes("range"), "Escape to end the range and keep its marks");
+    await press_keys("-k", "Escape");
+    await wait_cmdline((line) => line.selected_tabs === 0 && line.prompt === "tab: ", "the second Escape to clear the marks and stay in list mode");
     await leave_line();
   });
 
