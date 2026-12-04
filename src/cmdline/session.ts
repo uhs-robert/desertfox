@@ -722,9 +722,7 @@ export function create_session(deps: SessionDeps) {
             return { kind: "render" };
           }
           if (range) {
-            // The range's own rows go and the marks made before it stay, so a second Escape clears them.
-            selection.clear();
-            for (const key of range.base) selection.add(key);
+            // As the toggle key does: the range's rows stay marked, and a second Escape clears them.
             range = undefined;
             return { kind: "render" };
           }
