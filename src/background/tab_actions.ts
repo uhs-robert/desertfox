@@ -7,7 +7,7 @@ import { ignore_refusal, refused_as } from "../shared/swallow.ts";
 export type TabActionDeps = {
   set_muted: (tab_ids: number[], muted: boolean) => Promise<void>;
   set_pinned: (tab_ids: number[], pinned: boolean) => Promise<void>;
-  // The tabs keep their given order and end side by side, the first at `index`. With `window_id` they go to that window, else they stay in their own.
+  // One tab, or one split view by one of its tabs, lands at `index`. A call with several tabs keeps their order, but Firefox shifts the first one left for each later tab that came from before `index`, so callers move one tab at a time. With `window_id` they go to that window, else they stay in their own.
   move: (tab_ids: number[], index: number, window_id?: number) => Promise<void>;
   // `active` is true when left out. Answers the id of the new tab.
   open_tab: (open: { window_id: number; url: string; index: number; pinned: boolean; cookie_store_id: string; active?: boolean }) => Promise<number>;
