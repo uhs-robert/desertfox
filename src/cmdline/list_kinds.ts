@@ -10,7 +10,8 @@ export type ListKind = {
   // The keymap mode of the kind's letters.
   mode: (typeof LIST_KIND_MODES)[number];
   // The commands that act on the kind's rows, by command id. `removes` says whether a call takes its rows out of the list, so the cursor moves off them.
-  verbs: Record<string, { removes: (verb_args: Record<string, unknown> | undefined) => boolean }>;
+  // `drops_at_cursor` says whether a call moves the marked rows beside the highlighted row, which the session passes as `to` and `side`.
+  verbs: Record<string, { removes: (verb_args: Record<string, unknown> | undefined) => boolean; drops_at_cursor?: (verb_args: Record<string, unknown> | undefined) => boolean }>;
   // The refs of the rows that still exist, in the order a verb acts on them, or undefined before the kind's source has a snapshot. A mark whose ref is missing here is dropped.
   // Each kind widens the parameter with its own source.
   live_refs: (sources: { tabs?: () => readonly TabItem[] | undefined }) => readonly string[] | undefined;
@@ -23,7 +24,7 @@ export const LIST_KINDS: Record<RowKind, ListKind> = {
   tab: {
     name: "tab",
     mode: "list_tab",
-    verbs: { "tab.act": { removes: (verb_args) => verb_args?.action === "close" } },
+    verbs: { "tab.act": { removes: (verb_args) => verb_args?.action === "close", drops_at_cursor: (verb_args) => verb_args?.action === "move" } },
     live_refs: ({ tabs }) => tabs?.()?.map((tab) => String(tab.id)),
     target: (refs) => ({ tabs: refs.join(" ") }),
   },

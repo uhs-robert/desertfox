@@ -659,6 +659,8 @@ const TAB_VERBS: Record<string, TabVerb> = {
   ba: { action: "bookmark", label: "Bookmark the tabs" },
   bA: { action: "bookmark", label: "Bookmark the tabs, pick the folder", ask: "folder" },
   bd: { action: "unbookmark", label: "Remove the bookmarks of the tabs" },
+  // Only the command line's tab rows bind it: the highlighted row is the destination, so the range keys have no place for it. The session fills `to` from that row, and `ask` only lets the key compile with the param still missing.
+  M: { action: "move", label: "Move the marked tabs beside this one", ask: "to" },
 };
 const verb_args = (verb: TabVerb) => ({ action: verb.action, ...verb.args });
 // The line takes the focus, which would clear the range, so the range ends first and its tabs stay selected for `tab.act`.
@@ -792,7 +794,7 @@ const LIST_KEYS: ModeBindings = {
 
 // The letters for tab rows: the verbs of the tab range, and `c`, which reopens in a container. They act on the selected rows, or on the highlighted one when none is selected.
 const LIST_TAB_KEYS: ModeBindings = {
-  ...list_verbs(["d", "x", "X", "ga", "gA", "gd", "gw", "yy", "ym", "yo", "yt", "p", "m", "r", "R", "u", "U", "wn", "wm", "Wa", "WD", "ba", "bA", "bd"]),
+  ...list_verbs(["d", "x", "X", "ga", "gA", "gd", "gw", "yy", "ym", "yo", "yt", "p", "m", "r", "R", "u", "U", "wn", "wm", "Wa", "WD", "ba", "bA", "bd", "M"]),
   c: { id: "tab.act", args: { action: "reopen", force: true }, prompt: { param: "container" }, label: "Reopen the tabs in a container" },
 };
 
