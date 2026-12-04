@@ -475,6 +475,7 @@ test("a tab row carries its status, flags, favicon and container from the tab it
     { id: 23, number: 3, title: "Old", url: "https://o.test/", discarded: true },
   ]);
   await settle();
+  assert.deepEqual(session.get_rows().map((row) => [row.kind, row.row_ref]), [["tab", "21"], ["tab", "22"], ["tab", "23"]]);
   const marks = session.get_rows().map((row) => row.tab);
   assert.deepEqual(marks, [
     { id: 21, status: "%", flags: ["pinned"], favicon: "https://m.test/i.png" },

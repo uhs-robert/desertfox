@@ -7,7 +7,7 @@ The command line: press `:` and a bar opens at the bottom. Type a command, press
 - `cmdline.html`: the page in the iframe. `tools/build.mjs` puts `CMDLINE_STYLE` in at the `<!--cmdline-style-->` marker.
 - `page.ts`: the page (`cmdline_page.js`), in the iframe or top-level in the browser module's panel: its own matcher over the stored keymap, and Enter parses the line with `parse_command_line`.
 - `session.ts`: the text, the inline message, the completion list, the history walk and list mode, apart from the DOM. Pure.
-- `list_kinds.ts`: what list mode knows about each kind of row (name, keymap mode, verb command, target args). A new kind registers here; `session.ts` holds no per-kind logic.
+- `list_kinds.ts`: what list mode knows about each kind of row (name, keymap mode, verb commands, target args). A new kind registers here, and `session.ts` holds no per-kind logic.
 - Completion: what the list offers is in `src/shared/completion/` (see its README), because the omnibox in the background builds the same rows.
 - `keys_panel.ts`: the keys panel of list mode, a lazy chunk (`cmdline_keys.js`): `?` shows the row kind's keys, a held prefix shows the keys that follow it. Draws with `src/shared/whichkey/`.
 - `keys_loader.ts`: adds the chunk's script tag on first use and keeps what the page wants shown until it arrives.

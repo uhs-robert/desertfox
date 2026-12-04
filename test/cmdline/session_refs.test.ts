@@ -114,7 +114,7 @@ test("a removing verb moves the cursor to the first row that stays", () => {
 // A second kind registered for the test, as a kind PR registers its own.
 function with_mark_kind(run: () => void) {
   const registry = LIST_KINDS as Record<string, ListKind>;
-  registry.mark = { name: "mark", mode: "list_mark" as never, verb_id: "mark.delete", live_refs: () => ["a", "b"], target: (refs) => ({ pattern: refs.join("") }), removes: () => true };
+  registry.mark = { name: "mark", mode: "list_mark" as never, verbs: { "mark.delete": { removes: () => true }, "mark.rename": { removes: () => false } }, live_refs: () => ["a", "b"], target: (refs) => ({ pattern: refs.join("") }) };
   try {
     run();
   } finally {
@@ -156,5 +156,18 @@ test("in a mixed list a verb acts on the marked rows of the highlighted row's ki
     session.run("list.move", { to: "first" });
     assert.deepEqual(session.run("tab.act", { action: "mute" }), { kind: "run_verb", invocation: { id: "tab.act", args: { action: "mute", tabs: "5" } } });
     assert.equal(session.get_message(), "skipped 2 marked rows of another kind");
+  });
+});
+
+test("a kind with two verbs: each runs its own command, and only the removing one moves the cursor", () => {
+  with_mark_kind(() => {
+    const { session, refresh } = make([row_of("mark", "a"), row_of("mark", "b"), row_of("mark", "c")], []);
+    enter_list(session);
+    assert.deepEqual(session.run("mark.rename", undefined), { kind: "run_verb", invocation: { id: "mark.rename", args: { pattern: "a" } } });
+    refresh([row_of("mark", "a"), row_of("mark", "b"), row_of("mark", "c")], []);
+    assert.equal(highlighted_ref(session), "a", "a rename keeps the cursor on its row");
+    assert.deepEqual(session.run("mark.delete", undefined), { kind: "run_verb", invocation: { id: "mark.delete", args: { pattern: "a" } } });
+    refresh([row_of("mark", "b"), row_of("mark", "c")], []);
+    assert.equal(highlighted_ref(session), "b", "a delete moves the cursor to the next row");
   });
 });
