@@ -172,6 +172,7 @@ test("a kind with two verbs: each runs its own command, and only the removing on
   });
 });
 
+const invocation_of = (effect: ReturnType<ReturnType<typeof make>["session"]["run"]>) => (effect.kind === "run_verb" ? effect.invocation : undefined);
 const move_verb = (session: ReturnType<typeof make>["session"]) => session.run("tab.act", { action: "move" });
 
 test("a move drops marks above the highlighted row below it", () => {
@@ -179,7 +180,7 @@ test("a move drops marks above the highlighted row below it", () => {
   enter_list(session);
   mark(session);
   mark(session);
-  assert.deepEqual(move_verb(session), { kind: "run_verb", invocation: { id: "tab.act", args: { action: "move", to: "7", side: "after", tabs: "5 6" } } });
+  assert.deepEqual(invocation_of(move_verb(session)), { id: "tab.act", args: { action: "move", to: "7", side: "after", tabs: "5 6" } });
   assert.deepEqual(marks(session), []);
 });
 
@@ -189,7 +190,7 @@ test("a move drops marks below the highlighted row above it, and the topmost mar
   below.session.run("list.move", { to: "last" });
   mark(below.session);
   below.session.run("list.move", { to: "first" });
-  assert.deepEqual(move_verb(below.session), { kind: "run_verb", invocation: { id: "tab.act", args: { action: "move", to: "5", side: "before", tabs: "7" } } });
+  assert.deepEqual(invocation_of(move_verb(below.session)), { id: "tab.act", args: { action: "move", to: "5", side: "before", tabs: "7" } });
   const both = make([tab_row(5), tab_row(6), tab_row(7)]);
   enter_list(both.session);
   mark(both.session);
@@ -197,7 +198,7 @@ test("a move drops marks below the highlighted row above it, and the topmost mar
   mark(both.session);
   both.session.run("list.move", { to: "prev" });
   assert.equal(highlighted_ref(both.session), "6");
-  assert.deepEqual(move_verb(both.session), { kind: "run_verb", invocation: { id: "tab.act", args: { action: "move", to: "6", side: "after", tabs: "5 7" } } });
+  assert.deepEqual(invocation_of(move_verb(both.session)), { id: "tab.act", args: { action: "move", to: "6", side: "after", tabs: "5 7" } });
 });
 
 test("a move with the highlighted row marked gathers the marks before the next row that stays, else after the last one", () => {
@@ -207,7 +208,7 @@ test("a move with the highlighted row marked gathers the marks before the next r
   mark(middle.session);
   middle.session.run("list.move", { to: "prev" });
   assert.equal(highlighted_ref(middle.session), "6");
-  assert.deepEqual(move_verb(middle.session), { kind: "run_verb", invocation: { id: "tab.act", args: { action: "move", to: "7", side: "before", tabs: "5 6" } } });
+  assert.deepEqual(invocation_of(move_verb(middle.session)), { id: "tab.act", args: { action: "move", to: "7", side: "before", tabs: "5 6" } });
   const last = make([tab_row(5), tab_row(6), tab_row(7)]);
   enter_list(last.session);
   last.session.run("list.move", { to: "next" });
@@ -215,7 +216,7 @@ test("a move with the highlighted row marked gathers the marks before the next r
   mark(last.session);
   last.session.run("list.move", { to: "last" });
   assert.equal(highlighted_ref(last.session), "7");
-  assert.deepEqual(move_verb(last.session), { kind: "run_verb", invocation: { id: "tab.act", args: { action: "move", to: "5", side: "after", tabs: "6 7" } } });
+  assert.deepEqual(invocation_of(move_verb(last.session)), { id: "tab.act", args: { action: "move", to: "5", side: "after", tabs: "6 7" } });
 });
 
 test("a move with every row marked shows a note and runs nothing", () => {
@@ -254,12 +255,61 @@ test("a refused or unchanged move ends the wait, so a later reorder does not pul
   enter_list(session);
   mark(session);
   mark(session);
-  move_verb(session);
-  session.cancel_move(session.get_pending_move());
+  const effect = move_verb(session);
+  assert.equal(effect.kind, "run_verb");
+  session.cancel_move(effect.kind === "run_verb" ? effect.move : undefined);
   refresh([tab_row(8), tab_row(5), tab_row(6), tab_row(7)]);
   assert.equal(highlighted_ref(session), "7", "the highlight stays on the row it was on");
 });
 
+test("the end of another drop's wait does not end this one", () => {
+  const { session, refresh } = make([tab_row(5), tab_row(6), tab_row(7), tab_row(8)]);
+  enter_list(session);
+  mark(session);
+  mark(session);
+  const effect = move_verb(session);
+  session.cancel_move(undefined);
+  session.cancel_move({ key: "tab:5", refs: ["5"], to: "7", side: "after" });
+  refresh([tab_row(8), tab_row(7), tab_row(5), tab_row(6)]);
+  assert.equal(effect.kind === "run_verb" && effect.move !== undefined, true);
+  assert.equal(highlighted_ref(session), "5");
+});
+
+test("an unrelated order change does not land the highlight, only the moved tabs beside the destination do", () => {
+  const { session, refresh } = make([tab_row(5), tab_row(6), tab_row(7), tab_row(8)]);
+  enter_list(session);
+  mark(session);
+  move_verb(session);
+  refresh([tab_row(9), tab_row(5), tab_row(6), tab_row(7), tab_row(8)]);
+  assert.equal(highlighted_ref(session), "6", "a tab that opened is no drop");
+  refresh([tab_row(9), tab_row(6), tab_row(5), tab_row(7), tab_row(8)]);
+  assert.equal(highlighted_ref(session), "5");
+});
+
+test("marks that already sit beside the destination change no order, so there is no wait", () => {
+  const { session, refresh } = make([tab_row(5), tab_row(6), tab_row(7), tab_row(8)]);
+  enter_list(session);
+  session.run("list.move", { to: "next" });
+  mark(session);
+  mark(session);
+  session.run("list.move", { to: "prev" });
+  assert.equal(highlighted_ref(session), "7");
+  const effect = move_verb(session);
+  assert.equal(effect.kind === "run_verb" && effect.move, undefined);
+  refresh([tab_row(9), tab_row(5), tab_row(6), tab_row(7), tab_row(8)]);
+  assert.equal(highlighted_ref(session), "7");
+});
+
+test("a gather skips the partner of a moving split view when it picks the destination", () => {
+  const split_row = (id: number) => row_of("tab", String(id), { tab: { id, status: "", flags: ["split"] } });
+  const { session } = make([tab_row(5), split_row(6), split_row(7), tab_row(8)], [5, 6, 7, 8]);
+  enter_list(session);
+  session.run("list.move", { to: "next" });
+  mark(session);
+  session.run("list.move", { to: "prev" });
+  assert.equal(highlighted_ref(session), "6");
+  assert.deepEqual(move_verb(session), { kind: "run_verb", invocation: { id: "tab.act", args: { action: "move", to: "8", side: "before", tabs: "6" } }, move: { key: "tab:6", refs: ["6"], to: "8", side: "before" } });
+});
 test("a moved tab that leaves the model before it arrives elsewhere does not end the wait", () => {
   const { session, refresh } = make([tab_row(5), tab_row(6), tab_row(7), tab_row(8)]);
   enter_list(session);
@@ -267,6 +317,6 @@ test("a moved tab that leaves the model before it arrives elsewhere does not end
   move_verb(session);
   refresh([tab_row(6), tab_row(7), tab_row(8)]);
   assert.equal(highlighted_ref(session), "6", "no landing while a moved tab is missing");
-  refresh([tab_row(6), tab_row(7), tab_row(5), tab_row(8)]);
+  refresh([tab_row(6), tab_row(5), tab_row(7), tab_row(8)]);
   assert.equal(highlighted_ref(session), "5");
 });

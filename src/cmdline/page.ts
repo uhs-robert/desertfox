@@ -362,7 +362,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
       render();
     };
     // A drop that is refused, or that changes no order, never gets the patch its highlight waits for.
-    const pending_move = session.get_pending_move();
+    const pending_move = effect.move;
     void ask_background<RunResponse | undefined>({ type: "run", invocations: [effect.invocation], mode: "normal", from_line: true, skip_repeat: true }).then(
       (answer) => {
         if (answer !== undefined && !answer.ok) session.cancel_move(pending_move);

@@ -854,6 +854,61 @@ test("an answer that arrives after the line ended is dropped", async (t) => {
   assert.equal(note.textContent, before);
 });
 
+// A drop of row 1 beside row 2 over the page. `answer` plays the background's answer to each run, by its action. The patch that follows swaps the two rows, as the real move does.
+async function drop_line(t: TestContext, tag: string, answer: (action: string) => unknown) {
+  const move_key = { kind: "leaf", steps: [{ invocation: { id: "tab.act", args: { action: "move" } }, runs_in: "content", count_rule: "ignore" }] };
+  const page = await keys_line(t, tag, { run_answer: async (message) => answer((message as { invocations: { args: { action: string } }[] }).invocations[0]!.args.action), extra_keys: { M: move_key } });
+  page.press(" ");
+  assert.match(page.input.value, /Alpine/, "the mark moved the highlight down to row 2");
+  const runs = () => page.sent.filter((message) => message.type === "run").length;
+  const swap = () => page.model_ports[0]!.deliver({ type: "patch", rev: 1, upserts: [{ ...ROW, id: 1, index: 1 }, { ...ROW, id: 2, index: 0, title: "Alpine" }], removed: [] });
+  return { ...page, runs, swap };
+}
+
+const OK = { ok: true };
+const REFUSED = { ok: false, refusal: { id: "tab.act", message: "refused" } };
+
+test("a drop that the background accepts lands the highlight on the first moved tab when the patch comes", async (t) => {
+  const { press, runs, swap, input } = await drop_line(t, "drop_ok", () => OK);
+  press("M");
+  await until(() => runs() === 1);
+  swap();
+  await until(() => /Alpha/.test(input.value));
+  assert.match(input.value, /Alpha/);
+});
+
+test("a refused drop ends the wait, so the reorder that follows leaves the highlight", async (t) => {
+  const { press, runs, swap, input } = await drop_line(t, "drop_refused", () => REFUSED);
+  press("M");
+  await until(() => runs() === 1);
+  await settle();
+  swap();
+  await settle();
+  assert.match(input.value, /Alpine/);
+});
+
+test("an accepted drop that changes nothing ends the wait after the patch wait, so a later reorder leaves the highlight", async (t) => {
+  const { press, runs, swap, input } = await drop_line(t, "drop_timer", () => OK);
+  press("M");
+  await until(() => runs() === 1);
+  await new Promise((resolve) => setTimeout(resolve, 2200));
+  swap();
+  await settle();
+  assert.match(input.value, /Alpine/);
+});
+
+test("a refused verb of another action does not end the wait of a drop", async (t) => {
+  const { press, runs, swap, input } = await drop_line(t, "drop_other_refused", (action) => (action === "move" ? OK : REFUSED));
+  press("M");
+  await until(() => runs() === 1);
+  press("x");
+  await until(() => runs() === 2);
+  await settle();
+  swap();
+  await until(() => /Alpha/.test(input.value));
+  assert.match(input.value, /Alpha/);
+});
+
 // A line in list mode over two tab rows, with `?` bound and `g` a prefix of `gg`. `keys_key` is the key bound to `list.keys`.
 async function keys_line(t: TestContext, tag: string, { keys_key = "?", delay_ms, extra_keys = {}, extra_g = {}, ...setup }: PageSetup & { keys_key?: string | null; delay_ms?: number; extra_keys?: Record<string, unknown>; extra_g?: Record<string, unknown> } = {}) {
   const key = (id: string, args?: Record<string, unknown>) => ({ kind: "leaf", steps: [{ invocation: { id, ...(args && { args }) }, runs_in: "content", count_rule: "ignore" }] });
