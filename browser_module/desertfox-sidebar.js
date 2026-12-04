@@ -370,42 +370,33 @@
       return true;
     };
 
-    // The tab a drop lands beside, and for a group label the group with the side the selection comes from. The focused tab is the destination of a tab row. For a label it is the group's tab on that side: the extension picks the side from the order again, and Firefox lets a tab moved past the edge of a group join it, so the module pulls the tabs back out once the move is done (`leave_group`).
-    function drop_destination({ items, index, current }, selected) {
-      if (is_tab(current)) return { tab: current };
+    // The tab the extension reads the drop from: the focused tab, or for a group label a tab of that group, with `label` set. The extension picks the side and the edge of the group from the order.
+    function drop_destination({ items, current }) {
+      if (is_tab(current)) return { tab: current, label: 0 };
       const group = current?.group;
-      const members = Array.isArray(group?.tabs) ? group.tabs.filter(is_tab) : items.filter((item) => is_tab(item) && item.group === group);
-      if (members.length === 0) return undefined;
-      const topmost = items.findIndex((item) => selected.includes(item));
-      const after = topmost >= 0 && topmost < index;
-      return { tab: after ? members.at(-1) : members[0], label: { group, after, members_before: new Set(members) } };
+      const member = (Array.isArray(group?.tabs) ? group.tabs : items.filter((item) => item.group === group)).find(is_tab);
+      return member ? { tab: member, label: 1 } : undefined;
     }
 
-    // The tabs the drop put into the label's group go back out beside it, on the side they came from, in their order.
-    function leave_group(win, { group, after, members_before }, selected) {
-      const joined = selected.filter((tab) => tab.isConnected && tab.group === group && !members_before.has(tab));
-      const method = after ? "moveTabsAfter" : "moveTabsBefore";
-      if (joined.length > 0 && has_function(win.gBrowser, method)) win.gBrowser[method](joined, group);
-    }
-
-    // M. The extension reads the selection and the order, picks the side and runs the `tab.act` move, and shows the note when no tab is selected. The module names only the destination.
-    // The reply says it ran, so the focus goes to the first moved tab and the selection clears. The first Escape would clear it anyway, but the drop is its end.
+    // M. The extension reads the selection and the order, picks the side and runs the `tab.act` move, and shows the note when no tab is selected. The module names only the focused row.
+    // The reply `dropped` says tabs moved, so the focus goes to the first moved tab and the selection clears. Any other reply moved none and changes nothing, and so does a reply that finds the strip's focus moved or a tab selected that the drop did not take. The range end behind the drop may have cleared tabs by then, which is no change of the user.
     function strip_drop(win, _place, keys) {
       const where = strip_items(win);
       if (!where || range_missing || !has_function(win.gBrowser, "clearMultiSelectedTabs")) return false;
       const selected = selected_tabs(win);
-      const drop = drop_destination(where, selected);
+      const drop = drop_destination(where);
       if (!drop) return true;
-      const destination = drop.tab;
       const first_moved = where.items.find((item) => selected.includes(item));
+      const focused = where.current;
       records.get(win).spent_key = keys.at(-1);
-      const focus_tab_id = ExtensionParent.apiManager.global.tabTracker.getId(destination);
-      const sent = core.send(RANGE_START, { keys: keys.join(" "), focus_tab_id }, (reply) => {
+      const focus_tab_id = ExtensionParent.apiManager.global.tabTracker.getId(drop.tab);
+      const sent = core.send(RANGE_START, { keys: keys.join(" "), focus_tab_id, ...(drop.label === 1 && { focus_label: 1 }) }, (reply) => {
         if (!reply.ok) return core.log_once(`the drop of the selected tabs was refused: ${reply.error}`);
-        if (!first_moved?.isConnected) return;
-        if (drop.label) leave_group(win, drop.label, selected);
+        if (reply.value !== DROPPED || !first_moved?.isConnected) return;
         const now = strip_items(win);
-        if (now) now.strip.ariaFocusedItem = first_moved;
+        const unchanged = now?.current === focused && selected_tabs(win).every((tab) => selected.includes(tab));
+        if (!unchanged) return;
+        now.strip.ariaFocusedItem = first_moved;
         clear_selection(win);
       });
       if (!sent.ok) core.log_once(`the drop of the selected tabs was not sent: ${sent.problem}`);
@@ -1126,6 +1117,8 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
 
     // The reply's `value` says when the extension's range is over: after an action, or for a key that came once it was. A refused start leaves no range either. A refused action keeps it.
     const RANGE_OFF = "off";
+    // The reply of a drop that moved tabs.
+    const DROPPED = "dropped";
 
     // An `implicit` range is one the module starts for a tab key typed with a selection and no range. It ends with the reply to that key, whether the action ran or not.
     function send_range_key(win, range, request, keys) {

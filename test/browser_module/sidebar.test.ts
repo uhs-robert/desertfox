@@ -1733,7 +1733,7 @@ function range_setup(options: Parameters<typeof setup>[0] = {}) {
   const runs = () => from_module().filter(is_range).map((message) => message.args);
   const kinds = () => from_module().filter(is_range).map((message) => message.kind);
   // The extension's answer to the newest range request. `value` says whether its range goes on.
-  const answer = async (ok: boolean, value?: "on" | "off") => {
+  const answer = async (ok: boolean, value?: "on" | "off" | "dropped") => {
     write({ reply_to: from_module().filter(is_range).at(-1)!.id, ok, ...(ok ? {} : { error: "refused" }), ...(value && { value }) });
     await settle();
   };
@@ -4117,27 +4117,21 @@ test("M sends the focused tab's id with the key and never moves a tab itself, an
   assert.deepEqual(starts(), [{ keys: "M", focus_tab_id: id_of("t3") }]);
   assert.deepEqual(names(), before, "the module moved a tab: the extension's move is the only one");
   assert.equal(runs().length, 1);
-  await answer(true, "off");
+  await answer(true, "dropped");
   assert.equal(tab_container.ariaFocusedItem, by_name("t1"), "the focus is on the first selected tab");
   assert.deepEqual(selected_tabs(), []);
 });
 
-test("M on a group label names the group's last tab when the selection is above it and the first when it is below", async () => {
-  const { at, press, tab_container, by_name, open_label, id_of, starts, answer } = drop_setup();
+test("M on a group label names a tab of the group and says the row is the label, and the module moves no tab", async () => {
+  const { at, press, tab_container, open_label, id_of, starts, names } = drop_setup();
   at("t1", "t4");
   press("Space");
   tab_container.ariaFocusedItem = open_label;
+  const before = names();
   press("M");
   await settle();
-  await answer(true, "off");
-  at("t4", "t1");
-  tab_container.ariaFocusedItem = open_label;
-  press("M");
-  await settle();
-  const sent = starts().map((args) => args.focus_tab_id);
-  assert.equal(sent[0], id_of("t3"), "the active t1 sits above the label, so the drop lands after the group's last tab");
-  assert.equal(sent[1], id_of("t2"), "the active t4 sits below the label, so the drop lands before the group's first tab");
-  assert.ok(by_name("t2"));
+  assert.deepEqual(starts(), [{ keys: "M", focus_tab_id: id_of("t2"), focus_label: 1 }]);
+  assert.deepEqual(names(), before);
 });
 
 test("M with no selection still asks the extension, which shows the note, and keeps the focus where it was", async () => {
@@ -4168,20 +4162,36 @@ test("without a sidebar.drop row M is not taken in the strip, so it falls throug
   assert.equal(press("M").prevented, false);
 });
 
-test("after a drop on a group label the tabs that joined the group step back out beside it, and tabs that were members stay", async () => {
-  const { at, press, tab_container, by_name, open_label, answer, moves, tabs } = drop_setup();
-  at("t1", "t4");
+test("a reply that moved nothing leaves the focus and the selection alone", async () => {
+  const { at, press, answer, selected_tabs, tab_container, by_name } = drop_setup();
+  at("t1", "t3");
   press("Space");
-  tab_container.ariaFocusedItem = open_label;
+  tab_container.ariaFocusedItem = by_name("t4");
   press("M");
   await settle();
-  // Firefox lets a tab dropped past the edge of a group join it.
-  const group = open_label.group;
-  by_name("t1").group = group;
-  by_name("t4").group = group;
   await answer(true, "off");
-  assert.deepEqual(moves, [["t1", "after", "open-group"], ["t4", "after", "open-group"]]);
-  assert.equal(tabs.length, 5);
+  assert.deepEqual(selected_tabs(), ["t3"]);
+  assert.equal(tab_container.ariaFocusedItem, by_name("t4"));
+});
+
+test("a late drop reply leaves a selection the user changed, or a focus the user moved, alone", async () => {
+  for (const change of ["select", "focus"]) {
+    const { at, press, answer, selected_tabs, tab_container, by_name } = drop_setup();
+    at("t1", "t3");
+    press("Space");
+    tab_container.ariaFocusedItem = by_name("t4");
+    press("M");
+    await settle();
+    if (change === "select") {
+      tab_container.ariaFocusedItem = by_name("t4");
+      press("Space");
+    } else tab_container.ariaFocusedItem = by_name("t2");
+    const selection = selected_tabs();
+    const focused = tab_container.ariaFocusedItem;
+    await answer(true, "dropped");
+    assert.deepEqual(selected_tabs(), selection, change);
+    assert.equal(tab_container.ariaFocusedItem, focused, change);
+  }
 });
 
 test("M in a range sends the drop first and the range's end behind it, so the end's clearing never takes the range's tabs before the drop reads them", async () => {
