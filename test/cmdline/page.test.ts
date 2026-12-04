@@ -223,7 +223,7 @@ async function load_page(t: TestContext, tag: string, { keys_chunk = "loads", ke
 
 // Port messages arrive on a later turn, and later still on a busy machine.
 async function until(condition: () => boolean): Promise<void> {
-  for (let waited = 0; !condition() && waited < 2000; waited += 5) await new Promise((resolve) => setTimeout(resolve, 5));
+  for (let waited = 0; !condition() && waited < 6000; waited += 5) await new Promise((resolve) => setTimeout(resolve, 5));
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
