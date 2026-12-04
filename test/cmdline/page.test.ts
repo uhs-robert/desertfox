@@ -528,7 +528,7 @@ test("a line with no tab subject opens no model port", async (t) => {
   assert.deepEqual(model_ports, []);
 });
 
-const ROW = { id: 1, window_id: 10, index: 0, title: "Alpha", url: "https://alpha.test/", favicon_url: "", site: "alpha.test", pinned: false, muted: false, audible: false, discarded: false, active: false, previous: false, window_number: 1, container: "", container_name: "", container_color: "", container_icon: "" };
+const ROW = { id: 1, window_id: 10, index: 0, title: "Alpha", url: "https://alpha.test/", favicon_url: "", site: "alpha.test", pinned: false, muted: false, audible: false, discarded: false, active: false, previous: false, window_number: 1, split_id: -1, container: "", container_name: "", container_color: "", container_icon: "" };
 
 test("the first tab read opens one model port, the list shows the snapshot, and a patch redraws without a keypress", async (t) => {
   const { list, to_background, model_ports, post_start, press } = await load_page(t, "tabs_arrive", { with_tab_command: true });
