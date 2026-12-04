@@ -24,7 +24,12 @@ export function plan_drop(tabs: readonly StripTab[], focus_id: number, label = f
     if (group_id === -1) throw new RuntimeRefusal("The focused tab is in no group");
     const members = tabs.flatMap((tab, index) => (tab.group_id === group_id ? [index] : []));
     const above = tabs.findIndex((tab) => tab.highlighted) < members[0]!;
-    return above ? { kind: "move", to: tabs[members.at(-1)!]!.id, side: "after", outside: true } : { kind: "move", to: tabs[members[0]!]!.id, side: "before", outside: true };
+    // The destination may not be a moving tab, and the active tab always moves, so the edge steps inward to the nearest member that stays.
+    const moving_splits = new Set(tabs.filter((tab) => tab.highlighted && tab.split_id !== -1).map((tab) => tab.split_id));
+    const stays = (index: number) => !tabs[index]!.highlighted && !moving_splits.has(tabs[index]!.split_id);
+    const edge = (above ? members.toReversed() : members).find(stays);
+    if (edge === undefined) return { kind: "note", text: ALL_MARKED_NOTE };
+    return { kind: "move", to: tabs[edge]!.id, side: above ? "after" : "before", outside: true };
   }
   const place = plan_drop_place(tabs.map((tab) => ({ ref: String(tab.id), marked: tab.highlighted, hidden: tab.hidden, ...(tab.split_id !== -1 && { split_key: tab.split_id }) })), at);
   return place ? { kind: "move", to: tabs[place.index]!.id, side: place.side } : { kind: "note", text: ALL_MARKED_NOTE };

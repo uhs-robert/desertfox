@@ -43,6 +43,17 @@ test("a group label drops after the group when the topmost mark is above it, els
   assert.throws(() => plan_drop(strip(["a", "b"]), id_of("c"), true), /in no group/);
 });
 
+test("a group label drop never aims at a moving edge member: the active tab at the edge steps the destination inward", () => {
+  const group = { b: 9, c: 9, d: 9 };
+  // d is the last member and moving (the active tab is always selected), a is marked above the group.
+  assert.deepEqual(plan_drop(strip(["a", "d"], {}, [], group), id_of("b"), true), { kind: "move", to: id_of("c"), side: "after", outside: true });
+  // The topmost mark is inside the group and b, its first member, moves.
+  assert.deepEqual(plan_drop(strip(["b", "e"], {}, [], group), id_of("c"), true), { kind: "move", to: id_of("c"), side: "before", outside: true });
+  // A split partner of a moving member moves with it.
+  assert.deepEqual(plan_drop(strip(["a", "d"], { c: 7, d: 7 }, [], group), id_of("b"), true), { kind: "move", to: id_of("b"), side: "after", outside: true });
+  assert.deepEqual(plan_drop(strip(["b", "c", "d"], {}, [], group), id_of("b"), true), { kind: "note", text: ALL_MARKED_NOTE });
+});
+
 test("a focused tab that is no tab of the window is refused", () => {
   assert.throws(() => plan_drop(strip(["a", "b"]), 99), /not in this window/);
 });
