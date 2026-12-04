@@ -466,8 +466,8 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
       keys.close_();
       return true;
     }
-    // A key bound to close the line leaves the key to the browser while text is selected, so Ctrl+C copies it.
-    if (input.selectionStart !== input.selectionEnd && leaf_command(keymap_with_lists?.modes[session.get_mode()]?.children[token]) === "cmdline.close") return false;
+    // Ctrl+C is the copy key: with text selected the browser gets it, wherever it is bound to close the line.
+    if (token === "<C-c>" && input.selectionStart !== input.selectionEnd && leaf_command(keymap_with_lists?.modes[session.get_mode()]?.children[token]) === "cmdline.close") return false;
     // Backspace only dismisses a panel. In list mode it would otherwise reach the input and re-rank the rows.
     if (token === "<Backspace>" && session.in_list_mode() && keys.is_shown_()) {
       matcher?.reset();

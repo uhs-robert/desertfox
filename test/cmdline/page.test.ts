@@ -401,6 +401,7 @@ test("Ctrl-C closes the line when no text is selected and is left to the browser
   input.setSelectionRange(4, 4);
   assert.equal(press("c", { ctrlKey: true }), true);
   await until(() => closes() === 1);
+  assert.equal(closes(), 1);
 });
 
 test("the one-shot normal prefix closes the line, drops its text and goes back to the host ahead of the keys after it", async (t) => {

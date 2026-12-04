@@ -11,5 +11,5 @@ export const without_ctrl_find = (shipped: KeymapConfig): KeymapConfig => {
   return { ...shipped, normal };
 };
 
-// The one place the setting meets the shipped keymap: compile, the key editor and the help page all read it here.
+// The one place the setting meets the shipped keymap. Compile and the key editor rows (which the help page reads) call it.
 export const shipped_keymap_for = (shipped: KeymapConfig, settings: { ctrl_find?: boolean }): KeymapConfig => ((settings.ctrl_find ?? DEFAULT_SETTINGS.ctrl_find) ? shipped : without_ctrl_find(shipped));
