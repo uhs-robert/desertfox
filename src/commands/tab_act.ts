@@ -244,11 +244,10 @@ export function make_tab_act_handler(deps: TabActDeps) {
     if (outside && destination.group_id !== -1) await leave_destination_group(destination, groups.flat(), side);
   }
 
-  // Firefox lets a tab dropped at the edge of a group join it. With `outside` the tabs that joined go out again, the last first on the after side, so each stays where it landed beside the group.
+  // Firefox lets a tab dropped at the edge of a group join it, and a moved member of the group stays in it. With `outside` every moved tab that sits in the group goes out, the last first on the after side. The moved tabs sit side by side at the edge of the members that stay, so each leaves from the edge and keeps its place.
   async function leave_destination_group(destination: WindowTab, moved: ActTab[], side: "before" | "after"): Promise<void> {
-    const was_in = new Set(moved.filter((tab) => tab.group_id === destination.group_id).map((tab) => tab.id));
     const ids = new Set(moved.map((tab) => tab.id));
-    const joined = (await deps.window_tabs(destination.window_id)).filter((tab) => ids.has(tab.id) && tab.group_id === destination.group_id && !was_in.has(tab.id));
+    const joined = (await deps.window_tabs(destination.window_id)).filter((tab) => ids.has(tab.id) && tab.group_id === destination.group_id);
     for (const tab of side === "after" ? joined.toReversed() : joined) await ungroup_tabs(deps.group, [tab.id]);
   }
 
