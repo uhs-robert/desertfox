@@ -350,6 +350,9 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     end_line({ kind: "close" });
   };
 
+  // How long after an accepted drop the highlight still waits for the patch that shows it.
+  const MOVE_PATCH_WAIT_MS = 2000;
+
   // The line stays open, and the rows change only when the model's patch arrives. `skip_repeat` keeps `.` and a macro from replaying ids the user no longer sees.
   // The answer of a line that ended meanwhile is dropped: there is no note to show it in.
   const run_verb = (effect: Extract<Effect, { kind: "run_verb" }>) => {
@@ -358,9 +361,18 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
       if (note !== undefined) session.set_message(note);
       render();
     };
+    // A drop that is refused, or that changes no order, never gets the patch its highlight waits for.
+    const pending_move = session.get_pending_move();
     void ask_background<RunResponse | undefined>({ type: "run", invocations: [effect.invocation], mode: "normal", from_line: true, skip_repeat: true }).then(
-      (answer) => settled(answer === undefined || answer.ok ? undefined : answer.refusal.message),
-      () => settled("could not change the tabs"),
+      (answer) => {
+        if (answer !== undefined && !answer.ok) session.cancel_move(pending_move);
+        else setTimeout(() => session.cancel_move(pending_move), MOVE_PATCH_WAIT_MS);
+        settled(answer === undefined || answer.ok ? undefined : answer.refusal.message);
+      },
+      () => {
+        session.cancel_move(pending_move);
+        settled("could not change the tabs");
+      },
     );
   };
 

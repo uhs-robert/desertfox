@@ -1567,18 +1567,22 @@ test("all and invert act on the rows the filter shows, keep marks on hidden rows
   assert.deepEqual(selected_tabs(session), [11]);
 });
 
-test("Escape ends a range and clears its marks, then leaves list mode", async () => {
+test("Escape ends a range and drops its rows but keeps the marks made before it, then clears them, then leaves list mode", async () => {
   const { session } = await listed();
   enter_list(session);
+  session.run("list.select", { action: "toggle" });
+  assert.deepEqual(selected_tabs(session), [11]);
   range_key(session);
   move(session, "next");
   assert.equal(session.get_hint()?.startsWith("list: tab  range"), true);
+  assert.deepEqual(selected_tabs(session).sort(), [11, 12, 13]);
   session.run("mode.escape", undefined);
-  assert.deepEqual(selected_tabs(session), []);
-  assert.equal(session.get_hint()?.startsWith("list: tab  "), true);
+  assert.deepEqual(selected_tabs(session), [11]);
   assert.equal(session.get_hint()?.includes("range"), false);
   move(session, "next");
-  assert.deepEqual(selected_tabs(session), [], "the range is over");
+  assert.deepEqual(selected_tabs(session), [11], "the range is over");
+  session.run("mode.escape", undefined);
+  assert.deepEqual(selected_tabs(session), []);
   assert.equal(session.in_list_mode(), true);
   session.run("mode.escape", undefined);
   assert.equal(session.in_list_mode(), false);
