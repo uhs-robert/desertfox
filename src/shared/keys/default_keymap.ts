@@ -246,6 +246,7 @@ const BASE_SECTIONS: KeymapConfig = {
     Eo: { id: "sidebar_panel.toggle", args: { panel: "open_tabs" }, label: "Open tabs" },
     Ea: { id: "sidebar_panel.toggle", args: { panel: "ai_chat" }, label: "AI chat" },
     Ee: { id: "pane.focus", args: { region: "sidebar" }, label: "Focus sidebar" },
+    EE: { id: "sidebar_panel.toggle", prompt: { param: "panel" }, label: "Add-on panel, pick from a list" },
     Ex: { id: "sidebar_panel.close", label: "Close the panel" },
     gF: { id: "frame.exit" },
     g0: { id: "tab.goto", args: { index: 1 }, label: "First tab" },

@@ -75,6 +75,7 @@ The detail of the long entries is in the "Shared files for ..." sections of thes
 - `browser_module_levels.ts`: the module's levels, each part's features with their minimum level (`MODULE_FEATURES`) and the level this build needs. Data only. Open it to raise the level.
 - `browser_module_page_links.ts`: the caps and the check of the `page_links.read` reply, the one reply that carries addresses. The module keeps the same caps.
 - `browser_module_page_box.ts`: the kind name and the check of the `page_box.read` reply, and the page px cap that `capture_actions.ts` shares.
+- `browser_module_addon_panels.ts`: the check of the `sidebar_panel.list` reply, the add-on sidebar panels the command line offers.
 - `browser_module_headings.ts`: the check of the `page_headings.read` reply, and `pick_heading`, the one rule that picks a heading from typed text, shared with the page code.
 - `browser_module_scope.ts`: which keys work on locked pages: the derived command set, the pruned tree for the module and the check of a `run` request.
 - `macro_stop_key.ts`: the stop key a recording swaps in for the record key, shared by the page keymap and the module tree and run check.

@@ -116,6 +116,7 @@ The detail of the long entries moved to the "Background files" section of the `d
 - `browser_module.ts`: the state writer and hello reader of the browser module, in `storage.session`: the which-key table of locked pages and the reports of another add-on's panel.
 - `surfaces.ts`: the sidebar panel or toolbar popup of another add-on as the sender of a page call: its frame id, what it may send, where its keys run (`place_of`, no tab key for a popup), its rows.
 - `browser_module_rpc.ts`: the background end of DesertFox's page code on a locked page: page calls through the message table, pushes in place of `tabs.sendMessage`, the snapshots.
+- `browser_module_addon_panels.ts`: the list of add-on sidebar panels that completion of `sidebar_panel.toggle` reads through the module, with the reason when it is empty.
 - `browser_module_page_keys.ts`: the page keys on a locked page: the heading list and pick that `sh` runs through the module (`heading.go` with no page), and the `register.read` reply for `<C-r>`.
 - `browser_module_close.ts`: the module's `tab_close.ask`: `d` in the sidebar on the last shown or last unpinned tab, run through `before_close`, answered before the remove ends.
 - `browser_module_line_hints.ts`: the typed `hint` line on a locked page (`;;`): asks the module for a start token and starts the page session.

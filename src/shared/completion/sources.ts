@@ -279,7 +279,7 @@ function window_rows(windows: readonly WindowItem[], usage: string, in_flag: boo
 function name_rows(sessions: readonly SessionItem[], usage: string): Row[] {
   return sessions.map((session) => ({
     name: session.name,
-    insert: `${quote_word(session.name)} `,
+    insert: `${quote_word(session.insert ?? session.name)} `,
     description: session.description,
     args: session.args ?? "",
     also_named: [],
@@ -362,7 +362,7 @@ function engine_rows(engines: readonly EngineItem[], usage: string, marks_unavai
 const live_kind_of = (param: ParamDef | undefined): LiveKind | undefined => {
   if (!param || !is_dynamic_values(param.values)) return undefined;
   const from = param.values.from;
-  return from === "tabs" || from === "bookmarks" || from === "windows" || from === "headings" || from === "chapters" || from === "sessions" || from === "registers" || from === "folders" || from === "marks" || from === "quickmarks" || from === "saved_quickmarks" || from === "groups" || from === "workspaces" || from === "here_workspaces" || from === "send_workspaces" ? from : from === "search_engines" ? "engines" : undefined;
+  return from === "tabs" || from === "bookmarks" || from === "windows" || from === "headings" || from === "chapters" || from === "sessions" || from === "registers" || from === "folders" || from === "marks" || from === "quickmarks" || from === "saved_quickmarks" || from === "groups" || from === "workspaces" || from === "here_workspaces" || from === "send_workspaces" || from === "addon_panels" ? from : from === "search_engines" ? "engines" : undefined;
 };
 
 // The engine takes the first word of `search`, ahead of the query that follows it.
@@ -451,7 +451,13 @@ export function create_completer(
                   : kind === "chapters"
                     ? chapter_rows(read.items as SessionItem[], usage)
                     : name_rows(read.items as SessionItem[], usage);
-      const ranked = kind === "workspaces" || kind === "here_workspaces" || kind === "send_workspaces" ? rank_by_name(context.word, rows) : rank(context.word, rows);
+      // A muted row of this list is the reason it is empty, so a typed word never filters it out.
+      const ranked =
+        kind === "addon_panels"
+          ? [...rank_by_name(context.word, rows.filter((row) => !row.muted)), ...rows.filter((row) => row.muted).map((row) => ({ ...row, positions: [] }))]
+          : kind === "workspaces" || kind === "here_workspaces" || kind === "send_workspaces"
+            ? rank_by_name(context.word, rows)
+            : rank(context.word, rows);
       return { ...span, usage, rows: kind === "bookmarks" && context.word.trim() === "" ? ranked.slice(0, RECENT_BOOKMARKS) : ranked, listing: true };
     }
     const rows = param ? value_rows(context.command, param, sources, current_container) : [];

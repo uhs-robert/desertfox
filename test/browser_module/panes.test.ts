@@ -92,7 +92,7 @@ function pane_world({ names = ["a", "b", "c"], private_window = false, private_a
     isOpen: false,
     currentID: "",
     inSingleTabWindow: false,
-    sidebars: new Map<string, { visible?: boolean; url?: string }>(["viewBookmarksSidebar", "viewHistorySidebar", "viewTabsSidebar", "viewGenaiChatSidebar"].map((id) => [id, {}])),
+    sidebars: new Map<string, { visible?: boolean; url?: string; title?: string; extensionId?: string }>(["viewBookmarksSidebar", "viewHistorySidebar", "viewTabsSidebar", "viewGenaiChatSidebar"].map((id) => [id, {}])),
     opens: true,
     // The launcher shows its buttons, and with vertical tabs the strip, while no panel is open.
     launcherVisible: false,
@@ -1147,4 +1147,60 @@ test("a panel slower than the cap answers with a reason, still ends on its list,
   lands[0]!();
   await settled();
   assert.deepEqual(world.calls, ["focus sidebar"]);
+});
+
+// ---- Add-on panels: `sidebar_panel.toggle_addon` and `sidebar_panel.list`.
+
+const BITWARDEN = "{446900e4-71c2-419f-a6a7-df9c091e268b}";
+const NO_ADDON_PANEL = "No sidebar panel of that add-on in this window";
+const toggle_addon = (world: ReturnType<typeof pane_world>, addon: string) => world.ask("sidebar_panel.toggle_addon", { addon });
+
+test("sidebar_panel.toggle_addon opens the panel the add-on owns, found by its extensionId and not by the key", async () => {
+  const world = pane_world();
+  lend_lists(world);
+  world.sidebar.sidebars.set("_446900e4-71c2-419f-a6a7-df9c091e268b_-sidebar-action", { extensionId: BITWARDEN, title: "Bitwarden" });
+  assert.deepEqual(await toggle_addon(world, BITWARDEN), OK);
+  assert.equal(world.calls.includes("toggle sidebar _446900e4-71c2-419f-a6a7-df9c091e268b_-sidebar-action"), true);
+  assert.equal(world.sidebar.currentID, "_446900e4-71c2-419f-a6a7-df9c091e268b_-sidebar-action");
+});
+
+// Each entry here has a key that passes the add-on id pattern, so a lookup by the request's text would reach it.
+test("a key of the sidebar table without the add-on's own extensionId stays unreachable, whatever the request names", async () => {
+  const world = pane_world();
+  world.sidebar.sidebars.set("viewcustomize@sidebar", {});
+  world.sidebar.sidebars.set("other@example", { extensionId: "someone@else" });
+  world.sidebar.sidebars.set("inherited@example", Object.create({ extensionId: "inherited@example" }));
+  world.sidebar.sidebars.set("hidden@example", { extensionId: "hidden@example", visible: false });
+  for (const addon of ["viewcustomize@sidebar", "other@example", "inherited@example", "hidden@example", "missing@example"]) assert.deepEqual(await toggle_addon(world, addon), refused(NO_ADDON_PANEL), addon);
+  assert.deepEqual(world.calls, []);
+  assert.equal(world.sidebar.isOpen, false);
+});
+
+test("the refusal for an add-on panel says nothing of the entries, and a name off the id pattern never reaches the handler", async () => {
+  const world = pane_world();
+  world.sidebar.sidebars.set("secret@example", { extensionId: "secret@example", title: "Secret title", visible: false });
+  const answer = await toggle_addon(world, "secret@example");
+  assert.deepEqual(answer, refused(NO_ADDON_PANEL));
+  assert.equal(JSON.stringify(answer).includes("Secret"), false);
+  for (const addon of ["viewHistorySidebar", "constructor", "", 1, "x".repeat(200) + "@a", "a@b\n"]) assert.deepEqual(await world.ask("sidebar_panel.toggle_addon", { addon }), refused("sidebar_panel.toggle_addon addon has the wrong shape"), String(addon));
+});
+
+test("sidebar_panel.list answers the add-ons with a panel: ids and cleaned titles, 32 at most, built-in and hidden panels left out", async () => {
+  const world = pane_world();
+  world.sidebar.sidebars.set("a", { extensionId: BITWARDEN, title: "Bit\u0007warden\n  vault" });
+  world.sidebar.sidebars.set("b", { extensionId: "long@example", title: "t".repeat(100) });
+  world.sidebar.sidebars.set("c", { extensionId: "off@example", title: "Off", visible: false });
+  const answer = (await world.ask("sidebar_panel.list")) as unknown as { ok: boolean; value: string };
+  assert.equal(answer.ok, true);
+  assert.deepEqual(JSON.parse(answer.value), [{ id: BITWARDEN, title: "Bit warden vault" }, { id: "long@example", title: "t".repeat(48) }]);
+  for (let index = 0; index < 40; index++) world.sidebar.sidebars.set(`many${index}`, { extensionId: `many${index}@example`, title: "m" });
+  const many = JSON.parse(((await world.ask("sidebar_panel.list")) as unknown as { value: string }).value) as unknown[];
+  assert.equal(many.length, 32);
+});
+
+test("both add-on panel kinds refuse in a private window DesertFox may not run in, and in a window without a sidebar", async () => {
+  const shut_out = pane_world({ private_window: true });
+  shut_out.sidebar.sidebars.set("a", { extensionId: BITWARDEN });
+  assert.deepEqual(await toggle_addon(shut_out, BITWARDEN), refused("DesertFox may not run in this private window"));
+  assert.deepEqual(await shut_out.ask("sidebar_panel.list"), refused("DesertFox may not run in this private window"));
 });

@@ -218,6 +218,8 @@ function candidates(param: ParamDef): readonly unknown[] {
     case "string":
       // A named register is empty on the stub, which is a runtime refusal of its own and would hide what the other params do.
       if (param.name === "register") return [""];
+      // The panel param takes a panel word or an add-on id, and the schema rejects the other texts.
+      if (param.name === "panel") return ["bookmarks", "x@y"];
       // An address param refuses the other texts in the schema, so it needs one address to reach the handler.
       return ["", " ", "1", "x", "1 x", ...(param.format === "url" ? ["https://example.org/m"] : []), ...(static_values(param) ?? [])];
   }

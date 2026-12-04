@@ -64,11 +64,12 @@ import { create_tab_insert } from "./tab_insert.ts";
 import { ask_item_start, create_tab_item } from "./tab_item.ts";
 import { mode_step_sender, tab_steps } from "./tab_steps.ts";
 import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, MODULE_NOTICE_STORAGE_KEY, SLOT_TABLE_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
-import { attach_browser_module, browser_module_call, module_holds_window_keys, read_module_hello } from "./browser_module_call.ts";
+import { attach_browser_module, browser_module_call, module_holds_window_keys, module_is_matched, read_module_hello } from "./browser_module_call.ts";
 import { create_module_notice } from "./browser_module_notice.ts";
 import type { CheckedArgs } from "../shared/command.ts";
 import { create_register_read, create_run_without_page, read_module_headings } from "./browser_module_page_keys.ts";
 import { create_workspaces_read } from "./browser_module_workspaces.ts";
+import { read_addon_panels } from "./browser_module_addon_panels.ts";
 import { create_line_hints } from "./browser_module_line_hints.ts";
 import { create_page_position } from "./browser_module_positions.ts";
 import { NORMAL_ONCE_COMMAND_ID } from "../shared/browser_module_protocol.ts";
@@ -330,6 +331,7 @@ const complete_items = create_complete_items({
   workspaces: (window_id) => browser_workspaces.listing(window_id),
   here_workspaces: (window_id) => browser_workspaces.here_listing(window_id),
   send_workspaces: (window_id) => browser_workspaces.send_listing(window_id),
+  addon_panels: () => read_addon_panels({ call: (kind, args) => browser_module_call.call(kind, args), is_matched: module_is_matched, read_hello: read_module_hello }),
   quickmark_table: async (is_private) => browser_quickmark_store.table((await get_config()).quickmarks, is_private),
   open_settings: async () => {
     const { open_completion, history_completion_max } = effective_settings((await get_config()).settings);

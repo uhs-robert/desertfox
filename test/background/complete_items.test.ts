@@ -83,6 +83,7 @@ function make({ openers = [1, 2], tabs = ALL_TABS, bookmarks = [] as BookmarkNod
     quickmarks: async (is_private) => (is_private ? [{ name: "p", description: "private.test" }] : [{ name: "g", description: "github.com" }]),
     workspaces: async (window_id) => (window_id === 10 ? [{ name: "work", description: "number 1" }] : []),
     here_workspaces: async (window_id) => (window_id === 10 ? [{ name: "here", description: "1 tab" }] : []),
+    addon_panels: async () => [{ name: "Bitwarden", insert: "{446900e4-71c2-419f-a6a7-df9c091e268b}", description: "" }],
     send_workspaces: async (window_id) => (window_id === 10 ? [{ name: "mail", description: "number 2" }] : []),
     saved_quickmarks: async (is_private) => (is_private ? [{ name: "p", description: "private.test" }] : [{ name: "s", description: "saved.test" }]),
     all_bookmarks: async () => {
@@ -189,6 +190,7 @@ test("a tab that navigates or closes while the lookup runs gets nothing", async 
     saved_quickmarks: async () => [],
     workspaces: async () => [],
     here_workspaces: async () => [],
+    addon_panels: async () => [],
     send_workspaces: async () => [],
     folders: async () => [],
     bookmark_view: async () => {
@@ -705,6 +707,12 @@ test("the heading list comes from the browser module for the command line panel 
   assert.deepEqual(await service.answer("headings", panel), { items: [{ level: 1, text: "Title" }] });
   assert.deepEqual(await service.answer("headings", NORMAL_LINE), { items: [] }, "a line in a page reads its own headings");
   assert.equal(await service.answer("headings", { ...panel, tab_id: 9 }), undefined, "a tab that opened no line gets nothing");
+});
+
+test("the add-on panel list is the module's, for a normal and a private line alike", async () => {
+  const { service } = make();
+  for (const line of [NORMAL_LINE, PRIVATE_LINE]) assert.deepEqual(await service.answer("addon_panels", line), { items: [{ name: "Bitwarden", insert: "{446900e4-71c2-419f-a6a7-df9c091e268b}", description: "" }] });
+  assert.equal(await service.answer("addon_panels", { ...NORMAL_LINE, tab_id: 9 }), undefined);
 });
 
 test("the workspaces list is the line's window's, and a private line gets none", async () => {

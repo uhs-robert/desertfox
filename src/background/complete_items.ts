@@ -172,6 +172,8 @@ export type CompleteItemsDeps = typeof browser_complete_items_deps & {
   here_workspaces: (window_id: number) => Promise<SessionItem[]>;
   // Where tabs can be sent: the window's rows without the shown workspace, then those other windows hide, then the muted rows they show.
   send_workspaces: (window_id: number) => Promise<SessionItem[]>;
+  // The add-ons that have a sidebar panel in the focused window, read through the browser module. One muted row says why when there are none.
+  addon_panels: () => Promise<SessionItem[]>;
   // The quickmarks this window opens, key to full address.
   quickmark_table: (is_private: boolean) => Promise<Record<string, string>>;
   open_settings: () => Promise<OpenSettings>;
@@ -201,7 +203,7 @@ export function create_complete_items(deps: CompleteItemsDeps) {
     return { source, incognito, quickmarks, bookmarks, closed, tabs: own.map((tab) => ({ id: tab.id as number, url: tab.url ?? "" })), tab_used: tab_use_times(tabs, incognito), history_max };
   };
 
-  const fetch_items = async (kind: "bookmarks" | "engines" | "windows" | "sessions" | "registers" | "folders" | "marks" | "quickmarks" | "saved_quickmarks" | "quality_levels" | "headings" | "chapters" | "workspaces" | "here_workspaces" | "send_workspaces", asker: Asker): Promise<CompleteItemsAnswer["items"]> => {
+  const fetch_items = async (kind: "bookmarks" | "engines" | "windows" | "sessions" | "registers" | "folders" | "marks" | "quickmarks" | "saved_quickmarks" | "quality_levels" | "headings" | "chapters" | "workspaces" | "here_workspaces" | "send_workspaces" | "addon_panels", asker: Asker): Promise<CompleteItemsAnswer["items"]> => {
     // The set is read once per line. The line is modal over one tab, so the page cannot change under it.
     if (kind === "engines") return engine_items(await deps.search_engines(), await deps.page_of(asker.tab_id));
     // A private line lists no sessions, as the commands refuse there.
@@ -215,6 +217,7 @@ export function create_complete_items(deps: CompleteItemsDeps) {
     if (kind === "quickmarks") return deps.quickmarks(asker.incognito);
     if (kind === "workspaces") return asker.incognito ? [] : deps.workspaces(asker.window_id);
     if (kind === "here_workspaces") return asker.incognito ? [] : deps.here_workspaces(asker.window_id);
+    if (kind === "addon_panels") return deps.addon_panels();
     if (kind === "send_workspaces") return asker.incognito ? [] : deps.send_workspaces(asker.window_id);
     if (kind === "saved_quickmarks") return deps.saved_quickmarks(asker.incognito);
     if (kind === "folders") return folder_items(await deps.folders());
@@ -227,7 +230,7 @@ export function create_complete_items(deps: CompleteItemsDeps) {
     // Undefined for a sender that is not a tab, for a tab that opened no line and for a tab that closed or navigated
     // while the lookup ran. A failed browser call gives an empty list.
     answer: async (kind: unknown, asker: Asker | undefined): Promise<CompleteItemsAnswer | undefined> => {
-      if ((kind !== "bookmarks" && kind !== "engines" && kind !== "windows" && kind !== "sessions" && kind !== "registers" && kind !== "folders" && kind !== "marks" && kind !== "quickmarks" && kind !== "saved_quickmarks" && kind !== "quality_levels" && kind !== "headings" && kind !== "chapters" && kind !== "workspaces" && kind !== "here_workspaces" && kind !== "send_workspaces") || !asker || !(await deps.is_opener(asker.tab_id, asker.frame_id))) return undefined;
+      if ((kind !== "bookmarks" && kind !== "engines" && kind !== "windows" && kind !== "sessions" && kind !== "registers" && kind !== "folders" && kind !== "marks" && kind !== "quickmarks" && kind !== "saved_quickmarks" && kind !== "quality_levels" && kind !== "headings" && kind !== "chapters" && kind !== "workspaces" && kind !== "here_workspaces" && kind !== "send_workspaces" && kind !== "addon_panels") || !asker || !(await deps.is_opener(asker.tab_id, asker.frame_id))) return undefined;
       const items = await fetch_items(kind, asker).catch(warn_and_go("complete_items.fetch", kind === "bookmarks" ? { rows: [], folders: [] } : []));
       return (await deps.is_opener(asker.tab_id, asker.frame_id)) ? { items } : undefined;
     },

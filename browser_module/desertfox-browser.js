@@ -207,6 +207,8 @@
     const MAX_RESIZE_STEPS = 20;
     const PANE_REGIONS = ["sidebar", "page", "split", "devtools"];
     const SIDEBAR_PANELS = ["bookmarks", "history", "synced_tabs", "open_tabs", "ai_chat"];
+    const MAX_ADDON_ID_CHARS = 128;
+    const ADDON_ID_PATTERN = "^(\\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\}|[A-Za-z0-9._-]*@[A-Za-z0-9._-]+)$";
     const PANE_FOCUS_DIRECTIONS = ["left", "right", "up", "down"];
     const PANE_RESIZE_AXES = ["width", "height"];
     const DEVTOOLS_ACTIONS = ["tree.down", "tree.up", "tree.collapse", "tree.expand", "hints.start", "visual.start", "search.focus", "search.next", "search.prev", "tool.prefix", "tab.next", "tab.prev", "cmdline.open"];
@@ -246,6 +248,8 @@
       "pane.move": { args: { direction: "move_direction" }, reply: true, max_bytes: 256 },
       "sidebar_panel.toggle": { args: { panel: "sidebar_panel" }, reply: true, max_bytes: 256 },
       "sidebar_panel.close": { args: {}, reply: true, max_bytes: 256 },
+      "sidebar_panel.toggle_addon": { args: { addon: "addon_id" }, reply: true, max_bytes: 512 },
+      "sidebar_panel.list": { args: {}, reply: true, max_bytes: 16384 },
       "address_bar.open": { args: { text: "text", tab_id: "optional_int" }, reply: true, max_bytes: 4096 },
       "cmdline_panel.open": { args: { tab_id: "int", strip: "optional_int" }, reply: true, max_bytes: 256 },
       "chrome_hints.collect": { args: { session: "int", window_id: "int", colors: "text" }, reply: true, max_bytes: 1024 },
@@ -307,7 +311,7 @@
     };
     const MODULE_VERSION = "1.0.0";
     // The hello's `level`, MODULE_LEVEL in src/shared/browser_module_levels.ts. test/browser_module/core.test.ts keeps them equal.
-    const MODULE_LEVEL = 6;
+    const MODULE_LEVEL = 7;
     // The kill switch. The module takes keys only while it is true, so a broken extension or module can be turned off from about:config.
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     const REPORT_MESSAGE = "desertfox-browser-module:report";
@@ -1369,6 +1373,7 @@
       if (kind === "text") return typeof value === "string";
       if (kind === "region") return PANE_REGIONS.includes(value);
       if (kind === "sidebar_panel") return SIDEBAR_PANELS.includes(value);
+      if (kind === "addon_id") return typeof value === "string" && value.length <= MAX_ADDON_ID_CHARS && new RegExp(ADDON_ID_PATTERN).test(value);
       if (kind === "direction") return value === "left" || value === "right" || value === "down";
       if (kind === "focus_direction") return PANE_FOCUS_DIRECTIONS.includes(value);
       if (kind === "resize_axis") return PANE_RESIZE_AXES.includes(value);

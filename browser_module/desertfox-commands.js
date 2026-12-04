@@ -78,6 +78,9 @@
   var POSITION_OPS = ["mark.set", "mark.jump", "mark.next", "mark.prev", "jump.push", "jump.older", "jump.newer"];
   var PANE_REGIONS = ["sidebar", "page", "split", "devtools"];
   var SIDEBAR_PANELS = ["bookmarks", "history", "synced_tabs", "open_tabs", "ai_chat"];
+  var MAX_ADDON_ID_CHARS = 128;
+  var ADDON_ID_PATTERN = "^(\\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\}|[A-Za-z0-9._-]*@[A-Za-z0-9._-]+)$";
+  var is_addon_id = (value) => typeof value === "string" && value.length <= MAX_ADDON_ID_CHARS && new RegExp(ADDON_ID_PATTERN).test(value);
   var MAX_RESIZE_STEPS = 20;
   var PANE_RESIZE_AXES = ["width", "height"];
   var PANE_DIRECTIONS = ["left", "right", "down"];
@@ -183,6 +186,7 @@
     if (kind === "axis") return value === "x" || value === "y" ? void 0 : "must be x or y";
     if (kind === "region") return PANE_REGIONS.some((region) => region === value) ? void 0 : `must be one of ${PANE_REGIONS.join(", ")}`;
     if (kind === "sidebar_panel") return SIDEBAR_PANELS.some((panel) => panel === value) ? void 0 : `must be one of ${SIDEBAR_PANELS.join(", ")}`;
+    if (kind === "addon_id") return is_addon_id(value) ? void 0 : "must be an add-on id";
     if (kind === "direction") return PANE_DIRECTIONS.some((direction) => direction === value) ? void 0 : `must be one of ${PANE_DIRECTIONS.join(", ")}`;
     if (kind === "focus_direction") return PANE_FOCUS_DIRECTIONS.some((direction) => direction === value) ? void 0 : `must be one of ${PANE_FOCUS_DIRECTIONS.join(", ")}`;
     if (kind === "resize_axis") return PANE_RESIZE_AXES.some((axis) => axis === value) ? void 0 : `must be one of ${PANE_RESIZE_AXES.join(", ")}`;

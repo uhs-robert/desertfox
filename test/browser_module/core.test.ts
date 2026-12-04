@@ -62,6 +62,9 @@ test("the module's copy of the key names, the version, the limits and the kind l
   assert.match(source, new RegExp(`\\{1,${protocol.MAX_MESSAGE_ID_CHARS}\\}`), "the message id pattern takes MAX_MESSAGE_ID_CHARS");
   assert.deepEqual(plain(vm.runInNewContext(/const PANE_REGIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.PANE_REGIONS);
   assert.deepEqual(plain(vm.runInNewContext(/const SIDEBAR_PANELS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.SIDEBAR_PANELS);
+  assert.equal(Number(/const MAX_ADDON_ID_CHARS = (\d+);/.exec(source)![1]), protocol.MAX_ADDON_ID_CHARS);
+  assert.equal(vm.runInNewContext(/const ADDON_ID_PATTERN = ("[^"]*");/.exec(source)![1]!), protocol.ADDON_ID_PATTERN);
+  assert.equal(Number(/const MAX_ADDON_ID_CHARS = (\d+);/.exec(source_of("desertfox-panes.js"))![1]), protocol.MAX_ADDON_ID_CHARS, "the panes part keeps its own copy of the id cap");
   assert.deepEqual(plain(vm.runInNewContext(/const PANE_FOCUS_DIRECTIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.PANE_FOCUS_DIRECTIONS);
   assert.deepEqual(plain(vm.runInNewContext(/const PANE_RESIZE_AXES = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.PANE_RESIZE_AXES);
   assert.deepEqual(plain(vm.runInNewContext(/const DEVTOOLS_ACTIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.DEVTOOLS_ACTIONS);
