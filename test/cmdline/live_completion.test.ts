@@ -41,6 +41,7 @@ COMMANDS.push({ id: "heading.go", name: "heading", label: "Go to heading", inten
 COMMANDS.push({ id: "chapter.go", name: "chapter", label: "Go to chapter", intent: "Seek to a chapter.", params: [{ name: "chapter", type: "string", rest: true, main: true, values: { from: "chapters" } }] });
 COMMANDS.push({ id: "workspace.open", name: "workspace.open", label: "Open workspace", intent: "Open a workspace.", params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "workspaces" } }] });
 COMMANDS.push({ id: "workspace.close", name: "workspace.close", label: "Close workspace", intent: "Close a workspace.", params: [{ name: "name", type: "string", rest: true, main: true, optional: true, values: { from: "here_workspaces" } }] });
+COMMANDS.push({ id: "sidebar_panel.toggle", name: "sidebar_panel.toggle", label: "Sidebar panel", intent: "Open a panel.", params: [{ name: "panel", type: "string", main: true, values: { from: "addon_panels" } }] });
 COMMANDS.push({ id: "tab.act", name: "tab.act", label: "Act on tabs", intent: "Send tabs.", params: [{ name: "action", type: "enum", values: ["workspace", "workspace_new", "reopen"], default: "workspace" }, { name: "workspace", type: "string", rest: true, main: true, values: { from: "send_workspaces" } }, { name: "container", type: "string", short: "c", values: { from: "containers" }, when: { action: ["reopen"] } }] });
 COMMANDS.push({ id: "session.open", name: "session.open", label: "Open tab session", intent: "Open a session.", params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "sessions" } }] });
 COMMANDS.push({ id: "mark.list", name: "marks", label: "List marks", intent: "List marks.", params: [{ name: "mark", type: "string", rest: true, main: true, values: { from: "marks" } }] });
@@ -1692,4 +1693,27 @@ test("a range that moves onto a row that is not a tab marks only the tabs betwee
   assert.deepEqual(selected_tabs(session).sort(), [11, 12]);
   move(session, "prev");
   assert.deepEqual(selected_tabs(session), [11]);
+});
+
+test("add-on panels list by name, a pick inserts the id, and a typed word matches the name", async () => {
+  const { session, asks, settle } = make();
+  session.edit("sidebar_panel.toggle ");
+  assert.deepEqual(asks.map((ask) => ask.kind), ["addon_panels"]);
+  asks[0]!.answer([{ name: "Bitwarden", insert: "{446900e4-71c2-419f-a6a7-df9c091e268b}", description: "{446900e4-71c2-419f-a6a7-df9c091e268b}" }, { name: "Tree Style Tab", insert: "treestyletab@piro.sakura.ne.jp", description: "treestyletab@piro.sakura.ne.jp" }]);
+  await settle();
+  assert.deepEqual(names(session), ["Bitwarden", "Tree Style Tab"]);
+  session.edit("sidebar_panel.toggle bit");
+  tab_key(session);
+  assert.equal(session.get_text(), "sidebar_panel.toggle {446900e4-71c2-419f-a6a7-df9c091e268b} ");
+});
+
+test("the note that says why the add-on panel list is empty stays in view whatever is typed", async () => {
+  const { session, asks, settle } = make();
+  session.edit("sidebar_panel.toggle ");
+  asks[0]!.answer([{ name: "Needs the browser module", description: "", muted: true }]);
+  await settle();
+  assert.deepEqual(names(session), ["Needs the browser module"]);
+  session.edit("sidebar_panel.toggle bit");
+  assert.deepEqual(names(session), ["Needs the browser module"]);
+  assert.equal(session.get_rows()[0]!.muted, true);
 });

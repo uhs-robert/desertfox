@@ -53,7 +53,7 @@ const MODE_LABEL = `(win) => [...win.document.documentElement.children].map((chi
 // What DesertFox draws on the page, without its style sheets.
 const SHOWN_TEXT = `(win) => [...win.document.documentElement.children].flatMap((child) => [...(child.openOrClosedShadowRoot?.children ?? [])]).filter((node) => node.localName !== "style").map((node) => node.textContent).join(" ")`;
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, run_line, type_in_line, wait_cmdline, on_teardown, rdp, config_copy, load_config_dir } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, run_line, type_in_line, complete_in_line, wait_cmdline, on_teardown, rdp, config_copy, load_config_dir } = context;
   const steps = module_steps(context);
   const { chrome, focus_page, in_selected_page, home, session_value, close_private_windows } = steps;
   const line = panel_steps(context, steps);
@@ -786,6 +786,38 @@ export async function run_cases(context) {
     await close_private_windows({ focus_main: true });
     await steps.wait_main_window_focus();
     await set_access(FIXTURE_ID, false).catch(() => undefined);
+  });
+
+  // The panel that is open now, by the id of the add-on that owns it.
+  const shown_addon = () => chrome(`(async () => { const sidebar = ${W}.SidebarController; return sidebar.isOpen ? (sidebar.sidebars.get(sidebar.currentID)?.extensionId ?? "") : ""; })()`);
+
+  await panel_case("sidebar_panel.toggle opens the panel of an add-on by its id, and an id nobody owns refuses", async () => {
+    await home("ap_toggle_id");
+    await chrome(`(async () => ${W}.focus())()`);
+    await run_line(`:sidebar_panel.toggle ${FIXTURE_ID}`);
+    await poll_until("the fixture's panel to open", async () => (await shown_addon()) === FIXTURE_ID, { timeout_ms: 8000 });
+    await page_code_runs();
+    await hide_sidebar();
+    await focus_page();
+    await run_line(":sidebar_panel.toggle nobody@desertfox.test");
+    await poll_until("the refusal", async () => (await tab_text()).includes("No sidebar panel of that add-on in this window"), { timeout_ms: 5000 });
+    expect((await shown_addon()) === "", "an id nobody owns opened a panel");
+  });
+
+  await panel_case("EE opens the line with sidebar_panel.toggle typed in, completion lists the add-ons with a panel by name, and a pick opens the panel", async () => {
+    await home("ap_toggle_ee");
+    await chrome(`(async () => ${W}.focus())()`);
+    await press_keys("E", "E");
+    const opened = await wait_cmdline((line) => line.open && line.focused && line.value === "sidebar_panel.toggle ", "the line to open with the command typed in");
+    expect(opened.value === "sidebar_panel.toggle ", `the line holds ${opened.value}`);
+    const listed = await wait_cmdline((line) => line.row_texts.length > 0 && line.row_texts.some((text) => text.includes("Fixture panel")), "the add-on panels to list");
+    expect(listed.row_texts.some((text) => text.includes(FIXTURE_ID)), `no row shows the id: ${listed.row_texts}`);
+    expect(listed.row_texts.every((text) => !/bookmarks|history|synced|open tabs|AI chat/i.test(text)), `a built-in panel is listed: ${listed.row_texts}`);
+    await type_in_line("fixt");
+    const picked = await complete_in_line();
+    expect(picked.value === `sidebar_panel.toggle ${FIXTURE_ID} `, `the pick inserted ${picked.value}`);
+    await press_keys("-k", "Return");
+    await poll_until("the pick to open the fixture's panel", async () => (await shown_addon()) === FIXTURE_ID, { timeout_ms: 8000 });
   });
 
   await panel_case("a restart of DesertFox with the panel open leaves one page code there, and its keys work again", async () => {

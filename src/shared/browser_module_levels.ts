@@ -8,6 +8,7 @@ export const MODULE_LEVELS: readonly string[] = [
   "This is the first level with page code in the toolbar popup of another add-on. Its which-key lists show the keys of the popup's own set.",
   "The which-key panel reads its look from the packaged ui_styles file of the style the state names.",
   "M in the vertical tab strip drops the selected tabs beside the focused tab, and the module sends that tab's id with the key.",
+  "The module opens the sidebar panel of any add-on by its id and lists the add-ons that have one.",
 ];
 // The computed constants here are marked pure, so a bundle that imports the protocol but reads no level, such as locked_shim.js under its size guard, drops this file.
 export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
@@ -46,6 +47,7 @@ export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
 // `macro_replay_stop`: on a tab the state's `replay` lists, the module holds the keys the tree binds until the replay ends and sends Escape as `macro.replay_stop`. Without it a replay on a locked page runs to its end or its first refusal.
 // `macro_mode_keys`: the module answers `macro.mode_replay_step`, so a macro replayed on a locked page runs a key of the mode the module holds the tab in (the media mode first). Without it such a step stops the replay with "needs a page DesertFox runs on". A module reports mode keys while a macro records (`macro.mode_step`) with no feature, because an older extension drops a kind it does not know.
 // `macro_replay`: the module answers `macro.replay_step`, so a macro replayed on a locked page runs its native steps (the scrolls, the marks, the page keys) there. Without it such a step stops the replay with "needs a page DesertFox runs on".
+// `addon_panels`: the module answers `sidebar_panel.toggle_addon` and `sidebar_panel.list`, so `sidebar_panel.toggle` takes an add-on id and the command line completes over the add-ons that have a sidebar panel.
 // `hint_reload`: a chrome hint session or a page session reads its targets again, on `chrome_hints.reload` or on its own after a rapid pick, and sends them with their `read` number on `chrome_hints.targets` and `chrome_hints.texts`. A draw then names its read (`read`, 0 when left out), a key names the read that shows (a DevTools session that reads again on `devtools_hints.reload` names read 0 too, since a module can have this feature without that kind), and `reload: 1` on a draw puts "r: reload" in the key line.
 export const MODULE_FEATURES = {
   "chrome-hints": { page_hints: 1, cmdline_hints: 1, hint_mode_keys: 1, hint_links: 1, hint_filters: 1, hint_states: 1, hint_texts: 1, hint_frames: 1, hint_inspect: 1, hint_media: 1, rapid_toggle: 1, hint_reload: 1, visual_hints: 1 },
@@ -55,7 +57,7 @@ export const MODULE_FEATURES = {
   grab: { hint_grab: 1, hint_grab_move: 1 },
   item: { item_mode: 1, item_keys_2: 1, item_ranges: 1 },
   media: { hint_media_mode: 1, media_which_key: 1, media_info: 1 },
-  panes: { pane_moves: 1, pane_focus_down: 1 },
+  panes: { pane_moves: 1, pane_focus_down: 1, addon_panels: 7 },
   "popup-walk": { popup_keymap: 1 },
   sidebar: { strip_marks: 1, strip_tab_keys: 1, strip_find: 1, strip_range_rows: 3, strip_drop: 6 },
   statusbar: { bar: 1, bar_message: 1 },

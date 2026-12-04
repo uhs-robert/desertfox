@@ -371,10 +371,56 @@
       const entry = sidebar.sidebars.get(id);
       // Firefox keeps a panel whose pref is off in its table, not visible. A panel with no pref has no such field.
       if (!entry || entry.visible === false) return refuse(`The ${PANEL_WORDS[panel]} panel is off in Firefox`);
+      return show_or_close(win, sidebar, id);
+    }
+
+    function show_or_close(win, sidebar, id) {
       const on_its_way = request_on_its_way(win);
       if (on_its_way && (on_its_way.id === id || sidebar.currentID === id)) return redirect(on_its_way, id);
       if (!sidebar.isOpen || sidebar.currentID !== id) return open_panel(win, sidebar, id);
       return panel_has_focus(win) ? close_shown(win, sidebar) : focus_panel(win, sidebar);
+    }
+
+    // The sidebar's table maps Firefox's panel ids to entries. An add-on's entry has an own `extensionId`. The scan finds the entry by that field alone, so a key without it (a built-in panel, the Customize panel) is never reached, whatever the request says. The request's text is never used as a key of the table.
+    function addon_entries(sidebar) {
+      const found = [];
+      for (const [key, entry] of sidebar.sidebars) {
+        if (typeof key === "string" && entry && typeof entry === "object" && Object.hasOwn(entry, "extensionId") && typeof entry.extensionId === "string") found.push({ key, entry });
+      }
+      return found;
+    }
+
+    // The refusal says nothing of the entries, so a request cannot probe which add-ons have a panel or what they call it.
+    const NO_ADDON_PANEL = "No sidebar panel of that add-on in this window";
+
+    async function toggle_addon_panel({ addon }) {
+      const { win, sidebar, problem } = panel_window();
+      if (problem) return refuse(problem);
+      if (typeof sidebar.sidebars[Symbol.iterator] !== "function") return refuse(NOT_SUPPORTED);
+      const found = addon_entries(sidebar).find((each) => each.entry.extensionId === addon);
+      if (!found || found.entry.visible === false) return refuse(NO_ADDON_PANEL);
+      return show_or_close(win, sidebar, found.key);
+    }
+
+    // At most this many add-ons, each with a title cut to this many characters and no control characters. The extension checks again.
+    const MAX_ADDON_PANELS = 32;
+    // MAX_ADDON_ID_CHARS of src/shared/browser_module_protocol.ts. The extension checks each id against the full pattern.
+    const MAX_ADDON_ID_CHARS = 128;
+    const MAX_ADDON_PANEL_TITLE_CHARS = 48;
+
+    // The add-ons that have a panel in the focused window, as JSON text [{id, title}]. The title is the add-on's own text.
+    async function list_addon_panels() {
+      const { sidebar, problem } = panel_window();
+      if (problem) return refuse(problem);
+      if (typeof sidebar.sidebars[Symbol.iterator] !== "function") return refuse(NOT_SUPPORTED);
+      const rows = [];
+      for (const { entry } of addon_entries(sidebar)) {
+        if (rows.length >= MAX_ADDON_PANELS) break;
+        if (entry.visible === false || entry.extensionId.length > MAX_ADDON_ID_CHARS) continue;
+        const title = typeof entry.title === "string" ? entry.title : "";
+        rows.push({ id: entry.extensionId, title: [...title.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim()].slice(0, MAX_ADDON_PANEL_TITLE_CHARS).join("") });
+      }
+      return { ok: true, value: JSON.stringify(rows) };
     }
 
     async function close_panel() {
@@ -979,6 +1025,8 @@
     core.register_kind("pane.move", move);
     core.register_kind("sidebar_panel.toggle", toggle_panel);
     core.register_kind("sidebar_panel.close", close_panel);
+    core.register_kind("sidebar_panel.toggle_addon", toggle_addon_panel);
+    core.register_kind("sidebar_panel.list", list_addon_panels);
     if (has_function(core, "on_shut_down")) core.on_shut_down(drop_requests);
     core.register_kind("pane.focus_region", focus_region);
     if (has_function(core, "define_window_op")) core.define_window_op("pane.focus_toward", window_key_toward);
