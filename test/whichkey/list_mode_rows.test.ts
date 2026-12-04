@@ -20,7 +20,7 @@ function rows_for(keymap: Record<string, unknown> = {}) {
 test("the kind's own keys come first, then a divider, then the shared keys", () => {
   const rows = rows_for();
   const divider = rows.findIndex((row) => row.divider);
-  assert.deepEqual(rows.slice(0, divider).map((row) => row.keys), ["c", "d", "m", "p", "r", "R", "u", "U", "x", "X", "b", "y", "g", "W", "w"]);
+  assert.deepEqual(rows.slice(0, divider).map((row) => row.keys), ["c", "d", "m", "M", "p", "r", "R", "u", "U", "x", "X", "b", "y", "g", "W", "w"]);
   assert.ok(rows.slice(0, divider).filter((row) => !row.more).every((row) => row.command !== ""), "every verb row, the prompt verbs too, carries its label");
   assert.ok(divider > 0 && rows.slice(divider + 1).length > 0);
   assert.equal(rows.filter((row) => row.divider).length, 1);

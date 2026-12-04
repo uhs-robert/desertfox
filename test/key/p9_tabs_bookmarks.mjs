@@ -157,7 +157,7 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
     }
   });
 
-  await run_case("tab list: v with j marks a range, Space extends it, Escape ends it and keeps the marks, and x closes them", async () => {
+  await run_case("tab list: v with j marks a range, Space extends it, v ends it and keeps the marks, Escape clears them, and x closes them", async () => {
     const ids = await create_tabs(["p9r_one", "p9r_two", "p9r_three", "p9r_four"]);
     const open_count = () => background(`browser.tabs.query({}).then((tabs) => tabs.filter((tab) => ${JSON.stringify(ids)}.includes(tab.id)).length)`);
     try {
@@ -171,10 +171,17 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
       await wait_cmdline((line) => line.selected_tabs === 2, "the first j to extend the range");
       await press_keys("j");
       await wait_cmdline((line) => line.selected_tabs === 3, "the range to mark three rows");
+      await press_keys("v");
+      await wait_cmdline((line) => line.open && line.prompt === "tab: " && line.selected_tabs === 3 && !line.note.includes("range") && line.note.startsWith("list: tab"), "v to end the range and keep the marks");
       await press_keys("-k", "Escape");
-      await wait_cmdline((line) => line.open && line.prompt === "tab: " && line.selected_tabs === 3 && !line.note.includes("range") && line.note.startsWith("list: tab"), "Escape to end the range and keep the marks");
+      await wait_cmdline((line) => line.open && line.prompt === "tab: " && line.selected_tabs === 0, "Escape to clear the marks");
+      await press_keys("v");
+      await press_keys("j");
+      await wait_cmdline((line) => line.selected_tabs === 2, "a new range to mark two rows");
+      await press_keys("v");
+      await wait_cmdline((line) => !line.note.includes("range") && line.selected_tabs === 2, "v to end the range");
       await press_keys("x");
-      await poll_until("x to close the three marked tabs", async () => (await open_count()) === 1);
+      await poll_until("x to close the two marked tabs", async () => (await open_count()) === 2);
     } finally {
       for (const id of ids) await background(`browser.tabs.remove(${id}).catch(() => {})`);
       await close_list_line().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
