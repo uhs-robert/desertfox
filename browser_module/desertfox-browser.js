@@ -27,15 +27,14 @@
 //                              `holds_keys_of`, a tab's <browser>: no normal key row runs in that tab until the mode ends, whatever mode the state shows.
 //   leave_mode(win, owner)     In the sandbox: `owner`'s mode of `win` ended. A call by another owner does nothing.
 //   mode_owner(win)            In the sandbox: the owner whose mode holds `win`, or undefined.
-//   on_hello(fn)               In the sandbox: run `fn` each time the module says a new hello to a DesertFox (not a rewrite for a flag), before that DesertFox can push anything, so a feature drops what an earlier DesertFox pushed.
+//   on_hello(fn)               In the sandbox: run `fn` each time the module says a new hello to a DesertFox (not a rewrite for a part that goes on or off), before that DesertFox can push anything, so a feature drops what an earlier DesertFox pushed.
 //   watch_session(keys, fn)    In the sandbox: fn(key, value) on each change of one of `keys` in DesertFox's storage.session, through the core's one storage listener. Any number of features may watch the same key. `value` is undefined once the key is removed.
 //   copy_text(text, win)       Copies text to the clipboard through the clipboard helper. A private window's copy is marked sensitive, which Firefox treats as private data.
 //   private_load_context(win)  The window's nsILoadContext when the window is private, else null. `Transferable.init` takes it, so a clipboard copy from a private window is marked private. `win` is a chrome window or a page's window.
 //   define_window_op(op, run)  In the sandbox: run a window key of `op` (WINDOW_KEY_OPS below), in a browser window or a DevTools window. run(win, direction) gives { ok } or { ok: false, notice }, at once, with a checked direction. The first one per op stays. While no feature defines the op of a row, its chord keeps what Firefox does with it.
 //   on_window_key(fn)          In the sandbox: fn(win) runs when the core takes a window key in `win`, before it acts. The feature drops what it holds half typed there, and returns true to keep the window's keys: the chord is then spent and moves nothing.
 //   log_once(text)             One line in the browser console per distinct text.
-//   set_hello_flag(name, on)   Anywhere: say in the hello that a feature runs, for a name on HELLO_FLAGS or HELLO_FEATURE_BITS below. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean.
-//   set_hello_limit(name, value)  Anywhere: state in the hello how much of a table the calling file reads, for a name on HELLO_LIMITS below and a whole number. Returns false for another name or value.
+//   set_hello_flag(part, on)   Anywhere: say whether a part on MODULE_PARTS below runs. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean, and never throws. The name stays: a window opened between an update and the restart calls the old core from the new status bar and which-key files.
 //   watch_commands(fn)         In the sandbox: fn(id, args, context) runs before each command a key ran, with the args checked, and a throw is logged. A feature that has to act first (the jump list notes the place a jump leaves) uses it.
 //   take_keys(taker)           In the sandbox: the one feature that matches keys itself (desertfox-commands.js). taker = { key(context), field_key(context)?, reset(win?), pending(win), take_held(win, end)?, ignores(browser)?, passes_next(browser)?, holds_line(win)?, replays(win)?, walk(context, options)? }. walk backs key_walk below. passes_next says the tab's next key goes to the page, and holds_line that the window's keys wait for a command line: a window key leaves both alone. replays says a macro replay holds the selected tab's keys, and then a window key is spent. ignores says the tab passes every key to the page, so a taker with no field_key leaves Escape alone there.
 //                              key gets every key the module may take on a page, after the guards, while no text field has the focus: context = { window, browser, tab, event, tree, row_runs, in_field, insert_keys }, `tree` the state's raw tree or undefined,
@@ -183,8 +182,6 @@
     const MAX_KEY_ROWS = 32;
     // The range table (`tab_range_keys`) holds more: every action key and a row per container key. The extension sends this many from module level 3 on.
     const MAX_TAB_RANGE_ROWS = 64;
-    // The most rows desertfox-visual.js reads per caret mode table, said in the hello as `k` while that file runs. test/browser_module/visual.test.ts keeps it equal to MAX_CARET_KEY_ROWS there.
-    const CARET_KEY_ROWS = 64;
     const MAX_SIDEBAR_KEY_TOKENS = 2;
     const MAX_NORMAL_ONCE_KEYS = 4;
     const MAX_FOCUS_KEYS = 64;
@@ -233,8 +230,6 @@
     const TAB_RANGE_KEY_KINDS = ["move", "act", "end"];
     const WINDOW_KEY_OPS = ["pane.focus_toward"];
     const MAX_WINDOW_KEYS = 16;
-    // The pane level the hello says as `p` while a feature runs the window keys: 2 takes them in a DevTools window too and moves between the panes inside DevTools.
-    const PANE_LEVEL = 2;
     const KEYMAP_MODE_OPS = { popup: ["down", "up", "left", "right", "first", "last", "activate", "close", "which_key"], devtools: ["down", "up", "collapse", "expand", "first", "last", "hints", "visual", "search_focus", "search_next", "search_prev", "tool_next", "tool_prev", "tab_next", "tab_prev", "cmdline", "which_key"] };
     const EXTENSION_TO_MODULE_KINDS = {
       page_push: { args: { tab_id: "int", document_id: "optional_int", message: "text", surface: "optional_int" }, reply: true, max_bytes: 65536, max_age_ms: 10000 },
@@ -539,43 +534,22 @@
     const deserialized = (holder) => (typeof holder?.deserialize === "function" ? holder.deserialize(sandbox, true) : holder);
     const write_session = (extension, key, value) => extensionStorageSession.set(extension, { [key]: ExtensionStorage.serialize(key, key, value) });
 
-    // The flags a feature may set in the hello. Only a true flag is written: validate_module_hello reads each flag only when it is true.
-    const HELLO_FLAGS = ["bar", "bar_message", "devtools_hints", "devtools_visual", "devtools_search", "devtools_tools", "page_hints", "firefox_pages", "pane_moves", "which_key_root", "mode_keys"];
-    // A newer feature goes out as its bit in the hello's `b`, in hex (HELLO_FEATURE_BITS in the protocol), so the hello stays small. A feature with a frozen code in HELLO_FEATURES also goes out as that code in `f`, because an extension from before `b` reads only `f`.
-    const HELLO_FEATURE_BITS = { hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7, caret_keys: 8, hint_frames: 9, visual_hints: 10, cmdline_hints: 11, hint_media: 12, hint_inspect: 13, which_key_256: 14, hint_grab: 15, pane_focus_down: 16, hint_media_mode: 17, strip_find: 18, item_mode: 19, strip_marks: 20, hint_grab_move: 21, media_which_key: 22, media_info: 23, item_keys_2: 24, popup_keymap: 25, item_ranges: 26, macro_replay: 27, macro_replay_stop: 28, macro_mode_keys: 29, hint_reload: 30, strip_tab_keys: 31 };
-    // The extension drops a longer `b` whole.
-    const MAX_HELLO_FEATURE_BIT_DIGITS = 8;
-    const HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
-    const hello_flags = new Set();
-    // Each part that says a flag, with the last flag its start sets. The hello's `off` lists a part while that flag is not set, so a missing file, a start that returned early and a start that failed read the same.
-    // The parts are the keys of MODULE_FEATURES in src/shared/browser_module_levels.ts, which test/browser_module/core.test.ts keeps equal.
-    const MODULE_PARTS = { "chrome-hints": "visual_hints", commands: "macro_replay_stop", devtools: "devtools_cmdline", "firefox-pages": "firefox_pages", grab: "hint_grab_move", item: "item_ranges", media: "media_info", panes: "pane_focus_down", "popup-walk": "popup_keymap", sidebar: "strip_find", statusbar: "bar_message", visual: "caret_keys", whichkey: "which_key_256" };
-    // The numbers a feature may state in the hello (`m` and `r` of ModuleHello). The file that reads by a limit states it, so a core newer than that file promises nothing.
-    const HELLO_LIMITS = ["m", "r"];
-    const MAX_HELLO_LIMIT = 4096;
-    const hello_limits = new Map();
+    // The parts the hello's `off` can name. A part is off until it calls set_hello_flag with its name. A missing file, a start that returned early and a start that failed all read as off.
+    // They are the keys of MODULE_FEATURES in src/shared/browser_module_levels.ts, which test/browser_module/core.test.ts keeps equal.
+    const MODULE_PARTS = ["chrome-hints", "commands", "devtools", "firefox-pages", "grab", "item", "media", "panes", "popup-walk", "sidebar", "statusbar", "visual", "whichkey"];
+    const parts_on = new Set();
     // The features that run a window key, by op, and those that hear of one.
     const window_ops = new Map();
     const window_key_listeners = [];
 
-    // Bit n sets bit n & 3 of hex digit n >> 2, counted from the right.
-    function bits_hex(indices) {
-      const digits = [];
-      for (const index of indices) digits[index >> 2] = (digits[index >> 2] ?? 0) | (1 << (index & 3));
-      return Array.from(digits, (digit) => (digit ?? 0).toString(16)).reverse().join("");
-    }
-
-    // The hello goes once to each extension object, only while the module is on, and again when a flag changes. The extension reads it as foreign input.
+    // The hello goes once to each extension object, only while the module is on, and again when a part goes on or off. The extension reads it as foreign input.
     function say_hello(extension, again = false) {
       if (!active || !extension || (hello_for.has(extension) && !again) || !enabled_by_pref()) return;
       hello_for.add(extension);
-      const flags = Object.fromEntries([...hello_flags].filter((name) => HELLO_FLAGS.includes(name)).map((name) => [name, true]));
-      const features = [...hello_flags].filter((name) => Object.hasOwn(HELLO_FEATURE_BITS, name));
-      const codes = features.filter((name) => Object.hasOwn(HELLO_FEATURES, name)).map((name) => HELLO_FEATURES[name]);
-      const off = Object.keys(MODULE_PARTS).filter((part) => !hello_flags.has(MODULE_PARTS[part]));
-      // A rewrite for a flag is no new hello: the extension sends the DevTools table once per matched hello, so a feature must keep what it has.
+      const off = MODULE_PARTS.filter((part) => !parts_on.has(part));
+      // A rewrite for a part is no new hello: the extension sends the DevTools table once per matched hello, so a feature must keep what it has.
       if (!again) for (const fn of hello_listeners) fn();
-      write_session(extension, HELLO_STORAGE_KEY, { v: PROTOCOL_VERSION, module_version: MODULE_VERSION, level: MODULE_LEVEL, ...(off.length > 0 && { off }), ...flags, ...(codes.length > 0 && { f: codes.join(" ") }), ...(features.length > 0 && { b: bits_hex(features.map((name) => HELLO_FEATURE_BITS[name])) }), ...(hello_flags.has("caret_keys") && { k: CARET_KEY_ROWS }), ...Object.fromEntries(hello_limits), ...(window_ops.size > 0 && { p: PANE_LEVEL }) });
+      write_session(extension, HELLO_STORAGE_KEY, { v: PROTOCOL_VERSION, module_version: MODULE_VERSION, level: MODULE_LEVEL, ...(off.length > 0 && { off }) });
     }
 
     function take_back_hello() {
@@ -1764,33 +1738,19 @@
       define_window_op(op, run) {
         if (!WINDOW_KEY_OPS.includes(op) || window_ops.has(op) || typeof run !== "function") return log_once(`a window key op ${op} was refused`);
         window_ops.set(op, run);
-        const extension = desertfox();
-        if (extension && hello_for.has(extension)) say_hello(extension, true);
       },
       on_window_key(fn) {
         if (typeof fn === "function") window_key_listeners.push(fn);
       },
       log_once,
-      set_hello_flag(name, on) {
-        const is_feature = Object.hasOwn(HELLO_FEATURE_BITS, name) && HELLO_FEATURE_BITS[name] < MAX_HELLO_FEATURE_BIT_DIGITS * 4;
-        if ((!HELLO_FLAGS.includes(name) && !is_feature) || typeof on !== "boolean") {
-          log_once(`refused the hello flag ${String(name)}`);
+      set_hello_flag(part, on) {
+        if (!MODULE_PARTS.includes(part) || typeof on !== "boolean") {
+          log_once(`refused the hello part ${String(part)}`);
           return false;
         }
-        if (hello_flags.has(name) === on) return true;
-        if (on) hello_flags.add(name);
-        else hello_flags.delete(name);
-        const extension = desertfox();
-        if (extension && hello_for.has(extension)) say_hello(extension, true);
-        return true;
-      },
-      set_hello_limit(name, value) {
-        if (!HELLO_LIMITS.includes(name) || !Number.isInteger(value) || value < 1 || value > MAX_HELLO_LIMIT) {
-          log_once(`refused the hello limit ${String(name)}`);
-          return false;
-        }
-        if (hello_limits.get(name) === value) return true;
-        hello_limits.set(name, value);
+        if (parts_on.has(part) === on) return true;
+        if (on) parts_on.add(part);
+        else parts_on.delete(part);
         const extension = desertfox();
         if (extension && hello_for.has(extension)) say_hello(extension, true);
         return true;

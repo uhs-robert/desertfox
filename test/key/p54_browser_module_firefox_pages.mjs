@@ -47,7 +47,8 @@ export async function run_cases(context) {
   await setup("turn the module on and take the native host away", async () => {
     await steps.turn_on_module();
     expect((await steps.module_status()).features.includes("desertfox-firefox-pages.js"), `the Firefox pages feature is not loaded: ${JSON.stringify(await steps.module_status())}`);
-    expect((await steps.session_value("desertfox_browser_module_hello"))?.firefox_pages === true, "the hello does not say firefox_pages");
+    const hello = await steps.session_value("desertfox_browser_module_hello");
+    expect(hello?.v !== undefined && !(hello.off ?? []).includes("firefox-pages"), `the hello lists firefox-pages as off: ${JSON.stringify(hello)}`);
     on_teardown(() => set_optional_permissions("grant", ["nativeMessaging"]));
     await set_optional_permissions("remove", ["nativeMessaging"]);
     await in_background(`navigator.clipboard.writeText("before")`);

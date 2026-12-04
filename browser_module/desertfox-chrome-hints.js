@@ -3008,19 +3008,7 @@
     core.register_kind("page_hints.collect", page_collect);
     core.register_kind("page_hints.start_line", start_line);
     core.share_page_hints({ handles: (browser) => page_document(browser) !== undefined || content_kind(browser) !== undefined, start: start_page, start_sidebar, start_sidebar_page, sidebar_page_keys, match_binding, start_print, start_print_page, start_urlbar, start_urlbar_page, start_place, in_place: (win) => free_place(win) !== undefined, claim_places, press, open_link, grants, press_content, open_content_link });
-    core.set_hello_flag("page_hints", true);
-    core.set_hello_flag("cmdline_hints", true);
-    core.set_hello_flag("hint_mode_keys", true);
-    core.set_hello_flag("hint_links", true);
-    core.set_hello_flag("hint_filters", true);
-    core.set_hello_flag("hint_states", true);
-    core.set_hello_flag("hint_texts", true);
-    core.set_hello_flag("hint_frames", true);
-    core.set_hello_flag("hint_inspect", true);
-    core.set_hello_flag("hint_media", true);
-    core.set_hello_flag("rapid_toggle", true);
-    core.set_hello_flag("hint_reload", true);
-    core.set_hello_flag("visual_hints", true);
+    core.set_hello_flag("chrome-hints", true);
     // The DevTools hints draw with these, so their label checks, layer, texts, text mode drawing and letter grace stay one code.
     core.share_hint_drawing({ MAX_TARGETS, label_rules, theme_text, make_layer, label_node, whole_draw, drawn_target, box_moved, text_of, clean_text, status_nodes, rotate_labels, start_grace, grace_takes, window_box, first_read, targets_by_id, send_targets, note_reload_key, drop_reading, reload_session, draw_swaps, show_read });
   }

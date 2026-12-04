@@ -41,12 +41,11 @@ function start(win, core, undo) {
   const MAX_WHICH_KEY_PANELS = 256;
   const MAX_WHICH_KEY_MODE_PANELS = 16;
   const WHICH_KEY_MODE_SOURCES = ["sidebar", "range", "devtools", "surface", "addon_popup"];
-  // Keymap mode panels are read by any mode name, so a mode added later draws with no change here. The cap, said in the hello as `m`, and the name rule bound what a state can make this file hold.
+  // Keymap mode panels are read by any mode name, so a mode added later draws with no change here. The cap, which the extension knows from the part `whichkey` in the hello, and the name rule bound what a state can make this file hold.
   const MAX_KEYMAP_MODES = 16;
   const DEVTOOLS_ROWS_LIST = "devtools_rows";
   const KEYMAP_MODE_NAME = /^[a-z][a-z_]{0,23}$/;
   const MAX_WHICH_KEY_ROWS = 80;
-  // Said in the hello as `r`.
   const MAX_WHICH_KEY_ROOT_ROWS = 96;
   const MAX_WHICH_KEY_TITLE_PARTS = 8;
   const MAX_WHICH_KEY_LABEL_CHARS = 60;
@@ -442,9 +441,6 @@ function start(win, core, undo) {
       }
     }
   }, { once: true });
-  // Last, after anything that can throw: said only once the whole feature runs, so an extension that sees the flag may send the leaf. Left on by a closing window, as the other windows still show it.
-  core.set_hello_limit?.("m", MAX_KEYMAP_MODES);
-  core.set_hello_limit?.("r", MAX_WHICH_KEY_ROOT_ROWS);
-  core.set_hello_flag("which_key_root", true);
-  core.set_hello_flag("which_key_256", true);
+  // Last, after anything that can throw: said only once the whole feature runs, so an extension that sees the part may send the leaf. Left on by a closing window, as the other windows still show it.
+  core.set_hello_flag("whichkey", true);
 }

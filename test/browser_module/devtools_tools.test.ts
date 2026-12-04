@@ -39,10 +39,10 @@ function started({ table = TABLE as unknown, written = STATE as unknown, with_wa
 const NEXT = "C-] BracketRight 221";
 const PREV = "C-[ BracketLeft 219";
 
-test("the hello says devtools_tools, so the extension may push the tool and tab rows", async () => {
+test("the hello says devtools_tools: the devtools part runs, so the extension may push the tool and tab rows", async () => {
   const { firefox } = started();
   await settle();
-  assert.equal((firefox.hello() as { devtools_tools?: boolean }).devtools_tools, true);
+  assert.equal(((firefox.hello() as { off?: string[] }).off ?? []).includes("devtools"), false);
 });
 
 test("gt sends Ctrl+] and gT sends Ctrl+[ once to the focused element, and each key of the pair stops there", async () => {

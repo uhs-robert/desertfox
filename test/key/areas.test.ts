@@ -206,7 +206,7 @@ test("a file that a piece imports, through any depth, selects that piece", () =>
   for (const name of every_piece) {
     for (const path of imports_of(`test/key/${name}.mjs`)) assert.ok(selected_by(path).includes(name), `${path} misses ${name}, which imports it`);
   }
-  assert.ok(imports_of("test/key/p55_page_hints.mjs").has("src/shared/config/storage_keys.ts"));
+  assert.ok(imports_of("test/key/p55_page_hints.mjs").has("test/key/rdp.mjs"), "an import two steps down counts");
 });
 
 test("a file that the run or the build imports selects every piece", () => {

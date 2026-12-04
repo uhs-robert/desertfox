@@ -1223,8 +1223,7 @@
         Services.prefs.removeObserver(ENABLED_PREF, on_pref);
         Services.prefs.removeObserver(CARET_PREF, on_caret_pref);
       });
-      core2.set_hello_flag("visual_mode", true);
-      core2.set_hello_flag("caret_keys", true);
+      core2.set_hello_flag("visual", true);
     }
   })(globalThis);
 })();

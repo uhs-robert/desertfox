@@ -1,5 +1,5 @@
 // DesertFox browser module, the status bar. It draws one bar under the page area of each browser window: the mode, the half-typed keys, the macro register, the container, the scroll place and the tab place. See docs/design/browser_module.md.
-// It runs in the window itself and never adopts into the core's sandbox, so a fault here cannot reach the key path. It reads the extension's state (src/shared/browser_module_protocol.ts) as foreign input, and the core for "is the module on", the hello flags it sets and the keys the module holds half typed.
+// It runs in the window itself and never adopts into the core's sandbox, so a fault here cannot reach the key path. It reads the extension's state (src/shared/browser_module_protocol.ts) as foreign input, and the core for "is the module on", the part it says in the hello and the keys the module holds half typed.
 // It builds DOM with createElement and textContent. No text of the state reaches markup or a style rule except as a checked color.
 
 (function desertfox_browser_module_statusbar(scope) {
@@ -912,17 +912,15 @@
     resizes.observe(bar);
     undo.push(() => resizes.disconnect());
 
-    // ---- The hello: the bar says it is built, so DesertFox hides its corner badge. The core writes the hello and the bar only sets its flags.
+    // ---- The hello: the bar says it is built, so DesertFox hides its corner badge. The core writes the hello and the bar only says whether its part runs.
 
-    // The flags are process-wide and the bar is per window, so they stay on while any live window has a bar. Each window marks itself and the count is read from the windows themselves. A set shared through the core would live in the first window's realm and die with it.
+    // The part is process-wide and the bar is per window, so it stays on while any live window has a bar. Each window marks itself and the count is read from the windows themselves. A set shared through the core would live in the first window's realm and die with it.
     function sync_hello_flags() {
       if (!core_on()) return;
       win.desertfox_statusbar_built = !closed;
       const built = [...Services.wm.getEnumerator("navigator:browser")].some((each) => !each.closed && each.desertfox_statusbar_built === true);
       const on = built && pref_on(BAR_PREF, true) && !broken();
-      // `bar_message` tells the extension this bar draws a tab's `toast`.
-      core().set_hello_flag("bar", on);
-      core().set_hello_flag("bar_message", on);
+      core().set_hello_flag("statusbar", on);
     }
 
     function on_storage(changes) {

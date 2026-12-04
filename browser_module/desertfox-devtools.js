@@ -306,6 +306,8 @@
       // With a tab browser the group starts a one-shot walk inside it. Without one, or with no walk to be had, it keeps the prefix hold.
       return pane_keys.groups(win).includes(token) && actions.size > 0 && (once_walk.start(win, target, token) || pane_keys.start(win, target, token));
     });
+    // Said last, so the extension sends the DevTools rows only to a module whose every DevTools step started.
+    core.set_hello_flag("devtools", true);
   }
 
   // ---- The keys of the state's `devtools` rows.
@@ -666,9 +668,6 @@
       return !!browser_window?.gBrowser && core.may_act(browser_window) && core.run_command(action, {}, { window: browser_window });
     }
 
-    // Said last, so the extension sends these rows only to a module that runs them.
-    core.set_hello_flag("devtools_tools", true);
-
     return { ACTIONS, runs, run };
   }
 
@@ -723,8 +722,6 @@
       return sent.ok;
     }
 
-    // Said last, so the extension sends the row only to a module that runs it.
-    core.set_hello_flag("devtools_cmdline", true);
     return { ACTIONS, start };
   }
 
@@ -847,8 +844,6 @@
       forget();
       Services.prefs.removeObserver(ENABLED_PREF, on_pref);
     });
-    // Said last, so the extension sends the search rows only to a module that runs them.
-    core.set_hello_flag("devtools_search", true);
 
     return { ACTIONS, run, answer_escape, forget };
   }
@@ -1267,8 +1262,6 @@
     core.register_kind("devtools_hints.pick", pick);
     core.register_kind("devtools_hints.clear", clear);
     core.register_kind("devtools_hints.reload", reload);
-    // Said last, so the extension sends the hint key only to a module that can answer it.
-    core.set_hello_flag("devtools_hints", true);
 
     return { ask, answer_key, end };
   }
@@ -1518,8 +1511,6 @@
       end(false);
       Services.prefs.removeObserver(ENABLED_PREF, on_pref);
     });
-    // Said last, so the extension sends the `v` row only to a module that runs the mode.
-    core.set_hello_flag("devtools_visual", true);
 
     return { start, answer_key, end: () => end(false), forget };
   }

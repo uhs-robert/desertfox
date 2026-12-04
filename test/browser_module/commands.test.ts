@@ -4,7 +4,7 @@ import vm from "node:vm";
 import "../../src/background/command_modules.ts";
 import { compile_config } from "../../src/background/compile.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
-import { BROWSER_MODULE_PROTOCOL_VERSION, MODULE_COMMAND_ARGS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, has_hello_feature, MODULE_COMMAND_ARGS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
 import type { ScopeTree } from "../../src/shared/browser_module_protocol.ts";
 import { locked_page_command_ids, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -609,25 +609,26 @@ test("address_bar.open refuses with no focused window, a private window DesertFo
   }
 });
 
-test("set_hello_flag puts bar in the hello, takes it out again, and refuses other names and values", () => {
+test("set_hello_flag takes a part out of the hello's off list, puts it back, and refuses other names and values", () => {
   const { firefox, core } = started();
-  assert.equal(core.set_hello_flag("bar", true), true);
-  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", level: MODULE_LEVEL, off: off_but("devtools", "commands"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, mode_keys: true, bar: true, f: "c", b: "38000008" });
+  const hello = (...on: string[]) => ({ v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", level: MODULE_LEVEL, off: off_but("devtools", "commands", ...on) });
+  assert.equal(core.set_hello_flag("statusbar", true), true);
+  assert.deepEqual(plain(firefox.hello()), hello("statusbar"));
   const checked = validate_module_hello(firefox.hello());
-  assert.ok(checked.ok && checked.value.bar === true);
-  for (const [name, on] of [["keys", true], ["bar", "yes"], ["bar", 1]] as const) assert.equal(core.set_hello_flag(name, on), false, `${name} ${on}`);
-  assert.equal(firefox.errors.filter((line) => line.includes("refused the hello flag")).length, 2);
-  core.set_hello_flag("bar", false);
-  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", level: MODULE_LEVEL, off: off_but("devtools", "commands"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, mode_keys: true, f: "c", b: "38000008" });
+  assert.ok(checked.ok && has_hello_feature(checked.value, "bar"));
+  for (const [name, on] of [["keys", true], ["bar", true], ["statusbar", "yes"], ["statusbar", 1]] as const) assert.equal(core.set_hello_flag(name, on), false, `${name} ${on}`);
+  assert.equal(firefox.errors.filter((line) => line.includes("refused the hello part")).length, 3);
+  core.set_hello_flag("statusbar", false);
+  assert.deepEqual(plain(firefox.hello()), hello());
 });
 
-test("a flag set while the pref is off goes in the hello when it comes on", () => {
+test("a part set while the pref is off goes in the hello when it comes on", () => {
   const { firefox, core } = started();
   firefox.set_pref(false);
-  core.set_hello_flag("bar", true);
+  core.set_hello_flag("statusbar", true);
   assert.equal(firefox.hello(), undefined);
   firefox.set_pref(true);
-  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", level: MODULE_LEVEL, off: off_but("devtools", "commands"), devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, mode_keys: true, bar: true, f: "c", b: "38000008" });
+  assert.deepEqual(plain(firefox.hello()), { v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", level: MODULE_LEVEL, off: off_but("devtools", "commands", "statusbar") });
 });
 
 // A page in this process (about:preferences) whose search box holds the focus, and the key target that reaches it.
@@ -1107,10 +1108,10 @@ test("insert, ignore and pass-next exclude each other, and insert ends a pass-ne
   assert.equal(mode_of(first.browser), null);
 });
 
-test("the commands feature says mode_keys in the hello, and the hello still validates", () => {
+test("the commands part says it runs in the hello, so the hello says mode_keys", () => {
   const { firefox } = started();
   const checked = validate_module_hello(firefox.hello());
-  assert.ok(checked.ok && checked.value.mode_keys === true);
+  assert.ok(checked.ok && has_hello_feature(checked.value, "mode_keys"));
 });
 
 // The `register.read` requests the module wrote, newest last, as { id, args }.

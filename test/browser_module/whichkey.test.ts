@@ -531,14 +531,14 @@ test("hide_root_list leaves a prefix panel alone", () => {
   assert.equal(shown()?.title, "+DesertFox");
 });
 
-test("a start that fails after the list is wired leaves the hello without which_key_root", () => {
+test("a start that fails after the list is wired leaves the whichkey part off, so the hello says no which_key_root", () => {
   const { firefox } = started({ fail_progress: true });
-  assert.notEqual((firefox.hello() as { which_key_root?: boolean } | undefined)?.which_key_root, true);
+  assert.equal(protocol.has_hello_feature(firefox.hello() as protocol.ModuleHello, "which_key_root"), false);
 });
 
 test("the module says which_key_root in its hello, so the extension sends the leaf only to a module that shows the list", () => {
   const { firefox } = started();
-  assert.equal((firefox.hello() as { which_key_root?: boolean } | undefined)?.which_key_root, true);
+  assert.ok(protocol.has_hello_feature(firefox.hello() as protocol.ModuleHello, "which_key_root"));
 });
 
 test("the module says which_key_256 in its hello, so the extension sends it more than 64 panels", () => {
@@ -906,19 +906,21 @@ test("a keymap mode named devtools keeps its panels and root list apart from the
 const many_rows = (count: number) => ({ title: ["many"], rows: Array.from({ length: count }, (_, index) => ({ keys: `k${index}`, command: `c${index}` })) });
 const show_list = (core: Core, window: { win: { context?: unknown } }, which?: string) => (core.show_root_list as (win: unknown, which?: string) => boolean | undefined)(window_of(window), which);
 
-test("the hello says how many mode names and first-key rows this file reads, and a failed start says neither", () => {
+test("the hello says the whichkey part, so the extension sends as many mode names and first-key rows as this file reads, and a failed start gets the smaller limits", () => {
   const limits = ({ firefox }: ReturnType<typeof started>) => protocol.module_which_key_limits(firefox.hello() as protocol.ModuleHello);
   assert.deepEqual(limits(started()), { modes: protocol.MAX_WHICH_KEY_KEYMAP_MODES, root_rows: protocol.MAX_WHICH_KEY_ROOT_ROWS });
   assert.deepEqual(limits(started({ fail_progress: true })), { modes: protocol.LEGACY_MAX_WHICH_KEY_KEYMAP_MODES, root_rows: protocol.MAX_WHICH_KEY_ROWS });
 });
 
-test("this file on a core with no set_hello_limit still starts and says its flags", () => {
-  const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE), [WHICH_KEY_FILE]: `delete Services.desertfox_browser_module.set_hello_limit;\n${source_of(WHICH_KEY_FILE)}` } });
+// A window opened between an update and the restart runs this file against the old core, which refuses the part name and returns false.
+test("this file on a core whose set_hello_flag refuses the part still starts and shows its panel", () => {
+  const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE), [WHICH_KEY_FILE]: `Services.desertfox_browser_module.set_hello_flag = () => false;\n${source_of(WHICH_KEY_FILE)}` } });
   firefox.start_extension();
-  make_chrome_window(firefox);
-  const hello = firefox.hello() as protocol.ModuleHello;
-  assert.equal(hello.which_key_root, true);
-  assert.deepEqual([hello.m, hello.r], [undefined, undefined]);
+  const { type, shown, window } = make_chrome_window(firefox);
+  firefox.write_state(state());
+  type("g");
+  window.run_timers();
+  assert.equal(shown()?.title, "+Go");
   assert.deepEqual(firefox.errors, []);
 });
 

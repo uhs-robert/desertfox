@@ -189,6 +189,6 @@
       recent_opens = [];
       last_open = new WeakMap();
     });
-    core.set_hello_flag("firefox_pages", true);
+    core.set_hello_flag("firefox-pages", true);
   }
 })(this);

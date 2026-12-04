@@ -1118,8 +1118,6 @@
       for (const [name, listener] of message_listeners.splice(0)) Services.mm.removeMessageListener(name, listener);
       for (const asked of [...awaiting.values()]) asked.settle(void 0);
     });
-    core2.set_hello_flag("item_mode", true);
-    core2.set_hello_flag("item_keys_2", true);
-    core2.set_hello_flag("item_ranges", true);
+    core2.set_hello_flag("item", true);
   }
 })();

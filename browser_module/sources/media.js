@@ -536,9 +536,5 @@ function define(core) {
   });
   core.add_frame_script_text(FRAME_SCRIPT);
   // Said last, so the extension sends the mode's leaves and table only to a module that runs them.
-  if (runs_mode) {
-    core.set_hello_flag("hint_media_mode", true);
-    core.set_hello_flag("media_which_key", true);
-    core.set_hello_flag("media_info", true);
-  }
+  if (runs_mode) core.set_hello_flag("media", true);
 }

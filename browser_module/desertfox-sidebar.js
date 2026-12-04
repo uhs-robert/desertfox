@@ -1640,17 +1640,11 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         });
       // An older core lends nothing, and ee then leaves the focus where Firefox puts it.
       if (typeof core.share_sidebar_lists === "function") core.share_sidebar_lists({ focus: focus_list, drop: drop_list_wait });
-      // Space, J and K in the strip are plain actions of this file, so the flag needs nothing from the core but the flag call.
-      if (typeof core.set_hello_flag === "function") core.set_hello_flag("strip_marks", true);
-      // d's copy, the do-nothing row and the moves that keep a range are plain actions of this file too.
-      if (typeof core.set_hello_flag === "function") core.set_hello_flag("strip_tab_keys", true);
-      if (!find_missing) {
-        core.register_kind("strip_find.search", strip_find_search);
-        // Said last, so the extension sends the n and N rows only to a module that runs them.
-        core.set_hello_flag("strip_find", true);
-      }
+      if (!find_missing) core.register_kind("strip_find.search", strip_find_search);
       Services.ww.registerNotification(window_watcher);
       for (const win of Services.wm.getEnumerator(BROWSER)) attach_when_loaded(win);
+      // Said last, so the extension sends the strip rows only to a module whose start went through. A sidebar without the find stays off, as the n and N rows need it.
+      if (!find_missing) core.set_hello_flag("sidebar", true);
     } catch (error) {
       stop_all();
       throw error;

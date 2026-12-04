@@ -138,10 +138,10 @@ function started({ table = TABLE as unknown, rows = undefined as unknown } = {})
   return { firefox, window, dom, press, push, focus_box_by_key };
 }
 
-test("the hello says devtools_search, so the extension may push the search rows", async () => {
+test("the hello says devtools_search: the devtools part runs, so the extension may push the search rows", async () => {
   const { firefox } = started();
   await settle();
-  assert.equal((firefox.hello() as { devtools_search?: boolean }).devtools_search, true);
+  assert.equal(((firefox.hello() as { off?: string[] }).off ?? []).includes("devtools"), false);
 });
 
 test("/ in the markup view or the rule view focuses the search box, and Escape there keeps the text and presses the line selected before", async () => {

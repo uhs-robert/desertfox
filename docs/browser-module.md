@@ -7,7 +7,7 @@ This page is the user guide: install, uninstall, what it unlocks, its settings a
 ## What you need
 
 - Linux and a Firefox install folder that root can write to. The default is `/usr/lib/firefox`. Set `DESERTFOX_FIREFOX_DIR` to use another folder (see Install).
-- DesertFox 1.0.3, or a beta after 1.0.2.88.
+- DesertFox 1.0.3, or a beta whose settings page shows the level of the module. An older DesertFox leaves most features of the module off.
 - A loader, which is the part that makes Firefox run the module files. If Firefox has none, the install script adds one. See "What the script sets up" below.
 - The Firefox install folder, `defaults/pref` and `chrome.d` must be real folders, owned by root and not writable by group or others. The script refuses any other folder, and the loader that `install.sh` adds runs nothing from a `chrome.d` that anyone else can write. Check that for any other loader.
 

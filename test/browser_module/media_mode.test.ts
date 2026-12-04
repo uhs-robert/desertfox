@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
-import { BROWSER_MODULE_PROTOCOL_VERSION, MAX_MEDIA_KEY_ROWS, MAX_MEDIA_PASS_KEYS, MAX_SEQUENCE_KEYS, MEDIA_APPLY_NOT_MINE, MEDIA_KEY_ACTIONS, media_keys_of, HELLO_FEATURE_BITS } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, MAX_MEDIA_KEY_ROWS, MAX_MEDIA_PASS_KEYS, MAX_SEQUENCE_KEYS, MEDIA_APPLY_NOT_MINE, MEDIA_KEY_ACTIONS, media_keys_of } from "../../src/shared/browser_module_protocol.ts";
 import { create_matcher } from "../../src/shared/keys/index.ts";
 import { COMPILED_KEYMAP_VERSION } from "../../src/shared/prefix_tree.ts";
 import type { CompiledKeymap, TreeBranch } from "../../src/shared/prefix_tree.ts";
@@ -522,10 +522,9 @@ test("a bad number in the info answer drops the answer, and the notice says the 
   }
 });
 
-test("the module says media_info in its hello, next to the mode", () => {
+test("the module says media_info in its hello, next to the mode: the media part runs", () => {
   const w = world();
-  const { b } = w.firefox.hello() as { b: string };
-  assert.ok(BigInt(`0x${b}`) & (1n << BigInt(HELLO_FEATURE_BITS.media_info)));
+  assert.equal(((w.firefox.hello() as { off?: string[] }).off ?? []).includes("media"), false);
 });
 
 test("Escape and a leave row end the mode, and nothing is claimed after", async () => {

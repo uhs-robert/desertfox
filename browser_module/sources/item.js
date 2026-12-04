@@ -938,7 +938,5 @@ function start(core) {
     for (const asked of [...awaiting.values()]) asked.settle(undefined);
   });
   // Said last, so the extension sends `I` only to a module that runs it.
-  core.set_hello_flag("item_mode", true);
-  core.set_hello_flag("item_keys_2", true);
-  core.set_hello_flag("item_ranges", true);
+  core.set_hello_flag("item", true);
 }
