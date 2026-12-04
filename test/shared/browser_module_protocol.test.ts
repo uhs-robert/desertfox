@@ -930,6 +930,14 @@ test("a hello with no level, a level of 0, a fraction or a string says no featur
   assert.equal(has_hello_feature(undefined, "bar"), false);
 });
 
+// A module of PR 2 to 4 still writes the old fields beside its level. This extension drops them and reads the level alone.
+test("a hello with a level and every old flag, bit, code and number says every feature and keeps no old field", () => {
+  const old_fields = { bar: true, bar_message: true, mode_keys: true, pane_moves: true, which_key_root: true, firefox_pages: true, page_hints: true, devtools_hints: true, devtools_visual: true, devtools_search: true, devtools_tools: true, f: "hk v hb c hf hx ht rt", b: "ffffffff", k: 64, m: 16, r: 96, p: 2 };
+  const hello = checked_hello({ ...old_fields, level: MODULE_LEVEL });
+  assert.deepEqual(hello, { v: V, module_version: "1", level: MODULE_LEVEL });
+  assert.deepEqual(every_feature.filter((feature) => !has_hello_feature(hello, feature)), []);
+});
+
 test("a level 1 hello with no off says every feature of minimum 1 and none above", () => {
   const hello = checked_hello({ level: 1 });
   assert.equal(hello.off, undefined);
