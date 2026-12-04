@@ -11,9 +11,11 @@ import type { CompiledKeymap } from "../shared/prefix_tree.ts";
 import type { RouteRequest } from "./router.ts";
 import type { CallResult } from "./browser_module_call.ts";
 import { runs_page_code } from "./browser_module_rpc.ts";
+import { RuntimeRefusal } from "../shared/command.ts";
 import { keep_chain, warn_and_go } from "../shared/swallow.ts";
 import { keymap_while_recording } from "../shared/macro_stop_key.ts";
 import { ACTION_WAIT_MS } from "./tab_visual.ts";
+import type { DropPlan } from "./strip_drop.ts";
 
 export type ModuleRunDeps = {
   read_keymap: () => Promise<CompiledKeymap | undefined>;
@@ -81,6 +83,10 @@ export type TabRangeRunDeps = Pick<ModuleRunDeps, "read_keymap" | "run"> & {
   range_anchor: () => Promise<number | undefined>;
   // Opens the command line for a row that ends in a prompt, and shows the notice when it cannot. The answer comes once the line is open, not once it closes.
   open_line: (tab_id: number, invocation: BoundInvocation) => Promise<void>;
+  // `sidebar.drop` (`strip_drop`): where the selected tabs land for the focused tab the module named, or the note when no tab is selected. Throws for a bad id.
+  plan_drop?: (focus_tab_id: unknown) => Promise<DropPlan & { tab_id: number }>;
+  // Shows a note of the drop as a refusal on that tab.
+  show_note?: (tab_id: number, message: string) => Promise<unknown>;
 };
 
 // What a range key's reply says, as its `value`: the range goes on, or it is over and the module drops its own.
@@ -130,7 +136,8 @@ export function create_tab_range_run(deps: TabRangeRunDeps, wait_ms = ACTION_WAI
   };
   const run_in = (tree: RangeTree) => (args: ModuleArgs): Promise<string> => {
     // The kind row checked that `keys` is text.
-    const keys = (args as { keys: string }).keys.split(" ");
+    const { keys: typed, focus_tab_id } = args as { keys: string; focus_tab_id?: number };
+    const keys = typed.split(" ");
     const arrival = ++arrivals;
     const before = queue;
     const turn = within_wait(async (expired) => {
@@ -141,9 +148,19 @@ export function create_tab_range_run(deps: TabRangeRunDeps, wait_ms = ACTION_WAI
       const anchor = run.kind !== "end" && tree === "tab_visual" ? await deps.range_anchor() : undefined;
       if (run.kind !== "end" && (late_runs > 0 || (tree === "tab_visual" && anchor === undefined))) return RANGE_OFF;
       if (expired() || (tree === "sidebar" && arrival <= newest_under_line)) return RANGE_OFF;
+      let invocations = run.invocations;
+      if (run.drop) {
+        if (!deps.plan_drop || !deps.show_note) throw new RuntimeRefusal("The drop is not set up here");
+        const plan = await deps.plan_drop(focus_tab_id);
+        if (plan.kind === "note") {
+          await deps.show_note(plan.tab_id, plan.text);
+          return RANGE_OFF;
+        }
+        invocations = [{ id: "tab.act", args: { action: "move", to: String(plan.to), side: plan.side } }];
+      }
       // The router pins the first step to the checked anchor, so a tab switch after the check cannot aim the action at another tab or window.
       try {
-        const response = await deps.run({ invocations: run.invocations, mode: "normal", may_prompt: false, ...(anchor !== undefined && { sender_tab_id: anchor }) });
+        const response = await deps.run({ invocations, mode: "normal", may_prompt: false, ...(anchor !== undefined && { sender_tab_id: anchor }) });
         if (!response.ok) throw new Error(response.refusal.message);
         if (run.line && anchor !== undefined && !expired()) await deps.open_line(anchor, run.line);
       } finally {

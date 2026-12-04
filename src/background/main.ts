@@ -82,6 +82,7 @@ import { bundle_loader, has_content_script, reach_bar_toasts, reach_locked_tabs,
 import { addons_setting_on, create_browser_module_rpc, pages_setting_on } from "./browser_module_rpc.ts";
 import { surface_frame_of } from "./surfaces.ts";
 import { create_module_run, create_tab_range_run } from "./browser_module_run.ts";
+import { browser_strip_drop_deps, create_strip_drop } from "./strip_drop.ts";
 import { create_macro_steps, create_module_turns } from "./browser_module_macro_step.ts";
 import { create_module_replay_step } from "./browser_module_macro_replay.ts";
 import { browser_tab_close_handlers } from "./browser_module_close.ts";
@@ -480,6 +481,8 @@ const browser_module = create_browser_module({
       open: (tab_id, text) => cmdline_panel.open(tab_id, text, "normal", false, true),
       refuse: (tab_id, id, message) => router_deps.show_refusal(tab_id, { id, message }),
     }),
+    plan_drop: create_strip_drop({ ...browser_strip_drop_deps, now: Date.now }),
+    show_note: (tab_id, message) => router_deps.show_refusal(tab_id, { id: "sidebar.drop", message }),
   }), ...chrome_hints.handlers, ...create_devtools_cmdline_handlers({ open: (tab_id) => cmdline_panel.open(tab_id, ""), refuse: (tab_id, message) => router_deps.show_refusal(tab_id, { id: "devtools.cmdline", message }) }), ...make_strip_find_handlers((tab_id, message) => router_deps.show_refusal(tab_id, { id: "find.strip", message })) },
   on_reply: (reply) => {
     browser_module_rpc.push_answered(reply);

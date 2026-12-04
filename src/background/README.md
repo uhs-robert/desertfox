@@ -126,6 +126,7 @@ The detail of the long entries moved to the "Background files" section of the `d
 - `browser_module_grab_keys.ts`: the grab mode's key table on a locked page (`grab_keys`): one-key rows from the keymap's `grab` mode.
 - `browser_module_workspaces.ts`: the `workspaces.read` reply: the live workspace rows of the module's which-key panel, read from the asking tab's window, rate capped.
 - `browser_module_positions.ts`: the `page_position` reply: the module's mark and jump keys on a page with no page code, run on the mark and jump stores from the tab's own address, rate capped.
+- `strip_drop.ts`: M in the browser module's vertical tab strip: picks the destination and side of the selected tabs from the focused tab the module names, with a rate gap.
 - `browser_module_run.ts`: the module's `run` requests on locked pages, checked against the stored keymap, and the panel or address bar standing in for the command line.
 - `browser_module_macro_step.ts`: the module's `macro.step` and `macro.mode_step` pushes, which record its keys in a macro from the stored keymap, and the order of runs and steps.
 - `browser_module_macro_modes.ts`: per module mode, the key rows a macro records and the ones it replays on a locked page. A mode joins here with its module feature.
