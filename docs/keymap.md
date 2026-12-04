@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 692 (normal 320, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 18, popup 9, devtools 18, hint 9, cmdline 13, list 21, list_tab 25, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
+bound: 693 (normal 320, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 18, popup 9, devtools 18, hint 9, cmdline 13, list 21, list_tab 26, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -687,6 +687,7 @@ List mode is the command line with its keys on the list rows: Tab starts it on t
 | `ba` | `tab.act --bookmark` | Bookmark the tabs |
 | `bA` | `tab.act --bookmark` (prompts) | Bookmark the tabs, pick the folder |
 | `bd` | `tab.act --unbookmark` | Remove the bookmarks of the tabs |
+| `M` | `tab.act --move` (prompts) | Move the marked tabs beside this one |
 | `c` | `tab.act --reopen --force` (prompts) | Reopen the tabs in a container |
 
 Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_tab mode.

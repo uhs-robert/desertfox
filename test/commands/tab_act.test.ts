@@ -41,6 +41,7 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
     duplicate: async (id, index) => void log.push(`duplicate ${id} at ${index}`),
     set_muted: async (ids, muted) => void log.push(`mute ${ids.join(",")} ${muted}`),
     set_pinned: async (ids, pinned) => void log.push(`pin ${ids.join(",")} ${pinned}`),
+    move: async (ids, index) => void log.push(`move ${ids.join(",")} to ${index}`),
     remove: async (ids) => void log.push(`remove ${ids.join(",")}`),
     open_tab: async ({ url, index, pinned, cookie_store_id, active = true }) => {
       if (refused_urls.has(url)) throw new Error("Illegal URL");

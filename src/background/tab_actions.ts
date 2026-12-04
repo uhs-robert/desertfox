@@ -7,8 +7,8 @@ import { ignore_refusal, refused_as } from "../shared/swallow.ts";
 export type TabActionDeps = {
   set_muted: (tab_ids: number[], muted: boolean) => Promise<void>;
   set_pinned: (tab_ids: number[], pinned: boolean) => Promise<void>;
-  // The tabs keep their given order and end side by side, the first at `index`.
-  move: (tab_ids: number[], index: number) => Promise<void>;
+  // The tabs keep their given order and end side by side, the first at `index`. With `window_id` they go to that window, else they stay in their own.
+  move: (tab_ids: number[], index: number, window_id?: number) => Promise<void>;
   // `active` is true when left out. Answers the id of the new tab.
   open_tab: (open: { window_id: number; url: string; index: number; pinned: boolean; cookie_store_id: string; active?: boolean }) => Promise<number>;
   // Puts one tab into an existing group.
@@ -54,8 +54,16 @@ export async function close_tabs(deps: Pick<TabActionDeps, "remove">, tab_ids: n
   return results.filter((result) => result.status === "fulfilled").length;
 }
 
-export async function move_tabs(deps: Pick<TabActionDeps, "move">, tab_ids: number[], index: number): Promise<void> {
-  if (tab_ids.length > 0) await deps.move(tab_ids, index);
+export async function move_tabs(deps: Pick<TabActionDeps, "move">, tab_ids: number[], index: number, window_id?: number): Promise<void> {
+  if (tab_ids.length > 0) await deps.move(tab_ids, index, window_id);
+}
+
+// Firefox ignores a move across the pinned boundary, so a place is pulled to the nearest one on the moved tabs' own side. `pinned_count` and `total` count the window as it is after the move, the moved `count` tabs included.
+export function clamp_to_own_side(wanted: number, side: { pinned: boolean; pinned_count: number; total: number; count?: number }): number {
+  const count = side.count ?? 1;
+  const first = side.pinned ? 0 : side.pinned_count;
+  const last = (side.pinned ? side.pinned_count : side.total) - count;
+  return Math.min(Math.max(wanted, first), last);
 }
 
 // Each tab is its own unit, in tab bar order: the new tab opens at the old tab's place, then the old one closes, so
@@ -142,7 +150,7 @@ export const browser_group_deps: GroupDeps = {
 export const browser_tab_action_deps: TabActionDeps = {
   set_muted: async (tab_ids, muted) => void (await Promise.all(tab_ids.map((id) => browser.tabs.update(id, { muted })))),
   set_pinned: async (tab_ids, pinned) => void (await Promise.all(tab_ids.map((id) => browser.tabs.update(id, { pinned })))),
-  move: async (tab_ids, index) => void (await browser.tabs.move(tab_ids, { index })),
+  move: async (tab_ids, index, window_id) => void (await browser.tabs.move(tab_ids, { index, ...(window_id !== undefined && { windowId: window_id }) })),
   open_tab: async ({ window_id, url, index, pinned, cookie_store_id, active = true }) =>
     (await browser.tabs.create({ windowId: window_id, url, index, pinned, cookieStoreId: cookie_store_id, active })).id!,
   join_group: async (tab_id, group_id) => void (await browser.tabs.group({ tabIds: [tab_id], groupId: group_id })),

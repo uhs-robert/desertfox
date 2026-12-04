@@ -77,6 +77,8 @@ export function create_session(deps: SessionDeps) {
   let range: { anchor: string; base: string[]; unmark: boolean } | undefined;
   // After a removing verb, the mark key of the row the highlight moves to once the removed rows are gone from the list.
   let cursor_after_close: string | undefined;
+  // After a drop, the mark key of the first moved row and the live order the drop started from. The highlight goes there once the order changes.
+  let cursor_after_move: { key: string; order_before: string } | undefined;
   // The picker for a verb that asks for a value (the container of `c`, the group of `ga`), open over a list. It keeps what the list held, so Esc brings it back, and the row that was highlighted.
   // `refs` are the rows the verb acts on, fixed when the key was pressed. `source` says where the rows come from: the line's containers, or the completion of the param as the command line gives it.
   let picking: { back: { text: string; caret: number }; highlighted_key: string | undefined; kind: RowKind; verb_id: string; refs: string[]; args: Record<string, unknown>; param: string; source: "containers" | "completion" } | undefined;
@@ -128,6 +130,7 @@ export function create_session(deps: SessionDeps) {
     saved = undefined;
     accepted = undefined;
     cursor_after_close = undefined;
+    cursor_after_move = undefined;
   };
 
   // The row the user accepted (a click, or Tab with one match) by mark key, and the text before it. The line holds a tab's number, so a model change renumbers it.
@@ -263,6 +266,7 @@ export function create_session(deps: SessionDeps) {
   const cycle = (step: 1 | -1, into_list = false): Effect => {
     fresh = false;
     cursor_after_close = undefined;
+    cursor_after_move = undefined;
     if (!completion) refresh();
     list_shown = true;
     const count = rows().length;
@@ -285,6 +289,7 @@ export function create_session(deps: SessionDeps) {
   // previewed again, which is how the finder's first row (highlighted, not selected) takes the line.
   const step_selection = (direction: unknown): Effect => {
     cursor_after_close = undefined;
+    cursor_after_move = undefined;
     const count = rows().length;
     const at = highlighted();
     const forward = direction === "next";
@@ -396,6 +401,7 @@ export function create_session(deps: SessionDeps) {
 
   // Mute, pin and the other verbs run on the marked rows of the kind, else the highlighted one, and a verb that asks for a value opens its picker first.
   const act_on_rows = (kind: RowKind, verb_id: string, args: Record<string, unknown> | undefined, prompt_param: string | undefined): Effect => {
+    if (LIST_KINDS[kind].verbs[verb_id]!.drops_at_cursor?.(args)) return drop_at_cursor(kind, verb_id, args);
     range = undefined;
     const { refs, skipped } = acted_rows(active_kind() ?? kind);
     if (refs.length === 0) {
@@ -412,10 +418,52 @@ export function create_session(deps: SessionDeps) {
     return run_verb(kind, verb_id, args ?? {}, refs, skipped);
   };
 
+  // M drops the marked rows beside the highlighted row: marks above it land below it, marks below it land above it, and the topmost marked row decides when both sit around it.
+  // Only marks count here, never the highlighted row, because the highlighted row is where the marks go.
+  const drop_at_cursor = (kind: RowKind, verb_id: string, args: Record<string, unknown> | undefined): Effect => {
+    range = undefined;
+    const { refs, skipped } = selection.size > 0 && on_marked_list() ? acted_rows(active_kind() ?? kind) : { refs: [], skipped: 0 };
+    const row_refs = rows().map((row) => (row.kind === kind ? row.row_ref : undefined));
+    const at = highlighted();
+    const destination = row_refs[at];
+    const note = (text: string): Effect => {
+      message = text;
+      return { kind: "render" };
+    };
+    if (refs.length === 0) return note(`mark ${LIST_KINDS[kind].name} rows first, then move to where they go`);
+    if (destination === undefined) return note(`select a ${LIST_KINDS[kind].name} row to drop beside`);
+    // A highlighted row that is marked too has no place to land beside: the block takes its place among the rows that stay, before the next unmarked row, else after the last one before it.
+    const stays = (ref: string | undefined) => ref !== undefined && !refs.includes(ref);
+    const next_stays = row_refs.findIndex((ref, index) => index > at && stays(ref));
+    const previous_stays = row_refs.findLastIndex((ref, index) => index < at && stays(ref));
+    const [target, side] = !refs.includes(destination) ? [destination, row_refs.findIndex((ref) => ref !== undefined && refs.includes(ref)) > at ? "before" : "after"] : next_stays >= 0 ? [row_refs[next_stays]!, "before"] : [row_refs[previous_stays], "after"];
+    if (target === undefined) return note("every row is marked, nothing to move");
+    const effect = run_verb(kind, verb_id, { ...args, to: target, side }, refs, skipped);
+    if (effect.kind === "run_verb") {
+      selection.clear();
+      cursor_after_move = { key: make_mark_key(kind, refs[0]!), order_before: (LIST_KINDS[kind].live_refs(deps) ?? []).join(" ") };
+    }
+    return effect;
+  };
+
+  // Once the tabs have moved, the highlight follows the first of them. A patch that leaves the order as it was does not count.
+  const land_on_moved_tab = () => {
+    if (!cursor_after_move || !completion) return;
+    const { key, order_before } = cursor_after_move;
+    if ((LIST_KINDS[kind_of_mark(key)].live_refs(deps) ?? []).join(" ") === order_before) return;
+    cursor_after_move = undefined;
+    const index = completion.rows.findIndex((row) => mark_key(row) === key);
+    if (index < 0) return;
+    const kept_message = message;
+    preview(index);
+    message = kept_message;
+  };
+
   // Rows move like Up and Down: they stop at the ends. The first and last row skip muted ones.
   const move_in_list = (to: unknown): Effect => {
     if (to === "next" || to === "prev") return step_selection(to);
     cursor_after_close = undefined;
+    cursor_after_move = undefined;
     const target = to === "first" ? next_pickable(-1, 1, false) : next_pickable(rows().length, -1, false);
     if (target !== undefined) preview(target);
     return { kind: "render" };
@@ -482,6 +530,40 @@ export function create_session(deps: SessionDeps) {
     return { kind: "render" };
   };
 
+  // Tabs or bookmarks arrived or changed. The list ranks again. A closed list stays closed.
+  // A previewed marked row stays on the same row by mark key: its number in the line follows the tab, and a row that is gone ends the preview.
+  // Any other previewed row stays as it is.
+  const rank_for_source = () => {
+    const gone = (key: string) => LIST_KINDS[kind_of_mark(key)].live_refs(deps)?.includes(ref_of_mark(key)) === false;
+    for (const key of selection) if (gone(key)) selection.delete(key);
+    if (range) range = gone(range.anchor) ? undefined : { ...range, base: range.base.filter((key) => !gone(key)) };
+    if (!completion) return;
+    if (picking) return rerank_picker_rows();
+    if (accepted) return follow_accepted(accepted);
+    if (selected < 0) {
+      completion = complete(text, caret);
+      return;
+    }
+    const selected_row = completion.rows[selected];
+    const key = selected_row && mark_key(selected_row);
+    if (key === undefined || !saved) return;
+    const base = saved;
+    // The inline note belongs to the last action, not to the text, so the rebuild keeps it.
+    const kept_message = message;
+    completion = complete(base.text, base.caret);
+    const index = completion?.rows.findIndex((row) => mark_key(row) === key) ?? -1;
+    const next = index < 0 && cursor_after_close !== undefined ? completion?.rows.findIndex((row) => mark_key(row) === cursor_after_close) ?? -1 : -1;
+    if (index < 0) cursor_after_close = undefined;
+    if (index >= 0 || next >= 0) preview(index >= 0 ? index : next);
+    else {
+      selected = -1;
+      saved = undefined;
+      replace_text(base.text);
+      caret = base.caret;
+    }
+    message = kept_message;
+  };
+
   return {
     get_text: () => text,
     get_caret: () => caret,
@@ -534,38 +616,9 @@ export function create_session(deps: SessionDeps) {
       caret = initial.length;
       refresh();
     },
-    // Tabs or bookmarks arrived or changed. The list ranks again. A closed list stays closed.
-    // A previewed marked row stays on the same row by mark key: its number in the line follows the tab, and a row that is gone ends the preview.
-    // Any other previewed row stays as it is.
     source_ready: () => {
-      const gone = (key: string) => LIST_KINDS[kind_of_mark(key)].live_refs(deps)?.includes(ref_of_mark(key)) === false;
-      for (const key of selection) if (gone(key)) selection.delete(key);
-      if (range) range = gone(range.anchor) ? undefined : { ...range, base: range.base.filter((key) => !gone(key)) };
-      if (!completion) return;
-      if (picking) return rerank_picker_rows();
-      if (accepted) return follow_accepted(accepted);
-      if (selected < 0) {
-        completion = complete(text, caret);
-        return;
-      }
-      const selected_row = completion.rows[selected];
-      const key = selected_row && mark_key(selected_row);
-      if (key === undefined || !saved) return;
-      const base = saved;
-      // The inline note belongs to the last action, not to the text, so the rebuild keeps it.
-      const kept_message = message;
-      completion = complete(base.text, base.caret);
-      const index = completion?.rows.findIndex((row) => mark_key(row) === key) ?? -1;
-      const next = index < 0 && cursor_after_close !== undefined ? completion?.rows.findIndex((row) => mark_key(row) === cursor_after_close) ?? -1 : -1;
-      if (index < 0) cursor_after_close = undefined;
-      if (index >= 0 || next >= 0) preview(index >= 0 ? index : next);
-      else {
-        selected = -1;
-        saved = undefined;
-        replace_text(base.text);
-        caret = base.caret;
-      }
-      message = kept_message;
+      rank_for_source();
+      land_on_moved_tab();
     },
     set_message: (next: string | undefined) => {
       message = next;
@@ -585,6 +638,7 @@ export function create_session(deps: SessionDeps) {
       if (picking) return preview(index);
       fresh = false;
       cursor_after_close = undefined;
+      cursor_after_move = undefined;
       preview(index);
       accept();
     },
@@ -636,6 +690,7 @@ export function create_session(deps: SessionDeps) {
           }
           if (range) {
             range = undefined;
+            selection.clear();
             return { kind: "render" };
           }
           if (selection.size > 0 && (in_list_mode() || on_marked_list())) {

@@ -4,7 +4,7 @@ import type { Outcome } from "../shared/messages/content.ts";
 import type { ToastKind } from "../shared/messages/tab.ts";
 import type { ListedTab } from "../shared/completion/tab_rows.ts";
 import { show_toast_on_tab } from "../background/browser_deps.ts";
-import { browser_tab_action_deps, group_lost_notice, move_tabs, reopen_in_container, set_muted, set_pinned } from "../background/tab_actions.ts";
+import { browser_tab_action_deps, clamp_to_own_side, group_lost_notice, move_tabs, reopen_in_container, set_muted, set_pinned } from "../background/tab_actions.ts";
 import type { TabActionDeps } from "../background/tab_actions.ts";
 import { browser_discard_deps, describe_result, set_unloaded } from "../background/tab_discard.ts";
 import type { DiscardDeps, SetUnloadedResult } from "../background/tab_discard.ts";
@@ -168,9 +168,8 @@ export function make_tab_handlers(deps: TabDeps) {
       const wanted = target ?? clamp_index(current.index + args.offset, tabs.length);
       // Firefox ignores a move across the pinned boundary, so land at the nearest place on the tab's own side.
       const pinned_count = tabs.filter((tab) => tab.pinned).length;
-      const own_side = current.pinned ? { first: 0, last: pinned_count - 1 } : { first: pinned_count, last: tabs.length - 1 };
-      if (current.split_id !== -1) return move_split_pair(tabs, current, target, args.offset, own_side.first);
-      await move_tabs(deps, [current.id], Math.min(Math.max(wanted, own_side.first), own_side.last));
+      if (current.split_id !== -1) return move_split_pair(tabs, current, target, args.offset, current.pinned ? 0 : pinned_count);
+      await move_tabs(deps, [current.id], clamp_to_own_side(wanted, { pinned: current.pinned, pinned_count, total: tabs.length }));
     },
     duplicate: async (ctx: CommandContext) => {
       const { current } = await position_of(ctx);

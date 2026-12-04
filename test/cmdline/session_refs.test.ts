@@ -171,3 +171,80 @@ test("a kind with two verbs: each runs its own command, and only the removing on
     assert.equal(highlighted_ref(session), "b", "a delete moves the cursor to the next row");
   });
 });
+
+const move_verb = (session: ReturnType<typeof make>["session"]) => session.run("tab.act", { action: "move" });
+
+test("a move drops marks above the highlighted row below it", () => {
+  const { session } = make([tab_row(5), tab_row(6), tab_row(7)]);
+  enter_list(session);
+  mark(session);
+  mark(session);
+  assert.deepEqual(move_verb(session), { kind: "run_verb", invocation: { id: "tab.act", args: { action: "move", to: "7", side: "after", tabs: "5 6" } } });
+  assert.deepEqual(marks(session), []);
+});
+
+test("a move drops marks below the highlighted row above it, and the topmost mark decides when marks sit on both sides", () => {
+  const below = make([tab_row(5), tab_row(6), tab_row(7)]);
+  enter_list(below.session);
+  below.session.run("list.move", { to: "last" });
+  mark(below.session);
+  below.session.run("list.move", { to: "first" });
+  assert.deepEqual(move_verb(below.session), { kind: "run_verb", invocation: { id: "tab.act", args: { action: "move", to: "5", side: "before", tabs: "7" } } });
+  const both = make([tab_row(5), tab_row(6), tab_row(7)]);
+  enter_list(both.session);
+  mark(both.session);
+  both.session.run("list.move", { to: "last" });
+  mark(both.session);
+  both.session.run("list.move", { to: "prev" });
+  assert.equal(highlighted_ref(both.session), "6");
+  assert.deepEqual(move_verb(both.session), { kind: "run_verb", invocation: { id: "tab.act", args: { action: "move", to: "6", side: "after", tabs: "5 7" } } });
+});
+
+test("a move with the highlighted row marked gathers the marks before the next row that stays, else after the last one", () => {
+  const middle = make([tab_row(5), tab_row(6), tab_row(7), tab_row(8)]);
+  enter_list(middle.session);
+  mark(middle.session);
+  mark(middle.session);
+  middle.session.run("list.move", { to: "prev" });
+  assert.equal(highlighted_ref(middle.session), "6");
+  assert.deepEqual(move_verb(middle.session), { kind: "run_verb", invocation: { id: "tab.act", args: { action: "move", to: "7", side: "before", tabs: "5 6" } } });
+  const last = make([tab_row(5), tab_row(6), tab_row(7)]);
+  enter_list(last.session);
+  last.session.run("list.move", { to: "next" });
+  mark(last.session);
+  mark(last.session);
+  last.session.run("list.move", { to: "last" });
+  assert.equal(highlighted_ref(last.session), "7");
+  assert.deepEqual(move_verb(last.session), { kind: "run_verb", invocation: { id: "tab.act", args: { action: "move", to: "5", side: "after", tabs: "6 7" } } });
+});
+
+test("a move with every row marked shows a note and runs nothing", () => {
+  const { session } = make([tab_row(5), tab_row(6)]);
+  enter_list(session);
+  session.run("list.select", { action: "all" });
+  assert.deepEqual(move_verb(session), { kind: "render" });
+  assert.match(session.get_message() ?? "", /every row is marked/);
+});
+
+test("a move with no marks shows a note and runs nothing", () => {
+  const { session } = make([tab_row(5), tab_row(6)]);
+  enter_list(session);
+  assert.deepEqual(move_verb(session), { kind: "render" });
+  assert.match(session.get_message() ?? "", /mark tab rows first/);
+});
+
+test("after a move the cursor goes to the first moved tab when the order changes, and a patch with the old order leaves it", () => {
+  const { session, refresh } = make([tab_row(5), tab_row(6), tab_row(7), tab_row(8)]);
+  enter_list(session);
+  mark(session);
+  mark(session);
+  mark(session);
+  assert.equal(highlighted_ref(session), "8");
+  move_verb(session);
+  refresh([tab_row(5), tab_row(6), tab_row(7), tab_row(8)]);
+  assert.equal(highlighted_ref(session), "8", "a patch that leaves the order as it was does not count");
+  refresh([tab_row(8), tab_row(5), tab_row(6), tab_row(7)]);
+  assert.equal(highlighted_ref(session), "5");
+  refresh([tab_row(7), tab_row(8), tab_row(5), tab_row(6)]);
+  assert.equal(highlighted_ref(session), "5", "the cursor follows its row afterwards as for any row");
+});
