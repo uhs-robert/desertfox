@@ -242,7 +242,6 @@ function define(core) {
 
   core.share_grab({ drag, hold, hold_remote });
   core.add_frame_script_text(FRAME_SCRIPT);
-  core.set_hello_flag("hint_grab", true);
   // A core without the claim list and the hand-over runs no grab mode, so it keeps `;gg` alone.
   if (typeof core.claim_mode_keys !== "function" || typeof core.enter_mode !== "function" || typeof core.watch_session !== "function") return;
   core.claim_mode_keys(claim_key, { remote: true });
@@ -259,5 +258,5 @@ function define(core) {
     Services.mm.removeMessageListener(MESSAGE_PREFIX + "stepped", stepped_listener);
     Services.mm.removeMessageListener(MESSAGE_PREFIX + "ended", ended_listener);
   });
-  core.set_hello_flag("hint_grab_move", true);
+  core.set_hello_flag("grab", true);
 }

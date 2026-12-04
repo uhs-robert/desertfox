@@ -380,7 +380,6 @@
     };
     core2.share_grab({ drag, hold, hold_remote });
     core2.add_frame_script_text(grab_frame_default);
-    core2.set_hello_flag("hint_grab", true);
     if (typeof core2.claim_mode_keys !== "function" || typeof core2.enter_mode !== "function" || typeof core2.watch_session !== "function") return;
     core2.claim_mode_keys(claim_key, { remote: true });
     core2.watch_session([STATE_KEY], (_key, state) => {
@@ -396,6 +395,6 @@
       Services.mm.removeMessageListener(MESSAGE_PREFIX + "stepped", stepped_listener);
       Services.mm.removeMessageListener(MESSAGE_PREFIX + "ended", ended_listener);
     });
-    core2.set_hello_flag("hint_grab_move", true);
+    core2.set_hello_flag("grab", true);
   }
 })();

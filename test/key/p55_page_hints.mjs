@@ -4,7 +4,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CTRL } from "./harness.mjs";
-import { HELLO_FEATURE_BITS } from "../../src/shared/browser_module_protocol.ts";
 import { module_steps, panel_steps } from "./browser_module_steps.mjs";
 import { CONTENT_PAGES, LEFT_OUT, OTHER_ROUTES, PARENT_PAGES } from "./about_pages.ts";
 
@@ -137,12 +136,18 @@ export async function run_cases(context) {
   }
   const scroll_to = (selector) => in_selected_page(`(win) => { ${DEEP_FIND} const el = deep_find(win.document, ${JSON.stringify(selector)}); el?.scrollIntoView({ block: "center" }); return !!el; }`);
 
+  // The chrome-hints part runs page_hints and cmdline_hints: the hello says it while the part is not in `off`.
+  const chrome_hints_on = async () => {
+    const hello = await session_value("desertfox_browser_module_hello");
+    return hello?.v !== undefined && !(hello.off ?? []).includes("chrome-hints");
+  };
+
   await setup("turn the module on, with the bar", async () => {
     await steps.turn_on_module();
     on_teardown(() => run_line(":unset browser_bar"));
     await run_line(":set browser_bar true");
     await poll_until("the state to say the extension answers page hints", async () => (await session_value("desertfox_browser_module_state"))?.page_hints === true, { timeout_ms: 5000 });
-    await poll_until("the hello to say the module runs page hints", async () => (await session_value("desertfox_browser_module_hello"))?.page_hints === true, { timeout_ms: 5000 });
+    await poll_until("the hello to say the module runs page hints", chrome_hints_on, { timeout_ms: 5000 });
   });
 
   await run_case("the allowlist's pages run in the parent process", async () => {
@@ -278,7 +283,7 @@ export async function run_cases(context) {
   await tab_case("on about:preferences ;; opens the line with hint typed, and --links with Enter labels the page in the window's layer, Escape ends it and a line with an unmapped arg labels nothing", async () => {
     await home("ph_line");
     await open_page("about:preferences", `(win) => win.document.readyState === "complete"`);
-    await poll_until("the hello to say the module starts typed hint lines", async () => (parseInt((await session_value("desertfox_browser_module_hello"))?.b ?? "0", 16) & (1 << HELLO_FEATURE_BITS.cmdline_hints)) !== 0, { timeout_ms: 5000 });
+    await poll_until("the hello to say the module starts typed hint lines", chrome_hints_on, { timeout_ms: 5000 });
     await press_keys(";;");
     await panel.wait_open(";; on about:preferences");
     await panel.line_holds("hint ");

@@ -182,10 +182,10 @@ function started({ table = TABLE as unknown, docked = true, state = {} as Record
   return { clock, firefox, window, dom, send, from_module, reply, pushes, press, asked, call, collect, target_rows, draw, layers, labels, drawn, set_focus };
 }
 
-test("the hello says devtools_hints, so the extension may push the hint key", async () => {
+test("the hello says devtools_hints: the devtools part runs, so the extension may push the hint key", async () => {
   const { firefox } = started();
   await settle();
-  assert.equal((firefox.hello() as { devtools_hints?: boolean }).devtools_hints, true);
+  assert.equal(((firefox.hello() as { off?: string[] }).off ?? []).includes("devtools"), false);
 });
 
 test("; asks for hints like f, and stays the page's key when the table has no ; row", async () => {

@@ -550,12 +550,6 @@ test("pane.equalize refuses a tab outside a split view and a split whose panels 
   assert.deepEqual(world.calls, []);
 });
 
-test("the pane feature says pane_focus_down in the hello bits", () => {
-  const world = pane_world();
-  const bits = parseInt((world.firefox.hello() as { b?: string }).b ?? "0", 16);
-  assert.notEqual(bits & (1 << 16), 0);
-});
-
 test("pane.focus_region sidebar refuses a strip it cannot focus", async () => {
   const world = pane_world();
   world.sidebar.launcherVisible = true;
@@ -568,9 +562,9 @@ test("pane.focus_region sidebar refuses a strip it cannot focus", async () => {
   assert.deepEqual(world.calls, []);
 });
 
-test("the pane feature says pane_moves in the hello once pane.move is registered", () => {
+test("the panes part says it runs in the hello once pane.move is registered, so the hello says pane_moves and pane_focus_down", () => {
   const world = pane_world();
-  assert.equal((world.firefox.hello() as { pane_moves?: boolean }).pane_moves, true);
+  assert.equal(((world.firefox.hello() as { off?: string[] }).off ?? []).includes("panes"), false);
 });
 
 test("pane.move from a split pane swaps the panes once and keeps the focus on the moved pane", async () => {

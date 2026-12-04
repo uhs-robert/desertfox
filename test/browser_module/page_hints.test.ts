@@ -127,7 +127,7 @@ test("the key taker's start asks the extension once with a token and holds the w
   for (const element of Object.values(parts)) assert.ok(run.id_of(5, element), `${element.localName} got no label`);
   assert.equal(run.page_layers().length, 1, "the labels are not in the window's own page layer");
   assert.equal(run.chrome.page_root.children.length, 4, "a label went into the page's own DOM");
-  assert.equal((run.firefox.hello() as { page_hints?: true }).page_hints, true);
+  assert.equal(((run.firefox.hello() as { off?: string[] }).off ?? []).includes("chrome-hints"), false);
 });
 
 test("a token works once, only for a page collect, and only while fresh; a chrome collect_here with it opens nothing", async () => {
@@ -719,7 +719,7 @@ test("with hint mode keys each target's text goes out cut and stripped, a field 
   assert.equal(by_id.get(run.id_of(5, long)!), "x".repeat(protocol.CHROME_HINT_TEXT_CHARS));
   assert.equal(by_id.get(run.id_of(5, search)!), "Search settings", "a field's typed text left the page");
   assert.equal(by_id.has(run.id_of(5, blank)!), false);
-  assert.equal((run.firefox.hello() as { f?: string }).f, "c hk hb hf hx ht rt");
+  assert.ok(protocol.has_hello_feature(run.firefox.hello() as protocol.ModuleHello, "hint_mode_keys"));
   assert.ok(protocol.has_hello_feature(run.firefox.hello() as protocol.ModuleHello, "hint_frames"));
   assert.ok(protocol.has_hello_feature(run.firefox.hello() as protocol.ModuleHello, "hint_media"));
   assert.ok(protocol.validate_module_hello(run.firefox.hello()).ok);
@@ -1533,7 +1533,6 @@ test("each action of hx goes only with its own filters: any other pair, or no fi
 
 test("the new actions are in the protocol's list and hint_states is a feature of the chrome-hints part", () => {
   for (const action of ["hover", "double_click", "download"]) assert.ok(protocol.PAGE_HINT_ACTIONS.includes(action as never), action);
-  assert.equal(protocol.HELLO_FEATURES.hint_states, "hx");
   assert.ok(protocol.has_hello_feature(hello_of(), "hint_states"));
   assert.equal(protocol.has_hello_feature(hello_of({ off: ["chrome-hints"] }), "hint_states"), false);
 });
@@ -1668,7 +1667,6 @@ test("a text copy goes only with the every filter and never repeats", async () =
 test("the text copy actions are in the protocol's list and hint_texts is a feature of the chrome-hints part", () => {
   for (const action of ["copy_text", "copy_html", "copy_selector"]) assert.ok(protocol.PAGE_HINT_ACTIONS.includes(action as never), action);
   assert.ok(protocol.PAGE_HINT_ACTIONS.includes("copy_image"));
-  assert.equal(protocol.HELLO_FEATURES.hint_texts, "ht");
   assert.ok(protocol.has_hello_feature(hello_of(), "hint_texts"));
   assert.equal(protocol.has_hello_feature(hello_of({ off: ["chrome-hints"] }), "hint_texts"), false);
 });
@@ -1925,9 +1923,8 @@ test("caret and visual take the prose filter only, and any other filter or none 
   }
 });
 
-test("caret and visual are in the protocol's action list and have no frozen hello code", () => {
+test("caret and visual are in the protocol's action list and need the visual part beside the chrome hints", () => {
   for (const action of ["caret", "visual"]) assert.ok(protocol.PAGE_HINT_ACTIONS.includes(action as never), action);
-  assert.ok(!Object.hasOwn(protocol.HELLO_FEATURES, "visual_hints"));
   assert.equal(protocol.module_runs_visual_hints(hello_of()), true);
   assert.equal(protocol.module_runs_visual_hints(hello_of({ off: ["visual"] })), false);
   assert.equal(protocol.module_runs_visual_hints(hello_of({ off: ["chrome-hints"] })), false);

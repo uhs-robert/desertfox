@@ -106,9 +106,9 @@ function world({ private_window = false, private_access = false, enabled = true,
 
 const SWITCH_PARAMS = (ignoreFragment: string) => ({ ignoreFragment, triggeringPrincipal: "system", relatedToCurrent: true });
 
-test("the hello says firefox_pages once the feature has started", () => {
+test("the hello says firefox_pages once the feature has started: the firefox-pages part runs", () => {
   const { firefox } = world();
-  assert.equal((firefox.hello() as Record<string, unknown>).firefox_pages, true);
+  assert.equal(((firefox.hello() as { off?: string[] }).off ?? []).includes("firefox-pages"), false);
 });
 
 test("each page with an address opens through switchToTabHavingURI in the asking tab's window, with the system principal and no container", async () => {

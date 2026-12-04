@@ -465,27 +465,24 @@ test("a closed window and a shut down module leave no listener", () => {
   assert.equal(late.root_listener_count(), 0);
 });
 
-test("the hello says p only while a feature runs the window keys, and the status then says so", () => {
-  const without = started({ with_op: false });
-  assert.equal((without.firefox.hello() as Record<string, unknown>)["p"], undefined);
+test("the status says the module takes the window keys once the panes part runs", () => {
   const { firefox, core } = started();
-  // The panes file says its last flag once it started, so the panes part is not in `off`.
-  core.set_hello_flag("pane_focus_down", true);
+  // The panes file says its part once it started, so the part is not in `off`.
+  core.set_hello_flag("panes", true);
   const hello = firefox.hello();
-  assert.equal((hello as Record<string, unknown>)["p"], 2);
   assert.deepEqual(protocol.status_of_hello(hello), { result: "matched", module_version: (hello as { module_version: string }).module_version, module_v: BROWSER_MODULE_PROTOCOL_VERSION, level: (hello as { level: number }).level, off: (hello as { off: string[] }).off, takes_window_keys: true, moves_in_devtools: true });
   core.define_window_op("tab.close", () => ({ ok: true }));
   core.define_window_op("pane.focus_toward", () => ({ ok: false }));
   assert.equal(firefox.errors.filter((line) => line.includes("a window key op")).length, 2, "an op off the list and a second op are refused");
 });
 
-// The extension reads the window keys from pane_moves. `p` still parses as foreign input, for an extension from before the level.
-test("a hello's p is read as foreign input, and the window keys follow the panes part", () => {
+// The extension reads the window keys from pane_moves. A `p` that an older module sent is dropped.
+test("a hello's p is ignored, and the window keys follow the panes part", () => {
   const hello = (p: unknown) => ({ v: BROWSER_MODULE_PROTOCOL_VERSION, module_version: "1.0.0", p });
-  for (const [p, level] of [[1, 1], [2, 2], [1000, protocol.MAX_PANE_LEVEL], [0, undefined], [-1, undefined], [1.5, undefined], ["1", undefined], [true, undefined], [null, undefined]] as const) {
+  for (const p of [1, 2, 1000, "1", null]) {
     const checked = protocol.validate_module_hello(hello(p));
     assert.ok(checked.ok);
-    assert.equal(checked.value.p, level, String(p));
+    assert.equal(Object.hasOwn(checked.value, "p"), false, String(p));
     assert.equal(protocol.module_takes_window_keys(checked.value), false, String(p));
   }
   for (const [said, takes] of [[hello_with("panes"), true], [hello_with(), false]] as const) {

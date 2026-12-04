@@ -466,9 +466,6 @@
         }
       }
     }, { once: true });
-    core2.set_hello_limit?.("m", MAX_KEYMAP_MODES);
-    core2.set_hello_limit?.("r", MAX_WHICH_KEY_ROOT_ROWS);
-    core2.set_hello_flag("which_key_root", true);
-    core2.set_hello_flag("which_key_256", true);
+    core2.set_hello_flag("whichkey", true);
   }
 })();

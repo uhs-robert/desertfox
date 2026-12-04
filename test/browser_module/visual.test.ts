@@ -157,9 +157,10 @@ const page_escape = (shown: { element: unknown }, patch: Record<string, unknown>
 
 const settled = (w: ReturnType<typeof world>) => assert.equal(w.firefox.read_pref(SAVED), undefined, "the saved copy is gone");
 
-test("the module says the v feature in its hello", () => {
+test("the module says the visual_mode feature in its hello", () => {
   const { firefox } = world();
-  assert.equal((firefox.hello() as { f?: string } | undefined)?.f?.split(" ").includes("v"), true);
+  const checked = validate_module_hello(firefox.hello());
+  assert.ok(checked.ok && has_hello_feature(checked.value, "visual_mode"));
 });
 
 test("caret mode turns caret browsing on, reports CARET and Escape gives the pref back", () => {
@@ -2092,7 +2093,7 @@ test("a page cannot make the copy: an untrusted y, a y outside a mode, with a mo
 
 const push_tables = (w: ReturnType<typeof world>, caret_keys: unknown) => w.firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, caret_keys });
 
-test("the module says the caret_keys feature in its hello, as bit 8 of b", () => {
+test("the module says the caret_keys feature in its hello, so the extension sends it MAX_HELLO_KEY_ROWS rows", () => {
   const { firefox } = world();
   const checked = validate_module_hello(firefox.hello());
   assert.ok(checked.ok && has_hello_feature(checked.value, "caret_keys"));
@@ -2207,12 +2208,6 @@ test("a table of 64 rows is read and one of 65 is dropped whole, so the fixed ta
   push_tables(w, { caret: [...filler(MAX_HELLO_KEY_ROWS), { keys: ["n"], op: "line_down" }] });
   assert.deepEqual(moves_of(w, ["n"]), [], "the 65-row table is dropped");
   assert.deepEqual(moves_of(w, ["j"]), ["move forward line"], "the fixed table is back");
-});
-
-test("the hello says k as the caret table limit of this file", () => {
-  const { firefox } = world();
-  const checked = validate_module_hello(firefox.hello());
-  assert.ok(checked.ok && checked.value.k === MAX_HELLO_KEY_ROWS);
 });
 
 test("an Escape row is ignored, so Escape still ends the mode", () => {

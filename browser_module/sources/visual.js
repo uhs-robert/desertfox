@@ -627,7 +627,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
 
     // ---- The key tables. A table maps key tokens (joined by one space) to an op, and its prefixes are the first tokens of its two-token rows.
 
-    // A copy of CARET_KEY_OPS and CARET_KEY_MODES in src/shared/browser_module_protocol.ts. MAX_CARET_KEY_ROWS equals MAX_HELLO_KEY_ROWS there and CARET_KEY_ROWS in desertfox-browser.js, which says it in the hello as k. test/browser_module/visual.test.ts and core.test.ts keep them equal.
+    // A copy of CARET_KEY_OPS and CARET_KEY_MODES in src/shared/browser_module_protocol.ts. MAX_CARET_KEY_ROWS equals MAX_HELLO_KEY_ROWS there, which the extension sends to a module whose hello says `caret_keys`. test/browser_module/visual.test.ts keeps them equal.
     const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner", "which_key"];
     const CARET_KEY_MODES = ["caret", "visual", "visual_line"];
     const MAX_CARET_KEY_ROWS = 64;
@@ -1034,7 +1034,6 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       Services.prefs.removeObserver(CARET_PREF, on_caret_pref);
     });
     // Said last, so the extension sends the mode leaves only to a module that runs them.
-    core.set_hello_flag("visual_mode", true);
-    core.set_hello_flag("caret_keys", true);
+    core.set_hello_flag("visual", true);
   }
 })(globalThis);

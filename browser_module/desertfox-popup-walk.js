@@ -517,7 +517,7 @@
       claim_places();
       Services.ww.registerNotification(window_watcher);
       for (const win of Services.wm.getEnumerator(null)) attach_when_loaded(win);
-      core.set_hello_flag("popup_keymap", true);
+      core.set_hello_flag("popup-walk", true);
     } catch (error) {
       stop_all();
       throw error;

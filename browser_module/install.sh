@@ -3,7 +3,7 @@
 # Usage: sudo browser_module/install.sh [--uninstall] [--no-loader] [--run-existing]
 # DESERTFOX_FIREFOX_DIR names the Firefox install folder when it is not /usr/lib/firefox.
 # When no AutoConfig loader exists, it also writes loader/mozilla.cfg and defaults/pref/autoconfig.js (see docs/design/browser_module.md, "The loader"). It changes nothing when any state is unclear.
-# The module needs DesertFox 1.0.3, or a beta after 1.0.2.88: an older DesertFox refuses the module's hello as too large.
+# The module needs DesertFox 1.0.3, or a beta whose settings page shows the level of the module. An older DesertFox leaves most of its features off.
 set -euo pipefail
 export LC_ALL=C
 
@@ -245,4 +245,4 @@ echo "browser module installed in $drop_in_dir."
 echo "Remove everything this script wrote with its option --uninstall. The page of :browser_module.install in DesertFox shows how."
 [ "$loader_plan" = no ] || echo "Remove only the loader by hand, in this order: sudo rm $autoconfig_path $cfg_path"
 echo "Set desertfox.browser_module.enabled to true in about:config, turn on the setting browser_module in DesertFox, then restart Firefox. Restart at once after an update too: until then, new windows can mix old and new module files."
-echo "It needs DesertFox 1.0.3, or a beta after 1.0.2.88. An older DesertFox shows the hello as too large in its browser module setting."
+echo "It needs DesertFox 1.0.3, or a beta whose settings page shows the level of the module. An older DesertFox leaves most of its features off."

@@ -982,10 +982,7 @@
     if (has_function(core, "on_shut_down")) core.on_shut_down(drop_requests);
     core.register_kind("pane.focus_region", focus_region);
     if (has_function(core, "define_window_op")) core.define_window_op("pane.focus_toward", window_key_toward);
-    // An older core has no flag for it, and the extension then refuses the move itself.
-    if (has_function(core, "set_hello_flag")) {
-      core.set_hello_flag("pane_moves", true);
-      core.set_hello_flag("pane_focus_down", true);
-    }
+    // An older core has no call for it, and the extension then refuses the move itself.
+    if (has_function(core, "set_hello_flag")) core.set_hello_flag("panes", true);
   }
 })(this);

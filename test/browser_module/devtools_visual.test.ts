@@ -244,10 +244,10 @@ function started({ table = TABLE as unknown, visual_table = protocol.DEVTOOLS_VI
   return { firefox, window, copied, flags, press, push, ready, markup_doc, console_doc, output, messages, input, inspector_doc, rules, rule, toolbar_text, debugger_doc, source, condition, stacktrace, filter, response_source };
 }
 
-test("the hello says devtools_visual, so the extension may push the v row and the mode's keys", async () => {
+test("the hello says devtools_visual: the devtools part runs, so the extension may push the v row and the mode's keys", async () => {
   const { firefox } = started();
   await settle();
-  assert.equal((firefox.hello() as { devtools_visual?: boolean }).devtools_visual, true);
+  assert.equal(((firefox.hello() as { off?: string[] }).off ?? []).includes("devtools"), false);
 });
 
 test("v in the console output selects the first shown character, word moves extend it, line moves do nothing there, and y copies and ends the mode", async () => {

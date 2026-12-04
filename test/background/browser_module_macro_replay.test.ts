@@ -516,7 +516,7 @@ test("the caret mode record rows follow the row limit of the module's hello, 32 
   assert.equal(count_in(hello_with("visual")), 64);
 });
 
-test("with k 64 a caret key past row 32 records through mode_step and replays through the module, and with no k it does neither", async () => {
+test("with caret_keys a caret key past row 32 records through mode_step and replays through the module, and without it it does neither", async () => {
   const unbound = Object.fromEntries(Object.keys(DEFAULT_KEYMAP.caret!).map((key) => [key, ""]));
   const many = Object.fromEntries(Array.from({ length: 70 }, (_, index) => [`<F${index + 1}>`, index === 39 ? { id: "caret.move", args: { unit: "word" } } : { id: "caret.move", args: { unit: "line" } }]));
   const keymap = compiled({ ...empty_config(), keymap: { caret: { ...unbound, ...many } } as never });
@@ -542,10 +542,10 @@ test("with k 64 a caret key past row 32 records through mode_step and replays th
     await recorder.start("a", false);
     await mode_step({ mode: "caret", keys: "<F40>", count: 0, tab_id: LOCKED_TAB });
     const steps = (await recorder.stop(false)).steps;
-    assert.equal(steps.length, recorded, `recorded with ${JSON.stringify(hello.k)}`);
+    assert.equal(steps.length, recorded, `recorded with ${JSON.stringify(hello.off)}`);
     const { run, calls, place } = module_world({ keymap, hello });
     assert.deepEqual(await run({ id: "caret.move", args: { unit: "word" } }, place()), { ok: true });
-    assert.deepEqual(calls, [{ tab_id: LOCKED_TAB, rows, count: 0 }], `replayed with ${JSON.stringify(hello.k)}`);
+    assert.deepEqual(calls, [{ tab_id: LOCKED_TAB, rows, count: 0 }], `replayed with ${JSON.stringify(hello.off)}`);
   }
 });
 

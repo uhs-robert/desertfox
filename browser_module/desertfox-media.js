@@ -439,10 +439,6 @@
       for (const asked of [...awaiting.values()]) asked.settle(void 0);
     });
     core2.add_frame_script_text(media_frame_default);
-    if (runs_mode) {
-      core2.set_hello_flag("hint_media_mode", true);
-      core2.set_hello_flag("media_which_key", true);
-      core2.set_hello_flag("media_info", true);
-    }
+    if (runs_mode) core2.set_hello_flag("media", true);
   }
 })();

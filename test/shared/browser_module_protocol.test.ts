@@ -44,10 +44,6 @@ import {
   MAX_ZOOM_TIMES,
   ZOOM_STEPS,
   MAX_HELLO_BYTES,
-  HELLO_FEATURES,
-  HELLO_FEATURE_BITS,
-  RETIRED_HELLO_FEATURE_BITS,
-  MAX_HELLO_FEATURE_BIT_DIGITS,
   module_toggles_rapid,
   MAX_INSERT_KEY_ROWS,
   insert_keys_of,
@@ -198,7 +194,7 @@ test("a module whose hello says caret_keys reads 64 rows per caret table, and an
   const checked = validate_module_hello({ ...hello_of({ off: ["visual"] }), k: 64 });
   assert.ok(checked.ok);
   assert.equal(module_key_rows(checked.value), 32, "k is not read");
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", k: 9999 }), { ok: true, value: { v: V, module_version: "1", k: 64 } }, "a hello with k still validates and keeps k");
+  assert.equal(Object.hasOwn(checked.value, "k"), false, "k is dropped");
 });
 
 test("the range table holds 64 rows for a module whose hello says strip_range_rows (level 3, part sidebar) and 32 for any other", () => {
@@ -456,11 +452,6 @@ test("a full bar state with the longest fields stays small beside the key rows",
   assert.ok(bytes < 300, `${bytes} bytes`);
 });
 
-test("the hello's bar mark is kept only when it is true, and an older hello has none", () => {
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", bar: true }), { ok: true, value: { v: V, module_version: "1", bar: true } });
-  for (const bar of ["yes", 1, false, undefined]) assert.deepEqual(validate_module_hello({ v: V, module_version: "1", bar }), { ok: true, value: { v: V, module_version: "1" } });
-});
-
 test("the bar settings need both lists of known items without repeats and a known border, else they are left out", () => {
   const ok = validate_module_state(state({ bar: { left: ["mode", "pending"], right: [], border: "chamfer", extra: 1 } }));
   assert.ok(ok.ok);
@@ -533,7 +524,7 @@ test("a DevTools row with an action or op this version does not know is dropped 
   assert.deepEqual(kept("devtools.visual_keys", [{ key: "p", op: "paste" }]), []);
 });
 
-test("the hint key is one more DevTools action, and the hello says devtools_hints only when it is true", () => {
+test("the hint key is one more DevTools action", () => {
   const push = (keys: unknown) => validate_message({ v: V, id: "d1", kind: "devtools.keys", args: { keys } }, EXTENSION_TO_MODULE_KINDS);
   assert.ok(push([...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY]).ok);
   // The reason for the flag: a table with an action the reader does not know fails whole, as it does in a module before hints.
@@ -541,13 +532,11 @@ test("the hint key is one more DevTools action, and the hello says devtools_hint
   const older_fit = (keys: { action: string }[]) => keys.every(({ action }) => (older_actions as readonly string[]).includes(action));
   assert.equal(older_fit([...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY]), false);
   assert.deepEqual(push([...DEVTOOLS_TREE_KEYS, { key: "f", action: "hints.later" }]), push(DEVTOOLS_TREE_KEYS), "a module from level 1 on drops the row it does not know");
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", devtools_hints: true }), { ok: true, value: { v: V, module_version: "1", devtools_hints: true } });
-  for (const flag of [false, "true", 1]) assert.deepEqual(validate_module_hello({ v: V, module_version: "1", devtools_hints: flag }), { ok: true, value: { v: V, module_version: "1" } });
   const largest = { v: V, id: "x".repeat(32), kind: "devtools.keys", args: { keys: [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY] }, sent_at: Number.MAX_SAFE_INTEGER };
   assert.ok(new TextEncoder().encode(JSON.stringify(largest)).length <= EXTENSION_TO_MODULE_KINDS["devtools.keys"]!.max_bytes!);
 });
 
-test("visual mode is one more DevTools action with a push of its own keys, and the hello says devtools_visual only when it is true", () => {
+test("visual mode is one more DevTools action with a push of its own keys", () => {
   const keys_push = (keys: unknown) => validate_message({ v: V, id: "d1", kind: "devtools.keys", args: { keys } }, EXTENSION_TO_MODULE_KINDS);
   const visual_push = (keys: unknown) => validate_message({ v: V, id: "d2", kind: "devtools.visual_keys", args: { keys } }, EXTENSION_TO_MODULE_KINDS);
   const table = [...DEVTOOLS_TREE_KEYS, DEVTOOLS_HINT_KEY, DEVTOOLS_HINT_SEMICOLON_KEY, DEVTOOLS_VISUAL_KEY];
@@ -564,8 +553,6 @@ test("visual mode is one more DevTools action with a push of its own keys, and t
     const largest = { v: V, id: "x".repeat(32), kind, args: { keys }, sent_at: Number.MAX_SAFE_INTEGER };
     assert.ok(new TextEncoder().encode(JSON.stringify(largest)).length <= EXTENSION_TO_MODULE_KINDS[kind]!.max_bytes!, `the largest ${kind} fits its kind`);
   }
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", devtools_visual: true }), { ok: true, value: { v: V, module_version: "1", devtools_visual: true } });
-  for (const flag of [false, "true", 1]) assert.deepEqual(validate_module_hello({ v: V, module_version: "1", devtools_visual: flag }), { ok: true, value: { v: V, module_version: "1" } });
 });
 
 test("the search rows are three more DevTools actions behind devtools_search, and every flagged row together fits the table's cap and bytes", () => {
@@ -576,8 +563,6 @@ test("the search rows are three more DevTools actions behind devtools_search, an
   assert.ok(every_row.length <= MAX_DEVTOOLS_KEY_ROWS);
   const largest = { v: V, id: "x".repeat(32), kind: "devtools.keys", args: { keys: every_row }, sent_at: Number.MAX_SAFE_INTEGER };
   assert.ok(new TextEncoder().encode(JSON.stringify(largest)).length <= EXTENSION_TO_MODULE_KINDS["devtools.keys"]!.max_bytes!);
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", devtools_search: true }), { ok: true, value: { v: V, module_version: "1", devtools_search: true } });
-  for (const flag of [false, "true", 1]) assert.deepEqual(validate_module_hello({ v: V, module_version: "1", devtools_search: flag }), { ok: true, value: { v: V, module_version: "1" } });
 });
 
 // The table the background builds for a hello, through the same gate (`has_hello_feature`).
@@ -600,17 +585,13 @@ test("an older module never gets a table it refuses, and a newer module takes th
 
 test("the tool and tab rows are behind devtools_tools, so a module that knows the search rows but not these keeps a table it takes", () => {
   assert.deepEqual(DEVTOOLS_TOOL_KEYS, [{ key: "g", action: "tool.prefix" }, { key: "J", action: "tab.next" }, { key: "K", action: "tab.prev" }]);
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", devtools_tools: true }), { ok: true, value: { v: V, module_version: "1", devtools_tools: true } });
-  for (const flag of [false, "true", 1]) assert.deepEqual(validate_module_hello({ v: V, module_version: "1", devtools_tools: flag }), { ok: true, value: { v: V, module_version: "1" } });
   const with_search_only: readonly string[] = DEVTOOLS_ACTIONS.filter((action) => !["tool.prefix", "tab.next", "tab.prev"].includes(action));
   assert.ok(devtools_table_of(hello_of({ off: ["devtools"] })).every(({ action }) => with_search_only.includes(action)));
   assert.equal(devtools_table_of(hello_of()).every(({ action }) => with_search_only.includes(action)), false, "the reason for the gate");
 });
 
-test("the : row is behind the c feature of the packed hello field, and the ask takes a tab id or none", () => {
+test("the : row is behind the devtools_cmdline feature, and the ask takes a tab id or none", () => {
   assert.deepEqual(DEVTOOLS_CMDLINE_KEY, { key: ":", action: "cmdline.open" });
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", f: "c" }), { ok: true, value: { v: V, module_version: "1", f: "c" } });
-  for (const f of [false, 1, "C", "c-", "abcdefghijklmnopq"]) assert.deepEqual(validate_module_hello({ v: V, module_version: "1", f }), { ok: true, value: { v: V, module_version: "1" } });
   assert.equal(has_hello_feature(hello_of(), "devtools_cmdline"), true);
   assert.equal(has_hello_feature(hello_of({ off: ["devtools"] }), "devtools_cmdline"), false);
   assert.equal(devtools_table_of(hello_of({ off: ["devtools"] })).some(({ action }) => action === "cmdline.open"), false, "a module with devtools off gets no row it would refuse the table for");
@@ -679,7 +660,7 @@ test("the info notice reads its position and five numbers into the web page's li
   for (const ns of [[1, 2, 3, 4, 5, 6, 7], [1.5], [-1], "1", [MAX_NOTICE_COUNT + 1]]) assert.equal(media_notice_of(JSON.stringify({ notice: "media_info", n: 5, ns })), undefined, JSON.stringify(ns));
   assert.equal(media_notice_of(JSON.stringify({ notice: "media_info", n: 1_000_000, ns: [1_000_000, 1600, 100, 7, 1000] })) !== undefined, true, "the largest answer fits its size cap");
   assert.ok(MODULE_MEDIA_ACTIONS.includes("info") && MEDIA_KEY_ACTIONS.includes("info") && MEDIA_MODE_ACTIONS.includes("info"));
-  assert.equal(HELLO_FEATURE_BITS.media_info, 23);
+  assert.ok(Object.hasOwn(MODULE_FEATURES.media, "media_info"));
   // An extension from before `ns` has no such arg in its kind, so it drops the list and keeps the rest.
   const older = { "notice.show": { ...MODULE_TO_EXTENSION_KINDS["notice.show"]!, args: { tab_id: "int", notice: "module_notice", n: "notice_count" } as const } };
   const dropped = validate_message({ v: V, id: "n1", kind: "notice.show", args: { tab_id: 3, notice: "media_info", n: 5, ns: [1, 2, 3, 4, 5] }, sent_at: Date.now() }, older as never);
@@ -702,7 +683,7 @@ test("the DevTools hint rows match the chrome hint rows they stand beside, and t
   assert.equal(validate_message({ v: V, id: "a1", kind: "devtools_hints.ask", args: { ask: "1" } }, MODULE_TO_EXTENSION_KINDS).ok, false);
 });
 
-test("hints on Firefox's own pages: the want carries the token and the matched keys, the collect takes an action of the fixed list only, and the state and hello flags are kept only when true", () => {
+test("hints on Firefox's own pages: the want carries the token and the matched keys, the collect takes an action of the fixed list only, and the state flags are kept only when true", () => {
   assert.deepEqual(MODULE_TO_EXTENSION_KINDS["page_hints.want"], { args: { start: "int", keys: "text", count: "int" }, reply: true, max_bytes: 512 });
   const collect = (action: unknown, more: Record<string, unknown> = {}) => validate_message({ v: V, id: "p1", kind: "page_hints.collect", args: { session: 1, start: 2, action, colors: "", ...more } }, EXTENSION_TO_MODULE_KINDS);
   for (const action of PAGE_HINT_ACTIONS) assert.ok(collect(action).ok, action);
@@ -720,8 +701,6 @@ test("hints on Firefox's own pages: the want carries the token and the matched k
       assert.ok(checked.ok && !(name in checked.value), `${name} ${flag}`);
     }
   }
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", page_hints: true }), { ok: true, value: { v: V, module_version: "1", page_hints: true } });
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", page_hints: 1 }), { ok: true, value: { v: V, module_version: "1" } });
 });
 
 test("a second read of a hint session: the reload carries a session and a read number only, and the read is optional on targets, texts, keys and draws", () => {
@@ -746,9 +725,9 @@ test("firefox_page.open takes a page name from the module's list, an optional wh
   assert.equal(wrong_shape_refusal("firefox_page.open", "page"), "firefox_page.open page has the wrong shape");
 });
 
-test("the hello says firefox_pages only when it is true, and an older hello has none", () => {
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", firefox_pages: true }), { ok: true, value: { v: V, module_version: "1", firefox_pages: true } });
-  for (const flag of [false, "true", 1]) assert.deepEqual(validate_module_hello({ v: V, module_version: "1", firefox_pages: flag }), { ok: true, value: { v: V, module_version: "1" } }, String(flag));
+test("the hello says firefox_pages while the firefox-pages part runs", () => {
+  assert.equal(has_hello_feature(hello_of(), "firefox_pages"), true);
+  assert.equal(has_hello_feature(hello_of({ off: ["firefox-pages"] }), "firefox_pages"), false);
   assert.deepEqual(validate_module_hello({ v: V, module_version: "1" }), { ok: true, value: { v: V, module_version: "1" } });
 });
 
@@ -796,11 +775,6 @@ test("a which-key table with a delay of 0 is kept, for the root list alone", () 
   assert.deepEqual(which_key_table_of({ delay_ms: 0, border: "square", panels: {}, root }), { delay_ms: 0, border: "square", panels: {}, root });
 });
 
-test("the hello keeps which_key_root only when it is true", () => {
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", which_key_root: true }), { ok: true, value: { v: V, module_version: "1", which_key_root: true } });
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", which_key_root: "yes" }), { ok: true, value: { v: V, module_version: "1" } });
-});
-
 test("a bad which-key table is left out whole and never fails the state", () => {
   const panel = WHICH_KEY.panels.g;
   const row = panel.rows[0]!;
@@ -845,17 +819,13 @@ test("sidebar.normal_once carries no arg", () => {
   assert.deepEqual(checked.ok && checked.value, { v: V, id: "m1", kind: SIDEBAR_ONCE_KIND, args: {} });
 });
 
-test("the hello says pane_moves only when it is true, and pane.move takes left, right or down only", () => {
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", pane_moves: true }), { ok: true, value: { v: V, module_version: "1", pane_moves: true } });
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", pane_moves: "true" }), { ok: true, value: { v: V, module_version: "1" } });
+test("pane.move takes left, right or down only", () => {
   const valid = (direction: unknown) => validate_message({ v: V, id: "m1", kind: "pane.move", args: { direction } }, EXTENSION_TO_MODULE_KINDS).ok;
   for (const direction of ["left", "right", "down"]) assert.equal(valid(direction), true, direction);
   for (const direction of ["up", "window", 1, undefined]) assert.equal(valid(direction), false, String(direction));
 });
 
-test("the hello says hint mode keys as the code hk in f, a key may carry a token, a draw may carry text mode's fields, and texts come as their own push", () => {
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", f: "hk" }), { ok: true, value: { v: V, module_version: "1", f: "hk" } });
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", hint_mode_keys: true }), { ok: true, value: { v: V, module_version: "1" } }, "the long flag still read");
+test("a key of a hint session may carry a token, a draw may carry text mode's fields, and texts come as their own push", () => {
   const key = (args: Record<string, unknown>) => validate_message({ v: V, id: "m1", kind: "chrome_hints.key", args: { session: 1, seq: 1, key: "Tab", ...args } }, MODULE_TO_EXTENSION_KINDS);
   assert.ok(key({}).ok, "an older module's key without a token was refused");
   assert.ok(key({ token: "<S-Tab>" }).ok);
@@ -885,20 +855,10 @@ test("page_box.read takes whole numbers only, so no address or selector crosses,
   assert.ok(reply_fits({ v: V, reply_to: "b1", ok: true, value: JSON.stringify([-17895699.99, -17895699.99, 17895699.99, 17895699.99]) }, EXTENSION_TO_MODULE_KINDS["page_box.read"]!));
 });
 
-test("the hello's f keeps the known codes once each, skips unknown ones and drops a value that is not short lowercase codes", () => {
-  const f_of = (f: unknown) => { const checked = validate_module_hello({ v: V, module_version: "1", f }); assert.ok(checked.ok, JSON.stringify(f)); return checked.value.f; };
-  assert.equal(f_of("hk"), "hk");
-  assert.equal(f_of("hk hb hf hx"), "hk hb hf hx", "the hello lost a code");
-  assert.equal(f_of("zz hk q hk"), "hk", "an unknown code or a repeat was kept");
-  assert.equal(f_of("zz q"), undefined, "a list of unknown codes left an empty f");
-  for (const bad of ["HK", "hkx", " hk", "hk ", "hk  zz", "hk,zz", "h\u202ek", "", ["hk"], 1, true, `hk ${"zz ".repeat(30)}zz`]) assert.equal(f_of(bad), undefined, JSON.stringify(bad));
+test("a hello over the cap is refused with the update advice", () => {
   assert.match((validate_module_hello({ v: V, module_version: "1", f: "z".repeat(1100) }) as { problem: string }).problem, /^hello is \d+ bytes, over the 1024 byte cap: a browser module newer than this DesertFox sends more, so update DesertFox$/);
 });
 
-test("the hello says mode_keys only when it is true", () => {
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", mode_keys: true }), { ok: true, value: { v: V, module_version: "1", mode_keys: true } });
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", mode_keys: "true" }), { ok: true, value: { v: V, module_version: "1" } });
-});
 
 test("mode.insert and mode.pass_next take no args, and mode.set takes ignore or insert only", () => {
   assert.deepEqual(check_module_args("mode.insert", {}), { ok: true, value: {} });
@@ -959,11 +919,12 @@ const checked_hello = (fields: Record<string, unknown>) => {
   return checked.value;
 };
 
-test("a hello with no level, a level of 0, a fraction or a string says no feature, whatever its flags, bits and codes", () => {
+test("a hello with no level, a level of 0, a fraction or a string says no feature, and the old flags, bits, codes and numbers are dropped", () => {
   const old_fields = { bar: true, mode_keys: true, f: "hk v hb c hf hx ht rt", b: "ffffffff", k: 64, m: 16, r: 96, p: 2 };
   for (const level of [undefined, 0, 2.5, "5", null]) {
     const hello = checked_hello({ ...old_fields, ...(level !== undefined && { level }) });
     assert.equal(hello.level, undefined, JSON.stringify(level));
+    assert.deepEqual(hello, { v: V, module_version: "1" }, JSON.stringify(level));
     assert.deepEqual(every_feature.filter((feature) => has_hello_feature(hello, feature)), [], JSON.stringify(level));
   }
   assert.equal(has_hello_feature(undefined, "bar"), false);
@@ -1007,21 +968,6 @@ test("the window keys and the panes in DevTools go to a module whose hello says 
   assert.equal(module_takes_window_keys(checked_hello({ p: 2 })), false, "p is not read");
   assert.equal(takes_window_keys(status_of_hello(hello_of({ off: ["panes"] }))), false);
   assert.equal(moves_in_devtools(status_of_hello(hello_of())), true);
-});
-
-test("the bit table is append only: each index once, no gap, a retired index never back in use", () => {
-  // An index never moves: an older module's bit must keep its meaning. A new feature appends here.
-  assert.deepEqual(Object.entries(HELLO_FEATURE_BITS).slice(0, 8), Object.entries({ hint_mode_keys: 0, visual_mode: 1, hint_links: 2, devtools_cmdline: 3, hint_filters: 4, hint_states: 5, hint_texts: 6, rapid_toggle: 7 }));
-  assert.ok(Object.values(HELLO_FEATURE_BITS).every((index) => index < MAX_HELLO_FEATURE_BIT_DIGITS * 4), "a bit past what b may hold");
-  const used = [...Object.values(HELLO_FEATURE_BITS), ...RETIRED_HELLO_FEATURE_BITS].sort((a, b) => a - b);
-  assert.deepEqual(used, used.map((_, index) => index));
-  for (const name of Object.keys(HELLO_FEATURES)) assert.ok(Object.hasOwn(HELLO_FEATURE_BITS, name), `${name} has a frozen code and no bit`);
-});
-
-test("a bad b is dropped like a bad f and the hello stays valid", () => {
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", b: "8f" }), { ok: true, value: { v: V, module_version: "1", b: "8f" } });
-  assert.deepEqual(validate_module_hello({ v: V, module_version: "1", b: "f".repeat(MAX_HELLO_FEATURE_BIT_DIGITS) }), { ok: true, value: { v: V, module_version: "1", b: "f".repeat(MAX_HELLO_FEATURE_BIT_DIGITS) } });
-  for (const b of ["", "8F", "0x8", "g", " 8", "8 ", "-1", "f".repeat(MAX_HELLO_FEATURE_BIT_DIGITS + 1), 8, true, ["8"], null]) assert.deepEqual(validate_module_hello({ v: V, module_version: "1", f: "c", b }), { ok: true, value: { v: V, module_version: "1", f: "c" } }, JSON.stringify(b));
 });
 
 test("register.read names a tab and a register key, and its reply fits the kind with a full text", () => {
@@ -1123,11 +1069,6 @@ test("only the caret tables and the range table take more than 32 rows: every ot
   assert.equal(item_keys_of({ item: rows_of(MAX_KEY_ROWS + 1, (keys) => ({ keys, op: "next" })) }), undefined);
   assert.equal(keymap_modes_of({ popup: rows_of(MAX_KEY_ROWS + 1, (keys) => ({ keys, op: "close" })) }), undefined);
   assert.equal(caret_keys_of({ caret: rows_of(MAX_KEY_ROWS + 1, (keys) => ({ keys, op: "line_down" })) })?.caret?.length, MAX_KEY_ROWS + 1);
-});
-
-test("the caret_keys feature reads back from its bit 8 and has no frozen code", () => {
-  assert.equal(HELLO_FEATURE_BITS.caret_keys, 8);
-  assert.ok(!Object.hasOwn(HELLO_FEATURES, "caret_keys"));
 });
 
 test("the Space toggle needs a hello that says both hint_links and rapid_toggle", () => {

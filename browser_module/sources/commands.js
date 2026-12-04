@@ -770,7 +770,6 @@ function define(core) {
   core.define_command("mode.insert", { args: {}, run: ({ window, browser }) => enter_mode(window, browser, inserted) });
   core.define_command("mode.pass_next", { args: {}, run: ({ window, browser }) => enter_mode(window, browser, pass_armed) });
   core.define_command("mode.set", { args: { mode: { type: "enum", values: ["ignore", "insert"] } }, run: ({ window, browser, args }) => enter_mode(window, browser, args.mode === "insert" ? inserted : ignored) });
-  core.set_hello_flag("mode_keys", true);
   // The extension asks for it after a one-shot key that opens the command line in a page with DesertFox's page code, where the line opens without the module. Only the window in front, and only the text a line key's hold kept.
   // The line then opens in the page, so the one-shot walk that held the keys lets the window go (`on_line_taken`).
   core.register_kind("held_keys.take", () => {
@@ -818,7 +817,6 @@ function define(core) {
     }
     return { ok: false, error: "The keys do not run here" };
   });
-  core.set_hello_flag("macro_replay", true);
 
   // One mode key step of a macro replay on a tab with no DesertFox page code. The extension sends the row of each mode that runs the step, and only the feature whose mode holds the window runs one, its own row of the mode it is in. No command id crosses, and the feature runs nothing its own table does not hold.
   // A step none of whose modes a feature here replays (one that failed to start) is answered MODE_REPLAY_NOT_HERE, so the extension stops the replay as it would without the module.
@@ -853,7 +851,6 @@ function define(core) {
     const ran = await live.run({ window: win, browser: tab.linkedBrowser, tab, rows: own, count });
     return ran?.ok === true ? { ok: true } : { ok: false, error: typeof ran?.error === "string" ? ran.error : "The step did not run" };
   });
-  if (typeof core.mode_replays === "function") core.set_hello_flag("macro_mode_keys", true);
 
   // A macro replay that reached the selected tab (the state's `replay`) holds the keys the tree binds, as a page holds them (`replay_hold`). They run in order once the replay finished every step. They are dropped when it stopped or failed, when the background restarted (its state has no field), and when the tab is not shown or has loaded another page at the end.
   // A key the tree does not bind goes to the page at once, as on a web page, and so does every key in a field.
@@ -933,7 +930,7 @@ function define(core) {
   if (typeof core.watch_session === "function") {
     core.watch_session([MODULE_STATE_KEY], (_key, state) => replay_changed(state?.enabled === true ? replay_of(state.replay) : undefined));
     core.on_shut_down(() => replay_changed(undefined));
-    core.set_hello_flag("macro_replay_stop", true);
+    core.set_hello_flag("commands", true);
   }
 
   // The tab of `tab_id` when it is the selected tab of a window the module may act in, so a late request never runs on a tab the user left.

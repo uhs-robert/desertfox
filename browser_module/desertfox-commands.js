@@ -168,8 +168,6 @@
   }
   var MAX_SEQUENCE_KEYS = 8;
   var MAX_TREE_BYTES = 32 * 1024;
-  var HELLO_FEATURES = { hint_mode_keys: "hk", visual_mode: "v", hint_links: "hb", devtools_cmdline: "c", hint_filters: "hf", hint_states: "hx", hint_texts: "ht", rapid_toggle: "rt" };
-  var KNOWN_FEATURES = Object.values(HELLO_FEATURES);
   var bad = (problem) => ({ ok: false, problem });
   var is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
   var is_module_command_id = (id) => typeof id === "string" && Object.hasOwn(MODULE_COMMAND_ARGS, id);
@@ -1001,7 +999,6 @@
     core2.define_command("mode.insert", { args: {}, run: ({ window: window2, browser: browser2 }) => enter_mode(window2, browser2, inserted) });
     core2.define_command("mode.pass_next", { args: {}, run: ({ window: window2, browser: browser2 }) => enter_mode(window2, browser2, pass_armed) });
     core2.define_command("mode.set", { args: { mode: { type: "enum", values: ["ignore", "insert"] } }, run: ({ window: window2, browser: browser2, args }) => enter_mode(window2, browser2, args.mode === "insert" ? inserted : ignored) });
-    core2.set_hello_flag("mode_keys", true);
     core2.register_kind("held_keys.take", () => {
       const win = focused_window();
       if (!win) return { ok: true, value: "" };
@@ -1043,7 +1040,6 @@
       }
       return { ok: false, error: "The keys do not run here" };
     });
-    core2.set_hello_flag("macro_replay", true);
     const MAX_MODE_REPLAY_ROWS = MACRO_MODES.length;
     function replay_rows_of(text) {
       const lines = text.split("\n");
@@ -1074,7 +1070,6 @@
       const ran = await live.run({ window: win, browser: tab.linkedBrowser, tab, rows: own, count });
       return ran?.ok === true ? { ok: true } : { ok: false, error: typeof ran?.error === "string" ? ran.error : "The step did not run" };
     });
-    if (typeof core2.mode_replays === "function") core2.set_hello_flag("macro_mode_keys", true);
     const MODULE_STATE_KEY = "desertfox_browser_module_state";
     const MAX_REPLAY_HELD = 64;
     let replay;
@@ -1140,7 +1135,7 @@
     if (typeof core2.watch_session === "function") {
       core2.watch_session([MODULE_STATE_KEY], (_key, state) => replay_changed(state?.enabled === true ? replay_of(state.replay) : void 0));
       core2.on_shut_down(() => replay_changed(void 0));
-      core2.set_hello_flag("macro_replay_stop", true);
+      core2.set_hello_flag("commands", true);
     }
     function shown_tab(tab_id) {
       let tab = null;

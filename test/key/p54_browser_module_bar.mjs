@@ -7,6 +7,8 @@ import { module_steps } from "./browser_module_steps.mjs";
 export const areas = ["ui", "keys"];
 
 const HELLO_KEY = "desertfox_browser_module_hello";
+// Whether a hello says that a part runs: the module writes it, and the part is not in `off`.
+const says_part = (hello, part) => hello?.v !== undefined && !(hello.off ?? []).includes(part);
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 
 export async function run_cases(context) {
@@ -54,7 +56,7 @@ export async function run_cases(context) {
 
   await run_case("the bar says in the hello that it is built, and shows NORMAL on a DesertFox page", async () => {
     await home("bm_bar");
-    await poll_until("bar true in the hello", async () => (await session_value(HELLO_KEY))?.bar === true);
+    await poll_until("the statusbar part on in the hello", async () => says_part(await session_value(HELLO_KEY), "statusbar"));
     await poll_until("the bar to show NORMAL", left_is("NORMAL"), { timeout_ms: 8000 });
     const bar = await bar_now();
     expect(parseFloat(bar.height) > 0, `the height token is ${bar.height}`);
@@ -339,7 +341,7 @@ export async function run_cases(context) {
     await poll_until("NORMAL on the locked page", left_is("NORMAL"), { timeout_ms: 8000 });
     await press_keys("g");
     await poll_until("the module's pending g in the bar", async () => (await bar_now())?.left.includes("g"));
-    expect((await session_value(HELLO_KEY))?.bar === true, "the hello lost bar while a key was pending");
+    expect(says_part(await session_value(HELLO_KEY), "statusbar"), "the hello lost the statusbar part while a key was pending");
     await shot("locked-pending");
     await press_keys("-k", "Escape");
     await poll_until("the pending g to clear", async () => !(await bar_now())?.left.includes("g"));

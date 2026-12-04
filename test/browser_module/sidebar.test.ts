@@ -3094,14 +3094,24 @@ test("/ in a panel still focuses the search box and asks the extension for nothi
   assert.deepEqual(sent("strip_find.ask"), []);
 });
 
+const sidebar_off = (firefox: { hello(): unknown }) => ((firefox.hello() as { off?: string[] } | undefined)?.off ?? []).includes("sidebar");
+
 test("the module says the strip find in its hello, and a window that closes drops its highlight", async () => {
   const { firefox, search, marks, win, own } = find_setup();
-  const hello = firefox.hello() as { b?: string } | undefined;
-  assert.ok(hello?.b !== undefined && (parseInt(hello.b.at(-5) ?? "0", 16) & 0x4) !== 0, "bit 18 is missing from the hello");
+  assert.equal(sidebar_off(firefox), false, "the sidebar part is off in the hello");
   await search("inbox", 0);
   (own as unknown as { fire(type: string, event: unknown): void }).fire("unload", {});
   assert.deepEqual(marks(), ["", "", ""]);
   assert.ok(win);
+});
+
+// The sidebar says its part only after its last start step, so a start that fails there leaves it in `off`.
+test("a sidebar whose last start step throws stays off in the hello", () => {
+  const last_step = "for (const win of Services.wm.getEnumerator(BROWSER)) attach_when_loaded(win);";
+  assert.ok(source_of(SIDEBAR_FILE).includes(last_step));
+  const { firefox } = setup({ sidebar_patch: (source) => source.replace(last_step, `throw new Error("broken");\n      ${last_step}`) });
+  assert.equal(sidebar_off(firefox), true);
+  assert.equal(sidebar_off(setup().firefox), false, "the same start without the throw says the part");
 });
 
 // ---- `d` on the last shown tab of a window that hides others.
@@ -3772,8 +3782,7 @@ test("with no selection d still closes the focused tab, and the module says the 
   env.at("t1", "t3");
   assert.ok(env.press("d").prevented);
   assert.deepEqual(env.removed, [env.by_name("t3")]);
-  const hello = env.firefox.hello() as { b?: string } | undefined;
-  assert.ok(hello?.b !== undefined && (parseInt(hello.b.at(-6) ?? "0", 16) & 0x1) !== 0, "bit 20 is missing from the hello");
+  assert.equal(sidebar_off(env.firefox), false, "the sidebar part is off in the hello");
 });
 
 // The list focus the sidebar feature lends the pane feature, with the window in front.
@@ -3975,8 +3984,7 @@ test("in the open tabs panel x closes the row and d does nothing, and in history
 
 test("the module says strip_tab_keys in its hello", () => {
   const { firefox } = tab_keys_setup();
-  const hello = firefox.hello() as { b?: string } | undefined;
-  assert.ok(hello?.b !== undefined && hello.b.length === 8 && (parseInt(hello.b[0]!, 16) & 0x8) !== 0, "bit 31 is missing from the hello");
+  assert.equal(sidebar_off(firefox), false, "the sidebar part is off in the hello");
 });
 
 test("in a range J and K move the selected tabs and D does nothing, and the range goes on", async () => {

@@ -45,7 +45,7 @@ export async function run_cases(context) {
       return state?.tree?.children?.i?.native === "mode.insert" && state.insert_keys?.some((row) => row.key === "<Escape>" && row.id === "mode.escape");
     }, { timeout_ms: 8000 });
     const hello = await session_value("desertfox_browser_module_hello");
-    expect(hello?.mode_keys === true, `the hello says ${JSON.stringify(hello)}`);
+    expect(hello?.v !== undefined && !(hello.off ?? []).includes("commands"), `the hello says ${JSON.stringify(hello)}`);
   });
   on_teardown(() => run_line(":unset browser_bar"));
   await run_line(":set browser_bar true");

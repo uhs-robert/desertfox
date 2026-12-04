@@ -30,10 +30,11 @@ export async function run_cases(context) {
 
   await setup("turn the module on", () => steps.turn_on_module());
 
-  // The pref goes on after Firefox started, so every part has run by then. This case checks that each part sets its flag in a real Firefox. The start with the pref already on is core.test.ts's.
-  await run_case("the hello DesertFox matched says the module level and lists no part as off", async () => {
+  // The pref goes on after Firefox started, so every part has run by then. This case checks that each part says it runs in a real Firefox. The start with the pref already on is core.test.ts's.
+  await run_case("the hello DesertFox matched says the module level, lists no part as off and holds nothing else", async () => {
     const hello = await session_value("desertfox_browser_module_hello");
-    expect(hello?.level === MODULE_LEVEL && hello.off === undefined, `the hello says ${JSON.stringify({ level: hello?.level, off: hello?.off })}`);
+    const fields = Object.keys(hello ?? {}).sort().join(" ");
+    expect(hello?.level === MODULE_LEVEL && fields === "level module_version v", `the hello says ${JSON.stringify(hello)}`);
   });
 
   await run_case("with the pref off or unset the module takes nothing, and turning it on again takes J at once", async () => {
