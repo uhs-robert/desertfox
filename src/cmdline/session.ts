@@ -11,7 +11,7 @@ import { kind_of_mark, make_mark_key, mark_key, ref_of_mark } from "../shared/co
 import { quote_word } from "../shared/completion/tokenize.ts";
 import type { Completion, Row, RowKind } from "../shared/completion/sources.ts";
 import { create_history_cursor } from "./history_cursor.ts";
-import { DEFAULT_LIST_KIND as DEFAULT_KIND, kind_of_verb, LIST_KINDS } from "./list_kinds.ts";
+import { DEFAULT_LIST_KIND, kind_of_verb, LIST_KINDS } from "./list_kinds.ts";
 
 export type Effect =
   | { kind: "render" }
@@ -55,7 +55,7 @@ export type SessionDeps = {
 const NO_ROWS: Completion["rows"] = [];
 
 // The commands that act on the list's rows, so they can wait for rows on their way (`waits_for_rows`). Enter acts on rows only in the finder, and Up and Down only once the line is edited.
-export const ROW_COMMANDS: ReadonlySet<string> = new Set(["cmdline.next_completion", "cmdline.prev_completion", "cmdline.history", "cmdline.submit", ...Object.values(LIST_KINDS).map((kind) => kind.verb_id), "list.select", "list.move"]);
+export const ROW_COMMANDS: ReadonlySet<string> = new Set(["cmdline.next_completion", "cmdline.prev_completion", "cmdline.history", "cmdline.submit", ...Object.values(LIST_KINDS).flatMap((kind) => Object.keys(kind.verbs)), "list.select", "list.move"]);
 
 export function create_session(deps: SessionDeps) {
   const cursor = create_history_cursor(deps.history);
@@ -79,7 +79,7 @@ export function create_session(deps: SessionDeps) {
   let cursor_after_close: string | undefined;
   // The picker for a verb that asks for a value (the container of `c`, the group of `ga`), open over a list. It keeps what the list held, so Esc brings it back, and the row that was highlighted.
   // `refs` are the rows the verb acts on, fixed when the key was pressed. `source` says where the rows come from: the line's containers, or the completion of the param as the command line gives it.
-  let picking: { back: { text: string; caret: number }; highlighted_key: string | undefined; kind: RowKind; refs: string[]; args: Record<string, unknown>; param: string; source: "containers" | "completion" } | undefined;
+  let picking: { back: { text: string; caret: number }; highlighted_key: string | undefined; kind: RowKind; verb_id: string; refs: string[]; args: Record<string, unknown>; param: string; source: "containers" | "completion" } | undefined;
   // List mode: the keys of the kind's mode act on the rows and type nothing. Tab starts it on a row of a kind that has one, and `list_kind` is that kind. Typing, `i` and Escape end it. A picker, which opens from it, types its own text and brings it back.
   let list_kind: RowKind | undefined;
   const in_list_mode = () => list_kind !== undefined && !picking;
@@ -110,7 +110,7 @@ export function create_session(deps: SessionDeps) {
     return offered && { ...offered, start: Math.max(0, offered.start - lead), end: Math.max(0, offered.end - lead), usage, listing: true };
   };
   // The command line the picker stands for, up to the value. The open quote lets a typed value hold spaces, as the line of a prompt does.
-  const picker_lead = ({ args, param, kind }: { args: Record<string, unknown>; param: string; kind: RowKind }) => `${LIST_KINDS[kind].verb_id} --${String(args.action).replaceAll("_", "-")} --${param}="`;
+  const picker_lead = ({ args, param, verb_id }: { args: Record<string, unknown>; param: string; verb_id: string }) => `${verb_id} --${String(args.action).replaceAll("_", "-")} --${param}="`;
   // Each row carries its store id, which the mark of the tabs' own container reads.
   const container_rows = (): Row[] =>
     (deps.containers ?? []).map((container) => ({ name: container.name, insert: container.name, description: "", args: "", also_named: [], keywords: [], usage: `reopen in ${container.name}`, cookie_store_id: container.cookie_store_id, ...(picking && shared_store_id() === container.cookie_store_id ? { current: true as const } : {}) }));
@@ -339,14 +339,14 @@ export function create_session(deps: SessionDeps) {
     return store_ids.size === 1 ? [...store_ids][0] : undefined;
   };
 
-  const open_picker = (kind: RowKind, args: Record<string, unknown>, param: string, refs: string[]): Effect => {
+  const open_picker = (kind: RowKind, verb_id: string, args: Record<string, unknown>, param: string, refs: string[]): Effect => {
     const source = param === "container" ? "containers" : "completion";
     if (source === "containers" && !deps.containers?.length) {
       message = "this line has no containers";
       return { kind: "render" };
     }
     const highlighted_row = rows()[highlighted()];
-    picking = { back: saved ?? { text, caret }, highlighted_key: highlighted_row && mark_key(highlighted_row), kind, refs, args, param, source };
+    picking = { back: saved ?? { text, caret }, highlighted_key: highlighted_row && mark_key(highlighted_row), kind, verb_id, refs, args, param, source };
     fresh = false;
     replace_text("");
     caret = 0;
@@ -369,8 +369,8 @@ export function create_session(deps: SessionDeps) {
   };
 
   // The kind's target args name the rows. A value the command still needs shows as the line's note, else the count of marked rows of other kinds that the verb skipped.
-  const run_verb = (kind: RowKind, args: Record<string, unknown>, refs: readonly string[], skipped = 0): Effect => {
-    const invocation = { id: LIST_KINDS[kind].verb_id, args: { ...args, ...LIST_KINDS[kind].target(refs) } };
+  const run_verb = (kind: RowKind, verb_id: string, args: Record<string, unknown>, refs: readonly string[], skipped = 0): Effect => {
+    const invocation = { id: verb_id, args: { ...args, ...LIST_KINDS[kind].target(refs) } };
     const problem = deps.precheck?.(invocation);
     message = problem ?? (skipped > 0 ? `skipped ${skipped} marked row${skipped === 1 ? "" : "s"} of another kind` : undefined);
     return problem === undefined ? { kind: "run_verb", invocation } : { kind: "render" };
@@ -379,7 +379,7 @@ export function create_session(deps: SessionDeps) {
   // The line the picker stands for, read as a typed command. A row's insert brings its own quotes, and typed text is quoted here by the command line's rules.
   // Two containers with one name give the first, which is the one `tab.act` finds by name, and the note says so.
   const choose_value = (): Effect => {
-    const { args, kind, refs, source } = picking!;
+    const { args, kind, verb_id, refs, source } = picking!;
     const value = text.trimStart().startsWith('"') ? text : text === "" ? '""' : quote_word(text);
     const parsed = deps.parse(picker_lead(picking!).slice(0, -1) + value);
     if (parsed.kind !== "invocation") {
@@ -389,27 +389,27 @@ export function create_session(deps: SessionDeps) {
     const name = text.trim();
     const repeated = source === "containers" && (completion?.rows.filter((row) => row.name === name).length ?? 0) > 1;
     leave_picker();
-    const effect = run_verb(kind, { ...args, ...parsed.invocation.args }, refs);
+    const effect = run_verb(kind, verb_id, { ...args, ...parsed.invocation.args }, refs);
     if (repeated && effect.kind !== "render") message = `several containers are named ${name}, used the first`;
     return effect;
   };
 
   // Mute, pin and the other verbs run on the marked rows of the kind, else the highlighted one, and a verb that asks for a value opens its picker first.
-  const act_on_rows = (kind: RowKind, args: Record<string, unknown> | undefined, prompt_param: string | undefined): Effect => {
+  const act_on_rows = (kind: RowKind, verb_id: string, args: Record<string, unknown> | undefined, prompt_param: string | undefined): Effect => {
     range = undefined;
     const { refs, skipped } = acted_rows(active_kind() ?? kind);
     if (refs.length === 0) {
       message = `select a ${LIST_KINDS[kind].name} row first`;
       return { kind: "render" };
     }
-    if (prompt_param !== undefined) return open_picker(kind, args ?? {}, prompt_param, refs);
-    if (LIST_KINDS[kind].removes(args)) {
+    if (prompt_param !== undefined) return open_picker(kind, verb_id, args ?? {}, prompt_param, refs);
+    if (LIST_KINDS[kind].verbs[verb_id]!.removes(args)) {
       const closing = new Set(refs.map((ref) => make_mark_key(kind, ref)));
       const highlighted_row = rows()[highlighted()];
       const highlighted_key = highlighted_row && mark_key(highlighted_row);
       cursor_after_close = highlighted_key !== undefined && closing.has(highlighted_key) ? row_to_keep(closing) : undefined;
     }
-    return run_verb(kind, args ?? {}, refs, skipped);
+    return run_verb(kind, verb_id, args ?? {}, refs, skipped);
   };
 
   // Rows move like Up and Down: they stop at the ends. The first and last row skip muted ones.
@@ -428,7 +428,7 @@ export function create_session(deps: SessionDeps) {
   };
 
   // The word of the "select a ... row first" note: the kind the keys act for.
-  const no_row_note = () => `select a ${LIST_KINDS[active_kind() ?? DEFAULT_KIND].name} row first`;
+  const no_row_note = () => `select a ${LIST_KINDS[active_kind() ?? DEFAULT_LIST_KIND].name} row first`;
 
   // Selects or deselects the highlighted row, then moves down so a run of keys selects a run of rows.
   const toggle_selected = (): Effect => {
@@ -491,7 +491,7 @@ export function create_session(deps: SessionDeps) {
     // The keymap mode the next key reads: the letters of the highlighted row's kind in list mode, else the typing keys.
     get_mode: (): "cmdline" | (typeof LIST_KIND_MODES)[number] => (in_list_mode() ? LIST_KINDS[active_kind()!].mode : "cmdline"),
     // The keymap mode of the kind the keys panel shows.
-    get_list_mode: (): string => LIST_KINDS[active_kind() ?? DEFAULT_KIND].mode,
+    get_list_mode: (): string => LIST_KINDS[active_kind() ?? DEFAULT_LIST_KIND].mode,
     in_list_mode,
     // The rows to draw: none while the list is closed.
     get_rows: rows,
@@ -651,7 +651,7 @@ export function create_session(deps: SessionDeps) {
           return { kind: "render" };
         default: {
           const verb_kind = kind_of_verb(command_id);
-          return verb_kind ? act_on_rows(verb_kind, args, prompt?.param) : { kind: "render" };
+          return verb_kind ? act_on_rows(verb_kind, command_id, args, prompt?.param) : { kind: "render" };
         }
       }
     },

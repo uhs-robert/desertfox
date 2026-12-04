@@ -28,12 +28,12 @@ function cell(class_name: string, text = ""): HTMLElement {
   return element;
 }
 
-// The name with the matched letters in bold.
 const marked = (row: Row, marks: ReadonlySet<string>): boolean => {
   const key = mark_key(row);
   return key !== undefined && marks.has(key);
 };
 
+// The name with the matched letters in bold.
 function name_cell(row: Ranked<Row>, has_help: (id: string) => boolean): HTMLElement {
   const name = cell("name");
   // Only a command row has help. The page reads `data-help` on click.

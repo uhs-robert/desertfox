@@ -187,6 +187,7 @@ test("row keys act on the highlighted tab row", async () => {
   const { session, type } = make();
   await type("alpha");
   assert.equal(session.get_rows()[0]?.tab?.id, 2);
+  assert.deepEqual([session.get_rows()[0]?.kind, session.get_rows()[0]?.row_ref], ["tab", "2"]);
   const effect = session.run("tab.act", { action: "close", force: false });
   assert.deepEqual(effect, { kind: "run_verb", invocation: { id: "tab.act", args: { action: "close", force: false, tabs: "2" } } });
 });
