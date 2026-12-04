@@ -82,7 +82,7 @@ test("a panel's which-key holds no stored text and nothing of the tab, and the b
 test("a panel's which-key lists the panel's own keys alone, with no empty group, and a group of other keys has no rows", () => {
   const table = surface_table();
   const keys = (prefix: string[]) => (prefix.length === 0 ? table.keymap_modes?.surface?.root : table.modes?.surface?.[prefix.join(" ")])?.rows.map((row) => row.keys) ?? [];
-  assert.deepEqual(keys([]).sort(), ["#", "$", "*", ",", "/", "0", ":", ";", "?", "<A-?>", "<C-[>", "<C-d>", "<C-f>", "<C-g>", "<C-u>", "<C-v>", "<Escape>", "<S-Escape>", "F", "G", "N", "V", "[", "]", "^", "e", "f", "g", "h", "i", "j", "k", "l", "n", "v", "y", "z", "{", "}", "E"].sort());
+  assert.deepEqual(keys([]).sort(), ["#", "$", "*", ",", "/", "0", ":", ";", "?", "<A-?>", "<C-[>", "<C-d>", "<C-f>", "<C-g>", "<C-u>", "<C-v>", "<CS-g>", "<Escape>", "<S-Escape>", "F", "G", "N", "V", "[", "]", "^", "e", "f", "g", "h", "i", "j", "k", "l", "n", "v", "y", "z", "{", "}", "E"].sort());
   assert.deepEqual(keys(["g"]).sort(), ["V", "g", "i"]);
   assert.deepEqual(keys(["e"]).sort(), ["D", "e", "h", "j", "k", "l"]);
   assert.deepEqual(keys(["z"]).sort(), ["b", "t", "z"]);

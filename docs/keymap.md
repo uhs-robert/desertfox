@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 693 (normal 320, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 18, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 26, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
+bound: 694 (normal 321, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 18, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 26, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -43,6 +43,7 @@ bound: 693 (normal 320, media 27, item 26, item_visual 18, tab_visual 32, grab 1
 | `<C-u>` | `scroll.pages --fraction=-0.5` | Scroll half page up | yes |
 | `<C-f>` | `find` | Find forward | yes |
 | `<C-g>` | `find.next` | Next match | yes |
+| `<CS-g>` | `find.prev` | Previous match | yes |
 | `H` | `page.back` | Back | yes |
 | `L` | `page.forward` | Forward | yes |
 | `<C-o>` | `page.jump --older` | Jump back | yes |

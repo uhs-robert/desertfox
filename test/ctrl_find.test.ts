@@ -19,13 +19,15 @@ test("ctrl_find is on by default: Ctrl-F opens find and Ctrl-G finds the next ma
   const result = compiled();
   assert.equal(id_at(result, "normal", "<C-f>"), "find.open");
   assert.equal(id_at(result, "normal", "<C-g>"), "find.next");
+  assert.equal(id_at(result, "normal", "<CS-g>"), "find.prev");
   assert.equal(id_at(result, "item", "<C-f>"), "find.open");
+  assert.equal(id_at(result, "item", "<CS-g>"), "find.prev");
 });
 
 test("ctrl_find off leaves both keys unbound in every mode", () => {
   const result = compiled({ ctrl_find: false });
   assert.deepEqual(result.warnings, []);
-  for (const mode of ["normal", "item"]) for (const key of ["<C-f>", "<C-g>"]) assert.equal(id_at(result, mode, key), undefined, `${mode} ${key}`);
+  for (const mode of ["normal", "item"]) for (const key of ["<C-f>", "<C-g>", "<CS-g>"]) assert.equal(id_at(result, mode, key), undefined, `${mode} ${key}`);
   assert.equal(id_at(result, "normal", "<C-d>"), "scroll.pages");
 });
 
