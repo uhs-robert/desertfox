@@ -268,6 +268,7 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
       return ok;
     });
 
+  // DesertFox's own address passes for a popup alone: its toolbar popup loads no page code of its own, and every other page of ours does.
   // A page call that names a surface. It answers every refusal as an error answer, because the base channel puts no text of a throw in its reply.
   // It shares no check with a tab's call: the lock, the loads and the top document are facts about the context tab, and a lock set here would lock a web tab.
   const surface_call = async (args: SurfaceCall): Promise<PageAnswer> => {
@@ -275,7 +276,7 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
     const epoch_at_start = surface_epoch;
     const kind = surface_kind_of_code(args.surface_kind);
     if (!is_surface_id(surface) || kind === undefined || !surface_kinds_on.includes(kind)) return { error: "DesertFox's page code does not run on this page" };
-    if (addon !== 1 || address === undefined || !ADDON_ORIGIN.test(address) || address === deps.own_base) return { error: "DesertFox's page code does not run on this page" };
+    if (addon !== 1 || address === undefined || !ADDON_ORIGIN.test(address) || (address === deps.own_base && kind !== "popup")) return { error: "DesertFox's page code does not run on this page" };
     if (!(await surfaces_on())) return { error: "the setting for page code on this page is off" };
     const request = page_message_of(message);
     if (request === undefined) return { error: "the message is not one a locked page may send" };

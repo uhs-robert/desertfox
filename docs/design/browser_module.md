@@ -956,7 +956,7 @@ The attach rule (kind `addon`):
 - The add-on is not privileged (`WebExtensionPolicy.isPrivileged`), because a privileged add-on's page reaches APIs that no other add-on has. An id with no active policy counts as privileged.
 - The `<browser>` is the tab's own, the sidebar's `webext-panels-browser`, or a popup's (`webextension-view-type` popup) once its panel shows. Firefox reports the about:addons tab's id for an options page, and -1 for a popup and a panel.
 - Chrome reads all of it from its own window global. The frame script tests the same rule and has no kind to send.
-- The background serves a page call and a push for a `moz-extension:` address only while all three settings are on and the address is not DesertFox's own. It tests that before and after the dispatch, and in `is_locked_tab`.
+- The background serves a page call and a push for a `moz-extension:` address only while all three settings are on and the address is not DesertFox's own. It tests that before and after the dispatch, and in `is_locked_tab`. The one exception is a surface call of kind popup (`surface_call`), which accepts DesertFox's own address, because the toolbar popup is the one own page that gets page code from the module. A tab page and a panel call with that address stay refused.
 
 #### A sidebar panel as a surface
 
