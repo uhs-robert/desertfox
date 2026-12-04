@@ -34,26 +34,27 @@ function setup(plan: DropPlan & { tab_id: number } | Error, { plan_ms = 0, wait_
 }
 
 test("M runs the tab.act move at the planned tab and side, with args the one validator accepts, and the range is over", async () => {
-  const { runs, asked, drop } = setup({ kind: "move", to: 42, side: "before", tab_id: 7 });
+  const { runs, asked, drop } = setup({ kind: "move", to: 42, side: "before", ids: [5, 6], tab_id: 7 });
   assert.equal(await drop(9), "dropped");
   assert.deepEqual(asked, [9]);
   assert.equal(runs.length, 1);
   const [invocation] = runs[0]!.invocations;
   assert.equal(invocation!.id, "tab.act");
-  assert.deepEqual(invocation!.args, { action: "move", to: "42", side: "before" });
+  assert.deepEqual(invocation!.args, { action: "move", to: "42", side: "before", tabs: "5 6" });
   assert.equal(check_args(registry.get("tab.act")!, invocation!.args).ok, true);
+  assert.equal(runs[0]!.from_open_line, true, "the planned ids go through the path an open line uses, so the move acts on them and not on the selection at that moment");
   assert.equal(runs[0]!.sender_tab_id, 7, "the move runs in the window the plan read, not the one that has the focus when it runs");
 });
 
 test("a group label drop asks the planner for the label and moves outside the group", async () => {
-  const { runs, asked, drop } = setup({ kind: "move", to: 4, side: "after", outside: true, tab_id: 7 });
+  const { runs, asked, drop } = setup({ kind: "move", to: 4, side: "after", outside: true, ids: [5, 6], tab_id: 7 });
   assert.equal(await drop(3, 1), "dropped");
   assert.deepEqual(asked, [[3, "label"]]);
-  assert.deepEqual(runs[0]!.invocations[0]!.args, { action: "move", to: "4", side: "after", outside: true });
+  assert.deepEqual(runs[0]!.invocations[0]!.args, { action: "move", to: "4", side: "after", tabs: "5 6", outside: true });
 });
 
 test("a drop that expires while the plan is read shows no note and moves nothing, and replies off", async () => {
-  const moving = setup({ kind: "move", to: 4, side: "after", tab_id: 7 }, { plan_ms: 60, wait_ms: 20 });
+  const moving = setup({ kind: "move", to: 4, side: "after", ids: [5, 6], tab_id: 7 }, { plan_ms: 60, wait_ms: 20 });
   await assert.rejects(moving.drop(9), /took too long/);
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.deepEqual(moving.runs, []);
@@ -79,7 +80,7 @@ test("the planner reads the marks before the range end behind it runs", async ()
     plan_drop: async () => {
       await new Promise((resolve) => setTimeout(resolve, 30));
       order.push("plan");
-      return { kind: "move", to: 4, side: "after", tab_id: 7 };
+      return { kind: "move", to: 4, side: "after", ids: [5, 6], tab_id: 7 };
     },
     show_note: async () => undefined,
   });

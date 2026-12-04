@@ -153,6 +153,7 @@ export function create_tab_range_run(deps: TabRangeRunDeps, wait_ms = ACTION_WAI
       let invocations = run.invocations;
       // The tab the plan read the window from, so the move acts on that window and not on whichever one has the focus when it runs.
       let planned_in: number | undefined;
+      // The background read the ids itself, so the move may name them as an open line does.
       if (run.drop) {
         if (!deps.plan_drop || !deps.show_note) throw new RuntimeRefusal("The drop is not set up here");
         const plan = await deps.plan_drop(focus_tab_id, focus_label === 1);
@@ -161,12 +162,12 @@ export function create_tab_range_run(deps: TabRangeRunDeps, wait_ms = ACTION_WAI
           await deps.show_note(plan.tab_id, plan.text);
           return RANGE_OFF;
         }
-        invocations = [{ id: "tab.act", args: { action: "move", to: String(plan.to), side: plan.side, ...(plan.outside && { outside: true }) } }];
+        invocations = [{ id: "tab.act", args: { action: "move", to: String(plan.to), side: plan.side, tabs: plan.ids.join(" "), ...(plan.outside && { outside: true }) } }];
         planned_in = plan.tab_id;
       }
       // The router pins the first step to the checked anchor, so a tab switch after the check cannot aim the action at another tab or window.
       try {
-        const response = await deps.run({ invocations, mode: "normal", may_prompt: false, ...((anchor ?? planned_in) !== undefined && { sender_tab_id: (anchor ?? planned_in)! }) });
+        const response = await deps.run({ invocations, mode: "normal", may_prompt: false, ...((anchor ?? planned_in) !== undefined && { sender_tab_id: (anchor ?? planned_in)! }), ...(planned_in !== undefined && { from_open_line: true as const }) });
         if (!response.ok) throw new Error(response.refusal.message);
         if (run.line && anchor !== undefined && !expired()) await deps.open_line(anchor, run.line);
       } finally {
