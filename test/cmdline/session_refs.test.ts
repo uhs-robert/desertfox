@@ -248,3 +248,25 @@ test("after a move the cursor goes to the first moved tab when the order changes
   refresh([tab_row(7), tab_row(8), tab_row(5), tab_row(6)]);
   assert.equal(highlighted_ref(session), "5", "the cursor follows its row afterwards as for any row");
 });
+
+test("a refused or unchanged move ends the wait, so a later reorder does not pull the highlight", () => {
+  const { session, refresh } = make([tab_row(5), tab_row(6), tab_row(7), tab_row(8)]);
+  enter_list(session);
+  mark(session);
+  mark(session);
+  move_verb(session);
+  session.cancel_move(session.get_pending_move());
+  refresh([tab_row(8), tab_row(5), tab_row(6), tab_row(7)]);
+  assert.equal(highlighted_ref(session), "7", "the highlight stays on the row it was on");
+});
+
+test("a moved tab that leaves the model before it arrives elsewhere does not end the wait", () => {
+  const { session, refresh } = make([tab_row(5), tab_row(6), tab_row(7), tab_row(8)]);
+  enter_list(session);
+  mark(session);
+  move_verb(session);
+  refresh([tab_row(6), tab_row(7), tab_row(8)]);
+  assert.equal(highlighted_ref(session), "6", "no landing while a moved tab is missing");
+  refresh([tab_row(6), tab_row(7), tab_row(5), tab_row(8)]);
+  assert.equal(highlighted_ref(session), "5");
+});

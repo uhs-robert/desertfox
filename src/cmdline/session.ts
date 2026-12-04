@@ -78,7 +78,7 @@ export function create_session(deps: SessionDeps) {
   // After a removing verb, the mark key of the row the highlight moves to once the removed rows are gone from the list.
   let cursor_after_close: string | undefined;
   // After a drop, the mark key of the first moved row and the live order the drop started from. The highlight goes there once the order changes.
-  let cursor_after_move: { key: string; order_before: string } | undefined;
+  let cursor_after_move: { key: string; refs: readonly string[]; order_before: string } | undefined;
   // The picker for a verb that asks for a value (the container of `c`, the group of `ga`), open over a list. It keeps what the list held, so Esc brings it back, and the row that was highlighted.
   // `refs` are the rows the verb acts on, fixed when the key was pressed. `source` says where the rows come from: the line's containers, or the completion of the param as the command line gives it.
   let picking: { back: { text: string; caret: number }; highlighted_key: string | undefined; kind: RowKind; verb_id: string; refs: string[]; args: Record<string, unknown>; param: string; source: "containers" | "completion" } | undefined;
@@ -441,19 +441,20 @@ export function create_session(deps: SessionDeps) {
     const effect = run_verb(kind, verb_id, { ...args, to: target, side }, refs, skipped);
     if (effect.kind === "run_verb") {
       selection.clear();
-      cursor_after_move = { key: make_mark_key(kind, refs[0]!), order_before: (LIST_KINDS[kind].live_refs(deps) ?? []).join(" ") };
+      cursor_after_move = { key: make_mark_key(kind, refs[0]!), refs, order_before: (LIST_KINDS[kind].live_refs(deps) ?? []).join(" ") };
     }
     return effect;
   };
 
-  // Once the tabs have moved, the highlight follows the first of them. A patch that leaves the order as it was does not count.
+  // Once the tabs have moved, the highlight follows the first of them. A patch that leaves the order as it was does not count, and neither does one that lacks a moved tab: a tab that crosses windows leaves the model before it arrives in the other one.
   const land_on_moved_tab = () => {
     if (!cursor_after_move || !completion) return;
-    const { key, order_before } = cursor_after_move;
-    if ((LIST_KINDS[kind_of_mark(key)].live_refs(deps) ?? []).join(" ") === order_before) return;
-    cursor_after_move = undefined;
+    const { key, refs, order_before } = cursor_after_move;
+    const live = LIST_KINDS[kind_of_mark(key)].live_refs(deps) ?? [];
+    if (live.join(" ") === order_before || !refs.every((ref) => live.includes(ref))) return;
     const index = completion.rows.findIndex((row) => mark_key(row) === key);
     if (index < 0) return;
+    cursor_after_move = undefined;
     const kept_message = message;
     preview(index);
     message = kept_message;
@@ -620,6 +621,11 @@ export function create_session(deps: SessionDeps) {
       rank_for_source();
       land_on_moved_tab();
     },
+    // The drop that is waiting for its patch, so the page can end it when the answer says nothing will come.
+    get_pending_move: () => cursor_after_move,
+    cancel_move: (pending: unknown) => {
+      if (pending !== undefined && pending === cursor_after_move) cursor_after_move = undefined;
+    },
     set_message: (next: string | undefined) => {
       message = next;
     },
@@ -689,8 +695,10 @@ export function create_session(deps: SessionDeps) {
             return { kind: "render" };
           }
           if (range) {
-            range = undefined;
+            // The range's own rows go and the marks made before it stay, so a second Escape clears them.
             selection.clear();
+            for (const key of range.base) selection.add(key);
+            range = undefined;
             return { kind: "render" };
           }
           if (selection.size > 0 && (in_list_mode() || on_marked_list())) {

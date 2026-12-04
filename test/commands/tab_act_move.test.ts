@@ -84,6 +84,15 @@ test("an unpinned tab never lands among the pinned tabs, and a pinned tab never 
   assert.deepEqual(order(), [52, 51, 55, 53, 54]);
 });
 
+test("unpinned tabs dropped beside a pinned tab keep their source order, whichever side", async () => {
+  const after = simulate([{ id: 51, pinned: true }, { id: 52 }, { id: 53 }, { id: 54 }, { id: 55 }]);
+  await after.run(line_ctx, { action: "move", tabs: named([54, 55]), to: "51", side: "after" });
+  assert.deepEqual(after.order(), [51, 54, 55, 52, 53]);
+  const before = simulate([{ id: 51, pinned: true }, { id: 52 }, { id: 53 }, { id: 54 }, { id: 55 }]);
+  await before.run(line_ctx, { action: "move", tabs: named([54, 55]), to: "51", side: "before" });
+  assert.deepEqual(before.order(), [51, 54, 55, 52, 53]);
+});
+
 test("a mixed selection puts the pinned tabs among the pinned and the others after them", async () => {
   const { run, order } = simulate([{ id: 51, pinned: true }, { id: 54, pinned: true }, { id: 52 }, { id: 53 }, { id: 55 }]);
   await run(line_ctx, { action: "move", tabs: named([54, 53]), to: "55", side: "after" });

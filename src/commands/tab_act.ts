@@ -229,8 +229,9 @@ export function make_tab_act_handler(deps: TabActDeps) {
       const step_over = ids.length > 1 && index === start + 1 ? live.find((tab) => tab.index === start + ids.length) : undefined;
       if (step_over) await move_tabs(deps, [step_over.id], start, destination!.window_id);
       else await move_tabs(deps, [chunk.representative], index, destination!.window_id);
-      // A chunk the pinned boundary pulled away from the destination leaves the anchor where it was, so the chunks after it still land beside the destination.
-      if (anchor.side === "after" && chunk.pinned === destination!.pinned) anchor = { id: ids.at(-1)!, side: "after" };
+      // The chunks after it keep the source order by following it. A pinned chunk the boundary pulled away from an unpinned destination is left out, so the chunks after it still land beside the destination.
+      // An unpinned chunk beside a pinned destination is pulled to the first unpinned place on either side, so the next one must follow it.
+      if ((anchor.side === "after" && chunk.pinned === destination!.pinned) || (!chunk.pinned && destination!.pinned)) anchor = { id: ids.at(-1)!, side: "after" };
     }
     async function drop(group: ActTab[]): Promise<void> {
       for (const chunk of move_chunks(group)) await place(chunk);
