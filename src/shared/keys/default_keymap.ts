@@ -166,6 +166,7 @@ const BASE_SECTIONS: KeymapConfig = {
     "<C-u>": { id: "scroll.pages", args: { fraction: -0.5 }, label: "Scroll half page up" },
     "<C-f>": { id: "find.open", label: "Find forward" },
     "<C-g>": { id: "find.next", label: "Next match" },
+    "<CS-g>": { id: "find.prev", label: "Previous match" },
 
     H: { id: "page.back" },
     L: { id: "page.forward" },

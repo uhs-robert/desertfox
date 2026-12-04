@@ -1,9 +1,9 @@
-// The `ctrl_find` setting off: the shipped normal keys lose `<C-f>` and `<C-g>`, so Firefox keeps its own find. Item and media modes take those keys from normal, so one table is enough.
+// The `ctrl_find` setting off: the shipped normal keys lose `<C-f>`, `<C-g>` and `<CS-g>`, so Firefox keeps its own find. Item and media modes take those keys from normal, so one table is enough.
 
 import type { KeymapConfig } from "../shared/keymap.ts";
 import { DEFAULT_SETTINGS } from "../shared/default_settings.ts";
 
-const CTRL_FIND_KEYS = ["<C-f>", "<C-g>"];
+const CTRL_FIND_KEYS = ["<C-f>", "<C-g>", "<CS-g>"];
 
 // Returns a copy: the shipped keymap is shared between compiles.
 export const without_ctrl_find = (shipped: KeymapConfig): KeymapConfig => {

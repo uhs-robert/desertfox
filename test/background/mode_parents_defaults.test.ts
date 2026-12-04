@@ -22,7 +22,7 @@ const normalized = (sequence: string) => (parse_sequence(sequence).tokens ?? [])
 
 // The lists the default keymap copied from normal mode before the rule. Media mode names its short list in the keymap (`only`).
 const NORMAL_ONLY_HINT_KEYS = [";fF", ";fe", ";c"];
-const KEPT_IN_ITEM = ["J", "K", "gt", "gT", "<C-d>", "<C-u>", "<C-f>", "<C-g>", ":", "<F1>", "g?", "f", "F", "/", "]]", "[[", "<C-o>", "<C-i>", "gi", "H", "L", "aa", "aF", "aP", "ah", "al", "a0", "a$", "a%", "aH", "aL", "aj", "ak", "a<", "a>", "a=", "ac", "a,", "a.", "am", "ap", "aq", "ar", "ai", "A", "i", "gV", "n", "N", "*", "#", "<S-Escape>", "<S-Insert>", "<AC-Escape>", "<AC-`>", ",i", "<C-v>"].map(normalized);
+const KEPT_IN_ITEM = ["J", "K", "gt", "gT", "<C-d>", "<C-u>", "<C-f>", "<C-g>", "<CS-g>", ":", "<F1>", "g?", "f", "F", "/", "]]", "[[", "<C-o>", "<C-i>", "gi", "H", "L", "aa", "aF", "aP", "ah", "al", "a0", "a$", "a%", "aH", "aL", "aj", "ak", "a<", "a>", "a=", "ac", "a,", "a.", "am", "ap", "aq", "ar", "ai", "A", "i", "gV", "n", "N", "*", "#", "<S-Escape>", "<S-Insert>", "<AC-Escape>", "<AC-`>", ",i", "<C-v>"].map(normalized);
 const MEDIA_KEYS_OF_NORMAL = ["f", ":", "A", ";M", ";m", ";ym"];
 const COPIED: Record<"item" | "media", (sequence: string) => boolean> = {
   item: (sequence) => (KEPT_IN_ITEM.includes(sequence) || sequence.startsWith(";")) && !NORMAL_ONLY_HINT_KEYS.includes(sequence),
