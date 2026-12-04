@@ -771,6 +771,26 @@ test("a surface call is refused with no kind on, and with its kind on it runs wi
   assert.deepEqual(on.data.get(SURFACES_KEY), { "42": { kind: "sidebar", document_id: 5, window_id: 3, left: [] } }, "the row holds no address and no text");
 });
 
+test("DesertFox's own address runs as a popup surface and as nothing else", async () => {
+  const popup = surface_setup();
+  await popup.from_module([surface_call(READ, { surface_kind: 2, address: OWN_BASE })]);
+  assert.deepEqual(popup.seen, [{ message: READ, sender: { tab: WEB_TAB, frameId: SURFACE_FRAME, url: OWN_BASE, surface_kind: "popup" } }]);
+  assert.deepEqual(popup.last_answer(), { value: "yanked text" });
+  const off = surface_setup({ surface_kinds_on: ["sidebar"] });
+  await off.from_module([surface_call(READ, { surface_kind: 2, address: OWN_BASE })]);
+  assert.deepEqual([off.seen, refused(off.last_answer())], [[], true], "the popup kind off");
+  for (const patch of [{ surface_kind: 1 }, { surface_kind: 0 }, { surface_kind: 3 }, { surface_kind: undefined }, { surface_kind: 2, address: `${OWN_BASE}popup.html` }, { surface_kind: 2, addon: 0 }]) {
+    const each = surface_setup();
+    await each.from_module([surface_call(READ, { address: OWN_BASE, ...patch })]);
+    assert.deepEqual(each.seen, [], JSON.stringify(patch));
+    assert.ok(each.page_replies().every(({ answer }) => refused(answer)), JSON.stringify(patch));
+  }
+  // A tab page of ours is no surface, and the tab path still refuses it.
+  const tab = surface_setup({ tabs: [{ ...WEB_TAB, url: `${OWN_BASE}home.html` }] });
+  await tab.from_module([call(READ)]);
+  assert.deepEqual(tab.seen, []);
+});
+
 test("a panel gets the matches of a search as lists with a length, which a typed array loses as text", async () => {
   const { from_module, answers, last_answer } = surface_setup();
   answers["register_read"] = () => ({ ok: true, from: Int32Array.of(0, 7), to: Int32Array.of(3, 9) });
