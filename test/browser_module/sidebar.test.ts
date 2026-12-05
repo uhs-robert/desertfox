@@ -4298,3 +4298,59 @@ test("in the History panel a dropped Alt chord after a hint prefix owes its Alt 
     assert.ok(up.prevented, `the Alt keyup after a dropped Alt+x after ${prefix} went on`);
   }
 });
+
+// ---- Every path that stops an Alt key owes its Alt keyup, so Firefox opens no menu bar. Each test names one path of on_key.
+function assert_alt_up_owed(env: { root: { fire(type: string, event: FakeEvent): void } }, path: string) {
+  const up = key_event("Alt");
+  env.root.fire("keyup", up);
+  assert.ok(up.prevented, `the Alt keyup after ${path} went on`);
+}
+function alt_panel_run(patch: Record<string, unknown>, hint_keys = LEAK_HINT_KEYS) {
+  const written = state({ tree: LEAK_TREE, normal_once_keys: ["<A-o>"], chrome_hint_keys: [], ...patch });
+  const run = once_setup({ panel_url: HISTORY_URL, vertical: true, written });
+  with_lent_start(run, true, hint_keys);
+  run.focus(panel_row(run.panel_doc));
+  return run;
+}
+
+test("a row that runs on an Alt chord owes its Alt keyup", () => {
+  const run = alt_panel_run({ sidebar_keys: [...SIDEBAR_KEYS, { keys: ["<A-x>"], id: "sidebar.down" }] });
+  assert.ok(run.press("x", { altKey: true }).prevented, "the Alt+x row was left to Firefox");
+  assert_alt_up_owed(run, "a row run");
+});
+
+test("a taken half of a hint binding on an Alt chord owes its Alt keyup", () => {
+  const run = alt_panel_run({}, [[";", "c", "d"]]);
+  run.press(";");
+  assert.ok(run.press("c", { altKey: true }).prevented, "the Alt+c in ;cd was left to Firefox");
+  assert_alt_up_owed(run, "the half of a hint binding");
+});
+
+test("a hint that starts or finishes on an Alt chord owes its Alt keyup", () => {
+  const run = alt_panel_run({});
+  run.press(";");
+  assert.ok(run.press("c", { altKey: true }).prevented, "the Alt+c ending ;c was left to Firefox");
+  assert_alt_up_owed(run, "a hint start");
+});
+
+test("a range key on an Alt chord in the strip owes its Alt keyup", async () => {
+  const env = range_setup({ written: range_state({ tab_range_keys: [...RANGE_KEYS, { keys: ["<A-j>"], kind: "move" }] }) });
+  await env.start();
+  assert.ok(env.press("j", { altKey: true }).prevented, "the Alt+j in the range was left to Firefox");
+  assert_alt_up_owed(env, "a range key");
+});
+
+test("a selection key on an Alt chord in the strip owes its Alt keyup", () => {
+  const env = selection_setup({ written: range_state({ sidebar_keys: [...SELECT_ROWS, { keys: ["v"], id: "sidebar.visual" }], tab_range_keys: [...RANGE_KEYS, { keys: ["<A-d>"], kind: "act" }] }) });
+  env.at("t1", "t3");
+  env.press("Space");
+  assert.ok(env.press("d", { altKey: true }).prevented, "the Alt+d on the selection was left to Firefox");
+  assert_alt_up_owed(env, "a selection key");
+});
+
+test("the Alt chord that starts a fall-through group owes its Alt keyup", () => {
+  const tree = { children: { "<A-e>": { children: { H: "forward" } } }, line_keys: [] };
+  const run = alt_panel_run({ tree });
+  assert.ok(run.press("e", { altKey: true }).prevented, "the Alt+e group start was left to Firefox");
+  assert_alt_up_owed(run, "a fall-through group start");
+});
