@@ -454,8 +454,9 @@
         if (offered === PROMPTS_TIMED_OUT) return refuse(CHAT_PROMPTS_SLOW);
         const chosen = Array.isArray(offered) ? offered.find((each) => each?.id === prompt) : undefined;
         if (!chosen) return refuse(CHAT_NO_PROMPT);
-        // The list took time. The window may have closed or lost the focus, and the chatbot may have been switched off.
-        if (win.closed || Services.focus?.activeWindow !== win || win.gBrowser.selectedTab !== asking_tab || chatbot_is_off(gen_ai)) return refuse(CHAT_CHANGED);
+        // The list took time. The window may have closed or lost the focus, and the chatbot may have been switched off or moved to another provider. With none, Firefox would wait for onboarding.
+        const provider_now = Services.prefs.getStringPref("browser.ml.chat.provider", "");
+        if (win.closed || Services.focus?.activeWindow !== win || win.gBrowser.selectedTab !== asking_tab || chatbot_is_off(gen_ai) || provider_now !== provider) return refuse(CHAT_CHANGED);
         started = true;
         try {
           Promise.resolve(gen_ai.handleAskChat(chosen, context)).then(release, release);

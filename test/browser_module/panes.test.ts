@@ -1535,11 +1535,13 @@ test("the prompt context carries the chosen provider, as Firefox's own menu buil
   assert.equal((prompts_asked[0] as { provider: string }).provider, "https://chat.example/");
 });
 
-test("an ask refuses when the window closed, lost the focus or the chatbot went off while the prompt list loaded", async () => {
+test("an ask refuses when the window closed, lost the focus, the chatbot went off or its provider changed while the prompt list loaded", async () => {
   const changes: [string, (world: ReturnType<typeof pane_world>) => void][] = [
     ["closed", (world) => (world.win.closed = true)],
     ["lost the focus", (world) => (world.services.focus = { activeWindow: null })],
     ["went off", (world) => world.firefox.set_named_pref("browser.ml.chat.enabled", false)],
+    ["provider cleared", (world) => world.firefox.set_named_pref("browser.ml.chat.provider", undefined)],
+    ["provider changed", (world) => world.firefox.set_named_pref("browser.ml.chat.provider", "https://other-chat.example/")],
   ];
   for (const [name, change] of changes) {
     const { world, gen_ai, asked } = chat_world();
