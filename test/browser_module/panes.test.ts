@@ -1443,3 +1443,14 @@ test("an ask refuses in a Smart Window, which would send the text to another ass
   active = false;
   assert.deepEqual(await ask_chat(world), OK);
 });
+
+test("the pane part lends its ask to the visual part, which gets the same answers and the place of each refusal", async () => {
+  const { world, asked } = chat_world();
+  const lent = (world.services.desertfox_browser_module as { chat_ask(): ((prompt: string, text: string) => Promise<{ ok: boolean; error?: string; code?: number }>) | undefined }).chat_ask();
+  assert.equal(typeof lent, "function");
+  assert.deepEqual(plain(await lent!("quiz", "some text")), { ok: true });
+  assert.deepEqual([asked.length, asked[0]!.prompt.id], [1, "quiz"]);
+  // The hold is shared with the kind: a second ask from either side is dropped.
+  assert.deepEqual(plain(await lent!("explain", "x")), { ok: false, error: "The chatbot is still starting", code: 0 });
+  assert.deepEqual(await ask_chat(world), refused("The chatbot is still starting"));
+});

@@ -386,6 +386,8 @@
     const PROMPTS_TIMED_OUT = Symbol("prompts timed out");
     // The one ask that is starting, or null. Each ask frees only its own hold, so a late settle never frees a newer ask.
     let chat_hold = null;
+    // The refusals of an ask in the words the user reads, in the order of CHAT_REFUSAL_TEXTS in src/shared/browser_module_protocol.ts, which test/browser_module/core.test.ts keeps equal. The last stands for any other refusal.
+    const CHAT_REFUSALS = ["The chatbot is still starting", "The chatbot is off in Firefox", "Choose a chatbot in Firefox first", "Not supported in this Firefox version", "Asking the chatbot is off in private windows", "Asking the chatbot is off in a Smart Window", "Firefox does not offer that prompt", "Firefox took too long to list its prompts", "The window or the chatbot changed while the prompt loaded", "Firefox could not ask the chatbot", "Select some text first", "The chatbot could not be asked here"];
 
     // Firefox's own entry points hide while the chatbot is off, but `handleAskChat` checks neither switch.
     const chatbot_is_off = (gen_ai) => gen_ai.isBlocked === true || !Services.prefs.getBoolPref("browser.ml.chat.enabled", true);
@@ -438,6 +440,15 @@
         if (!started) release();
       }
     }
+
+    // The same ask for a feature that has the selected text itself: visual mode on a page of the module's own. A refusal carries its place in CHAT_REFUSALS, which the feature shows as a notice.
+    async function ask_chat_for_feature(prompt, text) {
+      const answer = await ask_chat({ prompt, text });
+      if (answer.ok) return answer;
+      const place = CHAT_REFUSALS.indexOf(answer.error);
+      return { ...answer, code: place === -1 ? CHAT_REFUSALS.length - 1 : place };
+    }
+    if (has_function(core, "share_chat_ask")) core.share_chat_ask(ask_chat_for_feature);
 
     // `close_unfocused`: an add-on panel is toggled from the command line, which holds the focus, so a shown one closes whatever has the focus.
     function show_or_close(win, sidebar, id, close_unfocused = false) {

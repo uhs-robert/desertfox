@@ -2107,8 +2107,8 @@ test("the module's copy of the ops, the modes and the row cap matches the protoc
   const find_ops = /const FIND_CHAR_OPS = .*?new Map\(\[([\s\S]*?)\]\);/.exec(source)![1]!;
   assert.deepEqual([...find_ops.matchAll(/\["(\w+)",/g)].map((match) => match[1]), FIND_CHAR_OPS);
   const text_objects = /const TEXT_OBJECTS = new Map\(\[([\s\S]*?)\]\);/.exec(source_of("sources/visual.js"))![1]!;
-  assert.match(source_of("sources/visual.js"), /const VISUAL_ONLY_OPS = new Set\(\["swap", "yank", \.\.\.TEXT_OBJECTS\.keys\(\)\]\);/);
-  assert.deepEqual(["swap", "yank", ...[...text_objects.matchAll(/\["(\w+)",/g)].map((match) => match[1])], VISUAL_ONLY_OPS);
+  assert.match(source_of("sources/visual.js"), /const VISUAL_ONLY_OPS = new Set\(\["swap", "yank", \.\.\.ASK_PROMPTS\.keys\(\), \.\.\.TEXT_OBJECTS\.keys\(\)\]\);/);
+  assert.deepEqual(["swap", "yank", "ask_summarize", "ask_explain", "ask_quiz", "ask_proofread", ...[...text_objects.matchAll(/\["(\w+)",/g)].map((match) => match[1])], VISUAL_ONLY_OPS);
   assert.equal(Number(/const MAX_CARET_KEY_ROWS = (\d+);/.exec(source)![1]), MAX_HELLO_KEY_ROWS);
   assert.equal(Number(/const NOTICE_MIN_GAP_MS = (\d+);/.exec(source)![1]), NOTICE_MIN_GAP_MS, "the module sends no faster than the extension shows");
 });
@@ -2302,4 +2302,72 @@ test("a list row outside a mode asks for nothing, and an Escape after the list e
   assert.ok(escape.prevented && escape.stopped);
   assert.deepEqual(w.reported(), ["caret", "normal"]);
   settled(w);
+});
+
+// The ask of `ga` on a page the module runs visual mode on: the pane feature's ask is lent through `core.chat_ask`, and the module's notices say the refusals.
+function ask_world(answer: { ok: boolean; code?: number } | "throws" | "none" = { ok: true }) {
+  const w = world();
+  const asked: unknown[][] = [];
+  if (answer !== "none") Object.assign(w.core, { chat_ask: () => (prompt: string, text: string) => (asked.push([prompt, text]), answer === "throws" ? Promise.reject(new Error("changed")) : Promise.resolve(answer)) });
+  push_tables(w, { visual: [{ keys: ["g", "a"], op: "ask_explain" }, { keys: ["q"], op: "ask_quiz" }], caret: [{ keys: ["g", "a"], op: "ask_explain" }] });
+  w.run("mode.visual");
+  w.calls();
+  return { ...w, asked };
+}
+const select = (w: ReturnType<typeof world>, text: string) => void (w.shown.selection.text = text);
+const flush = async () => {
+  for (let turn = 0; turn < 3; turn++) await new Promise((resolve) => setImmediate(resolve));
+};
+
+test("ga in visual mode asks with the cleaned selection and the prompt of its op, and visual mode ends", async () => {
+  const w = ask_world();
+  select(w, " one\r\ntwo\tthree\u0000 ");
+  assert.equal(w.type("g"), true);
+  assert.equal(w.type("a"), true);
+  await flush();
+  assert.deepEqual(w.asked, [["explain", "one\ntwo three"]]);
+  assert.deepEqual(w.reported().slice(-1), ["caret"]);
+  assert.deepEqual(w.notices(), []);
+  w.run("mode.visual");
+  select(w, "x");
+  w.type("q");
+  await flush();
+  assert.deepEqual(w.asked.at(-1), ["quiz", "x"]);
+});
+
+test("ga with no text, too much text, no ask or a refused ask shows a notice, ends visual mode and asks only when it can", async () => {
+  const cases: [string, ReturnType<typeof ask_world>, string, unknown, number][] = [];
+  const empty = ask_world();
+  select(empty, " \n ");
+  cases.push(["nothing selected", empty, "chat_refused", 10, 0]);
+  const long = ask_world();
+  select(long, "😀".repeat(8193));
+  cases.push(["too long", long, "chat_too_long", 8193, 0]);
+  const unlent = ask_world("none");
+  select(unlent, "x");
+  cases.push(["no ask lent", unlent, "chat_refused", 11, 0]);
+  const refused = ask_world({ ok: false, code: 4 });
+  select(refused, "x");
+  cases.push(["refused", refused, "chat_refused", 4, 1]);
+  const threw = ask_world("throws");
+  select(threw, "x");
+  cases.push(["throws", threw, "chat_refused", 11, 1]);
+  for (const [name, w, notice, n, asks] of cases) {
+    w.type("g");
+    w.type("a");
+    await flush();
+    assert.equal(w.asked.length, asks, name);
+    assert.deepEqual(w.notices().map((each) => (each as { notice: string; n: number })).map(({ notice, n }) => [notice, n]), [[notice, n]], name);
+    assert.deepEqual(w.reported().slice(-1), ["caret"], name);
+  }
+});
+
+test("an ask row is a visual row only, so caret mode cancels it", () => {
+  const w = ask_world();
+  w.run("mode.caret");
+  w.calls();
+  select(w, "x");
+  w.type("g");
+  w.type("a");
+  assert.deepEqual(w.asked, []);
 });
