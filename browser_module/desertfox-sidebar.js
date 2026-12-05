@@ -899,6 +899,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       record.pending = undefined;
       record.selection_held = undefined;
       record.hint_held = [];
+      record.hint_events = [];
       record.count = [];
       record.held_event = undefined;
     }
@@ -1001,7 +1002,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     // `held` is the sidebar's held first key of a row (the `g` of `gg`), which the walk reads first, so `gt` and `gT` still run. A held key that begins no path with this one drops, and the key runs alone, as on a page (`gJ` runs `J`).
     // A first key that is a prefix starts the walk inside it, as the pane group does, so the prefix's panel follows at once.
     // A count typed before it replays its digits, then the held key, into the walk, so `3gt` and `3:` run as on a page. The walk then starts outside the prefix, because a count must come before it.
-    // `held`: the keys already typed of this sequence (the sidebar's held `g`, or the hint keys held before), with `held_events` for them when the sidebar kept the events. The whole path walks when the tree has it, as `;u` walks `; u`.
+    // `held`: the keys already typed of this sequence (the sidebar's held `g`, or the hint keys held before), with `held_events` for them, the events as typed so a chord or a named key replays as itself. The whole path walks when the tree has it, as `;u` walks `; u`.
     function fall_through(win, place, held, token, event, counted, held_events = []) {
       let count = counted;
       if (fall_missing || place.field) return;
@@ -1028,9 +1029,9 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const once = onces.get(win);
       once.fell = { typed: group === undefined ? [] : [group] };
       // The held keys the walk is still to hear: all of them, or all but the one it started inside.
-      const to_replay = tokens.slice(group === undefined ? 0 : 1, -1);
-      const as_event = (key) => held_events[held.indexOf(key)] ?? { key, code: "", shiftKey: false, ctrlKey: false, altKey: false, metaKey: false };
-      if (count.length + to_replay.length > 0 && !replay(win, once, [...count, ...to_replay.map(as_event)], to_replay)) return;
+      const from = group === undefined ? 0 : 1;
+      const to_replay = tokens.slice(from, -1);
+      if (count.length + to_replay.length > 0 && !replay(win, once, [...count, ...held_events.slice(from, tokens.length - 1)], to_replay)) return;
       if (tokens.length > 1 || group === undefined) return once_key(win, once, event);
       event.preventDefault();
       event.stopPropagation();
@@ -1456,6 +1457,9 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const hint_wins = hint_goes_on || choice.id === undefined;
       // Held keys stay only while no sidebar action ran on the key, so gg then B starts nothing. A key that ends the held keys is tried alone, so gg still works after a failed binding.
       record.hint_held = hint_wins ? hint.held : [];
+      // The events of the held hint keys, kept as typed for the walk to hear if the path goes on down the tree.
+      const events_before = record.hint_events;
+      record.hint_events = record.hint_held.length === held_before.length + 1 ? [...events_before, snapshot(event)] : record.hint_held.length === 1 ? [snapshot(event)] : [];
       if (choice.pending === undefined && record.hint_held.length === 0) record.count = [];
       // A key that ends the held hint keys (`;` or `W`, with no sidebar `g` held) walks the whole path when the command tree has it, as `;u` walks `; u`. With no such path it is dropped and runs nothing, so it is never the command it names alone. The sidebar's own held `g` keeps its retry below.
       if (held_before.length > 0 && !hint_goes_on && !choice.take && choice.unbound && choice.held === undefined) {
@@ -1463,10 +1467,14 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         const on_customize = place.panel === "customize";
         // Customize walks nothing, so it follows the path itself: the held keys grow until the path ends.
         record.hint_held = on_customize && is_branch(walked) ? [...held_before, token] : [];
+        record.hint_events = record.hint_held.length > 0 ? [...events_before, snapshot(event)] : [];
         record.pending = undefined;
         record.count = [];
-        if (on_customize) return;
-        if (walked !== undefined) return fall_through(win, place, held_before, token, event, count);
+        if (on_customize) {
+          record.inert_key = token;
+          return;
+        }
+        if (walked !== undefined) return fall_through(win, place, held_before, token, event, count, events_before);
         event.preventDefault();
         event.stopPropagation();
         return;
@@ -1511,7 +1519,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
 
     function attach(win) {
       if (stopped || attached.has(win) || win.document?.documentElement?.getAttribute("windowtype") !== BROWSER) return;
-      const record = { pending: undefined, hint_held: [], hints_inert: false, inert_key: undefined, count: [], held_event: undefined, told: undefined, held_close: undefined, spent_key: undefined };
+      const record = { pending: undefined, hint_held: [], hint_events: [], hints_inert: false, inert_key: undefined, count: [], held_event: undefined, told: undefined, held_close: undefined, spent_key: undefined };
       records.set(win, record);
       const guarded = (handler) => (event) => {
         try {
