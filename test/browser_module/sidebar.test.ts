@@ -1237,13 +1237,15 @@ const SYNCED_URL = "chrome://browser/content/sidebar/sidebar-syncedtabs.html";
 // `page_keys`: the page tree's hint keys the lent `sidebar_page_keys` answers, whose start records into `page_calls`.
 function with_lent_start(run: ReturnType<typeof setup>, answer = true, page_keys?: string[][], page_calls: Record<string, unknown>[] = []) {
   const calls: Record<string, unknown>[] = [];
-  const match_binding = (bindings: string[][], held: string[], event: { key: string }) => {
+  // The token of an event, as the real matcher reads it: a chord or a named key is `<...>`.
+  const token_of = (event: { key: string; ctrlKey?: boolean }) => (event.ctrlKey ? `<C-${event.key}>` : event.key.length > 1 ? `<${event.key}>` : event.key);
+  const match_binding = (bindings: string[][], held: string[], event: { key: string; ctrlKey?: boolean }) => {
     const step = (keys: string[]) => {
       const going = bindings.filter((binding) => keys.length <= binding.length && keys.every((key, index) => binding[index] === key));
       if (going.some((binding) => binding.length === keys.length)) return { take: true, held: [], done: true, keys };
       return going.length > 0 ? { take: true, held: keys } : undefined;
     };
-    return step([...held, event.key]) ?? (held.length > 0 ? step([event.key]) : undefined) ?? { take: false, held: [] };
+    return step([...held, token_of(event)]) ?? (held.length > 0 ? step([token_of(event)]) : undefined) ?? { take: false, held: [] };
   };
   (run.firefox.Services.desertfox_browser_module as { share_page_hints(entry: unknown): void }).share_page_hints({ handles: () => false, start: () => false, match_binding, start_sidebar: (args: Record<string, unknown>) => (calls.push(args), answer), ...(page_keys && { sidebar_page_keys: () => page_keys, start_sidebar_page: (args: Record<string, unknown>) => (page_calls.push(args), answer) }) });
   return calls;
@@ -4263,4 +4265,25 @@ test("in the History panel a key bound at the root is dropped after a hint prefi
     run.run_timers();
     assert.deepEqual(run.runs(), [{ keys: "J", count: 0 }]);
   }
+});
+
+test("in the History panel a hint prefix with a chord in it walks the whole path, with the chord as typed", () => {
+  const tree = { children: { ";": { children: { "<C-x>": { children: { u: "forward" } } } } }, line_keys: [] };
+  const run = once_setup({ panel_url: HISTORY_URL, vertical: true, written: state({ tree, normal_once_keys: ["<A-o>"], chrome_hint_keys: [] }) });
+  with_lent_start(run, true, [[";", "<C-x>", "c"]]);
+  run.focus(panel_row(run.panel_doc));
+  run.press(";");
+  run.press("x", { ctrlKey: true });
+  run.press("u");
+  run.run_timers();
+  assert.deepEqual(run.runs(), [{ keys: "; <C-x> u", count: 0 }]);
+});
+
+test("on the Customize page ;f, the auto-repeat of f and then e start no pane group", () => {
+  const run = leak_run(CUSTOMIZE_URL);
+  run.press(";");
+  run.press("f");
+  assert.equal(run.press("f", { repeat: true }).prevented, false, "the held-down f was taken");
+  assert.equal(run.press("e").prevented, false, "the e of ;fe was taken");
+  assert.equal(run.held(), undefined, "the e of ;fe started the pane group");
 });
