@@ -1,6 +1,6 @@
 // Opens a privileged Firefox page (about:preferences and the like), which no extension API can open. The routes, in order: the browser module, the native host, then the clipboard for the user to paste into the address bar.
 
-import { NEEDS_MODULE } from "../background/browser_module_call.ts";
+import { NEEDS_MODULE, NEEDS_NEWER_MODULE } from "../background/browser_module_call.ts";
 import type { CallResult } from "../background/browser_module_call.ts";
 import { NativeHostError } from "../background/native_client.ts";
 import { EXTENSION_TO_MODULE_KINDS, wrong_shape_refusal } from "../shared/browser_module_protocol.ts";
@@ -21,6 +21,8 @@ export const MODULE_UNANSWERED = "The browser module did not answer, so the nati
 export type FirefoxPageDeps = {
   // Whether the module's hello says it opens Firefox pages. An older module never gets the request.
   module_opens_pages: () => Promise<boolean>;
+  // Whether the module's hello says it knows this page. A page added after the first level needs the feature that came with it.
+  module_lists_page: (page: FirefoxPage) => Promise<boolean>;
   module_open: (args: { page: FirefoxPage; where: FirefoxPageWhere; tab_id?: number }) => Promise<CallResult>;
   open_page: (page: FirefoxPage) => Promise<void>;
   write_clipboard: (text: string) => Promise<void>;
@@ -42,7 +44,11 @@ const takes_module_route = (page: FirefoxPage): boolean => MODULE_FIREFOX_PAGES.
 export function make_open_firefox_page_handler(deps: FirefoxPageDeps) {
   return async (ctx: CommandContext, args: FirefoxPageArgs): Promise<void> => {
     const { page, where } = args;
-    if (takes_module_route(page) && (await deps.module_opens_pages())) {
+    const module_opens = takes_module_route(page) && (await deps.module_opens_pages());
+    // An older module would refuse the name as a wrong shape, which says nothing about an update, so it is not asked.
+    const module_knows = module_opens && (await deps.module_lists_page(page));
+    if (module_opens && !module_knows && where === "here") throw new RuntimeRefusal(NEEDS_NEWER_MODULE);
+    if (module_knows) {
       const result = await deps.module_open({ page, where, ...(ctx.tab_id !== undefined && { tab_id: ctx.tab_id }) });
       if (result.ok) return;
       if (result.unanswered) throw new RuntimeRefusal(MODULE_UNANSWERED);
