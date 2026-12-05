@@ -161,6 +161,8 @@ test("a popup's list holds exactly the keys of the popup set: none it lacks, and
     const expected = new Set<string>();
     own_paths(own, normal, [], expected);
     const listed = listed_paths(table, source);
+    // The panel's list also holds the sidebar keys that run on the tab, tested below.
+    if (source === "surface") for (const path of ["E", "E b", "E h", "E s", "E o", "E a", "E x"]) expected.add(path);
     assert.deepEqual([...listed].filter((path) => !expected.has(path)).sort(), [], `${source}: a listed key its set lacks`);
     assert.deepEqual([...expected].filter((path) => !listed.has(path)).sort(), [], `${source}: a key of its set that the list lacks`);
   }
@@ -170,6 +172,33 @@ test("a popup's list holds exactly the keys of the popup set: none it lacks, and
   assert.equal(popup.has("F"), false);
   assert.equal(listed_paths(table, "surface").has("F"), true, "the panel keeps F");
   assert.deepEqual([surface_table(ADDON_PANEL_KEYS, null).keymap_modes?.addon_popup, surface_table(ADDON_PANEL_KEYS, null).modes?.addon_popup], [undefined, undefined], "with no popup set there is no popup list");
+});
+
+test("a panel's list adds the sidebar keys that run on the tab, picked by command, and no other key of the tab", () => {
+  const table = surface_table();
+  const paths = listed_paths(table, "surface");
+  for (const path of ["E b", "E h", "E s", "E o", "E a", "E x"]) assert.equal(paths.has(path), true, path);
+  for (const path of ["E E", "d", "x", "o", "T"]) assert.equal(paths.has(path), false, `${path} shows`);
+  assert.equal(listed_paths(table, "addon_popup").has("E"), false, "the popup lists no sidebar key");
+  const named = new Map((table.modes?.surface?.E?.rows ?? []).map((row) => [row.keys, row.command]));
+  assert.ok(named.get("b"), "the row of Eb names a command");
+});
+
+test("a user's own binding of a sidebar command shows in a panel's list, and a key of another command on the same path does not", () => {
+  const keymap = structuredClone(local.get(COMPILED_KEYMAP_STORAGE_KEY)) as never as { modes: { normal: { children: Record<string, { kind: string; children?: Record<string, unknown> }> } } };
+  const normal = (current_keymap(keymap as never)!.modes.normal as unknown) as { children: Record<string, { children: Record<string, unknown> }> };
+  const toggle = normal.children["E"]!.children["b"] as { kind: "leaf" };
+  const close = normal.children["E"]!.children["x"];
+  normal.children["Z"] = { kind: "branch", children: { z: toggle, q: close } } as never;
+  normal.children["Q"] = { kind: "branch", children: { q: normal.children["d"] } } as never;
+  const table = which_key_table_of_keymap(keymap as never, scope_tree_of(keymap as never, locked_page_command_ids(registry.list()), (id, args) => {
+    const command = registry.get(id);
+    const checked = command && check_args(command, args);
+    return checked?.ok ? checked.args : undefined;
+  })!, (id) => registry.get(id), true, true, true, true, { sidebar_keys: [], chrome_hint_keys: [], tab_range_keys: [], surface_keys: ADDON_PANEL_KEYS }, true, true, true, true, MAX_WHICH_KEY_PANELS, true, true, true, true, true, { modes: MAX_WHICH_KEY_KEYMAP_MODES, root_rows: MAX_WHICH_KEY_ROOT_ROWS })!;
+  const paths = listed_paths(table, "surface");
+  assert.deepEqual(["Z z", "Z q"].map((path) => paths.has(path)), [true, true]);
+  assert.equal(paths.has("Q q") || paths.has("Q"), false, "a tab key under its own prefix shows");
 });
 
 test("a module that does not know the popup source ignores it: the list names are plain, and the new set and list come after the old ones", () => {

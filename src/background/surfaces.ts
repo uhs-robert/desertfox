@@ -102,7 +102,7 @@ export const command_in_surface = ({ id, args }: BoundInvocation): BoundInvocati
 };
 
 // Where a key of a surface runs: on the surface when every step is one of its own, from a sidebar panel on the tab its window shows when every step is a background command that may go there, and nowhere otherwise, so a sequence never runs half. A step that asks for a value in the line runs nowhere. A popup runs no key on the tab.
-export function place_of(invocations: readonly BoundInvocation[], get_command: (id: string) => CommandDef | undefined, kind: SurfaceKind | undefined): "surface" | "tab" | undefined {
+export function place_of(invocations: readonly BoundInvocation[], get_command: (id: string) => Partial<Pick<CommandDef, "runs_in" | "user_code">> | undefined, kind: SurfaceKind | undefined): "surface" | "tab" | undefined {
   if (invocations.every((invocation) => is_own_key(own_keys_of(kind), invocation))) return "surface";
   if (kind !== "sidebar") return undefined;
   const may_walk = (invocation: BoundInvocation): boolean => {
