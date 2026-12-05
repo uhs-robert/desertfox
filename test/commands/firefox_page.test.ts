@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
-import { create_module_call, NEEDS_MODULE } from "../../src/background/browser_module_call.ts";
+import { create_module_call, NEEDS_MODULE, NEEDS_NEWER_MODULE } from "../../src/background/browser_module_call.ts";
 import type { CallResult } from "../../src/background/browser_module_call.ts";
 import { NativeHostError } from "../../src/background/native_client.ts";
 import type { NativeFailure } from "../../src/background/native_client.ts";
@@ -59,6 +59,7 @@ function make(failure?: NativeFailure | "other", over: Partial<FirefoxPageDeps> 
   const log = { opened: [] as string[], clipboard: [] as string[], toasts: [] as string[], notice_stored: false, module_asks: [] as unknown[] };
   const deps: FirefoxPageDeps = {
     module_opens_pages: async () => false,
+    module_lists_page: async () => true,
     module_open: async (args) => {
       log.module_asks.push(args);
       return { ok: true };
@@ -162,6 +163,21 @@ test("an older module, whose hello lacks the flag, never gets the request: the h
   await run(CTX, TAB);
   assert.deepEqual(log.module_asks, []);
   assert.deepEqual(log.opened, ["settings"]);
+});
+
+test("a module that opens pages but predates about:cache is not asked for it: here refuses with the update hint, and tab goes to the host", async () => {
+  const older = { module_opens_pages: async () => true, module_lists_page: async (page: string) => page !== "cache" };
+  const here = make(undefined, older);
+  await assert.rejects(here.run(CTX, { page: "cache", where: "here" }), (error: unknown) => error instanceof RuntimeRefusal && error.message === NEEDS_NEWER_MODULE);
+  assert.deepEqual(here.log.module_asks, []);
+  assert.deepEqual(here.log.opened, []);
+  const tab = make(undefined, older);
+  await tab.run(CTX, { page: "cache", where: "tab" });
+  assert.deepEqual(tab.log.module_asks, []);
+  assert.deepEqual(tab.log.opened, ["cache"]);
+  const other = make(undefined, older);
+  await other.run(CTX, { page: "settings", where: "here" });
+  assert.deepEqual(other.log.module_asks, [{ page: "settings", where: "here", tab_id: 1 }]);
 });
 
 for (const error of [NEEDS_MODULE, "firefox_page.open page has the wrong shape", "firefox_page.open where has the wrong shape", "firefox_page.open tab_id has the wrong shape"]) {

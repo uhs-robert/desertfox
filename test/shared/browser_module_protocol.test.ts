@@ -950,7 +950,7 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   const hello = checked_hello({ level: 1 });
   assert.equal(hello.off, undefined);
   const said = every_feature.filter((feature) => has_hello_feature(hello, feature));
-  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask"));
+  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache"));
   assert.equal(has_hello_feature(checked_hello({ level: 2 }), "strip_range_rows"), false, "level 3 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 4 }), "which_key_ui_style"), false, "level 5 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 5 }), "strip_drop"), false, "level 6 is its minimum");
@@ -960,6 +960,9 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   const chat_ask_level = MODULE_FEATURES.panes.chat_ask;
   assert.equal(has_hello_feature(checked_hello({ level: chat_ask_level - 1 }), "chat_ask"), false, "the level before its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: chat_ask_level }), "chat_ask"), true);
+  const page_cache_level = MODULE_FEATURES["firefox-pages"].firefox_page_cache;
+  assert.equal(has_hello_feature(checked_hello({ level: page_cache_level - 1 }), "firefox_page_cache"), false, "the level before its minimum");
+  assert.equal(has_hello_feature(checked_hello({ level: page_cache_level }), "firefox_page_cache"), true);
   assert.deepEqual(every_feature.filter((feature) => !has_hello_feature(checked_hello({ level: MODULE_LEVEL }), feature)), []);
 });
 
