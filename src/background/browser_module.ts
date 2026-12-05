@@ -98,6 +98,7 @@ import {
   surfaces_of,
   validate_scope_tree,
   json_bytes,
+  DEFAULT_CHAT_PROMPT,
   ROOT_LIST_COMMAND_ID,
   MAX_KEY_CHARS,
   MAX_WHICH_KEY_BYTES,
@@ -251,7 +252,7 @@ export function tab_range_rows_of(keymap: CompiledKeymap | undefined, check_args
 function caret_op_of(id: string, args: Record<string, unknown>): CaretKeyOp | undefined {
   if (id === "visual.act") {
     if (args["action"] === "swap") return "swap";
-    if (args["action"] === "ask") return `ask_${(args["prompt"] as string | undefined) || "explain"}` as CaretKeyOp;
+    if (args["action"] === "ask") return `ask_${(args["prompt"] as string | undefined) || DEFAULT_CHAT_PROMPT}` as CaretKeyOp;
     return args["action"] === "yank" && (args["register"] ?? "") === "" ? "yank" : undefined;
   }
   if (id === "visual.object") {

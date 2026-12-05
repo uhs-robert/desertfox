@@ -484,7 +484,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       notify_copied(record, text.length);
     }
 
-    // The most selected characters one ask takes, MAX_CHAT_TEXT_CHARS of src/shared/browser_module_protocol.ts. The pane feature checks again.
+    // The most selected characters one ask takes, MAX_CHAT_TEXT_CHARS of src/shared/browser_module_protocol.ts. The pane feature's ask does not check the length, so this is the only cap on this path.
     const MAX_CHAT_CHARS = 8192;
     // The text as the extension cleans it before an ask (cleaned_chat_text in src/commands/ai_chat.ts): line breaks stay, tabs become spaces, other control and format characters go.
     const cleaned_chat_text = (text) => text.replace(/\r\n?|[\u2028\u2029]/g, "\n").replace(/\t/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, (each) => (each === "\n" ? each : "")).trim();

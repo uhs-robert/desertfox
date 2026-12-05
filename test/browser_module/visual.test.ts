@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
-import { BROWSER_MODULE_PROTOCOL_VERSION, CARET_KEY_MODES, CARET_KEY_OPS, FIND_CHAR_OPS, VISUAL_ONLY_OPS, has_hello_feature, MAX_HELLO_KEY_ROWS, NOTICE_MIN_GAP_MS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
+import { CHAT_NO_TEXT_REFUSAL, cleaned_chat_text } from "../../src/commands/ai_chat.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, CARET_KEY_MODES, CHAT_REFUSAL_TEXTS, MAX_CHAT_TEXT_CHARS, CARET_KEY_OPS, FIND_CHAR_OPS, VISUAL_ONLY_OPS, has_hello_feature, MAX_HELLO_KEY_ROWS, NOTICE_MIN_GAP_MS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { create_firefox, key_event, source_of } from "./fake_firefox.ts";
 import { el, text_document } from "./text_dom.ts";
@@ -2109,6 +2110,11 @@ test("the module's copy of the ops, the modes and the row cap matches the protoc
   const text_objects = /const TEXT_OBJECTS = new Map\(\[([\s\S]*?)\]\);/.exec(source_of("sources/visual.js"))![1]!;
   assert.match(source_of("sources/visual.js"), /const VISUAL_ONLY_OPS = new Set\(\["swap", "yank", \.\.\.ASK_PROMPTS\.keys\(\), \.\.\.TEXT_OBJECTS\.keys\(\)\]\);/);
   assert.deepEqual(["swap", "yank", "ask_summarize", "ask_explain", "ask_quiz", "ask_proofread", ...[...text_objects.matchAll(/\["(\w+)",/g)].map((match) => match[1])], VISUAL_ONLY_OPS);
+  assert.equal(Number(/const MAX_CHAT_CHARS = (\d+);/.exec(source)![1]), MAX_CHAT_TEXT_CHARS);
+  assert.equal(Number(/const CHAT_NO_TEXT = (\d+);/.exec(source)![1]), CHAT_REFUSAL_TEXTS.indexOf(CHAT_NO_TEXT_REFUSAL), "the place of the empty-selection words");
+  assert.equal(Number(/const CHAT_UNAVAILABLE = (\d+);/.exec(source)![1]), CHAT_REFUSAL_TEXTS.length - 1, "the place of the catch-all words");
+  const module_clean = vm.runInNewContext(/const cleaned_chat_text = (\(text\) => .*);\n/.exec(source)![1]!) as (text: string) => string;
+  for (const text of ["one\ntwo\r\nthree\rfour five six", "a\tb\u0007c\u200bd\u202ee\u00adf", "\n  keep\n\nthis \n", "\r\n\r\n"]) assert.equal(module_clean(text), cleaned_chat_text(text), JSON.stringify(text));
   assert.equal(Number(/const MAX_CARET_KEY_ROWS = (\d+);/.exec(source)![1]), MAX_HELLO_KEY_ROWS);
   assert.equal(Number(/const NOTICE_MIN_GAP_MS = (\d+);/.exec(source)![1]), NOTICE_MIN_GAP_MS, "the module sends no faster than the extension shows");
 });

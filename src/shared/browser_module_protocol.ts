@@ -76,6 +76,8 @@ export const ADDON_ID_PATTERN = "^(\\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{
 export const is_addon_id = (value: unknown): value is string => typeof value === "string" && value.length <= MAX_ADDON_ID_CHARS && new RegExp(ADDON_ID_PATTERN).test(value);
 // The prompts of Firefox's own chatbot menu that a request may name. The module looks each up in Firefox's list, so a prompt the user edited is not reachable.
 export const CHAT_PROMPTS = ["summarize", "explain", "quiz", "proofread"] as const;
+// The prompt a key takes when it names none.
+export const DEFAULT_CHAT_PROMPT = "explain";
 // The most selected characters one ask carries. The extension refuses a longer selection, and the module checks again.
 export const MAX_CHAT_TEXT_CHARS = 8192;
 // What the module says when it refuses an ask from its own visual mode, in the order of CHAT_REFUSALS in browser_module/desertfox-panes.js, which test/browser_module/core.test.ts keeps equal. The last one stands for any other refusal.
@@ -1367,7 +1369,8 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   // The add-ons that have a sidebar panel in the focused window, as JSON text `[{id, title}]`. Foreign text: `parse_addon_panels` bounds it. Sent only to a module whose hello says `addon_panels`.
   "sidebar_panel.list": { args: {}, reply: true, max_bytes: ADDON_PANEL_LIST_BYTES },
   // Sent only to a module whose hello says `chat_ask`. The module hands `text` to Firefox's chatbot as the selection of the prompt `prompt` names, in the focused window, and answers once the call has started. Firefox sends the text to the provider the user chose. The text is data: the module never reads it as code or an address.
-  "ai_chat.ask": { args: { prompt: "chat_prompt", text: "chat_text" }, reply: true, max_bytes: CHAT_ASK_BYTES },
+  // `tab_id` names the tab that asked. The module refuses when that tab is no longer the selected tab of the focused window, as for `address_bar.open`.
+  "ai_chat.ask": { args: { prompt: "chat_prompt", text: "chat_text", tab_id: "optional_int" }, reply: true, max_bytes: CHAT_ASK_BYTES },
   // A key asks for a value and the tab has no command line: the module opens the address bar of the active window with `df ` and `text` typed in. The text is the printed command, which the user reads and edits there. The module only puts it in the field.
   // `tab_id` names the tab that asked. The module refuses when that tab is no longer the selected tab of the focused window, so the text never lands in a window the user switched to. An older extension leaves it out.
   "address_bar.open": { args: { text: "text", tab_id: "optional_int" }, reply: true, max_bytes: ADDRESS_BAR_BYTES },

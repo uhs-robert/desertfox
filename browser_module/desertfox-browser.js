@@ -254,7 +254,7 @@
       "sidebar_panel.close": { args: {}, reply: true, max_bytes: 256 },
       "sidebar_panel.toggle_addon": { args: { addon: "addon_id" }, reply: true, max_bytes: 512 },
       "sidebar_panel.list": { args: {}, reply: true, max_bytes: 16384 },
-      "ai_chat.ask": { args: { prompt: "chat_prompt", text: "chat_text" }, reply: true, max_bytes: 33792 },
+      "ai_chat.ask": { args: { prompt: "chat_prompt", text: "chat_text", tab_id: "optional_int" }, reply: true, max_bytes: 33792 },
       "address_bar.open": { args: { text: "text", tab_id: "optional_int" }, reply: true, max_bytes: 4096 },
       "cmdline_panel.open": { args: { tab_id: "int", strip: "optional_int" }, reply: true, max_bytes: 256 },
       "chrome_hints.collect": { args: { session: "int", window_id: "int", colors: "text" }, reply: true, max_bytes: 1024 },

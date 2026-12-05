@@ -82,6 +82,8 @@ export type ParamDef = {
   max?: number;
   // A `string` or `key` param whose text must match this regular expression (source text, so it travels in `commands.json`). An optional param may still be empty.
   pattern?: string;
+  // What the user reads when the text fails `pattern`, in place of the pattern itself. For a pattern that is a length cap or another rule the user has no way to read from a regular expression.
+  pattern_message?: string;
   // A `string` param whose text must match the pattern of the first arm whose `when` holds, so each value of a sibling (an action) takes its own value set. The final value is checked, explicit or default. With no arm holding, the plain `pattern` applies instead.
   pattern_arms?: readonly PatternArm[];
   // A `string` param with a static `values` list accepts only those values, compared exactly like an enum value. Without it the list is for completion only.

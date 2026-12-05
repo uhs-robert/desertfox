@@ -1289,6 +1289,20 @@ test("ai_chat.ask hands the text to Firefox's chatbot as a selection with the pr
   assert.equal(settles.length, 1, "the call is open and the request has answered anyway");
 });
 
+test("ai_chat.ask from a tab asks only while that tab is the selected tab of the focused window", async () => {
+  const { world, asked, fire } = chat_world();
+  const first = world.firefox.tab_id_of(world.tab(0));
+  const second = world.firefox.tab_id_of(world.tab(1));
+  assert.deepEqual(await ask_chat(world, { prompt: "explain", text: "x", tab_id: second }), refused("The tab that asked is no longer selected"));
+  assert.equal(asked.length, 0);
+  assert.deepEqual(await ask_chat(world, { prompt: "explain", text: "x", tab_id: first }), OK);
+  assert.equal(asked.length, 1);
+  fire(3000);
+  world.select(world.tab(1));
+  assert.deepEqual(await ask_chat(world, { prompt: "explain", text: "x", tab_id: first }), refused("The tab that asked is no longer selected"));
+  assert.equal(asked.length, 1);
+});
+
 test("ai_chat.ask with no chatbot provider refuses at once and never calls Firefox, which would wait for onboarding", async () => {
   const { world, asked, prompts_asked } = chat_world({ provider: "" });
   assert.deepEqual(await ask_chat(world), refused("Choose a chatbot in Firefox first"));

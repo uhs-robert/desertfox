@@ -1,7 +1,7 @@
 import { browser_module_call, MODULE_ANSWER_MS, module_is_matched, NEEDS_MODULE, NEEDS_NEWER_MODULE, read_module_hello } from "../background/browser_module_call.ts";
-import { has_hello_feature, MAX_CHAT_TEXT_CHARS } from "../shared/browser_module_protocol.ts";
+import { DEFAULT_CHAT_PROMPT, has_hello_feature, MAX_CHAT_TEXT_CHARS } from "../shared/browser_module_protocol.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
-import { CHAT_PROMPT_PARAM, DEFAULT_CHAT_PROMPT } from "./chat_prompt_param.ts";
+import { CHAT_PROMPT_PARAM } from "./chat_prompt_param.ts";
 import { define } from "../shared/registry/builtin.ts";
 import { ignore_refusal } from "../shared/swallow.ts";
 
@@ -31,7 +31,7 @@ async function ask_chat(tab_id: number | undefined, prompt: string, text: string
   if (cleaned === "") throw new RuntimeRefusal(CHAT_NO_TEXT_REFUSAL);
   if (!(await module_is_matched())) throw new RuntimeRefusal(NEEDS_MODULE);
   if (!has_hello_feature(await read_module_hello(), "chat_ask")) throw new RuntimeRefusal(NEEDS_NEWER_MODULE);
-  const result = await browser_module_call.call("ai_chat.ask", { prompt, text: cleaned }, CHAT_ASK_ANSWER_MS);
+  const result = await browser_module_call.call("ai_chat.ask", { prompt, text: cleaned, tab_id }, CHAT_ASK_ANSWER_MS);
   if (!result.ok) throw new RuntimeRefusal(result.error);
 }
 
@@ -40,7 +40,7 @@ define("ai_chat.ask", {
   intent: "Ask the chatbot you chose in Firefox about some text. Firefox sends the text and one of its prompts to that chatbot's provider, and some providers submit it at once. Refused in a private window. Needs the browser module.",
   params: [
     CHAT_PROMPT_PARAM,
-    { name: "text", type: "string", main: true, rest: true, pattern: CHAT_TEXT_PATTERN, description: "Ask about this text, at most 8192 characters." },
+    { name: "text", type: "string", main: true, rest: true, pattern: CHAT_TEXT_PATTERN, pattern_message: `The selection is too long (at most ${MAX_CHAT_TEXT_CHARS} characters)`, description: "Ask about this text, at most 8192 characters." },
   ],
   bridge: false,
   runs_in: "background",

@@ -387,7 +387,14 @@
     // The one ask that is starting, or null. Each ask frees only its own hold, so a late settle never frees a newer ask.
     let chat_hold = null;
     // The refusals of an ask in the words the user reads, in the order of CHAT_REFUSAL_TEXTS in src/shared/browser_module_protocol.ts, which test/browser_module/core.test.ts keeps equal. The last stands for any other refusal.
-    const CHAT_REFUSALS = ["The chatbot is still starting", "The chatbot is off in Firefox", "Choose a chatbot in Firefox first", "Not supported in this Firefox version", "Asking the chatbot is off in private windows", "Asking the chatbot is off in a Smart Window", "Firefox does not offer that prompt", "Firefox took too long to list its prompts", "The window or the chatbot changed while the prompt loaded", "Firefox could not ask the chatbot", "Select some text first", "The chatbot could not be asked here"];
+    const CHAT_PRIVATE = "Asking the chatbot is off in private windows";
+    const CHAT_SMART_WINDOW = "Asking the chatbot is off in a Smart Window";
+    const CHAT_NO_PROMPT = "Firefox does not offer that prompt";
+    const CHAT_PROMPTS_SLOW = "Firefox took too long to list its prompts";
+    const CHAT_CHANGED = "The window or the chatbot changed while the prompt loaded";
+    const CHAT_CALL_FAILED = "Firefox could not ask the chatbot";
+    // The last two are for the visual part, which refuses an empty selection itself, and for any refusal the list does not name.
+    const CHAT_REFUSALS = [CHAT_ASK_BUSY, CHAT_OFF, NO_CHAT_PROVIDER, NOT_SUPPORTED, CHAT_PRIVATE, CHAT_SMART_WINDOW, CHAT_NO_PROMPT, CHAT_PROMPTS_SLOW, CHAT_CHANGED, CHAT_CALL_FAILED, "Select some text first", "The chatbot could not be asked here"];
 
     // Firefox's own entry points hide while the chatbot is off, but `handleAskChat` checks neither switch.
     const chatbot_is_off = (gen_ai) => gen_ai.isBlocked === true || !Services.prefs.getBoolPref("browser.ml.chat.enabled", true);
@@ -410,30 +417,30 @@
       try {
         const { win, problem } = focused_window();
         if (problem) return refuse(problem);
-        if (export_of("resource://gre/modules/PrivateBrowsingUtils.sys.mjs", "PrivateBrowsingUtils").isWindowPrivate(win)) return refuse("Asking the chatbot is off in private windows");
+        if (export_of("resource://gre/modules/PrivateBrowsingUtils.sys.mjs", "PrivateBrowsingUtils").isWindowPrivate(win)) return refuse(CHAT_PRIVATE);
         const gen_ai = GENAI_URLS.map((url) => export_of(url, "GenAI")).find((each) => has_function(each, "getContextualPrompts") && has_function(each, "handleAskChat"));
         if (!gen_ai) return refuse(NOT_SUPPORTED);
         if (chatbot_is_off(gen_ai)) return refuse(CHAT_OFF);
         // In a Smart Window `handleAskChat` sends the text to the Smart Window assistant, not to the chatbot the user chose.
         const smart_window = export_of("moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs", "AIWindow");
-        if (has_function(smart_window, "isAIWindowActive") && smart_window.isAIWindowActive(win)) return refuse("Asking the chatbot is off in a Smart Window");
+        if (has_function(smart_window, "isAIWindowActive") && smart_window.isAIWindowActive(win)) return refuse(CHAT_SMART_WINDOW);
         const provider = Services.prefs.getStringPref("browser.ml.chat.provider", "");
         if (provider === "") return refuse(NO_CHAT_PROVIDER);
         // The provider is part of Firefox's own context, and its targeting of the quiz prompt reads it.
         const context = { contentType: "selection", selection: text, window: win, entry: "shortcuts", provider };
         const wait = new Promise((resolve) => set_timer(() => resolve(PROMPTS_TIMED_OUT), CHAT_PROMPTS_WAIT_MS));
         const offered = await Promise.race([Promise.resolve(gen_ai.getContextualPrompts(context)), wait]);
-        if (offered === PROMPTS_TIMED_OUT) return refuse("Firefox took too long to list its prompts");
+        if (offered === PROMPTS_TIMED_OUT) return refuse(CHAT_PROMPTS_SLOW);
         const chosen = Array.isArray(offered) ? offered.find((each) => each?.id === prompt) : undefined;
-        if (!chosen) return refuse("Firefox does not offer that prompt");
+        if (!chosen) return refuse(CHAT_NO_PROMPT);
         // The list took time. The window may have closed or lost the focus, and the chatbot may have been switched off.
-        if (win.closed || Services.focus?.activeWindow !== win || chatbot_is_off(gen_ai)) return refuse("The window or the chatbot changed while the prompt loaded");
+        if (win.closed || Services.focus?.activeWindow !== win || chatbot_is_off(gen_ai)) return refuse(CHAT_CHANGED);
         started = true;
         try {
           Promise.resolve(gen_ai.handleAskChat(chosen, context)).then(release, release);
         } catch (_) {
           release();
-          return refuse("Firefox could not ask the chatbot");
+          return refuse(CHAT_CALL_FAILED);
         }
         return done();
       } finally {
@@ -449,6 +456,23 @@
       return { ...answer, code: place === -1 ? CHAT_REFUSALS.length - 1 : place };
     }
     if (has_function(core, "share_chat_ask")) core.share_chat_ask(ask_chat_for_feature);
+
+    // The request from the extension names the tab that asked. It is refused unless that tab is still the selected tab of the focused window, so a selection never goes out after the user switched away. An older extension leaves the tab out.
+    async function ask_chat_from_tab({ prompt, text, tab_id }) {
+      if (tab_id !== undefined) {
+        const { win, problem } = focused_window();
+        if (problem) return refuse(problem);
+        const tracker = export_of("resource://gre/modules/ExtensionParent.sys.mjs", "ExtensionParent")?.apiManager?.global?.tabTracker;
+        let selected_id;
+        try {
+          selected_id = tracker.getId(win.gBrowser.selectedTab);
+        } catch (_) {
+          return refuse(NOT_SUPPORTED);
+        }
+        if (selected_id !== tab_id) return refuse("The tab that asked is no longer selected");
+      }
+      return ask_chat({ prompt, text });
+    }
 
     // `close_unfocused`: an add-on panel is toggled from the command line, which holds the focus, so a shown one closes whatever has the focus.
     function show_or_close(win, sidebar, id, close_unfocused = false) {
@@ -1104,7 +1128,7 @@
     core.register_kind("sidebar_panel.close", close_panel);
     core.register_kind("sidebar_panel.toggle_addon", toggle_addon_panel);
     core.register_kind("sidebar_panel.list", list_addon_panels);
-    core.register_kind("ai_chat.ask", ask_chat);
+    core.register_kind("ai_chat.ask", ask_chat_from_tab);
     if (has_function(core, "on_shut_down")) core.on_shut_down(drop_requests);
     core.register_kind("pane.focus_region", focus_region);
     if (has_function(core, "define_window_op")) core.define_window_op("pane.focus_toward", window_key_toward);

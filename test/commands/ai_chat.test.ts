@@ -39,9 +39,9 @@ async function run_ask(args: Record<string, unknown>, { incognito = false, statu
 
 test("the ask sends the prompt and the cleaned text, and the request passes the module's message check", async () => {
   const run = await run_ask({ prompt: "quiz", text: " a\r\nb\tc\u0000 " });
-  assert.deepEqual(run, { sent: ['ai_chat.ask {"prompt":"quiz","text":"a\\nb c"}'] });
+  assert.deepEqual(run, { sent: ['ai_chat.ask {"prompt":"quiz","text":"a\\nb c","tab_id":1}'] });
   assert.ok(validate_message({ v: 1, id: "m1", kind: "ai_chat.ask", args: { prompt: "quiz", text: "a\nb c" } }, EXTENSION_TO_MODULE_KINDS).ok);
-  assert.deepEqual((await run_ask({ prompt: "", text: "x" })).sent, ['ai_chat.ask {"prompt":"explain","text":"x"}'], "no prompt means explain");
+  assert.deepEqual((await run_ask({ prompt: "", text: "x" })).sent, ['ai_chat.ask {"prompt":"explain","text":"x","tab_id":1}'], "no prompt means explain");
 });
 
 test("the text keeps its line breaks and loses every other control and format character", () => {
@@ -55,6 +55,8 @@ test("the schema takes 1 to 8192 code points of text and refuses the rest, and t
   const fits = (text: string) => check_args(command, { prompt: "explain", text }).ok;
   for (const text of ["x", "x".repeat(8192), "😀".repeat(8192), "a\tb\r\n\u0000c"]) assert.equal(fits(text), true, JSON.stringify(text).slice(0, 12));
   for (const text of ["", "x".repeat(8193), "😀".repeat(8193), "a\ud800b"]) assert.equal(fits(text), false, JSON.stringify(text).slice(0, 12));
+  const too_long = check_args(command, { prompt: "explain", text: "x".repeat(8193) });
+  assert.equal(too_long.ok ? "" : too_long.error, "The selection is too long (at most 8192 characters)");
   // Cleaning only shortens the text, so a text that fits the schema fits after it.
   assert.equal([...cleaned_chat_text("\r\n".repeat(4096))].length <= 8192, true);
   assert.equal((await run_ask({ prompt: "explain", text: "x".repeat(8192) })).sent.length, 1);
