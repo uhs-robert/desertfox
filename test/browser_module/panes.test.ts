@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION } from "../../src/shared/browser_module_protocol.ts";
 import { create_firefox, source_of } from "./fake_firefox.ts";
 
 const PANES_FILE = "desertfox-panes.js";
@@ -10,15 +11,56 @@ const NOT_SPLIT = "This tab is not in a split view";
 type FakeTab = { name: string; pinned: boolean; hidden: boolean; splitview: FakeSplit | null; linkedPanel: string; linkedBrowser: { focus(): void }; focus?(): void };
 type FakeSplit = { tabs: FakeTab[]; unsplitTabs?(): void; close?(): void; resetRightPanelWidth?(): void; reverseTabs?(): void };
 type AddSplit = (pair: FakeTab[], options: { insertBefore?: FakeTab }) => FakeSplit | null;
+type Handler = (...args: unknown[]) => void;
+type FakeToolbox = {
+  topWindow: unknown;
+  hostType: string;
+  currentToolId: string;
+  focusTool: ((id: string) => number) | undefined;
+  win: { focus(): number } | undefined;
+  switchHost: ((host: string) => Promise<unknown> | null) | undefined;
+  doc?: unknown;
+  on: ((event: string, handler: Handler) => void) | undefined;
+  off: ((event: string, handler: Handler) => void) | undefined;
+};
 type Reply = { reply_to: string; ok: boolean; error?: string };
 
 // One focused browser window with `names` tabs, the first one selected, and stand-ins for the split view, sidebar and DevTools internals the pane feature reads.
 function pane_world({ names = ["a", "b", "c"], private_window = false, private_access = false } = {}) {
   const firefox = create_firefox({ extra_files: { [PANES_FILE]: source_of(PANES_FILE) } });
+  const calls: string[] = [];
+  // DevTools' shim and toolbox stand-ins come first: the module listens to them as it loads.
+  let selected = undefined as unknown as FakeTab;
+  const toolbox_handlers = new Map<string, Set<Handler>>();
+  const toolbox: FakeToolbox = {
+    topWindow: null,
+    hostType: "bottom",
+    currentToolId: "webconsole",
+    focusTool: (id: string) => calls.push(`focus tool ${id}`),
+    win: { focus: () => calls.push("focus toolbox window") },
+    // As DevTools does: the host changes, then the promise settles.
+    switchHost: async (host: string) => {
+      calls.push(`switch host ${host}`);
+      toolbox.hostType = host;
+    },
+    on: (event: string, handler: Handler) => void (toolbox_handlers.get(event) ?? toolbox_handlers.set(event, new Set()).get(event)!).add(handler),
+    off: (event: string, handler: Handler) => void toolbox_handlers.get(event)?.delete(handler),
+  };
+  const shim_listeners: [string, Handler][] = [];
+  const shim = {
+    initialized: true,
+    toolbox: toolbox as typeof toolbox | null,
+    listeners: shim_listeners,
+    isInitialized: () => shim.initialized,
+    getToolboxes: () => (shim.toolbox ? [shim.toolbox] : []),
+    getToolboxForTab: (tab: FakeTab) => (tab === selected ? shim.toolbox : null),
+    on: (event: string, listener: Handler) => void shim_listeners.push([event, listener]),
+    off: (event: string, listener: Handler) => void shim_listeners.splice(0, shim_listeners.length, ...shim_listeners.filter(([name, each]) => name !== event || each !== listener)),
+  };
+  firefox.module_exports = { DevToolsShim: shim };
   firefox.start_extension({ private_access });
   const window = firefox.make_window({ private_window });
   window.load();
-  const calls: string[] = [];
   const tabs: FakeTab[] = names.map((name) => ({ name, pinned: false, hidden: false, splitview: null, linkedPanel: `tab-panel-${name}`, linkedBrowser: { focus: () => calls.push(`focus page ${name}`) } }));
 
   const panel = { width: 500, second_width: 494, min_width: "200px", attributes: new Map<string, string>(), inline_width: "" };
@@ -63,7 +105,7 @@ function pane_world({ names = ["a", "b", "c"], private_window = false, private_a
     return make_split(pair);
   };
   const tab_at = (index: number) => tabs[index]!;
-  let selected = tab_at(0);
+  selected = tab_at(0);
   const strip = { verticalMode: false, ariaFocusedItem: null as unknown };
   const gBrowser = {
     get selectedTab() {
@@ -111,21 +153,6 @@ function pane_world({ names = ["a", "b", "c"], private_window = false, private_a
       firefox.set_named_pref("sidebar.position_start", !(firefox.Services as PrefReader).prefs.getBoolPref("sidebar.position_start", true));
     }) as (() => void) | undefined,
   };
-  const toolbox: { topWindow: unknown; hostType: string; currentToolId: string; focusTool: ((id: string) => number) | undefined; win: { focus(): number } | undefined; switchHost: ((host: string) => Promise<unknown> | null) | undefined } = {
-    topWindow: null,
-    hostType: "bottom",
-    currentToolId: "webconsole",
-    focusTool: (id: string) => calls.push(`focus tool ${id}`),
-    win: { focus: () => calls.push("focus toolbox window") },
-    // As DevTools does: the host changes, then the promise settles.
-    switchHost: async (host: string) => {
-      calls.push(`switch host ${host}`);
-      toolbox.hostType = host;
-    },
-  };
-  const shim = { initialized: true, toolbox: toolbox as typeof toolbox | null, isInitialized: () => shim.initialized, getToolboxes: () => (shim.toolbox ? [shim.toolbox] : []), getToolboxForTab: (tab: FakeTab) => (tab === selected ? shim.toolbox : null) };
-  firefox.module_exports = { DevToolsShim: shim };
-
   const customizing = { on: false };
   const win = window.win as Record<string, unknown>;
   Object.assign(win, {
@@ -174,6 +201,53 @@ function pane_world({ names = ["a", "b", "c"], private_window = false, private_a
   const focus_on = (target: keyof typeof focus_targets) => void ((window.win.document as Record<string, unknown>).commandDispatcher = { focusedElement: focus_targets[target] });
   focus_on("page");
 
+  // The Inspector inside the toolbox: the toolbox document holds the panel frame, whose document holds the markup frame, whose document holds the tree. Each document answers what the focus code reads.
+  const inspector = (() => {
+    const set_focus = (element: unknown) => void ((window.win.document as Record<string, unknown>).commandDispatcher = { focusedElement: element });
+    const document_of = (name: string, frame: () => unknown) => {
+      const doc: Record<string, unknown> = { name, localName: "document", activeElement: undefined };
+      doc.defaultView = { focus: () => calls.push(`focus window ${name}`), frameElement: undefined };
+      doc.body = { localName: "body", ownerDocument: doc };
+      doc.documentElement = { localName: "html", ownerDocument: doc };
+      Object.defineProperty(doc.defaultView, "frameElement", { get: frame });
+      return doc;
+    };
+    const toolbox_frame: Record<string, unknown> = { localName: "browser", ownerDocument: window.win.document, visible: true };
+    toolbox_frame.checkVisibility = () => toolbox_frame.visible;
+    const toolbox_document = document_of("toolbox", () => toolbox_frame);
+    const panel_document = document_of("panel", () => panel_frame);
+    const markup_document = document_of("markup", () => markup_frame);
+    const panel_frame: Record<string, unknown> = { localName: "iframe", ownerDocument: toolbox_document, contentDocument: panel_document };
+    const markup_frame: Record<string, unknown> = { localName: "iframe", ownerDocument: panel_document, contentDocument: markup_document };
+    const tree: Record<string, unknown> = { localName: "ul", ownerDocument: markup_document };
+    tree.focus = () => {
+      calls.push("focus tree");
+      markup_document.activeElement = tree;
+      set_focus(tree);
+    };
+    toolbox_document.getElementById = (id: string) => (id === "toolbox-panel-iframe-inspector" ? panel_frame : null);
+    panel_document.querySelector = (selector: string) => (selector === "#markup-box iframe" ? markup_frame : null);
+    markup_document.querySelector = (selector: string) => (selector === "#root > [role=tree]" ? tree : null);
+    const in_panel = (localName: string) => ({ localName, ownerDocument: panel_document });
+    const console_document = document_of("console", () => ({ localName: "iframe", ownerDocument: toolbox_document }));
+    const places = {
+      toolbox_frame,
+      panel_frame,
+      markup_frame,
+      toolbox_body: toolbox_document.body,
+      panel_body: panel_document.body,
+      markup_body: markup_document.body,
+      rule_view: in_panel("div"),
+      search_box: in_panel("input"),
+      console_input: { localName: "textarea", ownerDocument: console_document },
+      tree,
+      nowhere: undefined as unknown,
+    };
+    return { places, toolbox_frame, panel_frame, markup_frame, tree, markup_document, set_focus, toolbox_document, land_on: (name: keyof typeof places) => set_focus(places[name]) };
+  })();
+  toolbox.doc = inspector.toolbox_document;
+  (window.win.document as Record<string, unknown>).defaultView = win;
+
   let next_id = 0;
   // Sends one request, as the extension's call does, and gives back the module's reply to it.
   async function ask(kind: string, args: Record<string, unknown> = {}): Promise<Omit<Reply, "reply_to">> {
@@ -186,7 +260,7 @@ function pane_world({ names = ["a", "b", "c"], private_window = false, private_a
     return rest;
   }
   const split_first_two = () => make_split([tab_at(0), tab_at(1)]);
-  return { firefox, window, win, gBrowser, tab: tab_at, calls, panel, panel_left, tabpanels, sidebar, toolbox, shim, services, ask, strip, split_first_two, focus_on, customizing, select: (tab: FakeTab) => (selected = tab) };
+  return { firefox, window, win, gBrowser, tab: tab_at, calls, panel, panel_left, tabpanels, sidebar, toolbox, shim, toolbox_handlers, inspector, services, ask, strip, split_first_two, focus_on, customizing, select: (tab: FakeTab) => (selected = tab) };
 }
 
 type PrefReader = { prefs: { getBoolPref(name: string, fallback: boolean): boolean } };
@@ -1494,4 +1568,176 @@ test("the pane part lends its ask to the visual part, which gets the same answer
   // The hold is shared with the kind: a second ask from either side is dropped.
   assert.deepEqual(plain(await lent!("explain", "x")), { ok: false, error: "The chatbot is still starting", code: 0 });
   assert.deepEqual(await ask_chat(world), refused("The chatbot is still starting"));
+});
+
+// ---- The Inspector's markup tree takes the focus when the Inspector comes up.
+
+// A toolbox that Firefox just brought to the Inspector: the focus is where Firefox leaves it, and `select` follows.
+function inspector_world({ private_window = false, private_access = false } = {}) {
+  const world = pane_world({ private_window, private_access });
+  // The module acts only with a valid state and the switch on.
+  world.firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {} });
+  world.toolbox.currentToolId = "inspector";
+  (world.services.focus as Record<string, unknown>).activeWindow = world.win;
+  return world;
+}
+const select_event = (world: { toolbox_handlers: Map<string, Set<(...args: unknown[]) => void>> }) => [...(world.toolbox_handlers.get("select") ?? [])].forEach((handler) => handler("inspector"));
+const handler_count = (world: { toolbox_handlers: Map<string, Set<unknown>> }) => (world.toolbox_handlers.get("select")?.size ?? 0) + (world.toolbox_handlers.get("destroy")?.size ?? 0);
+const emit_ready = (world: { shim: { listeners: [string, (...args: unknown[]) => void][] }; toolbox: unknown }, toolbox = world.toolbox) => world.shim.listeners.filter(([event]) => event === "toolbox-ready").forEach(([, listener]) => listener(toolbox));
+const TREE_LANDINGS = ["panel_frame", "panel_body", "markup_frame", "markup_body", "toolbox_body", "nowhere"] as const;
+const KEPT_ELEMENTS = ["rule_view", "search_box", "console_input", "tree"] as const;
+
+test("the module listens for toolbox-ready and for select and destroy on each open toolbox, once", () => {
+  const world = pane_world();
+  assert.deepEqual(world.shim.listeners.map(([event]) => event), ["toolbox-ready"]);
+  assert.equal(world.toolbox_handlers.get("select")?.size, 1);
+  assert.equal(world.toolbox_handlers.get("destroy")?.size, 1);
+  // The event for a toolbox that is already watched adds nothing.
+  emit_ready(world);
+  emit_ready(world);
+  assert.equal(handler_count(world), 2);
+  assert.deepEqual(plain(world.firefox.errors), []);
+});
+
+test("select with the Inspector current puts the focus on the markup tree from every place Firefox leaves it", () => {
+  for (const landing of TREE_LANDINGS) {
+    const world = inspector_world();
+    world.inspector.land_on(landing);
+    select_event(world);
+    assert.deepEqual(world.calls, ["focus window markup", "focus tree"], landing);
+  }
+});
+
+test("select leaves a rule view, the search box, the split console, a tree line, the page and another window with their focus", () => {
+  // A positive case in the same test keeps it from passing with no handler at all.
+  const first = inspector_world();
+  first.inspector.land_on("panel_body");
+  select_event(first);
+  assert.deepEqual(first.calls, ["focus window markup", "focus tree"]);
+  for (const kept of KEPT_ELEMENTS) {
+    const world = inspector_world();
+    world.inspector.land_on(kept);
+    select_event(world);
+    assert.deepEqual(world.calls, [], kept);
+  }
+  const on_page = inspector_world();
+  on_page.focus_on("page");
+  select_event(on_page);
+  assert.deepEqual(on_page.calls, []);
+  const other_window = inspector_world();
+  other_window.inspector.land_on("panel_body");
+  (other_window.services.focus as Record<string, unknown>).activeWindow = { another: "window" };
+  select_event(other_window);
+  assert.deepEqual(other_window.calls, []);
+});
+
+test("select does nothing for another tool, a window or page host, a hidden toolbox, a missing tree or a throwing tree, and never throws", () => {
+  const positive = inspector_world();
+  positive.inspector.land_on("panel_frame");
+  select_event(positive);
+  assert.deepEqual(positive.calls, ["focus window markup", "focus tree"]);
+  const set_up = (change: (world: ReturnType<typeof inspector_world>) => void) => {
+    const world = inspector_world();
+    world.inspector.land_on("panel_frame");
+    change(world);
+    select_event(world);
+    return world;
+  };
+  const worlds = [
+    set_up((world) => void (world.toolbox.currentToolId = "webconsole")),
+    set_up((world) => void (world.toolbox.hostType = "window")),
+    set_up((world) => void (world.toolbox.hostType = "page")),
+    set_up((world) => void (world.inspector.toolbox_frame.visible = false)),
+    // The markup frame is not drawn yet, as in a toolbox that is still opening.
+    set_up((world) => void (world.inspector.panel_frame.contentDocument = { querySelector: () => null })),
+    set_up((world) => void (world.inspector.markup_frame.contentDocument = { querySelector: () => null })),
+  ];
+  for (const world of worlds) assert.deepEqual(world.calls, []);
+  const throwing = set_up((world) => void (world.inspector.tree.focus = () => (world.calls.push("tree throws"), (() => { throw new TypeError("the tree is gone"); })())));
+  assert.deepEqual(throwing.calls, ["focus window markup", "tree throws"]);
+  const core = (throwing.firefox.Services as Record<string, unknown>).desertfox_browser_module as { status(): { errors: string[] } };
+  assert.deepEqual(plain(core.status().errors), ["the Inspector tree did not take the focus: TypeError: the tree is gone"]);
+});
+
+test("a select before the markup frame exists does nothing, and the next select finds the tree", () => {
+  const world = inspector_world();
+  world.inspector.land_on("panel_frame");
+  const drawn = world.inspector.markup_frame.contentDocument;
+  world.inspector.markup_frame.contentDocument = null;
+  select_event(world);
+  assert.deepEqual(world.calls, []);
+  world.inspector.markup_frame.contentDocument = drawn;
+  select_event(world);
+  assert.deepEqual(world.calls, ["focus window markup", "focus tree"]);
+});
+
+test("toolbox-ready watches a new toolbox once and settles it, because its first select came before the event", () => {
+  const world = inspector_world();
+  const fresh = { ...world.toolbox, on: world.toolbox.on, off: world.toolbox.off };
+  const handlers = new Map<string, Set<unknown>>();
+  fresh.on = (event, handler) => void (handlers.get(event) ?? handlers.set(event, new Set()).get(event)!).add(handler);
+  fresh.off = (event, handler) => void handlers.get(event)?.delete(handler);
+  world.inspector.land_on("panel_frame");
+  emit_ready(world, fresh);
+  // The tree has the focus now, so a second event moves nothing and adds no handler.
+  emit_ready(world, fresh);
+  assert.deepEqual(world.calls, ["focus window markup", "focus tree"]);
+  assert.equal(handlers.get("select")?.size, 1);
+  assert.equal(handlers.get("destroy")?.size, 1);
+});
+
+test("a destroyed toolbox drops its handlers, and the module shutting down drops the rest", () => {
+  const world = inspector_world();
+  [...(world.toolbox_handlers.get("destroy") ?? [])].forEach((handler) => handler());
+  assert.equal(handler_count(world), 0);
+  world.inspector.land_on("panel_frame");
+  select_event(world);
+  assert.deepEqual(world.calls, []);
+  // Ready watches the toolbox again, as a toolbox that DevTools reopened.
+  emit_ready(world);
+  assert.equal(handler_count(world), 2);
+  const core = (world.firefox.Services as Record<string, unknown>).desertfox_browser_module as { shut_down(): void };
+  core.shut_down();
+  assert.equal(handler_count(world), 0);
+  assert.deepEqual(world.shim.listeners, []);
+  assert.deepEqual(plain(world.firefox.errors), []);
+});
+
+test("a toolbox that cannot take handlers, and a shim that cannot listen, leave the module running", () => {
+  const firefox = create_firefox({ extra_files: { [PANES_FILE]: source_of(PANES_FILE) } });
+  firefox.module_exports = { DevToolsShim: { isInitialized: () => true, getToolboxes: () => [{}], on: () => undefined } };
+  firefox.start_extension();
+  firefox.make_window().load();
+  const core = (firefox.Services as Record<string, unknown>).desertfox_browser_module as { status(): { active: boolean; features: string[]; errors: string[] } };
+  assert.equal(core.status().active, true);
+  assert.ok(core.status().features.includes(PANES_FILE));
+  assert.deepEqual(plain(core.status().errors), []);
+});
+
+test("pane.focus_region devtools puts the focus on the markup tree when Firefox leaves it on the panel, and keeps a kept element", async () => {
+  const world = inspector_world();
+  world.inspector.land_on("panel_body");
+  assert.deepEqual(await world.ask("pane.focus_region", { region: "devtools" }), OK);
+  assert.deepEqual(world.calls, ["focus tool inspector", "focus window markup", "focus tree"]);
+  const kept = inspector_world();
+  kept.inspector.land_on("search_box");
+  assert.deepEqual(await kept.ask("pane.focus_region", { region: "devtools" }), OK);
+  assert.deepEqual(kept.calls, ["focus tool inspector"]);
+});
+
+test("select moves nothing where the module may not act: the pref off, DesertFox's switch off, a private window with no access", () => {
+  const settles = (world: ReturnType<typeof inspector_world>) => {
+    world.inspector.land_on("panel_body");
+    select_event(world);
+    return world.calls.includes("focus tree");
+  };
+  assert.equal(settles(inspector_world()), true);
+  assert.equal(settles(inspector_world({ private_window: true, private_access: true })), true, "a private window with access");
+  assert.equal(settles(inspector_world({ private_window: true })), false, "a private window with no access");
+  const pref_off = inspector_world();
+  pref_off.firefox.set_pref(false);
+  assert.equal(settles(pref_off), false, "the pref is off");
+  const switch_off = inspector_world();
+  switch_off.firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: false, keys: [], tabs: {} });
+  assert.equal(settles(switch_off), false, "the toolbar switch is off");
 });

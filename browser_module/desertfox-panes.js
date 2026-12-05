@@ -571,7 +571,77 @@
       } catch (_) {
         return refuse("DevTools is not ready to take the focus");
       }
+      settle_quietly(toolbox);
       return done();
+    }
+
+    // ---- The Inspector's markup tree takes the focus wherever the Inspector comes up: eD, F12, Ctrl+Shift+I, its tab, gt and gT, Ctrl+Shift+C and the inspect hint. Firefox's own focus call lands on the panel's document, where j and k find no tree line until a click.
+
+    const INSPECTOR_TREE = "#root > [role=tree]";
+
+    // Firefox emits `select` on the toolbox and `toolbox-ready` on DevTools itself, and a handler that throws there would break DevTools' own emit.
+    function settle_quietly(toolbox) {
+      try {
+        settle_inspector_focus(toolbox);
+      } catch (error) {
+        core.log_once(`the Inspector tree did not take the focus: ${error}`);
+      }
+    }
+
+    // Moves the focus onto the markup tree when it sits where Firefox leaves it (the toolbox, the panel's frame or document, the markup frame or document, or nowhere), so a rule view, the search box or the split console the user left keeps its focus, and so do the page, the address bar and another window. A tree that is not there yet leaves today's landing: the toolbox takes the focus when its markup view loads.
+    function settle_inspector_focus(toolbox) {
+      if (toolbox.currentToolId !== "inspector" || !DOCKED_HOSTS.includes(toolbox.hostType) || !has_function(core, "focused_element")) return false;
+      const toolbox_document = toolbox.doc;
+      const toolbox_frame = toolbox_document?.documentElement ? frame_around(toolbox_document.documentElement) : undefined;
+      const win = toolbox_frame?.ownerDocument?.defaultView;
+      if (!win || Services.focus?.activeWindow !== win || !core.may_act(win)) return false;
+      if (has_function(toolbox_frame, "checkVisibility") && !toolbox_frame.checkVisibility({ visibilityProperty: true })) return false;
+      const panel_frame = toolbox_document.getElementById?.("toolbox-panel-iframe-inspector");
+      const markup_frame = panel_frame?.contentDocument?.querySelector?.("#markup-box iframe");
+      const tree = markup_frame?.contentDocument?.querySelector?.(INSPECTOR_TREE);
+      if (!tree) return false;
+      const focused = core.focused_element(win);
+      const where_firefox_leaves_it = (node) => node === panel_frame || node === markup_frame || [toolbox_document, panel_frame.contentDocument, markup_frame.contentDocument].some((doc) => node.ownerDocument === doc && is_bare(node));
+      if (focused && !(holds_focus(toolbox_frame, focused) && where_firefox_leaves_it(focused))) return false;
+      return takes_focus(tree);
+    }
+
+    // The toolboxes this module listens to, with their handlers.
+    const watched_toolboxes = new Map();
+
+    function watch_toolbox(toolbox) {
+      if (watched_toolboxes.has(toolbox) || !has_function(toolbox, "on") || !has_function(toolbox, "off")) return;
+      const handlers = { select: () => settle_quietly(toolbox), destroy: () => unwatch_toolbox(toolbox) };
+      watched_toolboxes.set(toolbox, handlers);
+      for (const [event, handler] of Object.entries(handlers)) toolbox.on(event, handler);
+    }
+
+    function unwatch_toolbox(toolbox) {
+      const handlers = watched_toolboxes.get(toolbox);
+      if (!handlers) return;
+      watched_toolboxes.delete(toolbox);
+      try {
+        for (const [event, handler] of Object.entries(handlers)) toolbox.off(event, handler);
+      } catch (error) {
+        core.log_once(`a toolbox kept its select handler: ${error}`);
+      }
+    }
+
+    // `select` fires inside the toolbox's own open, before `toolbox-ready`, so a fresh toolbox settles here too. The shim keeps a listener until DevTools loads, so a start before the first toolbox needs no load.
+    function listen_for_toolboxes() {
+      const shim = export_of("chrome://devtools-startup/content/DevToolsShim.sys.mjs", "DevToolsShim");
+      if (!has_function(shim, "on") || !has_function(shim, "off")) return;
+      const on_toolbox_ready = (toolbox) => {
+        watch_toolbox(toolbox);
+        settle_quietly(toolbox);
+      };
+      shim.on("toolbox-ready", on_toolbox_ready);
+      if (has_function(shim, "isInitialized") && shim.isInitialized() && has_function(shim, "getToolboxes")) for (const toolbox of shim.getToolboxes()) watch_toolbox(toolbox);
+      if (!has_function(core, "on_shut_down")) return;
+      core.on_shut_down(() => {
+        shim.off("toolbox-ready", on_toolbox_ready);
+        for (const toolbox of [...watched_toolboxes.keys()]) unwatch_toolbox(toolbox);
+      });
     }
 
     // ---- The pane graph: the panes a direction moves between. It is read anew for each move, so a pane that closed or hid since the key is no target.
@@ -1134,6 +1204,11 @@
     core.register_kind("sidebar_panel.list", list_addon_panels);
     core.register_kind("ai_chat.ask", ask_chat);
     if (has_function(core, "on_shut_down")) core.on_shut_down(drop_requests);
+    try {
+      listen_for_toolboxes();
+    } catch (error) {
+      core.log_once(`the pane feature does not follow DevTools toolboxes: ${error}`);
+    }
     core.register_kind("pane.focus_region", focus_region);
     if (has_function(core, "define_window_op")) core.define_window_op("pane.focus_toward", window_key_toward);
     // An older core has no call for it, and the extension then refuses the move itself.
