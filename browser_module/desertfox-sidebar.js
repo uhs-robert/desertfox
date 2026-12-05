@@ -1475,6 +1475,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
           return;
         }
         if (walked !== undefined) return fall_through(win, place, held_before, token, event, count, events_before);
+        owe_alt_up(win, event);
         event.preventDefault();
         event.stopPropagation();
         return;

@@ -4287,3 +4287,14 @@ test("on the Customize page ;f, the auto-repeat of f and then e start no pane gr
   assert.equal(run.press("e").prevented, false, "the e of ;fe was taken");
   assert.equal(run.held(), undefined, "the e of ;fe started the pane group");
 });
+
+test("in the History panel a dropped Alt chord after a hint prefix owes its Alt keyup, so Firefox opens no menu bar", () => {
+  for (const prefix of [";", "W"]) {
+    const run = leak_run(HISTORY_URL);
+    run.press(prefix);
+    assert.ok(run.press("x", { altKey: true }).prevented, `the Alt+x after ${prefix} was left to Firefox`);
+    const up = key_event("Alt");
+    run.root.fire("keyup", up);
+    assert.ok(up.prevented, `the Alt keyup after a dropped Alt+x after ${prefix} went on`);
+  }
+});
