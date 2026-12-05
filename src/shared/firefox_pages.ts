@@ -21,6 +21,7 @@ export const FIREFOX_PAGE_ADDRESSES = {
   policies: "about:policies",
   crashes: "about:crashes",
   protections: "about:protections",
+  cache: "about:cache",
 } as const;
 
 export type AddressedFirefoxPage = keyof typeof FIREFOX_PAGE_ADDRESSES;
