@@ -1238,8 +1238,8 @@ const SYNCED_URL = "chrome://browser/content/sidebar/sidebar-syncedtabs.html";
 function with_lent_start(run: ReturnType<typeof setup>, answer = true, page_keys?: string[][], page_calls: Record<string, unknown>[] = []) {
   const calls: Record<string, unknown>[] = [];
   // The token of an event, as the real matcher reads it: a chord or a named key is `<...>`.
-  const token_of = (event: { key: string; ctrlKey?: boolean }) => (event.ctrlKey ? `<C-${event.key}>` : event.key.length > 1 ? `<${event.key}>` : event.key);
-  const match_binding = (bindings: string[][], held: string[], event: { key: string; ctrlKey?: boolean }) => {
+  const token_of = (event: { key: string; ctrlKey?: boolean; altKey?: boolean }) => (event.ctrlKey ? `<C-${event.key}>` : event.altKey ? `<A-${event.key}>` : event.key.length > 1 ? `<${event.key}>` : event.key);
+  const match_binding = (bindings: string[][], held: string[], event: { key: string; ctrlKey?: boolean; altKey?: boolean }) => {
     const step = (keys: string[]) => {
       const going = bindings.filter((binding) => keys.length <= binding.length && keys.every((key, index) => binding[index] === key));
       if (going.some((binding) => binding.length === keys.length)) return { take: true, held: [], done: true, keys };
@@ -4308,9 +4308,10 @@ function assert_alt_up_owed(env: { root: { fire(type: string, event: FakeEvent):
 function alt_panel_run(patch: Record<string, unknown>, hint_keys = LEAK_HINT_KEYS) {
   const written = state({ tree: LEAK_TREE, normal_once_keys: ["<A-o>"], chrome_hint_keys: [], ...patch });
   const run = once_setup({ panel_url: HISTORY_URL, vertical: true, written });
-  with_lent_start(run, true, hint_keys);
+  const starts: Record<string, unknown>[] = [];
+  with_lent_start(run, true, hint_keys, starts);
   run.focus(panel_row(run.panel_doc));
-  return run;
+  return { ...run, starts };
 }
 
 test("a row that runs on an Alt chord owes its Alt keyup", () => {
@@ -4320,16 +4321,17 @@ test("a row that runs on an Alt chord owes its Alt keyup", () => {
 });
 
 test("a taken half of a hint binding on an Alt chord owes its Alt keyup", () => {
-  const run = alt_panel_run({}, [[";", "c", "d"]]);
+  const run = alt_panel_run({}, [[";", "<A-c>", "d"]]);
   run.press(";");
   assert.ok(run.press("c", { altKey: true }).prevented, "the Alt+c in ;cd was left to Firefox");
   assert_alt_up_owed(run, "the half of a hint binding");
 });
 
 test("a hint that starts or finishes on an Alt chord owes its Alt keyup", () => {
-  const run = alt_panel_run({});
+  const run = alt_panel_run({}, [[";", "<A-c>"]]);
   run.press(";");
-  assert.ok(run.press("c", { altKey: true }).prevented, "the Alt+c ending ;c was left to Firefox");
+  assert.ok(run.press("c", { altKey: true }).prevented, "the Alt+c ending ;<A-c> was left to Firefox");
+  assert.equal(run.starts.length, 1, "the hint start did not run");
   assert_alt_up_owed(run, "a hint start");
 });
 
