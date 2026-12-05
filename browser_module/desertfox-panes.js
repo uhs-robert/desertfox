@@ -490,7 +490,7 @@
       const toolbox_document = toolbox.doc;
       const toolbox_frame = toolbox_document?.documentElement ? frame_around(toolbox_document.documentElement) : undefined;
       const win = toolbox_frame?.ownerDocument?.defaultView;
-      if (!win || Services.focus?.activeWindow !== win) return false;
+      if (!win || Services.focus?.activeWindow !== win || !core.may_act(win)) return false;
       if (has_function(toolbox_frame, "checkVisibility") && !toolbox_frame.checkVisibility({ visibilityProperty: true })) return false;
       const panel_frame = toolbox_document.getElementById?.("toolbox-panel-iframe-inspector");
       const markup_frame = panel_frame?.contentDocument?.querySelector?.("#markup-box iframe");

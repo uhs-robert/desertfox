@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION } from "../../src/shared/browser_module_protocol.ts";
 import { create_firefox, source_of } from "./fake_firefox.ts";
 
 const PANES_FILE = "desertfox-panes.js";
@@ -1323,8 +1324,10 @@ test("a second add-on toggle while its panel loads ends with the panel closed", 
 // ---- The Inspector's markup tree takes the focus when the Inspector comes up.
 
 // A toolbox that Firefox just brought to the Inspector: the focus is where Firefox leaves it, and `select` follows.
-function inspector_world() {
-  const world = pane_world();
+function inspector_world({ private_window = false, private_access = false } = {}) {
+  const world = pane_world({ private_window, private_access });
+  // The module acts only with a valid state and the switch on.
+  world.firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {} });
   world.toolbox.currentToolId = "inspector";
   (world.services.focus as Record<string, unknown>).activeWindow = world.win;
   return world;
@@ -1471,4 +1474,21 @@ test("pane.focus_region devtools puts the focus on the markup tree when Firefox 
   kept.inspector.land_on("search_box");
   assert.deepEqual(await kept.ask("pane.focus_region", { region: "devtools" }), OK);
   assert.deepEqual(kept.calls, ["focus tool inspector"]);
+});
+
+test("select moves nothing where the module may not act: the pref off, DesertFox's switch off, a private window with no access", () => {
+  const settles = (world: ReturnType<typeof inspector_world>) => {
+    world.inspector.land_on("panel_body");
+    select_event(world);
+    return world.calls.includes("focus tree");
+  };
+  assert.equal(settles(inspector_world()), true);
+  assert.equal(settles(inspector_world({ private_window: true, private_access: true })), true, "a private window with access");
+  assert.equal(settles(inspector_world({ private_window: true })), false, "a private window with no access");
+  const pref_off = inspector_world();
+  pref_off.firefox.set_pref(false);
+  assert.equal(settles(pref_off), false, "the pref is off");
+  const switch_off = inspector_world();
+  switch_off.firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: false, keys: [], tabs: {} });
+  assert.equal(settles(switch_off), false, "the toolbar switch is off");
 });

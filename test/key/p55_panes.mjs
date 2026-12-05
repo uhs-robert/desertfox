@@ -236,6 +236,7 @@ export async function run_cases(context) {
   await run_case("F12 on a closed toolbox with the Inspector last used puts the focus on the markup tree", async () => {
     await close_toolboxes();
     await chrome(`(async () => { Services.prefs.setCharPref("devtools.toolbox.host", "bottom"); Services.prefs.setCharPref("devtools.toolbox.selectedTool", "inspector"); })()`);
+    on_teardown(() => chrome(`(async () => { Services.prefs.clearUserPref("devtools.toolbox.host"); Services.prefs.clearUserPref("devtools.toolbox.selectedTool"); })()`));
     await select_page("p55_a");
     on_teardown(close_toolboxes);
     await chrome(`(async () => ${W}.gBrowser.selectedBrowser.focus())()`);
