@@ -374,11 +374,12 @@
       return show_or_close(win, sidebar, id);
     }
 
-    function show_or_close(win, sidebar, id) {
+    // `close_unfocused`: an add-on panel is toggled from the command line, which holds the focus, so a shown one closes whatever has the focus.
+    function show_or_close(win, sidebar, id, close_unfocused = false) {
       const on_its_way = request_on_its_way(win);
       if (on_its_way && (on_its_way.id === id || sidebar.currentID === id)) return redirect(on_its_way, id);
       if (!sidebar.isOpen || sidebar.currentID !== id) return open_panel(win, sidebar, id);
-      return panel_has_focus(win) ? close_shown(win, sidebar) : focus_panel(win, sidebar);
+      return close_unfocused || panel_has_focus(win) ? close_shown(win, sidebar) : focus_panel(win, sidebar);
     }
 
     // The sidebar's table maps Firefox's panel ids to entries. An add-on's entry has an own `extensionId`. The scan finds the entry by that field alone, so a key without it (a built-in panel, the Customize panel) is never reached, whatever the request says. The request's text is never used as a key of the table.
@@ -399,7 +400,7 @@
       if (typeof sidebar.sidebars[Symbol.iterator] !== "function") return refuse(NOT_SUPPORTED);
       const found = addon_entries(sidebar).find((each) => each.entry.extensionId === addon);
       if (!found || found.entry.visible === false) return refuse(NO_ADDON_PANEL);
-      return show_or_close(win, sidebar, found.key);
+      return show_or_close(win, sidebar, found.key, true);
     }
 
     // At most this many add-ons, each with a title cut to this many characters and no control characters. The extension checks again.

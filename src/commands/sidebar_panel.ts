@@ -27,7 +27,7 @@ async function toggle_addon_panel(addon: string): Promise<void> {
 define("sidebar_panel.toggle", {
   label: "Sidebar panel",
   intent:
-    "Open a sidebar panel or focus a shown one. With the focus in it, close it. The panel is bookmarks, history, synced_tabs, open_tabs or ai_chat, or the id of an add-on that has a sidebar panel, such as {446900e4-71c2-419f-a6a7-df9c091e268b} or name@domain. Complete the line to pick an add-on by its name. Needs the browser module.",
+    "Open a sidebar panel or focus a shown one. A built-in panel closes with the focus in it, and an add-on panel closes whatever has the focus. The panel is bookmarks, history, synced_tabs, open_tabs or ai_chat, or the id of an add-on that has a sidebar panel, such as {446900e4-71c2-419f-a6a7-df9c091e268b} or name@domain. Complete the line to pick an add-on by its name. Needs the browser module.",
   params: [
     {
       name: "panel",

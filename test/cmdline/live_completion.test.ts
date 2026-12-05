@@ -1699,7 +1699,7 @@ test("add-on panels list by name, a pick inserts the id, and a typed word matche
   const { session, asks, settle } = make();
   session.edit("sidebar_panel.toggle ");
   assert.deepEqual(asks.map((ask) => ask.kind), ["addon_panels"]);
-  asks[0]!.answer([{ name: "Bitwarden", insert: "{446900e4-71c2-419f-a6a7-df9c091e268b}", description: "{446900e4-71c2-419f-a6a7-df9c091e268b}" }, { name: "Tree Style Tab", insert: "treestyletab@piro.sakura.ne.jp", description: "treestyletab@piro.sakura.ne.jp" }]);
+  asks[0]!.answer([{ name: "Bitwarden", insert: "{446900e4-71c2-419f-a6a7-df9c091e268b}", description: "" }, { name: "Tree Style Tab", insert: "treestyletab@piro.sakura.ne.jp", description: "" }]);
   await settle();
   assert.deepEqual(names(session), ["Bitwarden", "Tree Style Tab"]);
   session.edit("sidebar_panel.toggle bit");
