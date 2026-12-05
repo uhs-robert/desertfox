@@ -708,7 +708,7 @@ export async function run_cases(context) {
           await press_keys("k");
           await poll_until("k to move back to the first tool", async () => (await state()).at === 0);
         } else {
-          // Firefox's mouse open leaves the focus in the page. The walk takes it into the panel at the first key, so G and gg reach the panel and the page hears no g.
+          // Firefox's mouse open leaves the focus in the page. G reaches the panel by focusing the last tool itself. The next case drives the focus move from page focus with gg.
           expect((await state()).at === -1, "a mouse open put the focus in the panel");
         }
         await press_keys("G");
