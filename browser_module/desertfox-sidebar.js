@@ -1031,6 +1031,30 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       event.stopPropagation();
     }
 
+    // A key that ends a held hint prefix but goes on with it down the command tree (the `u` of `;u`, the `f` of `;fe`) walks the whole path, so it never runs alone as `u`. A key off the tree retries alone, as `gg` after a failed `gB` needs.
+    // Customize starts no walk: its held hint keys were never taken, so the key stays Firefox's.
+    function fall_through_held(win, place, held_keys, token, event, counted, node) {
+      if (place.panel === "customize" || fall_missing || place.field || is_mode_leaf(node)) return;
+      if (event.repeat && is_branch(node)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (asks_key_list(node) && show_sidebar_list(win, place, event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      const group = counted.length === 0 ? held_keys[0] : undefined;
+      if (!start_once(win, group, true).ok) return;
+      const once = onces.get(win);
+      once.fell = { typed: group === undefined ? [] : [group] };
+      const held_events = held_keys.map((key) => ({ key, code: "", shiftKey: false, ctrlKey: false, altKey: false, metaKey: false }));
+      const replayed = group === undefined ? [...counted, ...held_events] : held_events.slice(1);
+      if (!replay(win, once, replayed, group === undefined ? held_keys : held_keys.slice(1))) return;
+      return once_key(win, once, event);
+    }
+
     // Feeds keys the sidebar already took into the walk as plain objects, which the walk reads by key and modifiers only. `typed` are the tokens among them that are no count digits.
     // False, with the walk ended, when the walk takes any of them as more than a pending key.
     function replay(win, once, events, typed) {
@@ -1452,6 +1476,15 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       // Held keys stay only while no sidebar action ran on the key, so gg then B starts nothing. A key that ends the held keys is tried alone, so gg still works after a failed binding.
       record.hint_held = hint_wins ? hint.held : [];
       if (choice.pending === undefined && record.hint_held.length === 0) record.count = [];
+      // A key that ends the held hint keys but goes on with them down the command tree (`;f` of `;fe`, the `u` of `;u`) walks that path. It never restarts alone as a hint key or as `u`.
+      const walked = held_before.length > 0 && !hint_goes_on && !choice.take && choice.unbound ? tree_node_at(win, [...held_before, token]) : undefined;
+      if (walked !== undefined) {
+        // Customize walks nothing, so it follows the path itself: the held keys grow until the path ends.
+        record.hint_held = place.panel === "customize" && is_branch(walked) ? [...held_before, token] : [];
+        record.pending = undefined;
+        record.count = [];
+        return fall_through_held(win, place, held_before, token, event, count, walked);
+      }
       // Customize has no hint targets: a hint key is followed to its end there and its keys stay Firefox's. It starts no hints, runs no row, falls to no walk and shows no which-key panel.
       record.hints_inert = place.panel === "customize";
       if (record.hints_inert && hint.take && (hint_goes_on || !choice.take)) {
