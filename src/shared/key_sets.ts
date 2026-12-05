@@ -51,10 +51,11 @@ export function only_leaves(keep: (leaf: TreeLeaf) => boolean, node: TreeBranch)
 // The tree with the place's own keys alone, for a list. Undefined when none is left.
 export const only_own_keys = (own: OwnKeys, node: TreeBranch): TreeBranch | undefined => only_leaves((leaf) => is_own_leaf(own, leaf), node);
 
-// The keys of a sidebar panel's list: its own keys, and the keys of `sidebar_panel` commands that run on the tab its window shows (`Eb`, `Ex`). Picked by command and by the router's answer, so a rebound key shows and `EE`, which asks for a value in the line, does not. A guarded key counts only when each arm of its guards does.
+// A leaf of `sidebar_panel` commands in every arm of its guards, which the router sends to the tab.
 const runs_on_tab_from_panel = (leaf: TreeLeaf, runs_on_tab: (invocations: readonly BoundInvocation[]) => boolean): boolean =>
   leaf.steps.every(({ invocation }) => invocation.id.startsWith("sidebar_panel.")) && runs_on_tab(leaf.steps.map(({ invocation }) => invocation)) && (!leaf.otherwise || runs_on_tab_from_panel(leaf.otherwise, runs_on_tab));
 
+// The keys of a sidebar panel's list: its own keys, and the keys of `sidebar_panel` commands that run on the tab its window shows (`Eb`, `Ex`). Picked by command and by the router's answer, so a rebound key shows and `EE`, which asks for a value in the line, does not. A guarded key counts only when each arm of its guards does.
 export const only_panel_list_keys = (own: OwnKeys, runs_on_tab: (invocations: readonly BoundInvocation[]) => boolean, node: TreeBranch): TreeBranch | undefined =>
   only_leaves((leaf) => is_own_leaf(own, leaf) || runs_on_tab_from_panel(leaf, runs_on_tab), node);
 
