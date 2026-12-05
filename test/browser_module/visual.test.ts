@@ -2349,6 +2349,9 @@ test("ga with no text, too much text, no ask or a refused ask shows a notice, en
   const long = ask_world();
   select(long, "😀".repeat(8193));
   cases.push(["too long", long, "chat_too_long", 8193, 0]);
+  const padded = ask_world();
+  select(padded, " " + "x".repeat(8192));
+  cases.push(["a space and 8192 characters, which the extension refuses too", padded, "chat_too_long", 8193, 0]);
   const unlent = ask_world("none");
   select(unlent, "x");
   cases.push(["no ask lent", unlent, "chat_refused", 11, 0]);

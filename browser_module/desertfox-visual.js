@@ -774,7 +774,8 @@
       const cleaned_chat_text = (text) => text.replace(/\r\n?|[\u2028\u2029]/g, "\n").replace(/\t/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, (each) => each === "\n" ? each : "").trim();
       function ask_chat(record, prompt) {
         const selection = record.doc.defaultView.getSelection();
-        const text = cleaned_chat_text(selection.toString());
+        const selected = selection.toString();
+        const text = cleaned_chat_text(selected);
         collapse_to_caret(record, selection, text_window_once(record));
         record.mode = "caret";
         report(record, "caret");
@@ -783,7 +784,7 @@
           if (tab_id !== void 0) core2.send("notice.show", { tab_id, notice, n });
         };
         if (text === "") return refuse("chat_refused", CHAT_NO_TEXT);
-        const chars = [...text].length;
+        const chars = [...selected].length;
         if (chars > MAX_CHAT_CHARS) return refuse("chat_too_long", chars);
         const ask = core2.chat_ask();
         if (ask === void 0) return refuse("chat_refused", CHAT_UNAVAILABLE);
