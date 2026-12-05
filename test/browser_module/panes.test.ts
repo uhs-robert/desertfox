@@ -1249,7 +1249,9 @@ test("a second add-on toggle while its panel loads ends with the panel closed", 
 
 // ---- The chatbot: `ai_chat.ask`.
 
-type AskCall = { prompt: { id: string }; context: { contentType: string; selection: string; entry: string; window: unknown } };
+type AskCall = { prompt: { id: string }; context: { contentType: string; selection: string; entry: string; window: unknown; tabTitle: string; url: string } };
+// The parts of a tab that Firefox's own menu reads for the prompt prefix: the title shown on the tab and the page address.
+type TitledTab = { label?: string; labelIsContentTitle?: boolean; linkedBrowser: { currentURI?: { asciiHost: string; filePath: string } } };
 
 // Firefox's chatbot code as the module reads it. `handleAskChat` settles when the test calls the function it keeps in `settle`.
 function chat_world({ provider = "https://chat.example/", private_window = false } = {}) {
@@ -1272,6 +1274,10 @@ function chat_world({ provider = "https://chat.example/", private_window = false
     clearTimeout: (id: number) => void (timers[id - 1]!.live = false),
   };
   world.firefox.module_exports = { ...world.firefox.module_exports, GenAI: gen_ai, ...timer_module };
+  const first_tab = world.tab(0) as unknown as TitledTab;
+  first_tab.label = "Poems & Lists";
+  first_tab.labelIsContentTitle = true;
+  first_tab.linkedBrowser.currentURI = { asciiHost: "poems.example", filePath: "/winter/index.html" };
   if (provider !== "") world.firefox.set_named_pref("browser.ml.chat.provider", provider);
   const fire = (ms: number) => timers.filter((timer) => timer.ms === ms && timer.live).forEach((timer) => ((timer.live = false), timer.run()));
   return { world, gen_ai, asked, settles, timers, fire, prompts_asked };
@@ -1283,7 +1289,7 @@ test("ai_chat.ask hands the text to Firefox's chatbot as a selection with the pr
   assert.deepEqual(await ask_chat(world, { prompt: "quiz", text: "line one\nline two" }), OK);
   assert.equal(asked.length, 1);
   assert.equal(asked[0]!.prompt.id, "quiz");
-  assert.deepEqual({ ...asked[0]!.context, window: undefined }, { contentType: "selection", selection: "line one\nline two", entry: "shortcuts", provider: "https://chat.example/", window: undefined });
+  assert.deepEqual({ ...asked[0]!.context, window: undefined }, { contentType: "selection", selection: "line one\nline two", entry: "shortcuts", provider: "https://chat.example/", tabTitle: "Poems & Lists", url: "poems.example/winter/index.html", window: undefined });
   assert.equal(asked[0]!.context.window, world.win);
   assert.equal(prompts_asked.length, 1);
   assert.equal(settles.length, 1, "the call is open and the request has answered anyway");
@@ -1312,6 +1318,16 @@ test("ai_chat.ask starts no call when the selected tab changes while Firefox lis
     assert.deepEqual(await ask_chat(world, args), refused("The window or the chatbot changed while the prompt loaded"), `tab_named ${tab_named}`);
     assert.equal(asked.length, 0);
   }
+});
+
+test("ai_chat.ask sends an empty title and address, as Firefox's own menu does, when the tab shows no page title and has no address", async () => {
+  const { world, asked } = chat_world();
+  const tab = world.tab(0) as unknown as TitledTab;
+  tab.label = "New Tab";
+  tab.labelIsContentTitle = false;
+  delete tab.linkedBrowser.currentURI;
+  assert.deepEqual(await ask_chat(world), OK);
+  assert.deepEqual([asked[0]!.context.tabTitle, asked[0]!.context.url], ["", ""]);
 });
 
 test("ai_chat.ask with no chatbot provider refuses at once and never calls Firefox, which would wait for onboarding", async () => {

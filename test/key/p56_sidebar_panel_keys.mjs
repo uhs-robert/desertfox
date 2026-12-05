@@ -193,11 +193,13 @@ export async function run_cases(context) {
     await press_and_wait_for_move("caret_ask", "e", "e to extend the selection");
     const selected = await in_active_tab(`getSelection().toString()`);
     expect(selected.length > 1, `nothing was selected: ${JSON.stringify(selected)}`);
-    // The window keeps one record per call, and the original call still runs.
-    await chrome(`(async () => { const w = ${W}; const { GenAI } = ChromeUtils.importESModule("moz-src:///browser/components/genai/GenAI.sys.mjs"); const original = GenAI.handleAskChat; w.ask_calls = []; w.ask_unwrap = () => { GenAI.handleAskChat = original; delete w.ask_calls; delete w.ask_unwrap; }; GenAI.handleAskChat = function (prompt, context) { w.ask_calls.push({ id: prompt.id, selection: context.selection, entry: context.entry }); return original.call(this, prompt, context); }; })()`);
+    // The window keeps one record per call, and the original call still runs. Firefox's prompt prefix names the tab title and sends a missing one as a raw placeholder, so the record says whether any placeholder is left in the prompt Firefox builds.
+    const title = await chrome(`(async () => ${W}.gBrowser.selectedTab.label)()`);
+    expect(title !== "", "the test page has no title");
+    await chrome(`(async () => { const w = ${W}; const { GenAI } = ChromeUtils.importESModule("moz-src:///browser/components/genai/GenAI.sys.mjs"); const original = GenAI.handleAskChat; w.ask_calls = []; w.ask_unwrap = () => { GenAI.handleAskChat = original; delete w.ask_calls; delete w.ask_unwrap; }; GenAI.handleAskChat = async function (prompt, context) { await this.prepareChatPromptPrefix(); w.ask_calls.push({ id: prompt.id, selection: context.selection, entry: context.entry, tabTitle: context.tabTitle, placeholder_left: /%\\w+(?:\\|[^%]+)?%/.test(this.buildChatPrompt(prompt, context, w.document)) }); return original.call(this, prompt, context); }; })()`);
     on_teardown(() => chrome(`(async () => ${W}.ask_unwrap?.())()`));
     await press_keys("ga");
-    await explain(poll_until("Firefox to be asked with the selection", async () => JSON.stringify(await chrome(`(async () => ${W}.ask_calls)()`)) === JSON.stringify([{ id: "explain", selection: selected, entry: "shortcuts" }]), { timeout_ms: 8000 }));
+    await explain(poll_until("Firefox to be asked with the selection", async () => JSON.stringify(await chrome(`(async () => ${W}.ask_calls)()`)) === JSON.stringify([{ id: "explain", selection: selected, entry: "shortcuts", tabTitle: title, placeholder_left: false }]), { timeout_ms: 8000 }));
     await bar_mode_is(/caret/i);
   });
 

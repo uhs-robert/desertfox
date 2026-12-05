@@ -438,8 +438,17 @@
         if (has_function(smart_window, "isAIWindowActive") && smart_window.isAIWindowActive(win)) return refuse(CHAT_SMART_WINDOW);
         const provider = Services.prefs.getStringPref("browser.ml.chat.provider", "");
         if (provider === "") return refuse(NO_CHAT_PROVIDER);
-        // The provider is part of Firefox's own context, and its targeting of the quiz prompt reads it.
-        const context = { contentType: "selection", selection: text, window: win, entry: "shortcuts", provider };
+        // The provider is part of Firefox's own context, and its targeting of the quiz prompt reads it. The title and the address are built as Firefox's own menu builds them (`addAskChatItems`): its prompt prefix names the tab title, and in some languages the address, and it sends a missing one as a raw placeholder.
+        const page_uri = asking_tab.linkedBrowser?.currentURI;
+        const context = {
+          contentType: "selection",
+          selection: text,
+          window: win,
+          entry: "shortcuts",
+          provider,
+          tabTitle: (asking_tab.labelIsContentTitle && asking_tab.label) || "",
+          url: page_uri ? page_uri.asciiHost + page_uri.filePath : "",
+        };
         const wait = new Promise((resolve) => set_timer(() => resolve(PROMPTS_TIMED_OUT), CHAT_PROMPTS_WAIT_MS));
         const offered = await Promise.race([Promise.resolve(gen_ai.getContextualPrompts(context)), wait]);
         if (offered === PROMPTS_TIMED_OUT) return refuse(CHAT_PROMPTS_SLOW);
