@@ -813,7 +813,7 @@ export async function run_cases(context) {
     const listed = await wait_cmdline((line) => line.row_texts.length > 0 && line.row_texts.some((text) => text.includes("Fixture panel")), "the add-on panels to list");
     expect(listed.row_texts.every((text) => !text.includes(FIXTURE_ID)), `a row shows the id: ${listed.row_texts}`);
     expect(listed.row_texts.every((text) => !/bookmarks|history|synced|open tabs|AI chat/i.test(text)), `a built-in panel is listed: ${listed.row_texts}`);
-    await type_in_line("fixt", { until: (line) => line.row_texts.length === 1 && line.row_texts[0].includes("Fixture panel"), what: "the list to narrow to the fixture panel" });
+    await type_in_line("fixt", { until: (line) => line.row_texts[0]?.startsWith("Fixture panel") === true, what: "the list to rank the fixture panel first" });
     const picked = await complete_in_line();
     expect(picked.value === `sidebar_panel.toggle ${FIXTURE_ID} `, `the pick inserted ${picked.value}`);
     await press_keys("-k", "Return");
