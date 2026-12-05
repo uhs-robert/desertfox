@@ -284,6 +284,27 @@ key-test-flakes n="10": build
 key-test-weights timings="":
     node test/key/shards.mjs write-weights {{ if timings == "" { "" } else { quote(timings) } }}
 
+# Run the Firefox Beta canary once: the module key tests (p54 to p57) on the current Firefox Beta, with a rerun and a release-Firefox check. Reports by notification and one rolling GitHub issue; add --dry-run to print those instead. Waits up to 2 h for the key-test lock, so never wrap it in `flock`. See docs/beta-canary.md.
+beta-canary *args:
+    node tools/beta_canary/canary.mjs run {{args}}
+
+# Create the canary worktree (a detached checkout of origin/main beside the main checkout), install the canary's systemd user units and enable the daily timer. Needs a merged main that holds the canary. See docs/beta-canary.md.
+beta-canary-install:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    main_checkout=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+    worktree="$(dirname "$main_checkout")/desertfox-worktrees/beta-canary"
+    git fetch origin main
+    if [ ! -e "$worktree/.git" ]; then git worktree add --detach "$worktree" origin/main; fi
+    unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+    mkdir -p "$unit_dir"
+    for unit in desertfox-beta-canary.service desertfox-beta-canary.timer; do
+        sed "s|@WORKTREE@|$worktree|g" "tools/beta_canary/$unit" >"$unit_dir/$unit"
+    done
+    systemctl --user daemon-reload
+    systemctl --user enable --now desertfox-beta-canary.timer
+    echo "beta-canary: worktree $worktree, timer enabled"
+
 # Run only the key-test pieces that the changes since base (default origin/main) can affect. A head that is not checked out is refused. A shared file or a path that no table names runs every piece, docs run none. test/key/areas.mjs holds the tables.
 key-test-changed base="origin/main" head="":
     #!/usr/bin/env bash

@@ -112,11 +112,6 @@ function setup({ pref = true, state = { v: BROWSER_MODULE_PROTOCOL_VERSION, enab
           get focusedElement() {
             return focused;
           },
-          // Firefox's move into a panel's first focusable item. A test panel names it as `first_item`, and `on_advance` lets a test act as Firefox does meanwhile.
-          advanceFocusIntoSubtree(panel: { first_item?: Node }) {
-            record.on_advance?.(panel);
-            if (panel.first_item) focused = panel.first_item;
-          },
         },
         querySelectorAll: (selector: string) => shown.filter((node) => selector.split(",").some((name) => name.trim() === node.localName)),
         getElementById: (id: string) => elements.get(id) ?? null,
@@ -137,7 +132,6 @@ function setup({ pref = true, state = { v: BROWSER_MODULE_PROTOCOL_VERSION, enab
     const record = {
       win,
       root,
-      on_advance: undefined as undefined | ((panel: unknown) => void),
       own,
       elements,
       focus(node: Node | undefined) {
@@ -175,8 +169,6 @@ function setup({ pref = true, state = { v: BROWSER_MODULE_PROTOCOL_VERSION, enab
   const fake_browser = firefox.make_window();
   const browser = chrome_window("navigator:browser", { browser_window: fake_browser });
   const tab = fake_browser.add_tab();
-  // The page element takes a focus call, as a real one does.
-  (tab.browser as { focus?: () => void }).focus ??= () => undefined;
   // The first window loads the core and the feature files, as the loader does.
   fake_browser.load();
   const open = (type: string, { loaded = false } = {}) => {
@@ -852,7 +844,7 @@ test("a select popup walks whatever its ignorekeys says, except true, in the wal
 const HINT_STATE = { v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, chrome_hint_keys: [[";", "c"]] };
 
 // Lends starts as chrome hints do, with a matcher of the same rules for one-letter keys, and records each start. `refuse` makes each start answer false. `results` false lends an older entry with no results starts.
-function lend_starts(walk: ReturnType<typeof setup>, { refuse = false, results = true, in_place = true as boolean | (() => boolean) } = {}) {
+function lend_starts(walk: ReturnType<typeof setup>, { refuse = false, results = true, in_place = true } = {}) {
   const starts: string[] = [];
   const match_binding = (bindings: string[][], held: string[], event: FakeEvent) => {
     const step = (keys: string[]) => {
@@ -863,7 +855,7 @@ function lend_starts(walk: ReturnType<typeof setup>, { refuse = false, results =
     return step([...held, event.key]) ?? (held.length > 0 ? step([event.key]) : undefined) ?? { take: false, held: [] };
   };
   const start = (kind: string) => ({ keys }: { keys: string }) => (starts.push(`${kind} ${keys}`), !refuse);
-  const entry = { handles: () => false, start: () => false, match_binding, sidebar_page_keys: () => [["f"]], start_place: start("place"), in_place: () => (typeof in_place === "function" ? in_place() : in_place), ...(results && { start_urlbar: start("browser"), start_urlbar_page: start("page") }) };
+  const entry = { handles: () => false, start: () => false, match_binding, sidebar_page_keys: () => [["f"]], start_place: start("place"), in_place: () => in_place, ...(results && { start_urlbar: start("browser"), start_urlbar_page: start("page") }) };
   (walk.firefox.Services.desertfox_browser_module as { share_page_hints(entry: unknown): void }).share_page_hints(entry);
   return starts;
 }
@@ -1225,140 +1217,4 @@ test("a keymap that unbinds every popup key publishes an empty table, which walk
     walk.run_timers();
     assert.equal(walk.typed.length, name === "no table" ? 1 : 0, name);
   }
-});
-
-// ---- A panel opened by a click leaves the focus in the page. The walk takes the focus into the panel, so the page hears none of the keys.
-
-// A walking panel with one item to take the focus, in the active window, with chrome hints lent that call the panel's inside a hint place only once the focus is there.
-function mouse_opened_panel(options = {}) {
-  const walk = setup({ state: HINT_STATE, ...options });
-  const { browser, tab, firefox } = walk;
-  let page_focuses = 0;
-  (tab.browser as { focus?: () => void }).focus = () => void page_focuses++;
-  (firefox.Services.focus as { activeWindow: unknown }).activeWindow = browser.win;
-  const panel = Object.assign(popup("panel", "downloadsPanel"), { first_item: undefined as unknown as Node });
-  panel.first_item = { localName: "richlistitem", parentNode: panel };
-  const starts = lend_starts(walk, { in_place: () => (browser.win.document as { commandDispatcher: { focusedElement: unknown } }).commandDispatcher.focusedElement === panel.first_item });
-  browser.focus(tab.browser as Node);
-  return { ...walk, panel, starts, page_focuses: () => page_focuses, services: firefox.Services as { focus: { activeWindow: unknown } } };
-}
-
-test("a walking panel opened with the focus in the page takes the focus at the first key, so gg types Home and the page hears no g", () => {
-  const { browser, panel, typed, run_timers, starts } = mouse_opened_panel();
-  browser.show(panel);
-  assert.equal(browser.win.document.commandDispatcher.focusedElement?.localName, "browser", "the focus moved before any key");
-  for (const key of ["g", "g"]) {
-    const event = browser.press(key);
-    assert.ok(event.prevented && event.stopped, `${key} reached the page`);
-  }
-  assert.equal(browser.win.document.commandDispatcher.focusedElement, panel.first_item);
-  run_timers();
-  assert.deepEqual(typed.map(({ key }) => key), ["Home"]);
-  browser.press(";");
-  assert.ok(browser.press("c").prevented, "c was left to the page");
-  assert.deepEqual(starts, ["place ; c"], "chrome hints did not start from the panel");
-});
-
-test("a chord, a key that starts no longer row, and a focus Firefox already put in the panel, move nothing", () => {
-  const { browser, panel, run_timers } = mouse_opened_panel();
-  browser.show(panel);
-  let moves = 0;
-  browser.on_advance = () => void moves++;
-  browser.press("g", { ctrlKey: true });
-  browser.press("g", { altKey: true });
-  assert.equal(moves, 0, "a chord moved the focus");
-  browser.press("j");
-  assert.equal(moves, 0, "j moved the focus, which hints started from the page rely on staying put");
-  browser.focus({ localName: "richlistitem", parentNode: panel });
-  browser.press("g");
-  run_timers();
-  assert.equal(moves, 0, "the walk moved a focus that was in the panel already");
-});
-
-test("a field in the page keeps the focus under a panel", () => {
-  const { browser, panel } = mouse_opened_panel();
-  const field = { localName: "input", type: "text" };
-  browser.focus(field);
-  browser.show(panel);
-  browser.press("g");
-  assert.equal(browser.win.document.commandDispatcher.focusedElement, field, "a field lost the focus to the panel");
-});
-
-test("a plain panel takes no focus, and a panel with nothing to focus hands the focus back to the page", () => {
-  const plain = mouse_opened_panel();
-  const identity = Object.assign(popup("panel", "identity-box-panel"), { first_item: { localName: "button" } });
-  plain.browser.show(identity);
-  plain.browser.press("g");
-  assert.equal(plain.browser.win.document.commandDispatcher.focusedElement?.localName, "browser", "a panel the walk does not take got the focus");
-  const empty = mouse_opened_panel();
-  const page = empty.tab.browser as unknown as Node & { focus(): void };
-  const elsewhere = { localName: "toolbarbutton" };
-  empty.panel.first_item = undefined as unknown as Node;
-  empty.browser.on_advance = () => empty.browser.focus(elsewhere);
-  page.focus = () => empty.browser.focus(page);
-  empty.browser.show(empty.panel);
-  empty.browser.press("g");
-  assert.equal(empty.browser.win.document.commandDispatcher.focusedElement, page, "the focus stayed on the next element of the window");
-});
-
-test("a panel that hides gives the focus back to the page", () => {
-  const { browser, panel, run_timers, page_focuses } = mouse_opened_panel();
-  browser.show(panel);
-  browser.press("g");
-  browser.hide(panel);
-  browser.focus(undefined);
-  assert.equal(page_focuses(), 0, "the focus moved inside the hide event");
-  run_timers();
-  assert.equal(page_focuses(), 1);
-});
-
-test("a panel that closes as the focus moves into it still gives the focus back, and takes no key after", () => {
-  const { browser, panel, run_timers, page_focuses, typed } = mouse_opened_panel();
-  browser.show(panel);
-  browser.on_advance = () => browser.hide(panel);
-  browser.press("g");
-  browser.focus(undefined);
-  run_timers();
-  assert.equal(page_focuses(), 1);
-  assert.equal(browser.press("j").prevented, false, "j was taken with no panel open");
-  assert.deepEqual(typed, []);
-});
-
-test("the walk ending with the panel still open gives the focus back to the page", () => {
-  const { browser, panel, page_focuses } = mouse_opened_panel();
-  browser.show(panel);
-  browser.press("g");
-  assert.equal(page_focuses(), 0);
-  browser.win.close();
-  assert.equal(page_focuses(), 1);
-});
-
-test("a focus the walk did not take is not returned when the walk ends", () => {
-  const { browser, panel, page_focuses } = mouse_opened_panel();
-  browser.focus({ localName: "input", type: "text" });
-  browser.show(panel);
-  browser.press("g");
-  browser.win.close();
-  assert.equal(page_focuses(), 0);
-});
-
-test("a g that chrome hints hold the window's keys for, or that no lent start can take, leaves the focus in the page", () => {
-  const held = mouse_opened_panel();
-  let moves = 0;
-  held.browser.on_advance = () => void moves++;
-  const core = held.firefox.Services.desertfox_browser_module as { keys_held_by: (win: unknown) => unknown };
-  core.keys_held_by = () => "chrome_hints";
-  held.browser.show(held.panel);
-  held.browser.press("g");
-  assert.equal(moves, 0, "a g held for chrome hints moved the focus");
-  core.keys_held_by = () => undefined;
-  held.browser.press("g");
-  assert.equal(moves, 1, "the move never happens, so the test above proves nothing");
-  const bare = setup({ state: HINT_STATE });
-  bare.browser.focus(bare.tab.browser as Node);
-  const panel = Object.assign(popup("panel", "downloadsPanel"), { first_item: { localName: "richlistitem" } });
-  bare.browser.on_advance = () => void moves++;
-  bare.browser.show(panel);
-  bare.browser.press("g");
-  assert.equal(moves, 1, "a g moved the focus with no chrome hints lent");
 });

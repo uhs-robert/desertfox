@@ -947,6 +947,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       // A held chord's auto-repeat would flip the hold on each keydown.
       if (event.repeat || !chords_in(win).includes(token) || !start_once(win).ok) return false;
       chord_at.set(win, Date.now());
+      owe_alt_up(win, event);
       event.preventDefault();
       event.stopPropagation();
       return true;
@@ -976,7 +977,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       return true;
     }
 
-    // ---- The fall-through: a key no sidebar row binds starts the same walk, as if `<A-o>` came first. It is no chord, so it shows no root list. Its Alt keyup is owed by the keydown wrapper, like every stopped Alt key.
+    // ---- The fall-through: a key no sidebar row binds starts the same walk, as if `<A-o>` came first. It is no chord, so it shows no root list and owes no Alt keyup.
     // Only a key that begins a path of the tree is taken, so a key the tree does not bind (Tab, most function keys, Firefox's shortcuts) stays Firefox's.
     // A mode leaf is never taken: insert, pass-next, ignore, caret and visual mode would act on the page while the focus stays here, where no key leaves them.
 
@@ -1018,7 +1019,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         event.stopPropagation();
         return;
       }
-      if (asks_key_list(node) && show_sidebar_list(win, place)) {
+      if (asks_key_list(node) && show_sidebar_list(win, place, event)) {
         event.preventDefault();
         event.stopPropagation();
         return;
@@ -1071,7 +1072,8 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       event.stopPropagation();
       // The list is up before the walk ends, so the end's report of no pending keys leaves it.
       // A path of one key asked before the walk began.
-      if (once.fell?.typed.length > 0 && asks_key_list(fell_to) && show_sidebar_list(win, place_of(win, once.element))) return end_once(win);
+      if (once.fell?.typed.length > 0 && asks_key_list(fell_to) && show_sidebar_list(win, place_of(win, once.element), event)) return end_once(win);
+      owe_alt_up(win, event);
       // The auto-repeat of the chord that armed the hold ends nothing.
       if (once.chords.includes(token) && event.repeat) return;
       if (once.chords.includes(token)) chord_at.set(win, Date.now());
@@ -1180,7 +1182,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       if (stray) {
         drop_held(record);
         // With no range, `j` and the rest are the sidebar's, so the list is the sidebar's.
-        if (!fall_missing && asks_key_list(tree_node_at(win, [token])) && show_sidebar_list(win, place)) return true;
+        if (!fall_missing && asks_key_list(tree_node_at(win, [token])) && show_sidebar_list(win, place, event)) return true;
         record.selection_spent = token;
         return true;
       }
@@ -1248,7 +1250,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       // A key after a group's first key that the group does not bind is spent: it must not run alone on the range.
       if (pending !== undefined && !pair?.kind) {
         // The key list is no stray key: it ends the pending key in the turn that draws the list.
-        if (!fall_missing && asks_key_list(tree_node_at(win, [token])) && show_key_list(win, "range")) return true;
+        if (!fall_missing && asks_key_list(tree_node_at(win, [token])) && show_key_list(win, "range", event)) return true;
         range.spent = token;
         retell_pending(win);
         return true;
@@ -1260,7 +1262,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         return true;
       }
       if (!row?.kind) {
-        if (!fall_missing && asks_key_list(tree_node_at(win, [token])) && show_key_list(win, "range")) return true;
+        if (!fall_missing && asks_key_list(tree_node_at(win, [token])) && show_key_list(win, "range", event)) return true;
         const own = core.sidebar_row(win, [token]);
         if (KEEPS_RANGE.has(own?.id)) {
           ACTIONS[own.id].strip(win, place, [token]);
@@ -1319,14 +1321,15 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     const lists_up = new WeakSet();
 
     // Draws the list of one of the sidebar's own modes (WHICH_KEY_ROOT_MODES in the protocol). False with nothing drawn, so an extension that sends no list keeps the normal one, which the walk shows.
-    function show_key_list(win, mode) {
+    function show_key_list(win, mode, event) {
       if (field_keys_missing || core.show_root_list(win, `keymap:${mode}`) !== true) return false;
       lists_up.add(win);
+      owe_alt_up(win, event);
       return true;
     }
 
     // The sidebar's list names the rows of its table, and none of them runs in the chat's start page. The walk shows the normal list there.
-    const show_sidebar_list = (win, place) => place?.kind !== CHAT_START && show_key_list(win, "sidebar");
+    const show_sidebar_list = (win, place, event) => place?.kind !== CHAT_START && show_key_list(win, "sidebar", event);
 
     function field_key(win, place, token) {
       if (field_keys_missing) return false;
@@ -1415,6 +1418,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       // The sidebar stops the keys it takes, so the which-key panel's own close on the window never hears them. A key that opens the list shows it again below.
       if (lists_up.delete(win)) core.hide_root_list(win);
       if (place.kind === "panel" && place.field && field_key(win, place, token)) {
+        owe_alt_up(win, event);
         event.preventDefault();
         event.stopPropagation();
         return;
@@ -1471,6 +1475,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
           return;
         }
         if (walked !== undefined) return fall_through(win, place, held_before, token, event, count, events_before);
+        owe_alt_up(win, event);
         event.preventDefault();
         event.stopPropagation();
         return;
@@ -1530,15 +1535,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
           core.log_once(`the sidebar's half-typed keys were not told: ${error}`);
         }
       };
-      // Every stopped Alt key owes its keyup here once, so no path of on_key has to remember it. A key stopped before this handler never reaches it, and one on_key leaves to Firefox needs no keyup.
-      const keydown = guarded((event) => {
-        const stopped_before = event.defaultPrevented;
-        try {
-          on_key(win, record, event);
-        } finally {
-          if (!stopped_before && event.defaultPrevented) owe_alt_up(win, event);
-        }
-      });
+      const keydown = guarded((event) => on_key(win, record, event));
       const keyup = guarded((event) => chord_key_up(win, event));
       const focus = guarded((event) => {
         drop_held(record);
