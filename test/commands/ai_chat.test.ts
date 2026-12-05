@@ -17,12 +17,12 @@ const ctx: CommandContext = { tab_id: 1, window_id: 1, frame_id: 0, mode: "norma
 const NEWER = "Needs a newer browser module. Run :browser_module.update, then restart Firefox";
 
 // Runs the command with a tab (private or not), a module status and hello in the session store, and a module that answers `answer`.
-async function run_ask(args: Record<string, unknown>, { incognito = false, status = { result: "matched" } as unknown, hello = hello_of() as unknown, answer = { ok: true } as CallResult, tab_id = 1 as number | null } = {}): Promise<{ sent: string[]; refusal?: string }> {
+async function run_ask(args: Record<string, unknown>, { incognito = false, status = { result: "matched" } as unknown, hello = hello_of() as unknown, answer = { ok: true } as CallResult, tab_id = 1 as number | null, tab_gone = false } = {}): Promise<{ sent: string[]; refusal?: string }> {
   const globals = globalThis as { browser?: unknown };
   const saved_browser = globals.browser;
   const saved_call = browser_module_call.call;
   const stored: Record<string, unknown> = { [BROWSER_MODULE_STATUS_STORAGE_KEY]: status ?? undefined, [BROWSER_MODULE_HELLO_STORAGE_KEY]: hello ?? undefined };
-  globals.browser = { tabs: { get: async () => ({ incognito }) }, storage: { session: { get: async (key: string) => (stored[key] === undefined ? {} : { [key]: stored[key] }) } } };
+  globals.browser = { tabs: { get: async () => (tab_gone ? Promise.reject(new Error("Invalid tab ID")) : { incognito }) }, storage: { session: { get: async (key: string) => (stored[key] === undefined ? {} : { [key]: stored[key] }) } } };
   const sent: string[] = [];
   browser_module_call.call = async (kind, call_args) => (sent.push(`${kind} ${JSON.stringify(call_args)}`), answer);
   try {
@@ -64,6 +64,10 @@ test("a private tab is refused before the text goes anywhere, and so is a call w
   assert.deepEqual(await run_ask({ prompt: "explain", text: "x" }, { tab_id: null }), { sent: [], refusal: "No page to ask about" });
 });
 
+test("a tab that cannot be read is refused, since it may have been private", async () => {
+  assert.deepEqual(await run_ask({ prompt: "explain", text: "secret" }, { tab_gone: true }), { sent: [], refusal: "The tab is gone" });
+});
+
 test("a missing or older module is named, and the module's own refusal shows as it is", async () => {
   const text = { prompt: "explain", text: "x" };
   assert.deepEqual(await run_ask(text, { status: null, hello: null }), { sent: [], refusal: "Needs the browser module" });
@@ -79,6 +83,8 @@ test("ga asks in both visual modes, takes a prompt, and the text is not a param 
   assert.equal(check_args(act, { action: "ask" }).ok, true);
   assert.equal(check_args(act, { action: "ask", prompt: "proofread" }).ok, true);
   assert.equal(check_args(act, { action: "ask", prompt: "custom" }).ok, false);
+  for (const action of ["yank", "swap", "search"]) assert.equal(check_args(act, { action, prompt: "quiz" }).ok, false, `${action} took a prompt`);
+  assert.equal(check_args(act, { action: "yank" }).ok, true);
   assert.equal(check_args(registry.get("ai_chat.ask")!, { prompt: "summarize", text: "x" }).ok, true);
   assert.equal(registry.get("ai_chat.ask")!.bridge, false);
 });

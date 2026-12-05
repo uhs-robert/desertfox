@@ -1265,11 +1265,16 @@ function chat_world({ provider = "https://chat.example/", private_window = false
       return new Promise<void>((resolve) => settles.push(resolve));
     },
   };
-  world.firefox.module_exports = { ...world.firefox.module_exports, GenAI: gen_ai };
+  // Firefox's own timer module, which does not belong to the window. A test runs a timer by its delay.
+  const timers: { run: () => void; ms: number; live: boolean }[] = [];
+  const timer_module = {
+    setTimeout: (run: () => void, ms: number) => timers.push({ run, ms, live: true }),
+    clearTimeout: (id: number) => void (timers[id - 1]!.live = false),
+  };
+  world.firefox.module_exports = { ...world.firefox.module_exports, GenAI: gen_ai, ...timer_module };
   if (provider !== "") world.firefox.set_named_pref("browser.ml.chat.provider", provider);
-  const timers: (() => void)[] = [];
-  world.win.setTimeout = (run: () => void) => timers.push(run);
-  return { world, gen_ai, asked, settles, timers, prompts_asked };
+  const fire = (ms: number) => timers.filter((timer) => timer.ms === ms && timer.live).forEach((timer) => ((timer.live = false), timer.run()));
+  return { world, gen_ai, asked, settles, timers, fire, prompts_asked };
 }
 const ask_chat = (world: ReturnType<typeof pane_world>, args: Record<string, unknown> = { prompt: "explain", text: "some text" }) => world.ask("ai_chat.ask", args);
 
@@ -1308,7 +1313,7 @@ test("ai_chat.ask refuses in a private window, even one DesertFox may run in", a
 });
 
 test("a second ai_chat.ask while the first is starting is dropped, and one is accepted again once the call settles or the hold runs out", async () => {
-  const { world, asked, settles, timers } = chat_world();
+  const { world, asked, settles, fire } = chat_world();
   assert.deepEqual(await ask_chat(world), OK);
   assert.deepEqual(await ask_chat(world), refused("The chatbot is still starting"));
   assert.equal(asked.length, 1, "the second press reached Firefox");
@@ -1318,7 +1323,7 @@ test("a second ai_chat.ask while the first is starting is dropped, and one is ac
   assert.equal(asked.length, 2);
   // A call that never settles frees the key when the hold runs out.
   assert.deepEqual(await ask_chat(world), refused("The chatbot is still starting"));
-  timers.splice(0).forEach((run) => run());
+  fire(3000);
   assert.deepEqual(await ask_chat(world), OK);
   assert.equal(asked.length, 3);
 });
@@ -1358,4 +1363,53 @@ test("ai_chat.ask takes only a listed prompt and plain text of at most 8192 char
   for (const text of ["", 1, "a\u0000b", "a\tb", "a‮b", "😀".repeat(8193), "x".repeat(8193)]) assert.deepEqual(await ask_chat(world, { prompt: "explain", text }), wrong("text"), JSON.stringify(text).slice(0, 20));
   assert.equal(asked.length, 0);
   assert.deepEqual(await ask_chat(world, { prompt: "explain", text: "😀\n".repeat(4096) }), OK);
+});
+
+test("a late settle of an old ask never frees the hold of a newer one", async () => {
+  const { world, asked, settles, fire } = chat_world();
+  assert.deepEqual(await ask_chat(world), OK);
+  fire(3000);
+  assert.deepEqual(await ask_chat(world), OK, "the second ask starts once the first hold ran out");
+  settles[0]!();
+  await settled();
+  assert.deepEqual(await ask_chat(world), refused("The chatbot is still starting"), "the first call's settle freed the second hold");
+  assert.equal(asked.length, 2);
+});
+
+test("the hold runs on Firefox's timer and not the asking window's, so closing that window cannot keep it on", async () => {
+  const { world, timers, fire } = chat_world();
+  world.win.setTimeout = () => assert.fail("the hold used the window's timer");
+  assert.deepEqual(await ask_chat(world), OK);
+  assert.ok(timers.some((timer) => timer.ms === 3000));
+  world.win.closed = true;
+  fire(3000);
+  world.win.closed = false;
+  assert.deepEqual(await ask_chat(world), OK);
+});
+
+test("ai_chat.ask refuses while Firefox's chatbot is off or blocked, and sends nothing", async () => {
+  const { world, gen_ai, asked } = chat_world();
+  world.firefox.set_named_pref("browser.ml.chat.enabled", false);
+  assert.deepEqual(await ask_chat(world), refused("The chatbot is off in Firefox"));
+  world.firefox.set_named_pref("browser.ml.chat.enabled", undefined);
+  Object.assign(gen_ai, { isBlocked: true });
+  assert.deepEqual(await ask_chat(world), refused("The chatbot is off in Firefox"));
+  assert.equal(asked.length, 0);
+  Object.assign(gen_ai, { isBlocked: false });
+  assert.deepEqual(await ask_chat(world), OK);
+});
+
+test("a prompt list slower than the extension's wait is refused, and its late answer starts no call", async () => {
+  const { world, gen_ai, asked, fire } = chat_world();
+  let answer: (list: unknown) => void = () => undefined;
+  gen_ai.getContextualPrompts = () => new Promise((resolve) => (answer = resolve)) as never;
+  await start_ask(world, "ai_chat.ask", { prompt: "explain", text: "x" });
+  fire(1500);
+  await settled();
+  assert.deepEqual(replies(world), ["Firefox took too long to list its prompts"]);
+  answer([{ id: "explain" }]);
+  await settled();
+  assert.equal(asked.length, 0, "the late list started a call");
+  gen_ai.getContextualPrompts = async () => [{ id: "explain" }];
+  assert.deepEqual(await ask_chat(world), OK, "the refused ask kept its hold");
 });

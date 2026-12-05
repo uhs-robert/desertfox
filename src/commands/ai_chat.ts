@@ -20,7 +20,10 @@ export const cleaned_chat_text = (text: string): string =>
 // The text goes only to a module that says it asks the chatbot. An older module would refuse the kind too, but the hello says so first and names the fix.
 async function ask_chat(tab_id: number | undefined, prompt: string, text: string): Promise<void> {
   if (tab_id === undefined) throw new RuntimeRefusal("No page to ask about");
-  if ((await ignore_refusal(browser.tabs.get(tab_id)))?.incognito === true) throw new RuntimeRefusal(CHAT_PRIVATE_REFUSAL);
+  // A tab that cannot be read is not proof of a normal tab, so the ask fails closed.
+  const tab = await ignore_refusal(browser.tabs.get(tab_id));
+  if (tab === undefined) throw new RuntimeRefusal("The tab is gone");
+  if (tab.incognito === true) throw new RuntimeRefusal(CHAT_PRIVATE_REFUSAL);
   const cleaned = cleaned_chat_text(text);
   if (cleaned === "") throw new RuntimeRefusal(CHAT_NO_TEXT_REFUSAL);
   const chars = [...cleaned].length;

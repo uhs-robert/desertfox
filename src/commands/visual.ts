@@ -1,4 +1,4 @@
-import { CHAT_PROMPT_PARAM } from "./chat_prompt_param.ts";
+import { CHAT_PROMPTS } from "../shared/browser_module_protocol.ts";
 import { define } from "../shared/registry/builtin.ts";
 import { WHERE_PARAM } from "./open_target.ts";
 import { YANK_REGISTER_PARAM } from "./register_param.ts";
@@ -10,7 +10,16 @@ define("visual.act", {
   params: [
     { name: "action", type: "enum", values: ["yank", "swap", "search", "ask"], value_labels: { yank: "to copy", swap: "to swap ends", search: "to search", ask: "to ask the chatbot" }, description: { yank: "Copy the selection.", swap: "Swap the ends of the selection.", search: "Search for the selection.", ask: "Send the selection to the chatbot you chose in Firefox." } },
     YANK_REGISTER_PARAM,
-    CHAT_PROMPT_PARAM,
+    // A string with pattern arms and not the shared enum: an optional param cannot carry `when`, and a defaulted enum would make `visual.act yank` print as a flag.
+    {
+      name: "prompt",
+      type: "string",
+      optional: true,
+      values: CHAT_PROMPTS,
+      pattern: "^$",
+      pattern_arms: [{ pattern: `^(${CHAT_PROMPTS.join("|")})$`, when: { action: ["ask"] } }],
+      description: "Ask with this Firefox prompt, explain when left out.",
+    },
   ],
   bridge: false,
   runs_in: "content",

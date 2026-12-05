@@ -377,34 +377,47 @@
     // Firefox 161 moved the chatbot code from resource:///modules to moz-src. An export that is gone gives a refusal, as for every Firefox internal here.
     const GENAI_URLS = ["moz-src:///browser/components/genai/GenAI.sys.mjs", "resource:///modules/GenAI.sys.mjs"];
     const NO_CHAT_PROVIDER = "Choose a chatbot in Firefox first";
+    const CHAT_OFF = "The chatbot is off in Firefox";
     const CHAT_ASK_BUSY = "The chatbot is still starting";
     // `handleAskChat` has no cancel and settles only when the chatbot page has loaded, so a second press waits for that or for this long.
     const CHAT_ASK_HOLD_MS = 3000;
-    let chat_ask_starting = false;
+    // The extension gives up on a request after 2 s. The prompt list must come back before that, or the call would start after the user was told it failed.
+    const CHAT_PROMPTS_WAIT_MS = 1500;
+    const PROMPTS_TIMED_OUT = Symbol("prompts timed out");
+    // The one ask that is starting, or null. Each ask frees only its own hold, so a late settle never frees a newer ask.
+    let chat_hold = null;
 
     // Hands the selected text to Firefox's chatbot with one of its own prompts. Firefox builds the final prompt and sends it to the provider the user chose. The request answers once the call has started and never awaits it: with no provider Firefox waits for onboarding, which can take forever, so that case is refused first.
+    // The hold timer comes from Timer.sys.mjs and not from the window, so closing the window cannot leave the hold on.
     async function ask_chat({ prompt, text }) {
-      if (chat_ask_starting) return refuse(CHAT_ASK_BUSY);
-      chat_ask_starting = true;
-      let held = false;
+      if (chat_hold) return refuse(CHAT_ASK_BUSY);
+      const set_timer = export_of("resource://gre/modules/Timer.sys.mjs", "setTimeout");
+      const clear_timer = export_of("resource://gre/modules/Timer.sys.mjs", "clearTimeout");
+      if (typeof set_timer !== "function" || typeof clear_timer !== "function") return refuse(NOT_SUPPORTED);
+      const hold = {};
+      chat_hold = hold;
+      const release = () => {
+        clear_timer(timer);
+        if (chat_hold === hold) chat_hold = null;
+      };
+      const timer = set_timer(release, CHAT_ASK_HOLD_MS);
+      let started = false;
       try {
         const { win, problem } = focused_window();
         if (problem) return refuse(problem);
         if (export_of("resource://gre/modules/PrivateBrowsingUtils.sys.mjs", "PrivateBrowsingUtils").isWindowPrivate(win)) return refuse("Asking the chatbot is off in private windows");
         const gen_ai = GENAI_URLS.map((url) => export_of(url, "GenAI")).find((each) => has_function(each, "getContextualPrompts") && has_function(each, "handleAskChat"));
-        if (!gen_ai || !has_function(win, "setTimeout")) return refuse(NOT_SUPPORTED);
+        if (!gen_ai) return refuse(NOT_SUPPORTED);
+        // Firefox's own entry points hide while the chatbot is off, but `handleAskChat` checks neither switch.
+        if (gen_ai.isBlocked === true || !Services.prefs.getBoolPref("browser.ml.chat.enabled", true)) return refuse(CHAT_OFF);
         if (Services.prefs.getStringPref("browser.ml.chat.provider", "") === "") return refuse(NO_CHAT_PROVIDER);
         const context = { contentType: "selection", selection: text, window: win, entry: "shortcuts" };
-        const offered = await gen_ai.getContextualPrompts(context);
+        const wait = new Promise((resolve) => set_timer(() => resolve(PROMPTS_TIMED_OUT), CHAT_PROMPTS_WAIT_MS));
+        const offered = await Promise.race([Promise.resolve(gen_ai.getContextualPrompts(context)), wait]);
+        if (offered === PROMPTS_TIMED_OUT) return refuse("Firefox took too long to list its prompts");
         const chosen = Array.isArray(offered) ? offered.find((each) => each?.id === prompt) : undefined;
         if (!chosen) return refuse("Firefox does not offer that prompt");
-        let timer;
-        const release = () => {
-          win.clearTimeout?.(timer);
-          chat_ask_starting = false;
-        };
-        held = true;
-        timer = win.setTimeout(release, CHAT_ASK_HOLD_MS);
+        started = true;
         try {
           Promise.resolve(gen_ai.handleAskChat(chosen, context)).then(release, release);
         } catch (_) {
@@ -413,7 +426,7 @@
         }
         return done();
       } finally {
-        if (!held) chat_ask_starting = false;
+        if (!started) release();
       }
     }
 

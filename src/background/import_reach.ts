@@ -22,7 +22,7 @@ const GROUP_IDS: Record<KeyGroup, readonly string[]> = {
   settings: ["settings.set", "settings.toggle", "settings.unset"],
   host: ["native.install", "native.update", "permissions.grant", "browser_module.install", "browser_module.update", "text.edit_external", "browser.open_firefox_page", "config.reload", "debug.restart"],
 };
-// Commands the bridge never runs (`never_listed`) that reach nothing off the device, read no clipboard and need no listing. `register.paste` reads the clipboard only for the `+` register, which its argument decides. A test forces every such command into a group or into this list.
+// Commands the bridge never runs (`never_listed`) that reach nothing off the device, read no clipboard and need no listing. `register.paste` reads the clipboard only for the `+` register, which its argument decides. A test forces every such command into a group or into this list. `visual.act` is here as the exception: its `search` and `ask` actions send the selection out, through the search engine and through Firefox's chatbot, but they run from a key in a page and never from the bridge.
 export const LOCAL_ONLY_IDS: readonly string[] = [
   "session.save", "session.open", "session.delete", "session.rename", "register.list", "register.paste", "macro.play", "command.repeat",
   "page.reload", "page.save_pdf", "page.screenshot", "copy.url", "copy.page", "copy.page_links", "copy.links", "copy.tabs", "hint.run", "hint.key", "visual.act", "debug.perf",
