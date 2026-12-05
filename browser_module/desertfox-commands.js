@@ -26,7 +26,8 @@
     memory: "about:memory",
     policies: "about:policies",
     crashes: "about:crashes",
-    protections: "about:protections"
+    protections: "about:protections",
+    cache: "about:cache"
   };
   var MODULE_ONLY_FIREFOX_PAGES = ["addons-shortcuts"];
   var FIREFOX_PAGES = [...Object.keys(FIREFOX_PAGE_ADDRESSES), ...MODULE_ONLY_FIREFOX_PAGES];

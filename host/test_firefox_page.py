@@ -130,7 +130,7 @@ class PageTableTest(FirefoxPageCase):
                 self.assertEqual(self.stub_record()["argv"], [self.exe, "--profile", self.profile, url])
 
     def test_the_table_holds_only_about_pages(self):
-        self.assertEqual(len(host.FIREFOX_PAGES), 18)
+        self.assertEqual(len(host.FIREFOX_PAGES), 19)
         for url in host.FIREFOX_PAGES.values():
             self.assertRegex(url, r"^about:[a-z]+(#/[a-z/-]+|#[a-z]+)?$")
 
