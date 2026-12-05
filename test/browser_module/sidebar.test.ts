@@ -4208,3 +4208,51 @@ test("M in a range sends the drop first and the range's end behind it, so the en
   assert.equal(typeof (runs()[1] as { focus_tab_id: number }).focus_tab_id, "number");
   assert.equal(press("j").prevented, true, "the strip still takes keys");
 });
+
+// ---- customize-prefix-leak: the second key of a prefix that hints share with commands.
+// The tree and hint keys follow the defaults: `;` and `W` are hint prefixes (;ff, Wh) and command prefixes (;u, ;fe, Wu), and `u` and `e` bind alone.
+const LEAK_TREE = {
+  children: {
+    u: "forward",
+    e: { children: { H: "forward" } },
+    ";": { children: { u: "forward", f: { children: { e: "forward", f: "forward" } } } },
+    W: { children: { u: "forward", h: "forward" } },
+  },
+  line_keys: [],
+};
+// The sidebar refuses the focus hints, so ;ff is no hint key there, but ;c and f are.
+const LEAK_HINT_KEYS = [["f"], [";", "c"], ["W", "h"]];
+function leak_run(panel_url: string) {
+  const run = once_setup({ panel_url, vertical: true, written: state({ tree: LEAK_TREE, normal_once_keys: ["<A-o>"], chrome_hint_keys: [] }) });
+  with_lent_start(run, true, LEAK_HINT_KEYS);
+  run.focus(panel_row(run.panel_doc));
+  return run;
+}
+// A command whose first key is also a hint prefix runs as its whole path from the History panel, and never as its second key alone.
+for (const [keys, sent] of [[[";", "u"], "; u"], [["W", "u"], "W u"], [[";", "f", "e"], "; f e"]] as const) {
+  test(`in the History panel ${keys.join("")} runs the command "${sent}" and never its second key alone`, () => {
+    const run = leak_run(HISTORY_URL);
+    for (const key of keys) run.press(key);
+    run.run_timers();
+    assert.deepEqual(run.runs(), [{ keys: sent, count: 0 }]);
+    assert.equal(run.held(), undefined);
+  });
+  test(`in the Customize panel ${keys.join("")} runs nothing and starts no walk`, () => {
+    const run = leak_run(CUSTOMIZE_URL);
+    const prevented = keys.map((key) => run.press(key).prevented);
+    assert.equal(run.held(), undefined, "a walk started");
+    assert.deepEqual(prevented, keys.map(() => false), "a key was taken");
+    run.run_timers();
+    assert.deepEqual(run.runs(), []);
+  });
+}
+test("in the History panel a hint prefix and a key off the tree run nothing, and the key retries alone as before", () => {
+  const run = leak_run(HISTORY_URL);
+  run.press(";");
+  run.press("z");
+  assert.equal(run.held(), undefined);
+  assert.deepEqual(run.runs(), []);
+  assert.ok(run.press("u").prevented);
+  run.run_timers();
+  assert.deepEqual(run.runs(), [{ keys: "u", count: 0 }]);
+});
