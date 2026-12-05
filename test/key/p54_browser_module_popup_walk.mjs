@@ -21,7 +21,7 @@ const wait = (ms) => `await new Promise((resolve) => setTimeout(resolve, ${ms}))
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, open_page, on_teardown, run_line, config_copy, config_dir, load_config_dir } = context;
   const steps = module_steps(context);
-  const { chrome, set_pref, open_tab, focus_page, close_selected_tab, home, page_scroll, session_value } = steps;
+  const { chrome, set_pref, open_tab, focus_page, close_selected_tab, home, page_scroll, session_value, in_selected_page, watch_switches, switch_count } = steps;
 
   // The open menu or panel item that has the keyboard's attention, as a short name.
   const app_menu_focus = () =>
@@ -678,7 +678,7 @@ export async function run_cases(context) {
   });
 
   // Firefox shows More tools only when the launcher's buttons overflow, so the case caps the group's height. It sits in a finally, as the style and the vertical strip outlive a failed body.
-  // `detail` is the open's click detail: 0 is a keyboard open, where Firefox may focus the first tool, and 1 a mouse open, which leaves the focus where it was.
+  // `detail` is the open's click detail: 0 is a keyboard open, where Firefox may focus the first tool, and 1 a mouse open, where the walk takes the focus from the page.
   const more_tools_case = (name, detail) =>
     walk_case(name, async () => {
       await home("pw_more_tools");
@@ -708,10 +708,8 @@ export async function run_cases(context) {
           await press_keys("k");
           await poll_until("k to move back to the first tool", async () => (await state()).at === 0);
         } else {
-          // A mouse open focuses nothing in the panel. The test cannot focus the launcher's button (a script's focus call is refused there), so with the focus in the page j would reach the page and not the panel. The case puts the focus on the first tool, as Firefox's own arrow handling does from the launcher button, and checks the keys after it.
+          // Firefox's mouse open leaves the focus in the page. G reaches the panel by focusing the last tool itself. The next case drives the focus move from page focus with gg.
           expect((await state()).at === -1, "a mouse open put the focus in the panel");
-          await chrome(`(async () => { const group = ${W}.document.querySelector("#tools-overflow-list"); group.activeChild = group.querySelector("moz-button:not([hidden])"); group.activeChild.focus(); })()`);
-          await poll_until("the focus on the first tool", async () => (await state()).at === 0);
         }
         await press_keys("G");
         await poll_until("G to reach the last tool", async () => (await state()).at === count - 1);
@@ -730,6 +728,58 @@ export async function run_cases(context) {
     });
   await more_tools_case("in the sidebar's More tools panel, opened by keyboard, j and k move between the tools, G and gg go to the last and the first, ;c labels them and Escape closes it", 0);
   await more_tools_case("in the sidebar's More tools panel, opened by mouse, G and gg go to the last and the first and ;c labels the tools", 1);
+
+  // A panel opened by a click leaves the focus in the page. The walk then takes the focus into the panel, so the g of gg never reaches the page, where it would wait for a t to make gt.
+  await walk_case("a panel opened by mouse takes the focus, so gg then t leaves the tab, shows one which-key panel and no page panel, and ;c still labels the tools", async () => {
+    await home("pw_mouse_prefix");
+    // A served page, where the content script runs: a leaked g then shows the page's which-key panel. A data: page runs no content script.
+    await open_page("page", "pw_mouse_prefix_two", { new_tab: true });
+    await chrome(`(async () => Services.prefs.setBoolPref("sidebar.verticalTabs", true))()`);
+    try {
+      await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
+      await focus_page();
+      // A selection in the page, which the focus move into the panel must not clear.
+      await in_selected_page(`(win) => { win.getSelection().selectAllChildren(win.document.body); return true; }`);
+      const selected_text = () => in_selected_page(`(win) => win.getSelection().toString()`);
+      const selected_before = await selected_text();
+      expect(selected_before.length > 0, "the page selection was not set");
+      await chrome(`(async () => { const group = ${W}.document.querySelector("sidebar-main").buttonGroup; group.style.maxHeight = "40px"; group.style.overflow = "hidden"; })()`);
+      await poll_until("the More tools button to show", () => chrome(`(async () => { const main = ${W}.document.querySelector("sidebar-main"); return !!main.moreToolsButton && !main.moreToolsButton.hidden; })()`), { timeout_ms: 8000 });
+      const state = () => chrome(`(async () => { const panel = ${W}.document.getElementById("sidebar-tools-overflow"); const items = [...panel.querySelectorAll("#tools-overflow-list > moz-button")].filter((each) => !each.hidden); return { state: panel.state, count: items.length, at: items.indexOf(panel.ownerDocument.activeElement) }; })()`);
+      const panel_labels = () => chrome(`(async () => [...${W}.document.querySelectorAll("#sidebar-tools-overflow .desertfox-chrome-hints")].reduce((sum, host) => sum + host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint").length, 0))()`);
+      const page_panel = () => in_selected_page(`(win) => [...win.document.documentElement.children].some((child) => child.hasAttribute("data-desertfox-whichkey") && child.isConnected)`);
+      const selected_index = () => chrome(`(async () => { const w = ${W}; return w.gBrowser.tabs.indexOf(w.gBrowser.selectedTab); })()`);
+      await chrome(`(async () => { const main = ${W}.document.querySelector("sidebar-main"); main.showOverflowMenu({ detail: 1, target: main.moreToolsButton, preventDefault() {} }); })()`);
+      await poll_until("More tools to open", async () => (await state()).state === "open", { timeout_ms: 8000 });
+      expect((await state()).at === -1, "a mouse open put the focus in the panel");
+      const tab_before = await selected_index();
+      await watch_switches();
+      await press_keys("g");
+      // Past the which-key delay (300 ms), so a panel the g starts has time to show.
+      await sleep(1200);
+      expect((await chrome(PANEL_ROWS)) !== null, "the module's g panel did not show");
+      expect((await page_panel()) === false, "the page showed a which-key panel for the g");
+      await press_keys("g");
+      await poll_until("gg to reach the first tool", async () => (await state()).at === 0);
+      await press_keys("t");
+      await sleep(NO_EFFECT_MS);
+      expect((await switch_count()) === 0 && (await selected_index()) === tab_before, "the t after gg switched the tab");
+      expect((await page_panel()) === false, "the page showed a which-key panel after gg and t");
+      await press_keys(";", "c");
+      await poll_until(";c to label the tools", async () => (await panel_labels()) > 0, { timeout_ms: 5000 });
+      await press_keys("-k", "Escape");
+      await poll_until("Escape to end the labels", async () => (await panel_labels()) === 0);
+      await press_keys("-k", "Escape");
+      await poll_until("Escape to close More tools", async () => (await state()).state === "closed");
+      expect((await selected_text()) === selected_before, "the focus move or the close cleared the page selection");
+      await poll_until("the focus to return to the page", () => chrome(`(async () => ${W}.document.commandDispatcher.focusedElement === ${W}.gBrowser.selectedBrowser)()`), { timeout_ms: 3000 });
+    } finally {
+      await chrome(`(async () => { const group = ${W}.document.querySelector("sidebar-main").buttonGroup; group.style.maxHeight = ""; group.style.overflow = ""; })()`);
+      // Before the strip turns horizontal, which selects the first tab and would leave this one open.
+      await close_selected_tab();
+      await steps.turn_vertical_tabs_off();
+    }
+  });
 
   await walk_case("a permission prompt with the focus in the page leaves j to the page", async () => {
     await home("pw_doorhanger");

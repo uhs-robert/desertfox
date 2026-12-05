@@ -272,7 +272,7 @@
       return {
         act: () => {
           const step = table.feed(event);
-          // The first key of a longer row goes on, except in an open menu, where it would start the menu's access key. With the focus in the page under a panel the page's content script may need it for its own gB, so it stays there and a gg leaves the page a pending g.
+          // The first key of a longer row goes on, except in an open menu, where it would start the menu's access key. A panel opened by a click already took the focus in `on_key`, before this runs, so a first key held here is not the page's.
           if (step?.pending) return reason.menu_owns_keys === true;
           const token = core.token_of(event);
           const action = step?.op && op_action(win, record, reason, step.op, Object.hasOwn(NATIVE_OPS, token) && NATIVE_OPS[token] === step.op);
@@ -363,6 +363,7 @@
       // A key the walk does not feed ends a held first key. Rows may bind chords, the fixed rows do not.
       if (results_hint_key(win, record, event, results_walk, table) || event.defaultPrevented || event.isComposing || !core.may_act(win)) return table.reset();
       if (!table.lent && (event.ctrlKey || event.altKey || event.metaKey)) return table.reset();
+      focus_panel_from_page(win, record, event, table);
       if (place_prefix_key(win, record, event, table)) return;
       const action = action_for(win, record, event, results_walk, table);
       if (!action) return;
@@ -397,10 +398,34 @@
       win.gBrowser?.selectedBrowser?.focus();
     }
 
+    // A panel opened by a click leaves the focus in the page, so the page would hear the g of gg and keep it waiting for a t. The first key of a longer row moves the focus into the panel, so the keys go through the places the walk owns and the page hears none.
+    // Not on the show event and not on every key: Firefox focuses some panels itself once their views have slid in, and an earlier or wider move breaks chrome hints in them.
+    // The focus stays where it is when a field or another add-on's popup has it. A panel with nothing to focus sends the focus on to the next element of the window, so it goes back to the page.
+    function focus_panel_from_page(win, record, event, table) {
+      const token = core.token_of(event);
+      // Chrome hints or a pending grant that hold the window's keys own this key, and without the lent starts the place path never takes it.
+      if (core.keys_held_by(win) !== undefined || !place_starts()) return;
+      if (event.ctrlKey || event.altKey || event.metaKey || !table.rows.some((row) => row.keys.length > 1 && row.keys[0] === token)) return;
+      const popups = open_popups(record);
+      const panel = popups.some(takes_keys) ? undefined : popups.find(walking_panel);
+      const focused = core.focused_element(win);
+      if (!panel || focused?.localName !== "browser" || in_extension_popup(focused) || field_focused(win)) return;
+      win.document.commandDispatcher.advanceFocusIntoSubtree(panel);
+      if (holds(panel, core.focused_element(win))) record.panel_focused = panel;
+      else win.gBrowser?.selectedBrowser?.focus();
+    }
+
+    // The walk ends with the panel still open: the focus goes back to the page, as it does when the panel hides.
+    function return_panel_focus(win, record) {
+      const panel = record.panel_focused;
+      record.panel_focused = undefined;
+      if (panel && is_open(panel) && holds(panel, core.focused_element(win))) win.gBrowser?.selectedBrowser?.focus();
+    }
+
     function attach(win) {
       if (stopped || attached.has(win) || !ATTACHED_TYPES.has(window_type(win))) return;
       claim_places();
-      const record = { type: window_type(win), popups: new Set(), waiting: undefined, results_walk: false, hint_held: undefined, fixed_held: undefined, place_held: undefined, root_list: false };
+      const record = { type: window_type(win), popups: new Set(), waiting: undefined, results_walk: false, hint_held: undefined, fixed_held: undefined, place_held: undefined, root_list: false, panel_focused: undefined };
       records.set(win, record);
       for (const popup of win.document.querySelectorAll("menupopup, panel")) if (is_tracked(popup) && is_open(popup)) record.popups.add(popup);
       const guarded = (handler) => (event) => {
@@ -420,6 +445,7 @@
       const hidden = guarded((event) => {
         const popup = event.originalTarget;
         const was_listed = record.popups.delete(popup);
+        if (record.panel_focused === popup) record.panel_focused = undefined;
         // A key that came while the panel was hiding already dropped it from the set, so the recovery does not depend on the set.
         if (is_tracked(popup) && walking_panel(popup)) win.setTimeout(() => give_page_the_focus(win, record), 0);
         if (!was_listed) return;
@@ -456,6 +482,12 @@
         drop_place_held(win, record);
         drop_held(win, record);
         records.delete(win);
+        // Last, so a throw from the focus call on a closing window skips none of the cleanup above.
+        try {
+          return_panel_focus(win, record);
+        } catch (error) {
+          core.log_once(`the focus was not returned to the page when the popup walk ended: ${error}`);
+        }
       });
     }
 
