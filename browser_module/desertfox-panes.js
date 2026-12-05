@@ -377,7 +377,7 @@
     // `close_unfocused`: an add-on panel is toggled from the command line, which holds the focus, so a shown one closes whatever has the focus.
     function show_or_close(win, sidebar, id, close_unfocused = false) {
       const on_its_way = request_on_its_way(win);
-      if (on_its_way && (on_its_way.id === id || sidebar.currentID === id)) return redirect(on_its_way, id);
+      if (on_its_way && (on_its_way.id === id || sidebar.currentID === id)) return redirect(on_its_way, close_unfocused ? "" : id);
       if (!sidebar.isOpen || sidebar.currentID !== id) return open_panel(win, sidebar, id);
       return close_unfocused || panel_has_focus(win) ? close_shown(win, sidebar) : focus_panel(win, sidebar);
     }

@@ -1717,3 +1717,21 @@ test("the note that says why the add-on panel list is empty stays in view whatev
   assert.deepEqual(names(session), ["Needs the browser module"]);
   assert.equal(session.get_rows()[0]!.muted, true);
 });
+
+test("an add-on id that starts with @ or - is inserted in quotes, so it reads as text and not a source or a flag", async () => {
+  const { session, asks, settle } = make();
+  session.edit("sidebar_panel.toggle ");
+  asks[0]!.answer([{ name: "At", insert: "@at", description: "" }]);
+  await settle();
+  tab_key(session);
+  assert.equal(session.get_text(), 'sidebar_panel.toggle "@at" ');
+});
+
+test("Tab on the note that says why the add-on panel list is empty shows no other-window message", async () => {
+  const { session, asks, settle } = make();
+  session.edit("sidebar_panel.toggle ");
+  asks[0]!.answer([{ name: "Needs the browser module", description: "", muted: true }]);
+  await settle();
+  tab_key(session);
+  assert.ok(!/another window/.test(session.get_message() ?? ""), session.get_message());
+});
