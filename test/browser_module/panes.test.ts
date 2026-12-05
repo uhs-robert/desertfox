@@ -1303,6 +1303,17 @@ test("ai_chat.ask from a tab asks only while that tab is the selected tab of the
   assert.equal(asked.length, 1);
 });
 
+test("ai_chat.ask starts no call when the selected tab changes while Firefox lists its prompts, for a request with a tab and for the feature's ask", async () => {
+  for (const tab_named of [true, false]) {
+    const { world, gen_ai, asked } = chat_world();
+    const list = gen_ai.getContextualPrompts;
+    gen_ai.getContextualPrompts = async (context: unknown) => (world.select(world.tab(1)), list(context));
+    const args = { prompt: "explain", text: "x", ...(tab_named && { tab_id: world.firefox.tab_id_of(world.tab(0)) }) };
+    assert.deepEqual(await ask_chat(world, args), refused("The window or the chatbot changed while the prompt loaded"), `tab_named ${tab_named}`);
+    assert.equal(asked.length, 0);
+  }
+});
+
 test("ai_chat.ask with no chatbot provider refuses at once and never calls Firefox, which would wait for onboarding", async () => {
   const { world, asked, prompts_asked } = chat_world({ provider: "" });
   assert.deepEqual(await ask_chat(world), refused("Choose a chatbot in Firefox first"));

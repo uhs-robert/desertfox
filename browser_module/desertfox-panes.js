@@ -401,7 +401,8 @@
 
     // Hands the selected text to Firefox's chatbot with one of its own prompts. Firefox builds the final prompt and sends it to the provider the user chose. The request answers once the call has started and never awaits it: with no provider Firefox waits for onboarding, which can take forever, so that case is refused first.
     // The hold timer comes from Timer.sys.mjs and not from the window, so closing the window cannot leave the hold on.
-    async function ask_chat({ prompt, text }) {
+    // `tab_id`, when the extension names the tab that asked, must be the selected tab of the focused window, so a selection never goes out after the user switched away. An older extension leaves it out. The ask for a feature names none and takes the tab selected when it starts. Either way the tab is checked again before the call.
+    async function ask_chat({ prompt, text, tab_id }) {
       if (chat_hold) return refuse(CHAT_ASK_BUSY);
       const set_timer = export_of("resource://gre/modules/Timer.sys.mjs", "setTimeout");
       const clear_timer = export_of("resource://gre/modules/Timer.sys.mjs", "clearTimeout");
@@ -417,6 +418,17 @@
       try {
         const { win, problem } = focused_window();
         if (problem) return refuse(problem);
+        const asking_tab = win.gBrowser.selectedTab;
+        if (tab_id !== undefined) {
+          const tracker = export_of("resource://gre/modules/ExtensionParent.sys.mjs", "ExtensionParent")?.apiManager?.global?.tabTracker;
+          let selected_id;
+          try {
+            selected_id = tracker.getId(asking_tab);
+          } catch (_) {
+            return refuse(NOT_SUPPORTED);
+          }
+          if (selected_id !== tab_id) return refuse("The tab that asked is no longer selected");
+        }
         if (export_of("resource://gre/modules/PrivateBrowsingUtils.sys.mjs", "PrivateBrowsingUtils").isWindowPrivate(win)) return refuse(CHAT_PRIVATE);
         const gen_ai = GENAI_URLS.map((url) => export_of(url, "GenAI")).find((each) => has_function(each, "getContextualPrompts") && has_function(each, "handleAskChat"));
         if (!gen_ai) return refuse(NOT_SUPPORTED);
@@ -434,7 +446,7 @@
         const chosen = Array.isArray(offered) ? offered.find((each) => each?.id === prompt) : undefined;
         if (!chosen) return refuse(CHAT_NO_PROMPT);
         // The list took time. The window may have closed or lost the focus, and the chatbot may have been switched off.
-        if (win.closed || Services.focus?.activeWindow !== win || chatbot_is_off(gen_ai)) return refuse(CHAT_CHANGED);
+        if (win.closed || Services.focus?.activeWindow !== win || win.gBrowser.selectedTab !== asking_tab || chatbot_is_off(gen_ai)) return refuse(CHAT_CHANGED);
         started = true;
         try {
           Promise.resolve(gen_ai.handleAskChat(chosen, context)).then(release, release);
@@ -456,23 +468,6 @@
       return { ...answer, code: place === -1 ? CHAT_REFUSALS.length - 1 : place };
     }
     if (has_function(core, "share_chat_ask")) core.share_chat_ask(ask_chat_for_feature);
-
-    // The request from the extension names the tab that asked. It is refused unless that tab is still the selected tab of the focused window, so a selection never goes out after the user switched away. An older extension leaves the tab out.
-    async function ask_chat_from_tab({ prompt, text, tab_id }) {
-      if (tab_id !== undefined) {
-        const { win, problem } = focused_window();
-        if (problem) return refuse(problem);
-        const tracker = export_of("resource://gre/modules/ExtensionParent.sys.mjs", "ExtensionParent")?.apiManager?.global?.tabTracker;
-        let selected_id;
-        try {
-          selected_id = tracker.getId(win.gBrowser.selectedTab);
-        } catch (_) {
-          return refuse(NOT_SUPPORTED);
-        }
-        if (selected_id !== tab_id) return refuse("The tab that asked is no longer selected");
-      }
-      return ask_chat({ prompt, text });
-    }
 
     // `close_unfocused`: an add-on panel is toggled from the command line, which holds the focus, so a shown one closes whatever has the focus.
     function show_or_close(win, sidebar, id, close_unfocused = false) {
@@ -1128,7 +1123,7 @@
     core.register_kind("sidebar_panel.close", close_panel);
     core.register_kind("sidebar_panel.toggle_addon", toggle_addon_panel);
     core.register_kind("sidebar_panel.list", list_addon_panels);
-    core.register_kind("ai_chat.ask", ask_chat_from_tab);
+    core.register_kind("ai_chat.ask", ask_chat);
     if (has_function(core, "on_shut_down")) core.on_shut_down(drop_requests);
     core.register_kind("pane.focus_region", focus_region);
     if (has_function(core, "define_window_op")) core.define_window_op("pane.focus_toward", window_key_toward);
