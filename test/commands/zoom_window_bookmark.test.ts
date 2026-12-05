@@ -660,6 +660,25 @@ test("open_many with unloaded makes background tabs discarded, loads the tab tha
   ]);
 });
 
+test("open_many with unloaded opens an address loaded when Firefox refuses it unloaded", async () => {
+  const calls: string[] = [];
+  fake_browser([], calls);
+  const browser_ref = (globalThis as unknown as { browser: { tabs: { create: (props: { url: string; discarded?: boolean }) => Promise<unknown> } } }).browser;
+  const create = browser_ref.tabs.create;
+  browser_ref.tabs.create = async (props) => {
+    if (props.discarded && props.url === "https://odd.test/") throw new Error("Cannot create discarded");
+    return create(props);
+  };
+  const reports: number[] = [];
+  try {
+    await open_many(ASKER, ["https://odd.test/", "https://b.test/"], "background", async (failed) => void reports.push(failed), { unloaded: true });
+  } finally {
+    delete (globalThis as unknown as { browser?: unknown }).browser;
+  }
+  assert.deepEqual(calls, ["tab https://odd.test/ active=false opener=5 window=2", "tab https://b.test/ active=false opener=5 window=2 unloaded"]);
+  assert.deepEqual(reports, [0]);
+});
+
 test("open_in unloaded affects only a background tab", async () => {
   const calls: string[] = [];
   fake_browser([], calls);

@@ -273,7 +273,7 @@ const OPEN_FOLDER_WHERE_PARAM = {
 
 define("bookmark.open_folder", {
   label: "Open bookmark folder",
-  intent: `Open the bookmarks of a folder, not those of its subfolders. In a tab, the first one is active and the rest open in the background. Every tab but the one you see waits unloaded until you select it.`,
+  intent: `Open the bookmarks of a folder, not those of its subfolders. Every tab waits unloaded until you select it, except the first tab of a new tab or window, which opens active and loads. With the background flag none loads.`,
   params: [
     { name: "folder", type: "string", rest: true, main: true, values: { from: "folders" } },
     OPEN_FOLDER_WHERE_PARAM,
