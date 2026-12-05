@@ -1,4 +1,4 @@
-import { browser_module_call, module_is_matched, NEEDS_MODULE, NEEDS_NEWER_MODULE, read_module_hello } from "../background/browser_module_call.ts";
+import { browser_module_call, MODULE_ANSWER_MS, module_is_matched, NEEDS_MODULE, NEEDS_NEWER_MODULE, read_module_hello } from "../background/browser_module_call.ts";
 import { has_hello_feature, MAX_CHAT_TEXT_CHARS } from "../shared/browser_module_protocol.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import { CHAT_PROMPT_PARAM, DEFAULT_CHAT_PROMPT } from "./chat_prompt_param.ts";
@@ -7,7 +7,10 @@ import { ignore_refusal } from "../shared/swallow.ts";
 
 export const CHAT_PRIVATE_REFUSAL = "Asking the chatbot is off in private windows";
 export const CHAT_NO_TEXT_REFUSAL = "Select some text first";
-export const chat_too_long_refusal = (chars: number): string => `The chatbot takes at most ${MAX_CHAT_TEXT_CHARS} selected characters, and ${chars} are selected`;
+// The module's wait for Firefox's prompt list (CHAT_PROMPTS_WAIT_MS in browser_module/desertfox-panes.js), added to the usual answer time.
+export const CHAT_ASK_ANSWER_MS = MODULE_ANSWER_MS + 1500;
+// The text as the selection gives it, at most MAX_CHAT_TEXT_CHARS code points. Cleaning only shortens text, so the cleaned text fits too. A lone surrogate is refused.
+export const CHAT_TEXT_PATTERN = `^(?:[^\\ud800-\\udfff]|[\\ud800-\\udbff][\\udc00-\\udfff]){1,${MAX_CHAT_TEXT_CHARS}}$`;
 
 // Line breaks stay, since a prompt about a poem or a list needs them. Tabs become spaces. Other control and format characters go. The text is data for the chatbot, never code or an address.
 export const cleaned_chat_text = (text: string): string =>
@@ -26,11 +29,9 @@ async function ask_chat(tab_id: number | undefined, prompt: string, text: string
   if (tab.incognito === true) throw new RuntimeRefusal(CHAT_PRIVATE_REFUSAL);
   const cleaned = cleaned_chat_text(text);
   if (cleaned === "") throw new RuntimeRefusal(CHAT_NO_TEXT_REFUSAL);
-  const chars = [...cleaned].length;
-  if (chars > MAX_CHAT_TEXT_CHARS) throw new RuntimeRefusal(chat_too_long_refusal(chars));
   if (!(await module_is_matched())) throw new RuntimeRefusal(NEEDS_MODULE);
   if (!has_hello_feature(await read_module_hello(), "chat_ask")) throw new RuntimeRefusal(NEEDS_NEWER_MODULE);
-  const result = await browser_module_call.call("ai_chat.ask", { prompt, text: cleaned });
+  const result = await browser_module_call.call("ai_chat.ask", { prompt, text: cleaned }, CHAT_ASK_ANSWER_MS);
   if (!result.ok) throw new RuntimeRefusal(result.error);
 }
 
@@ -39,7 +40,7 @@ define("ai_chat.ask", {
   intent: "Ask the chatbot you chose in Firefox about some text. Firefox sends the text and one of its prompts to that chatbot's provider, and some providers submit it at once. Refused in a private window. Needs the browser module.",
   params: [
     CHAT_PROMPT_PARAM,
-    { name: "text", type: "string", main: true, rest: true, description: "Ask about this text, at most 8192 characters." },
+    { name: "text", type: "string", main: true, rest: true, pattern: CHAT_TEXT_PATTERN, description: "Ask about this text, at most 8192 characters." },
   ],
   bridge: false,
   runs_in: "background",

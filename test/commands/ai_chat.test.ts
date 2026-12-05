@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
-import { browser_module_call } from "../../src/background/browser_module_call.ts";
+import { browser_module_call, MODULE_ANSWER_MS } from "../../src/background/browser_module_call.ts";
 import type { CallResult } from "../../src/background/browser_module_call.ts";
 import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY, EXTENSION_TO_MODULE_KINDS, validate_message } from "../../src/shared/browser_module_protocol.ts";
-import { chat_too_long_refusal, cleaned_chat_text, CHAT_NO_TEXT_REFUSAL, CHAT_PRIVATE_REFUSAL } from "../../src/commands/ai_chat.ts";
+import { CHAT_ASK_ANSWER_MS, cleaned_chat_text, CHAT_NO_TEXT_REFUSAL, CHAT_PRIVATE_REFUSAL } from "../../src/commands/ai_chat.ts";
 import { MODULE_FEATURES } from "../../src/shared/browser_module_levels.ts";
 import { RuntimeRefusal } from "../../src/shared/command.ts";
 import type { CommandContext } from "../../src/shared/command.ts";
@@ -50,13 +50,32 @@ test("the text keeps its line breaks and loses every other control and format ch
   assert.equal(cleaned_chat_text("\n  keep\n\nthis \n"), "keep\n\nthis");
 });
 
-test("a selection over 8192 characters is refused with its size and nothing is sent, and 8192 goes through", async () => {
-  assert.deepEqual(await run_ask({ prompt: "explain", text: "x".repeat(8193) }), { sent: [], refusal: chat_too_long_refusal(8193) });
-  assert.match(chat_too_long_refusal(8193), /at most 8192 .* 8193 are selected/);
-  // The count is of the cleaned text, so a tab or a trimmed edge does not tip it over.
-  assert.equal((await run_ask({ prompt: "explain", text: `  ${"x".repeat(8192)}\n` })).refusal, undefined);
-  assert.equal((await run_ask({ prompt: "explain", text: "😀".repeat(8192) })).refusal, undefined, "a count of code units refused emoji");
+test("the schema takes 1 to 8192 code points of text and refuses the rest, and the handler refuses text that cleans to nothing", async () => {
+  const command = registry.get("ai_chat.ask")!;
+  const fits = (text: string) => check_args(command, { prompt: "explain", text }).ok;
+  for (const text of ["x", "x".repeat(8192), "😀".repeat(8192), "a\tb\r\n\u0000c"]) assert.equal(fits(text), true, JSON.stringify(text).slice(0, 12));
+  for (const text of ["", "x".repeat(8193), "😀".repeat(8193), "a\ud800b"]) assert.equal(fits(text), false, JSON.stringify(text).slice(0, 12));
+  // Cleaning only shortens the text, so a text that fits the schema fits after it.
+  assert.equal([...cleaned_chat_text("\r\n".repeat(4096))].length <= 8192, true);
+  assert.equal((await run_ask({ prompt: "explain", text: "x".repeat(8192) })).sent.length, 1);
   assert.deepEqual(await run_ask({ prompt: "explain", text: " \u0000\n " }), { sent: [], refusal: CHAT_NO_TEXT_REFUSAL });
+});
+
+test("the module call waits longer than the usual answer time, by the module's wait for the prompt list", async () => {
+  const saved = browser_module_call.call;
+  let waited: number | undefined;
+  const globals = globalThis as { browser?: unknown };
+  const saved_browser = globals.browser;
+  globals.browser = { tabs: { get: async () => ({ incognito: false }) }, storage: { session: { get: async (key: string) => ({ [key]: key === BROWSER_MODULE_STATUS_STORAGE_KEY ? { result: "matched" } : hello_of() }) } } };
+  browser_module_call.call = async (_kind, _args, answer_ms) => ((waited = answer_ms), { ok: true });
+  try {
+    await registry.get("ai_chat.ask")!.run!(ctx, { prompt: "explain", text: "x" } as never);
+  } finally {
+    browser_module_call.call = saved;
+    globals.browser = saved_browser;
+  }
+  assert.equal(waited, CHAT_ASK_ANSWER_MS);
+  assert.ok(waited! > MODULE_ANSWER_MS + 1499);
 });
 
 test("a private tab is refused before the text goes anywhere, and so is a call with no tab", async () => {

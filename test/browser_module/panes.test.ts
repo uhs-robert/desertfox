@@ -1283,7 +1283,7 @@ test("ai_chat.ask hands the text to Firefox's chatbot as a selection with the pr
   assert.deepEqual(await ask_chat(world, { prompt: "quiz", text: "line one\nline two" }), OK);
   assert.equal(asked.length, 1);
   assert.equal(asked[0]!.prompt.id, "quiz");
-  assert.deepEqual({ ...asked[0]!.context, window: undefined }, { contentType: "selection", selection: "line one\nline two", entry: "shortcuts", window: undefined });
+  assert.deepEqual({ ...asked[0]!.context, window: undefined }, { contentType: "selection", selection: "line one\nline two", entry: "shortcuts", provider: "https://chat.example/", window: undefined });
   assert.equal(asked[0]!.context.window, world.win);
   assert.equal(prompts_asked.length, 1);
   assert.equal(settles.length, 1, "the call is open and the request has answered anyway");
@@ -1412,4 +1412,34 @@ test("a prompt list slower than the extension's wait is refused, and its late an
   assert.equal(asked.length, 0, "the late list started a call");
   gen_ai.getContextualPrompts = async () => [{ id: "explain" }];
   assert.deepEqual(await ask_chat(world), OK, "the refused ask kept its hold");
+});
+
+test("the prompt context carries the chosen provider, as Firefox's own menu builds it", async () => {
+  const { world, prompts_asked } = chat_world({ provider: "https://chat.example/" });
+  assert.deepEqual(await ask_chat(world), OK);
+  assert.equal((prompts_asked[0] as { provider: string }).provider, "https://chat.example/");
+});
+
+test("an ask refuses when the window closed, lost the focus or the chatbot went off while the prompt list loaded", async () => {
+  const changes: [string, (world: ReturnType<typeof pane_world>) => void][] = [
+    ["closed", (world) => (world.win.closed = true)],
+    ["lost the focus", (world) => (world.services.focus = { activeWindow: null })],
+    ["went off", (world) => world.firefox.set_named_pref("browser.ml.chat.enabled", false)],
+  ];
+  for (const [name, change] of changes) {
+    const { world, gen_ai, asked } = chat_world();
+    gen_ai.getContextualPrompts = async () => (change(world), gen_ai.prompts);
+    assert.deepEqual(await ask_chat(world), refused("The window or the chatbot changed while the prompt loaded"), name);
+    assert.equal(asked.length, 0, name);
+  }
+});
+
+test("an ask refuses in a Smart Window, which would send the text to another assistant, and runs where Firefox has none", async () => {
+  const { world, asked } = chat_world();
+  let active = true;
+  world.firefox.module_exports = { ...world.firefox.module_exports, AIWindow: { isAIWindowActive: () => active } };
+  assert.deepEqual(await ask_chat(world), refused("Asking the chatbot is off in a Smart Window"));
+  assert.equal(asked.length, 0);
+  active = false;
+  assert.deepEqual(await ask_chat(world), OK);
 });

@@ -381,11 +381,14 @@
     const CHAT_ASK_BUSY = "The chatbot is still starting";
     // `handleAskChat` has no cancel and settles only when the chatbot page has loaded, so a second press waits for that or for this long.
     const CHAT_ASK_HOLD_MS = 3000;
-    // The extension gives up on a request after 2 s. The prompt list must come back before that, or the call would start after the user was told it failed.
+    // The longest the module waits for Firefox's prompt list. The extension's call waits this long beyond its usual answer time (`CHAT_ASK_ANSWER_MS` in src/commands/ai_chat.ts), so it never gives up before the module has answered.
     const CHAT_PROMPTS_WAIT_MS = 1500;
     const PROMPTS_TIMED_OUT = Symbol("prompts timed out");
     // The one ask that is starting, or null. Each ask frees only its own hold, so a late settle never frees a newer ask.
     let chat_hold = null;
+
+    // Firefox's own entry points hide while the chatbot is off, but `handleAskChat` checks neither switch.
+    const chatbot_is_off = (gen_ai) => gen_ai.isBlocked === true || !Services.prefs.getBoolPref("browser.ml.chat.enabled", true);
 
     // Hands the selected text to Firefox's chatbot with one of its own prompts. Firefox builds the final prompt and sends it to the provider the user chose. The request answers once the call has started and never awaits it: with no provider Firefox waits for onboarding, which can take forever, so that case is refused first.
     // The hold timer comes from Timer.sys.mjs and not from the window, so closing the window cannot leave the hold on.
@@ -408,15 +411,21 @@
         if (export_of("resource://gre/modules/PrivateBrowsingUtils.sys.mjs", "PrivateBrowsingUtils").isWindowPrivate(win)) return refuse("Asking the chatbot is off in private windows");
         const gen_ai = GENAI_URLS.map((url) => export_of(url, "GenAI")).find((each) => has_function(each, "getContextualPrompts") && has_function(each, "handleAskChat"));
         if (!gen_ai) return refuse(NOT_SUPPORTED);
-        // Firefox's own entry points hide while the chatbot is off, but `handleAskChat` checks neither switch.
-        if (gen_ai.isBlocked === true || !Services.prefs.getBoolPref("browser.ml.chat.enabled", true)) return refuse(CHAT_OFF);
-        if (Services.prefs.getStringPref("browser.ml.chat.provider", "") === "") return refuse(NO_CHAT_PROVIDER);
-        const context = { contentType: "selection", selection: text, window: win, entry: "shortcuts" };
+        if (chatbot_is_off(gen_ai)) return refuse(CHAT_OFF);
+        // In a Smart Window `handleAskChat` sends the text to the Smart Window assistant, not to the chatbot the user chose.
+        const smart_window = export_of("moz-src:///browser/components/aiwindow/ui/modules/AIWindow.sys.mjs", "AIWindow");
+        if (has_function(smart_window, "isAIWindowActive") && smart_window.isAIWindowActive(win)) return refuse("Asking the chatbot is off in a Smart Window");
+        const provider = Services.prefs.getStringPref("browser.ml.chat.provider", "");
+        if (provider === "") return refuse(NO_CHAT_PROVIDER);
+        // The provider is part of Firefox's own context, and its targeting of the quiz prompt reads it.
+        const context = { contentType: "selection", selection: text, window: win, entry: "shortcuts", provider };
         const wait = new Promise((resolve) => set_timer(() => resolve(PROMPTS_TIMED_OUT), CHAT_PROMPTS_WAIT_MS));
         const offered = await Promise.race([Promise.resolve(gen_ai.getContextualPrompts(context)), wait]);
         if (offered === PROMPTS_TIMED_OUT) return refuse("Firefox took too long to list its prompts");
         const chosen = Array.isArray(offered) ? offered.find((each) => each?.id === prompt) : undefined;
         if (!chosen) return refuse("Firefox does not offer that prompt");
+        // The list took time. The window may have closed or lost the focus, and the chatbot may have been switched off.
+        if (win.closed || Services.focus?.activeWindow !== win || chatbot_is_off(gen_ai)) return refuse("The window or the chatbot changed while the prompt loaded");
         started = true;
         try {
           Promise.resolve(gen_ai.handleAskChat(chosen, context)).then(release, release);
