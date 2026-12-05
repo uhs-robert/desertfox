@@ -732,15 +732,17 @@ export async function run_cases(context) {
   // A panel opened by a click leaves the focus in the page. The walk then takes the focus into the panel, so the g of gg never reaches the page, where it would wait for a t to make gt.
   await walk_case("a panel opened by mouse takes the focus, so gg then t leaves the tab, shows one which-key panel and no page panel, and ;c still labels the tools", async () => {
     await home("pw_mouse_prefix");
-    await open_tab(scratch_page);
+    // A served page, where the content script runs: a leaked g then shows the page's which-key panel. A data: page runs no content script.
+    await open_page("page", "pw_mouse_prefix_two", { new_tab: true });
     await chrome(`(async () => Services.prefs.setBoolPref("sidebar.verticalTabs", true))()`);
     try {
       await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
       await focus_page();
       // A selection in the page, which the focus move into the panel must not clear.
-      await in_selected_page(`(win) => { win.getSelection().selectAllChildren(win.document.querySelector("p")); return true; }`);
+      await in_selected_page(`(win) => { win.getSelection().selectAllChildren(win.document.body); return true; }`);
       const selected_text = () => in_selected_page(`(win) => win.getSelection().toString()`);
-      expect((await selected_text()) === "walk", "the page selection was not set");
+      const selected_before = await selected_text();
+      expect(selected_before.length > 0, "the page selection was not set");
       await chrome(`(async () => { const group = ${W}.document.querySelector("sidebar-main").buttonGroup; group.style.maxHeight = "40px"; group.style.overflow = "hidden"; })()`);
       await poll_until("the More tools button to show", () => chrome(`(async () => { const main = ${W}.document.querySelector("sidebar-main"); return !!main.moreToolsButton && !main.moreToolsButton.hidden; })()`), { timeout_ms: 8000 });
       const state = () => chrome(`(async () => { const panel = ${W}.document.getElementById("sidebar-tools-overflow"); const items = [...panel.querySelectorAll("#tools-overflow-list > moz-button")].filter((each) => !each.hidden); return { state: panel.state, count: items.length, at: items.indexOf(panel.ownerDocument.activeElement) }; })()`);
@@ -769,12 +771,13 @@ export async function run_cases(context) {
       await poll_until("Escape to end the labels", async () => (await panel_labels()) === 0);
       await press_keys("-k", "Escape");
       await poll_until("Escape to close More tools", async () => (await state()).state === "closed");
-      expect((await selected_text()) === "walk", "the focus move or the close cleared the page selection");
+      expect((await selected_text()) === selected_before, "the focus move or the close cleared the page selection");
       await poll_until("the focus to return to the page", () => chrome(`(async () => ${W}.document.commandDispatcher.focusedElement === ${W}.gBrowser.selectedBrowser)()`), { timeout_ms: 3000 });
     } finally {
       await chrome(`(async () => { const group = ${W}.document.querySelector("sidebar-main").buttonGroup; group.style.maxHeight = ""; group.style.overflow = ""; })()`);
-      await steps.turn_vertical_tabs_off();
+      // Before the strip turns horizontal, which selects the first tab and would leave this one open.
       await close_selected_tab();
+      await steps.turn_vertical_tabs_off();
     }
   });
 
