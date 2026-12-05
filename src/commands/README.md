@@ -17,6 +17,7 @@ The rules for a definition and the notes per module are in "Commands files for t
 - `command.ts`: `command.repeat`, which replays the stored request through a router that `main.ts` wires in.
 - `config.ts`: `config.reload` and `debug.restart`.
 - `copy.ts`: `copy.url` and `copy.links`, `copy.page`, the background variant of `copy.url` that a locked page runs, and `copy.page_links`, the one of `copy.links`.
+- `open_tabs_list.ts`: `open.tabs_list` (`pT`, `:pastetabs`), which opens the web addresses of a copied link list as unloaded background tabs.
 - `copy_tabs.ts`: `copy.tabs` (`yT`), which lists the open web tabs in the link-list formats.
 - `engine.ts`: `engine.show`.
 - `find.ts`: the page text search (`find.open`, `find.next`, `find.prev`, code in the `caret` bundle) and its locked-page variants `find.page*`.

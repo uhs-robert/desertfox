@@ -115,6 +115,7 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   "open.url": [/No container named/],
   "open.search": [/No search engine named/],
   "open.clipboard": [/No container named/],
+  "open.tabs_list": [/No web addresses to open/],
   "session.open": [/No session named/],
   "session.delete": [/No session named/],
   "session.rename": [/No session named/],

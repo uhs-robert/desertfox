@@ -27,6 +27,7 @@ function make(options: { target?: BridgeRunTarget | undefined; snippets?: string
     "settings.set": { label: "Set", intent: "x", name: "set", bridge: true, runs_in: "background", run: note("settings.set") },
     "copy.url": { label: "Copy", intent: "x", bridge: true, runs_in: "background", run: note("copy.url") },
     "open.url": { label: "Open", intent: "x", name: "open", bridge: true, params: [{ name: "url", type: "string", main: true, rest: true }], runs_in: "background", run: note("open.url") },
+    "open.tabs_list": { label: "Open list", intent: "x", name: "pastetabs", bridge: true, runs_in: "background", run: note("open.tabs_list") },
     "snip.hello": { label: "Hello", intent: "x", bridge: true, runs_in: "background", run: note("snip.hello") },
   });
   const calls: Invocation[] = [];
@@ -59,7 +60,7 @@ test("a command without the bridge field is refused and does not run", async () 
 
 test("the never-list wins over bridge true", async () => {
   const test_case = make();
-  for (const text of ["config.reload", "set", "copy.url"]) {
+  for (const text of ["config.reload", "set", "copy.url", "open.tabs_list", "pastetabs"]) {
     const answer = await test_case.bridge_run.run(text);
     assert.equal(answer.ok, false, text);
     assert.match((answer as { message: string }).message, /never runs through the bridge/, text);
@@ -222,7 +223,7 @@ test("a never-listed built-in command does not say yes", () => {
 
 test("the never-list and the open-address list name real commands", () => {
   const ids = new Set(built_in.list().map((command) => command.id));
-  const page_ids = ["page.reload", "page.save_pdf", "page.screenshot", "hint.run", "hint.key", "visual.act", "open.clipboard", "command.repeat", "macro.play", "browser.open_firefox_page"];
+  const page_ids = ["page.reload", "page.save_pdf", "page.screenshot", "hint.run", "hint.key", "visual.act", "open.clipboard", "open.tabs_list", "command.repeat", "macro.play", "browser.open_firefox_page"];
   for (const id of page_ids) assert.ok(ids.has(id), id);
   for (const group of ["config", "settings", "session", "copy", "register", "debug", "native", "permissions"]) assert.ok([...ids].some((id) => id.startsWith(`${group}.`)), group);
   const opens = [...ids].filter(opens_url);
@@ -337,4 +338,9 @@ test("every repeat of a named run reads the named tab, not the focused window", 
 test("the Firefox page command never runs through the bridge", () => {
   assert.equal(never_listed("browser.open_firefox_page"), true);
   assert.equal(built_in.get("browser.open_firefox_page")?.bridge, false);
+});
+
+test("the paste-tabs command never runs through the bridge, because a page can write the clipboard it reads", () => {
+  assert.equal(never_listed("open.tabs_list"), true);
+  assert.equal(built_in.get("open.tabs_list")?.bridge, false);
 });

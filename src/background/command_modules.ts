@@ -29,6 +29,7 @@ import "../commands/mark_list.ts";
 import "../commands/quickmark.ts";
 import "../commands/url.ts";
 import "../commands/open.ts";
+import "../commands/open_tabs_list.ts";
 import "../commands/copy.ts";
 import "../commands/copy_tabs.ts";
 import "../commands/hint.ts";

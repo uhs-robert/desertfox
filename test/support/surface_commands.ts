@@ -13,7 +13,7 @@ export const COMMANDS_THAT_WALK: readonly string[] = [
   "history.open",
   "mark.clear", "mark.delete", "mark.list",
   "native.install", "native.update",
-  "open.anything", "open.clipboard", "open.search", "open.url",
+  "open.anything", "open.clipboard", "open.search", "open.tabs_list", "open.url",
   "page.back", "page.forward", "page.home", "page.print", "page.reader", "page.reload", "page.save_pdf",
   "pane.close_both", "pane.equalize", "pane.focus", "pane.focus_side", "pane.move", "pane.resize", "pane.split", "pane.unsplit",
   "permissions.grant",

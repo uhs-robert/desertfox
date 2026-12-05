@@ -87,15 +87,21 @@ export async function typed_url_target(text: string, may_open_own_pages: OwnPage
   return config_url_target(text, await get_config(), may_open_own_pages);
 }
 
-export async function open_in(ctx: CommandContext, url: string, where: Where, container?: string): Promise<void> {
-  await open_in_with_id(ctx, url, where, container);
+// `unloaded` makes a background tab that Firefox has not loaded yet: it keeps its container, group and opener, shows its address as the title and loads when the user selects it. It has no effect on `here`, `tab` or `window`, whose page is shown at once.
+export type OpenOptions = { unloaded?: boolean };
+
+export async function open_in(ctx: CommandContext, url: string, where: Where, container?: string, options: OpenOptions = {}): Promise<void> {
+  await open_in_with_id(ctx, url, where, container, options);
 }
 
 // The id of the tab it made, for a caller that must place or activate it later. A window and `here` give none.
-async function open_in_with_id(ctx: CommandContext, url: string, where: Where, container?: string): Promise<number | undefined> {
+async function open_in_with_id(ctx: CommandContext, url: string, where: Where, container?: string, options: OpenOptions = {}): Promise<number | undefined> {
   require_openable(url, own_pages);
-  return open_in_unchecked(ctx, url, where, container);
+  return open_in_unchecked(ctx, url, where, container, options);
 }
+
+// Firefox refuses to create an `about:` page unloaded, so one loads.
+const can_open_unloaded = (url: string): boolean => !/^about:/i.test(url);
 
 // Firefox opens a window with no container and not private unless told otherwise, so a window opened from a container or private tab must carry that tab's state. An unreadable sender tab gives the old plain window.
 // A private window has no containers, so naming one from a private tab is refused. `default` is a named container and still counts.
@@ -114,7 +120,7 @@ async function new_window_context(ctx: CommandContext, container_store_id: strin
 let before_own_load: (tab_id: number) => Promise<void> = async () => {};
 export const wire_before_own_load = (run: (tab_id: number) => Promise<void>) => void (before_own_load = run);
 
-async function open_in_unchecked(ctx: CommandContext, url: string, where: Where, container?: string): Promise<number | undefined> {
+async function open_in_unchecked(ctx: CommandContext, url: string, where: Where, container?: string, options: OpenOptions = {}): Promise<number | undefined> {
   if (where === "here") {
     const tab_id = require_tab_id(ctx);
     await before_own_load(tab_id);
@@ -129,13 +135,15 @@ async function open_in_unchecked(ctx: CommandContext, url: string, where: Where,
   const store = cookie_store_id === undefined ? {} : { cookieStoreId: cookie_store_id };
   // Firefox rejects an openerTabId from another window, and the sender tab can sit in a window that is not focused.
   const opener = ctx.tab_id === undefined ? {} : { openerTabId: ctx.tab_id, ...(ctx.window_id === undefined || ctx.window_id < 0 ? {} : { windowId: ctx.window_id }) };
-  return (await browser.tabs.create({ url, active: where === "tab", ...opener, ...store })).id;
+  const unloaded = options.unloaded === true && where === "background" && can_open_unloaded(url) ? { discarded: true } : {};
+  return (await browser.tabs.create({ url, active: where === "tab", ...opener, ...store, ...unloaded })).id;
 }
 
 // Opens several addresses at once. A tab opens them all in the background in order, then makes the first one active: a tab that opens active changes the selected tab, and Firefox then stops placing the next tabs after it.
+// With `unloaded`, the tabs wait unloaded. The one that gets the focus (the first of a window, or the first that `tab` activates) loads, because Firefox loads a tab when it is selected.
 // An address the browser refuses is skipped and counted. `report` gets that count once, after the tabs exist and before the focus moves, so a toast still lands on the tab the user is looking at.
 // A window gets its toast after it opens, because the window takes the focus when it is created.
-export async function open_many(ctx: CommandContext, urls: readonly string[], where: Exclude<Where, "here">, report: (failed: number) => Promise<void>): Promise<void> {
+export async function open_many(ctx: CommandContext, urls: readonly string[], where: Exclude<Where, "here">, report: (failed: number) => Promise<void>, options: OpenOptions = {}): Promise<void> {
   let failed = 0;
   if (where === "window") {
     let window_id: number | undefined;
@@ -144,7 +152,7 @@ export async function open_many(ctx: CommandContext, urls: readonly string[], wh
       try {
         require_openable(url, own_pages);
         if (window_id === undefined) window_id = (await browser.windows.create({ url, ...context })).id;
-        else await browser.tabs.create({ url, active: false, windowId: window_id });
+        else await browser.tabs.create({ url, active: false, windowId: window_id, ...(options.unloaded === true && can_open_unloaded(url) ? { discarded: true } : {}) });
       } catch {
         failed++;
       }
@@ -155,7 +163,7 @@ export async function open_many(ctx: CommandContext, urls: readonly string[], wh
   const opened: number[] = [];
   for (const url of urls) {
     try {
-      opened.push((await open_in_with_id(ctx, url, "background")) as number);
+      opened.push((await open_in_with_id(ctx, url, "background", undefined, options)) as number);
     } catch {
       failed++;
     }
