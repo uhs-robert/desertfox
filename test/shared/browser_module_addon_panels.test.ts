@@ -22,3 +22,8 @@ test("a reply that is not a list, not JSON, missing or over the byte cap is refu
   const many = JSON.stringify(Array.from({ length: MAX_ADDON_PANELS + 20 }, (_, index) => ({ id: `a${index}@x`, title: "t" })));
   assert.equal(parse_addon_panels(many)?.length, MAX_ADDON_PANELS);
 });
+
+test("a lone surrogate in a title is stripped", () => {
+  const rows = parse_addon_panels(JSON.stringify([{ id: "a@b", title: "x\ud800y\udc00z" }]))!;
+  assert.equal(rows[0]!.name, "x y z");
+});

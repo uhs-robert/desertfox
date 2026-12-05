@@ -9,8 +9,8 @@ export const MAX_ADDON_PANEL_TITLE_CHARS = 48;
 // The reply value as JSON text. The kind's own limit leaves room for the escaping inside the reply.
 export const MAX_ADDON_PANELS_BYTES = 12_000;
 
-// Control and format characters go, whitespace runs become one space, then the cap.
-const cleaned_title = (raw: string): string => [...raw.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim()].slice(0, MAX_ADDON_PANEL_TITLE_CHARS).join("");
+// Control, format and lone surrogate characters go (a lone surrogate costs 6 bytes in JSON), whitespace runs become one space, then the cap.
+const cleaned_title = (raw: string): string => [...raw.replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, " ").replace(/\s+/g, " ").trim()].slice(0, MAX_ADDON_PANEL_TITLE_CHARS).join("");
 
 // A row shows the title (the id when the title is empty) and inserts the id. Undefined when the whole reply is refused: text over the byte cap, not JSON, or not a list. A bad or repeated entry is skipped. Only the first MAX_ADDON_PANELS good rows are kept.
 export function parse_addon_panels(value: string | undefined): SessionItem[] | undefined {

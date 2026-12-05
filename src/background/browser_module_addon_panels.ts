@@ -4,10 +4,9 @@ import type { ModuleArgs, ModuleHello } from "../shared/browser_module_protocol.
 import { has_hello_feature } from "../shared/browser_module_protocol.ts";
 import { parse_addon_panels } from "../shared/browser_module_addon_panels.ts";
 import type { SessionItem } from "../shared/messages/content.ts";
-import { NEEDS_MODULE } from "./browser_module_call.ts";
+import { NEEDS_MODULE, NEEDS_NEWER_MODULE } from "./browser_module_call.ts";
 import type { CallResult } from "./browser_module_call.ts";
 
-export const NEEDS_NEWER_MODULE = "Needs a newer browser module. Run :browser_module.update, then restart Firefox";
 const UNREADABLE_LIST = "The browser module sent a list that cannot be read";
 const NO_PANELS = "No add-on has a sidebar panel in this window";
 
