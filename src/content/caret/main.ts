@@ -225,7 +225,7 @@ const handle_act = (args: Record<string, unknown>): Outcome | Promise<Outcome> |
   find_mode.end();
   const open = sessions.selected_();
   if (typeof open === "string") return { ok: false, message: open };
-  const action = args.action as "yank" | "swap" | "search";
+  const action = args.action as "yank" | "swap" | "search" | "ask";
   if (action === "swap") {
     open.cursor = swap_ends(open.cursor);
     paint(open);
@@ -233,6 +233,7 @@ const handle_act = (args: Record<string, unknown>): Outcome | Promise<Outcome> |
   }
   const text = selected_text(open.model_.text, open.span_);
   if (action === "search") return run_in_background("open.search", { query: text });
+  if (action === "ask") return run_in_background("ai_chat.ask", { prompt: args.prompt, text });
   const run = open.generation_;
   // Visual mode stays until the copy is done, so a refused copy leaves the selection to retry.
   return yank_text(navigator.clipboard, text, args.register as string | undefined, {

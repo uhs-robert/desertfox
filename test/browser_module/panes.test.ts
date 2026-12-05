@@ -1246,3 +1246,116 @@ test("a second add-on toggle while its panel loads ends with the panel closed", 
   await settled();
   assert.equal(world.sidebar.isOpen, false, "the second press left the panel open");
 });
+
+// ---- The chatbot: `ai_chat.ask`.
+
+type AskCall = { prompt: { id: string }; context: { contentType: string; selection: string; entry: string; window: unknown } };
+
+// Firefox's chatbot code as the module reads it. `handleAskChat` settles when the test calls the function it keeps in `settle`.
+function chat_world({ provider = "https://chat.example/", private_window = false } = {}) {
+  const world = pane_world({ private_window, private_access: true });
+  const asked: AskCall[] = [];
+  const settles: (() => void)[] = [];
+  const prompts_asked: unknown[] = [];
+  const gen_ai = {
+    prompts: ["summarize", "explain", "quiz", "proofread"].map((id) => ({ id, label: id, value: `${id} this` })) as { id?: string; label?: string }[],
+    getContextualPrompts: async (context: unknown) => (prompts_asked.push(context), gen_ai.prompts),
+    handleAskChat: (prompt: { id: string }, context: AskCall["context"]) => {
+      asked.push({ prompt, context });
+      return new Promise<void>((resolve) => settles.push(resolve));
+    },
+  };
+  world.firefox.module_exports = { ...world.firefox.module_exports, GenAI: gen_ai };
+  if (provider !== "") world.firefox.set_named_pref("browser.ml.chat.provider", provider);
+  const timers: (() => void)[] = [];
+  world.win.setTimeout = (run: () => void) => timers.push(run);
+  return { world, gen_ai, asked, settles, timers, prompts_asked };
+}
+const ask_chat = (world: ReturnType<typeof pane_world>, args: Record<string, unknown> = { prompt: "explain", text: "some text" }) => world.ask("ai_chat.ask", args);
+
+test("ai_chat.ask hands the text to Firefox's chatbot as a selection with the prompt of that id, and answers while the call is still open", async () => {
+  const { world, asked, settles, prompts_asked } = chat_world();
+  assert.deepEqual(await ask_chat(world, { prompt: "quiz", text: "line one\nline two" }), OK);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0]!.prompt.id, "quiz");
+  assert.deepEqual({ ...asked[0]!.context, window: undefined }, { contentType: "selection", selection: "line one\nline two", entry: "shortcuts", window: undefined });
+  assert.equal(asked[0]!.context.window, world.win);
+  assert.equal(prompts_asked.length, 1);
+  assert.equal(settles.length, 1, "the call is open and the request has answered anyway");
+});
+
+test("ai_chat.ask with no chatbot provider refuses at once and never calls Firefox, which would wait for onboarding", async () => {
+  const { world, asked, prompts_asked } = chat_world({ provider: "" });
+  assert.deepEqual(await ask_chat(world), refused("Choose a chatbot in Firefox first"));
+  assert.deepEqual([asked.length, prompts_asked.length], [0, 0]);
+  // The refusal leaves no hold, so the key works as soon as a provider is set.
+  world.firefox.set_named_pref("browser.ml.chat.provider", "https://chat.example/");
+  assert.deepEqual(await ask_chat(world), OK);
+});
+
+test("ai_chat.ask in Firefox without the chatbot code refuses as not supported", async () => {
+  for (const gen_ai of [undefined, {}, { getContextualPrompts: () => [] }, { handleAskChat: () => undefined }]) {
+    const { world } = chat_world();
+    world.firefox.module_exports = { ...world.firefox.module_exports, GenAI: gen_ai };
+    assert.deepEqual(await ask_chat(world), refused(NOT_SUPPORTED), JSON.stringify(gen_ai));
+  }
+});
+
+test("ai_chat.ask refuses in a private window, even one DesertFox may run in", async () => {
+  const { world, asked } = chat_world({ private_window: true });
+  assert.deepEqual(await ask_chat(world), refused("Asking the chatbot is off in private windows"));
+  assert.equal(asked.length, 0);
+});
+
+test("a second ai_chat.ask while the first is starting is dropped, and one is accepted again once the call settles or the hold runs out", async () => {
+  const { world, asked, settles, timers } = chat_world();
+  assert.deepEqual(await ask_chat(world), OK);
+  assert.deepEqual(await ask_chat(world), refused("The chatbot is still starting"));
+  assert.equal(asked.length, 1, "the second press reached Firefox");
+  settles[0]!();
+  await settled();
+  assert.deepEqual(await ask_chat(world), OK);
+  assert.equal(asked.length, 2);
+  // A call that never settles frees the key when the hold runs out.
+  assert.deepEqual(await ask_chat(world), refused("The chatbot is still starting"));
+  timers.splice(0).forEach((run) => run());
+  assert.deepEqual(await ask_chat(world), OK);
+  assert.equal(asked.length, 3);
+});
+
+test("two ai_chat.ask requests that arrive together send one prompt", async () => {
+  const { world, asked } = chat_world();
+  await start_ask(world, "ai_chat.ask", { prompt: "explain", text: "a" });
+  await start_ask(world, "ai_chat.ask", { prompt: "explain", text: "b" });
+  assert.equal(asked.length, 1);
+  assert.deepEqual(replies(world), [true, "The chatbot is still starting"]);
+});
+
+test("ai_chat.ask frees the key after a call that throws or rejects, and refuses a prompt Firefox does not offer", async () => {
+  const { world, gen_ai, asked } = chat_world();
+  gen_ai.handleAskChat = () => {
+    throw new Error("changed");
+  };
+  assert.deepEqual(await ask_chat(world), refused("Firefox could not ask the chatbot"));
+  gen_ai.handleAskChat = () => Promise.reject(new Error("no page"));
+  assert.deepEqual(await ask_chat(world), OK);
+  await settled();
+  gen_ai.handleAskChat = (prompt: { id: string }, context: AskCall["context"]) => (asked.push({ prompt, context }), Promise.resolve());
+  assert.deepEqual(await ask_chat(world), OK, "a rejected call kept the hold");
+  gen_ai.prompts = gen_ai.prompts.filter((each) => each.id !== "quiz");
+  await settled();
+  assert.deepEqual(await ask_chat(world, { prompt: "quiz", text: "x" }), refused("Firefox does not offer that prompt"));
+  // A prompt the user edited loses its id, so it cannot be reached.
+  gen_ai.prompts = [{ label: "edited" }];
+  assert.deepEqual(await ask_chat(world, { prompt: "explain", text: "x" }), refused("Firefox does not offer that prompt"));
+  assert.deepEqual(await ask_chat(world), refused("Firefox does not offer that prompt"), "a refusal kept the hold");
+});
+
+test("ai_chat.ask takes only a listed prompt and plain text of at most 8192 characters with line breaks", async () => {
+  const { world, asked } = chat_world();
+  const wrong = (field: string) => refused(`ai_chat.ask ${field} has the wrong shape`);
+  for (const prompt of ["", "custom", 1, "constructor"]) assert.deepEqual(await ask_chat(world, { prompt, text: "x" }), wrong("prompt"), String(prompt));
+  for (const text of ["", 1, "a\u0000b", "a\tb", "a‮b", "😀".repeat(8193), "x".repeat(8193)]) assert.deepEqual(await ask_chat(world, { prompt: "explain", text }), wrong("text"), JSON.stringify(text).slice(0, 20));
+  assert.equal(asked.length, 0);
+  assert.deepEqual(await ask_chat(world, { prompt: "explain", text: "😀\n".repeat(4096) }), OK);
+});

@@ -68,6 +68,12 @@ test("a yank into a register, a WORD move by line, and an arrow key or Escape bo
   assert.ok(pairs(tables.visual_line).includes("y=yank"));
 });
 
+test("ga, which asks the chatbot, gets no row, so it does nothing where the module runs visual mode itself", () => {
+  const tables = caret_rows_of(compiled(), real_check)!;
+  for (const rows of [tables.visual!, tables.visual_line!]) assert.ok(!rows.some((row) => row.keys.join("") === "ga"), JSON.stringify(rows.filter((row) => row.keys[0] === "g")));
+  assert.ok(tables.visual!.some((row) => row.keys.join("") === "gg"), "the other g keys stay");
+});
+
 test("a remapped mode.set leaf gets a switch row, and a switch to another mode gets none", () => {
   const tables = caret_rows_of(compiled({ caret: { x: { id: "mode.set", args: { mode: "visual" } }, z: { id: "mode.set", args: { mode: "normal" } } } }), real_check)!;
   const caret = pairs(tables.caret);

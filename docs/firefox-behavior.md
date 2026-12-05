@@ -825,6 +825,8 @@ A real attach (key piece `test/key/p59_addon_tab_pages.mjs`):
 - A password input that moves into a same-origin frame's document is no instance of that frame's `HTMLInputElement` in the page code's sandbox. `hasBeenTypePassword` is there for a frame script, and stays true once the input is shown as text.
 - `browser.finder` is one `FinderParent` for the tab's life, and it reads the tab's browsing context at each call (read from its source, 161). A find that starts late searches the page shown then.
 
+The chatbot's ask (read from the 161.0 chrome source, `GenAI.sys.mjs`, not measured on a live install): `handleAskChat(prompt, context)` takes a prompt from `getContextualPrompts` and a context with `contentType: "selection"`, the text, the window and an `entry`. With no `browser.ml.chat.provider` it opens the sidebar and awaits the onboarding page, which settles only when the user picks a provider. A provider that supports auto submit gets the prompt at once. For the others the prompt goes in the provider's address.
+
 A sidebar panel (key piece `test/key/p59_addon_panel.mjs`, Firefox 161.0. The facts marked "once" were measured once and are not tests):
 - `browser#webext-panels-browser` has `webextension-view-type="sidebar"`, and its `browsingContext.topChromeWindow` is the browser window. The tab tracker gives it -1.
 - The panel's `browserId` is new for each show, each change to another add-on and each `setPanel` (once). A reload of its page and a tab switch keep it (once). `BrowsingContext.getCurrentTopByBrowserId` finds its element.

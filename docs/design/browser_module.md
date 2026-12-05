@@ -84,6 +84,14 @@ The module runs the command first, then prevents and stops the key in the parent
 - On the launcher buttons and the panel's header no row of the table runs. A plain character key starts the pane group or falls through, and `<A-o>` starts its sequence. Enter, Space, Escape, the arrows and other chords stay Firefox's, a text field keeps its letters, and so does the open list of the header's panel switcher, which picks an item by its letters.
 - The auto-repeat of a held prefix starts no new walk, so a held `e` that moved the focus with `ee` does not bounce it.
 
+## Ask the chatbot
+
+- `ga` in visual mode sends the selected text to the chatbot that Firefox has set. The extension sends the kind `ai_chat.ask` with a prompt id (summarize, explain, quiz or proofread) and the text, at most 8192 characters, only to a module whose hello says `chat_ask` (level 8, part `panes`). An older module gets no request and the command says "Needs a newer browser module". The text is data: the module passes it to Firefox as the selection of a prompt and never reads it as code or an address.
+- The module looks the prompt id up in the list that `GenAI.getContextualPrompts` gives and calls `GenAI.handleAskChat` with that entry, so Firefox words the prompt, applies its own rules for which prompts a provider offers and cuts the text to what the provider takes. A prompt the user edited has no id and is not reachable.
+- With no provider chosen (`browser.ml.chat.provider` empty) Firefox waits for its onboarding page, so the module refuses first with "Choose a chatbot in Firefox first". The module answers once the call has started and never awaits it. It drops a second ask while the first one starts, until that call settles or 3 seconds pass.
+- The extension refuses a private tab and the module refuses a private window. A module without the chatbot code answers "Not supported in this Firefox version".
+- The text leaves the device through Firefox, not through DesertFox. See [privacy.md](../privacy.md).
+
 ## Normal once in the sidebar
 
 `<A-o>` runs one normal-mode key sequence with the focus in the sidebar's panels or the vertical tab strip, as it does in a page field (see [keys.md](keys.md)). The sidebar has no DesertFox page code, so the module reads the sequence.

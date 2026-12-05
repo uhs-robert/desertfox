@@ -51,6 +51,7 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   "pane.equalize": [/Needs the browser module/],
   "pane.focus_side": [/Needs the browser module/],
   "pane.move": [/Needs the browser module/],
+  "ai_chat.ask": [/Needs the browser module/],
   "sidebar_panel.toggle": [/Needs the browser module/],
   "sidebar_panel.close": [/Needs the browser module/],
   "hint.browser": [/Needs the browser module/],

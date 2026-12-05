@@ -48,6 +48,7 @@ const VISUAL_KEYS: ModeBindings = {
   y: { id: "visual.act", args: { action: "yank" } },
   o: { id: "visual.act", args: { action: "swap" } },
   s: { id: "visual.act", args: { action: "search" } },
+  ga: { id: "visual.act", args: { action: "ask" }, label: "Ask the chatbot" },
   aw: { id: "visual.object", args: { object: "word" } },
   iw: { id: "visual.object", args: { object: "word", scope: "inner" } },
   as: { id: "visual.object", args: { object: "sentence" } },

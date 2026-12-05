@@ -53,7 +53,7 @@ export const MESSAGE_MIN_GAP_MS = 50;
 // `optional_int` is a whole number or absent, so a kind row can grow an arg an older sender leaves out. `optional_text` is text or absent, for the same reason.
 // `firefox_page` is a name from MODULE_FIREFOX_PAGES. `optional_open_where` is absent, "tab" or "here".
 // `module_notice` is an id from MODULE_NOTICES. `notice_count` is absent or a whole number from 0 to MAX_NOTICE_COUNT. `notice_counts` is absent or a list of at most MAX_NOTICE_COUNTS such numbers.
-type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "sidebar_panel" | "addon_id" | "direction" | "focus_direction" | "resize_axis" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction" | "zoom_step" | "zoom_times";
+type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "sidebar_panel" | "addon_id" | "chat_prompt" | "chat_text" | "direction" | "focus_direction" | "resize_axis" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction" | "zoom_step" | "zoom_times";
 
 // The page keys of `desertfox-page-keys.js`: the values of the direction and position args, as the registry's params list them.
 export const FIELD_DIRECTIONS = ["next", "prev"] as const;
@@ -74,6 +74,12 @@ export const SIDEBAR_PANELS = ["bookmarks", "history", "synced_tabs", "open_tabs
 export const MAX_ADDON_ID_CHARS = 128;
 export const ADDON_ID_PATTERN = "^(\\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\}|[A-Za-z0-9._-]*@[A-Za-z0-9._-]+)$";
 export const is_addon_id = (value: unknown): value is string => typeof value === "string" && value.length <= MAX_ADDON_ID_CHARS && new RegExp(ADDON_ID_PATTERN).test(value);
+// The prompts of Firefox's own chatbot menu that a request may name. The module looks each up in Firefox's list, so a prompt the user edited is not reachable.
+export const CHAT_PROMPTS = ["summarize", "explain", "quiz", "proofread"] as const;
+// The most selected characters one ask carries. The extension refuses a longer selection, and the module checks again.
+export const MAX_CHAT_TEXT_CHARS = 8192;
+// Plain text with line breaks as "\n" and no other control or format character.
+export const is_chat_text = (value: unknown): value is string => typeof value === "string" && value.length > 0 && [...value].length <= MAX_CHAT_TEXT_CHARS && !/[\p{Cc}\p{Cf}]/u.test(value.replaceAll("\n", ""));
 export const MAX_RESIZE_STEPS = 20;
 // What `pane.resize_focused` changes. Width is the border at the pane's side, and the height of a bottom dock that has none.
 export const PANE_RESIZE_AXES = ["width", "height"] as const;
@@ -634,6 +640,8 @@ function arg_problem(kind: ArgKind, value: unknown): string | undefined {
   if (kind === "region") return PANE_REGIONS.some((region) => region === value) ? undefined : `must be one of ${PANE_REGIONS.join(", ")}`;
   if (kind === "sidebar_panel") return SIDEBAR_PANELS.some((panel) => panel === value) ? undefined : `must be one of ${SIDEBAR_PANELS.join(", ")}`;
   if (kind === "addon_id") return is_addon_id(value) ? undefined : "must be an add-on id";
+  if (kind === "chat_prompt") return CHAT_PROMPTS.some((prompt) => prompt === value) ? undefined : `must be one of ${CHAT_PROMPTS.join(", ")}`;
+  if (kind === "chat_text") return is_chat_text(value) ? undefined : "must be plain text of at most 8192 characters";
   if (kind === "direction") return PANE_DIRECTIONS.some((direction) => direction === value) ? undefined : `must be one of ${PANE_DIRECTIONS.join(", ")}`;
   if (kind === "focus_direction") return PANE_FOCUS_DIRECTIONS.some((direction) => direction === value) ? undefined : `must be one of ${PANE_FOCUS_DIRECTIONS.join(", ")}`;
   if (kind === "resize_axis") return PANE_RESIZE_AXES.some((axis) => axis === value) ? undefined : `must be one of ${PANE_RESIZE_AXES.join(", ")}`;
@@ -1230,6 +1238,8 @@ const PANE_CALL_BYTES = 256;
 const ADDON_PANEL_CALL_BYTES = 512;
 // The `sidebar_panel.list` reply: at most MAX_ADDON_PANELS rows of an id and a title cut to MAX_ADDON_PANEL_TITLE_CHARS, as JSON text inside a reply.
 const ADDON_PANEL_LIST_BYTES = 16384;
+// MAX_CHAT_TEXT_CHARS characters at up to 4 bytes each, with the escapes of line breaks and the envelope.
+const CHAT_ASK_BYTES = MAX_CHAT_TEXT_CHARS * 4 + MESSAGE_ENVELOPE_BYTES + 512;
 const RUN_BYTES = 512;
 // Six candidate rows of two key tokens each, with the envelope. The extension checks the `rows` text against this less MESSAGE_ENVELOPE_BYTES before it sends, so a long remap stops the replay with a reason, not a size error.
 const MODE_REPLAY_BYTES = 1024;
@@ -1338,6 +1348,8 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   "sidebar_panel.toggle_addon": { args: { addon: "addon_id" }, reply: true, max_bytes: ADDON_PANEL_CALL_BYTES },
   // The add-ons that have a sidebar panel in the focused window, as JSON text `[{id, title}]`. Foreign text: `parse_addon_panels` bounds it. Sent only to a module whose hello says `addon_panels`.
   "sidebar_panel.list": { args: {}, reply: true, max_bytes: ADDON_PANEL_LIST_BYTES },
+  // Sent only to a module whose hello says `chat_ask`. The module hands `text` to Firefox's chatbot as the selection of the prompt `prompt` names, in the focused window, and answers once the call has started. Firefox sends the text to the provider the user chose. The text is data: the module never reads it as code or an address.
+  "ai_chat.ask": { args: { prompt: "chat_prompt", text: "chat_text" }, reply: true, max_bytes: CHAT_ASK_BYTES },
   // A key asks for a value and the tab has no command line: the module opens the address bar of the active window with `df ` and `text` typed in. The text is the printed command, which the user reads and edits there. The module only puts it in the field.
   // `tab_id` names the tab that asked. The module refuses when that tab is no longer the selected tab of the focused window, so the text never lands in a window the user switched to. An older extension leaves it out.
   "address_bar.open": { args: { text: "text", tab_id: "optional_int" }, reply: true, max_bytes: ADDRESS_BAR_BYTES },

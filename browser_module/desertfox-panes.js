@@ -374,6 +374,49 @@
       return show_or_close(win, sidebar, id);
     }
 
+    // Firefox 161 moved the chatbot code from resource:///modules to moz-src. An export that is gone gives a refusal, as for every Firefox internal here.
+    const GENAI_URLS = ["moz-src:///browser/components/genai/GenAI.sys.mjs", "resource:///modules/GenAI.sys.mjs"];
+    const NO_CHAT_PROVIDER = "Choose a chatbot in Firefox first";
+    const CHAT_ASK_BUSY = "The chatbot is still starting";
+    // `handleAskChat` has no cancel and settles only when the chatbot page has loaded, so a second press waits for that or for this long.
+    const CHAT_ASK_HOLD_MS = 3000;
+    let chat_ask_starting = false;
+
+    // Hands the selected text to Firefox's chatbot with one of its own prompts. Firefox builds the final prompt and sends it to the provider the user chose. The request answers once the call has started and never awaits it: with no provider Firefox waits for onboarding, which can take forever, so that case is refused first.
+    async function ask_chat({ prompt, text }) {
+      if (chat_ask_starting) return refuse(CHAT_ASK_BUSY);
+      chat_ask_starting = true;
+      let held = false;
+      try {
+        const { win, problem } = focused_window();
+        if (problem) return refuse(problem);
+        if (export_of("resource://gre/modules/PrivateBrowsingUtils.sys.mjs", "PrivateBrowsingUtils").isWindowPrivate(win)) return refuse("Asking the chatbot is off in private windows");
+        const gen_ai = GENAI_URLS.map((url) => export_of(url, "GenAI")).find((each) => has_function(each, "getContextualPrompts") && has_function(each, "handleAskChat"));
+        if (!gen_ai || !has_function(win, "setTimeout")) return refuse(NOT_SUPPORTED);
+        if (Services.prefs.getStringPref("browser.ml.chat.provider", "") === "") return refuse(NO_CHAT_PROVIDER);
+        const context = { contentType: "selection", selection: text, window: win, entry: "shortcuts" };
+        const offered = await gen_ai.getContextualPrompts(context);
+        const chosen = Array.isArray(offered) ? offered.find((each) => each?.id === prompt) : undefined;
+        if (!chosen) return refuse("Firefox does not offer that prompt");
+        let timer;
+        const release = () => {
+          win.clearTimeout?.(timer);
+          chat_ask_starting = false;
+        };
+        held = true;
+        timer = win.setTimeout(release, CHAT_ASK_HOLD_MS);
+        try {
+          Promise.resolve(gen_ai.handleAskChat(chosen, context)).then(release, release);
+        } catch (_) {
+          release();
+          return refuse("Firefox could not ask the chatbot");
+        }
+        return done();
+      } finally {
+        if (!held) chat_ask_starting = false;
+      }
+    }
+
     // `close_unfocused`: an add-on panel is toggled from the command line, which holds the focus, so a shown one closes whatever has the focus.
     function show_or_close(win, sidebar, id, close_unfocused = false) {
       const on_its_way = request_on_its_way(win);
@@ -1028,6 +1071,7 @@
     core.register_kind("sidebar_panel.close", close_panel);
     core.register_kind("sidebar_panel.toggle_addon", toggle_addon_panel);
     core.register_kind("sidebar_panel.list", list_addon_panels);
+    core.register_kind("ai_chat.ask", ask_chat);
     if (has_function(core, "on_shut_down")) core.on_shut_down(drop_requests);
     core.register_kind("pane.focus_region", focus_region);
     if (has_function(core, "define_window_op")) core.define_window_op("pane.focus_toward", window_key_toward);

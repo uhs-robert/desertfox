@@ -241,6 +241,7 @@ export function build_help_model(commands: CommandMeta[], compiled: CompiledKeym
 
 // The plain heading for a command group, which the commands share by the first part of their id. A group with no entry shows its id part.
 const GROUP_TITLES: Record<string, string> = {
+  ai_chat: "Ask the chatbot",
   bookmark: "Bookmarks",
   browser: "Browser",
   browser_module: "Browser module",

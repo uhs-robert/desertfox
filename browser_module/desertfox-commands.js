@@ -81,6 +81,9 @@
   var MAX_ADDON_ID_CHARS = 128;
   var ADDON_ID_PATTERN = "^(\\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\}|[A-Za-z0-9._-]*@[A-Za-z0-9._-]+)$";
   var is_addon_id = (value) => typeof value === "string" && value.length <= MAX_ADDON_ID_CHARS && new RegExp(ADDON_ID_PATTERN).test(value);
+  var CHAT_PROMPTS = ["summarize", "explain", "quiz", "proofread"];
+  var MAX_CHAT_TEXT_CHARS = 8192;
+  var is_chat_text = (value) => typeof value === "string" && value.length > 0 && [...value].length <= MAX_CHAT_TEXT_CHARS && !/[\p{Cc}\p{Cf}]/u.test(value.replaceAll("\n", ""));
   var MAX_RESIZE_STEPS = 20;
   var PANE_RESIZE_AXES = ["width", "height"];
   var PANE_DIRECTIONS = ["left", "right", "down"];
@@ -187,6 +190,8 @@
     if (kind === "region") return PANE_REGIONS.some((region) => region === value) ? void 0 : `must be one of ${PANE_REGIONS.join(", ")}`;
     if (kind === "sidebar_panel") return SIDEBAR_PANELS.some((panel) => panel === value) ? void 0 : `must be one of ${SIDEBAR_PANELS.join(", ")}`;
     if (kind === "addon_id") return is_addon_id(value) ? void 0 : "must be an add-on id";
+    if (kind === "chat_prompt") return CHAT_PROMPTS.some((prompt) => prompt === value) ? void 0 : `must be one of ${CHAT_PROMPTS.join(", ")}`;
+    if (kind === "chat_text") return is_chat_text(value) ? void 0 : "must be plain text of at most 8192 characters";
     if (kind === "direction") return PANE_DIRECTIONS.some((direction) => direction === value) ? void 0 : `must be one of ${PANE_DIRECTIONS.join(", ")}`;
     if (kind === "focus_direction") return PANE_FOCUS_DIRECTIONS.some((direction) => direction === value) ? void 0 : `must be one of ${PANE_FOCUS_DIRECTIONS.join(", ")}`;
     if (kind === "resize_axis") return PANE_RESIZE_AXES.some((axis) => axis === value) ? void 0 : `must be one of ${PANE_RESIZE_AXES.join(", ")}`;
@@ -281,6 +286,8 @@
     return { ok: true, value: { ...rest, ...paths.line_keys && { line_keys: paths.line_keys }, ...paths.hint_keys && { hint_keys: paths.hint_keys }, ...paths.find_keys && { find_keys: paths.find_keys }, ...register_keys === true && { register_keys }, ...records_keys === true && { records_keys }, ...records_private_keys === true && { records_private_keys } } };
   }
   var MAX_KIND_BYTES = 64 * 1024;
+  var MESSAGE_ENVELOPE_BYTES = 512;
+  var CHAT_ASK_BYTES = MAX_CHAT_TEXT_CHARS * 4 + MESSAGE_ENVELOPE_BYTES + 512;
   function json_bytes(value) {
     try {
       const text = JSON.stringify(value);

@@ -58,6 +58,7 @@ The rules for a definition and the notes per module are in "Commands files for t
 - `tab_visual.ts`, `tab_act.ts`: `tab.visual` moves the tab range of the focused strip, `tab.act` acts on the selected tabs, one action per range key.
 - `tab_group.ts`: the `tabgroup.*` commands on the tab's native tab group, over `TabGroupDeps`.
 - `sidebar_panel.ts`: `sidebar_panel.toggle` and `sidebar_panel.close`, the calls that open, focus and close a panel of Firefox's sidebar, or of an add-on by its id.
+- `ai_chat.ts`, `chat_prompt_param.ts`: `ai_chat.ask`, which cleans the selected text and sends it to the browser module for Firefox's chatbot, and the `prompt` param that it and `visual.act` share.
 - `tab_split.ts`: `tab.split_other`, `tab.split_swap` and the `pane.*` calls to the browser module.
 - `text.ts`: `text.insert`, `register.paste` and `text.edit_external`. The code sits in the `text` and `editor` bundles.
 - `url.ts`: `url.parent`, `url.root` and `url.increment`.

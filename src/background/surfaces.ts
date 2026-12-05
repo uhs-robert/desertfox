@@ -91,8 +91,8 @@ export const SURFACE_ROUTES = {
 
 export const surface_route_of = (type: unknown): SurfaceRoute => (typeof type === "string" && Object.hasOwn(SURFACE_ROUTES, type) ? SURFACE_ROUTES[type as keyof typeof SURFACE_ROUTES] : "refuse");
 
-// The background commands that a key of a surface never runs on the tab: they record or replay, act on the tab's page where the key means the surface, or start a mode of the tab that nothing in a surface ends. Any other one runs there, so a new command needs a row here or in test/support/surface_commands.ts.
-export const SURFACE_NEVER_COMMANDS: readonly string[] = ["macro.record", "macro.stop", "macro.play", "command.repeat", "media.act", "page.screenshot", "hint.browser", "frame.exit", "mode.insert", "tab.visual"];
+// The background commands that a key of a surface never runs on the tab: they record or replay, act on the tab's page where the key means the surface, or start a mode of the tab that nothing in a surface ends. `ai_chat.ask` sends text to a chatbot, which no key of a panel does. Any other one runs there, so a new command needs a row here or in test/support/surface_commands.ts.
+export const SURFACE_NEVER_COMMANDS: readonly string[] = ["ai_chat.ask", "macro.record", "macro.stop", "macro.play", "command.repeat", "media.act", "page.screenshot", "hint.browser", "frame.exit", "mode.insert", "tab.visual"];
 
 // The commands that a key of a surface runs as another one. `mode.insert` puts the whole tab in insert mode, so the panel takes the mode alone. The tab's page is not focused, so it cannot write the clipboard, and `copy.page` copies the tab's address in the background. The other split pane gets the focus through the module, which then does not give it back to the panel as after a tab command.
 export const command_in_surface = ({ id, args }: BoundInvocation): BoundInvocation | undefined => {
