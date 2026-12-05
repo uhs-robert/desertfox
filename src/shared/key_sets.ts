@@ -38,15 +38,32 @@ export const is_own_key = (own: OwnKeys, { id, args = {}, prompt }: Pick<BoundIn
 const every_step = ({ steps, otherwise }: TreeLeaf, passes: (step: LeafStep) => boolean): boolean => steps.every(passes) && (!otherwise || every_step(otherwise, passes));
 const is_own_leaf = (own: OwnKeys, leaf: TreeLeaf): boolean => every_step(leaf, ({ invocation }) => is_own_key(own, invocation));
 
-// The tree with the place's own keys alone, for a list. Undefined when none is left.
-export function only_own_keys(own: OwnKeys, node: TreeBranch): TreeBranch | undefined {
+// The tree cut to the leaves that `keep` accepts. Undefined when none is left.
+export function only_leaves(keep: (leaf: TreeLeaf) => boolean, node: TreeBranch): TreeBranch | undefined {
   const children: Record<string, TreeNode> = {};
   for (const [token, child] of Object.entries(node.children)) {
-    const kept = child.kind === "branch" ? only_own_keys(own, child) : is_own_leaf(own, child) ? child : undefined;
+    const kept = child.kind === "branch" ? only_leaves(keep, child) : keep(child) ? child : undefined;
     if (kept) children[token] = kept;
   }
   return Object.keys(children).length === 0 ? undefined : { ...node, children };
 }
+
+// The tree with the place's own keys alone, for a list. Undefined when none is left.
+export const only_own_keys = (own: OwnKeys, node: TreeBranch): TreeBranch | undefined => only_leaves((leaf) => is_own_leaf(own, leaf), node);
+
+// Two cuts of one tree as one. Where a path is a leaf in both, `first` wins.
+export function joined_branches(first: TreeBranch, second: TreeBranch): TreeBranch {
+  const children: Record<string, TreeNode> = { ...second.children };
+  for (const [token, child] of Object.entries(first.children)) {
+    const other = children[token];
+    children[token] = child.kind === "branch" && other?.kind === "branch" ? joined_branches(child, other) : child;
+  }
+  return { ...second, ...first, children };
+}
+
+// The keys that open or close a sidebar panel and run from a panel of another add-on, on the tab its window shows. Picked by command and by `place_of`'s answer, so a rebound key shows and `EE`, which asks for a value in the line, does not.
+export const runs_on_tab_from_panel = (leaf: TreeLeaf, runs_on_tab: (invocations: readonly BoundInvocation[]) => boolean): boolean =>
+  every_step(leaf, ({ invocation }) => invocation.id.startsWith("sidebar_panel.")) && runs_on_tab(leaf.steps.map(({ invocation }) => invocation));
 
 // `copy.url` runs in a page but means the tab's address, which the background can read.
 const may_leave = ({ runs_in, invocation }: LeafStep): boolean => runs_in === "background" || invocation.id === "copy.url";

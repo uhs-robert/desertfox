@@ -316,7 +316,7 @@ export async function run_cases(context) {
     await tab_toast("made-up tab title");
   });
 
-  await panel_case("which-key lists the panel's own keys alone over the page, the panel draws no list and no badge, and a group of other keys shows no list", async () => {
+  await panel_case("which-key lists the panel's own keys and the sidebar keys over the page, the panel draws no list and no badge, and a group of other keys shows no list", async () => {
     await start("ap_whichkey");
     const rows = () => in_panel(`(win) => [...win.document.documentElement.children].map((child) => child.getAttribute("data-desertfox-whichkey")).find(Boolean) ?? ""`);
     await press_keys(",", "?");
@@ -347,6 +347,16 @@ export async function run_cases(context) {
     expect((await rows()) === "", "the panel drew the g list");
     await press_keys("g");
     await poll_until("the list to close after gg", async () => (await chrome_list()) === "", { timeout_ms: 3000 });
+    // `E` lists the six sidebar keys, which run in the panel on the tab. `EE` prompts, so it runs nowhere and stays off, and so do the other keys of the tab.
+    await press_keys("E");
+    await poll_until("the list of E over the page", async () => /Bookmarks/.test(await chrome_list()), { timeout_ms: 5000 });
+    const sidebar_list = await chrome_list();
+    for (const label of ["Bookmarks", "History", "Synced tabs", "Open tabs", "AI chat", "Close the panel"]) expect(sidebar_list.includes(label), `E lacks ${label}: ${sidebar_list}`);
+    for (const label of ["Add-on panel", "Close tab", "Reload"]) expect(!sidebar_list.includes(label), `E lists ${label}: ${sidebar_list}`);
+    await press_keys("-k", "Escape");
+    await poll_until("the list of E to close", async () => (await chrome_list()) === "", { timeout_ms: 3000 });
+    await sleep(NO_EFFECT_MS);
+    expect(await panel_focused(), "the Escape that closed the E list left the panel");
   });
 
   await panel_case("the status bar shows the panel's mode and keys while the panel has the focus, the tab's once the page has it, and the panel's again on its return", async () => {

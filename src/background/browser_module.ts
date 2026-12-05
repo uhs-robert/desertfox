@@ -5,10 +5,11 @@
 import { resolve_mode_parents } from "../shared/keys/mode_parents.ts";
 import { ANY_KEY, COMPILED_KEYMAP_STORAGE_KEY, current_keymap, LIVE_KEY } from "../shared/prefix_tree.ts";
 import type { CompiledKeymap, TreeBranch, TreeLeaf, TreeNode } from "../shared/prefix_tree.ts";
-import type { CommandMeta, Mode } from "../shared/command.ts";
+import type { CommandDef, CommandMeta, Mode } from "../shared/command.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import { panel_after_prefix, workspace_slots_of } from "./list_keys.ts";
-import { ADDON_PANEL_KEYS, ADDON_POPUP_KEYS, only_own_keys } from "../shared/key_sets.ts";
+import { ADDON_PANEL_KEYS, ADDON_POPUP_KEYS, joined_branches, only_leaves, only_own_keys, runs_on_tab_from_panel } from "../shared/key_sets.ts";
+import { place_of } from "./surfaces.ts";
 import type { OwnKeys } from "../shared/key_sets.ts";
 import type { WhichKeyPanel } from "../shared/messages/content.ts";
 import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
@@ -527,8 +528,10 @@ export function rows_within_limit<Row extends { more?: boolean }>(rows: readonly
   return kept.slice(0, limit);
 }
 
+const EMPTY_BRANCH: TreeBranch = { kind: "branch", children: {} };
+
 // The which-key table for the module (`WhichKeyTable`): one panel per branch path of the scope tree, from the rows the page's panel shows, and with `mode_rows` the panel sets of `modes`. `limits` is how much of it the module reads. Over the panel limit the deepest panels are left out first. Over the byte limit the mode lists past the names every module reads go first, then the deepest panels, then the other mode lists. Undefined when which-key is off or the table still fails.
-export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree, find_command: (id: string) => CommandMeta | undefined, hint_links = false, hint_filters = false, hint_states = false, hint_texts = false, mode_rows?: ModeTableRows, hint_frames = false, hint_visuals = false, hint_media = false, hint_inspect = false, max_panels = LEGACY_MAX_WHICH_KEY_PANELS, hint_grab = false, hint_media_mode = false, hint_grab_move = false, hint_items = false, media_which_key = false, limits: WhichKeyLimits = module_which_key_limits(undefined)): WhichKeyTable | undefined {
+export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree, find_command: (id: string) => (CommandMeta & Partial<Pick<CommandDef, "runs_in" | "user_code">>) | undefined, hint_links = false, hint_filters = false, hint_states = false, hint_texts = false, mode_rows?: ModeTableRows, hint_frames = false, hint_visuals = false, hint_media = false, hint_inspect = false, max_panels = LEGACY_MAX_WHICH_KEY_PANELS, hint_grab = false, hint_media_mode = false, hint_grab_move = false, hint_items = false, media_which_key = false, limits: WhichKeyLimits = module_which_key_limits(undefined)): WhichKeyTable | undefined {
   const normal = current_keymap(keymap)?.modes.normal;
   const delay_ms = Math.min(Math.round(keymap?.which_key_delay_ms ?? 0), MAX_WHICH_KEY_DELAY_MS);
   if (!normal || !(delay_ms >= 0)) return undefined;
@@ -571,8 +574,8 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
     // The sidebar lists its own rows, then the normal keys it also runs (;c and the page hint keys). Its own row wins on a shared path. The rest of the normal keys do not run there. A key that does nothing (`sidebar.inert`) is no key to show.
     sidebar: branch_of_rows([...(mode_rows?.sidebar_keys ?? []).filter(({ id }) => id !== "sidebar.inert").map(({ keys, id }) => ({ keys, tree: modes_tree?.["sidebar"], sent_as: id })), ...(mode_rows?.chrome_hint_keys ?? []).map((keys) => ({ keys, tree: normal })), ...(mode_rows?.page_hint_keys ?? []).map((keys) => ({ keys, tree: normal }))], [modes_tree?.["sidebar"], normal]),
     range: branch_of_rows((mode_rows?.tab_range_keys ?? []).map(({ keys }) => ({ keys, tree: modes_tree?.["tab_visual"] })), [modes_tree?.["tab_visual"], normal]),
-    // The sidebar panel of another add-on lists the keys of its own set, as `list_keys` once did in the panel.
-    surface: (mode_rows?.surface_keys && only_own_keys(mode_rows.surface_keys, normal)) ?? { kind: "branch", children: {} },
+    // The sidebar panel of another add-on lists the keys of its own set, as `list_keys` once did in the panel, and the sidebar keys that run there on the tab (`Eb`, `Ex`). The rest of the tab's keys run there too and stay off the list.
+    surface: (mode_rows?.surface_keys && joined_branches(only_own_keys(mode_rows.surface_keys, normal) ?? EMPTY_BRANCH, only_leaves((leaf) => runs_on_tab_from_panel(leaf, (invocations) => place_of(invocations, find_command, "sidebar") === "tab"), normal) ?? EMPTY_BRANCH)) ?? EMPTY_BRANCH,
     // The toolbar popup lists its own set, which is smaller than the panel's. A module below level 4 never attaches a popup, so it ignores this source.
     addon_popup: (mode_rows?.addon_popup_keys && only_own_keys(mode_rows.addon_popup_keys, normal)) ?? { kind: "branch", children: {} },
   };
@@ -709,7 +712,7 @@ export type BrowserModuleDeps = {
   // The commands a locked page runs (`locked_page_command_ids`). With them the state carries the scope tree, so the module takes key sequences and counts too.
   locked_commands?: ReadonlySet<string>;
   // The registry's lookup, for the labels of the which-key table. Without it the state has no table.
-  find_command?: (id: string) => CommandMeta | undefined;
+  find_command?: (id: string) => (CommandMeta & Partial<Pick<CommandDef, "runs_in" | "user_code">>) | undefined;
   // The status bar's inputs. Without them the bar counts as off.
   // The bar settings, or undefined while `browser_bar` is off.
   read_bar_config?: () => Promise<BarConfig | undefined>;
