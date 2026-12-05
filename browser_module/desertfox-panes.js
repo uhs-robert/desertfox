@@ -418,7 +418,7 @@
         if (rows.length >= MAX_ADDON_PANELS) break;
         if (entry.visible === false || entry.extensionId.length > MAX_ADDON_ID_CHARS) continue;
         const title = typeof entry.title === "string" ? entry.title : "";
-        rows.push({ id: entry.extensionId, title: [...title.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim()].slice(0, MAX_ADDON_PANEL_TITLE_CHARS).join("") });
+        rows.push({ id: entry.extensionId, title: [...title.replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, " ").replace(/\s+/g, " ").trim()].slice(0, MAX_ADDON_PANEL_TITLE_CHARS).join("") });
       }
       return { ok: true, value: JSON.stringify(rows) };
     }

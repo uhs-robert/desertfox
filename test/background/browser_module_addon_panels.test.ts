@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NEEDS_NEWER_MODULE, read_addon_panels } from "../../src/background/browser_module_addon_panels.ts";
+import { read_addon_panels } from "../../src/background/browser_module_addon_panels.ts";
+import { NEEDS_NEWER_MODULE } from "../../src/background/browser_module_call.ts";
 import type { AddonPanelDeps } from "../../src/background/browser_module_addon_panels.ts";
 import type { CallResult } from "../../src/background/browser_module_call.ts";
 import { hello_of } from "../support/module_hello.ts";

@@ -1,5 +1,4 @@
-import { browser_module_call, module_is_matched, NEEDS_MODULE, read_module_hello } from "../background/browser_module_call.ts";
-import { NEEDS_NEWER_MODULE } from "../background/browser_module_addon_panels.ts";
+import { browser_module_call, module_is_matched, NEEDS_MODULE, NEEDS_NEWER_MODULE, read_module_hello } from "../background/browser_module_call.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import type { ModuleArgs } from "../shared/browser_module_protocol.ts";
 import { ADDON_ID_PATTERN, has_hello_feature, MAX_ADDON_ID_CHARS, SIDEBAR_PANELS } from "../shared/browser_module_protocol.ts";

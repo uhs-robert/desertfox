@@ -1171,7 +1171,18 @@ test("a key of the sidebar table without the add-on's own extensionId stays unre
   world.sidebar.sidebars.set("other@example", { extensionId: "someone@else" });
   world.sidebar.sidebars.set("inherited@example", Object.create({ extensionId: "inherited@example" }));
   world.sidebar.sidebars.set("hidden@example", { extensionId: "hidden@example", visible: false });
-  for (const addon of ["viewcustomize@sidebar", "other@example", "inherited@example", "hidden@example", "missing@example"]) assert.deepEqual(await toggle_addon(world, addon), refused(NO_ADDON_PANEL), addon);
+  // The module may read the table by the keys it scanned, never by the request's text.
+  const looked_up: unknown[] = [];
+  class RecordingMap<K, V> extends Map<K, V> {
+    override get(key: K) {
+      looked_up.push(key);
+      return super.get(key);
+    }
+  }
+  world.sidebar.sidebars = new RecordingMap(world.sidebar.sidebars);
+  const requests = ["viewcustomize@sidebar", "other@example", "inherited@example", "hidden@example", "missing@example"];
+  for (const addon of requests) assert.deepEqual(await toggle_addon(world, addon), refused(NO_ADDON_PANEL), addon);
+  assert.deepEqual(looked_up.filter((key) => requests.includes(key as string)), [], "the request text reached sidebars.get");
   assert.deepEqual(world.calls, []);
   assert.equal(world.sidebar.isOpen, false);
 });
