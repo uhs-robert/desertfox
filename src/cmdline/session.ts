@@ -212,7 +212,7 @@ export function create_session(deps: SessionDeps) {
   const submit = (where?: unknown): Effect => {
     if (picking) return choose_value();
     if (refused_text === text) {
-      message = NOT_PICKABLE;
+      message = refused_message;
       return { kind: "render" };
     }
     if (deps.search) return text === "" ? { kind: "close" } : { kind: "find_commit" };
@@ -244,8 +244,11 @@ export function create_session(deps: SessionDeps) {
   };
 
   const NOT_PICKABLE = "shown in another window";
+  // A muted row with a tag or a lead stands for something another window shows. Any other muted row is a note whose own text says why, so it gets no message.
+  const not_pickable_message = (): string => (rows().some((row) => row.muted && (row.tag !== undefined || row.lead !== undefined)) ? NOT_PICKABLE : "");
+  let refused_message = NOT_PICKABLE;
   const refuse_muted = () => {
-    message = NOT_PICKABLE;
+    refused_message = message = not_pickable_message();
     refused_text = text;
   };
 
@@ -662,7 +665,7 @@ export function create_session(deps: SessionDeps) {
     pick: (index: number) => {
       if (!completion?.rows[index] || !list_shown) return;
       if (completion.rows[index].muted) {
-        message = NOT_PICKABLE;
+        message = not_pickable_message();
         return;
       }
       // A container row stays selected, so Enter reads its store id and not its name, which can repeat.

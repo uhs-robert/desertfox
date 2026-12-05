@@ -1231,3 +1231,18 @@ test("sidebar_panel.toggle_addon closes a shown add-on panel whatever holds the 
   assert.deepEqual(await toggle(world, "history"), OK);
   assert.equal(world.sidebar.isOpen, true, "a built-in panel closed without the focus");
 });
+
+test("a second add-on toggle while its panel loads ends with the panel closed", async () => {
+  const world = pane_world();
+  world.sidebar.sidebars.set("addon_panel", { extensionId: BITWARDEN });
+  const lands = slow_toggle(world);
+  await start_ask(world, "sidebar_panel.toggle_addon", { addon: BITWARDEN });
+  lands[0]!.show();
+  await start_ask(world, "sidebar_panel.toggle_addon", { addon: BITWARDEN });
+  lands[0]!();
+  await settled();
+  // The request ends on a close, which is a second toggle of Firefox.
+  lands[1]?.();
+  await settled();
+  assert.equal(world.sidebar.isOpen, false, "the second press left the panel open");
+});

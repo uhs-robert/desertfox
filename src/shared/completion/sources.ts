@@ -276,10 +276,11 @@ function window_rows(windows: readonly WindowItem[], usage: string, in_flag: boo
 }
 
 // The name is the whole subject, so the handler matches it as typed. Newest first is the order the background sends, and an empty word keeps it.
+// An inserted id that starts with `@` or `-` goes in quotes, since bare it reads as a context source or a flag. Mozilla allows both forms.
 function name_rows(sessions: readonly SessionItem[], usage: string): Row[] {
   return sessions.map((session) => ({
     name: session.name,
-    insert: `${quote_word(session.insert ?? session.name)} `,
+    insert: `${session.insert !== undefined && /^[@-]/.test(session.insert) ? `"${session.insert}"` : quote_word(session.insert ?? session.name)} `,
     description: session.description,
     args: session.args ?? "",
     also_named: [],
