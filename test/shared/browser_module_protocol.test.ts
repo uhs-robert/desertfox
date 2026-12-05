@@ -942,13 +942,15 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   const hello = checked_hello({ level: 1 });
   assert.equal(hello.off, undefined);
   const said = every_feature.filter((feature) => has_hello_feature(hello, feature));
-  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels"));
+  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "devtools_tree_focus"));
   assert.equal(has_hello_feature(checked_hello({ level: 2 }), "strip_range_rows"), false, "level 3 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 4 }), "which_key_ui_style"), false, "level 5 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 5 }), "strip_drop"), false, "level 6 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 6 }), "strip_drop"), true);
   assert.equal(has_hello_feature(checked_hello({ level: 6 }), "addon_panels"), false, "level 7 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 7 }), "addon_panels"), true);
+  assert.equal(has_hello_feature(checked_hello({ level: 7 }), "devtools_tree_focus"), false, "level 8 is its minimum");
+  assert.equal(has_hello_feature(checked_hello({ level: 8 }), "devtools_tree_focus"), true);
   assert.deepEqual(every_feature.filter((feature) => !has_hello_feature(checked_hello({ level: MODULE_LEVEL }), feature)), []);
 });
 
