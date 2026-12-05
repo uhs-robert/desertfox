@@ -53,7 +53,7 @@ export const MESSAGE_MIN_GAP_MS = 50;
 // `optional_int` is a whole number or absent, so a kind row can grow an arg an older sender leaves out. `optional_text` is text or absent, for the same reason.
 // `firefox_page` is a name from MODULE_FIREFOX_PAGES. `optional_open_where` is absent, "tab" or "here".
 // `module_notice` is an id from MODULE_NOTICES. `notice_count` is absent or a whole number from 0 to MAX_NOTICE_COUNT. `notice_counts` is absent or a list of at most MAX_NOTICE_COUNTS such numbers.
-type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "sidebar_panel" | "addon_id" | "direction" | "focus_direction" | "resize_axis" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction" | "zoom_step" | "zoom_times";
+type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "sidebar_panel" | "addon_id" | "chat_prompt" | "chat_text" | "direction" | "focus_direction" | "resize_axis" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction" | "zoom_step" | "zoom_times";
 
 // The page keys of `desertfox-page-keys.js`: the values of the direction and position args, as the registry's params list them.
 export const FIELD_DIRECTIONS = ["next", "prev"] as const;
@@ -74,6 +74,29 @@ export const SIDEBAR_PANELS = ["bookmarks", "history", "synced_tabs", "open_tabs
 export const MAX_ADDON_ID_CHARS = 128;
 export const ADDON_ID_PATTERN = "^(\\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\}|[A-Za-z0-9._-]*@[A-Za-z0-9._-]+)$";
 export const is_addon_id = (value: unknown): value is string => typeof value === "string" && value.length <= MAX_ADDON_ID_CHARS && new RegExp(ADDON_ID_PATTERN).test(value);
+// The prompts of Firefox's own chatbot menu that a request may name. The module looks each up in Firefox's list, so a prompt the user edited is not reachable.
+export const CHAT_PROMPTS = ["summarize", "explain", "quiz", "proofread"] as const;
+// The prompt a key takes when it names none.
+export const DEFAULT_CHAT_PROMPT = "explain";
+// The most selected characters one ask carries. The extension refuses a longer selection, and the module checks again.
+export const MAX_CHAT_TEXT_CHARS = 8192;
+// What the module says when it refuses an ask from its own visual mode, in the order of CHAT_REFUSALS in browser_module/desertfox-panes.js, which test/browser_module/core.test.ts keeps equal. The last one stands for any other refusal.
+export const CHAT_REFUSAL_TEXTS: readonly string[] = [
+  "The chatbot is still starting",
+  "The chatbot is off in Firefox",
+  "Choose a chatbot in Firefox first",
+  "Not supported in this Firefox version",
+  "Asking the chatbot is off in private windows",
+  "Asking the chatbot is off in a Smart Window",
+  "Firefox does not offer that prompt",
+  "Firefox took too long to list its prompts",
+  "The window or the chatbot changed while the prompt loaded",
+  "Firefox could not ask the chatbot",
+  "Select some text first",
+  "The chatbot could not be asked here",
+];
+// Plain text with line breaks as "\n" and no other control or format character.
+export const is_chat_text = (value: unknown): value is string => typeof value === "string" && value.length > 0 && [...value].length <= MAX_CHAT_TEXT_CHARS && !/[\p{Cc}\p{Cf}]/u.test(value.replaceAll("\n", ""));
 export const MAX_RESIZE_STEPS = 20;
 // What `pane.resize_focused` changes. Width is the border at the pane's side, and the height of a bottom dock that has none.
 export const PANE_RESIZE_AXES = ["width", "height"] as const;
@@ -111,7 +134,7 @@ export const MODE_REPLAY_NOT_HERE = "No mode of the module replays the step";
 // The notices the module may ask the extension to show (`notice.show`), each a toast kind and a template of the one count `n`. The extension builds the text, so no page text, address or title crosses. A template gives undefined for a count it cannot show, and the extension then shows nothing.
 // A web page's yank shows the copied text. The module's shows only the count, so the copied text never leaves chrome.
 // The ids alone, so a bundle that checks a message's shape (the locked page shim) carries no notice text. MODULE_NOTICES gives each its text.
-export const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused", "pane_none_left", "pane_none_right", "pane_none_up", "pane_none_down", "pane_stayed", "page_no_next", "page_no_previous"] as const;
+export const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused", "pane_none_left", "pane_none_right", "pane_none_up", "pane_none_down", "pane_stayed", "page_no_next", "page_no_previous", "chat_too_long", "chat_refused"] as const;
 export type ModuleNoticeId = (typeof MODULE_NOTICE_IDS)[number];
 const is_notice_id = (value: unknown): value is ModuleNoticeId => (MODULE_NOTICE_IDS as readonly unknown[]).includes(value);
 // The info line of the media mode. `n` is the position in whole seconds, and `more` is [length in whole seconds or 0 for a live stream, speed in hundredths, volume in percent, flags (1 muted, 2 loop, 4 paused), players]. Only the first player's numbers cross, and the line says the count of players as the web page's line does.
@@ -181,6 +204,9 @@ export const MODULE_NOTICES = {
   pane_none_up: { kind: "warning", text: () => "Nothing to focus above" },
   pane_none_down: { kind: "warning", text: () => "Nothing to focus below" },
   pane_stayed: { kind: "warning", text: () => "The focus did not move" },
+  // The ask of `ga` in the module's own visual mode. `n` is the selection's length in code points, or the place in CHAT_REFUSAL_TEXTS of the module's refusal.
+  chat_too_long: { kind: "warning", text: (n: number | undefined) => (n === undefined ? undefined : `The selection is too long (${n} of ${MAX_CHAT_TEXT_CHARS} characters)`) },
+  chat_refused: { kind: "warning", text: (n: number | undefined) => (n === undefined ? undefined : (CHAT_REFUSAL_TEXTS[n] ?? CHAT_REFUSAL_TEXTS.at(-1))) },
 } as const satisfies Record<ModuleNoticeId, { kind: ToastKind; text: (n: number | undefined, more?: readonly number[]) => string | undefined }>;
 // The media notices that say an act did not happen. A macro replay of a media key stops at one, as the web page's refusal stops it. The module answers it as `notice_refusal(id)`, and the extension shows its text (`refusal_text_of`).
 // A list literal, not a filter of MODULE_NOTICES, so a bundle that reads neither (the locked page shim) drops both. test/shared/browser_module_protocol.test.ts keeps it equal to the media warnings.
@@ -399,12 +425,12 @@ export const TAB_RANGE_KEY_KINDS = ["move", "act", "end"] as const;
 export type TabRangeKeyKind = (typeof TAB_RANGE_KEY_KINDS)[number];
 export type TabRangeKeyRow = { keys: string[]; kind: TabRangeKeyKind };
 // The keys of caret and visual mode on a parent-process about: page, from the keymap's `caret`, `visual` and `visual_line` modes, one table per mode. Each op is a move or act the module runs itself: the `char`, `line`, `word`, `big_word` (W B), `word_end` (e ge) and `big_word_end` (E gE) moves go back or forward, `line_start` and `line_end` are 0 and $, `line_first` is ^, `text_start` and `text_end` are gg and G, the `find_char` and `find_till` ops are f F t T, which take the key typed after the row's keys as the character, `find_repeat` and `find_repeat_back` are ; and , (the module keeps the last find), `swap` (o) and `yank` (y) run in a visual mode only, as do the text objects `object_word` (aw), `object_word_inner` (iw), `object_sentence` (as) and `object_sentence_inner` (is), and `to_caret`, `to_visual` and `to_visual_line` are the `mode.set` switches (v and V). Rows of one or two key tokens, as in the sidebar table. Counts stay with the module: a digit from 1 to 9, and a 0 after one, is always a count.
-export const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner", "which_key"] as const;
+export const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner", "which_key", "ask_summarize", "ask_explain", "ask_quiz", "ask_proofread"] as const;
 export type CaretKeyOp = (typeof CARET_KEY_OPS)[number];
 // The ops whose row waits for the key typed after it as the character to find (f t F T).
 export const FIND_CHAR_OPS: readonly CaretKeyOp[] = ["find_char_forward", "find_char_back", "find_till_forward", "find_till_back"];
 // The ops the module refuses in caret mode, which has no selection.
-export const VISUAL_ONLY_OPS: readonly CaretKeyOp[] = ["swap", "yank", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner"];
+export const VISUAL_ONLY_OPS: readonly CaretKeyOp[] = ["swap", "yank", "ask_summarize", "ask_explain", "ask_quiz", "ask_proofread", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner"];
 export const CARET_KEY_MODES = ["caret", "visual", "visual_line"] as const;
 export type CaretKeyMode = (typeof CARET_KEY_MODES)[number];
 export type CaretKeyRow = { keys: string[]; op: CaretKeyOp };
@@ -634,6 +660,8 @@ function arg_problem(kind: ArgKind, value: unknown): string | undefined {
   if (kind === "region") return PANE_REGIONS.some((region) => region === value) ? undefined : `must be one of ${PANE_REGIONS.join(", ")}`;
   if (kind === "sidebar_panel") return SIDEBAR_PANELS.some((panel) => panel === value) ? undefined : `must be one of ${SIDEBAR_PANELS.join(", ")}`;
   if (kind === "addon_id") return is_addon_id(value) ? undefined : "must be an add-on id";
+  if (kind === "chat_prompt") return CHAT_PROMPTS.some((prompt) => prompt === value) ? undefined : `must be one of ${CHAT_PROMPTS.join(", ")}`;
+  if (kind === "chat_text") return is_chat_text(value) ? undefined : "must be plain text of at most 8192 characters";
   if (kind === "direction") return PANE_DIRECTIONS.some((direction) => direction === value) ? undefined : `must be one of ${PANE_DIRECTIONS.join(", ")}`;
   if (kind === "focus_direction") return PANE_FOCUS_DIRECTIONS.some((direction) => direction === value) ? undefined : `must be one of ${PANE_FOCUS_DIRECTIONS.join(", ")}`;
   if (kind === "resize_axis") return PANE_RESIZE_AXES.some((axis) => axis === value) ? undefined : `must be one of ${PANE_RESIZE_AXES.join(", ")}`;
@@ -1230,6 +1258,8 @@ const PANE_CALL_BYTES = 256;
 const ADDON_PANEL_CALL_BYTES = 512;
 // The `sidebar_panel.list` reply: at most MAX_ADDON_PANELS rows of an id and a title cut to MAX_ADDON_PANEL_TITLE_CHARS, as JSON text inside a reply.
 const ADDON_PANEL_LIST_BYTES = 16384;
+// MAX_CHAT_TEXT_CHARS characters at up to 4 bytes each, with the escapes of line breaks and the envelope.
+const CHAT_ASK_BYTES = MAX_CHAT_TEXT_CHARS * 4 + MESSAGE_ENVELOPE_BYTES + 512;
 const RUN_BYTES = 512;
 // Six candidate rows of two key tokens each, with the envelope. The extension checks the `rows` text against this less MESSAGE_ENVELOPE_BYTES before it sends, so a long remap stops the replay with a reason, not a size error.
 const MODE_REPLAY_BYTES = 1024;
@@ -1338,6 +1368,9 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   "sidebar_panel.toggle_addon": { args: { addon: "addon_id" }, reply: true, max_bytes: ADDON_PANEL_CALL_BYTES },
   // The add-ons that have a sidebar panel in the focused window, as JSON text `[{id, title}]`. Foreign text: `parse_addon_panels` bounds it. Sent only to a module whose hello says `addon_panels`.
   "sidebar_panel.list": { args: {}, reply: true, max_bytes: ADDON_PANEL_LIST_BYTES },
+  // Sent only to a module whose hello says `chat_ask`. The module hands `text` to Firefox's chatbot as the selection of the prompt `prompt` names, in the focused window, and answers once the call has started. Firefox sends the text to the provider the user chose. The text is data: the module never reads it as code or an address.
+  // `tab_id` names the tab that asked. The module refuses when that tab is no longer the selected tab of the focused window, as for `address_bar.open`.
+  "ai_chat.ask": { args: { prompt: "chat_prompt", text: "chat_text", tab_id: "optional_int" }, reply: true, max_bytes: CHAT_ASK_BYTES },
   // A key asks for a value and the tab has no command line: the module opens the address bar of the active window with `df ` and `text` typed in. The text is the printed command, which the user reads and edits there. The module only puts it in the field.
   // `tab_id` names the tab that asked. The module refuses when that tab is no longer the selected tab of the focused window, so the text never lands in a window the user switched to. An older extension leaves it out.
   "address_bar.open": { args: { text: "text", tab_id: "optional_int" }, reply: true, max_bytes: ADDRESS_BAR_BYTES },

@@ -549,7 +549,8 @@
         ["object_sentence_inner", { object: "sentence", scope: "inner" }]
       ]);
       const MAX_OBJECT_LINE_CHARS = 2e4;
-      const VISUAL_ONLY_OPS = /* @__PURE__ */ new Set(["swap", "yank", ...TEXT_OBJECTS.keys()]);
+      const ASK_PROMPTS = /* @__PURE__ */ new Map([["ask_summarize", "summarize"], ["ask_explain", "explain"], ["ask_quiz", "quiz"], ["ask_proofread", "proofread"]]);
+      const VISUAL_ONLY_OPS = /* @__PURE__ */ new Set(["swap", "yank", ...ASK_PROMPTS.keys(), ...TEXT_OBJECTS.keys()]);
       const MAX_COUNT = 99;
       const SCROLLS = /^(auto|scroll)$/;
       const SHOW_TEXT = 4;
@@ -769,6 +770,28 @@
         report(record, "caret");
         notify_copied(record, text.length);
       }
+      const MAX_CHAT_CHARS = 8192;
+      const cleaned_chat_text = (text) => text.replace(/\r\n?|[\u2028\u2029]/g, "\n").replace(/\t/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, (each) => each === "\n" ? each : "").trim();
+      function ask_chat(record, prompt) {
+        const selection = record.doc.defaultView.getSelection();
+        const selected = selection.toString();
+        const text = cleaned_chat_text(selected);
+        collapse_to_caret(record, selection, text_window_once(record));
+        record.mode = "caret";
+        report(record, "caret");
+        const refuse = (notice, n) => {
+          const tab_id = tab_id_of(record.tab);
+          if (tab_id !== void 0) core2.send("notice.show", { tab_id, notice, n });
+        };
+        if (text === "") return refuse("chat_refused", CHAT_NO_TEXT);
+        const chars = [...selected].length;
+        if (chars > MAX_CHAT_CHARS) return refuse("chat_too_long", chars);
+        const ask = core2.chat_ask();
+        if (ask === void 0) return refuse("chat_refused", CHAT_UNAVAILABLE);
+        ask(prompt, text).then((answer) => answer.ok || refuse("chat_refused", answer.code), () => refuse("chat_refused", CHAT_UNAVAILABLE));
+      }
+      const CHAT_NO_TEXT = 10;
+      const CHAT_UNAVAILABLE = 11;
       const NOTICE_MIN_GAP_MS = 250;
       const last_notice_at = /* @__PURE__ */ new WeakMap();
       function notify_copied(record, count) {
@@ -882,7 +905,7 @@
       const KEYS_PAST_READING_MODES = /^<(?:S-)?(?:Tab|F\d+|PageUp|PageDown|Home|End|Escape|ArrowLeft|ArrowRight|ArrowUp|ArrowDown)>$/;
       const is_chord = (token) => /^<[ACM][ACMS]*-/.test(token);
       const cancels_in_reading_mode = (token) => typeof token === "string" && !is_chord(token) && !KEYS_PAST_READING_MODES.test(token);
-      const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner", "which_key"];
+      const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner", "which_key", "ask_summarize", "ask_explain", "ask_quiz", "ask_proofread"];
       const CARET_KEY_MODES = ["caret", "visual", "visual_line"];
       const MAX_CARET_KEY_ROWS = 64;
       const MAX_KEY_TOKENS = 2;
@@ -973,6 +996,7 @@
         if (FIND_CHAR_OPS.has(op) || FIND_REPEATS.has(op)) run_find(record, op, count, char);
         else if (op === "swap") swap_ends(record);
         else if (op === "yank") yank(record);
+        else if (ASK_PROMPTS.has(op)) ask_chat(record, ASK_PROMPTS.get(op));
         else if (TEXT_OBJECTS.has(op)) run_object(record, op, count);
         else if (MODE_SWITCHES.has(op)) switch_mode(record, MODE_SWITCHES.get(op));
         else move(record, op, count);

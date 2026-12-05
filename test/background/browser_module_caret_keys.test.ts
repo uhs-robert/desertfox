@@ -30,18 +30,19 @@ const LIST_ROW = "<A-?>=which_key";
 const OBJECT_DEFAULTS = ["a s=object_sentence", "a w=object_word", "i s=object_sentence_inner", "i w=object_word_inner"];
 
 test("the default keymap gives each caret mode its moves, and the visual modes o, y and the text objects", () => {
-  const tables = caret_rows_of(compiled(), real_check)!;
+  // 64 rows, the limit of a module whose hello says caret_keys: the visual modes hold more than 32 with ga.
+  const tables = caret_rows_of(compiled(), real_check, 64)!;
   assert.deepEqual(pairs(tables.caret), [...[...CARET_DEFAULTS, ...FIND_DEFAULTS, "V=to_visual_line", "v=to_visual"].sort(), LIST_ROW]);
-  assert.deepEqual(pairs(tables.visual), [...CARET_DEFAULTS.slice(0, -1), ...FIND_DEFAULTS, ...OBJECT_DEFAULTS, "V=to_visual_line", "o=swap", "w=word_forward", "y=yank"].sort().concat(LIST_ROW));
-  assert.deepEqual(pairs(tables.visual_line), [...CARET_DEFAULTS.slice(0, -1), ...FIND_DEFAULTS, ...OBJECT_DEFAULTS, "V=to_caret", "o=swap", "v=to_visual", "w=word_forward", "y=yank"].sort().concat(LIST_ROW));
-  assert.deepEqual([tables.caret!.length, tables.visual!.length, tables.visual_line!.length], [26, 31, 32]);
+  assert.deepEqual(pairs(tables.visual), [...CARET_DEFAULTS.slice(0, -1), ...FIND_DEFAULTS, ...OBJECT_DEFAULTS, "g a=ask_explain", "V=to_visual_line", "o=swap", "w=word_forward", "y=yank"].sort().concat(LIST_ROW));
+  assert.deepEqual(pairs(tables.visual_line), [...CARET_DEFAULTS.slice(0, -1), ...FIND_DEFAULTS, ...OBJECT_DEFAULTS, "g a=ask_explain", "V=to_caret", "o=swap", "v=to_visual", "w=word_forward", "y=yank"].sort().concat(LIST_ROW));
+  assert.deepEqual([tables.caret!.length, tables.visual!.length, tables.visual_line!.length], [26, 32, 33]);
   // The arrows stay Firefox's own moves, the page finds have no op, and the live repeat under f is no row.
   for (const rows of Object.values(tables)) assert.ok(!rows.some((row) => /Arrow|live|^[nN/?*#sp]$/.test(row.keys.join(" "))), pairs(rows).join(","));
   assert.deepEqual(caret_keys_of(tables), tables);
 });
 
 test("a remap follows: an unbound j takes no row and the key bound in its place moves by line", () => {
-  const tables = caret_rows_of(compiled({ caret: { j: "", n: { id: "caret.move", args: { unit: "line" } }, gs: { id: "caret.move", args: { unit: "start" } }, _: { id: "caret.move", args: { unit: "line_first" } } } }), real_check)!;
+  const tables = caret_rows_of(compiled({ caret: { j: "", n: { id: "caret.move", args: { unit: "line" } }, gs: { id: "caret.move", args: { unit: "start" } }, _: { id: "caret.move", args: { unit: "line_first" } } } }), real_check, 64)!;
   const caret = pairs(tables.caret);
   assert.ok(caret.includes("n=line_down") && caret.includes("g s=text_start") && caret.includes("g g=text_start") && caret.includes("_=line_first"), caret.join(","));
   assert.ok(!caret.some((row) => row.startsWith("j=")), caret.join(","));
@@ -49,7 +50,7 @@ test("a remap follows: an unbound j takes no row and the key bound in its place 
 });
 
 test("a find is the row of its key with the character left to the module, whatever key holds it, and a find with a second step gets none", () => {
-  const caret = pairs(caret_rows_of(compiled({ caret: { x: { id: "caret.find", args: { till: true, direction: "back" } }, X: { id: "caret.move", args: { unit: "find_repeat", direction: "back" } }, f: [{ id: "caret.find" }, { id: "caret.move", args: { unit: "char" } }] } }), real_check)!.caret);
+  const caret = pairs(caret_rows_of(compiled({ caret: { x: { id: "caret.find", args: { till: true, direction: "back" } }, X: { id: "caret.move", args: { unit: "find_repeat", direction: "back" } }, f: [{ id: "caret.find" }, { id: "caret.move", args: { unit: "char" } }] } }), real_check, 64)!.caret);
   assert.ok(caret.includes("x=find_till_back") && caret.includes("X=find_repeat_back") && caret.includes("t=find_till_forward"), caret.join(","));
   assert.ok(!caret.some((row) => row.startsWith("f")), caret.join(","));
 });
@@ -57,26 +58,34 @@ test("a find is the row of its key with the character left to the module, whatev
 test("each word and word end move gets its op in both directions and sizes, whatever key holds it", () => {
   const word_keys = { x: { unit: "word", big: true }, X: { unit: "word", direction: "back", big: true }, z: { unit: "word_end" }, Z: { unit: "word_end", direction: "back" }, q: { unit: "word_end", big: true }, Q: { unit: "word_end", direction: "back", big: true } };
   const remapped = Object.fromEntries(Object.entries(word_keys).map(([key, args]) => [key, { id: "caret.move", args }]));
-  const caret = pairs(caret_rows_of(compiled({ caret: remapped }), real_check)!.caret);
+  const caret = pairs(caret_rows_of(compiled({ caret: remapped }), real_check, 64)!.caret);
   for (const row of ["x=big_word_forward", "X=big_word_back", "z=word_end_forward", "Z=word_end_back", "q=big_word_end_forward", "Q=big_word_end_back"]) assert.ok(caret.includes(row), `${row} in ${caret.join(",")}`);
 });
 
 test("a yank into a register, a WORD move by line, and an arrow key or Escape bound to a move get no row", () => {
-  const tables = caret_rows_of(compiled({ visual: { y: { id: "visual.act", args: { action: "yank", register: "a" } }, x: { id: "caret.move", args: { unit: "line", big: true } }, "<S-ArrowDown>": { id: "caret.move", args: { unit: "line" } }, "<Escape>": { id: "caret.move", args: { unit: "line" } } } }), real_check)!;
+  const tables = caret_rows_of(compiled({ visual: { y: { id: "visual.act", args: { action: "yank", register: "a" } }, x: { id: "caret.move", args: { unit: "line", big: true } }, "<S-ArrowDown>": { id: "caret.move", args: { unit: "line" } }, "<Escape>": { id: "caret.move", args: { unit: "line" } } } }), real_check, 64)!;
   const visual = pairs(tables.visual);
   assert.ok(!visual.some((row) => /^(y|x|<S-ArrowDown>|<Escape>)=/.test(row)), visual.join(","));
   assert.ok(pairs(tables.visual_line).includes("y=yank"));
 });
 
+test("ga is the ask row of both visual modes, named by its prompt, and caret mode has none", () => {
+  const tables = caret_rows_of(compiled({ visual: { gq: { id: "visual.act", args: { action: "ask", prompt: "quiz" } }, gs: { id: "visual.act", args: { action: "ask", prompt: "summarize" } }, gp: { id: "visual.act", args: { action: "ask", prompt: "proofread" } } } }), real_check, 64)!;
+  const ask = (rows: CaretKeyRow[] | undefined) => pairs(rows).filter((row) => row.includes("=ask_"));
+  assert.deepEqual(ask(tables.visual), ["g a=ask_explain", "g p=ask_proofread", "g q=ask_quiz", "g s=ask_summarize"]);
+  assert.deepEqual(ask(tables.visual_line), ["g a=ask_explain"]);
+  assert.deepEqual(ask(tables.caret), []);
+});
+
 test("a remapped mode.set leaf gets a switch row, and a switch to another mode gets none", () => {
-  const tables = caret_rows_of(compiled({ caret: { x: { id: "mode.set", args: { mode: "visual" } }, z: { id: "mode.set", args: { mode: "normal" } } } }), real_check)!;
+  const tables = caret_rows_of(compiled({ caret: { x: { id: "mode.set", args: { mode: "visual" } }, z: { id: "mode.set", args: { mode: "normal" } } } }), real_check, 64)!;
   const caret = pairs(tables.caret);
   assert.ok(caret.includes("x=to_visual"), caret.join(","));
   assert.ok(!caret.some((row) => row.startsWith("z=")), caret.join(","));
 });
 
 test("a table where one row begins another is refused, and the mode keeps the module's fixed table", () => {
-  const tables = caret_rows_of(compiled(), real_check)!;
+  const tables = caret_rows_of(compiled(), real_check, 64)!;
   const clash = { ...tables, caret: [...tables.caret!, { keys: ["g"], op: "text_end" as const }] };
   assert.deepEqual(caret_keys_of(clash), { visual: tables.visual, visual_line: tables.visual_line });
 });
@@ -84,7 +93,7 @@ test("a table where one row begins another is refused, and the mode keeps the mo
 test("no keymap gives no tables, and a mode whose keys are all unbound gives an empty one", () => {
   assert.equal(caret_rows_of(undefined, real_check), undefined);
   const unbound = Object.fromEntries(Object.keys(DEFAULT_KEYMAP.caret!).map((key) => [key, ""]));
-  const tables = caret_rows_of(compiled({ caret: unbound }), real_check)!;
+  const tables = caret_rows_of(compiled({ caret: unbound }), real_check, 64)!;
   assert.deepEqual(tables.caret, []);
   assert.ok(tables.visual!.length > 0);
 });
@@ -168,18 +177,18 @@ test("a module whose hello says caret_keys gets 64 rows per caret table, and los
 });
 
 test("the list key follows the user's own binding per mode, and an unbound one has no row", () => {
-  const tables = caret_rows_of(compiled({ caret: { "<A-?>": "", Q: { id: "help.whichkey" } }, visual: { "<A-?>": "" } }), real_check)!;
+  const tables = caret_rows_of(compiled({ caret: { "<A-?>": "", Q: { id: "help.whichkey" } }, visual: { "<A-?>": "" } }), real_check, 64)!;
   assert.deepEqual(pairs(tables.caret).filter((row) => row.endsWith("which_key")), ["Q=which_key"]);
   assert.deepEqual(pairs(tables.visual).filter((row) => row.endsWith("which_key")), []);
   assert.deepEqual(pairs(tables.visual_line).filter((row) => row.endsWith("which_key")), [LIST_ROW]);
 });
 
-test("a cut at 32 rows drops the list key and keeps every move that fit before it", (t) => {
+test("a cut at 33 rows drops the list key and keeps every move that fit before it", (t) => {
   t.mock.method(console, "warn", () => {});
   const row = { id: "caret.move", args: { unit: "line" } };
-  const listed = (extra: Record<string, unknown>) => pairs(caret_rows_of(compiled({ visual_line: extra }), real_check)!.visual_line);
-  assert.ok(listed({}).includes(LIST_ROW), "the default fits with its 31 other rows");
+  const listed = (extra: Record<string, unknown>) => pairs(caret_rows_of(compiled({ visual_line: extra }), real_check, 33)!.visual_line);
+  assert.ok(listed({}).includes(LIST_ROW), "the default fits with its 32 other rows");
   const full = listed({ zz: row });
-  assert.equal(full.length, 32);
+  assert.equal(full.length, 33);
   assert.ok(full.includes("z z=line_down") && !full.includes(LIST_ROW), full.join(","));
 });

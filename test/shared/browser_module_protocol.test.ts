@@ -27,6 +27,9 @@ import {
   DEVTOOLS_CMDLINE_KEY,
   DEVTOOLS_FLAGGED_KEYS,
   has_hello_feature,
+  CHAT_PROMPTS,
+  CHAT_REFUSAL_TEXTS,
+  MAX_CHAT_TEXT_CHARS,
   module_key_rows,
   module_which_key_limits,
   module_tab_range_rows,
@@ -256,7 +259,7 @@ const msg = (patch: Record<string, unknown>) => ({ v: V, id: "m1", kind: "ask", 
 
 test("each direction lists only its own kinds, so any other request is refused", () => {
   assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "devtools_cmdline.ask", "strip_find.ask", "strip_find.report", "tab_close.ask", "page_hints.want", "visual.report", "notice.show", "tab_range.start", "tab_range.key", "register.read", "page_position", "macro.step", "macro.mode_step", "macro.replay_stop", "workspaces.read"]);
-  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.resize_focused", "pane.focus_region", "pane.focus_direction", "pane.focus_toward", "pane.equalize", "pane.move", "sidebar_panel.toggle", "sidebar_panel.close", "sidebar_panel.toggle_addon", "sidebar_panel.list", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "chrome_hints.reload", "page_hints.collect", "page_hints.start_line", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools_hints.reload", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "page_box.read", "find.search", "find.again", "strip_find.search", "page_headings.read", "page_heading.go", "media.apply", "zoom.apply", "macro.replay_step", "macro.mode_replay_step"]);
+  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.resize_focused", "pane.focus_region", "pane.focus_direction", "pane.focus_toward", "pane.equalize", "pane.move", "sidebar_panel.toggle", "sidebar_panel.close", "sidebar_panel.toggle_addon", "sidebar_panel.list", "ai_chat.ask", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "chrome_hints.reload", "page_hints.collect", "page_hints.start_line", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools_hints.reload", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "page_box.read", "find.search", "find.again", "strip_find.search", "page_headings.read", "page_heading.go", "media.apply", "zoom.apply", "macro.replay_step", "macro.mode_replay_step"]);
   assert.ok(MODULE_TO_EXTENSION_KINDS["page_call"]!.reply && EXTENSION_TO_MODULE_KINDS["page_push"]!.reply, "both answer in the reply");
   assert.equal(MODULE_TO_EXTENSION_KINDS["page_gone"]!.reply, false, "chrome's word that a document went away is a push");
   // A page waits on its first calls while it starts, so they may be older than the default.
@@ -614,12 +617,17 @@ test("the root list's row, written as a literal, is the root list command", () =
 test("a notice is a small push of a listed id and a capped count, so no page text fits", () => {
   assert.deepEqual(MODULE_TO_EXTENSION_KINDS["notice.show"], { args: { tab_id: "int", notice: "module_notice", n: "notice_count", ns: "notice_counts" }, reply: false, max_bytes: 256 });
   const show = (args: unknown) => validate_message({ v: V, id: "n1", kind: "notice.show", args, sent_at: Date.now() }, MODULE_TO_EXTENSION_KINDS);
-  assert.deepEqual(MODULE_NOTICE_IDS.filter((id) => !id.startsWith("media_")), ["copied_chars", "grab_dropped", "grab_ignored", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused", "pane_none_left", "pane_none_right", "pane_none_up", "pane_none_down", "pane_stayed", "page_no_next", "page_no_previous"]);
+  assert.deepEqual(MODULE_NOTICE_IDS.filter((id) => !id.startsWith("media_")), ["copied_chars", "grab_dropped", "grab_ignored", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused", "pane_none_left", "pane_none_right", "pane_none_up", "pane_none_down", "pane_stayed", "page_no_next", "page_no_previous", "chat_too_long", "chat_refused"]);
   assert.deepEqual([MODULE_NOTICES.grab_dropped.text(), MODULE_NOTICES.grab_ignored.text()], ["Grab dropped", "This page ignores a synthetic drag"]);
   // The grab mode's notices are the web grab's words (src/content/grab/main.ts).
   assert.deepEqual([MODULE_NOTICES.grab_keys.text(), MODULE_NOTICES.grab_step.text(12), MODULE_NOTICES.grab_step.text(undefined), MODULE_NOTICES.grab_step_range.text()], ["Grab: h j k l move, [ ] step, Enter drops, Escape cancels", "Grab step 12 px", undefined, "A range input keeps its own step"]);
   // The words of a web page with no such link (src/content/next_page/main.ts).
   assert.deepEqual([MODULE_NOTICES.page_no_next.text(), MODULE_NOTICES.page_no_previous.text()], ["No next page link", "No previous page link"]);
+  // The ask of `ga` in the module's visual mode: the count of a too long selection, and the place of a refusal in CHAT_REFUSAL_TEXTS.
+  assert.equal(MODULE_NOTICES.chat_too_long.text(8193), "The selection is too long (8193 of 8192 characters)");
+  assert.equal(MODULE_NOTICES.chat_too_long.text(undefined), undefined);
+  assert.equal(MODULE_NOTICES.chat_refused.text(2), "Choose a chatbot in Firefox first");
+  assert.equal(MODULE_NOTICES.chat_refused.text(999), CHAT_REFUSAL_TEXTS.at(-1));
   for (const notice of MODULE_NOTICE_IDS) assert.ok(show({ tab_id: 3, notice, n: 1 }).ok, notice);
   assert.ok(show({ tab_id: 3, notice: "copied_chars" }).ok, "the count is optional");
   for (const n of [0, 1, MAX_NOTICE_COUNT]) assert.ok(show({ tab_id: 3, notice: "copied_chars", n }).ok, String(n));
@@ -942,13 +950,16 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   const hello = checked_hello({ level: 1 });
   assert.equal(hello.off, undefined);
   const said = every_feature.filter((feature) => has_hello_feature(hello, feature));
-  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels"));
+  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask"));
   assert.equal(has_hello_feature(checked_hello({ level: 2 }), "strip_range_rows"), false, "level 3 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 4 }), "which_key_ui_style"), false, "level 5 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 5 }), "strip_drop"), false, "level 6 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 6 }), "strip_drop"), true);
   assert.equal(has_hello_feature(checked_hello({ level: 6 }), "addon_panels"), false, "level 7 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 7 }), "addon_panels"), true);
+  const chat_ask_level = MODULE_FEATURES.panes.chat_ask;
+  assert.equal(has_hello_feature(checked_hello({ level: chat_ask_level - 1 }), "chat_ask"), false, "the level before its minimum");
+  assert.equal(has_hello_feature(checked_hello({ level: chat_ask_level }), "chat_ask"), true);
   assert.deepEqual(every_feature.filter((feature) => !has_hello_feature(checked_hello({ level: MODULE_LEVEL }), feature)), []);
 });
 
@@ -1163,4 +1174,16 @@ test("tab_range.start takes the focused tab id of a drop only as a whole number,
   assert.equal(start({ keys: "v" }).ok, true);
   for (const bad of ["12", 1.5, null, {}, [12], true]) assert.equal(start({ keys: "M", focus_tab_id: bad }).ok, false, JSON.stringify(bad));
   assert.deepEqual(start({ keys: "M", focus_tab_id: 12, later_arg: "x" }), { ok: true, value: { v: V, id: "m1", kind: "tab_range.start", args: { keys: "M", focus_tab_id: 12 } } });
+});
+
+test("ai_chat.ask takes a listed prompt and plain text of at most 8192 characters whose line breaks stay, and its size cap holds the longest such text", () => {
+  const ask = (args: Record<string, unknown>) => validate_message({ v: V, id: "m1", kind: "ai_chat.ask", args }, EXTENSION_TO_MODULE_KINDS).ok;
+  for (const prompt of CHAT_PROMPTS) assert.equal(ask({ prompt, text: "a\nb" }), true, prompt);
+  assert.equal(MAX_CHAT_TEXT_CHARS, 8192);
+  assert.equal(ask({ prompt: "explain", text: "x".repeat(MAX_CHAT_TEXT_CHARS) }), true);
+  for (const text of ["", "x".repeat(MAX_CHAT_TEXT_CHARS + 1), "a\tb", "a\rb", "a\u0000b", "a\u200bb", 7]) assert.equal(ask({ prompt: "explain", text }), false, JSON.stringify(text).slice(0, 12));
+  for (const prompt of ["", "custom", "Explain", undefined]) assert.equal(ask({ prompt, text: "x" }), false, String(prompt));
+  // Four-byte characters and a line break on every second character are the largest message the kind allows.
+  const widest = validate_message({ v: V, id: "m1", kind: "ai_chat.ask", args: { prompt: "summarize", text: "\u{1f600}".repeat(MAX_CHAT_TEXT_CHARS) } }, EXTENSION_TO_MODULE_KINDS);
+  assert.equal(widest.ok, true, "a text of four-byte characters went over the size cap");
 });

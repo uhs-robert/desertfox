@@ -204,6 +204,7 @@ const rules_input: CommandInput = {
   params: [
     { name: "count", type: "int", min: 1, default: 1 },
     { name: "pick", type: "string", pattern: "^\\d+$", optional: true },
+    { name: "short", type: "string", pattern: "^.{1,3}$", pattern_message: "Too long, at most 3 characters", optional: true },
     { name: "link", type: "string", format: "url", optional: true },
     { name: "page", type: "string", values: ["home", "help"], strict: true, optional: true },
     { name: "engine", type: "enum", values: { from: "search_engines" }, optional: true },
@@ -223,6 +224,11 @@ test("pattern refuses text that does not match, and an optional param may be emp
   for (const pick of ["", "  "]) assert.deepEqual(check_args(rules_command, { pick }).ok, true);
 });
 
+test("a pattern_message replaces the pattern in the refusal", () => {
+  assert.equal(error_of(check_args(rules_command, { short: "abcd" })), "Too long, at most 3 characters");
+  assert.deepEqual(check_args(rules_command, { short: "abc" }).ok, true);
+});
+
 test("the url format refuses text that is no address, and an optional param may be empty", () => {
   assert.match(error_of(check_args(rules_command, { link: "example.com" })), /link expects an address, got "example.com"/);
   for (const link of ["https://example.com/", "about:blank", ""]) assert.deepEqual(check_args(rules_command, { link }).ok, true);
@@ -234,7 +240,7 @@ test("strict refuses a string outside its values", () => {
 });
 
 test("an optional param reads as empty text when left out", () => {
-  assert.deepEqual(check_args(rules_command, {}), { ok: true, args: { count: 1, pick: "", link: "", page: "", engine: "" } });
+  assert.deepEqual(check_args(rules_command, {}), { ok: true, args: { count: 1, pick: "", short: "", link: "", page: "", engine: "" } });
 });
 
 test("value_of checks the value with the named setting's spec", () => {

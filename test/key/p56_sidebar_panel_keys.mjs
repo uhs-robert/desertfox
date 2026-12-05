@@ -1,4 +1,4 @@
-// The E keys of the sidebar's panels: each opens its panel with the focus on the list and closes it from inside, Ex closes any panel, ee lands on the list too, the AI chat's provider page and its start page run them, Ex right behind a panel key closes it, and the keys run on a locked page.
+// The E keys of the sidebar's panels: each opens its panel with the focus on the list and closes it from inside, Ex closes any panel, ee lands on the list too, the AI chat's provider page and its start page run them, Ex right behind a panel key closes it, and the keys run on a locked page. A last case: ga in visual mode asks the chatbot.
 import { NO_EFFECT_MS, module_steps } from "./browser_module_steps.mjs";
 import { evaluate_in_browsing_context } from "./rdp.mjs";
 
@@ -7,7 +7,7 @@ export const areas = ["keys", "tabs"];
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, open_page, settle_focus, sleep, on_teardown, rdp } = context;
+  const { run_case, setup, expect, poll_until, press_keys, open_page, settle_focus, sleep, on_teardown, rdp, in_active_tab, press_and_wait_for_move } = context;
   const steps = module_steps(context);
   const { chrome, module_status, session_value } = steps;
 
@@ -172,6 +172,35 @@ export async function run_cases(context) {
     await explain(poll_until("the start page to hold the focus again", on_start_page, { timeout_ms: 5000 }));
     await opens_on_list(["E", "h"], "viewHistorySidebar");
     await closes(["E", "x"]);
+  });
+
+  // Firefox adds the prompt to the provider's address only for providers it knows, so the case watches Firefox's own call. The chat's provider is a caret test page.
+  await run_case("ga in visual mode asks Firefox's chatbot with the selected text and the explain prompt, and ends visual mode", async () => {
+    // The module's status bar draws the mode and the page's own badge is gone.
+    const bar_mode_is = (pattern) => poll_until(`the bar to read ${pattern}`, async () => pattern.test(String(await chrome(`(async () => ${W}.document.getElementById("desertfox-statusbar")?.querySelector(".dfx-left")?.firstElementChild?.textContent ?? null)()`))), { timeout_ms: 5000 });
+    await open_page("caret", "caret_ask", { new_tab: true });
+    on_teardown(() => steps.close_selected_tab());
+    const url = await chrome(`(async () => ${W}.gBrowser.selectedBrowser.currentURI.spec)()`);
+    await chrome(`(async () => { Services.prefs.setBoolPref("browser.ml.chat.enabled", true); Services.prefs.setStringPref("browser.ml.chat.provider", ${JSON.stringify(url)}); })()`);
+    on_teardown(() => chrome(`(async () => { Services.prefs.clearUserPref("browser.ml.chat.provider"); Services.prefs.clearUserPref("browser.ml.chat.enabled"); })()`));
+    // Firefox opens the chat's panel by itself when a provider is set soon after the sidebar closed, and the panel takes the focus.
+    await sleep(2500);
+    await focus_test_page();
+    await press_and_wait_for_move("caret_ask", "gV", "the caret");
+    await press_and_wait_for_move("caret_ask", "w", "w to move the caret");
+    await press_keys("v");
+    await bar_mode_is(/visual/i);
+    await press_and_wait_for_move("caret_ask", "e", "e to extend the selection");
+    const selected = await in_active_tab(`getSelection().toString()`);
+    expect(selected.length > 1, `nothing was selected: ${JSON.stringify(selected)}`);
+    // The window keeps one record per call, and the original call still runs. Firefox's prompt prefix names the tab title and sends a missing one as a raw placeholder, so the record says whether any placeholder is left in the prompt Firefox builds.
+    const title = await chrome(`(async () => ${W}.gBrowser.selectedTab.label)()`);
+    expect(title !== "", "the test page has no title");
+    await chrome(`(async () => { const w = ${W}; const { GenAI } = ChromeUtils.importESModule("moz-src:///browser/components/genai/GenAI.sys.mjs"); const original = GenAI.handleAskChat; w.ask_calls = []; w.ask_unwrap = () => { GenAI.handleAskChat = original; delete w.ask_calls; delete w.ask_unwrap; }; GenAI.handleAskChat = async function (prompt, context) { await this.prepareChatPromptPrefix(); w.ask_calls.push({ id: prompt.id, selection: context.selection, entry: context.entry, tabTitle: context.tabTitle, placeholder_left: /%\\w+(?:\\|[^%]+)?%/.test(this.buildChatPrompt(prompt, context, w.document)) }); return original.call(this, prompt, context); }; })()`);
+    on_teardown(() => chrome(`(async () => ${W}.ask_unwrap?.())()`));
+    await press_keys("ga");
+    await explain(poll_until("Firefox to be asked with the selection", async () => JSON.stringify(await chrome(`(async () => ${W}.ask_calls)()`)) === JSON.stringify([{ id: "explain", selection: selected, entry: "shortcuts", tabTitle: title, placeholder_left: false }]), { timeout_ms: 8000 }));
+    await bar_mode_is(/caret/i);
   });
 
   await run_case("on a locked page Eh opens history on its list, and Eh from inside closes it", async () => {

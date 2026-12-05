@@ -1229,6 +1229,23 @@ export async function run_cases(context) {
     }
   });
 
+  await run_case("ga in visual mode on about:config asks Firefox's chatbot, which has no provider here, so the bar says so and the mode goes on in caret mode", async () => {
+    await open_tab("about:config");
+    await focus_page();
+    await show_config_rows();
+    await chrome(`(async () => { Services.prefs.setBoolPref("browser.ml.chat.enabled", true); Services.prefs.clearUserPref("browser.ml.chat.provider"); })()`);
+    on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("browser.ml.chat.enabled"))()`));
+    await press_keys("V");
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+    await press_keys("$");
+    await selection_settles("$ grows the selection to the line end", (now) => now.text.length > 1);
+    await press_keys("ga");
+    await poll_until("the refusal in the bar", async () => (await bar_message()) === "Choose a chatbot in Firefox first", { timeout_ms: 3000 });
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 5000 });
+    await end_mode();
+    await close_selected_tab();
+  });
+
   await run_case("y in visual mode on about:config in a private window copies the selection to the clipboard", async () => {
     const EXTENSION_ID = "desertfox@uhs-robert";
     // The grant is the add-on manager's own switch. The restore is registered first, so a failure after the grant still puts it back.

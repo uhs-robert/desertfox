@@ -213,7 +213,9 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
     ]);
     // An object cuts the caret's whole line into words or sentences, so a longer line takes no object and one key cannot stall chrome code.
     const MAX_OBJECT_LINE_CHARS = 20_000;
-    const VISUAL_ONLY_OPS = new Set(["swap", "yank", ...TEXT_OBJECTS.keys()]);
+    // The ask of `ga`: the op names the prompt of Firefox's chatbot menu.
+    const ASK_PROMPTS = new Map([["ask_summarize", "summarize"], ["ask_explain", "explain"], ["ask_quiz", "quiz"], ["ask_proofread", "proofread"]]);
+    const VISUAL_ONLY_OPS = new Set(["swap", "yank", ...ASK_PROMPTS.keys(), ...TEXT_OBJECTS.keys()]);
     const MAX_COUNT = 99;
     const SCROLLS = /^(auto|scroll)$/;
     const SHOW_TEXT = 4;
@@ -482,6 +484,35 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       notify_copied(record, text.length);
     }
 
+    // The most selected characters one ask takes, MAX_CHAT_TEXT_CHARS of src/shared/browser_module_protocol.ts. The pane feature's ask does not check the length, so this is the only cap on this path. It counts the selection before cleaning, as the extension does.
+    const MAX_CHAT_CHARS = 8192;
+    // The text as the extension cleans it before an ask (cleaned_chat_text in src/commands/ai_chat.ts): line breaks stay, tabs become spaces, other control and format characters go.
+    const cleaned_chat_text = (text) => text.replace(/\r\n?|[\u2028\u2029]/g, "\n").replace(/\t/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, (each) => (each === "\n" ? each : "")).trim();
+
+    // `ga`: the selection goes to the pane feature's ask, the one `ai_chat.ask` runs, so every refusal is the same. Visual mode ends first, as after a copy and as `ga` ends it on a web page, whatever the answer. A refusal shows as a notice with the number of its words.
+    function ask_chat(record, prompt) {
+      const selection = record.doc.defaultView.getSelection();
+      const selected = selection.toString();
+      const text = cleaned_chat_text(selected);
+      collapse_to_caret(record, selection, text_window_once(record));
+      record.mode = "caret";
+      report(record, "caret");
+      const refuse = (notice, n) => {
+        const tab_id = tab_id_of(record.tab);
+        if (tab_id !== undefined) core.send("notice.show", { tab_id, notice, n });
+      };
+      if (text === "") return refuse("chat_refused", CHAT_NO_TEXT);
+      // The extension's schema counts the selection as it stands, so this does too.
+      const chars = [...selected].length;
+      if (chars > MAX_CHAT_CHARS) return refuse("chat_too_long", chars);
+      const ask = core.chat_ask();
+      if (ask === undefined) return refuse("chat_refused", CHAT_UNAVAILABLE);
+      ask(prompt, text).then((answer) => answer.ok || refuse("chat_refused", answer.code), () => refuse("chat_refused", CHAT_UNAVAILABLE));
+    }
+    // Places in CHAT_REFUSAL_TEXTS of src/shared/browser_module_protocol.ts.
+    const CHAT_NO_TEXT = 10;
+    const CHAT_UNAVAILABLE = 11;
+
     // The extension builds the toast from the id and the count, so the copied text stays here. A held y sends at most one per tab per NOTICE_MIN_GAP_MS.
     const NOTICE_MIN_GAP_MS = 250;
     const last_notice_at = new WeakMap();
@@ -628,7 +659,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
     // ---- The key tables. A table maps key tokens (joined by one space) to an op, and its prefixes are the first tokens of its two-token rows.
 
     // A copy of CARET_KEY_OPS and CARET_KEY_MODES in src/shared/browser_module_protocol.ts. MAX_CARET_KEY_ROWS equals MAX_HELLO_KEY_ROWS there, which the extension sends to a module whose hello says `caret_keys`. test/browser_module/visual.test.ts keeps them equal.
-    const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner", "which_key"];
+    const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner", "which_key", "ask_summarize", "ask_explain", "ask_quiz", "ask_proofread"];
     const CARET_KEY_MODES = ["caret", "visual", "visual_line"];
     const MAX_CARET_KEY_ROWS = 64;
     const MAX_KEY_TOKENS = 2;
@@ -741,6 +772,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       if (FIND_CHAR_OPS.has(op) || FIND_REPEATS.has(op)) run_find(record, op, count, char);
       else if (op === "swap") swap_ends(record);
       else if (op === "yank") yank(record);
+      else if (ASK_PROMPTS.has(op)) ask_chat(record, ASK_PROMPTS.get(op));
       else if (TEXT_OBJECTS.has(op)) run_object(record, op, count);
       else if (MODE_SWITCHES.has(op)) switch_mode(record, MODE_SWITCHES.get(op));
       else move(record, op, count);

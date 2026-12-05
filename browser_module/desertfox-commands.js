@@ -81,6 +81,9 @@
   var MAX_ADDON_ID_CHARS = 128;
   var ADDON_ID_PATTERN = "^(\\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\}|[A-Za-z0-9._-]*@[A-Za-z0-9._-]+)$";
   var is_addon_id = (value) => typeof value === "string" && value.length <= MAX_ADDON_ID_CHARS && new RegExp(ADDON_ID_PATTERN).test(value);
+  var CHAT_PROMPTS = ["summarize", "explain", "quiz", "proofread"];
+  var MAX_CHAT_TEXT_CHARS = 8192;
+  var is_chat_text = (value) => typeof value === "string" && value.length > 0 && [...value].length <= MAX_CHAT_TEXT_CHARS && !/[\p{Cc}\p{Cf}]/u.test(value.replaceAll("\n", ""));
   var MAX_RESIZE_STEPS = 20;
   var PANE_RESIZE_AXES = ["width", "height"];
   var PANE_DIRECTIONS = ["left", "right", "down"];
@@ -92,7 +95,7 @@
   var VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line", "item", "item_visual"];
   var MACRO_MODES = ["caret", "visual", "visual_line", "item", "item_visual", "media"];
   var MODE_REPLAY_NOT_HERE = "No mode of the module replays the step";
-  var MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused", "pane_none_left", "pane_none_right", "pane_none_up", "pane_none_down", "pane_stayed", "page_no_next", "page_no_previous"];
+  var MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused", "pane_none_left", "pane_none_right", "pane_none_up", "pane_none_down", "pane_stayed", "page_no_next", "page_no_previous", "chat_too_long", "chat_refused"];
   var is_notice_id = (value) => MODULE_NOTICE_IDS.includes(value);
   var MAX_NOTICE_COUNT = 1e6;
   var MAX_NOTICE_COUNTS = 6;
@@ -187,6 +190,8 @@
     if (kind === "region") return PANE_REGIONS.some((region) => region === value) ? void 0 : `must be one of ${PANE_REGIONS.join(", ")}`;
     if (kind === "sidebar_panel") return SIDEBAR_PANELS.some((panel) => panel === value) ? void 0 : `must be one of ${SIDEBAR_PANELS.join(", ")}`;
     if (kind === "addon_id") return is_addon_id(value) ? void 0 : "must be an add-on id";
+    if (kind === "chat_prompt") return CHAT_PROMPTS.some((prompt) => prompt === value) ? void 0 : `must be one of ${CHAT_PROMPTS.join(", ")}`;
+    if (kind === "chat_text") return is_chat_text(value) ? void 0 : "must be plain text of at most 8192 characters";
     if (kind === "direction") return PANE_DIRECTIONS.some((direction) => direction === value) ? void 0 : `must be one of ${PANE_DIRECTIONS.join(", ")}`;
     if (kind === "focus_direction") return PANE_FOCUS_DIRECTIONS.some((direction) => direction === value) ? void 0 : `must be one of ${PANE_FOCUS_DIRECTIONS.join(", ")}`;
     if (kind === "resize_axis") return PANE_RESIZE_AXES.some((axis) => axis === value) ? void 0 : `must be one of ${PANE_RESIZE_AXES.join(", ")}`;
@@ -281,6 +286,8 @@
     return { ok: true, value: { ...rest, ...paths.line_keys && { line_keys: paths.line_keys }, ...paths.hint_keys && { hint_keys: paths.hint_keys }, ...paths.find_keys && { find_keys: paths.find_keys }, ...register_keys === true && { register_keys }, ...records_keys === true && { records_keys }, ...records_private_keys === true && { records_private_keys } } };
   }
   var MAX_KIND_BYTES = 64 * 1024;
+  var MESSAGE_ENVELOPE_BYTES = 512;
+  var CHAT_ASK_BYTES = MAX_CHAT_TEXT_CHARS * 4 + MESSAGE_ENVELOPE_BYTES + 512;
   function json_bytes(value) {
     try {
       const text = JSON.stringify(value);

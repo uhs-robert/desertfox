@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 696 (normal 322, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 26, caret 38, visual 46, visual_line 47, insert 5, ignore 1, browser 4, window 4)
+bound: 698 (normal 322, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 26, caret 38, visual 47, visual_line 48, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -781,6 +781,7 @@ Each key acts on the selected tabs, or on the highlighted tab when none is selec
 | `y` | `visual.act yank` | Act on selection |
 | `o` | `visual.act swap` | Act on selection |
 | `s` | `visual.act search` | Act on selection |
+| `ga` | `visual.act ask` | Ask the chatbot |
 | `aw` | `visual.object --word` | Select a text object |
 | `iw` | `visual.object --word --inner` | Select a text object |
 | `as` | `visual.object --sentence` | Select a text object |
@@ -832,6 +833,7 @@ Each key acts on the selected tabs, or on the highlighted tab when none is selec
 | `y` | `visual.act yank` | Act on selection |
 | `o` | `visual.act swap` | Act on selection |
 | `s` | `visual.act search` | Act on selection |
+| `ga` | `visual.act ask` | Ask the chatbot |
 | `aw` | `visual.object --word` | Select a text object |
 | `iw` | `visual.object --word --inner` | Select a text object |
 | `as` | `visual.object --sentence` | Select a text object |

@@ -203,8 +203,8 @@ test("the keys of the new modes compile and resolve to their commands", () => {
   assert.equal(leaf_id("visual", "V"), 'mode.set {"mode":"visual_line"}');
   assert.equal(leaf_id("visual_line", "v"), 'mode.set {"mode":"visual"}');
   assert.equal(leaf_id("visual_line", "V"), 'mode.set {"mode":"caret"}');
-  assert.equal(leaf_id("visual_line", "y"), 'visual.act {"action":"yank","register":""}');
-  assert.equal(leaf_id("visual_line", "o"), 'visual.act {"action":"swap","register":""}');
+  assert.equal(leaf_id("visual_line", "y"), 'visual.act {"action":"yank","register":"","prompt":""}');
+  assert.equal(leaf_id("visual_line", "o"), 'visual.act {"action":"swap","register":"","prompt":""}');
   assert.equal(leaf_id("visual_line", "/"), leaf_id("visual", "/"));
   assert.equal(leaf_id("visual_line", "n"), "find.next {}");
   assert.equal(leaf_id("visual_line", "j"), leaf_id("visual", "j"));

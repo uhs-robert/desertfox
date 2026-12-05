@@ -66,6 +66,9 @@ test("the module's copy of the key names, the version, the limits and the kind l
   assert.equal(Number(/const MAX_ADDON_ID_CHARS = (\d+);/.exec(source)![1]), protocol.MAX_ADDON_ID_CHARS);
   assert.equal(vm.runInNewContext(/const ADDON_ID_PATTERN = ("[^"]*");/.exec(source)![1]!), protocol.ADDON_ID_PATTERN);
   assert.equal(Number(/const MAX_ADDON_ID_CHARS = (\d+);/.exec(source_of("desertfox-panes.js"))![1]), protocol.MAX_ADDON_ID_CHARS, "the panes part keeps its own copy of the id cap");
+  assert.deepEqual(plain(vm.runInNewContext([...source_of("desertfox-panes.js").matchAll(/^\s*const ((?:CHAT_|NO_CHAT_|NOT_SUPPORTED)[A-Z_]*) = .*;$/gm)].map((line) => line[0]).join("\n") + "\nCHAT_REFUSALS")), protocol.CHAT_REFUSAL_TEXTS, "the panes part keeps the words of its refusals in the order of the protocol");
+  assert.deepEqual(plain(vm.runInNewContext(/const CHAT_PROMPTS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.CHAT_PROMPTS);
+  assert.equal(Number(/const MAX_CHAT_TEXT_CHARS = (\d+);/.exec(source)![1]), protocol.MAX_CHAT_TEXT_CHARS);
   for (const [name, value] of [["MAX_ADDON_PANELS", MAX_ADDON_PANELS], ["MAX_ADDON_PANEL_TITLE_CHARS", MAX_ADDON_PANEL_TITLE_CHARS]] as const) assert.equal(Number(new RegExp(`const ${name} = (\\d+);`).exec(source_of("desertfox-panes.js"))![1]), value, `the panes part keeps its own copy of ${name}`);
   assert.deepEqual(plain(vm.runInNewContext(/const PANE_FOCUS_DIRECTIONS = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.PANE_FOCUS_DIRECTIONS);
   assert.deepEqual(plain(vm.runInNewContext(/const PANE_RESIZE_AXES = (\[[^\]]*\]);/.exec(source)![1]!)), protocol.PANE_RESIZE_AXES);
