@@ -273,7 +273,7 @@ const OPEN_FOLDER_WHERE_PARAM = {
 
 define("bookmark.open_folder", {
   label: "Open bookmark folder",
-  intent: `Open the bookmarks of a folder, not those of its subfolders. Every tab waits unloaded until you select it, except the first tab of a new tab or window, which opens active and loads. With the background flag none loads.`,
+  intent: `Open the bookmarks of a folder, not those of its subfolders. Tabs open unloaded and load when you select them. The first tab of a new tab or window loads at once, and so does an address that Firefox cannot open unloaded.`,
   params: [
     { name: "folder", type: "string", rest: true, main: true, values: { from: "folders" } },
     OPEN_FOLDER_WHERE_PARAM,
