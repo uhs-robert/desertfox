@@ -272,7 +272,7 @@
       return {
         act: () => {
           const step = table.feed(event);
-          // The first key of a longer row goes on, except in an open menu, where it would start the menu's access key. A panel opened by a click takes the focus at the first key, so this key is rarely the page's.
+          // The first key of a longer row goes on, except in an open menu, where it would start the menu's access key. A panel opened by a click already took the focus in `on_key`, before this runs, so a first key held here is not the page's.
           if (step?.pending) return reason.menu_owns_keys === true;
           const token = core.token_of(event);
           const action = step?.op && op_action(win, record, reason, step.op, Object.hasOwn(NATIVE_OPS, token) && NATIVE_OPS[token] === step.op);
@@ -403,6 +403,8 @@
     // The focus stays where it is when a field or another add-on's popup has it. A panel with nothing to focus sends the focus on to the next element of the window, so it goes back to the page.
     function focus_panel_from_page(win, record, event, table) {
       const token = core.token_of(event);
+      // Chrome hints or a pending grant that hold the window's keys own this key, and without the lent starts the place path never takes it.
+      if (core.keys_held_by(win) !== undefined || !place_starts()) return;
       if (event.ctrlKey || event.altKey || event.metaKey || !table.rows.some((row) => row.keys.length > 1 && row.keys[0] === token)) return;
       const popups = open_popups(record);
       const panel = popups.some(takes_keys) ? undefined : popups.find(walking_panel);
@@ -474,13 +476,18 @@
         win.removeEventListener("popuphidden", hidden, true);
         win.removeEventListener("mousedown", mousedown, true);
         win.removeEventListener("unload", unload);
-        return_panel_focus(win, record);
         record.popups.clear();
         record.waiting = undefined;
         reset_keys(win, record);
         drop_place_held(win, record);
         drop_held(win, record);
         records.delete(win);
+        // Last, so a throw from the focus call on a closing window skips none of the cleanup above.
+        try {
+          return_panel_focus(win, record);
+        } catch (error) {
+          core.log_once(`the focus was not returned to the page when the popup walk ended: ${error}`);
+        }
       });
     }
 

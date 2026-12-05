@@ -1341,3 +1341,24 @@ test("a focus the walk did not take is not returned when the walk ends", () => {
   browser.win.close();
   assert.equal(page_focuses(), 0);
 });
+
+test("a g that chrome hints hold the window's keys for, or that no lent start can take, leaves the focus in the page", () => {
+  const held = mouse_opened_panel();
+  let moves = 0;
+  held.browser.on_advance = () => void moves++;
+  const core = held.firefox.Services.desertfox_browser_module as { keys_held_by: (win: unknown) => unknown };
+  core.keys_held_by = () => "chrome_hints";
+  held.browser.show(held.panel);
+  held.browser.press("g");
+  assert.equal(moves, 0, "a g held for chrome hints moved the focus");
+  core.keys_held_by = () => undefined;
+  held.browser.press("g");
+  assert.equal(moves, 1, "the move never happens, so the test above proves nothing");
+  const bare = setup({ state: HINT_STATE });
+  bare.browser.focus(bare.tab.browser as Node);
+  const panel = Object.assign(popup("panel", "downloadsPanel"), { first_item: { localName: "richlistitem" } });
+  bare.browser.on_advance = () => void moves++;
+  bare.browser.show(panel);
+  bare.browser.press("g");
+  assert.equal(moves, 1, "a g moved the focus with no chrome hints lent");
+});
