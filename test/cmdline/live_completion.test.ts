@@ -1733,5 +1733,5 @@ test("Tab on the note that says why the add-on panel list is empty shows no othe
   asks[0]!.answer([{ name: "Needs the browser module", description: "", muted: true }]);
   await settle();
   tab_key(session);
-  assert.ok(!/another window/.test(session.get_message() ?? ""), session.get_message());
+  assert.ok(!/another window/.test(session.get_message() ?? ""), session.get_message() ?? "");
 });
