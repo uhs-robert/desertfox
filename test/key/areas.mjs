@@ -43,7 +43,7 @@ const shared_files = [
   // Files that many areas import, or that only such files import.
   "src/shared/{config_build,theme}/**.ts",
   "src/background/{autoconfig_mirror,bookmark_title,browser_module_call,browser_module_rpc,browser_module_run,strip_drop,surfaces,cmdline_panel,complete_items,completion_rank,config_file_writes,config_import,config_reload,config_setting_writes,config_store,config_swap,count,css_limits,ctrl_find,default_site_rows,edit_layers,engine_file,engine_keys_file,extension_page,history_cache,host_start,host_update,host_update_browser,import_reach,item_hover,item_landings,item_select,jump_store,keymap_message,last_used_tab,list_keys,load_log,macro_replay,native_client,open_help,page_ready,previous_tab,rank_service,register_store,text_origin,repeat_memory,saved_fold,selection_ask,session_store,snippets,store_turns,strip_patterns,tab_actions,tab_discard,tab_modes,tab_steps,tab_visual,theme_message,toolbar,window_focus}.ts",
-  "src/commands/{bookmark,copy_tabs,firefox_page,help_tab,native,open_target,register_param,tab,window}.ts",
+  "src/commands/{bookmark,copy_tabs,firefox_page,help_tab,native,open_tabs_list,open_target,register_param,tab,window}.ts",
   "src/content/{align_target,hidden_frame,panel_fonts,player_box,relay,surface}.ts",
   "src/content/handlers/page.ts",
   "src/content/lib/{actions,dom_reader,drop_targets,entry,follow,groups,heading_match,headings,host_editable,hover,leave_watch,page_box,page_reader,selector_of,visible}.ts",
@@ -51,7 +51,7 @@ const shared_files = [
   "src/shared/{anything_ref,browser_module_addon_panels,browser_module_headings,browser_module_page_box,config_kinds,container_store,find_line,firefox_pages,folder_pick,host_version,key_caps,macro_stop_key,mark_names,mark_text,match_pattern,native_host,permission_grant,quickmark_names,rank_port,register_names,score,send_key_limit,site_key,storage_watch,tab_model_port,tab_drop_plan,tab_visible,theme_names,themes,url_build,zip}.ts",
   "src/shared/completion/tab_rows.ts",
   "src/shared/config/{config_load,storage_keys}.ts",
-  "src/shared/copy/{copy_text,link_list,strip_tracking}.ts",
+  "src/shared/copy/{copy_text,link_list,parse_link_list,strip_tracking}.ts",
   "src/shared/engines/{fill,index,resolve,reverse,slots}.ts",
   "src/shared/hints/{hint_keys,labels,pick,rank}.ts",
   "src/shared/page/help_route.ts",
