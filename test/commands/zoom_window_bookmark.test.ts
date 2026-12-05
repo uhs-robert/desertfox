@@ -551,7 +551,7 @@ test("bookmark.open_folder refuses an empty folder and an unknown one", async ()
   assert.deepEqual(fixture.log, []);
 });
 
-test("bookmark.open_folder opens the first 25 and the toast says the cap cut the list", async () => {
+test("bookmark.open_folder has no cap and opens its tabs unloaded", async () => {
   const many: FolderNode = { id: "big", path: "Big", managed: false, bookmarks: Array.from({ length: 30 }, (_, index) => ({ url: `https://p${index}.test/` })) };
   const log: string[] = [];
   const handlers = make_bookmark_handlers({
@@ -561,15 +561,14 @@ test("bookmark.open_folder opens the first 25 and the toast says the cap cut the
     create: async () => {},
     bookmarks: async () => ({ rows: { rows: [], folders: [] }, folders: [] }),
     open: async () => {},
-    open_many: async (_ctx, urls, where, report) => {
+    open_many: async (_ctx, urls, where, report, options) => {
       await report(0);
-      log.push(`open ${where} ${urls.length} ${urls[24]} ${urls[25]}`);
+      log.push(`open ${where} ${urls.length} ${urls[29]} unloaded=${options.unloaded}`);
     },
     toast: async (_ctx, kind, message) => void log.push(`${kind} ${message}`),
   });
   await handlers.open_folder(ctx, { folder: "Big", where: "tab" });
-  // The toast comes before the open, since the open moves the focus off the asking tab.
-  assert.deepEqual(log, ["warning Opened 25 of 30 bookmarks: the cap is 25", "open tab 25 https://p24.test/ undefined"]);
+  assert.deepEqual(log, ["open tab 30 https://p29.test/ unloaded=true"]);
 });
 
 test("bookmark.open_folder skips browser pages that would stop the rest, and the toast counts them", async () => {
@@ -598,9 +597,9 @@ function fake_browser(refused: string[], calls: string[], sender: object | undef
         if (sender === undefined) throw new Error("No tab");
         return sender;
       },
-      create: async (props: { url: string; active: boolean; openerTabId?: number; windowId?: number }) => {
+      create: async (props: { url: string; active: boolean; openerTabId?: number; windowId?: number; discarded?: boolean }) => {
         refuse(props.url);
-        calls.push(`tab ${props.url} active=${props.active} opener=${props.openerTabId ?? "-"} window=${props.windowId}`);
+        calls.push(`tab ${props.url} active=${props.active} opener=${props.openerTabId ?? "-"} window=${props.windowId}${props.discarded ? " unloaded" : ""}`);
         return { id: next_id++ };
       },
       update: async (id: number, props: object) => void calls.push(`update ${id} ${JSON.stringify(props)}`),
@@ -637,6 +636,39 @@ test("open_many in the background never activates a tab, and a window holds the 
     delete (globalThis as unknown as { browser?: unknown }).browser;
   }
   assert.deepEqual(calls, ["tab https://a.test/ active=false opener=5 window=2", "tab https://b.test/ active=false opener=5 window=2", "window https://a.test/", "tab https://b.test/ active=false opener=- window=99"]);
+});
+
+test("open_many with unloaded makes background tabs discarded, loads the tab that gets the focus, and loads about pages", async () => {
+  const calls: string[] = [];
+  fake_browser([], calls);
+  try {
+    await open_many(ASKER, ["https://a.test/", "about:blank", "https://c.test/"], "background", async () => {}, { unloaded: true });
+    await open_many(ASKER, ["https://a.test/", "https://b.test/"], "window", async () => {}, { unloaded: true });
+    await open_many(ASKER, ["https://a.test/", "https://b.test/"], "tab", async () => {}, { unloaded: true });
+  } finally {
+    delete (globalThis as unknown as { browser?: unknown }).browser;
+  }
+  assert.deepEqual(calls, [
+    "tab https://a.test/ active=false opener=5 window=2 unloaded",
+    "tab about:blank active=false opener=5 window=2",
+    "tab https://c.test/ active=false opener=5 window=2 unloaded",
+    "window https://a.test/",
+    "tab https://b.test/ active=false opener=- window=99 unloaded",
+    "tab https://a.test/ active=false opener=5 window=2 unloaded",
+    "tab https://b.test/ active=false opener=5 window=2 unloaded",
+    'update 14 {"active":true}',
+  ]);
+});
+
+test("open_in unloaded affects only a background tab", async () => {
+  const calls: string[] = [];
+  fake_browser([], calls);
+  try {
+    for (const where of ["background", "tab"] as const) await open_in(ASKER, "https://a.test/", where, undefined, { unloaded: true });
+  } finally {
+    delete (globalThis as unknown as { browser?: unknown }).browser;
+  }
+  assert.deepEqual(calls, ["tab https://a.test/ active=false opener=5 window=2 unloaded", "tab https://a.test/ active=true opener=5 window=2"]);
 });
 
 test("open_many skips an address the browser refuses, counts it, and still opens the window and the later tabs", async () => {

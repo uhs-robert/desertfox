@@ -9,7 +9,7 @@ import { is_web_address } from "../shared/copy/link_list.ts";
 import { define } from "../shared/registry/builtin.ts";
 import { refused_as } from "../shared/swallow.ts";
 import { is_openable, open_in, open_many, pick_entry, WHERE_PARAM, WHERE_SHORT } from "./open_target.ts";
-import type { Where } from "./open_target.ts";
+import type { OpenOptions, Where } from "./open_target.ts";
 
 export type BookmarkDeps = {
   // The title of the tab when it shows this url.
@@ -28,14 +28,11 @@ export type BookmarkDeps = {
   update: (id: string, changes: { title?: string; url?: string }) => Promise<void>;
   move: (id: string, parent_id: string) => Promise<void>;
   folders: () => Promise<FolderNode[]>;
-  open_many: (ctx: CommandContext, urls: readonly string[], where: Exclude<Where, "here">, report: (failed: number) => Promise<void>) => Promise<void>;
+  open_many: (ctx: CommandContext, urls: readonly string[], where: Exclude<Where, "here">, report: (failed: number) => Promise<void>, options: OpenOptions) => Promise<void>;
   toast: (ctx: CommandContext, kind: ToastKind, message: string) => Promise<void>;
 };
 
 export const pick_bookmark = (bookmarks: readonly BookmarkItem[], text: string): BookmarkItem => pick_entry(bookmarks, text, "bookmark");
-
-// The most tabs one `bookmark.open_folder` opens. A bigger folder opens its first tabs and the toast says so.
-export const OPEN_FOLDER_CAP = 25;
 
 export { pick_folder };
 
@@ -132,15 +129,15 @@ export function make_bookmark_handlers(deps: BookmarkDeps) {
       // A smart-bookmark query (`place:`), a bookmarklet or a browser page is skipped and counted, rather than stopping the rest of the folder.
       const openable = folder.bookmarks.flatMap((node) => (node.url && is_openable(node.url) ? [node.url] : []));
       if (openable.length === 0) throw new RuntimeRefusal(`No bookmarks to open in ${folder.path}`);
-      const urls = openable.slice(0, OPEN_FOLDER_CAP);
+      const urls = openable;
       // The browser may still refuse an address the filter let through. open_many counts those and calls back before it moves the focus, so one toast carries every count.
       const report = async (failed: number) => {
         if (failed === urls.length) throw new RuntimeRefusal(`None of the bookmarks in ${folder.path} could be opened`);
         const skipped = total - openable.length + failed;
-        const notes = [skipped > 0 ? `${skipped} cannot be opened` : "", openable.length > urls.length ? `the cap is ${OPEN_FOLDER_CAP}` : ""].filter(Boolean);
-        if (notes.length > 0) await deps.toast(ctx, "warning", `Opened ${urls.length - failed} of ${total} bookmarks: ${notes.join(", ")}`);
+        if (skipped > 0) await deps.toast(ctx, "warning", `Opened ${urls.length - failed} of ${total} bookmarks: ${skipped} cannot be opened`);
       };
-      await deps.open_many(ctx, urls, args.where, report);
+      // Only the tab that gets the focus loads, so a big folder costs no memory or network until its tabs are used.
+      await deps.open_many(ctx, urls, args.where, report, { unloaded: true });
     },
     open: async (ctx: CommandContext, args: { bookmark: string; folder: string; where: Where }) => {
       const picked = pick_bookmark((await scoped_view(ctx, args.folder)).rows, args.bookmark);
@@ -276,7 +273,7 @@ const OPEN_FOLDER_WHERE_PARAM = {
 
 define("bookmark.open_folder", {
   label: "Open bookmark folder",
-  intent: `Open the bookmarks of a folder, not those of its subfolders. In a tab, the first one is active and the rest open in the background. At most ${OPEN_FOLDER_CAP} open.`,
+  intent: `Open the bookmarks of a folder, not those of its subfolders. In a tab, the first one is active and the rest open in the background. Every tab but the one you see waits unloaded until you select it.`,
   params: [
     { name: "folder", type: "string", rest: true, main: true, values: { from: "folders" } },
     OPEN_FOLDER_WHERE_PARAM,

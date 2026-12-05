@@ -357,6 +357,7 @@ const BASE_SECTIONS: KeymapConfig = {
     pp: { id: "open.clipboard", args: { where: "here" } },
     pt: { id: "open.clipboard", args: { where: "tab" } },
     pw: { id: "open.clipboard", args: { where: "window" } },
+    pT: { id: "open.tabs_list", label: "Open tabs from a list" },
     P: { id: "open.clipboard", args: { where: "tab" } },
     pr: { id: "page.print" },
     ps: { id: "page.save_pdf" },

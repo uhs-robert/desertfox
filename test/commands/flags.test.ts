@@ -44,6 +44,7 @@ test("typed names are the dotted id except the family words and one-word command
     "open.anything=anything",
     "open.clipboard=paste",
     "open.search=search",
+    "open.tabs_list=pastetabs",
     "open.url=open",
     "page.item_action=item_action",
     "page.item_focus=item_focus",

@@ -155,7 +155,7 @@ define("open.anything", {
 });
 
 // A register that holds a macro has no text to open.
-async function text_to_open(ctx: CommandContext, register: string): Promise<string> {
+export async function text_to_open(ctx: CommandContext, register: string): Promise<string> {
   if (register.trim() === "") return navigator.clipboard.readText();
   const name = register.trim();
   const value = await browser_register_store.read(name, await is_private_context(ctx));

@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 698 (normal 322, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 26, caret 38, visual 47, visual_line 48, insert 5, ignore 1, browser 4, window 4)
+bound: 699 (normal 323, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 26, caret 38, visual 47, visual_line 48, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -238,6 +238,7 @@ bound: 698 (normal 322, media 27, item 26, item_visual 18, tab_visual 32, grab 1
 | `pp` | `paste` | Open clipboard | yes |
 | `pt` | `paste --tab` | Open clipboard | yes |
 | `pw` | `paste --window` | Open clipboard | yes |
+| `pT` | `pastetabs` | Open tabs from a list | yes |
 | `P` | `paste --tab` | Open clipboard | yes |
 | `pr` | `page.print` | Print | yes |
 | `ps` | `page.save_pdf` | Save as PDF | yes |
