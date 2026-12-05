@@ -1297,13 +1297,15 @@ for (const keys of [[";", "c"], [";", "y", "l"], [";", "e"], [";", "g", "g"]]) {
   });
 }
 
-test("on the Customize page a row key that goes on with a held hint key does not act, and a key off the hint key counts alone", () => {
+test("on the Customize page a row key that goes on with a held hint key does not act, and a key off the hint key is dropped", () => {
   const run = customize_hint_setup(HINT_KEYS, [[";", "j"]]);
   run.press(";");
   assert.equal(run.press("j").prevented, false, "the j of ;j was taken");
   assert.equal(run.second.focused, 0, "the j of ;j moved the focus");
   run.press(";");
-  assert.ok(run.press("t").prevented, "a t after a dropped ; was not walked");
+  assert.equal(run.press("t").prevented, false, "the t after ; was taken");
+  assert.equal(run.held(), undefined, "the t after ; was walked");
+  assert.ok(run.press("t").prevented, "a t after the dropped pair was not walked");
 });
 
 test("on the Customize page a count typed before a hint key is gone once it completes, drops or waits", () => {
@@ -1366,7 +1368,7 @@ test("on the Customize page a g binding starts no hints, and gg still goes to th
   }
 });
 
-test("on the Customize page a hint key starts no hints and is not walked, while another unbound key still is", () => {
+test("on the Customize page a hint key starts no hints and is not walked, and the key after one that begins no path is dropped", () => {
   const tree = { children: { f: "forward", t: "forward" }, line_keys: [] };
   const run = once_setup({ panel_url: CUSTOMIZE_URL, written: state({ tree, normal_once_keys: ["<A-o>"], chrome_hint_keys: HINT_KEYS }) });
   const calls = with_lent_start(run, true, [["f"]]);
@@ -1376,6 +1378,8 @@ test("on the Customize page a hint key starts no hints and is not walked, while 
   assert.equal(run.press("g").prevented, true);
   assert.equal(run.press(";").prevented, false, ";c was taken on Customize");
   assert.deepEqual([calls.length, page_calls.length], [0, 0]);
+  assert.equal(run.press("t").prevented, false, "the t after ; was walked");
+  assert.equal(run.held(), undefined, "the t after ; started the walk");
   assert.ok(run.press("t").prevented, "an unbound key that is no hint key stopped falling through");
 });
 
@@ -4214,6 +4218,7 @@ test("M in a range sends the drop first and the range's end behind it, so the en
 const LEAK_TREE = {
   children: {
     u: "forward",
+    J: "forward",
     e: { children: { H: "forward" } },
     ";": { children: { u: "forward", f: { children: { e: "forward", f: "forward" } } } },
     W: { children: { u: "forward", h: "forward" } },
@@ -4246,13 +4251,16 @@ for (const [keys, sent] of [[[";", "u"], "; u"], [["W", "u"], "W u"], [[";", "f"
     assert.deepEqual(run.runs(), []);
   });
 }
-test("in the History panel a hint prefix and a key off the tree run nothing, and the key retries alone as before", () => {
-  const run = leak_run(HISTORY_URL);
-  run.press(";");
-  run.press("z");
-  assert.equal(run.held(), undefined);
-  assert.deepEqual(run.runs(), []);
-  assert.ok(run.press("u").prevented);
-  run.run_timers();
-  assert.deepEqual(run.runs(), [{ keys: "u", count: 0 }]);
+test("in the History panel a key bound at the root is dropped after a hint prefix that has no path with it, and walks again after", () => {
+  for (const prefix of [";", "W"]) {
+    const run = leak_run(HISTORY_URL);
+    run.press(prefix);
+    assert.ok(run.press("J").prevented, `the J after ${prefix} was left to Firefox`);
+    assert.equal(run.held(), undefined);
+    run.run_timers();
+    assert.deepEqual(run.runs(), [], `the J after ${prefix} ran`);
+    assert.ok(run.press("J").prevented);
+    run.run_timers();
+    assert.deepEqual(run.runs(), [{ keys: "J", count: 0 }]);
+  }
 });
