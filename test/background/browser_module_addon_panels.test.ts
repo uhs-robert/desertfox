@@ -16,7 +16,7 @@ const deps = (patch: Partial<AddonPanelDeps> & { answer?: CallResult } = {}): Ad
 const note = (name: string) => [{ name, description: "", muted: true }];
 
 test("the list offers each add-on by title and id, and says why it is empty when it is", async () => {
-  assert.deepEqual(await read_addon_panels(deps()), [{ name: "Bitwarden", insert: BITWARDEN, description: BITWARDEN }]);
+  assert.deepEqual(await read_addon_panels(deps()), [{ name: "Bitwarden", insert: BITWARDEN, description: "" }]);
   assert.deepEqual(await read_addon_panels(deps({ is_matched: async () => false })), note("Needs the browser module"));
   assert.deepEqual(await read_addon_panels(deps({ read_hello: async () => hello_of({ level: 6 }) })), note(NEEDS_NEWER_MODULE));
   assert.deepEqual(await read_addon_panels(deps({ read_hello: async () => undefined })), note(NEEDS_NEWER_MODULE));

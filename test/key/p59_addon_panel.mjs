@@ -811,7 +811,7 @@ export async function run_cases(context) {
     const opened = await wait_cmdline((line) => line.open && line.focused && line.value === "sidebar_panel.toggle ", "the line to open with the command typed in");
     expect(opened.value === "sidebar_panel.toggle ", `the line holds ${opened.value}`);
     const listed = await wait_cmdline((line) => line.row_texts.length > 0 && line.row_texts.some((text) => text.includes("Fixture panel")), "the add-on panels to list");
-    expect(listed.row_texts.some((text) => text.includes(FIXTURE_ID)), `no row shows the id: ${listed.row_texts}`);
+    expect(listed.row_texts.every((text) => !text.includes(FIXTURE_ID)), `a row shows the id: ${listed.row_texts}`);
     expect(listed.row_texts.every((text) => !/bookmarks|history|synced|open tabs|AI chat/i.test(text)), `a built-in panel is listed: ${listed.row_texts}`);
     await type_in_line("fixt");
     const picked = await complete_in_line();

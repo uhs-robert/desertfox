@@ -1215,3 +1215,19 @@ test("both add-on panel kinds refuse in a private window DesertFox may not run i
   assert.deepEqual(await toggle_addon(shut_out, BITWARDEN), refused("DesertFox may not run in this private window"));
   assert.deepEqual(await shut_out.ask("sidebar_panel.list"), refused("DesertFox may not run in this private window"));
 });
+
+test("sidebar_panel.toggle_addon closes a shown add-on panel whatever holds the focus, and a built-in panel still only focuses", async () => {
+  const world = pane_world();
+  world.sidebar.sidebars.set("addon_panel", { extensionId: BITWARDEN, title: "Bitwarden" });
+  assert.deepEqual(await toggle_addon(world, BITWARDEN), OK);
+  assert.equal(world.sidebar.currentID, "addon_panel");
+  world.calls.length = 0;
+  world.focus_on("page");
+  assert.deepEqual(await toggle_addon(world, BITWARDEN), OK);
+  assert.equal(world.sidebar.isOpen, false, "a shown, unfocused add-on panel stays open");
+  await toggle(world, "history");
+  world.calls.length = 0;
+  world.focus_on("page");
+  assert.deepEqual(await toggle(world, "history"), OK);
+  assert.equal(world.sidebar.isOpen, true, "a built-in panel closed without the focus");
+});

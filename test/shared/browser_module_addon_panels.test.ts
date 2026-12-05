@@ -7,7 +7,7 @@ const BITWARDEN = "{446900e4-71c2-419f-a6a7-df9c091e268b}";
 test("a row shows the cleaned title and inserts the id, and the id stands in for an empty title", () => {
   const value = JSON.stringify([{ id: BITWARDEN, title: " Bit\u0000warden\n‮ vault " }, { id: "a@b", title: "" }, { id: "t@b", title: "x".repeat(300) }]);
   const rows = parse_addon_panels(value)!;
-  assert.deepEqual(rows[0], { name: "Bit warden vault", insert: BITWARDEN, description: BITWARDEN });
+  assert.deepEqual(rows[0], { name: "Bit warden vault", insert: BITWARDEN, description: "" });
   assert.equal(rows[1]!.name, "a@b");
   assert.equal(rows[2]!.name.length, MAX_ADDON_PANEL_TITLE_CHARS);
 });
