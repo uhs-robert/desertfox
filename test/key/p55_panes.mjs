@@ -181,6 +181,79 @@ export async function run_cases(context) {
     expect(!/devtools/.test(await focused()), `ej moved the focus into a side-docked DevTools: ${await focused()}`);
   });
 
+  // The focused element, followed into frames as the module does, as "tag#id[role]@document", and whether it is the Inspector's markup tree (#root > [role=tree]).
+  const FOCUS = `const deep = (doc) => { let a = doc?.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; return a; }; let el = ${W}.document.commandDispatcher.focusedElement ?? deep(${W}.document); while ((el?.localName === "browser" || el?.localName === "iframe") && !el.isRemoteBrowser && el.contentDocument) { const inner = deep(el.contentDocument); if (!inner) break; el = inner; } const described = el ? el.localName + (el.id ? "#" + el.id : "") + (el.getAttribute("role") ? "[" + el.getAttribute("role") + "]" : "") + "@" + String(el.ownerDocument.location?.href).split("/").pop() : "none"; const on_tree = el?.getAttribute("role") === "tree" && el.parentElement?.id === "root";`;
+  const focus_now = () => chrome(`(async () => { ${FOCUS} return { described, on_tree }; })()`);
+  const tree_has_focus = async () => (await focus_now()).on_tree;
+  const TOOLBOX = `${DEVTOOLS} const tb = gDevTools.getToolboxForTab(${W}.gBrowser.selectedTab);`;
+  const close_toolboxes = () => chrome(`(async () => { ${DEVTOOLS} for (const tab of ${W}.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); })()`);
+  const open_bottom_toolbox = async (tool) => {
+    await close_toolboxes();
+    await select_page("p55_a");
+    on_teardown(close_toolboxes);
+    await chrome(`(async () => { ${DEVTOOLS} void gDevTools.showToolboxForTab(${W}.gBrowser.selectedTab, { toolId: ${JSON.stringify(tool)}, hostType: "bottom" }); })()`);
+    await poll_until(`the docked ${tool} to open`, () => chrome(`(async () => { ${TOOLBOX} return tb?.hostType === "bottom" && !!tb.getPanel(${JSON.stringify(tool)}) && tb.currentToolId === ${JSON.stringify(tool)}; })()`), { timeout_ms: 15000 });
+    // The Inspector draws its markup frame a moment after the panel exists.
+    if (tool === "inspector") await poll_until("the markup tree to draw", () => chrome(`(async () => { ${TOOLBOX} return !!tb.getPanel("inspector").markup?.doc?.querySelector("#root > [role=tree]"); })()`));
+  };
+  // The node the markup tree has selected, once a key has moved it.
+  const selected_name = () => chrome(`(async () => { ${TOOLBOX} return tb.getPanel("inspector").selection.nodeFront?.displayName ?? null; })()`);
+  const select_html_node = () =>
+    chrome(`(async () => { ${TOOLBOX} const inspector = tb.getPanel("inspector"); const node = await inspector.walker.querySelector(inspector.walker.rootNode, "html"); await inspector.selection.setNodeFront(node, { reason: "test" }); return inspector.selection.nodeFront?.displayName; })()`);
+
+  await run_case("eD with the Inspector leaves the markup tree focused, and j moves the selection", async () => {
+    await open_bottom_toolbox("inspector");
+    await poll_until("the html node to be selected", async () => (await select_html_node()) === "html");
+    await chrome(`(async () => ${W}.gBrowser.selectedBrowser.focus())()`);
+    await settle_focus();
+    await press_keys("eD");
+    await poll_until("the markup tree to hold the focus", tree_has_focus).catch(async (error) => { throw new Error(`${error.message} (focus ${JSON.stringify(await focus_now())})`); });
+    await press_keys("j");
+    await poll_until("j to move the selection off html", async () => (await selected_name()) !== "html");
+  });
+
+  await run_case("selecting the Inspector from the console puts the focus on the markup tree", async () => {
+    await open_bottom_toolbox("webconsole");
+    await chrome(`(async () => { ${TOOLBOX} await tb.selectTool("inspector"); })()`);
+    await poll_until("the markup tree to hold the focus", tree_has_focus).catch(async (error) => { throw new Error(`${error.message} (focus ${JSON.stringify(await focus_now())})`); });
+  });
+
+  // Firefox gives a tool's frame back the element the user left in it, so eD on a left search box must not take it away.
+  await run_case("eD keeps the search box the user left in the Inspector", async () => {
+    await open_bottom_toolbox("inspector");
+    await chrome(`(async () => { ${TOOLBOX} const inspector = tb.getPanel("inspector"); inspector.panelWin.focus(); inspector.searchBox.focus(); })()`);
+    await poll_until("the search box to hold the focus", async () => (await focus_now()).described.startsWith("input#inspector-searchbox"));
+    await chrome(`(async () => ${W}.gBrowser.selectedBrowser.focus())()`);
+    await settle_focus();
+    await press_keys("eD");
+    await poll_until("the focus to move into DevTools", async () => /devtools/.test(await chrome(`(async () => String(${W}.document.commandDispatcher.focusedWindow?.location?.href ?? ""))()`)));
+    // Give a late move of the focus time to show.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const now = await focus_now();
+    expect(now.described.startsWith("input#inspector-searchbox"), `eD took the focus from the search box: ${JSON.stringify(now)}`);
+  });
+
+  await run_case("F12 on a closed toolbox with the Inspector last used puts the focus on the markup tree", async () => {
+    await close_toolboxes();
+    await chrome(`(async () => { Services.prefs.setCharPref("devtools.toolbox.host", "bottom"); Services.prefs.setCharPref("devtools.toolbox.selectedTool", "inspector"); })()`);
+    on_teardown(() => chrome(`(async () => { Services.prefs.clearUserPref("devtools.toolbox.host"); Services.prefs.clearUserPref("devtools.toolbox.selectedTool"); })()`));
+    await select_page("p55_a");
+    on_teardown(close_toolboxes);
+    await chrome(`(async () => ${W}.gBrowser.selectedBrowser.focus())()`);
+    await settle_focus();
+    await press_keys("-k", "F12");
+    await poll_until("the markup tree to hold the focus", tree_has_focus, { timeout_ms: 15000 }).catch(async (error) => { throw new Error(`${error.message} (focus ${JSON.stringify(await focus_now())})`); });
+  });
+
+  await run_case("a tab switch with the Inspector open leaves the focus on the page", async () => {
+    await open_bottom_toolbox("inspector");
+    await select_page("p55_b");
+    await select_page("p55_a");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const page_has_focus = await chrome(`(async () => { const w = ${W}; return w.document.commandDispatcher.focusedElement === w.gBrowser.selectedBrowser; })()`);
+    expect(page_has_focus, `a tab switch moved the focus off the page: ${JSON.stringify(await focus_now())}`);
+  });
+
   await run_case("ee opens the closed sidebar and puts the focus in it", async () => {
     const sidebar_open = () => chrome(`(async () => ${W}.SidebarController.isOpen)()`);
     on_teardown(() => chrome(`(async () => { const w = ${W}; if (w.SidebarController.isOpen) w.SidebarController.hide(); })()`));
