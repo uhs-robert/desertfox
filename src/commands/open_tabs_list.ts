@@ -42,7 +42,7 @@ const handler = make_open_tabs_list_handler({
 define("open.tabs_list", {
   name: "pastetabs",
   label: "Open tabs from a list",
-  intent: "Open a copied tab list as background tabs. It reads the clipboard or a register, such as a list that copytabs made. Each tab loads when you select it. Only http and https addresses open, and an address that comes twice opens once.",
+  intent: "Open a copied tab list as background tabs. It reads the clipboard or a register, such as a list that copytabs made. Each tab loads when you select it, and an address that Firefox cannot open unloaded loads at once. Only http and https addresses open, and an address that comes twice opens once.",
   params: [OPEN_REGISTER_PARAM],
   bridge: false,
   runs_in: "background",
