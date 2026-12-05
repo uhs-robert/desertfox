@@ -10,7 +10,7 @@ The browser module: plain scripts that Firefox loads with browser privileges fro
 - `desertfox-popup-walk.js`: the popup walk. The popup mode's rows (or its fixed rows) type arrow keys, Home, End and Enter in open menus and panels and in the Library, Page Info and Picture-in-Picture windows. Open it for the op table and the gates.
 - `desertfox-print-dialog.js`: the normal keys of Firefox's print dialog, and its settings and preview as panes. Open it for the surface checks, the scroll target or the hint starts.
 - `desertfox-cmdline-panel.js`: the command line panel. It answers `cmdline_panel.open` with DesertFox's own `cmdline.html` in a panel over the selected tab.
-- `desertfox-firefox-pages.js`: Firefox's own pages. It answers `firefox_page.open` from its own frozen page table, in the asking tab's window. Open it for the dedupe, the rate limit or the entry points.
+- `desertfox-firefox-pages.js`: Firefox's own pages. It answers `firefox_page.open` from its own frozen page table, in the asking tab's window. It takes `cache` from level 9 on. Open it for the dedupe, the rate limit or the entry points.
 - `desertfox-selection.js`: the page selection of a locked page, in the parent for an about: page and through its own small frame script for a page in a content process. It answers `selection.read` with the cleaned, capped text. Open it for what it reads and when it refuses.
 - `desertfox-find.js`: find through Firefox's Finder. It answers `find.search` and `find.again` and keeps each window's last search for n and N. Open it for the refusals.
 - `desertfox-zoom.js`: zoom on the PDF viewer. It answers `zoom.apply` with Firefox's own zoom messages to pdf.js on the selected tab. Open it for the refusals.
