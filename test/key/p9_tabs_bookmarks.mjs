@@ -500,4 +500,29 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
       await close_cmdline().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
     }
   });
+
+  await run_case("pT opens the web lines of the clipboard list as unloaded background tabs, in the sender's container, and skips the rest", async () => {
+    const made = await background(`(async () => {
+      const fox = await browser.contextualIdentities.create({ name: "P9tWork", color: "blue", icon: "briefcase" });
+      return { container: fox.cookieStoreId };
+    })()`);
+    const mark = events.length;
+    made.tab = await background(`browser.tabs.create({ url: ${JSON.stringify(url_of("page", "p9t_source"))}, cookieStoreId: ${JSON.stringify(made.container)} }).then((tab) => tab.id)`);
+    await wait_event(mark, (event) => event.type === "tree_read" && event.page_id === "p9t_source", "the content script in the container tab");
+    const list = [`- [One](${url_of("page", "p9t_one")})`, "javascript:alert(1)", url_of("page", "p9t_two"), `- [One again](${url_of("page", "p9t_one")})`, "file:///etc/hosts"].join("\n");
+    try {
+      await background(`navigator.clipboard.writeText(${JSON.stringify(list)}).then(() => true)`);
+      await settle_focus();
+      await press_keys("p", "T");
+      const read_new = () => background(`browser.tabs.query({}).then((tabs) => tabs.filter((tab) => /p9t_(one|two)/.test(tab.url)).map((tab) => ({ url: tab.url, discarded: tab.discarded, container: tab.cookieStoreId, active: tab.active })))`);
+      await poll_until("two unloaded tabs", async () => (await read_new()).length === 2, { timeout_ms: 8000 });
+      const tabs = (await read_new()).sort((a, b) => a.url.localeCompare(b.url));
+      expect(tabs.every((tab) => tab.discarded && !tab.active && tab.container === made.container), `both tabs unloaded, in the background, in the container, got ${JSON.stringify(tabs)}`);
+    } finally {
+      await background(`(async () => {
+        for (const tab of await browser.tabs.query({})) if (/p9t_/.test(tab.url)) await browser.tabs.remove(tab.id).catch(() => {});
+        await browser.contextualIdentities.remove(${JSON.stringify(made.container)});
+      })()`);
+    }
+  });
 }
