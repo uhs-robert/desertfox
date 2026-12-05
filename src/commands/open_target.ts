@@ -135,8 +135,17 @@ async function open_in_unchecked(ctx: CommandContext, url: string, where: Where,
   const store = cookie_store_id === undefined ? {} : { cookieStoreId: cookie_store_id };
   // Firefox rejects an openerTabId from another window, and the sender tab can sit in a window that is not focused.
   const opener = ctx.tab_id === undefined ? {} : { openerTabId: ctx.tab_id, ...(ctx.window_id === undefined || ctx.window_id < 0 ? {} : { windowId: ctx.window_id }) };
-  const unloaded = options.unloaded === true && where === "background" && can_open_unloaded(url) ? { discarded: true } : {};
-  return (await browser.tabs.create({ url, active: where === "tab", ...opener, ...store, ...unloaded })).id;
+  return (await create_tab(url, { active: where === "tab", ...opener, ...store }, options.unloaded === true && where === "background")).id;
+}
+
+// An address that Firefox refuses to create unloaded opens loaded, as before `unloaded` existed. A real refusal fails again on the second call and reaches the caller.
+async function create_tab(url: string, props: { active: boolean; openerTabId?: number; windowId?: number; cookieStoreId?: string }, unloaded: boolean) {
+  if (!unloaded || !can_open_unloaded(url)) return browser.tabs.create({ url, ...props });
+  try {
+    return await browser.tabs.create({ url, ...props, discarded: true });
+  } catch {
+    return browser.tabs.create({ url, ...props });
+  }
 }
 
 // Opens several addresses at once. A tab opens them all in the background in order, then makes the first one active: a tab that opens active changes the selected tab, and Firefox then stops placing the next tabs after it.
@@ -152,7 +161,7 @@ export async function open_many(ctx: CommandContext, urls: readonly string[], wh
       try {
         require_openable(url, own_pages);
         if (window_id === undefined) window_id = (await browser.windows.create({ url, ...context })).id;
-        else await browser.tabs.create({ url, active: false, windowId: window_id, ...(options.unloaded === true && can_open_unloaded(url) ? { discarded: true } : {}) });
+        else await create_tab(url, { active: false, windowId: window_id }, options.unloaded === true);
       } catch {
         failed++;
       }

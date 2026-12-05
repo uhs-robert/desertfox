@@ -27,6 +27,12 @@ test("a hostile clipboard opens only its http and https lines, and the toast cou
   assert.deepEqual(log, ['read "a"', "open background unloaded=true https://ok.example/ http://two.example/", "warning Opened 2 tabs, skipped 6"]);
 });
 
+test("a title line counts as skipped, and a blank window break does not", async () => {
+  const { log, run } = run_with("A title\nhttps://a.example/\n\nhttps://b.example/");
+  await run();
+  assert.deepEqual(log.slice(1), ["open background unloaded=true https://a.example/ https://b.example/", "warning Opened 2 tabs, skipped 1"]);
+});
+
 test("a clean list says success, and a one-tab list says tab", async () => {
   const { log, run } = run_with("- [A](https://a.example/)");
   await run();

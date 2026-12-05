@@ -23,6 +23,11 @@ test("the escapes of format_link_list stay in the address, and a window break re
   assert.deepEqual(parse_link_list(two_windows), LINKS);
 });
 
+test("an address that holds ]( round-trips in Markdown, beside an ordinary link", () => {
+  const links: ListedLink[] = [{ url: "https://a.example/x](https://b.example/", text: "Tricky" }, { url: "https://c.example/", text: "Plain" }];
+  assert.deepEqual(parse_link_list(format_link_list(links, "markdown")), links);
+});
+
 test("a title list gives no address", () => {
   assert.deepEqual(parse_link_list("Beta: the (second) page\nGamma - dash"), []);
   assert.deepEqual(web_addresses_of(parse_link_list(`Alpha\n${format_link_list(LINKS, "title")}`)), []);
