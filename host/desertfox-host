@@ -1507,6 +1507,7 @@ FIREFOX_PAGES = {
     "policies": "about:policies",
     "crashes": "about:crashes",
     "protections": "about:protections",
+    "cache": "about:cache",
 }
 FIREFOX_BINARY_NAMES = {"firefox", "firefox-bin", "firefox-esr", "firefox-esr-bin"}
 # A package upgrade under a running Firefox leaves this on the link of its exe.

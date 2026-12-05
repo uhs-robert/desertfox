@@ -42,6 +42,7 @@
       policies: { address: "about:policies" },
       crashes: { address: "about:crashes" },
       protections: { address: "about:protections" },
+      cache: { address: "about:cache" },
       "addons-shortcuts": { addons_view: "addons://shortcuts/shortcuts" },
     });
     for (const entry of Object.values(PAGES)) Object.freeze(entry);

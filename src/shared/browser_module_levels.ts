@@ -10,6 +10,7 @@ export const MODULE_LEVELS: readonly string[] = [
   "M in the vertical tab strip drops the selected tabs beside the focused tab, and the module sends that tab's id with the key.",
   "The module opens the sidebar panel of any add-on by its id and lists the add-ons that have one.",
   "The module hands the selected text to the chatbot that Firefox has set, with one of its prompts.",
+  "The module opens about:cache from the Firefox page list.",
 ];
 // The computed constants here are marked pure, so a bundle that imports the protocol but reads no level, such as locked_shim.js under its size guard, drops this file.
 export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
@@ -50,12 +51,13 @@ export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
 // `macro_replay`: the module answers `macro.replay_step`, so a macro replayed on a locked page runs its native steps (the scrolls, the marks, the page keys) there. Without it such a step stops the replay with "needs a page DesertFox runs on".
 // `addon_panels`: the module answers `sidebar_panel.toggle_addon` and `sidebar_panel.list`, so `sidebar_panel.toggle` takes an add-on id and the command line completes over the add-ons that have a sidebar panel.
 // `chat_ask`: the module answers `ai_chat.ask`, so the visual-mode key `ga` sends the selected text to the chatbot Firefox has set.
+// `firefox_page_cache`: the module opens `cache` from the page list. A module without it refuses the name as a wrong shape, so the extension keeps the request from it.
 // `hint_reload`: a chrome hint session or a page session reads its targets again, on `chrome_hints.reload` or on its own after a rapid pick, and sends them with their `read` number on `chrome_hints.targets` and `chrome_hints.texts`. A draw then names its read (`read`, 0 when left out), a key names the read that shows (a DevTools session that reads again on `devtools_hints.reload` names read 0 too, since a module can have this feature without that kind), and `reload: 1` on a draw puts "r: reload" in the key line.
 export const MODULE_FEATURES = {
   "chrome-hints": { page_hints: 1, cmdline_hints: 1, hint_mode_keys: 1, hint_links: 1, hint_filters: 1, hint_states: 1, hint_texts: 1, hint_frames: 1, hint_inspect: 1, hint_media: 1, rapid_toggle: 1, hint_reload: 1, visual_hints: 1 },
   commands: { mode_keys: 1, macro_replay: 1, macro_mode_keys: 1, macro_replay_stop: 1 },
   devtools: { devtools_tools: 1, devtools_cmdline: 1, devtools_search: 1, devtools_hints: 1, devtools_visual: 1 },
-  "firefox-pages": { firefox_pages: 1 },
+  "firefox-pages": { firefox_pages: 1, firefox_page_cache: 9 },
   grab: { hint_grab: 1, hint_grab_move: 1 },
   item: { item_mode: 1, item_keys_2: 1, item_ranges: 1 },
   media: { hint_media_mode: 1, media_which_key: 1, media_info: 1 },

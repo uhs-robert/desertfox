@@ -86,6 +86,7 @@ define("permissions.grant", {
 
 export const open_firefox_page = make_open_firefox_page_handler({
   module_opens_pages: async () => has_hello_feature(await read_module_hello(), "firefox_pages"),
+  module_lists_page: async (page) => page !== "cache" || has_hello_feature(await read_module_hello(), "firefox_page_cache"),
   module_open: (args) => browser_module_call.call(FIREFOX_PAGE_OPEN_KIND, args),
   open_page: (page) => native_host.open_firefox_page(page),
   write_clipboard: (text) => navigator.clipboard.writeText(text),
