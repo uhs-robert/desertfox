@@ -11,6 +11,7 @@ import { score_candidate } from "../score.ts";
 import type { Ranked } from "../score.ts";
 import type { Row } from "./sources.ts";
 import { quote_word } from "./tokenize.ts";
+import { row_of_wire } from "./wire_row.ts";
 
 // With no query the list shows every quickmark, then this many recent tabs, `history_max` history rows and `RECENT_CLOSED` closed tabs.
 const RECENT_TABS = 8;
@@ -27,9 +28,6 @@ export type FinderInput = {
   reply: RankedReply;
   engines: readonly EngineItem[];
 };
-
-// The row the list shows for a ranked row from the background. The name, positions, tag, reference and boost carry over as they are.
-export const row_of_wire = ({ url, score, also_named, ...kept }: WireRow, usage: string): Ranked<Row> => ({ ...kept, insert: `${quote_word(url)} `, description: url, args: "", also_named: also_named ?? [], keywords: [], usage });
 
 const url_row = (title: string, url: string, tag: string, ref: AnythingRef, usage: string, boost?: number): Row => ({
   name: title,

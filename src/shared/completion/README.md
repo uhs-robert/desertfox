@@ -9,5 +9,6 @@ What the command line list offers, plus the tab rows the new tab page reads. Eac
 - `live.ts`: fetches bookmarks, engines and headings from the background once per kind and drops a reply that a newer fetch or the close of the line replaced.
 - `ranked_client.ts`: the page's end of the rank port. One request in flight per line, the newest word waits, keeps the last 4 answers, clears them on `stale`. Details in the design.
 - `anything.ts`: the finder's rows (`,,`): tabs ranked here, the background's answer merged by score, a row a tab already holds dropped. Rows carry a `ref` for submit. Details in the design.
+- `wire_row.ts`: the list row of a ranked background row, shared by the history lists and the finder so the page keeps it when `anything.ts` loads lazily.
 - `word_lookup.ts`: finds a command by name, alias or id the way the registry does, for the page and the omnibox, which have no registry.
 - `model_client.ts`: holds the tab model's rows from its snapshot and patches, asks for a new snapshot on a gap in `rev`. The line's window comes first, and `%` and `#` show only there.

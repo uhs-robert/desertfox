@@ -9,6 +9,7 @@ const NOT_STORAGE_KEYS: Record<string, string[]> = {
   "src/background/bridge.ts": ["desertfox_bridge"],
   "src/cmdline/keys_panel_types.ts": ["desertfox_cmdline_keys"],
   "src/cmdline/setting_completion_types.ts": ["desertfox_cmdline_settings"],
+  "src/cmdline/finder_types.ts": ["desertfox_cmdline_finder"],
   "src/cmdline/protocol.ts": ["desertfox_cmdline"],
   "src/content/handlers/focus.ts": ["desertfox_content_loaded"],
   "src/help/practice_page.ts": ["desertfox_practice_left", "desertfox_practice_done"],

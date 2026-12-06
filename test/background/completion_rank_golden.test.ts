@@ -1,5 +1,6 @@
 // The ranked rows of `open`, `history` and the finder over a seeded 8000-row history, pinned as hashes. A change to where or how
 // these lists rank must give the same first 100 rows, positions and boosts included. UPDATE_GOLDEN=1 rewrites the file after an intended change.
+import { anything_ranked } from "../../src/shared/completion/anything.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -77,7 +78,7 @@ async function rank_all(): Promise<Record<string, { count: number; sha256: strin
     groups: () => [],
     on_ready: () => {},
   });
-  const complete = create_completer(create_word_lookup(COMMANDS, {}), COMMANDS, {}, { search_engines: [], containers: [] }, "normal", live, [], pipeline.line().client);
+  const complete = create_completer(create_word_lookup(COMMANDS, {}), COMMANDS, {}, { search_engines: [], containers: [] }, "normal", live, [], pipeline.line().client, [], undefined, undefined, () => ({ ready: true, api: { anything_ranked } }));
   const result: Record<string, { count: number; sha256: string }> = {};
   // The history fills first, so no answer comes from the partial fallback.
   await pipeline.settle();
