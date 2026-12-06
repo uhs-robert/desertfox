@@ -1,4 +1,4 @@
-// The browser module's insert mode on a page with no DesertFox page code (browser_module/sources/commands.js): `i` starts insert mode, the page gets the keys, Escape leaves it, and the status bar shows the mode.
+// The browser module's modes on a page with no DesertFox page code (browser_module/sources/commands.js): `i` starts insert mode, the page gets the keys, Escape leaves it, and the status bar shows the mode. Escape in a field blurs it and <A-Escape> sends the page an Escape.
 // The module reads the mode from the attribute `desertfox-module-mode` of the tab's <browser>, which the bar draws and this piece reads.
 import { module_steps } from "./browser_module_steps.mjs";
 
@@ -7,6 +7,7 @@ export const areas = ["keys", "tabs"];
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const STATE_KEY = "desertfox_browser_module_state";
 const MODE_ATTRIBUTE = "desertfox-module-mode";
+const ALT_ESCAPE = ["-M", "alt", "-k", "Escape", "-m", "alt"];
 
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, on_teardown, run_line, sleep } = context;
@@ -19,9 +20,14 @@ export async function run_cases(context) {
       const bar = ${W}.document.getElementById("desertfox-statusbar");
       return bar?.hasAttribute("data-on") ? bar.querySelector(".dfx-left")?.firstElementChild?.textContent ?? null : null;
     })()`);
+  const field_focused = () => chrome(`(async () => ${W}.windowUtils.IMEStatus === Components.interfaces.nsIDOMWindowUtils.IME_STATUS_ENABLED)()`);
   // The keys the page's own listener sees, as "key:trusted", so a key the module took shows nothing.
   const watch_page_keys = () => in_selected_page(`(win) => { win.document.documentElement.dataset.seen = ""; win.addEventListener("keydown", (event) => { win.document.documentElement.dataset.seen += event.key + ":" + event.isTrusted + ":" + event.altKey + " "; }, true); return true; }`);
   const seen_keys = () => in_selected_page(`(win) => win.document.documentElement.dataset.seen`);
+  const focus_search_box = async (selector) => {
+    await in_selected_page(`(win) => { win.document.querySelector(${JSON.stringify(selector)})?.focus(); return true; }`);
+    await poll_until("the search box to take the focus", field_focused);
+  };
   const page_ready = async (page) => {
     await poll_until(`${page} to draw its content`, () => in_selected_page(`(win) => win.document.readyState === "complete" && (win.document.body?.textContent?.length ?? 0) > 20`), { timeout_ms: 8000 });
     await focus_page();
@@ -62,8 +68,31 @@ export async function run_cases(context) {
       expect(!(await seen_keys()).includes("Escape:"), `the page saw the Escape that left insert mode: ${await seen_keys()}`);
       await switches_one("J after insert mode ends");
       await close_selected_tab();
-      // The piece's teardown opens the line, which needs a DesertFox page in front.
-      await home("bmm_end");
     });
   }
+
+  await run_case("on about:preferences: Escape in the search box blurs it and leaves the page's Escape unrun, and <A-Escape> sends the page an Escape and keeps the focus", async () => {
+    await home("bmm_field");
+    await open_tab("about:preferences");
+    await page_ready("about:preferences");
+    await watch_page_keys();
+    await focus_search_box("#searchInput");
+    await press_keys("-k", "Escape");
+    await poll_until("Escape to take the focus out of the search box", async () => !(await field_focused()));
+    expect(!(await seen_keys()).includes("Escape:true"), `the page saw the user's Escape: ${await seen_keys()}`);
+
+    await focus_search_box("#searchInput");
+    await in_selected_page(`(win) => { win.document.documentElement.dataset.seen = ""; return true; }`);
+    await press_keys(...ALT_ESCAPE);
+    // This page has the system principal, so the module's sent Escape is trusted: the page gets exactly that one Escape, and the user's own <A-Escape> never reaches it.
+    const escapes_seen = async () => ((await seen_keys()).match(/Escape:/g) ?? []).length;
+    await poll_until("the page to get the sent Escape", async () => (await escapes_seen()) >= 1);
+    await sleep(300);
+    // The entry is key:trusted:alt. The sent Escape has no Alt, so an Alt one is the user's own key leaking through.
+    expect((await escapes_seen()) === 1 && (await seen_keys()).includes("Escape:true:false"), `the page did not see exactly the one Escape the module sent: ${await seen_keys()}`);
+    expect(await field_focused(), "<A-Escape> blurred the field");
+    await close_selected_tab();
+    // The piece's teardown opens the line, which needs a DesertFox page in front.
+    await home("bmm_end");
+  });
 }

@@ -113,6 +113,18 @@ export async function run_cases(context) {
     }
   });
 
+  await run_case("on a restricted host yl copies only the links in view", async () => {
+    try {
+      await open_tab(links_url, { loaded: (spec) => spec.includes(HOST) });
+      await focus_page();
+      await sleep(500);
+      const text = await copied_by("yl", "yl on a restricted host");
+      expect(links_in(text).length === 3 && !text.includes("far-below"), `yl copied ${JSON.stringify(text)}`);
+    } finally {
+      await close_selected_tab();
+    }
+  });
+
   await run_case("on about:preferences yL copies web links, and yl copies no more than yL", async () => {
     try {
       await open_tab("about:preferences");

@@ -1,5 +1,5 @@
-// Container keys in the vertical tab strip, with real keys: c makes the focused tab the active one and walks the group, so c then a container key reopens that tab in a real container.
-// The keys come from a config with container_keys, as in a real run: the compiler makes c<k> in normal mode, and the state names c as a group.
+// Container keys in the vertical tab strip, with real keys: c makes the focused tab the active one and walks the group, so c then a container key reopens that tab in a real container. In a range, c and the container key reopen every tab of the range in order.
+// The keys come from a config with container_keys, as in a real run: the compiler makes c<k> in normal mode and in the range, and the state names c as a group.
 import { module_steps } from "./browser_module_steps.mjs";
 import { evaluate_in_background } from "./rdp.mjs";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -12,7 +12,7 @@ const STATE_KEY = "desertfox_browser_module_state";
 const CONTAINER = "P56Work";
 
 export async function run_cases(context) {
-  const { run_case, setup, poll_until, press_keys, open_page, on_teardown, rdp, extension_id, config_copy, load_config_dir } = context;
+  const { run_case, setup, expect, poll_until, press_keys, open_page, on_teardown, rdp, extension_id, config_copy, load_config_dir } = context;
   const steps = module_steps(context);
   const { chrome, turn_vertical_tabs_off, session_value, module_status } = steps;
   const in_background = (code) => evaluate_in_background(rdp, extension_id, code);
@@ -68,9 +68,9 @@ export async function run_cases(context) {
       }
       writeFileSync(keymap_file, `${text}\n[container_keys]\nw = "${CONTAINER}"\n`);
       await load_config_dir(dir);
-      await poll_until("the state to name the c group", async () => {
+      await poll_until("the state to name the c group and the range row", async () => {
         const state = await session_value(STATE_KEY);
-        return (state?.sidebar_groups ?? []).includes("c");
+        return (state?.sidebar_groups ?? []).includes("c") && (state?.tab_range_keys ?? []).some((row) => row.keys.join(" ") === "c w");
       }, { timeout_ms: 8000 });
     });
   
@@ -91,4 +91,26 @@ export async function run_cases(context) {
       await leave_container();
     }
   });
+
+    await run_case("a range reopens its tabs in the container in order, keeps the active tab active and leaves a tab outside the range", async () => {
+      await fresh();
+      try {
+        await poll_until("the source tabs to hold real addresses", async () => (await strip()).urls.every((url) => url !== "about:blank"));
+        const before = await strip();
+        await press_keys("v");
+        await press_keys("j");
+        await explain(poll_until("the range to hold two tabs", async () => (await chrome(`(async () => ${W}.gBrowser.selectedTabs.length)()`)) === 2));
+        await press_keys("c", "w");
+        // A reopened background tab reports about:blank until its load commits, so the wait covers the addresses too.
+        await explain(poll_until(`the range to reopen in the container with the addresses in order ${JSON.stringify(before.urls)}`, async () => {
+          const now = await strip();
+          return now.count === before.count && now.in_container[0] && now.in_container[1] && JSON.stringify(now.urls) === JSON.stringify(before.urls);
+        }, { timeout_ms: 8000 }));
+        const after = await strip();
+        expect(!after.in_container[2], `the tab outside the range moved: ${JSON.stringify(after)}`);
+        expect(after.active === 0, `the active tab changed: ${JSON.stringify(after)}`);
+      } finally {
+        await leave_container();
+      }
+    });
 }

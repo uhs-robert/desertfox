@@ -1,5 +1,5 @@
 // DesertFox's own page code in the sidebar panel of another add-on, which the browser module runs there (browser_module/desertfox-locked-pages.js) while the setting browser_module_addons is on.
-// The panel's own keys, the walk (a key of any other background command, which runs on the selected tab), Escape that leaves the panel to the page, the focus keys, and the command line from the panel: the module's line over the page and the keys typed before it has the focus.
+// The panel's own keys, the walk (a key of any other background command, which runs on the selected tab), Escape that leaves the panel to the page, a key that does nothing, J and K that keep the focus in the panel, the split view, the focus keys, and the command line from the panel: the module's line over the page and the keys typed before it has the focus.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { evaluate_in_background, evaluate_in_browsing_context, install_temporary_addon } from "./rdp.mjs";
@@ -49,7 +49,7 @@ const SHOWN_TEXT = `(win) => [...win.document.documentElement.children].flatMap(
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, rdp, config_copy, load_config_dir } = context;
   const steps = module_steps(context);
-  const { chrome, focus_page, in_selected_page, home } = steps;
+  const { chrome, focus_page, in_selected_page, home, session_value } = steps;
   const line = panel_steps(context, steps);
 
   // ---- The panel, read from chrome and from its own process.
@@ -85,6 +85,11 @@ export async function run_cases(context) {
   const star_marks = async () => {
     await press_keys("*");
     await poll_until("* to mark its word in the panel", async () => (await panel_marks()).length > 0, { timeout_ms: 5000 }).catch(async (error) => { throw new Error(`${error.message}: it shows ${await panel_text()}`); });
+  };
+  const no_line = async (what) => {
+    const lines = await chrome(`(async () => { const panel = ${W}.document.getElementById("desertfox-cmdline-panel"); return panel && panel.state !== "closed" ? panel.state : ""; })()`);
+    const frames = `(win) => [...win.document.documentElement.children].flatMap((child) => [...(child.openOrClosedShadowRoot?.querySelectorAll("iframe") ?? [])]).length + win.document.querySelectorAll("iframe").length`;
+    expect(lines === "" && (await in_panel(frames)) === 0 && (await in_selected_page(frames)) === 0, `${what} drew a line`);
   };
   const panel_focused = () => chrome(`(async () => Services.focus.focusedElement === ${P})()`);
   // A capital's Shift is the page's own key.
@@ -200,6 +205,33 @@ export async function run_cases(context) {
     await to_normal();
   });
 
+  await panel_case("a key that is not the panel's and may not walk does nothing: no notice, no line, no mode, no tail, and the panel's page does not see it", async () => {
+    await home("ap_dead");
+    await add_web_tab("ap_dead_b");
+    await show_panel();
+    await focus_panel();
+    // What records or starts a mode, the content commands outside the set, the keys that ask for a value or open the line with text in it, and a key of the user that mixes both places.
+    const dead = [["q", "a"], ["."], ["m", "a"], ["'", "a"], ["p", "C"], ["I"], [";", "c"], [";", "x"], ["a", "a"], ["g", "F"], ["]", "]"], ["o"], ["O"], ["T"], ["t", "t"], ["t", "g", "a"], ["b", "f"], [",", ","], [",", '"'], [",", "m"], ["3", "q", "a"], [";", "u"], [";", ";"], ["A"], ["a", "q"], ["s", "h"], ["t", "M"]];
+    const tab_before = await tab_text();
+    for (const keys of dead) {
+      await press_keys(...keys);
+      await sleep(120);
+      expect(await panel_focused(), `${keys.join("")} moved the focus`);
+      expect((await hint_labels()).length === 0, `${keys.join("")} drew hints in the panel`);
+    }
+    await sleep(NO_EFFECT_MS);
+    await no_line("a dead key");
+    expect((await session_value("desertfox_macro_recording")) === null, "a macro records");
+    expect((await tab_count()) === 2 && (await selected_index()) === 0, "a tab opened, closed or took the selection");
+    expect((await tab_text()) === tab_before, `the tab shows ${await tab_text()}`);
+    expect(!/does not work|did not run|Needs|refused/i.test(await panel_text()), `the panel shows ${await panel_text()}`);
+    expect((await page_keys()) === "", `the panel's page saw ${await page_keys()}`);
+    expect((await panel_scroll()) === 0, "a dead key scrolled the panel");
+    await mode_is("normal");
+    await press_keys("j");
+    await poll_until("j to scroll the panel after them", async () => (await panel_scroll()) > 0, { timeout_ms: 3000 });
+  });
+
   await panel_case("any other background command walks: gt with a count, gJ, zi and dd act on the selected tab, gg stays the panel's, and the focus stays in the panel", async () => {
     await home("ap_walk");
     for (const id of ["ap_walk_b", "ap_walk_c", "ap_walk_d"]) await add_web_tab(id);
@@ -284,6 +316,67 @@ export async function run_cases(context) {
     // Nor do they run once the line has ended.
     expect((await tab_count()) === 2 && (await selected_index()) === 0, "a key typed after : acted on the tabs after the line");
     expect((await chrome(`(async () => ${W}.gBrowser.selectedBrowser.browsingContext.fullZoom)()`)) === 1, "zi zoomed the tab after the line");
+  });
+
+  await panel_case("J and K from the panel switch the selected tab and keep the focus in the panel, also when a second J comes before the focus is back", async () => {
+    await home("ap_tabs");
+    await add_web_tab("ap_tabs_b");
+    await add_web_tab("ap_tabs_c");
+    await show_panel();
+    await focus_panel();
+    for (const [key, index] of [["J", 1], ["J", 2], ["K", 1]]) {
+      await press_keys(key);
+      await poll_until(`${key} to select tab ${index}`, async () => (await selected_index()) === index, { timeout_ms: 3000 });
+      await poll_until(`the panel to take the focus back after ${key}`, panel_focused, { timeout_ms: 5000 });
+    }
+    await press_keys("j");
+    await poll_until("j to scroll the panel after the switches", async () => (await panel_scroll()) > 0, { timeout_ms: 3000 });
+    expect((await tab_scroll()) === 0, "j scrolled the tab");
+    await press_keys("K");
+    await poll_until("K to select the first tab", async () => (await selected_index()) === 0, { timeout_ms: 3000 });
+    await poll_until("the panel to take the focus back", panel_focused, { timeout_ms: 5000 });
+    // The second one comes as soon as the tab is selected, when the focus can be in the page still.
+    for (const index of [1, 2]) {
+      await press_keys("J");
+      await poll_until(`J of the pair to select tab ${index}`, async () => (await selected_index()) === index, { timeout_ms: 3000, step_ms: 10 });
+    }
+    await poll_until("the panel to take the focus back after the pair", panel_focused, { timeout_ms: 5000 });
+  });
+
+  await panel_case("J from the panel onto Firefox's own pages keeps the focus in the panel", async () => {
+    await home("ap_own");
+    const pages = ["about:addons", "about:config", "about:preferences"];
+    for (const page of pages) {
+      await chrome(`(async () => { ${W}.gBrowser.addTrustedTab("${page}"); })()`);
+      await poll_until(`${page} to load`, () => chrome(`(async () => { const browser = ${W}.gBrowser.tabs.at(-1).linkedBrowser; return browser.currentURI.spec.startsWith("${page}") && !browser.webProgress.isLoadingDocument; })()`), { timeout_ms: 8000 });
+    }
+    await show_panel();
+    await focus_panel();
+    for (const [index, page] of pages.entries()) {
+      await press_keys("J");
+      await poll_until(`J to select ${page}`, async () => (await selected_index()) === index + 1, { timeout_ms: 3000 });
+      await poll_until(`the panel to take the focus back from ${page}`, panel_focused, { timeout_ms: 5000 });
+      await sleep(NO_EFFECT_MS);
+      expect(await panel_focused(), `the focus left the panel for ${page}`);
+      const before = await panel_scroll();
+      await press_keys("j");
+      await poll_until(`j to scroll the panel over ${page}`, async () => (await panel_scroll()) > before, { timeout_ms: 3000 });
+    }
+  });
+
+  await panel_case("ep and gp from the panel move the focus to the other pane of the split view", async () => {
+    await home("ap_split");
+    await add_web_tab("ap_split_b");
+    await chrome(`(async () => { const g = ${W}.gBrowser; g.addTabSplitView([g.tabs[0], g.tabs[1]]); g.selectedTab = g.tabs[0]; })()`);
+    await show_panel();
+    for (const [keys, index] of [[["e", "p"], 1], [["g", "p"], 0]]) {
+      await focus_panel();
+      await press_keys(...keys);
+      await poll_until(`${keys.join("")} to select the other pane`, async () => (await selected_index()) === index, { timeout_ms: 3000 });
+      await poll_until("the page of the other pane to hold the focus", () => chrome(`(async () => Services.focus.focusedElement === ${W}.gBrowser.selectedBrowser)()`), { timeout_ms: 5000 });
+      await sleep(NO_EFFECT_MS);
+      expect(!(await panel_focused()), `the panel took the focus back from ${keys.join("")}`);
+    }
   });
 
   await panel_case("the focus keys land in the panel's page and leave it: ee from the tab, and Alt+H, then j scrolls the panel with no click, and ee from the panel goes to the page", async () => {

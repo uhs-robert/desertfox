@@ -480,7 +480,7 @@ Measured in Firefox 160 in the key test, with probe pieces that opened a split t
 
 ### The pane calls in the browser module (panes)
 
-Measured in Firefox 161.0 in the key test (the `p55_panes` piece, cut since), through the pane keys, the extension's request and `browser_module/desertfox-panes.js`. The chrome source read is the 161.0 build. Firefox 153 to 160 were not run.
+Measured in Firefox 161.0 in the key test (`p55_panes`), through the pane keys, the extension's request and `browser_module/desertfox-panes.js`. The chrome source read is the 161.0 build. Firefox 153 to 160 were not run.
 
 | Call | Firefox internal |
 | --- | --- |
@@ -501,12 +501,12 @@ Measured in Firefox 161.0 in the key test (the `p55_panes` piece, cut since), th
 
 - One `e>` widened the first panel by 5 percent of the panel area, within 2 px, and `e<` narrowed it back. A widen of 20 steps stopped the first panel at the area minus its `min-width`.
 - After `eD` with the console docked at the bottom, the window's focused window was the toolbox's.
-- Where the focus lands on the Inspector, docked at the bottom, measured on Firefox 161 in the key test session (the `p55_panes` piece, cut since). The element is the one `focused_element(win)` returns, followed into frames.
+- Where the focus lands on the Inspector, docked at the bottom, measured on Firefox 161 in the key test session (`p55_panes`). The element is the one `focused_element(win)` returns, followed into frames.
   - `eD` with the Inspector as the current tool, from the page, a real F12 on a closed toolbox whose last tool was the Inspector, and `toolbox.selectTool("inspector")` from the Console all left the focus on the `body` of the Inspector panel's document. The markup tree (`#root > [role=tree]` in the markup frame) had none. Ctrl+Shift+I runs the same `toggleToolboxCommand` as F12 (source read) and was not pressed.
   - `toolbox.focusTool("inspector")` from the page gave the frame back the element it had held: the search box when that was last, the markup tree when that was last. `selectTool("inspector")` from the Console did not. The Console's input took the focus, and the Inspector came back with its `body` (measured).
   - A tab switch leaves the focus on the page's browser, with DevTools open or not.
   - The toolbox emits `select` after `focusTool` on a tool change, and for a fresh toolbox before `toolbox-ready`, when the markup frame has not been drawn. `DevToolsShim.on("toolbox-ready", fn)` queues the listener until DevTools loads, so it needs no load. `toolbox.on("select")` and `toolbox.on("destroy")` come off with `off`. `focusTool` on the tool already shown emits nothing.
-  - After the module moves the focus onto the tree, `j` moves the markup selection (measured by `p55_panes`, cut since).
+  - After the module moves the focus onto the tree, `j` moves the markup selection (`p55_panes`).
 - `e=` after a widen made the two panels equal within 2 px. `e<Space><<<` narrowed the first panel three steps of 5 percent. `el` and `eh` moved between the panes of a split.
 - `eL` from the left pane of a split moved it to the right, and the pane kept the selection and the window's focused element. `eL` again was refused with "This pane is already on the right", and `eH` moved it back. `e<Space>LH` did the same inside the hold.
 - The launcher and the panel header, source read in 161.0: no letter key is handled on their buttons, and they hold no text field. `sidebar-main` reads only Escape, and ArrowUp and ArrowDown while the More tools panel is open. The old header's button reads Enter, Space and Escape. The header's `panel-list` picks an item by a typed letter while it is open, through a listener on the document.

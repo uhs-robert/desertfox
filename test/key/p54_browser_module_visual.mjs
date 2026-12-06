@@ -1,4 +1,4 @@
-// Caret and visual mode on a parent-process about: page through the browser module, on the page's real text and layout: the mode's key list on alt+?, caret motion, line visual mode, a visual mode's column and anchor, and y in visual mode in a private window.
+// Caret and visual mode on a parent-process about: page through the browser module, on the page's real text and layout: the mode's key list on alt+?, caret motion, line visual mode, a visual mode's column and anchor, ^ and the keys at a soft-wrapped row, the about:config search box, and y in visual mode in a private window.
 // The modes' keys, copy, remapping and the over-the-cap text window are covered by test/browser_module/visual.test.ts.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -391,6 +391,108 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
+  await run_case("^ on about:support goes to the first non-blank of an indented line or a wrapped row, in caret, visual and line visual mode, and stays on an empty line", async () => {
+    // One <pre>: "  one two" at 0-8, an empty line at 10, and "three" at 14-18 after a tab and two spaces.
+    const indented_at_top = () =>
+      in_selected_page(`(win) => {
+        const box = win.document.createElement("div");
+        box.id = "desertfox-words";
+        box.append(Object.assign(win.document.createElement("pre"), { textContent: "  one two\\n\\n\\t  three" }));
+        win.document.body.prepend(box);
+        return true;
+      }`);
+    const caret_at = (paragraph, offset) => in_selected_page(`(win) => { win.getSelection().collapse(win.document.getElementById("desertfox-words").children[${paragraph}].firstChild, ${offset}); return true; }`);
+    const in_caret_mode = async () => {
+      await press_keys("v");
+      await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    };
+    await open_tab("about:support");
+    await focus_page();
+    await in_caret_mode();
+    await indented_at_top();
+    for (const [what, offset, keys, focus] of [
+      ["^ from two's t goes to one's o", 6, ["^"], [1, 2]],
+      ["3^ from three's e goes to its t once", 17, ["3", "^"], [1, 14]],
+      ["^ on the empty line stays", 10, ["^"], [1, 10]],
+      ["^ on one's o, the first non-blank, stays", 2, ["^"], [1, 2]],
+      ["^ on three's t stays", 14, ["^"], [1, 14]],
+    ]) {
+      await caret_at(0, offset);
+      await press_keys(...keys);
+      await word_ends_settle(what, focus, focus);
+    }
+    for (const [what, offset, keys, focus, anchor] of [
+      ["v ^ back past the anchor keeps two's t", 6, ["^"], [1, 2], [1, 7]],
+      ["v on three's e, h h, ^ grows back to its t", 17, ["h", "h", "^"], [1, 14], [1, 18]],
+      ["v on the indent, l l l l, ^ stops at three's t", 12, ["l", "l", "l", "l", "^"], [1, 15], [1, 12]],
+    ]) {
+      await start_visual_at(0, offset);
+      await press_keys(...keys);
+      await word_ends_settle(what, focus, anchor);
+      await back_to_caret();
+    }
+    await caret_at(0, 17);
+    await press_keys("V");
+    await poll_until("V-LINE in the bar", mode_is("V-LINE"), { timeout_ms: 8000 });
+    await press_keys("^", "v");
+    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 8000 });
+    await word_ends_settle("V ^ v selects from three's t to the e V started on", [1, 14], [1, 18]);
+    await end_mode();
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+    await open_tab("about:support");
+    await focus_page();
+    await in_caret_mode();
+    // "klm nopqrstu" wraps after its space at ten columns, so its second row starts at n.
+    await columns_at_top(["klm nopqrstu"], 10);
+    await caret_at(0, 10);
+    await press_keys("^");
+    await word_ends_settle("^ from t on the second row goes to n, the row's start", [1, 4], [1, 4]);
+    await start_visual_at(0, 10);
+    await press_keys("^");
+    await word_ends_settle("v ^ from t takes the row back to n", [1, 4], [1, 11]);
+    await end_mode();
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
+  await run_case("visual mode on about:support: $ and j stop at a soft-wrapped row's last character, k keeps the column of the next row's first, and j j come back to the column past a shorter line", async () => {
+    const visual_rows = async (rows) => {
+      for (const [what, [paragraph, offset], keys, focus, anchor] of rows) {
+        await start_visual_at(paragraph, offset);
+        await press_keys(...keys);
+        await word_ends_settle(what, focus, anchor);
+        await back_to_caret();
+      }
+    };
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    // "klm nopqrstu" wraps after its space at ten columns.
+    await columns_at_top(["abcdefghij", "klm nopqrstu"], 10);
+    await visual_rows([
+      ["$ stops on the space at the end of the first row", [1, 0], ["$"], [2, 4], [2, 0]],
+      ["j from i onto the shorter first row stops on its space", [0, 8], ["j"], [2, 4], [1, 8]],
+      ["k from n, the second row's first character, goes to k", [1, 4], ["k"], [2, 0], [2, 5]],
+    ]);
+    await end_mode();
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+    await open_tab("about:support");
+    await focus_page();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    await columns_at_top(["abcdefghij", "abc", "klmnopqrst"]);
+    await visual_rows([
+      ["j from f onto abc takes its c", [0, 5], ["j"], [2, 3], [1, 5]],
+      ["j j from f come back to the column at p", [0, 5], ["j", "j"], [3, 6], [1, 5]],
+    ]);
+    await end_mode();
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
   await run_case("line visual mode on about:support: ge then e, and gE then W, come back to the line V started on, and o keeps the other end", async () => {
     await open_tab("about:support");
     await focus_page();
@@ -418,6 +520,23 @@ export async function run_cases(context) {
     await selection_settles("and e comes back to four's line only", second_only);
     await end_mode();
     await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
+  await run_case("about:config takes caret mode: j moves the caret, and typing in the search box ends the mode", async () => {
+    await open_tab("about:config");
+    await focus_page();
+    await show_config_rows();
+    await press_keys("v");
+    await poll_until("CARET in the bar", mode_is("CARET"), { timeout_ms: 8000 });
+    const start = await selection();
+    await press_keys("j");
+    await selection_settles("j moves the caret to another line", (now) => now.collapsed && now.line_top > start.line_top);
+    await in_selected_page(`(win) => { win.document.getElementById("about-config-search").focus(); return true; }`);
+    await poll_until("caret browsing back to the user's value", async () => !(await caret_pref()), { timeout_ms: 5000 });
+    await press_keys("x");
+    await poll_until("x typed into the search box", () => in_selected_page(`(win) => win.document.getElementById("about-config-search").value.endsWith("x")`), { timeout_ms: 3000 });
+    await poll_until("CARET gone from the bar", async () => (await bar_mode()) !== "CARET", { timeout_ms: 5000 });
     await close_selected_tab();
   });
 

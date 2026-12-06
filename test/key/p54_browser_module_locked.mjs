@@ -1,10 +1,11 @@
-// The browser module (browser_module/) on the pages it exists for: the tab keys and jk on about:preferences and the PDF viewer, a tab still loading, fields on about:preferences and on a page in a content process, blur_on_load on about:preferences, and a DesertFox page where it must stay out.
+// The browser module (browser_module/) on the pages it exists for: the tab keys and jk on about:preferences, about:addons, the PDF viewer and Reader View, a tab still loading, fields on about:preferences and on a page in a content process, blur_on_load on about:preferences, and a DesertFox page where it must stay out.
 // Also its start: the run's Firefox copy holds a drop-in that throws at load before the module (firefox_copy.mjs), and Firefox must still work with the module loaded.
+import { createServer } from "node:http";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { make_pdf, module_steps } from "./browser_module_steps.mjs";
+import { make_article, make_pdf, module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["tabs", "scroll"];
 
@@ -17,6 +18,12 @@ export async function run_cases(context) {
   const files_dir = mkdtempSync(join(tmpdir(), "desertfox-module-pages-"));
   writeFileSync(join(files_dir, "long.pdf"), make_pdf(6), "latin1");
   const file_url = (name) => pathToFileURL(join(files_dir, name)).href;
+  // Reader View takes no file: or data: article, so this piece serves its own.
+  const article_server = createServer((_request, response) => response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(make_article()));
+  await new Promise((resolve) => article_server.listen(0, "127.0.0.1", resolve));
+  context.on_teardown(() => new Promise((resolve) => article_server.close(resolve)));
+  const article_url = `http://127.0.0.1:${article_server.address().port}/article`;
+
   await run_case("Firefox starts with a drop-in that throws at load, and the module loads after it into every window, idle with its pref unset", async () => {
     // A Firefox build from the caller has no throwing drop-in, so only the run's own copy checks it.
     if (process.env.KEY_TEST_THROWING_DROP_IN === "1") expect((await chrome(`(async () => Services.desertfox_key_test_throws_loaded ?? 0)()`)) >= 1, "the throwing drop-in never ran, so this case tests nothing");
@@ -40,13 +47,18 @@ export async function run_cases(context) {
     await poll_until("the config snapshot with the setting off", async () => (await steps.session_value(CONFIG_SNAPSHOT_KEY))?.value?.settings?.browser_module_pages !== true);
   });
 
-  for (const [page, url, scroll] of [
+  // The list of add-ons is too short to scroll in a test profile, so the case makes it long.
+  const lengthen = () => in_selected_page(`(win) => { const spacer = win.document.createElement("div"); spacer.style.height = "4000px"; (win.document.querySelector("#main") ?? win.document.body).append(spacer); return true; }`);
+  for (const [page, url, scroll, prepare] of [
     ["about:preferences", "about:preferences", true],
+    ["about:addons", "about:addons", true, lengthen],
     ["the PDF viewer", file_url("long.pdf"), true],
+    ["Reader View", `about:reader?url=${encodeURIComponent(article_url)}`, true],
   ]) {
     await run_case(`J and K switch exactly one tab on ${page}${scroll ? ", and j and k scroll it" : ""}`, async () => {
       await home(`bm_from_${page.replace(/\W+/g, "_")}`);
       await open_tab(url);
+      await prepare?.();
       // The PDF viewer and Reader View fill the page after the load.
       if (scroll) await poll_until(`${page} to have room to scroll`, () => in_selected_page(`(win) => [win.document.scrollingElement, ...win.document.querySelectorAll("*")].some((node) => node && node.scrollHeight > node.clientHeight + 200 && (node === win.document.scrollingElement || /auto|scroll/.test(win.getComputedStyle(node).overflowY)))`), { timeout_ms: 8000 });
       await focus_page();

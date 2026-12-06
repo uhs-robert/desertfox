@@ -1,4 +1,4 @@
-// Download on a host of Firefox's restricted list, where only the browser module runs hints (browser_module/desertfox-content-hints.js, with desertfox-chrome-hints.js drawing and picking): ;dl waits for the user's Enter, then saves the link to the default folder.
+// Hover and download on a host of Firefox's restricted list, where only the browser module runs hints (browser_module/desertfox-content-hints.js, with desertfox-chrome-hints.js drawing and picking): ;hb sends a mouse move at once, and ;dl waits for the user's Enter, then saves the link to the default folder.
 // Offline, with a test host that network.dns.localDomains points at this piece's server, added to the restricted list in the test Firefox only.
 import { createServer } from "node:http";
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
@@ -24,6 +24,7 @@ const held_by = `(async () => Services.desertfox_browser_module.keys_held_by(${W
 const LISTING = `<!doctype html><html><head><meta charset="utf-8"><title>states</title>
 <style>body { margin: 0; font: 16px sans-serif; } .at { position: absolute; }</style></head><body>
 <a id="file" class="at" href="/file.bin" style="left: 40px; top: 40px">Get the file</a>
+<button id="rate" class="at" style="left: 240px; top: 40px" onmouseover="document.title = 'hovered'" onclick="document.title = 'clicked'">Rate</button>
 <div style="height: 4000px"></div></body></html>`;
 const FILE_NAME = "file.bin";
 
@@ -113,6 +114,18 @@ export async function run_cases(context) {
     })()`);
     await steps.turn_on_module();
     await poll_until("the state to say the extension answers page hints", async () => (await session_value(STATE_KEY))?.page_hints === true, { timeout_ms: 5000 });
+  });
+
+  const page_eval = (expression) => in_selected_page(`(win) => ${expression}`);
+
+  await tab_case(";hb sends a mouse move at once: the page's mouseover handler fires, with no click, no Enter and no mark", async () => {
+    await home("sh_hover");
+    await open_listing();
+    await start_hints([";", "h", "b"], ";hb");
+    await pick("#rate");
+    await poll_until("the button's mouseover", async () => (await page_eval("win.document.title")) === "hovered", { timeout_ms: 5000 });
+    await expect_ended(";hb pick");
+    expect((await page_eval("win.document.title")) === "hovered", "the hover clicked the button");
   });
 
   await tab_case(";dl waits for the user's Enter, then saves the link to the default folder with no picker", async () => {

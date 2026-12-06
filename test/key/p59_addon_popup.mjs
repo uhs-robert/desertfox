@@ -1,8 +1,8 @@
 // DesertFox's own page code in the toolbar popup of another add-on, which the browser module runs there (browser_module/desertfox-locked-pages.js) while the setting browser_module_addons is on.
-// The popup's own keys: scroll, a hint pick and gg run in the popup, and neither the popup's page nor the tab sees them.
+// The popup's own keys: scroll, a hint pick and gg run in the popup, and neither the popup's page nor the tab sees them. Escape ends a mode and the next one closes the popup.
 import { join } from "node:path";
 import { evaluate_in_background, evaluate_in_browsing_context, install_temporary_addon } from "./rdp.mjs";
-import { module_steps } from "./browser_module_steps.mjs";
+import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
 
 export const areas = ["hints", "caret", "find", "bundles", "ui", "module", "cmdline", "tabs", "scroll"];
 
@@ -60,6 +60,11 @@ export async function run_cases(context) {
       })()`),
     );
   const popup_mode = async () => (await popup_entry())?.mode ?? "normal";
+  const closed = (what) => poll_until(`${what} to close the popup`, async () => (await popup_state()) === "closed", { timeout_ms: 5000 });
+  const stays_open = async (what) => {
+    await sleep(NO_EFFECT_MS);
+    expect((await popup_state()) === "open", `${what} closed the popup`);
+  };
   const mode_is = (mode) => poll_until(`${mode} mode in the popup`, async () => new RegExp(mode, "i").test(String(await popup_mode())), { timeout_ms: 5000 });
   const popup_scroll = () => in_popup(`(win) => win.scrollY`);
   const tab_scroll = () => in_selected_page(`(win) => win.scrollY`);
@@ -140,5 +145,49 @@ export async function run_cases(context) {
     await mode_is("normal");
     expect((await popup_state()) === "open", "the pick closed the popup");
     expect((await page_keys()) === "", `the popup's page saw ${await page_keys()}`);
+  });
+
+  await popup_case("Escape in the popup: the first ends a hint, insert, caret or visual mode and the next closes the popup; with no mode on, in ignore mode and on a half-typed key the first closes it", async () => {
+    await home("pp_escape");
+    const modes = [
+      ["hint mode", async () => {
+        await press_keys("f");
+        await poll_until("hint labels in the popup", async () => (await hint_labels()).length > 0, { timeout_ms: 5000 });
+      }],
+      ["insert mode", async () => {
+        await press_keys("i");
+        await mode_is("insert");
+      }],
+      ["a field's insert mode", async () => {
+        await press_keys("g", "i");
+        await mode_is("insert");
+      }],
+      ["visual mode", async () => {
+        await press_keys("v");
+        await mode_is("caret");
+        await press_keys("v");
+        await mode_is("visual");
+      }],
+    ];
+    for (const [what, enter] of modes) {
+      await open_popup();
+      await enter();
+      await press_keys("-k", "Escape");
+      await stays_open(`the Escape that ends ${what}`);
+      expect((await hint_labels()).length === 0, `the Escape left the hints of ${what}`);
+      await press_keys("-k", "Escape");
+      // From visual mode the first Escape steps back to caret mode, which the next one ends.
+      if (what === "visual mode" && (await popup_state()) === "open") {
+        await mode_is("normal");
+        await press_keys("-k", "Escape");
+      }
+      await closed(`the Escape after ${what}`);
+    }
+    for (const [what, enter] of [["normal mode", async () => {}], ["ignore mode", async () => { await press_keys("-M", "shift", "-k", "Escape", "-m", "shift"); await mode_is("ignore"); }], ["a half-typed g", () => press_keys("g")]]) {
+      await open_popup();
+      await enter();
+      await press_keys("-k", "Escape");
+      await closed(`Escape in ${what}`);
+    }
   });
 }

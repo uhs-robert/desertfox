@@ -1,11 +1,11 @@
 // The browser module's commands feature (browser_module/desertfox-commands.js) on the pages it exists for: key sequences, counts and the command line panel on about:preferences, and zi and : on the PDF viewer and Reader View with the page code on.
-// Also the address bar taking the line when the panel is refused, and the ignore toggle giving j back to pdf.js.
+// Also the address bar taking the line when the panel is refused, the toolbar switch, a remapped key following, and the ignore toggle giving j back to pdf.js.
 import { createServer } from "node:http";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { make_article, make_pdf, module_steps, panel_steps } from "./browser_module_steps.mjs";
+import { make_article, make_pdf, module_steps, NO_EFFECT_MS, panel_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["tabs", "scroll", "keys", "cmdline"];
 
@@ -13,9 +13,10 @@ const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const STATE_KEY = "desertfox_browser_module_state";
 const SHIFT_ESCAPE = ["-M", "shift", "-k", "Escape", "-m", "shift"];
 const CONFIG_SNAPSHOT_KEY = "desertfox_browser_module_snapshot_config";
+const TOGGLE = ["-M", "ctrl", "-M", "alt", "d", "-m", "alt", "-m", "ctrl"];
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, run_line } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, run_line, config_copy, config_dir, load_config_dir } = context;
   const steps = module_steps(context);
   const panel = panel_steps(context, steps);
   const { chrome, session_value, open_tab, wait_loaded, focus_page, switches_one, switches_none, selected_spec, in_selected_page, close_selected_tab, home } = steps;
@@ -176,6 +177,24 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
+  await run_case("with the toolbar switch off, xx and : do nothing on about:support", async () => {
+    await home("bmc_switch");
+    await open_tab("about:support");
+    await focus_page();
+    on_teardown(async () => {
+      if ((await session_value(STATE_KEY))?.enabled === false) await press_keys(...TOGGLE);
+    });
+    await press_keys(...TOGGLE);
+    await poll_until("the state to say off", async () => (await session_value(STATE_KEY))?.enabled === false);
+    const tabs = await tab_count();
+    await press_keys("xx:");
+    await sleep(NO_EFFECT_MS);
+    expect((await tab_count()) === tabs && !(await bar_state()).focused && (await panel.state()).state === "none", "a key ran with DesertFox off");
+    await press_keys(...TOGGLE);
+    await poll_until("the state to say on", async () => (await session_value(STATE_KEY))?.tree !== undefined);
+    await close_selected_tab();
+  });
+
   await run_case("in the PDF viewer Shift+Escape gives j and J to pdf.js, and pressing it again takes them back", async () => {
     await home("bmc_ignore");
     await open_tab(pdf_url);
@@ -230,4 +249,29 @@ export async function run_cases(context) {
     await run_line(":set browser_module_pages false");
     await home("bmc_end");
   });
+
+  await run_case("last, as the config stays remapped to the end of the piece: a key remapped in the config follows on about:support, and the key it freed leaves the tree", async () => {
+    await home("bmc_remap");
+    const dir = config_copy();
+    writeFileSync(join(dir, "keymap.d", "90-browser-module-commands.toml"), '[normal]\nQ = "tab.duplicate"\nxx = "hint.run"\n');
+    on_teardown(() => load_config_dir(config_dir));
+    await load_config_dir(dir);
+    {
+      await poll_until("the tree to hold Q and to have lost xx", async () => {
+        const tree = (await session_value(STATE_KEY))?.tree;
+        return tree?.children?.Q === "forward" && tree.children.x?.children?.x === undefined;
+      });
+      await open_tab("about:support");
+      await focus_page();
+      const tabs = await tab_count();
+      await press_keys("Q");
+      await poll_until("Q to duplicate the tab", async () => (await tab_count()) === tabs + 1);
+      await focus_page();
+      await press_keys("xx");
+      await sleep(NO_EFFECT_MS);
+      expect((await tab_count()) === tabs + 1, "xx still closed a tab after the remap freed it");
+      await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; for (const tab of [...w.gBrowser.tabs].slice(1)) w.gBrowser.removeTab(tab); })()`);
+    }
+  });
+
 }

@@ -1,5 +1,5 @@
-// The browser module's page hint key ;yl in the sidebar with real keys: it copies a history row's address, and the l of it never runs sidebar.expand.
-// The keys are the default keymap's.
+// The browser module's page hint keys in the sidebar with real keys: F opens a history row in a background tab, and ;yl copies a history row's address.
+// The keys are the default keymap's. The synced tabs panel needs a signed-in account, so no case covers it here.
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["hints", "keys", "tabs"];
@@ -41,7 +41,9 @@ export async function run_cases(context) {
       const panel_focus = deep(doc);
       return { url: doc?.documentURI ?? null, panel: name(panel_focus), value: panel_focus?.localName === "input" ? panel_focus.value : null, in_panel: w.document.activeElement === w.SidebarController.browser };
     })()`);
-  const tabs = () => chrome(`(async () => ({ count: ${W}.gBrowser.tabs.length }))()`);
+  // The tabs a case opened are told apart by identity from those marked before its pick: a background tab opens next to its opener, not at the end.
+  const mark_tabs = () => chrome(`(async () => { Services.desertfox_key_test_marked_tabs = new WeakSet(${W}.gBrowser.tabs); Services.desertfox_key_test_marked_selected = ${W}.gBrowser.selectedTab; })()`);
+  const tabs = () => chrome(`(async () => { const w = ${W}; const marked = Services.desertfox_key_test_marked_tabs; const opened = marked ? w.gBrowser.tabs.filter((tab) => !marked.has(tab)) : []; return { count: w.gBrowser.tabs.length, selected: w.gBrowser.selectedBrowser.currentURI.spec, same_selected: w.gBrowser.selectedTab === Services.desertfox_key_test_marked_selected, opened: opened.map((tab) => tab.linkedBrowser.currentURI.spec) }; })()`);
   const debug = async () => JSON.stringify({ focus: await focus(), tabs: await tabs(), status: await module_status() });
   const explain = async (wait) => {
     try {
@@ -79,12 +81,34 @@ export async function run_cases(context) {
   const end_labels = async (labels) => {
     if ((await labels()).length > 0) await press_keys("-k", "Escape");
   };
+  const close_opened_tabs = () => chrome(`(async () => { const w = ${W}; const marked = Services.desertfox_key_test_marked_tabs; if (marked) for (const tab of w.gBrowser.tabs.filter((one) => !marked.has(one))) w.gBrowser.removeTab(tab); delete Services.desertfox_key_test_marked_tabs; delete Services.desertfox_key_test_marked_selected; })()`);
+
   await setup("turn the module on and visit two pages for the history panel", async () => {
     await steps.turn_on_module();
     expect((await module_status()).features.includes("desertfox-sidebar.js"), `the sidebar feature is not loaded: ${JSON.stringify(await module_status())}`);
     await open_page("page", "p56h_a", { new_tab: false });
     await open_page("page", "p56h_b", { new_tab: true });
     on_teardown(hide_panel);
+  });
+
+  await run_case("in the history list F labels only rows and a label opens the row's page in a background tab", async () => {
+    await sidebar_table_ready();
+    on_teardown(close_opened_tabs);
+    await show_panel("viewHistorySidebar");
+    await into_list();
+    on_teardown(() => end_labels(history_labels));
+    await mark_tabs();
+    const before = await tabs();
+    await press_keys("F");
+    await explain(poll_until("F to label the history rows", async () => (await history_labels()).length > 0, { timeout_ms: 4000 }));
+    const labels = await history_labels();
+    expect(labels.every((label) => /^https?:/.test(label.url ?? "")), `a label sits off a row with a web address: ${JSON.stringify(labels)}`);
+    await sleep(LABELS_SEEN_MS);
+    const pick = labels[0];
+    await press_keys(...pick.text.split(""));
+    await explain(poll_until("the pick to open one background tab with the row's page", async () => JSON.stringify((await tabs()).opened) === JSON.stringify([pick.url]), { timeout_ms: 5000 }));
+    expect((await tabs()).selected === before.selected, `the background pick changed the selected tab: ${await debug()}`);
+    await hide_panel();
   });
 
   await run_case("in the history list ;yl copies a row's address", async () => {
@@ -103,4 +127,5 @@ export async function run_cases(context) {
     expect((await tabs()).count === before.count, `the copy opened a tab: ${await debug()}`);
     await hide_panel();
   });
+
 }

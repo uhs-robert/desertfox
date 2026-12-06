@@ -1,5 +1,5 @@
-// The AI chat panel with real keys: Ea opens the chat on a real provider page, Ea and Ex close it from there, and ga in visual mode asks Firefox's chatbot with the selected text and the explain prompt.
-import { module_steps } from "./browser_module_steps.mjs";
+// The sidebar's E keys with real keys: Eh opens history on its list and closes it from inside, a burst of E keys ends in the last one's state, Ea opens the chat on a real provider page, Ea and Ex close it from there, and ga in visual mode asks Firefox's chatbot with the selected text and the explain prompt.
+import { NO_EFFECT_MS, module_steps } from "./browser_module_steps.mjs";
 import { evaluate_in_browsing_context } from "./rdp.mjs";
 
 export const areas = ["keys", "tabs"];
@@ -37,7 +37,16 @@ export async function run_cases(context) {
     await settle_focus();
   };
 
-  await setup("turn the module on and open two pages", async () => {
+  const replies = async () => (await session_value("desertfox_browser_module_from_module")) ?? [];
+  const on_list = async (id) => {
+    const at = await now();
+    return at.panel === id && at.in_panel && (at.on === "tree" || at.on === "summary" || /row$/.test(at.on ?? ""));
+  };
+  const opens_on_list = async (keys, id) => {
+    await press_keys(...keys);
+    await explain(poll_until(`${keys.join("")} to open ${id} with the focus on its list`, () => on_list(id), { timeout_ms: 5000 }));
+  };
+  await setup("turn the module on and open two pages, so history has rows", async () => {
     await steps.turn_on_module();
     await open_page("page", "p56_panel_a", { new_tab: false });
     await open_page("page", "p56_panel_b", { new_tab: true });
@@ -51,6 +60,32 @@ export async function run_cases(context) {
     return where.context_id !== 0 && where.pid !== 0 && (await evaluate_in_browsing_context(rdp, where, `(win) => win.document.documentElement.hasAttribute("data-desertfox-tree-read-ms")`)) === true;
   };
   const chat_focused = async () => (await now()).panel === "viewGenaiChatSidebar" && (await now()).in_panel && (await now()).on === "browser";
+
+  await run_case("Eh opens history on its list, j moves there and types nothing, and Eh from inside closes it", async () => {
+    await focus_test_page();
+    await opens_on_list(["E", "h"], "viewHistorySidebar");
+    const start = (await now()).key;
+    await press_keys("j");
+    await explain(poll_until("j to move in the list", async () => (await now()).key !== start && (await on_list("viewHistorySidebar"))));
+    await closes(["E", "h"]);
+  });
+
+  await run_case("E h E x in one burst ends closed, and E h E x E h ends on history", async () => {
+    await focus_test_page();
+    for (let turn = 0; turn < 3; turn++) {
+      const answered = new Set((await replies()).map(({ reply_to }) => reply_to));
+      await press_keys("E", "h", "E", "x");
+      // Long enough for a show that lost the race to open the panel.
+      await sleep(NO_EFFECT_MS);
+      await explain(poll_until("the burst to end closed, with the focus in the page", async () => (await now()).panel === "" && (await now()).page, { timeout_ms: 5000 }));
+      const answers = (await replies()).filter(({ reply_to }) => !answered.has(reply_to));
+      expect(answers.length > 0 && answers.every(({ ok }) => ok === true), `the burst was refused: ${JSON.stringify(answers)}`);
+    }
+    await opens_on_list(["E", "h", "E", "x", "E", "h"], "viewHistorySidebar");
+    await sleep(NO_EFFECT_MS);
+    expect(await on_list("viewHistorySidebar"), "history did not stay open");
+    await closes(["E", "x"]);
+  });
 
   await run_case("Ea opens the AI chat, from its provider's page Ea and Ex close it, and from the page Ea focuses it again", async () => {
     const url = await chrome(`(async () => ${W}.gBrowser.selectedBrowser.currentURI.spec)()`);

@@ -1,5 +1,5 @@
 // Hints on a host of Firefox's restricted list (browser_module/desertfox-content-hints.js), where no content script runs: offline, with a test host that network.dns.localDomains points at a server of this piece, added to extensions.webextensions.restrictedDomains.
-// f labels the page in the window's layer and a spelled link goes.
+// f labels the page in the window's layer and a spelled link goes, and a navigation to another site (a process swap) leaves no stale label, mark or hold.
 // Also the pages of the privilegedabout process: their documents run under a principal of their own, and the route labels them.
 // With KEY_TEST_NETWORK=1 it also labels a real addons.mozilla.org page and marks Add to Firefox, then leaves with Escape. It never confirms an install.
 import { createServer } from "node:http";
@@ -32,7 +32,8 @@ const LISTING = `<!doctype html><html><head><meta charset="utf-8"><title>listing
 <button id="rate" class="at" style="left: 440px; top: 40px">Rate</button>
 <form class="at" action="/post" method="post" style="left: 40px; top: 120px"><input id="q" name="q"> <button id="send" type="submit">Send</button></form>
 <input id="search" class="at" type="search" style="left: 40px; top: 200px">
-<div style="height: 4000px"></div></body></html>`;
+<div style="height: 4000px"></div>
+<script>document.getElementById("install").addEventListener("click", (event) => { event.preventDefault(); navigator.sendBeacon("/event?install"); });</script></body></html>`;
 const OTHER = `<!doctype html><html><head><meta charset="utf-8"><title>other</title></head><body><a href="/listing">back</a></body></html>`;
 
 export async function run_cases(context) {
@@ -40,13 +41,23 @@ export async function run_cases(context) {
   const steps = module_steps(context);
   const { chrome, session_value, open_tab, focus_page, close_selected_tab, home, in_selected_page, selected_spec } = steps;
 
+  const events = [];
   const server = createServer((request, response) => {
-    const body = { "/listing": LISTING, "/other": OTHER }[new URL(request.url, "http://x").pathname];
+    const url = new URL(request.url, "http://x");
+    if (url.pathname === "/event") {
+      events.push(url.search.slice(1));
+      return response.writeHead(204).end();
+    }
+    const body = { "/listing": LISTING, "/other": OTHER }[url.pathname];
     response.writeHead(body ? 200 : 404, { "content-type": "text/html; charset=utf-8" }).end(body ?? "");
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   on_teardown(() => new Promise((resolve) => server.close(resolve)));
-  const origin = `http://${HOST}:${server.address().port}`;
+  const port = server.address().port;
+  const origin = `http://${HOST}:${port}`;
+  // The same server by its address, which is a site of its own.
+  const other_site = `http://127.0.0.1:${port}`;
+  const count = (what) => events.filter((event) => event === what).length;
 
   const tab_case = (name, body) =>
     run_case(name, async () => {
@@ -148,6 +159,27 @@ export async function run_cases(context) {
     if (url === "about:logins") await press_keys("-k", "Escape");
     await focus_page();
   }
+
+  await tab_case("a navigation to another site (a process swap) with the labels shown, then a mark shown, leaves no stale labels, mark or hold", async () => {
+    await home("ch_swap");
+    await open_listing();
+    const pid_before = await chrome(`(async () => ${W}.gBrowser.selectedBrowser.browsingContext.currentWindowGlobal?.domProcess?.osPid ?? null)()`);
+    await start_hints("f", "f before the swap");
+    await in_selected_page(`(win) => { win.location.href = "${other_site}/other"; return true; }`);
+    await poll_until("the other site to load", async () => (await selected_spec()) === `${other_site}/other`, { timeout_ms: 5000 });
+    await expect_ended("a process swap mid-session");
+    const pid_after = await chrome(`(async () => ${W}.gBrowser.selectedBrowser.browsingContext.currentWindowGlobal?.domProcess?.osPid ?? null)()`);
+    console.log(`content hints swap: pid ${pid_before} -> ${pid_after}`);
+    await open_listing();
+    const before = count("install");
+    await start_hints("f", "f before the swap with a mark");
+    await pick("#install");
+    await poll_until("the Enter mark", () => chrome(confirm_shown), { timeout_ms: 3000 });
+    await in_selected_page(`(win) => { win.location.href = "${other_site}/other"; return true; }`);
+    await poll_until("the mark to go with the page", async () => !(await chrome(confirm_shown)), { timeout_ms: 5000 });
+    await poll_until("the hold to go with the page", async () => (await chrome(held_by)) === null, { timeout_ms: 3000 });
+    expect(count("install") === before, "the swap clicked the install link");
+  });
 
   await run_case("about:protections, about:certificate and about:logins run in privilegedabout under a principal of their own, and the route labels them", async () => {
     await home("ch_listed");

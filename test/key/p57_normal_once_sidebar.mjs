@@ -1,4 +1,4 @@
-// The one-shot normal prefix <A-o> with the focus in Firefox's sidebar: after a finished one-shot Firefox's menu bar is not active and the next j reaches the list, and the idle time spares a hold that shows the root list.
+// The one-shot normal prefix <A-o> with the focus in Firefox's sidebar: j and 3j after it scroll the page and leave the focus on the row, after a finished one-shot Firefox's menu bar is not active and the next j reaches the list, and the idle time spares a hold that shows the root list.
 // The module takes the chord's own keydown and the Alt keyup that follows it.
 import { ALT } from "./harness.mjs";
 import { module_steps } from "./browser_module_steps.mjs";
@@ -69,6 +69,27 @@ export async function run_cases(context) {
     await open_page("page", "p57s_b", { new_tab: true });
     on_teardown(hide_panel);
     await poll_until("the hello and the state's chord", async () => (await session_value(HELLO_KEY))?.module_version !== undefined && (await session_value(STATE_KEY))?.normal_once_keys?.includes("<A-o>"), { timeout_ms: 5000 });
+  });
+
+  await run_case("in the history list, Alt+O then j and 3j scroll the page, the focus stays on the row, and the next j moves the list", async () => {
+    await select_first_tab();
+    await show_history();
+    await into_list();
+    const row = (await focus()).panel;
+    let mark = events.length;
+    await arm();
+    await press_keys("j");
+    await explain(wait_event(mark, scroll_of("p57s_a"), "j after Alt+O to scroll the page"));
+    await explain(poll_until("the hold to end after the leaf", async () => (await held()) === null));
+    mark = events.length;
+    await arm();
+    await press_keys("3", "j");
+    await explain(wait_event(mark, scroll_of("p57s_a"), "3j after Alt+O to scroll the page"));
+    const now = await focus();
+    expect(now.panel === row && now.in_panel, `the focus left the row ${row}: ${JSON.stringify(now)}`);
+    await press_keys("j");
+    await explain(poll_until("a plain j to move the list again", async () => (await focus()).panel !== row));
+    await hide_panel();
   });
 
   await run_case("after a finished one-shot in the history list, Firefox's menu bar is not active and a plain j reaches the list", async () => {

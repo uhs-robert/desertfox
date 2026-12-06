@@ -1,4 +1,4 @@
-// The find in the vertical tab strip, with real keys: a match on a container tab keeps its fill under a theme that paints container tabs, and the current match has a ring on top.
+// The find in the vertical tab strip, with real keys: / opens the command line over the strip, typing highlights the matching tabs and Enter focuses the first match. A match on a container tab keeps its fill under a theme that paints container tabs, and the current match has a ring on top.
 import { module_steps, panel_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["keys", "tabs", "cmdline"];
@@ -56,6 +56,18 @@ export async function run_cases(context) {
     on_teardown(turn_vertical_tabs_off);
     await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
     await poll_until("the state to carry the n and N rows", async () => (await session_value(STATE_KEY))?.sidebar_keys?.some((row) => row.id === "sidebar.find_next") === true, { timeout_ms: 5000 });
+  });
+
+  await run_case("/ opens the line, typing highlights the matching tabs by address, and Enter focuses the first one and gives the strip its focus back", async () => {
+    await fresh();
+    await find_line("p56fb");
+    await marks_are([false, true, false], "the typed text to highlight the second tab alone");
+    await press_keys("-k", "Return");
+    await line_closed("Enter to close the line");
+    await focus_is(1, "Enter to focus the match");
+    const now = await strip();
+    expect(now.window === "tab", `the strip did not get the focus back: ${JSON.stringify(now)}`);
+    expect(now.marks[1] === "current", `the match is not the current one: ${JSON.stringify(now)}`);
   });
 
   // A theme can paint over the highlight: a rule on container tabs that is more specific than the module's. The stand-in rule below sets a background color and image, so the highlight has to draw in another property.

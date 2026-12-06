@@ -1,11 +1,12 @@
 // Key test cases of the workspace commands that need Firefox itself: the first new, which hides the home tab and meets Firefox's hidden tabs panel,
-// and the required tabHide permission. A restart of the extension keeps the numbers and the previous workspace. run.mjs calls run_cases with its helpers.
+// a page opened in a workspace, a hidden tab that something else activates, 3w< and 3w>, the required tabHide permission, and a row close of the last shown tab.
+// A restart of the extension keeps the numbers and the previous workspace. run.mjs calls run_cases with its helpers.
 
 import { evaluate_in_background, evaluate_in_chrome } from "./rdp.mjs";
 
 export const areas = ["tabs", "cmdline"];
 
-export async function run_cases({ rdp, extension_id, run_case, setup, expect, poll_until, open_page, settle_focus, press_keys, run_line, on_teardown, in_background, wait_reinject_report }) {
+export async function run_cases({ rdp, extension_id, run_case, setup, expect, poll_until, open_page, settle_focus, press_keys, wait_cmdline, type_in_line, run_line, on_teardown, in_background, wait_reinject_report }) {
   // The debugger client does not carry undefined, so a missing value reads null.
   // Not `in_background`, which turns a script error into undefined.
   const read_window = () =>
@@ -68,6 +69,60 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     expect(fresh.workspace === state.ids.mail && state.active === state.ids.mail, `the new tab or the window is not in mail: ${JSON.stringify(state)}`);
   });
 
+  await run_case("a page opened in mail joins mail, and workspace.switch 1 goes back to the home tab and hides mail", async () => {
+    await open_page("page", "p58_mail", { new_tab: true });
+    await poll_until("the mail page to join mail", async () => {
+      const now = await read_window();
+      return tab_with(now, "p58_mail")?.workspace === now.ids.mail;
+    });
+    const mail_id = tab_with(await read_window(), "p58_mail").id;
+    await run_line(":workspace.switch 1");
+    await poll_until("the home tab to come back and mail to hide", async () => {
+      const now = await read_window();
+      return tab_with(now, "home_p58")?.active === true && now.tabs.find((tab) => tab.id === mail_id)?.hidden === true && now.active === now.ids["1"];
+    });
+    await settle_focus();
+  });
+
+  await run_case("activating a hidden mail tab from outside moves the window to mail and hides workspace 1", async () => {
+    const home_id = tab_with(await read_window(), "home_p58").id;
+    const mail_id = tab_with(await read_window(), "p58_mail").id;
+    await in_background(`browser.tabs.update(${mail_id}, { active: true })`);
+    await poll_until("the window to follow the activated tab", async () => {
+      const now = await read_window();
+      return now.active === now.ids.mail && now.tabs.find((tab) => tab.id === home_id)?.hidden === true;
+    });
+    await settle_focus();
+  });
+
+  await run_case("3w< carries the shown workspace past three others in one step, and 3w> carries it back", async () => {
+    // Two more workspaces make four, and each new one is shown and numbered last.
+    await run_line(":workspace.new p58_a");
+    await poll_until("p58_a to show", async () => { const now = await read_window(); return now.active === now.ids.p58_a; });
+    await run_line(":workspace.new p58_b");
+    await poll_until("p58_b to show", async () => { const now = await read_window(); return now.active === now.ids.p58_b; });
+    await settle_focus();
+    const numbers_by_id = () => in_background(`browser.storage.local.get("desertfox_workspaces").then((stored) => Object.fromEntries(stored.desertfox_workspaces.workspaces.map((entry) => [entry.id, entry.num])))`);
+    const before = await numbers_by_id();
+    const shown = (await read_window()).active;
+    const line = Object.keys(before).sort((a, b) => before[a] - before[b]);
+    expect(line.length >= 4 && line.at(-1) === shown, `the case needs the shown workspace last of four: ${JSON.stringify(before)}`);
+    const carried = line.toSpliced(-1).toSpliced(-3, 0, shown);
+    await press_keys("3w<");
+    await poll_until("the shown workspace to stand three places earlier", async () => {
+      const now = await numbers_by_id();
+      return carried.every((id, at) => now[id] === before[line[at]]);
+    });
+    await press_keys("3w>");
+    await poll_until("3w> to undo it", async () => {
+      const now = await numbers_by_id();
+      return line.every((id) => now[id] === before[id]);
+    });
+    await run_line(":workspace.switch mail");
+    await poll_until("mail to show again", async () => { const now = await read_window(); return now.active === now.ids.mail; });
+    await settle_focus();
+  });
+
   // Firefox 161 resolves remove with true for a required permission and still holds it, so nothing can strand the hidden tabs.
   await run_case("permissions.remove of the required tabHide changes nothing", async () => {
     const outcome = await evaluate_in_background(rdp, extension_id, `(async () => {
@@ -115,4 +170,40 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await poll_until("wl to show the previous workspace", async () => (await stored()).shown === before.previous);
     await settle_focus();
   }, { setup: true });
+
+  await run_case("a row close of the last shown tab shows the workspace used last, and the window stays", async () => {
+    await settle_focus();
+    await run_line(":workspace.new p58_last");
+    await poll_until("the new workspace to show", async () => {
+      const now = await read_window();
+      return now.ids.p58_last !== undefined && now.active === now.ids.p58_last;
+    });
+    await open_page("page", "p58_row", { new_tab: true });
+    await poll_until("the page to join the new workspace", async () => {
+      const now = await read_window();
+      return now.active === now.ids.p58_last && tab_with(now, "p58_row")?.workspace === now.ids.p58_last;
+    });
+    const before = await read_window();
+    const row_id = tab_with(before, "p58_row").id;
+    const others = before.tabs.filter((tab) => tab.workspace === before.ids.p58_last && tab.id !== row_id).map((tab) => tab.id);
+    await in_background(`browser.tabs.remove(${JSON.stringify(others)})`);
+    await poll_until("the page to be the only shown tab", async () => (await read_window()).tabs.filter((tab) => !tab.hidden).length === 1);
+    const hidden = (await read_window()).tabs.filter((tab) => tab.hidden).map((tab) => tab.id);
+    expect(hidden.length > 0, "the case needs a hidden workspace");
+    await settle_focus();
+    await press_keys(":");
+    await wait_cmdline((line) => line.ready, "the line");
+    await type_in_line("tab p58_row", { until: (line) => line.row_texts.some((row) => row.includes("p58_row")) });
+    await press_keys("-k", "Tab");
+    await wait_cmdline((line) => line.prompt === "tab: " && line.selected !== null && line.note.startsWith("list: tab"), "list mode on the highlighted row");
+    await press_keys("x");
+    await poll_until("the row's tab to close", () => in_background(`browser.tabs.get(${row_id}).then(() => false, () => true)`));
+    const open = await in_background(`browser.tabs.query({}).then((tabs) => tabs.map((tab) => tab.id))`);
+    expect(hidden.every((id) => open.includes(id)), `the hidden tabs closed too: ${JSON.stringify({ hidden, open })}`);
+    await poll_until("another workspace to show", async () => {
+      const now = await read_window();
+      return now.active !== before.ids.p58_last && now.tabs.some((tab) => tab.active && !tab.hidden && hidden.includes(tab.id));
+    });
+    await settle_focus();
+  });
 }

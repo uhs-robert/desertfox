@@ -1,5 +1,5 @@
 // The one-shot normal prefix <A-o> on pages the browser module handles (browser_module/sources/commands.js): the chord arms one sequence of the locked-page tree, in a text field too.
-// In the about:preferences search box, a key the tree lacks goes nowhere, Escape, a second chord and the idle time end the arm, and the menu bar stays shut. In the JSON viewer's filter box, j and J run and type nothing, and the field keeps the focus.
+// In the about:preferences search box, j and 3j run and type nothing, a key the tree lacks goes nowhere, Escape, a second chord and the idle time end the arm, and the menu bar stays shut. In the JSON viewer's filter box, j and J run and type nothing, and the field keeps the focus.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +22,10 @@ export async function run_cases(context) {
   const field_focused = () => chrome(`(async () => ${W}.windowUtils.IMEStatus === Components.interfaces.nsIDOMWindowUtils.IME_STATUS_ENABLED)()`);
   const menu_bar = () => chrome(`(async () => { const w = ${W}; const bar = w.document.getElementById("toolbar-menubar"); return { inactive: bar?.getAttribute("inactive") ?? null, open: [...w.document.querySelectorAll("menupopup")].filter((p) => p.state === "open").length }; })()`);
   const notices = async () => Object.values((await in_background(`browser.notifications.getAll()`)) ?? {}).length;
+
+  // The keys the page's own listener sees, as "key:trusted", so a key the module took shows nothing.
+  const watch_page_keys = () => in_selected_page(`(win) => { win.document.documentElement.dataset.seen = ""; win.addEventListener("keydown", (event) => { win.document.documentElement.dataset.seen += event.key + ":" + event.isTrusted + " "; }, true); return true; }`);
+  const seen_keys = () => in_selected_page(`(win) => win.document.documentElement.dataset.seen`);
 
   // A field of the selected page: focus it, read its text and whether it still has the focus.
   const field = (selector) => ({
@@ -54,6 +58,22 @@ export async function run_cases(context) {
   await setup("turn the module on and wait for the chord in the state", async () => {
     await steps.turn_on_module();
     await poll_until("the state's chord", async () => (await session_value(STATE_KEY))?.normal_once_keys?.includes("<A-o>"), { timeout_ms: 5000 });
+  });
+
+  await run_case("in the about:preferences search box, Alt+O then j and 3j scroll the page, type nothing and keep the focus, and the next j types", async () => {
+    await preferences("p57l_scroll");
+    const box = field("#searchInput");
+    await box.focus();
+    await watch_page_keys();
+    await scrolls_after_chord(["j"], "j after Alt+O");
+    await typed_nothing(box, "j after Alt+O");
+    await scrolls_after_chord(["3", "j"], "3j after Alt+O");
+    await typed_nothing(box, "3j after Alt+O");
+    // The chord's own keydown goes on to the page with its default prevented, the sequence's keys do not.
+    expect(!/\b[j3]:/.test(await seen_keys()), `the page saw a key the module took: ${await seen_keys()}`);
+    await press_keys("j");
+    await poll_until("a plain j to type into the box", async () => (await box.state()).value === "j");
+    await close_selected_tab();
   });
 
   await run_case("in the search box, a key the tree lacks after Alt+O goes nowhere and shows nothing, and Escape, a second chord and the idle time end the arm", async () => {
