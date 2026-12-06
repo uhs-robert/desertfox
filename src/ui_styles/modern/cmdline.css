@@ -78,6 +78,7 @@ body[data-placement="bottom"] .desertfox-cmdline:has(> :is(.desertfox-cmdline-li
 :where(.desertfox-cmdline-selected) .desertfox-cmdline-lead-num { color: inherit; }
 :where(.desertfox-cmdline-selected) .desertfox-cmdline-tab-status { color: inherit; }
 :where(.desertfox-cmdline-selected) .desertfox-cmdline-flag-current { color: inherit; }
+:where(.desertfox-cmdline-selected) .desertfox-cmdline-link:hover { color: inherit; }
 :where(.desertfox-cmdline-selected) .desertfox-cmdline-name b { text-decoration: underline; text-underline-offset: 2px; }
 :where(.desertfox-cmdline-selected).desertfox-cmdline-item-here .desertfox-cmdline-name::before { background: currentColor; }
 :where(.desertfox-cmdline-selected).desertfox-cmdline-item-current .desertfox-cmdline-name { color: inherit; }
