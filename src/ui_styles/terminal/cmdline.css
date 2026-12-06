@@ -1,4 +1,4 @@
-/* The terminal look of the command line page: a tmux pane. A one-pixel line in `primary` on top, square rows and an inverse-fill selected row. It sets no position or layout. */
+/* The terminal look of the command line page, taken from the owner's quickshell terminal style: a crust-colored square pane, muted keys and metadata, an accent in `secondary` and a selected row drawn as a dashed `secondary` outline with no fill. It sets no position or layout, and the top line stays as the placement piece leaves it. */
 
 /* The defaults sit on an inner element, like every DesertFox surface. */
 .desertfox-cmdline {
@@ -13,9 +13,10 @@
   --desertfox-fg-muted: #4e6578;
   --desertfox-selection: #24364d;
   --desertfox-bg-mantle: #141c24;
+  --desertfox-bg-crust: #0a0d12;
   --desertfox-secondary: #f0e68c;
   --desertfox-font: calc(12px * var(--desertfox-font-scale, 1))/1.4 var(--desertfox-font-family-mono, ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace);
-  background: var(--desertfox-bg-core);
+  background: var(--desertfox-bg-crust, var(--desertfox-bg-core));
   color: var(--desertfox-fg-core);
   font: var(--desertfox-font);
   border-top: 1px solid var(--desertfox-primary);
@@ -24,14 +25,14 @@
 /* List mode: the input dims. */
 .desertfox-cmdline-list .desertfox-cmdline-input { opacity: .6; }
 .desertfox-cmdline-error .desertfox-cmdline-note { color: var(--desertfox-error); }
-.desertfox-cmdline-row { background: var(--desertfox-bg-core); }
-.desertfox-cmdline-prompt { color: var(--desertfox-primary); font-weight: bold; }
-.desertfox-cmdline-prompt-colon { color: var(--desertfox-primary); font-weight: normal; }
+.desertfox-cmdline-row { background: var(--desertfox-bg-crust, var(--desertfox-bg-core)); }
+.desertfox-cmdline-prompt { color: var(--desertfox-secondary); font-weight: bold; }
+.desertfox-cmdline-prompt-colon { color: var(--desertfox-secondary); font-weight: normal; }
 .desertfox-cmdline-status { color: var(--desertfox-fg-dim); }
 .desertfox-cmdline-status-ok { color: var(--desertfox-ok); }
 .desertfox-cmdline-status-warn { color: var(--desertfox-warn); }
-/* Inverse fill, as the tmux choose-tree highlight. */
-.desertfox-cmdline-selected { background: var(--desertfox-primary); color: var(--desertfox-bg-core); }
+/* No fill: a dashed outline in `secondary` and bright text, as the quickshell selection draws. */
+:where(.desertfox-cmdline-selected) { background: transparent; color: var(--desertfox-fg-core); outline: 1px dashed var(--desertfox-secondary); outline-offset: -1px; }
 .desertfox-cmdline-unavailable { opacity: .5; }
 .desertfox-cmdline-item-discarded:not(.desertfox-cmdline-selected) .desertfox-cmdline-name { color: var(--desertfox-fg-dim); }
 .desertfox-cmdline-tab-status { color: var(--desertfox-primary); }
@@ -46,9 +47,8 @@
 .desertfox-cmdline-link:hover { text-decoration: underline; color: var(--desertfox-primary); }
 .desertfox-cmdline-name b { color: var(--desertfox-secondary, #f0e68c); }
 .desertfox-cmdline-description { color: var(--desertfox-fg-comment); }
-/* A selected row is one inverse color, so its parts take the row's color. */
-.desertfox-cmdline-selected :is(.desertfox-cmdline-description, .desertfox-cmdline-name b, .desertfox-cmdline-keys, .desertfox-cmdline-args, .desertfox-cmdline-tag, .desertfox-cmdline-tab-status, .desertfox-cmdline-tab-window, .desertfox-cmdline-lead-num, .desertfox-cmdline-flag-current) { color: inherit; }
 .desertfox-cmdline-args { color: var(--desertfox-fg-comment); }
 .desertfox-cmdline-tag { color: var(--desertfox-fg-comment); }
-.desertfox-cmdline-keys { color: var(--desertfox-primary); }
-.desertfox-cmdline-selected.desertfox-cmdline-item-selected::before { color: inherit; }
+.desertfox-cmdline-keys { color: var(--desertfox-fg-dim); font-weight: bold; }
+/* The selected row keeps its parts' colors, but a part that is faint on the page background reads in the core text color. */
+:where(.desertfox-cmdline-selected) :is(.desertfox-cmdline-description, .desertfox-cmdline-args, .desertfox-cmdline-tag, .desertfox-cmdline-tab-window, .desertfox-cmdline-lead-num) { color: var(--desertfox-fg-core); }

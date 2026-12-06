@@ -104,8 +104,8 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  // The module reads the stored style's `panels.css` from the add-on package for its panel. Reticle sets the chip in capitals with square corners, and neovim fills it with rounded corners.
-  for (const style of ["reticle", "neovim"]) {
+  // The module reads the stored style's `panels.css` from the add-on package for its panel. Reticle sets the chip in capitals with square corners, neovim fills it with rounded corners, and terminal sets it in capitals with square corners.
+  for (const style of ["reticle", "neovim", "terminal"]) {
     await run_case(`on about:preferences the panel draws the ${style} look, in the dark and the light scheme`, async () => {
       await home(`wk_style_${style}`);
       await run_line(`:set -t ui_style ${style}`);
@@ -118,7 +118,7 @@ export async function run_cases(context) {
         await shows_g("about:preferences");
         await poll_until(`the ${style} look to show`, async () => (await chrome(PANEL_LOOK))?.visibility === "", { timeout_ms: 3000 });
         const look = await chrome(PANEL_LOOK);
-        expect(look.transform === (style === "reticle" ? "uppercase" : "none") && look.chip_radius === (style === "reticle" ? "0px" : "3px"), `the ${style} panel drew ${JSON.stringify(look)}`);
+        expect(look.transform === (style === "neovim" ? "none" : "uppercase") && look.chip_radius === (style === "neovim" ? "3px" : "0px"), `the ${style} panel drew ${JSON.stringify(look)}`);
         await shot(`${style}-${scheme}`);
         await press_keys("-k", "Escape");
         await gone("Escape");

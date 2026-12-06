@@ -1230,6 +1230,9 @@ export const moves_in_devtools = (status: ModuleStatus | undefined): boolean => 
 // Whether the module draws the which-key look from the packaged ui_styles files.
 export const module_reads_ui_style = (hello: Pick<ModuleHello, "level" | "off"> | undefined): boolean => has_hello_feature(hello, "which_key_ui_style");
 
+// Whether the module also knows the `terminal` style. A lower module reads the name as unknown, so the state names it only to a module that says this.
+export const module_reads_terminal_style = (hello: Pick<ModuleHello, "level" | "off"> | undefined): boolean => has_hello_feature(hello, "which_key_ui_style_terminal");
+
 export function status_of_hello(hello: unknown): ModuleStatus {
   if (hello === undefined) return { result: "waiting" };
   const checked = validate_module_hello(hello);

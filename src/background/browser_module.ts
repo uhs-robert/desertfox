@@ -76,6 +76,7 @@ import {
   module_key_rows,
   module_which_key_limits,
   module_tab_range_rows,
+  module_reads_terminal_style,
   module_reads_ui_style,
   MAX_NOTICE_COUNT,
   MAX_STATE_TABS,
@@ -856,6 +857,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   let hello_tab_range_rows = module_tab_range_rows(undefined);
   // Whether that hello's level reads the packaged ui_styles files. A lower module gets no `ui_style` in the state.
   let hello_ui_style = false;
+  let hello_ui_style_terminal = false;
   // Whether that hello says the module starts hints for a typed `hint` line, so `;;` opens the line there.
   let hello_cmdline_hints = false;
   // Whether that hello says the module holds keys on the tabs of the state's `replay`. An older module ignores the field, so it gets no tab numbers.
@@ -1112,6 +1114,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     hello_which_key_limits = module_which_key_limits(checked_hello.ok ? checked_hello.value : undefined);
     const which_key_limits_changed = JSON.stringify(hello_which_key_limits) !== had_which_key_limits;
     const had_ui_style = hello_ui_style;
+    const had_ui_style_terminal = hello_ui_style_terminal;
+    hello_ui_style_terminal = module_reads_terminal_style(checked_hello.ok ? checked_hello.value : undefined);
     hello_ui_style = module_reads_ui_style(checked_hello.ok ? checked_hello.value : undefined);
     const had_tab_range_rows = hello_tab_range_rows;
     hello_tab_range_rows = module_tab_range_rows(checked_hello.ok ? checked_hello.value : undefined);
@@ -1119,7 +1123,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     hello_cmdline_hints = checked_hello.ok && has_hello_feature(checked_hello.value, "cmdline_hints");
     hello_replay_stop = checked_hello.ok && has_hello_feature(checked_hello.value, "macro_replay_stop");
     const bar_changed = set_bar_seen(!!(await deps.read_bar_config?.()) && hello_bar);
-    if (bar_changed || root_list_changed || JSON.stringify(hello_devtools_table) !== JSON.stringify(had_devtools_table) || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_hint_media !== had_hint_media || hello_hint_inspect !== had_hint_inspect || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_strip_tab_keys !== had_strip_tab_keys || hello_strip_drop !== had_strip_drop || hello_which_key_256 !== had_which_key_256 || hello_hint_grab !== had_hint_grab || hello_media_mode !== had_media_mode || hello_media_which_key !== had_media_which_key || hello_media_info !== had_media_info || hello_grab_move !== had_grab_move || hello_item_mode !== had_item_mode || hello_item_keys_2 !== had_item_keys_2 || hello_keymap_modes.join(" ") !== had_keymap_modes || hello_caret_keys !== had_caret_keys || caret_rows_changed || which_key_limits_changed || hello_tab_range_rows !== had_tab_range_rows || hello_ui_style !== had_ui_style || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
+    if (bar_changed || root_list_changed || JSON.stringify(hello_devtools_table) !== JSON.stringify(had_devtools_table) || hello_mode_keys !== had_mode_keys || hello_hint_links !== had_hint_links || hello_hint_filters !== had_hint_filters || hello_hint_states !== had_hint_states || hello_hint_texts !== had_hint_texts || hello_hint_frames !== had_hint_frames || hello_hint_visuals !== had_hint_visuals || hello_hint_media !== had_hint_media || hello_hint_inspect !== had_hint_inspect || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_strip_tab_keys !== had_strip_tab_keys || hello_strip_drop !== had_strip_drop || hello_which_key_256 !== had_which_key_256 || hello_hint_grab !== had_hint_grab || hello_media_mode !== had_media_mode || hello_media_which_key !== had_media_which_key || hello_media_info !== had_media_info || hello_grab_move !== had_grab_move || hello_item_mode !== had_item_mode || hello_item_keys_2 !== had_item_keys_2 || hello_keymap_modes.join(" ") !== had_keymap_modes || hello_caret_keys !== had_caret_keys || caret_rows_changed || which_key_limits_changed || hello_tab_range_rows !== had_tab_range_rows || hello_ui_style !== had_ui_style || hello_ui_style_terminal !== had_ui_style_terminal || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
   };
 
   const read_messages = async (): Promise<void> => {
@@ -1164,6 +1168,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       hello_which_key_limits = module_which_key_limits(undefined);
       hello_tab_range_rows = module_tab_range_rows(undefined);
       hello_ui_style = false;
+      hello_ui_style_terminal = false;
       hello_cmdline_hints = false;
       hello_replay_stop = false;
       devtools_keys_sent = false;
@@ -1242,7 +1247,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const insert_keys = insert_rows_of(keymap, deps.check_args);
     const hint_mode_keys = hint_mode_keys_of_keymap(keymap);
     const { media_keys } = locked;
-    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(sidebar_groups.length > 0 && { sidebar_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(ui_style && hello_ui_style && { ui_style }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: recorded(fits) }), ...(address_trees.length > 0 && { address_trees: address_trees.map((entry) => ({ ...entry, tree: recorded(entry.tree) })) }), page_hints: true, hint_reload: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(hello_grab_move && keymap?.grab_step_px !== undefined && { grab_step_px: keymap.grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(window_keys.length > 0 && { window_keys }), ...replay_part(published_replay), ...(surfaces && { surfaces }) });
+    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(sidebar_groups.length > 0 && { sidebar_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(ui_style && hello_ui_style && (ui_style !== "terminal" || hello_ui_style_terminal) && { ui_style }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: recorded(fits) }), ...(address_trees.length > 0 && { address_trees: address_trees.map((entry) => ({ ...entry, tree: recorded(entry.tree) })) }), page_hints: true, hint_reload: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(hello_grab_move && keymap?.grab_step_px !== undefined && { grab_step_px: keymap.grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(window_keys.length > 0 && { window_keys }), ...replay_part(published_replay), ...(surfaces && { surfaces }) });
     request_hello_read();
     request_messages_read();
   };

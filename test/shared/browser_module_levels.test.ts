@@ -25,4 +25,6 @@ test("each feature above level 1 has its minimum at the line of MODULE_LEVELS th
   assert.match(MODULE_LEVELS[MODULE_FEATURES.sidebar.strip_range_rows - 1]!, /range table may hold 64 rows/);
   assert.equal(MODULE_FEATURES.whichkey.which_key_ui_style, 5);
   assert.match(MODULE_LEVELS[MODULE_FEATURES.whichkey.which_key_ui_style - 1]!, /ui_styles/);
+  assert.equal(MODULE_FEATURES.whichkey.which_key_ui_style_terminal, 10);
+  assert.match(MODULE_LEVELS[MODULE_FEATURES.whichkey.which_key_ui_style_terminal - 1]!, /terminal look/);
 });
