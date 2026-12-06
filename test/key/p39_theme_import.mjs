@@ -83,6 +83,6 @@ export async function run_cases({ run_case, open_page, poll_until, rdp, extensio
     await poll_until("the theme to be replaced", async () => (await theme_files()).p39_dusk?.includes('bg_core = "#0a0b12"') === true);
     await open_page("page", "p39_use", { new_tab: true });
     await run_line(":set theme p39_dusk");
-    await poll_until("the stored theme to be the import", async () => (await stored("desertfox_theme")).dark?.bg_core === "#0a0b12");
+    await poll_until("the stored theme to be the import", () => in_background(`browser.storage.local.get("desertfox_theme").then((got) => got.desertfox_theme?.dark?.bg_core === "#0a0b12")`));
   });
 }
