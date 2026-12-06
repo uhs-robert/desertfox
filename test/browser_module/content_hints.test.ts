@@ -3410,3 +3410,52 @@ test("a `first` that is missing, negative, fractional, text or past the row coun
   await other.wait_late();
   assert.equal(other.recollects(), 0);
 });
+
+test("a woken start with no target stays open for the late read, which labels the controls that mount then, and ends when that read finds none too", async () => {
+  const empty = () => {
+    const run = media_page();
+    // Only the player's own controls: none yet, since the bar is hidden.
+    run.play.checkVisibility = () => false;
+    run.above.checkVisibility = () => false;
+    return run;
+  };
+  const mounted = empty();
+  await mounted.start();
+  assert.equal(mounted.child.intervals.size, 1, "the wake stopped with nothing to label");
+  assert.equal(mounted.held(), "chrome_hints");
+  assert.deepEqual(mounted.pushes("chrome_hints.end"), []);
+  mounted.play.checkVisibility = () => true;
+  await mounted.wait_late();
+  const read = mounted.pushes("chrome_hints.targets").filter((args) => args.read === 1);
+  assert.equal(read.length, 1, "the late read sent no controls");
+  assert.equal(read[0]!.first, 1);
+
+  const nothing = empty();
+  await nothing.start();
+  await nothing.wait_late();
+  assert.deepEqual(nothing.pushes("chrome_hints.end"), [{ session: 5 }]);
+  assert.equal(nothing.held(), undefined);
+  assert.equal(nothing.child.intervals.size, 0, "the wake outlived the empty session");
+
+  // Without the second read the start says there is nothing, as before, and the frame script's wake goes.
+  const plain_start = media_page({ state: {} });
+  plain_start.play.checkVisibility = () => false;
+  plain_start.above.checkVisibility = () => false;
+  assert.equal(plain_start.hint_key(), true);
+  assert.equal((await plain_start.collect(5, "follow"))?.ok, false);
+  await plain_start.flush();
+  assert.equal(plain_start.child.intervals.size, 0);
+  assert.equal(plain_start.held(), undefined);
+});
+
+test("a read that throws in a woken start answers `changed` and stops the wake", async () => {
+  const run = media_page();
+  run.chrome.page.querySelectorAll = () => {
+    throw new Error("broken");
+  };
+  assert.equal(run.hint_key(), true);
+  assert.equal((await run.collect(5, "follow"))?.ok, false);
+  await run.flush();
+  assert.equal(run.child.intervals.size, 0, "the wake ran on after a failed start");
+  assert.equal(run.child.sent.at(-1)!.data.error, "changed");
+});

@@ -329,8 +329,10 @@
       };
       if (!data) return drop(PAGE_CHANGED);
       const { targets, error } = answered_targets(win, browser, inner, data);
-      if (error !== undefined) return drop(error);
-      return { targets, remote: remote_session(browser, inner, req), woken: data.woken === true };
+      // The frame script keeps a woken start with no target open. The parent decides whether it waits for the late read.
+      const woken = data.woken === true;
+      if (error !== undefined && !(woken && error === COLLECT_ERRORS.nothing)) return drop(error);
+      return { targets: targets ?? [], remote: remote_session(browser, inner, req), woken };
     }
 
     // The PDF viewer and Reader View run no hint row, so the route never labels them. The links read asks the frame script of such a tab anyway, and the frame script checks the principal itself.
@@ -834,8 +836,8 @@
         // The controls need the time of the reads to show, so the wake starts first.
         const woken = data.wake === true && start_wake(win);
         const { found, first } = player_first(collect_targets(win, doc, typeof action === "string" ? action : "follow", page, options.filter));
-        if (found.length === 0) {
-          stop_wake();
+        // A woken player may mount its controls a moment later, so a woken start with no target still opens its session for the late read.
+        if (found.length === 0 && !woken) {
           release_grab_source();
           return reply({ error: "nothing" });
         }

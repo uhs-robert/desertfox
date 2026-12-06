@@ -1063,3 +1063,14 @@ test("a read with a first labels its leading rows first and keeps the labels of 
   await run.hints.handlers["chrome_hints.targets"]({ ...targets(run.number, [row(4, 150, 100), row(3, 80, 100), row(1, 0, 0), row(2, 40, 0)]), read: 2, first: 2 });
   assert.equal(run.drawn()[3], "a", "a late read moved a label that stayed");
 });
+
+test("a start with no target draws no label, and its late read labels the controls that came, leading ones first", async () => {
+  const empty = make({ module_reloads: true });
+  await empty.hints.start(7);
+  const number = empty.session()!.session;
+  await empty.hints.handlers["chrome_hints.targets"](targets(number, []));
+  assert.deepEqual(empty.session()!.labels, []);
+  assert.deepEqual(empty.draws().map((draw) => draw.args.labels), ["[]"]);
+  await empty.hints.handlers["chrome_hints.targets"]({ ...targets(number, [row(5, 200, 100), row(4, 20, 100), row(3, 10, 0)]), read: 1, first: 2 });
+  assert.deepEqual(Object.fromEntries(JSON.parse(empty.draws().at(-1)!.args.labels as string) as LabelRow[]), { 5: "a", 4: "s", 3: "d" });
+});

@@ -1469,7 +1469,7 @@
     const page_look = (page) => page !== undefined && page.sidebar !== true;
 
     function open_session(tag, win, found, colors, places) {
-      if (found.length === 0) return { ok: false, error: "Nothing to hint here" };
+      if (found.length === 0 && !places.waits_for_late_read) return { ok: false, error: "Nothing to hint here" };
       // The labels sit over controls that change settings, so no sheet of the extension's may move or hide them. A page's labels take no colors from it either.
       start_session(tag, win, found.slice(0, MAX_TARGETS), page_look(places.page) ? "" : theme_text(colors), places);
       send_targets(session, session.targets);
@@ -1682,9 +1682,13 @@
           if (problem) return { problem, gone: true };
           return again.error === undefined ? { found: again.targets } : { problem: again.error, gone: again.unanswered !== true };
         };
-        const opened = open_session(tag, win, targets, colors, { page: { action, browser, inner, remote: collected.remote, ...options }, ...(!GRAB_ACTIONS.includes(action) && { reread }), early_keys: asked.early_keys, keyed: true });
+        // A woken start with no target waits for the late read, which needs the second read. Without it the start says there is nothing, as before.
+        const waits_for_late_read = collected.woken && targets.length === 0 && !GRAB_ACTIONS.includes(action) && core.hint_reload_wanted?.(win) === true;
+        const opened = open_session(tag, win, targets, colors, { waits_for_late_read, page: { action, browser, inner, remote: collected.remote, ...options }, ...(!GRAB_ACTIONS.includes(action) && { reread }), early_keys: asked.early_keys, keyed: true });
         // A woken player mounts its controls a moment after the first read, so that start reads once more. A start that did not wake one reads no more than before.
         if (opened.ok && collected.woken) void read_late(session);
+        // A start with nothing to label leaves no session to clear the frame script's, which holds the wake.
+        else if (!opened.ok) collected.remote.clear();
         return opened;
       } catch (error) {
         collected.remote.clear();
@@ -1753,7 +1757,8 @@
     }
 
     async function found_in_page(owner) {
-      const [{ remote_read: shows }] = owner.targets.values();
+      // A start that waited with no target holds none, so its first read names no earlier read.
+      const shows = owner.targets.values().next().value?.remote_read;
       const read = await until_dropped(owner, (done, failed) => void owner.reread(shows).then(done, failed));
       if (read === undefined || read.gone) return read;
       // The window can have changed while the page answered.
@@ -1838,6 +1843,8 @@
         const { found = [], gone } = again;
         // Each later pick there would be refused.
         if (gone) return end_session(true);
+        // A start that waited with no target ends when the late read finds none either.
+        if (found.length === 0 && owner.targets.size === 0) return end_session(true);
         const targets = targets_of_read(owner, found);
         const same = targets.size === owner.targets.size && [...targets].every(([id, { box }]) => owner.targets.has(id) && !(owner.page.remote && box_moved(owner.targets.get(id).box, box)));
         if (found.length > 0 && !same) send_read(owner, owner.last_read + 1, targets, false);
