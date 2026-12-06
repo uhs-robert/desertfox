@@ -75,7 +75,7 @@ export const area_rules = [
   { globs: ["src/shared/media.ts"], areas: ["media", "hints", "bundles", "keys"] },
   { globs: ["src/content/fullscreen.ts"], areas: ["media", "hints", "bundles"] },
   { globs: ["src/shared/completion/keys.ts"], areas: ["cmdline", "hints", "whichkey", "ui", "omnibox"] },
-  { globs: ["src/shared/completion/{anything,sources,tokenize,word_lookup}.ts"], areas: ["cmdline", "omnibox"] },
+  { globs: ["src/shared/completion/{anything,sources,tokenize,wire_row,word_lookup}.ts"], areas: ["cmdline", "omnibox"] },
   { globs: ["src/shared/setting_completion.ts"], areas: ["cmdline", "help", "omnibox"] },
   { globs: ["src/shared/bound_keys.ts"], areas: ["help", "newtab", "cmdline", "tabs", "config", "keys", "bundles", "ui"] },
   { globs: ["src/shared/key_docs.ts"], areas: ["help", "newtab", "config"] },

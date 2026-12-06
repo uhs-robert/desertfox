@@ -17,7 +17,8 @@ import type { RankSource } from "../rank_port.ts";
 import type { BookmarkItem, BookmarkRows, EngineItem, HeadingItem, SessionItem, TabContainer, TabItem, WindowItem } from "../messages/content.ts";
 import { RECENT_BOOKMARKS } from "../rank_port.ts";
 import type { LiveKind, LiveSource } from "./live.ts";
-import { anything_ranked, row_of_wire } from "./anything.ts";
+import type { anything_ranked } from "./anything.ts";
+import { row_of_wire } from "./wire_row.ts";
 import type { RankedClient } from "./ranked_client.ts";
 import { cursor_context, quote_word } from "./tokenize.ts";
 import type { CursorContext } from "./tokenize.ts";
@@ -196,6 +197,10 @@ function value_rows(command: Command, param: ParamDef, sources: EnumSources, cur
 export type SettingCompletionApi = typeof setting_completion;
 export type SettingRead = { ready: true; api: SettingCompletionApi } | { ready: false; failed: boolean };
 export type SettingSource = (text: string) => SettingRead;
+
+// The finder's ranking (`anything.ts`) loads the same way, on the first `,,`.
+export type FinderApi = { anything_ranked: typeof anything_ranked };
+export type FinderSource = (text: string) => { ready: true; api: FinderApi } | { ready: false; failed: boolean };
 
 // `set`, `toggle` and `unset` take setting names first. The words after the name of a setting that lists values offer those values.
 function setting_rows(context: Extract<CursorContext, { kind: "subject" }>, text: string, usage: string, theme_names: readonly string[], font_names: readonly string[], settings: SettingSource | undefined): { rows: Row[]; loading?: true } | undefined {
@@ -395,19 +400,25 @@ export function create_completer(
   font_names: readonly string[] = [],
   current_container?: string,
   settings?: SettingSource,
+  finder?: FinderSource,
 ) {
   const all_commands = command_rows(commands, command_aliases, opened_from);
   // The last ranked list, which stays drawn while the next answer is on its way.
   let shown: { source: RankSource; rows: Ranked<Row>[] } | undefined;
-  const ranked_rows = (source: RankSource, word: string, usage: string): { rows: Ranked<Row>[]; loading?: true } => {
+  const ranked_rows = (source: RankSource, text: string, word: string, usage: string): { rows: Ranked<Row>[]; loading?: true } => {
     if (!ranked) return { rows: [] };
     if (source === "anything") {
+      const loaded = finder?.(text);
+      if (!loaded) return { rows: [] };
+      // The reads start before the chunk check, so the first `,,` waits for the slower of the chunk and the rank, not both.
       const engines = live?.read("engines");
       const tabs = live?.read_all_tabs?.();
       const read = tabs && ranked.read({ source, word, over_fetch: new Set(tabs.map((tab) => tab.url)).size });
-      if (!read?.ready || !engines || engines.loading) return { rows: shown?.source === source ? shown.rows : [], loading: true };
+      // A failed load lists nothing for this text, and the next typed key tries again.
+      if (!loaded.ready && loaded.failed) return { rows: [] };
+      if (!loaded.ready || !read?.ready || !engines || engines.loading) return { rows: shown?.source === source ? shown.rows : [], loading: true };
       const finder_tabs = tab_rows(tabs!, usage).map((row, index) => ({ row, url: tabs![index]!.url, id: tabs![index]!.id, last_used: read.reply.finder?.tab_used[tabs![index]!.id] ?? 0, current: tabs![index]!.active === true }));
-      shown = { source, rows: anything_ranked({ word, usage, tabs: finder_tabs, reply: read.reply, engines: engines.items }) };
+      shown = { source, rows: loaded.api.anything_ranked({ word, usage, tabs: finder_tabs, reply: read.reply, engines: engines.items }) };
       return { rows: shown.rows };
     }
     const read = ranked.read({ source, word, over_fetch: 0 });
@@ -433,7 +444,7 @@ export function create_completer(
     if (ranked_source) {
       // The finder highlights its first row while a query is typed, also while the rows are on their way, so Enter waits for them.
       const highlight_first = ranked_source === "anything" && context.word.trim() !== "";
-      return { ...span, usage, listing: true, ...ranked_rows(ranked_source, context.word, usage), ...(highlight_first ? { highlight_first } : {}) };
+      return { ...span, usage, listing: true, ...ranked_rows(ranked_source, text, context.word, usage), ...(highlight_first ? { highlight_first } : {}) };
     }
     if (kind && live) {
       const read = live.read(kind);

@@ -17,6 +17,8 @@ import { parse_command_line } from "../../src/shared/registry/index.ts";
 import { create_word_lookup } from "../../src/shared/completion/word_lookup.ts";
 import type { Row } from "../../src/shared/completion/sources.ts";
 
+const LOADED_FINDER = () => ({ ready: true as const, api: { anything_ranked } });
+
 const COMMANDS: CommandMeta[] = [
   {
     id: "open.anything",
@@ -71,7 +73,7 @@ function make(items: AnythingItems = ITEMS) {
   const session = create_session({
     history: [],
     parse: (text) => parse_command_line(lookup, text, { search_engines: [], containers: [] }),
-    complete: create_completer(lookup, COMMANDS, {}, { search_engines: [], containers: [] }, "normal", live, [], ranked_items({ anything: items })),
+    complete: create_completer(lookup, COMMANDS, {}, { search_engines: [], containers: [] }, "normal", live, [], ranked_items({ anything: items }), [], undefined, undefined, LOADED_FINDER),
     has_param: (command_id, name) => lookup.find(command_id)?.params?.some((param) => param.name === name) === true,
     tabs: () => TABS,
     precheck: () => undefined,
@@ -249,7 +251,7 @@ test("empty query: only the line's own tab is left out, not the active tab of an
     all_tabs: () => client.all_items(),
     on_ready: () => {},
   });
-  const complete = create_completer(lookup, COMMANDS, {}, { search_engines: [], containers: [] }, "normal", live, [], ranked_items({ anything: { ...ITEMS, quickmarks: [], bookmarks: [], history: [], closed: [] } }));
+  const complete = create_completer(lookup, COMMANDS, {}, { search_engines: [], containers: [] }, "normal", live, [], ranked_items({ anything: { ...ITEMS, quickmarks: [], bookmarks: [], history: [], closed: [] } }), [], undefined, undefined, LOADED_FINDER);
   complete("anything ", 9);
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(complete("anything ", 9).rows.map((found) => found.tab?.id).sort(), [2, 3]);
@@ -288,7 +290,7 @@ test("a keyword query puts the engine row first and highlighted, ahead of a tab 
   const session = create_session({
     history: [],
     parse: (text) => parse_command_line(lookup, text, { search_engines: [], containers: [] }),
-    complete: create_completer(lookup, COMMANDS, {}, { search_engines: [], containers: [] }, "normal", live, [], ranked_items({ anything: items })),
+    complete: create_completer(lookup, COMMANDS, {}, { search_engines: [], containers: [] }, "normal", live, [], ranked_items({ anything: items }), [], undefined, undefined, LOADED_FINDER),
     has_param: () => true,
     precheck: () => undefined,
   });

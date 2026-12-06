@@ -1,3 +1,4 @@
+import { anything_ranked } from "../../src/shared/completion/anything.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CMDLINE_STYLE } from "../../src/cmdline/style.ts";
@@ -150,6 +151,11 @@ async function load_page(t: TestContext, tag: string, { keys_chunk = "loads", ke
       head: {
         append: (element: { textContent: string; src?: string; onload?: () => void; onerror?: () => void }) => {
           if (element.src === undefined) return void head.push(element);
+          // The finder chunk is the real ranking, loaded at once.
+          if (element.src === "cmdline_finder.js") {
+            (globalThis as Record<string, unknown>).desertfox_cmdline_finder = { anything_ranked };
+            return void queueMicrotask(() => element.onload?.());
+          }
           script_tags.push(element.src);
           if (keys_chunk === "fails" || (keys_chunk === "fails_once" && script_tags.length === 1)) return void queueMicrotask(() => element.onerror?.());
           (globalThis as Record<string, unknown>).desertfox_cmdline_keys = stand_in_panel;
