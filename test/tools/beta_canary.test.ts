@@ -23,6 +23,7 @@ import {
   run_canary,
   signature_of,
   sweep_cache,
+  ensure_dependencies,
   acquire_run_lock,
   prune_logs,
   unpack_beta,
@@ -47,22 +48,35 @@ function scripted_runner(script: Record<string, { exit_code: number; report?: un
   return { run_pieces, calls };
 }
 
+// A holder that says it has the lock and keeps it until its stdin closes.
+async function hold_lock(lock_path: string, t: { after: (fn: () => void) => void }) {
+  const holder = spawn("flock", ["-o", lock_path, "sh", "-c", "echo held; read _"], { stdio: ["pipe", "pipe", "ignore"] });
+  t.after(() => holder.kill());
+  await new Promise((done) => holder.stdout.once("data", done));
+  return () => holder.stdin.end();
+}
+
 test("the lock wait holds until another run lets go of the lock, then times out when it never does", async (t) => {
   const dir = make_tmp_dir("beta-canary-lock-", t);
   const lock_path = join(dir, "lock");
-  const holder = spawn("flock", ["-o", lock_path, "sleep", "1"], { stdio: "ignore" });
-  t.after(() => holder.kill());
-  await new Promise((done) => setTimeout(done, 200));
-  const logged: string[] = [];
-  const started = Date.now();
-  await wait_for_lock({ lock_path, timeout_ms: 10000, poll_ms: 50, log: (line: string) => logged.push(line) });
-  assert.ok(Date.now() - started >= 500, "returned while the holder still had the lock");
-  assert.equal(logged.length, 1);
+  const release = await hold_lock(lock_path, t);
+  const events: string[] = [];
+  const waited = wait_for_lock({
+    lock_path,
+    timeout_ms: 30000,
+    poll_ms: 20,
+    log: () => {
+      events.push("waiting");
+      release();
+      events.push("released");
+    },
+  }).then(() => events.push("returned"));
+  await waited;
+  assert.deepEqual(events, ["waiting", "released", "returned"]);
 
-  const second_holder = spawn("flock", ["-o", lock_path, "sleep", "5"], { stdio: "ignore" });
-  t.after(() => second_holder.kill());
-  await new Promise((done) => setTimeout(done, 200));
-  await assert.rejects(wait_for_lock({ lock_path, timeout_ms: 300, poll_ms: 50 }), SetupError);
+  const release_again = await hold_lock(lock_path, t);
+  await assert.rejects(wait_for_lock({ lock_path, timeout_ms: 100, poll_ms: 20 }), SetupError);
+  release_again();
 });
 
 test("the Beta version comes from the redirect target, and a link with no redirect is a setup error", async () => {
@@ -288,6 +302,7 @@ function stub_deps(outcome_script: Record<string, { exit_code: number; report?: 
     wait_for_lock: async () => {},
     get_beta: async () => ({ version: "151.0b3", firefox_dir: "/beta", remove: () => removed.push("beta") }),
     prepare_worktree: () => "abc1234",
+    ensure_dependencies: () => false,
     pieces: () => PIECES,
     run_pieces,
     gh,
@@ -444,20 +459,27 @@ test("the unpacked Beta is removed after every error that follows the download",
 test("the run lock keeps two canary runs apart until the first ends, and times out when it never ends", async (t) => {
   const dir = make_tmp_dir("beta-canary-runlock-", t);
   const lock_path = join(dir, "canary.lock");
-  const release_first = await acquire_run_lock({ lock_path, timeout_ms: 1000, poll_ms: 50 });
-  let second_has_lock = false;
-  const second = acquire_run_lock({ lock_path, timeout_ms: 10000, poll_ms: 50 }).then((release: () => void) => {
-    second_has_lock = true;
+  const release_first = await acquire_run_lock({ lock_path, timeout_ms: 5000, poll_ms: 20 });
+  const events: string[] = [];
+  // The second run logs once it has seen the lock busy. Only then does the test release the first.
+  const second = acquire_run_lock({
+    lock_path,
+    timeout_ms: 30000,
+    poll_ms: 20,
+    log: () => {
+      events.push("second waits");
+      release_first();
+      events.push("first released");
+    },
+  }).then((release: () => void) => {
+    events.push("second holds");
     return release;
   });
-  await new Promise((done) => setTimeout(done, 400));
-  assert.equal(second_has_lock, false, "the second run took the lock while the first held it");
-  release_first();
   const release_second = await second;
-  assert.equal(second_has_lock, true);
-  await assert.rejects(acquire_run_lock({ lock_path, timeout_ms: 200, poll_ms: 50 }), SetupError);
+  assert.deepEqual(events, ["second waits", "first released", "second holds"]);
+  await assert.rejects(acquire_run_lock({ lock_path, timeout_ms: 100, poll_ms: 20 }), SetupError);
   release_second();
-  (await acquire_run_lock({ lock_path, timeout_ms: 1000, poll_ms: 50 }))();
+  (await acquire_run_lock({ lock_path, timeout_ms: 5000, poll_ms: 20 }))();
 });
 
 test("a canary run holds its run lock to the end, through the issue update, and frees it after a setup error", async () => {
@@ -502,4 +524,45 @@ test("prune_logs removes expired files and diagnostic folders and keeps the rest
   for (const name of ["run-old-diagnostics", "run-old.log", "state.json"]) utimesSync(join(dir, name), old, old);
   prune_logs(dir);
   assert.deepEqual(readdirSync(dir).sort(), ["run-new.log", "state.json"]);
+});
+
+test("a run with --pieces or --ref still notifies but never touches the issue or the saved state", async () => {
+  const gh = stub_gh([7]);
+  const store = memory_store("kept");
+  const run = stub_deps(FAILING_SCRIPT, gh.gh);
+  assert.equal(await run_canary({ deps: run.deps, state_store: store, log: () => {}, publish_issue: false }), 1);
+  assert.equal(gh.calls.length, 0);
+  assert.deepEqual(store.writes, []);
+  assert.equal(run.notes.length, 1);
+  const green = stub_deps({ beta: { exit_code: 0, report: report_of([]) } }, gh.gh);
+  assert.equal(await run_canary({ deps: green.deps, state_store: store, log: () => {}, publish_issue: false }), 0);
+  assert.equal(gh.calls.length, 0, "a green partial run does not close the issue");
+});
+
+test("the dependencies install when the lockfile changed, stay when it did not, and a failed install is a setup error", (t) => {
+  const worktree = make_tmp_dir("beta-canary-deps-", t);
+  writeFileSync(join(worktree, "package-lock.json"), "one");
+  const installs: string[][] = [];
+  const ok = (args: string[]) => {
+    installs.push(args);
+    mkdirSync(join(worktree, "node_modules"), { recursive: true });
+    return { status: 0, stderr: "" };
+  };
+  assert.equal(ensure_dependencies({ worktree, run: ok }), true);
+  assert.deepEqual(installs, [["ci", "--no-audit", "--no-fund"]]);
+  assert.equal(ensure_dependencies({ worktree, run: ok }), false);
+  assert.equal(installs.length, 1);
+  writeFileSync(join(worktree, "package-lock.json"), "two");
+  assert.equal(ensure_dependencies({ worktree, run: ok }), true);
+  writeFileSync(join(worktree, "package-lock.json"), "three");
+  assert.throws(() => ensure_dependencies({ worktree, run: () => ({ status: 1, stderr: "network down" }) }), SetupError);
+  assert.equal(ensure_dependencies({ worktree, run: ok }), true, "a failed install leaves no stamp that a later run trusts");
+});
+
+test("a failed dependency install is a setup error that removes the Beta and leaves the issue alone", async () => {
+  const gh = stub_gh([7]);
+  const run = stub_deps({}, gh.gh, { ensure_dependencies: () => { throw new SetupError("npm ci failed: offline"); } });
+  assert.equal(await run_canary({ deps: run.deps, state_store: memory_store(), log: () => {} }), 2);
+  assert.equal(gh.calls.length, 0);
+  assert.deepEqual(run.removed, ["beta"]);
 });

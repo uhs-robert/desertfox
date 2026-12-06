@@ -1,9 +1,10 @@
 // The Firefox Beta canary: runs the browser module key tests (p54 to p57) against the current Firefox Beta and reports a break.
 //   node tools/beta_canary/canary.mjs run [--dry-run] [--worktree <dir>] [--ref <git ref>] [--pieces <a,b>]
-// --dry-run skips only GitHub and the notifications. It still downloads Beta, resets the canary worktree and runs the key tests.
+// A run with --pieces or --ref never changes the issue. --dry-run skips only GitHub and the notifications. It still downloads Beta, resets the canary worktree and runs the key tests.
 // docs/beta-canary.md says how it is installed and how to read a report. The systemd units sit beside this file.
 // Everything that touches the network, git, gh, notify-send or the key test goes through the `deps` of run_canary, so test/tools/beta_canary.test.ts drives each path with stubs.
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -21,6 +22,7 @@ export const WHOLE_RUN = "(whole run)";
 const MODULE_PIECE_FILE = /^p5[4-7]_.*\.mjs$/;
 const LOG_KEEP_DAYS = 30;
 export const DEFAULT_LOCK_WAIT_S = 7200;
+const DEFAULT_REF = "origin/main";
 
 export class SetupError extends Error {}
 
@@ -159,6 +161,18 @@ export function prepare_worktree({ worktree, ref }) {
   git("reset", "--hard", ref);
   git("clean", "-fd");
   return git("rev-parse", "--short", "HEAD");
+}
+
+// `just key-test` runs `npm install` only when node_modules is missing or web-ext differs, so a changed lockfile would go unnoticed in a worktree that lives for months. A stamp of the lockfile hash in node_modules says when the last install matched it.
+export function ensure_dependencies({ worktree, run = (args) => spawnSync("npm", args, { cwd: worktree, encoding: "utf8" }) }) {
+  const lock_hash = createHash("sha256").update(readFileSync(join(worktree, "package-lock.json"))).digest("hex");
+  const stamp_path = join(worktree, "node_modules", ".beta-canary-lock-hash");
+  const stamped = existsSync(stamp_path) ? readFileSync(stamp_path, "utf8") : undefined;
+  if (stamped === lock_hash) return false;
+  const result = run(["ci", "--no-audit", "--no-fund"]);
+  if (result.status !== 0) throw new SetupError(`npm ci failed: ${(result.stderr || result.error?.message || "").trim().slice(-300)}`);
+  writeFileSync(stamp_path, lock_hash);
+  return true;
 }
 
 // ---- running pieces ----
@@ -324,7 +338,8 @@ export function apply_issue({ gh, decision, outcome, beta_version, main_commit, 
 // ---- the run ----
 
 // Returns the exit code: 0 green, 1 a failure was found, 2 a setup error.
-export async function run_canary({ deps, state_store, log = console.log }) {
+// `publish_issue` is false for a run with --pieces or --ref: a partial or off-main run never opens, comments on or closes the issue, and never writes the state file.
+export async function run_canary({ deps, state_store, log = console.log, publish_issue = true }) {
   let beta_version = "unknown";
   let outcome;
   let main_commit = "unknown";
@@ -339,6 +354,7 @@ export async function run_canary({ deps, state_store, log = console.log }) {
       try {
         main_commit = deps.prepare_worktree();
         log(`testing ${main_commit}`);
+        if (deps.ensure_dependencies()) log("installed the dependencies from the lockfile");
         const pieces = deps.pieces();
         if (pieces.length === 0) throw new SetupError("no module key-test pieces (p54 to p57) in the worktree");
         outcome = await classify({ pieces, run_pieces: deps.run_pieces, beta_src: beta.firefox_dir, log });
@@ -352,7 +368,7 @@ export async function run_canary({ deps, state_store, log = console.log }) {
     log(`outcome: ${outcome.kind}`);
     if (outcome.kind === "green" && outcome.flaky.length) log(`passed on rerun, flaky on Beta: ${outcome.flaky.join(", ")}`);
     if (outcome.kind !== "green") deps.notify(notification_text({ outcome, beta_version }));
-    if (outcome.kind !== "setup_error") {
+    if (outcome.kind !== "setup_error" && publish_issue) {
       const signature = outcome.kind === "fail" ? signature_of({ beta_version, ...outcome }) : undefined;
       try {
         const decision = decide_issue({ open_issue: find_open_issue(deps.gh), last_signature: state_store.read(), outcome, signature });
@@ -395,7 +411,7 @@ export function prune_logs(state_dir) {
 }
 
 function parse_args(argv) {
-  const options = { dry_run: false, ref: "origin/main" };
+  const options = { dry_run: false, ref: DEFAULT_REF };
   for (let index = 1; index < argv.length; index += 1) {
     const flag = argv[index];
     if (flag === "--dry-run") options.dry_run = true;
@@ -433,13 +449,16 @@ async function main(argv) {
       return { version, ...unpack_beta({ tarball, cache_dir }) };
     },
     prepare_worktree: () => prepare_worktree({ worktree, ref: options.ref }),
+    ensure_dependencies: () => ensure_dependencies({ worktree }),
     pieces: () => options.pieces ?? module_piece_names(worktree),
     run_pieces: make_key_test_runner({ worktree, state_dir, stamp, lock_wait_s }),
     gh: make_gh({ cwd: worktree, dry_run: options.dry_run, log }),
     notify: make_notify({ dry_run: options.dry_run, log }),
   };
   const started = Date.now();
-  const code = await run_canary({ deps, state_store: file_state_store(join(state_dir, "state.json"), options.dry_run), log });
+  const publish_issue = options.pieces === undefined && options.ref === DEFAULT_REF;
+  if (!publish_issue) log("a run with --pieces or --ref changes no issue");
+  const code = await run_canary({ deps, state_store: file_state_store(join(state_dir, "state.json"), options.dry_run), log, publish_issue });
   log(`done in ${Math.round((Date.now() - started) / 1000)} s, exit ${code}`);
   log_stream.end();
   process.exitCode = code;
