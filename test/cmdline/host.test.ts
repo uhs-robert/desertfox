@@ -427,6 +427,21 @@ test("a place says placed after a short time even when the window draws no anima
   assert.deepEqual(page.received, ["placed"]);
 });
 
+test("a line that closes before the host says placed sends nothing to its page when the frames and the timer run", async (t) => {
+  const { frame, ready, sink, next_frame, holder, page_opened_ } = await load_host(t, "place_closed_early");
+  await ready();
+  const page = page_end(frame);
+  // Opened, so the port stays open while the host waits for the page's `drained`.
+  await page_opened_();
+  page.send({ kind: "placement", placement: "center" });
+  await until(() => holder.style.cssText.includes("top:20vh"));
+  assert.equal(sink.on_token_("<Escape>"), "handled");
+  next_frame();
+  next_frame();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.deepEqual(page.received.filter((kind) => kind === "placed"), []);
+});
+
 test("a place that is not one of the three, or that carries CSS, changes nothing and gets no answer", async (t) => {
   const { holder, frame, on_window, ready, next_frame } = await load_host(t, "place_forged");
   await ready();

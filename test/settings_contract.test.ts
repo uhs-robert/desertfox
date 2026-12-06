@@ -133,7 +133,7 @@ test("every setting keeps its listed values", () => {
     item_hover: ["true", "false"],
     ctrl_find: ["true", "false"],
     item_select: ["off", "arrows"],
-  cmdline_position: ["style", "bottom", "top", "center"],
+    cmdline_position: ["style", "bottom", "top", "center"],
     cmdline_prompt: ["caret", "colon"],
     open_completion: ["bookmarks", "history"],
     statusbar_widgets: ["url", "scroll", "tabs"],

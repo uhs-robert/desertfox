@@ -83,3 +83,14 @@ test("a match goes into the larger free band beside the line, at each of its pla
   assert.deepEqual(free_band(800, { top: 160, bottom: 216 }), { top: 216, bottom: 800 });
   assert.deepEqual(free_band(800, { top: 160, bottom: 700 }), { top: 0, bottom: 160 });
 });
+
+test("a match that already sits clear of the line stays in its band, and only one under the line or off screen goes to the larger band", () => {
+  const card = { top: 160, bottom: 216 };
+  // Visible above the card: no scroll down below it.
+  assert.deepEqual(free_band(800, card, { top: 40, bottom: 60 }), { top: 0, bottom: 160 });
+  // Visible below the card stays there too.
+  assert.deepEqual(free_band(800, card, { top: 600, bottom: 620 }), { top: 216, bottom: 800 });
+  // Under the card, or above the window, it goes to the larger band.
+  assert.deepEqual(free_band(800, card, { top: 170, bottom: 190 }), { top: 216, bottom: 800 });
+  assert.deepEqual(free_band(800, card, { top: -300, bottom: -280 }), { top: 216, bottom: 800 });
+});

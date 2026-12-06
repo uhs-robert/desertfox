@@ -39,11 +39,11 @@ export async function run_cases({ rdp, run_case, setup, expect, open_page, press
 
   // `:set` publishes the theme record, which the next line reads its place from, so the case waits for the record.
   const set_position = async (position) => {
-    await run_line(`:set cmdline_position ${position}`);
+    await run_line(`:set -t cmdline_position ${position}`);
     await poll_until(`the stored place to read ${position}`, async () => (await in_background(`browser.storage.local.get("desertfox_theme").then((stored) => stored.desertfox_theme?.cmdline_position ?? "style")`)) === position);
   };
   const set_style = async (name) => {
-    await run_line(`:set ui_style ${name}`);
+    await run_line(`:set -t ui_style ${name}`);
     await poll_until(`the stored style to read ${name}`, async () => (await in_background(`browser.storage.local.get("desertfox_theme").then((stored) => stored.desertfox_theme?.ui_style?.name)`)) === name);
   };
   const open_list = async () => {
@@ -144,7 +144,8 @@ export async function run_cases({ rdp, run_case, setup, expect, open_page, press
           return still;
         });
       }
-      await press_keys(position === "bottom" ? "/two" : "?two");
+      await press_keys(position === "bottom" ? "/" : "?");
+      await type_in_line("two", { until: (line) => line.note === "1 of 1", what: "the search line to find two" });
       // At the bottom the larger band is above the line. At the top and the center it is below the line, so a match from above lands just below it.
       const in_band = (page) => page?.match && page.line && page.match.top >= 0 && page.match.bottom <= page.view_height && (position === "bottom" ? page.match.bottom <= page.line.top : page.match.top >= page.line.bottom);
       let page;
