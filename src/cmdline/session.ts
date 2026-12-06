@@ -176,12 +176,12 @@ export function create_session(deps: SessionDeps) {
     }
   };
 
-  // The insert ends in a space, so a space already after the span would double it.
+  // A row insert often ends in a space, so a space already after the span would double it. The caret goes past the kept space.
   const apply_pick = (base_text: string, span: { start: number; end: number }, insert: string): number => {
     const tail = base_text.slice(span.end);
     const placed = tail.startsWith(" ") ? insert.replace(/ $/, "") : insert;
     replace_text(base_text.slice(0, span.start) + placed + tail);
-    return span.start + placed.length;
+    return span.start + insert.length;
   };
 
   // The line shows the row in place of the span the list was ranked for.

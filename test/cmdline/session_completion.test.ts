@@ -359,4 +359,5 @@ test("a pick inside a closed double quote replaces the whole quoted value and ad
   session.edit(text, 'search --container="Wo'.length);
   tab(session);
   assert.equal(session.get_text(), "search --container=Work --tab");
+  assert.equal(session.get_caret(), "search --container=Work ".length);
 });
