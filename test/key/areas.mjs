@@ -27,7 +27,7 @@ const shared_files = [
   "src/shared/{keys/**,keymap,key_sets,prefix_tree,layers,invocation}.ts",
   "src/background/{compile,keymap_merge}.ts",
   // Every page reads the settings, and the pieces set theirs with `:set` and `:unset all`.
-  "src/shared/{settings_table,settings_schema,table_constants,default_settings,config,ui_style_names,ui_style_fonts,ui_style_placement}.ts",
+  "src/shared/{settings_table,settings_schema,table_constants,default_settings,config,ui_style_names,ui_style_fonts,ui_style_placement,ui_style_borders}.ts",
   "src/commands/settings.ts",
   // Every panel draws the style text that publish stores in the theme record.
   "src/background/ui_style_source.ts",
