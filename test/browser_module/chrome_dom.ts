@@ -122,7 +122,9 @@ export class Node {
       const tag = /^[a-z][a-z0-9-]*/.exec(one)?.[0];
       const type = /\[type=([a-z]+)\]/.exec(one)?.[1];
       if (type !== undefined && this.getAttribute("type") !== type) return false;
-      return tag === this.localName && !(one.includes(":not([editable])") && this.attrs.has("editable"));
+      // A node with no class set stays a match of `tag.class`, as the fixtures built before classes mattered expect.
+      const classes = [...one.matchAll(/\.([\w-]+)/g)].map((found) => found[1]!);
+      return tag === this.localName && (this.className === "" || classes.every((name) => this.classList.contains(name))) && !(one.includes(":not([editable])") && this.attrs.has("editable"));
     });
   }
   closest(selector: string) {

@@ -224,12 +224,25 @@ export async function run_cases(context) {
   const BAR_BUTTON = `const bar = [...${W}.document.querySelectorAll("notification-message")].find((one) => one.getAttribute("value") === VALUE); const button = bar?.querySelector(".notification-button");`;
   const rect_of = (expression) => `(async () => { const r = (${expression})?.getBoundingClientRect(); return r ? { left: r.left, top: r.top } : null; })()`;
   const remove_bars = () => chrome(`(async () => { const box = ${W}.gBrowser.getNotificationBox(); for (const bar of [...box.allNotifications]) box.removeNotification(bar, true); ${W}.document.getElementById("blockedPopupOptions")?.hidePopup(); })()`);
+  const hide_panel = (id) => chrome(`(async () => { ${W}.document.getElementById(${JSON.stringify(id)})?.hidePopup(); })()`);
+  // The harness runs on_teardown once per piece, so a case that fails with a bar, a panel or a layer up would leave it for the next case. Each case that opens one cleans up when it ends, pass or fail.
+  const clean_case = (name, body) =>
+    run_case(name, async () => {
+      try {
+        await body();
+      } finally {
+        await remove_bars();
+        for (const panel of ["unified-extensions-panel", "customizationui-widget-panel", "trustpanel-popup", "permission-popup", "editBookmarkPanel"]) await hide_panel(panel);
+        await chrome(`(async () => { ${W}.gBrowser.tabGroupMenu?.panel?.hidePopup?.(); })()`);
+        if ((await layers()) > 0) await press_keys("-k", "Escape");
+      }
+    });
   // Firefox keeps a new bar's buttons disabled for a moment.
   const wait_bar_ready = (value) =>
     poll_until(`the ${value} bar's button to be enabled`, () => chrome(`(async () => { const VALUE = ${JSON.stringify(value)}; ${BAR_BUTTON} return !!button && !button.disabled && button.checkVisibility() && button.getBoundingClientRect().width > 0; })()`), { timeout_ms: 8000 });
   const label_on = (labels, spot) => labels.find((label) => Math.abs(label.left - spot.left) + Math.abs(label.top - spot.top) <= 2)?.text;
 
-  await run_case(";c labels the popup-blocked bar's Options button and its close button, and a pick of Options waits for Enter, which then opens the menu", async () => {
+  await clean_case(";c labels the popup-blocked bar's Options button and its close button, and a pick of Options waits for Enter, which then opens the menu", async () => {
     await home("ch_bar_popup");
     on_teardown(remove_bars);
     await in_selected_page_open_popups();
@@ -252,7 +265,7 @@ export async function run_cases(context) {
     await expect_no_layer("the Options pick");
   });
 
-  await run_case("a pick of the button of another bar marks it and runs nothing until Enter", async () => {
+  await clean_case("a pick of the button of another bar marks it and runs nothing until Enter", async () => {
     await home("ch_bar_other");
     on_teardown(remove_bars);
     on_teardown(() => chrome(`(async () => { delete Services.desertfox_key_test_bar_ran; })()`));
@@ -276,7 +289,6 @@ export async function run_cases(context) {
 
   // ---- Panels.
 
-  const hide_panel = (id) => chrome(`(async () => { ${W}.document.getElementById(${JSON.stringify(id)})?.hidePopup(); })()`);
   const panel_open = (id) => chrome(`(async () => ${W}.document.getElementById(${JSON.stringify(id)})?.state === "open")()`);
   // A case that failed with a panel open must not leave it holding the focus for the next.
   const panels_home = async (id) => {
@@ -305,7 +317,7 @@ export async function run_cases(context) {
     return labels_now();
   }
 
-  await run_case("with the bookmark panel open, ;c labels it, and its Remove bookmark button waits for Enter", async () => {
+  await clean_case("with the bookmark panel open, ;c labels it, and its Remove bookmark button waits for Enter", async () => {
     await panels_home("ch_bookmark_panel");
     const url = await chrome(`(async () => ${W}.gBrowser.currentURI.spec)()`);
     on_teardown(() => chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); const found = await PlacesUtils.bookmarks.fetch({ url: ${JSON.stringify(url)} }); if (found) await PlacesUtils.bookmarks.remove(found); })()`));
@@ -327,7 +339,7 @@ export async function run_cases(context) {
     await poll_until("Enter to remove the bookmark", async () => !(await bookmarked()), { timeout_ms: 5000 });
   });
 
-  await run_case("with the tab group editor open, ;c labels it, a swatch picks at once and Delete group waits for Enter", async () => {
+  await clean_case("with the tab group editor open, ;c labels it, a swatch picks at once and Delete group waits for Enter", async () => {
     await panels_home("ch_group_editor");
     await make_group();
     on_teardown(() => chrome(`(async () => { ${W}.gBrowser.tabGroupMenu?.panel?.hidePopup?.(); })()`));
@@ -355,7 +367,7 @@ export async function run_cases(context) {
   });
 
   await run_case("labels sit on their targets at twice the pixel density", async () => {
-    await panels_home("ch_hidpi");
+    await home("ch_hidpi");
     on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("layout.css.devPixelsPerPx"))()`));
     await chrome(`(async () => Services.prefs.setCharPref("layout.css.devPixelsPerPx", "2"))()`);
     await sleep(800);
@@ -366,7 +378,7 @@ export async function run_cases(context) {
   });
 
   await run_case("the round trip of one typed key, from the keydown in chrome to the narrowed labels", async () => {
-    await panels_home("ch_latency");
+    await home("ch_latency");
     // More targets than letters, so labels of two letters exist and one letter narrows.
     await chrome(`(async () => { const w = ${W}; for (let i = 0; i < 10; i++) w.gBrowser.addTrustedTab("about:blank", { inBackground: true }); })()`);
     on_teardown(() => chrome(`(async () => { const w = ${W}; for (const tab of [...w.gBrowser.tabs]) if (tab.linkedBrowser.currentURI.spec === "about:blank" && !tab.selected) w.gBrowser.removeTab(tab); })()`));
