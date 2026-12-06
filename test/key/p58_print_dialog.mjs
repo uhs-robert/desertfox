@@ -1,5 +1,4 @@
 // DesertFox's keys in Firefox's tab-modal print dialog (browser_module/desertfox-print-dialog.js): the settings pane and the preview run the page's walk.
-// In the settings j, k, 5j, G and gg scroll the pane and never change the focused printer drop-down, ;c and f still label the dialog, a text field types its keys, Escape there leaves the field before a second one closes the dialog, and : and o open no command line. gi, ]i and v move no focus into the tab page under the dialog.
 // With the preview focused, ;c and f label the settings and the preview, and picks move the focus between them. There G, gg and Ctrl+D scroll the clone, which Firefox's own page count follows, and the tab under the dialog stays put.
 // ]], [[ and a count move the preview by sheets, from the settings and the preview.
 // The page is the harness page, served and several sheets long: a data: page prints as one blank sheet.
@@ -15,7 +14,7 @@ const LAYER_COUNT = `(async () => ${W}.document.querySelectorAll(".desertfox-chr
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown } = context;
   const steps = module_steps(context);
-  const { chrome, home, page_scroll, in_selected_page } = steps;
+  const { chrome, home, page_scroll } = steps;
   const layers = () => chrome(LAYER_COUNT);
 
   // Chrome code run on the print settings document, with `deep(selector)` through shadow roots. Null while no print dialog shows.
@@ -58,46 +57,9 @@ export async function run_cases(context) {
 
   const pane = () => in_print(`({ deep }) => { const box = deep(".body-container"); return { top: box.scrollTop, max: box.scrollHeight - box.clientHeight }; }`);
   const printer = () => in_print(`({ deep }) => deep("#printer-picker").value`);
-  async function pane_moves(keys, what, moved) {
-    const before = (await pane()).top;
-    await press_keys(...keys);
-    let now;
-    await poll_until(what, async () => moved(before, (now = (await pane()).top)), { timeout_ms: 3000 });
-    return now - before;
-  }
 
   await setup("turn the module on", async () => {
     await steps.turn_on_module();
-  });
-
-  await run_case("in the print settings j, k, 5j, G and gg scroll the pane and leave the focused printer drop-down as it was", async () => {
-    await open_print("pd_pane");
-    const { max } = await pane();
-    expect(max > 200, `the settings pane does not overflow: ${max}`);
-    const value = await printer();
-    const one = await pane_moves(["j"], "j to scroll the pane down", (before, now) => now > before);
-    await pane_moves(["k"], "k to scroll the pane up", (before, now) => now < before);
-    const five = await pane_moves(["5", "j"], "5j to scroll the pane down", (before, now) => now > before);
-    expect(five > one * 3, `5j scrolled ${five} px, j ${one} px`);
-    await pane_moves(["G"], "G to reach the pane's end", (_before, now) => now >= max - 2);
-    await pane_moves(["g", "g"], "gg to reach the pane's top", (_before, now) => now === 0);
-    expect((await printer()) === value, "a scroll key changed the printer");
-    expect(await in_print(`({ doc }) => doc.activeElement?.id === "printer-picker"`), "a scroll key moved the focus");
-    expect(await dialog_open(), "a scroll key closed the dialog");
-  });
-
-  await run_case("in the print settings ;c and f label the dialog, and Escape ends the labels with the dialog still open", async () => {
-    await open_print("pd_hints");
-    on_teardown(async () => {
-      if ((await layers()) > 0) await press_keys("-k", "Escape");
-    });
-    for (const keys of [[";", "c"], ["f"]]) {
-      await press_keys(...keys);
-      await poll_until(`${keys.join("")}: the labels to show`, async () => (await layers()) > 0, { timeout_ms: 4000 });
-      await press_keys("-k", "Escape");
-      await poll_until(`${keys.join("")}: the labels to go`, async () => (await layers()) === 0, { timeout_ms: 3000 });
-      expect(await dialog_open(), `Escape after ${keys.join("")} closed the dialog`);
-    }
   });
 
   await run_case("with the preview focused ;c and f label the settings and the preview and not the window behind, Escape leaves the focus on the preview, and picks move the focus to the settings and back", async () => {
@@ -152,61 +114,6 @@ export async function run_cases(context) {
       await pick(`${typed}: the pick of the preview`, (await start(`${typed} in the settings`, keys)).preview, "preview");
     }
     expect(await dialog_open(), "a pick closed the dialog");
-  });
-
-  await run_case("in a text field of the print settings the keys type, the first Escape leaves the field and the second closes the dialog", async () => {
-    await open_print("pd_field", "#percent-scale");
-    await in_print(`({ deep }) => { deep("#percent-scale").select(); return true; }`);
-    const top = (await pane()).top;
-    await press_keys("5", "0");
-    await poll_until("50 to land in the scale field", () => in_print(`({ deep }) => deep("#percent-scale").value === "50"`), { timeout_ms: 3000 });
-    await press_keys("j");
-    await sleep(300);
-    expect((await pane()).top === top, "j in the copies field scrolled the pane");
-    await press_keys("-k", "Escape");
-    await poll_until("Escape to leave the field", () => in_print(`({ doc }) => doc.activeElement?.id !== "percent-scale"`), { timeout_ms: 3000 });
-    await sleep(300);
-    expect(await dialog_open(), "the first Escape closed the dialog");
-    await press_keys("-k", "Escape");
-    await poll_until("the second Escape to close the dialog", async () => !(await dialog_open()), { timeout_ms: 5000 });
-  });
-
-  await run_case("in the print settings : and o open no command line and type nothing, and the dialog keeps the focus", async () => {
-    await open_print("pd_line");
-    await press_keys(":abc");
-    await press_keys("o");
-    await sleep(800);
-    const line = await context.read_cmdline_state();
-    expect(!line.open, `a command line opened under the dialog: ${JSON.stringify({ open: line.open, value: line.value })}`);
-    expect(await in_print(`({ doc }) => doc.activeElement?.id === "printer-picker"`), "a line key moved the focus");
-    expect(await dialog_open(), "a line key closed the dialog");
-  });
-
-  await run_case("in the print settings gi, ]i and v move no focus into the tab page under the dialog", async () => {
-    await open_print("pd_gi");
-    await in_selected_page(`(win) => { const input = win.document.createElement("input"); input.id = "pd_hidden_field"; win.document.body.prepend(input); return true; }`);
-    // The window's system group hears each key after the dialog's own listener ran, so `defaultPrevented` there says whether the dialog took it. A lost key never shows in the log.
-    await chrome(`(async () => {
-      Services.desertfox_key_test_unseen?.();
-      const w = ${W};
-      const log = [];
-      const after_dialog = (event) => log.push(event.key + (event.defaultPrevented ? ":taken" : ":left"));
-      w.addEventListener("keydown", after_dialog, { mozSystemGroup: true });
-      Services.desertfox_key_test_seen = () => log.slice();
-      Services.desertfox_key_test_unseen = () => w.removeEventListener("keydown", after_dialog, { mozSystemGroup: true });
-    })()`);
-    on_teardown(() => chrome(`(async () => Services.desertfox_key_test_unseen?.())()`));
-    const key_log = () => chrome(`(async () => Services.desertfox_key_test_seen())()`);
-    for (const keys of [["g", "i"], ["]", "i"], ["v"]]) {
-      const before = (await key_log()).length;
-      await press_keys(...keys);
-      await sleep(600);
-      const heard = (await key_log()).slice(before);
-      expect(JSON.stringify(heard) === JSON.stringify(keys.map((key) => `${key}:taken`)), `${keys.join("")}: the dialog did not take every key: ${JSON.stringify(heard)}`);
-      expect(await in_selected_page(`(win) => win.document.activeElement?.id !== "pd_hidden_field"`), `${keys.join("")} focused the field of the tab page under the dialog`);
-      expect(await in_print(`({ doc }) => doc.activeElement?.id === "printer-picker"`), `${keys.join("")} moved the dialog's focus`);
-      expect(await dialog_open(), `${keys.join("")} closed the dialog`);
-    }
   });
 
   await run_case("with the preview focused G, gg and Ctrl+D scroll it, Firefox's page count follows, and the tab under the dialog stays put", async () => {

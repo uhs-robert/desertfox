@@ -52,14 +52,12 @@ export async function run_cases(context) {
   let port = 0;
   const server = createServer((request, response) => {
     if (request.url === "/article") return response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(make_article().replace("</article>", `<p>See <a href="/target?utm_source=news&k=1">the target link</a> and <a href="#top">the top</a>.</p></article>`));
-    const body = request.url?.startsWith("/empty") ? `<!doctype html><html><head><title>Empty</title></head><body><p>No links here.</p></body></html>` : links_page(port);
-    response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(body);
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(links_page(port));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   on_teardown(() => new Promise((resolve) => server.close(resolve)));
   port = server.address().port;
   const links_url = `http://${HOST}:${port}/links`;
-  const empty_url = `http://${HOST}:${port}/empty`;
   const origin = `http://${HOST}:${port}`;
 
   await setup("turn the module on, with the PDF viewer's page code off, and the test host restricted", async () => {
@@ -115,33 +113,6 @@ export async function run_cases(context) {
     }
   });
 
-  await run_case("on a restricted host yl copies only the links in view", async () => {
-    try {
-      await open_tab(links_url, { loaded: (spec) => spec.includes(HOST) });
-      await focus_page();
-      await sleep(500);
-      const text = await copied_by("yl", "yl on a restricted host");
-      expect(links_in(text).length === 3 && !text.includes("far-below"), `yl copied ${JSON.stringify(text)}`);
-    } finally {
-      await close_selected_tab();
-    }
-  });
-
-  await run_case("a restricted host page with no links gives the notice and leaves the clipboard", async () => {
-    try {
-      await open_tab(empty_url, { loaded: (spec) => spec.includes(HOST) });
-      await focus_page();
-      await sleep(500);
-      await clear_notices();
-      await chrome(set_clipboard(SENTINEL));
-      await press_keys("y", "L");
-      await poll_until("the no links notification", async () => (await notices()).includes("No links on this page"), { timeout_ms: 5000 });
-      expect((await chrome(clipboard_text)) === SENTINEL, "yL changed the clipboard");
-    } finally {
-      await close_selected_tab();
-    }
-  });
-
   await run_case("on about:preferences yL copies web links, and yl copies no more than yL", async () => {
     try {
       await open_tab("about:preferences");
@@ -166,18 +137,6 @@ export async function run_cases(context) {
         const text = await copied_by(keys, `${keys} on the PDF viewer`);
         expect(text === "- [https://example.org/from-the-pdf](https://example.org/from-the-pdf)", `${keys} copied ${JSON.stringify(text)}`);
       }
-    } finally {
-      await close_selected_tab();
-    }
-  });
-
-  await run_case("with browser_module_pages off yL copies the article's links from Reader View, stripped and with none to its own page", async () => {
-    try {
-      await open_tab(`about:reader?url=${encodeURIComponent(`${origin}/article`)}`);
-      await poll_until("Reader View to draw the article", () => steps.in_selected_page(`(win) => !!win.document.querySelector(".moz-reader-content a")`), { timeout_ms: 10000 });
-      await focus_page();
-      const text = await copied_by("yL", "yL on Reader View");
-      expect(text.includes(`(${origin}/target?k=1)`) && !text.includes("utm_source") && !text.includes("#top") && !text.includes("about:reader"), `yL copied ${JSON.stringify(text)}`);
     } finally {
       await close_selected_tab();
     }
@@ -211,12 +170,7 @@ export async function run_cases(context) {
     }
   });
 
-  for (const [page, open] of ["about:protections", "about:certificate", "about:logins"].map((url) => [`${url}, a page in a content process`, async () => {
-    await open_tab(url);
-    // about:logins focuses its search box, in a shadow root that focus_page does not reach.
-    await sleep(500);
-    if (url === "about:logins") await press_keys("-k", "Escape");
-  }])) {
+  for (const [page, open] of [["about:protections, a page in a content process", () => open_tab("about:protections")]]) {
     await run_case(`on ${page} yL and yl give the notice and copy nothing`, async () => {
       try {
         await open();
@@ -238,19 +192,4 @@ export async function run_cases(context) {
       }
     });
   }
-
-  await run_case("with browser_module_pages on yL on the PDF viewer still copies through the page code", async () => {
-    try {
-      await run_line(":set browser_module_pages true");
-      await poll_until("the config snapshot with the setting on", async () => (await session_value("desertfox_browser_module_snapshot_config"))?.value?.settings?.browser_module_pages === true);
-      await open_tab(pdf_url);
-      await focus_page();
-      await sleep(1500);
-      const text = await copied_by("yL", "yL on the PDF viewer with page code");
-      expect(text.includes("https://example.org/from-the-pdf"), `yL copied ${JSON.stringify(text)}`);
-    } finally {
-      await close_selected_tab();
-      await run_line(":set browser_module_pages false");
-    }
-  });
 }

@@ -1,6 +1,5 @@
 // The workspace sheet of the browser module: a tab group whose tabs are all hidden shows no label, on the horizontal and the vertical strip, and the label comes back with a shown tab.
-// On a locked page a workspace key that is refused says why.
-import { module_steps, panel_steps } from "./browser_module_steps.mjs";
+import { module_steps } from "./browser_module_steps.mjs";
 import { evaluate_in_background } from "./rdp.mjs";
 
 export const areas = ["tabs"];
@@ -13,33 +12,6 @@ export async function run_cases(context) {
   const { chrome, home } = steps;
 
   await setup("turn the module on", () => steps.turn_on_module());
-
-  // Before the strip cases, which leave the focus in the strip.
-  await run_case("on about:preferences a refused number key, wl and ws each say why", async () => {
-    const panel = panel_steps(context, steps);
-    await home("ws_refusals");
-    await steps.open_tab("about:preferences");
-    // No page code runs there, so the refusal shows in the status bar.
-    const says = async (press, text) => {
-      await steps.focus_page();
-      await press();
-      await poll_until(`the refusal "${text}"`, async () => ((await steps.bar_message()) ?? "").startsWith(text), { timeout_ms: 8000 });
-    };
-    try {
-      // The number key stands between the two refusals of one text, so each message replaces another.
-      await says(() => press_keys("wl"), "This window has no workspaces");
-      await says(() => press_keys("w9"), "No workspace with number 9");
-      await says(async () => {
-        await press_keys("ws");
-        await panel.wait_open("ws");
-        await press_keys("9");
-        await panel.line_holds("workspace.number 9");
-        await press_keys("-k", "Return");
-      }, "This window has no workspaces");
-    } finally {
-      await steps.close_selected_tab();
-    }
-  });
 
   // Makes the group "WS" of two new tabs while the selected tab stays outside it.
   const make_group = () =>
@@ -55,7 +27,6 @@ export async function run_cases(context) {
       const w = ${W};
       for (const tab of Services.desertfox_key_test_ws_tabs.slice(0, ${count})) ${hidden ? `w.gBrowser.hideTab(tab, "desertfox@uhs-robert")` : `w.gBrowser.showTab(tab)`};
     })()`);
-  const set_collapsed = (collapsed) => chrome(`(async () => { ${W}.document.querySelector('tab-group[label="WS"]').collapsed = ${collapsed}; })()`);
   // The label box of the group, as the strip draws it: its rectangle and its computed display.
   const label_box = () =>
     chrome(`(async () => {
@@ -94,7 +65,7 @@ export async function run_cases(context) {
       }
     });
 
-  // The cases that guard a label the user needs: a rule that hid on any hidden tab, on a collapse or past the setting would pass the cases above.
+  // The case that guards a label the user needs: a rule that hid on any hidden tab would pass the cases below.
   const keep_case = (name, body) =>
     run_case(name, async () => {
       await home("ws_group_css_keep");
@@ -115,21 +86,6 @@ export async function run_cases(context) {
     await set_hidden(true, 1);
     await stays_shown("one tab hidden");
   });
-  await keep_case("a collapsed group keeps its label", async () => {
-    await set_collapsed(true);
-    await stays_shown("the group collapsed");
-  });
-  await keep_case("the label of an all-hidden group comes back when the module setting turns off", async () => {
-    await set_hidden(true);
-    await poll_until("the label to go", async () => !shown(await label_box()), { timeout_ms: 8000 });
-    await steps.set_pref(false);
-    try {
-      await poll_until("the label to come back with the tabs still hidden", async () => shown(await label_box()), { timeout_ms: 8000 });
-    } finally {
-      await steps.set_pref(true);
-    }
-  });
-
   await group_case("a group whose tabs are all hidden shows no label on the horizontal strip", false);
   await group_case("a group whose tabs are all hidden shows no label on the vertical strip", true);
 

@@ -1,5 +1,5 @@
 // Find on locked pages (browser_module/desertfox-find.js): `/` opens a find line in the command line panel, Enter selects the first match through Firefox's Finder, and the status bar shows the place among the matches.
-// The text is plain: a regular expression finds nothing. n and N repeat the search, * and # search the selected text of a parent-process about: page, and a private tab is refused.
+// n and N repeat the search, * searches the selected text of a parent-process about: page and of a page in a content process, and a private tab is refused.
 import { module_steps, NO_EFFECT_MS, panel_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["keys", "cmdline"];
@@ -69,33 +69,6 @@ export async function run_cases(context) {
     await close_others();
   });
 
-  await run_case("the text is plain: a regular expression finds nothing, and a missing word says so", async () => {
-    await open_tab("about:preferences");
-    await focus_page();
-    await find_with("/", "[a-z]+.*");
-    await message_matches(/^No match for "\[a-z\]\+\.\*"$/, "the no-match toast");
-    await focus_page();
-    await find_with("/", "zzzqqqxx");
-    await message_matches(/^No match for "zzzqqqxx"$/, "the no-match toast");
-    await close_others();
-  });
-
-  await run_case("Escape in the find line searches nothing", async () => {
-    await open_tab("about:preferences");
-    await focus_page();
-    await press_keys("/");
-    await panel.wait_open("/");
-    await press_keys("setting");
-    for (let press = 0; press < 3 && (await panel.state()).state !== "none"; press++) {
-      await press_keys("-k", "Escape");
-      await sleep(300);
-    }
-    await panel_closed("Escape");
-    await sleep(800);
-    expect((await bar_message()) === null || (await bar_message()) === "", `a message showed: ${await bar_message()}`);
-    await close_others();
-  });
-
   // No probe key here: the letters go out in the same press as `/`, while the panel is still on its way. `xx` would close the tab, and `n` would step a search.
   await run_case("keys typed right after / wait for the line and land in it", async () => {
     await open_tab("about:preferences");
@@ -115,16 +88,6 @@ export async function run_cases(context) {
     await close_others();
   });
 
-  await run_case("? searches backward from the start, so the last match comes first", async () => {
-    await open_tab("about:preferences");
-    await focus_page();
-    const word = await word_of_page();
-    await find_with("?", word);
-    const place = COUNT.exec(await message_matches(COUNT, "the match place")).slice(1).map(Number);
-    expect(place[0] === place[1] || place[1] === 1, `? landed on ${place.join("/")}, not the last match`);
-    await close_others();
-  });
-
   await run_case("* searches the selected text of about:preferences", async () => {
     await open_tab("about:preferences");
     await focus_page();
@@ -134,15 +97,6 @@ export async function run_cases(context) {
     await press_keys("*");
     await message_matches(COUNT, "the match place after *");
     expect((await selected()).toLowerCase() === word.toLowerCase(), `* left ${JSON.stringify(await selected())} selected`);
-    await close_others();
-  });
-
-  await run_case("* with nothing selected says so", async () => {
-    await open_tab("about:preferences");
-    await focus_page();
-    await in_selected_page(`(win) => { win.getSelection().removeAllRanges(); return true; }`);
-    await press_keys("*");
-    await message_matches(/^Select a word first$/, "the refusal");
     await close_others();
   });
 

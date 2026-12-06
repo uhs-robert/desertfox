@@ -2,7 +2,7 @@
 // Every run's Firefox is the private copy with the module in chrome.d (firefox_copy.mjs). The pieces turn the module on for their own cases and leave it off.
 import { evaluate_in_browsing_context, evaluate_in_chrome } from "./rdp.mjs";
 
-export const MODULE_PREF = "desertfox.browser_module.enabled";
+const MODULE_PREF = "desertfox.browser_module.enabled";
 const STATE_KEY = "desertfox_browser_module_state";
 const STATUS_KEY = "desertfox_browser_module_status";
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
@@ -32,15 +32,6 @@ export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_
     await chrome(`(async () => { delete Services[${JSON.stringify(slot)}]; })()`);
     return JSON.parse(text);
   };
-  const set_session_value = (key, value) =>
-    chrome(`(async () => {
-      const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
-      const { ExtensionStorage, extensionStorageSession } = ChromeUtils.importESModule("resource://gre/modules/ExtensionStorage.sys.mjs");
-      const extension = ExtensionParent.GlobalManager.getExtension("desertfox@uhs-robert");
-      const value = ${JSON.stringify(value)};
-      if (value === null) extensionStorageSession.remove(extension, [${JSON.stringify(key)}]);
-      else extensionStorageSession.set(extension, { [${JSON.stringify(key)}]: ExtensionStorage.serialize("k", "k", value) });
-    })()`);
   const module_status = () => chrome(`(async () => { const core = Services.desertfox_browser_module; return typeof core === "object" ? core.status() : core ?? null; })()`);
   const set_pref = (on) => chrome(on === undefined ? `Services.prefs.clearUserPref("${MODULE_PREF}")` : `Services.prefs.setBoolPref("${MODULE_PREF}", ${on})`);
 
@@ -184,17 +175,7 @@ export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_
       if (!win.closed) processor.keyup(event(false));
       return true;
     })()`);
-  // Runs `body` with the module blind to the state's devtools rows, as with an extension that sends none, so the pushed table runs. The extension writes the rows back on any sync, so the read is cut and not the state.
-  async function without_devtools_rows(body) {
-    await chrome(`(async () => { const core = Services.desertfox_browser_module; const read = core.keymap_mode_rows; Services.desertfox_key_test_rows = read; core.keymap_mode_rows = (win, mode) => (mode === "devtools" ? undefined : read(win, mode)); })()`);
-    try {
-      await body();
-    } finally {
-      await chrome(`(async () => { Services.desertfox_browser_module.keymap_mode_rows = Services.desertfox_key_test_rows; delete Services.desertfox_key_test_rows; })()`);
-    }
-  }
-
-  return { hold_key, without_devtools_rows, turn_vertical_tabs_off, wait_main_window_focus, bar_message, chrome, close_private_windows, session_value, set_session_value, module_status, set_pref, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, switches_one, switches_none, scrolls, close_selected_tab, home };
+  return { hold_key, turn_vertical_tabs_off, wait_main_window_focus, bar_message, chrome, close_private_windows, session_value, module_status, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, switches_one, switches_none, scrolls, close_selected_tab, home };
 }
 
 // The command line panel (browser_module/desertfox-cmdline-panel.js) of the most recent window, read from chrome, and its page read in its own process.

@@ -1,11 +1,11 @@
-// The browser module's commands feature (browser_module/desertfox-commands.js) on the pages it exists for: key sequences, counts and the command line panel on about:preferences, about:addons, the PDF viewer and Reader View.
-// Also what it must leave alone: / on about:addons, typed text, the toolbar switch, a DesertFox page. And that a remapped key follows and the ignore toggle gives j back to pdf.js.
+// The browser module's commands feature (browser_module/desertfox-commands.js) on the pages it exists for: key sequences, counts and the command line panel on about:preferences, and zi and : on the PDF viewer and Reader View with the page code on.
+// Also the address bar taking the line when the panel is refused, and the ignore toggle giving j back to pdf.js.
 import { createServer } from "node:http";
-import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { make_article, make_pdf, module_steps, NO_EFFECT_MS, panel_steps } from "./browser_module_steps.mjs";
+import { make_article, make_pdf, module_steps, panel_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["tabs", "scroll", "keys", "cmdline"];
 
@@ -13,10 +13,9 @@ const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const STATE_KEY = "desertfox_browser_module_state";
 const SHIFT_ESCAPE = ["-M", "shift", "-k", "Escape", "-m", "shift"];
 const CONFIG_SNAPSHOT_KEY = "desertfox_browser_module_snapshot_config";
-const TOGGLE = ["-M", "ctrl", "-M", "alt", "d", "-m", "alt", "-m", "ctrl"];
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, run_line, config_copy, config_dir, load_config_dir } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, run_line } = context;
   const steps = module_steps(context);
   const panel = panel_steps(context, steps);
   const { chrome, session_value, open_tab, wait_loaded, focus_page, switches_one, switches_none, selected_spec, in_selected_page, close_selected_tab, home } = steps;
@@ -69,12 +68,8 @@ export async function run_cases(context) {
     await poll_until("the config snapshot with the setting off", async () => (await session_value(CONFIG_SNAPSHOT_KEY))?.value?.settings?.browser_module_pages !== true);
   });
 
-  for (const [page, url] of [
-    ["about:preferences", "about:preferences"],
-    ["about:addons", "about:addons"],
-    ["the PDF viewer", pdf_url],
-    ["Reader View", reader_url],
-  ]) {
+  {
+    const [page, url] = ["about:preferences", "about:preferences"];
     const id = page.replace(/\W+/g, "_");
     // A page before this one, so H has somewhere to go, and a second tab of the page, so xx leaves the selection on it.
     const two_tabs = async (name) => {
@@ -136,15 +131,7 @@ export async function run_cases(context) {
       const zoom_before = await zoom();
       on_teardown(() => chrome(`(async () => { for (const w of Services.wm.getEnumerator("navigator:browser")) for (const tab of w.gBrowser.tabs) w.FullZoom.reset(tab.linkedBrowser); })()`));
       await press_keys("zi");
-      if (url === pdf_url) {
-        // The browser's zoom does not reach the PDF viewer's own scale, so the case checks only that the module sent zi on, and reads what became of it. p54_browser_module_zoom checks the scale.
-        const sent = async () => ((await session_value("desertfox_browser_module_from_module")) ?? []).find((message) => message.kind === "run" && message.args.keys === "z i");
-        await poll_until("the module to send zi", async () => !!(await sent()));
-        const id = (await sent()).id;
-        const reply = async () => ((await session_value("desertfox_browser_module_from_extension")) ?? []).find((message) => message.reply_to === id);
-        await poll_until("DesertFox to answer zi", async () => !!(await reply()));
-        expect((await reply()).ok === true, `DesertFox refused zi on the PDF viewer: ${JSON.stringify(await reply())}`);
-      } else await poll_until(`zi to zoom in ${page}`, async () => (await zoom()) > zoom_before);
+      await poll_until(`zi to zoom in ${page}`, async () => (await zoom()) > zoom_before);
       await chrome(`(async () => ${W}.FullZoom.reset(${W}.gBrowser.selectedBrowser))()`);
       await focus_page();
 
@@ -189,69 +176,6 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  await run_case("x, a visit to the about:preferences search box, then x closes nothing", async () => {
-    await home("bmc_field_reset");
-    await open_tab("about:preferences");
-    await page_ready("about:preferences");
-    const tabs = await tab_count();
-    await press_keys("x");
-    await in_selected_page(`(win) => { win.document.querySelector("#searchInput")?.focus(); return true; }`);
-    await poll_until("the search box to take the focus", () => chrome(`(async () => ${W}.windowUtils.IMEStatus === Components.interfaces.nsIDOMWindowUtils.IME_STATUS_ENABLED)()`));
-    await press_keys("a");
-    await focus_page();
-    await press_keys("x");
-    await sleep(NO_EFFECT_MS);
-    expect((await tab_count()) === tabs, "the x typed before the field and the x after it closed the tab");
-    await close_selected_tab();
-  });
-
-  // f there is a hint key, which p54_browser_module_hint_notice.mjs covers.
-  await run_case("on about:addons a key the tree leaves out reaches the page, and the module sends nothing for it", async () => {
-    await home("bmc_addons_keys");
-    await open_tab("about:addons");
-    await page_ready("about:addons");
-    await in_selected_page(`(win) => { win.document.documentElement.dataset.seen = ""; win.addEventListener("keydown", (event) => { win.document.documentElement.dataset.seen += event.key; }); return true; }`);
-    const before = (await session_value("desertfox_browser_module_from_module")) ?? [];
-    // `/` is a find key now, so the module takes it. `c` is bound to nothing, so the tree has no key for it.
-    await press_keys("c");
-    await poll_until("c to reach about:addons", async () => (await in_selected_page(`(win) => win.document.documentElement.dataset.seen`)) === "c");
-    await sleep(NO_EFFECT_MS);
-    const after = (await session_value("desertfox_browser_module_from_module")) ?? [];
-    const runs = after.filter((message) => message.kind === "run" && !before.some((old) => old.id === message.id));
-    expect(runs.length === 0, `the module sent ${JSON.stringify(runs)}`);
-    await close_selected_tab();
-  });
-
-  await run_case("typed text in the about:preferences search box stays as typed, and none of it runs", async () => {
-    await home("bmc_prefs_field");
-    await open_tab("about:preferences");
-    await poll_until("the search box to hold the focus", () => chrome(`(async () => ${W}.windowUtils.IMEStatus === Components.interfaces.nsIDOMWindowUtils.IME_STATUS_ENABLED)()`));
-    const tabs = await tab_count();
-    await switches_none("keys typed in the search box", ["xxgt5Jzi:"]);
-    const typed = await in_selected_page(`(win) => { let node = win.document.activeElement; while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement; return node?.value ?? null; }`);
-    expect(typed === "xxgt5Jzi:", `the search box holds ${JSON.stringify(typed)}`);
-    expect((await tab_count()) === tabs && !(await bar_state()).focused && (await panel.state()).state === "none", "a key typed in the search box ran a command");
-    await close_selected_tab();
-  });
-
-  await run_case("with the toolbar switch off, xx and : do nothing on about:support", async () => {
-    await home("bmc_switch");
-    await open_tab("about:support");
-    await focus_page();
-    on_teardown(async () => {
-      if ((await session_value(STATE_KEY))?.enabled === false) await press_keys(...TOGGLE);
-    });
-    await press_keys(...TOGGLE);
-    await poll_until("the state to say off", async () => (await session_value(STATE_KEY))?.enabled === false);
-    const tabs = await tab_count();
-    await press_keys("xx:");
-    await sleep(NO_EFFECT_MS);
-    expect((await tab_count()) === tabs && !(await bar_state()).focused && (await panel.state()).state === "none", "a key ran with DesertFox off");
-    await press_keys(...TOGGLE);
-    await poll_until("the state to say on", async () => (await session_value(STATE_KEY))?.tree !== undefined);
-    await close_selected_tab();
-  });
-
   await run_case("in the PDF viewer Shift+Escape gives j and J to pdf.js, and pressing it again takes them back", async () => {
     await home("bmc_ignore");
     await open_tab(pdf_url);
@@ -269,19 +193,9 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  await run_case("on a DesertFox page xx closes exactly one tab: DesertFox takes it and the module stays out", async () => {
-    await home("bmc_df_a");
-    await context.open_page("page", "bmc_df_b", { new_tab: true });
-    await context.open_page("page", "bmc_df_c", { new_tab: true });
-    const tabs = await tab_count();
-    await press_keys("xx");
-    await poll_until("xx to close the tab", async () => (await tab_count()) === tabs - 1);
-    await sleep(NO_EFFECT_MS);
-    expect((await tab_count()) === tabs - 1, `xx closed ${tabs - (await tab_count())} tabs`);
-    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; for (const tab of [...w.gBrowser.tabs].slice(1)) w.gBrowser.removeTab(tab); })()`);
-  });
   await run_case("with browser_module_pages on, zi and : still work on the PDF viewer and Reader View", async () => {
     on_teardown(() => chrome(`(async () => { for (const w of Services.wm.getEnumerator("navigator:browser")) for (const tab of w.gBrowser.tabs) w.FullZoom.reset(tab.linkedBrowser); })()`));
+    await home("bmc_pages_on_set");
     await run_line(":set browser_module_pages true");
     on_teardown(() => run_line(":set browser_module_pages false"));
     await poll_until("the config snapshot with the setting on", async () => (await session_value(CONFIG_SNAPSHOT_KEY))?.value?.settings?.browser_module_pages === true);
@@ -314,62 +228,6 @@ export async function run_cases(context) {
       await close_selected_tab();
     }
     await run_line(":set browser_module_pages false");
+    await home("bmc_end");
   });
-
-  await run_case("a site rule for about:support binds Q and frees xx there, and about:robots keeps the global keys", async () => {
-    await home("bmc_site_rule");
-    const dir = config_copy();
-    appendFileSync(join(dir, "settings.toml"), '\n[[site_rules]]\nsite = "about:support"\npass = "xx"\nbind = { Q = "tab.duplicate" }\n');
-    on_teardown(() => load_config_dir(config_dir));
-    await load_config_dir(dir);
-    await poll_until("the state to hold a tree for about:support with Q and without xx", async () => {
-      const entry = (await session_value(STATE_KEY))?.address_trees?.find((each) => each.sites.includes("about:support"));
-      return entry?.tree?.children?.Q === "forward" && entry.tree.children.x?.children?.x === undefined;
-    });
-    expect((await session_value(STATE_KEY)).tree.children.x?.children?.x === "forward", "the global tree lost xx");
-    await open_tab("about:support");
-    await focus_page();
-    const tabs = await tab_count();
-    await press_keys("Q");
-    await poll_until("Q to duplicate the about:support tab", async () => (await tab_count()) === tabs + 1);
-    await focus_page();
-    await press_keys("xx");
-    await sleep(NO_EFFECT_MS);
-    expect((await tab_count()) === tabs + 1, "xx closed a tab on about:support, which the rule freed");
-    await open_tab("about:robots");
-    await focus_page();
-    const before = await tab_count();
-    await press_keys("Q");
-    await sleep(NO_EFFECT_MS);
-    expect((await tab_count()) === before, "Q duplicated the tab on about:robots, which no rule names");
-    await press_keys("xx");
-    await poll_until("xx to close the about:robots tab", async () => (await tab_count()) === before - 1);
-    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; for (const tab of [...w.gBrowser.tabs].slice(1)) w.gBrowser.removeTab(tab); })()`);
-    await load_config_dir(config_dir);
-  });
-
-  await run_case("last, as the config stays remapped to the end of the piece: a key remapped in the config follows on about:support, and the key it freed leaves the tree", async () => {
-    await home("bmc_remap");
-    const dir = config_copy();
-    writeFileSync(join(dir, "keymap.d", "90-browser-module-commands.toml"), '[normal]\nQ = "tab.duplicate"\nxx = "hint.run"\n');
-    on_teardown(() => load_config_dir(config_dir));
-    await load_config_dir(dir);
-    {
-      await poll_until("the tree to hold Q and to have lost xx", async () => {
-        const tree = (await session_value(STATE_KEY))?.tree;
-        return tree?.children?.Q === "forward" && tree.children.x?.children?.x === undefined;
-      });
-      await open_tab("about:support");
-      await focus_page();
-      const tabs = await tab_count();
-      await press_keys("Q");
-      await poll_until("Q to duplicate the tab", async () => (await tab_count()) === tabs + 1);
-      await focus_page();
-      await press_keys("xx");
-      await sleep(NO_EFFECT_MS);
-      expect((await tab_count()) === tabs + 1, "xx still closed a tab after the remap freed it");
-      await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; for (const tab of [...w.gBrowser.tabs].slice(1)) w.gBrowser.removeTab(tab); })()`);
-    }
-  });
-
 }

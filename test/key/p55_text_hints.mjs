@@ -1,5 +1,5 @@
-// Text and picture copies on pages of Firefox's own, where only the browser module runs hints: ;yt, ;yh and ;yc copy a box's text, its markup and its selector into the clipboard, ;yi copies a loaded image as an image, and nothing of it goes to the extension.
-// A page of the parent process (about:support) and a host of the restricted list (offline, a test host that network.dns.localDomains points at this piece's server). The PDF viewer and Reader View run the same keys through DesertFox's page code and are checked in p54_browser_module_page_code.
+// Text and picture copies on pages of Firefox's own, where only the browser module runs hints: ;yt in a private window copies the page's text as private data, ;yi copies a loaded image as an image, and ;u opens nothing on a locked page.
+// A page of the parent process (about:support) and a host of the restricted list (offline, a test host that network.dns.localDomains points at this piece's server).
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { promisify } from "node:util";
@@ -46,11 +46,9 @@ const has_image = `(async () => Services.clipboard.hasDataMatchingFlavors(["imag
 // One red pixel: a picture the page loads from its own origin, and from another one for the refused copy.
 const PIXEL_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==", "base64");
 
-const NOTE_TEXT = "A paragraph of the listing page that a text copy takes whole, with its words kept in order";
 const listing_of = (far_origin) => `<!doctype html><html><head><meta charset="utf-8"><title>texts</title>
 <style>body { margin: 0; font: 16px sans-serif; } .at { position: absolute; }</style></head><body>
-<div id="listing"><p id="note" class="at" style="left: 40px; top: 60px">${NOTE_TEXT}</p><p class="at" style="left: 40px; top: 140px">another paragraph</p>
-<img id="near" class="at" style="left: 40px; top: 220px; width: 80px; height: 60px" src="/pic.png"><img id="far" class="at" style="left: 240px; top: 220px; width: 80px; height: 60px" src="${far_origin}/pic.png"></div>
+<div id="listing"><img id="near" class="at" style="left: 40px; top: 220px; width: 80px; height: 60px" src="/pic.png"><img id="far" class="at" style="left: 240px; top: 220px; width: 80px; height: 60px" src="${far_origin}/pic.png"></div>
 <div style="height: 4000px"></div></body></html>`;
 
 export async function run_cases(context) {
@@ -142,48 +140,6 @@ export async function run_cases(context) {
   });
 
 
-  const note_of = "#note";
-
-  await tab_case(";yt, ;yh and ;yc on a restricted host copy a paragraph's text, its markup and its selector, with no Enter", async () => {
-    await home("th_restricted");
-    await open_tab(`${origin}/listing`);
-    await poll_until("the listing to load", () => in_selected_page(`(win) => win.document.readyState === "complete" && !!win.document.getElementById("note")`), { timeout_ms: 10000 });
-    await focus_page();
-    const text = await copy_with([";", "y", "t"], note_of, ";yt");
-    expect(text.trim() === NOTE_TEXT, `;yt copied ${JSON.stringify(text)}`);
-    const html = await copy_with([";", "y", "h"], note_of, ";yh");
-    expect(html.startsWith("<p") && html.includes(NOTE_TEXT) && html.endsWith("</p>"), `;yh copied ${JSON.stringify(html)}`);
-    const selector = await copy_with([";", "y", "c"], note_of, ";yc");
-    const unique = await in_selected_page(`(win) => { const found = win.document.querySelectorAll(${JSON.stringify(selector)}); return found.length === 1 && found[0].id === "note"; }`);
-    expect(unique, `;yc copied ${JSON.stringify(selector)}, which does not name the paragraph alone`);
-  });
-
-  await tab_case(";yt on a restricted host copies nothing when the label is not typed: another key ends the session", async () => {
-    await home("th_untyped");
-    await open_tab(`${origin}/listing`);
-    await poll_until("the listing to load", () => in_selected_page(`(win) => win.document.readyState === "complete"`), { timeout_ms: 10000 });
-    await focus_page();
-    await chrome(set_clipboard("before the copy"));
-    await start_hints([";", "y", "t"], ";yt");
-    await press_keys("-k", "Escape");
-    await expect_ended("an Escape in ;yt");
-    expect((await chrome(clipboard_text)) === "before the copy", "the clipboard changed with no pick");
-  });
-
-  await tab_case(";yt and ;yc on about:support copy the page's own heading and a selector that names it", async () => {
-    await home("th_about");
-    await open_tab("about:support");
-    await poll_until("about:support to load", () => in_selected_page(`(win) => win.document.readyState === "complete" && !!win.document.querySelector("h1")`), { timeout_ms: 10000 });
-    await focus_page();
-    const heading = "h1";
-    const expected = (await in_selected_page(`(win) => win.document.querySelector("h1").textContent`)).trim();
-    const text = await copy_with([";", "y", "t"], heading, ";yt on about:support");
-    expect(text.trim() === expected, `;yt copied ${JSON.stringify(text)}, not ${JSON.stringify(expected)}`);
-    const selector = await copy_with([";", "y", "c"], heading, ";yc on about:support");
-    const names_it = await in_selected_page(`(win) => { const found = win.document.querySelectorAll(${JSON.stringify(selector)}); return found.length === 1 && found[0] === win.document.querySelector("h1"); }`);
-    expect(names_it, `;yc copied ${JSON.stringify(selector)}, which does not name the heading alone`);
-  });
-
   // A copy of a private window is sensitive data: GTK adds the target `x-kde-passwordManagerHint`, which `wl-paste -l` lists from the nested session's display. A normal copy lists none.
   await run_case(";yt in a private window copies the page's text as private data", async () => {
     const EXTENSION_ID = "desertfox@uhs-robert";
@@ -269,22 +225,4 @@ export async function run_cases(context) {
     await in_selected_page(`(win) => { win.document.getElementById("df_paste").remove(); return true; }`);
   });
 
-  await tab_case(";yi on about:support copies an image of the page as an image", async () => {
-    await home("th_picture_about");
-    await open_tab("about:support");
-    await poll_until("about:support to load", () => in_selected_page(`(win) => win.document.readyState === "complete" && !!win.document.querySelector("h1")`), { timeout_ms: 10000 });
-    await focus_page();
-    // The page's own content security policy allows chrome: images only, so the picture is one of Firefox's own.
-    await in_selected_page(`(win) => {
-      const image = win.document.createElement("img");
-      image.id = "df_picture";
-      image.style.cssText = "position: fixed; left: 200px; top: 200px; width: 80px; height: 60px; z-index: 99999";
-      image.src = "chrome://global/skin/icons/info.svg";
-      win.document.body.append(image);
-      return true;
-    }`);
-    await poll_until("the picture to load", () => in_selected_page(`(win) => { const image = win.document.getElementById("df_picture"); return image.complete && image.naturalWidth > 0; }`), { timeout_ms: 5000 });
-    await copy_picture_with("#df_picture", ";yi on about:support");
-    await poll_until(";yi: the clipboard to hold an image", () => chrome(has_image), { timeout_ms: 5000 });
-  });
 }

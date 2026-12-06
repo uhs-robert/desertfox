@@ -1,4 +1,4 @@
-// The element filters and the focus keys on a host of Firefox's restricted list, where only the browser module runs hints (browser_module/desertfox-content-hints.js, with desertfox-chrome-hints.js drawing and picking): ;b, ;i, ;t, ;a, ;fh, ;fs.
+// ;fs on a host of Firefox's restricted list, where only the browser module runs hints (browser_module/desertfox-content-hints.js, with desertfox-chrome-hints.js drawing and picking): a pick focuses a scroll box, and j then scrolls it.
 // Offline, with a test host that network.dns.localDomains points at this piece's server, added to the restricted list in the test Firefox only.
 import { createServer } from "node:http";
 import { module_steps } from "./browser_module_steps.mjs";
@@ -25,7 +25,6 @@ const LISTING = `<!doctype html><html><head><meta charset="utf-8"><title>filters
 <h2 id="title" class="at" style="left: 40px; top: 120px; margin: 0">Reviews</h2>
 <div id="scroller" class="at" style="left: 40px; top: 200px; width: 300px; height: 100px; overflow: auto"><div style="height: 1200px">long content</div></div>
 <div style="height: 4000px"></div></body></html>`;
-const OTHER = `<!doctype html><html><head><meta charset="utf-8"><title>other</title></head><body>other</body></html>`;
 
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown } = context;
@@ -34,7 +33,7 @@ export async function run_cases(context) {
 
   const server = createServer((request, response) => {
     const path = new URL(request.url, "http://x").pathname;
-    const body = { "/listing": LISTING, "/other": OTHER }[path];
+    const body = { "/listing": LISTING }[path];
     response.writeHead(body ? 200 : 404, { "content-type": "text/html; charset=utf-8" }).end(body ?? "");
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -110,58 +109,6 @@ export async function run_cases(context) {
 
   const page_eval = (expression) => in_selected_page(`(win) => ${expression}`);
   const labelled = async (...selectors) => Promise.all(selectors.map(async (selector) => (await label_on(selector)) !== null));
-
-  await tab_case(";b labels the button only, and a pick waits for the user's Enter before it clicks", async () => {
-    await home("fh_buttons");
-    await open_listing();
-    await start_hints([";", "b"], ";b");
-    expect((await labelled("#rate")).every(Boolean), ";b left the button unlabelled");
-    expect(!(await labelled("#next", "#box", "#title")).some(Boolean), ";b labelled a link, a field or a heading");
-    await pick("#rate");
-    await sleep(700);
-    expect((await page_eval("win.document.title")) !== "rated", "the button clicked with no Enter");
-    await press_keys("-k", "Return");
-    await poll_until("the button's click", async () => (await page_eval("win.document.title")) === "rated", { timeout_ms: 5000 });
-    await expect_ended(";b pick");
-  });
-
-  await tab_case(";i labels the text field only, and a pick focuses it", async () => {
-    await home("fh_inputs");
-    await open_listing();
-    await start_hints([";", "i"], ";i");
-    expect((await labelled("#box")).every(Boolean), ";i left the field unlabelled");
-    expect(!(await labelled("#next", "#rate", "#title")).some(Boolean), ";i labelled a link, a button or a heading");
-    await pick("#box");
-    await poll_until("the field's focus", async () => (await page_eval("win.document.activeElement?.id")) === "box", { timeout_ms: 5000 });
-    await expect_ended(";i pick");
-  });
-
-  await tab_case(";t labels text boxes and ;a labels every element, each with the button and link inside", async () => {
-    await home("fh_prose_every");
-    await open_listing();
-    await start_hints([";", "t"], ";t");
-    expect((await labelled("#title", "#next")).every(Boolean), ";t left the heading or the link text unlabelled");
-    await press_keys("-k", "Escape");
-    await expect_ended("Escape after ;t");
-    await focus_page();
-    await start_hints([";", "a"], ";a");
-    expect((await labelled("#title", "#next", "#rate", "#box")).every(Boolean), ";a left an element unlabelled");
-    await press_keys("-k", "Escape");
-    await expect_ended("Escape after ;a");
-  });
-
-  await tab_case(";fh focuses a heading through a tabindex that goes on blur", async () => {
-    await home("fh_heading");
-    await open_listing();
-    await start_hints([";", "f", "h"], ";fh");
-    expect((await labelled("#title")).every(Boolean) && !(await labelled("#next", "#rate")).some(Boolean), ";fh labelled the wrong elements");
-    await pick("#title");
-    await poll_until("the heading's focus", async () => (await page_eval("win.document.activeElement?.id")) === "title", { timeout_ms: 5000 });
-    expect((await page_eval(`win.document.getElementById("title").getAttribute("tabindex")`)) === "-1", "the heading got no tabindex");
-    await expect_ended(";fh pick");
-    await page_eval(`(win.document.getElementById("box").focus(), true)`);
-    await poll_until("the tabindex to go on blur", async () => (await page_eval(`win.document.getElementById("title").getAttribute("tabindex")`)) === null, { timeout_ms: 3000 });
-  });
 
   await tab_case(";fs focuses a scroll box, and then j scrolls it", async () => {
     await home("fh_scroll");

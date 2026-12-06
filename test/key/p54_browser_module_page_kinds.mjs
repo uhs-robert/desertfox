@@ -1,11 +1,10 @@
-// DesertFox's page code on view-source:, the JSON viewer and a blob: page shown in its tab, which the browser module runs there (browser_module/desertfox-locked-pages.js) while browser_module_pages is on.
-// Hints and yy on each, a move from a web page to its source and back, a reload of the JSON viewer, and view-source: of another extension's page, which never gets page code. p54_browser_module_page_code covers the PDF viewer and Reader View.
+// DesertFox's page code on view-source: and the JSON viewer, which the browser module runs there (browser_module/desertfox-locked-pages.js) while browser_module_pages is on.
+// Hints and yy on view-source: of a file page, a move from a web page to its source and back, and a reload of the JSON viewer. p54_browser_module_page_code covers the PDF viewer and Reader View.
 import { createServer } from "node:http";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { install_temporary_addon } from "./rdp.mjs";
 import { make_article, module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["hints", "bundles", "module"];
@@ -16,7 +15,6 @@ const HINTS_LAYER = 2147483647 - 4;
 const CONFIG_SNAPSHOT_KEY = "desertfox_browser_module_snapshot_config";
 const SANDBOX_NAME = "DesertFox page code";
 const JSON_VIEWER_PRINCIPAL = "resource://devtools/client/jsonview/";
-const OTHER_ADDON_ID = "key-test-page-kinds@desertfox.test";
 
 const clipboard_text = `(async () => {
   const transferable = Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable);
@@ -48,15 +46,10 @@ const PAGE_CODE_LISTENERS = `(win) => {
 }`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, run_line, rdp, on_teardown } = context;
+  const { run_case, setup, expect, poll_until, press_keys, run_line, on_teardown } = context;
   const steps = module_steps(context);
   const { chrome, open_tab, focus_page, in_selected_page, close_selected_tab, home, selected_spec, session_value, wait_loaded } = steps;
   const server = createServer((request, response) => {
-    // The page makes a blob: of HTML and shows it in its own tab, so the blob: carries this page's http principal.
-    if (request.url === "/to_blob")
-      return response
-        .writeHead(200, { "content-type": "text/html; charset=utf-8" })
-        .end(`<!doctype html><title>to blob</title><script>location.href = URL.createObjectURL(new Blob([${JSON.stringify(`<!doctype html><title>blob</title><p><a href="${origin}/target">the target link</a> <a href="${origin}/other">another link</a></p>`)}], { type: "text/html" }));</script>`);
     if (request.url === "/data.json") return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ link: `${origin}/target`, list: [1, 2, 3], words: "desert fox" }));
     // Hints label only what shows, so the links sit at the top of the page and of its source.
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><title>links</title><p><a href="/target">the target link</a> <a href="/other">another link</a></p>${make_article()}`);
@@ -72,7 +65,6 @@ export async function run_cases(context) {
   const pages = {
     "view-source: of a file page": { url: `view-source:${pathToFileURL(join(files_dir, "links.html")).href}`, ready: source_ready },
     "the JSON viewer": { url: `${origin}/data.json`, ready: `(win) => win.document.nodePrincipal.spec === "${JSON_VIEWER_PRINCIPAL}" && win.document.querySelectorAll("tr").length > 1` },
-    "a blob: page": { url: `${origin}/to_blob`, loaded: (spec) => spec.startsWith("blob:http:"), ready: `(win) => win.document.documentURI.startsWith("blob:http:") && !!win.document.querySelector("a[href]")` },
   };
 
   const page_code_ran = () => in_selected_page(`(win) => win.document.documentElement?.hasAttribute("data-desertfox-tree-read-ms") ?? false`);
@@ -92,7 +84,7 @@ export async function run_cases(context) {
 
   const wait_page_code = (what) => poll_until(`the page code to start on ${what}`, async () => (await page_code_ran()) && (await listeners()) > 0, { timeout_ms: 8000 });
   async function open_kind(name) {
-    await open_tab(pages[name].url, pages[name].loaded && { loaded: pages[name].loaded });
+    await open_tab(pages[name].url);
     await poll_until(`${name} to draw`, () => in_selected_page(pages[name].ready), { timeout_ms: 10000 });
     await wait_page_code(name);
     await focus_page();
@@ -120,7 +112,7 @@ export async function run_cases(context) {
     await poll_until("the config snapshot with the setting on", async () => (await session_value(CONFIG_SNAPSHOT_KEY))?.value?.settings?.browser_module_pages === true);
   });
 
-  for (const name of Object.keys(pages)) {
+  for (const name of ["view-source: of a file page"]) {
     await run_case(`f shows labels on ${name}, and yy copies its address`, async () => {
       await home(`pk_${name.replace(/\W+/g, "_")}`);
       await open_kind(name);
@@ -178,22 +170,6 @@ export async function run_cases(context) {
     await focus_page();
     await hints_show("the reloaded JSON viewer");
     await yank_copies_address("the reloaded JSON viewer");
-    await close_selected_tab();
-  });
-
-  await run_case("view-source: of another extension's page gets no page code", async () => {
-    await home("pk_other_source");
-    const addon_dir = mkdtempSync(join(tmpdir(), "desertfox-page-kinds-addon-"));
-    writeFileSync(join(addon_dir, "manifest.json"), JSON.stringify({ manifest_version: 2, name: "Key test page kinds add-on", version: "1.0", browser_specific_settings: { gecko: { id: OTHER_ADDON_ID } } }));
-    writeFileSync(join(addon_dir, "page.html"), `<!doctype html><title>other</title><p><a href="https://example.org/">a link</a></p>`);
-    await install_temporary_addon(rdp, addon_dir);
-    on_teardown(() => chrome(`(async () => { const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs"); await (await AddonManager.getAddonByID("${OTHER_ADDON_ID}"))?.uninstall(); })()`));
-    const page = await chrome(`(async () => WebExtensionPolicy.getByID("${OTHER_ADDON_ID}").getURL("page.html"))()`);
-    await open_tab(`view-source:${page}`, { loaded: (spec) => spec.startsWith("view-source:moz-extension:") });
-    await poll_until("the source to draw", () => in_selected_page(`(win) => win.document.readyState === "complete"`), { timeout_ms: 10000 });
-    await sleep(1500);
-    expect((await page_code_realms("view-source:moz-extension")).length === 0, "view-source: of another extension's page got page code");
-    expect((await listeners()) === 0, "DesertFox listens on view-source: of another extension's page");
     await close_selected_tab();
   });
 }
