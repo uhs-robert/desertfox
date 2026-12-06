@@ -599,12 +599,12 @@ test("with hint mode keys a toolbar session sends its buttons' names as texts, i
 // ---- Notification bars.
 
 // A browser window with the page focused and one notification bar under the toolbar: its buttons and a link in the light DOM, its close button in the shadow root, as Firefox builds one.
-function window_with_bar(value: string, { buttons = 1, shown = true } = {}) {
+function window_with_bar(value: string, { buttons = 1, shown = true, button_tag = "button" } = {}) {
   const run = started_run((firefox) => {
     const page = new Node("browser", { box: box(0, 120, 1200, 600) });
     const bar = new Node("notification-message", { box: box(0, 60, 1200, 40), visible: shown });
     bar.setAttribute("value", value);
-    const actions = Array.from({ length: buttons }, (_, index) => new Node("button", { className: "notification-button", box: box(300 + index * 100, 66) }));
+    const actions = Array.from({ length: buttons }, (_, index) => new Node(button_tag, { className: "notification-button", box: box(300 + index * 100, 66) }));
     const link = new Node("label", { className: "text-link notification-link", box: box(200, 66, 80, 20) });
     const close = new Node("moz-button", { className: "close", box: box(1150, 66, 24, 24) });
     const shadow = new Node("#shadow");
@@ -661,6 +661,18 @@ test("the popup-blocked bar's Options button waits for Enter like any bar button
   keyed.chrome.clock.now += 500;
   keyed.chrome.press("Enter");
   assert.equal(keyed.chrome.actions[0]!.clicks, 1);
+});
+
+test("on Firefox 162 a bar's button is a moz-button, and its pick waits for Enter all the same", async () => {
+  const { run, chrome } = window_with_bar("some-future-bar", { button_tag: "moz-button" });
+  assert.equal((await bar_collect(run))?.ok, true);
+  assert.ok(labelled_boxes(run).includes(at(chrome.actions[0]!)), "a moz-button bar button got no label");
+  const pick = await label_all(run);
+  assert.equal((await pick(chrome.actions[0]!))?.ok, true);
+  assert.equal(chrome.actions[0]!.clicks, 0, "a pick ran a bar button of Firefox 162");
+  chrome.clock.now += 500;
+  chrome.press("Enter");
+  assert.equal(chrome.actions[0]!.clicks, 1);
 });
 
 test("an unknown bar's button is left bare by a plain collect, and the rest of the window still gets labels", async () => {
@@ -802,6 +814,9 @@ const PANEL_CASES: [string, string, Control, typeof ONCE, { find?: boolean; view
   ["the bookmark panel's Done button", "editBookmarkPanel", { name: "button", id: "editBookmarkPanelDoneButton" }, ONCE],
   ["the bookmark panel's folder drop-down", "editBookmarkPanel", { name: "menulist", id: "editBMPanel_folderMenuList" }, ONCE],
   ["the bookmark panel's Remove bookmark button", "editBookmarkPanel", { name: "button", id: "editBookmarkPanelRemoveButton" }, WAITS],
+  ["the bookmark panel's Done button on Firefox 162", "editBookmarkPanel", { name: "moz-button", id: "editBookmarkPanelDoneButton" }, ONCE],
+  ["the bookmark panel's Remove bookmark button on Firefox 162", "editBookmarkPanel", { name: "moz-button", id: "editBookmarkPanelRemoveButton" }, WAITS],
+  ["the tab group editor's color swatch on Firefox 162", "tab-group-editor", { name: "moz-visual-picker-item", id: "tab-group-editor-swatch-red" }, ONCE, { find: true }],
   ["the tab group editor's New tab row", "tab-group-editor", { name: "toolbarbutton", id: "tabGroupEditor_addNewTabInGroup" }, ONCE, { find: true }],
   ["the tab group editor's color swatch", "tab-group-editor", { name: "label", class_name: "tab-group-editor-swatch" }, ONCE, { find: true }],
   ["the tab group editor's Delete group row", "tab-group-editor", { name: "toolbarbutton", id: "tabGroupEditor_deleteGroup" }, WAITS, { find: true }],

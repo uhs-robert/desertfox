@@ -53,7 +53,7 @@ function download_row(name: string, top: number, { icon = "downloadIconShow", bl
 }
 
 // The downloads panel, open with the focus in its list: a finished download, a blocked one, the footer button and the blocked-download view.
-function browser_with_downloads(firefox: Firefox) {
+function browser_with_downloads(firefox: Firefox, { button_tag = "button" } = {}) {
   const panel = new Node("panel", { id: "downloadsPanel", state: "open", box: box(700, 40, 400, 400) });
   const main_view = new Node("panelview", { id: "downloadsPanel-mainView", box: box(700, 40, 400, 400) });
   main_view.setAttribute("visible", "true");
@@ -64,8 +64,8 @@ function browser_with_downloads(firefox: Firefox) {
   const history = new Node("button", { id: "downloadsHistory", box: box(710, 400, 380, 30) });
   main_view.append(list, history);
   const blocked_view = new Node("panelview", { id: "downloadsPanel-blockedSubview", box: box(700, 40, 400, 400) });
-  const unblock = new Node("button", { id: "downloadsPanel-blockedSubview-unblockButton", box: box(720, 380) });
-  const remove = new Node("button", { id: "downloadsPanel-blockedSubview-deleteButton", box: box(900, 380) });
+  const unblock = new Node(button_tag, { id: "downloadsPanel-blockedSubview-unblockButton", box: box(720, 380) });
+  const remove = new Node(button_tag, { id: "downloadsPanel-blockedSubview-deleteButton", box: box(900, 380) });
   const back = with_class("toolbarbutton", "subviewbutton subviewbutton-iconic subviewbutton-back", box(710, 50, 24, 24));
   blocked_view.append(back, unblock, remove);
   panel.append(main_view, blocked_view);
@@ -653,6 +653,24 @@ test("the downloads panel: ;c in it labels the rows, a row pick opens its file o
   assert.ok(marked(chrome));
   chrome.press("Enter");
   assert.equal(chrome.unblock.clicks, 1);
+});
+
+test("on Firefox 162 the blocked-download view's buttons are moz-buttons: Allow download waits for Enter and the delete button clicks at once", async () => {
+  const run = started((firefox) => browser_with_downloads(firefox, { button_tag: "moz-button" }));
+  const chrome = run.chrome as unknown as ReturnType<typeof browser_with_downloads>;
+  chrome.show_blocked_view();
+  run.type_binding();
+  assert.equal((await run.collect_here(7))?.ok, true);
+  const pick = await labelled(run, 7);
+  assert.equal((await pick(chrome.unblock))?.ok, true, "Allow download got no label");
+  assert.equal(chrome.unblock.clicks, 0, "Allow download clicked on a pick");
+  chrome.press("Enter");
+  assert.equal(chrome.unblock.clicks, 1);
+  run.type_binding();
+  await run.collect_here(8);
+  const again = await labelled(run, 8);
+  await again(chrome.remove);
+  assert.equal(chrome.remove.clicks, 1, "the delete button waited");
 });
 
 test("the blocked-download view: the delete and back buttons click at once, and Enter after the view moved to another download does nothing", async () => {

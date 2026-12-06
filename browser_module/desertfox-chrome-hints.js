@@ -142,7 +142,7 @@
       { root: "#sidebar-button", take: "" },
       { root: "sidebar-main", take: "moz-button, button", shadow: true },
       // `deep`: the bar's close button sits in its shadow root.
-      { root: "notification-message", take: "button.notification-button, .notification-link, moz-button.close", deep: true },
+      { root: "notification-message", take: ".notification-button, .notification-link, moz-button.close", deep: true },
     ];
     // The site panels. Their navigation, back buttons and drop-downs only open a view or a menu. The tracking protection toggles, Clear cookies and site data, Remove certificate exception, the exception remove buttons and the Smartblock toggles all wait.
     const SITE_PANEL_TAKE = "toolbarbutton, button, moz-button, moz-toggle, menulist";
@@ -176,7 +176,7 @@
     const PANELS = [
       { id: "appMenu-popup", take: "toolbarbutton, button" },
       { id: DOORHANGER_ID, take: "moz-button, button, toolbarbutton, checkbox, menulist, label.text-link", layer_in: (view) => [...view.children].find((child) => child.localName === "popupnotification" && !child.hidden) },
-      { id: "downloadsPanel", take: "richlistitem, button, toolbarbutton", user_start_only: true },
+      { id: "downloadsPanel", take: "richlistitem, button, moz-button, toolbarbutton", user_start_only: true },
       // An extension's button runs it, which can give it access to the page (activeTab). That is the pick the nav bar's buttons already make at once.
       { id: "unified-extensions-panel", take: "toolbarbutton, moz-button" },
       { id: "trustpanel-popup", take: SITE_PANEL_TAKE, at_once: site_panel_at_once },
@@ -185,8 +185,8 @@
       // The Allow menus of this panel open with a pick, and the user's own key chooses in them. Every remove button and any other control waits.
       { id: "permission-popup", take: "toolbarbutton, button, menulist", at_once: (element) => element.localName === "menulist" },
       // The panel opens with the name field focused, so a start waits until the user leaves the field.
-      { id: "editBookmarkPanel", take: "button, toolbarbutton, menulist, checkbox", at_once: (element) => element.localName === "menulist" || BOOKMARK_PANEL_AT_ONCE.has(element.id) },
-      { id: "tab-group-editor", find: (doc) => doc.querySelectorAll("#tab-group-editor > panel.tab-group-editor-panel")[0], take: "toolbarbutton, moz-button, button, label.tab-group-editor-swatch", at_once: (element) => has_class(element, "tab-group-editor-swatch") || TAB_GROUP_AT_ONCE.has(element.id) },
+      { id: "editBookmarkPanel", take: "button, moz-button, toolbarbutton, menulist, checkbox", at_once: (element) => element.localName === "menulist" || BOOKMARK_PANEL_AT_ONCE.has(element.id) },
+      { id: "tab-group-editor", find: (doc) => doc.querySelectorAll("#tab-group-editor > panel.tab-group-editor-panel")[0], take: "toolbarbutton, moz-button, button, label.tab-group-editor-swatch, moz-visual-picker-item", at_once: (element) => has_class(element, "tab-group-editor-swatch") || element.localName === "moz-visual-picker-item" || TAB_GROUP_AT_ONCE.has(element.id) },
       // A pick opens a tool in the sidebar, which loses nothing.
       { id: "sidebar-tools-overflow", take: "moz-button" },
       // The all-tabs panel is one view of Firefox's shared widget panel, which other views use too.
