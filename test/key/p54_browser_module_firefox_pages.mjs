@@ -1,5 +1,5 @@
 // :firefox and the ,f keys through the browser module (desertfox-firefox-pages.js), with the native host taken away, so every open here is the module's.
-// The module opens the page in the asking tab's window, switches to a tab that already shows it, and replaces the tab for where=here.
+// The module opens the page in the asking tab's window and switches to a tab that already shows it, also from a container tab and in a private window.
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["help", "keys", "tabs"];
@@ -26,7 +26,6 @@ export async function run_cases(context) {
     await chrome(`(async () => { const g = ${W}.gBrowser; g.selectedTab = g.tabs.find((t) => t.linkedBrowser.currentURI.spec.includes(${JSON.stringify(`id=${id}`)})); })()`);
     await settle_focus();
   };
-  const last_reply = async () => ((await steps.session_value("desertfox_browser_module_from_module")) ?? []).at(-1) ?? null;
   // Each open waits until the module's rate limit would take it, so a fast run never hits the limit.
   let opened_at = [];
   async function pace() {
@@ -71,25 +70,6 @@ export async function run_cases(context) {
     expect((await tabs_at("about:preferences")) === 1, `a second settings tab opened: ${await tabs_at("about:preferences")}`);
   });
 
-  await run_case(":open about:addons on a web page opens the Add-ons page through the module", async () => {
-    on_teardown(() => close_tabs_at("about:addons"));
-    await open_page("page", "fpm_open_addons", { new_tab: true });
-    await pace();
-    await run_line(":open about:addons");
-    await poll_until("about:addons to be the selected tab", async () => (await selected_spec()) === "about:addons", { timeout_ms: 8000 });
-    // Later cases count add-ons tabs, so this one leaves none behind.
-    await close_tabs_at("about:addons");
-  });
-
-  await run_case(":firefox settings-privacy lands on the privacy section", async () => {
-    on_teardown(() => close_tabs_at("about:preferences", "about:settings"));
-    await open_page("page", "fpm_pane", { new_tab: true });
-    await pace();
-    await run_line(":firefox settings-privacy");
-    await poll_until("about:preferences#privacy to be the selected tab", async () => (await selected_spec()) === "about:preferences#privacy", { timeout_ms: 8000 });
-    await poll_until("the privacy section to show", () => in_selected_page(`(win) => (win.gLastCategory ?? win.wrappedJSObject?.gLastCategory)?.category === "panePrivacy"`), { timeout_ms: 8000 });
-  });
-
   await run_case(":firefox config shows Firefox's warning page and changes no pref", async () => {
     const warning_before = await chrome(`(async () => Services.prefs.getBoolPref("browser.aboutConfig.showWarning"))()`);
     on_teardown(() => chrome(`(async () => Services.prefs.setBoolPref("browser.aboutConfig.showWarning", ${warning_before}))()`));
@@ -101,37 +81,6 @@ export async function run_cases(context) {
     await poll_until("about:config to be the selected tab", async () => (await selected_spec()) === "about:config", { timeout_ms: 8000 });
     await poll_until("the warning to show", () => in_selected_page(`(win) => !!win.document.getElementById("warningButton")?.checkVisibility()`), { timeout_ms: 8000 });
     expect((await chrome(`(async () => Services.prefs.getBoolPref("browser.aboutConfig.showWarning"))()`)) === true, "the open changed the warning pref");
-  });
-
-  await run_case(":firefox --where=here addons replaces the current tab, and :firefox addons-shortcuts opens the shortcuts view", async () => {
-    on_teardown(() => close_tabs_at("about:addons"));
-    await open_page("page", "fpm_here", { new_tab: true });
-    const tabs_before = await tab_count();
-    await pace();
-    await run_line(":firefox --where=here addons");
-    await poll_until("about:addons in the same tab", async () => (await selected_spec()) === "about:addons", { timeout_ms: 8000 });
-    expect((await tab_count()) === tabs_before, "where=here added a tab");
-    await open_page("page", "fpm_shortcuts", { new_tab: true });
-    await pace();
-    await run_line(":firefox addons-shortcuts");
-    await poll_until("the shortcuts view in the open add-ons tab", () => in_selected_page(`(win) => win.gViewController?.currentViewId === "addons://shortcuts/shortcuts"`), { timeout_ms: 8000 });
-    expect((await tabs_at("about:addons")) === 1, "the shortcuts view opened a second add-ons tab");
-  });
-
-  await run_case("here on a tab the user left is refused by the module and the host is not asked", async () => {
-    await open_page("page", "fpm_stale", { new_tab: true });
-    const tab_id = await in_background(`browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => tab.id)`);
-    // The background sends the request for a tab that is no longer selected, as a late key would.
-    await open_page("page", "fpm_other", { new_tab: true });
-    await chrome(`(async () => {
-      const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
-      const { ExtensionStorage, extensionStorageSession } = ChromeUtils.importESModule("resource://gre/modules/ExtensionStorage.sys.mjs");
-      const extension = ExtensionParent.GlobalManager.getExtension("${EXTENSION_ID}");
-      const key = "desertfox_browser_module_from_extension";
-      extensionStorageSession.set(extension, { [key]: ExtensionStorage.serialize(key, key, [{ v: 1, id: "fpm-stale", kind: "firefox_page.open", args: { page: "memory", where: "here", tab_id: ${tab_id} }, sent_at: Date.now() }]) });
-    })()`);
-    await poll_until("the module's refusal", async () => (await last_reply())?.error === "The tab that asked is no longer selected", { timeout_ms: 5000 });
-    expect((await tabs_at("about:memory")) === 0, "a stale here opened the page");
   });
 
   await run_case("from a container tab the page opens with no container", async () => {

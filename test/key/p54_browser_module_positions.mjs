@@ -1,12 +1,11 @@
 // The marks and the jump list of the browser module (browser_module/desertfox-page-keys.js) on a page with no DesertFox page code: a host of Firefox's restricted list (a localhost name, offline) and about:preferences.
-// m and ' set and jump to marks, ]' and [' step between them, G and gg leave places that <C-o> and <C-i> (and [j and ]j) walk, and a global mark switches to the tab that holds its address. The extension's own stores keep them, so the keys run on the same marks as on a web page.
+// m and ' set and jump to marks, and G and gg leave places that <C-o> and <C-i> (and [j and ]j) walk. The extension's own stores keep them, so the keys run on the same marks as on a web page. The mark steps, unknown marks and global marks are covered by test/browser_module/commands.test.ts and test/background.
 // The page's own listener records each key it sees, so a key the module took shows nothing there.
 import { createServer } from "node:http";
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["keys", "tabs"];
 
-const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const HOST = "positions.desertfox.test";
 const RESTRICTED_PREF = "extensions.webextensions.restrictedDomains";
 const TEST_PREFS = [RESTRICTED_PREF, "network.dns.localDomains", "dom.security.https_first"];
@@ -25,9 +24,9 @@ const positions_page = `<!doctype html><html><head><meta charset="utf-8"><title>
 </body></html>`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, in_background } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown } = context;
   const steps = module_steps(context);
-  const { chrome, open_tab, focus_page, in_selected_page, close_selected_tab, selected_spec, session_value } = steps;
+  const { chrome, open_tab, focus_page, in_selected_page, close_selected_tab, session_value } = steps;
 
   const server = createServer((_request, response) => response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(positions_page));
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -99,23 +98,6 @@ export async function run_cases(context) {
     }
   });
 
-  await run_case("a letter-less or unknown mark does nothing and is not typed into the page", async () => {
-    try {
-      await open_page("unknown");
-      await watch_page_keys();
-      await press_keys("G");
-      const end_y = await bottom();
-      await at(end_y, "G");
-      await press_keys("'", "q");
-      await press_keys("m", "1");
-      await sleep(400);
-      await at(end_y, "no jump for a mark that was never set");
-      expect((await seen_keys()) === "", `the page saw ${JSON.stringify(await seen_keys())}`);
-    } finally {
-      await close_selected_tab();
-    }
-  });
-
   await run_case("G and gg leave places that <C-o> and <C-i> walk, and [j and ]j do the same", async () => {
     try {
       await open_page("jumps");
@@ -137,56 +119,6 @@ export async function run_cases(context) {
       await at(end_y, "<C-o> after gg goes to the place gg left");
       expect((await seen_keys()) === "", `the page saw ${JSON.stringify(await seen_keys())}`);
     } finally {
-      await close_selected_tab();
-    }
-  });
-
-  await run_case("]' and [' step to the next and previous mark, with a count", async () => {
-    try {
-      await open_page("steps");
-      await press_keys("]", "h");
-      await press_keys("]", "h");
-      await poll_until("]]h to reach the second heading", async () => (await scroll_y()) > 500, { timeout_ms: 5000 });
-      await sleep(300);
-      const second = await scroll_y();
-      await press_keys("m", "b");
-      await press_keys("]", "h");
-      await poll_until("]h to reach the third heading", async () => (await scroll_y()) > second + 500, { timeout_ms: 5000 });
-      await sleep(300);
-      const third = await scroll_y();
-      await press_keys("m", "c");
-      await press_keys("g", "g");
-      await at(0, "gg");
-      await press_keys("]", "'");
-      await at(second, "]' to the nearest mark below");
-      await press_keys("]", "'");
-      await at(third, "]' to the next one");
-      await press_keys("[", "'");
-      await at(second, "['");
-      await press_keys("g", "g");
-      await at(0, "gg again");
-      await press_keys("2", "]", "'");
-      await at(third, "2]' skips one mark");
-    } finally {
-      await close_selected_tab();
-    }
-  });
-
-  await run_case("a global mark set on a web address switches to its tab from another tab", async () => {
-    try {
-      await open_page("global");
-      await press_keys("]", "h");
-      await sleep(300);
-      await press_keys("m", "A");
-      await poll_until("the global mark A to be stored", async () => !!(await in_background(`browser.storage.local.get("desertfox_marks").then((stored) => stored.desertfox_marks?.globals?.A ?? null)`))?.url?.includes(HOST), { timeout_ms: 5000 });
-      // about:support has no search box that takes the focus, so the keys reach the module there.
-      await open_tab("about:support");
-      await focus_page();
-      expect((await selected_spec()).startsWith("about:support"), "the other tab is in front");
-      await press_keys("'", "A");
-      await poll_until("'A to switch to the tab with the marked address", async () => (await selected_spec()).includes(HOST), { timeout_ms: 6000 });
-    } finally {
-      await close_selected_tab();
       await close_selected_tab();
     }
   });

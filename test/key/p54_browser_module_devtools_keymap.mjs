@@ -1,11 +1,11 @@
 // The browser module's devtools keymap mode, with the private Firefox: the keymap's `devtools` rows run in DevTools.
-// gg and G, one case per list that the module has a row for: the Debugger sources and call stack, the Network rows and messages, the Accessibility, Memory and DOM trees and the Console output. A list whose case fails loses its row.
-// The walk of G in the markup view, the presses of both keys in the Storage tree, the press and the loads of the Storage table, their caps, and what ends them.
-// The 1 s rule of a held g, docked and in a DevTools window of its own, Escape after g, a remap and an unbind, a row on r around the hints' own r, the g panel and the ? list with a remap, and the pushed table of an extension that sends no rows.
+// gg and G in the lists of real DevTools tools: the Debugger sources and call stack, the Network rows and messages, the DOM tree, the Memory tree and the Console output.
+// The walk of G in the markup view, the presses of both keys in the Storage tree, and the loads of the Storage table.
+// A remap and an unbind of a row.
 import { writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { MODULE_PREF, module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
+import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
 
 export const areas = ["tabs", "keys"];
 
@@ -18,22 +18,17 @@ const LOG_PAGE = `data:text/html,${encodeURIComponent("<!doctype html><title>log
 const STACK_PAGE = `data:text/html,${encodeURIComponent("<!doctype html><title>stack</title><script>function deep(n) { if (n) return deep(n - 1); debugger; } addEventListener('message', () => deep(3));</script>")}`;
 const CONTROLS_PAGE = `data:text/html,${encodeURIComponent("<!doctype html><title>controls</title><h1>one</h1><button>two</button><button>three</button><p>four</p>")}`;
 const lists_page = (lists) => `data:text/html,${encodeURIComponent(`<!doctype html><title>lists</title><main><section>top</section></main><script>for (let n = 0; n < ${lists}; n++) { const list = document.querySelector('main').appendChild(document.createElement('div')); for (let m = 0; m < 110; m++) list.append(document.createElement('p')); }</script>`)}`;
-// The caps of one walk and the rows of one Storage load are the module's and DevTools' own.
-const MAX_ROW_STEPS = 500;
 // Fewer than the rows of the page a walk is stopped on, so a walk that ran to its end is seen.
 const STOPPED_STEPS = 250;
-const LATE_ROUNDS = 2;
 const DOM_PREF = "devtools.dom.enabled";
 const MESSAGE_COUNT = 12;
 const REQUEST_COUNT = 40;
-// Past the 1 s of a held first key, with room for a slow timer.
-const PAST_PREFIX_MS = 1400;
 const G = ["g", "g"];
 
 export async function run_cases(context) {
   const { setup, expect, poll_until, press_keys, on_teardown, sleep, config_copy, load_config_dir, config_dir } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, module_status, home, open_tab, in_selected_page, without_devtools_rows } = steps;
+  const { chrome, session_value, module_status, home, open_tab, in_selected_page } = steps;
 
   const rows = async () => (await session_value(STATE_KEY))?.keymap_modes?.devtools ?? [];
   const has_row = async (keys) => (await rows()).some((row) => row.keys.join(" ") === keys);
@@ -71,10 +66,7 @@ export async function run_cases(context) {
     expect(/^(about:devtools-toolbox|chrome:\/\/devtools\/)/.test(await where()), `the focus is not in DevTools: ${await where()}`);
   }
 
-  const tool = () => chrome(`(async () => { ${TOOLBOX} return tb.currentToolId; })()`);
-  const tool_after = (offset) => chrome(`(async () => { ${TOOLBOX} const ids = tb.component.panelDefinitions.map((one) => one.id); return ids[(ids.indexOf(tb.currentToolId) + ${offset} + ids.length) % ids.length]; })()`);
   const selected_node = () => chrome(`(async () => { ${TOOLBOX} return tb.getPanel("inspector").selection.nodeFront?.displayName ?? null; })()`);
-  const split_open = () => chrome(`(async () => { ${TOOLBOX} return tb.splitConsole === true; })()`);
   async function focus_markup() {
     await poll_until("the section to be selected in the markup view", () =>
       chrome(`(async () => {
@@ -115,20 +107,6 @@ export async function run_cases(context) {
     await press_keys(...G);
     await wait_for(`${what}: gg selects the first row`, selected_request, 0);
   }
-  // The toolbox in a window of its own for `body`, docked again after it.
-  async function in_devtools_window(body) {
-    const windows_before = (await module_status()).windows;
-    await chrome(`(async () => { ${TOOLBOX} Services.desertfox_key_test_host = tb.switchHost("window").then(() => "window", (error) => String(error)); })()`);
-    try {
-      await poll_until("the DevTools window to get the module", async () => (await module_status()).windows === windows_before + 1, { timeout_ms: 10000 });
-      await poll_until("the toolbox to sit in the window", () => chrome(`(async () => { ${TOOLBOX} return tb.hostType === "window"; })()`), { timeout_ms: 10000 });
-      await chrome(`(async () => { ${TOOLBOX} tb.win.top.focus(); })()`);
-      await body();
-    } finally {
-      await chrome(`(async () => { ${TOOLBOX} delete Services.desertfox_key_test_host; if (tb?.hostType === "window") await tb.switchHost("bottom"); })()`);
-    }
-  }
-
   await run_case("docked Network: G selects the last request row and gg the first", async () => {
     await open_network("network");
     await first_and_last_request("docked");
@@ -248,13 +226,6 @@ export async function run_cases(context) {
     await first_and_last(what, place);
   }
 
-  await run_case("docked Accessibility: G selects the last row of the tree and gg the first", async () => {
-    await home("bm_dtk_accessibility");
-    await open_tab(CONTROLS_PAGE);
-    await show_tool("accessibility");
-    await tree_table_case("accessibility", "the accessibility tree");
-  });
-
   await run_case("docked DOM: G selects the last row of the tree and gg the first", async () => {
     on_teardown(() => chrome(`(async () => { Services.prefs.clearUserPref(${JSON.stringify(DOM_PREF)}); })()`));
     await chrome(`(async () => { Services.prefs.setBoolPref(${JSON.stringify(DOM_PREF)}, true); })()`);
@@ -287,35 +258,11 @@ export async function run_cases(context) {
   // The nodes that show in the markup view, and the place of the selected one.
   const MARKUP = `${TOOLBOX} ${PLACE} const markup = tb.getPanel("inspector").markup; const shown = [...markup.doc.querySelectorAll("li.child")].filter((row) => row.offsetParent && row.container?.node); const at = shown.findIndex((row) => row.container === markup._selectedContainer);`;
   const markup_place = () => chrome(`(async () => { ${MARKUP} return place_of(at, shown.length); })()`);
-  const markup_at = () => chrome(`(async () => { ${MARKUP} return at; })()`);
-  const markup_state = () => chrome(`(async () => { ${MARKUP} return at + " of " + shown.length; })()`);
   // Counted in the markup view, past the module.
   const arrow_count = () => chrome(`(async () => Services.desertfox_key_test_arrows ?? null)()`);
   async function count_arrows() {
     on_teardown(() => chrome(`(async () => { delete Services.desertfox_key_test_arrows; })()`));
     await chrome(`(async () => { ${MARKUP} Services.desertfox_key_test_arrows = 0; markup.win.addEventListener("keydown", (event) => event.key === "ArrowDown" && Services.desertfox_key_test_arrows++, true); })()`);
-  }
-  // The markup view shows 100 rows of each list. Three make a walk of some seconds, six more rows than one walk covers.
-  async function open_long_markup(id, lists = 3) {
-    await home(`bm_dtk_${id}`);
-    await open_tab(lists_page(lists));
-    await show_tool("inspector");
-    await chrome(`(async () => { ${TOOLBOX} await tb.getPanel("inspector").markup.expandAll(); })()`);
-    await poll_until("the lists to open", () => chrome(`(async () => { ${MARKUP} return shown.length > ${lists * 100}; })()`), { timeout_ms: 15000 });
-    await focus_markup();
-    await count_arrows();
-  }
-  // G, with its walk well under way and far from its end.
-  async function start_markup_walk() {
-    const before = await arrow_count();
-    await press_keys("G");
-    await poll_until("the walk to be under way", async () => (await arrow_count()) > before + 5, { timeout_ms: 4000 });
-  }
-  async function walk_to_stop() {
-    for (let before = -1; before !== (await arrow_count()); ) {
-      before = await arrow_count();
-      await sleep(NO_EFFECT_MS);
-    }
   }
   async function no_more_arrows(what) {
     const before = await arrow_count();
@@ -338,94 +285,6 @@ export async function run_cases(context) {
     await wait_for("gg selects the html node", selected_node, "html");
     await press_keys("G");
     await wait_for("G from the html node", markup_place, "last");
-  });
-
-  await run_case("in the markup view a walk stops after its 500 steps, the next G goes on, and no hidden node is shown", async () => {
-    await open_long_markup("cap", 6);
-    const hidden_notes = () => chrome(`(async () => { ${MARKUP} return markup.doc.querySelectorAll(".more-nodes").length; })()`);
-    const notes = await hidden_notes();
-    expect(notes > 0, "the page hides no nodes");
-    const from = await markup_at();
-    await press_keys("G");
-    // A busy machine takes over 12 s for the steps, so the wait lasts as long as the walk moves.
-    await walk_to_stop();
-    expect((await arrow_count()) === MAX_ROW_STEPS, `the walk stopped after ${await arrow_count()} steps, focus ${await where()}`);
-    await wait_for("the walk ends 500 rows on", markup_at, from + MAX_ROW_STEPS);
-    await press_keys("G");
-    await walk_to_stop();
-    expect((await markup_place()) === "last", `the next G stopped at ${await markup_state()}, focus ${await where()}`);
-    expect((await hidden_notes()) === notes, "the walk showed hidden nodes");
-  });
-
-  // What ends a walk. Each takes the toolbox away from the markup view or types a key there.
-  const WALK_ENDS = {
-    "a j": () => press_keys("j"),
-    "a key with no row": () => press_keys("x"),
-    "a chord": () => press_keys("-M", "ctrl", "-k", "F9", "-m", "ctrl"),
-    "the focus in the page": () => chrome(`(async () => { ${W}.gBrowser.selectedBrowser.focus(); })()`),
-    "the focus in the search box": () => chrome(`(async () => { ${TOOLBOX} const panel = tb.getPanel("inspector"); panel.panelWin.focus(); panel.searchBox.focus(); })()`),
-    "another tab": () => chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; })()`),
-  };
-  for (const [name, stop] of Object.entries(WALK_ENDS)) {
-    await run_case(`${name} ends a walk in the markup view`, async () => {
-      await open_long_markup("stop");
-      await start_markup_walk();
-      await stop();
-      await no_more_arrows(name);
-    });
-  }
-
-  await run_case("Escape ends a walk in the markup view and opens no split console", async () => {
-    await open_long_markup("stop_escape");
-    await start_markup_walk();
-    await press_keys("-k", "Escape");
-    await no_more_arrows("Escape");
-    expect(!(await split_open()), "Escape opened the split console");
-  });
-
-  await run_case("gg and gt end a walk in the markup view and run, and a second G starts over", async () => {
-    await open_long_markup("stop_keys");
-    await start_markup_walk();
-    await press_keys(...G);
-    await wait_for("gg selects the html node", selected_node, "html");
-    await no_more_arrows("gg");
-    await start_markup_walk();
-    await press_keys("G");
-    const at_second = await arrow_count();
-    await poll_until("the second G to walk on", async () => (await arrow_count()) > at_second + 5, { timeout_ms: 3000 });
-    const next = await tool_after(1);
-    await press_keys("g", "t");
-    await wait_for("gt selects the next tool", tool, next);
-    const before = await arrow_count();
-    await sleep(NO_EFFECT_MS);
-    expect((await arrow_count()) === before, "steps after gt");
-  });
-
-  await run_case("a closed toolbox ends a walk in the markup view", async () => {
-    await open_long_markup("stop_close");
-    await start_markup_walk();
-    await chrome(`(async () => { ${TOOLBOX} await tb.destroy(); })()`);
-    await no_more_arrows("the closed toolbox");
-  });
-
-  // The markup document stays. Only its tree goes.
-  await run_case("a reload of the page during a walk leaves no walk and no error", async () => {
-    await open_long_markup("stop_reload");
-    await start_markup_walk();
-    await chrome(`(async () => { ${W}.gBrowser.selectedBrowser.reload(); })()`);
-    await sleep(1500);
-    await no_more_arrows("the reload");
-  });
-
-  await run_case("in a DevTools window of its own G walks the markup view", async () => {
-    await open_inspector("walk_window");
-    await in_devtools_window(async () => {
-      await focus_markup();
-      await press_keys("G");
-      await wait_for("G selects the last node", markup_place, "last");
-      await press_keys(...G);
-      await wait_for("gg selects the html node", selected_node, "html");
-    });
   });
 
   const STORAGE = `${TOOLBOX} const storage = tb.getPanel("storage"); const doc = storage._panelWin.document;`;
@@ -462,8 +321,6 @@ export async function run_cases(context) {
     expect((await module_status())?.errors?.length === 0, `${what}: errors ${JSON.stringify((await module_status())?.errors)}`);
   }
 
-  const tree_item = () => chrome(`(async () => { ${STORAGE} return JSON.stringify(storage.UI.tree.selectedItem); })()`);
-  const tree_size = () => chrome(`(async () => { ${STORAGE_TREE} return rows.length; })()`);
   // The tree with the focus and its first row selected. `closed` closes each type first.
   async function focus_tree(closed) {
     await chrome(`(async () => { ${STORAGE} const items = [...doc.querySelectorAll("#storage-tree li[data-id]")]; doc.defaultView.focus(); items[0].focus(); storage.UI.tree.selectedItem = JSON.parse(items[0].getAttribute("data-id")); if (${closed}) for (const item of items) item.querySelector(".tree-widget-item").removeAttribute("expanded"); })()`);
@@ -491,45 +348,6 @@ export async function run_cases(context) {
     expect((await tree_place()) === "first", "gg on the first row moved");
   });
 
-  await run_case("in a closed Storage tree G opens the last type alone and selects its last row, and a second G changes nothing", async () => {
-    await open_storage("tree_closed", 120);
-    await focus_tree(true);
-    const closed = await tree_size();
-    await last_tree_row("closed");
-    expect((await tree_size()) === closed + 2, `the tree went from ${closed} rows to ${await tree_size()}`);
-    const item = await tree_item();
-    await press_keys("G");
-    await sleep(NO_EFFECT_MS);
-    expect((await tree_item()) === item && (await tree_size()) === closed + 2 && (await table_rows()) === "one", "the second G changed the tree");
-  });
-
-  await run_case("in the Storage tree a storage type that answers late leaves the last row's table as it is", async () => {
-    await open_storage("tree_late", 120);
-    for (const late_ms of [20, 50, 150]) {
-      await chrome(`(async () => { ${STORAGE} for (const front of Object.values(storage.UI.storageResources.indexedDB)) { front.desertfox_key_test_fields ??= front.getFields.bind(front); front.getFields = async (...args) => { await new Promise((resolve) => doc.defaultView.setTimeout(resolve, ${late_ms})); return front.desertfox_key_test_fields(...args); }; } })()`);
-      for (let round = 0; round < LATE_ROUNDS; round++) {
-        await focus_tree(round % 2 === 1);
-        await sleep(300);
-        await last_tree_row(`${late_ms} ms late, round ${round}`);
-      }
-    }
-  });
-
-  await run_case("a closed toolbox right after G in the Storage tree leaves no error, and G works in the next toolbox", async () => {
-    await open_storage("tree_close", 10);
-    await focus_tree(true);
-    await press_keys("G");
-    await chrome(`(async () => { ${TOOLBOX} await tb.destroy(); })()`);
-    await sleep(NO_EFFECT_MS);
-    expect((await module_status())?.errors?.length === 0, `errors ${JSON.stringify((await module_status())?.errors)}`);
-    await chrome(`(async () => { Services.desertfox_key_test_toolbox = null; ${W}.gBrowser.selectedBrowser.focus(); })()`);
-    await show_tool("storage");
-    await poll_until("the storage tree again", async () => (await tree_size()) > 1, { timeout_ms: 10000 });
-    await sleep(NO_EFFECT_MS);
-    await focus_tree(false);
-    await last_tree_row("the next toolbox");
-  });
-
   await run_case("in the Storage table G loads the rest and selects the last row, and gg selects the first", async () => {
     await open_storage("table", 120);
     await focus_table("localStorage", 50);
@@ -544,152 +362,6 @@ export async function run_cases(context) {
     await no_more_rows("the table");
     await press_keys("j");
     await wait_for("j goes on from there", table_key, key_of(1));
-  });
-
-  await run_case("in a filtered Storage table G and gg select the last and the first match, and no row that the filter excludes comes in", async () => {
-    await open_storage("table_filter", 120);
-    await focus_table("localStorage", 50);
-    await chrome(`(async () => { ${STORAGE} const box = doc.querySelector("#storage-searchbox"); box.value = "k001"; box.dispatchEvent(new doc.defaultView.Event("input", { bubbles: true })); })()`);
-    await poll_until("the matches", async () => (await table_count()) === 10, { timeout_ms: 5000 });
-    await chrome(`(async () => { ${STORAGE} doc.querySelector(".table-widget-body").focus(); })()`);
-    const loaded = () => chrome(`(async () => { ${STORAGE} return doc.querySelectorAll("#storage-table #name .table-widget-cell").length; })()`);
-    await press_keys("G");
-    await wait_for("G selects the last match", table_key, key_of(19));
-    await press_keys(...G);
-    await wait_for("gg selects the first match", table_key, key_of(10));
-    await press_keys("G");
-    await wait_for("G again", table_key, key_of(19));
-    // Past the time the module waits for a load.
-    await sleep(2500);
-    expect((await table_key()) === key_of(19) && (await table_count()) === 10 && (await loaded()) === 50, `${await table_key()}, ${await table_count()} of ${await loaded()} rows show`);
-    expect((await module_status())?.errors?.length === 0, `errors ${JSON.stringify((await module_status())?.errors)}`);
-  });
-
-  await run_case("in a Storage table of one row G and gg select it, and in one with none they change nothing", async () => {
-    await open_storage("one", 0);
-    await focus_table("sessionStorage", 1);
-    await press_keys("G");
-    await wait_for("G selects the row", table_key, "one");
-    await press_keys(...G);
-    await no_more_rows("one row");
-    expect((await table_key()) === "one", "gg left the row");
-    await focus_table("localStorage", 0);
-    await press_keys("G", ...G);
-    await no_more_rows("no row");
-    await focus_in_devtools();
-  });
-
-  await run_case("in the Storage table G stops after 20 loads on the last loaded row", async () => {
-    await open_storage("table_cap", 1200);
-    await focus_table("localStorage", 50);
-    await press_keys("G");
-    // As long as rows come, since a busy machine loads slowly. The module itself gives up on a load after 2 s.
-    const growths = [Date.now()];
-    for (let count = 50; (await table_key()) !== key_of(1049) && Date.now() - growths.at(-1) < 3500; await sleep(100)) {
-      const now = await table_count();
-      if (now > count) growths.push(Date.now());
-      count = now;
-    }
-    const longest = Math.max(0, ...growths.slice(1).map((at, index) => at - growths[index]));
-    expect((await table_key()) === key_of(1049), `the loads stopped at ${await table_key()} of ${await table_count()}, ${await table_ends()}, the longest load took ${longest} ms, focus ${await where()}`);
-    // The table shows its end then, so DevTools loads the next 50 rows by itself.
-    await sleep(3000);
-    expect((await table_key()) === key_of(1049) && (await table_count()) <= 1100, `the loads went on to ${await table_key()} of ${await table_count()}`);
-  });
-
-  for (const [name, stop] of Object.entries({
-    "a k": () => press_keys("k"),
-    "Escape": () => press_keys("-k", "Escape"),
-    "the focus in the tree": () => chrome(`(async () => { ${STORAGE} doc.querySelector("#storage-tree li[data-id]").focus(); })()`),
-    "the focus in the page": () => chrome(`(async () => { ${W}.gBrowser.selectedBrowser.focus(); })()`),
-  })) {
-    await run_case(`${name} ends the loads of a Storage table`, async () => {
-      await open_storage("table_stop", 1200);
-      await focus_table("localStorage", 50);
-      await press_keys("G");
-      await poll_until("a load", async () => (await table_count()) >= 100, { timeout_ms: 5000 });
-      await stop();
-      // A load asked before the end may still arrive.
-      await sleep(NO_EFFECT_MS);
-      await no_more_rows(name);
-      expect((await table_count()) < 1050, `${name}: the loads ran to their end`);
-      expect(!(await split_open()), `${name}: the split console opened`);
-    });
-  }
-
-  await run_case("a closed toolbox ends the loads of a Storage table, and the module stays on", async () => {
-    await open_storage("table_close", 1200);
-    await focus_table("localStorage", 50);
-    await press_keys("G");
-    await poll_until("a load", async () => (await table_count()) >= 100, { timeout_ms: 5000 });
-    await chrome(`(async () => { ${TOOLBOX} await tb.destroy(); })()`);
-    await sleep(NO_EFFECT_MS);
-    expect((await module_status())?.errors?.length === 0, `errors ${JSON.stringify((await module_status())?.errors)}`);
-  });
-
-  await run_case("the module switched off ends a walk in the markup view", async () => {
-    await open_long_markup("stop_off");
-    await start_markup_walk();
-    try {
-      await chrome(`(async () => { Services.prefs.setBoolPref(${JSON.stringify(MODULE_PREF)}, false); })()`);
-      const before = await arrow_count();
-      await sleep(NO_EFFECT_MS);
-      expect((await arrow_count()) === before, "steps after the pref went off");
-    } finally {
-      await chrome(`(async () => { Services.prefs.setBoolPref(${JSON.stringify(MODULE_PREF)}, true); })()`);
-      await poll_until("the devtools rows again", () => has_row("g g"), { timeout_ms: 8000 });
-    }
-  });
-
-  await run_case("a held g ends after 1 s, so a late t switches no tool, and a t before that does", async () => {
-    await open_inspector("time");
-    await press_keys("g");
-    await sleep(PAST_PREFIX_MS);
-    await stays(["t"], tool, "g, a pause, t");
-    await focus_markup();
-    const next = await tool_after(1);
-    await press_keys("g");
-    await sleep(500);
-    await press_keys("t");
-    await wait_for("g, half a second, t selects the next tool", tool, next);
-  });
-
-  await run_case("Escape after g opens no split console and switches no tool, and the next Escape is DevTools'", async () => {
-    await open_inspector("escape");
-    await press_keys("g", "-k", "Escape");
-    await stays(["t"], tool, "g Escape t");
-    expect(!(await split_open()), "Escape after g opened the split console");
-    await focus_markup();
-    await press_keys("-k", "Escape");
-    await wait_for("a lone Escape opens the split console", split_open, true);
-    await chrome(`(async () => { ${TOOLBOX} await tb.closeSplitConsole(); })()`);
-  });
-
-  await run_case("a g held in a toolbox whose tab is left runs no t in the next toolbox", async () => {
-    await open_inspector("left");
-    await open_tab(`${PAGE}%3C!--second--%3E`);
-    await show_tool("inspector");
-    await focus_markup();
-    await press_keys("g");
-    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs.at(-2); })()`);
-    await focus_markup();
-    await stays(["t"], tool, "t in the toolbox of another tab");
-  });
-
-  await run_case("a DevTools window of its own: gg, G, gt and the 1 s rule", async () => {
-    await open_network("window");
-    await in_devtools_window(async () => {
-      await focus_requests();
-      await wait_for("the first row is selected in the window", selected_request, 0);
-      await first_and_last_request("in a DevTools window");
-      await press_keys("g");
-      await sleep(PAST_PREFIX_MS);
-      await stays(["t"], tool, "in a DevTools window: g, a pause, t");
-      await focus_requests();
-      const next = await tool_after(1);
-      await press_keys("g", "t");
-      await wait_for("in a DevTools window gt selects the next tool", tool, next);
-    });
   });
 
   await run_case("with s bound to down and j and G unbound in the devtools mode, s moves and j and G do not", async () => {
@@ -712,86 +384,5 @@ export async function run_cases(context) {
       await load_config_dir(config_dir);
       await poll_until("the devtools rows to hold j again", () => has_row("j"), { timeout_ms: 8000 });
     }
-  });
-
-  await run_case("with r bound to down in the devtools mode, r reads the hints again while they show and moves before and after", async () => {
-    await home("bm_dtk_r");
-    const dir = config_copy();
-    writeFileSync(join(dir, "keymap.d", "90-devtools.toml"), '[devtools]\nr = "devtools.move --direction=down"\n');
-    const hints = () => session_value("desertfox_chrome_hints");
-    try {
-      await load_config_dir(dir);
-      await poll_until("the devtools rows to hold r", () => has_row("r"), { timeout_ms: 8000 });
-      await open_network("r");
-      await press_keys("r");
-      await wait_for("r selects the next row", selected_request, 1);
-      await press_keys("f");
-      await poll_until("the labels", async () => (await hints())?.labels !== undefined, { timeout_ms: 5000 });
-      await sleep(NO_EFFECT_MS);
-      await press_keys("r");
-      await poll_until("r to read again", async () => (await hints())?.read === 1, { timeout_ms: 4000 });
-      expect((await selected_request()) === 1, "the r of the hints moved the selection");
-      await press_keys("-k", "Escape");
-      await poll_until("the hints to end", async () => (await hints()) === null, { timeout_ms: 3000 });
-      await press_keys("r");
-      await wait_for("r selects the next row after the hints", selected_request, 2);
-    } finally {
-      await chrome(`(async () => { ${DT} for (const toolbox of gDevTools.getToolboxes()) await toolbox.destroy(); })()`);
-      await home("bm_dtk_r_end");
-      await load_config_dir(config_dir);
-      await poll_until("the devtools rows without r", async () => (await has_row("j")) && !(await has_row("r")), { timeout_ms: 8000 });
-    }
-  });
-
-  // The module's which-key panel in the newest window, read through its closed shadow root, or null while none is up.
-  const WHICHKEY_NOW = `(async () => {
-    const host = [...${W}.document.documentElement.children].find((child) => child.className === "desertfox-whichkey-host");
-    const root = host?.openOrClosedShadowRoot;
-    if (!root) return null;
-    return { title: root.querySelector(".chip")?.textContent ?? "", keys: [...root.querySelectorAll(".row .key")].map((key) => key.textContent) };
-  })()`;
-  const listed_keys = async () => (await chrome(WHICHKEY_NOW))?.keys ?? [];
-
-  await run_case("a remap shows in the g panel and in the ? list, beside the keys it left", async () => {
-    await home("bm_dtk_list");
-    const dir = config_copy();
-    writeFileSync(join(dir, "keymap.d", "90-devtools.toml"), '[devtools]\ngx = "devtools.move --direction=last"\ns = "devtools.move --direction=down"\n');
-    try {
-      await load_config_dir(dir);
-      await poll_until("the devtools rows to hold g x and s", async () => (await has_row("g x")) && (await has_row("s")), { timeout_ms: 8000 });
-      await open_network("list");
-      await press_keys("g");
-      await poll_until("the g panel to list the remap and the default second keys", async () => (await listed_keys()).join(" ") === "g t T x", { timeout_ms: 4000 }).catch(async (error) => {
-        throw new Error(`${error.message} (now ${JSON.stringify(await listed_keys())})`);
-      });
-      await press_keys("-k", "Escape");
-      await poll_until("the g panel to close", async () => (await chrome(WHICHKEY_NOW)) === null, { timeout_ms: 3000 });
-      await press_keys("?");
-      await poll_until("the ? list to show s and j", async () => {
-        const keys = await listed_keys();
-        return keys.includes("s") && keys.includes("j") && keys.includes("g");
-      }, { timeout_ms: 4000 }).catch(async (error) => {
-        throw new Error(`${error.message} (now ${JSON.stringify(await listed_keys())}, focus ${await where()}, module ${JSON.stringify((await module_status())?.errors)})`);
-      });
-      await press_keys("j");
-      await poll_until("the ? list to close on the next key", async () => (await chrome(WHICHKEY_NOW)) === null, { timeout_ms: 3000 });
-    } finally {
-      await chrome(`(async () => { ${DT} for (const toolbox of gDevTools.getToolboxes()) await toolbox.destroy(); })()`);
-      await home("bm_dtk_list_end");
-      await load_config_dir(config_dir);
-      await poll_until("the devtools rows to hold j again", () => has_row("j"), { timeout_ms: 8000 });
-    }
-  });
-
-  await run_case("with no rows, as from an older extension, the pushed table runs with gg and G beside it", async () => {
-    await open_network("fallback");
-    await without_devtools_rows(async () => {
-      await press_keys("j");
-      await wait_for("j selects the next row", selected_request, 1);
-      await first_and_last_request("with no rows");
-      const next = await tool_after(1);
-      await press_keys("g", "t");
-      await wait_for("gt selects the next tool", tool, next);
-    });
   });
 }

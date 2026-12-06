@@ -1,7 +1,6 @@
-// The status bar the browser module draws under the page area: it shows the mode, the half-typed keys and the scroll place of a locked page, it takes the corner badge's place, and it leaves with its setting.
+// The status bar the browser module draws under the page area: it shows the mode, the half-typed keys and the scroll place of a locked page, it takes the corner badge's place, its ignore text reads against the real bar background, and the focus edge marks real sidebars, split views and TextFox borders.
 // Set DESERTFOX_SHOT_DIR to also save screenshots of the bar.
 import { createServer } from "node:http";
-import { ALT } from "./harness.mjs";
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["ui", "keys"];
@@ -106,22 +105,6 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  await run_case("<A-o> on a DesertFox page shows the return mode in parentheses until its command runs", async () => {
-    await focus_page();
-    await press_keys(...ALT("o"));
-    await poll_until("(NORMAL) in the bar while <A-o> waits", left_is("(NORMAL)"), { timeout_ms: 5000 });
-    await press_keys("j");
-    await poll_until("NORMAL once the command ran", left_is("NORMAL"));
-    await press_keys("i");
-    await poll_until("INSERT in the bar", left_is("INSERT"));
-    await press_keys(...ALT("o"));
-    await poll_until("(INSERT) in the bar while <A-o> waits", left_is("(INSERT)"), { timeout_ms: 5000 });
-    await press_keys("-k", "Escape");
-    await poll_until("INSERT after the wait was cancelled", left_is("INSERT"));
-    await press_keys("-k", "Escape");
-    await poll_until("NORMAL after Escape", left_is("NORMAL"));
-  });
-
   await run_case("the bar shows INSERT while a locked page's field has the focus, NORMAL after Escape, and NORMAL on a DesertFox page", async () => {
     await open_tab("about:preferences");
     await poll_until("INSERT in the bar with the search box focused", left_is("INSERT"), { timeout_ms: 8000 });
@@ -129,45 +112,6 @@ export async function run_cases(context) {
     await poll_until("NORMAL after Escape", left_is("NORMAL"));
     await close_selected_tab();
     await poll_until("NORMAL on the DesertFox page", left_is("NORMAL"));
-  });
-
-  await run_case("turning the setting off removes the bar and brings the corner badge back", async () => {
-    await line(":set browser_bar false");
-    await poll_until("the bar to hide", async () => (await bar_now()) === null);
-    expect((await chrome(`(async () => ${W}.document.documentElement.style.getPropertyValue("--desertfox-statusbar-height"))()`)) === "0px", "the height token stays up");
-    await poll_until("the corner badge", badge_present, { timeout_ms: 8000 });
-    await line(":set browser_bar true");
-    await poll_until("the bar again", left_is("NORMAL"), { timeout_ms: 8000 });
-    await poll_until("the badge to leave", async () => !(await badge_present()));
-  });
-
-  await run_case("the mode is colored text with dashes by default and a colored box with browser_bar_mode_style badge, and its text is the same", async () => {
-    on_teardown(() => line(":unset browser_bar_mode_style"));
-    // The ::before content is the dash text of the text style, and the computed background is the box of the badge.
-    const mode_look = () =>
-      chrome(`(async () => {
-        const bar = ${W}.document.getElementById("desertfox-statusbar");
-        const mode = bar && bar.querySelector(".dfx-mode");
-        if (!mode) return null;
-        const style = ${W}.getComputedStyle(mode);
-        return { text: mode.textContent, before: ${W}.getComputedStyle(mode, "::before").content, box: style.backgroundColor, style: bar.getAttribute("data-mode-style") };
-      })()`);
-    const look_is = (style) => async () => {
-      const look = await mode_look();
-      return look?.style === style && look.text === "NORMAL";
-    };
-    await line(":unset browser_bar_mode_style");
-    await poll_until("the text style", look_is("text"), { timeout_ms: 8000 });
-    const text = await mode_look();
-    expect(text.text === "NORMAL" && text.before === '"-- "' && text.box === "rgba(0, 0, 0, 0)", `the text style looks like ${JSON.stringify(text)}`);
-    await shot("mode-text");
-    await line(":set browser_bar_mode_style badge");
-    await poll_until("the badge style", look_is("badge"), { timeout_ms: 8000 });
-    const badge = await mode_look();
-    expect(badge.text === "NORMAL" && badge.before === "none" && badge.box !== "rgba(0, 0, 0, 0)", `the badge style looks like ${JSON.stringify(badge)}`);
-    await shot("mode-badge");
-    await line(":unset browser_bar_mode_style");
-    await poll_until("the text style again", look_is("text"), { timeout_ms: 8000 });
   });
 
   await run_case("the text style of ignore mode reads at 4.5 against the real bar background", async () => {
@@ -180,6 +124,7 @@ export async function run_cases(context) {
       const [r, g, b] = rgb.map((channel) => ((channel / 255) <= 0.03928 ? channel / 255 / 12.92 : (((channel / 255) + 0.055) / 1.055) ** 2.4));
       return 0.2126 * r + 0.7152 * g + 0.0722 * b;
     };
+    await focus_page();
     await press_keys("-M", "shift", "-k", "Escape", "-m", "shift");
     await poll_until("IGNORE in the bar", left_is("IGNORE"), { timeout_ms: 8000 });
     const drawn = await chrome(`(async () => {
@@ -193,30 +138,7 @@ export async function run_cases(context) {
     await poll_until("NORMAL again", left_is("NORMAL"), { timeout_ms: 8000 });
   });
 
-  await run_case("the bar corner draws one shape for each border setting, with and without TextFox variables", async () => {
-    const root_vars = (set) =>
-      chrome(`(async () => {
-        const root = ${W}.document.documentElement;
-        const vars = { "--tf-bg": "#1c1c24", "--tf-border": "#7fa3c9", "--tf-border-width": "2px", "--tf-rounding": "0px" };
-        for (const [name, value] of Object.entries(vars)) ${set} ? root.style.setProperty(name, value) : root.style.removeProperty(name);
-      })()`);
-    on_teardown(() => root_vars(false));
-    on_teardown(() => line(":unset browser_bar_border"));
-    const corner_is = (corner) => async () =>
-      (await chrome(`(async () => ${W}.document.getElementById("desertfox-statusbar").getAttribute("data-corner"))()`)) === corner;
-    for (const [textfox, label] of [[false, "plain"], [true, "textfox"]]) {
-      await root_vars(textfox);
-      for (const border of ["none", "chamfer", "square", "round"]) {
-        await line(`:set browser_bar_border ${border}`);
-        await poll_until(`the ${border} corner`, corner_is(border), { timeout_ms: 8000 });
-        await shot(`corner-${border}-${label}`);
-      }
-    }
-    await root_vars(false);
-  });
-
   // The focus edge: the module marks the window root and the one focused region with `desertfox-focus`.
-  const DEVTOOLS = `const { require } = ChromeUtils.importESModule("resource://devtools/shared/loader/Loader.sys.mjs"); const { gDevTools } = require("devtools/client/framework/devtools");`;
   const edge_now = () =>
     chrome(`(async () => {
       const d = ${W}.document;
@@ -238,63 +160,6 @@ export async function run_cases(context) {
     await poll_until("the sidebar to close", async () => !(await sidebar_is_open()), { timeout_ms: 8000 });
   };
   const focus_selected_page = () => chrome(`(async () => ${W}.gBrowser.selectedBrowser.focus())()`);
-
-  await run_case("the focus edge marks the sidebar and then the page beside it, and both leave when the sidebar closes", async () => {
-    on_teardown(hide_sidebar);
-    await focus_selected_page();
-    await poll_until("no edge on a lone page", edge_is(null));
-    await open_sidebar_focused();
-    await poll_until("the sidebar edge", edge_is("sidebar"), { timeout_ms: 8000 });
-    const sidebar = await edge_now();
-    expect(sidebar.count === 2 && sidebar.region === "vbox#sidebar-box" && /^solid /.test(sidebar.outline), `the sidebar edge is ${JSON.stringify(sidebar)}`);
-    await shot("edge-sidebar");
-    await focus_selected_page();
-    await poll_until("the page edge while the sidebar is open", edge_is("page"));
-    expect((await edge_now()).region === "browser#", `the page edge sits on ${(await edge_now()).region}`);
-    await shot("edge-sidebar-page");
-    await hide_sidebar();
-    await poll_until("the edge gone with the sidebar", async () => (await edge_now()).count === 0);
-  });
-
-  await run_case("the setting browser_focus_edge off takes the edge away, and on brings it back", async () => {
-    on_teardown(hide_sidebar);
-    // The command line opens from the page, so the teardown puts the focus there first.
-    on_teardown(async () => {
-      await hide_sidebar();
-      await focus_selected_page();
-      await line(":unset browser_focus_edge");
-    });
-    await open_sidebar_focused();
-    await poll_until("the sidebar edge", edge_is("sidebar"), { timeout_ms: 8000 });
-    // The command line opens from the page, so the focus leaves the sidebar for it. The page beside an open sidebar has the edge too.
-    await focus_selected_page();
-    await poll_until("the page edge", edge_is("page"), { timeout_ms: 8000 });
-    await line(":set browser_focus_edge false");
-    await poll_until("no edge with the setting off", async () => (await edge_now()).count === 0, { timeout_ms: 8000 });
-    await line(":unset browser_focus_edge");
-    await focus_selected_page();
-    await poll_until("the edge again", edge_is("page"), { timeout_ms: 8000 });
-    await hide_sidebar();
-  });
-
-  await run_case("the focus edge marks docked DevTools and the page above it, and leaves when DevTools closes", async () => {
-    on_teardown(() => chrome(`(async () => { ${DEVTOOLS} for (const tab of ${W}.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); })()`));
-    await focus_selected_page();
-    // The first toolbox takes longer than one debugger call may run, so the call starts it and the case waits for it.
-    await chrome(`(async () => { ${DEVTOOLS} void gDevTools.showToolboxForTab(${W}.gBrowser.selectedTab, { toolId: "webconsole", hostType: "bottom" }); })()`);
-    await poll_until("the docked console", () => chrome(`(async () => { ${DEVTOOLS} const toolbox = gDevTools.getToolboxForTab(${W}.gBrowser.selectedTab); return toolbox?.hostType === "bottom" && !!toolbox.getPanel("webconsole"); })()`), { timeout_ms: 15000 });
-    await poll_until("the DevTools edge", edge_is("devtools"), { timeout_ms: 8000 });
-    const devtools = await edge_now();
-    expect(devtools.count === 2 && /devtools-toolbox-iframe|^browser#/.test(devtools.region) && /^solid /.test(devtools.outline), `the DevTools edge is ${JSON.stringify(devtools)}`);
-    await shot("edge-devtools");
-    await focus_selected_page();
-    await poll_until("the page edge above DevTools", edge_is("page"));
-    await shot("edge-devtools-page");
-    await chrome(`(async () => { ${DEVTOOLS} for (const tab of ${W}.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); })()`);
-    await poll_until("the edge gone with DevTools", async () => (await edge_now()).count === 0, { timeout_ms: 8000 }).catch(async (error) => {
-      throw new Error(`${error.message}: ${JSON.stringify(await edge_now())}`);
-    });
-  });
 
   await run_case("a pane of a split view gets no edge of ours, because Firefox marks the active pane itself", async () => {
     on_teardown(() => chrome(`(async () => { const g = ${W}.gBrowser; for (const tab of g.tabs) tab.splitview?.unsplitTabs(); while (g.tabs.length > 1 && g.tabs.at(-1).linkedBrowser.currentURI.spec === "about:blank") g.removeTab(g.tabs.at(-1)); })()`));

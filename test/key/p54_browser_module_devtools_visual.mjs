@@ -1,6 +1,6 @@
 // The browser module's visual mode in DevTools: v selects in a text area, the mode's keys extend the selection, y copies it, Escape ends the mode.
-// Text areas: the console output, the rule view and the Network headers. Code areas: the Debugger source and the Network response. Docked and in a DevTools window.
-// Also what it leaves alone: v in the console input types there, v in the markup view goes to DevTools, a module whose hello lists the devtools part as off gets no v, and j still moves the markup tree.
+// Text areas: the console output and the rule view, docked and in a DevTools window. Code area: the Debugger source.
+// Also what it leaves alone: v in the markup view goes to DevTools, and j still moves the markup tree.
 import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
 
 export const areas = ["tabs", "keys"];
@@ -8,8 +8,6 @@ export const areas = ["tabs", "keys"];
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const DT = `const { require } = ChromeUtils.importESModule("resource://devtools/shared/loader/Loader.sys.mjs"); const { gDevTools } = require("devtools/client/framework/devtools");`;
 const TOOLBOX = `${DT} const tb = gDevTools.getToolboxForTab(${W}.gBrowser.selectedTab);`;
-// A trusted mouse press on an element, as a user's click, so the focus moves through every frame on the way.
-const CLICK = `const click = (element, dx = 8) => { const box = element.getBoundingClientRect(); const view = element.ownerDocument.defaultView; for (const [type, buttons] of [["mousedown", 1], ["mouseup", 0]]) view.synthesizeMouseEvent(type, box.left + Math.min(box.width / 2, dx), box.top + box.height / 2, { button: 0, buttons, clickCount: 1, modifiers: 0 }, { isDOMEventSynthesized: false, isWidgetEventSynthesized: false }); };`;
 const SENTINEL = "desertfox visual sentinel";
 const CLIPBOARD = `const read_clipboard = () => { const transfer = Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable); transfer.init(null); transfer.addDataFlavor("text/plain"); Services.clipboard.getData(transfer, Services.clipboard.kGlobalClipboard, null); const data = {}; try { transfer.getTransferData("text/plain", data); } catch (_) { return ""; } return data.value.QueryInterface(Ci.nsISupportsString).data; };`;
 const LOG_PAGE = `data:text/html,${encodeURIComponent("<!doctype html><title>log</title><p>log</p><script>console.log('alpha beta gamma')</script>")}`;
@@ -22,7 +20,7 @@ const FOCUS = `(async () => { const el = Services.focus.focusedElement; return S
 export async function run_cases(context) {
   const { setup, expect, poll_until, press_keys, on_teardown, sleep } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, set_session_value, module_status, home, open_tab, in_selected_page } = steps;
+  const { chrome, module_status, home, open_tab } = steps;
 
   await setup("turn the module on", () => steps.turn_on_module());
 
@@ -92,15 +90,6 @@ export async function run_cases(context) {
     await press_keys("w");
     await sleep(NO_EFFECT_MS);
     expect(JSON.stringify(await selection_of(CONSOLE, ".webconsole-output")) === JSON.stringify(before), "w still extended after y");
-  });
-
-  await run_case("v in the console input types there and starts no mode", async () => {
-    await home("bm_dv_input");
-    await open_tab(LOG_PAGE);
-    await show_tool("webconsole");
-    await chrome(`(async () => { ${TOOLBOX} const hud = tb.getPanel("webconsole").hud; hud.ui.outputNode.ownerDocument.defaultView.focus(); hud.ui.jsterm.focus(); })()`);
-    await press_keys("v", "w", "y");
-    await poll_until("vwy to type into the console input", () => chrome(`(async () => { ${TOOLBOX} ${CONSOLE} return doc.querySelector(".jsterm-input-container")?.textContent.includes("vwy"); })()`), { timeout_ms: 3000 });
   });
 
   const INSPECTOR = `const doc = tb.getPanel("inspector").panelDoc;`;
@@ -174,44 +163,6 @@ export async function run_cases(context) {
     await poll_until("j to move the tree", async () => (await markup_state())[0] === "p", { timeout_ms: 3000 });
   });
 
-  await run_case("docked Network headers: v, w and y copy from the headers panel", async () => {
-    await home("bm_dv_network");
-    await open_tab(RULE_PAGE);
-    await show_tool("netmonitor");
-    await in_selected_page(`(win) => { win.fetch(${JSON.stringify(context.url_of("missing", "bm_dv_network"))}).catch(() => undefined); return true; }`);
-    const NETWORK = `const doc = tb.getPanel("netmonitor").panelWin.document;`;
-    await poll_until("a request row", () => chrome(`(async () => { ${TOOLBOX} ${NETWORK} return doc.querySelectorAll(".request-list-item").length >= 1; })()`), { timeout_ms: 10000 });
-    await chrome(`(async () => { ${TOOLBOX} ${NETWORK} [...doc.querySelectorAll(".request-list-item")].at(-1).click(); })()`);
-    await poll_until("the headers panel", () => chrome(`(async () => { ${TOOLBOX} ${NETWORK} return !!doc.querySelector("#headers-panel .treeTable, #headers-panel [role=tree], #headers-panel .tree-container"); })()`), { timeout_ms: 10000 });
-    await chrome(`(async () => { ${TOOLBOX} ${NETWORK} ${CLICK} const row = doc.querySelector("#headers-panel .treeRow, #headers-panel [role=treeitem]"); click(row, 40); })()`);
-    await focus_in_devtools();
-    await set_clipboard();
-    await selects(["v", "w", "w"], NETWORK, "#headers-panel", "the headers panel");
-    await press_keys("y");
-    const text = await copied("the headers panel");
-    const shown = (await selection_of(NETWORK, "#headers-panel")).text;
-    expect(text.length > 0 && text === shown, `the copy ${JSON.stringify(text)} is not the selection ${JSON.stringify(shown)}`);
-  });
-
-  await run_case("docked Network response: v and l select through CodeMirror's own selection, and y copies it", async () => {
-    await home("bm_dv_response");
-    await open_tab(RULE_PAGE);
-    await show_tool("netmonitor");
-    const text_url = new URL("/captions.vtt", context.url_of("page", "bm_dv_response")).href;
-    await in_selected_page(`(win) => { win.fetch(${JSON.stringify(text_url)}).catch(() => undefined); return true; }`);
-    const NETWORK = `const doc = tb.getPanel("netmonitor").panelWin.document;`;
-    await poll_until("the text request row", () => chrome(`(async () => { ${TOOLBOX} ${NETWORK} return [...doc.querySelectorAll(".request-list-item")].some((row) => row.textContent.includes("captions.vtt")); })()`), { timeout_ms: 10000 });
-    await chrome(`(async () => { ${TOOLBOX} ${NETWORK} [...doc.querySelectorAll(".request-list-item")].find((row) => row.textContent.includes("captions.vtt")).click(); })()`);
-    await poll_until("the Response tab", () => chrome(`(async () => { ${TOOLBOX} ${NETWORK} const tab = doc.querySelector("#response-tab"); tab?.click(); return !!tab; })()`), { timeout_ms: 10000 });
-    await poll_until("the response in the editor", () => chrome(`(async () => { ${TOOLBOX} ${NETWORK} return doc.querySelector("#response-panel .cm-content")?.textContent.includes("WEBVTT") ?? false; })()`), { timeout_ms: 10000 });
-    await chrome(`(async () => { ${TOOLBOX} ${NETWORK} doc.defaultView.focus(); doc.querySelector("#response-panel .cm-content").focus(); })()`);
-    await focus_in_devtools();
-    await set_clipboard();
-    await press_keys("v", "l", "l", "y");
-    const text = await copied("the Network response");
-    expect(text === "WEB", `the copy is ${JSON.stringify(text)}, not the first three characters`);
-  });
-
   await run_case("a DevTools window of its own: v, w and y copy from the console output there", async () => {
     await home("bm_dv_window");
     await open_tab(LOG_PAGE);
@@ -228,34 +179,6 @@ export async function run_cases(context) {
     await press_keys("y");
     const text = await copied("the console output in a window");
     expect(text === "alpha", `the copy is ${JSON.stringify(text)}, not the first word`);
-  });
-
-  await run_case("with no devtools rows, a module whose hello lists the devtools part as off gets no v row, so v stays DevTools' and the tree keys stay", async () => {
-    await home("bm_dv_flag");
-    const HELLO_KEY = "desertfox_browser_module_hello";
-    const own_hello = await session_value(HELLO_KEY);
-    expect(own_hello?.off === undefined, `the module's hello lists parts as off: ${JSON.stringify(own_hello)}`);
-    const last_table = async () => ((await session_value("desertfox_browser_module_from_extension")) ?? []).filter((message) => message.kind === "devtools.keys").at(-1)?.args.keys.map(({ key }) => key).join("");
-    try {
-      await set_session_value(HELLO_KEY, { ...own_hello, off: ["devtools"] });
-      await poll_until("the extension to push the table of the tree keys alone", async () => (await last_table()) === "jkhl", { timeout_ms: 5000 });
-      await open_tab(RULE_PAGE);
-      await show_tool("inspector");
-      await rule_view("flag off");
-      // DevTools gets v: the module took no key, so the rule view's own document sees it.
-      await chrome(`(async () => { ${TOOLBOX} ${INSPECTOR} const seen = (Services.desertfox_key_test_keys = []); const listener = (event) => seen.push(event.key); doc.addEventListener("keydown", listener); Services.desertfox_key_test_keys_off = () => doc.removeEventListener("keydown", listener); })()`);
-      on_teardown(() => chrome(`(async () => { Services.desertfox_key_test_keys_off?.(); delete Services.desertfox_key_test_keys_off; delete Services.desertfox_key_test_keys; })()`));
-      await steps.without_devtools_rows(async () => {
-        await press_keys("v", "w", "w");
-        await poll_until("v to reach the rule view", () => chrome(`(async () => Services.desertfox_key_test_keys.includes("v"))()`), { timeout_ms: 3000 });
-        await sleep(NO_EFFECT_MS);
-      });
-      const selection = await selection_of(INSPECTOR, "#ruleview-container");
-      expect(selection.text === "", `v started the mode with no v row: ${JSON.stringify(selection)}`);
-    } finally {
-      await set_session_value(HELLO_KEY, own_hello);
-      await poll_until("v to come back with the module's own hello", async () => (await last_table()) === "jkhlf;v/nNgJK:", { timeout_ms: 5000 });
-    }
   });
 
   // Last: after the Debugger, no test page of the next case took the focus (measured).

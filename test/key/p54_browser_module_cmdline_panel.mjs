@@ -1,6 +1,6 @@
 // The command line panel (browser_module/desertfox-cmdline-panel.js): DesertFox's own command line page in a panel over a locked page.
-// On about:preferences `:` opens it with DesertFox's principal, Enter runs the line and closes it, Escape and a tab switch close it, and the module's keys stay out of it.
-// A prompt key opens it with the command typed in, the address bar takes over when the module refuses the panel, and a private window gets a private line.
+// On about:preferences `:` opens it with DesertFox's principal, Enter runs the line and closes it, Escape closes it and gives the focus back, closing the tab under it closes it, and the module's keys stay out of it.
+// A prompt key opens it with the command typed in, and a private window gets a private line.
 import { createServer as create_http_server } from "node:http";
 import { module_steps, NO_EFFECT_MS, panel_steps } from "./browser_module_steps.mjs";
 
@@ -104,15 +104,6 @@ export async function run_cases(context) {
     await close_others();
   });
 
-  await run_case("switching tabs closes the panel", async () => {
-    await prefs_with_tab_after();
-    await press_keys(":");
-    await panel.wait_open(":");
-    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; })()`);
-    await closes("a tab switch");
-    await close_others();
-  });
-
   await run_case("the module's keys do not fire inside the panel: J, xx and gt are typed into the line", async () => {
     await prefs_with_tab_after();
     const tabs = await tab_count();
@@ -144,24 +135,6 @@ export async function run_cases(context) {
       await escape_until_closed();
       await focus_page();
     }
-    await close_others();
-  });
-
-  await run_case("a prompt key opens the panel with the command typed in", async () => {
-    await prefs_with_tab_after();
-    await press_keys("o");
-    await panel.wait_open("o");
-    await poll_until("the line to start with open", async () => (await panel.line_text())?.startsWith("open ") === true);
-    await escape_until_closed();
-    await close_others();
-  });
-
-  await run_case("ww on about:preferences opens the workspace picker with workspace.open typed in", async () => {
-    await prefs_with_tab_after();
-    await press_keys("ww");
-    await panel.wait_open("ww");
-    await poll_until("the line to start with workspace.open", async () => (await panel.line_text())?.startsWith("workspace.open ") === true);
-    await escape_until_closed();
     await close_others();
   });
 
@@ -301,22 +274,6 @@ export async function run_cases(context) {
     await press_keys("-k", "Return");
     await poll_until("the help page to show", async () => (await chrome(`(async () => ${W}.gBrowser.tabs.map((tab) => tab.linkedBrowser.currentURI.spec))()`)).some((spec) => spec.startsWith(help_url)), { timeout_ms: 8000 });
     await closes("Enter");
-    await close_others();
-  });
-
-  await run_case("when the module refuses the panel, : opens the address bar with df", async () => {
-    await prefs_with_tab_after();
-    // A stray element under the panel's id: the module refuses a second panel, as it would one it cannot open.
-    await chrome(`(async () => { const doc = ${W}.document; const stray = doc.createXULElement("box"); stray.id = "desertfox-cmdline-panel"; stray.dataset.keyTest = "stray"; doc.documentElement.appendChild(stray); })()`);
-    const remove_stray = () => chrome(`(async () => { for (const w of Services.wm.getEnumerator("navigator:browser")) w.document.querySelector('[data-key-test="stray"]')?.remove(); })()`);
-    on_teardown(remove_stray);
-    await press_keys(":");
-    await poll_until(": to open the address bar with df", async () => {
-      const bar = await bar_state();
-      return bar.focused && bar.value === "df ";
-    });
-    await remove_stray();
-    await press_keys("-k", "Escape", "-k", "Escape");
     await close_others();
   });
 

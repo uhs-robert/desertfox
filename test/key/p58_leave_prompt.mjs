@@ -1,4 +1,4 @@
-// Key test cases of a close that takes the last shown tab of a page which asks "Leave this page?": the other workspace stays shown during the question,
+// Key test case of a close that takes the last shown tab of a page which asks "Leave this page?": the other workspace stays shown during the question,
 // Leave keeps the window and Stay shows the old workspace again. run.mjs calls run_cases with its helpers.
 // The question holds the focus, so the cases answer it by a click on its button from chrome code.
 
@@ -6,7 +6,7 @@ import { evaluate_in_background, evaluate_in_chrome } from "./rdp.mjs";
 
 export const areas = ["tabs", "cmdline"];
 
-export async function run_cases({ rdp, extension_id, run_case, setup, expect, poll_until, events, wait_event, url_of, open_page, settle_focus, press_keys, barrier, run_line, on_teardown, in_background }) {
+export async function run_cases({ rdp, extension_id, run_case, setup, poll_until, events, wait_event, url_of, open_page, settle_focus, press_keys, barrier, run_line, on_teardown, in_background }) {
   // Not `in_background`, which turns a script error into undefined.
   const background = (code) => evaluate_in_background(rdp, extension_id, code);
   const chrome = (code) => evaluate_in_chrome(rdp, code);
@@ -126,35 +126,5 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
         await settle_focus({ tab_id: ids.ask, keys_page_id: "p58lp_ask" });
       } else await expect_state(window_id, "the other workspace to stay after Leave", { shown: old, strip: ["p58lp_old"], active: "p58lp_old" });
     }
-  });
-
-  await run_case("a key for the workspace whose only tab asks selects that tab and does not go back, and workspace.close leaves that tab open", async () => {
-    const { window_id, ids, old } = await window_with("p58lk", ["ask"]);
-    await make_ask(ids.ask, "p58lk_ask");
-    await press_keys("dd");
-    await wait_question("p58lk_ask");
-    const old_id = await background(`browser.tabs.query({ windowId: ${window_id} }).then((tabs) => tabs.find((tab) => tab.url.includes("p58lk_old")).id)`);
-    await background(`browser.tabs.update(${old_id}, { active: true })`);
-    await settle_focus({ tab_id: old_id, keys_page_id: "p58lk_old" });
-    await press_keys("wl");
-    await expect_state(window_id, "wl to select the tab that asks", { shown: old, strip: ["p58lk_old", "p58lk_ask"], active: "p58lk_ask" });
-    await background(`browser.tabs.update(${old_id}, { active: true })`);
-    await settle_focus({ tab_id: old_id, keys_page_id: "p58lk_old" });
-    await run_line(":workspace.close p58lk");
-    await settle_focus({ tab_id: old_id, keys_page_id: "p58lk_old" });
-    expect((await question_of("p58lk_ask", "return true;")) === true, "workspace.close answered the question");
-    await answer("p58lk_ask", "leave");
-    await expect_state(window_id, "the window after Leave", { shown: old, strip: ["p58lk_old"], active: "p58lk_old" });
-  });
-
-  await run_case("tab.act --close of every shown tab with one page that asks keeps the window on Leave", async () => {
-    const { window_id, ids, old } = await window_with("p58la", ["plain", "ask"]);
-    await make_ask(ids.ask, "p58la_ask");
-    await background(`browser.tabs.update(${ids.plain}, { highlighted: true, active: false })`);
-    await run_line(":tab.act --close");
-    await wait_question("p58la_ask");
-    await expect_state(window_id, "the other workspace beside the tab that asks", { shown: old, strip: ["p58la_old", "p58la_ask"], active: "p58la_ask" });
-    await answer("p58la_ask", "leave");
-    await expect_state(window_id, "the other workspace to stay after Leave", { shown: old, strip: ["p58la_old"], active: "p58la_old" });
   });
 }

@@ -1,4 +1,4 @@
-// The browser module in a private window: idle while DesertFox may not run in private windows, and active once it may, on about:privatebrowsing, about:newtab and about:home.
+// The browser module in a private window that DesertFox may run in, on about:privatebrowsing, about:newtab and about:home. The idle module without that access is covered by test/browser_module/core.test.ts.
 import { evaluate_in_chrome } from "./rdp.mjs";
 import { module_steps } from "./browser_module_steps.mjs";
 
@@ -10,7 +10,7 @@ const PRIVATE_PAGES = ["about:privatebrowsing", "about:newtab", "about:home"];
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, on_teardown, rdp, sleep } = context;
   const steps = module_steps(context);
-  const { chrome, close_private_windows, focus_page, switches_one, switches_none, selected_spec } = steps;
+  const { chrome, close_private_windows, focus_page, switches_one, selected_spec } = steps;
   const private_access = () => chrome(`(async () => WebExtensionPolicy.getByID("${EXTENSION_ID}").privateBrowsingAllowed)()`);
   // The add-on manager's own switch for "Run in Private Windows", which also tells the running extension.
   const set_private_access = (allowed) =>
@@ -38,18 +38,6 @@ export async function run_cases(context) {
   await setup("turn the module on", () => steps.turn_on_module());
   const access_before = await private_access();
   on_teardown(() => set_private_access(access_before));
-
-  await run_case("without private window access the module takes nothing in a private window", async () => {
-    await set_private_access(false);
-    await poll_until("DesertFox to lose private window access", async () => (await private_access()) === false);
-    await open_private_window();
-    for (const page of PRIVATE_PAGES) {
-      await select(page);
-      await focus_page();
-      await switches_none(`J on ${page} in a private window without access`);
-    }
-    await close_private_windows();
-  });
 
   await run_case("with private window access J switches exactly one tab on about:privatebrowsing, about:newtab and about:home", async () => {
     await set_private_access(true);

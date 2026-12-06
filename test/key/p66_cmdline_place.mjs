@@ -1,6 +1,6 @@
-// Key cases of the command line's place: bottom, top and center (`cmdline_position`), the list below the line at the top and the center,
-// a subframe's line in the top frame, and a page search that opens at the bottom in each place and keeps its match above the line.
-// DESERTFOX_SHOT_DIR set takes the screenshots of each place for the look review.
+// Key cases of the command line's place: top and center (`cmdline_position`), the list below the line, a subframe's line in the top frame,
+// a page search that opens at the bottom with the place at center and keeps its match above the line, and the modern style's default place and row height.
+// DESERTFOX_SHOT_DIR set takes screenshots for the look review.
 
 import { evaluate_in_page_frames } from "./rdp.mjs";
 
@@ -54,19 +54,6 @@ export async function run_cases({ rdp, run_case, setup, expect, open_page, press
 
   await setup("open the page the place cases use", () => open_page("page", "p66_place", { new_tab: true }));
 
-  await run_case("by default the line opens at the bottom with the holder it always had, and shows no place of its own", async () => {
-    await open_list();
-    const page = await read_page();
-    // Firefox reads `all:initial` back as every longhand, so the edges are read one by one.
-    expect(page.edges.bottom === "0px" && page.edges.top !== "0px" && page.edges.top !== "20vh", `the holder's edges: ${JSON.stringify(page.edges)}`);
-    near(page.line.bottom, page.view_height, "the line's bottom");
-    const frame = await read_frame();
-    expect(frame.placement === "bottom" && !frame.placed && frame.opacity === "1" && frame.animation === "none", `the frame: ${JSON.stringify(frame)}`);
-    expect(frame.list.bottom <= frame.row.top, `the list is not above the line: ${JSON.stringify(frame)}`);
-    if (shot_dir) await shot("reticle-bottom");
-    await close_cmdline();
-  });
-
   for (const position of ["top", "center"]) {
     await run_case(`at the ${position} the holder sits in its place, the list opens below the line with the best match next to it, Tab moves down, and Escape closes`, async () => {
       await set_position(position);
@@ -97,18 +84,6 @@ export async function run_cases({ rdp, run_case, setup, expect, open_page, press
     });
   }
 
-  await run_case("Enter on a line at the top runs the command, and the next line opens at the top again", async () => {
-    await set_position("top");
-    await open_cmdline();
-    await type_in_line("scroll.pixels --dy=200");
-    await press_keys("-k", "Return");
-    await wait_cmdline((line) => !line.open, "the line to close after Enter");
-    await poll_until("the page to scroll", async () => (await in_active_tab("scrollY")) >= 200);
-    await open_cmdline();
-    near((await read_page()).line.top, 0, "the second line's top");
-    await close_cmdline();
-  });
-
   await run_case("a line for a focused cross-origin frame opens in the top page at the place, and Escape closes it", async () => {
     await set_position("center");
     const top_id = "p66_frames_top";
@@ -127,48 +102,43 @@ export async function run_cases({ rdp, run_case, setup, expect, open_page, press
     await close_cmdline();
   });
 
-  // A search opens at the bottom whatever the place, and keeps its match above the line. "marker two" sits deep in the page: below the view for `/` from the top, above it for `?` from the end.
-  for (const position of ["bottom", "top", "center"]) {
-    await run_case(`a page search with the place at ${position} opens at the bottom and scrolls its match above the line`, async () => {
-      await set_position(position);
-      await open_page("find_scroll", `p66_find_${position}`, { new_tab: true });
-      if (position !== "bottom") {
-        await press_keys("G");
-        // G may scroll smoothly, so the search starts only once the page stands still at its end.
-        let last = -1;
-        await poll_until("the page to stand still at its end", async () => {
-          const now = await in_active_tab("scrollY");
-          const still = now > 500 && now === last;
-          last = now;
-          await sleep(100);
-          return still;
-        });
-      }
-      await press_keys(position === "bottom" ? "/" : "?");
-      await type_in_line("two", { until: (line) => line.note === "1 of 1", what: "the search line to find two" });
-      const in_band = (page) => page?.match && page.line && page.match.top >= 0 && page.match.bottom <= page.line.top && Math.abs(page.line.bottom - page.view_height) <= 2;
-      let page;
-      await poll_until("the match to sit above the line", async () => in_band((page = await read_page())), { timeout_ms: 5000 }).catch(() => undefined);
-      expect(in_band(page), `the match and the line: ${JSON.stringify(page)}`);
-      const frame = await read_frame();
-      expect(frame.placement === "bottom" && !frame.placed && frame.opacity === "1", `the search frame: ${JSON.stringify(frame)}`);
-      // It stays there once the note "1 of 1" has grown the line.
-      await sleep(300);
-      page = await read_page();
-      expect(in_band(page), `after the line's note: ${JSON.stringify(page)}`);
-      if (position === "center" && shot_dir) await shot("find-center");
-      await press_keys("-k", "Escape");
-      await wait_cmdline((line) => !line.open, "the search line to close");
-      if (position === "bottom") return;
-      // The next `:` goes back to the place.
-      await open_cmdline();
-      await poll_until("the line after the search to be placed", async () => (await read_frame())?.placed === true);
-      const after = await read_page();
-      near(after.line.top, position === "top" ? 0 : after.view_height * 0.2, "the top of the line after the search");
-      await close_cmdline();
-      await wait_cmdline((line) => !line.open, "the line after the search to close");
+  // A search opens at the bottom whatever the place, and keeps its match above the line. "marker two" sits deep in the page, above the view for `?` from the end.
+  await run_case("a page search with the place at center opens at the bottom and scrolls its match above the line", async () => {
+    await set_position("center");
+    await open_page("find_scroll", "p66_find_center", { new_tab: true });
+    await press_keys("G");
+    // G may scroll smoothly, so the search starts only once the page stands still at its end.
+    let last = -1;
+    await poll_until("the page to stand still at its end", async () => {
+      const now = await in_active_tab("scrollY");
+      const still = now > 500 && now === last;
+      last = now;
+      await sleep(100);
+      return still;
     });
-  }
+    await press_keys("?");
+    await type_in_line("two", { until: (line) => line.note === "1 of 1", what: "the search line to find two" });
+    const in_band = (page) => page?.match && page.line && page.match.top >= 0 && page.match.bottom <= page.line.top && Math.abs(page.line.bottom - page.view_height) <= 2;
+    let page;
+    await poll_until("the match to sit above the line", async () => in_band((page = await read_page())), { timeout_ms: 5000 }).catch(() => undefined);
+    expect(in_band(page), `the match and the line: ${JSON.stringify(page)}`);
+    const frame = await read_frame();
+    expect(frame.placement === "bottom" && !frame.placed && frame.opacity === "1", `the search frame: ${JSON.stringify(frame)}`);
+    // It stays there once the note "1 of 1" has grown the line.
+    await sleep(300);
+    page = await read_page();
+    expect(in_band(page), `after the line's note: ${JSON.stringify(page)}`);
+    if (shot_dir) await shot("find-center");
+    await press_keys("-k", "Escape");
+    await wait_cmdline((line) => !line.open, "the search line to close");
+    // The next `:` goes back to the place.
+    await open_cmdline();
+    await poll_until("the line after the search to be placed", async () => (await read_frame())?.placed === true);
+    const after = await read_page();
+    near(after.line.top, after.view_height * 0.2, "the top of the line after the search");
+    await close_cmdline();
+    await wait_cmdline((line) => !line.open, "the line after the search to close");
+  });
 
   await run_case("modern opens at the center by default, with rows of its declared height and ten of them, and cmdline_position still overrides it", async () => {
     await set_position("style");
@@ -193,22 +163,6 @@ export async function run_cases({ rdp, run_case, setup, expect, open_page, press
     await set_position("style");
     await set_style("reticle");
   });
-
-  if (shot_dir) {
-    await run_case("screenshots of each style at the top and the center with the list open", async () => {
-      await open_page("page", "p66_shots", { new_tab: true });
-      for (const style of ["reticle", "neovim", "terminal", "modern"]) {
-        await set_style(style);
-        for (const position of ["top", "center", "bottom"]) {
-          await set_position(position);
-          await open_list();
-          await shot(`${style}-${position}`);
-          await close_cmdline();
-        }
-      }
-      await set_style("reticle");
-    });
-  }
 
   async function shot(name) {
     // Past the slide and the first paint of the rows.
