@@ -20,7 +20,7 @@
   --desertfox-secondary: #f0e68c;
   --desertfox-font: calc(14px * var(--desertfox-font-scale, 1))/1.4 var(--desertfox-font-family, "Geist", system-ui, sans-serif);
   --desertfox-cmdline-row-height: 34px;
-  --modern-gutter: 28px;
+  --modern-gutter: 8px;
   --modern-radius: 14px;
   --modern-line: color-mix(in srgb, var(--desertfox-fg-core) 14%, transparent);
   --modern-card: color-mix(in srgb, var(--desertfox-fg-core) 4%, var(--desertfox-bg-core));
@@ -31,7 +31,7 @@
   /* The overflow clip follows the rounded padding edge, so the rows never square the corners. */
   overflow: hidden;
   box-shadow: inset 0 0 0 1px var(--modern-line);
-  filter: drop-shadow(0 6px 12px rgb(0 0 0 / .3));
+  filter: drop-shadow(0 2px 5px rgb(0 0 0 / .32));
   color: var(--desertfox-fg-core);
   font: var(--desertfox-font);
 }
@@ -67,9 +67,17 @@ body[data-placement="bottom"] .desertfox-cmdline:has(> :is(.desertfox-cmdline-li
 .desertfox-cmdline-args { color: var(--desertfox-fg-comment); }
 .desertfox-cmdline-tag { color: var(--desertfox-fg-comment); }
 .desertfox-cmdline-keys { color: var(--desertfox-fg-dim); font-weight: 500; }
-/* The selection is a filled pill with inverse text, and every part of the row takes the pill's text color. A rule of one class from the user's own sheet still wins, because the pill itself sits in :where(). */
+/* The selection is a filled pill with inverse text, and every part of the row takes the pill's text color. Each part has its own rule, so none gains weight from a list and a rule of one class from the user's own sheet still wins. */
 :where(.desertfox-cmdline-selected) { background: var(--desertfox-primary); color: var(--desertfox-bg-core); }
-:where(.desertfox-cmdline-selected) :is(.desertfox-cmdline-name b, .desertfox-cmdline-description, .desertfox-cmdline-args, .desertfox-cmdline-tag, .desertfox-cmdline-keys, .desertfox-cmdline-tab-window, .desertfox-cmdline-lead-num, .desertfox-cmdline-tab-status, .desertfox-cmdline-flag-current, .desertfox-cmdline-link:hover) { color: inherit; }
+:where(.desertfox-cmdline-selected) .desertfox-cmdline-name b { color: inherit; }
+:where(.desertfox-cmdline-selected) .desertfox-cmdline-description { color: inherit; }
+:where(.desertfox-cmdline-selected) .desertfox-cmdline-args { color: inherit; }
+:where(.desertfox-cmdline-selected) .desertfox-cmdline-tag { color: inherit; }
+:where(.desertfox-cmdline-selected) .desertfox-cmdline-keys { color: inherit; }
+:where(.desertfox-cmdline-selected) .desertfox-cmdline-tab-window { color: inherit; }
+:where(.desertfox-cmdline-selected) .desertfox-cmdline-lead-num { color: inherit; }
+:where(.desertfox-cmdline-selected) .desertfox-cmdline-tab-status { color: inherit; }
+:where(.desertfox-cmdline-selected) .desertfox-cmdline-flag-current { color: inherit; }
 :where(.desertfox-cmdline-selected) .desertfox-cmdline-name b { text-decoration: underline; text-underline-offset: 2px; }
 :where(.desertfox-cmdline-selected).desertfox-cmdline-item-here .desertfox-cmdline-name::before { background: currentColor; }
 :where(.desertfox-cmdline-selected).desertfox-cmdline-item-current .desertfox-cmdline-name { color: inherit; }
