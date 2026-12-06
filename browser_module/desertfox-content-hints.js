@@ -32,6 +32,8 @@
     const MAX_TARGETS = 400;
     const MIN_SIDE_PX = 4;
     const REPLY_MS = 1500;
+    // The attribute the media feature sets on the tab's <browser> for the document its mode runs in (MODE_ATTRIBUTE of sources/media.js).
+    const MEDIA_MODE_ATTRIBUTE = "desertfox-module-media";
     const MAX_REPLY_BYTES = 65536;
     // The copy of `ht` comes back in a pick's reply, up to MAX_COPY_BYTES of text. JSON writes a control character in six bytes, so this bounds the reply of a pick only.
     const MAX_COPY_BYTES = 65536;
@@ -202,7 +204,8 @@
 
     // The frame script's rows as targets in the window's own pixels, each clipped to the tab's content area. One bad row drops the whole reply. A row whose center falls outside the area is left out.
     // `texts` sits beside the rows, one text or null each. Chrome hints clean each text again. A list that does not fit the rows leaves every target without a text.
-    function mapped_targets(win, browser, { dpr, rows, texts }) {
+    // `first` is the frame script's count of leading rows, the controls of a woken media player. A count that is no whole number from 0 to the row count leads nothing.
+    function mapped_targets(win, browser, { dpr, rows, texts, first }) {
       if (!Array.isArray(rows) || rows.length > MAX_TARGETS || typeof dpr !== "number" || !(dpr > 0 && dpr <= MAX_PIXEL_RATIO)) return undefined;
       const area = browser.getBoundingClientRect();
       const scale = dpr / (win.devicePixelRatio || 1);
@@ -212,6 +215,7 @@
       const seen = new Set();
       const targets = [];
       const texts_fit = Array.isArray(texts) && texts.length === rows.length;
+      const leading = Number.isSafeInteger(first) && first >= 0 && first <= rows.length ? first : 0;
       for (const [index, row] of rows.entries()) {
         if (!Array.isArray(row) || row.length !== 6 || !row.every(Number.isFinite)) return undefined;
         const [id, left, top, width, height, flags] = row;
@@ -226,7 +230,7 @@
         const clipped_top = Math.max(box.top, area.top);
         const clipped = { left: clipped_left, top: clipped_top, width: Math.min(box.left + box.width, area.left + area.width) - clipped_left, height: Math.min(box.top + box.height, area.top + area.height) - clipped_top };
         const text = texts_fit && typeof texts[index] === "string" ? texts[index] : undefined;
-        targets.push({ remote_id: id, box: clipped, grants: (flags & GRANTS_BIT) !== 0, place: "window", text });
+        targets.push({ remote_id: id, box: clipped, grants: (flags & GRANTS_BIT) !== 0, place: "window", text, ...(index < leading && { lead: true }) });
       }
       return targets;
     }
@@ -315,7 +319,9 @@
       const kind = labels(browser);
       if (kind === undefined) return { error: COLLECT_ERRORS.not_here };
       const inner = browser.innerWindowID;
-      const { req, reply } = ask(browser, inner, "collect", { kind, action, ...(options.filter !== undefined && { filter: options.filter }), ...(options.rapid === true && { rapid: true }) }, "targets");
+      // The media mode of this document asks the frame script to wake the player. The script also needs the media frame script's routes, so it can answer that it did not.
+      const wake = browser.getAttribute(MEDIA_MODE_ATTRIBUTE) === String(inner);
+      const { req, reply } = ask(browser, inner, "collect", { kind, action, ...(wake && { wake: true }), ...(options.filter !== undefined && { filter: options.filter }), ...(options.rapid === true && { rapid: true }) }, "targets");
       const data = await reply;
       const drop = (error) => {
         send_to(browser, "clear", { inner, session: req });
@@ -324,7 +330,7 @@
       if (!data) return drop(PAGE_CHANGED);
       const { targets, error } = answered_targets(win, browser, inner, data);
       if (error !== undefined) return drop(error);
-      return { targets, remote: remote_session(browser, inner, req) };
+      return { targets, remote: remote_session(browser, inner, req), woken: data.woken === true };
     }
 
     // The PDF viewer and Reader View run no hint row, so the route never labels them. The links read asks the frame script of such a tab anyway, and the frame script checks the principal itself.
@@ -376,7 +382,7 @@
     // CHROME_HINT_TEXT_CHARS of the protocol, and a bound on all the texts of a reply, so the reply stays under chrome's MAX_REPLY_BYTES: a UTF-16 unit takes at most 3 bytes of UTF-8, so these take at most 24 KB.
     const MAX_TEXT_CHARS = 64;
     const MAX_TEXTS_CHARS = 8192;
-    const { setTimeout, clearTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
+    const { setTimeout, clearTimeout, setInterval, clearInterval } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
 
     const module_on = () => {
       try {
@@ -657,6 +663,55 @@
     // ---- Grab: the source of `;gg` waits here between its pick and the target pass. Chrome never holds it, and only a pick of the source pass sets it.
     // The drag routes and the drop guess are the web grab's, which the grab feature's frame script lends on the frame scripts' shared global (browser_module/sources/grab_frame.js).
     const grab_routes = () => globalThis.desertfox_grab_routes?.get?.(this_tab);
+
+    // ---- Media wake: in the media mode, `f` holds the player's controls shown while it labels them, as the web page's hints do (src/content/hints/wake_player.ts).
+    // The media feature's frame script lends the main video and the player search on the shared global only while its mode runs (browser_module/sources/media_frame.js), so a wake never outlives the mode.
+    const media_routes = () => globalThis.desertfox_media_routes?.get?.(this_tab);
+    // 500 ms is under half of the 3 s a player waits to hide its bar. A player ignores a move to the point it saw last, so each tick moves the point by a pixel within WAKE_WIGGLE_PX.
+    const WAKE_INTERVAL_MS = 500;
+    const WAKE_WIGGLE_PX = 40;
+    const WAKE_STEPS = [["pointermove", 0], ["mousemove", 0]];
+    // { stop, player } of the one running wake. `player` is held weakly, as the video is.
+    let wake;
+    function stop_wake() {
+      wake?.stop();
+      wake = undefined;
+    }
+    // True when the wake runs: the mode is on and the page holds a video in view.
+    function start_wake(win) {
+      stop_wake();
+      const routes = media_routes();
+      const video = routes?.main_video(win);
+      if (!video) return false;
+      const player = routes.find_player(video).player;
+      const weak_video = new WeakRef(video);
+      let tick = 0;
+      const stop = () => clearInterval(timer);
+      const move = () => {
+        const target = weak_video.deref();
+        if (!media_routes() || !target?.isConnected || win.document.hidden) return stop_wake();
+        const box = target.getBoundingClientRect();
+        const at = { x: box.left + box.width / 2 + (tick++ % WAKE_WIGGLE_PX), y: box.top + box.height / 2 };
+        // A player that listens on an overlay gets the move there.
+        const top = win.document.elementFromPoint(at.x, at.y);
+        send_pointer_events(top && player.contains(top) ? top : target, win, at, WAKE_STEPS);
+      };
+      const timer = setInterval(move, WAKE_INTERVAL_MS);
+      wake = { stop, player: new WeakRef(player) };
+      move();
+      return true;
+    }
+    const inside = (player, element) => {
+      for (let up = element; up; up = up.parentElement ?? up.getRootNode?.().host) if (up === player) return true;
+      return false;
+    };
+    // The woken player's targets first, in document order, and how many they are. The extension gives them the shortest labels.
+    function player_first(found) {
+      const player = wake?.player.deref();
+      if (!player) return { found, first: 0 };
+      const led = found.filter((target) => inside(player, target.element));
+      return { found: [...led, ...found.filter((target) => !led.includes(target))], first: led.length };
+    }
     let grab_source = null;
     let grab_source_timer;
     // The source waits for the target pass as long as a session may sit idle, and goes with its page. A new source collect drops it too, in the collect handler.
@@ -688,6 +743,8 @@
     const GONE_EVENTS = ["mousedown", "scroll", "resize", "pagehide", "visibilitychange"];
 
     function end_session() {
+      // A wake of a start that opened no session stops here too.
+      stop_wake();
       const ended = session;
       if (!ended) return;
       session = null;
@@ -733,8 +790,8 @@
       return { targets, rows, texts };
     }
 
+    // The collect handler ended the old session before the wake started, so this does not end the session again: that would stop the new wake.
     function begin_session(req, inner, action, page, found, options) {
-      end_session();
       const ids = new WeakMap();
       const { targets, rows, texts } = read_of(found, { action, page, ids });
       session = { req, inner, action, page, ids, reads: new Map([[req, targets]]), filter: options.filter, rapid: options.rapid, url: content.location.href, timer: undefined, ...(options.filter === "drop" && { grab_source }) };
@@ -774,12 +831,15 @@
           if (!grab_source_holds(held_source, inner) || !grab_routes()) return reply({ error: "changed" });
           grab_source = held_source;
         } else if (GRAB_ACTIONS.includes(action) && !grab_routes()) return reply({ error: "not_here" });
-        const found = collect_targets(win, doc, typeof action === "string" ? action : "follow", page, options.filter);
+        // The controls need the time of the reads to show, so the wake starts first.
+        const woken = data.wake === true && start_wake(win);
+        const { found, first } = player_first(collect_targets(win, doc, typeof action === "string" ? action : "follow", page, options.filter));
         if (found.length === 0) {
+          stop_wake();
           release_grab_source();
           return reply({ error: "nothing" });
         }
-        reply({ dpr: win.devicePixelRatio, ...begin_session(req, inner, action, page, found, options) });
+        reply({ dpr: win.devicePixelRatio, ...begin_session(req, inner, action, page, found, options), ...(first > 0 && { first }), ...(woken && { woken: true }) });
         // The target session holds the source from here, so its end lets the element go.
         release_grab_source();
       } catch (_) {
@@ -801,9 +861,10 @@
         const refusal = page_refusal(win.document, owner.page);
         if (refusal) return reply({ error: refusal });
         restart_idle(owner);
-        const { targets, rows, texts } = read_of(collect_targets(win, win.document, owner.action, owner.page, owner.filter), owner);
+        const { found, first } = player_first(collect_targets(win, win.document, owner.action, owner.page, owner.filter));
+        const { targets, rows, texts } = read_of(found, owner);
         owner.reads = new Map([...owner.reads].filter(([read]) => read === (shows ?? owner.req))).set(req, targets);
-        reply({ dpr: win.devicePixelRatio, rows, texts });
+        reply({ dpr: win.devicePixelRatio, rows, texts, ...(first > 0 && { first }) });
       } catch (_) {
         reply({ error: "changed" });
       }

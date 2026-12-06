@@ -1479,7 +1479,10 @@
     function send_targets({ tag, picker_keys }, targets, read) {
       const of_read = read === undefined ? {} : { read };
       const parts = target_parts(targets);
-      parts.forEach((rows, part) => send("chrome_hints.targets", { session: tag, part, parts: parts.length, targets: JSON.stringify(rows), ...of_read }));
+      // The targets that lead the order, such as a woken media player's controls, come first in the map. The extension gives them the shortest labels.
+      const first = [...targets.values()].findIndex((target) => !target.lead);
+      const leading = first === -1 ? targets.size : first;
+      parts.forEach((rows, part) => send("chrome_hints.targets", { session: tag, part, parts: parts.length, targets: JSON.stringify(rows), ...of_read, ...(leading > 0 && { first: leading }) }));
       const found_texts = text_parts(targets);
       // A read with no texts says so, or the extension keeps the texts of the read before.
       const texts = read !== undefined && picker_keys && found_texts.length === 0 ? [[]] : found_texts;
@@ -1679,7 +1682,10 @@
           if (problem) return { problem, gone: true };
           return again.error === undefined ? { found: again.targets } : { problem: again.error, gone: again.unanswered !== true };
         };
-        return open_session(tag, win, targets, colors, { page: { action, browser, inner, remote: collected.remote, ...options }, ...(!GRAB_ACTIONS.includes(action) && { reread }), early_keys: asked.early_keys, keyed: true });
+        const opened = open_session(tag, win, targets, colors, { page: { action, browser, inner, remote: collected.remote, ...options }, ...(!GRAB_ACTIONS.includes(action) && { reread }), early_keys: asked.early_keys, keyed: true });
+        // A woken player mounts its controls a moment after the first read, so that start reads once more. A start that did not wake one reads no more than before.
+        if (opened.ok && collected.woken) void read_late(session);
+        return opened;
       } catch (error) {
         collected.remote.clear();
         throw error;

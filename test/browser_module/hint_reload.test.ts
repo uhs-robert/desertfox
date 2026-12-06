@@ -58,6 +58,17 @@ test("a collect of the window reads its buttons again: the ids stay, a new butto
   assert.notEqual(back![0], rows[0]![0]);
 });
 
+test("a session over Firefox's own buttons leads no row, so its targets and its reads carry no `first`", async () => {
+  const run = started((firefox) => chrome_window(firefox, "navigator:browser", (root) => root.append(nav_bar())), { state: RELOAD_STATE });
+  run.send("chrome_hints.collect", { session: 5, window_id: run.chrome.id, colors: "" });
+  await settle();
+  await label_all(run);
+  assert.equal(await ask(run), "sent");
+  const sent = run.pushes("chrome_hints.targets");
+  assert.ok(sent.length >= 2, "the start and the read each sent targets");
+  assert.ok(sent.every((args) => !("first" in args)));
+});
+
 function nav_bar() {
   const bar = new Node("toolbar", { id: "nav-bar", box: box(0, 0, 1200, 40) });
   bar.append(button("back-button", 10), button("other-button", 80));

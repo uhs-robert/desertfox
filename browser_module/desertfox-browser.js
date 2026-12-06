@@ -292,7 +292,7 @@
       page_call: { args: { tab_id: "int", document_id: "int", message: "text", addon: "optional_int", surface: "optional_int", surface_kind: "optional_int", surface_private: "optional_int", address: "optional_text" }, reply: true, max_bytes: 65536, max_age_ms: 10000 },
       page_gone: { args: { tab_id: "int", document_id: "int", surface: "optional_int" }, reply: false, max_bytes: 256, max_age_ms: 60000 },
       run: { args: { keys: "text", count: "int", repeat: "optional_int" }, reply: true, max_bytes: 512 },
-      "chrome_hints.targets": { args: { session: "int", part: "int", parts: "int", targets: "text", read: "optional_int" }, reply: false, max_bytes: 4096 },
+      "chrome_hints.targets": { args: { session: "int", part: "int", parts: "int", targets: "text", read: "optional_int", first: "optional_int" }, reply: false, max_bytes: 4096 },
       "chrome_hints.key": { args: { session: "int", seq: "int", key: "text", token: "optional_text", read: "optional_int" }, reply: false, max_bytes: 256 },
       "chrome_hints.texts": { args: { session: "int", part: "int", parts: "int", texts: "text", read: "optional_int" }, reply: false, max_bytes: 4096 },
       "chrome_hints.end": { args: { session: "int" }, reply: false, max_bytes: 256 },

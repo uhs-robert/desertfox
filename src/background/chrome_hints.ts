@@ -39,6 +39,8 @@ export type ChromeHintSession = {
   // Each part of the targets as it came, until the labels are made from all of them.
   parts?: number;
   targets: Record<string, TargetRow[]>;
+  // The module's count of leading rows of the start's read, as part 0 carried it, until the labels are made.
+  first?: number;
   labels?: LabelRow[];
   // Each part of the texts as it came, then all of them once every part is in. A session whose texts never came keeps to labels.
   text_parts?: number;
@@ -57,8 +59,8 @@ export type ChromeHintSession = {
   asked_read?: number;
   // `asked_read` of an earlier `r` too, so no two ask for the same number.
   last_asked?: number;
-  // The parts of a read that has not come whole yet.
-  incoming?: { read: number; parts: number; targets: Record<string, TargetRow[]> };
+  // The parts of a read that has not come whole yet. `first` is the module's count of leading rows for that read, as part 0 carried it.
+  incoming?: { read: number; parts: number; targets: Record<string, TargetRow[]>; first?: number };
   // What showed before the last read, until a key says the module shows that read. A key typed at the old labels, or after a lost draw, brings them back.
   before?: { read: number; labels: LabelRow[]; tokens: string[]; texts?: TextRow[]; texts_read?: number; shown_labels?: string[] };
   // Every label of the reads since the start or the last `r`, for `keep_labels`.
@@ -135,6 +137,12 @@ export function text_rows(text: string): TextRow[] | undefined {
 // Reading order: by row, then left to right. Boxes whose tops are within a few pixels share a row.
 const ROW_PX = 8;
 export const reading_order = (rows: readonly TargetRow[]): TargetRow[] => [...rows].sort((a, b) => Math.floor(a[2] / ROW_PX) - Math.floor(b[2] / ROW_PX) || a[1] - b[1]);
+
+// The leading rows keep the order the module sent them in, so they take the shortest labels. The rest follow in reading order. A `first` that is no whole number from 0 to the row count is ignored, as an older module sends none.
+export function ranked_order(rows: readonly TargetRow[], first: unknown): TargetRow[] {
+  const leading = is_whole(first) && first >= 0 && first <= rows.length ? first : 0;
+  return [...rows.slice(0, leading), ...reading_order(rows.slice(leading))];
+}
 
 // Label rows in parts that each fit a draw message. A part travels as text inside the message, so its size is that of the text as JSON, with each quote escaped.
 export function label_parts(rows: readonly LabelRow[]): LabelRow[][] {
@@ -336,18 +344,19 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
   }
 
   // A part of a read after the start's. A whole read draws at once, with labels for the targets that came. A read the session no longer waits for is dropped whole.
-  async function take_read(session: ChromeHintSession, read: unknown, rows: TargetRow[], part: number, parts: number): Promise<void> {
+  async function take_read(session: ChromeHintSession, read: unknown, rows: TargetRow[], part: number, parts: number, first: unknown): Promise<void> {
     if (!is_whole(read) || read <= (session.last_read ?? 0) || (session.incoming && session.incoming.read > read)) return;
     const incoming = session.incoming?.read === read ? session.incoming : { read, parts, targets: {} as Record<string, TargetRow[]> };
     if (incoming.parts !== parts) return;
     incoming.targets[String(part)] = rows;
+    if (part === 0 && is_whole(first)) incoming.first = first;
     session.incoming = incoming;
     const all = Array.from({ length: parts }, (_, index) => incoming.targets[String(index)]);
     if (all.some((each) => each === undefined)) return void (await write(session));
     delete session.incoming;
     session.last_read = read;
     const asked = session.asked_read === read;
-    const ordered = reading_order(all.flat() as TargetRow[]);
+    const ordered = ranked_order(all.flat() as TargetRow[], incoming.first);
     const wanted = asked || (session.asked_read === undefined && !session.tokens?.length);
     if (!wanted || ordered.length === 0) return void (await write(session));
     delete session.asked_read;
@@ -376,14 +385,16 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
         const session = await current(args.session);
         const rows = typeof args.targets === "string" ? target_rows(args.targets) : undefined;
         if (!session || !rows || !is_part_of(args.part, args.parts)) return;
-        if (session.labels && args.read !== undefined) return take_read(session, args.read, rows, args.part as number, args.parts as number);
+        if (session.labels && args.read !== undefined) return take_read(session, args.read, rows, args.part as number, args.parts as number, args.first);
         if (session.labels || args.read !== undefined) return;
         if (session.parts !== undefined && session.parts !== args.parts) return;
         session.parts = args.parts as number;
         session.targets[String(args.part)] = rows;
+        if (args.part === 0 && is_whole(args.first)) session.first = args.first;
         const all = Array.from({ length: session.parts }, (_, part) => session.targets[String(part)]);
         if (all.some((part) => part === undefined)) return void (await write(session));
-        const ordered = reading_order(all.flat() as TargetRow[]);
+        const ordered = ranked_order(all.flat() as TargetRow[], session.first);
+        delete session.first;
         const letters = await deps.letters();
         const labels = make_labels(ordered.length, letters);
         session.labels = ordered.map(([id], index) => [id, labels[index]!]);

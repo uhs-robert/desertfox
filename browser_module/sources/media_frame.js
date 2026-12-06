@@ -5,6 +5,7 @@
 
 import { choose_frames } from "../../src/background/media_actions.ts";
 import { apply_in_frame, media_in, scan_frame, visible_area } from "../../src/content/media/frame_media.ts";
+import { find_player } from "../../src/content/player_box.ts";
 
 const MESSAGE_PREFIX = "desertfox-browser-module:media-";
 const ENABLED_PREF = "desertfox.browser_module.enabled";
@@ -74,10 +75,31 @@ function pinned_element(win) {
   return element?.isConnected ? element : undefined;
 }
 
+// The pinned video while it shows, else the largest video in view, as `main_video` of src/content/hints/wake_player.ts picks on a web page, but from this frame script's own view of the top document.
+function main_video(win) {
+  const area = (element) => visible_area(element, win.innerWidth, win.innerHeight);
+  const pinned = pinned_element(win);
+  if (pinned?.localName === "video" && area(pinned) > 0) return pinned;
+  return media_in(win.document).filter((element) => element.localName === "video" && area(element) > 0).sort((a, b) => area(b) - area(a))[0];
+}
+
+// Lent to the content hints frame script (browser_module/desertfox-content-hints.js) on the frame scripts' shared global, by tab, as grab_frame.js lends its drag. Only privileged code reaches the global. The routes exist only while the media mode runs, so the hints wake of a player ends with the mode.
+const this_tab = typeof docShell === "undefined" ? undefined : docShell?.messageManager;
+const media_routes = Object.freeze({ main_video, find_player });
+function lend_routes() {
+  if (this_tab) (globalThis.desertfox_media_routes ??= new WeakMap()).set(this_tab, media_routes);
+}
+// A copy of this script that a later load of the tab replaced leaves the newer copy's routes alone.
+function withdraw_routes() {
+  const lent = globalThis.desertfox_media_routes;
+  if (this_tab && lent?.get(this_tab) === media_routes) lent.delete(this_tab);
+}
+
 function stop_watch() {
   const ended = watch;
   watch = undefined;
   if (!ended) return;
+  withdraw_routes();
   clearTimeout(ended.timer);
   ended.observer?.disconnect();
   for (const [type, listener] of ended.listeners) removeEventListener(type, listener, true);
@@ -95,6 +117,7 @@ function start_watch(win, inner, pin) {
   stop_watch();
   const started = { inner, pin: pin && new WeakRef(pin), timer: undefined, observer: undefined, listeners: [] };
   watch = started;
+  lend_routes();
   const check = () => {
     started.timer = undefined;
     if (watch === started && !holds_media(win)) end_watch("gone");
