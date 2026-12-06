@@ -410,12 +410,13 @@ export function create_completer(
     if (source === "anything") {
       const loaded = finder?.(text);
       if (!loaded) return { rows: [] };
-      // A failed load lists nothing for this text, and the next typed key tries again.
-      if (!loaded.ready) return loaded.failed ? { rows: [] } : { rows: shown?.source === source ? shown.rows : [], loading: true };
+      // The reads start before the chunk check, so the first `,,` waits for the slower of the chunk and the rank, not both.
       const engines = live?.read("engines");
       const tabs = live?.read_all_tabs?.();
       const read = tabs && ranked.read({ source, word, over_fetch: new Set(tabs.map((tab) => tab.url)).size });
-      if (!read?.ready || !engines || engines.loading) return { rows: shown?.source === source ? shown.rows : [], loading: true };
+      // A failed load lists nothing for this text, and the next typed key tries again.
+      if (!loaded.ready && loaded.failed) return { rows: [] };
+      if (!loaded.ready || !read?.ready || !engines || engines.loading) return { rows: shown?.source === source ? shown.rows : [], loading: true };
       const finder_tabs = tab_rows(tabs!, usage).map((row, index) => ({ row, url: tabs![index]!.url, id: tabs![index]!.id, last_used: read.reply.finder?.tab_used[tabs![index]!.id] ?? 0, current: tabs![index]!.active === true }));
       shown = { source, rows: loaded.api.anything_ranked({ word, usage, tabs: finder_tabs, reply: read.reply, engines: engines.items }) };
       return { rows: shown.rows };
