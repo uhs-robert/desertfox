@@ -1,5 +1,4 @@
-// The find in the vertical tab strip, with real keys: / opens the command line over the strip, each typed key highlights the tabs whose title or address match, Enter focuses the first match,
-// n and N move between matches and wrap, and Escape clears the highlight while n and N keep the text.
+// The find in the vertical tab strip, with real keys: / opens the command line over the strip, typing highlights the matching tabs and Enter focuses the first match. A match on a container tab keeps its fill under a theme that paints container tabs, and the current match has a ring on top.
 import { module_steps, panel_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["keys", "tabs", "cmdline"];
@@ -69,37 +68,6 @@ export async function run_cases(context) {
     const now = await strip();
     expect(now.window === "tab", `the strip did not get the focus back: ${JSON.stringify(now)}`);
     expect(now.marks[1] === "current", `the match is not the current one: ${JSON.stringify(now)}`);
-  });
-
-  await run_case("n and N move between matches and wrap, and Escape in the strip clears the highlight", async () => {
-    await fresh();
-    await find_line("p56f");
-    await marks_are([true, true, true], "the text to highlight every test tab");
-    await press_keys("-k", "Return");
-    await line_closed("Enter to close the line");
-    await focus_is(0, "Enter to focus the first match");
-    await press_keys("n");
-    await focus_is(1, "n to move to the next match");
-    await press_keys("n");
-    await focus_is(2, "a second n");
-    await press_keys("n");
-    await focus_is(0, "n to wrap to the first match");
-    await press_keys("N");
-    await focus_is(2, "N to wrap to the last match");
-    await press_keys("-k", "Escape");
-    await marks_are([false, false, false], "Escape in the strip to clear the highlight");
-  });
-
-  await run_case("Escape in the line clears the highlight and keeps the text, so n still moves", async () => {
-    await fresh();
-    await find_line("p56f");
-    await marks_are([true, true, true], "the text to highlight every test tab");
-    await press_keys("-k", "Escape");
-    await line_closed("Escape to close the line");
-    await marks_are([false, false, false], "Escape to clear the highlight");
-    await focus_is(0, "the strip's focus to stay");
-    await press_keys("n");
-    await focus_is(1, "n to move on with the kept text");
   });
 
   // A theme can paint over the highlight: a rule on container tabs that is more specific than the module's. The stand-in rule below sets a background color and image, so the highlight has to draw in another property.

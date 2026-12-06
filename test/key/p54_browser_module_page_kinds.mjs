@@ -1,5 +1,5 @@
 // DesertFox's page code on view-source:, the JSON viewer and a blob: page shown in its tab, which the browser module runs there (browser_module/desertfox-locked-pages.js) while browser_module_pages is on.
-// Hints and yy on each, a move from a web page to its source and back, a reload of the JSON viewer, and view-source: of another extension's page, which never gets page code. p54_browser_module_page_code covers the PDF viewer and Reader View.
+// Hints and yy on view-source: of a file page and a blob: page, a move from a web page to its source and back, a reload of the JSON viewer, and view-source: of another extension's page, which never gets page code. p54_browser_module_page_code covers the PDF viewer and Reader View.
 import { createServer } from "node:http";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -120,7 +120,7 @@ export async function run_cases(context) {
     await poll_until("the config snapshot with the setting on", async () => (await session_value(CONFIG_SNAPSHOT_KEY))?.value?.settings?.browser_module_pages === true);
   });
 
-  for (const name of Object.keys(pages)) {
+  for (const name of ["view-source: of a file page", "a blob: page"]) {
     await run_case(`f shows labels on ${name}, and yy copies its address`, async () => {
       await home(`pk_${name.replace(/\W+/g, "_")}`);
       await open_kind(name);

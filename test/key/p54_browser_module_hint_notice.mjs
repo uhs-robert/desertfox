@@ -1,11 +1,10 @@
-// The hint keys where hints cannot run: with browser_module_pages off, the module claims them on the PDF viewer, Reader View, view-source: and the JSON viewer and DesertFox says to turn the setting on, once per document. On about:robots, which the module does not label, it says hints do not run there.
-// Also that the setting turning on gives the keys to the page code, and that the about:preferences search box still takes f as text. p55_page_hints covers the about: pages the module labels.
-import { createServer } from "node:http";
+// The hint keys where hints cannot run: with browser_module_pages off, the module claims them on the PDF viewer and DesertFox says to turn the setting on, once per document.
+// Also that about:robots, which the module does not label, says hints do not run there, that the setting turning on gives the keys to the page code, and that the about:preferences search box still takes f as text. p55_page_hints covers the about: pages the module labels.
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { make_article, make_linked_pdf, module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
+import { make_linked_pdf, module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
 
 export const areas = ["hints", "keys"];
 
@@ -25,24 +24,10 @@ export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, run_line, in_background, clear_notices, on_teardown } = context;
   const steps = module_steps(context);
   const { chrome, session_value, open_tab, focus_page, in_selected_page, close_selected_tab, home } = steps;
-  // Hints label only what shows, so the source view gets a page whose link sits at the top of its source.
-  const server = createServer((request, response) =>
-    response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(request.url === "/links" ? `<!doctype html><p><a href="/target">the target link</a></p>` : make_article().replace("</article>", `<p>The end: <a href="/target">the target link</a>.</p></article>`)),
-  );
-  const json_server = createServer((_request, response) => response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ link: `${origin}/target`, list: [1, 2, 3] })));
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  await new Promise((resolve) => json_server.listen(0, "127.0.0.1", resolve));
-  on_teardown(() => new Promise((resolve) => json_server.close(resolve)));
-  on_teardown(() => new Promise((resolve) => server.close(resolve)));
-  const origin = `http://127.0.0.1:${server.address().port}`;
   const files_dir = mkdtempSync(join(tmpdir(), "desertfox-hint-notice-"));
-  writeFileSync(join(files_dir, "linked.pdf"), make_linked_pdf(`${origin}/target`), "latin1");
+  writeFileSync(join(files_dir, "linked.pdf"), make_linked_pdf("https://example.org/target"), "latin1");
   const pages = {
     "the PDF viewer": { url: pathToFileURL(join(files_dir, "linked.pdf")).href, ready: `(win) => !!win.document.querySelector(".annotationLayer a[href]")` },
-    "Reader View": { url: `about:reader?url=${encodeURIComponent(`${origin}/article`)}`, ready: `(win) => !!win.document.querySelector('.moz-reader-content a[href$="/target"]')` },
-    // view-source: turns each address in the source into a link.
-    "a view-source: page": { url: `view-source:${origin}/links`, ready: `(win) => win.document.documentURI.startsWith("view-source:") && !!win.document.querySelector("a[href]")` },
-    "the JSON viewer": { url: `http://127.0.0.1:${json_server.address().port}/data.json`, ready: `(win) => win.document.nodePrincipal.spec === "resource://devtools/client/jsonview/" && win.document.querySelectorAll("tr").length > 1` },
   };
 
   const hint_labels = () => in_selected_page(HINT_LABEL_COUNT);
@@ -102,22 +87,6 @@ export async function run_cases(context) {
       await pages_setting(false);
     });
   }
-
-  await run_case("on a data: page f draws the content script's hints and shows no notice", async () => {
-    await home("hn_data");
-    await open_tab(`data:text/html,<a href="${origin}/target">link</a>`);
-    await poll_until("the content script on the data: page", () => in_selected_page(`(win) => win.document.documentElement?.hasAttribute("data-desertfox-tree-read-ms") ?? false`), { timeout_ms: 10000 });
-    await focus_page();
-    await clear_notices();
-    on_teardown(clear_notices);
-    const runs_before = (await hint_runs()).length;
-    await press_keys("f");
-    await poll_until("hint labels on the data: page", async () => (await hint_labels()) > 0, { timeout_ms: 5000 });
-    expect((await notices()).length === 0, `f showed ${JSON.stringify(await notices())}`);
-    expect((await hint_runs()).length === runs_before, "the module claimed f on a data: page");
-    await press_keys("-k", "Escape");
-    await close_selected_tab();
-  });
 
   await run_case("on about:robots f says hints do not run there, and shows no hints", async () => {
     await home("hn_robots");

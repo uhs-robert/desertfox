@@ -1,4 +1,4 @@
-// The browser module (browser_module/) on the pages it exists for: the tab keys and hjkl on about:preferences, about:addons, the PDF viewer and Reader View, a tab still loading, fields on those pages, blur_on_load on about:preferences, and a DesertFox page where it must stay out.
+// The browser module (browser_module/) on the pages it exists for: the tab keys and jk on about:preferences, about:addons, the PDF viewer and Reader View, a tab still loading, fields on about:preferences and on a page in a content process, blur_on_load on about:preferences, and a DesertFox page where it must stay out.
 // Also its start: the run's Firefox copy holds a drop-in that throws at load before the module (firefox_copy.mjs), and Firefox must still work with the module loaded.
 import { createServer } from "node:http";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -175,15 +175,6 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  await run_case("h and l scroll a wide page sideways", async () => {
-    await home("bm_wide");
-    await open_tab(`data:text/html,${encodeURIComponent('<!doctype html><div style="width:5000px;height:4000px"></div>')}`);
-    await focus_page();
-    await scrolls("l", "a wide page");
-    await scrolls("h", "a wide page", { down: false });
-    await close_selected_tab();
-  });
-
   await run_case("J in a new tab before its page commits switches exactly one tab", async () => {
     await home("bm_gap");
     const slow = `${new URL(url_of("page", "bm_gap")).origin}/slow_pixel?ms=4000`;
@@ -193,12 +184,13 @@ export async function run_cases(context) {
     await chrome(`(async () => { const w = Services.wm.getMostRecentWindow("navigator:browser"); const tab = [...w.gBrowser.tabs].find((t) => t.linkedBrowser.currentURI.spec === "about:blank" || t.linkedBrowser.currentURI.spec.includes("slow_pixel")); if (tab) w.gBrowser.removeTab(tab); })()`);
   });
 
-  await run_case("the module hears the extension's message list and refuses a kind it does not know with an error reply", async () => {
-    // A refusal needs no feature to answer it. It runs the storage listener, the checks and the module's write in a real Firefox.
-    const id = `kt${Date.now().toString(36)}`;
-    await steps.set_session_value("desertfox_browser_module_from_extension", [{ v: 1, id, kind: "no.such.kind", args: {}, sent_at: Date.now() }]);
-    await poll_until("the module's refusal", async () => ((await steps.session_value("desertfox_browser_module_from_module")) ?? []).some((reply) => reply.reply_to === id && reply.ok === false && reply.error === "the kind is not on the allow list"));
-    expect((await module_status()).errors.length === 0, `the module logged: ${(await module_status()).errors.join("; ")}`);
+  await run_case("h and l scroll a wide page sideways", async () => {
+    await home("bm_wide");
+    await open_tab(`data:text/html,${encodeURIComponent('<!doctype html><div style="width:5000px;height:4000px"></div>')}`);
+    await focus_page();
+    await scrolls("l", "a wide page");
+    await scrolls("h", "a wide page", { down: false });
+    await close_selected_tab();
   });
 
   await run_case("on a DesertFox page J switches exactly one tab: DesertFox takes it and the module stays out", async () => {

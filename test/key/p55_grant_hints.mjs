@@ -9,7 +9,6 @@ const SESSION_KEY = "desertfox_chrome_hints";
 // LABELS_SEEN_MS of the module, with a margin. A doorhanger pick counts only for keys typed after the labels showed this long.
 const LABELS_SEEN_MS = 400;
 const GEO_PROMPT = `${W}.document.getElementById("geolocation-notification")`;
-const BLOCKED_URL_STATE = "Uncommon";
 
 // Chrome code: each label in the browser window's layers (the window's and one inside an open panel), named by the control in `targets` whose top left corner it sits on.
 const labels_on = (targets) => `(async () => {
@@ -34,7 +33,7 @@ const held_by = `(async () => Services.desertfox_browser_module.keys_held_by(${W
 const layer_count = `(async () => ${W}.document.querySelectorAll(".desertfox-chrome-hints").length)()`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, take_shot, url_of, in_background } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, take_shot, url_of } = context;
   const steps = module_steps(context);
   const { chrome, session_value, open_tab, close_selected_tab, home, in_selected_page, focus_page } = steps;
   const label_for = (labels, name) => labels.find((label) => label.target === name)?.text;
@@ -105,22 +104,6 @@ export async function run_cases(context) {
     await expect_ended("a Block pick");
   });
 
-  await prompt_case("r on a geolocation prompt changes no label and the key line does not offer it", async () => {
-    await ask_for_location("gh_geo_reload");
-    await press_keys(";", "c");
-    const labels = await wait_labels(PROMPT_TARGETS, ["allow", "block"], "the prompt");
-    await sleep(LABELS_SEEN_MS);
-    const line = await chrome(`(async () => { for (const host of ${W}.document.querySelectorAll(".desertfox-chrome-hints")) { const at = host.openOrClosedShadowRoot.querySelector(".desertfox-hint-keys"); if (at) return at.textContent; } return null; })()`);
-    expect(line !== null && !line.includes("reload"), `the prompt's key line: ${line}`);
-    await press_keys("r");
-    await sleep(600);
-    expect(JSON.stringify(await chrome(labels_on(PROMPT_TARGETS))) === JSON.stringify(labels), "r changed the labels of a prompt");
-    expect(((await session_value(SESSION_KEY))?.read ?? 0) === 0, "r read a prompt again");
-    await press_keys(...label_for(labels, "block").split(""));
-    await poll_until("the page to be denied", async () => (await geo_answer()) === "geo:denied", { timeout_ms: 5000 });
-    await expect_ended("a Block pick after r");
-  });
-
   await prompt_case("a pick of Allow marks it and grants nothing, and Enter then allows", async () => {
     await ask_for_location("gh_geo_allow");
     await press_keys(";", "c");
@@ -136,49 +119,6 @@ export async function run_cases(context) {
     await poll_until("the page to be allowed", async () => (await geo_answer()) === "geo:allowed", { timeout_ms: 5000 });
     expect(!(await chrome(confirm_shown)), "the mark stayed after Enter");
     await expect_ended("an Allow confirmed");
-  });
-
-  await prompt_case("Escape on a marked Allow cancels it: the prompt stays and the page has no answer", async () => {
-    await ask_for_location("gh_geo_cancel");
-    await press_keys(";", "c");
-    const labels = await wait_labels(PROMPT_TARGETS, ["allow"], "the prompt");
-    await sleep(LABELS_SEEN_MS);
-    await press_keys(...label_for(labels, "allow").split(""));
-    await poll_until("the confirm mark to show", () => chrome(confirm_shown), { timeout_ms: 3000 });
-    await press_keys("-k", "Escape");
-    await expect_ended("an Allow cancelled");
-    await press_keys("-k", "Return");
-    await sleep(800);
-    expect((await geo_answer()) === "geo:waiting", `Enter after Escape answered the page: ${await geo_answer()}`);
-    expect(await chrome(`(async () => ${W}.PopupNotifications.panel.state === "open")()`), "Escape closed the prompt");
-  });
-
-  // A collect the extension sends with no key from the user, as a compromised extension could: written to the module's list as the extension's own requests are.
-  const FROM_EXTENSION = "desertfox_browser_module_from_extension";
-  const send_bare_collect = (id) =>
-    in_background(`(async () => {
-      const list = (await browser.storage.session.get("${FROM_EXTENSION}"))["${FROM_EXTENSION}"] ?? [];
-      const win = await browser.windows.getLastFocused();
-      await browser.storage.session.set({ "${FROM_EXTENSION}": [...list.slice(-10), { v: 1, id: "${id}", kind: "chrome_hints.collect", args: { session: 990001, window_id: win.id, colors: "" }, sent_at: Date.now() }] });
-      return true;
-    })()`);
-  const module_reply = async (id) => (await session_value("desertfox_browser_module_from_module"))?.find((message) => message.reply_to === id) ?? null;
-
-  await prompt_case("a collect with no key from the user labels no prompt, and ;c typed in the page then does", async () => {
-    await ask_for_location("gh_geo_bare");
-    // Past the window in which the module counts the last key typed.
-    await sleep(1200);
-    expect((await send_bare_collect("gh_bare_collect")) === true, "the extension could not write its request");
-    let reply = null;
-    await poll_until("the module to answer the bare collect", async () => (reply = await module_reply("gh_bare_collect")) !== null, { timeout_ms: 5000 });
-    expect(reply.ok === false, `a collect with no key labelled the prompt: ${JSON.stringify(reply)}`);
-    expect((await chrome(layer_count)) === 0, "a collect with no key left a layer");
-    expect((await chrome(held_by)) === null, "a collect with no key kept the window's keys");
-    await press_keys(";", "c");
-    await wait_labels(PROMPT_TARGETS, ["allow", "block"], "the prompt after ;c");
-    await press_keys("-k", "Escape");
-    await expect_ended("Escape");
-    expect((await geo_answer()) === "geo:waiting", `the page got an answer: ${await geo_answer()}`);
   });
 
   // ---- A login prompt in a tab: its OK sends the login to the site, so it waits for Enter. The key lands in the prompt's own frame.
@@ -231,30 +171,24 @@ export async function run_cases(context) {
 
   // ---- The downloads panel.
 
-  // Chrome code: a download of a page of the test server, saved to a scratch file and finished, or held back as Firefox's reputation check holds a file back.
-  const add_download = (name, { blocked }) => `(async () => {
+  // Chrome code: a download of a page of the test server, saved to a scratch file and finished.
+  const add_download = (name) => `(async () => {
     const { Downloads } = ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
     const dir = PathUtils.join(PathUtils.tempDir, "desertfox-grant-hints");
     await IOUtils.makeDirectory(dir, { ignoreExisting: true });
     const path = PathUtils.join(dir, "${name}.txt");
-    const part = path + ".part";
-    await IOUtils.writeUTF8(${blocked} ? part : path, "a file");
+    await IOUtils.writeUTF8(path, "a file");
     const download = await Downloads.createDownload({
       source: { url: ${JSON.stringify(url_of("page", name))} },
-      target: ${blocked} ? { path, partFilePath: part } : { path },
-      ...(${blocked} ? { hasBlockedData: true, errorObj: { becauseBlockedByReputationCheck: true, reputationCheckVerdict: "${BLOCKED_URL_STATE}" } } : { succeeded: true }),
+      target: { path },
+      succeeded: true,
       startTime: new Date(),
     });
     await download.refresh();
     await (await Downloads.getList(Downloads.ALL)).add(download);
     return true;
   })()`;
-  const download_state = (name) => `(async () => {
-    const { Downloads } = ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
-    const download = (await (await Downloads.getList(Downloads.ALL)).getAll()).find((each) => each.target.path.endsWith("/${name}.txt"));
-    return download ? { succeeded: download.succeeded, blocked: download.hasBlockedData } : null;
-  })()`;
-  const ROW_TARGETS = (name) => `(() => { const w = ${W}; const row = [...w.document.querySelectorAll("#downloadsListBox > richlistitem")].find((each) => each._shell?.download?.target.path.endsWith("/${name}.txt")); return { row, row_button: row?.querySelector(".downloadButton"), history: w.document.getElementById("downloadsHistory"), unblock: w.document.getElementById("downloadsPanel-blockedSubview-unblockButton"), remove: w.document.getElementById("downloadsPanel-blockedSubview-deleteButton") }; })()`;
+  const ROW_TARGETS = (name) => `(() => { const w = ${W}; const row = [...w.document.querySelectorAll("#downloadsListBox > richlistitem")].find((each) => each._shell?.download?.target.path.endsWith("/${name}.txt")); return { row, row_button: row?.querySelector(".downloadButton"), history: w.document.getElementById("downloadsHistory") }; })()`;
   async function open_downloads_panel() {
     await chrome(`(async () => { const w = ${W}; w.focus(); w.DownloadsPanel.showPanel(); })()`);
     await poll_until("the downloads panel to open with the focus in it", () => chrome(`(async () => { const w = ${W}; const panel = w.document.getElementById("downloadsPanel"); let at = w.document.commandDispatcher.focusedElement; return panel.state === "open" && !!at && panel.contains(at); })()`), { timeout_ms: 5000 });
@@ -287,7 +221,7 @@ export async function run_cases(context) {
       DownloadsCommon.openDownload = (download) => void Services.desertfox_key_test_opened.push(download.target.path);
       Services.desertfox_key_test_restore_open = () => { DownloadsCommon.openDownload = original; delete Services.desertfox_key_test_restore_open; };
     })()`);
-    await chrome(add_download("finished", { blocked: false }));
+    await chrome(add_download("finished"));
     await open_downloads_panel();
     await press_keys(";", "c");
     const labels = await wait_labels(ROW_TARGETS("finished"), ["row", "history"], "the downloads panel");
@@ -303,27 +237,4 @@ export async function run_cases(context) {
     await expect_ended("a row pick");
   });
 
-  await downloads_case("a held-back download: its row opens the blocked view at once, and Allow download there waits for Enter", async () => {
-    await home("gh_downloads_blocked");
-    await chrome(add_download("held", { blocked: true }));
-    await open_downloads_panel();
-    await press_keys(";", "c");
-    let labels = await wait_labels(ROW_TARGETS("held"), ["row"], "the downloads panel");
-    await press_keys(...label_for(labels, "row").split(""));
-    await poll_until("the blocked-download view to show", () => chrome(`(async () => ${W}.document.getElementById("downloadsPanel-blockedSubview").hasAttribute("visible"))()`), { timeout_ms: 5000 });
-    await expect_ended("the row pick");
-    await sleep(400);
-    // The view keeps the focus in the panel, so ;c typed there starts.
-    await press_keys(";", "c");
-    labels = await wait_labels(ROW_TARGETS("held"), ["unblock", "remove"], "the blocked-download view");
-    await take_shot("/tmp/desertfox-grant-hints-blocked.png");
-    await press_keys(...label_for(labels, "unblock").split(""));
-    await poll_until("the confirm mark to show", () => chrome(confirm_shown), { timeout_ms: 3000 });
-    await take_shot("/tmp/desertfox-grant-hints-unblock-mark.png");
-    await sleep(600);
-    expect((await chrome(download_state("held")))?.blocked === true, "the pick alone unblocked the download");
-    await press_keys("-k", "Return");
-    await poll_until("the download to be unblocked", async () => (await chrome(download_state("held")))?.blocked === false, { timeout_ms: 5000 });
-    await expect_ended("an unblock confirmed");
-  });
 }

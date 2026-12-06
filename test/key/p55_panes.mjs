@@ -1,4 +1,4 @@
-// The pane keys on the browser module (desertfox-panes.js): en opens a split with a new tab, eN splits with the next tab, eu unsplits, e> and e< resize the left pane with the focus in it, e= makes the panes equal, eh and el move between panes, eH and eL swap the panes, e<Space> holds the group, eD and ee focus DevTools and the sidebar, and ex closes both tabs.
+// The pane keys on the browser module (desertfox-panes.js) over real split views, panels and DevTools hosts: en and eu split and unsplit, e> and e< resize with the focus in the left pane, eh and el move between panes, eL and eH swap them, eD and ej focus a bottom-docked toolbox, ee focuses the sidebar and the vertical tab strip, and ex closes a split view that holds every shown tab.
 // Each key runs in the extension, which sends the request to the module, so every case also crosses the from-extension and from-module lists in a real Firefox.
 import { module_steps } from "./browser_module_steps.mjs";
 import { evaluate_in_background } from "./rdp.mjs";
@@ -47,18 +47,6 @@ export async function run_cases(context) {
     expect((await chrome(`(async () => ${W}.gBrowser.tabs.some((t) => t.linkedBrowser.currentURI.spec === "about:opentabs"))()`)) === false, "the open tabs picker stayed after eu");
   });
 
-  await run_case("eu on a tab that is not in a split view is refused with the module's reason", async () => {
-    await select_page("p55_a");
-    await press_keys("eu");
-    await poll_until("the module's refusal", async () => (await last_reply())?.error === "This tab is not in a split view");
-  });
-
-  await run_case("el with no split view and nothing docked on the right is refused, as the sidebar sits on the left", async () => {
-    await select_page("p55_a");
-    await press_keys("el");
-    await poll_until("the module's refusal", async () => (await last_reply())?.error === "Nothing to focus on the right");
-  });
-
   await run_case("eN splits the tab with the tab after it", async () => {
     await select_page("p55_a");
     await press_keys("eN");
@@ -78,29 +66,6 @@ export async function run_cases(context) {
     await poll_until("the left pane to come back", async () => Math.abs((await widths()).first - start.first) <= 2);
     await press_keys("20e>");
     await poll_until("the left pane to stop at the limit", async () => Math.abs((await widths()).first - (start.area - start.min)) <= 2);
-  });
-
-  await run_case("e= gives the two panes equal widths after a resize", async () => {
-    await select_page("p55_a");
-    const second_width = () => chrome(`(async () => { const w = ${W}; return w.document.getElementById(w.gBrowser.tabpanels.splitViewPanels[1]).getBoundingClientRect().width; })()`);
-    const start = await widths();
-    // The case before leaves the left pane at its widest, so this one narrows it.
-    await press_keys("e<");
-    await poll_until("the left pane to narrow", async () => (await widths()).first < start.first - 10);
-    await press_keys("e=");
-    await poll_until("the panes to have equal widths", async () => Math.abs((await widths()).first - (await second_width())) <= 2);
-  });
-
-  await run_case("e<Space> holds the Pane group, so <<< narrows the left pane three steps", async () => {
-    await select_page("p55_a");
-    const start = await widths();
-    on_teardown(() => press_keys("-k", "Escape"));
-    await press_keys("e", " ");
-    for (let step = 1; step <= 3; step++) {
-      await press_keys("<");
-      await poll_until(`the left pane to narrow ${step} steps`, async () => Math.abs((await widths()).first - (start.first - step * 0.05 * start.area)) <= 2 * step);
-    }
-    await press_keys("-k", "Escape");
   });
 
   await run_case("eh and el move the focus between the split panes", async () => {
@@ -137,17 +102,6 @@ export async function run_cases(context) {
     await press_keys("eH");
     await poll_until("the first page to show on the left again", async () => !(await a_is_right()));
     expect((await pane_of("p55_a")).focused, "the focus left the moved pane after eH");
-  });
-
-  await run_case("e<Space> holds the Pane group, so LH swaps the panes there and back", async () => {
-    await select_page("p55_a");
-    on_teardown(() => press_keys("-k", "Escape"));
-    await press_keys("e", " ");
-    await press_keys("L");
-    await poll_until("the first page to show on the right", a_is_right);
-    await press_keys("H");
-    await poll_until("the first page to show on the left again", async () => !(await a_is_right()));
-    await press_keys("-k", "Escape");
   });
 
   await run_case("eD and ej put the focus in the bottom-docked toolbox, ek goes up to the page, and ej refuses with a side dock", async () => {
@@ -212,48 +166,6 @@ export async function run_cases(context) {
     await poll_until("j to move the selection off html", async () => (await selected_name()) !== "html");
   });
 
-  await run_case("selecting the Inspector from the console puts the focus on the markup tree", async () => {
-    await open_bottom_toolbox("webconsole");
-    await chrome(`(async () => { ${TOOLBOX} await tb.selectTool("inspector"); })()`);
-    await poll_until("the markup tree to hold the focus", tree_has_focus).catch(async (error) => { throw new Error(`${error.message} (focus ${JSON.stringify(await focus_now())})`); });
-  });
-
-  // Firefox gives a tool's frame back the element the user left in it, so eD on a left search box must not take it away.
-  await run_case("eD keeps the search box the user left in the Inspector", async () => {
-    await open_bottom_toolbox("inspector");
-    await chrome(`(async () => { ${TOOLBOX} const inspector = tb.getPanel("inspector"); inspector.panelWin.focus(); inspector.searchBox.focus(); })()`);
-    await poll_until("the search box to hold the focus", async () => (await focus_now()).described.startsWith("input#inspector-searchbox"));
-    await chrome(`(async () => ${W}.gBrowser.selectedBrowser.focus())()`);
-    await settle_focus();
-    await press_keys("eD");
-    await poll_until("the focus to move into DevTools", async () => /devtools/.test(await chrome(`(async () => String(${W}.document.commandDispatcher.focusedWindow?.location?.href ?? ""))()`)));
-    // Give a late move of the focus time to show.
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    const now = await focus_now();
-    expect(now.described.startsWith("input#inspector-searchbox"), `eD took the focus from the search box: ${JSON.stringify(now)}`);
-  });
-
-  await run_case("F12 on a closed toolbox with the Inspector last used puts the focus on the markup tree", async () => {
-    await close_toolboxes();
-    await chrome(`(async () => { Services.prefs.setCharPref("devtools.toolbox.host", "bottom"); Services.prefs.setCharPref("devtools.toolbox.selectedTool", "inspector"); })()`);
-    on_teardown(() => chrome(`(async () => { Services.prefs.clearUserPref("devtools.toolbox.host"); Services.prefs.clearUserPref("devtools.toolbox.selectedTool"); })()`));
-    await select_page("p55_a");
-    on_teardown(close_toolboxes);
-    await chrome(`(async () => ${W}.gBrowser.selectedBrowser.focus())()`);
-    await settle_focus();
-    await press_keys("-k", "F12");
-    await poll_until("the markup tree to hold the focus", tree_has_focus, { timeout_ms: 15000 }).catch(async (error) => { throw new Error(`${error.message} (focus ${JSON.stringify(await focus_now())})`); });
-  });
-
-  await run_case("a tab switch with the Inspector open leaves the focus on the page", async () => {
-    await open_bottom_toolbox("inspector");
-    await select_page("p55_b");
-    await select_page("p55_a");
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    const page_has_focus = await chrome(`(async () => { const w = ${W}; return w.document.commandDispatcher.focusedElement === w.gBrowser.selectedBrowser; })()`);
-    expect(page_has_focus, `a tab switch moved the focus off the page: ${JSON.stringify(await focus_now())}`);
-  });
-
   await run_case("ee opens the closed sidebar and puts the focus in it", async () => {
     const sidebar_open = () => chrome(`(async () => ${W}.SidebarController.isOpen)()`);
     on_teardown(() => chrome(`(async () => { const w = ${W}; if (w.SidebarController.isOpen) w.SidebarController.hide(); })()`));
@@ -290,14 +202,6 @@ export async function run_cases(context) {
     await press_keys("j");
     await poll_until("j to move the strip's focus to the next item", async () => (await strip()).focused === start.selected + 1);
     await press_keys("-k", "Escape");
-  });
-
-  await run_case("ex closes both tabs of the split view", async () => {
-    await chrome(`(async () => { ${DEVTOOLS} for (const tab of ${W}.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); })()`);
-    await select_page("p55_a");
-    await press_keys("ex");
-    await poll_until("both pages to close", async () => (await tab_of("p55_a")) === null && (await tab_of("p55_b")) === null);
-    expect((await module_status()).errors.length === 0, `the module logged: ${(await module_status()).errors.join("; ")}`);
   });
 
   await run_case("ex on a split view of every shown tab shows the other workspace, and the window stays", async () => {

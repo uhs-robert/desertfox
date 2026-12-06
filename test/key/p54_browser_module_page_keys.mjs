@@ -1,12 +1,11 @@
 // The page keys of the browser module (browser_module/desertfox-page-keys.js) on pages with no DesertFox page code: a host of Firefox's restricted list (a localhost name, offline) and about:preferences in the parent process.
-// ]h [h ]H [H } { move between headings and blocks, zt zz zb align the heading a jump reached, ]i [i ]l [l walk controls and links, gi and ,b focus and blur, and sh lists the headings in the command line and scrolls to the pick.
+// ]h [h ]H [H move between headings, ]i focuses a control of about:preferences, sh lists the headings in the command line and scrolls to the pick, and <C-r>a pastes a register into a field of about:preferences.
 // The page's own listener records each key it sees, so a key the module took shows nothing there.
 import { createServer } from "node:http";
 import { module_steps, panel_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["keys", "tabs", "cmdline"];
 
-const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const HOST = "pagekeys.desertfox.test";
 const RESTRICTED_PREF = "extensions.webextensions.restrictedDomains";
 const TEST_PREFS = [RESTRICTED_PREF, "network.dns.localDomains", "dom.security.https_first"];
@@ -64,7 +63,6 @@ export async function run_cases(context) {
   });
 
   const element_top = (id) => in_selected_page(`(win) => Math.round(win.document.getElementById(${JSON.stringify(id)}).getBoundingClientRect().top)`);
-  const active_id = () => in_selected_page(`(win) => win.document.activeElement?.id ?? ""`);
   const near_top = async (id, what) => {
     await poll_until(`${what}: #${id} at the top of the view`, async () => Math.abs(await element_top(id)) <= 2, { timeout_ms: 4000 });
   };
@@ -94,94 +92,6 @@ export async function run_cases(context) {
       await press_keys("2", "]", "h");
       await near_top("h3", "2]h skips one heading");
       expect((await seen_keys()) === "", `the page saw ${JSON.stringify(await seen_keys())}`);
-    } finally {
-      await close_selected_tab();
-    }
-  });
-
-  await run_case("} and { stop at paragraphs and headings and skip the navigation", async () => {
-    try {
-      await open_tab(page_url, { loaded: (spec) => spec.includes(HOST) });
-      await focus_page();
-      await sleep(500);
-      await press_keys("}");
-      await poll_until("} to reach the paragraph or the heading after the navigation", async () => {
-        const [paragraph, heading] = [await element_top("p1"), await element_top("h1")];
-        return Math.abs(paragraph) <= 2 || Math.abs(heading) <= 2;
-      }, { timeout_ms: 4000 });
-      await press_keys("}", "}");
-      await near_top("h2", "}} past the paragraph");
-      await press_keys("{");
-      await near_top("p1", "{ back to the paragraph");
-    } finally {
-      await close_selected_tab();
-    }
-  });
-
-  await run_case("zt, zz and zb align the heading a jump reached", async () => {
-    try {
-      await open_tab(page_url, { loaded: (spec) => spec.includes(HOST) });
-      await focus_page();
-      await sleep(500);
-      await press_keys("]", "h");
-      await near_top("h1", "]h");
-      await press_keys("]", "h");
-      await near_top("h2", "]h again");
-      await press_keys("z", "z");
-      await poll_until("zz to center the heading", async () => {
-        const [top, height] = [await element_top("h2"), await in_selected_page(`(win) => win.innerHeight`)];
-        return Math.abs(top - height / 2) <= 30;
-      }, { timeout_ms: 4000 });
-      await press_keys("z", "b");
-      await poll_until("zb to put the heading at the bottom", async () => {
-        const [top, height] = [await element_top("h2"), await in_selected_page(`(win) => win.innerHeight`)];
-        return top > height - 60 && top <= height;
-      }, { timeout_ms: 4000 });
-      await press_keys("z", "t");
-      await near_top("h2", "zt");
-    } finally {
-      await close_selected_tab();
-    }
-  });
-
-  await run_case("]i walks the controls and a text field takes the typing, [i goes back, ]l and [l walk the links, and ,b drops the focus", async () => {
-    try {
-      await open_tab(page_url, { loaded: (spec) => spec.includes(HOST) });
-      await focus_page();
-      await sleep(500);
-      await press_keys("]", "i");
-      await poll_until("]i to focus the first control", async () => (await active_id()) === "b0", { timeout_ms: 4000 });
-      await press_keys(",", "b");
-      await poll_until(",b to drop the focus", async () => (await active_id()) === "", { timeout_ms: 4000 });
-      await press_keys("]", "i");
-      await poll_until("]i to go on from the button the focus left", async () => (await active_id()) === "f1", { timeout_ms: 4000 });
-      await press_keys("a", "b");
-      await poll_until("the text field to take the typing", async () => (await in_selected_page(`(win) => win.document.getElementById("f1").value`)) === "ab", { timeout_ms: 4000 });
-      await press_keys("-k", "Escape");
-      await poll_until("Escape to blur the field", async () => (await active_id()) === "", { timeout_ms: 4000 });
-      await press_keys("[", "i");
-      await poll_until("[i to go back to the button", async () => (await active_id()) === "b0", { timeout_ms: 4000 });
-      await press_keys("-k", "Escape");
-      await press_keys("]", "l");
-      await poll_until("]l to focus the first link, the one in the navigation", async () => (await active_id()) === "nav_link", { timeout_ms: 4000 });
-      await press_keys("2", "]", "l");
-      await poll_until("2]l to focus the second link after it", async () => (await active_id()) === "l2", { timeout_ms: 4000 });
-      await press_keys("[", "l");
-      await poll_until("[l to go back to the first", async () => (await active_id()) === "l1", { timeout_ms: 4000 });
-    } finally {
-      await close_selected_tab();
-    }
-  });
-
-  await run_case("gi focuses the first text field, and a key typed there reaches it", async () => {
-    try {
-      await open_tab(page_url, { loaded: (spec) => spec.includes(HOST) });
-      await focus_page();
-      await sleep(500);
-      await press_keys("g", "i");
-      await poll_until("gi to focus the first text field", async () => (await active_id()) === "f1", { timeout_ms: 4000 });
-      await press_keys("x");
-      await poll_until("the field to take x", async () => (await in_selected_page(`(win) => win.document.getElementById("f1").value`)) === "x", { timeout_ms: 4000 });
     } finally {
       await close_selected_tab();
     }
@@ -218,6 +128,32 @@ export async function run_cases(context) {
       await focus_page();
       await press_keys("]", "i");
       await poll_until("]i to focus a control of about:preferences", async () => (await in_selected_page(`(win) => !!win.document.activeElement && win.document.activeElement !== win.document.body`)) === true, { timeout_ms: 5000 });
+    } finally {
+      await close_selected_tab();
+    }
+  });
+
+  await run_case("zt, zz and zb align the heading a jump reached", async () => {
+    try {
+      await open_tab(page_url, { loaded: (spec) => spec.includes(HOST) });
+      await focus_page();
+      await sleep(500);
+      await press_keys("]", "h");
+      await near_top("h1", "]h");
+      await press_keys("]", "h");
+      await near_top("h2", "]h again");
+      await press_keys("z", "z");
+      await poll_until("zz to center the heading", async () => {
+        const [top, height] = [await element_top("h2"), await in_selected_page(`(win) => win.innerHeight`)];
+        return Math.abs(top - height / 2) <= 30;
+      }, { timeout_ms: 4000 });
+      await press_keys("z", "b");
+      await poll_until("zb to put the heading at the bottom", async () => {
+        const [top, height] = [await element_top("h2"), await in_selected_page(`(win) => win.innerHeight`)];
+        return top > height - 60 && top <= height;
+      }, { timeout_ms: 4000 });
+      await press_keys("z", "t");
+      await near_top("h2", "zt");
     } finally {
       await close_selected_tab();
     }

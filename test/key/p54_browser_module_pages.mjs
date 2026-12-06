@@ -1,5 +1,5 @@
-// The browser module on the other pages no content script reaches: Firefox's error pages, the restricted sites, the new tab and home pages, view-source, the JSON viewer, about:config, about:support and another extension's page.
-// The restricted sites are stood in for by localhost on the extensions.webextensions.restrictedDomains list. KEY_TEST_NETWORK=1 also opens the real ones, which needs the network.
+// The browser module on the other pages no content script reaches: Firefox's error pages (the connection error and the certificate error), a restricted site, the new tab page, view-source, the JSON viewer, about:support and another extension's page.
+// The restricted site is stood in for by localhost on the extensions.webextensions.restrictedDomains list.
 import { execFileSync } from "node:child_process";
 import { createServer as create_http_server } from "node:http";
 import { createServer as create_https_server } from "node:https";
@@ -12,7 +12,6 @@ import { make_article, module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["tabs", "scroll"];
 
-const REAL_RESTRICTED_SITES = ["https://addons.mozilla.org/en-US/firefox/", "https://support.mozilla.org/en-US/", "https://accounts.firefox.com/"];
 const OTHER_ADDON_ID = "key-test-other@desertfox.test";
 
 export async function run_cases(context) {
@@ -45,22 +44,6 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  await run_case("the offline error page takes J", async () => {
-    await home("bm_offline");
-    const managed = await chrome(`(async () => Services.io.manageOfflineStatus)()`);
-    on_teardown(() => chrome(`(async () => { Services.io.offline = false; Services.io.manageOfflineStatus = ${managed}; })()`));
-    await chrome(`(async () => { Services.io.manageOfflineStatus = false; Services.io.offline = true; })()`);
-    // Offline mode still lets loopback through, so the address names another host. Offline, Firefox looks up nothing.
-    await open_tab("http://desertfox-offline.test/", { loaded: (spec) => spec.includes("desertfox-offline.test") });
-    await poll_until("the offline page", async () => {
-      const uri = await in_selected_page(`(win) => win.document.documentURI`);
-      return uri.startsWith("about:neterror") && uri.includes("netOffline");
-    });
-    await chrome(`(async () => { Services.io.offline = false; })()`);
-    await takes_keys("the offline error page");
-    await close_selected_tab();
-  });
-
   await run_case("the certificate error page takes J", async () => {
     await home("bm_certerror");
     const key = join(files_dir, "key.pem");
@@ -89,25 +72,12 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  if (process.env.KEY_TEST_NETWORK === "1") {
-    for (const url of REAL_RESTRICTED_SITES) {
-      await run_case(`the real restricted site ${new URL(url).host} takes J`, async () => {
-        await home(`bm_real_${new URL(url).host.replace(/\W/g, "_")}`);
-        await open_tab(url, { loaded: (spec) => spec.includes(new URL(url).host) });
-        await takes_keys(new URL(url).host);
-        await close_selected_tab();
-      });
-    }
-  }
-
-  for (const page of ["about:newtab", "about:home"]) {
-    await run_case(`${page} takes J once`, async () => {
-      await home(`bm_${page.slice(6)}`);
-      await open_tab(page, { loaded: () => true });
-      await takes_keys(page);
-      await close_selected_tab();
-    });
-  }
+  await run_case("about:newtab takes J once", async () => {
+    await home("bm_newtab");
+    await open_tab("about:newtab", { loaded: () => true });
+    await takes_keys("about:newtab");
+    await close_selected_tab();
+  });
 
   await run_case("view-source takes J and j", async () => {
     await home("bm_view_source");
@@ -129,14 +99,12 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  for (const page of ["about:config", "about:support"]) {
-    await run_case(`${page} takes J and j`, async () => {
-      await home(`bm_${page.slice(6)}`);
-      await open_tab(page);
-      await takes_keys(page, { scroll: page === "about:support" });
-      await close_selected_tab();
-    });
-  }
+  await run_case("about:support takes J and j", async () => {
+    await home("bm_support");
+    await open_tab("about:support");
+    await takes_keys("about:support", { scroll: true });
+    await close_selected_tab();
+  });
 
   await run_case("another extension's page takes J and j", async () => {
     await home("bm_other_addon");

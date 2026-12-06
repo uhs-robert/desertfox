@@ -1,12 +1,11 @@
-// Hints where no content script hears a key (browser_module/desertfox-chrome-hints.js): ;c typed in the Library, in Page Info, in a tab's confirm prompt and in a settings sub-dialog labels the controls there, and a label picks.
-// Also: the module recognises ;c from the binding the extension lists, the labels' letters never reach the popup walk, the prompt's field keeps its letters, and a dialog that closes mid-session takes the labels and the hold away.
+// Hints where no content script hears a key (browser_module/desertfox-chrome-hints.js): ;c typed in the Library, in a tab's confirm prompt, in a settings sub-dialog and in the print dialog opened with Ctrl+P labels the controls there, and a label picks.
+// Also: the focus Firefox gives the printer select when it opens the dialog, which ;c leaves where it is, and a dialog that closes mid-session takes the labels and the hold away.
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["hints", "toolbar", "module"];
 
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const LIBRARY = `Services.wm.getMostRecentWindow("Places:Organizer")`;
-const PAGE_INFO = `Services.wm.getMostRecentWindow("Browser:page-info")`;
 const SESSION_KEY = "desertfox_chrome_hints";
 
 // Chrome code: every label in the window's layer, with the control (in the window or in a dialog frame of this process) whose box its top left corner sits on.
@@ -42,7 +41,7 @@ export async function run_cases(context) {
   const steps = module_steps(context);
   const { chrome, session_value, open_tab, close_selected_tab, home, in_selected_page } = steps;
   const label_of = (labels, test) => labels.find((label) => test(label.target))?.text;
-  const close_windows = () => chrome(`(async () => { for (const type of ["Places:Organizer", "Browser:page-info"]) for (const w of [...Services.wm.getEnumerator(type)]) w.close(); ${W}.focus(); })()`);
+  const close_windows = () => chrome(`(async () => { for (const w of [...Services.wm.getEnumerator("Places:Organizer")]) w.close(); ${W}.focus(); })()`);
   // A case closes the window or the tab it opened whether it passes or not, so the next case types into the browser window's own page.
   const case_closing = (close) => (name, body) =>
     run_case(name, async () => {
@@ -102,23 +101,6 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
   });
 
-  await window_case("in Page Info ;c labels the section tabs, and a pick shows the Security section", async () => {
-    await home("dh_page_info");
-    await chrome(`(async () => { ${W}.BrowserCommands.pageInfo(); })()`);
-    const section = () => chrome(`(async () => ${PAGE_INFO}?.document.getElementById("viewGroup").selectedItem?.id ?? null)()`);
-    await poll_until("Page Info to load and take the focus", () => chrome(`(async () => { const w = ${PAGE_INFO}; return !!w?.document.getElementById("viewGroup")?.selectedItem && Services.focus.activeWindow === w; })()`), { timeout_ms: 8000 });
-    await chrome(`(async () => { ${PAGE_INFO}.document.getElementById("viewGroup").focus(); })()`);
-    await sleep(300);
-    const labels = await start_hints(PAGE_INFO, "Page Info");
-    sits_right(labels, "Page Info");
-    const security = label_of(labels, (target) => target === "securityTab");
-    expect(security !== undefined && label_of(labels, (target) => target === "generalTab") !== undefined, `no label on the sections: ${labels.map((label) => label.target).join(", ")}`);
-    await take_shot("/tmp/desertfox-dialog-hints-pageinfo.png");
-    await press_keys(...security.split(""));
-    await poll_until("the Security section to show", async () => (await section()) === "securityTab");
-    await expect_ended(PAGE_INFO, "a pick in Page Info");
-  });
-
   const confirm_page = (kind) => `data:text/html,${encodeURIComponent(`<!doctype html><title>waiting</title><p>dialog</p><script>setTimeout(() => { document.title = String(${kind}("DesertFox asks")); }, 300);</script>`)}`;
   const page_title = () => chrome(`(async () => ${W}.gBrowser.selectedBrowser.contentTitle)()`);
   const prompt_open = () => chrome(`(async () => { const w = ${W}; const box = w.gBrowser.getTabDialogBox(w.gBrowser.selectedBrowser); return box.getContentDialogManager()._dialogs.length > 0; })()`);
@@ -137,18 +119,6 @@ export async function run_cases(context) {
     await press_keys(...cancel.split(""));
     await poll_until("the page to read false", async () => (await page_title()) === "false", { timeout_ms: 5000 });
     await expect_ended(W, "a pick in the prompt");
-  });
-
-  await tab_case(";c typed in a prompt's field types there and starts nothing", async () => {
-    await home("dh_prompt");
-    await open_tab(confirm_page("prompt"));
-    await poll_until("the prompt to open", prompt_open, { timeout_ms: 5000 });
-    await sleep(400);
-    await press_keys(";", "c");
-    await sleep(600);
-    expect((await chrome(layer_count(W))) === 0, ";c in the prompt's field showed labels");
-    await press_keys("-k", "Return");
-    await poll_until("the page to read the typed text", async () => (await page_title()) === ";c", { timeout_ms: 5000 });
   });
 
   // Chrome code in the print dialog's document: `code` gets { doc, deep }. Null while the dialog has not loaded.

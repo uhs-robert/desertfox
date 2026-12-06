@@ -693,9 +693,11 @@ function frame_child(firefox: World["firefox"], players: Element[]) {
       }
     },
   };
+  const docShell = { messageManager: {} };
   const context = vm.createContext({
     content,
     WeakRef,
+    docShell,
     Services: { prefs: { getBoolPref: () => true } },
     ChromeUtils: { importESModule: () => ({ setTimeout: (run: () => void) => (timers.push(run), timers.length), clearTimeout() {}, ContentDOMReference: { resolve: ({ id }: { id: number }) => references.get(id) } }) },
     addMessageListener: (name: string, listener: (message: { data: unknown }) => Promise<void>) => listeners.set(name, listener),
@@ -716,7 +718,10 @@ function frame_child(firefox: World["firefox"], players: Element[]) {
   const fire = (type: string, event: unknown) => [...(events.get(type) ?? [])].forEach((listener) => listener(event));
   const ended = () => sent.filter((each) => each.name === PREFIX + "ended").map((each) => each.data);
   const leave = () => listeners.get(PREFIX + "leave")!({ data: { inner: 10 } });
-  return { ask, mutate, fire, ended, leave, references, document, observers, events };
+  // What the content hints frame script finds on the shared global for this tab.
+  type Routes = { main_video(win: unknown): Element | undefined; find_player: unknown };
+  const routes = () => (context as { desertfox_media_routes?: WeakMap<object, Routes> }).desertfox_media_routes?.get(docShell.messageManager);
+  return { ask, mutate, fire, ended, leave, references, document, observers, events, routes, content };
 }
 
 const element = (localName: string, patch: Record<string, unknown> = {}): Element => ({
@@ -819,4 +824,62 @@ test("each mode action says its own notice from the numbers alone", async () => 
     await turns();
     assert.deepEqual(w.notices(), [{ tab_id: 1, ...notice }], key);
   }
+});
+
+test("the frame script lends the main video and the player search only while the mode runs", async () => {
+  const { firefox } = world();
+  const video = element("video");
+  const child = frame_child(firefox, [video]);
+  assert.equal(child.routes(), undefined, "lent before the mode started");
+  await child.ask({ action: "enter" });
+  assert.equal(typeof child.routes()?.find_player, "function");
+  assert.equal(child.routes()!.main_video(child.content), video);
+  assert.ok(Object.isFrozen(child.routes()), "a page-reachable object could swap the routes");
+  await child.leave();
+  assert.equal(child.routes(), undefined, "leave left the routes lent");
+
+  const gone = frame_child(firefox, [element("video")]);
+  await gone.ask({ action: "enter" });
+  assert.ok(gone.routes());
+  (gone.document.querySelectorAll() as Element[]).forEach((each) => (each.isConnected = false));
+  gone.mutate();
+  assert.deepEqual(gone.ended(), [{ inner: 10, reason: "gone" }]);
+  assert.equal(gone.routes(), undefined, "the last video leaving left the routes lent");
+
+  const typing = frame_child(firefox, [element("video")]);
+  await typing.ask({ action: "enter" });
+  typing.fire("focusin", { target: { localName: "input", type: "search" } });
+  assert.equal(typing.routes(), undefined, "a text field's focus left the routes lent");
+
+  // A page with no video starts no mode, so lends nothing.
+  const none = frame_child(firefox, []);
+  await none.ask({ action: "enter" });
+  assert.equal(none.routes(), undefined);
+});
+
+test("the lent main video is the pinned video while it shows, else the largest video in view, and never audio or a hidden video", async () => {
+  const { firefox } = world();
+  const sized = (right: number, patch: Record<string, unknown> = {}) => element("video", { getBoundingClientRect: () => ({ left: 0, top: 0, right, bottom: right }), ...patch });
+  const [small, large, hidden, off_screen] = [sized(100), sized(500), sized(700, { checkVisibility: () => false }), sized(300, { getBoundingClientRect: () => ({ left: 900, top: 0, right: 1200, bottom: 300 }) })];
+  const audio = element("audio", { getBoundingClientRect: () => ({ left: 0, top: 0, right: 790, bottom: 590 }) });
+  const child = frame_child(firefox, []);
+  const players = [small, large, hidden, off_screen, audio];
+  child.document.querySelectorAll = () => players.filter((player) => player.isConnected);
+  await child.ask({ action: "enter" });
+  const main = () => child.routes()!.main_video(child.content);
+  assert.equal(main(), large);
+  // A pin takes the wake even when it is the smaller video.
+  Object.assign(small, { ownerDocument: child.document });
+  child.references.set(3, small);
+  await child.ask({ action: "enter", pin: { browsingContextId: 1, id: 3 } });
+  assert.equal(main(), small);
+  // A pin the page scrolled away, or that left it, counts no more.
+  child.references.set(4, off_screen);
+  Object.assign(off_screen, { ownerDocument: child.document });
+  await child.ask({ action: "enter", pin: { browsingContextId: 1, id: 4 } });
+  assert.equal(main(), large, "a pin out of view held the wake");
+  large.isConnected = false;
+  assert.equal(main(), small);
+  small.isConnected = false;
+  assert.equal(main(), undefined, "audio or a hidden video was chosen");
 });

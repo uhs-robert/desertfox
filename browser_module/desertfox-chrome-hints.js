@@ -861,7 +861,7 @@
       session = null;
       if (ended.key_list_up) hide_key_list(ended);
       undo_all(ended);
-      if (tell) send("chrome_hints.end", { session: ended.tag });
+      if (tell) send("chrome_hints.end", { session: ended.tag, ...(ended.ended_empty && { empty: 1 }) });
     }
 
     // `typed` is the key's event key and its token, as the start or the session took it.
@@ -1469,7 +1469,7 @@
     const page_look = (page) => page !== undefined && page.sidebar !== true;
 
     function open_session(tag, win, found, colors, places) {
-      if (found.length === 0) return { ok: false, error: "Nothing to hint here" };
+      if (found.length === 0 && !places.waits_for_late_read) return { ok: false, error: "Nothing to hint here" };
       // The labels sit over controls that change settings, so no sheet of the extension's may move or hide them. A page's labels take no colors from it either.
       start_session(tag, win, found.slice(0, MAX_TARGETS), page_look(places.page) ? "" : theme_text(colors), places);
       send_targets(session, session.targets);
@@ -1479,7 +1479,10 @@
     function send_targets({ tag, picker_keys }, targets, read) {
       const of_read = read === undefined ? {} : { read };
       const parts = target_parts(targets);
-      parts.forEach((rows, part) => send("chrome_hints.targets", { session: tag, part, parts: parts.length, targets: JSON.stringify(rows), ...of_read }));
+      // The targets that lead the order, such as a woken media player's controls, come first in the map. The extension gives them the shortest labels.
+      const first = [...targets.values()].findIndex((target) => !target.lead);
+      const leading = first === -1 ? targets.size : first;
+      parts.forEach((rows, part) => send("chrome_hints.targets", { session: tag, part, parts: parts.length, targets: JSON.stringify(rows), ...of_read, ...(leading > 0 && { first: leading }) }));
       const found_texts = text_parts(targets);
       // A read with no texts says so, or the extension keeps the texts of the read before.
       const texts = read !== undefined && picker_keys && found_texts.length === 0 ? [[]] : found_texts;
@@ -1679,7 +1682,14 @@
           if (problem) return { problem, gone: true };
           return again.error === undefined ? { found: again.targets } : { problem: again.error, gone: again.unanswered !== true };
         };
-        return open_session(tag, win, targets, colors, { page: { action, browser, inner, remote: collected.remote, ...options }, ...(!GRAB_ACTIONS.includes(action) && { reread }), early_keys: asked.early_keys, keyed: true });
+        // A woken start with no target waits for the late read, which needs the second read. Without it the start says there is nothing, as before.
+        const waits_for_late_read = collected.woken && targets.length === 0 && !GRAB_ACTIONS.includes(action) && core.hint_reload_wanted?.(win) === true;
+        const opened = open_session(tag, win, targets, colors, { waits_for_late_read, page: { action, browser, inner, remote: collected.remote, ...options }, ...(!GRAB_ACTIONS.includes(action) && { reread }), early_keys: asked.early_keys, keyed: true });
+        // A woken player mounts its controls a moment after the first read, so that start reads once more. A start that did not wake one reads no more than before.
+        if (opened.ok && collected.woken) void read_late(session);
+        // A start with nothing to label leaves no session to clear the frame script's, which holds the wake.
+        else if (!opened.ok) collected.remote.clear();
+        return opened;
       } catch (error) {
         collected.remote.clear();
         throw error;
@@ -1747,7 +1757,8 @@
     }
 
     async function found_in_page(owner) {
-      const [{ remote_read: shows }] = owner.targets.values();
+      // A start that waited with no target holds none, so its first read names no earlier read.
+      const shows = owner.targets.values().next().value?.remote_read;
       const read = await until_dropped(owner, (done, failed) => void owner.reread(shows).then(done, failed));
       if (read === undefined || read.gone) return read;
       // The window can have changed while the page answered.
@@ -1825,18 +1836,31 @@
     // The labels stay up meanwhile, and they stay as they are when the read finds the same targets (for a page in a content process, at the same places, since only a read moves its labels), finds none or cannot run now.
     async function read_late(owner) {
       if (!owner.reread || owner.page.sidebar || !(owner.page.doc || owner.page.remote)) return;
-      if (!(await wait_to_read(owner, LATE_READ_MS)) || session !== owner) return;
+      // A start that waited with no target has nothing on screen, so a read that a key or a failure dropped ends it as an empty read does.
+      const end_if_waiting_empty = () => {
+        if (session !== owner || owner.targets.size > 0) return;
+        owner.ended_empty = true;
+        end_session(true);
+      };
+      const waited = await wait_to_read(owner, LATE_READ_MS);
+      if (!waited || session !== owner) return end_if_waiting_empty();
       try {
         const again = await found_again(owner);
-        if (!again) return;
+        if (!again) return end_if_waiting_empty();
         const { found = [], gone } = again;
         // Each later pick there would be refused.
         if (gone) return end_session(true);
+        // A start that waited with no target ends when the late read finds none either, and the extension says so.
+        if (found.length === 0 && owner.targets.size === 0) {
+          owner.ended_empty = true;
+          return end_session(true);
+        }
         const targets = targets_of_read(owner, found);
         const same = targets.size === owner.targets.size && [...targets].every(([id, { box }]) => owner.targets.has(id) && !(owner.page.remote && box_moved(owner.targets.get(id).box, box)));
         if (found.length > 0 && !same) send_read(owner, owner.last_read + 1, targets, false);
       } catch (error) {
         core.log_once(`a late read of the hints failed: ${error}`);
+        end_if_waiting_empty();
       }
     }
 
@@ -2034,7 +2058,8 @@
     const is_prefix_free = (rows) => rows.every(([, label], index) => rows.every(([, other], at) => at === index || !other.startsWith(label)));
     // A late read comes with no key of the user's, so no label that showed may name another target now, and none may end early on a label that starts it (`shown`, every label since the user's last `r`).
     function gives_away_none(owner, rows) {
-      const id_of = new Map([...owner.labels].map(([id, label]) => [label, id]));
+      // A start that waited with no target has drawn no label yet.
+      const id_of = new Map([...(owner.labels ?? [])].map(([id, label]) => [label, id]));
       return rows.every(([id, label]) => (!id_of.has(label) || id_of.get(label) === id) && !owner.shown.some((shown) => shown !== label && shown.startsWith(label)));
     }
 

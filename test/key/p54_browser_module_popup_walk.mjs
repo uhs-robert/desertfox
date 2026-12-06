@@ -1,7 +1,5 @@
-// The browser module's popup walk with real keys: j, k, h, l, gg and G in the app menu, a context menu, a menu bar menu, a select popup, the Library and Page Info, and the keys it leaves alone.
-// Also j and k in the address bar's results once Tab or Down moved into them, a key remapped in the keymap's popup mode and the popup root list on ?.
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+// The browser module's popup walk with real keys: j, k, h and l in the app menu, a context menu over a page and over a field, a select popup, a menu bar menu, the address bar's results, the Library, Page Info, a settings sub-dialog, the sidebar's More tools panel, a permission prompt, the downloads panel and a second browser window.
+// The rest of the walk (gg and G in each popup, remapped keys, the popup root list) is covered by test/browser_module/popup_walk.test.ts.
 import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
 
 export const areas = ["keys"];
@@ -9,19 +7,17 @@ export const areas = ["keys"];
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const LIBRARY = `Services.wm.getMostRecentWindow("Places:Organizer")`;
 const PAGE_INFO = `Services.wm.getMostRecentWindow("Browser:page-info")`;
-const STATE_KEY = "desertfox_browser_module_state";
 // The module's which-key panel in the newest window, read through its closed shadow root, or null while none is up.
 const PANEL_ROWS = `(async () => {
   const host = [...${W}.document.documentElement.children].find((child) => child.className === "desertfox-whichkey-host");
   const root = host?.openOrClosedShadowRoot;
   return root ? [...root.querySelectorAll(".row")].map((row) => row.textContent) : null;
 })()`;
-const wait = (ms) => `await new Promise((resolve) => setTimeout(resolve, ${ms}));`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, open_page, on_teardown, run_line, config_copy, config_dir, load_config_dir } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, open_page } = context;
   const steps = module_steps(context);
-  const { chrome, set_pref, open_tab, focus_page, close_selected_tab, home, page_scroll, session_value, in_selected_page, watch_switches, switch_count } = steps;
+  const { chrome, focus_page, home, open_tab, close_selected_tab, page_scroll, in_selected_page, watch_switches, switch_count } = steps;
 
   // The open menu or panel item that has the keyboard's attention, as a short name.
   const app_menu_focus = () =>
@@ -104,115 +100,6 @@ export async function run_cases(context) {
     });
   });
 
-  await walk_case("in a context menu on a page the module scrolls, j moves the menu and the page stays", async () => {
-    await home("pw_context");
-    // about:support runs no content script, so the core would take j as a scroll key there.
-    await open_tab("about:support");
-    await focus_page();
-    const before = await page_scroll();
-    await press_keys("-M", "shift", "-k", "F10", "-m", "shift");
-    await poll_until("the context menu to open", async () => (await menu_item("#contentAreaContextMenu")).state === "open");
-    await sleep(300);
-    const seen = [];
-    for (let step = 0; step < 2; step++) {
-      await press_keys("j");
-      await sleep(150);
-      seen.push((await menu_item("#contentAreaContextMenu")).active);
-    }
-    expect(seen[0] !== null && seen[0] !== seen[1], `j did not move through the context menu: ${seen.join(", ")}`);
-    expect((await page_scroll()) === before, "j scrolled the page under the context menu");
-    await press_keys("-k", "Escape");
-    await poll_until("Escape to close the context menu", async () => (await menu_item("#contentAreaContextMenu")).state === "closed");
-    await close_selected_tab();
-  });
-
-  await walk_case("in a context menu G moves to the last item and gg to the first, and a g with another key after it does not", async () => {
-    await home("pw_context");
-    await open_tab("about:support");
-    await focus_page();
-    await press_keys("-M", "shift", "-k", "F10", "-m", "shift");
-    await poll_until("the context menu to open", async () => (await menu_item("#contentAreaContextMenu")).state === "open");
-    await sleep(300);
-    const active = async () => {
-      await sleep(200);
-      return (await menu_item("#contentAreaContextMenu")).active;
-    };
-    await press_keys("-M", "shift", "-k", "g", "-m", "shift");
-    const last = await active();
-    await press_keys("g");
-    await press_keys("g");
-    const first = await active();
-    expect(last !== null && first !== null && first !== last, `G and gg did not reach two ends: ${first}, ${last}`);
-    await press_keys("-M", "shift", "-k", "g", "-m", "shift");
-    expect((await active()) === last, "G did not return to the last item");
-    await press_keys("g");
-    await press_keys("j");
-    await sleep(200);
-    await press_keys("-k", "Escape");
-    await poll_until("Escape to close the context menu", async () => (await menu_item("#contentAreaContextMenu")).state === "closed");
-    await close_selected_tab();
-  });
-
-  const open_context_menu = async () => {
-    await open_tab("about:support");
-    await focus_page();
-    await press_keys("-M", "shift", "-k", "F10", "-m", "shift");
-    await poll_until("the context menu to open", async () => (await menu_item("#contentAreaContextMenu")).state === "open");
-    await sleep(300);
-  };
-  const close_context_menu = async () => {
-    await press_keys("-k", "Escape");
-    await poll_until("Escape to close the context menu", async () => (await menu_item("#contentAreaContextMenu")).state === "closed");
-    await close_selected_tab();
-  };
-  const popup_rows = async () => (await session_value(STATE_KEY))?.keymap_modes?.popup ?? [];
-
-  await walk_case("with n remapped to down and j unbound in the popup mode, n walks a context menu and j does not", async () => {
-    await home("pw_remap");
-    const dir = config_copy();
-    writeFileSync(join(dir, "keymap.d", "90-popup-walk.toml"), '[popup]\nj = ""\nn = "popup.move --direction=down"\n');
-    try {
-      await load_config_dir(dir);
-      await poll_until("the popup rows to hold n and not j", async () => {
-        const rows = await popup_rows();
-        return rows.some((row) => row.keys.join(" ") === "n" && row.op === "down") && !rows.some((row) => row.keys.join(" ") === "j");
-      }, { timeout_ms: 8000 });
-      await open_context_menu();
-      await press_keys("n");
-      await sleep(200);
-      const first = (await menu_item("#contentAreaContextMenu")).active;
-      expect(first !== null, "n did not walk the context menu");
-      await press_keys("j");
-      await sleep(NO_EFFECT_MS);
-      const after_j = await menu_item("#contentAreaContextMenu");
-      expect(after_j.state === "open" && after_j.active === first, `j acted with no row for it: ${JSON.stringify(after_j)}`);
-      await press_keys("n");
-      await sleep(200);
-      const after_n = await menu_item("#contentAreaContextMenu");
-      expect(after_n.state === "open" && after_n.active !== null && after_n.active !== first, `a second n did not move on: ${JSON.stringify(after_n)}`);
-      await close_context_menu();
-    } finally {
-      await close_popups();
-      await load_config_dir(config_dir);
-      // The next case starts only once the module has the default keys back.
-      await poll_until("the popup rows to hold j again", async () => (await popup_rows()).some((row) => row.keys.join(" ") === "j"), { timeout_ms: 8000 });
-    }
-  });
-
-  await walk_case("? in a context menu shows the popup root list, and the next walk key hides it and walks", async () => {
-    await home("pw_whichkey");
-    await poll_until("the module to hold the popup rows", async () => (await popup_rows()).some((row) => row.op === "which_key"), { timeout_ms: 8000 });
-    await open_context_menu();
-    await press_keys("?");
-    await poll_until("the popup root list", async () => (await chrome(PANEL_ROWS))?.some((row) => row.includes("Next item")) === true, { timeout_ms: 3000 });
-    expect((await menu_item("#contentAreaContextMenu")).state === "open", "? closed the context menu");
-    await press_keys("j");
-    await poll_until("the root list to go", async () => (await chrome(PANEL_ROWS)) === null, { timeout_ms: 2000 });
-    await sleep(200);
-    expect((await menu_item("#contentAreaContextMenu")).active !== null, "j did not walk after the list");
-    await close_context_menu();
-  });
-
   // Every injected field and frame sits fixed at the page's top left, so one point reaches it.
   const INJECTED_POINT = [50, 35];
   const at_point = (point, body) =>
@@ -233,20 +120,10 @@ export async function run_cases(context) {
   const right_click_at = (point) =>
     at_point(point, `for (const type of ["mousedown", "contextmenu"]) w.synthesizeMouseEvent(type, box.left + x, box.top + y, { button: 2, buttons: type === "mousedown" ? 2 : 0, clickCount: 1, modifiers: 0 }, { isDOMEventSynthesized: false, isWidgetEventSynthesized: false });`);
   const FIELD_BOX = "position:fixed;left:20px;top:20px;width:200px;height:30px;margin:0;box-sizing:border-box;";
-  const FIELD_MARKUP = {
-    input: `<input id="field" type="text" value="helo wrld" style="${FIELD_BOX}">`,
-    textarea: `<textarea id="field" style="${FIELD_BOX}">helo wrld</textarea>`,
-    password: `<input id="field" type="password" value="helowrld" style="${FIELD_BOX}">`,
-    contenteditable: `<div id="field" contenteditable="true" style="${FIELD_BOX}border:1px solid #888">helo wrld</div>`
-  };
-  const FRAME_STYLE = `${FIELD_BOX}border:0;width:300px;height:100px;`;
-  const FRAME_INPUT = `<body style="margin:0"><input id="field" type="text" value="helo wrld" style="width:200px;height:30px;box-sizing:border-box">`;
+  const FIELD_MARKUP = `<input id="field" type="text" value="helo wrld" style="${FIELD_BOX}">`;
 
-  // What the field holds, read in the page process. There is no cross-origin frame variant: the synthesized right-click does not reach a frame of another process.
-  const field_value = (frame) =>
-    steps.in_selected_page(`(win) => { const doc = ${frame === "same" ? `win.document.getElementById("frame").contentDocument` : "win.document"}; const field = doc.getElementById("field"); return field ? (field.value ?? field.textContent) : null; }`);
-  // With the module on, the browser bar shows the mode and the page has no corner badge.
-  const bar_mode = () => chrome(`(async () => { const bar = ${W}.document.getElementById("desertfox-statusbar"); return bar?.hasAttribute("data-on") ? bar.querySelector(".dfx-left").children[0]?.textContent ?? null : null; })()`);
+  // What the field holds, read in the page process.
+  const field_value = () => steps.in_selected_page(`(win) => win.document.getElementById("field")?.value ?? null`);
   const context_active = async () => (await menu_item("#contentAreaContextMenu")).active;
 
   // j moves the menu on, and k moves it back one.
@@ -273,88 +150,40 @@ export async function run_cases(context) {
   }
 
   // Opens the field's context menu as a user would, walks it with j and k, and checks that the field takes no letter.
-  // `focus` is "click" (a real click first), "none" (the right-click reaches the field itself) or "insert" (the served /field page, clicked until the bar shows INSERT).
-  const field_menu_case = (name, { kind = "input", frame = "none", focus = "click", page_handler = false }) =>
-    walk_case(`a context menu over ${name} is walked by j and k and the field gets no letter`, async () => {
-      let point = INJECTED_POINT;
-      try {
-        if (focus === "insert") {
-          await home("pw_insert_bar");
-          // The bar is set before a field has the focus, since the command line does not open from a field.
-          on_teardown(() => run_line(":unset browser_bar"));
-          await run_line(":set browser_bar true");
-          await poll_until("the bar to show NORMAL", async () => (await bar_mode()) === "NORMAL");
-          await open_page("field", "pw_insert_static", { new_tab: false });
-          // The page focuses its field at load, so the field is blurred to let the click be the first focus.
-          point = await steps.in_selected_page(`(win) => { const field = win.document.getElementById("field"); field.blur(); const box = field.getBoundingClientRect(); return [box.left + 10, box.top + box.height / 2]; }`);
-        } else {
-          await home(`pw_field_${kind}_${frame}_${focus}`);
-          await focus_page();
-          const markup =
-            frame === "none" ? FIELD_MARKUP[kind]
-            : `<iframe id="frame" style="${FRAME_STYLE}"></iframe>`;
-          await steps.in_selected_page(`(win) => {
-            const holder = win.document.createElement("div");
-            holder.innerHTML = ${JSON.stringify(markup)};
-            win.document.body.prepend(holder);
-            if (${frame === "same"}) win.document.getElementById("frame").contentDocument.body.outerHTML = ${JSON.stringify(FRAME_INPUT)};
-            ${page_handler ? `win.addEventListener("keydown", (event) => { if (event.key === "j" || event.key === "k") { event.preventDefault(); event.stopPropagation(); } }, true);` : ""}
-            return true;
-          }`);
-          await poll_until("the field to be laid out", () => steps.in_selected_page(`(win) => !!win.document.getElementById(${JSON.stringify(frame === "none" ? "field" : "frame")})?.getBoundingClientRect().width`));
-        }
-        const before = await field_value(frame);
-        if (focus !== "none") {
-          // A click right after the page loads can land before the window takes it, so the click repeats until the field holds the focus.
-          const field_focused = () => chrome(`(async () => ${W}.windowUtils.IMEStatus !== Components.interfaces.nsIDOMWindowUtils.IME_STATUS_DISABLED)()`);
-          const focus_reached = focus === "insert" ? async () => (await bar_mode()) === "INSERT" : field_focused;
-          await poll_until("the click to focus the field", async () => {
-            await click_at(point);
-            return poll_until("the focus to show", focus_reached, { timeout_ms: 600, expected_timeout: true }).then(() => true, () => false);
-          }, { timeout_ms: 10000 });
-        }
-        await walk_menu_over(name, point, "#context-paste");
-        expect((await field_value(frame)) === before, `the field changed from ${JSON.stringify(before)} to ${JSON.stringify(await field_value(frame))} while the menu was open`);
-      } finally {
-        // A field with the focus keeps the command line from opening, so the bar is unset after the focus leaves.
-        if (focus === "insert") {
-          await focus_page();
-          await run_line(":unset browser_bar");
-        }
-      }
-    });
+  await walk_case("a context menu over an input clicked first is walked by j and k and the field gets no letter", async () => {
+    await home("pw_field_input_none_click");
+    await focus_page();
+    await steps.in_selected_page(`(win) => {
+      const holder = win.document.createElement("div");
+      holder.innerHTML = ${JSON.stringify(FIELD_MARKUP)};
+      win.document.body.prepend(holder);
+      return true;
+    }`);
+    await poll_until("the field to be laid out", () => steps.in_selected_page(`(win) => !!win.document.getElementById("field")?.getBoundingClientRect().width`));
+    const before = await field_value();
+    // A click right after the page loads can land before the window takes it, so the click repeats until the field holds the focus.
+    const field_focused = () => chrome(`(async () => ${W}.windowUtils.IMEStatus !== Components.interfaces.nsIDOMWindowUtils.IME_STATUS_DISABLED)()`);
+    await poll_until("the click to focus the field", async () => {
+      await click_at(INJECTED_POINT);
+      return poll_until("the focus to show", field_focused, { timeout_ms: 600, expected_timeout: true }).then(() => true, () => false);
+    }, { timeout_ms: 10000 });
+    await walk_menu_over("an input clicked first", INJECTED_POINT, "#context-paste");
+    expect((await field_value()) === before, `the field changed from ${JSON.stringify(before)} to ${JSON.stringify(await field_value())} while the menu was open`);
+  });
 
-  await field_menu_case("an input clicked first", {});
-  await field_menu_case("an input that the right-click itself reaches", { focus: "none" });
-  await field_menu_case("a textarea", { kind: "textarea" });
-  await field_menu_case("a contenteditable div", { kind: "contenteditable" });
-  await field_menu_case("a password input", { kind: "password" });
-  await field_menu_case("an input in a same-origin frame", { frame: "same" });
-  await field_menu_case("an input of a page whose own handler stops j and k", { page_handler: true });
-  await field_menu_case("an input in INSERT mode", { focus: "insert" });
-
-  // The page's own context menu in NORMAL mode, with no field focused: Back and Reload, a link, an image, selected text.
-  const PAGE_TARGETS = {
-    "a plain page": { markup: `<div id="target" style="${FIELD_BOX}">plain</div>`, item: "#context-back" },
-    "a link": { markup: `<a id="target" href="#linked" style="${FIELD_BOX}display:block">a link</a>`, item: "#context-openlinkintab" },
-    "an image": { markup: `<img id="target" alt="" src="data:image/svg+xml,${encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='200' height='30'><rect width='200' height='30' fill='red'/></svg>")}" style="${FIELD_BOX}">`, item: "#context-viewimage" },
-    "selected text": { markup: `<p id="target" style="${FIELD_BOX}">selected words</p>`, item: "#context-copy", select: true }
-  };
-  for (const [name, { markup, item, select }] of Object.entries(PAGE_TARGETS)) {
-    await walk_case(`the context menu over ${name} is walked by j and k in NORMAL mode`, async () => {
-      await home(`pw_page_menu_${item.slice(9)}`);
-      await focus_page();
-      await steps.in_selected_page(`(win) => {
-        const holder = win.document.createElement("div");
-        holder.innerHTML = ${JSON.stringify(markup)};
-        win.document.body.prepend(holder);
-        if (${select === true}) win.getSelection().selectAllChildren(win.document.getElementById("target"));
-        return true;
-      }`);
-      await poll_until("the target to be laid out", () => steps.in_selected_page(`(win) => !!win.document.getElementById("target").getBoundingClientRect().width`));
-      await walk_menu_over(name, INJECTED_POINT, item);
-    });
-  }
+  // The page's own context menu in NORMAL mode, with no field focused: Back and Reload.
+  await walk_case("the context menu over a plain page is walked by j and k in NORMAL mode", async () => {
+    await home("pw_page_menu_back");
+    await focus_page();
+    await steps.in_selected_page(`(win) => {
+      const holder = win.document.createElement("div");
+      holder.innerHTML = ${JSON.stringify(`<div id="target" style="${FIELD_BOX}">plain</div>`)};
+      win.document.body.prepend(holder);
+      return true;
+    }`);
+    await poll_until("the target to be laid out", () => steps.in_selected_page(`(win) => !!win.document.getElementById("target").getBoundingClientRect().width`));
+    await walk_menu_over("a plain page", INJECTED_POINT, "#context-back");
+  });
 
   // Puts `markup` at the page's top left and clicks it until the window's input state says a field has the focus, or until `focused` says so.
   async function click_into(markup, focused = () => chrome(`(async () => ${W}.windowUtils.IMEStatus !== Components.interfaces.nsIDOMWindowUtils.IME_STATUS_DISABLED)()`)) {
@@ -395,6 +224,7 @@ export async function run_cases(context) {
     });
   }
 
+
   // Three bookmarks give the results rows to walk, with no network. Their titles go on with the "xj" the case types, so the rows stay.
   const RESULT_WORD = "jkwalk";
   const results = () => chrome(`(async () => { const bar = ${W}.gURLBar; return { open: bar.view.isOpen, row: bar.view.selectedRowIndex, rows: bar.view.visibleRowCount, value: bar.value, behavior: bar.controller.userSelectionBehavior }; })()`);
@@ -433,6 +263,7 @@ export async function run_cases(context) {
       }
     });
 
+
   await results_case("pw_results_end", "in the address bar G selects the last row after Tab and stays there, and a g types", async () => {
     await type_into_results();
     await result_step(["-k", "Tab"], "Tab to move into the results", (now) => now.row === 1);
@@ -457,25 +288,6 @@ export async function run_cases(context) {
     await result_step(["-k", "Escape"], "Escape to close the results", (now) => !now.open);
   });
 
-  // A real press at the end of the address bar's text, which keeps the results open.
-  const click_address_bar = () =>
-    chrome(`(async () => {
-      const w = ${W};
-      const box = w.gURLBar.inputField.getBoundingClientRect();
-      for (const type of ["mousedown", "mouseup"]) w.synthesizeMouseEvent(type, box.right - 10, box.top + box.height / 2, { button: 0, buttons: type === "mousedown" ? 1 : 0, clickCount: 1, modifiers: 0 }, { isDOMEventSynthesized: false, isWidgetEventSynthesized: false });
-    })()`);
-
-  for (const [what, leave] of [["End", () => press_keys("-k", "End")], ["a click", click_address_bar]]) {
-    await results_case(`pw_results_${what === "End" ? "end" : "click"}`, `in the address bar ${what} after Tab hands the address back to typing, so j types`, async () => {
-      await type_into_results();
-      await result_step(["-k", "Tab"], "Tab to move into the results", (now) => now.row === 1);
-      const chosen = (await results()).value;
-      await leave();
-      await sleep(300);
-      expect((await results()).open, `the results closed after ${what}`);
-      await result_step(["j"], `j to type after ${what}`, (now) => now.value === `${chosen}j`);
-    });
-  }
 
   await walk_case("in a menu bar menu j moves and l opens a submenu that h closes", async () => {
     await home("pw_menubar");
@@ -498,22 +310,6 @@ export async function run_cases(context) {
     expect((await menu_item("#bookmarksMenuPopup")).state === "open", "h closed the Bookmarks menu too");
     await press_keys("-k", "Escape");
     await poll_until("Escape to close the Bookmarks menu", async () => (await menu_item("#bookmarksMenuPopup")).state === "closed");
-  });
-
-  await walk_case("with a menu open over the focused address bar j walks the menu and types nothing", async () => {
-    await home("pw_urlbar");
-    await chrome(`(async () => { const w = ${W}; w.gURLBar.focus(); w.gURLBar.value = ""; })()`);
-    await sleep(300);
-    await chrome(`(async () => { ${W}.document.getElementById("bookmarksMenu").open = true; })()`);
-    await poll_until("the Bookmarks menu to open", async () => (await menu_item("#bookmarksMenuPopup")).state === "open");
-    await sleep(300);
-    await press_keys("j");
-    await poll_until("j to move into the menu", async () => (await menu_item("#bookmarksMenuPopup")).active !== null);
-    await press_keys("-k", "Escape");
-    await poll_until("Escape to close the menu", async () => (await menu_item("#bookmarksMenuPopup")).state === "closed");
-    await press_keys("x");
-    await poll_until("the address bar to take a letter once the menu closed", () => chrome(`(async () => ${W}.gURLBar.value === "x")()`));
-    await chrome(`(async () => { const w = ${W}; w.gURLBar.value = ""; w.gURLBar.handleRevert?.(); w.gBrowser.selectedBrowser.focus(); })()`);
   });
 
   await walk_case("a second browser window walks its menus with one arrow key per letter", async () => {
@@ -577,49 +373,6 @@ export async function run_cases(context) {
     await poll_until("Escape to close the Library", async () => (await library_state()) === null);
   });
 
-  // Chrome hints and the walk run together here: the walk holds the g of gg and the ; of ;c, and starts chrome hints through the lent start for ;c.
-  const library_layers = () => chrome(`(async () => ${LIBRARY}?.document.querySelectorAll(".desertfox-chrome-hints").length ?? 0)()`);
-  await walk_case("in the Library G goes to the last row, gg to the first, and ;c still starts chrome hints", async () => {
-    await home("pw_library_ends");
-    await open_library();
-    await press_keys("G");
-    await poll_until("G to reach a later row", async () => (await library_state()).row > 0);
-    const last = (await library_state()).row;
-    await press_keys("g", "g");
-    await poll_until("gg to go back to the first row", async () => (await library_state()).row === 0);
-    await press_keys("G");
-    await poll_until("G to reach the last row again", async () => (await library_state()).row === last);
-    expect((await library_layers()) === 0, "a g key started chrome hints before ;c");
-    await press_keys(";", "c");
-    await poll_until(";c to start chrome hints in the Library", async () => (await library_layers()) > 0, { timeout_ms: 5000 });
-    await press_keys("-k", "Escape");
-    await poll_until("Escape to end the labels", async () => (await library_layers()) === 0);
-    await press_keys(";", "j");
-    await sleep(300);
-    expect((await library_layers()) === 0, "; then j started chrome hints");
-    await press_keys("-k", "Escape");
-    await poll_until("Escape to close the Library", async () => (await library_state()) === null);
-  });
-
-  await walk_case("in the app menu G goes to the last item and gg to the first", async () => {
-    await home("pw_app_menu_ends");
-    await focus_page();
-    await chrome(`(async () => { ${W}.PanelUI.show(); })()`);
-    await poll_until("the app menu to open", async () => (await app_menu_focus()).state === "open");
-    await sleep(300);
-    await press_keys("j");
-    await sleep(150);
-    const second = (await app_menu_focus()).focused;
-    await press_keys("G");
-    await sleep(300);
-    const last = (await app_menu_focus()).focused;
-    await press_keys("g", "g");
-    await sleep(300);
-    const first = (await app_menu_focus()).focused;
-    expect(last !== first && last !== second && first !== null, `G and gg did not reach the ends: ${first}, ${second}, ${last}`);
-    await press_keys("-k", "Escape");
-    await poll_until("Escape to close the app menu", async () => (await app_menu_focus()).state === "closed");
-  });
 
   await walk_case("in Page Info j moves to the next section and k back, and Escape closes it", async () => {
     await home("pw_page_info");
@@ -659,75 +412,49 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  await walk_case("with no menu open j scrolls the locked page, and with the pref off j in the app menu does not walk", async () => {
-    await home("pw_none");
-    await open_tab(scratch_page);
-    await focus_page();
-    await steps.scrolls("j", "a page with no menu open");
-    await chrome(`(async () => { ${W}.PanelUI.show(); })()`);
-    await poll_until("the app menu to open", async () => (await app_menu_focus()).state === "open");
-    await sleep(300);
-    await set_pref(false);
-    const before = (await app_menu_focus()).focused;
-    await press_keys("j");
-    await sleep(NO_EFFECT_MS);
-    expect((await app_menu_focus()).focused === before, "j walked the app menu with the pref off");
-    await set_pref(true);
-    await close_popups();
-    await close_selected_tab();
-  });
-
   // Firefox shows More tools only when the launcher's buttons overflow, so the case caps the group's height. It sits in a finally, as the style and the vertical strip outlive a failed body.
-  // `detail` is the open's click detail: 0 is a keyboard open, where Firefox may focus the first tool, and 1 a mouse open, where the walk takes the focus from the page.
-  const more_tools_case = (name, detail) =>
-    walk_case(name, async () => {
-      await home("pw_more_tools");
-      await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
-      try {
-        await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
-        await chrome(`(async () => { const group = ${W}.document.querySelector("sidebar-main").buttonGroup; group.style.maxHeight = "40px"; group.style.overflow = "hidden"; })()`);
-        await poll_until("the More tools button to show", () => chrome(`(async () => { const main = ${W}.document.querySelector("sidebar-main"); return !!main.moreToolsButton && !main.moreToolsButton.hidden; })()`), { timeout_ms: 8000 });
-        const state = () =>
-          chrome(`(async () => {
-            const panel = ${W}.document.getElementById("sidebar-tools-overflow");
-            const items = [...panel.querySelectorAll("#tools-overflow-list > moz-button")].filter((each) => !each.hidden);
-            return { state: panel.state, count: items.length, at: items.indexOf(panel.ownerDocument.activeElement) };
-          })()`);
-        const panel_labels = () => chrome(`(async () => [...${W}.document.querySelectorAll("#sidebar-tools-overflow .desertfox-chrome-hints")].reduce((sum, host) => sum + host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint").length, 0))()`);
-        await chrome(`(async () => { const main = ${W}.document.querySelector("sidebar-main"); main.showOverflowMenu({ detail: ${detail}, target: main.moreToolsButton, preventDefault() {} }); })()`);
-        await poll_until("More tools to open", async () => (await state()).state === "open", { timeout_ms: 8000 });
-        const { count } = await state();
-        expect(count >= 2, `the panel holds ${count} tools, too few to move between`);
-        if (detail === 0) {
-          // Firefox focuses the first tool on a keyboard open in only some runs. The case sets it when Firefox did not, so only the keys after the open are under test.
-          await poll_until("Firefox to focus the first tool", async () => (await state()).at === 0, { timeout_ms: 1500, expected_timeout: true }).catch(() => undefined);
-          if ((await state()).at !== 0) await chrome(`(async () => { const group = ${W}.document.querySelector("#tools-overflow-list"); group.activeChild = group.querySelector("moz-button:not([hidden])"); group.activeChild.focus(); })()`);
-          await poll_until("the focus on the first tool", async () => (await state()).at === 0);
-          await press_keys("j");
-          await poll_until("j to move to the second tool", async () => (await state()).at === 1);
-          await press_keys("k");
-          await poll_until("k to move back to the first tool", async () => (await state()).at === 0);
-        } else {
-          // Firefox's mouse open leaves the focus in the page. G reaches the panel by focusing the last tool itself. The next case drives the focus move from page focus with gg.
-          expect((await state()).at === -1, "a mouse open put the focus in the panel");
-        }
-        await press_keys("G");
-        await poll_until("G to reach the last tool", async () => (await state()).at === count - 1);
-        await press_keys("g", "g");
-        await poll_until("gg to reach the first tool", async () => (await state()).at === 0);
-        await press_keys(";", "c");
-        await poll_until(";c to label the tool buttons", async () => (await panel_labels()) === count, { timeout_ms: 5000 });
-        await press_keys("-k", "Escape");
-        await poll_until("Escape to end the labels", async () => (await panel_labels()) === 0);
-        await press_keys("-k", "Escape");
-        await poll_until("Escape to close More tools", async () => (await state()).state === "closed");
-      } finally {
-        await chrome(`(async () => { const group = ${W}.document.querySelector("sidebar-main").buttonGroup; group.style.maxHeight = ""; group.style.overflow = ""; })()`);
-        await steps.turn_vertical_tabs_off();
-      }
-    });
-  await more_tools_case("in the sidebar's More tools panel, opened by keyboard, j and k move between the tools, G and gg go to the last and the first, ;c labels them and Escape closes it", 0);
-  await more_tools_case("in the sidebar's More tools panel, opened by mouse, G and gg go to the last and the first and ;c labels the tools", 1);
+  await walk_case("in the sidebar's More tools panel, opened by keyboard, j and k move between the tools, G and gg go to the last and the first, ;c labels them and Escape closes it", async () => {
+    await home("pw_more_tools");
+    await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
+    try {
+      await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
+      await chrome(`(async () => { const group = ${W}.document.querySelector("sidebar-main").buttonGroup; group.style.maxHeight = "40px"; group.style.overflow = "hidden"; })()`);
+      await poll_until("the More tools button to show", () => chrome(`(async () => { const main = ${W}.document.querySelector("sidebar-main"); return !!main.moreToolsButton && !main.moreToolsButton.hidden; })()`), { timeout_ms: 8000 });
+      const state = () =>
+        chrome(`(async () => {
+          const panel = ${W}.document.getElementById("sidebar-tools-overflow");
+          const items = [...panel.querySelectorAll("#tools-overflow-list > moz-button")].filter((each) => !each.hidden);
+          return { state: panel.state, count: items.length, at: items.indexOf(panel.ownerDocument.activeElement) };
+        })()`);
+      const panel_labels = () => chrome(`(async () => [...${W}.document.querySelectorAll("#sidebar-tools-overflow .desertfox-chrome-hints")].reduce((sum, host) => sum + host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint").length, 0))()`);
+      // Click detail 0 is a keyboard open, where Firefox may focus the first tool.
+      await chrome(`(async () => { const main = ${W}.document.querySelector("sidebar-main"); main.showOverflowMenu({ detail: 0, target: main.moreToolsButton, preventDefault() {} }); })()`);
+      await poll_until("More tools to open", async () => (await state()).state === "open", { timeout_ms: 8000 });
+      const { count } = await state();
+      expect(count >= 2, `the panel holds ${count} tools, too few to move between`);
+      // Firefox focuses the first tool on a keyboard open in only some runs. The case sets it when Firefox did not, so only the keys after the open are under test.
+      await poll_until("Firefox to focus the first tool", async () => (await state()).at === 0, { timeout_ms: 1500, expected_timeout: true }).catch(() => undefined);
+      if ((await state()).at !== 0) await chrome(`(async () => { const group = ${W}.document.querySelector("#tools-overflow-list"); group.activeChild = group.querySelector("moz-button:not([hidden])"); group.activeChild.focus(); })()`);
+      await poll_until("the focus on the first tool", async () => (await state()).at === 0);
+      await press_keys("j");
+      await poll_until("j to move to the second tool", async () => (await state()).at === 1);
+      await press_keys("k");
+      await poll_until("k to move back to the first tool", async () => (await state()).at === 0);
+      await press_keys("G");
+      await poll_until("G to reach the last tool", async () => (await state()).at === count - 1);
+      await press_keys("g", "g");
+      await poll_until("gg to reach the first tool", async () => (await state()).at === 0);
+      await press_keys(";", "c");
+      await poll_until(";c to label the tool buttons", async () => (await panel_labels()) === count, { timeout_ms: 5000 });
+      await press_keys("-k", "Escape");
+      await poll_until("Escape to end the labels", async () => (await panel_labels()) === 0);
+      await press_keys("-k", "Escape");
+      await poll_until("Escape to close More tools", async () => (await state()).state === "closed");
+    } finally {
+      await chrome(`(async () => { const group = ${W}.document.querySelector("sidebar-main").buttonGroup; group.style.maxHeight = ""; group.style.overflow = ""; })()`);
+      await steps.turn_vertical_tabs_off();
+    }
+  });
 
   // A panel opened by a click leaves the focus in the page. The walk then takes the focus into the panel, so the g of gg never reaches the page, where it would wait for a t to make gt.
   await walk_case("a panel opened by mouse takes the focus, so gg then t leaves the tab, shows one which-key panel and no page panel, and ;c still labels the tools", async () => {

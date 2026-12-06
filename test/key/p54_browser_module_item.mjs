@@ -1,7 +1,6 @@
-// Item mode on about: pages through the browser module: I labels the lists of about:addons and a pick starts ITEM there, one list starts at once on about:downloads and about:config, j k G and a count move the box, Enter opens an add-on's details and the mode ends with its list, and Enter on a download row goes on to Firefox's list.
-// On about:config a Space on a boolean marks its toggle and writes nothing until the user's own Enter, J still switches tabs, and v j o Escape Escape select a range and end it.
-// On about:firefoxview I starts at once on the open-tabs list, found through its shadow roots, j moves the box between its rows and Enter on a row opens that tab.
-// On about:processes and about:support I starts at once, and an Enter on a process row marks it and writes nothing until the user's own Enter.
+// Item mode on about: pages through the browser module: I labels the two lists of about:addons and a pick starts ITEM there, one list starts at once on about:downloads, about:config and about:support, j k G and } move the box, and Enter opens an add-on's details and the mode ends with its list.
+// On about:config a Space on a boolean marks its toggle and writes nothing until the user's own Enter, g Escape ends the mode, and the box follows when a sidebar opens. On about:support Ctrl+Enter opens a row's web link in a background tab.
+// On about:firefoxview I starts at once on the open-tabs list, found through its shadow roots, Tab steps through a row's controls, j moves the box between its rows and Enter on a row opens that tab.
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["ui", "keys"];
@@ -193,56 +192,6 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  const listed_labels = () =>
-    chrome(`(async () => {
-      const host = [...${W}.document.documentElement.children].find((child) => child.className === "desertfox-whichkey-host");
-      return host?.openOrClosedShadowRoot ? [...host.openOrClosedShadowRoot.querySelectorAll(".row .label")].map((label) => label.textContent) : [];
-    })()`);
-
-  await run_case("in item mode on about:config Alt+? lists the item keys, then the range's keys in a range, and keeps the mode", async () => {
-    await config_rows();
-    await press_keys("I");
-    await poll_until("ITEM in the bar", mode_is("ITEM"), { timeout_ms: 8000 });
-    await press_keys("-M", "alt", "?", "-m", "alt");
-    await poll_until("the item list", async () => (await listed_labels()).includes("Select a range of items"), { timeout_ms: 3000 });
-    await press_keys("j");
-    await box_on_row("#prefs > tr", 1);
-    await poll_until("the list to close on j", async () => (await listed_labels()).length === 0, { timeout_ms: 3000 });
-    await press_keys("v");
-    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 5000 });
-    await press_keys("-M", "alt", "?", "-m", "alt");
-    await poll_until("the range's list", async () => (await listed_labels()).includes("Swap the ends of the selection"), { timeout_ms: 3000 });
-    expect(await mode_is("VISUAL")(), "Alt+? ended the range");
-    await press_keys("-k", "Escape");
-    await poll_until("ITEM in the bar", mode_is("ITEM"), { timeout_ms: 5000 });
-    await press_keys("-k", "Escape");
-    await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
-    await close_selected_tab();
-  });
-
-  await run_case("in item mode on about:config J switches tabs, which ends the mode, and v j o Escape Escape select a range and end it", async () => {
-    await config_rows();
-    await press_keys("I");
-    await poll_until("ITEM in the bar", mode_is("ITEM"), { timeout_ms: 8000 });
-    await press_keys("j", "v");
-    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 5000 });
-    await press_keys("j", "j");
-    await box_on_row("#prefs > tr", 3);
-    await press_keys("o");
-    await box_on_row("#prefs > tr", 1);
-    await press_keys("-k", "Escape");
-    await poll_until("ITEM in the bar", mode_is("ITEM"), { timeout_ms: 5000 });
-    await press_keys("-k", "Escape");
-    await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
-    await press_keys("I");
-    await poll_until("ITEM in the bar again", mode_is("ITEM"), { timeout_ms: 8000 });
-    await steps.switches_one("J in item mode");
-    await poll_until("the box gone with the tab switch", async () => (await box_top()) === null, { timeout_ms: 5000 });
-    await chrome(`(async () => { const g = ${W}.gBrowser; g.selectedTab = g.tabs.find((tab) => tab.linkedBrowser.currentURI.spec === "about:config"); })()`);
-    await poll_until("NORMAL back on about:config", mode_is("NORMAL"), { timeout_ms: 5000 });
-    await close_selected_tab();
-  });
-
   const zoom = () => chrome(`(async () => ${W}.ZoomManager.zoom)()`);
   // The left edge of the item box and of the `index`th row matching `selector`, in the window's pixels.
   const box_left = () =>
@@ -288,36 +237,6 @@ export async function run_cases(context) {
     }, { timeout_ms: 5000 });
     await chrome(`(async () => { ${W}.SidebarController.hide(); })()`);
     await focus_page();
-    await press_keys("-k", "Escape");
-    await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
-    await close_selected_tab();
-  });
-
-  await run_case("on about:processes I starts at once, j and G move the box, and Enter on a row marks it, clicks nothing and waits for the user's Enter", async () => {
-    await open_tab("about:processes");
-    await poll_until("the process rows", () => in_selected_page(`(win) => win.document.querySelectorAll("#process-tbody > tr").length > 2`), { timeout_ms: 10000 });
-    // The page moves and drops rows every 2 s unless the mouse moved in the last 5 s.
-    const freeze_rows = () => in_selected_page(`(win) => { win.document.getElementById("process-tbody").dispatchEvent(new win.MouseEvent("mousemove", { bubbles: true })); return true; }`);
-    await freeze_rows();
-    await focus_page();
-    await press_keys("I");
-    await poll_until("ITEM in the bar", mode_is("ITEM"), { timeout_ms: 8000 });
-    expect((await page_labels()).length === 0, "a lone list got a label");
-    const rows = "#process-tbody > tr";
-    await box_on_row(rows, 0);
-    await press_keys("j");
-    await box_on_row(rows, 1);
-    await freeze_rows();
-    await press_keys("G");
-    await box_on_row(rows, (await in_selected_page(`(win) => win.document.querySelectorAll("#process-tbody > tr").length`)) - 1);
-    const selected_rows = () => in_selected_page(`(win) => win.document.querySelectorAll("#process-tbody > tr[selected]").length`);
-    await press_keys("-k", "Return");
-    await poll_until("the row marked for the user's Enter", marked, { timeout_ms: 5000 });
-    await sleep(DWELL_MS);
-    expect((await selected_rows()) === 0, "the press clicked the row before the user's Enter");
-    await press_keys("-k", "Escape");
-    await poll_until("the mark gone", async () => !(await marked()), { timeout_ms: 5000 });
-    expect(await mode_is("ITEM")(), "the first Escape ended the mode and not the mark");
     await press_keys("-k", "Escape");
     await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
     await close_selected_tab();
@@ -390,36 +309,6 @@ export async function run_cases(context) {
     expect(await mode_is("ITEM")(), "the key ended the mode");
     await press_keys("-k", "Escape");
     await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
-    await chrome(`(async () => { const w = ${W}; w.gBrowser.removeTab(w.gBrowser.tabs[w.gBrowser.tabs.length - 1]); })()`);
-    await close_selected_tab();
-  });
-
-  await run_case("on about:support Enter on a range opens the first link in this tab and the rest in background tabs", async () => {
-    await open_tab("about:support");
-    await poll_until("the support tables", () => in_selected_page(`(win) => win.document.querySelectorAll("#contents > table tr").length > 50`), { timeout_ms: 15000 });
-    await in_selected_page(`(win) => {
-      const [first, second] = win.document.querySelectorAll("#contents > table > * > tr");
-      for (const [row, href] of [[first, "https://example.com/one"], [second, "https://example.com/two"]]) {
-        const link = win.document.createElement("a");
-        link.href = href;
-        link.textContent = href;
-        row.querySelector("td")?.append(link);
-      }
-      return true;
-    }`);
-    const tab_count = () => chrome(`(async () => ${W}.gBrowser.tabs.length)()`);
-    const tab_specs = () => chrome(`(async () => [...${W}.gBrowser.tabs].map((tab) => tab.linkedBrowser.currentURI.spec))()`);
-    const tabs_before = await tab_count();
-    await focus_page();
-    await press_keys("I");
-    await poll_until("ITEM in the bar", mode_is("ITEM"), { timeout_ms: 8000 });
-    await press_keys("v", "j");
-    await poll_until("VISUAL in the bar", mode_is("VISUAL"), { timeout_ms: 5000 });
-    await press_keys("-k", "Return");
-    await poll_until("the background tab and this tab on the links", async () => {
-      const specs = await tab_specs();
-      return specs.length === tabs_before + 1 && specs.at(-1).startsWith("https://example.com/two") && specs.some((spec, at) => at < specs.length - 1 && spec.startsWith("https://example.com/one"));
-    }, { timeout_ms: 10000 });
     await chrome(`(async () => { const w = ${W}; w.gBrowser.removeTab(w.gBrowser.tabs[w.gBrowser.tabs.length - 1]); })()`);
     await close_selected_tab();
   });

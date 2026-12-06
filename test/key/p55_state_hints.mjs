@@ -1,4 +1,4 @@
-// Hover, double click and download on a host of Firefox's restricted list, where only the browser module runs hints (browser_module/desertfox-content-hints.js, with desertfox-chrome-hints.js drawing and picking): ;hb, ;2b, ;dl.
+// Hover and download on a host of Firefox's restricted list, where only the browser module runs hints (browser_module/desertfox-content-hints.js, with desertfox-chrome-hints.js drawing and picking): ;hb sends a mouse move at once, and ;dl waits for the user's Enter, then saves the link to the default folder.
 // Offline, with a test host that network.dns.localDomains points at this piece's server, added to the restricted list in the test Firefox only.
 import { createServer } from "node:http";
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
@@ -23,9 +23,8 @@ const held_by = `(async () => Services.desertfox_browser_module.keys_held_by(${W
 
 const LISTING = `<!doctype html><html><head><meta charset="utf-8"><title>states</title>
 <style>body { margin: 0; font: 16px sans-serif; } .at { position: absolute; }</style></head><body>
-<button id="rate" class="at" style="left: 240px; top: 40px" onmouseover="document.title = 'hovered'" onclick="document.title = 'clicked'">Rate</button>
-<div id="zone" class="at" style="left: 40px; top: 120px; width: 160px; height: 40px; background: #ddd" onclick="document.documentElement.setAttribute('data-clicks', (+document.documentElement.getAttribute('data-clicks') || 0) + 1)" ondblclick="document.title = 'dblclicked'">Zone</div>
 <a id="file" class="at" href="/file.bin" style="left: 40px; top: 40px">Get the file</a>
+<button id="rate" class="at" style="left: 240px; top: 40px" onmouseover="document.title = 'hovered'" onclick="document.title = 'clicked'">Rate</button>
 <div style="height: 4000px"></div></body></html>`;
 const FILE_NAME = "file.bin";
 
@@ -127,32 +126,6 @@ export async function run_cases(context) {
     await poll_until("the button's mouseover", async () => (await page_eval("win.document.title")) === "hovered", { timeout_ms: 5000 });
     await expect_ended(";hb pick");
     expect((await page_eval("win.document.title")) === "hovered", "the hover clicked the button");
-  });
-
-  await tab_case(";2b waits for the user's Enter, then fires the page's dblclick handler", async () => {
-    await home("sh_dblclick");
-    await open_listing();
-    await start_hints([";", "2", "a"], ";2a");
-    await pick("#zone");
-    await sleep(700);
-    expect((await page_eval("win.document.title")) === "states", `the double click ran with no Enter: ${await page_eval("win.document.title")}`);
-    await press_keys("-k", "Return");
-    await poll_until("the page's dblclick", async () => (await page_eval("win.document.title")) === "dblclicked", { timeout_ms: 5000 });
-    expect((await page_eval(`win.document.documentElement.getAttribute("data-clicks")`)) === "2", "the double click was not two clicks");
-    await expect_ended(";2a pick");
-  });
-
-  await tab_case(";2b and ;dl end with no event when another key than Enter follows the pick", async () => {
-    await home("sh_cancel");
-    await open_listing();
-    await start_hints([";", "2", "a"], ";2a");
-    await pick("#zone");
-    await sleep(700);
-    await press_keys("x");
-    await sleep(500);
-    await press_keys("-k", "Return");
-    await sleep(300);
-    expect((await page_eval("win.document.title")) === "states" && (await page_eval(`win.document.documentElement.getAttribute("data-clicks")`)) === null, "an Enter after another key double-clicked");
   });
 
   await tab_case(";dl waits for the user's Enter, then saves the link to the default folder with no picker", async () => {

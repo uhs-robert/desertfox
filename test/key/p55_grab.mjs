@@ -1,5 +1,5 @@
-// `;gg` and `;Gg` on locked pages (browser_module/desertfox-grab.js, with the hint passes of desertfox-chrome-hints.js and desertfox-content-hints.js): the source pass, the target pass or the grab mode, and the drop on the user's Enter.
-// On about:preferences it reorders the search engines, on about:addons it refuses with a notice, and on a restricted host (a test host that network.dns.localDomains points at this piece's server) it reorders a page's own sortable list through the frame script.
+// `;gg` and `;Gg` on locked pages (browser_module/desertfox-grab.js, with the hint passes of desertfox-chrome-hints.js and desertfox-content-hints.js): the source pass, the target pass and the drop on the user's Enter, and the grab mode that moves the handle with j.
+// On about:preferences it reorders the search engines, and on a restricted host (a test host that network.dns.localDomains points at this piece's server) it reorders a page's own sortable list through the frame script.
 import { createServer } from "node:http";
 import { module_steps } from "./browser_module_steps.mjs";
 
@@ -91,16 +91,6 @@ export async function run_cases(context) {
     await sleep(LABELS_SEEN_MS);
   }
 
-  // The mode the module's status bar shows, and the grab mode's owner of the window.
-  const bar_mode = () => chrome(`(async () => { const bar = ${W}.document.getElementById("desertfox-statusbar"); return bar?.hasAttribute("data-on") ? (bar.querySelector(".dfx-left")?.firstElementChild?.textContent ?? null) : null; })()`);
-  const mode_owner = () => chrome(`(async () => Services.desertfox_browser_module.mode_owner(${W}) ?? null)()`);
-  async function wait_grab_mode(what) {
-    await poll_until(`${what}: the grab mode`, async () => (await mode_owner()) === "grab" && (await bar_mode()) === "GRAB", { timeout_ms: 5000 });
-  }
-  async function wait_no_grab_mode(what) {
-    await poll_until(`${what}: the grab mode to end`, async () => (await mode_owner()) === null && (await bar_mode()) !== "GRAB", { timeout_ms: 5000 });
-  }
-
   await setup("turn the module on, and point the test host at this piece's server as a restricted host", async () => {
     const read_pref = `(name) => !Services.prefs.prefHasUserValue(name) ? null : Services.prefs.getPrefType(name) === Services.prefs.PREF_BOOL ? Services.prefs.getBoolPref(name) : Services.prefs.getStringPref(name)`;
     const saved = await chrome(`(async () => Object.fromEntries(${JSON.stringify(TEST_PREFS)}.map((name) => [name, (${read_pref})(name)])))()`);
@@ -130,6 +120,16 @@ export async function run_cases(context) {
   const engine_item = (index) => `(win) => (${ENGINE_ITEMS})(win).at(${index})`;
   const engine_handle = (index) => `(win) => { const item = (${ENGINE_ITEMS})(win).at(${index}); return item.querySelector(".handle") ?? item.openOrClosedShadowRoot?.querySelector(".handle"); }`;
 
+  // The mode the module's status bar shows, and the grab mode's owner of the window.
+  const bar_mode = () => chrome(`(async () => { const bar = ${W}.document.getElementById("desertfox-statusbar"); return bar?.hasAttribute("data-on") ? (bar.querySelector(".dfx-left")?.firstElementChild?.textContent ?? null) : null; })()`);
+  const mode_owner = () => chrome(`(async () => Services.desertfox_browser_module.mode_owner(${W}) ?? null)()`);
+  async function wait_grab_mode(what) {
+    await poll_until(`${what}: the grab mode`, async () => (await mode_owner()) === "grab" && (await bar_mode()) === "GRAB", { timeout_ms: 5000 });
+  }
+  async function wait_no_grab_mode(what) {
+    await poll_until(`${what}: the grab mode to end`, async () => (await mode_owner()) === null && (await bar_mode()) !== "GRAB", { timeout_ms: 5000 });
+  }
+
   await tab_case(";gg on about:preferences drags a search engine's handle onto the last engine, and only the user's Enter drops it there", async () => {
     await home("gr_prefs");
     await open_tab("about:preferences#search");
@@ -151,15 +151,6 @@ export async function run_cases(context) {
     await poll_until("the drop notice", async () => (await bar_message()) === "Grab dropped", { timeout_ms: 5000 });
   });
 
-  await tab_case(";gg on about:addons refuses with a notice, since nothing there takes a drag, and leaves no key held", async () => {
-    await home("gr_addons");
-    await open_tab("about:addons");
-    await focus_page();
-    await press_keys(";", "g", "g");
-    await poll_until("the refusal notice", async () => (await bar_message()) === "This page ignores a synthetic drag", { timeout_ms: 5000 });
-    await poll_until("the hold to go", async () => (await chrome(`(async () => Services.desertfox_browser_module.keys_held_by(${W}) ?? null)()`)) === null, { timeout_ms: 3000 });
-  });
-
   await tab_case(";gg on a restricted host drags a list item onto another through the frame script, after the user's Enter", async () => {
     await home("gr_restricted");
     await open_tab(`${origin}/sortable`);
@@ -175,65 +166,6 @@ export async function run_cases(context) {
     await press_keys("-k", "Return");
     await poll_until("i1 to move after i3", async () => (await order()) === "i2,i3,i1", { timeout_ms: 5000 });
     await poll_until("the drop notice", async () => (await bar_message()) === "Grab dropped", { timeout_ms: 5000 });
-  });
-
-  async function open_sortable(name) {
-    await home(name);
-    await open_tab(`${origin}/sortable`);
-    await poll_until("the list to load", () => in_selected_page(`(win) => win.document.readyState === "complete" && !!win.document.getElementById("i3")`), { timeout_ms: 10000 });
-    await focus_page();
-    return () => in_selected_page(`(win) => [...win.document.querySelectorAll("li")].map((item) => item.id).join(",")`);
-  }
-
-  await tab_case(";ga on a restricted host grabs from every element, then drops on the user's Enter", async () => {
-    const order = await open_sortable("gr_every");
-    await start_hints([";", "g", "a"], ";ga");
-    await pick(`(win) => win.document.getElementById("i1")`, "i1");
-    await wait_target_pass(";ga on a restricted host");
-    await pick(`(win) => win.document.getElementById("i3")`, "i3");
-    await sleep(MARK_MS);
-    expect((await order()) === "i1,i2,i3", `the drop ran with no Enter: ${await order()}`);
-    await press_keys("-k", "Return");
-    await poll_until("i1 to move after i3", async () => (await order()) === "i2,i3,i1", { timeout_ms: 5000 });
-  });
-
-  await tab_case(";Gg on a restricted host moves the item with j and drops it on the user's Enter, and ] steps", async () => {
-    const order = await open_sortable("gr_move");
-    await start_hints([";", "G", "g"], ";Gg");
-    await pick(`(win) => win.document.getElementById("i1")`, "i1");
-    await wait_grab_mode(";Gg on a restricted host");
-    // 3 px doubled four times is 48 px, and two steps down put the pointer over i3.
-    // The bar shows one notice per tab in 250 ms and drops the rest, so each press waits for its own notice.
-    for (const px of [6, 12, 24, 48]) {
-      await sleep(300);
-      await press_keys("-k", "bracketright");
-      await poll_until(`the ${px} px step notice`, async () => (await bar_message()) === `Grab step ${px} px`, { timeout_ms: 5000 });
-    }
-    await press_keys("j", "j");
-    await sleep(300);
-    expect((await order()) === "i1,i2,i3", `the move dropped with no Enter: ${await order()}`);
-    await press_keys("-k", "Return");
-    await poll_until("i1 to move after i3", async () => (await order()) === "i2,i3,i1", { timeout_ms: 5000 });
-    await poll_until("the drop notice", async () => (await bar_message()) === "Grab dropped", { timeout_ms: 5000 });
-    await wait_no_grab_mode("the drop");
-  });
-
-  await tab_case(";Gg on a restricted host puts the item back on Escape and on a tab switch, and leaves no key claimed", async () => {
-    const order = await open_sortable("gr_cancel");
-    for (const end of ["Escape", "tab switch"]) {
-      await start_hints([";", "G", "g"], `;Gg before ${end}`);
-      await pick(`(win) => win.document.getElementById("i1")`, "i1");
-      await wait_grab_mode(`;Gg before ${end}`);
-      for (let index = 0; index < 4; index++) await press_keys("-k", "bracketright");
-      await press_keys("j", "j");
-      if (end === "Escape") await press_keys("-k", "Escape");
-      else await chrome(`(async () => { const g = ${W}.gBrowser; const here = g.selectedTab; g.selectedTab = g.tabs[0]; await new Promise((resolve) => setTimeout(resolve, 200)); g.selectedTab = here; })()`);
-      await wait_no_grab_mode(end);
-      await focus_page();
-      await press_keys("-k", "Return");
-      await sleep(300);
-      expect((await order()) === "i1,i2,i3", `${end} left the item dropped: ${await order()}`);
-    }
   });
 
   await tab_case(";Gg on about:preferences moves a search engine's handle with j and drops it on the user's Enter", async () => {

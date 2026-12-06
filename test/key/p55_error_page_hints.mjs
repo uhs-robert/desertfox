@@ -16,7 +16,6 @@ const LABELS_SEEN_MS = 400;
 const DWELL_MS = 700;
 
 const label_count = `(async () => [...${W}.document.querySelectorAll(".desertfox-page-hints")].reduce((sum, host) => sum + host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint").length, 0))()`;
-const page_layers = `(async () => ${W}.document.querySelectorAll(".desertfox-page-hints").length)()`;
 const confirm_shown = `(async () => [...${W}.document.querySelectorAll(".desertfox-page-hints")].some((host) => host.openOrClosedShadowRoot.querySelector(".desertfox-confirm")))()`;
 const inner_window_id = `(async () => ${W}.gBrowser.selectedBrowser.innerWindowID)()`;
 // The control of the error card by its id, in the open shadow root of net-error-card.

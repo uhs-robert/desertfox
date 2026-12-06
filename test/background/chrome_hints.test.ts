@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { create_chrome_hints, key_step, label_parts, reading_order, target_rows, text_rows, token_of_key } from "../../src/background/chrome_hints.ts";
+import { create_chrome_hints, key_step, label_parts, ranked_order, reading_order, target_rows, text_rows, token_of_key } from "../../src/background/chrome_hints.ts";
 import type { ChromeHintDeps, LabelRow, TargetRow } from "../../src/background/chrome_hints.ts";
 import { CHROME_HINT_MAX_PARTS, CHROME_HINT_PART_BYTES, CHROME_HINT_TEXT_CHARS, MAX_CHROME_HINT_TEXT_PARTS, EXTENSION_TO_MODULE_KINDS, MODULE_TO_EXTENSION_KINDS, json_bytes, validate_message } from "../../src/shared/browser_module_protocol.ts";
 import { CHROME_HINTS_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
@@ -1007,4 +1007,88 @@ test("a background that restarts between r and its read draws the read", async (
   const restarted = create_chrome_hints(run.deps);
   await restarted.handlers["chrome_hints.targets"]({ ...targets(run.number, [row(9, 0, 0), row(2, 40, 0)]), read: 1 });
   assert.deepEqual(run.drawn(), { 9: "a", 2: "s" });
+});
+
+// ---- The leading rows of a read (`first`): the controls of a woken media player take the shortest labels.
+
+test("the first rows keep the order they were sent in and take the shortest labels, and the rest follow in reading order", async () => {
+  const { hints, session, shown } = make();
+  await hints.start(7);
+  const number = session()!.session;
+  // The link sits above the play button in reading order. The module says the play button leads.
+  await hints.handlers["chrome_hints.targets"]({ ...targets(number, [row(5, 200, 100), row(4, 20, 100), row(2, 300, 0), row(3, 10, 0)]), first: 2 });
+  assert.deepEqual(shown(1), [[5, "a"], [4, "s"], [3, "d"], [2, "f"]]);
+});
+
+test("a first across parts is read from part 0 in any order, and the leading rows run over the parts in order", async () => {
+  const { hints, session, shown } = make();
+  await hints.start(7);
+  const number = session()!.session;
+  await hints.handlers["chrome_hints.targets"]({ ...targets(number, [row(8, 0, 90)], 1, 2), first: 2 });
+  await hints.handlers["chrome_hints.targets"]({ ...targets(number, [row(9, 500, 400), row(7, 0, 0)], 0, 2), first: 2 });
+  assert.deepEqual(shown(1), [[9, "a"], [7, "s"], [8, "d"]]);
+});
+
+test("a first that is missing, negative, fractional, text or past the rows is ignored, and a read of another session's first changes nothing", async () => {
+  for (const first of [undefined, -1, 1.5, "1", null, 4, 2 ** 31, Number.NaN]) {
+    const { hints, session, shown } = make();
+    await hints.start(7);
+    const number = session()!.session;
+    await hints.handlers["chrome_hints.targets"]({ ...targets(number, [row(5, 200, 100), row(4, 20, 100), row(3, 10, 0)]), ...(first !== undefined && { first: first as number }) });
+    assert.deepEqual(shown(1), [[3, "a"], [4, "s"], [5, "d"]], `first ${String(first)} reordered the labels`);
+  }
+  assert.deepEqual(ranked_order([row(2, 0, 50), row(1, 0, 0)], 2).map(([id]) => id), [2, 1]);
+  assert.deepEqual(ranked_order([row(2, 0, 50), row(1, 0, 0)], 0).map(([id]) => id), [1, 2]);
+  assert.deepEqual(ranked_order([], 0), []);
+  // A part other than the first cannot set it.
+  const { hints, session, shown } = make();
+  await hints.start(7);
+  const number = session()!.session;
+  await hints.handlers["chrome_hints.targets"]({ ...targets(number, [row(4, 0, 90)], 1, 2), first: 1 });
+  await hints.handlers["chrome_hints.targets"](targets(number, [row(3, 0, 0)], 0, 2));
+  assert.deepEqual(shown(1), [[3, "a"], [4, "s"]]);
+  // The first of one start does not carry to a session that starts after it.
+  await hints.start(7);
+  const again = session()!.session;
+  await hints.handlers["chrome_hints.targets"](targets(again, [row(2, 0, 50), row(1, 0, 0)]));
+  assert.deepEqual(shown(1).slice(-2), [[1, "a"], [2, "s"]]);
+});
+
+test("a read with a first labels its leading rows first and keeps the labels of targets that stay", async () => {
+  const run = await page_session();
+  await run.key("r");
+  await run.hints.handlers["chrome_hints.targets"]({ ...targets(run.number, [row(3, 80, 100), row(1, 0, 0), row(2, 40, 0)]), read: 1, first: 1 });
+  assert.deepEqual(run.drawn(), { 3: "a", 1: "s", 2: "d" }, "the leading row did not take the first label");
+  // A late read after the start keeps the labels that stay: only the new target gets one.
+  await run.hints.handlers["chrome_hints.targets"]({ ...targets(run.number, [row(4, 150, 100), row(3, 80, 100), row(1, 0, 0), row(2, 40, 0)]), read: 2, first: 2 });
+  assert.equal(run.drawn()[3], "a", "a late read moved a label that stayed");
+});
+
+test("an end that says the late read was empty tells the user there is nothing to hint, and a plain end tells nothing", async () => {
+  const quiet = make({ module_reloads: true });
+  await quiet.hints.start(7);
+  await quiet.hints.handlers["chrome_hints.end"]({ session: quiet.session()!.session });
+  assert.deepEqual(quiet.notes, []);
+  const empty = make({ module_reloads: true });
+  await empty.hints.start(7);
+  await empty.hints.handlers["chrome_hints.targets"](targets(empty.session()!.session, []));
+  await empty.hints.handlers["chrome_hints.end"]({ session: empty.session()!.session, empty: 1 });
+  assert.deepEqual(empty.notes, ["Nothing to hint here"]);
+  assert.equal(empty.session(), undefined);
+  // An end for another session says nothing.
+  const other = make({ module_reloads: true });
+  await other.hints.start(7);
+  await other.hints.handlers["chrome_hints.end"]({ session: 1, empty: 1 });
+  assert.deepEqual(other.notes, []);
+});
+
+test("a start with no target draws nothing, and its late read labels the controls that came, leading ones first", async () => {
+  const empty = make({ module_reloads: true });
+  await empty.hints.start(7);
+  const number = empty.session()!.session;
+  await empty.hints.handlers["chrome_hints.targets"](targets(number, []));
+  assert.deepEqual(empty.session()!.labels, []);
+  assert.deepEqual(empty.draws(), [], "an empty draw ends the session in the module");
+  await empty.hints.handlers["chrome_hints.targets"]({ ...targets(number, [row(5, 200, 100), row(4, 20, 100), row(3, 10, 0)]), read: 1, first: 2 });
+  assert.deepEqual(Object.fromEntries(JSON.parse(empty.draws().at(-1)!.args.labels as string) as LabelRow[]), { 5: "a", 4: "s", 3: "d" });
 });

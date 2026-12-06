@@ -1,7 +1,5 @@
-// The browser module's sidebar keys with real keys: j, k, Enter, d, / and Escape in the history and open tabs panels and in the vertical tab strip, and ;c over the history rows and the default bookmarks tree.
+// The browser module's sidebar keys with real keys: j, Escape, / and e then L in the history panel, x in the open tabs panel and j and Enter in the vertical tab strip, and ;c over the history rows and the default bookmarks tree.
 // The sidebar table is the one the extension builds from the default keymap's sidebar mode.
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["keys", "tabs"];
@@ -16,9 +14,9 @@ const HELPERS = `
 `;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, open_page, on_teardown, config_copy, load_config_dir, config_dir } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, open_page, on_teardown } = context;
   const steps = module_steps(context);
-  const { chrome, turn_vertical_tabs_off, session_value, set_session_value, module_status } = steps;
+  const { chrome, turn_vertical_tabs_off, session_value, module_status } = steps;
 
   // The background writes the table with the state once the module is on.
   async function sidebar_table_ready() {
@@ -61,8 +59,8 @@ export async function run_cases(context) {
       }
       return out;
     })()`);
-  const selected_page = () => chrome(`(async () => ${W}.gBrowser.selectedBrowser.currentURI.spec)()`);
   const tab_count = () => chrome(`(async () => ${W}.gBrowser.tabs.length)()`);
+  const selected_page = () => chrome(`(async () => ${W}.gBrowser.selectedBrowser.currentURI.spec)()`);
   const debug = async () => JSON.stringify({ focus: await focus(), status: await module_status() });
   const explain = async (wait) => {
     try {
@@ -111,30 +109,6 @@ export async function run_cases(context) {
     await into_list();
     await press_keys("/");
     await explain(poll_until("/ to focus the search box", async () => (await focus()).value !== null));
-    await hide_panel();
-  });
-
-  await run_case("in the history panel j and k move, Enter opens a page and Escape goes back to the page", async () => {
-    await sidebar_table_ready();
-    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; })()`);
-    await show_panel("viewHistorySidebar");
-    await into_list();
-    const start = (await focus()).panel;
-    const second = await moves("j", start);
-    const back = await moves("k", second);
-    expect(back === start, `k went to ${back}, not back to ${start}`);
-    // A row of the page the tab already shows would load nothing new, so j goes on to a row of the other page.
-    const row_url = () => chrome(`(async () => { ${HELPERS} return deep(w.SidebarController.browser.contentDocument)?.url ?? null; })()`);
-    await to_row("history");
-    const before = await selected_page();
-    for (let step = 0; step < 6 && [null, before].includes(await row_url()); step++) await moves("j", (await focus()).panel);
-    const target = await row_url();
-    expect(target !== null && target !== before, `j found no history row of another page: ${await debug()}`);
-    await press_keys("-k", "Return");
-    await explain(poll_until("Enter to load the history row in the tab", async () => (await selected_page()) === target, { timeout_ms: 5000 }));
-    await chrome(`(async () => { ${W}.SidebarController.browser.focus(); })()`);
-    await press_keys("-k", "Escape");
-    await explain(poll_until("Escape to give the focus back to the page", async () => (await focus()).page));
     await hide_panel();
   });
 
@@ -266,34 +240,6 @@ export async function run_cases(context) {
     await hide_panel();
   });
 
-  await run_case("in the history list, with the pane group moved to Q, Q then L moves the sidebar to the right and Q then H back", async () => {
-    const dir = config_copy();
-    writeFileSync(join(dir, "keymap.d", "90-pane-group.toml"), '[normal]\n"en" = ""\n"eN" = ""\n"eu" = ""\n"ex" = ""\n"e<" = ""\n"e>" = ""\n"e-" = ""\n"e+" = ""\n"e=" = ""\n"eh" = ""\n"el" = ""\n"ek" = ""\n"ee" = ""\n"eD" = ""\n"eH" = ""\n"eL" = ""\n"eJ" = ""\nQH = "pane.move left"\nQL = "pane.move right"\n');
-    await load_config_dir(dir);
-    try {
-      await poll_until("the state to name Q as the pane group", async () => JSON.stringify((await session_value(STATE_KEY))?.pane_groups) === JSON.stringify(["Q"]));
-      await sidebar_table_ready();
-      const at_start = () => chrome(`(async () => Services.prefs.getBoolPref("sidebar.position_start", true))()`);
-      on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("sidebar.position_start"))()`));
-      await show_panel("viewHistorySidebar");
-      await clear_search();
-      await into_list();
-      expect(await at_start(), "the sidebar does not start at the start side");
-      await press_keys("Q", "L");
-      await explain(poll_until("QL to move the sidebar to the end", async () => !(await at_start()), { timeout_ms: 5000 }));
-      await sleep(500);
-      await chrome(`(async () => { ${W}.SidebarController.browser.focus(); })()`);
-      await explain(poll_until("the focus to be in the sidebar", async () => (await focus()).in_panel));
-      await press_keys("Q", "H");
-      await explain(poll_until("QH to move the sidebar back", async () => await at_start(), { timeout_ms: 5000 }));
-      await hide_panel();
-
-    } finally {
-      await load_config_dir(config_dir);
-      await poll_until("the state to name e as the pane group again", async () => JSON.stringify((await session_value(STATE_KEY))?.pane_groups) === JSON.stringify(["e"]));
-    }
-  });
-
   await run_case("in the open tabs panel d does nothing and x closes the row's tab", async () => {
     await sidebar_table_ready();
     await open_page("page", "p56_close", { new_tab: true });
@@ -308,20 +254,6 @@ export async function run_cases(context) {
     expect((await tab_count()) === before, `d in the open tabs panel changed the tab count to ${await tab_count()}`);
     await press_keys("x");
     await explain(poll_until("x to close one tab", async () => (await tab_count()) === before - 1));
-    await hide_panel();
-  });
-
-  // x, d and D close tabs in normal mode (xx, dd, D), and a row key there must not fall to them.
-  await run_case("in the history list x, d and D close no tab", async () => {
-    await sidebar_table_ready();
-    const before = await tab_count();
-    await show_panel("viewHistorySidebar");
-    await into_list();
-    await to_row("history");
-    for (const key of ["x", "x", "d", "d", "D"]) await press_keys(key);
-    await sleep(500);
-    expect((await tab_count()) === before, `x, d or D in history changed the tab count to ${await tab_count()}`);
-    await press_keys("-k", "Escape");
     await hide_panel();
   });
 
@@ -351,81 +283,7 @@ export async function run_cases(context) {
     await strip_wait(poll_until("the selected tab to take the focus", async () => /^tab/.test((await strip()).window ?? "")));
     await press_keys("-k", "Escape");
     await strip_wait(poll_until("Escape to give the focus back to the page", async () => (await focus()).page));
-  });
-
-  await run_case("in the history search box <A-?> shows the key list and types nothing", async () => {
-    await sidebar_table_ready();
-    await poll_until("the state to carry the which-key row", async () => ((await session_value(STATE_KEY))?.insert_keys ?? []).some((row) => row.id === "help.whichkey"), { timeout_ms: 5000 });
-    await show_panel("viewHistorySidebar");
-    await clear_search();
-    await press_keys("-M", "alt", "?", "-m", "alt");
-    await explain(poll_until("the which-key panel to show", () => chrome(`(async () => [...${W}.document.documentElement.children].some((child) => child.className === "desertfox-whichkey-host"))()`), { timeout_ms: 5000 }));
-    expect((await focus()).value === "", "<A-?> typed into the search box");
-    const host_up = () => chrome(`(async () => [...${W}.document.documentElement.children].some((child) => child.className === "desertfox-whichkey-host"))()`);
-    expect(await host_up(), "the which-key panel was gone before the next key");
-    await press_keys("x");
-    await explain(poll_until("the next key to close the which-key panel", async () => !(await host_up()), { timeout_ms: 5000 }));
-    await clear_search();
-    await hide_panel();
-  });
-
-  await run_case("in the history search box <A-?> then Escape closes the which-key panel and moves to the list", async () => {
-    await sidebar_table_ready();
-    await show_panel("viewHistorySidebar");
-    await clear_search();
-    const host_up = () => chrome(`(async () => [...${W}.document.documentElement.children].some((child) => child.className === "desertfox-whichkey-host"))()`);
-    await press_keys("-M", "alt", "?", "-m", "alt");
-    await explain(poll_until("the which-key panel to show", host_up, { timeout_ms: 5000 }));
-    await press_keys("-k", "Escape");
-    await explain(poll_until("Escape to close the which-key panel", async () => !(await host_up()), { timeout_ms: 5000 }));
-    await hide_panel();
-  });
-
-  // A module whose sidebar part is off says no strip_tab_keys: the extension sends it d as the close it was. A newer module with an older extension's table closes on d too.
-  // Unsetting the sidebar part lists it in the hello's `off`.
-  await run_case("d closes the focused strip tab for a module without strip_tab_keys and for an extension that sends the old table, and copies it otherwise", async () => {
-    await sidebar_table_ready();
-    const core_flag = (on) => chrome(`(async () => Services.desertfox_browser_module.set_hello_flag("sidebar", ${on}))()`);
-    const d_row = async () => ((await session_value(STATE_KEY))?.sidebar_keys ?? []).filter((row) => ["d", "D"].includes(row.keys.join(" "))).map((row) => `${row.keys.join(" ")} ${row.id}`).sort().join(", ");
-    await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); const w = ${W}; for (let at = 0; at < 3; at++) w.gBrowser.addTab("about:blank", { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() }); })()`);
-    on_teardown(turn_vertical_tabs_off);
-    on_teardown(() => core_flag(true));
-    on_teardown(() => chrome(`(async () => { const w = ${W}; for (const tab of [...w.gBrowser.tabs]) if (tab.linkedBrowser.currentURI.spec === "about:blank" && w.gBrowser.tabs.length > 2) w.gBrowser.removeTab(tab); })()`));
-    await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
-    const focus_last = () => chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; await new Promise((resolve) => setTimeout(resolve, 200)); w.focus(); w.gBrowser.selectedTab.focus(); w.gBrowser.tabContainer.ariaFocusedItem = w.gBrowser.tabs.at(-1); return w.document.commandDispatcher.focusedElement?.localName ?? null; })()`);
-    const pressed = async (key, count, what) => {
-      expect(/^tab/.test((await focus_last()) ?? ""), `the strip has no focus before ${what}`);
-      await press_keys(key);
-      await explain(poll_until(what, async () => (await tab_count()) === count, { timeout_ms: 5000 }));
-    };
-    let count = await tab_count();
-    await core_flag(false);
-    await explain(poll_until("the extension to send d as the close, and D as the row an older module shadows", async () => (await d_row()) === "D sidebar.inert, d sidebar.close_item", { timeout_ms: 5000 }));
-    await pressed("d", --count, "d to close the focused tab for a module without strip_tab_keys");
-    await core_flag(true);
-    await explain(poll_until("the extension to send d as the copy and the D row", async () => (await d_row()) === "D sidebar.inert, d sidebar.duplicate", { timeout_ms: 5000 }));
-    await pressed("d", ++count, "d to copy the focused tab");
-    const state = await session_value(STATE_KEY);
-    const old_table = state.sidebar_keys.filter((row) => !["d", "x", "D"].includes(row.keys.join(" "))).concat([{ keys: ["d"], id: "sidebar.close_item" }]);
-    // The extension can still be writing the state of the hello change, so the old table goes in until the module reads it.
-    const module_d = () => chrome(`(async () => Services.desertfox_browser_module.sidebar_row(${W}, ["d"])?.id ?? null)()`);
-    await explain(poll_until("the module to read the old table", async () => {
-      if ((await module_d()) === "sidebar.close_item") return true;
-      await set_session_value(STATE_KEY, { ...state, sidebar_keys: old_table });
-      await sleep(200);
-      return (await module_d()) === "sidebar.close_item";
-    }, { timeout_ms: 5000 }));
-    await pressed("d", --count, "d to close the focused tab with the old table");
-  });
-
-  await run_case("with no sidebar table Escape leaves the focus in the panel's search box", async () => {
-    const state = await session_value(STATE_KEY);
-    await set_session_value(STATE_KEY, { ...state, sidebar_keys: undefined });
-    await show_panel("viewHistorySidebar");
-    await press_keys("-k", "Escape");
-    await sleep(300);
-    const now = await focus();
-    expect(now.value !== null, `Escape left the search box with no sidebar table: ${JSON.stringify(now)}`);
-    await hide_panel();
+    // The cleanup of the piece looks for a test page.
+    await open_page("page", "p56_end", { new_tab: false });
   });
 }

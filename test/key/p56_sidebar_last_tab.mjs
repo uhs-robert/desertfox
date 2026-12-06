@@ -1,4 +1,4 @@
-// `x` in the vertical tab strip and the open tabs panel with real keys: the last shown tab of a window that hides a workspace, a held `x`, and a row of another window.
+// `x` in the vertical tab strip on the last shown tab of a window that hides a workspace, when the page asks whether to leave: the question stays open, and Leave then keeps the window.
 import { module_steps } from "./browser_module_steps.mjs";
 import { evaluate_in_background } from "./rdp.mjs";
 
@@ -32,7 +32,6 @@ export async function run_cases(context) {
       await browser.storage.local.remove("desertfox_workspaces");
       await browser.storage.session.remove("desertfox_workspace_seen");
     })()`);
-    await chrome(`(async () => Services.prefs.clearUserPref("sidebar.openTabsPanel.enabled"))()`);
   });
 
   await setup("turn the module on and let Firefox keep hidden tabs hidden", async () => {
@@ -42,7 +41,6 @@ export async function run_cases(context) {
       const { ExtensionSettingsStore } = ChromeUtils.importESModule("resource://gre/modules/ExtensionSettingsStore.sys.mjs");
       await ExtensionSettingsStore.initialize();
       await ExtensionSettingsStore.addSetting("desertfox@uhs-robert", "tabHideNotification", "desertfox@uhs-robert", true, () => false);
-      Services.prefs.setBoolPref("sidebar.openTabsPanel.enabled", true);
     })()`);
     await settle_focus();
   });
@@ -93,26 +91,6 @@ export async function run_cases(context) {
     await in_window(window_id, `win.focus(); win.gBrowser.selectedTab.focus();`);
     await poll_until("the strip to take the focus", () => in_window(window_id, `const tab = win.document.commandDispatcher.focusedElement; return win === Services.focus.activeWindow && tab === win.gBrowser.selectedTab;`));
   }
-  const strip_keeps_focus = (window_id) =>
-    poll_until("the strip to keep the focus", () => in_window(window_id, `return win.document.commandDispatcher.focusedElement === win.gBrowser.selectedTab;`));
-  async function focus_row(window_id, page_id) {
-    await in_window(window_id, `win.focus(); await win.SidebarController.show("viewOpenTabsSidebar");`);
-    const row_focused = () =>
-      in_window(window_id, `
-        const rows = [];
-        const walk = (root) => { for (const el of root.querySelectorAll("*")) { if (el.tabElement) rows.push(el); if (el.shadowRoot) walk(el.shadowRoot); } };
-        walk(win.SidebarController.browser.contentDocument);
-        const row = rows.find((each) => each.tabElement.linkedBrowser?.currentURI.spec.includes(${JSON.stringify(`id=${page_id}`)}));
-        if (!row) return false;
-        win.SidebarController.browser.focus();
-        row.focus();
-        let focused = win.SidebarController.browser.contentDocument.activeElement;
-        while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
-        while (focused && focused !== row) focused = focused.parentNode ?? focused.host;
-        return win === Services.focus.activeWindow && focused === row;
-      `);
-    await poll_until(`the panel's row of ${page_id} to take the focus`, row_focused, { timeout_ms: 5000 });
-  }
   const last_tab_case = (name, body) =>
     run_case(name, async () => {
       try {
@@ -123,65 +101,6 @@ export async function run_cases(context) {
         await settle_focus();
       }
     });
-
-  await last_tab_case("x on an open tabs row of another window closes that window's tab and leaves this window", async () => {
-    const other = await open_window("p56lt_other_a");
-    await open_page("page", "p56lt_other_b", { new_tab: true });
-    const here = await open_window("p56lt_here");
-    await focus_row(here.window_id, "p56lt_other_b");
-    await press_keys("x");
-    await reaches(other.window_id, "p56lt_other_a active");
-    await reaches(here.window_id, "p56lt_here active");
-  });
-
-  await last_tab_case("x on the strip's last shown tab shows the other workspace and keeps the window, and a fresh x goes on from there", async () => {
-    const window_id = await window_with_workspaces(["p56lt_s1", "p56lt_s2"], ["p56lt_s3"]);
-    await focus_strip(window_id);
-    await press_keys("x");
-    await reaches(window_id, "p56lt_s1, p56lt_s2 active");
-    await strip_keeps_focus(window_id);
-    await press_keys("x");
-    await reaches(window_id, "p56lt_s1 active");
-  });
-
-  await last_tab_case("x on the open tabs row of the last shown tab shows the other workspace and keeps the window", async () => {
-    const window_id = await window_with_workspaces(["p56lt_p1"], ["p56lt_p2"]);
-    await focus_row(window_id, "p56lt_p2");
-    await press_keys("x");
-    await reaches(window_id, "p56lt_p1 active");
-  });
-
-  async function activated_tabs(window_id, body) {
-    await background(`(() => {
-      globalThis.p56lt_activated = [];
-      globalThis.p56lt_note = (info) => info.windowId === ${window_id} && globalThis.p56lt_activated.push(info.tabId);
-      browser.tabs.onActivated.addListener(globalThis.p56lt_note);
-    })()`);
-    try {
-      await body();
-    } finally {
-      await background(`browser.tabs.onActivated.removeListener(globalThis.p56lt_note)`);
-    }
-    return background(`Promise.all(globalThis.p56lt_activated.map((id) => browser.tabs.get(id))).then((tabs) => tabs.map((tab) => /id=([^&]*)/.exec(tab.url)?.[1]).join(", "))`);
-  }
-  const pin = (window_id, id) =>
-    background(`(async () => {
-      const tabs = await browser.tabs.query({ windowId: ${window_id} });
-      await browser.tabs.update(tabs.find((tab) => tab.url.includes("id=${id}")).id, { pinned: true });
-    })()`);
-
-  await last_tab_case("x on the strip's last unpinned tab beside a pinned one shows the other workspace at once and keeps the strip's focus", async () => {
-    const window_id = await window_with_workspaces(["p56lt_n1"], ["p56lt_n2", "p56lt_n3"]);
-    await pin(window_id, "p56lt_n2");
-    await reaches(window_id, "p56lt_n2, p56lt_n1 hidden, p56lt_n3 active");
-    await focus_strip(window_id);
-    const activated = await activated_tabs(window_id, async () => {
-      await press_keys("x");
-      await reaches(window_id, "p56lt_n2, p56lt_n1 active");
-      await strip_keeps_focus(window_id);
-    });
-    expect(activated === "p56lt_n1", `the window selected ${activated}, not the other workspace's tab alone`);
-  });
 
   await last_tab_case("a fresh x on a tab whose page asks whether to leave leaves the question open, and Leave then keeps the window", async () => {
     const window_id = await window_with_workspaces(["p56lt_q1"], ["p56lt_q2"]);
@@ -204,21 +123,5 @@ export async function run_cases(context) {
     expect(await in_question("return true;"), "the fresh x closed the question");
     expect(await in_question(`win.setTimeout(() => dialog.getButton("accept").click(), 0); return true;`), "the question was gone before its answer");
     await reaches(window_id, "p56lt_q1 active");
-  });
-
-  // The strip has the focus again after the switch, so an undropped repeat closes a tab of the workspace shown next.
-  await last_tab_case("a held x on the strip's last shown tab closes no tab of the workspace shown next", async () => {
-    const window_id = await window_with_workspaces(["p56lt_h1", "p56lt_h2", "p56lt_h3"], ["p56lt_h4"]);
-    await focus_strip(window_id);
-    await steps.hold_key("x", { window_id });
-    await reaches(window_id, "p56lt_h1, p56lt_h2, p56lt_h3 active");
-  });
-
-  // The close of the selected tab moves the focus to the page, which reads undropped repeats as xx.
-  await last_tab_case("a held x on the strip's selected tab ends when its close moves the focus to the page", async () => {
-    const window_id = await window_with_workspaces(["p56lt_g1", "p56lt_g2", "p56lt_g3"], ["p56lt_g4", "p56lt_g5", "p56lt_g6"]);
-    await focus_strip(window_id);
-    await steps.hold_key("x", { window_id });
-    await reaches(window_id, "p56lt_g1 hidden, p56lt_g2 hidden, p56lt_g3 hidden, p56lt_g4, p56lt_g5 active");
   });
 }

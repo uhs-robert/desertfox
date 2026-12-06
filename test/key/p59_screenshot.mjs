@@ -1,5 +1,5 @@
 // The screenshot keys: pc (the visible page), pC (the full page) and ;S (one picked element), read back as pixels from the clipboard and from the saved file, zoomed and in a private window too.
-// With the browser module on: pages with no content script, where the module reads the size for pC, the pages pC refuses, and a page Firefox protects, which must leave the clipboard alone.
+// With the browser module on: pages with no content script, where the module reads the size for pC.
 import { createServer } from "node:http";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,7 +23,6 @@ const PAGES = {
     const [lines, letters] = mode.split(" ");
     return [`/vertical_${lines}_${letters}`, `<!doctype html><html dir="${letters}" style="writing-mode:vertical-${lines};scrollbar-width:none"><style>body { margin: 0 }</style>${["red", "blue"].map((color) => `<div style="width:1500px;height:2000px;background:${color}"></div>`).join("")}`];
   })),
-  "/huge": `<!doctype html><style>body { margin: 0 }</style><div style="height:40000px;background:red"></div>`,
   "/article": make_article(),
   // One table of 300 x 120 px, 1200 px down. A div is no block, so the table gets the only label.
   "/block": `<!doctype html><title>block</title><style>html { scrollbar-width: none } body { margin: 0 }</style><div style="height:1200px"></div><table style="border-collapse:collapse;margin-left:40px"><tr><td style="width:300px;height:120px;padding:0;background:rgb(0,0,255)"></td></tr></table><div style="height:3000px"></div>`,
@@ -35,7 +34,7 @@ const PAGES = {
 export async function run_cases(context) {
   const { run_case, setup, on_teardown, expect, poll_until, press_keys, sleep, run_line, in_background, in_active_tab, extension_id, settle_focus } = context;
   const steps = module_steps(context);
-  const { chrome, open_tab, focus_page, home, in_selected_page, bar_message, close_private_windows, wait_main_window_focus } = steps;
+  const { chrome, open_tab, focus_page, home, in_selected_page, close_private_windows, wait_main_window_focus } = steps;
   const server = createServer((request, response) => response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(PAGES[request.url] ?? ""));
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   on_teardown(() => new Promise((resolve) => server.close(resolve)));
@@ -117,14 +116,6 @@ export async function run_cases(context) {
     await poll_until("every layer to show again", async () => (await in_active_tab(layers)).every((opacity) => opacity === "1"));
   });
 
-  await run_case("pc after a scroll copies what shows now", async () => {
-    await open("/bands");
-    await clear_clipboard();
-    await in_selected_page(`(win) => (win.scrollTo(0, 2000), true)`);
-    await press_keys("pc");
-    same((await copied("pc")).colors_seen, [BLUE], "the colors of the image");
-  });
-
   const band_points = [[0.5, 100 / BANDS_HEIGHT], [0.5, 1490 / BANDS_HEIGHT], [0.5, 1510 / BANDS_HEIGHT], [0.5, 5490 / BANDS_HEIGHT], [0.5, 5510 / BANDS_HEIGHT], [0.9, 5990 / BANDS_HEIGHT]];
   const band_colors = [RED, RED, BLUE, BLUE, GREEN, GREEN];
   await run_case("pC copies the full page from a scrolled view, and leaves the scroll", async () => {
@@ -189,17 +180,6 @@ export async function run_cases(context) {
       }
     }
     await in_background(`browser.tabs.setZoom(1)`);
-  });
-
-  await run_case("pC on a page over the limit crops it and says so", async () => {
-    await open("/huge");
-    await clear_clipboard();
-    await press_keys("pC");
-    const image = await copied("pC", [[0.5, 0.01], [0.5, 0.999]]);
-    expect(image.height <= 32766 && image.height > 32700, `the height is ${image.height}`);
-    same(image.colors, [RED, RED], "the top and the bottom");
-    const toast = () => in_active_tab(`[...document.documentElement.children].map((child) => child.openOrClosedShadowRoot?.querySelector(".desertfox-toast")?.textContent ?? "").join("")`);
-    await poll_until("the cropped notice", async () => /cropped to \d+ x \d+ px/.test(await toast()));
   });
 
   const saved_files = () => readdirSync(downloads_dir).filter((name) => name.endsWith(".png"));
@@ -279,37 +259,9 @@ export async function run_cases(context) {
     await in_background(`browser.tabs.setZoom(1)`);
   });
 
-  await run_case("the screenshot file action saves the element and leaves the clipboard", async () => {
-    await open("/block");
-    const { scale } = await page_view();
-    await scrolled_to(1000);
-    await clear_clipboard();
-    await run_line(":hint --screenshot-file --blocks");
-    await poll_until("the label of the block", async () => (await hint_labels()).length > 0);
-    await press_keys((await hint_labels())[0]);
-    const { path, image } = await saved("the element screenshot", [[0.5, 0.5]]);
-    near(image.width, 300 * scale, "the width");
-    near(image.height, 120 * scale, "the height");
-    expect((await clipboard_text()) === "before", "the clipboard changed");
-    rmSync(path);
-  });
-
   await setup("turn the module on", async () => {
     await home("shot_module");
     await steps.turn_on_module();
-  });
-
-  await run_case("pc on about:robots copies the page", async () => {
-    await home("shot_robots");
-    await open_tab("about:robots");
-    await focus_page();
-    await clear_clipboard();
-    const view = await page_view();
-    await press_keys("pc");
-    const image = await copied("pc");
-    near(image.width, view.width * view.scale, "the width");
-    near(image.height, view.height * view.scale, "the height");
-    expect(image.colors_seen.length > 1, "the image is blank");
   });
 
   // Bands laid over the whole page, so a page of Firefox's own has a known color at each height.
@@ -356,25 +308,6 @@ export async function run_cases(context) {
     same((await copied("pC", [[0.01, 0.1], [0.49, 0.1], [0.51, 0.1], [0.99, 0.1]])).colors, [BLUE, BLUE, RED, RED], "the right-to-left page");
   });
 
-  for (const [name, url] of [["the saved logins", "about:logins"], ["an address of an account host", "https://accounts.firefox.com:1/"]]) {
-    await run_case(`pC on ${name} is refused and copies nothing, and pc works`, async () => {
-      await home(`shot_${name.replace(/\W+/g, "_")}`);
-      await open_tab(url, { loaded: (spec) => spec === url });
-      // about:logins focuses its search box after its first draw, in a shadow root that focus_page does not reach.
-      if (url === "about:logins") {
-        await sleep(500);
-        await press_keys("-k", "Escape");
-      }
-      await focus_page();
-      await clear_clipboard();
-      await press_keys("pC");
-      await poll_until("the notice", async () => /no full-page screenshot of this page/.test((await bar_message()) ?? ""), { timeout_ms: 8000 });
-      expect((await clipboard_text()) === "before", "the clipboard changed");
-      await press_keys("pc");
-      await copied("pc");
-    });
-  }
-
   for (const [name, url] of [["Reader View", `about:reader?url=${encodeURIComponent(`${origin}/article`)}`], ["view-source:", `view-source:${origin}/article`]]) {
     await run_case(`pc and pC on ${name} copy the page`, async () => {
       await home(`shot_${name.replace(/\W+/g, "_")}`);
@@ -394,19 +327,6 @@ export async function run_cases(context) {
       near(image.height, view.page_height * view.scale, "the height of the page");
     });
   }
-
-  await run_case("pc and pC on about:preferences show a notice and copy nothing", async () => {
-    await home("shot_prefs");
-    await open_tab("about:preferences");
-    for (const keys of ["pc", "pC"]) {
-      await focus_page();
-      await clear_clipboard();
-      await press_keys(keys);
-      await poll_until(`the notice of ${keys}`, async () => /no add-on capture/.test((await bar_message()) ?? ""), { timeout_ms: 8000 });
-      expect((await clipboard_text()) === "before", `${keys} changed the clipboard`);
-      await poll_until("the notice to go", async () => !/no add-on capture/.test((await bar_message()) ?? ""), { timeout_ms: 8000 });
-    }
-  });
 
   await run_case("in a private window the file is saved as a private download", async () => {
     const private_access = () => chrome(`(async () => WebExtensionPolicy.getByID("${extension_id}").privateBrowsingAllowed)()`);

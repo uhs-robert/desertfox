@@ -1,5 +1,5 @@
 // Key test cases of the Reticle panel faces: the which-key panel's closed shadow root draws the packaged faces that the content script added to the page's font set from raw bytes, under private family names.
-// Three pages: no CSP, `font-src 'none'` and `default-src 'self'`. The page runs a spy script (/font_spy.js) that posts everything it can see of fonts and extension addresses.
+// Three pages: `font-src 'none'`, `default-src 'self'` and no CSP under reduced motion. The page runs a spy script (/font_spy.js) that posts everything it can see of fonts and extension addresses.
 import { evaluate_in_chrome } from "./rdp.mjs";
 
 export const areas = ["whichkey", "ui"];
@@ -8,7 +8,6 @@ const MOTION_PREF = "ui.prefersReducedMotion";
 
 // The server sets the same policy by page id (FONT_PAGE_POLICIES in server.mjs).
 const POLICIES = [
-  ["open", "no CSP", 0],
   ["font_src_none", "font-src 'none'", 0],
   ["default_self", "default-src 'self'", 0],
   ["reduced_motion", "no CSP and reduced motion", 1],

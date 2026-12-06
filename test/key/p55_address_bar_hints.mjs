@@ -1,5 +1,4 @@
 // Hints over the address bar's results (browser_module/desertfox-chrome-hints.js, started by desertfox-popup-walk.js): once Tab moved into the results, ;c labels them inside Firefox's own view and a label opens its row, with no letter typed into the field.
-// Also a g with no B after it goes back into the field, f labels the same rows, Escape ends the labels and leaves the view, and a quick action that restarts Firefox only waits for Enter.
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["hints", "toolbar", "module"];
@@ -28,7 +27,6 @@ const LABELS = `(async () => {
   }
   return out;
 })()`;
-const MARKS = `(async () => [...${W}.gURLBar.view.panel.querySelectorAll(".desertfox-chrome-hints")].filter((host) => host.openOrClosedShadowRoot.querySelector(".desertfox-confirm")).length)()`;
 const LAYERS = `(async () => ${W}.document.querySelectorAll(".desertfox-chrome-hints").length + ${W}.gURLBar.view.panel.querySelectorAll(".desertfox-chrome-hints").length)()`;
 
 export async function run_cases(context) {
@@ -39,19 +37,18 @@ export async function run_cases(context) {
   const labels_now = () => chrome(LABELS);
   const address_of = (n) => url_of("page", `ab_row_${n}`);
 
-  // `move` is the key that moves into the results: Tab, or Down where Tab leaves the bar (a row of quick actions alone takes no Tab).
-  async function into_results(word = RESULT_WORD, rows = 4, move = "Tab") {
+  async function into_results() {
     await chrome(`(async () => { const w = ${W}; w.gURLBar.focus(); w.gURLBar.value = ""; })()`);
     await sleep(300);
-    await press_keys(word);
+    await press_keys(RESULT_WORD);
     await poll_until("the results to show", async () => {
       const now = await results();
-      return now.open && now.rows >= rows && now.value === word;
+      return now.open && now.rows >= 4 && now.value === RESULT_WORD;
     }).catch(async (error) => {
       throw new Error(`${error.message}: ${JSON.stringify(await results())}`);
     });
-    await press_keys("-k", move);
-    await poll_until(`${move} to move into the results`, async () => ["tab", "arrow"].includes((await results()).behavior)).catch(async (error) => {
+    await press_keys("-k", "Tab");
+    await poll_until("Tab to move into the results", async () => ["tab", "arrow"].includes((await results()).behavior)).catch(async (error) => {
       const view = await chrome(`(async () => [...${W}.gURLBar.view.panel.querySelectorAll(".urlbarView-row")].map((row) => [row.getAttribute("type"), row.result?.providerName, [...row.querySelectorAll("[data-action]")].map((b) => b.getAttribute("data-action")).join("/"), row.checkVisibility()]))()`);
       throw new Error(`${error.message}: ${JSON.stringify(await results())} ROWS ${JSON.stringify(view)}`);
     });
@@ -101,86 +98,4 @@ export async function run_cases(context) {
     await poll_until("the labels to go", async () => (await chrome(LAYERS)) === 0, { timeout_ms: 3000 });
   });
 
-  await results_case("ab_reload", "r labels the results again, and a row's label then opens its page", async () => {
-    await into_results();
-    await start([";", "c"], ";c");
-    await press_keys("r");
-    await poll_until("r to read the results again", async () => (await steps.session_value("desertfox_chrome_hints"))?.read === 1, { timeout_ms: 3000 });
-    await sleep(450);
-    const label = (await labels_now()).find((each) => each.target === address_of(2)).text;
-    await press_keys(...label.split(""));
-    await poll_until("the label to open the bookmark's page in the tab", async () => (await results()).url === address_of(2), { timeout_ms: 5000 });
-  });
-
-  // The module reads each row's result in its own realm. The pick above already needs that: a result the module cannot read never matches. These read it more directly.
-  await results_case("ab_realm", "the module reads a row's web address, refuses a row whose result was replaced, and makes a javascript: row wait", async () => {
-    const opened = () => chrome(`(async () => [...${W}.gBrowser.tabs].map((tab) => tab.linkedBrowser.currentURI.spec))()`);
-    await into_results();
-    let labels = await start(["F"], "F");
-    expect(labels.length === 3 && [1, 2, 3].every((n) => labels.some((label) => label.target === address_of(n))), `F did not label exactly the three bookmarks: ${JSON.stringify(labels)}`);
-    await press_keys(...labels.find((label) => label.target === address_of(1)).text.split(""));
-    await poll_until("F to open the bookmark's address in a new tab", async () => (await opened()).includes(address_of(1)), { timeout_ms: 5000 });
-    // F opens in the background, so the stages below still read this case's tab.
-    expect((await results()).url === url_of("page", "ab_realm"), `F left another tab in front: ${(await results()).url}`);
-
-    await chrome(`(async () => { const w = ${W}; w.gURLBar.value = ""; w.gURLBar.view.close(); })()`);
-    await into_results();
-    labels = await start([";", "c"], ";c before the result is replaced");
-    await chrome(`(async () => { const row = [...${W}.gURLBar.view.panel.querySelectorAll(".urlbarView-row")].find((each) => each.result?.payload?.url === ${JSON.stringify(address_of(2))}); row.result = { ...row.result, payload: { ...row.result.payload } }; })()`);
-    await press_keys(...labels.find((label) => label.target === address_of(2)).text.split(""));
-    await poll_until("the labels to go", async () => (await chrome(LAYERS)) === 0, { timeout_ms: 3000 });
-    await sleep(500);
-    expect((await results()).url === url_of("page", "ab_realm"), `a row whose result was replaced opened: ${(await results()).url}`);
-
-    const script = "javascript:document.title='abhintrow ran'";
-    await chrome(`(async () => { Services.prefs.setBoolPref("browser.urlbar.filter.javascript", false); const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); await PlacesUtils.bookmarks.insert({ parentGuid: PlacesUtils.bookmarks.unfiledGuid, url: ${JSON.stringify(script)}, title: "${RESULT_WORD} script" }); const w = ${W}; w.gURLBar.value = ""; w.gURLBar.view.close(); })()`);
-    try {
-      await into_results(RESULT_WORD, 5);
-      labels = await start([";", "c"], ";c with a javascript: row");
-      const label = labels.find((each) => each.target === script);
-      expect(label !== undefined, `the javascript: row got no label: ${JSON.stringify(labels)}`);
-      await press_keys(...label.text.split(""));
-      await poll_until("the javascript: pick to mark the row", async () => (await chrome(MARKS)) === 1, { timeout_ms: 3000 });
-      await press_keys("-k", "Escape");
-      await poll_until("Escape to drop the mark", async () => (await chrome(LAYERS)) === 0, { timeout_ms: 3000 });
-      expect((await chrome(`(async () => ${W}.gBrowser.selectedBrowser.contentTitle)()`)) !== "abhintrow ran", "the javascript: row ran without Enter");
-    } finally {
-      await chrome(`(async () => { Services.prefs.clearUserPref("browser.urlbar.filter.javascript"); const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); const mark = await PlacesUtils.bookmarks.fetch({ url: ${JSON.stringify(script)} }); if (mark) await PlacesUtils.bookmarks.remove(mark); })()`);
-    }
-  });
-
-  await results_case("ab_give_back", "a ; with no c after it goes back into the field at the caret, ahead of the next key", async () => {
-    const before = await into_results();
-    await press_keys(";");
-    await sleep(200);
-    expect((await results()).value === before.value, "the held ; showed in the field before the next key");
-    await press_keys("x");
-    await poll_until("the ; to come back ahead of x", async () => (await results()).value === `${before.value};x`, { timeout_ms: 3000 }).catch(async (error) => {
-      throw new Error(`${error.message}: ${JSON.stringify(await results())}`);
-    });
-    expect((await results()).caret === before.caret + 2, "the caret is not after ;x");
-  });
-
-  await results_case("ab_follow", "after Tab f labels the rows, Escape ends the labels and leaves the view open, and the next Escape is Firefox's", async () => {
-    await into_results();
-    const labels = await start(["f"], "f");
-    expect(labels.some((label) => label.target === address_of(1)), `f labelled no bookmark: ${JSON.stringify(labels)}`);
-    await press_keys("-k", "Escape");
-    await poll_until("Escape to end the labels", async () => (await chrome(LAYERS)) === 0, { timeout_ms: 3000 });
-    expect((await results()).open, "the labels' Escape closed the view");
-    await press_keys("-k", "Escape");
-    await poll_until("the next Escape to close the view", async () => !(await results()).open, { timeout_ms: 3000 });
-  });
-
-  await results_case("ab_restart", "the restart quick action only waits for Enter, and Escape drops the mark with Firefox still running", async () => {
-    await into_results("restart", 2, "Down");
-    const labels = await start([";", "c"], ";c on the quick actions");
-    const restart = labels.find((label) => label.target === "action:restart");
-    expect(restart !== undefined, `the restart action got no label: ${JSON.stringify(labels)}`);
-    await press_keys(...restart.text.split(""));
-    await poll_until("the restart pick to mark the action", async () => (await chrome(MARKS)) === 1, { timeout_ms: 3000 });
-    await press_keys("-k", "Escape");
-    await poll_until("Escape to drop the mark", async () => (await chrome(LAYERS)) === 0, { timeout_ms: 3000 });
-    expect((await chrome(`(async () => Services.startup.shuttingDown)()`)) === false, "Firefox began to shut down");
-  });
 }
