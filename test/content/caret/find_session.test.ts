@@ -47,6 +47,8 @@ function fake_page(page_text = "ab ab ab") {
   const observer = fake_observer();
   let builds = 0;
   const pending_hosts_: unknown[] = [];
+  // Each scroll to a match: its first index and the line it keeps clear of.
+  const scrolls: { first: number; line: unknown }[] = [];
   // The background scan, answered in place after one gate, so a newer keystroke can arrive while it runs.
   let background: ScanRegex = async (text, { source, flags }) => ({ ok: true, ...scan_regex({ text, source, flags }) });
   const make_model = (): TextModel =>
@@ -59,7 +61,7 @@ function fake_page(page_text = "ab ab ab") {
       paint: (_model, matches, current) => (painted_.push({ current, count: matches.from.length }), 0),
       clear: () => void clears++,
     },
-    scroll_to_: () => {},
+    scroll_to_: (_model, first, _last, line) => void scrolls.push({ first, line }),
     read_colors_: async () => ({ all: { dark: ["#1", "#2"], light: ["#1", "#2"] }, current: { dark: ["#1", "#2"], light: ["#1", "#2"] } }),
     get_register_: async (name) => registers.get(name),
     set_register_: async (name, text) => void registers.set(name, text),
@@ -83,7 +85,7 @@ function fake_page(page_text = "ab ab ab") {
     observer.queue(page_record);
     observer.deliver();
   };
-  return { deps, make_model, pending_hosts_, builds: () => builds, change_page, painted_, toasts, registers, settle, clears: () => clears, set_selection: (next: string[]) => (selection = next), set_background: (next: ScanRegex) => (background = next), facts, host: { show_toast_: (message: string) => void toasts.push(message) } };
+  return { scrolls, deps, make_model, pending_hosts_, builds: () => builds, change_page, painted_, toasts, registers, settle, clears: () => clears, set_selection: (next: string[]) => (selection = next), set_background: (next: ScanRegex) => (background = next), facts, host: { show_toast_: (message: string) => void toasts.push(message) } };
 }
 
 test("a search begun while Enter waits for the old scan keeps its own state", async () => {
@@ -659,4 +661,40 @@ test("clearing the highlights says whether there were any", async () => {
   await jumped;
   assert.deepEqual(find.clear(), { ok: true, cancelled: true });
   assert.equal(find.clear(), undefined);
+});
+
+test("the live search keeps its match clear of the line the host measured, again after each resize, and n and N know no line", async () => {
+  const page = fake_page();
+  const find = create_find(page.host, page.deps);
+  find.begin("forward");
+  // Before the host has measured the line, and for good in a subframe whose line the top frame draws, the match keeps clear of the bottom edge.
+  find.update("ab", () => {});
+  await page.settle();
+  assert.deepEqual(page.scrolls, [{ first: 0, line: "unmeasured" }]);
+  // The line grew, as the note opens: the match moves clear of the new box at once.
+  const tall = { top: 400, bottom: 700 };
+  find.place_line(tall);
+  assert.deepEqual(page.scrolls.at(-1), { first: 0, line: tall });
+  find.update("b", () => {});
+  await page.settle();
+  assert.deepEqual(page.scrolls.at(-1), { first: 1, line: tall });
+  await find.end(true);
+  const scrolled = page.scrolls.length;
+  // A line box after the end belongs to no search.
+  find.place_line({ top: 0, bottom: 50 });
+  assert.equal(page.scrolls.length, scrolled);
+  await find.step(false);
+  assert.deepEqual(page.scrolls.at(-1), { first: 4, line: undefined });
+});
+
+test("a line box before the first match only waits for it", async () => {
+  const page = fake_page();
+  const find = create_find(page.host, page.deps);
+  find.begin("forward");
+  const top_line = { top: 0, bottom: 60 };
+  find.place_line(top_line);
+  assert.deepEqual(page.scrolls, []);
+  find.update("ab", () => {});
+  await page.settle();
+  assert.deepEqual(page.scrolls, [{ first: 0, line: top_line }]);
 });

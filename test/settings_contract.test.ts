@@ -44,7 +44,7 @@ const EXPECTATIONS: Record<string, string> = {
   editor_ext: "a file extension of up to 10 letters or digits, without a dot, or empty for none",
   layout_fallback: "true or false",
   mode_indicator: '"always", "not_normal" or "off"',
-  ui_style: '"reticle" or "neovim"',
+  ui_style: '"reticle", "neovim" or "terminal"',
   theme: "a theme name",
   light_intensity: "a whole number from 1 to 5",
   font_family: "up to 8 font names separated by commas, at most 200 characters, or empty for none",
@@ -67,6 +67,7 @@ const EXPECTATIONS: Record<string, string> = {
   item_hover: "true or false",
   ctrl_find: "true or false",
   item_select: '"off" or "arrows"',
+  cmdline_position: '"style", "bottom", "top" or "center"',
   cmdline_prompt: "a string of 1 to 8 characters on one line",
   open_completion: 'a list of "bookmarks" and "history" with no repeat',
   statusbar_widgets: 'a list of "url", "scroll" and "tabs" with no repeat',
@@ -112,7 +113,7 @@ test("every setting keeps its listed values", () => {
     which_key_border: ["square", "round", "chamfer"],
     layout_fallback: ["true", "false"],
     mode_indicator: ["always", "not_normal", "off"],
-    ui_style: ["reticle", "neovim"],
+    ui_style: ["reticle", "neovim", "terminal"],
     light_intensity: ["1", "2", "3", "4", "5"],
     new_tab_page: ["desertfox"],
     hint_key_line: ["true", "false"],
@@ -132,6 +133,7 @@ test("every setting keeps its listed values", () => {
     item_hover: ["true", "false"],
     ctrl_find: ["true", "false"],
     item_select: ["off", "arrows"],
+    cmdline_position: ["style", "bottom", "top", "center"],
     cmdline_prompt: ["caret", "colon"],
     open_completion: ["bookmarks", "history"],
     statusbar_widgets: ["url", "scroll", "tabs"],
@@ -194,7 +196,7 @@ const ACCEPTS: Record<string, unknown[]> = {
   editor_ext: ["", "md", "py", "txt", "Mp4", "abcdefghij"],
   layout_fallback: [true, false],
   mode_indicator: ["always", "not_normal", "off"],
-  ui_style: ["reticle", "neovim"],
+  ui_style: ["reticle", "neovim", "terminal"],
   theme: ["oasis_moonlight", "no_such_theme"],
   light_intensity: [1, 5],
   font_family: ["", "Fira Sans, sans-serif", '"Noto Sans CJK JP", serif'],
@@ -217,6 +219,7 @@ const ACCEPTS: Record<string, unknown[]> = {
   item_hover: [true, false],
   ctrl_find: [true, false],
   item_select: ["off", "arrows"],
+  cmdline_position: ["style", "bottom", "top", "center"],
   // Code points, not UTF-16 units: eight emoji are sixteen units.
   cmdline_prompt: ["c", "> ", "12345678", "\u{1F600}".repeat(8), "\t"],
   open_completion: [[], ["history"], ["history", "bookmarks"]],
@@ -304,6 +307,7 @@ const REFUSES: Record<string, unknown[]> = {
   item_hover: ["true", 1],
   ctrl_find: ["true", 1],
   item_select: ["on", "Arrows", 1, true],
+  cmdline_position: ["left", "Top", "", 1, true],
   cmdline_prompt: ["", "123456789", "\u{1F600}".repeat(9), "a\nb", "a\rb", 1, true],
   open_completion: [["bookmarks", "bookmarks"], ["tabs"], "history"],
   statusbar_widgets: [["url", "url"], ["clock"], "url"],
@@ -436,6 +440,7 @@ test("the defaults stay the same", () => {
     item_hover: true,
     ctrl_find: true,
     item_select: "off",
+    cmdline_position: "style",
     cmdline_prompt: "caret",
     open_completion: ["bookmarks", "history"],
     statusbar_widgets: ["url", "scroll", "tabs"],
@@ -499,7 +504,7 @@ test("the editor schema matches its output before #85, apart from the listed cha
   // Removed: no setting can turn the first-install Quick Start page off.
   delete properties.open_quick_start_on_install;
   // Settings added since the fixture was taken.
-  for (const name of ["ui_style", "item_navigator", "item_hover", "ctrl_find", "item_select", "statusbar_widgets", "browser_bar", "browser_bar_left", "browser_bar_right", "browser_bar_border", "browser_bar_mode_style", "browser_focus_edge", "next_patterns", "prev_patterns", "bridge", "bridge_share_tabs", "host_auto_update", "browser_module", "browser_module_pages", "browser_module_addons", "hint_key_line", "which_key_repeat", "zoom", "blur_on_load", "editable_add", "editable_remove", "editable_remove_unsized", "escape_to_page", "scroll_selector", "focus_on_load", "hint_add", "hint_remove", "default_site_rows_off", "media_quality", "strip_tracking_params", "strip_tracking", "editor_ext", "layout_fallback", "which_key_skip", "toast_ms", "toast_error_ms", "grab_step_px", "newtab_closed_tabs", "newtab_closed_tabs_max", "newtab_top_sites", "newtab_top_sites_max", "newtab_command_hint", "newtab_weather", "newtab_weather_city", "newtab_weather_units", "newtab_ip_info", "font_family", "font_family_mono", "font_scale", "workspace_unload_minutes"]) properties[name] = JSON.parse(JSON.stringify((settings_schema(all_commands).properties as Record<string, unknown>)[name]));
+  for (const name of ["cmdline_position", "ui_style", "item_navigator", "item_hover", "ctrl_find", "item_select", "statusbar_widgets", "browser_bar", "browser_bar_left", "browser_bar_right", "browser_bar_border", "browser_bar_mode_style", "browser_focus_edge", "next_patterns", "prev_patterns", "bridge", "bridge_share_tabs", "host_auto_update", "browser_module", "browser_module_pages", "browser_module_addons", "hint_key_line", "which_key_repeat", "zoom", "blur_on_load", "editable_add", "editable_remove", "editable_remove_unsized", "escape_to_page", "scroll_selector", "focus_on_load", "hint_add", "hint_remove", "default_site_rows_off", "media_quality", "strip_tracking_params", "strip_tracking", "editor_ext", "layout_fallback", "which_key_skip", "toast_ms", "toast_error_ms", "grab_step_px", "newtab_closed_tabs", "newtab_closed_tabs_max", "newtab_top_sites", "newtab_top_sites_max", "newtab_command_hint", "newtab_weather", "newtab_weather_city", "newtab_weather_units", "newtab_ip_info", "font_family", "font_family_mono", "font_scale", "workspace_unload_minutes"]) properties[name] = JSON.parse(JSON.stringify((settings_schema(all_commands).properties as Record<string, unknown>)[name]));
   // #620 rewrote every description for a first-time reader.
   const described_now = settings_schema(all_commands).properties as Record<string, { description: string }>;
   for (const [name, property] of Object.entries(properties as Record<string, { description?: string | undefined }>)) property.description = described_now[name]?.description;

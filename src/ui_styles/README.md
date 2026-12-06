@@ -4,6 +4,7 @@ Look sheets, one folder per `ui_style` name. The list is `src/shared/ui_style_na
 
 - `neovim/`: the look DesertFox had before Reticle. `panels.css` styles the in-page panels and the item box. `cmdline.css` styles the command line page.
 - `reticle/`: the Reticle look, with `panels.css`, `cmdline.css`, `pages.css` and its `fonts/`.
+- `terminal/`: a tmux look with `panels.css`, `cmdline.css` and `pages.css`, in system monospace faces.
 
 Rules:
 

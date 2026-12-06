@@ -312,10 +312,11 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "ui_style",
     "settable": true,
     "is_toggle": false,
-    "expectation": "\"reticle\" or \"neovim\"",
+    "expectation": "\"reticle\", \"neovim\" or \"terminal\"",
     "values": [
       "reticle",
-      "neovim"
+      "neovim",
+      "terminal"
     ]
   },
   {
@@ -543,6 +544,18 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "values": [
       "off",
       "arrows"
+    ]
+  },
+  {
+    "name": "cmdline_position",
+    "settable": true,
+    "is_toggle": false,
+    "expectation": "\"style\", \"bottom\", \"top\" or \"center\"",
+    "values": [
+      "style",
+      "bottom",
+      "top",
+      "center"
     ]
   },
   {

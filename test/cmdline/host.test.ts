@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { LAYERS } from "../../src/shared/layers.ts";
 
 type Relayed = { type: "relay"; to: "top" | number; id: string; args: Record<string, unknown> };
 type Sink = { on_token_: (token: string) => "handled" | "pass"; exit: () => void };
@@ -10,6 +11,9 @@ type Posted = { message: { desertfox_cmdline: Record<string, unknown> }; origin:
 function fake_element() {
   const element = {
     style: { cssText: "", height: undefined as string | undefined },
+    // Where the test says the element is drawn.
+    rect: { top: 0, bottom: 0 },
+    getBoundingClientRect: () => element.rect,
     src: "",
     name: "",
     removed: false,
@@ -46,6 +50,10 @@ function fake_element() {
 async function until(condition: () => boolean): Promise<void> {
   for (let waited = 0; !condition() && waited < 2000; waited += 5) await new Promise((resolve) => setTimeout(resolve, 5));
 }
+// `until` for a test that mocks setTimeout. A false condition runs out its turns, long enough for a port message that would arrive.
+async function until_turn(condition: () => boolean): Promise<void> {
+  for (let turn = 0; !condition() && turn < 200; turn++) await new Promise((resolve) => setImmediate(resolve));
+}
 // For a message that must not arrive: long enough for one that would.
 const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 
@@ -70,7 +78,10 @@ async function load_host(t: TestContext, tag: string, { ticket_fails = false, ru
   const focus_loss_window = focus_loss_target("window");
   // What the host hands back to the page's key flow, in order, one entry per line that ended.
   const handed_back: (readonly string[])[] = [];
+  // The animation frames the host asked for, run by the test with `next_frame`.
+  const frames: (() => void)[] = [];
   Object.assign(globalThis, {
+    requestAnimationFrame: (callback: () => void) => void frames.push(callback),
     MutationObserver: class {
       constructor(callback: () => void) {
         observers.push(callback);
@@ -117,7 +128,7 @@ async function load_host(t: TestContext, tag: string, { ticket_fails = false, ru
         hold_keys_until_: (promise: Promise<readonly string[]>) => void promise.then((tokens) => handed_back.push(tokens)),
       },
       removeEventListener: focus_loss_window.removeEventListener,
-      addEventListener: (type: string, listener: (event: unknown) => void, capture?: boolean) => (type === "message" ? void (window_listeners[type] = listener) : focus_loss_window.addEventListener(type, listener, capture === true)),
+      addEventListener: (type: string, listener: (event: unknown) => void, capture?: boolean) => (type === "message" || type === "resize" ? void (window_listeners[type] = listener) : focus_loss_window.addEventListener(type, listener, capture === true)),
     },
   });
   // The top frame unless a test says otherwise.
@@ -143,7 +154,8 @@ async function load_host(t: TestContext, tag: string, { ticket_fails = false, ru
     await until(() => frame.focused);
   };
   const page_mutated = () => observers.forEach((callback) => callback());
-  return { focus_loss, relays, window_focus, handed_back, modes, sent, calls, elements, window_listeners, handlers, holder, frame, sink: sinks.get("cmdline")!, on_window, ready, page_opened_, page_mutated, answer, opened_again };
+  const next_frame = () => frames.splice(0).forEach((callback) => callback());
+  return { next_frame, focus_loss, relays, window_focus, handed_back, modes, sent, calls, elements, window_listeners, handlers, holder, frame, sink: sinks.get("cmdline")!, on_window, ready, page_opened_, page_mutated, answer, opened_again };
 }
 
 test("opening mounts the line, hands over the kept keys with a port, and a close over the port leaves it", async (t) => {
@@ -360,6 +372,129 @@ test("a resize over the port sets the frame holder's height, capped at the windo
   page_port.postMessage({ desertfox_cmdline: { kind: "resize", height: "tall" } });
   await settle();
   assert.equal(holder.style.height, "600px");
+});
+
+// The page's messages to the host after `start`, and what the host sent back.
+function page_end(frame: ReturnType<typeof fake_element>) {
+  const port = frame.posted[0]!.transfer[0]!;
+  const received: string[] = [];
+  port.onmessage = (event) => void received.push(event.data.desertfox_cmdline.kind);
+  return { send: (message: Record<string, unknown>) => port.postMessage({ desertfox_cmdline: message }), received };
+}
+
+// The holder's CSS the line had before it had places, kept as text so the bottom stays as it was.
+const BOTTOM_HOLDER = `all:initial;position:fixed;left:0;right:0;bottom:0;height:5rem;z-index:${LAYERS.command_line};`;
+
+test("the line mounts at the bottom with the holder CSS it always had, and a line that stays there sends no place", async (t) => {
+  const { holder, frame, ready } = await load_host(t, "place_bottom");
+  assert.equal(holder.style.cssText, BOTTOM_HOLDER);
+  await ready();
+  const page = page_end(frame);
+  page.send({ kind: "resize", height: 90 });
+  await until(() => holder.style.height === "90px");
+  assert.deepEqual(page.received, []);
+});
+
+test("each place sets its holder CSS from the host's own table, keeps the height, and says placed only after the next drawn frame", async (t) => {
+  for (const [placement, place_css] of [
+    ["top", "left:0;right:0;top:0;"],
+    ["center", "left:0;right:0;top:20vh;margin:0 auto;width:min(720px,92vw);max-height:80vh;"],
+  ] as const) {
+    const { holder, frame, ready, next_frame } = await load_host(t, `place_${placement}`);
+    await ready();
+    const page = page_end(frame);
+    // The timer that says placed anyway fires only when the test moves the clock. Port messages still arrive, so the waits count event loop turns.
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    page.send({ kind: "placement", placement });
+    await until_turn(() => holder.style.cssText !== BOTTOM_HOLDER);
+    assert.equal(holder.style.cssText, `all:initial;position:fixed;${place_css}height:5rem;z-index:${LAYERS.command_line};`);
+    // The first frame draws the holder in its new place. The page may show only after it.
+    next_frame();
+    await until_turn(() => false);
+    assert.deepEqual(page.received, []);
+    next_frame();
+    await until_turn(() => page.received.length === 1);
+    assert.deepEqual(page.received, ["placed"]);
+    // The timer finds it said and says nothing more.
+    t.mock.timers.tick(150);
+    await until_turn(() => false);
+    assert.deepEqual(page.received, ["placed"]);
+    t.mock.timers.reset();
+    page.send({ kind: "resize", height: 200 });
+    await until(() => holder.style.height === "200px");
+  }
+});
+
+test("a place says placed after a short time even when the window draws no animation frame", async (t) => {
+  const { frame, ready } = await load_host(t, "place_no_frames");
+  await ready();
+  const page = page_end(frame);
+  page.send({ kind: "placement", placement: "top" });
+  await until(() => page.received.length === 1);
+  assert.deepEqual(page.received, ["placed"]);
+});
+
+test("a line that closes before the host says placed sends nothing to its page when the frames and the timer run", async (t) => {
+  const { frame, ready, sink, next_frame, holder, page_opened_ } = await load_host(t, "place_closed_early");
+  await ready();
+  const page = page_end(frame);
+  // Opened, so the port stays open while the host waits for the page's `drained`.
+  await page_opened_();
+  page.send({ kind: "placement", placement: "center" });
+  await until(() => holder.style.cssText.includes("top:20vh"));
+  assert.equal(sink.on_token_("<Escape>"), "handled");
+  next_frame();
+  next_frame();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.deepEqual(page.received.filter((kind) => kind === "placed"), []);
+});
+
+test("a place that is not one of the three, or that carries CSS, changes nothing and gets no answer", async (t) => {
+  const { holder, frame, on_window, ready, next_frame } = await load_host(t, "place_forged");
+  await ready();
+  const page = page_end(frame);
+  for (const placement of ["left", "top;left:50%", "constructor", { css: "top:0" }, undefined]) page.send({ kind: "placement", placement });
+  // Only the port is heard: a place posted on the window comes from the web page.
+  on_window({ kind: "placement", placement: "top" }, frame.contentWindow);
+  await settle();
+  next_frame();
+  next_frame();
+  await settle();
+  assert.equal(holder.style.cssText, BOTTOM_HOLDER);
+  assert.deepEqual(page.received, []);
+});
+
+test("a search line in this frame tells the search where the line is after each resize, in any place", async (t) => {
+  const { holder, frame, ready, calls } = await load_host(t, "place_find", { search: () => {} });
+  await ready();
+  const page = page_end(frame);
+  page.send({ kind: "placement", placement: "center" });
+  holder.rect = { top: 120, bottom: 176 };
+  page.send({ kind: "resize", height: 56 });
+  await until(() => calls.some((call) => call.id === "find.line_box"));
+  holder.rect = { top: 120, bottom: 220 };
+  page.send({ kind: "resize", height: 100 });
+  await until(() => calls.filter((call) => call.id === "find.line_box").length === 2);
+  assert.deepEqual(calls.filter((call) => call.id === "find.line_box").map((call) => call.args), [{ top: 120, bottom: 176 }, { top: 120, bottom: 220 }]);
+});
+
+test("a window resize tells a search line in this frame where the line is now, without a new height from the page", async (t) => {
+  const { holder, frame, ready, calls, window_listeners } = await load_host(t, "place_find_window_resize", { search: () => {} });
+  await ready();
+  holder.rect = { top: 544, bottom: 600 };
+  page_end(frame).send({ kind: "resize", height: 56 });
+  await until(() => calls.some((call) => call.id === "find.line_box"));
+  holder.rect = { top: 344, bottom: 400 };
+  window_listeners.resize!({});
+  assert.deepEqual(calls.filter((call) => call.id === "find.line_box").map((call) => call.args), [{ top: 544, bottom: 600 }, { top: 344, bottom: 400 }]);
+});
+
+test("a command line tells no search where it is", async (t) => {
+  const { frame, ready, calls, holder } = await load_host(t, "place_no_find");
+  await ready();
+  page_end(frame).send({ kind: "resize", height: 56 });
+  await until(() => holder.style.height === "56px");
+  assert.deepEqual(calls.map((call) => call.id), []);
 });
 
 // What the sequence that opened the line sees: a promise that stays pending while the line is open.
@@ -731,6 +866,9 @@ test("the top frame's search line searches the subframe, shows the status that f
   await ready();
   await page_opened_();
   const received = collect_messages(frame);
+  // The subframe's search cannot see where the top frame draws the line, so a resize tells it nothing, in any place.
+  frame.posted[0]!.transfer[0]!.postMessage({ desertfox_cmdline: { kind: "placement", placement: "center" } });
+  frame.posted[0]!.transfer[0]!.postMessage({ desertfox_cmdline: { kind: "resize", height: 80 } });
   frame.posted[0]!.transfer[0]!.postMessage({ desertfox_cmdline: { kind: "find_text", text: "ab" } });
   await until(() => relays.length === 1);
   assert.deepEqual(relays[0], { type: "relay", to: 5, id: "cmdline.find_text", args: { remote_id: "line-1", text: "ab" } });

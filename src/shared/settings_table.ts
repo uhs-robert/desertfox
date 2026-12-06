@@ -9,6 +9,7 @@ import { GRAB_STEPS_PX } from "./grab_steps.ts";
 import { BUILT_IN_PAGE, DEFAULT_SITE_ROW_NAMES, FALLBACK_ENGINE_NAME } from "./table_constants.ts";
 import { BUILT_IN_THEME_NAMES } from "./theme_names.ts";
 import { DEFAULT_UI_STYLE, UI_STYLE_NAMES } from "./ui_style_names.ts";
+import { CMDLINE_POSITIONS } from "./ui_style_placement.ts";
 import { DESKTOP_THEME, LIGHT_INTENSITIES } from "./theme/roles.ts";
 import { BROWSER_BAR_BORDERS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS } from "./browser_bar_lists.ts";
 
@@ -153,6 +154,8 @@ export const SETTINGS_TABLE = {
   ctrl_find: { kind: "boolean", default: true },
   // `arrows` makes the `page.item` moves of a site's item keys select through the site's own arrow keys (`src/background/item_select.ts`). Only a site that keeps its own selection needs it.
   item_select: { kind: "enum", values: ["off", "arrows"], default: "off", per_site: true },
+  // `style` takes the ui style's own place (`ui_style_placement.ts`).
+  cmdline_position: { kind: "enum", values: CMDLINE_POSITIONS, default: "style" },
   cmdline_prompt: { kind: "line", min_length: 1, max_length: 8, suggestions: ["caret", "colon"], default: "caret" },
   open_completion: { kind: "enum_list", values: ["bookmarks", "history"], default: ["bookmarks", "history"] },
   // List order is display order. An empty list hides the status area.

@@ -57,7 +57,7 @@ function start(win, core, undo) {
   const WHICH_KEY_BORDERS = ["square", "round", "chamfer"];
   const THEME_ROLES = ["bg_core", "fg_core", "primary", "secondary"];
   // The ui styles the module may draw, a copy of UI_STYLE_NAMES in src/shared/ui_style_names.ts. A name from the state is checked against this list, and the path is built from the list's own entry, never from the state's text.
-  const UI_STYLE_NAMES = ["reticle", "neovim"];
+  const UI_STYLE_NAMES = ["reticle", "neovim", "terminal"];
   const FALLBACK_UI_STYLE = "reticle";
   const EXTENSION_BASE_URL = /^moz-extension:\/\/[0-9a-f-]+\/$/;
   const MAX_LOOK_BYTES = 65536;

@@ -14,7 +14,7 @@ export async function run_cases({ run_case, press_keys, type_in_line, wait_cmdli
   await poll_until("the help page to render", () => in_background(`!!${view}?.document.querySelector("h1")`).catch(() => false), { timeout_ms: 10000 });
   for (const id of ["p61_one", "p61_two", "p61_three"]) await open_page("page", id, { new_tab: true });
 
-  for (const [style, scheme] of ["reticle", "neovim"].flatMap((style) => ["dark", "light"].map((scheme) => [style, scheme]))) {
+  for (const [style, scheme] of ["reticle", "neovim", "terminal"].flatMap((style) => ["dark", "light"].map((scheme) => [style, scheme]))) {
     await run_case(`the ${style} tab list in the ${scheme} scheme`, async () => {
       await reticle.use_case(scheme, style);
       await sleep(300);

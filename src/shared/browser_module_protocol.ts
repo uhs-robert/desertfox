@@ -1227,8 +1227,14 @@ export type ModuleStatus = { result: "waiting" } | { result: "matched" | "mismat
 export const takes_window_keys = (status: ModuleStatus | undefined): boolean => status?.result === "matched" && status.takes_window_keys === true;
 export const moves_in_devtools = (status: ModuleStatus | undefined): boolean => status?.result === "matched" && status.moves_in_devtools === true;
 
-// Whether the module draws the which-key look from the packaged ui_styles files.
-export const module_reads_ui_style = (hello: Pick<ModuleHello, "level" | "off"> | undefined): boolean => has_hello_feature(hello, "which_key_ui_style");
+// The hello feature a style needs on top of `which_key_ui_style`, for the styles added after level 5. A module without it reads the name as unknown and draws Reticle, so the state names such a style only to a module that says the feature. A style with no row here needs the base feature alone.
+export const UI_STYLE_FEATURES: Partial<Record<UiStyleName, HelloFeature>> = { terminal: "which_key_ui_style_terminal" };
+
+// Whether the module draws the which-key look of this style from the packaged ui_styles files.
+export function module_reads_style(hello: Pick<ModuleHello, "level" | "off"> | undefined, name: UiStyleName): boolean {
+  const needs = UI_STYLE_FEATURES[name];
+  return has_hello_feature(hello, "which_key_ui_style") && (needs === undefined || has_hello_feature(hello, needs));
+}
 
 export function status_of_hello(hello: unknown): ModuleStatus {
   if (hello === undefined) return { result: "waiting" };

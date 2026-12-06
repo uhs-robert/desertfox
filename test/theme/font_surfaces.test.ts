@@ -34,7 +34,7 @@ const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta
 test("the command line takes the mono family and scales its text and its row height with a floor", () => {
   const html = CMDLINE_STYLE + NEOVIM_CMDLINE;
   assert.match(html, /--desertfox-font: calc\(12px \* var\(--desertfox-font-scale, 1\)\)\/1\.4 var\(--desertfox-font-family-mono, ui-monospace, monospace\);/);
-  assert.match(html, /height: max\(14px, calc\(20px \* var\(--desertfox-font-scale, 1\)\)\);/);
+  assert.match(html, /height: max\(14px, calc\(var\(--desertfox-cmdline-row-height, 20px\) \* var\(--desertfox-font-scale, 1\)\)\);/);
 });
 
 test("the popup takes the family and the scale", () => {

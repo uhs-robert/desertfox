@@ -77,7 +77,7 @@ import {
   MODULE_TO_EXTENSION_KINDS,
   PAGE_HINT_ACTIONS,
   status_of_hello,
-  module_reads_ui_style,
+  module_reads_style,
   module_runs_visual_hints,
   module_takes_window_keys,
   moves_in_devtools,
@@ -215,12 +215,15 @@ test("the range table holds 64 rows for a module whose hello says strip_range_ro
   assert.equal(read(3, ["whichkey"]), 64);
 });
 
-test("the which-key look goes to a module whose hello says which_key_ui_style (level 5, part whichkey) and to no other", () => {
-  assert.equal(module_reads_ui_style(undefined), false);
-  assert.equal(module_reads_ui_style(hello_of({ level: 4 })), false);
-  assert.equal(module_reads_ui_style(hello_of({ level: 5 })), true);
-  assert.equal(module_reads_ui_style(hello_of({ level: 5, off: ["whichkey"] })), false);
-  assert.equal(module_reads_ui_style(hello_of({ level: 5, off: ["sidebar"] })), true);
+test("the which-key look goes to a module whose hello says which_key_ui_style (level 5, part whichkey), and a style with a feature row also needs that feature", () => {
+  assert.equal(module_reads_style(undefined, "neovim"), false);
+  assert.equal(module_reads_style(hello_of({ level: 4 }), "neovim"), false);
+  assert.equal(module_reads_style(hello_of({ level: 5 }), "neovim"), true);
+  assert.equal(module_reads_style(hello_of({ level: 5, off: ["whichkey"] }), "neovim"), false);
+  assert.equal(module_reads_style(hello_of({ level: 5, off: ["sidebar"] }), "neovim"), true);
+  assert.equal(module_reads_style(hello_of({ level: 9 }), "terminal"), false);
+  assert.equal(module_reads_style(hello_of({ level: 10 }), "terminal"), true);
+  assert.equal(module_reads_style(hello_of({ level: 10, off: ["whichkey"] }), "terminal"), false);
 });
 
 test("a hello is checked as foreign input", () => {
@@ -950,7 +953,7 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   const hello = checked_hello({ level: 1 });
   assert.equal(hello.off, undefined);
   const said = every_feature.filter((feature) => has_hello_feature(hello, feature));
-  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache"));
+  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "which_key_ui_style_terminal"));
   assert.equal(has_hello_feature(checked_hello({ level: 2 }), "strip_range_rows"), false, "level 3 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 4 }), "which_key_ui_style"), false, "level 5 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 5 }), "strip_drop"), false, "level 6 is its minimum");

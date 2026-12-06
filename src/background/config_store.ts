@@ -123,13 +123,14 @@ export function create_config_store(deps: Pick<Services, "snippets" | "autoconfi
 
     // Read before the write, so the record never reaches a page without the look it names.
     const ui_style = await load_ui_style(config.settings.ui_style ?? DEFAULT_SETTINGS.ui_style, read_packaged_text);
+    const cmdline_position = config.settings.cmdline_position ?? DEFAULT_SETTINGS.cmdline_position;
     await browser.storage.local.set({
       [COMPILED_KEYMAP_STORAGE_KEY]: disabled ? OFF_KEYMAP : compiled,
       [WARNINGS_STORAGE_KEY]: all_warnings,
       [CONFIG_STATUS_STORAGE_KEY]: build_config_status(step.loaded.source, step.loaded.config.settings, edits),
       [LAYERED_CONFIG_STORAGE_KEY]: layered?.stored.config ?? null,
       [SLOT_TABLE_STORAGE_KEY]: step.slots.table,
-      [THEME_STORAGE_KEY]: ui_style ? { ...theme, ui_style } : theme,
+      [THEME_STORAGE_KEY]: { ...theme, ...(ui_style && { ui_style }), ...(cmdline_position !== "style" && { cmdline_position }) },
       [USER_CSS_STORAGE_KEY]: config.css,
     });
     drop_keymap();
