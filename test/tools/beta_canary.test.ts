@@ -351,7 +351,7 @@ test("a setup error notifies and never touches gh", async () => {
   const worktree_error = stub_deps({}, gh.gh, { prepare_worktree: () => { throw new SetupError("git fetch origin failed"); } });
   assert.equal(await run_canary({ deps: worktree_error.deps, state_store: memory_store(), log: () => {} }), 2);
   assert.equal(gh.calls.length, 0);
-  assert.deepEqual(worktree_error.removed, [], "no Beta folder was unpacked yet to remove");
+  assert.deepEqual(worktree_error.removed, ["beta"], "the unpacked Beta is removed after a worktree error");
 
   const no_report = stub_deps({ beta: { exit_code: 1 } }, gh.gh);
   assert.equal(await run_canary({ deps: no_report.deps, state_store: memory_store(), log: () => {} }), 2);

@@ -30,6 +30,6 @@ This needs a `main` that holds the canary. It creates the worktree `desertfox-wo
 
 - A failure sends a critical desktop notification.
 - One GitHub issue with the `beta-canary` label tracks the failures. It opens on the first failure. It gets a comment only when the failing set or the Beta build changes, and the `main-break` label follows the latest comment. It closes after a green run.
-- A setup error (download, unpack, worktree, no key-test report) and an inconclusive run (a rerun or the release check that fails as a whole, with no piece named) send a notification and leaves the issue alone. Fix the cause and run `just beta-canary`.
+- A setup error (download, unpack, worktree, no key-test report) and an inconclusive run (a rerun or the release check that fails as a whole, with no piece named) send a notification and leave the issue alone. Fix the cause and run `just beta-canary`.
 - Exit code: 0 green, 1 a failure, 2 a setup error.
 - Logs and reports of each stage are in `~/.local/state/desertfox/beta-canary/`, and the last 30 days stay. The timer's output is in `journalctl --user -u desertfox-beta-canary.service`.
