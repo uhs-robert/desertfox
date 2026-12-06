@@ -184,6 +184,15 @@ export async function run_cases(context) {
     await chrome(`(async () => { const w = Services.wm.getMostRecentWindow("navigator:browser"); const tab = [...w.gBrowser.tabs].find((t) => t.linkedBrowser.currentURI.spec === "about:blank" || t.linkedBrowser.currentURI.spec.includes("slow_pixel")); if (tab) w.gBrowser.removeTab(tab); })()`);
   });
 
+  await run_case("h and l scroll a wide page sideways", async () => {
+    await home("bm_wide");
+    await open_tab(`data:text/html,${encodeURIComponent('<!doctype html><div style="width:5000px;height:4000px"></div>')}`);
+    await focus_page();
+    await scrolls("l", "a wide page");
+    await scrolls("h", "a wide page", { down: false });
+    await close_selected_tab();
+  });
+
   await run_case("on a DesertFox page J switches exactly one tab: DesertFox takes it and the module stays out", async () => {
     await home("bm_df_a");
     await context.open_page("page", "bm_df_b", { new_tab: true });

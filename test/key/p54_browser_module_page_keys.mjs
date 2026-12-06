@@ -133,6 +133,32 @@ export async function run_cases(context) {
     }
   });
 
+  await run_case("zt, zz and zb align the heading a jump reached", async () => {
+    try {
+      await open_tab(page_url, { loaded: (spec) => spec.includes(HOST) });
+      await focus_page();
+      await sleep(500);
+      await press_keys("]", "h");
+      await near_top("h1", "]h");
+      await press_keys("]", "h");
+      await near_top("h2", "]h again");
+      await press_keys("z", "z");
+      await poll_until("zz to center the heading", async () => {
+        const [top, height] = [await element_top("h2"), await in_selected_page(`(win) => win.innerHeight`)];
+        return Math.abs(top - height / 2) <= 30;
+      }, { timeout_ms: 4000 });
+      await press_keys("z", "b");
+      await poll_until("zb to put the heading at the bottom", async () => {
+        const [top, height] = [await element_top("h2"), await in_selected_page(`(win) => win.innerHeight`)];
+        return top > height - 60 && top <= height;
+      }, { timeout_ms: 4000 });
+      await press_keys("z", "t");
+      await near_top("h2", "zt");
+    } finally {
+      await close_selected_tab();
+    }
+  });
+
   // `<C-r>` waits for a register name, and the frame script writes the text into the field where it was typed.
   await run_case("<C-r>a in a field of about:preferences pastes register a into that field", async () => {
     try {

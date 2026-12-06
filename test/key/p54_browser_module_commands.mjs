@@ -250,6 +250,22 @@ export async function run_cases(context) {
     await home("bmc_end");
   });
 
+  await run_case("x, a visit to the about:preferences search box, then x closes nothing", async () => {
+    await home("bmc_field_reset");
+    await open_tab("about:preferences");
+    await page_ready("about:preferences");
+    const tabs = await tab_count();
+    await press_keys("x");
+    await in_selected_page(`(win) => { win.document.querySelector("#searchInput")?.focus(); return true; }`);
+    await poll_until("the search box to take the focus", () => chrome(`(async () => ${W}.windowUtils.IMEStatus === Components.interfaces.nsIDOMWindowUtils.IME_STATUS_ENABLED)()`));
+    await press_keys("a");
+    await focus_page();
+    await press_keys("x");
+    await sleep(NO_EFFECT_MS);
+    expect((await tab_count()) === tabs, "the x typed before the field and the x after it closed the tab");
+    await close_selected_tab();
+  });
+
   await run_case("last, as the config stays remapped to the end of the piece: a key remapped in the config follows on about:support, and the key it freed leaves the tree", async () => {
     await home("bmc_remap");
     const dir = config_copy();
