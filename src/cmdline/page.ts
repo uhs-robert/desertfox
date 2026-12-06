@@ -110,7 +110,9 @@ async function open_line(start: Start, port: MessagePort): Promise<void> {
   if (!opened || host_port) return;
   host_port = port;
   // The host moves the frame before the first `resize`, and the line shows once it says `placed`. The frame starts at the bottom, so the bottom sends nothing.
-  if (placement !== undefined && placement !== "bottom") tell_host({ kind: "placement", placement });
+  // A search always stays at the bottom, so its matches scroll into the page above the line and never sit behind a card.
+  if (start.search) document.body.dataset.placement = "bottom";
+  else if (placement !== undefined && placement !== "bottom") tell_host({ kind: "placement", placement });
   start_line(start, opened, stored[COMPILED_KEYMAP_STORAGE_KEY] as CompiledKeymap | undefined, (on_message) => {
     port.onmessage = (event: MessageEvent) => {
       const message = unwrap<HostToPage>(event.data);

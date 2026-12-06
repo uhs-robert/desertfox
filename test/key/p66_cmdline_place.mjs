@@ -1,5 +1,5 @@
 // Key cases of the command line's place: bottom, top and center (`cmdline_position`), the list below the line at the top and the center,
-// a subframe's line in the top frame, and a page search that keeps its match clear of the line in each place.
+// a subframe's line in the top frame, and a page search that opens at the bottom in each place and keeps its match above the line.
 // DESERTFOX_SHOT_DIR set takes the screenshots of each place for the look review.
 
 import { evaluate_in_page_frames } from "./rdp.mjs";
@@ -127,9 +127,9 @@ export async function run_cases({ rdp, run_case, setup, expect, open_page, press
     await close_cmdline();
   });
 
-  // The search keeps its match out from under the line. "marker two" sits deep in the page: below the view for `/` from the top, above it for `?` from the end.
+  // A search opens at the bottom whatever the place, and keeps its match above the line. "marker two" sits deep in the page: below the view for `/` from the top, above it for `?` from the end.
   for (const position of ["bottom", "top", "center"]) {
-    await run_case(`a page search at the ${position} scrolls its match into the free band beside the line`, async () => {
+    await run_case(`a page search with the place at ${position} opens at the bottom and scrolls its match above the line`, async () => {
       await set_position(position);
       await open_page("find_scroll", `p66_find_${position}`, { new_tab: true });
       if (position !== "bottom") {
@@ -146,11 +146,12 @@ export async function run_cases({ rdp, run_case, setup, expect, open_page, press
       }
       await press_keys(position === "bottom" ? "/" : "?");
       await type_in_line("two", { until: (line) => line.note === "1 of 1", what: "the search line to find two" });
-      // At the bottom the larger band is above the line. At the top and the center it is below the line, so a match from above lands just below it.
-      const in_band = (page) => page?.match && page.line && page.match.top >= 0 && page.match.bottom <= page.view_height && (position === "bottom" ? page.match.bottom <= page.line.top : page.match.top >= page.line.bottom);
+      const in_band = (page) => page?.match && page.line && page.match.top >= 0 && page.match.bottom <= page.line.top && Math.abs(page.line.bottom - page.view_height) <= 2;
       let page;
-      await poll_until("the match to sit in the free band", async () => in_band((page = await read_page())), { timeout_ms: 5000 }).catch(() => undefined);
+      await poll_until("the match to sit above the line", async () => in_band((page = await read_page())), { timeout_ms: 5000 }).catch(() => undefined);
       expect(in_band(page), `the match and the line: ${JSON.stringify(page)}`);
+      const frame = await read_frame();
+      expect(frame.placement === "bottom" && !frame.placed && frame.opacity === "1", `the search frame: ${JSON.stringify(frame)}`);
       // It stays there once the note "1 of 1" has grown the line.
       await sleep(300);
       page = await read_page();
@@ -158,6 +159,14 @@ export async function run_cases({ rdp, run_case, setup, expect, open_page, press
       if (position === "center" && shot_dir) await shot("find-center");
       await press_keys("-k", "Escape");
       await wait_cmdline((line) => !line.open, "the search line to close");
+      if (position === "bottom") return;
+      // The next `:` goes back to the place.
+      await open_cmdline();
+      await poll_until("the line after the search to be placed", async () => (await read_frame())?.placed === true);
+      const after = await read_page();
+      near(after.line.top, position === "top" ? 0 : after.view_height * 0.2, "the top of the line after the search");
+      await close_cmdline();
+      await wait_cmdline((line) => !line.open, "the line after the search to close");
     });
   }
 

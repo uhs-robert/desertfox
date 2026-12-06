@@ -1195,3 +1195,17 @@ test("a change of the stored place while the line is open leaves it where it ope
   assert.equal(body_data.placement, "center");
   assert.deepEqual(kinds(host.received).filter((kind) => kind === "placement"), ["placement"]);
 });
+
+test("a search line opens at the bottom whatever the place, and the next line goes back to the place", async (t) => {
+  const theme = { ui_style: { name: "reticle", panels: "" }, cmdline_position: "center" };
+  const searched = await load_page(t, "place_search", { theme });
+  const search = searched.post_start(TICKET, "", [], { search: "forward" });
+  await search.opened();
+  assert.equal(searched.body_data.placement, "bottom");
+  assert.deepEqual(kinds(search.received).filter((kind) => kind === "placement"), []);
+  const command = await load_page(t, "place_after_search", { theme });
+  const line = command.post_start(TICKET, "j");
+  await line.opened();
+  assert.equal(command.body_data.placement, "center");
+  assert.deepEqual(line.received[0], { desertfox_cmdline: { kind: "placement", placement: "center" } });
+});
