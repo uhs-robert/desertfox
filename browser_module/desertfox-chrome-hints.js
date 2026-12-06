@@ -1836,10 +1836,17 @@
     // The labels stay up meanwhile, and they stay as they are when the read finds the same targets (for a page in a content process, at the same places, since only a read moves its labels), finds none or cannot run now.
     async function read_late(owner) {
       if (!owner.reread || owner.page.sidebar || !(owner.page.doc || owner.page.remote)) return;
-      if (!(await wait_to_read(owner, LATE_READ_MS)) || session !== owner) return;
+      // A start that waited with no target has nothing on screen, so a read that a key or a failure dropped ends it as an empty read does.
+      const end_if_waiting_empty = () => {
+        if (session !== owner || owner.targets.size > 0) return;
+        owner.ended_empty = true;
+        end_session(true);
+      };
+      const waited = await wait_to_read(owner, LATE_READ_MS);
+      if (!waited || session !== owner) return end_if_waiting_empty();
       try {
         const again = await found_again(owner);
-        if (!again) return;
+        if (!again) return end_if_waiting_empty();
         const { found = [], gone } = again;
         // Each later pick there would be refused.
         if (gone) return end_session(true);
@@ -1853,6 +1860,7 @@
         if (found.length > 0 && !same) send_read(owner, owner.last_read + 1, targets, false);
       } catch (error) {
         core.log_once(`a late read of the hints failed: ${error}`);
+        end_if_waiting_empty();
       }
     }
 
@@ -2050,7 +2058,8 @@
     const is_prefix_free = (rows) => rows.every(([, label], index) => rows.every(([, other], at) => at === index || !other.startsWith(label)));
     // A late read comes with no key of the user's, so no label that showed may name another target now, and none may end early on a label that starts it (`shown`, every label since the user's last `r`).
     function gives_away_none(owner, rows) {
-      const id_of = new Map([...owner.labels].map(([id, label]) => [label, id]));
+      // A start that waited with no target has drawn no label yet.
+      const id_of = new Map([...(owner.labels ?? [])].map(([id, label]) => [label, id]));
       return rows.every(([id, label]) => (!id_of.has(label) || id_of.get(label) === id) && !owner.shown.some((shown) => shown !== label && shown.startsWith(label)));
     }
 

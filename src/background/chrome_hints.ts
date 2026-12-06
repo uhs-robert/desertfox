@@ -401,7 +401,8 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
         const labels = make_labels(ordered.length, letters);
         session.labels = ordered.map(([id], index) => [id, labels[index]!]);
         session.targets = {};
-        session.gen = 1;
+        // A start with no target draws nothing, since the module ends a session at an empty draw. Its late read labels the first targets.
+        session.gen = ordered.length === 0 ? 0 : 1;
         if (session.one_pick && ordered.length === 1) {
           await drop();
           // Not awaited in the turn, as a typed pick: the next session's messages must not wait for this reply.
@@ -411,7 +412,7 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
         if (await deps.key_line()) session.key_line = true;
         if (!letters.includes("r") && (await deps.module_reloads())) session.reloads = true;
         await write(session);
-        await send_draw(session, { typed: "", ids: session.labels.map(([id]) => id) });
+        if (ordered.length > 0) await send_draw(session, { typed: "", ids: session.labels.map(([id]) => id) });
       }),
     // Once every part is in, text mode can rank the targets. A part read twice only sets the same rows again.
     "chrome_hints.texts": (args: ModuleArgs): Promise<void> =>

@@ -3429,6 +3429,10 @@ test("a woken start with no target stays open for the late read, which labels th
   const read = mounted.pushes("chrome_hints.targets").filter((args) => args.read === 1);
   assert.equal(read.length, 1, "the late read sent no controls");
   assert.equal(read[0]!.first, 1);
+  // The extension's draw of that read shows its labels, though the session drew none before.
+  const rows = JSON.parse(read[0]!.targets as string) as number[][];
+  await mounted.draw(5, rows.map(([id], index) => [id!, "as"[index]!]), 1, { read: 1 });
+  assert.equal(mounted.label_nodes().length, rows.length, "the late read's labels did not show");
 
   const nothing = empty();
   await nothing.start();
@@ -3458,4 +3462,41 @@ test("a read that throws in a woken start answers `changed` and stops the wake",
   await run.flush();
   assert.equal(run.child.intervals.size, 0, "the wake ran on after a failed start");
   assert.equal(run.child.sent.at(-1)!.data.error, "changed");
+});
+
+test("a key typed while a woken start with no target waits is held for the first labels, and the late read still labels the controls that mount", async () => {
+  const run = media_page();
+  run.play.checkVisibility = () => false;
+  run.above.checkVisibility = () => false;
+  await run.start();
+  assert.equal(run.held(), "chrome_hints");
+  // The extension draws nothing for no target, so the key is early and drops no read.
+  run.chrome.press("s");
+  run.play.checkVisibility = () => true;
+  await run.wait_late();
+  assert.equal(run.pushes("chrome_hints.targets").filter((args) => args.read === 1).length, 1);
+  assert.deepEqual(run.pushes("chrome_hints.end"), []);
+  assert.equal(run.held(), "chrome_hints");
+});
+
+test("an empty draw from the extension ends a session, so a start with no target must get none", async () => {
+  const run = media_page();
+  run.play.checkVisibility = () => false;
+  run.above.checkVisibility = () => false;
+  await run.start();
+  await run.draw(5, [], 1);
+  assert.deepEqual(run.pushes("chrome_hints.end"), [{ session: 5 }]);
+});
+
+test("a late read the page cannot answer ends a woken start with no target and stops the wake, with no notice since the page changed", async () => {
+  const run = media_page();
+  run.play.checkVisibility = () => false;
+  run.above.checkVisibility = () => false;
+  await run.start();
+  run.chrome.page.querySelectorAll = () => {
+    throw new Error("broken");
+  };
+  await run.wait_late();
+  assert.deepEqual(run.pushes("chrome_hints.end"), [{ session: 5 }]);
+  assert.equal(run.child.intervals.size, 0);
 });

@@ -1082,13 +1082,13 @@ test("an end that says the late read was empty tells the user there is nothing t
   assert.deepEqual(other.notes, []);
 });
 
-test("a start with no target draws no label, and its late read labels the controls that came, leading ones first", async () => {
+test("a start with no target draws nothing, and its late read labels the controls that came, leading ones first", async () => {
   const empty = make({ module_reloads: true });
   await empty.hints.start(7);
   const number = empty.session()!.session;
   await empty.hints.handlers["chrome_hints.targets"](targets(number, []));
   assert.deepEqual(empty.session()!.labels, []);
-  assert.deepEqual(empty.draws().map((draw) => draw.args.labels), ["[]"]);
+  assert.deepEqual(empty.draws(), [], "an empty draw ends the session in the module");
   await empty.hints.handlers["chrome_hints.targets"]({ ...targets(number, [row(5, 200, 100), row(4, 20, 100), row(3, 10, 0)]), read: 1, first: 2 });
   assert.deepEqual(Object.fromEntries(JSON.parse(empty.draws().at(-1)!.args.labels as string) as LabelRow[]), { 5: "a", 4: "s", 3: "d" });
 });
