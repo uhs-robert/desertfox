@@ -93,6 +93,7 @@ The detail of the long entries is in the "Shared files for ..." sections of thes
 - `settings_schema.ts`: what each setting accepts, derived from its table row. The build tool and `set` share it. The content script and the command line page must not import it.
 - `ui_style_fonts.ts`: the font files each ui style asks the in-page panels to load, with their private family names.
 - `ui_style_names.ts`: the built-in UI style names, the ones with a pages layer, the default and the one fallback. The setting, the page loader and the browser module read it.
+- `ui_style_placement.ts`: where the command line opens: the three places, each style's default place and the rule with the `cmdline_position` setting.
 - `settings_docs.ts`: the long description, plain label and one-line summary of each setting, for the settings file schema and the Settings page.
 - `key_docs.ts`: fills the `{key:name}` marks of `settings_docs.ts` prose with the key the keymap binds: the live keymap for the Settings page, the default one for the schema.
 - `bound_keys.ts`: which key runs a named action (`BINDINGS`, `bound_key`), read from the compiled keymap. Quick Start, the Settings docs and the new tab hint share it.

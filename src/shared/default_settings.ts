@@ -53,6 +53,7 @@ export const DEFAULT_ITEM_NAVIGATOR: Settings["item_navigator"] = "shipped";
 export const DEFAULT_ITEM_HOVER: Settings["item_hover"] = true;
 export const DEFAULT_CTRL_FIND: Settings["ctrl_find"] = true;
 export const DEFAULT_ITEM_SELECT: Settings["item_select"] = "off";
+export const DEFAULT_CMDLINE_POSITION: Settings["cmdline_position"] = "style";
 export const DEFAULT_CMDLINE_PROMPT: Settings["cmdline_prompt"] = "caret";
 export const DEFAULT_OPEN_COMPLETION: Settings["open_completion"] = ["bookmarks","history"];
 export const DEFAULT_STATUSBAR_WIDGETS: Settings["statusbar_widgets"] = ["url","scroll","tabs"];
@@ -132,6 +133,7 @@ export const DEFAULT_SETTINGS: Settings = {
   item_hover: DEFAULT_ITEM_HOVER,
   ctrl_find: DEFAULT_CTRL_FIND,
   item_select: DEFAULT_ITEM_SELECT,
+  cmdline_position: DEFAULT_CMDLINE_POSITION,
   cmdline_prompt: DEFAULT_CMDLINE_PROMPT,
   open_completion: DEFAULT_OPEN_COMPLETION,
   statusbar_widgets: DEFAULT_STATUSBAR_WIDGETS,

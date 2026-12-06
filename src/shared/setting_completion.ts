@@ -547,6 +547,18 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     ]
   },
   {
+    "name": "cmdline_position",
+    "settable": true,
+    "is_toggle": false,
+    "expectation": "\"style\", \"bottom\", \"top\" or \"center\"",
+    "values": [
+      "style",
+      "bottom",
+      "top",
+      "center"
+    ]
+  },
+  {
     "name": "cmdline_prompt",
     "settable": true,
     "is_toggle": false,

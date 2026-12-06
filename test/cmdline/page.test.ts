@@ -4,8 +4,9 @@ import { CMDLINE_STYLE } from "../../src/cmdline/style.ts";
 import { NEOVIM_CMDLINE } from "../support/ui_style_files.ts";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { USER_CSS_STORAGE_KEY } from "../../src/shared/theme/apply.ts";
+import { THEME_STORAGE_KEY, USER_CSS_STORAGE_KEY } from "../../src/shared/theme/apply.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, COMPILED_KEYMAP_VERSION } from "../../src/shared/prefix_tree.ts";
+import { STYLE_PLACEMENTS } from "../../src/shared/ui_style_placement.ts";
 
 // The ticket the host got from the background and sends in `start`.
 const TICKET = "issued-ticket";
@@ -63,11 +64,14 @@ function fake_element() {
 // Just enough DOM for the command line page. `head` records what is appended, `parent` what is posted to the web page.
 type StorageListener = (changes: Record<string, { newValue?: unknown }>, area: string) => void;
 // `keys_chunk`: whether the keys panel script loads (the default) or fails. `keys_opens_on_prefix`: whether the stand-in panel shows for a held prefix at once, as the real one does after its delay.
-type PageSetup = { keys_chunk?: "loads" | "fails" | "fails_once"; keys_opens_on_prefix?: boolean; keymap?: unknown; with_tab_command?: boolean; without_prompt?: boolean; prompt?: string; widgets?: string[]; extra_commands?: unknown[]; list_modes?: unknown; run_answer?: (message: unknown) => Promise<unknown> };
+// `theme`: the stored theme record, which carries the style name and `cmdline_position`. Absent reads as no record.
+type PageSetup = { keys_chunk?: "loads" | "fails" | "fails_once"; keys_opens_on_prefix?: boolean; keymap?: unknown; with_tab_command?: boolean; without_prompt?: boolean; prompt?: string; widgets?: string[]; extra_commands?: unknown[]; list_modes?: unknown; run_answer?: (message: unknown) => Promise<unknown>; theme?: unknown };
 
-async function load_page(t: TestContext, tag: string, { keys_chunk = "loads", keys_opens_on_prefix = true, keymap = KEYMAP, with_tab_command = false, without_prompt = false, prompt: configured, widgets, extra_commands = [], list_modes, run_answer }: PageSetup = {}) {
+async function load_page(t: TestContext, tag: string, { keys_chunk = "loads", keys_opens_on_prefix = true, keymap = KEYMAP, with_tab_command = false, without_prompt = false, prompt: configured, widgets, extra_commands = [], list_modes, run_answer, theme }: PageSetup = {}) {
   // The classes on the body, as `toggle` left them.
   const body_classes = new Set<string>();
+  // The body's data attributes: the place the page read, and `placed` once the host moved the frame.
+  const body_data: Record<string, string> = {};
   const window_listeners: ((event: unknown) => void)[] = [];
   // The page window's other listeners, such as `blur`, by type.
   const other_window_listeners: Record<string, () => void> = {};
@@ -140,7 +144,7 @@ async function load_page(t: TestContext, tag: string, { keys_chunk = "loads", ke
       querySelector: (selector: string) => (selector === "#line" ? input : selector === "#list" ? list : selector === "#note" ? note : selector === ".desertfox-cmdline" ? panel : selector === ".desertfox-cmdline-prompt" ? prompt : selector === "#status" ? status : { textContent: "", hidden: true }),
       // The page listens for keys on the document. The fake sends them through the input's table.
       addEventListener: (type: string, listener: (event: unknown) => void) => void (input_listeners[type] = listener),
-      body: { classList: { toggle: (name: string, on: boolean) => void (on ? body_classes.add(name) : body_classes.delete(name)) } },
+      body: { dataset: body_data, classList: { toggle: (name: string, on: boolean) => void (on ? body_classes.add(name) : body_classes.delete(name)) } },
       hasFocus: () => has_focus,
       documentElement: { style: { visibility: "" } },
       head: {
@@ -182,7 +186,7 @@ async function load_page(t: TestContext, tag: string, { keys_chunk = "loads", ke
           return message.type === "open_cmdline" && message.ticket === TICKET ? opened_answer : undefined;
         },
       },
-      storage: { local: { get: async () => ({ [COMPILED_KEYMAP_STORAGE_KEY]: keymap, [USER_CSS_STORAGE_KEY]: USER_CSS }) }, onChanged: { addListener: (listener: StorageListener) => void storage_listeners.push(listener) } },
+      storage: { local: { get: async () => ({ [COMPILED_KEYMAP_STORAGE_KEY]: keymap, [USER_CSS_STORAGE_KEY]: USER_CSS, ...(theme !== undefined && { [THEME_STORAGE_KEY]: theme }) }) }, onChanged: { addListener: (listener: StorageListener) => void storage_listeners.push(listener) } },
     },
     // `commands.json` holds only the built-in commands.
     fetch: async () => ({ json: async () => ({ format_version: 1, commands: [] }) }),
@@ -218,7 +222,7 @@ async function load_page(t: TestContext, tag: string, { keys_chunk = "loads", ke
     has_focus = focused;
     if (!focused) other_window_listeners.blur?.();
   };
-  return { body_classes, set_focus, input, list, panel, note, prompt, status, to_parent, to_background, sent, item_asks, model_ports, head, storage_listeners, post_start, press_enter, press, script_tags, keys_log, keys_is_open: () => keys_shown !== undefined };
+  return { body_classes, body_data, set_focus, input, list, panel, note, prompt, status, to_parent, to_background, sent, item_asks, model_ports, head, storage_listeners, post_start, press_enter, press, script_tags, keys_log, keys_is_open: () => keys_shown !== undefined };
 }
 
 // Port messages arrive on a later turn, and later still on a busy machine.
@@ -1144,4 +1148,50 @@ test("v, Ctrl+A and Ctrl+R in list mode reach list.select, are cancelled and mar
   assert.equal(press("r", { ctrlKey: true }), true, "Ctrl+R is cancelled, so the page does not reload");
   assert.equal(selected_rows(), 0);
   assert.equal(input.value, typed);
+});
+
+const kinds = (received: unknown[]) => received.map((data) => (data as { desertfox_cmdline: { kind: string } }).desertfox_cmdline.kind);
+
+test("with no stored place the line stays at the bottom, as it always did, and tells the host no place", async (t) => {
+  const { body_data, post_start } = await load_page(t, "place_none");
+  const host = post_start(TICKET, "j");
+  await host.opened();
+  assert.equal(body_data.placement, "bottom");
+  assert.deepEqual(kinds(host.received).filter((kind) => kind === "placement"), []);
+});
+
+test("cmdline_position wins over the style, the place goes to the host before the first resize, and the line shows once the host says placed", async (t) => {
+  const { body_data, post_start } = await load_page(t, "place_top", { theme: { ui_style: { name: "neovim", panels: "" }, cmdline_position: "top" } });
+  const host = post_start(TICKET, "j");
+  await host.opened();
+  assert.equal(body_data.placement, "top");
+  // First of all, so it comes before any `resize` and `opened`.
+  assert.deepEqual(host.received[0], { desertfox_cmdline: { kind: "placement", placement: "top" } });
+  assert.equal(body_data.placed, undefined);
+  host.port.postMessage({ desertfox_cmdline: { kind: "placed" } });
+  await until(() => body_data.placed !== undefined);
+  assert.equal(body_data.placed, "");
+});
+
+test("the style's default place applies under `style`, and a style with none, or an unknown value, reads as the bottom", async (t) => {
+  STYLE_PLACEMENTS.neovim = "center";
+  t.after(() => void delete STYLE_PLACEMENTS.neovim);
+  const styled = await load_page(t, "place_style", { theme: { ui_style: { name: "neovim", panels: "" } } });
+  const host = styled.post_start(TICKET, "j");
+  await host.opened();
+  assert.equal(styled.body_data.placement, "center");
+  assert.deepEqual(host.received[0], { desertfox_cmdline: { kind: "placement", placement: "center" } });
+  const unknown = await load_page(t, "place_unknown", { theme: { ui_style: { name: "reticle", panels: "" }, cmdline_position: "left:0" } });
+  await unknown.post_start(TICKET, "j").opened();
+  assert.equal(unknown.body_data.placement, "bottom");
+});
+
+test("a change of the stored place while the line is open leaves it where it opened", async (t) => {
+  const { body_data, post_start, storage_listeners } = await load_page(t, "place_live", { theme: { ui_style: { name: "reticle", panels: "" }, cmdline_position: "center" } });
+  const host = post_start(TICKET, "j");
+  await host.opened();
+  storage_listeners.forEach((listener) => listener({ [THEME_STORAGE_KEY]: { newValue: { ui_style: { name: "neovim", panels: "" }, cmdline_position: "top" } } }, "local"));
+  await settle();
+  assert.equal(body_data.placement, "center");
+  assert.deepEqual(kinds(host.received).filter((kind) => kind === "placement"), ["placement"]);
 });

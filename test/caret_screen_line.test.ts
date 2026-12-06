@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { crosses_frame_or_block_host, line_target, screen_line_target } from "../src/content/caret/screen_line.ts";
+import { crosses_frame_or_block_host, free_band, line_target, screen_line_target } from "../src/content/caret/screen_line.ts";
 import type { TextModel, TextTree, TreeRun } from "../src/content/caret/text_model.ts";
 
 type FakeDocument = { nodeType: 9; defaultView: { getComputedStyle: (host: unknown) => { display: string } } };
@@ -70,4 +70,16 @@ function line_first_model(text: string): TextModel {
 test("^ skips the tabs and spaces of an indent, and stops at the line break of a blank line", () => {
   assert.equal(screen_line_target(line_first_model("x\n\t foo"), 6, { unit: "line_first", direction: "back" }).index, 4);
   assert.equal(screen_line_target(line_first_model("x\n\t\t\nbar"), 3, { unit: "line_first", direction: "back" }).index, 4);
+});
+
+test("a match goes into the larger free band beside the line, at each of its places", () => {
+  // A window 800px tall.
+  assert.deepEqual(free_band(800, undefined), { top: 0, bottom: 800 });
+  // At the bottom with the list open, the band above is what is left.
+  assert.deepEqual(free_band(800, { top: 420, bottom: 800 }), { top: 0, bottom: 420 });
+  // At the top, the band below.
+  assert.deepEqual(free_band(800, { top: 0, bottom: 56 }), { top: 56, bottom: 800 });
+  // A card in the middle with room below it, and one whose list leaves more room above.
+  assert.deepEqual(free_band(800, { top: 160, bottom: 216 }), { top: 216, bottom: 800 });
+  assert.deepEqual(free_band(800, { top: 160, bottom: 700 }), { top: 0, bottom: 160 });
 });

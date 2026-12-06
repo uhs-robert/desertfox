@@ -7,6 +7,7 @@
 
 import type { Invocation } from "../shared/invocation.ts";
 import type { HeadingItem } from "../shared/messages/content.ts";
+import type { Placement } from "../shared/ui_style_placement.ts";
 
 export type HostToPage =
   // Sent once the page said it is ready, with the port in its transfer list. The page trades `ticket` with the
@@ -28,7 +29,9 @@ export type HostToPage =
   // The answer to `list_headings`: every heading of the page, in page order.
   | { kind: "headings"; items: HeadingItem[] }
   // The line ended and the host moved focus back to the page. The page answers `drained` once its window has lost the focus.
-  | { kind: "drain" };
+  | { kind: "drain" }
+  // The answer to `placement`, once the moved frame has been drawn. The page shows the line only then.
+  | { kind: "placed" };
 
 export type PageToHost =
   | { kind: "ready" }
@@ -36,6 +39,8 @@ export type PageToHost =
   | { kind: "opened" }
   | { kind: "here" }
   | { kind: "close" }
+  // Where the line opens, sent once before the first `resize` when it is not the bottom, where the frame starts. A name only: the host holds the CSS of each place.
+  | { kind: "placement"; placement: Placement }
   // The height in pixels the frame needs for the list, the note and the line.
   | { kind: "resize"; height: number }
   // The text of a search line, sent after each edit.

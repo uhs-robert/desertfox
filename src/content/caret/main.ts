@@ -378,6 +378,7 @@ if (!page.desertfox_caret_ready) {
   page.desertfox_host.register_handler_("find.prev", () => find_step(true));
   // Called by the command line while it is open, and not by any key.
   page.desertfox_host.register_handler_("find.live", (args) => find.update(args.text, args.report));
+  page.desertfox_host.register_handler_("find.line_box", (args) => find.place_line(args));
   page.desertfox_host.register_handler_("find.end", async (args) => {
     const keep = args.keep === true;
     await find.end(keep);
