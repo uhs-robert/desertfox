@@ -137,3 +137,19 @@ test("an open quote gives nothing for an unknown flag, a closed quote or a quote
   assert.equal(shape('search --container="Wo"'), "none");
   assert.equal(shape('search --container="W\\o'), "none");
 });
+
+test("a pick in a closed double quote replaces up to and including the closing quote", () => {
+  const closed = 'search --container="Wo rk" --tab';
+  const caret = 'search --container="Wo'.length;
+  const context = cursor_context(closed, caret, lookup.find);
+  assert.equal(context.kind === "flag_value" && closed.slice(context.end), " --tab");
+  const escaped = 'search --container="Wo\\"x" --tab';
+  const past_escape = cursor_context(escaped, caret, lookup.find);
+  assert.equal(past_escape.kind === "flag_value" && escaped.slice(past_escape.end), " --tab");
+  const glued = 'search --container="Wo"x';
+  const at_glued = cursor_context(glued, caret, lookup.find);
+  assert.equal(at_glued.kind === "flag_value" && glued.slice(at_glued.end), "x");
+  const from_start = cursor_context('search --container="Wo rk"', 'search --container="'.length, lookup.find);
+  assert.equal(from_start.kind === "flag_value" && from_start.word, "");
+  assert.equal(from_start.kind === "flag_value" && from_start.end, 'search --container="Wo rk"'.length);
+});

@@ -176,6 +176,14 @@ export function create_session(deps: SessionDeps) {
     }
   };
 
+  // The insert ends in a space, so a space already after the span would double it.
+  const apply_pick = (base_text: string, span: { start: number; end: number }, insert: string): number => {
+    const tail = base_text.slice(span.end);
+    const placed = tail.startsWith(" ") ? insert.replace(/ $/, "") : insert;
+    replace_text(base_text.slice(0, span.start) + placed + tail);
+    return span.start + placed.length;
+  };
+
   // The line shows the row in place of the span the list was ranked for.
   const preview = (index: number) => {
     const row = completion?.rows[index];
@@ -184,8 +192,7 @@ export function create_session(deps: SessionDeps) {
     // A new preview replaces the accepted row, so a model change follows the preview.
     accepted = undefined;
     selected = index;
-    replace_text(base.text.slice(0, completion.start) + row.insert + base.text.slice(completion.end));
-    caret = completion.start + row.insert.length;
+    caret = apply_pick(base.text, completion, row.insert);
     apply_range();
   };
 
@@ -195,8 +202,7 @@ export function create_session(deps: SessionDeps) {
     const ranked = complete(base.text, base.caret);
     const row = ranked?.rows.find((candidate) => mark_key(candidate) === key);
     if (ranked && row) {
-      replace_text(base.text.slice(0, ranked.start) + row.insert + base.text.slice(ranked.end));
-      caret = ranked.start + row.insert.length;
+      caret = apply_pick(base.text, ranked, row.insert);
     } else {
       replace_text(base.text);
       caret = base.caret;
