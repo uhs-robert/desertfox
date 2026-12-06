@@ -721,6 +721,23 @@ test("a module below the ui style level, with no level or with the which-key par
   assert.equal("ui_style" in state_of(data), false, "a module that went back to an older file");
 });
 
+test("the terminal style goes only to a module that says which_key_ui_style_terminal (level 10), a lower module gets no ui_style for it, and the field comes when its hello rises", async () => {
+  const colors = { dark: THEME_COLORS, light: THEME_COLORS };
+  const { data, config, module, flush, say_level } = setup({ theme: { ...colors, ui_style: { name: "terminal", panels: "" } } });
+  await say_level(5);
+  assert.equal("ui_style" in state_of(data), false, "level 5 reads the base styles only");
+  await say_level(10 - 1);
+  assert.equal("ui_style" in state_of(data), false, "one level below the terminal feature");
+  await say_level(10);
+  assert.equal((state_of(data) as { ui_style?: string }).ui_style, "terminal", "the state is written again at the level");
+  await say_level(10 - 1);
+  assert.equal("ui_style" in state_of(data), false, "a module that went back to an older file");
+  config.theme = { ...colors, ui_style: { name: "neovim", panels: "" } };
+  module.storage_changed({ desertfox_theme: {} }, "local");
+  await flush();
+  assert.equal((state_of(data) as { ui_style?: string }).ui_style, "neovim", "a base style still reaches a level 9 module");
+});
+
 test("the top frame's count does not show for a child frame, whichever comes first", async () => {
   const { data, module, flush, raise_bar } = setup({ records: { [`${TAB_MODE_STORAGE_PREFIX}3`]: { top_mode: "normal", live: true } } });
   await module.sync();
