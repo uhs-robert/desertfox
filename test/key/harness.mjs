@@ -49,10 +49,11 @@ export const CTRL = (key) => ["-M", "ctrl", key, "-m", "ctrl"];
 export const SHIFT_ESCAPE = ["-M", "shift", "-k", "Escape", "-m", "shift"];
 
 // The config files of a folder as relative path -> content hash. Dotfiles are skipped: the host leaves .settings.lock and .settings-*.tmp beside a saved :set.
+// autoconfig.toml is skipped too: a write-only mirror of the key edits that nothing reads, and every :unset all rewrites it.
 export function config_tree_hashes(dir, prefix = "") {
   const hashes = new Map();
   for (const entry of readdirSync(join(dir, prefix), { withFileTypes: true })) {
-    if (entry.name.startsWith(".")) continue;
+    if (entry.name.startsWith(".") || (prefix === "" && entry.name === "autoconfig.toml")) continue;
     const path = join(prefix, entry.name);
     if (entry.isDirectory()) for (const [inner, hash] of config_tree_hashes(dir, path)) hashes.set(inner, hash);
     else hashes.set(path, createHash("sha256").update(readFileSync(join(dir, path))).digest("hex"));
