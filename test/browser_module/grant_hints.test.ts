@@ -18,7 +18,7 @@ function doorhanger({ popupid = "geolocation", shown_at = 0, deny_skips_delay = 
   const prompt = new Node("popupnotification", { id: `${popupid}-notification`, box: box(700, 80, 360, 220) });
   prompt.setAttribute("popupid", popupid);
   const close = with_class("toolbarbutton", "messageCloseButton close-icon popup-notification-closebutton", box(1030, 90, 20, 20));
-  const learn_more = with_class("label", "popup-notification-learnmore-link", box(720, 150, 80, 16));
+  const learn_more = with_class("label", "popup-notification-learnmore-link text-link", box(720, 150, 80, 16));
   const remember = with_class("checkbox", "popup-notification-checkbox", box(720, 180, 120, 20));
   const block = with_class("moz-button", "popup-notification-secondary-button", box(820, 250));
   const allow = with_class("moz-button", "popup-notification-primary-button", box(900, 250));
