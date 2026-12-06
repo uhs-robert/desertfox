@@ -1308,8 +1308,8 @@ export const MODULE_TO_EXTENSION_KINDS: KindTable = {
   "chrome_hints.key": { args: { session: "int", seq: "int", key: "text", token: "optional_text", read: "optional_int" }, reply: false, max_bytes: PANE_CALL_BYTES },
   // One part of the texts of a session's targets, for text mode: `texts` is a list of [id, text], each text at most CHROME_HINT_TEXT_CHARS with no control or format character. A target with no text has no row.
   "chrome_hints.texts": { args: { session: "int", part: "int", parts: "int", texts: "text", read: "optional_int" }, reply: false, max_bytes: CHROME_HINT_PART_BYTES },
-  // The session ended in chrome: Escape, a click, the window left the front or closed, or no labels came.
-  "chrome_hints.end": { args: { session: "int" }, reply: false, max_bytes: PANE_CALL_BYTES },
+  // The session ended in chrome: Escape, a click, the window left the front or closed, or no labels came. `empty` is 1 when a start that woke a media player and found no target waited for the late read and found none either: the extension then says "Nothing to hint here".
+  "chrome_hints.end": { args: { session: "int", empty: "optional_int" }, reply: false, max_bytes: PANE_CALL_BYTES },
   // The user typed a `hint.browser` binding with the focus in a dialog, the Library, Page Info or an open panel. `start` is a token the module made for that key in that window. A reply, so a start read twice runs once.
   "chrome_hints.want": { args: { start: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // The user typed the `hints.start` key in DevTools. `ask` is a token the module made for that key, and the module drops the keys typed until the labels show. A reply, as for `chrome_hints.want`, so an ask read twice runs once and never clears the session it started. The session's targets, keys and end come on the chrome_hints rows.

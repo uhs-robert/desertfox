@@ -1064,6 +1064,24 @@ test("a read with a first labels its leading rows first and keeps the labels of 
   assert.equal(run.drawn()[3], "a", "a late read moved a label that stayed");
 });
 
+test("an end that says the late read was empty tells the user there is nothing to hint, and a plain end tells nothing", async () => {
+  const quiet = make({ module_reloads: true });
+  await quiet.hints.start(7);
+  await quiet.hints.handlers["chrome_hints.end"]({ session: quiet.session()!.session });
+  assert.deepEqual(quiet.notes, []);
+  const empty = make({ module_reloads: true });
+  await empty.hints.start(7);
+  await empty.hints.handlers["chrome_hints.targets"](targets(empty.session()!.session, []));
+  await empty.hints.handlers["chrome_hints.end"]({ session: empty.session()!.session, empty: 1 });
+  assert.deepEqual(empty.notes, ["Nothing to hint here"]);
+  assert.equal(empty.session(), undefined);
+  // An end for another session says nothing.
+  const other = make({ module_reloads: true });
+  await other.hints.start(7);
+  await other.hints.handlers["chrome_hints.end"]({ session: 1, empty: 1 });
+  assert.deepEqual(other.notes, []);
+});
+
 test("a start with no target draws no label, and its late read labels the controls that came, leading ones first", async () => {
   const empty = make({ module_reloads: true });
   await empty.hints.start(7);

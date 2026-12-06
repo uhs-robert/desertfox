@@ -861,7 +861,7 @@
       session = null;
       if (ended.key_list_up) hide_key_list(ended);
       undo_all(ended);
-      if (tell) send("chrome_hints.end", { session: ended.tag });
+      if (tell) send("chrome_hints.end", { session: ended.tag, ...(ended.ended_empty && { empty: 1 }) });
     }
 
     // `typed` is the key's event key and its token, as the start or the session took it.
@@ -1843,8 +1843,11 @@
         const { found = [], gone } = again;
         // Each later pick there would be refused.
         if (gone) return end_session(true);
-        // A start that waited with no target ends when the late read finds none either.
-        if (found.length === 0 && owner.targets.size === 0) return end_session(true);
+        // A start that waited with no target ends when the late read finds none either, and the extension says so.
+        if (found.length === 0 && owner.targets.size === 0) {
+          owner.ended_empty = true;
+          return end_session(true);
+        }
         const targets = targets_of_read(owner, found);
         const same = targets.size === owner.targets.size && [...targets].every(([id, { box }]) => owner.targets.has(id) && !(owner.page.remote && box_moved(owner.targets.get(id).box, box)));
         if (found.length > 0 && !same) send_read(owner, owner.last_read + 1, targets, false);

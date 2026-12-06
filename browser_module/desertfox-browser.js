@@ -295,7 +295,7 @@
       "chrome_hints.targets": { args: { session: "int", part: "int", parts: "int", targets: "text", read: "optional_int", first: "optional_int" }, reply: false, max_bytes: 4096 },
       "chrome_hints.key": { args: { session: "int", seq: "int", key: "text", token: "optional_text", read: "optional_int" }, reply: false, max_bytes: 256 },
       "chrome_hints.texts": { args: { session: "int", part: "int", parts: "int", texts: "text", read: "optional_int" }, reply: false, max_bytes: 4096 },
-      "chrome_hints.end": { args: { session: "int" }, reply: false, max_bytes: 256 },
+      "chrome_hints.end": { args: { session: "int", empty: "optional_int" }, reply: false, max_bytes: 256 },
       "chrome_hints.want": { args: { start: "int" }, reply: true, max_bytes: 256 },
       "devtools_hints.ask": { args: { ask: "int" }, reply: true, max_bytes: 256 },
       "devtools_cmdline.ask": { args: { tab_id: "optional_int" }, reply: true, max_bytes: 256 },

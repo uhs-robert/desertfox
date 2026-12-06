@@ -102,6 +102,8 @@ const MAX_ROWS = 400;
 
 // The module's refusal of a start token the user cancelled (Escape, a click, another window) or let expire. The user ended it, so no toast says why.
 const STALE_START = "The hint key is stale";
+// What a start says when it finds no target.
+const NOTHING_TO_HINT = "Nothing to hint here";
 // The module's refusal of a read of picks it no longer holds.
 const NOTHING_PICKED = "Nothing was picked";
 
@@ -487,7 +489,11 @@ export function create_chrome_hints(deps: ChromeHintDeps) {
       }),
     "chrome_hints.end": (args: ModuleArgs): Promise<void> =>
       in_turn(async () => {
-        if (await current(args.session)) await drop();
+        const session = await current(args.session);
+        if (!session) return;
+        await drop();
+        // A start that waited for the late read and found nothing ends with the notice a start with no target gives.
+        if (args.empty === 1) await deps.notify(session.window_id, NOTHING_TO_HINT);
       }),
     // The module heard the user's binding with the focus in chrome. Its token goes back as it came: only the module knows the window it belongs to.
     "chrome_hints.want": async (args: ModuleArgs): Promise<void> => {

@@ -3411,7 +3411,7 @@ test("a `first` that is missing, negative, fractional, text or past the row coun
   assert.equal(other.recollects(), 0);
 });
 
-test("a woken start with no target stays open for the late read, which labels the controls that mount then, and ends when that read finds none too", async () => {
+test("a woken start with no target stays open for the late read, which labels the controls that mount then, and ends with the nothing notice when that read finds none too", async () => {
   const empty = () => {
     const run = media_page();
     // Only the player's own controls: none yet, since the bar is hidden.
@@ -3433,7 +3433,7 @@ test("a woken start with no target stays open for the late read, which labels th
   const nothing = empty();
   await nothing.start();
   await nothing.wait_late();
-  assert.deepEqual(nothing.pushes("chrome_hints.end"), [{ session: 5 }]);
+  assert.deepEqual(nothing.pushes("chrome_hints.end"), [{ session: 5, empty: 1 }], "the end did not say the read was empty");
   assert.equal(nothing.held(), undefined);
   assert.equal(nothing.child.intervals.size, 0, "the wake outlived the empty session");
 
