@@ -1,7 +1,7 @@
 // DesertFox's own page code in its own toolbar popup, which the browser module runs there (browser_module/desertfox-locked-pages.js) while the setting browser_module_addons is on.
-// The popup takes the popup key set: hints draw over its rows and the popup stays open.
+// The popup takes the popup key set: hints draw over its rows and the popup stays open, Escape ends hint mode and keeps the popup, the next Escape closes it, and `:` does nothing.
 import { evaluate_in_background, evaluate_in_browsing_context } from "./rdp.mjs";
-import { module_steps } from "./browser_module_steps.mjs";
+import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
 
 export const areas = ["hints", "module", "bundles"];
 
@@ -84,5 +84,23 @@ export async function run_cases(context) {
     const rows = await in_popup(`(win) => win.document.querySelectorAll("#desertfox-popup button, #desertfox-popup a").length`);
     expect((await hint_labels()).length >= 1 && rows >= 1, `${(await hint_labels()).length} labels for ${rows} rows`);
     expect((await popup_state()) === "open", "f closed the popup");
+  });
+
+  await popup_case("Escape ends hint mode and keeps the popup, the next Escape closes it, and `:` opens no line", async () => {
+    await home("own_popup_escape");
+    await open_own_popup();
+    await wait_takes_keys();
+    await press_keys("f");
+    await poll_until("hint labels in the popup", async () => (await hint_labels()).length > 0, { timeout_ms: 5000 });
+    await press_keys("-k", "Escape");
+    await poll_until("the hints to go", async () => (await hint_labels()).length === 0, { timeout_ms: 3000 });
+    await sleep(NO_EFFECT_MS);
+    expect((await popup_state()) === "open", "the Escape that ended hints closed the popup");
+    await press_keys(":");
+    await sleep(NO_EFFECT_MS);
+    const line = await chrome(`(async () => { const panel = ${W}.document.getElementById("desertfox-cmdline-panel"); return panel && panel.state !== "closed" ? panel.state : ""; })()`);
+    expect(line === "", `: opened the line (${line})`);
+    await press_keys("-k", "Escape");
+    await poll_until("the next Escape to close the popup", async () => (await popup_state()) === "closed", { timeout_ms: 5000 });
   });
 }

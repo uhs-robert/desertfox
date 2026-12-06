@@ -1,6 +1,6 @@
 // The browser module's Inspector search key and the console's Vim keymap, with the private Firefox.
-// Search: `/` focuses the Search HTML box, `n` and `N` press DevTools' own match buttons, and Escape in the box keeps its text and selects the node of before `/` again.
-// Console: Escape never reaches CodeMirror's Vim keymap in the console input, and two close together move the focus to the console output.
+// Search: `/` focuses the Search HTML box, `n` and `N` press DevTools' own match buttons, and Escape in the box keeps its text and selects the node of before `/` again, hiding the suggestion popup first.
+// Console: Escape never reaches CodeMirror's Vim keymap in the console input, one Escape stays the console's with the plain keymap, and two close together move the focus to the console output.
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["tabs", "keys"];
@@ -13,7 +13,7 @@ const PAGE = `data:text/html,${encodeURIComponent("<!doctype html><title>search<
 const VIM_PREF = "devtools.editor.keymap";
 
 export async function run_cases(context) {
-  const { setup, expect, poll_until, press_keys, on_teardown } = context;
+  const { setup, expect, poll_until, press_keys, on_teardown, sleep } = context;
   const steps = module_steps(context);
   const { chrome, module_status, home, open_tab } = steps;
 
@@ -101,12 +101,29 @@ export async function run_cases(context) {
     await expect_no_errors("search");
   });
 
+  await run_case("Inspector: Escape with the suggestion popup open only hides it, and the next Escape leaves the box", async () => {
+    await open_inspector("popup");
+    await press_keys("/");
+    await wait_for("/ focuses the box", in_box, true);
+    const popup_open = () => chrome(`(async () => { ${TOOLBOX} return !!tb.doc.querySelector(".tooltip-visible .devtools-autocomplete-popup"); })()`);
+    await press_keys("s");
+    await wait_for("typing s opens the suggestion popup", popup_open, true);
+    await press_keys("-k", "Escape");
+    await wait_for("Escape hides the popup", popup_open, false);
+    expect(await in_box(), `the Escape that hid the popup moved the focus: ${await where()}`);
+    expect((await box_value()) === "s", `the Escape that hid the popup changed the text to ${JSON.stringify(await box_value())}`);
+    await press_keys("-k", "Escape");
+    await wait_for("Escape selects the node of before /", selected, "sec");
+    await wait_for("Escape focuses the markup view", in_markup, true);
+  });
+
   // ---- The console's double Escape.
+  const hint_layers = () => chrome(`(async () => { ${TOOLBOX} if (!tb) return 0; let count = 0; const walk = (doc) => { count += doc.querySelectorAll(".desertfox-devtools-hints").length; for (const frame of doc.querySelectorAll("iframe")) if (frame.contentDocument) walk(frame.contentDocument); }; walk(tb.doc); return count; })()`);
   const console_text = () => chrome(`(async () => { ${TOOLBOX} return tb.getPanel("webconsole").hud.ui.jsterm._getValue(); })()`);
-  async function open_console(id) {
-    // The console reads the keymap when it opens.
+  async function open_console(id, { vim = false } = {}) {
+    // Each case sets the keymap: the console reads it when it opens, and the piece's teardown clears it only at the end.
     on_teardown(() => chrome(`(async () => { Services.prefs.clearUserPref(${JSON.stringify(VIM_PREF)}); })()`));
-    await chrome(`(async () => { Services.prefs.setStringPref(${JSON.stringify(VIM_PREF)}, "vim"); })()`);
+    await chrome(`(async () => { ${vim ? `Services.prefs.setStringPref(${JSON.stringify(VIM_PREF)}, "vim")` : `Services.prefs.clearUserPref(${JSON.stringify(VIM_PREF)})`}; })()`);
     await home(`bm_dtc_${id}`);
     await open_tab(PAGE);
     await show_tool("webconsole");
@@ -115,7 +132,7 @@ export async function run_cases(context) {
   }
 
   await run_case("console with the Vim keymap: Escape never reaches Vim in the input, Ctrl+C still leaves insert mode, and a double Escape moves the focus out", async () => {
-    await open_console("vim");
+    await open_console("vim", { vim: true });
     await press_keys("i", "a", "b", "-k", "Escape", "x");
     // With Escape at Vim, x in normal mode would delete the b.
     await wait_for("the input after i a b Escape x", console_text, "abx");
@@ -129,4 +146,27 @@ export async function run_cases(context) {
     await expect_no_errors("the console with Vim");
   });
 
+  await run_case("console: one Escape keeps the focus in the input, two close together move it to the console output, two far apart do not", async () => {
+    await open_console("plain");
+    await press_keys("a", "1", "b");
+    await wait_for("a1b types in the input", console_text, "a1b");
+    const typed = "a1b";
+    await press_keys("-k", "Escape");
+    await sleep(500);
+    expect((await focused()).in_console_input, `one Escape moved the focus: ${await where()}`);
+    expect((await console_text()) === typed, `one Escape changed the input to ${JSON.stringify(await console_text())}`);
+    await press_keys("-k", "Escape");
+    await sleep(500);
+    expect((await focused()).in_console_input, `two Escapes 500 ms apart moved the focus: ${await where()}`);
+    expect((await console_text()) === typed, `two Escapes 500 ms apart changed the input to ${JSON.stringify(await console_text())}`);
+    await press_keys("-k", "Escape", "-k", "Escape");
+    await wait_for("a double Escape leaves the input", async () => (await focused()).in_console_input, false);
+    expect((await focused()).url === "index.html", `the focus left the console: ${await where()}`);
+    expect((await console_text()) === typed, `the double Escape changed the input to ${JSON.stringify(await console_text())}`);
+    // The DevTools keys work again: f shows hint labels over the console.
+    await press_keys("f");
+    await poll_until("f to show hint labels", async () => (await hint_layers()) > 0, { timeout_ms: 5000 });
+    await press_keys("-k", "Escape");
+    await poll_until("Escape to end the hints", async () => (await hint_layers()) === 0, { timeout_ms: 5000 });
+  });
 }

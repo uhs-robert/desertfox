@@ -1,4 +1,4 @@
-// The browser module's chrome hint keys over Firefox's sidebar rows with real keys: ;c labels the history rows and the default bookmarks tree, and a label opens the row's page or a folder.
+// The browser module's sidebar keys with real keys: j, Escape, / and e then L in the history panel, x in the open tabs panel and j and Enter in the vertical tab strip, and ;c over the history rows and the default bookmarks tree.
 // The sidebar table is the one the extension builds from the default keymap's sidebar mode.
 import { module_steps } from "./browser_module_steps.mjs";
 
@@ -16,7 +16,7 @@ const HELPERS = `
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, open_page, on_teardown } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, module_status } = steps;
+  const { chrome, turn_vertical_tabs_off, session_value, module_status } = steps;
 
   // The background writes the table with the state once the module is on.
   async function sidebar_table_ready() {
@@ -59,6 +59,7 @@ export async function run_cases(context) {
       }
       return out;
     })()`);
+  const tab_count = () => chrome(`(async () => ${W}.gBrowser.tabs.length)()`);
   const selected_page = () => chrome(`(async () => ${W}.gBrowser.selectedBrowser.currentURI.spec)()`);
   const debug = async () => JSON.stringify({ focus: await focus(), status: await module_status() });
   const explain = async (wait) => {
@@ -79,12 +80,36 @@ export async function run_cases(context) {
     }));
   }
 
+  // Presses `key` and waits for the panel's focus to move off `from`.
+  async function moves(key, from) {
+    await press_keys(key);
+    await explain(poll_until(`${key} to move the focus in the panel`, async () => (await focus()).panel !== from));
+    return (await focus()).panel;
+  }
+
+  async function to_row(what) {
+    let row = (await focus()).panel;
+    for (let step = 0; step < 6 && !/row/.test(row ?? ""); step++) row = await moves("j", row);
+    expect(/row/.test(row ?? ""), `j found no ${what} row: ${await debug()}`);
+  }
+
   await setup("turn the module on, open two pages and set the sidebar table", async () => {
     await steps.turn_on_module();
     expect((await module_status()).features.includes("desertfox-sidebar.js"), `the sidebar feature is not loaded: ${JSON.stringify(await module_status())}`);
     await open_page("page", "p56_a", { new_tab: false });
     await open_page("page", "p56_b", { new_tab: true });
     on_teardown(hide_panel);
+  });
+
+  await run_case("in the history panel a typed j stays text, Escape moves to the list and / focuses the search box", async () => {
+    await sidebar_table_ready();
+    await show_panel("viewHistorySidebar");
+    await press_keys("j");
+    await poll_until("j to type into the search box", async () => (await focus()).value === "j");
+    await into_list();
+    await press_keys("/");
+    await explain(poll_until("/ to focus the search box", async () => (await focus()).value !== null));
+    await hide_panel();
   });
 
   await run_case("in the history list ;c labels the rows and a row's label opens that page in the tab", async () => {
@@ -191,7 +216,74 @@ export async function run_cases(context) {
     await press_keys(...folder.text.split(""));
     await explain(poll_until("the folder's label to open the folder", async () => (await folder_open()) === true, { timeout_ms: 5000 }));
     await hide_panel();
-    // The folder label opened a page in the tab, and the cleanup of the piece looks for a test page.
+    // The bookmark's page has no DesertFox page code, so the keys of the cases after this one need the test page back.
+    await open_page("page", "p56_a", { new_tab: false });
+  });
+
+  await run_case("in the history list e then L moves the sidebar to the right and e then H back, and e in the search box types", async () => {
+    await sidebar_table_ready();
+    const at_start = () => chrome(`(async () => Services.prefs.getBoolPref("sidebar.position_start", true))()`);
+    on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("sidebar.position_start"))()`));
+    await show_panel("viewHistorySidebar");
+    await press_keys("e");
+    await poll_until("e to type into the search box", async () => (await focus()).value === "e");
+    await clear_search();
+    await into_list();
+    expect(await at_start(), "the sidebar does not start at the start side");
+    await press_keys("e", "L");
+    await explain(poll_until("eL to move the sidebar to the end", async () => !(await at_start()), { timeout_ms: 5000 }));
+    await sleep(500);
+    await chrome(`(async () => { ${W}.SidebarController.browser.focus(); })()`);
+    await explain(poll_until("the focus to be in the sidebar", async () => (await focus()).in_panel));
+    await press_keys("e", "H");
+    await explain(poll_until("eH to move the sidebar back", async () => await at_start(), { timeout_ms: 5000 }));
+    await hide_panel();
+  });
+
+  await run_case("in the open tabs panel d does nothing and x closes the row's tab", async () => {
+    await sidebar_table_ready();
+    await open_page("page", "p56_close", { new_tab: true });
+    await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.openTabsPanel.enabled", true); })()`);
+    on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("sidebar.openTabsPanel.enabled"))()`));
+    const before = await tab_count();
+    await show_panel("viewOpenTabsSidebar");
+    await into_list();
+    await to_row("open tabs");
+    await press_keys("d");
+    await sleep(500);
+    expect((await tab_count()) === before, `d in the open tabs panel changed the tab count to ${await tab_count()}`);
+    await press_keys("x");
+    await explain(poll_until("x to close one tab", async () => (await tab_count()) === before - 1));
+    await hide_panel();
+  });
+
+  await run_case("in the vertical tab strip j moves the strip's focus, Enter selects the tab and Escape goes back to the page", async () => {
+    await sidebar_table_ready();
+    await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
+    on_teardown(turn_vertical_tabs_off);
+    await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
+    const strip = () =>
+      chrome(`(async () => { ${HELPERS} const strip = w.gBrowser.tabContainer; return { focused: strip.ariaFocusableItems.indexOf(strip.ariaFocusedItem), selected: strip.ariaFocusableItems.indexOf(w.gBrowser.selectedTab), count: strip.ariaFocusableItems.length, window: name(w.document.commandDispatcher.focusedElement) }; })()`);
+    const strip_wait = async (wait) => {
+      try {
+        await wait;
+      } catch (error) {
+        throw new Error(`${error.message}: ${JSON.stringify(await strip())} ${await debug()}`);
+      }
+    };
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; await new Promise((resolve) => setTimeout(resolve, 200)); w.gBrowser.selectedTab.focus(); })()`);
+    await strip_wait(poll_until("a tab to take the focus", async () => /^tab/.test((await strip()).window ?? "")));
+    const start = await strip();
+    expect(start.count >= 2, `the strip has ${start.count} items`);
+    await press_keys("j");
+    await strip_wait(poll_until("j to move the strip's focus to the next tab", async () => (await strip()).focused === start.selected + 1));
+    await press_keys("-k", "Return");
+    await strip_wait(poll_until("Enter to select that tab", async () => (await strip()).selected === start.selected + 1));
+    await chrome(`(async () => { ${W}.gBrowser.selectedTab.focus(); })()`);
+    await strip_wait(poll_until("the selected tab to take the focus", async () => /^tab/.test((await strip()).window ?? "")));
+    await press_keys("-k", "Escape");
+    await strip_wait(poll_until("Escape to give the focus back to the page", async () => (await focus()).page));
+    // The cleanup of the piece looks for a test page.
     await open_page("page", "p56_end", { new_tab: false });
   });
 }

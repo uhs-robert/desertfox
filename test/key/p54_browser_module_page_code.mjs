@@ -1,5 +1,5 @@
 // DesertFox's own page code in the PDF viewer and Reader View, which the browser module runs there (browser_module/desertfox-locked-pages.js) while the setting browser_module_pages is on.
-// A hint pick, what a page script can see, a late load event, a navigation away and back, and a PDF tab moved to another window.
+// A hint pick, a yank on the PDF viewer, what a page script can see, a late load event, a navigation away and back, a PDF tab moved to another window, page code coming back with the setting and going with it on Back, and about:addons, which never gets page code.
 // DESERTFOX_SHOT_DIR also takes shots of the hints on both pages in a light and a dark theme.
 import { createServer } from "node:http";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -15,6 +15,17 @@ const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const HINTS_LAYER = 2147483647 - 4;
 const CONFIG_SNAPSHOT_KEY = "desertfox_browser_module_snapshot_config";
 const SANDBOX_NAME = "DesertFox page code";
+
+const clipboard_text = `(async () => {
+  const transferable = Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable);
+  transferable.init(null);
+  transferable.addDataFlavor("text/plain");
+  Services.clipboard.getData(transferable, Services.clipboard.kGlobalClipboard, null);
+  const data = {};
+  try { transferable.getTransferData("text/plain", data); } catch { return ""; }
+  return data.value.QueryInterface(Ci.nsISupportsString).data;
+})()`;
+const set_clipboard = (text) => `(async () => Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString(${JSON.stringify(text)}))()`;
 
 // The labels in the hint layer's closed shadow root, each with where it sits.
 const HINT_LABELS = `(win) => {
@@ -39,13 +50,20 @@ const PAGE_SEES = `(win) => {
   const page = win.wrappedJSObject;
   return { names: Object.getOwnPropertyNames(page).filter((name) => /desertfox|^browser$|locked_transport/.test(name)), host: typeof page.desertfox_host, transport: typeof page.desertfox_locked_transport, browser: typeof page.browser };
 }`;
+const MODE = `(win) => win.document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? [...win.document.documentElement.children].map((child) => child.getAttribute("data-desertfox-mode")).find(Boolean) ?? null`;
+// The mode the status bar shows first on its left, or null while the bar is hidden or absent.
+const BAR_MODE = `(async () => {
+  const bar = ${W}.document.getElementById("desertfox-statusbar");
+  return bar?.hasAttribute("data-on") ? (bar.querySelector(".dfx-left")?.firstElementChild?.textContent ?? null) : null;
+})()`;
+
 // The long article Reader View takes, with one link to pick.
 const linked_article = () => make_article().replace("</article>", `<p>The end: <a href="/target">the target link</a>.</p></article>`);
 
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, run_line, take_shot } = context;
   const steps = module_steps(context);
-  const { chrome, open_tab, focus_page, in_selected_page, close_selected_tab, home, selected_spec, session_value } = steps;
+  const { chrome, open_tab, focus_page, in_selected_page, close_selected_tab, home, selected_spec, set_session_value, session_value } = steps;
   const server = createServer((request, response) => {
     if (request.url === "/linked.pdf") return response.writeHead(200, { "content-type": "application/pdf" }).end(make_linked_pdf(`${origin}/target`), "latin1");
     if (request.url === "/article") return response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(linked_article());
@@ -62,6 +80,8 @@ export async function run_cases(context) {
   };
 
   const page_code_ran = () => in_selected_page(`(win) => win.document.documentElement?.hasAttribute("data-desertfox-tree-read-ms") ?? false`);
+  // The browser module's status bar is on by default and takes the corner badge's place, so the mode is read from the bar while it is up.
+  const mode_now = async () => (await chrome(BAR_MODE)) ?? in_selected_page(MODE);
   const hint_labels = () => in_selected_page(HINT_LABELS);
   const listeners = () => in_selected_page(PAGE_CODE_LISTENERS);
   // The page code's realms in every process, after a collection, so a realm that is only waiting for one does not count.
@@ -111,6 +131,28 @@ export async function run_cases(context) {
       await close_selected_tab();
     });
   }
+
+  await run_case("v v w y on the PDF viewer copies the page's text", async () => {
+    await home("pc_yank_pdf");
+    await open_locked("the PDF viewer");
+    await chrome(set_clipboard("before the yank"));
+    // v starts caret mode, and v there starts visual mode.
+    await press_keys("v");
+    await poll_until("caret mode on the PDF viewer", async () => /caret/i.test(String(await mode_now())), { timeout_ms: 5000 });
+    await press_keys("v");
+    await poll_until("visual mode on the PDF viewer", async () => /visual/i.test(String(await mode_now())), { timeout_ms: 5000 });
+    const selected = () => in_selected_page(`(win) => win.getSelection().toString().length`);
+    const before_w = await selected();
+    await press_keys("w");
+    await poll_until("w to grow the selection on the PDF viewer", async () => (await selected()) > before_w, { timeout_ms: 3000 });
+    await press_keys("y");
+    await poll_until("the yank on the PDF viewer", async () => !["", "before the yank"].includes(await chrome(clipboard_text)), { timeout_ms: 5000 });
+    const copied = (await chrome(clipboard_text)).trim();
+    const shown = await in_selected_page(`(win) => win.document.body.textContent.includes(${JSON.stringify(copied.split(/\s+/)[0])})`);
+    console.log(`the PDF viewer yank copied ${JSON.stringify(copied.slice(0, 60))}`);
+    expect(copied.length > 0 && shown, `the yank on the PDF viewer copied ${JSON.stringify(copied)}, which the page does not show`);
+    await close_selected_tab();
+  });
 
   await run_case("a page script on the PDF viewer sees neither desertfox_host, the transport nor the sandbox's browser", async () => {
     await home("pc_hidden_pdf");
@@ -173,6 +215,55 @@ export async function run_cases(context) {
     await pick_hint_at(".annotationLayer a[href]", "the moved PDF");
     await poll_until("the pick in the moved tab to follow the link", async () => (await selected_spec()) === `${origin}/target`, { timeout_ms: 5000 });
     await chrome(`(async () => ${W}.close())()`);
+  });
+
+  await run_case("an open PDF gets its page code back with no reload when the setting or the module pref turns on again", async () => {
+    await home("pc_again");
+    await open_locked("the PDF viewer");
+    const snapshot = await session_value(CONFIG_SNAPSHOT_KEY);
+    context.on_teardown(() => set_session_value(CONFIG_SNAPSHOT_KEY, snapshot));
+    await set_session_value(CONFIG_SNAPSHOT_KEY, { ...snapshot, value: { ...snapshot.value, settings: { ...snapshot.value.settings, browser_module_pages: false } } });
+    await poll_until("the page code to go with the setting off", async () => (await listeners()) === 0, { timeout_ms: 5000 });
+    await set_session_value(CONFIG_SNAPSHOT_KEY, snapshot);
+    await poll_until("the page code back with the setting on", async () => (await listeners()) > 0, { timeout_ms: 8000 });
+    await steps.set_pref(false);
+    await poll_until("the page code to go with the pref off", async () => (await listeners()) === 0, { timeout_ms: 5000 });
+    await steps.set_pref(true);
+    await poll_until("the page code back with the pref on", async () => (await listeners()) > 0, { timeout_ms: 8000 });
+    await focus_page();
+    await press_keys("f");
+    await poll_until("hint labels on the PDF that got its code back", async () => (await hint_labels()).length > 0, { timeout_ms: 5000 });
+    await press_keys("-k", "Escape");
+    await close_selected_tab();
+  });
+
+  await run_case("Back after the setting went off shows the PDF with no page code", async () => {
+    await home("pc_back_off");
+    await open_locked("the PDF viewer");
+    await chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser; b.loadURI(Services.io.newURI("${origin}/away_off"), { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() }); })()`);
+    await steps.wait_loaded((spec) => spec.endsWith("/away_off"));
+    const snapshot = await session_value(CONFIG_SNAPSHOT_KEY);
+    context.on_teardown(() => set_session_value(CONFIG_SNAPSHOT_KEY, snapshot));
+    await set_session_value(CONFIG_SNAPSHOT_KEY, { ...snapshot, value: { ...snapshot.value, settings: { ...snapshot.value.settings, browser_module_pages: false } } });
+    await poll_until("no page code realm once the setting went off", async () => (await page_code_realms()).length === 0, { timeout_ms: 8000 });
+    await chrome(`(async () => ${W}.gBrowser.selectedBrowser.goBack())()`);
+    await poll_until("the PDF viewer again", () => in_selected_page(pages["the PDF viewer"].ready), { timeout_ms: 10000 });
+    await sleep(1500);
+    expect((await listeners()) === 0, "Back revived page code from before the setting went off");
+    await set_session_value(CONFIG_SNAPSHOT_KEY, snapshot);
+    await close_selected_tab();
+  });
+
+  await run_case("about:addons gets no page code", async () => {
+    await home("pc_addons");
+    await open_tab("about:addons");
+    await poll_until("about:addons to load", () => in_selected_page(`(win) => win.document.readyState === "complete"`));
+    await sleep(1500);
+    expect((await page_code_ran()) === false, "about:addons ran DesertFox's page code");
+    expect((await listeners()) === 0, "DesertFox listens on about:addons");
+    const seen = await in_selected_page(`(win) => Object.getOwnPropertyNames(win).filter((name) => /desertfox/.test(name))`);
+    expect(seen.length === 0, `about:addons holds ${seen.join(", ")}`);
+    await close_selected_tab();
   });
 
   const shot_dir = process.env.DESERTFOX_SHOT_DIR;

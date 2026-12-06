@@ -1,10 +1,10 @@
-// The window keys (the core's `window_keys`) with real presses: Alt+H, J, K and L move the pane focus from a page, the address bar, an about: page, the PDF viewer and DevTools (between its panes and in a window of its own too), and no Help menu, menu bar or tab switch comes with them.
-// An open app menu keeps Alt+H, and an open context menu closes on Alt, then Alt+H moves the focus.
+// The window keys (the core's `window_keys`) with real presses: Alt+H, J, K and L move the pane focus from a page, the address bar, an about: page, the PDF viewer and DevTools (between its panes and in a window of its own too), the vertical strip, the print dialog and DevTools docked below the page, and no Help menu, menu bar or tab switch comes with them.
+// Ignore mode keeps the chord for the page. An open app menu keeps Alt+H, and an open context menu closes on Alt, then Alt+H moves the focus.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { ALT } from "./harness.mjs";
+import { ALT, SHIFT_ESCAPE } from "./harness.mjs";
 import { make_pdf, module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["keys", "tabs"];
@@ -15,7 +15,7 @@ const DEVTOOLS = `const { require } = ChromeUtils.importESModule("resource://dev
 export async function run_cases(context) {
   const { run_case: run_piece_case, setup, expect, poll_until, press_keys, on_teardown, sleep } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, module_status, open_tab, focus_page, home, close_selected_tab, in_selected_page } = steps;
+  const { chrome, session_value, module_status, open_tab, focus_page, home, close_selected_tab, turn_vertical_tabs_off, in_selected_page } = steps;
   const files_dir = mkdtempSync(join(tmpdir(), "desertfox-window-keys-"));
   writeFileSync(join(files_dir, "long.pdf"), make_pdf(6), "latin1");
   on_teardown(() => rmSync(files_dir, { recursive: true, force: true }));
@@ -118,6 +118,34 @@ export async function run_cases(context) {
     });
   }
 
+  await run_case("in the vertical strip Alt+L goes to the page, and Alt+H back", async () => {
+    await chrome(`(async () => Services.prefs.setBoolPref("sidebar.verticalTabs", true))()`);
+    on_case_end(turn_vertical_tabs_off);
+    await poll_until("the strip to turn vertical", () => chrome(`(async () => { const w = ${W}; return w.gBrowser.tabContainer.verticalMode === true && w.SidebarController.launcherVisible === true; })()`));
+    await hide_panel();
+    await home("wk_strip");
+    await moves("h", "strip", "on a page");
+    await moves("l", "page", "from the strip");
+  });
+
+  await run_case("between the page and DevTools docked below Alt+J and Alt+K move, also from the console's input, and a held e drops", async () => {
+    await home("wk_devtools");
+    on_case_end(() => chrome(`(async () => { ${DEVTOOLS} for (const tab of ${W}.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); })()`));
+    const open_tool = (id) => chrome(`(async () => { ${DEVTOOLS} void gDevTools.showToolboxForTab(${W}.gBrowser.selectedTab, { toolId: ${JSON.stringify(id)}, hostType: "bottom" }); })()`);
+    const tool_ready = (id) => poll_until(`the docked ${id}`, () => chrome(`(async () => { ${DEVTOOLS} const toolbox = gDevTools.getToolboxForTab(${W}.gBrowser.selectedTab); return toolbox?.hostType === "bottom" && toolbox.currentToolId === ${JSON.stringify(id)} && !!toolbox.getPanel(${JSON.stringify(id)}); })()`), { timeout_ms: 20000 });
+    await open_tool("inspector");
+    await tool_ready("inspector");
+    await focus_page();
+    await moves("j", "devtools", "on the page");
+    await press_keys("e");
+    await moves("k", "page", "from DevTools with e held");
+    await open_tool("webconsole");
+    await tool_ready("webconsole");
+    await focus_page();
+    await moves("j", "devtools", "on the page");
+    await moves("k", "page", "from the console's input");
+  });
+
   // ---- Inside DevTools.
 
   const TOOLBOX = `${DEVTOOLS} const tb = gDevTools.getToolboxForTab(${W}.gBrowser.selectedTab);`;
@@ -210,6 +238,70 @@ export async function run_cases(context) {
     await chrome(`(async () => { ${TOOLBOX} Services.desertfox_key_test_host = tb.switchHost("window").then(() => "window", (error) => String(error)); })()`);
     await poll_until("the Inspector in the DevTools window", () => chrome(`(async () => { ${TOOLBOX} return tb.hostType === "window" && ${INSPECTOR_READY} && Services.focus.activeWindow === tb.topWindow; })()`), { timeout_ms: 10000 });
     await walk_inspector("in its own window");
+  });
+
+  await run_case("over the print dialog Alt+H and Alt+L move between the settings and the preview, from a text field too, and open no Help menu", async () => {
+    await home("wk_print");
+    on_case_end(() => chrome(`(async () => { const w = ${W}; const box = w.gBrowser.getTabDialogBox(w.gBrowser.selectedBrowser); for (const dialog of [...(box.getTabDialogManager?.()._dialogs ?? [])]) try { dialog.close(); } catch (_) {} })()`));
+    // The id of the settings' focused control, "preview", "none" in the settings or null outside the dialog.
+    const at = () =>
+      chrome(`(async () => {
+        const focused = ${W}.document.activeElement;
+        if (focused?.classList?.contains("printPreviewBrowser")) return "preview";
+        if (focused?.contentDocument?.documentURI !== "chrome://global/content/print.html") return null;
+        let inner = focused.contentDocument.activeElement;
+        while (inner?.openOrClosedShadowRoot?.activeElement) inner = inner.openOrClosedShadowRoot.activeElement;
+        return inner?.id || "none";
+      })()`);
+    const lands = async (key, where, what) => {
+      await press_keys(...ALT(key));
+      await poll_until(`Alt+${key} ${what} to land on ${where}`, async () => (await at()) === where, { timeout_ms: 5000 });
+      await quiet(`Alt+${key} ${what}`);
+      expect((await at()) === where, `Alt+${key} ${what} did not stay on ${where}: ${await at()}`);
+    };
+    await chrome(`(async () => { const w = ${W}; w.focus(); w.PrintUtils.startPrintWindow(w.gBrowser.selectedBrowser.browsingContext); })()`);
+    await poll_until("the printer drop-down to take the focus", async () => (await at()) === "printer-picker", { timeout_ms: 10000 });
+    await poll_until("the preview to render", () => chrome(`(async () => !!${W}.document.querySelector(".printPreviewBrowser[sheet-count]") && !${W}.document.querySelector(".previewStack[rendering]"))()`), { timeout_ms: 10000 });
+    await lands("h", "preview", "in the settings");
+    await lands("l", "printer-picker", "in the preview");
+    const in_settings = (code) =>
+      chrome(`(async () => {
+        const doc = ${W}.document.activeElement.contentDocument;
+        const find = (root, selector) => root.querySelector(selector) ?? [...root.querySelectorAll("*")].map((e) => e.openOrClosedShadowRoot && find(e.openOrClosedShadowRoot, selector)).find(Boolean) ?? null;
+        const deep = (selector) => find(doc, selector);
+        return (${code})(deep);
+      })()`);
+    await in_settings(`(deep) => { deep("#more-settings").open = true; deep("#percent-scale-choice").click(); return true; }`);
+    // Firefox enables the field only after the new setting is stored, not in the click itself.
+    await poll_until("the scale field to be enabled", () => in_settings(`(deep) => !deep("#percent-scale").disabled`), { timeout_ms: 5000 });
+    await in_settings(`(deep) => { deep("#percent-scale").focus(); return true; }`);
+    await poll_until("the scale field to take the focus", async () => (await at()) === "percent-scale", { timeout_ms: 5000 });
+    for (const key of ["l", "j", "k"]) await lands(key, "percent-scale", "with nothing on that side");
+    await lands("h", "preview", "in the scale field");
+    await press_keys("e", "l");
+    await poll_until("el in the preview to land on the field left last", async () => (await at()) === "percent-scale", { timeout_ms: 5000 });
+    await lands("h", "preview", "in the scale field again");
+  });
+
+  await run_case("ignore mode keeps Alt+H for the page, so Firefox's Help menu opens, and leaving it gives the chord back", async () => {
+    await home("wk_ignore");
+    await show_panel();
+    const ignoring = async () => Object.values((await session_value("desertfox_browser_module_state"))?.tabs ?? {}).some((tab) => tab.mode === "ignore");
+    on_case_end(async () => {
+      await close_menus();
+      if (!(await ignoring())) return;
+      await focus_page();
+      await press_keys(...SHIFT_ESCAPE);
+    });
+    await press_keys(...SHIFT_ESCAPE);
+    await poll_until("the state to hold ignore mode", ignoring, { timeout_ms: 5000 });
+    await press_keys(...ALT("h"));
+    await poll_until("the Help menu to open", async () => (await now()).menus.includes("menu_HelpPopup"), { timeout_ms: 5000 });
+    await close_menus();
+    await focus_page();
+    await press_keys(...SHIFT_ESCAPE);
+    await poll_until("ignore mode to end", async () => !(await ignoring()), { timeout_ms: 5000 });
+    await moves("h", "panel", "after ignore mode");
   });
 
   // Firefox closes a menu on the Alt keydown, before the chord's letter arrives, so a menu cannot hold an Alt chord. The app menu panel stays open under Alt and walks the keys.

@@ -1,5 +1,5 @@
-// Hints over Firefox's own UI (browser_module/desertfox-chrome-hints.js, src/background/chrome_hints.ts): the cost of the layer.
-// Labels sit on their targets at twice the pixel density, and one typed key goes from the keydown in chrome to the narrowed labels in time.
+// Hints over Firefox's own UI (browser_module/desertfox-chrome-hints.js, src/background/chrome_hints.ts): ;c labels the toolbar buttons, the tabs, the bookmarks toolbar and the menu bar, a label picks, vertical tabs and tab groups get labels, and an open app menu gets labels inside it.
+// Also the cost of the layer: labels sit on their targets at twice the pixel density, and one typed key goes from the keydown in chrome to the narrowed labels in time.
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["hints", "toolbar", "module"];
@@ -7,25 +7,28 @@ export const areas = ["hints", "toolbar", "module"];
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const SESSION_KEY = "desertfox_chrome_hints";
 
-// Chrome code: every label of every layer in the window, with how far its top left corner is from the nearest target.
+// Chrome code: every label of every layer in the window, with the element its top left corner sits on.
 const LABELS = `(async () => {
   const w = ${W};
   const doc = w.document;
-  const candidates = [...doc.querySelectorAll("toolbarbutton, tab.tabbrowser-tab, menubar > menu, richlistitem, button, moz-button")];
+  const candidates = [...doc.querySelectorAll("toolbarbutton, tab.tabbrowser-tab, menubar > menu, richlistitem, button, moz-button, .tab-group-label")];
   for (const host of doc.querySelectorAll("sidebar-main")) if (host.shadowRoot) candidates.push(...host.shadowRoot.querySelectorAll("moz-button, button"));
+  const describe = (el) => el.id || (el.classList.contains("tab-group-label") ? "group-label" : "") || (el.localName === "tab" ? "tab:" + [...w.gBrowser.tabs].indexOf(el) : el.localName + ":" + (el.getAttribute("label") ?? el.textContent.trim().slice(0, 20)));
   const out = [];
   for (const host of doc.querySelectorAll(".desertfox-chrome-hints")) {
     const root = host.openOrClosedShadowRoot;
     for (const node of root.querySelectorAll(".desertfox-hint")) {
       const box = node.getBoundingClientRect();
-      let best_distance = Infinity;
+      let best, best_distance = Infinity;
       for (const el of candidates) {
         const r = el.getBoundingClientRect();
         if (r.width === 0) continue;
         const distance = Math.abs(r.left - box.left) + Math.abs(r.top - box.top);
-        if (distance < best_distance) best_distance = distance;
+        if (distance < best_distance) [best, best_distance] = [el, distance];
       }
-      out.push({ text: node.textContent, off: best_distance });
+      // Text mode's active label swaps its colors, so its background leaves its border's color.
+      const style = w.getComputedStyle(node);
+      out.push({ text: node.textContent, typed: node.querySelector("b")?.textContent ?? "", left: box.left, top: box.top, target: best ? describe(best) : "", off: best_distance, panel: !!host.closest("panel"), styled: style.borderRadius === "3px", active: style.backgroundColor !== style.borderTopColor });
     }
   }
   return out;
@@ -33,13 +36,24 @@ const LABELS = `(async () => {
 const LAYER_COUNT = `(async () => ${W}.document.querySelectorAll(".desertfox-chrome-hints").length)()`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, take_shot } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, focus_page, home } = steps;
+  const { chrome, turn_vertical_tabs_off, session_value, focus_page, home } = steps;
   const labels_now = () => chrome(LABELS);
   const layers = () => chrome(LAYER_COUNT);
   // A grant surface counts a typed key only once its labels have shown a while, as a user's first key comes after reading them.
   const labels_seen = () => sleep(450);
+  const label_of = (labels, target) => labels.find((label) => label.target === target)?.text;
+
+  // A group around the last tab, which a test folds through its label. Any earlier group is dissolved first, and the teardown dissolves this one.
+  async function make_group() {
+    const ungroup_all = () => chrome(`(async () => { for (const group of [...${W}.gBrowser.tabGroups]) group.ungroupTabs(); })()`);
+    on_teardown(ungroup_all);
+    await ungroup_all();
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.addTabGroup([w.gBrowser.tabs.at(-1)], { label: "desertfox group" }); })()`);
+    await poll_until("the group label to show", () => chrome(`(async () => [...${W}.document.querySelectorAll(".tab-group-label")].some((e) => e.checkVisibility()))()`), { timeout_ms: 5000 });
+  }
+  const group_collapsed = () => chrome(`(async () => ${W}.gBrowser.tabGroups[0]?.collapsed === true)()`);
 
   async function start_hints(what) {
     // A case that fails with labels up would leave the keys with the session.
@@ -58,9 +72,135 @@ export async function run_cases(context) {
     await poll_until(`${what}: the layer to go`, async () => (await layers()) === 0, { timeout_ms: 3000 });
     await poll_until(`${what}: the extension to drop its session`, async () => (await session_value(SESSION_KEY)) === null, { timeout_ms: 3000 });
   }
+  // A key the session no longer holds reaches the page again: j scrolls the test page.
+  async function keys_reach_page(what) {
+    const before = await steps.page_scroll();
+    await press_keys("j");
+    await poll_until(`${what}: j to scroll the page`, async () => (await steps.page_scroll()) > before, { timeout_ms: 3000 });
+  }
 
-  await setup("turn the module on", async () => {
+  await setup("turn the module on and show the bookmarks toolbar and the menu bar", async () => {
     await steps.turn_on_module();
+    on_teardown(() =>
+      chrome(`(async () => {
+        const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs");
+        for (const guid of Services.desertfox_key_test_bookmarks ?? []) await PlacesUtils.bookmarks.remove(guid).catch(() => {});
+        delete Services.desertfox_key_test_bookmarks;
+        Services.prefs.clearUserPref("browser.toolbars.bookmarks.visibility");
+        const w = ${W};
+        w.setToolbarVisibility(w.document.getElementById("toolbar-menubar"), false);
+        w.setToolbarVisibility(w.document.getElementById("PersonalToolbar"), false);
+      })()`),
+    );
+    await chrome(`(async () => {
+      const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs");
+      const mark = await PlacesUtils.bookmarks.insert({ parentGuid: PlacesUtils.bookmarks.toolbarGuid, url: "about:robots", title: "robots mark" });
+      const folder = await PlacesUtils.bookmarks.insert({ parentGuid: PlacesUtils.bookmarks.toolbarGuid, type: PlacesUtils.bookmarks.TYPE_FOLDER, title: "folder mark" });
+      await PlacesUtils.bookmarks.insert({ parentGuid: folder.guid, url: "about:mozilla", title: "inner mark" });
+      Services.desertfox_key_test_bookmarks = [mark.guid, folder.guid];
+      Services.prefs.setStringPref("browser.toolbars.bookmarks.visibility", "always");
+      const w = ${W};
+      w.setToolbarVisibility(w.document.getElementById("toolbar-menubar"), true);
+      w.setToolbarVisibility(w.document.getElementById("PersonalToolbar"), true);
+    })()`);
+    await poll_until("the bookmarks toolbar and the menu bar to show", () =>
+      chrome(`(async () => { const d = ${W}.document; return [...d.querySelectorAll("#PersonalToolbar toolbarbutton.bookmark-item")].some((e) => e.checkVisibility() && e.label === "folder mark") && d.querySelector("#main-menubar > menu").checkVisibility(); })()`),
+      { timeout_ms: 10000 },
+    );
+  });
+
+  await run_case(";c labels the nav bar, the tabs, the bookmarks toolbar and the menu bar with the hint style, and Escape takes the layer away", async () => {
+    await home("ch_labels");
+    const labels = await start_hints(";c");
+    const targets = labels.map((label) => label.target);
+    for (const id of ["back-button", "reload-button", "unified-extensions-button", "PanelUI-menu-button", "tab:0"]) expect(targets.includes(id), `no label on ${id}: ${targets.join(", ")}`);
+    expect(targets.some((target) => target.endsWith(":folder mark")) && targets.some((target) => target.endsWith(":robots mark")), `no label on the bookmarks: ${targets.join(", ")}`);
+    expect(targets.includes("file-menu"), `no label on the File menu: ${targets.join(", ")}`);
+    expect(labels.every((label) => label.off <= 2), `a label sits away from its target: ${JSON.stringify(labels.filter((label) => label.off > 2))}`);
+    expect(labels.every((label) => label.styled), "a label lacks the hint sheet's style");
+    expect(new Set(labels.map((label) => label.text)).size === labels.length, "two labels share a text");
+    await take_shot("/tmp/desertfox-chrome-hints-toolbar.png");
+    await press_keys("-k", "Escape");
+    await expect_no_layer("Escape");
+    await keys_reach_page("after Escape");
+  });
+
+  await run_case("a label picks: reload, a tab, a bookmarks folder and a menu bar menu", async () => {
+    await home("ch_pick");
+    const reloads = () => chrome(`(async () => ${W}.gBrowser.selectedBrowser.innerWindowID)()`);
+    const before = await reloads();
+    let labels = await start_hints("reload");
+    await press_keys(...label_of(labels, "reload-button").split(""));
+    await poll_until("the reload pick to reload the page", async () => (await reloads()) !== before, { timeout_ms: 5000 });
+    await expect_no_layer("a pick");
+
+    await context.open_page("page", "ch_pick_two", { new_tab: true });
+    labels = await start_hints("a tab");
+    await press_keys(...label_of(labels, "tab:0").split(""));
+    await poll_until("the tab pick to select the first tab", () => chrome(`(async () => ${W}.gBrowser.tabContainer.selectedIndex === 0)()`));
+
+    labels = await start_hints("a folder");
+    await press_keys(...labels.find((label) => label.target.endsWith(":folder mark")).text.split(""));
+    await poll_until("the folder pick to open its menu", () => chrome(`(async () => [...${W}.document.querySelectorAll("#PersonalToolbar toolbarbutton[type=menu]")].some((e) => e.label === "folder mark" && e.open))()`));
+    await press_keys("-k", "Escape");
+
+    labels = await start_hints("the File menu");
+    await press_keys(...label_of(labels, "file-menu").split(""));
+    await poll_until("the File pick to open the menu", () => chrome(`(async () => ${W}.document.getElementById("file-menu").open)()`));
+    await press_keys("-k", "Escape");
+    await press_keys("-k", "Escape");
+    await poll_until("the File menu to close", async () => !(await chrome(`(async () => ${W}.document.getElementById("file-menu").open)()`)));
+  });
+
+  await run_case("with vertical tabs ;c labels each tab and the tab group's label, a tab label selects the tab and the group label folds the group", async () => {
+    await home("ch_vertical");
+    await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
+    // Cleared here and not in a teardown, which runs at the end of the piece, so a failing case does not leave the strip vertical for the cases after it.
+    try {
+      await poll_until("the strip to turn vertical", () => chrome(`(async () => ${W}.gBrowser.tabContainer.verticalMode === true)()`));
+      await context.open_page("page", "ch_vertical_two", { new_tab: true });
+      await make_group();
+      let labels = await start_hints("vertical tabs");
+      const tab_count = await chrome(`(async () => ${W}.gBrowser.tabs.length)()`);
+      for (let index = 0; index < tab_count; index++) expect(labels.some((label) => label.target === "tab:" + index), `no label on tab ${index}: ${labels.map((label) => label.target).join(", ")}`);
+      expect(labels.some((label) => label.target === "group-label"), "no label on the tab group label");
+      expect(labels.every((label) => label.styled), "a label lacks the hint sheet's style");
+      await take_shot("/tmp/desertfox-chrome-hints-vertical.png");
+      await press_keys(...label_of(labels, "group-label").split(""));
+      await poll_until("the group label pick to fold the group", group_collapsed, { timeout_ms: 5000 });
+      await expect_no_layer("the group label pick");
+      // The folded group keeps only the selected tab showing, so the last tab is selected and the first one is picked.
+      await chrome(`(async () => { ${W}.gBrowser.selectedTab = ${W}.gBrowser.tabs.at(-1); })()`);
+      labels = await start_hints("vertical tabs, second start");
+      await press_keys(...label_of(labels, "tab:0").split(""));
+      await poll_until("the tab pick to select the first tab", () => chrome(`(async () => ${W}.gBrowser.tabContainer.selectedIndex === 0)()`));
+    } finally {
+      await turn_vertical_tabs_off();
+    }
+  });
+
+  await run_case("with the app menu open, ;c labels its rows inside the panel, and a pick runs the row", async () => {
+    await home("ch_appmenu");
+    let labels = await start_hints("the app menu button");
+    await press_keys(...label_of(labels, "PanelUI-menu-button").split(""));
+    await poll_until("the app menu to open", () => chrome(`(async () => ${W}.PanelUI.panel.state === "open")()`));
+    on_teardown(() => chrome(`(async () => ${W}.PanelUI.hide())()`));
+    await sleep(300);
+    const focus = await chrome(`(async () => { const f = Services.focus.focusedElement; return f ? f.localName + "#" + f.id : "none"; })()`);
+    labels = await start_hints(`;c in the app menu (focus ${focus})`);
+    console.log(`app menu labels: ${labels.map((label) => label.text + "=" + label.target).join(", ")}`);
+    expect(labels.length > 3 && labels.every((label) => label.panel), `the labels are not in the panel: ${JSON.stringify(labels.slice(0, 4))}`);
+    expect(labels.every((label) => label.off <= 2), `a panel label sits away from its row: ${JSON.stringify(labels.filter((label) => label.off > 2))}`);
+    await take_shot("/tmp/desertfox-chrome-hints-appmenu.png");
+    const new_window_row = label_of(labels, "appMenu-new-window-button2");
+    expect(new_window_row !== undefined, `no label on New window: ${labels.map((label) => label.target).join(", ")}`);
+    const windows = () => chrome(`(async () => [...Services.wm.getEnumerator("navigator:browser")].length)()`);
+    const before = await windows();
+    on_teardown(() => chrome(`(async () => { const all = [...Services.wm.getEnumerator("navigator:browser")]; for (const w of all.slice(${before})) w.close(); })()`));
+    await press_keys(...new_window_row.split(""));
+    await poll_until("the New window row to open a window", async () => (await windows()) > before, { timeout_ms: 5000 });
+    await chrome(`(async () => { const all = [...Services.wm.getEnumerator("navigator:browser")]; for (const w of all.slice(${before})) w.close(); all[0].focus(); })()`);
+    await expect_no_layer("a panel pick");
   });
 
   await run_case("labels sit on their targets at twice the pixel density", async () => {

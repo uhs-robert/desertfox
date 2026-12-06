@@ -1,5 +1,5 @@
 // The hint keys where hints cannot run: with browser_module_pages off, the module claims them on the PDF viewer and DesertFox says to turn the setting on, once per document.
-// Also that the setting turning on gives the keys to the page code, and that the about:preferences search box still takes f as text. p55_page_hints covers the about: pages the module labels.
+// Also that about:robots, which the module does not label, says hints do not run there, that the setting turning on gives the keys to the page code, and that the about:preferences search box still takes f as text. p55_page_hints covers the about: pages the module labels.
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,7 @@ const HINT_LABEL_COUNT = `(win) => {
   return host?.openOrClosedShadowRoot?.querySelectorAll(".desertfox-hint").length ?? 0;
 }`;
 const PAGES_NOTICE = "Hints here need :set browser_module_pages true";
+const NOT_HERE_NOTICE = "Hints do not run on this page";
 
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, run_line, in_background, clear_notices, on_teardown } = context;
@@ -86,6 +87,21 @@ export async function run_cases(context) {
       await pages_setting(false);
     });
   }
+
+  await run_case("on about:robots f says hints do not run there, and shows no hints", async () => {
+    await home("hn_robots");
+    await open_tab("about:robots");
+    await poll_until("about:robots to load", () => in_selected_page(`(win) => win.document.readyState === "complete"`));
+    await focus_page();
+    await clear_notices();
+    on_teardown(clear_notices);
+    await press_keys("f");
+    await poll_until("the notice on about:robots", async () => (await notices()).includes(NOT_HERE_NOTICE), { timeout_ms: 5000 });
+    expect((await hint_labels()) === 0, "about:robots showed hint labels");
+    expect((await chrome(`(async () => ${W}.document.querySelectorAll(".desertfox-page-hints").length)()`)) === 0, "about:robots got the module's page labels");
+    await clear_notices();
+    await close_selected_tab();
+  });
 
   await run_case("on about:preferences the search box takes f as text, and no notice shows", async () => {
     await home("hn_prefs");

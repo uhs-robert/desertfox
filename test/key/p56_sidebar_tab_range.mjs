@@ -1,4 +1,4 @@
-// The tab range in the vertical tab strip, with real keys, for what Firefox's own code does: the actions of a range on real tabs (m, r, R, yy, ym, ba, bd, gA, gd, u, U, K and J) and WD and Wa moving real tabs between windows.
+// The tab range in the vertical tab strip, with real keys, for what Firefox's own code does: the actions of a range on real tabs (m, r, R, yy, ym, ba, bd, gA, gd, u, U, K and J), ga joining real tab groups, and WD and Wa moving real tabs between windows, with a group and a split view.
 // Firefox's multiselection is the display. The strip keeps the focus throughout.
 import { module_steps, panel_steps } from "./browser_module_steps.mjs";
 import { evaluate_in_background } from "./rdp.mjs";
@@ -257,6 +257,80 @@ export async function run_cases(context) {
     await poll_until("one window again", () => chrome(`(async () => [...Services.wm.getEnumerator("navigator:browser")].filter((w) => !w.closed).length === 1)()`), { timeout_ms: 8000 });
   };
   on_teardown(close_other_windows);
+
+  const group_of = (at) => chrome(`(async () => ${W}.gBrowser.tabs[${at}].group?.label ?? null)()`);
+
+  await run_case("ga lists the groups here, joins a collapsed one by its name or starts one of a new name with a space, and the range ends with the line, its tabs still selected", async () => {
+    await web_strip("p56ga");
+    await chrome(`(async () => { const w = ${W}; const group = w.gBrowser.addTabGroup([w.gBrowser.tabs[4]], { label: "p56join" }); group.collapsed = true; })()`);
+    await range_of("j", [0, 1]);
+    await press_keys("ga");
+    await panel.wait_open("ga in the range");
+    expect((await panel.line_text()) === 'tab.act --group --group="', `the line holds ${await panel.line_text()}`);
+    await expect_selected([0, 1], "the tabs to stay selected under the line");
+    await explain(poll_until("the line to list the group of this window", async () => (await panel_rows())?.some((row) => row.includes("p56join")), { timeout_ms: 5000 }));
+    await panel.type_in_line("p56join");
+    await panel.line_holds('tab.act --group --group="p56join');
+    await press_keys("-k", "Return");
+    await explain(poll_until("ga to put both tabs in the collapsed group", async () => (await chrome(`(async () => ${W}.gBrowser.tabs.filter((tab) => tab.group?.label === "p56join").length)()`)) === 3, { timeout_ms: 5000 }));
+    await explain(poll_until("the strip to keep its focus once the line closes", async () => (await panel.state()).state !== "open" && /^tab/.test((await strip()).window ?? "")));
+    await web_strip("p56gb");
+    await range_of("j", [0, 1]);
+    await press_keys("ga");
+    await panel.wait_open("ga for a new group");
+    await panel.type_in_line("Read later");
+    await panel.line_holds('tab.act --group --group="Read later');
+    await press_keys("-k", "Return");
+    await explain(poll_until("ga to start a group of the typed name with both tabs", async () => JSON.stringify([await group_of(0), await group_of(1), await group_of(2)]) === JSON.stringify(["Read later", "Read later", null]), { timeout_ms: 5000 }));
+  });
+
+  await run_case("WD of two tabs of a group takes them out of it and the rest stays grouped, and WD and Wa of one tab of a split view move the pair whole", async () => {
+    await close_other_windows();
+    const shape = (code) => chrome(`(async () => (${code}).gBrowser.tabs.map((tab) => [/id=([^&]*)/.exec(tab.linkedBrowser.currentURI.spec)?.[1] ?? "-", tab.group?.label ?? "", tab.splitview ? "split" : ""].filter(Boolean).join(" ")))()`);
+    const main = `[...Services.wm.getEnumerator("navigator:browser")].find((w) => w.p56r_main)`;
+    // Plain j also stops on a group's label, which is no tab, so it goes on until the tab has the focus.
+    const focus_on = async (id) => {
+      const at = (await ids_in(W)).indexOf(id);
+      await fresh();
+      await explain(poll_until(`j to move the strip's focus to ${id}`, async () => {
+        if ((await strip()).focused === at) return true;
+        await press_keys("j");
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        return (await strip()).focused === at;
+      }, { timeout_ms: 8000 }));
+    };
+    await web_strip("p56pa");
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.addTabGroup(w.gBrowser.tabs.slice(1, 4), { label: "p56part" }); })()`);
+    await focus_on("p56pa1");
+    await press_keys("v");
+    await press_keys("j");
+    await press_keys("WD");
+    await explain(poll_until("WD to move the two grouped tabs", async () => (await chrome(`(async () => ${OTHER}?.gBrowser.tabs.length ?? 0)()`)) === 2, { timeout_ms: 8000 }));
+    const [left, moved] = [await shape(main), await shape(OTHER)];
+    expect(JSON.stringify(moved) === JSON.stringify(["p56pa1", "p56pa2"]) && left.includes("p56pa3 p56part"), `the group did not split as Firefox splits it: ${JSON.stringify({ left, moved })}`);
+    await close_other_windows();
+
+    // Firefox puts a new split view after the other tabs.
+    await web_strip("p56pb");
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.addTabSplitView([w.gBrowser.tabs[1], w.gBrowser.tabs[2]]); })()`);
+    await explain(poll_until("the split view", async () => (await shape(W)).filter((tab) => tab.endsWith("split")).length === 2));
+    await focus_on("p56pb1");
+    await press_keys("v");
+    await expect_selected([(await ids_in(W)).indexOf("p56pb1")], "a range of one tab of the split view");
+    await press_keys("WD");
+    await poll_until("WD to move both tabs of the split view, still split", async () => JSON.stringify(await shape(OTHER).catch(() => null)) === JSON.stringify(["p56pb1 split", "p56pb2 split"]), { timeout_ms: 8000 }).catch(async (error) => {
+      throw new Error(`${error.message}: ${JSON.stringify({ main: await shape(main), other: await shape(OTHER).catch(() => null) })}`);
+    });
+    await explain(poll_until("the new window to be the one used last", () => chrome(`(async () => ${W} === ${OTHER})()`), { timeout_ms: 8000 }));
+    // A third tab keeps the window open after the pair leaves.
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.addTab("about:blank", { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() }); })()`);
+    await range_of("", [0]);
+    await press_keys("Wa");
+    await panel.wait_open("Wa on one tab of a split view");
+    await press_keys("-k", "Return");
+    await explain(poll_until("Wa to move both tabs of the split view back, still split", async () => JSON.stringify((await shape(main)).slice(-2)) === JSON.stringify(["p56pb1 split", "p56pb2 split"]), { timeout_ms: 8000 }));
+    await close_other_windows();
+  });
 
   await run_case("WD moves eleven tabs to a new window in order, pinned first, and refuses a range of every tab, which stays, and Wa there lists the strip's window and moves three back in order", async () => {
     await close_other_windows();

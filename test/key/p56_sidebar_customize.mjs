@@ -1,4 +1,4 @@
-// The later keys of the hint keys ;c and ;yl start no y or c group on Firefox's Customize page, with real keys.
+// The browser module's sidebar keys on the Customize page, with real keys: opening it puts the focus on its first control and j, k, gg and G move between the controls. The later keys of the hint keys ;c and ;yl start no y or c group there.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
@@ -40,6 +40,11 @@ export async function run_cases(context) {
     }, { timeout_ms: 8000 }));
   };
   const hide_panel = () => chrome(`(async () => { const w = ${W}; if (w.SidebarController.isOpen) w.SidebarController.hide(); w.gBrowser.selectedBrowser.focus(); })()`);
+  const index_after = async (keys, wanted) => {
+    await press_keys(...keys);
+    await explain(poll_until(`${keys.join(" ")} to move the focus to control ${wanted}`, async () => (await where()).index === wanted));
+  };
+
   await setup("turn the module on and open a page", async () => {
     on_teardown(hide_panel);
     await steps.turn_on_module();
@@ -73,6 +78,21 @@ export async function run_cases(context) {
       await hide_panel();
     }
   }
+
+  await run_case("opening Customize focuses its first control, and j, k, G and gg move between the controls", async () => {
+    try {
+      await open_customize();
+      const { count } = await where();
+      await index_after(["j"], 1);
+      await index_after(["j"], 2);
+      await index_after(["k"], 1);
+      await index_after(["G"], count - 1);
+      await index_after(["j"], count - 1);
+      await index_after(["g", "g"], 0);
+    } finally {
+      await hide_panel();
+    }
+  });
 
   await run_case("no key of ;yl starts the y group on Customize", async () => {
     await poll_until("the state to list ;yl as a page hint key", async () => (await session_value(STATE_KEY))?.tree?.hint_keys?.includes("; y l") === true, { timeout_ms: 5000 });

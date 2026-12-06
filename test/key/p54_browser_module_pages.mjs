@@ -1,7 +1,9 @@
-// The browser module on the other pages no content script reaches: Firefox's error pages (one case for the connection error, as the offline and certificate pages share its route), a restricted site, the new tab page, view-source, the JSON viewer, about:support and another extension's page.
+// The browser module on the other pages no content script reaches: Firefox's error pages (the connection error and the certificate error), a restricted site, the new tab page, view-source, the JSON viewer, about:support and another extension's page.
 // The restricted site is stood in for by localhost on the extensions.webextensions.restrictedDomains list.
+import { execFileSync } from "node:child_process";
 import { createServer as create_http_server } from "node:http";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createServer as create_https_server } from "node:https";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -39,6 +41,20 @@ export async function run_cases(context) {
     await open_tab(`http://127.0.0.1:${closed_port}/`, { loaded: (spec) => spec.includes(String(closed_port)) });
     await poll_until("the error page", () => in_selected_page(`(win) => win.document.documentURI.startsWith("about:neterror")`));
     await takes_keys("the connection error page");
+    await close_selected_tab();
+  });
+
+  await run_case("the certificate error page takes J", async () => {
+    await home("bm_certerror");
+    const key = join(files_dir, "key.pem");
+    const cert = join(files_dir, "cert.pem");
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=127.0.0.1"], { stdio: "ignore" });
+    const server = create_https_server({ key: readFileSync(key), cert: readFileSync(cert) }, (_request, response) => response.end("secret"));
+    const port = await listen(server);
+    on_teardown(() => new Promise((resolve) => server.close(resolve)));
+    await open_tab(`https://127.0.0.1:${port}/`, { loaded: (spec) => spec.includes(String(port)) });
+    await poll_until("the certificate error page", () => in_selected_page(`(win) => win.document.documentURI.startsWith("about:certerror")`));
+    await takes_keys("the certificate error page");
     await close_selected_tab();
   });
 

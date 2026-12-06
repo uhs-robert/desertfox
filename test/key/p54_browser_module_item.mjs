@@ -1,5 +1,5 @@
-// Item mode on about: pages through the browser module: I labels the two lists of about:addons and a pick starts ITEM there, j k G move the box, and Enter opens an add-on's details and the mode ends with its list.
-// On about:config I starts at once on its one list, a Space on a boolean marks its toggle and writes nothing until the user's own Enter.
+// Item mode on about: pages through the browser module: I labels the two lists of about:addons and a pick starts ITEM there, one list starts at once on about:downloads, about:config and about:support, j k G and } move the box, and Enter opens an add-on's details and the mode ends with its list.
+// On about:config a Space on a boolean marks its toggle and writes nothing until the user's own Enter, g Escape ends the mode, and the box follows when a sidebar opens. On about:support Ctrl+Enter opens a row's web link in a background tab.
 // On about:firefoxview I starts at once on the open-tabs list, found through its shadow roots, Tab steps through a row's controls, j moves the box between its rows and Enter on a row opens that tab.
 import { module_steps } from "./browser_module_steps.mjs";
 
@@ -101,6 +101,48 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
+  await run_case("I on about:downloads starts ITEM at once on its one list and chooses the row, and Enter and Space go on to the list", async () => {
+    await chrome(`(async () => {
+      const { Downloads } = ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
+      const list = await Downloads.getList(Downloads.ALL);
+      const download = await Downloads.createDownload({ source: "http://127.0.0.1:9/desertfox-item.txt", target: PathUtils.join(PathUtils.tempDir, "desertfox-item.txt") });
+      await list.add(download);
+      Services.desertfox_key_test_download = download;
+    })()`);
+    on_teardown(() => chrome(`(async () => { const { Downloads } = ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs"); const download = Services.desertfox_key_test_download; delete Services.desertfox_key_test_download; if (download) await (await Downloads.getList(Downloads.ALL)).remove(download); })()`));
+    await open_tab("about:downloads");
+    await poll_until("the download row", () => in_selected_page(`(win) => win.document.querySelectorAll("#downloadsListBox > richlistitem").length === 1`), { timeout_ms: 8000 });
+    await focus_page();
+    await press_keys("I");
+    await poll_until("ITEM in the bar", mode_is("ITEM"), { timeout_ms: 8000 });
+    expect((await page_labels()).length === 0, "a lone list got a label");
+    await poll_until("the row chosen", () => in_selected_page(`(win) => win.document.getElementById("downloadsListBox").selectedItem !== null`));
+    await box_on_row("#downloadsListBox > richlistitem", 0);
+    // The page's first listener takes the Enter's and the Space's keypress, so the list's own handler never opens or pauses anything here.
+    await in_selected_page(`(win) => {
+      win.document.addEventListener("keypress", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        win[event.key === " " ? "desertfox_item_space" : "desertfox_item_enter"] = { target: event.target.id, prevented: event.defaultPrevented, trusted: event.isTrusted };
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }, true);
+      return true;
+    }`);
+    await press_keys("-k", "Return");
+    await poll_until("the Enter's keypress on the list", () => in_selected_page(`(win) => win.desertfox_item_enter !== undefined`), { timeout_ms: 5000 });
+    const enter = await in_selected_page(`(win) => win.desertfox_item_enter`);
+    expect(enter.target === "downloadsListBox" && enter.prevented === false && enter.trusted === true, `the Enter did not reach the list as the user's own key: ${JSON.stringify(enter)}`);
+    expect(await mode_is("ITEM")(), "the mode ended on Enter");
+    await press_keys("-k", "space");
+    await poll_until("the Space's keypress on the list", () => in_selected_page(`(win) => win.desertfox_item_space !== undefined`), { timeout_ms: 5000 });
+    const space = await in_selected_page(`(win) => win.desertfox_item_space`);
+    expect(space.target === "downloadsListBox" && space.prevented === false && space.trusted === true, `the Space did not reach the list as the user's own key: ${JSON.stringify(space)}`);
+    expect(await mode_is("ITEM")(), "the mode ended on Space");
+    await press_keys("-k", "Escape");
+    await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
   // about:config filtered to five test prefs of its own, so the rows are known. The page adds a sixth row that would add a pref of the searched name.
   const config_rows = async () => {
     await chrome(`(async () => { for (const name of ${JSON.stringify(PREFS)}) Services.prefs.setBoolPref(name, false); })()`);
@@ -147,6 +189,127 @@ export async function run_cases(context) {
     expect(await mode_is("ITEM")(), "the mode ended after the write");
     await press_keys("-k", "Escape");
     await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
+  const zoom = () => chrome(`(async () => ${W}.ZoomManager.zoom)()`);
+  // The left edge of the item box and of the `index`th row matching `selector`, in the window's pixels.
+  const box_left = () =>
+    chrome(`(async () => {
+      for (const host of ${W}.document.documentElement.children) {
+        const root = host.openOrClosedShadowRoot;
+        const frame = root && [...root.querySelectorAll("div")].find((node) => /solid highlight/i.test(node.style.cssText));
+        if (frame) return Math.round(frame.getBoundingClientRect().left);
+      }
+      return null;
+    })()`);
+  const row_left = (selector, index) =>
+    chrome(`(async () => {
+      const w = ${W};
+      const row = w.gBrowser.selectedBrowser.contentDocument.querySelectorAll(${JSON.stringify(selector)})[${index}];
+      return row ? Math.round(row.getBoxQuads({ relativeTo: w.document })[0].getBounds().left) : null;
+    })()`);
+
+  await run_case("on about:config g Escape ends the mode as on a web page, za zc zo take the key and zoom nothing, and the box follows when a sidebar opens", async () => {
+    await config_rows();
+    await press_keys("I");
+    await poll_until("ITEM in the bar", mode_is("ITEM"), { timeout_ms: 8000 });
+    await box_on_row("#prefs > tr", 0);
+    await press_keys("g");
+    await press_keys("-k", "Escape");
+    await poll_until("NORMAL in the bar after g Escape, as on a web page", mode_is("NORMAL"), { timeout_ms: 5000 });
+    await press_keys("I");
+    await poll_until("ITEM in the bar again", mode_is("ITEM"), { timeout_ms: 8000 });
+    await box_on_row("#prefs > tr", 0);
+    const before = await zoom();
+    await press_keys("z", "o", "z", "c", "z", "a");
+    // The j after the tree keys shows that they were taken, so the zoom read below comes after any zoom they would have run.
+    await press_keys("j");
+    await box_on_row("#prefs > tr", 1);
+    expect((await zoom()) === before, "a tree key zoomed the page");
+    expect(await mode_is("ITEM")(), "a tree key ended the mode");
+    const left = await box_left();
+    await chrome(`(async () => { await ${W}.SidebarController.show("viewBookmarksSidebar"); })()`);
+    on_teardown(() => chrome(`(async () => { ${W}.SidebarController.hide(); })()`));
+    await poll_until("the box moved with the browser", async () => {
+      const [box, row] = [await box_left(), await row_left("#prefs > tr", 1)];
+      return box !== null && box !== left && Math.abs(box - row) <= 2;
+    }, { timeout_ms: 5000 });
+    await chrome(`(async () => { ${W}.SidebarController.hide(); })()`);
+    await focus_page();
+    await press_keys("-k", "Escape");
+    await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
+  await run_case("on about:support I starts at once on the rows of the top-level tables, j moves the box one row at a time and } jumps to the next table", async () => {
+    await open_tab("about:support");
+    await poll_until("the support tables", () => in_selected_page(`(win) => win.document.querySelectorAll("#contents > table tr").length > 50`), { timeout_ms: 15000 });
+    await focus_page();
+    await press_keys("I");
+    await poll_until("ITEM in the bar", mode_is("ITEM"), { timeout_ms: 8000 });
+    expect((await page_labels()).length === 0, "a lone list got a label");
+    const rows = "#contents > table > * > tr";
+    await box_on_row(rows, 0);
+    await press_keys("j");
+    await box_on_row(rows, 1);
+    await press_keys("j");
+    await box_on_row(rows, 2);
+    // The index of the first row of each top-level table among the shown rows, and the shown rows' index of the second table's first row.
+    const second_table_first = await in_selected_page(`(win) => {
+      const shown = [...win.document.querySelectorAll("#contents > table > * > tr")].filter((row) => row.checkVisibility());
+      const tables = [...win.document.querySelectorAll("#contents > table")].filter((table) => table.checkVisibility());
+      return shown.indexOf(tables[1].querySelector(":scope > * > tr"));
+    }`);
+    await press_keys("}");
+    // The page's own row list holds hidden rows too, so the box is matched on the shown rows only.
+    await poll_until("the box on the next table's first row", async () => {
+      const box = await box_top();
+      const top = await chrome(`(async () => {
+        const w = ${W};
+        const shown = [...w.gBrowser.selectedBrowser.contentDocument.querySelectorAll("#contents > table > * > tr")].filter((row) => row.checkVisibility());
+        return Math.round(shown[${second_table_first}].getBoxQuads({ relativeTo: w.document })[0].getBounds().top);
+      })()`);
+      return box !== null && Math.abs(box - top) <= 2;
+    }, { timeout_ms: 5000 });
+    await press_keys("-k", "Escape");
+    await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
+    await close_selected_tab();
+  });
+
+  await run_case("on about:support Ctrl+Enter opens the row's web link in a background tab and leaves the selected tab, and a row with no link opens nothing", async () => {
+    await open_tab("about:support");
+    await poll_until("the support tables", () => in_selected_page(`(win) => win.document.querySelectorAll("#contents > table tr").length > 50`), { timeout_ms: 15000 });
+    // The page holds no web link in its first rows, so the first row gets one, and the second one about: link.
+    await in_selected_page(`(win) => {
+      const [first, second] = win.document.querySelectorAll("#contents > table > * > tr");
+      for (const [row, href] of [[first, "https://example.com/"], [second, "about:config"]]) {
+        const link = win.document.createElement("a");
+        link.href = href;
+        link.textContent = href;
+        row.querySelector("td")?.append(link);
+      }
+      return true;
+    }`);
+    const tab_count = () => chrome(`(async () => ${W}.gBrowser.tabs.length)()`);
+    const [tabs_before, selected_before] = [await tab_count(), await steps.selected_spec()];
+    await focus_page();
+    await press_keys("I");
+    await poll_until("ITEM in the bar", mode_is("ITEM"), { timeout_ms: 8000 });
+    await press_keys("-M", "ctrl", "-k", "Return", "-m", "ctrl");
+    await poll_until("the background tab", async () => (await tab_count()) === tabs_before + 1, { timeout_ms: 8000 });
+    expect((await steps.selected_spec()) === selected_before, "the selected tab changed");
+    // The new tab shows about:blank until its load starts.
+    const newest_spec = () => chrome(`(async () => ${W}.gBrowser.tabs[${W}.gBrowser.tabs.length - 1].linkedBrowser.currentURI.spec)()`);
+    await poll_until("the new tab on the row's link", async () => (await newest_spec()).startsWith("https://example.com"), { timeout_ms: 8000 });
+    await press_keys("j");
+    await press_keys("-M", "ctrl", "-k", "Return", "-m", "ctrl");
+    await sleep(500);
+    expect((await tab_count()) === tabs_before + 1, "an about: link opened a tab");
+    expect(await mode_is("ITEM")(), "the key ended the mode");
+    await press_keys("-k", "Escape");
+    await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.removeTab(w.gBrowser.tabs[w.gBrowser.tabs.length - 1]); })()`);
     await close_selected_tab();
   });
 

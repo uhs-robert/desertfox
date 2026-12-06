@@ -1,6 +1,7 @@
-// The browser module's DevTools tree keys: j, k, h and l in the Inspector markup, docked, in a DevTools window and in a toolbox tab.
-// Also the pane group e that docks the toolbox, the one-shot <A-o> with its root list and the shut menu bar, and gt and gT from the focused element.
-// And f in docked DevTools labels the tool tabs and the markup lines, and a label picks.
+// The browser module's DevTools tree keys: j, k, h and l in the Inspector markup, the Debugger sources, Storage and Network, docked, in a DevTools window and in a toolbox tab.
+// Also what it leaves to DevTools: Escape (the split console), the console input, and every key with the setting browser_module off.
+// And the pane group e that docks the toolbox, the one-shot <A-o> with its root list and the shut menu bar, and gt and gT from the focused element.
+// And f in docked DevTools labels the tool tabs and the markup lines, and a label picks, also in a DevTools window of its own.
 // And the command line key in a docked toolbox and in a DevTools window of its own.
 import { ALT } from "./harness.mjs";
 import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
@@ -13,6 +14,8 @@ const DT = `const { require } = ChromeUtils.importESModule("resource://devtools/
 const TOOLBOX = `${DT} const tb = gDevTools.getToolboxForTab(${W}.gBrowser.selectedTab);`;
 // The markup view moves its own selected container to the new node some time after the selection and its container exist, and the arrow keys walk from that container.
 const MARKUP_MARKS_NODE = `if (inspector.markup.getSelectedContainer()?.node !== node) return false;`;
+// A trusted mouse press on an element's middle, as a user's click, so the focus moves through every frame on the way. A focus() call from chrome left the focus nowhere (measured).
+const CLICK = `const click = (element) => { const box = element.getBoundingClientRect(); const view = element.ownerDocument.defaultView; for (const [type, buttons] of [["mousedown", 1], ["mouseup", 0]]) view.synthesizeMouseEvent(type, box.left + Math.min(box.width / 2, 40), box.top + box.height / 2, { button: 0, buttons, clickCount: 1, modifiers: 0 }, { isDOMEventSynthesized: false, isWidgetEventSynthesized: false }); };`;
 const HINT_HOST = "desertfox-devtools-hints";
 // Chrome code: every label of every DevTools hints layer under the toolbox, with the element it marks in its own document: the one in its row whose left edge (or an icon button's middle) is nearest the label's left edge, right edge or middle.
 const LABELS = `(async () => {
@@ -54,9 +57,9 @@ const LAYER_COUNT = `(async () => { ${TOOLBOX} if (!tb) return 0; let count = 0;
 const TREE_PAGE = `data:text/html,${encodeURIComponent("<!doctype html><title>tree</title><main><section><p>one</p><p>two</p></section><p>three</p></main><div style='height:4000px'></div>")}`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, on_teardown, sleep, take_shot, clear_notices, spawn_client } = context;
+  const { run_case, setup, expect, poll_until, press_keys, on_teardown, run_line, sleep, take_shot, clear_notices, spawn_client } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, module_status, home, open_tab, page_scroll, switches_one } = steps;
+  const { chrome, session_value, module_status, home, open_tab, in_selected_page, page_scroll, switches_one, focus_page } = steps;
 
   await setup("turn the module on", () => steps.turn_on_module());
   // Moving a toolbox saves its docked height (83 px after the window cases) and its previous host. Later pieces open toolboxes in that panel and miss their clicks.
@@ -144,6 +147,23 @@ export async function run_cases(context) {
     await stays(["x", "-M", "ctrl", "j", "-m", "ctrl"], markup_state, "a key with no row, and j with Ctrl");
   });
 
+  await run_case("Escape and the console input stay DevTools': Escape opens the split console, and j and k type there", async () => {
+    await home("bm_dt_console");
+    await open_tab(TREE_PAGE);
+    await show_tool("inspector");
+    await markup_on_section();
+    await focus_in_devtools();
+    await press_keys("-k", "Escape");
+    await poll_until("Escape to open the split console", () => chrome(`(async () => { ${TOOLBOX} return tb.splitConsole === true && !!tb.getPanel("webconsole")?.hud; })()`), { timeout_ms: 5000 });
+    const console_text = () => chrome(`(async () => { ${TOOLBOX} return tb.getPanel("webconsole").hud.ui.outputNode.ownerDocument.querySelector(".jsterm-input-container")?.textContent ?? null; })()`);
+    await chrome(`(async () => { ${TOOLBOX} const hud = tb.getPanel("webconsole").hud; hud.ui.outputNode.ownerDocument.defaultView.focus(); hud.ui.jsterm.focus(); })()`);
+    await press_keys("j", "k", "h", "l", "f");
+    await poll_until("jkhlf to type into the console input", async () => (await console_text())?.includes("jkhlf"), { timeout_ms: 3000 });
+    expect(JSON.stringify(await markup_state()) === JSON.stringify(["section", false]), `the console keys moved the markup tree: ${JSON.stringify(await markup_state())}`);
+    // DevTools reopens the split console in the next toolbox, where it takes the focus a moment after the load.
+    await chrome(`(async () => { ${TOOLBOX} await tb.closeSplitConsole(); })()`);
+  });
+
   await run_case("e then H, L and J dock the toolbox left, right and at the bottom, and e then another key or a typed e in the console input change nothing", async () => {
     await home("bm_dt_pane_moves");
     await open_tab(TREE_PAGE);
@@ -189,6 +209,42 @@ export async function run_cases(context) {
     await poll_until("eH to type into the console input", async () => (await console_text())?.includes("eH"), { timeout_ms: 3000 });
     expect((await host()) === "bottom", "eH in the console input moved the toolbox");
     await chrome(`(async () => { ${TOOLBOX} await tb.closeSplitConsole(); })()`);
+  });
+
+  await run_case("docked Storage: j and k move through the storage tree", async () => {
+    await home("bm_dt_storage");
+    await open_tab(TREE_PAGE);
+    await show_tool("storage");
+    const STORAGE = `${TOOLBOX} const storage = tb.getPanel("storage"); const doc = storage._panelWin.document;`;
+    await poll_until("the storage tree to list its types", () => chrome(`(async () => { ${STORAGE} return doc.querySelectorAll("#storage-tree .tree-widget-item").length > 1; })()`), { timeout_ms: 10000 });
+    await chrome(`(async () => { ${STORAGE} ${CLICK} click(doc.querySelector("#storage-tree .tree-widget-item")); })()`);
+    const storage_state = () => chrome(`(async () => { ${STORAGE} return JSON.stringify(storage.UI.tree.selectedItem ?? null); })()`);
+    await poll_until("the first storage type to be selected", async () => (await storage_state()) !== "null");
+    await focus_in_devtools();
+    const first = await storage_state();
+    await press_keys("j");
+    const focused = () => chrome(`(async () => { const el = Services.focus.focusedElement; return el ? el.localName + "." + el.className + " in " + el.ownerDocument.documentURI : "none"; })()`);
+    await poll_until("j to select the next item", async () => (await storage_state()) !== first, { timeout_ms: 3000 }).catch(async (error) => {
+      throw new Error(`${error.message} (selected ${first}, focus ${await focused()})`);
+    });
+    await moves("k", storage_state, first, "k moves back");
+  });
+
+  await run_case("docked Network: j and k move the selected request row", async () => {
+    await home("bm_dt_network");
+    await open_tab(TREE_PAGE);
+    await show_tool("netmonitor");
+    await in_selected_page(`(win) => { for (const n of [1, 2, 3]) win.fetch(${JSON.stringify(context.url_of("missing", "bm_dt_network"))} + "&n=" + n).catch(() => undefined); return true; }`);
+    const NETWORK = `${TOOLBOX} const doc = tb.getPanel("netmonitor").panelWin.document;`;
+    await poll_until("three request rows", () => chrome(`(async () => { ${NETWORK} return doc.querySelectorAll(".request-list-item").length >= 3; })()`), { timeout_ms: 10000 });
+    // The row selects on a React click. A trusted press missed the row once, so the case clicks it and focuses its list as the panel's own code would.
+    await chrome(`(async () => { ${NETWORK} doc.querySelector(".request-list-item").click(); doc.defaultView.focus(); doc.querySelector(".requests-list-row-group").focus(); })()`);
+    const selected_row = () => chrome(`(async () => { ${NETWORK} return [...doc.querySelectorAll(".request-list-item")].findIndex((row) => row.classList.contains("selected")); })()`);
+    await poll_until("the first row to be selected", async () => (await selected_row()) === 0);
+    await focus_in_devtools();
+    await moves("j", selected_row, 1, "j selects the next row");
+    await moves("j", selected_row, 2, "j selects the row after");
+    await moves("k", selected_row, 1, "k selects the row before");
   });
 
   await run_case("a DevTools window gets the same keys once it opens, j moves a context menu open there as its arrow does, and the window loses the listener when it closes", async () => {
@@ -266,6 +322,30 @@ export async function run_cases(context) {
     await switches_one("J in a toolbox tab");
   });
 
+  await run_case("with the setting browser_module off DevTools gets every key, and turned on again the module gets the table again", async () => {
+    // The command line needs DesertFox's own page, so the setting changes in the first tab before DevTools opens in a second one.
+    await home("bm_dt_consent");
+    await focus_page();
+    await run_line(":set browser_module false");
+    await poll_until("the state to go", async () => (await session_value(STATE_KEY)) === null);
+    await open_tab(TREE_PAGE);
+    await show_tool("inspector");
+    await markup_on_section();
+    await poll_until("the section to be selected and collapsed", async () => JSON.stringify(await markup_state()) === JSON.stringify(["section", false]));
+    await focus_in_devtools();
+    await stays(["j", "l"], markup_state, "the setting off");
+    await chrome(`(async () => { ${DT} const w = ${W}; await gDevTools.closeToolboxForTab(w.gBrowser.selectedTab); w.gBrowser.removeTab(w.gBrowser.selectedTab); w.gBrowser.selectedTab = w.gBrowser.tabs[0]; })()`);
+    await focus_page();
+    await steps.turn_on_module();
+    await poll_until("the extension to push the DevTools key table again", async () => ((await session_value("desertfox_browser_module_from_extension")) ?? []).some((message) => message.kind === "devtools.keys"));
+    await open_tab(TREE_PAGE);
+    await show_tool("inspector");
+    await markup_on_section();
+    await poll_until("the section to be selected and collapsed again", async () => JSON.stringify(await markup_state()) === JSON.stringify(["section", false]));
+    await focus_in_devtools();
+    await moves("l", markup_state, ["section", true], "the setting on again: l expands");
+  });
+
   // ---- Hints.
 
   const labels_now = () => chrome(LABELS);
@@ -319,6 +399,64 @@ export async function run_cases(context) {
     await expect_no_layer("Escape");
     await sleep(NO_EFFECT_MS);
     expect(!(await chrome(`(async () => { ${TOOLBOX} return tb.splitConsole; })()`)), "Escape opened the split console");
+  });
+
+  // Puts a node above the section, waits for its markup line, and checks that r alone labels it and that the label selects it.
+  async function r_labels_a_late_line(what) {
+    const late_label = async () => (await labels_now()).find(({ target }) => target.includes("late"))?.text;
+    await start_hints(what);
+    const key_line = await chrome(`(async () => { ${TOOLBOX} for (const host of tb.doc.querySelectorAll(".${HINT_HOST}")) { const node = host.openOrClosedShadowRoot.querySelector(".desertfox-hint-keys"); if (node) return node.textContent; } return null; })()`);
+    expect(/r: reload$/.test(key_line ?? ""), `${what}: the key line reads ${key_line}`);
+    await in_selected_page(`(win) => { const late = win.document.createElement("em"); late.textContent = "late"; win.document.querySelector("main").prepend(late); return true; }`);
+    await poll_until(`${what}: the late markup line`, () => chrome(`(async () => { ${TOOLBOX} return [...tb.getPanel("inspector").markup.doc.querySelectorAll(".tag-line")].some((line) => line.textContent.includes("late")); })()`), { timeout_ms: 5000 });
+    await press_keys("r", "r");
+    await poll_until(`${what}: two r to read twice`, async () => (await session_value("desertfox_chrome_hints"))?.read === 2, { timeout_ms: 4000 });
+    await poll_until(`${what}: the late line's label`, late_label, { timeout_ms: 4000 });
+    await press_keys(await late_label());
+    await poll_until(`${what}: the label to select the late node`, async () => (await markup_state())[0] === "em", { timeout_ms: 4000 });
+    await expect_no_layer(`${what}: after the pick`);
+  }
+
+  await run_case("hints in a DevTools window of its own: f labels the tool tabs, r labels a line that came, and a label opens its tool", async () => {
+    await home("bm_dt_hints_window");
+    await open_tab(TREE_PAGE);
+    await show_tool("inspector");
+    const windows_before = (await module_status()).windows;
+    await chrome(`(async () => { ${TOOLBOX} Services.desertfox_key_test_host = tb.switchHost("window").then(() => "window", (error) => String(error)); })()`);
+    on_teardown(() => chrome(`(async () => { ${TOOLBOX} delete Services.desertfox_key_test_host; if (tb?.hostType === "window") await tb.switchHost("bottom"); })()`));
+    await poll_until("the DevTools window to get the module", async () => (await module_status()).windows === windows_before + 1, { timeout_ms: 10000 });
+    await poll_until("the Inspector in the DevTools window", () => chrome(`(async () => { ${TOOLBOX} return tb.hostType === "window" && !!tb.getPanel("inspector")?.markup; })()`), { timeout_ms: 10000 });
+    await chrome(`(async () => { ${TOOLBOX} tb.win.top.focus(); })()`);
+    await markup_on_section();
+    await focus_in_devtools();
+    await r_labels_a_late_line("r in a DevTools window");
+    await markup_on_section();
+    await focus_in_devtools();
+    const labels = await start_hints("DevTools window");
+    await take_shot("/tmp/desertfox-devtools-hints-window.png");
+    await press_keys(label_of(labels, (target) => target === "toolbox-tab-netmonitor", "the Network tab"));
+    await poll_until("the Network tab's label to open Network", async () => (await tool_now()) === "netmonitor", { timeout_ms: 4000 });
+    await expect_no_layer("after the pick in the window");
+  });
+
+  await run_case("docked Debugger: j and k move through the sources tree, h and l collapse and expand", async () => {
+    await home("bm_dt_debugger");
+    // The Debugger lists no data: source under a host, so this page comes from the test server under another site name.
+    await open_tab(context.url_of("page", "bm_dt_debugger_sources").replace("127.0.0.1", "localhost"));
+    await show_tool("jsdebugger");
+    const SOURCES = `${TOOLBOX} const doc = tb.getPanel("jsdebugger").panelWin.document;`;
+    await poll_until("the sources tree to list a node", () => chrome(`(async () => { ${SOURCES} return doc.querySelectorAll(".sources-list [role=treeitem]").length > 1; })()`), { timeout_ms: 10000 });
+    await chrome(`(async () => { ${SOURCES} const first = doc.querySelector(".sources-list [role=treeitem]"); first.click(); doc.defaultView.focus(); (first.closest("[role=tree]") ?? first).focus(); })()`);
+    const sources_state = () => chrome(`(async () => { ${SOURCES} const node = doc.querySelector(".sources-list .tree-node.focused"); return node ? [node.textContent.trim(), node.getAttribute("aria-expanded")] : null; })()`);
+    await poll_until("the first source node to take the focus", async () => (await sources_state()) !== null);
+    await focus_in_devtools();
+    const [first] = await sources_state();
+    await moves("h", sources_state, [first, "false"], "h collapses the first node");
+    await moves("l", sources_state, [first, "true"], "l expands it");
+    await poll_until("the expanded node to show a child", () => chrome(`(async () => { ${SOURCES} return doc.querySelectorAll(".sources-list [role=treeitem]").length > 1; })()`));
+    await press_keys("j");
+    await poll_until("j to move to the next node", async () => (await sources_state())?.[0] !== first, { timeout_ms: 3000 });
+    await moves("k", sources_state, [first, "true"], "k moves back");
   });
 
   // ---- Tool keys.

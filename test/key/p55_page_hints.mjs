@@ -1,16 +1,85 @@
-// Which Firefox pages the module labels, checked against this Firefox (browser_module/desertfox-chrome-hints.js, the page place): the allowlist's pages run in the parent process, and about:cache and about:cache-entry run under a principal of their own.
-// Every about: page of this Firefox is also in the reviewed list of test/key/about_pages.ts.
+// Which Firefox pages the module labels, checked against this Firefox (browser_module/desertfox-chrome-hints.js, the page place): f on about:preferences labels its controls in the window's layer and a label picks, the bar says HINT meanwhile, and on about:addons every link in view gets a label at a page zoom of 1.5.
+// Also the allowlist's pages run in the parent process, about:cache and about:cache-entry run under a principal of their own, and every about: page of this Firefox is in the reviewed list of test/key/about_pages.ts.
 import { module_steps } from "./browser_module_steps.mjs";
 import { CONTENT_PAGES, LEFT_OUT, OTHER_ROUTES, PARENT_PAGES } from "./about_pages.ts";
 
 export const areas = ["hints", "keys"];
 
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
+const SESSION_KEY = "desertfox_chrome_hints";
+const SORT_PREF = "browser.ctrlTab.sortByRecentlyUsed";
+// LABELS_SEEN_MS of the module, with a margin.
+const LABELS_SEEN_MS = 400;
+
+// Chrome code: the first element of the selected tab's page that matches `selector`, through the shadow roots, as `find(el)`.
+const DEEP_FIND = `const deep_find = (root, selector) => { const hit = root.querySelector(selector); if (hit) return hit; for (const el of root.querySelectorAll("*")) { const shadow = el.openOrClosedShadowRoot; const inner = shadow && deep_find(shadow, selector); if (inner) return inner; } return null; };`;
+// Chrome code: the label on the element `pick(doc, deep_find)` gives, matched by its top left corner in the window's pixels, or null.
+const label_on = (pick) => `(async () => {
+  ${DEEP_FIND}
+  const w = ${W};
+  const b = w.gBrowser.selectedBrowser;
+  const el = (${pick})(b.contentDocument, deep_find);
+  if (!el) return null;
+  // Firefox's own answer for where the element sits in the window, so the module's zoom math is not checked against itself.
+  const quad = el.getBoxQuads({ relativeTo: w.document })[0].getBounds();
+  const x = Math.max(0, Math.round(quad.left)), y = Math.max(0, Math.round(quad.top));
+  let best = null, best_distance = Infinity;
+  for (const host of w.document.querySelectorAll(".desertfox-page-hints")) for (const node of host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint")) {
+    const box = node.getBoundingClientRect();
+    const distance = Math.abs(box.left - x) + Math.abs(box.top - y);
+    if (distance < best_distance) [best, best_distance] = [node.textContent, distance];
+  }
+  return best_distance <= 3 ? best : null;
+})()`;
+const label_count = `(async () => [...${W}.document.querySelectorAll(".desertfox-page-hints")].reduce((sum, host) => sum + host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint").length, 0))()`;
+const page_layers = `(async () => ${W}.document.querySelectorAll(".desertfox-page-hints").length)()`;
+const held_by = `(async () => Services.desertfox_browser_module.keys_held_by(${W}) ?? null)()`;
+
+// Chrome code: the clipboard's text.
+const clipboard_text = `(async () => {
+  const transferable = Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable);
+  transferable.init(null);
+  transferable.addDataFlavor("text/plain");
+  Services.clipboard.getData(transferable, Services.clipboard.kGlobalClipboard, null);
+  const data = {};
+  try { transferable.getTransferData("text/plain", data); } catch { return ""; }
+  return data.value.QueryInterface(Ci.nsISupportsString).data;
+})()`;
+// Page code: the links in the first screen of the page, in shadow roots too, in document order.
+const VISIBLE_LINKS = `(doc, deep_find) => { const all = []; const walk = (root) => { for (const el of root.querySelectorAll("a[href]")) all.push(el); for (const el of root.querySelectorAll("*")) if (el.openOrClosedShadowRoot) walk(el.openOrClosedShadowRoot); }; walk(doc); return all.filter((a) => a.checkVisibility() && a.getBoundingClientRect().width > 4 && a.getBoundingClientRect().top >= 0 && a.getBoundingClientRect().bottom <= doc.defaultView.innerHeight); }`;
+
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, sleep } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, take_shot, run_line, on_teardown, in_background } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, open_tab, close_selected_tab, home } = steps;
+  const { chrome, bar_message, session_value, open_tab, focus_page, close_selected_tab, home, in_selected_page } = steps;
+  const bar_mode = () => chrome(`(async () => { const bar = ${W}.document.getElementById("desertfox-statusbar"); return bar?.hasAttribute("data-on") ? bar.querySelector(".dfx-left")?.children[0]?.textContent ?? null : null; })()`);
+  const tab_case = (name, body) =>
+    run_case(name, async () => {
+      try {
+        await body();
+      } finally {
+        await press_keys("-k", "Escape");
+        await close_selected_tab();
+      }
+    });
+  async function start_hints(key, what) {
+    await press_keys(key);
+    await poll_until(`${what}: the labels to show`, async () => (await chrome(label_count)) > 0, { timeout_ms: 5000 });
+    // The module counts a key toward a label only from 300 ms after the labels show, so a key typed sooner spells nothing.
+    await sleep(LABELS_SEEN_MS);
+  }
+  async function expect_ended(what) {
+    await poll_until(`${what}: the layer to go`, async () => (await chrome(page_layers)) === 0, { timeout_ms: 3000 });
+    await poll_until(`${what}: the hold to go`, async () => (await chrome(held_by)) === null, { timeout_ms: 3000 });
+    await poll_until(`${what}: the extension to drop its session`, async () => (await session_value(SESSION_KEY)) === null, { timeout_ms: 3000 });
+  }
+  async function open_page(url, ready) {
+    await open_tab(url);
+    await poll_until(`${url} to load`, () => in_selected_page(ready), { timeout_ms: 10000 });
+    await focus_page();
+  }
+  const scroll_to = (selector) => in_selected_page(`(win) => { ${DEEP_FIND} const el = deep_find(win.document, ${JSON.stringify(selector)}); el?.scrollIntoView({ block: "center" }); return !!el; }`);
 
   // The chrome-hints part runs page_hints and cmdline_hints: the hello says it while the part is not in `off`.
   const chrome_hints_on = async () => {
@@ -18,8 +87,10 @@ export async function run_cases(context) {
     return hello?.v !== undefined && !(hello.off ?? []).includes("chrome-hints");
   };
 
-  await setup("turn the module on", async () => {
+  await setup("turn the module on, with the bar", async () => {
     await steps.turn_on_module();
+    on_teardown(() => run_line(":unset browser_bar"));
+    await run_line(":set browser_bar true");
     await poll_until("the state to say the extension answers page hints", async () => (await session_value("desertfox_browser_module_state"))?.page_hints === true, { timeout_ms: 5000 });
     await poll_until("the hello to say the module runs page hints", chrome_hints_on, { timeout_ms: 5000 });
   });
@@ -73,4 +144,81 @@ export async function run_cases(context) {
     console.log(`cache page principals: ${JSON.stringify(where)}`);
     for (const [url, { remote, own, labelled }] of Object.entries(where)) expect(remote === false && own === true && labelled === url.startsWith("about:cache"), `${url}: ${JSON.stringify(where[url])}`);
   });
+
+  await tab_case("on about:preferences f labels the page in the window's layer, the bar says HINT, a label picks a section and then a checkbox in it", async () => {
+    await home("ph_prefs");
+    on_teardown(() => chrome(`Services.prefs.clearUserPref("${SORT_PREF}")`));
+    const before = await chrome(`(async () => Services.prefs.getBoolPref("${SORT_PREF}"))()`);
+    await open_page("about:preferences", `(win) => win.document.readyState === "complete"`);
+    await start_hints("f", "about:preferences");
+    await poll_until("HINT in the bar", async () => (await bar_mode()) === "HINT", { timeout_ms: 3000 });
+    expect((await in_selected_page(`(win) => win.document.querySelectorAll(".desertfox-page-hints, .desertfox-chrome-hints").length`)) === 0, "a label went into the page's own DOM");
+    await take_shot("/tmp/desertfox-page-hints-preferences.png");
+    const section = await chrome(label_on(`(doc, deep_find) => { const host = doc.getElementById("category-tabs-browsing"); return host ? deep_find(host.openOrClosedShadowRoot ?? host, "button, a") ?? host : null; }`));
+    expect(section !== null, "the Tabs and browsing section got no label");
+    await press_keys(...section.split(""));
+    await expect_ended("a pick of a section");
+    const checkbox_shown = `(win) => { ${DEEP_FIND} return deep_find(win.document, "#ctrlTabRecentlyUsedOrder")?.checkVisibility() ?? false; }`;
+    await poll_until("the Tabs and browsing section to show", () => in_selected_page(checkbox_shown), { timeout_ms: 5000 });
+    expect(await scroll_to("#ctrlTabRecentlyUsedOrder"), "no Ctrl+Tab checkbox on the page");
+    await sleep(300);
+    await focus_page();
+    await start_hints("f", "the Tabs and browsing section");
+    const label = await chrome(label_on(`(doc, deep_find) => deep_find(doc, "#ctrlTabRecentlyUsedOrder")`));
+    expect(label !== null, "the Ctrl+Tab checkbox got no label");
+    await press_keys(...label.split(""));
+    await poll_until("the pick to toggle the pref", async () => (await chrome(`(async () => Services.prefs.getBoolPref("${SORT_PREF}"))()`)) !== before, { timeout_ms: 3000 });
+    await expect_ended("a pick on about:preferences");
+  });
+
+
+  // Page zoom moves every box in the page, so the labels must follow it.
+  const zoom = 1.5;
+  await tab_case(`on about:addons every link in view gets a label at zoom ${zoom}, the sidebar's too, and F and the copy take a web link`, async () => {
+    await home("ph_addons_links");
+    await open_page("about:addons", `(win) => win.document.readyState === "complete" && !!win.gViewController`);
+    await in_selected_page(`(win) => (win.gViewController.loadView("addons://discover/"), true)`);
+    await sleep(2500);
+    await chrome(`(async () => { ${W}.gBrowser.selectedBrowser.fullZoom = ${zoom}; })()`);
+    await sleep(500);
+    await focus_page();
+    const link_count = await in_selected_page(`(win) => { ${DEEP_FIND} return (${VISIBLE_LINKS})(win.document, deep_find).length; }`);
+    expect(link_count >= 4, `about:addons shows only ${link_count} links in view`);
+    await start_hints("f", `f on about:addons at zoom ${zoom}`);
+    const missing = [];
+    for (let index = 0; index < link_count; index++) {
+      const label = await chrome(label_on(`(doc, deep_find) => (${VISIBLE_LINKS})(doc, deep_find)[${index}]`));
+      if (label === null) missing.push(await in_selected_page(`(win) => { ${DEEP_FIND} return (${VISIBLE_LINKS})(win.document, deep_find)[${index}].href; }`));
+    }
+    expect(missing.length === 0, `links with no label at zoom ${zoom}: ${missing.join(" ")}`);
+    await press_keys("-k", "Escape");
+    await expect_ended("Escape in the session");
+    const web_link = `(doc, deep_find) => (${VISIBLE_LINKS})(doc, deep_find).find((a) => /^https?:/.test(a.href))`;
+    const href = await in_selected_page(`(win) => { ${DEEP_FIND} return (${web_link})(win.document, deep_find)?.href ?? null; }`);
+    expect(href !== null, "about:addons shows no web link in view");
+    await chrome(`(async () => { Services.desertfox_key_test_tabs_before = new Set(${W}.gBrowser.tabs); })()`);
+    const tabs_before = await chrome(`(async () => ${W}.gBrowser.tabs.length)()`);
+    await start_hints("F", `F on about:addons at zoom ${zoom}`);
+    const tab_label = await chrome(label_on(web_link));
+    expect(tab_label !== null, "the web link got no F label");
+    await press_keys(...tab_label.split(""));
+    await poll_until("a new tab", async () => (await chrome(`(async () => ${W}.gBrowser.tabs.length)()`)) === tabs_before + 1, { timeout_ms: 3000 });
+    const new_tab = `${W}.gBrowser.tabs.find((tab) => !Services.desertfox_key_test_tabs_before.has(tab))`;
+    await poll_until("the new tab to take the address", async () => (await chrome(`(async () => { const b = ${new_tab}?.linkedBrowser; return b?.currentURI?.spec === ${JSON.stringify(href)} || b?.userTypedValue === ${JSON.stringify(href)}; })()`)) === true, { timeout_ms: 5000 });
+    await chrome(`(async () => { ${W}.gBrowser.removeTab(${new_tab}); delete Services.desertfox_key_test_tabs_before; })()`);
+    await expect_ended("F on about:addons");
+    await focus_page();
+    await press_keys(";", "y", "l");
+    await poll_until(`;yl on about:addons at zoom ${zoom}: the labels to show`, async () => (await chrome(label_count)) > 0, { timeout_ms: 5000 });
+    await sleep(LABELS_SEEN_MS);
+    const copy_label = await chrome(label_on(web_link));
+    expect(copy_label !== null, "the web link got no copy label");
+    await press_keys(...copy_label.split(""));
+    await poll_until("the copy", async () => (await chrome(clipboard_text)) === href, { timeout_ms: 5000 });
+    await poll_until("the unnamed register", async () => (await in_background(`browser.storage.session.get("desertfox_unnamed_register").then((all) => JSON.stringify(Object.values(all)).includes(${JSON.stringify(href)}))`)) === true, { timeout_ms: 5000 });
+    // The toast is the last step of the copy. At zoom 1.5 the clipboard and the register already hold this address from zoom 1, so only the toast, in this new tab, tells that the copy is done. A tab closed sooner turns the toast into a desktop notice, whose window keeps the next case's keys.
+    await poll_until("the Copied toast", async () => ((await bar_message()) ?? "").includes("Copied 1 link"), { timeout_ms: 5000 });
+    await expect_ended(";yl on about:addons");
+  });
+
 }

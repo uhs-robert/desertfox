@@ -1,4 +1,4 @@
-// `;gg` on locked pages (browser_module/desertfox-grab.js, with the hint passes of desertfox-chrome-hints.js and desertfox-content-hints.js): the source pass, the target pass and the drop on the user's Enter.
+// `;gg` and `;Gg` on locked pages (browser_module/desertfox-grab.js, with the hint passes of desertfox-chrome-hints.js and desertfox-content-hints.js): the source pass, the target pass and the drop on the user's Enter, and the grab mode that moves the handle with j.
 // On about:preferences it reorders the search engines, and on a restricted host (a test host that network.dns.localDomains points at this piece's server) it reorders a page's own sortable list through the frame script.
 import { createServer } from "node:http";
 import { module_steps } from "./browser_module_steps.mjs";
@@ -120,6 +120,16 @@ export async function run_cases(context) {
   const engine_item = (index) => `(win) => (${ENGINE_ITEMS})(win).at(${index})`;
   const engine_handle = (index) => `(win) => { const item = (${ENGINE_ITEMS})(win).at(${index}); return item.querySelector(".handle") ?? item.openOrClosedShadowRoot?.querySelector(".handle"); }`;
 
+  // The mode the module's status bar shows, and the grab mode's owner of the window.
+  const bar_mode = () => chrome(`(async () => { const bar = ${W}.document.getElementById("desertfox-statusbar"); return bar?.hasAttribute("data-on") ? (bar.querySelector(".dfx-left")?.firstElementChild?.textContent ?? null) : null; })()`);
+  const mode_owner = () => chrome(`(async () => Services.desertfox_browser_module.mode_owner(${W}) ?? null)()`);
+  async function wait_grab_mode(what) {
+    await poll_until(`${what}: the grab mode`, async () => (await mode_owner()) === "grab" && (await bar_mode()) === "GRAB", { timeout_ms: 5000 });
+  }
+  async function wait_no_grab_mode(what) {
+    await poll_until(`${what}: the grab mode to end`, async () => (await mode_owner()) === null && (await bar_mode()) !== "GRAB", { timeout_ms: 5000 });
+  }
+
   await tab_case(";gg on about:preferences drags a search engine's handle onto the last engine, and only the user's Enter drops it there", async () => {
     await home("gr_prefs");
     await open_tab("about:preferences#search");
@@ -156,5 +166,27 @@ export async function run_cases(context) {
     await press_keys("-k", "Return");
     await poll_until("i1 to move after i3", async () => (await order()) === "i2,i3,i1", { timeout_ms: 5000 });
     await poll_until("the drop notice", async () => (await bar_message()) === "Grab dropped", { timeout_ms: 5000 });
+  });
+
+  await tab_case(";Gg on about:preferences moves a search engine's handle with j and drops it on the user's Enter", async () => {
+    await home("gr_prefs_move");
+    await open_tab("about:preferences#search");
+    await poll_until("the engine list", () => in_selected_page(`(win) => (${ENGINE_ITEMS})(win).length >= 3 && !!(${engine_handle(0)})(win)`), { timeout_ms: 10000 });
+    const before = await engine_names();
+    on_teardown(() => chrome(`(async () => { const search = ${SEARCH}; for (const [index, name] of ${JSON.stringify(before)}.entries()) await search.moveEngine(search.getEngineByName(name), index); })()`));
+    await in_selected_page(`(win) => { win.document.querySelector("#engineList").scrollIntoView({ block: "center" }); return true; }`);
+    await focus_page();
+    await start_hints([";", "G", "g"], ";Gg");
+    await pick(engine_handle(0), "the first engine's handle");
+    await wait_grab_mode(";Gg on about:preferences");
+    // The rows are about 40 px apart, so 24 px steps reach the last engine in a few moves.
+    for (let index = 0; index < 3; index++) await press_keys("-k", "bracketright");
+    const rows = before.length;
+    for (let index = 0; index < rows * 2; index++) await press_keys("j");
+    await sleep(300);
+    expect(JSON.stringify(await engine_names()) === JSON.stringify(before), "the move dropped with no Enter");
+    await press_keys("-k", "Return");
+    await poll_until("the first engine to move down", async () => (await engine_names()).indexOf(before[0]) > 0, { timeout_ms: 5000 });
+    await wait_no_grab_mode("the drop");
   });
 }

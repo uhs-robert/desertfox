@@ -1,0 +1,101 @@
+// Hints over the address bar's results (browser_module/desertfox-chrome-hints.js, started by desertfox-popup-walk.js): once Tab moved into the results, ;c labels them inside Firefox's own view and a label opens its row, with no letter typed into the field.
+import { module_steps } from "./browser_module_steps.mjs";
+
+export const areas = ["hints", "toolbar", "module"];
+
+const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
+// Three bookmarks give the results rows, with no network. Each opens a page of the test server.
+const RESULT_WORD = "abhintrow";
+
+// Chrome code: every label in the view's layer, with the view element its top left corner sits on.
+const LABELS = `(async () => {
+  const view = ${W}.gURLBar.view.panel;
+  const candidates = [...view.querySelectorAll(".urlbarView-row-inner, [role=button], button.searchbar-engine-one-off-item")].filter((el) => el.checkVisibility());
+  const describe = (el) => el.getAttribute("data-action") ? "action:" + el.getAttribute("data-action") : el.closest(".urlbarView-row")?.result?.payload?.url ?? el.className;
+  const out = [];
+  for (const host of view.querySelectorAll(".desertfox-chrome-hints")) {
+    for (const node of host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint")) {
+      const box = node.getBoundingClientRect();
+      let best, best_distance = Infinity;
+      for (const el of candidates) {
+        const r = el.getBoundingClientRect();
+        const distance = Math.abs(r.left - box.left) + Math.abs(r.top - box.top);
+        if (distance < best_distance) [best, best_distance] = [el, distance];
+      }
+      out.push({ text: node.textContent, target: best ? describe(best) : "", off: best_distance });
+    }
+  }
+  return out;
+})()`;
+const LAYERS = `(async () => ${W}.document.querySelectorAll(".desertfox-chrome-hints").length + ${W}.gURLBar.view.panel.querySelectorAll(".desertfox-chrome-hints").length)()`;
+
+export async function run_cases(context) {
+  const { run_case, setup, expect, poll_until, press_keys, sleep, url_of, take_shot, on_teardown } = context;
+  const steps = module_steps(context);
+  const { chrome, home } = steps;
+  const results = () => chrome(`(async () => { const w = ${W}; const bar = w.gURLBar; return { open: bar.view.isOpen, row: bar.view.selectedRowIndex, rows: bar.view.visibleRowCount, value: bar.value, caret: bar.inputField.selectionStart, behavior: bar.controller.userSelectionBehavior, focused: w.document.commandDispatcher.focusedElement === bar.inputField, url: w.gBrowser.selectedBrowser.currentURI.spec }; })()`);
+  const labels_now = () => chrome(LABELS);
+  const address_of = (n) => url_of("page", `ab_row_${n}`);
+
+  async function into_results() {
+    await chrome(`(async () => { const w = ${W}; w.gURLBar.focus(); w.gURLBar.value = ""; })()`);
+    await sleep(300);
+    await press_keys(RESULT_WORD);
+    await poll_until("the results to show", async () => {
+      const now = await results();
+      return now.open && now.rows >= 4 && now.value === RESULT_WORD;
+    }).catch(async (error) => {
+      throw new Error(`${error.message}: ${JSON.stringify(await results())}`);
+    });
+    await press_keys("-k", "Tab");
+    await poll_until("Tab to move into the results", async () => ["tab", "arrow"].includes((await results()).behavior)).catch(async (error) => {
+      const view = await chrome(`(async () => [...${W}.gURLBar.view.panel.querySelectorAll(".urlbarView-row")].map((row) => [row.getAttribute("type"), row.result?.providerName, [...row.querySelectorAll("[data-action]")].map((b) => b.getAttribute("data-action")).join("/"), row.checkVisibility()]))()`);
+      throw new Error(`${error.message}: ${JSON.stringify(await results())} ROWS ${JSON.stringify(view)}`);
+    });
+    return results();
+  }
+  // A case that fails with labels or a mark up would leave the window's keys held. Each case leaves the bar as it found it.
+  const results_case = (page_id, name, body) =>
+    run_case(name, async () => {
+      await home(page_id);
+      try {
+        await body();
+      } finally {
+        if ((await chrome(LAYERS)) > 0) await press_keys("-k", "Escape");
+        await chrome(`(async () => { const w = ${W}; w.gURLBar.value = ""; w.gURLBar.handleRevert?.(); w.gURLBar.view.close(); w.gBrowser.selectedBrowser.focus(); })()`);
+      }
+    });
+  async function start(keys, what) {
+    const before = await results();
+    await press_keys(...keys);
+    await poll_until(`${what}: the labels to show`, async () => (await labels_now()).length > 0, { timeout_ms: 4000 }).catch(async (error) => {
+      throw new Error(`${error.message}: ${JSON.stringify(await results())}`);
+    });
+    // A label counts a typed key only once it has shown a while.
+    await sleep(450);
+    const now = await results();
+    expect(now.value === before.value && now.caret === before.caret && now.open && now.focused, `${what} changed the field or the view: ${JSON.stringify(before)} then ${JSON.stringify(now)}`);
+    return labels_now();
+  }
+
+  await setup("turn the module on and add the bookmarks", async () => {
+    await steps.turn_on_module();
+    const urls = [1, 2, 3].map(address_of);
+    on_teardown(() => chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); for (const url of ${JSON.stringify(urls)}) { const mark = await PlacesUtils.bookmarks.fetch({ url }); if (mark) await PlacesUtils.bookmarks.remove(mark); } })()`));
+    await chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); for (const [index, url] of ${JSON.stringify(urls)}.entries()) await PlacesUtils.bookmarks.insert({ parentGuid: PlacesUtils.bookmarks.unfiledGuid, url, title: "${RESULT_WORD} " + index }); })()`);
+  });
+
+  await results_case("ab_pick", "after Tab ;c labels each row inside the view with the field untouched, and a row's label opens its page", async () => {
+    await into_results();
+    const labels = await start([";", "c"], ";c");
+    const targets = labels.map((label) => label.target);
+    for (const n of [1, 2, 3]) expect(targets.includes(address_of(n)), `no label on the bookmark ${n}: ${targets.join(", ")}`);
+    expect(labels.every((label) => label.off <= 2), `a label sits away from its row: ${JSON.stringify(labels)}`);
+    await take_shot("/tmp/desertfox-address-bar-hints.png");
+    const label = labels.find((each) => each.target === address_of(2)).text;
+    await press_keys(...label.split(""));
+    await poll_until("the label to open the bookmark's page in the tab", async () => (await results()).url === address_of(2), { timeout_ms: 5000 });
+    await poll_until("the labels to go", async () => (await chrome(LAYERS)) === 0, { timeout_ms: 3000 });
+  });
+
+}
