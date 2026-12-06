@@ -77,8 +77,7 @@ import {
   MODULE_TO_EXTENSION_KINDS,
   PAGE_HINT_ACTIONS,
   status_of_hello,
-  module_reads_terminal_style,
-  module_reads_ui_style,
+  module_reads_style,
   module_runs_visual_hints,
   module_takes_window_keys,
   moves_in_devtools,
@@ -216,19 +215,15 @@ test("the range table holds 64 rows for a module whose hello says strip_range_ro
   assert.equal(read(3, ["whichkey"]), 64);
 });
 
-test("the which-key look goes to a module whose hello says which_key_ui_style (level 5, part whichkey) and to no other", () => {
-  assert.equal(module_reads_ui_style(undefined), false);
-  assert.equal(module_reads_ui_style(hello_of({ level: 4 })), false);
-  assert.equal(module_reads_ui_style(hello_of({ level: 5 })), true);
-  assert.equal(module_reads_ui_style(hello_of({ level: 5, off: ["whichkey"] })), false);
-  assert.equal(module_reads_ui_style(hello_of({ level: 5, off: ["sidebar"] })), true);
-});
-
-test("the terminal look goes only to a module whose hello says which_key_ui_style_terminal (level 10, part whichkey)", () => {
-  assert.equal(module_reads_terminal_style(undefined), false);
-  assert.equal(module_reads_terminal_style(hello_of({ level: 9 })), false);
-  assert.equal(module_reads_terminal_style(hello_of({ level: 10 })), true);
-  assert.equal(module_reads_terminal_style(hello_of({ level: 10, off: ["whichkey"] })), false);
+test("the which-key look goes to a module whose hello says which_key_ui_style (level 5, part whichkey), and a style with a feature row also needs that feature", () => {
+  assert.equal(module_reads_style(undefined, "neovim"), false);
+  assert.equal(module_reads_style(hello_of({ level: 4 }), "neovim"), false);
+  assert.equal(module_reads_style(hello_of({ level: 5 }), "neovim"), true);
+  assert.equal(module_reads_style(hello_of({ level: 5, off: ["whichkey"] }), "neovim"), false);
+  assert.equal(module_reads_style(hello_of({ level: 5, off: ["sidebar"] }), "neovim"), true);
+  assert.equal(module_reads_style(hello_of({ level: 9 }), "terminal"), false);
+  assert.equal(module_reads_style(hello_of({ level: 10 }), "terminal"), true);
+  assert.equal(module_reads_style(hello_of({ level: 10, off: ["whichkey"] }), "terminal"), false);
 });
 
 test("a hello is checked as foreign input", () => {
