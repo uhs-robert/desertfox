@@ -27,7 +27,8 @@ test("a named shape wins for every style, modern included", () => {
   for (const name of UI_STYLE_NAMES) for (const shape of WHICH_KEY_SHAPES) assert.equal(resolve_which_key_border(shape, name), shape, `${name} ${shape}`);
 });
 
-test("stored values are foreign input: an unknown style or shape reads as square", () => {
+test("stored values are foreign input: an unknown shape follows the style like the default, and an unknown style reads as square", () => {
+  assert.equal(resolve_which_key_border("wavy", "modern"), "round");
   assert.equal(resolve_which_key_border("style", "constructor"), "square");
   assert.equal(resolve_which_key_border("style", "__proto__"), "square");
   assert.equal(resolve_which_key_border("style", undefined), "square");
