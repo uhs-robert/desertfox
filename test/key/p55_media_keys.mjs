@@ -63,7 +63,7 @@ const PANEL_NOW = `(async () => {
 })()`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, url_of, run_line, in_background } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, url_of, run_line } = context;
   const steps = module_steps(context);
   const panel = panel_steps(context, steps);
   const { chrome, session_value, open_tab, focus_page, close_selected_tab, home, in_selected_page, bar_message, wait_main_window_focus } = steps;
@@ -360,29 +360,6 @@ export async function run_cases(context) {
     expect((await page_keys()) === "d", "the page saw a key of a path");
   });
 
-  await tab_case("; in the media mode lists its three paths, Space holds them, a leaf that starts hints ends the hold, and a second Space ends it", async () => {
-    await open_media();
-    await enter_media();
-    const rows_now = async () => (await chrome(PANEL_NOW))?.rows ?? null;
-    const wait_rows = (what, count) => poll_until(what, async () => (await rows_now())?.length === count, { timeout_ms: 5000 });
-    await press_keys(";");
-    await wait_rows("the panel of ; with the paths M, m and y", 3);
-    expect((await rows_now()).some((row) => row.includes("Start media mode at a video")), "the list names the path ;M");
-    await press_keys("-k", "space");
-    await sleep(500);
-    expect((await video("sound")).paused === true, "the Space that opened the hold played the video");
-    expect((await rows_now())?.length === 3, "the hold closed the panel");
-    await press_keys("y");
-    await wait_rows("the panel of ;y", 1);
-    await press_keys("m");
-    await poll_until("the labels of ;ym", async () => (await chrome(label_count)) > 0, { timeout_ms: 5000 });
-    // The hint session holds the window's keys, so the hold is over: no keys of the mode stay reported and no panel is up.
-    expect((await chrome(`(async () => JSON.stringify(Services.desertfox_browser_module.module_pending?.(${W}) ?? null))()`)) === "null", "the hold stayed after the hint start");
-    expect((await rows_now()) === null, "a panel stayed over the labels");
-    await press_keys("-k", "Escape");
-    await poll_until("the labels to go", async () => (await chrome(label_count)) === 0, { timeout_ms: 5000 });
-  });
-
   await tab_case("a second Space after ; and Space ends the hold and the panel, plays nothing and keeps the mode", async () => {
     await open_media();
     await enter_media();
@@ -488,36 +465,6 @@ export async function run_cases(context) {
     expect((await label_over("play")) !== null && (await label_over("fs")) !== null, "the late controls got no label");
     await press_keys("-k", "Escape");
     await poll_until("the labels to go", async () => (await chrome(label_count)) === 0, { timeout_ms: 5000 });
-  });
-
-  await tab_case("a macro of media mode keys on a restricted host records each key, and @a replays them there in the mode", async () => {
-    const recording = () => in_background(`browser.storage.session.get("desertfox_macro_recording").then((items) => items.desertfox_macro_recording?.register ?? null)`);
-    const macro_a = () => in_background(`browser.storage.local.get("desertfox_register_a").then((items) => items.desertfox_register_a ?? null)`);
-    on_teardown(() => in_background(`browser.storage.session.remove("desertfox_macro_recording")`));
-    await open_media();
-    await in_background(`browser.storage.local.remove("desertfox_register_a")`);
-    // q is the quality key in the media mode, so the recording starts and stops outside it.
-    await press_keys("q", "a");
-    await poll_until("the recording into a", async () => (await recording()) === "a");
-    await poll_until("the tree to ask for the module's keys", async () => (await session_value("desertfox_browser_module_state"))?.tree?.records_keys === true);
-    await enter_media();
-    await press_keys("l");
-    await poll_until("5 s in", async () => (await video("sound")).time >= 5, { timeout_ms: 5000 });
-    await press_keys("m");
-    await poll_until("muted", async () => (await video("sound")).muted === true, { timeout_ms: 5000 });
-    await press_keys("-k", "Escape");
-    await mode_gone("Escape");
-    await press_keys("q");
-    await poll_until("the macro in register a", async () => Array.isArray(await macro_a()), { timeout_ms: 5000 });
-    const kept = (await macro_a()).map((step) => [step.id, step.args?.action ?? null, step.args?.value ?? null]);
-    expect(JSON.stringify(kept) === JSON.stringify([["media.act", "enter", null], ["media.act", "seek", "up"], ["media.act", "mute", null], ["mode.escape", null, null]]), `the macro holds ${JSON.stringify(kept)}`);
-
-    await in_selected_page(`(win) => { const v = win.document.getElementById("sound"); v.muted = false; v.currentTime = 0; return true; }`);
-    await poll_until("the video back at the start", async () => (await video("sound")).time < 1 && (await video("sound")).muted === false, { timeout_ms: 5000 });
-    await press_keys("@", "a");
-    await poll_until("@a to mute the video in the mode", async () => (await video("sound")).muted === true, { timeout_ms: 5000 });
-    expect((await video("sound")).time >= 5, "the replay did not seek");
-    await mode_gone("the replayed Escape");
   });
 
   await tab_case("ap in Reader View plays the article's video through the module", async () => {

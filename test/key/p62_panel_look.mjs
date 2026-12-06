@@ -36,29 +36,32 @@ export async function run_cases(context) {
   await set(`:set -t ui_style ${style}`);
   for (const scheme of ["dark", "light"]) {
     await set_scheme(scheme);
-    for (const border of ["square", "round", "chamfer"]) {
-      await run_case(`${style}: which-key panel and badge in ${scheme} with ${border} corners`, async () => {
-        await set(`:set -t which_key_border ${border}`);
+    // The light scheme keeps only the grab badge, whose text color is what the light set can break. The other cases read the same style rules in both schemes.
+    if (scheme === "dark") {
+      for (const border of ["square", "round", "chamfer"]) {
+        await run_case(`${style}: which-key panel and badge in ${scheme} with ${border} corners`, async () => {
+          await set(`:set -t which_key_border ${border}`);
+          await open_page("page", "pl", { new_tab: true });
+          await open_panel("pl");
+          const radius = await panel_style(".frame", "borderTopLeftRadius");
+          const clip = await panel_style(".frame", "clipPath");
+          expect(radius === (style === "modern" && border === "round" ? "14px" : border === "round" ? "6px" : "0px"), `the ${border} frame had radius ${radius}`);
+          expect((clip !== "none") === (border === "chamfer"), `the ${border} frame had clip-path ${clip}`);
+          await shot(`whichkey-${scheme}-${border}`);
+          await escape();
+        });
+      }
+      await run_case(`${style}: which-key panel in ${scheme} with the corners left to the style`, async () => {
+        await set(":set -t which_key_border style");
         await open_page("page", "pl", { new_tab: true });
         await open_panel("pl");
         const radius = await panel_style(".frame", "borderTopLeftRadius");
         const clip = await panel_style(".frame", "clipPath");
-        expect(radius === (style === "modern" && border === "round" ? "14px" : border === "round" ? "6px" : "0px"), `the ${border} frame had radius ${radius}`);
-        expect((clip !== "none") === (border === "chamfer"), `the ${border} frame had clip-path ${clip}`);
-        await shot(`whichkey-${scheme}-${border}`);
+        expect(radius === (style === "modern" ? "14px" : "0px") && clip === "none", `the style's own frame had radius ${radius} and clip-path ${clip}`);
+        await shot(`whichkey-${scheme}-default`);
         await escape();
       });
     }
-    await run_case(`${style}: which-key panel in ${scheme} with the corners left to the style`, async () => {
-      await set(":set -t which_key_border style");
-      await open_page("page", "pl", { new_tab: true });
-      await open_panel("pl");
-      const radius = await panel_style(".frame", "borderTopLeftRadius");
-      const clip = await panel_style(".frame", "clipPath");
-      expect(radius === (style === "modern" ? "14px" : "0px") && clip === "none", `the style's own frame had radius ${radius} and clip-path ${clip}`);
-      await shot(`whichkey-${scheme}-default`);
-      await escape();
-    });
     await run_case(`${style}: the grab badge keeps readable text in ${scheme}`, async () => {
       await open_page("drag", "range_enter", { new_tab: true });
       const mark = events.length;
@@ -72,29 +75,31 @@ export async function run_cases(context) {
       await shot(`grab-badge-${scheme}`);
       await escape();
     });
-    await run_case(`${style}: toast, hint labels and item box in ${scheme}`, async () => {
-      await open_page("caret", "pl_toast", { new_tab: true });
-      await send_keys("gV");
-      await send_keys("v");
-      await send_keys("e");
-      const mark = events.length;
-      await send_keys("y");
-      await wait_event(mark, (event) => event.type === "toast" && event.page_id === "pl_toast", "the copied toast");
-      await shot(`toast-${scheme}`);
-      await escape();
-      await escape();
-      await open_page("hints", "pl_hints", { new_tab: true });
-      await press_keys("f");
-      await poll_until("the hint labels", async () => (await hint_label_count()) > 0);
-      await shot(`hints-${scheme}`);
-      await escape();
-      await open_page("item_list", "pl_item", { new_tab: true });
-      await press_keys("I");
-      await press_keys("j");
-      await sleep(600);
-      await shot(`item-${scheme}`);
-      await escape();
-    });
+    if (scheme === "dark") {
+      await run_case(`${style}: toast, hint labels and item box in ${scheme}`, async () => {
+        await open_page("caret", "pl_toast", { new_tab: true });
+        await send_keys("gV");
+        await send_keys("v");
+        await send_keys("e");
+        const mark = events.length;
+        await send_keys("y");
+        await wait_event(mark, (event) => event.type === "toast" && event.page_id === "pl_toast", "the copied toast");
+        await shot(`toast-${scheme}`);
+        await escape();
+        await escape();
+        await open_page("hints", "pl_hints", { new_tab: true });
+        await press_keys("f");
+        await poll_until("the hint labels", async () => (await hint_label_count()) > 0);
+        await shot(`hints-${scheme}`);
+        await escape();
+        await open_page("item_list", "pl_item", { new_tab: true });
+        await press_keys("I");
+        await press_keys("j");
+        await sleep(600);
+        await shot(`item-${scheme}`);
+        await escape();
+      });
+    }
   }
 
   await run_case(`${style}: which-key panel under reduced motion`, async () => {
