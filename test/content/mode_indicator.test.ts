@@ -114,5 +114,6 @@ test("the badge style reads the mode tokens and the bg_core text token", async (
   const STYLE = NEOVIM_PANELS;
   for (const mode of ["normal", "insert", "ignore", "caret", "visual", "item", "media"]) assert.match(STYLE, new RegExp(`:where\\(\\.desertfox-mode\\[data-mode="${mode}"\\]\\) \\{ background: var\\(--desertfox-mode-${mode},`));
   assert.match(STYLE, /:where\(\.desertfox-mode\[data-mode="visual_line"\]\) \{ background: var\(--desertfox-mode-visual,/);
-  assert.match(STYLE, /:where\(\.desertfox-mode\[data-mode\]\) \{ color: var\(--desertfox-bg-core,/);
+  assert.match(STYLE, /:where\(\.desertfox-mode:is\(\[data-mode="normal"\][^)]*\)\) \{ color: var\(--desertfox-bg-core,/);
+  assert.doesNotMatch(STYLE, /:where\(\.desertfox-mode\[data-mode\]\) \{ color:/);
 });
