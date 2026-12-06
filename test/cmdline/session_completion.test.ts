@@ -352,3 +352,11 @@ test("Tab with into_list starts list mode only when the row it lands on is a tab
   assert.equal(session.get_selected(), 1);
   assert.equal(session.in_list_mode(), true, "the tab row does");
 });
+
+test("a pick inside a closed double quote replaces the whole quoted value and adds no second space", () => {
+  const session = make();
+  const text = 'search --container="Wo" --tab';
+  session.edit(text, 'search --container="Wo'.length);
+  tab(session);
+  assert.equal(session.get_text(), "search --container=Work --tab");
+});
