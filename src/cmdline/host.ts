@@ -231,6 +231,15 @@ if (!page.desertfox_cmdline_ready) {
     answered();
   }
 
+  // A search in this frame keeps its match clear of the line. A subframe's search scrolls inside its own frame, which cannot see where the line is.
+  const tell_line_box = (current: Open) => {
+    if (!current.search_ || current.target_) return;
+    const { top, bottom } = current.holder_.getBoundingClientRect();
+    void host.run_command_("find.line_box", "caret", { top, bottom });
+  };
+  // A window resize moves the line without a new height from the page.
+  window.addEventListener("resize", () => open && tell_line_box(open));
+
   const send = (port: MessagePort | undefined, message: HostToPage) => port?.postMessage(wrap<HostToPage>(message));
 
   function read_scroll(): Open["scroll_"] {
@@ -268,11 +277,7 @@ if (!page.desertfox_cmdline_ready) {
         setTimeout(say_placed, PLACED_LATEST_MS);
       } else if (message.kind === "resize" && Number.isFinite(message.height)) {
         current.holder_.style.height = `${Math.min(message.height, window.innerHeight)}px`;
-        // A search in this frame keeps its match clear of the line. A subframe's search scrolls inside its own frame, which cannot see where the line is.
-        if (current.search_ && !current.target_) {
-          const { top, bottom } = current.holder_.getBoundingClientRect();
-          void host.run_command_("find.line_box", "caret", { top, bottom });
-        }
+        tell_line_box(current);
       }
       else if (message.kind === "submit") void submit(current, message);
       else if (message.kind === "list_headings") {
