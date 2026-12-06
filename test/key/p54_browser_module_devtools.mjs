@@ -421,22 +421,16 @@ export async function run_cases(context) {
     await home("bm_dt_hints_window");
     await open_tab(TREE_PAGE);
     await show_tool("inspector");
-    const windows_before = (await module_status()).windows;
-    await chrome(`(async () => { ${TOOLBOX} Services.desertfox_key_test_host = tb.switchHost("window").then(() => "window", (error) => String(error)); })()`);
-    on_teardown(() => chrome(`(async () => { ${TOOLBOX} delete Services.desertfox_key_test_host; if (tb?.hostType === "window") await tb.switchHost("bottom"); })()`));
-    await poll_until("the DevTools window to get the module", async () => (await module_status()).windows === windows_before + 1, { timeout_ms: 10000 });
-    await poll_until("the Inspector in the DevTools window", () => chrome(`(async () => { ${TOOLBOX} return tb.hostType === "window" && !!tb.getPanel("inspector")?.markup; })()`), { timeout_ms: 10000 });
-    await chrome(`(async () => { ${TOOLBOX} tb.win.top.focus(); })()`);
-    await markup_on_section();
-    await focus_in_devtools();
-    await r_labels_a_late_line("r in a DevTools window");
-    await markup_on_section();
-    await focus_in_devtools();
-    const labels = await start_hints("DevTools window");
-    await take_shot("/tmp/desertfox-devtools-hints-window.png");
-    await press_keys(label_of(labels, (target) => target === "toolbox-tab-netmonitor", "the Network tab"));
-    await poll_until("the Network tab's label to open Network", async () => (await tool_now()) === "netmonitor", { timeout_ms: 4000 });
-    await expect_no_layer("after the pick in the window");
+    await in_devtools_window(async () => {
+      await r_labels_a_late_line("r in a DevTools window");
+      await markup_on_section();
+      await focus_in_devtools();
+      const labels = await start_hints("DevTools window");
+      await take_shot("/tmp/desertfox-devtools-hints-window.png");
+      await press_keys(label_of(labels, (target) => target === "toolbox-tab-netmonitor", "the Network tab"));
+      await poll_until("the Network tab's label to open Network", async () => (await tool_now()) === "netmonitor", { timeout_ms: 4000 });
+      await expect_no_layer("after the pick in the window");
+    });
   });
 
   await run_case("docked Debugger: j and k move through the sources tree, h and l collapse and expand", async () => {
@@ -457,6 +451,8 @@ export async function run_cases(context) {
     await press_keys("j");
     await poll_until("j to move to the next node", async () => (await sources_state())?.[0] !== first, { timeout_ms: 3000 });
     await moves("k", sources_state, [first, "true"], "k moves back");
+    // A docked toolbox with the focus in the sources tree stays over the next case's page and keeps the focus from it.
+    await chrome(`(async () => { ${DT} const w = ${W}; await gDevTools.closeToolboxForTab(w.gBrowser.selectedTab); w.gBrowser.selectedBrowser.focus(); })()`);
   });
 
   // ---- Tool keys.
