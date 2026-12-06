@@ -3,8 +3,10 @@ Description=Run the browser module key tests against Firefox Beta
 
 [Service]
 Type=oneshot
-# @WORKTREE@ becomes the canary worktree path when `just beta-canary-install` copies this file.
-ExecStart=/usr/bin/node @WORKTREE@/tools/beta_canary/canary.mjs run --worktree @WORKTREE@
-# The run may wait up to 2 h for the key-test lock, then takes minutes.
-TimeoutStartSec=3h
+# `just beta-canary-install` copies this file and fills in @WORKTREE@ (the canary worktree) and @PATH@ (the install shell's PATH).
+Environment="PATH=@PATH@"
+ExecStart=/usr/bin/env node "@WORKTREE@/tools/beta_canary/canary.mjs" run --worktree "@WORKTREE@"
+WorkingDirectory=@WORKTREE@
+# Up to 2 h waiting for the key-test lock, then three stages of about 15 minutes each on a busy machine.
+TimeoutStartSec=4h
 Nice=10

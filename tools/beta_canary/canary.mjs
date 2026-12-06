@@ -1,5 +1,6 @@
 // The Firefox Beta canary: runs the browser module key tests (p54 to p57) against the current Firefox Beta and reports a break.
 //   node tools/beta_canary/canary.mjs run [--dry-run] [--worktree <dir>] [--ref <git ref>] [--pieces <a,b>]
+// --dry-run skips only GitHub and the notifications. It still downloads Beta, resets the canary worktree and runs the key tests.
 // docs/beta-canary.md says how it is installed and how to read a report. The systemd units sit beside this file.
 // Everything that touches the network, git, gh, notify-send or the key test goes through the `deps` of run_canary, so test/tools/beta_canary.test.ts drives each path with stubs.
 import { spawn, spawnSync } from "node:child_process";
@@ -19,6 +20,7 @@ export const ISSUE_TITLE = "Browser module key tests fail on Firefox Beta";
 export const WHOLE_RUN = "(whole run)";
 const MODULE_PIECE_FILE = /^p5[4-7]_.*\.mjs$/;
 const LOG_KEEP_DAYS = 30;
+export const DEFAULT_LOCK_WAIT_S = 7200;
 
 export class SetupError extends Error {}
 
@@ -121,6 +123,30 @@ export async function wait_for_lock({ lock_path = KEY_TEST_LOCK, timeout_ms, pol
   }
 }
 
+// One canary run at a time: a second run would sweep the first one's unpack folder and race on the issue. The holder is a flock child that lives while its stdin stays open, so a killed canary releases the lock.
+export async function acquire_run_lock({ lock_path, timeout_ms, poll_ms = 15000, log = () => {} }) {
+  const deadline = Date.now() + timeout_ms;
+  let announced = false;
+  for (;;) {
+    const holder = spawn("flock", ["-n", "-o", lock_path, "sh", "-c", "echo held; read _"], { stdio: ["pipe", "pipe", "ignore"] });
+    const held = await new Promise((done) => {
+      holder.stdout.once("data", () => done(true));
+      holder.on("close", () => done(false));
+      holder.on("error", () => done(false));
+    });
+    if (held) {
+      return () => {
+        holder.stdin.end();
+        holder.kill();
+      };
+    }
+    if (Date.now() >= deadline) throw new SetupError(`another canary run held ${lock_path} for ${Math.round(timeout_ms / 1000)} s`);
+    if (!announced) log(`waiting for another canary run to finish (${lock_path})`);
+    announced = true;
+    await sleep(poll_ms);
+  }
+}
+
 export function prepare_worktree({ worktree, ref }) {
   if (!existsSync(join(worktree, ".git"))) throw new SetupError(`no canary worktree at ${worktree}: run \`just beta-canary-install\``);
   const git = (...args) => {
@@ -148,9 +174,13 @@ export function read_run({ exit_code, report }) {
   return { failing: [...failing].sort() };
 }
 
-// The inherited KEY_TEST_* settings of the caller never reach a canary run.
-export function key_test_env({ pieces, firefox_src, report_path }) {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("KEY_TEST_")));
+// The settings a canary run owns. Any other KEY_TEST_* variable (KEY_TEST_RENDER_NODE, KEY_TEST_SHARDS) describes the machine and passes through.
+const OWNED_KEY_TEST_SETTINGS = new Set(["KEY_TEST_PIECES", "KEY_TEST_ONLY", "KEY_TEST_ORDER", "KEY_TEST_FIREFOX", "KEY_TEST_FIREFOX_SRC", "KEY_TEST_TIMINGS_FILE", "KEY_TEST_DEADLINE_S", "KEY_TEST_LOCK_WAIT_S"]);
+
+export function key_test_env({ pieces, firefox_src, report_path, lock_wait_s = DEFAULT_LOCK_WAIT_S }) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !OWNED_KEY_TEST_SETTINGS.has(name)));
+  // Through the recipe's own wait, so the two-hour wait holds in the actual `just key-test` call. The canary never takes the key-test lock around it.
+  env.KEY_TEST_LOCK_WAIT_S = String(lock_wait_s);
   env.KEY_TEST_PIECES = pieces.join(",");
   env.KEY_TEST_TIMINGS_FILE = report_path;
   // The default 230 s deadline fits an idle machine. A scheduled run may share the machine with agent sessions, and a deadline stop would read as a break of the module.
@@ -159,13 +189,13 @@ export function key_test_env({ pieces, firefox_src, report_path }) {
   return env;
 }
 
-export function make_key_test_runner({ worktree, state_dir, stamp }) {
+export function make_key_test_runner({ worktree, state_dir, stamp, lock_wait_s }) {
   return async ({ label, pieces, firefox_src }) => {
     mkdirSync(state_dir, { recursive: true });
     const report_path = join(state_dir, `run-${stamp}-${label}.json`);
     const log_stream = createWriteStream(join(state_dir, `run-${stamp}-${label}.log`));
     rmSync(report_path, { force: true });
-    const child = spawn("just", ["key-test"], { cwd: worktree, env: key_test_env({ pieces, firefox_src, report_path }), stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("just", ["key-test"], { cwd: worktree, env: key_test_env({ pieces, firefox_src, report_path, lock_wait_s }), stdio: ["ignore", "pipe", "pipe"] });
     child.stdout.pipe(log_stream, { end: false });
     child.stderr.pipe(log_stream, { end: false });
     const exit_code = await new Promise((done) => {
@@ -198,8 +228,11 @@ export async function classify({ pieces, run_pieces, beta_src, log = () => {} })
   const rerun = await stage("beta-rerun", pieces_of(first.failing), beta_src);
   if (rerun.setup_error) return { kind: "setup_error", detail: rerun.setup_error };
   if (rerun.failing.length === 0) return { kind: "green", flaky: first.failing };
+  // A run that fails as a whole says nothing about which piece broke, so it cannot name a Beta break or a main break. It is reported like a setup error.
+  if (rerun.failing.includes(WHOLE_RUN)) return { kind: "setup_error", detail: "inconclusive: the Beta rerun failed as a whole, with no piece to name" };
   const release = await stage("release", pieces_of(rerun.failing), undefined);
   if (release.setup_error) return { kind: "setup_error", detail: release.setup_error };
+  if (release.failing.includes(WHOLE_RUN)) return { kind: "setup_error", detail: "inconclusive: the release Firefox run failed as a whole, so Beta and main cannot be told apart" };
   const main_break = rerun.failing.filter((piece) => release.failing.includes(piece));
   const beta_only = rerun.failing.filter((piece) => !release.failing.includes(piece));
   return { kind: "fail", beta_only, main_break };
@@ -294,38 +327,44 @@ export async function run_canary({ deps, state_store, log = console.log }) {
   let beta_version = "unknown";
   let outcome;
   let main_commit = "unknown";
+  let release_run_lock = () => {};
   try {
-    await deps.wait_for_lock();
-    const beta = await deps.get_beta();
-    beta_version = beta.version;
-    log(`Firefox Beta ${beta_version}`);
-    main_commit = deps.prepare_worktree();
-    log(`testing ${main_commit}`);
-    const pieces = deps.pieces();
-    if (pieces.length === 0) throw new SetupError("no module key-test pieces (p54 to p57) in the worktree");
     try {
-      outcome = await classify({ pieces, run_pieces: deps.run_pieces, beta_src: beta.firefox_dir, log });
-    } finally {
-      beta.remove();
-    }
-  } catch (error) {
-    if (!(error instanceof SetupError)) throw error;
-    outcome = { kind: "setup_error", detail: error.message };
-  }
-  log(`outcome: ${outcome.kind}`);
-  if (outcome.kind === "green" && outcome.flaky.length) log(`passed on rerun, flaky on Beta: ${outcome.flaky.join(", ")}`);
-  if (outcome.kind !== "green") deps.notify(notification_text({ outcome, beta_version }));
-  if (outcome.kind !== "setup_error") {
-    const signature = outcome.kind === "fail" ? signature_of({ beta_version, ...outcome }) : undefined;
-    try {
-      const decision = decide_issue({ open_issue: find_open_issue(deps.gh), last_signature: state_store.read(), outcome, signature });
-      log(`issue: ${decision.action}`);
-      const kept = apply_issue({ gh: deps.gh, decision, outcome, beta_version, main_commit, signature });
-      if (kept !== "keep") state_store.write(kept);
+      release_run_lock = await deps.acquire_run_lock();
+      await deps.wait_for_lock();
+      const beta = await deps.get_beta();
+      beta_version = beta.version;
+      log(`Firefox Beta ${beta_version}`);
+      try {
+        main_commit = deps.prepare_worktree();
+        log(`testing ${main_commit}`);
+        const pieces = deps.pieces();
+        if (pieces.length === 0) throw new SetupError("no module key-test pieces (p54 to p57) in the worktree");
+        outcome = await classify({ pieces, run_pieces: deps.run_pieces, beta_src: beta.firefox_dir, log });
+      } finally {
+        beta.remove();
+      }
     } catch (error) {
-      log(`issue step failed: ${error.message}`);
-      deps.notify({ urgency: "normal", title: "Firefox Beta canary could not update its issue", body: error.message });
+      if (!(error instanceof SetupError)) throw error;
+      outcome = { kind: "setup_error", detail: error.message };
     }
+    log(`outcome: ${outcome.kind}`);
+    if (outcome.kind === "green" && outcome.flaky.length) log(`passed on rerun, flaky on Beta: ${outcome.flaky.join(", ")}`);
+    if (outcome.kind !== "green") deps.notify(notification_text({ outcome, beta_version }));
+    if (outcome.kind !== "setup_error") {
+      const signature = outcome.kind === "fail" ? signature_of({ beta_version, ...outcome }) : undefined;
+      try {
+        const decision = decide_issue({ open_issue: find_open_issue(deps.gh), last_signature: state_store.read(), outcome, signature });
+        log(`issue: ${decision.action}`);
+        const kept = apply_issue({ gh: deps.gh, decision, outcome, beta_version, main_commit, signature });
+        if (kept !== "keep") state_store.write(kept);
+      } catch (error) {
+        log(`issue step failed: ${error.message}`);
+        deps.notify({ urgency: "normal", title: "Firefox Beta canary could not update its issue", body: error.message });
+      }
+    }
+  } finally {
+    release_run_lock();
   }
   return { green: 0, fail: 1, setup_error: 2 }[outcome.kind];
 }
@@ -347,10 +386,10 @@ export function file_state_store(path, dry_run) {
   };
 }
 
-function prune_logs(state_dir) {
+export function prune_logs(state_dir) {
   const cutoff = Date.now() - LOG_KEEP_DAYS * 86400000;
   for (const name of readdirSync(state_dir)) {
-    if (name.startsWith("run-") && statSync(join(state_dir, name)).mtimeMs < cutoff) rmSync(join(state_dir, name), { force: true });
+    if (name.startsWith("run-") && statSync(join(state_dir, name)).mtimeMs < cutoff) rmSync(join(state_dir, name), { recursive: true, force: true });
   }
 }
 
@@ -368,7 +407,7 @@ function parse_args(argv) {
 }
 
 async function main(argv) {
-  if (argv[0] !== "run") throw new Error("usage: canary.mjs run [--dry-run] [--worktree <dir>] [--ref <git ref>] [--pieces <a,b>]");
+  if (argv[0] !== "run") throw new Error("usage: canary.mjs run [--dry-run] [--worktree <dir>] [--ref <git ref>] [--pieces <a,b>]\n  --dry-run skips only GitHub and the notifications. It still resets the canary worktree and runs the key tests.");
   const options = parse_args(argv);
   const worktree = options.worktree ?? default_worktree();
   const cache_dir = default_cache_dir();
@@ -382,8 +421,9 @@ async function main(argv) {
     console.log(text);
     log_stream.write(`${text}\n`);
   };
-  const lock_wait_s = Number(process.env.BETA_CANARY_LOCK_WAIT_S) || 7200;
+  const lock_wait_s = Number(process.env.BETA_CANARY_LOCK_WAIT_S) || DEFAULT_LOCK_WAIT_S;
   const deps = {
+    acquire_run_lock: () => acquire_run_lock({ lock_path: join(state_dir, "canary.lock"), timeout_ms: lock_wait_s * 1000, log }),
     wait_for_lock: () => wait_for_lock({ timeout_ms: lock_wait_s * 1000, log }),
     get_beta: async () => {
       const { version, url } = await resolve_beta();
@@ -393,7 +433,7 @@ async function main(argv) {
     },
     prepare_worktree: () => prepare_worktree({ worktree, ref: options.ref }),
     pieces: () => options.pieces ?? module_piece_names(worktree),
-    run_pieces: make_key_test_runner({ worktree, state_dir, stamp }),
+    run_pieces: make_key_test_runner({ worktree, state_dir, stamp, lock_wait_s }),
     gh: make_gh({ cwd: worktree, dry_run: options.dry_run, log }),
     notify: make_notify({ dry_run: options.dry_run, log }),
   };

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -23,6 +23,8 @@ import {
   run_canary,
   signature_of,
   sweep_cache,
+  acquire_run_lock,
+  prune_logs,
   unpack_beta,
   wait_for_lock,
   // @ts-expect-error The tool is plain JavaScript without types.
@@ -182,15 +184,49 @@ test("a piece that fails twice on Beta is a Beta break when release passes it an
   ]);
 });
 
-test("a whole-run failure reruns every piece", async () => {
+test("a whole-run failure on Beta reruns every piece, and a clean rerun is green", async () => {
   const { run_pieces, calls } = scripted_runner({
     beta: { exit_code: 1, report: report_of([]) },
-    "beta-rerun": { exit_code: 1, report: report_of([]) },
-    release: { exit_code: 0, report: report_of([]) },
+    "beta-rerun": { exit_code: 0, report: report_of([]) },
   });
   const outcome = await classify({ pieces: PIECES, run_pieces, beta_src: "/beta" });
-  assert.deepEqual(outcome, { kind: "fail", beta_only: [WHOLE_RUN], main_break: [] });
-  assert.deepEqual(calls.map((call) => call.pieces), [PIECES, PIECES, PIECES]);
+  assert.deepEqual(outcome, { kind: "green", flaky: [WHOLE_RUN] });
+  assert.deepEqual(calls.map((call) => call.pieces), [PIECES, PIECES]);
+});
+
+test("a rerun that fails as a whole is inconclusive and never reaches the release check", async () => {
+  const { run_pieces, calls } = scripted_runner({
+    beta: { exit_code: 1, report: report_of(["p54_a"]) },
+    "beta-rerun": { exit_code: 1, report: report_of([]) },
+  });
+  const outcome = await classify({ pieces: PIECES, run_pieces, beta_src: "/beta" });
+  assert.equal(outcome.kind, "setup_error");
+  assert.match(outcome.detail, /inconclusive/);
+  assert.deepEqual(calls.map((call) => call.label), ["beta", "beta-rerun"]);
+});
+
+test("a release run that fails as a whole is inconclusive: no Beta break and no main break", async () => {
+  const { run_pieces } = scripted_runner({
+    beta: { exit_code: 1, report: report_of(["p54_a"]) },
+    "beta-rerun": { exit_code: 1, report: report_of(["p54_a"]) },
+    release: { exit_code: 1, report: report_of([]) },
+  });
+  const outcome = await classify({ pieces: PIECES, run_pieces, beta_src: "/beta" });
+  assert.equal(outcome.kind, "setup_error");
+  assert.match(outcome.detail, /inconclusive/);
+});
+
+test("an inconclusive run notifies and leaves the issue alone", async () => {
+  const gh = stub_gh([7]);
+  const script = {
+    beta: { exit_code: 1, report: report_of(["p54_a"]) },
+    "beta-rerun": { exit_code: 1, report: report_of(["p54_a"]) },
+    release: { exit_code: 1, report: report_of([]) },
+  };
+  const run = stub_deps(script, gh.gh);
+  assert.equal(await run_canary({ deps: run.deps, state_store: memory_store("kept"), log: () => {} }), 2);
+  assert.equal(gh.calls.length, 0);
+  assert.equal(run.notes.length, 1);
 });
 
 test("a run with no report at any stage is a setup error and later stages do not run", async () => {
@@ -239,8 +275,10 @@ function stub_gh(open_numbers: number[]) {
 function stub_deps(outcome_script: Record<string, { exit_code: number; report?: unknown }>, gh: (args: string[]) => unknown, over: Record<string, unknown> = {}) {
   const notes: { urgency: string; title: string; body: string }[] = [];
   const removed: string[] = [];
+  const events: string[] = [];
   const { run_pieces } = scripted_runner(outcome_script);
   const deps = {
+    acquire_run_lock: async () => () => { events.push("run lock released"); },
     wait_for_lock: async () => {},
     get_beta: async () => ({ version: "151.0b3", firefox_dir: "/beta", remove: () => removed.push("beta") }),
     prepare_worktree: () => "abc1234",
@@ -250,7 +288,7 @@ function stub_deps(outcome_script: Record<string, { exit_code: number; report?: 
     notify: (note: { urgency: string; title: string; body: string }) => notes.push(note),
     ...over,
   };
-  return { deps, notes, removed };
+  return { deps, notes, removed, events };
 }
 
 function memory_store(initial?: string) {
@@ -380,4 +418,82 @@ test("a canary run gets its own deadline and drops the caller's key-test setting
   assert.equal(env.KEY_TEST_ONLY, undefined);
   assert.equal(env.KEY_TEST_FIREFOX, undefined);
   assert.equal(key_test_env({ pieces: ["p54_a"], report_path: "/r.json" }).KEY_TEST_FIREFOX_SRC, undefined);
+});
+
+test("the unpacked Beta is removed after every error that follows the download", async () => {
+  const gh = stub_gh([]);
+  const store = memory_store();
+  const worktree_error = stub_deps({}, gh.gh, { prepare_worktree: () => { throw new SetupError("git fetch origin failed"); } });
+  assert.equal(await run_canary({ deps: worktree_error.deps, state_store: store, log: () => {} }), 2);
+  assert.deepEqual(worktree_error.removed, ["beta"]);
+  const no_pieces = stub_deps({}, gh.gh, { pieces: () => [] });
+  assert.equal(await run_canary({ deps: no_pieces.deps, state_store: store, log: () => {} }), 2);
+  assert.deepEqual(no_pieces.removed, ["beta"]);
+  const bug = stub_deps({}, gh.gh, { pieces: () => { throw new Error("readdir failed"); } });
+  await assert.rejects(run_canary({ deps: bug.deps, state_store: store, log: () => {} }), /readdir failed/);
+  assert.deepEqual(bug.removed, ["beta"]);
+  assert.deepEqual(bug.events, ["run lock released"]);
+});
+
+test("the run lock keeps two canary runs apart until the first ends, and times out when it never ends", async (t) => {
+  const dir = make_tmp_dir("beta-canary-runlock-", t);
+  const lock_path = join(dir, "canary.lock");
+  const release_first = await acquire_run_lock({ lock_path, timeout_ms: 1000, poll_ms: 50 });
+  let second_has_lock = false;
+  const second = acquire_run_lock({ lock_path, timeout_ms: 10000, poll_ms: 50 }).then((release: () => void) => {
+    second_has_lock = true;
+    return release;
+  });
+  await new Promise((done) => setTimeout(done, 400));
+  assert.equal(second_has_lock, false, "the second run took the lock while the first held it");
+  release_first();
+  const release_second = await second;
+  assert.equal(second_has_lock, true);
+  await assert.rejects(acquire_run_lock({ lock_path, timeout_ms: 200, poll_ms: 50 }), SetupError);
+  release_second();
+  (await acquire_run_lock({ lock_path, timeout_ms: 1000, poll_ms: 50 }))();
+});
+
+test("a canary run holds its run lock to the end, through the issue update, and frees it after a setup error", async () => {
+  const order: string[] = [];
+  const gh = (args: string[]) => {
+    order.push(`gh ${args[0]} ${args[1]}`);
+    return { status: 0, stdout: args[1] === "list" ? "[]" : "" };
+  };
+  const run = stub_deps(FAILING_SCRIPT, gh, { acquire_run_lock: async () => () => order.push("run lock released") });
+  await run_canary({ deps: run.deps, state_store: memory_store(), log: () => {} });
+  assert.equal(order.at(-1), "run lock released");
+  assert.ok(order.some((entry) => entry.startsWith("gh issue create")));
+  const failed = stub_deps({}, gh, { get_beta: async () => { throw new SetupError("offline"); } });
+  await run_canary({ deps: failed.deps, state_store: memory_store(), log: () => {} });
+  assert.deepEqual(failed.events, ["run lock released"]);
+});
+
+test("the key-test wait goes through the recipe, and the machine's own KEY_TEST_ settings pass through", (t) => {
+  process.env.KEY_TEST_RENDER_NODE = "/dev/dri/renderD129";
+  process.env.KEY_TEST_ORDER = "reverse";
+  t.after(() => {
+    delete process.env.KEY_TEST_RENDER_NODE;
+    delete process.env.KEY_TEST_ORDER;
+  });
+  const env = key_test_env({ pieces: ["p54_a"], report_path: "/r.json", lock_wait_s: 7200 });
+  assert.equal(env.KEY_TEST_RENDER_NODE, "/dev/dri/renderD129");
+  assert.equal(env.KEY_TEST_ORDER, undefined);
+  assert.equal(env.KEY_TEST_LOCK_WAIT_S, "7200");
+  const recipe = readFileSync(join(import.meta.dirname, "..", "..", "justfile"), "utf8");
+  assert.match(recipe, /exec flock -o -w "\$lock_wait_s" "\$lock_file" "\$\{run_cmd\[@\]\}"/);
+  assert.match(recipe, /lock_wait_s="\$\{KEY_TEST_LOCK_WAIT_S:-900\}"/);
+});
+
+test("prune_logs removes expired files and diagnostic folders and keeps the rest", (t) => {
+  const dir = make_tmp_dir("beta-canary-prune-", t);
+  const old = new Date(Date.now() - 40 * 86400000);
+  mkdirSync(join(dir, "run-old-diagnostics", "s1"), { recursive: true });
+  writeFileSync(join(dir, "run-old-diagnostics", "s1", "x.txt"), "x");
+  writeFileSync(join(dir, "run-old.log"), "x");
+  writeFileSync(join(dir, "run-new.log"), "x");
+  writeFileSync(join(dir, "state.json"), "{}");
+  for (const name of ["run-old-diagnostics", "run-old.log", "state.json"]) utimesSync(join(dir, name), old, old);
+  prune_logs(dir);
+  assert.deepEqual(readdirSync(dir).sort(), ["run-new.log", "state.json"]);
 });

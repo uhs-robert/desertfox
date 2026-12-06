@@ -177,14 +177,17 @@ key-test: build build-key-test
     else
         echo "key-test: no systemd user session, so this run has no memory cap." >&2
     fi
+    # The Beta canary sets KEY_TEST_LOCK_WAIT_S to wait longer than a person at a terminal does.
+    lock_wait_s="${KEY_TEST_LOCK_WAIT_S:-900}"
+    if ! [[ "$lock_wait_s" =~ ^[1-9][0-9]*$ ]]; then lock_wait_s=900; fi
     if ! flock -n -o "$lock_file" true; then
-        echo "key-test: the lock $lock_file is busy, waiting up to 900 s. Holders:" >&2
+        echo "key-test: the lock $lock_file is busy, waiting up to $lock_wait_s s. Holders:" >&2
         # An outer flock on this file around the recipe holds it for the whole wait. Never wrap the recipe in flock.
         for holder_pid in $(fuser "$lock_file" 2>/dev/null); do
             ps -o pid=,args= -p "$holder_pid" >&2 || true
         done
     fi
-    exec flock -o -w 900 "$lock_file" "${run_cmd[@]}"
+    exec flock -o -w "$lock_wait_s" "$lock_file" "${run_cmd[@]}"
 
 # Run `just test` and `just key-test` at the same time, so one command takes about as long as the key test alone (about 35 s). The unit tests start with the build and end before the shards start. Both always run to the end. The unit-test output prints only if it fails. Exit 1 if either failed. The environment (KEY_TEST_PIECES and the rest) goes to both unchanged.
 test-all: install_deps
@@ -298,8 +301,10 @@ beta-canary-install:
     if [ ! -e "$worktree/.git" ]; then git worktree add --detach "$worktree" origin/main; fi
     unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
     mkdir -p "$unit_dir"
+    # A user service starts with a short PATH, so the install shell's PATH goes into the unit: node, just, gh and notify-send resolve where they do here.
+    escape() { printf '%s' "$1" | sed 's/[&|\\]/\\&/g'; }
     for unit in desertfox-beta-canary.service desertfox-beta-canary.timer; do
-        sed "s|@WORKTREE@|$worktree|g" "tools/beta_canary/$unit" >"$unit_dir/$unit"
+        sed -e "s|@WORKTREE@|$(escape "$worktree")|g" -e "s|@PATH@|$(escape "$PATH")|g" "tools/beta_canary/$unit" >"$unit_dir/$unit"
     done
     systemctl --user daemon-reload
     systemctl --user enable --now desertfox-beta-canary.timer
