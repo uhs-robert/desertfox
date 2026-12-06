@@ -46,3 +46,16 @@ test("a failed finder load lists nothing and is not loading", () => {
   const result = completer(() => ({ ready: false, failed: true }))("anything x", 10);
   assert.deepEqual([result.loading, result.rows.length], [undefined, 0]);
 });
+
+test("the rank, engine and tab reads start while the finder chunk is still loading", () => {
+  const reads: string[] = [];
+  const live = {
+    read: (kind: string) => (reads.push(`live:${kind}`), { loading: true as const }),
+    read_all_tabs: () => (reads.push("tabs"), [{ id: 1, url: "https://example.com/", active: true }]),
+  };
+  const ranked = { read: () => (reads.push("rank"), { ready: false as const }) };
+  const complete = create_completer(create_word_lookup([FINDER], {}), [FINDER], {}, { search_engines: [], containers: [] }, "normal", live as never, [], ranked as never, [], undefined, undefined, () => ({ ready: false, failed: false }));
+  const result = complete("anything ab", 11);
+  assert.equal(result.loading, true);
+  assert.deepEqual(reads.sort(), ["live:engines", "rank", "tabs"]);
+});
