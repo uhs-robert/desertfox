@@ -194,15 +194,21 @@ test("a whole-run failure on Beta reruns every piece, and a clean rerun is green
   assert.deepEqual(calls.map((call) => call.pieces), [PIECES, PIECES]);
 });
 
-test("a rerun that fails as a whole is inconclusive and never reaches the release check", async () => {
+test("a Beta that fails to start the key tests is a Beta break when release passes, named in the notification and the issue", async () => {
   const { run_pieces, calls } = scripted_runner({
-    beta: { exit_code: 1, report: report_of(["p54_a"]) },
+    beta: { exit_code: 1, report: report_of([]) },
     "beta-rerun": { exit_code: 1, report: report_of([]) },
+    release: { exit_code: 0, report: report_of([]) },
   });
   const outcome = await classify({ pieces: PIECES, run_pieces, beta_src: "/beta" });
-  assert.equal(outcome.kind, "setup_error");
-  assert.match(outcome.detail, /inconclusive/);
-  assert.deepEqual(calls.map((call) => call.label), ["beta", "beta-rerun"]);
+  assert.deepEqual(outcome, { kind: "fail", beta_only: [WHOLE_RUN], main_break: [] });
+  assert.deepEqual(calls.map((call) => call.pieces), [PIECES, PIECES, PIECES]);
+  assert.match(notification_text({ outcome, beta_version: "151.0b3" }).body, /Beta did not start the key tests/);
+  assert.match(issue_text({ outcome, beta_version: "151.0b3", main_commit: "abc1234" }), /Beta did not start the key tests/);
+  const gh = stub_gh([]);
+  const run = stub_deps({ beta: { exit_code: 1, report: report_of([]) }, "beta-rerun": { exit_code: 1, report: report_of([]) }, release: { exit_code: 0, report: report_of([]) } }, gh.gh);
+  assert.equal(await run_canary({ deps: run.deps, state_store: memory_store(), log: () => {} }), 1);
+  assert.ok(gh.calls.some((call) => call[1] === "create"));
 });
 
 test("a release run that fails as a whole is inconclusive: no Beta break and no main break", async () => {

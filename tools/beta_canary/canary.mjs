@@ -228,10 +228,9 @@ export async function classify({ pieces, run_pieces, beta_src, log = () => {} })
   const rerun = await stage("beta-rerun", pieces_of(first.failing), beta_src);
   if (rerun.setup_error) return { kind: "setup_error", detail: rerun.setup_error };
   if (rerun.failing.length === 0) return { kind: "green", flaky: first.failing };
-  // A run that fails as a whole says nothing about which piece broke, so it cannot name a Beta break or a main break. It is reported like a setup error.
-  if (rerun.failing.includes(WHOLE_RUN)) return { kind: "setup_error", detail: "inconclusive: the Beta rerun failed as a whole, with no piece to name" };
   const release = await stage("release", pieces_of(rerun.failing), undefined);
   if (release.setup_error) return { kind: "setup_error", detail: release.setup_error };
+  // Only a whole-run failure of release Firefox is inconclusive: with no piece to name, Beta and main cannot be told apart. A whole-run failure on Beta alone is a Beta break.
   if (release.failing.includes(WHOLE_RUN)) return { kind: "setup_error", detail: "inconclusive: the release Firefox run failed as a whole, so Beta and main cannot be told apart" };
   const main_break = rerun.failing.filter((piece) => release.failing.includes(piece));
   const beta_only = rerun.failing.filter((piece) => !release.failing.includes(piece));
@@ -250,7 +249,7 @@ export function decide_issue({ open_issue, last_signature, outcome, signature })
   return signature === last_signature ? { action: "none" } : { action: "comment", number: open_issue.number };
 }
 
-const piece_list = (pieces) => pieces.map((piece) => (piece === WHOLE_RUN ? "- the run itself (the test Firefox did not start, or the run did not finish)" : `- \`${piece}\``)).join("\n");
+const piece_list = (pieces) => pieces.map((piece) => (piece === WHOLE_RUN ? "- Beta did not start the key tests" : `- \`${piece}\``)).join("\n");
 
 export function issue_text({ outcome, beta_version, main_commit }) {
   const sections = [];
@@ -265,7 +264,9 @@ export const issue_labels = (outcome) => [ISSUE_LABEL, ...(outcome.main_break?.l
 export function notification_text({ outcome, beta_version }) {
   if (outcome.kind === "setup_error") return { urgency: "normal", title: "Firefox Beta canary could not run", body: outcome.detail };
   const parts = [];
-  if (outcome.beta_only.length) parts.push(`${outcome.beta_only.length} piece${outcome.beta_only.length === 1 ? "" : "s"} break on Beta only`);
+  const named_beta_only = outcome.beta_only.filter((piece) => piece !== WHOLE_RUN);
+  if (outcome.beta_only.includes(WHOLE_RUN)) parts.push("Beta did not start the key tests");
+  if (named_beta_only.length) parts.push(`${named_beta_only.length} piece${named_beta_only.length === 1 ? "" : "s"} break on Beta only`);
   if (outcome.main_break.length) parts.push(`${outcome.main_break.length} piece${outcome.main_break.length === 1 ? "" : "s"} break on main`);
   return { urgency: "critical", title: `Firefox Beta ${beta_version} canary failed`, body: parts.join(", ") };
 }
