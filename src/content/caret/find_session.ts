@@ -42,7 +42,7 @@ type Live = {
   colors: Promise<FindColors>;
   // Set once the line is closing. Settles when the search has been kept or dropped.
   finished: Promise<void> | undefined;
-  // Where the search line sits in this frame's window, as the host last measured it. Undefined until it says, or when the line is in another frame.
+  // Where the search line sits in this frame's window, as the host last measured it. Undefined until it says, and for good when the line is in the top frame and this is a subframe.
   line_: Band | undefined;
 };
 
@@ -52,7 +52,8 @@ export type FindDeps = {
   page_text: PageText;
   start_index_: (model: TextModel) => number;
   painter: Painter;
-  scroll_to_: (model: TextModel, first_index: number, last_index: number, line: Band | undefined) => void;
+  // `unmeasured`: the search line is open but its box never came, as for a subframe whose line the top frame draws.
+  scroll_to_: (model: TextModel, first_index: number, last_index: number, line: Band | "unmeasured" | undefined) => void;
   read_colors_: () => Promise<FindColors>;
   get_register_: (name: string) => Promise<string | undefined>;
   set_register_: (name: string, text: string) => Promise<void>;
@@ -65,6 +66,8 @@ export type FindDeps = {
 };
 
 const SLICE_MS = 8;
+// Where a search line with no measured box is taken to sit: the bottom of this frame's window, as the line was before it had places.
+const UNMEASURED_LINE_PX = 56;
 const FALLBACK_COLORS: FindColors = {
   all: { dark: ["#666666", "#f5f5dc"], light: ["#e1b69d", "#4e260e"] },
   current: { dark: ["#cdc673", "#0c0e13"], light: ["#dd6f6f", "#350808"] },
@@ -83,7 +86,8 @@ export const browser_find_deps = (page_text: PageText, selections: FindDeps["sel
   page_text,
   start_index_: (model) => (model.text === "" ? 0 : first_visible_index(model)),
   painter: create_painter(),
-  scroll_to_: (model, first_index, last_index_, line_) => scroll_to_index(model, first_index, { line_, last_index_ }),
+  scroll_to_: (model, first_index, last_index_, line) =>
+    scroll_to_index(model, first_index, { line_: line === "unmeasured" ? { top: innerHeight - UNMEASURED_LINE_PX, bottom: innerHeight } : line, last_index_ }),
   read_colors_: read_find_colors,
   get_register_: async (name) => {
     const value = await browser.runtime.sendMessage({ type: "register_read", name } satisfies RegisterRead);
@@ -127,7 +131,7 @@ export function create_find(host: Host, deps: FindDeps) {
     highlighted = false;
   };
 
-  const scroll_to = (found: Found, line: Band | undefined) => {
+  const scroll_to = (found: Found, line: Band | "unmeasured" | undefined) => {
     try {
       deps.scroll_to_(found.model_, found.matches.from[found.current]!, found.matches.to[found.current]! - 1, line);
     } catch {}
@@ -193,7 +197,7 @@ export function create_find(host: Host, deps: FindDeps) {
     const found: Found = { model_: open.model_, query: text, fallback, direction: open.direction, matches, current: first.index };
     open.found = found;
     paint(found, colors);
-    scroll_to(found, open.line_);
+    scroll_to(found, open.line_ ?? "unmeasured");
     report(cut_note(open.model_, describe_match(text, matches.from.length, first.index, fallback, first.wrapped)));
   }
 

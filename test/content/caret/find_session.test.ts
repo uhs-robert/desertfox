@@ -667,10 +667,10 @@ test("the live search keeps its match clear of the line the host measured, again
   const page = fake_page();
   const find = create_find(page.host, page.deps);
   find.begin("forward");
-  // Before the host has measured the line, the match scrolls with no line.
+  // Before the host has measured the line, and for good in a subframe whose line the top frame draws, the match keeps clear of the bottom edge.
   find.update("ab", () => {});
   await page.settle();
-  assert.deepEqual(page.scrolls, [{ first: 0, line: undefined }]);
+  assert.deepEqual(page.scrolls, [{ first: 0, line: "unmeasured" }]);
   // The line grew, as the note opens: the match moves clear of the new box at once.
   const tall = { top: 400, bottom: 700 };
   find.place_line(tall);
