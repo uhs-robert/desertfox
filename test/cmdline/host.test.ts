@@ -50,6 +50,10 @@ function fake_element() {
 async function until(condition: () => boolean): Promise<void> {
   for (let waited = 0; !condition() && waited < 2000; waited += 5) await new Promise((resolve) => setTimeout(resolve, 5));
 }
+// `until` for a test that mocks setTimeout. A false condition runs out its turns, long enough for a port message that would arrive.
+async function until_turn(condition: () => boolean): Promise<void> {
+  for (let turn = 0; !condition() && turn < 200; turn++) await new Promise((resolve) => setImmediate(resolve));
+}
 // For a message that must not arrive: long enough for one that would.
 const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 
@@ -124,7 +128,7 @@ async function load_host(t: TestContext, tag: string, { ticket_fails = false, ru
         hold_keys_until_: (promise: Promise<readonly string[]>) => void promise.then((tokens) => handed_back.push(tokens)),
       },
       removeEventListener: focus_loss_window.removeEventListener,
-      addEventListener: (type: string, listener: (event: unknown) => void, capture?: boolean) => (type === "message" ? void (window_listeners[type] = listener) : focus_loss_window.addEventListener(type, listener, capture === true)),
+      addEventListener: (type: string, listener: (event: unknown) => void, capture?: boolean) => (type === "message" || type === "resize" ? void (window_listeners[type] = listener) : focus_loss_window.addEventListener(type, listener, capture === true)),
     },
   });
   // The top frame unless a test says otherwise.
@@ -399,20 +403,23 @@ test("each place sets its holder CSS from the host's own table, keeps the height
     const { holder, frame, ready, next_frame } = await load_host(t, `place_${placement}`);
     await ready();
     const page = page_end(frame);
+    // The timer that says placed anyway fires only when the test moves the clock. Port messages still arrive, so the waits count event loop turns.
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     page.send({ kind: "placement", placement });
-    await until(() => holder.style.cssText !== BOTTOM_HOLDER);
+    await until_turn(() => holder.style.cssText !== BOTTOM_HOLDER);
     assert.equal(holder.style.cssText, `all:initial;position:fixed;${place_css}height:5rem;z-index:${LAYERS.command_line};`);
     // The first frame draws the holder in its new place. The page may show only after it.
     next_frame();
-    // Well inside the timer that says it anyway.
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await until_turn(() => false);
     assert.deepEqual(page.received, []);
     next_frame();
-    await until(() => page.received.length === 1);
+    await until_turn(() => page.received.length === 1);
     assert.deepEqual(page.received, ["placed"]);
     // The timer finds it said and says nothing more.
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    t.mock.timers.tick(150);
+    await until_turn(() => false);
     assert.deepEqual(page.received, ["placed"]);
+    t.mock.timers.reset();
     page.send({ kind: "resize", height: 200 });
     await until(() => holder.style.height === "200px");
   }
@@ -469,6 +476,17 @@ test("a search line in this frame tells the search where the line is after each 
   page.send({ kind: "resize", height: 100 });
   await until(() => calls.filter((call) => call.id === "find.line_box").length === 2);
   assert.deepEqual(calls.filter((call) => call.id === "find.line_box").map((call) => call.args), [{ top: 120, bottom: 176 }, { top: 120, bottom: 220 }]);
+});
+
+test("a window resize tells a search line in this frame where the line is now, without a new height from the page", async (t) => {
+  const { holder, frame, ready, calls, window_listeners } = await load_host(t, "place_find_window_resize", { search: () => {} });
+  await ready();
+  holder.rect = { top: 544, bottom: 600 };
+  page_end(frame).send({ kind: "resize", height: 56 });
+  await until(() => calls.some((call) => call.id === "find.line_box"));
+  holder.rect = { top: 344, bottom: 400 };
+  window_listeners.resize!({});
+  assert.deepEqual(calls.filter((call) => call.id === "find.line_box").map((call) => call.args), [{ top: 544, bottom: 600 }, { top: 344, bottom: 400 }]);
 });
 
 test("a command line tells no search where it is", async (t) => {
