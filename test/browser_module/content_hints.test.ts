@@ -3500,3 +3500,24 @@ test("a late read the page cannot answer ends a woken start with no target and s
   assert.deepEqual(run.pushes("chrome_hints.end"), [{ session: 5 }]);
   assert.equal(run.child.intervals.size, 0);
 });
+
+test("a page that mounts a login form while the wake's events run gets no labels, and the wake stops", async () => {
+  const run = media_page();
+  const record = run.video.dispatchEvent as (event: unknown) => boolean;
+  Object.assign(run.video, {
+    dispatchEvent: (event: unknown) => {
+      const field = el("input", 300, 400, { type: "password" }, { type: "password" });
+      field.ownerDocument = run.chrome.page;
+      run.chrome.page_root.append(field);
+      return record(event);
+    },
+  });
+  assert.equal(run.hint_key(), true);
+  const reply = await run.collect(5, "follow");
+  assert.equal(reply?.ok, false);
+  await run.flush();
+  assert.equal(run.child.sent.at(-1)!.data.error, "login_form");
+  assert.deepEqual(run.pushes("chrome_hints.targets"), [], "targets of a page the rule refuses left the frame script");
+  assert.equal(run.child.intervals.size, 0, "the wake ran on");
+  assert.equal(run.held(), undefined);
+});

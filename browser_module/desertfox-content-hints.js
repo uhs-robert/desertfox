@@ -835,6 +835,13 @@
         } else if (GRAB_ACTIONS.includes(action) && !grab_routes()) return reply({ error: "not_here" });
         // The controls need the time of the reads to show, so the wake starts first.
         const woken = data.wake === true && start_wake(win);
+        // The wake's events run page scripts, which can mount a login form at once, so the rule is read again before any target leaves.
+        const refused_after_wake = woken ? page_refusal(doc, page) : undefined;
+        if (refused_after_wake) {
+          stop_wake();
+          release_grab_source();
+          return reply({ error: refused_after_wake });
+        }
         const { found, first } = player_first(collect_targets(win, doc, typeof action === "string" ? action : "follow", page, options.filter));
         // A woken player may mount its controls a moment later, so a woken start with no target still opens its session for the late read.
         if (found.length === 0 && !woken) {
