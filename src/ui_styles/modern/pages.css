@@ -11,6 +11,9 @@
   --modern-pill: color-mix(in srgb, var(--desertfox-primary) 16%, transparent);
 }
 
+/* The help page sets its own font token on its root, which beats the one above, so it gets the same face. An explicit font_family still comes first. */
+.desertfox-help { --desertfox-font: calc(0.9375rem * var(--desertfox-font-scale, 1))/1.5 var(--desertfox-font-family, "Geist", system-ui, sans-serif); }
+
 /* page_base.css */
 .desertfox-card { border: 1px solid var(--modern-line); border-radius: var(--desertfox-radius); background: var(--desertfox-bg-mantle); box-shadow: var(--modern-shadow); }
 .desertfox-card:hover { border-color: color-mix(in srgb, var(--desertfox-primary) 55%, transparent); }
