@@ -41,4 +41,10 @@ test("the compiled keymap carries the resolved shape, so a module of any level r
   assert.equal(shape_of({ ui_style: "modern", which_key_border: "square" }), "square");
   assert.equal(shape_of({ ui_style: "modern", which_key_border: "chamfer" }), "chamfer");
   assert.equal(shape_of({ ui_style: "terminal", which_key_border: "style" }), "square");
+  assert.equal(shape_of({ ui_style: "reticle" }), "square");
+});
+
+test("with which_key_border left at `style`, the shape follows a change of ui_style", () => {
+  const shape_of = (ui_style: string) => compile_config({ config: { ...empty_config(), settings: { ui_style, which_key_border: "style" } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => registry.get(id), enum_sources: {} }).compiled.which_key_border;
+  assert.deepEqual(["modern", "terminal", "modern", "neovim"].map(shape_of), ["round", "square", "round", "square"]);
 });
