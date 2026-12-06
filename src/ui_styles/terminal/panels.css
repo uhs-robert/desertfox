@@ -1,4 +1,4 @@
-/* The terminal look of the in-page panels, matched to the owner's quickshell terminal which-key: a flat dark panel in a 1px frame whose top line is the `accent` role and whose other sides are `fg_muted` (the tmux inactive pane color), an uppercase bold title tag filled in `accent` on the top line, small outlined key boxes, plain labels, a dashed rule over a centered muted footer, and a dotted `secondary` outline on the selected item. No shadow, radius or motion. Faces are the system monospace faces, so the style bundles no font. */
+/* The flat terminal look of the in-page panels, such as which-key: a dark panel in a 1px frame whose top line is the `accent` role and whose other sides are `fg_muted` (the tmux inactive pane color), an uppercase bold title tag filled in `accent` on the top line, small outlined key boxes, plain labels, a dashed rule over a centered muted footer, and a dotted `secondary` outline on the selected item. No shadow, radius or motion. Faces are the system monospace faces, so the style bundles no font. */
 
 /* which-key */
 :where(.desertfox-whichkey) {
