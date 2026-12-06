@@ -1,0 +1,75 @@
+/* The terminal look of the in-page panels: a tmux pane. Square corners, one-pixel lines, no shadow and no motion. The visible panel is the active pane, so its line is `primary`. Its dividers and rules are `fg_muted`, the inactive pane color. Faces are the system monospace faces, so the style bundles no font. */
+
+/* which-key */
+:where(.desertfox-whichkey) {
+  --bg: var(--desertfox-bg-core, #0c0e13);
+  --fg: var(--desertfox-fg-core, #f5f5dc);
+  --primary: var(--desertfox-primary, #7fa3c9);
+  --secondary: var(--desertfox-secondary, #f0e68c);
+  --inactive: var(--desertfox-fg-muted, #4e6578);
+  --dim: var(--desertfox-fg-dim, #717a84);
+  font: var(--desertfox-font, calc(14px * var(--desertfox-font-scale, 1)) var(--desertfox-font-family-mono, ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, "Liberation Mono", monospace));
+}
+:where(.desertfox-whichkey) .frame { background: var(--primary); padding: 1px; }
+:where(.desertfox-whichkey) .body { background: var(--bg); color: var(--fg); }
+/* The title sits on the top line like a tmux pane title, so the line breaks behind it. */
+:where(.desertfox-whichkey) .title { background: linear-gradient(transparent 11px, var(--bg) 0 12px, transparent 0); }
+:where(.desertfox-whichkey) .chip { background: var(--bg); color: var(--primary); padding: 0 2px; }
+:where(.desertfox-whichkey) .chip::before { content: "["; }
+:where(.desertfox-whichkey) .chip::after { content: "]"; }
+:where(.desertfox-whichkey) .muted { opacity: .5; }
+:where(.desertfox-whichkey) .divider { background: var(--inactive); }
+:where(.desertfox-whichkey) .current .key, :where(.desertfox-whichkey) .current .label { color: var(--desertfox-accent, #e0a458); }
+:where(.desertfox-whichkey) .key { color: var(--secondary); }
+:where(.desertfox-whichkey) .arrow { color: var(--dim); }
+:where(.desertfox-whichkey) .group .label { color: var(--primary); font-weight: bold; }
+:where(.desertfox-whichkey) .footer { border-top: 1px solid var(--inactive); color: var(--dim); }
+:where(.desertfox-whichkey) .footer span { color: var(--secondary); font-size: 0.8em; }
+
+/* toast: a pane line in the kind's color. */
+:where(.desertfox-toast) {
+  background: var(--desertfox-bg-core, #0c0e13); color: var(--desertfox-fg-core, #f5f5dc);
+  border: 1px solid var(--desertfox-error, #ffa0a0);
+  font: var(--desertfox-font, calc(14px * var(--desertfox-font-scale, 1)) var(--desertfox-font-family-mono, ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, "Liberation Mono", monospace));
+}
+:where(.desertfox-toast.warning) { border-color: var(--desertfox-warn, #f0e68c); }
+:where(.desertfox-toast.info) { border-color: var(--desertfox-info, #81c0ff); }
+:where(.desertfox-toast.success) { border-color: var(--desertfox-ok, #a3e39a); }
+
+/* mode badge: the mode name in a bracketed tag, filled with the mode color so every theme's mode colors stay readable. */
+:where(.desertfox-mode) {
+  background: var(--desertfox-bg-core, #0c0e13); color: var(--desertfox-fg-core, #f5f5dc);
+  font: var(--desertfox-font, calc(14px * var(--desertfox-font-scale, 1)) var(--desertfox-font-family-mono, ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, "Liberation Mono", monospace)); text-transform: uppercase;
+}
+:where(.desertfox-mode)::before { content: "["; }
+:where(.desertfox-mode)::after { content: "]"; }
+:where(.desertfox-mode[data-mode]) { color: var(--desertfox-bg-core, #0c0e13); }
+:where(.desertfox-mode[data-mode="normal"]) { background: var(--desertfox-mode-normal, #7fa3c9); }
+:where(.desertfox-mode[data-mode="insert"]) { background: var(--desertfox-mode-insert, #ffa0a0); }
+:where(.desertfox-mode[data-mode="ignore"]) { background: var(--desertfox-mode-ignore, #717a84); }
+:where(.desertfox-mode[data-mode="caret"]) { background: var(--desertfox-mode-caret, #f0e68c); }
+:where(.desertfox-mode[data-mode="media"]) { background: var(--desertfox-mode-media, #a3e39a); }
+:where(.desertfox-mode[data-mode="item"]) { background: var(--desertfox-mode-item, #c695ff); }
+:where(.desertfox-mode[data-mode="item_visual"]) { background: var(--desertfox-mode-item, #c695ff); }
+:where(.desertfox-mode[data-mode="visual"]) { background: var(--desertfox-mode-visual, #ffba75); }
+:where(.desertfox-mode[data-mode="visual_line"]) { background: var(--desertfox-mode-visual, #ffba75); }
+:where(.desertfox-mode[data-mode="site"]) { background: var(--desertfox-mode-visual, #ffba75); }
+
+/* hints: square labels filled in the brand color, so they read over any page. The key line and the message are pane boxes. */
+:where(.desertfox-hints) {
+  --primary: var(--desertfox-primary, #7fa3c9);
+  --label-text: var(--desertfox-bg-core, #0c0e13);
+  font: bold calc(12px * var(--desertfox-font-scale, 1))/1 var(--desertfox-font-family-mono, ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, "Liberation Mono", monospace);
+}
+:where(.desertfox-hint) { text-transform: uppercase; background: var(--primary); color: var(--label-text); border: 1px solid var(--primary); }
+:where(.desertfox-hint) b { opacity: .6; font-weight: inherit; }
+:where(.desertfox-hint-text) { background: var(--primary); color: var(--label-text); font: inherit; }
+:where(.desertfox-hint-keys), :where(.desertfox-hint-message) {
+  background: var(--desertfox-bg-core, #0c0e13); color: var(--desertfox-fg-core, #f5f5dc); border: 1px solid var(--primary);
+  font: var(--desertfox-font, calc(14px * var(--desertfox-font-scale, 1)) var(--desertfox-font-family-mono, ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, "Liberation Mono", monospace));
+}
+
+/* item box: a one-pixel line, with a one-pixel halo in the theme background so it reads on any page. The selected item takes the item color. */
+:where(.desertfox-item-box, .desertfox-item-selected) { border: 1px solid var(--desertfox-primary, #7fa3c9); }
+:where(.desertfox-item-box) { box-shadow: 0 0 0 1px var(--desertfox-bg-core, #0c0e13); }
+:where(.desertfox-item-selected) { border-color: var(--desertfox-mode-item, #c695ff); }
