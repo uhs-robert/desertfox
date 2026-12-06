@@ -43,13 +43,22 @@ export async function run_cases(context) {
         await open_panel("pl");
         const radius = await panel_style(".frame", "borderTopLeftRadius");
         const clip = await panel_style(".frame", "clipPath");
-        // Modern rounds the frame whatever the border setting says, because its look is the card.
-        expect(radius === (style === "modern" ? "14px" : border === "round" ? "6px" : "0px"), `the ${border} frame had radius ${radius}`);
+        expect(radius === (style === "modern" && border === "round" ? "14px" : border === "round" ? "6px" : "0px"), `the ${border} frame had radius ${radius}`);
         expect((clip !== "none") === (border === "chamfer"), `the ${border} frame had clip-path ${clip}`);
         await shot(`whichkey-${scheme}-${border}`);
         await escape();
       });
     }
+    await run_case(`${style}: which-key panel in ${scheme} with the corners left to the style`, async () => {
+      await set(":set -t which_key_border style");
+      await open_page("page", "pl", { new_tab: true });
+      await open_panel("pl");
+      const radius = await panel_style(".frame", "borderTopLeftRadius");
+      const clip = await panel_style(".frame", "clipPath");
+      expect(radius === (style === "modern" ? "14px" : "0px") && clip === "none", `the style's own frame had radius ${radius} and clip-path ${clip}`);
+      await shot(`whichkey-${scheme}-default`);
+      await escape();
+    });
     await run_case(`${style}: toast, hint labels and item box in ${scheme}`, async () => {
       await open_page("caret", "pl_toast", { new_tab: true });
       await send_keys("gV");

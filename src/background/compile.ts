@@ -23,6 +23,7 @@ import { parse_font_family } from "../shared/theme/font_family.ts";
 import type { Registry } from "../shared/registry/index.ts";
 import { make_entry_resolver, site_bind_resolver } from "../shared/config_build/resolve_binding.ts";
 import { compile_keymap, devtools_key_problem, keeps_empty_root } from "../shared/keys/compiler.ts";
+import { resolve_which_key_border } from "../shared/ui_style_borders.ts";
 import { COUNT_MODES } from "../shared/keys/matcher.ts";
 import { default_rows_left_on } from "./default_site_rows.ts";
 import type { DefaultSiteRow } from "./default_site_rows.ts";
@@ -142,6 +143,7 @@ export function compile_config(input: CompileInput): CompileOutput {
     } };
   }, { engine_labels: Object.fromEntries(Object.entries(input.config.search_engines).flatMap(([name, engine]) => (typeof engine?.label === "string" ? [[name, engine.label]] : []))) }, default_layer_of(default_keymap, user_keymap), row_sources);
 
+  compiled.which_key_border = resolve_which_key_border(input.config.settings.which_key_border ?? DEFAULT_SETTINGS.which_key_border, input.config.settings.ui_style ?? DEFAULT_SETTINGS.ui_style);
   const set_theme_name = input.config.settings.theme ?? DEFAULT_THEME;
   const requested_name = set_theme_name === DESKTOP_THEME ? (input.desktop_theme ?? DEFAULT_THEME) : set_theme_name;
   let light_intensity = input.config.settings.light_intensity ?? DEFAULT_LIGHT_INTENSITY;

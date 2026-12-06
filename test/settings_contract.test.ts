@@ -20,7 +20,7 @@ const EXPECTATIONS: Record<string, string> = {
   toast_error_ms: "a whole number of milliseconds, from 500 to 30000",
   grab_step_px: "3, 6, 12, 24, 48, 96 or 192",
   which_key_repeat: "true or false",
-  which_key_border: '"square", "round" or "chamfer"',
+  which_key_border: '"style", "square", "round" or "chamfer"',
   which_key_skip: "a list of key prefixes in keymap notation",
   hint_letters: "a string of 2 or more distinct letters, without /",
   hint_key_line: "true or false",
@@ -110,7 +110,7 @@ test("every setting keeps its listed values", () => {
   assert.deepEqual(rest, {
     which_key_repeat: ["true", "false"],
     grab_step_px: ["3", "6", "12", "24", "48", "96", "192"],
-    which_key_border: ["square", "round", "chamfer"],
+    which_key_border: ["style", "square", "round", "chamfer"],
     layout_fallback: ["true", "false"],
     mode_indicator: ["always", "not_normal", "off"],
     ui_style: ["reticle", "neovim", "terminal", "modern"],
@@ -172,7 +172,7 @@ const ACCEPTS: Record<string, unknown[]> = {
   toast_error_ms: [500, 6000, 30000],
   grab_step_px: [3, 6, 12, 24, 48, 96, 192],
   which_key_repeat: [true, false],
-  which_key_border: ["square", "round", "chamfer"],
+  which_key_border: ["style", "square", "round", "chamfer"],
   which_key_skip: [[], ["g", ",", "<C-w>"]],
   hint_letters: ["ab", "asdfghjkl", "12"],
   hint_key_line: [true, false],
@@ -395,7 +395,7 @@ test("the defaults stay the same", () => {
     toast_error_ms: 6000,
     grab_step_px: 3,
     which_key_repeat: true,
-    which_key_border: "square",
+    which_key_border: "style",
     which_key_skip: [],
     hint_letters: "asdfghjkl",
     hint_key_line: true,
@@ -501,6 +501,8 @@ test("the editor schema matches its output before #85, apart from the listed cha
   // `palette` became `theme`, and `desktop` joined its examples and description.
   delete properties.palette;
   properties.theme = JSON.parse(JSON.stringify((settings_schema(all_commands).properties as Record<string, unknown>).theme));
+  // `style` joined the values and became the default: the ui style picks the shape.
+  properties.which_key_border = { ...properties.which_key_border, enum: ["style", "square", "round", "chamfer"], default: "style" };
   // Removed: no setting can turn the first-install Quick Start page off.
   delete properties.open_quick_start_on_install;
   // Settings added since the fixture was taken.

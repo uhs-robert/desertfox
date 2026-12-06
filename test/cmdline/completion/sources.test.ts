@@ -113,7 +113,7 @@ test("set offers the setting names, then the values the setting lists", () => {
   const rows = (text: string) => complete_set(text, text.length).rows.map((row) => row.name);
   assert.ok(rows("set ").includes("which_key_border"));
   assert.deepEqual(rows("set which_key_b"), ["which_key_border"]);
-  assert.equal(complete_set("set which_key_border ", 21).rows.length, 3);
+  assert.equal(complete_set("set which_key_border ", 21).rows.length, 4);
   assert.deepEqual(rows("set which_key_border ro"), ["round"]);
   assert.deepEqual(rows("set newtab_date "), ["true", "false"]);
   assert.deepEqual(rows("set hint_letters "), []);
