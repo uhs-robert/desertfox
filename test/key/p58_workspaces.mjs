@@ -99,9 +99,12 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     // Two more workspaces make four, and each new one is shown and numbered last.
     await run_line(":workspace.new p58_a");
     await poll_until("p58_a to show", async () => { const now = await read_window(); return now.active === now.ids.p58_a; });
+    await answer_hidden_tabs_notice();
+    await open_page("page", "p58_numbers_a", { new_tab: true });
     await run_line(":workspace.new p58_b");
     await poll_until("p58_b to show", async () => { const now = await read_window(); return now.active === now.ids.p58_b; });
-    await settle_focus();
+    await answer_hidden_tabs_notice();
+    await open_page("page", "p58_numbers_b", { new_tab: true });
     const numbers_by_id = () => in_background(`browser.storage.local.get("desertfox_workspaces").then((stored) => Object.fromEntries(stored.desertfox_workspaces.workspaces.map((entry) => [entry.id, entry.num])))`);
     const before = await numbers_by_id();
     const shown = (await read_window()).active;
