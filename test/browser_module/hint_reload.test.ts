@@ -95,18 +95,22 @@ test("in a session that spells no keys a dropped read's draw and one that mixes 
 });
 
 test("a collect with no key of the user's never labels a control that grants, after a reload too", async () => {
+  for (const tag of ["button", "moz-button"]) await never_labels_bar_button(tag);
+});
+
+async function never_labels_bar_button(tag: string) {
   const run = started((firefox) => chrome_window(firefox, "navigator:browser", (root) => root.append(nav_bar())), { state: RELOAD_STATE });
   run.send("chrome_hints.collect", { session: 5, window_id: run.chrome.id, colors: "" });
   await settle();
   await label_all(run);
   const bar = new Node("notification-message", { box: box(0, 60, 1200, 40) });
-  bar.append(Object.assign(button("bar-allow", 300, 65, "button"), { className: "notification-button" }));
+  bar.append(Object.assign(button("bar-allow", 300, 65, tag), { className: "notification-button" }));
   bar.setAttribute("value", "popup-blocked");
   run.chrome.root.append(bar);
   run.chrome.own();
   assert.equal(await ask(run), "sent");
-  assert.deepEqual(run.read_rows(5, 1).map((row) => row[1]), [10, 80], "the bar's button got a label");
-});
+  assert.deepEqual(run.read_rows(5, 1).map((row) => row[1]), [10, 80], `the bar's ${tag} got a label`);
+}
 
 test("the Library, Page Info and a settings sub-dialog read again", async () => {
   for (const [what, make] of [["the Library", library], ["Page Info", page_info], ["a settings dialog", (firefox: Firefox) => browser_with_dialog(firefox, { url: PREFERENCES_DIALOG })]] as const) {
@@ -154,7 +158,7 @@ test("the print dialog reads again, and Print still waits for Enter", async () =
 });
 
 // Each panel with the kind of control its labels take.
-const DECLINING_PANELS = [["notification-popup", "moz-button"], ["downloadsPanel", "richlistitem"], ["permission-popup", "button"], ["trustpanel-popup", "button"], ["identity-popup", "button"], ["protections-popup", "button"], ["editBookmarkPanel", "button"], ["tab-group-editor", "moz-button"]] as const;
+const DECLINING_PANELS = [["notification-popup", "moz-button"], ["downloadsPanel", "richlistitem"], ["permission-popup", "button"], ["trustpanel-popup", "button"], ["identity-popup", "button"], ["protections-popup", "button"], ["editBookmarkPanel", "button"], ["editBookmarkPanel", "moz-button"], ["tab-group-editor", "moz-button"], ["tab-group-editor", "moz-visual-picker-item"]] as const;
 const DIALOGS = "chrome://browser/content/preferences/dialogs/";
 const DECLINING_DIALOGS = ["chrome://mozapps/content/handling/permissionDialog.xhtml", "chrome://pippki/content/clientauthask.xhtml", `${DIALOGS}permissions.xhtml`, `${DIALOGS}sitePermissions.xhtml`, `${DIALOGS}siteDataSettings.xhtml`, `${DIALOGS}siteDataRemoveSelected.xhtml`, "chrome://browser/content/sanitize_v2.xhtml"];
 

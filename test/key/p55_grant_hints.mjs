@@ -8,6 +8,7 @@ const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const SESSION_KEY = "desertfox_chrome_hints";
 // LABELS_SEEN_MS of the module, with a margin. A doorhanger pick counts only for keys typed after the labels showed this long.
 const LABELS_SEEN_MS = 400;
+const BLOCKED_URL_STATE = "Uncommon";
 const GEO_PROMPT = `${W}.document.getElementById("geolocation-notification")`;
 
 // Chrome code: each label in the browser window's layers (the window's and one inside an open panel), named by the control in `targets` whose top left corner it sits on.
@@ -171,24 +172,30 @@ export async function run_cases(context) {
 
   // ---- The downloads panel.
 
-  // Chrome code: a download of a page of the test server, saved to a scratch file and finished.
-  const add_download = (name) => `(async () => {
+  // Chrome code: a download of a page of the test server, saved to a scratch file and finished, or held back as Firefox's reputation check holds a file back.
+  const add_download = (name, { blocked }) => `(async () => {
     const { Downloads } = ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
     const dir = PathUtils.join(PathUtils.tempDir, "desertfox-grant-hints");
     await IOUtils.makeDirectory(dir, { ignoreExisting: true });
     const path = PathUtils.join(dir, "${name}.txt");
-    await IOUtils.writeUTF8(path, "a file");
+    const part = path + ".part";
+    await IOUtils.writeUTF8(${blocked} ? part : path, "a file");
     const download = await Downloads.createDownload({
       source: { url: ${JSON.stringify(url_of("page", name))} },
-      target: { path },
-      succeeded: true,
+      target: ${blocked} ? { path, partFilePath: part } : { path },
+      ...(${blocked} ? { hasBlockedData: true, errorObj: { becauseBlockedByReputationCheck: true, reputationCheckVerdict: "${BLOCKED_URL_STATE}" } } : { succeeded: true }),
       startTime: new Date(),
     });
     await download.refresh();
     await (await Downloads.getList(Downloads.ALL)).add(download);
     return true;
   })()`;
-  const ROW_TARGETS = (name) => `(() => { const w = ${W}; const row = [...w.document.querySelectorAll("#downloadsListBox > richlistitem")].find((each) => each._shell?.download?.target.path.endsWith("/${name}.txt")); return { row, row_button: row?.querySelector(".downloadButton"), history: w.document.getElementById("downloadsHistory") }; })()`;
+  const download_state = (name) => `(async () => {
+    const { Downloads } = ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
+    const download = (await (await Downloads.getList(Downloads.ALL)).getAll()).find((each) => each.target.path.endsWith("/${name}.txt"));
+    return download ? { succeeded: download.succeeded, blocked: download.hasBlockedData } : null;
+  })()`;
+  const ROW_TARGETS = (name) => `(() => { const w = ${W}; const row = [...w.document.querySelectorAll("#downloadsListBox > richlistitem")].find((each) => each._shell?.download?.target.path.endsWith("/${name}.txt")); return { row, row_button: row?.querySelector(".downloadButton"), history: w.document.getElementById("downloadsHistory"), unblock: w.document.getElementById("downloadsPanel-blockedSubview-unblockButton"), remove: w.document.getElementById("downloadsPanel-blockedSubview-deleteButton") }; })()`;
   async function open_downloads_panel() {
     await chrome(`(async () => { const w = ${W}; w.focus(); w.DownloadsPanel.showPanel(); })()`);
     await poll_until("the downloads panel to open with the focus in it", () => chrome(`(async () => { const w = ${W}; const panel = w.document.getElementById("downloadsPanel"); let at = w.document.commandDispatcher.focusedElement; return panel.state === "open" && !!at && panel.contains(at); })()`), { timeout_ms: 5000 });
@@ -221,7 +228,7 @@ export async function run_cases(context) {
       DownloadsCommon.openDownload = (download) => void Services.desertfox_key_test_opened.push(download.target.path);
       Services.desertfox_key_test_restore_open = () => { DownloadsCommon.openDownload = original; delete Services.desertfox_key_test_restore_open; };
     })()`);
-    await chrome(add_download("finished"));
+    await chrome(add_download("finished", { blocked: false }));
     await open_downloads_panel();
     await press_keys(";", "c");
     const labels = await wait_labels(ROW_TARGETS("finished"), ["row", "history"], "the downloads panel");
@@ -237,4 +244,27 @@ export async function run_cases(context) {
     await expect_ended("a row pick");
   });
 
+  await downloads_case("a held-back download: its row opens the blocked view at once, and Allow download there waits for Enter", async () => {
+    await home("gh_downloads_blocked");
+    await chrome(add_download("held", { blocked: true }));
+    await open_downloads_panel();
+    await press_keys(";", "c");
+    let labels = await wait_labels(ROW_TARGETS("held"), ["row"], "the downloads panel");
+    await press_keys(...label_for(labels, "row").split(""));
+    await poll_until("the blocked-download view to show", () => chrome(`(async () => ${W}.document.getElementById("downloadsPanel-blockedSubview").hasAttribute("visible"))()`), { timeout_ms: 5000 });
+    await expect_ended("the row pick");
+    await sleep(400);
+    // The view keeps the focus in the panel, so ;c typed there starts.
+    await press_keys(";", "c");
+    labels = await wait_labels(ROW_TARGETS("held"), ["unblock", "remove"], "the blocked-download view");
+    await take_shot("/tmp/desertfox-grant-hints-blocked.png");
+    await press_keys(...label_for(labels, "unblock").split(""));
+    await poll_until("the confirm mark to show", () => chrome(confirm_shown), { timeout_ms: 3000 });
+    await take_shot("/tmp/desertfox-grant-hints-unblock-mark.png");
+    await sleep(600);
+    expect((await chrome(download_state("held")))?.blocked === true, "the pick alone unblocked the download");
+    await press_keys("-k", "Return");
+    await poll_until("the download to be unblocked", async () => (await chrome(download_state("held")))?.blocked === false, { timeout_ms: 5000 });
+    await expect_ended("an unblock confirmed");
+  });
 }

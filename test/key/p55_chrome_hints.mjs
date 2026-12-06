@@ -41,6 +41,22 @@ export async function run_cases(context) {
   const { chrome, turn_vertical_tabs_off, session_value, focus_page, home } = steps;
   const labels_now = () => chrome(LABELS);
   const layers = () => chrome(LAYER_COUNT);
+  // The page's blocked pop-up count goes to Firefox's own handler as the content process would send it, so Firefox builds the popup-blocked bar and its Options menu itself. A real window.open from the test page is not blocked here: the debugger's script counts as allowed.
+  const in_selected_page_open_popups = () =>
+    chrome(`(async () => {
+      const w = ${W};
+      const browser = w.gBrowser.selectedBrowser;
+      const blocker = browser.popupAndRedirectBlocker;
+      blocker.getBlockedPopupCount = () => 2;
+      blocker.isRedirectBlocked = () => false;
+      // Firefox reads both before it awaits anything, and a later navigation of this browser must not bring the bar back.
+      try {
+        browser.dispatchEvent(new w.CustomEvent("DOMUpdateBlockedPopups", { bubbles: true }));
+      } finally {
+        delete blocker.getBlockedPopupCount;
+        delete blocker.isRedirectBlocked;
+      }
+    })()`);
   // A grant surface counts a typed key only once its labels have shown a while, as a user's first key comes after reading them.
   const labels_seen = () => sleep(450);
   const label_of = (labels, target) => labels.find((label) => label.target === target)?.text;
@@ -203,8 +219,143 @@ export async function run_cases(context) {
     await expect_no_layer("a panel pick");
   });
 
+  // ---- Notification bars.
+
+  const BAR_BUTTON = `const bar = [...${W}.document.querySelectorAll("notification-message")].find((one) => one.getAttribute("value") === VALUE); const button = bar?.querySelector(".notification-button");`;
+  const rect_of = (expression) => `(async () => { const r = (${expression})?.getBoundingClientRect(); return r ? { left: r.left, top: r.top } : null; })()`;
+  const remove_bars = () => chrome(`(async () => { const box = ${W}.gBrowser.getNotificationBox(); for (const bar of [...box.allNotifications]) box.removeNotification(bar, true); ${W}.document.getElementById("blockedPopupOptions")?.hidePopup(); })()`);
+  // Firefox keeps a new bar's buttons disabled for a moment.
+  const wait_bar_ready = (value) =>
+    poll_until(`the ${value} bar's button to be enabled`, () => chrome(`(async () => { const VALUE = ${JSON.stringify(value)}; ${BAR_BUTTON} return !!button && !button.disabled && button.checkVisibility() && button.getBoundingClientRect().width > 0; })()`), { timeout_ms: 8000 });
+  const label_on = (labels, spot) => labels.find((label) => Math.abs(label.left - spot.left) + Math.abs(label.top - spot.top) <= 2)?.text;
+
+  await run_case(";c labels the popup-blocked bar's Options button and its close button, and a pick of Options waits for Enter, which then opens the menu", async () => {
+    await home("ch_bar_popup");
+    on_teardown(remove_bars);
+    await in_selected_page_open_popups();
+    await poll_until("the popup-blocked bar to show", () => chrome(`(async () => { const VALUE = "popup-blocked"; ${BAR_BUTTON} return !!button; })()`), { timeout_ms: 8000 });
+    await wait_bar_ready("popup-blocked");
+    const labels = await start_hints("the popup-blocked bar");
+    const options = await chrome(rect_of(`(() => { const VALUE = "popup-blocked"; ${BAR_BUTTON} return button; })()`));
+    const close = await chrome(rect_of(`(() => { const VALUE = "popup-blocked"; ${BAR_BUTTON} return bar.openOrClosedShadowRoot.querySelector(".close"); })()`));
+    const options_label = label_on(labels, options);
+    expect(options_label !== undefined, `no label on the Options button: ${JSON.stringify({ options, labels })}`);
+    expect(label_on(labels, close) !== undefined, `no label on the bar's close button: ${JSON.stringify({ close, labels })}`);
+    const menu_open = () => chrome(`(async () => ${W}.document.getElementById("blockedPopupOptions").state === "open")()`);
+    await press_keys(...options_label.split(""));
+    await poll_until("the mark to show on Options", () => chrome(`(async () => [...${W}.document.querySelectorAll(".desertfox-chrome-hints")].some((host) => host.openOrClosedShadowRoot.querySelector(".desertfox-confirm")))()`), { timeout_ms: 4000 });
+    expect(!(await menu_open()), "the Options pick opened the menu with no Enter");
+    await sleep(700);
+    await press_keys("-k", "Return");
+    await poll_until("Enter to open the blocked popup menu", menu_open, { timeout_ms: 5000 });
+    await remove_bars();
+    await expect_no_layer("the Options pick");
+  });
+
+  await run_case("a pick of the button of another bar marks it and runs nothing until Enter", async () => {
+    await home("ch_bar_other");
+    on_teardown(remove_bars);
+    on_teardown(() => chrome(`(async () => { delete Services.desertfox_key_test_bar_ran; })()`));
+    await chrome(`(async () => {
+      const box = ${W}.gBrowser.getNotificationBox();
+      await box.appendNotification("desertfox-test-bar", { label: "A test bar", priority: box.PRIORITY_INFO_MEDIUM }, [{ label: "Do it", callback: () => { Services.desertfox_key_test_bar_ran = true; return true; } }]);
+    })()`);
+    await wait_bar_ready("desertfox-test-bar");
+    const labels = await start_hints("another bar");
+    const spot = await chrome(rect_of(`(() => { const VALUE = "desertfox-test-bar"; ${BAR_BUTTON} return button; })()`));
+    const text = label_on(labels, spot);
+    expect(text !== undefined, `no label on the bar's button: ${JSON.stringify({ spot, labels })}`);
+    await press_keys(...text.split(""));
+    await poll_until("the mark to show on the bar's button", () => chrome(`(async () => [...${W}.document.querySelectorAll(".desertfox-chrome-hints")].some((host) => host.openOrClosedShadowRoot.querySelector(".desertfox-confirm")))()`), { timeout_ms: 4000 });
+    expect(!(await chrome(`(async () => !!Services.desertfox_key_test_bar_ran)()`)), "the pick ran the bar's button");
+    await sleep(700);
+    await press_keys("-k", "Return");
+    await poll_until("Enter to run the bar's button", () => chrome(`(async () => !!Services.desertfox_key_test_bar_ran)()`), { timeout_ms: 4000 });
+    await expect_no_layer("the confirmed pick");
+  });
+
+  // ---- Panels.
+
+  const hide_panel = (id) => chrome(`(async () => { ${W}.document.getElementById(${JSON.stringify(id)})?.hidePopup(); })()`);
+  const panel_open = (id) => chrome(`(async () => ${W}.document.getElementById(${JSON.stringify(id)})?.state === "open")()`);
+  // A case that failed with a panel open must not leave it holding the focus for the next.
+  const panels_home = async (id) => {
+    for (const panel of ["unified-extensions-panel", "customizationui-widget-panel", "trustpanel-popup", "permission-popup", "editBookmarkPanel"]) await hide_panel(panel);
+    await chrome(`(async () => { ${W}.gBrowser.tabGroupMenu?.panel?.hidePopup?.(); })()`);
+    await home(id);
+  };
+  const open_panel = async (id, opener) => {
+    on_teardown(() => hide_panel(id));
+    await chrome(`(async () => { const w = ${W}; ${opener} })()`);
+    await poll_until(`the ${id} panel to open`, () => panel_open(id), { timeout_ms: 8000 });
+    // The panel's own views finish sliding in before their rows have a box.
+    await sleep(400);
+  };
+  // The label on the element that `expression` names, read from chrome.
+  const label_of_element = async (labels, expression) => label_on(labels, await chrome(rect_of(expression)));
+  const confirm_mark_shows = (what) => poll_until(`the mark to show on ${what}`, () => chrome(`(async () => [...${W}.document.querySelectorAll(".desertfox-chrome-hints")].some((host) => host.openOrClosedShadowRoot.querySelector(".desertfox-confirm")))()`), { timeout_ms: 4000 });
+  // The ;c the user types with the focus inside an open panel: no page focus first, which would close it.
+  async function hints_in_panel(what) {
+    on_teardown(async () => {
+      if ((await layers()) > 0) await press_keys("-k", "Escape");
+    });
+    await press_keys(";", "c");
+    await poll_until(`${what}: the labels to show`, async () => (await labels_now()).length > 0, { timeout_ms: 4000 });
+    await labels_seen();
+    return labels_now();
+  }
+
+  await run_case("with the bookmark panel open, ;c labels it, and its Remove bookmark button waits for Enter", async () => {
+    await panels_home("ch_bookmark_panel");
+    const url = await chrome(`(async () => ${W}.gBrowser.currentURI.spec)()`);
+    on_teardown(() => chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); const found = await PlacesUtils.bookmarks.fetch({ url: ${JSON.stringify(url)} }); if (found) await PlacesUtils.bookmarks.remove(found); })()`));
+    const bookmarked = () => chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); return !!(await PlacesUtils.bookmarks.fetch({ url: ${JSON.stringify(url)} })); })()`);
+    // A page that is already bookmarked gets the edit panel with no auto close, which Firefox gives only a new bookmark.
+    await chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); await PlacesUtils.bookmarks.insert({ parentGuid: PlacesUtils.bookmarks.unfiledGuid, url: ${JSON.stringify(url)}, title: "panel mark" }); })()`);
+    await poll_until("the bookmark to be made", bookmarked, { timeout_ms: 5000 });
+    await open_panel("editBookmarkPanel", `await w.PlacesCommandHook.bookmarkPage();`);
+    await chrome(`(async () => { ${W}.document.getElementById("editBookmarkPanelDoneButton").focus(); })()`);
+    const labels = await hints_in_panel("the bookmark panel");
+    expect(labels.every((label) => label.panel), `a label is outside the panel: ${JSON.stringify(labels.slice(0, 4))}`);
+    const text = await label_of_element(labels, `${W}.document.getElementById("editBookmarkPanelRemoveButton")`);
+    expect(text !== undefined, `no label on Remove bookmark: ${JSON.stringify(labels)}`);
+    await press_keys(...text.split(""));
+    await confirm_mark_shows("Remove bookmark");
+    expect(await bookmarked(), "the pick removed the bookmark with no Enter");
+    await sleep(700);
+    await press_keys("-k", "Return");
+    await poll_until("Enter to remove the bookmark", async () => !(await bookmarked()), { timeout_ms: 5000 });
+  });
+
+  await run_case("with the tab group editor open, ;c labels it, a swatch picks at once and Delete group waits for Enter", async () => {
+    await panels_home("ch_group_editor");
+    await make_group();
+    on_teardown(() => chrome(`(async () => { ${W}.gBrowser.tabGroupMenu?.panel?.hidePopup?.(); })()`));
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.tabGroupMenu.openEditModal(w.gBrowser.tabGroups[0]); })()`);
+    const editor = `${W}.document.querySelector("#tab-group-editor > panel.tab-group-editor-panel")`;
+    await poll_until("the tab group editor to open", () => chrome(`(async () => ${editor}?.state === "open")()`), { timeout_ms: 8000 });
+    await sleep(400);
+    await chrome(`(async () => { ${W}.document.getElementById("tabGroupEditor_addNewTabInGroup").focus(); })()`);
+    const labels = await hints_in_panel("the tab group editor");
+    expect(labels.every((label) => label.panel), `a label is outside the panel: ${JSON.stringify(labels.slice(0, 4))}`);
+    const SWATCH = `(${W}.document.querySelector("moz-visual-picker-item#tab-group-editor-swatch-red") ?? [...${W}.document.querySelectorAll("#tab-group-editor label.tab-group-editor-swatch")].find((label) => label.htmlFor === "tab-group-editor-swatch-red"))`;
+    const swatch = await label_of_element(labels, SWATCH);
+    const delete_row = await label_of_element(labels, `${W}.document.getElementById("tabGroupEditor_deleteGroup")`);
+    expect(swatch !== undefined && delete_row !== undefined, `no label on the red swatch or Delete group: ${JSON.stringify(labels)}`);
+    await press_keys(...delete_row.split(""));
+    await confirm_mark_shows("Delete group");
+    expect(await chrome(`(async () => ${W}.gBrowser.tabGroups.length === 1)()`), "the pick deleted the group with no Enter");
+    await press_keys("x");
+    await expect_no_layer("the cancelled Delete group wait");
+    await chrome(`(async () => { ${W}.document.getElementById("tabGroupEditor_addNewTabInGroup").focus(); })()`);
+    const again = await hints_in_panel("the tab group editor, second start");
+    const red = await label_of_element(again, SWATCH);
+    await press_keys(...red.split(""));
+    await poll_until("the swatch pick to color the group red", () => chrome(`(async () => ${W}.gBrowser.tabGroups[0]?.color === "red")()`), { timeout_ms: 5000 });
+  });
+
   await run_case("labels sit on their targets at twice the pixel density", async () => {
-    await home("ch_hidpi");
+    await panels_home("ch_hidpi");
     on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("layout.css.devPixelsPerPx"))()`));
     await chrome(`(async () => Services.prefs.setCharPref("layout.css.devPixelsPerPx", "2"))()`);
     await sleep(800);
@@ -215,7 +366,7 @@ export async function run_cases(context) {
   });
 
   await run_case("the round trip of one typed key, from the keydown in chrome to the narrowed labels", async () => {
-    await home("ch_latency");
+    await panels_home("ch_latency");
     // More targets than letters, so labels of two letters exist and one letter narrows.
     await chrome(`(async () => { const w = ${W}; for (let i = 0; i < 10; i++) w.gBrowser.addTrustedTab("about:blank", { inBackground: true }); })()`);
     on_teardown(() => chrome(`(async () => { const w = ${W}; for (const tab of [...w.gBrowser.tabs]) if (tab.linkedBrowser.currentURI.spec === "about:blank" && !tab.selected) w.gBrowser.removeTab(tab); })()`));
