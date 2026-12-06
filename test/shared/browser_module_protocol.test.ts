@@ -77,6 +77,7 @@ import {
   MODULE_TO_EXTENSION_KINDS,
   PAGE_HINT_ACTIONS,
   status_of_hello,
+  module_reads_terminal_style,
   module_reads_ui_style,
   module_runs_visual_hints,
   module_takes_window_keys,
@@ -221,6 +222,13 @@ test("the which-key look goes to a module whose hello says which_key_ui_style (l
   assert.equal(module_reads_ui_style(hello_of({ level: 5 })), true);
   assert.equal(module_reads_ui_style(hello_of({ level: 5, off: ["whichkey"] })), false);
   assert.equal(module_reads_ui_style(hello_of({ level: 5, off: ["sidebar"] })), true);
+});
+
+test("the terminal look goes only to a module whose hello says which_key_ui_style_terminal (level 10, part whichkey)", () => {
+  assert.equal(module_reads_terminal_style(undefined), false);
+  assert.equal(module_reads_terminal_style(hello_of({ level: 9 })), false);
+  assert.equal(module_reads_terminal_style(hello_of({ level: 10 })), true);
+  assert.equal(module_reads_terminal_style(hello_of({ level: 10, off: ["whichkey"] })), false);
 });
 
 test("a hello is checked as foreign input", () => {
@@ -950,7 +958,7 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   const hello = checked_hello({ level: 1 });
   assert.equal(hello.off, undefined);
   const said = every_feature.filter((feature) => has_hello_feature(hello, feature));
-  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache"));
+  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "which_key_ui_style_terminal"));
   assert.equal(has_hello_feature(checked_hello({ level: 2 }), "strip_range_rows"), false, "level 3 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 4 }), "which_key_ui_style"), false, "level 5 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 5 }), "strip_drop"), false, "level 6 is its minimum");
