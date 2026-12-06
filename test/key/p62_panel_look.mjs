@@ -31,7 +31,7 @@ export async function run_cases(context) {
   await open_page("page", "pl", { new_tab: true });
   await set(":set -t theme catppuccin");
 
-  for (const style of ["reticle", "neovim", "terminal"]) {
+  for (const style of ["reticle", "neovim", "terminal", "modern"]) {
   current_style = style;
   await set(`:set -t ui_style ${style}`);
   for (const scheme of ["dark", "light"]) {
@@ -43,7 +43,8 @@ export async function run_cases(context) {
         await open_panel("pl");
         const radius = await panel_style(".frame", "borderTopLeftRadius");
         const clip = await panel_style(".frame", "clipPath");
-        expect(radius === (border === "round" ? "6px" : "0px"), `the ${border} frame had radius ${radius}`);
+        // Modern rounds the frame whatever the border setting says, because its look is the card.
+        expect(radius === (style === "modern" ? "14px" : border === "round" ? "6px" : "0px"), `the ${border} frame had radius ${radius}`);
         expect((clip !== "none") === (border === "chamfer"), `the ${border} frame had clip-path ${clip}`);
         await shot(`whichkey-${scheme}-${border}`);
         await escape();
@@ -87,7 +88,7 @@ export async function run_cases(context) {
     await open_page("page", "pl_motion", { new_tab: true });
     await open_panel("pl_motion");
     const normal = await panel_style(".desertfox-whichkey", "animationName");
-    expect(normal === (style === "reticle" ? "desertfox-fade-in" : "none"), `the ${style} panel animation was ${normal} with motion allowed`);
+    expect(normal === (style === "reticle" ? "desertfox-fade-in" : style === "modern" ? "desertfox-modern-rise" : "none"), `the ${style} panel animation was ${normal} with motion allowed`);
     await escape();
   });
   }

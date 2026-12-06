@@ -143,7 +143,7 @@
     const MAX_WORKSPACE_SLOT = 32;
     const WHICH_KEY_BORDERS = ["square", "round", "chamfer"];
     const THEME_ROLES = ["bg_core", "fg_core", "primary", "secondary"];
-    const UI_STYLE_NAMES = ["reticle", "neovim", "terminal"];
+    const UI_STYLE_NAMES = ["reticle", "neovim", "terminal", "modern"];
     const FALLBACK_UI_STYLE = "reticle";
     const EXTENSION_BASE_URL = /^moz-extension:\/\/[0-9a-f-]+\/$/;
     const MAX_LOOK_BYTES = 65536;
