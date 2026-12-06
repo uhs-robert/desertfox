@@ -59,21 +59,19 @@ export async function run_cases(context) {
       await shot(`whichkey-${scheme}-default`);
       await escape();
     });
-    if (style === "modern") {
-      await run_case(`modern: the grab badge keeps readable text in ${scheme}`, async () => {
-        await open_page("drag", "range_enter", { new_tab: true });
-        const mark = events.length;
-        await press_keys(";Gg");
-        await poll_until("the hint labels", async () => (await hint_label_count()) > 0);
-        const first_label = await in_active_tab(`(() => { const host = [...document.documentElement.children].find((child) => child.getAttribute("data-desertfox-layer") === "${2147483647 - 4}"); return host.openOrClosedShadowRoot.querySelector(".desertfox-hint").textContent; })()`);
-        await press_keys(first_label.toLowerCase());
-        await wait_event(mark, (event) => event.type === "indicator" && event.label === "GRAB", "the GRAB badge");
-        const look = await in_active_tab(`(() => { const host = [...document.documentElement.children].find((child) => child.hasAttribute("data-desertfox-mode")); const style = getComputedStyle(host.openOrClosedShadowRoot.querySelector(".desertfox-mode")); return { color: style.color, background: style.backgroundColor }; })()`);
-        expect(look.color !== look.background, `the grab badge text is the badge color: ${JSON.stringify(look)}`);
-        await shot(`grab-badge-${scheme}`);
-        await escape();
-      });
-    }
+    await run_case(`${style}: the grab badge keeps readable text in ${scheme}`, async () => {
+      await open_page("drag", "range_enter", { new_tab: true });
+      const mark = events.length;
+      await press_keys(";Gg");
+      await poll_until("the hint labels", async () => (await hint_label_count()) > 0);
+      const first_label = await in_active_tab(`(() => { const host = [...document.documentElement.children].find((child) => child.getAttribute("data-desertfox-layer") === "${2147483647 - 4}"); return host.openOrClosedShadowRoot.querySelector(".desertfox-hint").textContent; })()`);
+      await press_keys(first_label.toLowerCase());
+      await wait_event(mark, (event) => event.type === "indicator" && event.label === "GRAB", "the GRAB badge");
+      const look = await in_active_tab(`(() => { const host = [...document.documentElement.children].find((child) => child.hasAttribute("data-desertfox-mode")); const style = getComputedStyle(host.openOrClosedShadowRoot.querySelector(".desertfox-mode")); return { color: style.color, background: style.backgroundColor }; })()`);
+      expect(look.color !== look.background, `the grab badge text is the badge color: ${JSON.stringify(look)}`);
+      await shot(`grab-badge-${scheme}`);
+      await escape();
+    });
     await run_case(`${style}: toast, hint labels and item box in ${scheme}`, async () => {
       await open_page("caret", "pl_toast", { new_tab: true });
       await send_keys("gV");
