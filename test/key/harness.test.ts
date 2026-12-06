@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 // The .mjs modules carry no types, so they load through a dynamic import.
-const { mark_reload_pending, reload_stored } = await import(join(import.meta.dirname, "harness.mjs"));
+const { changed_config_files, mark_reload_pending, reload_stored, restore_config_files } = await import(join(import.meta.dirname, "harness.mjs"));
 
 type Stored = Record<string, unknown>;
 const MODULE_ON = { source: "files", settings: { browser_module: true } };
@@ -83,4 +85,30 @@ test("with no status stored yet the reload waits for the first one", async () =>
   assert.equal(await reload_stored(storage), false);
   await publish(storage);
   assert.equal(await reload_stored(storage), true);
+});
+
+test("a piece's write to the config folder does not reach the next piece", () => {
+  const root = mkdtempSync(join(tmpdir(), "harness-config-"));
+  try {
+    const base = join(root, "base");
+    mkdirSync(join(base, "themes"), { recursive: true });
+    writeFileSync(join(base, "settings.toml"), "which_key_delay_ms = 100\n");
+    const config = join(root, "config");
+    cpSync(base, config, { recursive: true });
+    assert.deepEqual(changed_config_files(base, config), []);
+
+    // What a piece's saved :set leaves: an edited file, a new file, and the host's lock and temp dotfiles.
+    writeFileSync(join(config, "settings.toml"), 'theme = "dusk"\n');
+    writeFileSync(join(config, "themes", "dusk.toml"), "x = 1\n");
+    writeFileSync(join(config, ".settings.lock"), "");
+    writeFileSync(join(config, ".settings-1.tmp"), "x");
+    assert.deepEqual(changed_config_files(base, config), ["settings.toml", join("themes", "dusk.toml")]);
+
+    restore_config_files(base, config);
+    assert.deepEqual(changed_config_files(base, config), []);
+    assert.equal(readFileSync(join(config, "settings.toml"), "utf8"), "which_key_delay_ms = 100\n");
+    assert.equal(existsSync(join(config, "themes", "dusk.toml")), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

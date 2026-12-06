@@ -1,7 +1,8 @@
 // The key test: real key presses in a nested session, results read from pages that report to a local server.
 // session.mjs starts the nested session and its keyboard.
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -46,6 +47,35 @@ const REINJECT_REPORT_POLLS = 200;
 export const ALT = (key) => ["-M", "alt", key, "-m", "alt"];
 export const CTRL = (key) => ["-M", "ctrl", key, "-m", "ctrl"];
 export const SHIFT_ESCAPE = ["-M", "shift", "-k", "Escape", "-m", "shift"];
+
+// The config files of a folder as relative path -> content hash. Dotfiles are skipped: the host leaves .settings.lock and .settings-*.tmp beside a saved :set.
+export function config_tree_hashes(dir, prefix = "") {
+  const hashes = new Map();
+  for (const entry of readdirSync(join(dir, prefix), { withFileTypes: true })) {
+    if (entry.name.startsWith(".")) continue;
+    const path = join(prefix, entry.name);
+    if (entry.isDirectory()) for (const [inner, hash] of config_tree_hashes(dir, path)) hashes.set(inner, hash);
+    else hashes.set(path, createHash("sha256").update(readFileSync(join(dir, path))).digest("hex"));
+  }
+  return hashes;
+}
+
+// The relative paths whose content differs between two config folders, added and removed files included.
+export function changed_config_files(base_dir, dir) {
+  const base = config_tree_hashes(base_dir);
+  const now = config_tree_hashes(dir);
+  return [...new Set([...base.keys(), ...now.keys()])].filter((path) => base.get(path) !== now.get(path)).sort();
+}
+
+// Writes the changed files back in place, because the config link and the host hold the folder itself.
+export function restore_config_files(base_dir, dir) {
+  for (const path of changed_config_files(base_dir, dir)) {
+    if (existsSync(join(base_dir, path))) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      copyFileSync(join(base_dir, path), join(dir, path));
+    } else rmSync(join(dir, path));
+  }
+}
 
 // The two run in the extension's background, as source text, so they use no outer name.
 // The mark stays until the next publish, which writes the whole status. Removing the status instead would take the browser module off until that publish.
@@ -199,6 +229,9 @@ export async function create_session({ name: session_name, timings, sweep = true
   );
   // Written here, not kept in config/, because a copy of config/ has no engines and a site key must name real ones. h picks keyhere on the test host, n has an engine for another host only.
   writeFileSync(join(config_dir, "keymap.d", "80-site.toml"), '[site_keys]\nh = ["keyother", "keyhere"]\nn = ["keyother"]\n');
+  // The state every piece starts from, taken after the harness's own writes. clean_up_piece puts it back when a piece's saved :set wrote into config_dir.
+  const config_base_dir = join(work_dir, "config_base");
+  cpSync(config_dir, config_base_dir, { recursive: true });
   const events = server.events;
   const debug_port = given_debug_port ?? (await free_port());
   let rdp;
@@ -586,7 +619,7 @@ export async function create_session({ name: session_name, timings, sweep = true
     await reload_in_place();
     linked_config_dir = dir;
   };
-  // Pieces never write config_dir, so it stays the base config every piece starts from. A piece edits a copy and loads it with load_config_dir.
+  // A piece edits a copy and loads it with load_config_dir. A saved :set of a file-written setting still writes config_dir, so clean_up_piece restores it after each piece.
   let config_copy_count = 0;
   const config_copy = () => {
     const copy_dir = join(work_dir, `config_copy_${++config_copy_count}`);
@@ -851,6 +884,14 @@ export async function create_session({ name: session_name, timings, sweep = true
         failed_step(step, error);
       }
     };
+    // After the teardown, which may still read what the piece wrote. The next ,r (restore_pending below) makes the host and extension read the restored files.
+    await attempt("cleanup config files", async () => {
+      const changed = changed_config_files(config_base_dir, config_dir);
+      if (changed.length === 0) return;
+      console.log(`${file} left config files changed, restored: ${changed.join(", ")}`);
+      restore_config_files(config_base_dir, config_dir);
+      linked_config_dir = null;
+    });
     await attempt("cleanup close", () => close_tabs_outside(snapshot.tab_ids, snapshot.window_ids));
     // Only these two steps type keys, so a piece that left no config or setting edits skips the refocus.
     const restore_pending = config_restore_pending();
