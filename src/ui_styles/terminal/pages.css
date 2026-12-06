@@ -13,7 +13,10 @@
 .desertfox-help-sidebar a:hover { border-color: var(--terminal-line); }
 /* The page title is the status line: a bar filled in the accent color, in capitals, as the quickshell title tab. */
 .desertfox-help h1 { font-weight: 700; text-transform: uppercase; letter-spacing: .04em; background: var(--terminal-accent); color: var(--desertfox-bg-core); padding: 0.1em 0.5em; }
-.desertfox-help h2 { border-bottom: 1px solid var(--terminal-line); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--desertfox-fg-dim); }
+/* A section head is a named rule: a short stub, the name, then a line to the right edge. */
+.desertfox-help h2 { display: flex; align-items: center; gap: .6em; border-bottom: 0; font-weight: 400; color: var(--desertfox-fg-dim); }
+.desertfox-help h2::before { content: ""; width: 1.2em; border-top: 1px solid var(--terminal-line); }
+.desertfox-help h2::after { content: ""; flex: 1; border-top: 1px solid var(--terminal-line); }
 .desertfox-help :is(code, kbd, .desertfox-help-usage, .desertfox-help-code-body) { font-family: var(--desertfox-font-family-mono, ui-monospace, monospace); }
 /* Ruled tables: a line under every row, as in a pane list. */
 .desertfox-help-params { border-collapse: collapse; }
