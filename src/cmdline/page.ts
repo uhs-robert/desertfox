@@ -33,9 +33,23 @@ import { create_setting_completion_loader } from "./setting_completion_loader.ts
 import type { Effect, Session } from "./session.ts";
 import { status_widgets } from "./status.ts";
 import { create_word_lookup } from "../shared/completion/word_lookup.ts";
-import { follow_theme, follow_ui_style_file, follow_user_css } from "../shared/theme/apply.ts";
+import { follow_theme, follow_ui_style_file, follow_user_css, THEME_STORAGE_KEY } from "../shared/theme/apply.ts";
+import type { StoredTheme } from "../shared/theme/apply.ts";
+import { resolve_placement } from "../shared/ui_style_placement.ts";
+import type { Placement } from "../shared/ui_style_placement.ts";
+import { refused_as } from "../shared/swallow.ts";
 
 declare const browser: MessagingBrowser;
+
+// Where the line opens, from the record that holds its look. Read once and before the look, so the page never draws in the wrong place and an
+// open line keeps its place until it opens again, as it keeps its look. The panel over a locked page stays at the bottom, so it reads nothing.
+const placement_read: Promise<Placement> | undefined =
+  window.parent === window
+    ? undefined
+    : refused_as(browser.storage.local.get(THEME_STORAGE_KEY), {}).then((stored: Record<string, unknown>) => {
+        const theme = stored[THEME_STORAGE_KEY] as StoredTheme | undefined;
+        return (document.body.dataset.placement = resolve_placement(theme?.cmdline_position, theme?.ui_style?.name));
+      });
 
 // Starts with the page, not after the round trips of `open_line`, and after the built-in styles, so the theme beats the hex defaults.
 follow_ui_style_file("cmdline.css", false, follow_theme(".desertfox-cmdline"));
@@ -88,12 +102,15 @@ const KEYS_UNAVAILABLE = "keys unavailable";
 // ticket is live, so every `start` is tried and the first one it accepts wins.
 async function open_line(start: Start, port: MessagePort): Promise<void> {
   const opened_from = typeof start.mode === "string" ? start.mode : "normal";
-  const [stored, opened] = await Promise.all([
+  const [stored, opened, placement] = await Promise.all([
     browser.storage.local.get(COMPILED_KEYMAP_STORAGE_KEY),
     ask_background<CmdlineOpened | undefined>({ type: "open_cmdline", ticket: start.ticket, mode: opened_from }),
+    placement_read,
   ]);
   if (!opened || host_port) return;
   host_port = port;
+  // The host moves the frame before the first `resize`, and the line shows once it says `placed`. The frame starts at the bottom, so the bottom sends nothing.
+  if (placement !== undefined && placement !== "bottom") tell_host({ kind: "placement", placement });
   start_line(start, opened, stored[COMPILED_KEYMAP_STORAGE_KEY] as CompiledKeymap | undefined, (on_message) => {
     port.onmessage = (event: MessageEvent) => {
       const message = unwrap<HostToPage>(event.data);
@@ -541,6 +558,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     if (message?.kind === "token") press_forwarded(message.token);
     else if (message?.kind === "check") tell_host({ kind: "here" });
     else if (message?.kind === "refocus") input.focus();
+    else if (message?.kind === "placed") document.body.dataset.placed = "";
     else if (message?.kind === "headings") {
       headings_reply?.(message.items);
       headings_reply = undefined;

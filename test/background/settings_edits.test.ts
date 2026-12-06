@@ -291,6 +291,18 @@ test("publish stores the chosen ui style beside the theme, and a :set of ui_styl
   assert.equal(stored()?.name, "reticle");
 });
 
+test("publish puts cmdline_position in the theme record, where the command line page reads it with its look, and leaves the default out", async () => {
+  const { local } = install_fake_browser({ value: files_config({}) });
+  const startup = fresh_config_service();
+  await startup.get_config();
+  const stored = () => (local[THEME_STORAGE_KEY] as { cmdline_position?: string }).cmdline_position;
+  assert.equal(stored(), undefined);
+  await change_temp(startup, (current) => ({ ...current, cmdline_position: "center" }));
+  assert.equal(stored(), "center");
+  await change_temp(startup, (current) => ({ ...current, cmdline_position: "style" }));
+  assert.equal(stored(), undefined);
+});
+
 test("theme desktop with nothing pushed shows oasis_moonlight", async () => {
   const { local } = install_fake_browser({ value: files_config({ theme: "desktop" }) });
   const startup = fresh_config_service();

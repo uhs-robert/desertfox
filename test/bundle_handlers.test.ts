@@ -9,7 +9,7 @@ import { registry } from "../src/shared/registry/builtin.ts";
 // Handler ids a bundle registers for its own use (replies to the content script, drawing and teardown between its parts). None is a registry command, so none runs from a key.
 const INTERNAL_IDS: Record<BundleName, string[]> = {
   hints: ["hint.unhover", "heading.list", "heading.clear"],
-  caret: ["caret.mode", "find.live", "find.end", "find.clear"],
+  caret: ["caret.mode", "find.live", "find.end", "find.line_box", "find.clear"],
   whichkey: ["whichkey", "whichkey.draw", "whichkey.erase", "whichkey.media_panel"],
   cmdline: ["cmdline.token", "cmdline.headings", "cmdline.find_status", "cmdline.focus", "cmdline.end", "cmdline.find_text", "cmdline.find_end", "cmdline.headings_ask"],
   ui: ["ui.toast", "ui.frame_watch", "ui.badge_count", "ui.badge"],

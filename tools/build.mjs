@@ -16,8 +16,8 @@ const MAX_BYTES = {
   "caret.js": 32.5 * 1024,
   // The which-key panel. Loads on a pause in a prefix, or at once after the one-shot normal prefix.
   "whichkey.js": 10.5 * 1024,
-  // The command line host in the page, and the remote end for a subframe. Loads on the first `:`.
-  "cmdline.js": 7 * 1024,
+  // The command line host in the page, which moves its frame to the bottom, the top or the center, and the remote end for a subframe. Loads on the first `:`.
+  "cmdline.js": 7.5 * 1024,
   // The mode badge and the toast.
   "ui.js": 8 * 1024,
   // Rare page commands: scroll alignment, page copy, marks and the jump list, the page size for a screenshot, and the return after a one-shot normal command.

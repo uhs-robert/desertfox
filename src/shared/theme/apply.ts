@@ -15,7 +15,8 @@ export const USER_CSS_STORAGE_KEY = "desertfox_user_css";
 // The light set is already the one `light_intensity` picked. `font` holds the font custom properties that are set (`--desertfox-font-family`, `--desertfox-font-family-mono`, `--desertfox-font-scale`) with their CSS values, already canonical, so this size-guarded module carries no names for them. A record written before the font settings has none and reads as unset.
 // `ui_style` is the chosen style's `panels.css` text with its name, which every surface of a page draws its look from. A record written before the setting has none, and a surface then shows its structure only.
 export type StoredUiStyle = { name: string; panels: string };
-export type StoredTheme = { dark: RoleColors; light: RoleColors; font?: Record<`--desertfox-font-${string}`, string>; ui_style?: StoredUiStyle };
+// `cmdline_position` is the setting of that name, here so the command line page reads its place with its look, before it draws. A record without it reads as `style`.
+export type StoredTheme = { dark: RoleColors; light: RoleColors; font?: Record<`--desertfox-font-${string}`, string>; ui_style?: StoredUiStyle; cmdline_position?: string };
 
 // Dark is the base block and light sits under the system's light scheme. A value that is not a string is skipped, because the stored
 // value can come from a hand-edited local theme. `selector` is the inner element of the surface: a block on the host would lose to the hex blocks that pages still declare there.

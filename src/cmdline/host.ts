@@ -1,4 +1,4 @@
-// The `cmdline` bundle. The first `:` injects it into the page. It shows the command line page in an iframe at the bottom,
+// The `cmdline` bundle. The first `:` injects it into the page. It shows the command line page in an iframe at the bottom, the top or the center,
 // takes the keys typed until that page is ready, and carries a parsed command to the background.
 // It stays small because it runs inside the page's own script world.
 
@@ -10,6 +10,8 @@ import { unwrap, wrap } from "./protocol.ts";
 import { relay, relay_outcome } from "../content/relay.ts";
 import { is_too_small_to_show } from "../content/hidden_frame.ts";
 import { best_effort, refused_as } from "../shared/swallow.ts";
+import { is_placement } from "../shared/ui_style_placement.ts";
+import type { Placement } from "../shared/ui_style_placement.ts";
 
 declare const browser: MessagingBrowser;
 
@@ -25,8 +27,19 @@ const CHECK_TIMEOUT_MS = 1000;
 // A line that ended holds the page's keys until its frame hands back the late ones, or this long. A dead frame never answers.
 const HAND_BACK_TIMEOUT_MS = 1000;
 
-// A top frame shorter than this has no room for the line, so the line draws in the frame that holds the keys.
+// A top frame shorter than this has no room for the line, so the line draws in the frame that holds the keys. The place is not known yet when
+// this is checked, so every place must fit in this height: the card's offset is a share of the height, which leaves 96px, more than `BAR_HEIGHT`.
 const NO_ROOM_PX = 120;
+// Where the holder sits for each place. The page names a place and never sends CSS. The line mounts at the bottom, and the page moves it before it shows.
+const HOLDER_PLACES: Record<Placement, string> = {
+  bottom: "left:0;right:0;bottom:0;",
+  top: "left:0;right:0;top:0;",
+  // A card that grows down from its top edge. The page's `resize` caps the height at the window, and `max-height` at the room below the offset.
+  center: "left:0;right:0;top:20vh;margin:0 auto;width:min(720px,92vw);max-height:80vh;",
+};
+// The latest the page waits to show its line after it named a place: about six frames.
+const PLACED_LATEST_MS = 100;
+const holder_css = (place: Placement, height: string) => `all:initial;position:fixed;${HOLDER_PLACES[place]}height:${height};z-index:${LAYERS.command_line};`;
 // The subframe reads this refusal and draws the line itself, so the user never sees it.
 const NO_ROOM = "No room";
 // A frame asked for a line it no longer holds, or a top frame asked for a frame that is gone.
@@ -153,7 +166,7 @@ if (!page.desertfox_cmdline_ready) {
     // shadow root and text would cost size in this bundle, which has a tight limit.
     holder.setAttribute("popover", "manual");
     holder.setAttribute(LAYER_ATTRIBUTE, String(LAYERS.command_line));
-    holder.style.cssText = `all:initial;position:fixed;left:0;right:0;bottom:0;height:${BAR_HEIGHT};z-index:${LAYERS.command_line};`;
+    holder.style.cssText = holder_css("bottom", BAR_HEIGHT);
     const frame = document.createElement("iframe");
     // A color-scheme mismatch between the iframe and its page paints the frame white. See docs/firefox-behavior.md.
     frame.style.cssText = "all:initial;display:block;width:100%;height:100%;border:0;color-scheme:light dark;";
@@ -245,7 +258,22 @@ if (!page.desertfox_cmdline_ready) {
         send(channel.port1, { kind: "focused" });
       } else if (message.kind === "here") clearTimeout(current.check_timer_);
       else if (message.kind === "close") close();
-      else if (message.kind === "resize" && Number.isFinite(message.height)) current.holder_.style.height = `${Math.min(message.height, window.innerHeight)}px`;
+      else if (message.kind === "placement" && is_placement(message.placement)) {
+        current.holder_.style.cssText = holder_css(message.placement, current.holder_.style.height || BAR_HEIGHT);
+        // The second frame runs after the first has drawn the holder in its new place, so the page never shows at the old one.
+        // Firefox can hold animation frames back (a window the compositor does not draw), so a timer shows the line anyway.
+        let told = false;
+        const say_placed = () => told || ((told = true), tell({ kind: "placed" }));
+        requestAnimationFrame(() => requestAnimationFrame(say_placed));
+        setTimeout(say_placed, PLACED_LATEST_MS);
+      } else if (message.kind === "resize" && Number.isFinite(message.height)) {
+        current.holder_.style.height = `${Math.min(message.height, window.innerHeight)}px`;
+        // A search in this frame keeps its match clear of the line. A subframe's search scrolls inside its own frame, which cannot see where the line is.
+        if (current.search_ && !current.target_) {
+          const { top, bottom } = current.holder_.getBoundingClientRect();
+          void host.run_command_("find.line_box", "caret", { top, bottom });
+        }
+      }
       else if (message.kind === "submit") void submit(current, message);
       else if (message.kind === "list_headings") {
         current.asked_headings_ = true;

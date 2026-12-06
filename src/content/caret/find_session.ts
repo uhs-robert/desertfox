@@ -9,6 +9,7 @@ import { create_painter } from "./find_paint.ts";
 import type { FindColors, Painter } from "./find_paint.ts";
 import { best_effort } from "../../shared/swallow.ts";
 import { scroll_to_index } from "./screen_line.ts";
+import type { Band } from "./screen_line.ts";
 import { find_colors_of, stored_theme } from "./selection_colors.ts";
 import { first_visible_index } from "./start_point.ts";
 import type { PageText } from "./page_text.ts";
@@ -41,6 +42,8 @@ type Live = {
   colors: Promise<FindColors>;
   // Set once the line is closing. Settles when the search has been kept or dropped.
   finished: Promise<void> | undefined;
+  // Where the search line sits in this frame's window, as the host last measured it. Undefined until it says, or when the line is in another frame.
+  line_: Band | undefined;
 };
 
 // Everything that touches the page or storage, so the state machine runs under test with fakes.
@@ -49,7 +52,7 @@ export type FindDeps = {
   page_text: PageText;
   start_index_: (model: TextModel) => number;
   painter: Painter;
-  scroll_to_: (model: TextModel, first_index: number, last_index: number, bottom_inset: number) => void;
+  scroll_to_: (model: TextModel, first_index: number, last_index: number, line: Band | undefined) => void;
   read_colors_: () => Promise<FindColors>;
   get_register_: (name: string) => Promise<string | undefined>;
   set_register_: (name: string, text: string) => Promise<void>;
@@ -62,8 +65,6 @@ export type FindDeps = {
 };
 
 const SLICE_MS = 8;
-// The command line covers about this much of the bottom edge while it is open.
-const LINE_HEIGHT_PX = 56;
 const FALLBACK_COLORS: FindColors = {
   all: { dark: ["#666666", "#f5f5dc"], light: ["#e1b69d", "#4e260e"] },
   current: { dark: ["#cdc673", "#0c0e13"], light: ["#dd6f6f", "#350808"] },
@@ -82,7 +83,7 @@ export const browser_find_deps = (page_text: PageText, selections: FindDeps["sel
   page_text,
   start_index_: (model) => (model.text === "" ? 0 : first_visible_index(model)),
   painter: create_painter(),
-  scroll_to_: (model, first_index, last_index_, bottom_inset_) => scroll_to_index(model, first_index, { bottom_inset_, last_index_ }),
+  scroll_to_: (model, first_index, last_index_, line_) => scroll_to_index(model, first_index, { line_, last_index_ }),
   read_colors_: read_find_colors,
   get_register_: async (name) => {
     const value = await browser.runtime.sendMessage({ type: "register_read", name } satisfies RegisterRead);
@@ -126,9 +127,9 @@ export function create_find(host: Host, deps: FindDeps) {
     highlighted = false;
   };
 
-  const scroll_to = (found: Found, inset: number) => {
+  const scroll_to = (found: Found, line: Band | undefined) => {
     try {
-      deps.scroll_to_(found.model_, found.matches.from[found.current]!, found.matches.to[found.current]! - 1, inset);
+      deps.scroll_to_(found.model_, found.matches.from[found.current]!, found.matches.to[found.current]! - 1, line);
     } catch {}
   };
 
@@ -192,7 +193,7 @@ export function create_find(host: Host, deps: FindDeps) {
     const found: Found = { model_: open.model_, query: text, fallback, direction: open.direction, matches, current: first.index };
     open.found = found;
     paint(found, colors);
-    scroll_to(found, LINE_HEIGHT_PX);
+    scroll_to(found, open.line_);
     report(cut_note(open.model_, describe_match(text, matches.from.length, first.index, fallback, first.wrapped)));
   }
 
@@ -248,7 +249,7 @@ export function create_find(host: Host, deps: FindDeps) {
     }
     stand_on(found);
     paint(found, colors);
-    scroll_to(found, 0);
+    scroll_to(found, undefined);
     host.show_toast_(cut_note(found.model_, describe_match(found.query, found.matches.from.length, found.current, found.fallback, wrapped)));
     return { ok: true };
   }
@@ -265,7 +266,7 @@ export function create_find(host: Host, deps: FindDeps) {
       origin = from;
       const start = from_origin(model, direction) ?? deps.start_index_(model);
       origin = undefined;
-      live = { model_: model, direction, start, start_point_: page_text.point_of(model, start), generation_: 0, text: "", timed_out_: undefined, found: undefined, pending: Promise.resolve(), colors: deps.read_colors_(), finished: undefined };
+      live = { model_: model, direction, start, start_point_: page_text.point_of(model, start), generation_: 0, text: "", timed_out_: undefined, found: undefined, pending: Promise.resolve(), colors: deps.read_colors_(), finished: undefined, line_: undefined };
     },
 
     // The text of the line changed. `report` gets the line to show under it.
@@ -275,6 +276,13 @@ export function create_find(host: Host, deps: FindDeps) {
       open.text = text;
       const run = ++open.generation_;
       open.pending = run_update(open, text, run, report).catch((error) => host.show_toast_(`Search failed: ${(error as Error).message}`));
+    },
+
+    // The search line moved or changed its size. The match it stands on moves clear of it again.
+    place_line(line: Band): void {
+      if (!live || live.finished) return;
+      live.line_ = line;
+      if (live.found) scroll_to(live.found, line);
     },
 
     // The line closed. Enter (`keep`) waits for the scan of the last keystroke and leaves the highlights. Escape stops the scan and clears them.
