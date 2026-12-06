@@ -738,6 +738,15 @@ test("the terminal style goes only to a module that says which_key_ui_style_term
   assert.equal((state_of(data) as { ui_style?: string }).ui_style, "neovim", "a base style still reaches a level 9 module");
 });
 
+test("the modern style goes only to a module that says which_key_ui_style_modern (level 11)", async () => {
+  const colors = { dark: THEME_COLORS, light: THEME_COLORS };
+  const { data, say_level } = setup({ theme: { ...colors, ui_style: { name: "modern", panels: "" } } });
+  await say_level(10);
+  assert.equal("ui_style" in state_of(data), false, "the terminal level does not read modern");
+  await say_level(11);
+  assert.equal((state_of(data) as { ui_style?: string }).ui_style, "modern", "the state is written again at the level");
+});
+
 test("the top frame's count does not show for a child frame, whichever comes first", async () => {
   const { data, module, flush, raise_bar } = setup({ records: { [`${TAB_MODE_STORAGE_PREFIX}3`]: { top_mode: "normal", live: true } } });
   await module.sync();

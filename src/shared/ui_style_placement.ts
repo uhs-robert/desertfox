@@ -11,7 +11,7 @@ export const CMDLINE_POSITIONS = ["style", ...PLACEMENTS] as const;
 export type CmdlinePosition = (typeof CMDLINE_POSITIONS)[number];
 
 // A style that is not listed opens its line at the bottom.
-export const STYLE_PLACEMENTS: Partial<Record<UiStyleName, Placement>> = {};
+export const STYLE_PLACEMENTS: Partial<Record<UiStyleName, Placement>> = { modern: "center" };
 
 export const is_placement = (value: unknown): value is Placement => PLACEMENTS.includes(value as Placement);
 

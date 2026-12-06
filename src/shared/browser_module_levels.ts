@@ -12,6 +12,7 @@ export const MODULE_LEVELS: readonly string[] = [
   "The module hands the selected text to the chatbot that Firefox has set, with one of its prompts.",
   "The module opens about:cache from the Firefox page list.",
   "The which-key panel draws the terminal look, so the extension names that style in the state only for a module of this level.",
+  "The which-key panel draws the modern look, so the extension names that style in the state only for a module of this level.",
 ];
 // The computed constants here are marked pure, so a bundle that imports the protocol but reads no level, such as locked_shim.js under its size guard, drops this file.
 export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
@@ -54,6 +55,7 @@ export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
 // `chat_ask`: the module answers `ai_chat.ask`, so the visual-mode key `ga` sends the selected text to the chatbot Firefox has set.
 // `firefox_page_cache`: the module opens `cache` from the page list. A module without it refuses the name as a wrong shape, so the extension keeps the request from it.
 // `which_key_ui_style_terminal`: the which-key panel knows the `terminal` ui style. A module without it would read that name as unknown and draw Reticle, so the extension leaves `ui_style` out of the state for it when the style is `terminal`.
+// `which_key_ui_style_modern`: the which-key panel knows the `modern` ui style, with the same fallback as the terminal feature above.
 // `hint_reload`: a chrome hint session or a page session reads its targets again, on `chrome_hints.reload` or on its own after a rapid pick, and sends them with their `read` number on `chrome_hints.targets` and `chrome_hints.texts`. A draw then names its read (`read`, 0 when left out), a key names the read that shows (a DevTools session that reads again on `devtools_hints.reload` names read 0 too, since a module can have this feature without that kind), and `reload: 1` on a draw puts "r: reload" in the key line.
 export const MODULE_FEATURES = {
   "chrome-hints": { page_hints: 1, cmdline_hints: 1, hint_mode_keys: 1, hint_links: 1, hint_filters: 1, hint_states: 1, hint_texts: 1, hint_frames: 1, hint_inspect: 1, hint_media: 1, rapid_toggle: 1, hint_reload: 1, visual_hints: 1 },
@@ -68,7 +70,7 @@ export const MODULE_FEATURES = {
   sidebar: { strip_marks: 1, strip_tab_keys: 1, strip_find: 1, strip_range_rows: 3, strip_drop: 6 },
   statusbar: { bar: 1, bar_message: 1 },
   visual: { visual_mode: 1, caret_keys: 1 },
-  whichkey: { which_key_root: 1, which_key_256: 1, which_key_ui_style: 5, which_key_ui_style_terminal: 10 },
+  whichkey: { which_key_root: 1, which_key_256: 1, which_key_ui_style: 5, which_key_ui_style_terminal: 10, which_key_ui_style_modern: 11 },
 } as const satisfies Record<string, Record<string, number>>;
 export type ModulePart = keyof typeof MODULE_FEATURES;
 export type HelloFeature = { [part in ModulePart]: keyof (typeof MODULE_FEATURES)[part] }[ModulePart];

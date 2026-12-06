@@ -27,4 +27,6 @@ test("each feature above level 1 has its minimum at the line of MODULE_LEVELS th
   assert.match(MODULE_LEVELS[MODULE_FEATURES.whichkey.which_key_ui_style - 1]!, /ui_styles/);
   assert.equal(MODULE_FEATURES.whichkey.which_key_ui_style_terminal, 10);
   assert.match(MODULE_LEVELS[MODULE_FEATURES.whichkey.which_key_ui_style_terminal - 1]!, /terminal look/);
+  assert.equal(MODULE_FEATURES.whichkey.which_key_ui_style_modern, 11);
+  assert.match(MODULE_LEVELS[MODULE_FEATURES.whichkey.which_key_ui_style_modern - 1]!, /modern look/);
 });

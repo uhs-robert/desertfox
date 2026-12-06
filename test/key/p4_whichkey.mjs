@@ -95,7 +95,7 @@ export async function run_cases(context) {
     };
   })()`;
   const home_view = `(browser.extension.getViews({ type: "tab" }).find((candidate) => candidate.location.pathname === "/home.html"))`;
-  for (const style of ["reticle", "neovim", "terminal"]) {
+  for (const style of ["reticle", "neovim", "terminal", "modern"]) {
     await run_case(`${style}: the which-key panel on a DesertFox page has the metrics it has on a web page`, async () => {
       await run_line(`:set -t ui_style ${style}`);
       await wait_cmdline((state) => !state.open, "the command line to close");

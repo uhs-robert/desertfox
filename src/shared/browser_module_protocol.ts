@@ -1228,7 +1228,7 @@ export const takes_window_keys = (status: ModuleStatus | undefined): boolean => 
 export const moves_in_devtools = (status: ModuleStatus | undefined): boolean => status?.result === "matched" && status.moves_in_devtools === true;
 
 // The hello feature a style needs on top of `which_key_ui_style`, for the styles added after level 5. A module without it reads the name as unknown and draws Reticle, so the state names such a style only to a module that says the feature. A style with no row here needs the base feature alone.
-export const UI_STYLE_FEATURES: Partial<Record<UiStyleName, HelloFeature>> = { terminal: "which_key_ui_style_terminal" };
+export const UI_STYLE_FEATURES: Partial<Record<UiStyleName, HelloFeature>> = { terminal: "which_key_ui_style_terminal", modern: "which_key_ui_style_modern" };
 
 // Whether the module draws the which-key look of this style from the packaged ui_styles files.
 export function module_reads_style(hello: Pick<ModuleHello, "level" | "off"> | undefined, name: UiStyleName): boolean {

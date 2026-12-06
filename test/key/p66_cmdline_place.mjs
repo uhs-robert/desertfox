@@ -170,10 +170,34 @@ export async function run_cases({ rdp, run_case, setup, expect, open_page, press
     });
   }
 
+  await run_case("modern opens at the center by default, with rows of its declared height and ten of them, and cmdline_position still overrides it", async () => {
+    await set_position("style");
+    await set_style("modern");
+    await open_page("page", "p66_modern", { new_tab: true });
+    await open_list();
+    await poll_until("the line to be placed", async () => (await read_frame())?.placed === true);
+    const rows_of_frame = async () => {
+      const [rows] = await evaluate_in_page_frames(rdp, "cmdline.html", ((frame_window) => [...frame_window.document.querySelectorAll(".desertfox-cmdline-item")].map((item) => item.getBoundingClientRect().height)).toString());
+      return rows;
+    };
+    const frame = await read_frame();
+    expect(frame.placement === "center" && frame.opacity === "1", `modern opened at ${frame.placement}`);
+    const heights = await rows_of_frame();
+    expect(heights.length === 10 && heights.every((height) => Math.abs(height - 34) <= 1), `the rows were ${JSON.stringify(heights)}`);
+    if (shot_dir) await shot("modern-default-center");
+    await close_cmdline();
+    await set_position("bottom");
+    await open_list();
+    expect((await read_frame()).placement === "bottom", "cmdline_position bottom did not override the style");
+    await close_cmdline();
+    await set_position("style");
+    await set_style("reticle");
+  });
+
   if (shot_dir) {
     await run_case("screenshots of each style at the top and the center with the list open", async () => {
       await open_page("page", "p66_shots", { new_tab: true });
-      for (const style of ["reticle", "neovim"]) {
+      for (const style of ["reticle", "neovim", "terminal", "modern"]) {
         await set_style(style);
         for (const position of ["top", "center", "bottom"]) {
           await set_position(position);

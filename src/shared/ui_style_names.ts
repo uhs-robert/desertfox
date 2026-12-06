@@ -1,10 +1,10 @@
 // The built-in UI styles, the one list the `ui_style` setting, the browser module and the page loader share. A test ties it to the folders under `src/ui_styles/`.
 
-export const UI_STYLE_NAMES = ["reticle", "neovim", "terminal"] as const;
+export const UI_STYLE_NAMES = ["reticle", "neovim", "terminal", "modern"] as const;
 export type UiStyleName = (typeof UI_STYLE_NAMES)[number];
 
 // The styles whose folder holds a `pages.css`. A page of any other style links the Reticle layer.
-export const UI_STYLES_WITH_PAGES: readonly UiStyleName[] = ["reticle", "neovim", "terminal"];
+export const UI_STYLES_WITH_PAGES: readonly UiStyleName[] = ["reticle", "neovim", "terminal", "modern"];
 
 export const DEFAULT_UI_STYLE: UiStyleName = "reticle";
 
