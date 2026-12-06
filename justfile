@@ -177,14 +177,17 @@ key-test: build build-key-test
     else
         echo "key-test: no systemd user session, so this run has no memory cap." >&2
     fi
+    # The Beta canary sets KEY_TEST_LOCK_WAIT_S to wait longer than a person at a terminal does.
+    lock_wait_s="${KEY_TEST_LOCK_WAIT_S:-900}"
+    if ! [[ "$lock_wait_s" =~ ^[1-9][0-9]*$ ]]; then lock_wait_s=900; fi
     if ! flock -n -o "$lock_file" true; then
-        echo "key-test: the lock $lock_file is busy, waiting up to 900 s. Holders:" >&2
+        echo "key-test: the lock $lock_file is busy, waiting up to $lock_wait_s s. Holders:" >&2
         # An outer flock on this file around the recipe holds it for the whole wait. Never wrap the recipe in flock.
         for holder_pid in $(fuser "$lock_file" 2>/dev/null); do
             ps -o pid=,args= -p "$holder_pid" >&2 || true
         done
     fi
-    exec flock -o -w 900 "$lock_file" "${run_cmd[@]}"
+    exec flock -o -w "$lock_wait_s" "$lock_file" "${run_cmd[@]}"
 
 # Run `just test` and `just key-test` at the same time, so one command takes about as long as the key test alone (about 35 s). The unit tests start with the build and end before the shards start. Both always run to the end. The unit-test output prints only if it fails. Exit 1 if either failed. The environment (KEY_TEST_PIECES and the rest) goes to both unchanged.
 test-all: install_deps
@@ -283,6 +286,29 @@ key-test-flakes n="10": build
 # Rewrite test/key/piece_seconds.json, the piece weights that order the sharded key test, from a full-run timings file (default: the newest .logs/key-test-timings-*.json that no KEY_TEST_ONLY filtered). Run it in the last PR of a change that moves piece run times.
 key-test-weights timings="":
     node test/key/shards.mjs write-weights {{ if timings == "" { "" } else { quote(timings) } }}
+
+# Run the Firefox Beta canary once: the module key tests (p54 to p57) on the current Firefox Beta, with a rerun and a release-Firefox check. Reports by notification and one rolling GitHub issue; add --dry-run to print those instead. Waits up to 2 h for the key-test lock, so never wrap it in `flock`. See docs/beta-canary.md.
+beta-canary *args:
+    node tools/beta_canary/canary.mjs run {{args}}
+
+# Create the canary worktree (a detached checkout of origin/main beside the main checkout), install the canary's systemd user units and enable the daily timer. Needs a merged main that holds the canary. See docs/beta-canary.md.
+beta-canary-install:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    main_checkout=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+    worktree="$(dirname "$main_checkout")/desertfox-worktrees/beta-canary"
+    git fetch origin main
+    if [ ! -e "$worktree/.git" ]; then git worktree add --detach "$worktree" origin/main; fi
+    unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+    mkdir -p "$unit_dir"
+    # A user service starts with a short PATH, so the install shell's PATH goes into the unit: node, just, gh and notify-send resolve where they do here.
+    escape() { printf '%s' "$1" | sed 's/[&|\\]/\\&/g'; }
+    for unit in desertfox-beta-canary.service desertfox-beta-canary.timer; do
+        sed -e "s|@WORKTREE@|$(escape "$worktree")|g" -e "s|@PATH@|$(escape "$PATH")|g" "tools/beta_canary/$unit" >"$unit_dir/$unit"
+    done
+    systemctl --user daemon-reload
+    systemctl --user enable --now desertfox-beta-canary.timer
+    echo "beta-canary: worktree $worktree, timer enabled"
 
 # Run only the key-test pieces that the changes since base (default origin/main) can affect. A head that is not checked out is refused. A shared file or a path that no table names runs every piece, docs run none. test/key/areas.mjs holds the tables.
 key-test-changed base="origin/main" head="":

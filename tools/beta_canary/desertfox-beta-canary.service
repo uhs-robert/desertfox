@@ -1,0 +1,14 @@
+[Unit]
+Description=Run the browser module key tests against Firefox Beta
+
+[Service]
+Type=oneshot
+# `just beta-canary-install` copies this file and fills in @WORKTREE@ (the canary worktree) and @PATH@ (the install shell's PATH).
+Environment="PATH=@PATH@"
+# Machine settings for the key test, such as KEY_TEST_RENDER_NODE=/dev/dri/renderD129. The file is optional.
+EnvironmentFile=-%h/.config/desertfox/beta-canary.env
+ExecStart=/usr/bin/env node "@WORKTREE@/tools/beta_canary/canary.mjs" run --worktree "@WORKTREE@"
+WorkingDirectory=@WORKTREE@
+# Worst case: 2 h for the canary lock, then three stages that each wait up to 2 h for the key-test lock and run up to 15 minutes, plus the download.
+TimeoutStartSec=10h
+Nice=10

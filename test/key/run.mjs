@@ -80,7 +80,8 @@ async function main() {
   const run_dir = make_run_dir();
   // A KEY_TEST_FIREFOX from the caller wins, so a run can test another Firefox build. Then the browser module cases need the module installed in that build.
   const own_copy = !process.env.KEY_TEST_FIREFOX;
-  const firefox_bin = process.env.KEY_TEST_FIREFOX || make_firefox_copy(run_dir);
+  // KEY_TEST_FIREFOX_SRC names an unpacked Firefox folder (the Beta canary's tarball) to copy in place of /usr/lib/firefox, so it gets the loader and chrome.d the same way.
+  const firefox_bin = process.env.KEY_TEST_FIREFOX || make_firefox_copy(run_dir, process.env.KEY_TEST_FIREFOX_SRC ? { source_dir: process.env.KEY_TEST_FIREFOX_SRC } : {});
 
   const failures = [];
   const results = [];
