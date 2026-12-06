@@ -55,7 +55,11 @@ export function config_tree_hashes(dir, prefix = "") {
   for (const entry of readdirSync(join(dir, prefix), { withFileTypes: true })) {
     if (entry.name.startsWith(".") || (prefix === "" && entry.name === "autoconfig.toml")) continue;
     const path = join(prefix, entry.name);
-    if (entry.isDirectory()) for (const [inner, hash] of config_tree_hashes(dir, path)) hashes.set(inner, hash);
+    if (entry.isDirectory()) {
+      // A folder counts as an entry of its own, so an empty one a piece made is found and removed too.
+      hashes.set(`${path}/`, "directory");
+      for (const [inner, hash] of config_tree_hashes(dir, path)) hashes.set(inner, hash);
+    }
     else hashes.set(path, createHash("sha256").update(readFileSync(join(dir, path))).digest("hex"));
   }
   return hashes;
@@ -71,10 +75,13 @@ export function changed_config_files(base_dir, dir) {
 // Writes the changed files back in place, because the config link and the host hold the folder itself.
 export function restore_config_files(base_dir, dir) {
   for (const path of changed_config_files(base_dir, dir)) {
-    if (existsSync(join(base_dir, path))) {
+    // force: a folder removed first has taken its files with it.
+    if (!existsSync(join(base_dir, path))) rmSync(join(dir, path), { recursive: true, force: true });
+    else if (path.endsWith("/")) mkdirSync(join(dir, path), { recursive: true });
+    else {
       mkdirSync(dirname(join(dir, path)), { recursive: true });
       copyFileSync(join(base_dir, path), join(dir, path));
-    } else rmSync(join(dir, path));
+    }
   }
 }
 
@@ -890,8 +897,9 @@ export async function create_session({ name: session_name, timings, sweep = true
       const changed = changed_config_files(config_base_dir, config_dir);
       if (changed.length === 0) return;
       console.log(`${file} left config files changed, restored: ${changed.join(", ")}`);
-      restore_config_files(config_base_dir, config_dir);
+      // Marked first, so a restore that throws still gets its ,r.
       linked_config_dir = null;
+      restore_config_files(config_base_dir, config_dir);
     });
     await attempt("cleanup close", () => close_tabs_outside(snapshot.tab_ids, snapshot.window_ids));
     // Only these two steps type keys, so a piece that left no config or setting edits skips the refocus.

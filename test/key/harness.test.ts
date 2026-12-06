@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
+import { make_tmp_dir } from "../support/tmp_dir.ts";
 
 // The .mjs modules carry no types, so they load through a dynamic import.
 const { changed_config_files, mark_reload_pending, reload_stored, restore_config_files } = await import(join(import.meta.dirname, "harness.mjs"));
@@ -87,28 +87,57 @@ test("with no status stored yet the reload waits for the first one", async () =>
   assert.equal(await reload_stored(storage), true);
 });
 
-test("a piece's write to the config folder does not reach the next piece", () => {
-  const root = mkdtempSync(join(tmpdir(), "harness-config-"));
-  try {
-    const base = join(root, "base");
-    mkdirSync(join(base, "themes"), { recursive: true });
-    writeFileSync(join(base, "settings.toml"), "which_key_delay_ms = 100\n");
-    const config = join(root, "config");
-    cpSync(base, config, { recursive: true });
-    assert.deepEqual(changed_config_files(base, config), []);
+// A base folder and a copy of it, as a piece starts.
+function config_pair(t: TestContext) {
+  const root = make_tmp_dir("harness-config-", t);
+  const base = join(root, "base");
+  mkdirSync(join(base, "themes"), { recursive: true });
+  writeFileSync(join(base, "settings.toml"), "which_key_delay_ms = 100\n");
+  const config = join(root, "config");
+  cpSync(base, config, { recursive: true });
+  return { base, config };
+}
 
-    // What a piece's saved :set leaves: an edited file, a new file, and the host's lock and temp dotfiles.
-    writeFileSync(join(config, "settings.toml"), 'theme = "dusk"\n');
-    writeFileSync(join(config, "themes", "dusk.toml"), "x = 1\n");
-    writeFileSync(join(config, ".settings.lock"), "");
-    writeFileSync(join(config, ".settings-1.tmp"), "x");
-    assert.deepEqual(changed_config_files(base, config), ["settings.toml", join("themes", "dusk.toml")]);
+test("a piece's write to the config folder does not reach the next piece", (t) => {
+  const { base, config } = config_pair(t);
+  assert.deepEqual(changed_config_files(base, config), []);
 
-    restore_config_files(base, config);
-    assert.deepEqual(changed_config_files(base, config), []);
-    assert.equal(readFileSync(join(config, "settings.toml"), "utf8"), "which_key_delay_ms = 100\n");
-    assert.equal(existsSync(join(config, "themes", "dusk.toml")), false);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  // What a piece's saved :set leaves: an edited file, a new file, and the host's lock and temp dotfiles.
+  writeFileSync(join(config, "settings.toml"), 'theme = "dusk"\n');
+  writeFileSync(join(config, "themes", "dusk.toml"), "x = 1\n");
+  writeFileSync(join(config, ".settings.lock"), "");
+  writeFileSync(join(config, ".settings-1.tmp"), "x");
+  assert.deepEqual(changed_config_files(base, config), ["settings.toml", join("themes", "dusk.toml")]);
+
+  restore_config_files(base, config);
+  assert.deepEqual(changed_config_files(base, config), []);
+  assert.equal(readFileSync(join(config, "settings.toml"), "utf8"), "which_key_delay_ms = 100\n");
+  assert.equal(existsSync(join(config, "themes", "dusk.toml")), false);
+});
+
+test("autoconfig.toml at the top of the folder is not a change", (t) => {
+  const { base, config } = config_pair(t);
+  writeFileSync(join(config, "autoconfig.toml"), "# note\n");
+  assert.deepEqual(changed_config_files(base, config), []);
+});
+
+test("a file the base lacks is removed, and a file the base has comes back", (t) => {
+  const { base, config } = config_pair(t);
+  writeFileSync(join(config, "extra.toml"), "x = 1\n");
+  rmSync(join(config, "settings.toml"));
+  restore_config_files(base, config);
+  assert.equal(existsSync(join(config, "extra.toml")), false);
+  assert.equal(readFileSync(join(config, "settings.toml"), "utf8"), "which_key_delay_ms = 100\n");
+});
+
+test("a folder the base lacks is removed with what is in it", (t) => {
+  const { base, config } = config_pair(t);
+  mkdirSync(join(config, "empty_dir"));
+  mkdirSync(join(config, "made_dir", "inner"), { recursive: true });
+  writeFileSync(join(config, "made_dir", "inner", "a.toml"), "x = 1\n");
+  assert.ok(changed_config_files(base, config).includes("empty_dir/"));
+  restore_config_files(base, config);
+  assert.equal(existsSync(join(config, "empty_dir")), false);
+  assert.equal(existsSync(join(config, "made_dir")), false);
+  assert.deepEqual(changed_config_files(base, config), []);
 });
