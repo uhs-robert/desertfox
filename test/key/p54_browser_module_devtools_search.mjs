@@ -10,6 +10,7 @@ const DT = `const { require } = ChromeUtils.importESModule("resource://devtools/
 const TOOLBOX = `${DT} const tb = gDevTools.getToolboxForTab(${W}.gBrowser.selectedTab);`;
 const INSPECTOR = `${TOOLBOX} const inspector = tb.getPanel("inspector"); const box = inspector.panelDoc.getElementById("inspector-searchbox");`;
 const PAGE = `data:text/html,${encodeURIComponent("<!doctype html><title>search</title><main><section id='sec'><p>one</p></section><p class='hit' id='h1'>a</p><p class='hit' id='h2'>b</p></main>")}`;
+const CLICK = `const click = (element) => { const r = element.getBoundingClientRect(); const view = element.ownerDocument.defaultView; for (const [type, buttons] of [["mousedown", 1], ["mouseup", 0]]) view.synthesizeMouseEvent(type, r.left + Math.min(r.width / 2, 40), r.top + r.height / 2, { button: 0, buttons, clickCount: 1, modifiers: 0 }, { isDOMEventSynthesized: false, isWidgetEventSynthesized: false }); };`;
 const VIM_PREF = "devtools.editor.keymap";
 
 export async function run_cases(context) {
@@ -144,6 +145,21 @@ export async function run_cases(context) {
     expect((await focused()).url === "index.html", `the focus left the console: ${await where()}`);
     expect((await console_text()) === "ab", `the double Escape changed the input to ${JSON.stringify(await console_text())}`);
     await expect_no_errors("the console with Vim");
+  });
+
+  await run_case("Inspector: after the page reloads, Escape in the box focuses the markup view and logs nothing", async () => {
+    await open_inspector("reload");
+    await press_keys("/");
+    await wait_for("/ focuses the box", in_box, true);
+    await search_for("p.hit");
+    await chrome(`(async () => { ${W}.gBrowser.selectedBrowser.reload(); })()`);
+    // The walker of the page before the reload refuses its calls while the new one comes up.
+    await poll_until("the markup view of the reloaded page", () => chrome(`(async () => { ${INSPECTOR} try { const node = await inspector.walker.querySelector(inspector.walker.rootNode, "#sec"); return !!node && !!inspector.markup.getContainer(node); } catch { return false; } })()`), { timeout_ms: 10000 });
+    if (!(await in_box())) await chrome(`(async () => { ${INSPECTOR} ${CLICK} click(box); })()`);
+    await wait_for("the focus in the box", in_box, true);
+    await press_keys("-k", "Escape");
+    await wait_for("Escape focuses the markup view", in_markup, true);
+    await expect_no_errors("the page reloaded");
   });
 
   await run_case("console: one Escape keeps the focus in the input, two close together move it to the console output, two far apart do not", async () => {

@@ -625,6 +625,45 @@ export async function run_cases(context) {
     await chrome(`(async () => { ${TOOLBOX} await tb.closeSplitConsole(); })()`);
   });
 
+  await run_case("gt and gT switch to the next and previous tool and wrap, a hold that ends or a key between sends nothing, and g types in the console input", async () => {
+    await home("bm_dt_tool_keys");
+    await open_tab(TREE_PAGE);
+    await show_tool("inspector");
+    await markup_on_section();
+    await focus_in_devtools();
+    const [, ids] = await tools_now();
+    const tool_at = async (offset) => ids[(ids.indexOf((await tools_now())[0]) + offset + ids.length) % ids.length];
+    const next = await tool_at(1);
+    await moves(["g", "t"], async () => (await tools_now())[0], next, "gt selects the next tool");
+    await show_tool("inspector");
+    await markup_on_section();
+    await focus_in_devtools();
+    const previous = await tool_at(-1);
+    await moves(["g", "T"], async () => (await tools_now())[0], previous, "gT selects the previous tool, wrapping from the first");
+    await show_tool("inspector");
+    await markup_on_section();
+    await focus_in_devtools();
+    await stays(["t", "T"], async () => (await tools_now())[0], "t and T with no g before them");
+    await stays(["g", "x", "t"], async () => (await tools_now())[0], "g x t: a key between ends the hold");
+    // Ctrl+t is Firefox's new tab, so the case keeps the tab it has and closes the new one.
+    await chrome(`(async () => { Services.desertfox_key_test_tab = ${W}.gBrowser.selectedTab; })()`);
+    await press_keys("g", "-M", "ctrl", "t", "-m", "ctrl");
+    await sleep(NO_EFFECT_MS);
+    await chrome(`(async () => { const w = ${W}; const own = Services.desertfox_key_test_tab; delete Services.desertfox_key_test_tab; if (w.gBrowser.selectedTab !== own) { w.gBrowser.removeTab(w.gBrowser.selectedTab); w.gBrowser.selectedTab = own; } })()`);
+    expect((await tools_now())[0] === "inspector", "g then Ctrl+t switched the tool");
+    await markup_on_section();
+    await focus_in_devtools();
+    // The console input is a field: g and t type there.
+    await press_keys("-k", "Escape");
+    await poll_until("Escape to open the split console", () => chrome(`(async () => { ${TOOLBOX} return tb.splitConsole === true && !!tb.getPanel("webconsole")?.hud; })()`), { timeout_ms: 5000 });
+    const console_text = () => chrome(`(async () => { ${TOOLBOX} return tb.getPanel("webconsole").hud.ui.outputNode.ownerDocument.querySelector(".jsterm-input-container")?.textContent ?? null; })()`);
+    await chrome(`(async () => { ${TOOLBOX} const hud = tb.getPanel("webconsole").hud; hud.ui.outputNode.ownerDocument.defaultView.focus(); hud.ui.jsterm.focus(); })()`);
+    await press_keys("g", "t");
+    await poll_until("gt to type into the console input", async () => (await console_text())?.includes("gt"), { timeout_ms: 3000 });
+    expect((await tools_now())[0] === "inspector", "gt in the console input switched the tool");
+    await chrome(`(async () => { ${TOOLBOX} await tb.closeSplitConsole(); })()`);
+  });
+
   await run_case(": in a DevTools window of its own opens the command line over the inspected page, with that tab put in front, and Escape gives the focus back to the DevTools window", async () => {
     await home("bm_dt_cmdline_window");
     await open_tab(TREE_PAGE);

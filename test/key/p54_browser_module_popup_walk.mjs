@@ -264,6 +264,15 @@ export async function run_cases(context) {
     });
 
 
+  await results_case("pw_results_end", "in the address bar G selects the last row after Tab and stays there, and a g types", async () => {
+    await type_into_results();
+    await result_step(["-k", "Tab"], "Tab to move into the results", (now) => now.row === 1);
+    await result_step(["G"], "G to select the last row", (now) => now.row > 1 && now.row >= now.rows - 2);
+    const last = (await results()).row;
+    await result_step(["G"], "G to stay on the last row", (now) => now.row === last);
+    await result_step(["g"], "g to type into the address", (now) => now.value.endsWith("g"));
+  });
+
   await results_case("pw_results", "in the address bar j and k type until Tab or Down moves into the results, then walk them", async () => {
     await type_into_results();
     await result_step(["-k", "Tab"], "Tab to move into the results", (now) => now.row === 1);
