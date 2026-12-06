@@ -109,6 +109,8 @@ function frame_child(firefox: Firefox, chrome: Chrome, { remote_type = "privileg
   const message_listeners = new Map<string, ((message: { data: unknown }) => void)[]>();
   const events = new Map<string, Set<(event: unknown) => void>>();
   const timers = new Map<number, () => void>();
+  // The repeating timers (the media wake), apart from the one-shot ones so a test that runs every timer once does not tick them.
+  const intervals = new Map<number, () => void>();
   let next_timer = 1;
   const sent: Sent[] = [];
   // A test sets this to swap what the frame script says before chrome hears it, as a compromised content process would.
@@ -121,7 +123,7 @@ function frame_child(firefox: Firefox, chrome: Chrome, { remote_type = "privileg
     content: chrome.content,
     Services: { prefs: firefox.Services.prefs, appinfo: { remoteType: remote_type } },
     Components: { interfaces: { nsIImageLoadingContent: { CURRENT_REQUEST: 0 } } },
-    ChromeUtils: { importESModule: () => ({ setTimeout: (run: () => void) => (timers.set(next_timer, run), next_timer++), clearTimeout: (id: number) => void timers.delete(id), ContentDOMReference: { get: (element: Node) => ({ browsingContextId: 7, id: 0.25, element_name: element.localName }) } }) },
+    ChromeUtils: { importESModule: () => ({ setTimeout: (run: () => void) => (timers.set(next_timer, run), next_timer++), clearTimeout: (id: number) => void timers.delete(id), setInterval: (run: () => void) => (intervals.set(next_timer, run), next_timer++), clearInterval: (id: number) => void intervals.delete(id), ContentDOMReference: { get: (element: Node) => ({ browsingContextId: 7, id: 0.25, element_name: element.localName }) } }) },
     addMessageListener: (name: string, listener: (message: { data: unknown }) => void) => message_listeners.set(name, [...(message_listeners.get(name) ?? []), listener]),
     addEventListener: (type: string, listener: (event: unknown) => void) => events.set(type, (events.get(type) ?? new Set()).add(listener)),
     removeEventListener: (type: string, listener: (event: unknown) => void) => void events.get(type)?.delete(listener),
@@ -156,7 +158,13 @@ function frame_child(firefox: Firefox, chrome: Chrome, { remote_type = "privileg
     const shared = context as { desertfox_grab_routes?: WeakMap<object, object> };
     (shared.desertfox_grab_routes ??= new WeakMap()).set(tab_scope.docShell.messageManager as object, routes);
   };
-  return { docShell: tab_scope.docShell, sent, tamper, fire, listening, ask, pump, timers, lend, load_again: load, global: context as Record<string, unknown>, kill: () => void (alive = false), received: () => chrome.to_child };
+  // What the media feature's frame script does there while its mode runs: it files its routes under this tab's own message manager. `withdraw_media` is the mode's end.
+  const lend_media = (routes: object) => {
+    const shared = context as { desertfox_media_routes?: WeakMap<object, object> };
+    (shared.desertfox_media_routes ??= new WeakMap()).set(tab_scope.docShell.messageManager as object, routes);
+  };
+  const withdraw_media = () => void (context as { desertfox_media_routes?: WeakMap<object, object> }).desertfox_media_routes?.delete(tab_scope.docShell.messageManager as object);
+  return { docShell: tab_scope.docShell, sent, tamper, fire, listening, ask, pump, timers, intervals, lend, lend_media, withdraw_media, load_again: load, global: context as Record<string, unknown>, kill: () => void (alive = false), received: () => chrome.to_child };
 }
 
 function start_on(options: Options = {}, build = listing().build, { state_hints = true, files = [] as string[], more_state = {} as Record<string, unknown> } = {}) {
@@ -3211,4 +3219,305 @@ test("the frame script answers a recollect only for its own open session, as it 
   run.child.ask("recollect", { req: 8, inner: 10, session: 3, shows: 7 });
   assert.equal(last(run).error, "changed");
   assert.equal(pick(16, 7), true);
+});
+
+// ---- The media mode's wake: `f` in the media mode holds the player's controls shown, labels them first and reads once more.
+
+const MEDIA_MODE_ATTRIBUTE = "desertfox-module-media";
+const LATE_READ_MS = 250;
+
+// A page with a link above a player, and the player's play button below the video. `moves` lists the clientX of each pointer event the video was sent.
+function media_page({ lent = true, in_mode = true, state = RELOAD_STATE as Record<string, unknown> } = {}) {
+  const above = link(`${WEB}above`, 20, 20);
+  const video = el("video", 100, 100);
+  const play = el("button", 120, 130);
+  const player = new Node("div", { box: box(90, 90, 300, 200) });
+  player.append(video, play);
+  const moves: number[] = [];
+  const record = video.dispatchEvent as (event: unknown) => boolean;
+  Object.assign(video, { dispatchEvent: (event: PointerLike) => (moves.push(event.init.clientX as number), record(event)) });
+  const run = start_on({}, (root) => root.append(above, player), { more_state: state });
+  if (in_mode) run.chrome.browser.setAttribute(MEDIA_MODE_ATTRIBUTE, "10");
+  if (lent) run.child.lend_media({ main_video: () => video, find_player: () => ({ player }) });
+  const targets = () => run.pushes("chrome_hints.targets");
+  const collect_asked = () => run.child.received().find((message) => message.name === `${PREFIX}collect`)!.data;
+  const recollects = () => run.child.received().filter((message) => message.name === `${PREFIX}recollect`).length;
+  const start = async (session = 5) => {
+    assert.equal(run.hint_key(), true);
+    const reply = await run.collect(session, "follow");
+    assert.equal(reply?.ok, true);
+  };
+  const tick = () => [...run.child.intervals.values()].forEach((each) => each());
+  const wait_late = async (ms = LATE_READ_MS) => {
+    run.chrome.pass_time(ms);
+    await run.flush();
+  };
+  return { ...run, above, video, play, player, moves, targets, collect_asked, recollects, start, tick, wait_late };
+}
+
+test("f in the media mode wakes the player at once and every 500 ms, sends the player's controls first, and sends `first` with the targets", async () => {
+  const run = media_page();
+  await run.start();
+  assert.equal(run.collect_asked().wake, true);
+  assert.deepEqual(run.video.dispatched, ["pointermove:0", "mousemove:0"], "the wake did not start with the collect");
+  assert.equal(run.child.intervals.size, 1);
+  run.tick();
+  run.tick();
+  assert.equal(run.video.dispatched.length, 6);
+  // Each tick moves the point by a pixel, or a player that ignores a repeated point would not wake.
+  assert.deepEqual([...new Set(run.moves)].length, 3);
+  const [row] = run.targets();
+  const rows = JSON.parse(row!.targets as string) as number[][];
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0]![2], 130 + AREA.top, "the play button did not come first");
+  assert.equal(row!.first, 1);
+});
+
+test("the wake goes to the control that covers the video's middle when it lies in the player", async () => {
+  const run = media_page();
+  const cover = el("div", 100, 100, {}, {});
+  run.player.append(cover);
+  cover.ownerDocument = run.video.ownerDocument;
+  await run.start();
+  assert.deepEqual(cover.dispatched, ["pointermove:0", "mousemove:0"]);
+  assert.deepEqual(run.video.dispatched, []);
+});
+
+test("the wake stops at the session's end, at a clear, at a page event and when the media mode leaves", async () => {
+  const ended = async (how: (run: Awaited<ReturnType<typeof media_page>>) => unknown) => {
+    const run = media_page();
+    await run.start();
+    assert.equal(run.child.intervals.size, 1);
+    await how(run);
+    return run;
+  };
+  const cleared = await ended((run) => run.child.ask("clear", { inner: 10, session: 5 }));
+  // The session's tag is the request number the parent minted, not the extension's.
+  assert.equal(cleared.child.intervals.size, 1, "a clear of another session stopped the wake");
+  const own = await ended((run) => {
+    const req = (run.child.received().find((message) => message.name === `${PREFIX}collect`)!.data as { req: number }).req;
+    run.child.ask("clear", { inner: 10, session: req });
+  });
+  assert.equal(own.child.intervals.size, 0, "a clear left the wake running");
+  for (const type of ["scroll", "resize", "mousedown", "pagehide"]) {
+    const run = await ended((each) => each.child.fire(type, { target: each.chrome.page }));
+    assert.equal(run.child.intervals.size, 0, `${type} left the wake running`);
+  }
+  const idle = await ended((run) => void [...run.child.timers.values()].forEach((timer) => timer()));
+  assert.equal(idle.child.intervals.size, 0, "the idle end left the wake running");
+  // The mode leaves while the labels show: the routes go, and the next tick stops the wake.
+  const left = await ended((run) => run.child.withdraw_media());
+  assert.equal(left.child.intervals.size, 1);
+  const before = left.video.dispatched.length;
+  left.tick();
+  assert.equal(left.child.intervals.size, 0, "the wake outlived the mode");
+  assert.equal(left.video.dispatched.length, before, "a tick after the mode left still sent events");
+  // The video leaves the page, or the page hides.
+  const gone = await ended((run) => Object.assign(run.video, { parentNode: null }));
+  gone.tick();
+  assert.equal(gone.child.intervals.size, 0, "the wake outlived its video");
+  const hidden = await ended((run) => Object.assign(run.chrome.page, { hidden: true }));
+  hidden.tick();
+  assert.equal(hidden.child.intervals.size, 0, "the wake ran on a hidden page");
+});
+
+test("a start outside the media mode, or in it with no routes lent, wakes nothing and ranks nothing", async () => {
+  for (const [what, options] of [["no mode", { in_mode: false }], ["no routes", { lent: false }]] as [string, Parameters<typeof media_page>[0]][]) {
+    const run = media_page(options);
+    await run.start();
+    assert.equal(run.collect_asked().wake, options?.in_mode === false ? undefined : true, what);
+    assert.equal(run.child.intervals.size, 0, what);
+    assert.deepEqual(run.video.dispatched, [], what);
+    assert.equal("first" in run.targets()[0]!, false, what);
+    const rows = JSON.parse(run.targets()[0]!.targets as string) as number[][];
+    assert.equal(rows[0]![2], 20 + AREA.top, `${what} changed the order`);
+    // No late read either.
+    await run.wait_late();
+    assert.equal(run.recollects(), 0, `${what} read late`);
+  }
+  // The mode of another document is no mode here.
+  const other = media_page({ in_mode: false });
+  other.chrome.browser.setAttribute(MEDIA_MODE_ATTRIBUTE, "9");
+  await other.start();
+  assert.equal(other.collect_asked().wake, undefined);
+});
+
+test("a page with no video in view wakes nothing even in the media mode", async () => {
+  const run = media_page();
+  run.child.lend_media({ main_video: () => undefined, find_player: () => ({ player: run.player }) });
+  await run.start();
+  assert.equal(run.child.intervals.size, 0);
+  assert.equal("first" in run.targets()[0]!, false);
+  await run.wait_late();
+  assert.equal(run.recollects(), 0, "a start that woke nothing read late");
+});
+
+test("a woken start reads once more after 250 ms, with the player's controls still first, and a start that ended before then reads nothing", async () => {
+  const run = media_page();
+  await run.start();
+  await run.wait_late(LATE_READ_MS - 1);
+  assert.equal(run.recollects(), 0, "the late read came early");
+  await run.wait_late(1);
+  assert.equal(run.recollects(), 1);
+  await run.label_all(5);
+  await run.wait_late(5000);
+  assert.equal(run.recollects(), 1, "the late read ran again");
+  // The frame script keeps ranking on a read again, so the new labels keep the controls first.
+  const req = (run.collect_asked() as { req: number }).req;
+  run.child.ask("recollect", { req: 50, inner: 10, session: req });
+  const again = run.child.sent.at(-1)!.data;
+  assert.equal(again.first, 1);
+  assert.equal((again.rows as number[][])[0]![2], 130);
+
+  const quick = media_page();
+  await quick.start();
+  quick.child.fire("scroll", { target: quick.chrome.page });
+  await quick.flush();
+  assert.deepEqual(quick.pushes("chrome_hints.end"), [{ session: 5 }]);
+  const asked = quick.recollects();
+  await quick.wait_late(LATE_READ_MS * 4);
+  assert.equal(quick.recollects(), asked, "a session that ended read the dead page");
+  assert.equal(quick.child.intervals.size, 0);
+});
+
+test("a late read that finds the controls mounted sends them first with the new read", async () => {
+  const run = media_page();
+  await run.start();
+  const mounted = el("button", 200, 130);
+  run.player.append(mounted);
+  mounted.ownerDocument = run.video.ownerDocument;
+  await run.wait_late();
+  const read = run.pushes("chrome_hints.targets").filter((args) => args.read === 1);
+  assert.equal(read.length, 1);
+  assert.equal(read[0]!.first, 2, "the new control did not join the leading rows");
+});
+
+test("a `first` that is missing, negative, fractional, text or past the row count is ignored by the parent", async () => {
+  for (const first of [undefined, -1, 0.5, "1", null, 3, 2 ** 40, NaN]) {
+    const run = media_page();
+    run.child.tamper.with = (sent) => (sent.name === `${PREFIX}targets` && Array.isArray(sent.data.rows) ? { ...sent, data: { ...sent.data, first } } : sent);
+    await run.start();
+    assert.equal("first" in run.targets()[0]!, false, `first ${String(first)} reached the extension`);
+  }
+  const run = media_page();
+  run.child.tamper.with = (sent) => (sent.name === `${PREFIX}targets` && Array.isArray(sent.data.rows) ? { ...sent, data: { ...sent.data, first: 2 } } : sent);
+  await run.start();
+  assert.equal(run.targets()[0]!.first, 2, "a first of every row is a valid first");
+  // A `woken` that is not true wakes no late read.
+  const other = media_page();
+  other.child.tamper.with = (sent) => (sent.name === `${PREFIX}targets` && Array.isArray(sent.data.rows) ? { ...sent, data: { ...sent.data, woken: 1 } } : sent);
+  await other.start();
+  await other.wait_late();
+  assert.equal(other.recollects(), 0);
+});
+
+test("a woken start with no target stays open for the late read, which labels the controls that mount then, and ends with the nothing notice when that read finds none too", async () => {
+  const empty = () => {
+    const run = media_page();
+    // Only the player's own controls: none yet, since the bar is hidden.
+    run.play.checkVisibility = () => false;
+    run.above.checkVisibility = () => false;
+    return run;
+  };
+  const mounted = empty();
+  await mounted.start();
+  assert.equal(mounted.child.intervals.size, 1, "the wake stopped with nothing to label");
+  assert.equal(mounted.held(), "chrome_hints");
+  assert.deepEqual(mounted.pushes("chrome_hints.end"), []);
+  mounted.play.checkVisibility = () => true;
+  await mounted.wait_late();
+  const read = mounted.pushes("chrome_hints.targets").filter((args) => args.read === 1);
+  assert.equal(read.length, 1, "the late read sent no controls");
+  assert.equal(read[0]!.first, 1);
+  // The extension's draw of that read shows its labels, though the session drew none before.
+  const rows = JSON.parse(read[0]!.targets as string) as number[][];
+  await mounted.draw(5, rows.map(([id], index) => [id!, "as"[index]!]), 1, { read: 1 });
+  assert.equal(mounted.label_nodes().length, rows.length, "the late read's labels did not show");
+
+  const nothing = empty();
+  await nothing.start();
+  await nothing.wait_late();
+  assert.deepEqual(nothing.pushes("chrome_hints.end"), [{ session: 5, empty: 1 }], "the end did not say the read was empty");
+  assert.equal(nothing.held(), undefined);
+  assert.equal(nothing.child.intervals.size, 0, "the wake outlived the empty session");
+
+  // Without the second read the start says there is nothing, as before, and the frame script's wake goes.
+  const plain_start = media_page({ state: {} });
+  plain_start.play.checkVisibility = () => false;
+  plain_start.above.checkVisibility = () => false;
+  assert.equal(plain_start.hint_key(), true);
+  assert.equal((await plain_start.collect(5, "follow"))?.ok, false);
+  await plain_start.flush();
+  assert.equal(plain_start.child.intervals.size, 0);
+  assert.equal(plain_start.held(), undefined);
+});
+
+test("a read that throws in a woken start answers `changed` and stops the wake", async () => {
+  const run = media_page();
+  run.chrome.page.querySelectorAll = () => {
+    throw new Error("broken");
+  };
+  assert.equal(run.hint_key(), true);
+  assert.equal((await run.collect(5, "follow"))?.ok, false);
+  await run.flush();
+  assert.equal(run.child.intervals.size, 0, "the wake ran on after a failed start");
+  assert.equal(run.child.sent.at(-1)!.data.error, "changed");
+});
+
+test("a key typed while a woken start with no target waits is held for the first labels, and the late read still labels the controls that mount", async () => {
+  const run = media_page();
+  run.play.checkVisibility = () => false;
+  run.above.checkVisibility = () => false;
+  await run.start();
+  assert.equal(run.held(), "chrome_hints");
+  // The extension draws nothing for no target, so the key is early and drops no read.
+  run.chrome.press("s");
+  run.play.checkVisibility = () => true;
+  await run.wait_late();
+  assert.equal(run.pushes("chrome_hints.targets").filter((args) => args.read === 1).length, 1);
+  assert.deepEqual(run.pushes("chrome_hints.end"), []);
+  assert.equal(run.held(), "chrome_hints");
+});
+
+test("an empty draw from the extension ends a session, so a start with no target must get none", async () => {
+  const run = media_page();
+  run.play.checkVisibility = () => false;
+  run.above.checkVisibility = () => false;
+  await run.start();
+  await run.draw(5, [], 1);
+  assert.deepEqual(run.pushes("chrome_hints.end"), [{ session: 5 }]);
+});
+
+test("a late read the page cannot answer ends a woken start with no target and stops the wake, with no notice since the page changed", async () => {
+  const run = media_page();
+  run.play.checkVisibility = () => false;
+  run.above.checkVisibility = () => false;
+  await run.start();
+  run.chrome.page.querySelectorAll = () => {
+    throw new Error("broken");
+  };
+  await run.wait_late();
+  assert.deepEqual(run.pushes("chrome_hints.end"), [{ session: 5 }]);
+  assert.equal(run.child.intervals.size, 0);
+});
+
+test("a page that mounts a login form while the wake's events run gets no labels, and the wake stops", async () => {
+  const run = media_page();
+  const record = run.video.dispatchEvent as (event: unknown) => boolean;
+  Object.assign(run.video, {
+    dispatchEvent: (event: unknown) => {
+      const field = el("input", 300, 400, { type: "password" }, { type: "password" });
+      field.ownerDocument = run.chrome.page;
+      run.chrome.page_root.append(field);
+      return record(event);
+    },
+  });
+  assert.equal(run.hint_key(), true);
+  const reply = await run.collect(5, "follow");
+  assert.equal(reply?.ok, false);
+  await run.flush();
+  assert.equal(run.child.sent.at(-1)!.data.error, "login_form");
+  assert.deepEqual(run.pushes("chrome_hints.targets"), [], "targets of a page the rule refuses left the frame script");
+  assert.equal(run.child.intervals.size, 0, "the wake ran on");
+  assert.equal(run.held(), undefined);
 });

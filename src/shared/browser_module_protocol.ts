@@ -1302,13 +1302,14 @@ export const MODULE_TO_EXTENSION_KINDS: KindTable = {
   // A forward leaf of the tree matched: `keys` holds the tokens of its path, joined by one space, and `count` the typed count or 0 for none. `repeat` is 1 for the repeat of a held key, which the router records as one press (`repeat` on its request); an older module sends none. The background matches the keys again against its own tree and runs the binding in the active tab. Chrome names no tab.
   run: { args: { keys: "text", count: "int", repeat: "optional_int" }, reply: true, max_bytes: RUN_BYTES },
   // One part of a session's targets: `targets` is a list of [id, left, top, width, height] in CSS pixels.
-  "chrome_hints.targets": { args: { session: "int", part: "int", parts: "int", targets: "text", read: "optional_int" }, reply: false, max_bytes: CHROME_HINT_PART_BYTES },
+  // `first`: the count of leading rows, over all parts in order, that take the shortest labels in the order sent, before the rest in reading order (the controls of a woken media player). Every part may carry it, and the extension reads it from part 0. A module that sends none, or a value that is no whole number from 0 to the row count, gets reading order throughout.
+  "chrome_hints.targets": { args: { session: "int", part: "int", parts: "int", targets: "text", read: "optional_int", first: "optional_int" }, reply: false, max_bytes: CHROME_HINT_PART_BYTES },
   // A key typed while the labels show. `seq` counts up per session, so a key read twice runs once. `key` is the event's key, and `token` the key as a key row names it (`<S-Tab>`, `<Space>`), which an older module leaves out.
   "chrome_hints.key": { args: { session: "int", seq: "int", key: "text", token: "optional_text", read: "optional_int" }, reply: false, max_bytes: PANE_CALL_BYTES },
   // One part of the texts of a session's targets, for text mode: `texts` is a list of [id, text], each text at most CHROME_HINT_TEXT_CHARS with no control or format character. A target with no text has no row.
   "chrome_hints.texts": { args: { session: "int", part: "int", parts: "int", texts: "text", read: "optional_int" }, reply: false, max_bytes: CHROME_HINT_PART_BYTES },
-  // The session ended in chrome: Escape, a click, the window left the front or closed, or no labels came.
-  "chrome_hints.end": { args: { session: "int" }, reply: false, max_bytes: PANE_CALL_BYTES },
+  // The session ended in chrome: Escape, a click, the window left the front or closed, or no labels came. `empty` is 1 when a start that woke a media player and found no target waited for the late read and found none either: the extension then says "Nothing to hint here".
+  "chrome_hints.end": { args: { session: "int", empty: "optional_int" }, reply: false, max_bytes: PANE_CALL_BYTES },
   // The user typed a `hint.browser` binding with the focus in a dialog, the Library, Page Info or an open panel. `start` is a token the module made for that key in that window. A reply, so a start read twice runs once.
   "chrome_hints.want": { args: { start: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // The user typed the `hints.start` key in DevTools. `ask` is a token the module made for that key, and the module drops the keys typed until the labels show. A reply, as for `chrome_hints.want`, so an ask read twice runs once and never clears the session it started. The session's targets, keys and end come on the chrome_hints rows.

@@ -29,6 +29,22 @@ const clipboard_text = `(async () => {
 const media_page = (sound, picture) => `<!doctype html><html><head><meta charset="utf-8"><title>media</title>
 <style>body { margin: 0; } video { display: block; width: 320px; height: 180px; margin: 20px; background: #222; }</style></head><body>
 <video id="sound" src="${sound}" loop></video><video id="picture" src="${picture}" loop style="width: 160px; height: 90px"></video></body></html>`;
+// A player whose bar shows only after a pointer move over the player and hides 3 s later, as a site player's does. The link comes before the player, so reading order labels it first. The bar holds a fullscreen button, which makes the player the one `find_player` names.
+const player_page = (picture, late = false) => `<!doctype html><html><head><meta charset="utf-8"><title>player</title>
+<style>body { margin: 0; } a { display: block; margin: 20px; } #player { position: relative; width: 320px; height: 180px; margin: 20px; } #clip { display: block; width: 100%; height: 100%; background: #222; }
+#bar { display: none; position: absolute; left: 0; right: 0; bottom: 0; gap: 12px; padding: 6px; background: #000a; } #bar button { width: 80px; height: 30px; }</style></head><body>
+${late ? "" : `<a id="above" href="https://example.com/above">A link above the player</a>`}
+<div id="player"><video id="clip" src="${picture}" loop></video><div id="bar"><button id="play">Play</button><button id="fs" aria-label="Fullscreen">Full</button></div></div>
+<script>
+const bar = document.getElementById("bar");
+let hide;
+document.getElementById("player").addEventListener("mousemove", () => {
+  // The late player mounts its bar well after the move, so the first read finds nothing to label.
+  clearTimeout(hide);
+  ${late ? `setTimeout(() => (bar.style.display = "flex"), 120);` : `bar.style.display = "flex";`}
+  hide = setTimeout(() => (bar.style.display = "none"), 3000);
+});
+</script></body></html>`;
 // An article Reader View keeps, with the video inside it.
 const article_page = (sound) => `<!doctype html><html><head><meta charset="utf-8"><title>An article with a video</title></head><body><article><h1>An article with a video</h1>
 <ul>${Array.from({ length: 12 }, (_, index) => `Entry ${index + 1}`).map((word) => `<li><h3><a href="https://example.com/${word.replace(" ", "-")}">${word} is part of the long day of a desert fox</a></h3><p>A short note under the title of ${word}.</p></li>`).join("")}</ul>
@@ -60,7 +76,7 @@ export async function run_cases(context) {
     const path = new URL(request.url, "http://x").pathname;
     // A load that answers with no content leaves the page where it is.
     if (path === "/nocontent") return void response.writeHead(204).end();
-    const body = path === "/media" ? media_page(sound, picture) : path === "/article" ? article_page(sound) : undefined;
+    const body = path === "/media" ? media_page(sound, picture) : path === "/player" ? player_page(picture) : path === "/player_late" ? player_page(picture, true) : path === "/article" ? article_page(sound) : undefined;
     response.writeHead(body === undefined ? 404 : 200, { "content-type": "text/html; charset=utf-8" }).end(body ?? "");
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -130,8 +146,8 @@ export async function run_cases(context) {
     await poll_until(`${what}: the labels to show`, async () => (await chrome(label_count)) > 0, { timeout_ms: 5000 });
     await sleep(LABELS_SEEN_MS);
   }
-  // The label over the element of the page with this id, as p55_frame_hints finds it.
-  async function pick_page_element(id) {
+  // The label over the element of the page with this id, or null, as p55_frame_hints finds it.
+  async function label_over(id) {
     const where = await in_selected_page(`(win) => { const rect = win.document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return { left: rect.left, top: rect.top, dpr: win.devicePixelRatio }; }`);
     const label = await chrome(`(async () => {
       const w = ${W};
@@ -146,6 +162,10 @@ export async function run_cases(context) {
       }
       return best_distance <= 3 ? best : null;
     })()`);
+    return label;
+  }
+  async function pick_page_element(id) {
+    const label = await label_over(id);
     expect(label !== null, `${id} got no label`);
     await press_keys(...label.split(""));
   }
@@ -429,6 +449,45 @@ export async function run_cases(context) {
     await wait_mode("MEDIA");
     await press_keys("-k", "Escape");
     await mode_gone("Escape after the hints");
+  });
+
+  await tab_case("f in the media mode wakes the player, so its hidden bar gets labels that come before the link above it, and the wake ends with the session", async () => {
+    await home("mk_wake");
+    await open_tab(`${origin}/player`);
+    await poll_until("the video to load", async () => (await video("clip"))?.ready >= 1, { timeout_ms: 10000 });
+    await focus_page();
+    await enter_media();
+    const bar_shown = () => in_selected_page(`(win) => win.document.getElementById("bar").style.display === "flex"`);
+    expect(!(await bar_shown()), "the bar showed before any pointer move");
+    await start_hints(["f"], "f in the media mode");
+    expect(await bar_shown(), "the hint start did not wake the player");
+    const [play, full, above] = [await label_over("play"), await label_over("fs"), await label_over("above")];
+    expect(play !== null && full !== null && above !== null, `a label is missing: ${JSON.stringify({ play, full, above })}`);
+    // The labels run a, s, d, ... in the order the extension ranks the targets, and reading order puts the link first.
+    const letters = "asdfghjkl";
+    expect(letters.indexOf(play) < letters.indexOf(above) && letters.indexOf(full) < letters.indexOf(above), `the link has a shorter label than the controls: ${JSON.stringify({ play, full, above })}`);
+    // The wake holds the bar past its own 3 s, since it repeats while the labels show.
+    await sleep(3600);
+    expect(await bar_shown(), "the bar hid while the labels showed");
+    await press_keys("-k", "Escape");
+    await poll_until("the labels to go", async () => (await chrome(label_count)) === 0, { timeout_ms: 5000 });
+    // With hint mode over the repeat is over, so the player hides its bar again. The mode stays.
+    await poll_until("the bar to hide once the wake ended", async () => !(await bar_shown()), { timeout_ms: 6000 });
+    expect((await bar_mode()) === "MEDIA", "the media mode ended with the hints");
+  });
+
+  await tab_case("f in the media mode on a player with no target before the wake still opens, and its late read labels the bar that mounts", async () => {
+    await home("mk_wake_late");
+    await open_tab(`${origin}/player_late`);
+    await poll_until("the video to load", async () => (await video("clip"))?.ready >= 1, { timeout_ms: 10000 });
+    await focus_page();
+    await enter_media();
+    await press_keys("f");
+    await poll_until("the labels of the late bar", async () => (await chrome(label_count)) >= 2, { timeout_ms: 5000 });
+    await sleep(LABELS_SEEN_MS);
+    expect((await label_over("play")) !== null && (await label_over("fs")) !== null, "the late controls got no label");
+    await press_keys("-k", "Escape");
+    await poll_until("the labels to go", async () => (await chrome(label_count)) === 0, { timeout_ms: 5000 });
   });
 
   await tab_case("a macro of media mode keys on a restricted host records each key, and @a replays them there in the mode", async () => {

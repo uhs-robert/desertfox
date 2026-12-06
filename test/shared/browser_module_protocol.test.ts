@@ -725,6 +725,15 @@ test("a second read of a hint session: the reload carries a session and a read n
   assert.deepEqual([key({}), key({ read: 2 }), key({ read: "2" })], [true, true, false]);
 });
 
+test("the leading count of a read is an optional whole number on the targets, and no new level or hello feature comes with it", () => {
+  assert.equal(MODULE_TO_EXTENSION_KINDS["chrome_hints.targets"]!.args.first, "optional_int");
+  const targets = (more: Record<string, unknown>) => validate_message({ v: V, id: "t1", kind: "chrome_hints.targets", args: { session: 1, part: 0, parts: 1, targets: "[]", ...more } }, MODULE_TO_EXTENSION_KINDS);
+  assert.deepEqual([targets({}).ok, targets({ first: 2 }).ok, targets({ first: 2, read: 1 }).ok, targets({ first: "2" }).ok, targets({ first: 1.5 }).ok], [true, true, true, false, false]);
+  // An older module sends none and an older extension drops the unknown arg, so the arg needs no level.
+  const checked = targets({ first: 2 });
+  assert.ok(checked.ok && (checked.value as { args: { first?: number } }).args.first === 2);
+});
+
 test("firefox_page.open takes a page name from the module's list, an optional where and tab id, and never an address", () => {
   const open = (args: Record<string, unknown>) => validate_message({ v: V, id: "f1", kind: "firefox_page.open", args }, EXTENSION_TO_MODULE_KINDS);
   for (const page of MODULE_FIREFOX_PAGES) assert.deepEqual(open({ page }), { ok: true, value: { v: V, id: "f1", kind: "firefox_page.open", args: { page } } }, page);
