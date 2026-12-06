@@ -2,7 +2,7 @@
 // Every run's Firefox is the private copy with the module in chrome.d (firefox_copy.mjs). The pieces turn the module on for their own cases and leave it off.
 import { evaluate_in_browsing_context, evaluate_in_chrome } from "./rdp.mjs";
 
-const MODULE_PREF = "desertfox.browser_module.enabled";
+export const MODULE_PREF = "desertfox.browser_module.enabled";
 const STATE_KEY = "desertfox_browser_module_state";
 const STATUS_KEY = "desertfox_browser_module_status";
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
@@ -194,7 +194,7 @@ export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_
     }
   }
 
-  return { hold_key, without_devtools_rows, turn_vertical_tabs_off, wait_main_window_focus, bar_message, chrome, close_private_windows, session_value, set_session_value, module_status, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, switches_one, switches_none, scrolls, close_selected_tab, home };
+  return { hold_key, without_devtools_rows, turn_vertical_tabs_off, wait_main_window_focus, bar_message, chrome, close_private_windows, session_value, set_session_value, module_status, set_pref, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, switches_one, switches_none, scrolls, close_selected_tab, home };
 }
 
 // The command line panel (browser_module/desertfox-cmdline-panel.js) of the most recent window, read from chrome, and its page read in its own process.
