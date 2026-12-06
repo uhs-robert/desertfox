@@ -437,22 +437,25 @@ export async function run_cases(context) {
     await home("bm_dt_debugger");
     // The Debugger lists no data: source under a host, so this page comes from the test server under another site name.
     await open_tab(context.url_of("page", "bm_dt_debugger_sources").replace("127.0.0.1", "localhost"));
-    await show_tool("jsdebugger");
-    const SOURCES = `${TOOLBOX} const doc = tb.getPanel("jsdebugger").panelWin.document;`;
-    await poll_until("the sources tree to list a node", () => chrome(`(async () => { ${SOURCES} return doc.querySelectorAll(".sources-list [role=treeitem]").length > 1; })()`), { timeout_ms: 10000 });
-    await chrome(`(async () => { ${SOURCES} const first = doc.querySelector(".sources-list [role=treeitem]"); first.click(); doc.defaultView.focus(); (first.closest("[role=tree]") ?? first).focus(); })()`);
-    const sources_state = () => chrome(`(async () => { ${SOURCES} const node = doc.querySelector(".sources-list .tree-node.focused"); return node ? [node.textContent.trim(), node.getAttribute("aria-expanded")] : null; })()`);
-    await poll_until("the first source node to take the focus", async () => (await sources_state()) !== null);
-    await focus_in_devtools();
-    const [first] = await sources_state();
-    await moves("h", sources_state, [first, "false"], "h collapses the first node");
-    await moves("l", sources_state, [first, "true"], "l expands it");
-    await poll_until("the expanded node to show a child", () => chrome(`(async () => { ${SOURCES} return doc.querySelectorAll(".sources-list [role=treeitem]").length > 1; })()`));
-    await press_keys("j");
-    await poll_until("j to move to the next node", async () => (await sources_state())?.[0] !== first, { timeout_ms: 3000 });
-    await moves("k", sources_state, [first, "true"], "k moves back");
-    // A docked toolbox with the focus in the sources tree stays over the next case's page and keeps the focus from it.
-    await chrome(`(async () => { ${DT} const w = ${W}; await gDevTools.closeToolboxForTab(w.gBrowser.selectedTab); w.gBrowser.selectedBrowser.focus(); })()`);
+    try {
+      await show_tool("jsdebugger");
+      const SOURCES = `${TOOLBOX} const doc = tb.getPanel("jsdebugger").panelWin.document;`;
+      await poll_until("the sources tree to list a node", () => chrome(`(async () => { ${SOURCES} return doc.querySelectorAll(".sources-list [role=treeitem]").length > 1; })()`), { timeout_ms: 10000 });
+      await chrome(`(async () => { ${SOURCES} const first = doc.querySelector(".sources-list [role=treeitem]"); first.click(); doc.defaultView.focus(); (first.closest("[role=tree]") ?? first).focus(); })()`);
+      const sources_state = () => chrome(`(async () => { ${SOURCES} const node = doc.querySelector(".sources-list .tree-node.focused"); return node ? [node.textContent.trim(), node.getAttribute("aria-expanded")] : null; })()`);
+      await poll_until("the first source node to take the focus", async () => (await sources_state()) !== null);
+      await focus_in_devtools();
+      const [first] = await sources_state();
+      await moves("h", sources_state, [first, "false"], "h collapses the first node");
+      await moves("l", sources_state, [first, "true"], "l expands it");
+      await poll_until("the expanded node to show a child", () => chrome(`(async () => { ${SOURCES} return doc.querySelectorAll(".sources-list [role=treeitem]").length > 1; })()`));
+      await press_keys("j");
+      await poll_until("j to move to the next node", async () => (await sources_state())?.[0] !== first, { timeout_ms: 3000 });
+      await moves("k", sources_state, [first, "true"], "k moves back");
+    } finally {
+      // A docked toolbox with the focus in the sources tree stays over the next case's page and keeps the focus from it.
+      await chrome(`(async () => { ${DT} const w = ${W}; await gDevTools.closeToolboxForTab(w.gBrowser.selectedTab); w.gBrowser.selectedBrowser.focus(); })()`);
+    }
   });
 
   // ---- Tool keys.
