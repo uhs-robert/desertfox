@@ -31,7 +31,7 @@ export async function run_cases(context) {
   await open_page("page", "pl", { new_tab: true });
   await set(":set -t theme catppuccin");
 
-  for (const style of ["reticle", "neovim"]) {
+  for (const style of ["reticle", "neovim", "terminal"]) {
   current_style = style;
   await set(`:set -t ui_style ${style}`);
   for (const scheme of ["dark", "light"]) {
