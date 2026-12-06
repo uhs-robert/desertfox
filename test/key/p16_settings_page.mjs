@@ -45,7 +45,7 @@ export async function run_cases({ run_case, press_keys, poll_until, rdp, extensi
     await poll_until("the settings page to list the settings", () => in_page(`return !!view && view.document.querySelectorAll("[data-setting]").length > 20;`).catch(() => false), { timeout_ms: 10000 });
     if (process.env.DESERTFOX_SHOT_DIR) { await sleep(300); await take_shot(`${process.env.DESERTFOX_SHOT_DIR}/settings-page.png`); }
 
-    await in_page(row("which_key_border", `const select = row.querySelector("select"); select.selectedIndex = 1; select.dispatchEvent(new view.Event("change"));`));
+    await in_page(row("which_key_border", `const select = row.querySelector("select"); select.selectedIndex = 2; select.dispatchEvent(new view.Event("change"));`));
     await poll_until("the select change to reach settings.toml", async () => border_line("round").test(await settings_toml()));
     await poll_until("the tag to turn changed", async () => (await tag_of("which_key_border")) === "changed");
     expect((await tag_of("which_key_border")) === "changed", "the tag did not turn changed");

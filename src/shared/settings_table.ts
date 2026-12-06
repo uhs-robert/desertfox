@@ -71,7 +71,8 @@ export const SETTINGS_TABLE = {
   // The start step of each grab. `[` and `]` still halve and double it, on the same ladder.
   grab_step_px: { kind: "enum", values: GRAB_STEPS_PX, default: 3 },
   which_key_repeat: { kind: "boolean", default: true },
-  which_key_border: { kind: "enum", values: ["square", "round", "chamfer"], default: "square" },
+  // `style` takes the ui style's own shape (`ui_style_borders.ts`, which a test ties to this list). The compiler resolves it, so everything downstream reads a shape.
+  which_key_border: { kind: "enum", values: ["style", "square", "round", "chamfer"], default: "style" },
   // Global only: the compiled keymap carries it, and the content script compares the typed keys with it. An exact match skips the delayed open, so a prefix that also has a longer reach (`g` of `gg`) does not open its panel after the delay. An instant redraw still shows it.
   which_key_skip: { kind: "text_list", expectation: "a list of key prefixes in keymap notation", key_sequences: true, default: [] },
   hint_letters: { kind: "custom", schema: { type: "string", minLength: 2 }, default: "asdfghjkl" },

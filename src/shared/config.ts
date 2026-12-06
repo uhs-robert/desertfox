@@ -31,7 +31,8 @@ export type SearchEngine = {
   origins?: Record<string, string>;
 };
 
-export type WhichKeyBorder = Settings["which_key_border"];
+// The shape a panel draws. The setting also has `style`, which the compiler resolves to one of these.
+export type WhichKeyBorder = Exclude<Settings["which_key_border"], "style">;
 export type ModeIndicator = Settings["mode_indicator"];
 export type NewTabLink = Settings["newtab_links"][number];
 

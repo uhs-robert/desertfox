@@ -138,7 +138,7 @@ test("a change goes into settings.toml, and reset removes it there so the defaul
   assert.deepEqual(local[SAVED_SETTINGS_STORAGE_KEY], {});
   assert.equal(stored_settings_toml(local), 'which_key_border = "chamfer"\nhint_letters = "ab"\n');
   await session.reset("which_key_border");
-  assert.equal(session.field("which_key_border")!.row.value, "square");
+  assert.equal(session.field("which_key_border")!.row.value, "style");
   assert.equal(session.field("which_key_border")!.row.top_layer, "default");
   assert.equal(stored_settings_toml(local), 'hint_letters = "ab"\n');
 });

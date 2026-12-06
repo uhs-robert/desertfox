@@ -64,8 +64,9 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     "name": "which_key_border",
     "settable": true,
     "is_toggle": false,
-    "expectation": "\"square\", \"round\" or \"chamfer\"",
+    "expectation": "\"style\", \"square\", \"round\" or \"chamfer\"",
     "values": [
+      "style",
       "square",
       "round",
       "chamfer"
