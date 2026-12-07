@@ -119,10 +119,9 @@ test("a Reticle hairline stays visible and the faint one stays quieter, in every
 
 // The command line and the in-page panels blend roles in their own style files. The blends repeat here, and the checks below tie them to the files, so a change in either place shows up as a failing test.
 const blend = (first: string, share: number, second: string) => to_hex(to_channels(first).map((channel, at) => channel * share + to_channels(second)[at]! * (1 - share)));
-// Accent text (primary and secondary) is a theme color picked for hue. A few light themes already sit under 3 on the panel colors (worst today: 2.63, primary on the selected row), so 2.5 holds today and catches a drop.
-const ACCENT_TEXT_FLOOR = 2.5;
-// fg_core on the panel colors is 3.82 at worst (tokyo_night light 1, on the selected row), under the 4.5 it has on bg_core.
-const CORE_TEXT_FLOOR = 3.5;
+// Accent text (primary and secondary) is a theme color picked for hue.
+const ACCENT_TEXT_FLOOR = 3;
+const CORE_TEXT_FLOOR = 4.5;
 const panel_surface = (colors: RoleColors) => blend(colors.bg_mantle, 0.4, colors.bg_core);
 const selected_row = (colors: RoleColors) => blend(colors.primary, 0.16, colors.bg_core);
 
