@@ -57,9 +57,9 @@ const LAYER_COUNT = `(async () => { ${TOOLBOX} if (!tb) return 0; let count = 0;
 const TREE_PAGE = `data:text/html,${encodeURIComponent("<!doctype html><title>tree</title><main><section><p>one</p><p>two</p></section><p>three</p></main><div style='height:4000px'></div>")}`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, on_teardown, run_line, sleep, take_shot, clear_notices, spawn_client } = context;
+  const { run_case, setup, expect, poll_until, press_keys, on_teardown, run_line, sleep, take_shot, in_background, clear_notices, spawn_client } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, module_status, home, open_tab, in_selected_page, page_scroll, switches_one, focus_page } = steps;
+  const { chrome, session_value, set_session_value, module_status, home, open_tab, in_selected_page, page_scroll, switches_one, focus_page } = steps;
 
   await setup("turn the module on", () => steps.turn_on_module());
   // Moving a toolbox saves its docked height (83 px after the window cases) and its previous host. Later pieces open toolboxes in that panel and miss their clicks.
@@ -73,6 +73,8 @@ export async function run_cases(context) {
     await poll_until(`the ${tool} panel to open`, () => chrome(`(async () => { ${DT} const tb = gDevTools.getToolboxForTab(${W}.gBrowser.selectedTab); return tb?.currentToolId === ${JSON.stringify(tool)} && !!tb.getPanel(${JSON.stringify(tool)}); })()`), { timeout_ms: 15000 });
     expect(!(await chrome(`(async () => { ${TOOLBOX} return tb.splitConsole; })()`)), "the split console is open and would take the focus");
   }
+  // A docked toolbox that keeps the focus stays over the next case's page and keeps the focus from it.
+  const close_docked_toolbox = () => chrome(`(async () => { ${DT} const w = ${W}; await gDevTools.closeToolboxForTab(w.gBrowser.selectedTab); w.gBrowser.selectedBrowser.focus(); })()`);
   const focus_in_devtools = async () => {
     const href = await chrome(`(async () => String(Services.focus.focusedWindow?.location?.href ?? ""))()`);
     expect(/^(about:devtools-toolbox|chrome:\/\/devtools\/)/.test(href), `the focus is not in DevTools: ${href}`);
@@ -433,6 +435,61 @@ export async function run_cases(context) {
     });
   });
 
+  await run_case("with no devtools rows, a module whose hello lists the devtools part as off gets no hint key, so f stays DevTools' and the tree keys stay", async () => {
+    try {
+      await home("bm_dt_hints_flag");
+      const HELLO_KEY = "desertfox_browser_module_hello";
+      const own_hello = await session_value(HELLO_KEY);
+      expect(own_hello?.off === undefined, `the module's hello lists parts as off: ${JSON.stringify(own_hello)}`);
+      const last_table = async () => ((await session_value("desertfox_browser_module_from_extension")) ?? []).filter((message) => message.kind === "devtools.keys").at(-1)?.args.keys.map(({ key }) => key).join("");
+      // Teardowns run at the piece's end, and the cases after this one need the hint key back.
+      try {
+        await set_session_value(HELLO_KEY, { ...own_hello, off: ["devtools"] });
+        await poll_until("the extension to push the table of the tree keys alone", async () => (await last_table()) === "jkhl", { timeout_ms: 5000 });
+        await open_tab(TREE_PAGE);
+        await show_tool("inspector");
+        await markup_on_section();
+        await poll_until("the section to be selected and collapsed", async () => JSON.stringify(await markup_state()) === JSON.stringify(["section", false]));
+        await focus_in_devtools();
+        await steps.without_devtools_rows(async () => {
+          await press_keys("f");
+          await sleep(NO_EFFECT_MS);
+          expect((await layers()) === 0, "f showed labels with no hint key in the table");
+          await moves("l", markup_state, ["section", true], "the tree keys stay: l expands");
+        });
+      } finally {
+        await set_session_value(HELLO_KEY, own_hello);
+        await poll_until("the hint key to come back with the module's own hello", async () => (await last_table()) === "jkhlf;v/nNgJK:", { timeout_ms: 5000 });
+      }
+    } finally {
+      await close_docked_toolbox();
+    }
+  });
+
+  await run_case("a lost ask, which a busy or restarted background never answers, drops the letters for its time and then gives them back", async () => {
+    try {
+      await home("bm_dt_hints_unanswered");
+      await open_tab(TREE_PAGE);
+      await show_tool("inspector");
+      await markup_on_section();
+      await poll_until("the section to be selected and collapsed", async () => JSON.stringify(await markup_state()) === JSON.stringify(["section", false]));
+      await focus_in_devtools();
+      // The ask goes nowhere, as when the background is busy or restarts before it reads it.
+      await chrome(`(async () => { const core = Services.desertfox_browser_module; const send = core.send; Services.desertfox_key_test_send = send; core.send = (kind, ...rest) => (kind === "devtools_hints.ask" ? { ok: true, id: "dropped" } : send(kind, ...rest)); })()`);
+      try {
+        await press_keys("f");
+        await stays(["l"], markup_state, "l right after f is dropped");
+        await sleep(2000);
+        expect((await layers()) === 0, "labels showed with no answer");
+        await moves("l", markup_state, ["section", true], "after the ask's time l expands again");
+      } finally {
+        await chrome(`(async () => { Services.desertfox_browser_module.send = Services.desertfox_key_test_send; delete Services.desertfox_key_test_send; })()`);
+      }
+    } finally {
+      await close_docked_toolbox();
+    }
+  });
+
   await run_case("docked Debugger: j and k move through the sources tree, h and l collapse and expand", async () => {
     await home("bm_dt_debugger");
     // The Debugger lists no data: source under a host, so this page comes from the test server under another site name.
@@ -555,6 +612,132 @@ export async function run_cases(context) {
     await moves("j", markup_state, ["p", false], "j after the one-shots moves the tree");
   });
 
+  await run_case("docked Inspector: Alt+? lists the DevTools keys with the g group, the next key closes the list and runs, and the menu bar stays shut", async () => {
+    try {
+      await home("bm_dt_list");
+      await open_tab(TREE_PAGE);
+      await show_tool("inspector");
+      await markup_on_section();
+      await focus_in_devtools();
+      await press_keys(...ALT("?"));
+      let listed = [];
+      await poll_until("the DevTools list", async () => {
+        listed = (await chrome(WHICHKEY_NOW))?.keys ?? [];
+        return ["j", "g"].every((key) => listed.includes(key));
+      }, { timeout_ms: 3000 });
+      expect(!listed.includes("t"), `a normal key is in the DevTools list: ${listed.join(" ")}`);
+      const bar = await menu_bar();
+      expect(bar.open === 0 && bar.inactive === "true", `Alt+? opened the menu bar: ${JSON.stringify(bar)}`);
+      await moves("j", markup_state, ["p", false], "j after the list moves the tree");
+      await root_list_closed("j");
+    } finally {
+      await close_docked_toolbox();
+    }
+  });
+
+  await run_case("in the console input, Alt+O J switches one browser tab and types nothing, and a key the tree lacks after Alt+O types nothing and shows no notice", async () => {
+    try {
+      await home("bm_dt_once_field");
+      await poll_until("the state's chord", async () => (await session_value(STATE_KEY))?.normal_once_keys?.includes("<A-o>"), { timeout_ms: 5000 });
+      await open_tab(TREE_PAGE);
+      await show_tool("inspector");
+      await clear_notices();
+      on_teardown(clear_notices);
+      await chrome(`(async () => { ${TOOLBOX} await tb.openSplitConsole(); })()`);
+      try {
+        await poll_until("the split console", () => chrome(`(async () => { ${TOOLBOX} return tb.splitConsole === true && !!tb.getPanel("webconsole")?.hud; })()`), { timeout_ms: 5000 });
+        // The input container's text also holds the editor's onboarding hint, which has a c in it.
+        const console_text = () => chrome(`(async () => { ${TOOLBOX} return tb.getPanel("webconsole").hud.ui.jsterm._getValue(); })()`);
+        const focus_input = () => chrome(`(async () => { ${TOOLBOX} const hud = tb.getPanel("webconsole").hud; hud.ui.outputNode.ownerDocument.defaultView.focus(); hud.ui.jsterm.focus(); })()`);
+        await focus_input();
+        const start = await selected_index();
+        await arm_once();
+        await press_keys("J");
+        await poll_until("Alt+O J to select another browser tab", async () => (await selected_index()) !== start, { timeout_ms: 5000 });
+        await select_index(start);
+        await focus_input();
+        await arm_once();
+        // `q` is `macro.record` in the module tree, so the unbound `c` stands for a key the tree lacks.
+        await press_keys("c");
+        await sleep(NO_EFFECT_MS);
+        const typed = (await console_text()) ?? "";
+        expect(!/[Jc]/.test(typed), `a key after Alt+O typed into the console input: ${JSON.stringify(typed)}`);
+        const notices = Object.values((await in_background(`browser.notifications.getAll()`)) ?? {}).length;
+        expect(notices === 0, "c after Alt+O in the console input reached the extension");
+        await press_keys("c");
+        await poll_until("a plain c to type into the console input", async () => (await console_text())?.includes("c"), { timeout_ms: 3000 });
+      } finally {
+        // An open split console takes the focus from every later case.
+        await chrome(`(async () => { ${TOOLBOX} await tb?.closeSplitConsole(); })()`);
+      }
+    } finally {
+      await close_docked_toolbox();
+    }
+  });
+
+  await run_case("docked Inspector: e shows the e panel and waits past the old 1 s hold, so e, a pause, then H docks the toolbox left", async () => {
+    try {
+      await home("bm_dt_once_e");
+      await open_tab(TREE_PAGE);
+      await show_tool("inspector");
+      const host = () => chrome(`(async () => { ${TOOLBOX} return tb.hostType; })()`);
+      await markup_on_section();
+      await focus_in_devtools();
+      expect((await host()) === "bottom", `the toolbox starts at ${await host()}`);
+      await press_keys("e");
+      await poll_until("the e panel after e", async () => (await chrome(WHICHKEY_NOW))?.rows > 0, { timeout_ms: 3000 });
+      await sleep(1500);
+      await press_keys("H");
+      await poll_until("e, a pause, H to dock DevTools left", async () => (await host()) === "left", { timeout_ms: 5000 });
+      await chrome(`(async () => { ${TOOLBOX} await tb.switchHost("bottom"); })()`);
+      await poll_until("the toolbox back at the bottom", async () => (await host()) === "bottom", { timeout_ms: 5000 });
+    } finally {
+      await close_docked_toolbox();
+    }
+  });
+
+  await run_case("docked Inspector: g shows the which-key panel with g, t and T, and t switches the tool and closes it", async () => {
+    try {
+      await home("bm_dt_g_panel");
+      await open_tab(TREE_PAGE);
+      await show_tool("inspector");
+      await markup_on_section();
+      await focus_in_devtools();
+      const [, ids] = await tools_now();
+      const next = ids[1 % ids.length];
+      await press_keys("g");
+      await poll_until("the g panel after g", async () => (await chrome(WHICHKEY_NOW))?.rows === 3, { timeout_ms: 3000 });
+      const shown = await chrome(WHICHKEY_NOW);
+      expect(JSON.stringify(shown.keys) === JSON.stringify(["g", "t", "T"]), `the g panel lists ${JSON.stringify(shown.keys)}`);
+      expect(shown.title.includes("Go"), `the g panel is titled ${JSON.stringify(shown.title)}`);
+      await moves(["t"], async () => (await tools_now())[0], next, "t after g selects the next tool");
+      await root_list_closed("t after g");
+    } finally {
+      await close_docked_toolbox();
+    }
+  });
+
+  // The e hold opens (its panel shows) and Escape ends it with nothing changed in the markup tree or the toolbox.
+  await run_case("docked Inspector: e opens the hold and Escape ends it, leaving the markup view and the toolbox as they were", async () => {
+    try {
+      await home("bm_dt_lone_e");
+      await open_tab(TREE_PAGE);
+      await show_tool("inspector");
+      const host = () => chrome(`(async () => { ${TOOLBOX} return tb.hostType; })()`);
+      await markup_on_section();
+      await focus_in_devtools();
+      const before = JSON.stringify(await markup_state());
+      await press_keys("e");
+      await poll_until("the e panel after e", async () => (await chrome(WHICHKEY_NOW))?.rows > 0, { timeout_ms: 3000 });
+      await press_keys("-k", "Escape");
+      await sleep(NO_EFFECT_MS);
+      expect(JSON.stringify(await markup_state()) === before, "a lone e changed the markup view");
+      expect((await host()) === "bottom", "a lone e moved the toolbox");
+    } finally {
+      await close_docked_toolbox();
+    }
+  });
+
   await run_case("e then J in a DevTools window docks the toolbox at the bottom of the browser window, and the browser works after the DevTools window is gone", async () => {
     await home("bm_dt_pane_moves_window");
     await open_tab(TREE_PAGE);
@@ -605,6 +788,24 @@ export async function run_cases(context) {
     await panel_closed(`${where}: Escape`);
     await poll_until(`${where}: the focus to return to the element that had it`, markup_element_has_focus, { timeout_ms: 3000 });
   }
+
+  await run_case("gt, gT, J and K work in a DevTools window too", async () => {
+    try {
+      await home("bm_dt_tool_keys_window");
+      await open_tab(TREE_PAGE);
+      await show_tool("inspector");
+      await in_devtools_window(async () => {
+        const [, ids] = await tools_now();
+        await moves(["g", "t"], async () => (await tools_now())[0], ids[1 % ids.length], "gt in a DevTools window");
+        await moves(["g", "T"], async () => (await tools_now())[0], ids[0], "gT in a DevTools window");
+        // The window has no tab browser, so J acts on the newest browser window, which then selects another tab. K comes back before the next step reads the toolbox through the selected tab.
+        await switches_one("J in a DevTools window");
+        await switches_one("K in a DevTools window", ["K"]);
+      });
+    } finally {
+      await close_docked_toolbox();
+    }
+  });
 
   await run_case(": opens the command line over the inspected tab in a docked toolbox, Escape returns the focus to the markup, and : types in the console input", async () => {
     await home("bm_dt_cmdline");
@@ -733,6 +934,46 @@ export async function run_cases(context) {
       });
     } finally {
       await focus_on_activate(false);
+    }
+  });
+  await run_case(": in a toolbox opened as a tab opens the command line in that window, for the tab the toolbox inspects", async () => {
+    try {
+      await home("bm_dt_cmdline_tab_toolbox");
+      await open_tab(TREE_PAGE);
+      const target_id = await chrome(`(async () => ${W}.gBrowser.selectedBrowser.browserId)()`);
+      const inspected_tab_id = await chrome(`(async () => { const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs"); return ExtensionParent.apiManager.global.tabTracker.getId(${W}.gBrowser.selectedTab); })()`);
+      const asks_before = (((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => message.kind === "devtools_cmdline.ask")).length;
+      await open_tab(`about:devtools-toolbox?type=tab&id=${target_id}`, { wait_load: false });
+      const TAB_TOOLBOX = `${DT} const tb = gDevTools.getToolboxes().find((one) => one.hostType === "page");`;
+      await poll_until("the toolbox in its own tab to show the Inspector", () => chrome(`(async () => { ${TAB_TOOLBOX} if (!tb?.isReady) return false; if (tb.currentToolId !== "inspector") { tb.selectTool("inspector"); return false; } return !!tb.getPanel("inspector")?.markup; })()`), { timeout_ms: 20000 });
+      await poll_until("the section to have a markup container", () =>
+        chrome(`(async () => {
+          ${TAB_TOOLBOX}
+          const inspector = tb.getPanel("inspector");
+          const node = await inspector.walker.querySelector(inspector.walker.rootNode, "section");
+          await inspector.selection.setNodeFront(node, { reason: "test" });
+          if (!inspector.markup.getContainer(node)) return false;
+          ${MARKUP_MARKS_NODE}
+          await inspector.markup.collapseNode(node);
+          ${W}.focus();
+          inspector.markup.doc.defaultView.focus();
+          inspector.markup.getContainer(node).focus();
+          return true;
+        })()`),
+      { timeout_ms: 10000 });
+      await poll_until("the focus to be in the toolbox tab", async () => /^(about:devtools-toolbox|chrome:\/\/devtools\/)/.test(await chrome(`(async () => String(Services.focus.focusedWindow?.location?.href ?? ""))()`)), { timeout_ms: 5000 });
+      await press_keys(":");
+      await poll_until(": in the toolbox tab to open the command line panel", async () => {
+        const shown = await panel_now();
+        return shown?.state === "open" && /\/cmdline\.html\?panel=[0-9a-f-]{36}$/.test(shown.url ?? "") && shown.focused;
+      }, { timeout_ms: 8000 });
+      expect((await panel_now()).window === "navigator:browser", "the panel is not in the browser window");
+      const asks = ((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => message.kind === "devtools_cmdline.ask");
+      expect(asks.length === asks_before + 1 && asks.at(-1).args.tab_id === inspected_tab_id, `the ask names tab ${asks.at(-1)?.args.tab_id}, not the inspected tab ${inspected_tab_id}`);
+      await press_keys("-k", "Escape");
+      await panel_closed("Escape");
+    } finally {
+      await chrome(`(async () => { ${DT} const w = ${W}; for (const tb of gDevTools.getToolboxes()) await tb.destroy(); w.gBrowser.selectedTab = w.gBrowser.tabs[0]; for (const tab of [...w.gBrowser.tabs].slice(1)) w.gBrowser.removeTab(tab); w.focus(); w.gBrowser.selectedBrowser.focus(); for (const win of Services.wm.getEnumerator(null)) win.document.getElementById("desertfox-cmdline-panel")?.hidePopup?.(); })()`);
     }
   });
 }
