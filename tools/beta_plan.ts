@@ -49,14 +49,17 @@ export function plan_beta(input: PlanInput): PlanDecision {
   const cap = input.cap ?? PENDING_CAP;
   const published = new Set(input.prereleases.map((release) => release.version));
   const newest_published = newest_version([...published]);
-  // A marker below the newest published beta was superseded (or rejected) and waits for nothing.
-  const pending = input.markers.filter(
-    (marker) => version_above(marker.version, input.channel_version) && !published.has(marker.version) && !version_above(newest_published, marker.version),
-  );
+  // An upload below the newest published beta was superseded (or rejected) and waits for nothing.
+  const still_waits = (upload: RunArtifact) =>
+    version_above(upload.version, input.channel_version) && !published.has(upload.version) && !version_above(newest_published, upload.version);
+  const marked = new Set(input.markers.map((marker) => marker.version));
+  const builds = input.builds.filter((build) => version_above(build.version, input.channel_version));
+  // A build with no marker may have reached AMO in a run whose marker upload failed. Counting it as waiting keeps the next nightly from uploading the same HEAD again, and the fetch job asks AMO about it.
+  const unmarked_builds = builds.filter((build) => !marked.has(build.version) && still_waits(build));
+  const pending = [...input.markers.filter(still_waits), ...unmarked_builds];
   // A publish that made the release but never moved updates.json leaves the channel behind. The fetch job repairs it from the release that exists.
   const channel_behind = newest_published !== "" && version_above(newest_published, input.channel_version);
   const fetch = pending.length > 0 || channel_behind;
-  const builds = input.builds.filter((build) => version_above(build.version, input.channel_version));
   const decide = (build: boolean, reason: string): PlanDecision => ({ build, fetch, pending, builds, reason });
 
   const head_waits = pending.some((marker) => marker.sha === input.head_sha);
@@ -102,16 +105,21 @@ export function parse_run_artifacts(rows: unknown[], prefix: "amo-upload-" | "bu
   });
 }
 
-function main(argv: string[]) {
-  const option = (name: string, fallback?: string) => {
+// Reads `--name value` from argv. A missing option without a fallback stops the tool with exit 2.
+export function option_reader(argv: string[], tool: string) {
+  return (name: string, fallback?: string): string => {
     const at = argv.indexOf(`--${name}`);
     const value = at >= 0 ? argv[at + 1] : fallback;
     if (value === undefined) {
-      console.error(`beta_plan: --${name} is missing.`);
+      console.error(`${tool}: --${name} is missing.`);
       process.exit(2);
     }
     return value;
   };
+}
+
+function main(argv: string[]) {
+  const option = option_reader(argv, "beta_plan");
   const base = option("base");
   if (!/^[0-9]+\.[0-9]+\.[0-9]+$/.test(base)) throw new Error(`package.json holds '${base}', not a stable x.y.z version.`);
   const artifacts = read_ndjson(option("artifacts"));
