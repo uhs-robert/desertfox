@@ -1,6 +1,6 @@
 // Decides what one run of the beta workflow does: upload a new beta for HEAD or not, and whether the fetch job looks for an approved version to publish.
 // The plan job runs it with no token: a gh step before it writes the release and artifact lists to files.
-// Usage: node tools/beta_plan.ts --releases releases.ndjson --artifacts artifacts.ndjson --channel-version <v or ""> --base <x.y.z> --run-number <n> --event <schedule|workflow_dispatch> --head-sha <sha> [--paused <text>]
+// Usage: node tools/beta_plan.ts --releases releases.ndjson --artifacts artifacts.ndjson --channel-version <v or ""> --base <x.y.z> --run-number <n> --event <schedule|check|workflow_dispatch> --head-sha <sha> [--paused <text>]
 // Writes build, version, fetch, pending, builds and channel_version to $GITHUB_OUTPUT (or stdout without it).
 
 import { appendFileSync, readFileSync } from "node:fs";
@@ -63,11 +63,12 @@ export function plan_beta(input: PlanInput): PlanDecision {
   const decide = (build: boolean, reason: string): PlanDecision => ({ build, fetch, pending, builds, reason });
 
   const head_waits = pending.some((marker) => marker.sha === input.head_sha);
-  if (input.event !== "schedule") {
+  if (input.event === "workflow_dispatch") {
     if (head_waits) return decide(false, `${input.head_sha} already waits at AMO, so this run uploads nothing.`);
     return decide(true, "A manual run uploads HEAD.");
   }
-  if (input.paused) return { build: false, fetch: false, pending, builds, reason: "BETA_PAUSED is set, so the nightly run uploads and fetches nothing." };
+  if (input.paused) return { build: false, fetch: false, pending, builds, reason: "BETA_PAUSED is set, so the scheduled run uploads and fetches nothing." };
+  if (input.event === "check") return decide(false, "A check run uploads nothing. It only publishes a version that AMO approved.");
   if (head_waits) return decide(false, `${input.head_sha} already waits at AMO, so the nightly run uploads nothing.`);
   if (input.prereleases.some((release) => release.target_sha === input.head_sha)) return decide(false, `${input.head_sha} already has a beta, so the nightly run uploads nothing.`);
   if (pending.length >= cap) return decide(false, `${pending.length} uploads already wait at AMO (cap ${cap}), so the nightly run uploads nothing.`);

@@ -102,6 +102,16 @@ test("a manual run uploads past the cap, a published HEAD and BETA_PAUSED, but n
   assert.deepEqual([plan_beta(head_waits).build, plan_beta(head_waits).fetch], [false, true]);
 });
 
+test("a check run never uploads, fetches only when something waits or the channel is behind, and obeys BETA_PAUSED", () => {
+  const check = { ...settled, event: "check" };
+  assert.deepEqual([plan_beta(check).build, plan_beta(check).fetch], [false, false]);
+  const waiting = { ...check, markers: [...settled.markers, { version: "1.0.2.11", run_id: 11, sha: OLD }] };
+  assert.deepEqual([plan_beta(waiting).build, plan_beta(waiting).fetch], [false, true]);
+  const behind = { ...check, prereleases: [...settled.prereleases, { version: "1.0.2.11", target_sha: OLD }] };
+  assert.deepEqual([plan_beta(behind).build, plan_beta(behind).fetch], [false, true]);
+  assert.deepEqual([plan_beta({ ...waiting, paused: true }).build, plan_beta({ ...waiting, paused: true }).fetch], [false, false]);
+});
+
 test("a marker below the newest published beta no longer counts as waiting", () => {
   // 1.0.2.11 was rejected and 1.0.2.12 published, but the publish stopped before updates.json moved.
   const decision = plan_beta({

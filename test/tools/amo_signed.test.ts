@@ -335,6 +335,23 @@ test("end to end against a local AMO stub: saves the approved xpi, writes the ou
   assert.ok(stub.requests.some((request) => request.url === "/files/desertfox-1.0.2.11.xpi" && request.authorization?.startsWith("JWT ")));
 });
 
+test("end to end: a check run reports the same rejection as a warning, still publishes, and refuses an unknown alarm level", async (t) => {
+  const dir = make_tmp_dir("desertfox-amo-signed-", t);
+  const stub = await start_stub(t, (base) => [amo_version("1.0.2.12", "disabled"), amo_version("1.0.2.11", "public", { url: `${base}/files/desertfox-1.0.2.11.xpi` })], { "desertfox-1.0.2.11.xpi": xpi_of("1.0.2.11") });
+  const output = join(dir, "output");
+  const env = { WEB_EXT_API_KEY: "user:1:2", WEB_EXT_API_SECRET: "secret", AMO_API_BASE: `${stub.base}/api/v5/`, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: join(dir, "summary") };
+  const args = ["--channel-version", "1.0.2.10", "--builds", JSON.stringify([build("1.0.2.11")]), "--out-dir", join(dir, "web-ext-artifacts")];
+  const check = await run_script([...args, "--alarm-level", "warning"], env);
+  assert.equal(check.status, 0, check.stderr);
+  assert.match(check.stderr, /::warning::1\.0\.2\.12 was rejected or disabled at AMO\./);
+  assert.match(readFileSync(output, "utf8"), /^version=1\.0\.2\.11\n/);
+  const requests_before = stub.requests.length;
+  const typo = await run_script([...args, "--alarm-level", "warn"], env);
+  assert.equal(typo.status, 1);
+  assert.match(typo.stderr, /--alarm-level is 'warn'/);
+  assert.equal(stub.requests.length, requests_before);
+});
+
 test("end to end: a dry run writes no outputs and no file, and a missing key stops before any request", async (t) => {
   const dir = make_tmp_dir("desertfox-amo-signed-", t);
   const stub = await start_stub(t, (base) => [amo_version("1.0.2.11", "public", { url: `${base}/files/desertfox-1.0.2.11.xpi` })], { "desertfox-1.0.2.11.xpi": xpi_of("1.0.2.11") });

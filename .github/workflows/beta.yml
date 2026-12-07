@@ -1,5 +1,5 @@
-# Beta channel: build, upload to AMO and publish a beta of main, nightly and on demand.
-# The upload does not wait for AMO's approval. The fetch job publishes the newest approved, unpublished version: this run's upload when AMO approves it within 15 minutes, else an older one, and a slower approval goes out with the next nightly.
+# Beta channel: build, upload to AMO and publish a beta of main, nightly and on demand. Check runs every 6 hours only publish what AMO approved since.
+# The upload does not wait for AMO's approval. The fetch job publishes the newest approved, unpublished version: this run's upload when AMO approves it within 15 minutes, else an older one, and a slower approval goes out with the next scheduled run.
 # This workflow holds the AMO signing key and decides what code every beta install runs. Rules that keep it safe:
 #   - It never runs for a pull request or a fork. The only triggers are the schedule and a manual dispatch, and the dispatch takes no input.
 #   - The AMO key exists only in the upload and fetch jobs, which run in the beta-signing environment on main. The upload job installs with npm ci --ignore-scripts, runs no build and runs only the sign_only recipe on a dist/ that the build job made. The fetch job installs nothing and runs only tools/amo_signed.ts, which imports nothing from npm.
@@ -12,7 +12,10 @@ name: beta
 
 on:
   schedule:
+    # The nightly. BETA_EVENT below matches this exact string, so change both together or the nightly becomes a check run.
     - cron: "0 3 * * *"
+    # Check runs upload nothing. They publish a version that AMO approved after its own run stopped polling, so the channel waits at most 6 hours rather than a day.
+    - cron: "0 9,15,21 * * *"
   workflow_dispatch:
 
 permissions: {}
@@ -25,6 +28,8 @@ concurrency:
 env:
   # Every beta bakes this URL into its manifest for good, so it names a fixed release tag whose updates.json is replaced on each build.
   UPDATES_TAG: beta-channel
+  # The nightly is the 03:00 schedule. Every other schedule is a check run.
+  BETA_EVENT: ${{ github.event_name == 'schedule' && github.event.schedule != '0 3 * * *' && 'check' || github.event_name }}
 
 jobs:
   # Decides whether this run uploads a new version, and whether the fetch job looks for an approved one (tools/beta_plan.ts). Holds only read tokens.
@@ -71,7 +76,7 @@ jobs:
       - name: Decide
         id: plan
         env:
-          EVENT_NAME: ${{ github.event_name }}
+          EVENT_NAME: ${{ env.BETA_EVENT }}
           BETA_PAUSED: ${{ vars.BETA_PAUSED }}
           HEAD_SHA: ${{ github.sha }}
           RUN_NUMBER: ${{ github.run_number }}
@@ -244,9 +249,12 @@ jobs:
           PENDING: ${{ needs.plan.outputs.pending }}
           THIS_RUN_BUILD: ${{ needs.build.result == 'success' && needs.plan.outputs.version || '' }}
           POLL_VERSION: ${{ needs.upload.result == 'success' && needs.plan.outputs.version || '' }}
+          # A check run reports a rejected or stuck version as a warning, so only the nightly turns red and sends one failure mail a day.
+          ALARM_LEVEL: ${{ env.BETA_EVENT == 'check' && 'warning' || 'error' }}
         run: >-
           node tools/amo_signed.ts --channel-version "$CHANNEL_VERSION" --builds "$BUILDS" --pending "$PENDING"
           --this-run-build "$THIS_RUN_BUILD" --run-id "$GITHUB_RUN_ID" --head-sha "$GITHUB_SHA" --poll-version "$POLL_VERSION"
+          --alarm-level "$ALARM_LEVEL"
       - if: ${{ !cancelled() && steps.fetch.outputs.version != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
