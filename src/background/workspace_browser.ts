@@ -406,7 +406,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
     try {
       for (const plan of plans) {
         await in_window(plan.window_id, async () => {
-          // Another pass set the value first: the fallback reconciles the window. A wake that failed here keeps `wake_wanted` for the window's next reconcile.
+          // Another pass set the value first: the fallback reconciles the window. A wake that fails before the value is written leaves the window dormant until the next close or start, as before this change.
           if ((await deps.read_active(plan.window_id)) !== undefined) return;
           handled.add(plan.window_id);
           const renamed = new Map<string, string>();
