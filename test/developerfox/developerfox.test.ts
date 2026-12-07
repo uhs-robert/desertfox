@@ -27,6 +27,11 @@ test("profile: the Install section wins, DEVELOPERFOX_INSTALL_HASH picks another
   assert.equal(run_script(["profile"], env).stdout.trim(), join(dir, "rel.one"));
   assert.equal(run_script(["profile"], { ...env, DEVELOPERFOX_INSTALL_HASH: "222" }).stdout.trim(), join(dir, "rel.two"));
 
+  // A hash that matches no section is an error, not a quiet fall back to another profile.
+  const wrong = run_script(["profile"], { ...env, DEVELOPERFOX_INSTALL_HASH: "999" });
+  assert.notEqual(wrong.status, 0);
+  assert.match(wrong.stderr, /no \[Install999\] section/);
+
   make_profiles(dir, `[Profile0]\nName=a\nIsRelative=1\nPath=rel.one\n\n[Profile1]\nName=b\nIsRelative=0\nPath=${absolute}\nDefault=1\n`);
   assert.equal(run_script(["profile"], env).stdout.trim(), absolute);
 
