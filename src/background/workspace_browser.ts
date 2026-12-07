@@ -317,6 +317,84 @@ export function create_workspaces(deps: WorkspaceDeps) {
     await settle_registry(window_id, new Set([...workspaces_in(tabs), plan.active]));
   }
 
+  // A new entry for the tabs split off workspace `base_id`, named by the first "<name> <n>" from 2 up that no workspace with an open tab holds.
+  async function register_split(window_id: number, base_id: string): Promise<WorkspaceEntry> {
+    return registry_turn(async () => {
+      const live = await live_ids();
+      const numbered = await numbered_live(window_id);
+      const entries = with_numbers(await read_entries(), numbered);
+      const base = entries.find((each) => each.id === base_id)?.name ?? "workspace";
+      const is_free = (name: string) => {
+        const holder = find_by_name(entries, name);
+        return holder === undefined || !live.has(holder.id);
+      };
+      let suffix = 2;
+      while (!is_free(`${base} ${suffix}`)) suffix += 1;
+      const id = deps.new_id();
+      const added = append_numbered(entries, new Set([...numbered, id]), id, () => `${base} ${suffix}`);
+      const entry = added[added.length - 1]!;
+      await write_entries(added.filter((each) => each === entry || live.has(each.id) || !find_by_name([entry], each.name)));
+      creating.add(entry.id);
+      return entry;
+    });
+  }
+
+  // `own_tabs_first` marks a window that holds hidden tabs of workspaces and no active tab of one: its own tabs take a new workspace, as in a wake after a close.
+  type DormantRead = { window_id: number; tabs: WorkspaceTab[]; counts: Map<string, number>; target: string; own_tabs_first: boolean };
+
+  // A window that holds tagged tabs and shows no workspace has lost its window value (a swapped session file, a profile tool). Firefox
+  // restores a window's values together with its tabs' values, so a tab that reads its tag proves the window value is back too, and a
+  // window whose tags have not arrived yet stays dormant. The window shows its active tab's workspace, or the one with most tabs when the
+  // active tab has none. Tags of a workspace that a window with a value holds are strays there (a closed tab reopened), and do not wake
+  // it. When two woken windows hold one workspace, the one with more of its tabs keeps it (the lower window id on a tie) and the other
+  // retags its tabs to a new workspace named "<name> 2". No tab changes window. A second run finds every window shown and changes nothing.
+  // A window with hidden tabs and no active tab of a workspace gets the wake that a close starts (its own tabs take a workspace). After a
+  // close that wake has run already, and a refused one retries at the window's next reconcile.
+  async function wake_lost_markers({ after_close }: { after_close: boolean }): Promise<void> {
+    const reads = await Promise.all(
+      (await deps.normal_window_ids()).map(async (window_id) => ({ window_id, shown: await deps.read_active(window_id), tabs: await tagged_tabs(window_id) })),
+    );
+    const held_by_marked = new Set(reads.flatMap(({ shown, tabs }) => (shown === undefined ? [] : [shown, ...workspaces_in(tabs)])));
+    const woken: DormantRead[] = reads.flatMap(({ window_id, shown, tabs }) => {
+      if (shown !== undefined) return [];
+      const own = tabs.filter((tab) => !tab.pinned && !tab.closing && tab.workspace !== undefined && !held_by_marked.has(tab.workspace));
+      if (own.length === 0) return [];
+      const counts = new Map<string, number>();
+      for (const tab of own) counts.set(tab.workspace!, (counts.get(tab.workspace!) ?? 0) + 1);
+      const active = own.find((tab) => tab.active);
+      const newest = (id: string) => Math.max(...own.filter((tab) => tab.workspace === id).map((tab) => tab.last_accessed));
+      const ranked = [...counts.keys()].toSorted((a, b) => counts.get(b)! - counts.get(a)! || newest(b) - newest(a) || a.localeCompare(b));
+      return [{ window_id, tabs, counts, target: active?.workspace ?? ranked[0]!, own_tabs_first: active === undefined && own.some((tab) => tab.hidden) }];
+    });
+    // A workspace's keeper: the woken window with most of its tabs.
+    const keeper_of = (workspace: string) => woken.filter(({ counts, own_tabs_first }) => !own_tabs_first && counts.has(workspace)).toSorted((a, b) => counts_of(b, workspace) - counts_of(a, workspace) || a.window_id - b.window_id)[0]!.window_id;
+    const counts_of = (read: DormantRead, workspace: string) => read.counts.get(workspace) ?? 0;
+    for (const read of woken) {
+      if (read.own_tabs_first && after_close) continue;
+      await in_window(read.window_id, async () => {
+        if ((await deps.read_active(read.window_id)) !== undefined) return;
+        if (read.own_tabs_first) {
+          wake_wanted.add(read.window_id);
+          return reconcile_now(read.window_id);
+        }
+        const loses = [...read.counts.keys()].filter((workspace) => keeper_of(workspace) !== read.window_id);
+        const renamed = new Map<string, string>();
+        try {
+          for (const workspace of loses) renamed.set(workspace, (await register_split(read.window_id, workspace)).id);
+          for (const tab of read.tabs) {
+            const to = tab.workspace === undefined ? undefined : renamed.get(tab.workspace);
+            // The tag is read again: a tab the user closed or a value that arrived since the scan keeps its own.
+            if (to !== undefined && (await ignore_refusal(deps.read_tag(tab.id))) === tab.workspace) await ignore_refusal(deps.write_tag(tab.id, to));
+          }
+          await deps.write_active(read.window_id, renamed.get(read.target) ?? read.target);
+          await reconcile_now(read.window_id);
+        } finally {
+          for (const id of renamed.values()) creating.delete(id);
+        }
+      }).catch(warn_and_go("workspace wake of a lost marker"));
+    }
+  }
+
   async function ready_window(window_id: number | undefined): Promise<number> {
     if (window_id === undefined) throw new RuntimeRefusal("No window to act on");
     const window = await deps.window_of(window_id);
@@ -779,7 +857,10 @@ export function create_workspaces(deps: WorkspaceDeps) {
   const commands = {
     reconcile,
 
-    reconcile_all: async () => void (await Promise.all((await deps.normal_window_ids()).map(reconcile))),
+    reconcile_all: async () => {
+      await Promise.all((await deps.normal_window_ids()).map(reconcile));
+      await wake_lost_markers({ after_close: false }).catch(warn_and_go("workspace wake of lost markers"));
+    },
 
     // `read_minutes` is read again before each tab, so a pass stops when the user turns the unload off.
     unload_left: async (read_minutes: () => Promise<number>): Promise<void> => {
@@ -799,6 +880,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
       const window_ids = await deps.normal_window_ids();
       for (const window_id of window_ids) wake_wanted.add(window_id);
       await Promise.all(window_ids.map(reconcile));
+      await wake_lost_markers({ after_close: true }).catch(warn_and_go("workspace wake of lost markers"));
     },
 
     // A tab the user dragged in joins the window's shown workspace, or none in a window with no workspaces. Its old id means nothing here.
