@@ -32,7 +32,7 @@ export const split_intro = (markdown) => {
     const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence === null && marker) fence = marker[1];
     else if (fence !== null && marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && marker[2].trim() === "") fence = null;
-    else if (fence === null && /^#{1,6} /.test(line)) break;
+    else if (fence === null && /^ {0,3}#{1,6}[ \t]/.test(line)) break;
     intro.push({ line, in_fence: fence !== null || marker !== null });
   }
   return { version: title[1], intro };

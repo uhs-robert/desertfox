@@ -149,7 +149,9 @@ class ReleaseFlowCase(unittest.TestCase):
     def test_the_submit_carries_the_converted_notes_and_the_committed_metadata_stays(self):
         before = self.read(os.path.join(self.work, "amo", "metadata.json"))
         self.assertEqual(self.release().returncode, 0)
-        self.assertEqual(self.read(self.log + ".submitted_notes").strip(), "A short intro.\n\n- A fix")
+        submitted = self.read(self.log + ".submitted_notes").strip()
+        self.assertEqual(submitted, "A short intro.\n\n- A fix\n\nFull release notes: https://github.com/uhs-robert/desertfox/releases/tag/v1.0.2")
+        self.assertNotIn("Run the command", submitted, "the Install section stays on the GitHub release")
         self.assertEqual(self.read(os.path.join(self.work, "amo", "metadata.json")), before)
         self.assertEqual([name for name in os.listdir(self.tmp.name) if name.startswith("tmp")], [], "the temporary metadata file is deleted")
 

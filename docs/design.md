@@ -154,7 +154,7 @@ Moved to [design/host.md](design/host.md).
 
 ## Release channels
 
-Two channels exist, stable and beta. The `update_url` in the installed build's manifest decides which one a copy follows. A stable build has none and updates from AMO. Every stable version (`x.y.z`) is a listed AMO version, and `just release` submits it with the notes of `RELEASE.md` converted to plain text. No unlisted xpi is signed for it. An xpi on the GitHub release comes from AMO after Mozilla approves, so it has no `update_url` either (see `amo/README.md`). A beta build points at `updates.json`.
+Two channels exist, stable and beta. The `update_url` in the installed build's manifest decides which one a copy follows. A stable build has none and updates from AMO. Every stable version (`x.y.z`) is a listed AMO version, and `just release` submits it with the intro of `RELEASE.md` and a link to the GitHub release, which carries the full notes. No unlisted xpi is signed for it. An xpi on the GitHub release comes from AMO after Mozilla approves, so it has no `update_url` either (see `amo/README.md`). A beta build points at `updates.json`.
 
 - Stable release order. `just release` publishes the GitHub release with the hosts first, because the add-on's install command points at it, then submits the listed version, then resets `RELEASE.md`. A failed submit leaves the notes in place for `just sign_listed` (recovery steps in `amo/README.md`).
 - Versions. Betas are `x.y.z.N`, where N counts builds after the stable `x.y.z` (see [Host updates](design/host.md#host-updates-built)). `.github/workflows/beta.yml` builds one nightly from `main`.
