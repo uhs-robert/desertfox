@@ -111,6 +111,7 @@ just owner-test [worktree] [':set ...']... [--installed-host] [--empty-config]  
 just owner-test-reload [worktree]            # rebuild and reload that window in place
 just owner-test-status [worktree]            # check that the window shows this worktree's build, not the beta, and which host and config it uses
 just owner-test-close [worktree]             # close that window and delete its profile, private HOME and scratch config
+just developerfox            # while AMO holds signed betas: rebuild origin/main and start Firefox on the default profile with it through web-ext (see tools/developerfox/README.md); `developerfox-build` rebuilds only, `developerfox-install` and `developerfox-uninstall` add and remove the desktop entry and the daily build timer
 ```
 
 Before any hands-on maintainer test, open the window with `just owner-test` (the `owner-test` skill) and give the maintainer exact steps and `:set` commands. Reload it with `just owner-test-reload` after each fix. Close it with `just owner-test-close` once the maintainer is done. Never launch Firefox for the maintainer any other way.
