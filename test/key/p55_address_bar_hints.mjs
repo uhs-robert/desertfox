@@ -39,18 +39,18 @@ export async function run_cases(context) {
   const labels_now = () => chrome(LABELS);
   const address_of = (n) => url_of("page", `ab_row_${n}`);
 
-  async function into_results() {
+  async function into_results(word = RESULT_WORD, min_rows = 4, move = "Tab") {
     await chrome(`(async () => { const w = ${W}; w.gURLBar.focus(); w.gURLBar.value = ""; })()`);
     await sleep(300);
-    await press_keys(RESULT_WORD);
+    await press_keys(word);
     await poll_until("the results to show", async () => {
       const now = await results();
-      return now.open && now.rows >= 4 && now.value === RESULT_WORD;
+      return now.open && now.rows >= min_rows && now.value === word;
     }).catch(async (error) => {
       throw new Error(`${error.message}: ${JSON.stringify(await results())}`);
     });
-    await press_keys("-k", "Tab");
-    await poll_until("Tab to move into the results", async () => ["tab", "arrow"].includes((await results()).behavior)).catch(async (error) => {
+    await press_keys("-k", move);
+    await poll_until("the key to move into the results", async () => ["tab", "arrow"].includes((await results()).behavior)).catch(async (error) => {
       const view = await chrome(`(async () => [...${W}.gURLBar.view.panel.querySelectorAll(".urlbarView-row")].map((row) => [row.getAttribute("type"), row.result?.providerName, [...row.querySelectorAll("[data-action]")].map((b) => b.getAttribute("data-action")).join("/"), row.checkVisibility()]))()`);
       throw new Error(`${error.message}: ${JSON.stringify(await results())} ROWS ${JSON.stringify(view)}`);
     });
@@ -135,6 +135,18 @@ export async function run_cases(context) {
     } finally {
       await chrome(`(async () => { Services.prefs.clearUserPref("browser.urlbar.filter.javascript"); const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); const mark = await PlacesUtils.bookmarks.fetch({ url: ${JSON.stringify(script)} }); if (mark) await PlacesUtils.bookmarks.remove(mark); })()`);
     }
+  });
+
+  await results_case("ab_restart", "the restart quick action only waits for Enter, and Escape drops the mark with Firefox still running", async () => {
+    await into_results("restart", 2, "Down");
+    const labels = await start([";", "c"], ";c on the quick actions");
+    const restart = labels.find((label) => label.target === "action:restart");
+    expect(restart !== undefined, `the restart action got no label: ${JSON.stringify(labels)}`);
+    await press_keys(...restart.text.split(""));
+    await poll_until("the restart pick to mark the action", async () => (await chrome(MARKS)) === 1, { timeout_ms: 3000 });
+    await press_keys("-k", "Escape");
+    await poll_until("Escape to drop the mark", async () => (await chrome(LAYERS)) === 0, { timeout_ms: 3000 });
+    expect((await chrome(`(async () => Services.startup.shuttingDown)()`)) === false, "Firefox began to shut down");
   });
 
 }
