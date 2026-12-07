@@ -34,7 +34,7 @@ function overlay_labels(wtype_args) {
   return labels;
 }
 
-export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, press_keys, poll_until, in_background, in_active_tab, wait_cmdline, config_copy, load_config_dir, open_page, wait_view_takes_keys, extension_view, rdp, extension_id, expect }) {
+export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, press_keys, poll_until, in_background, in_active_tab, wait_cmdline, type_in_line, config_copy, load_config_dir, open_page, wait_view_takes_keys, extension_view, rdp, extension_id, expect }) {
   const wait_for_exit = (child) => new Promise((resolve) => child.once("exit", resolve));
   const run_client = async (argv) => { const child = spawn_client(argv, "demo.log"); await wait_for_exit(child); };
 
@@ -70,6 +70,8 @@ export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, p
   };
   // Real typing speed: about 8 keys a second, with a short hold between words.
   const type = async (text, gap_ms = 120) => { for (const character of text) { await press(character); await sleep(gap_ms); } };
+  // The stored theme carries the style in force, so this proves a `:set ui_style` took effect.
+  const wait_ui_style = (name) => poll_until(`the ${name} ui style to apply`, async () => (await in_background(`browser.storage.local.get("desertfox_theme").then((got) => got.desertfox_theme?.ui_style?.name ?? null)`)) === name);
   const wait_in_page = (what, read) => poll_until(what, async () => Boolean(await read()));
   const read_mode = () => in_background(`${extension_view("newtab.html")}?.desertfox_host?.get_mode() ?? null`);
 
@@ -293,13 +295,22 @@ export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, p
   await press(":");
   await wait_cmdline((line) => line.open, "the command line to open");
   await sleep(500);
+  // Typed by `type` so the key overlay shows it, then checked: a dropped key would set another value.
   await type("set ui_style modern");
-  await sleep(800);
+  await wait_cmdline((line) => line.value === "set ui_style modern", "the line to hold the style command");
+  await sleep(600);
   await press("-k", "Return");
-  await sleep(3000);
+  await wait_ui_style("modern");
+  await sleep(2500);
 
   const film_seconds = await stop_film(main_film, film_path);
   const main_presses = key_presses;
+
+  // The setting persists, and the item films show the Reticle ITEM badge, so the style goes back before them.
+  await press(":");
+  await type_in_line("set ui_style reticle", { what: "the line to hold the restore command" });
+  await press_keys("-k", "Return");
+  await wait_ui_style("reticle");
 
   // The item mode films play on live sites, so each has its own recorder. A page that shows a consent wall, a captcha or no tiles fails the piece instead of filming it.
   const item_films = [];
