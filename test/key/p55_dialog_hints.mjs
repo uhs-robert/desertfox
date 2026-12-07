@@ -5,6 +5,7 @@ import { module_steps } from "./browser_module_steps.mjs";
 export const areas = ["hints", "toolbar", "module"];
 
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
+const PAGE_INFO = `Services.wm.getMostRecentWindow("Browser:page-info")`;
 const LIBRARY = `Services.wm.getMostRecentWindow("Places:Organizer")`;
 const SESSION_KEY = "desertfox_chrome_hints";
 
@@ -104,6 +105,23 @@ export async function run_cases(context) {
   const confirm_page = (kind) => `data:text/html,${encodeURIComponent(`<!doctype html><title>waiting</title><p>dialog</p><script>setTimeout(() => { document.title = String(${kind}("DesertFox asks")); }, 300);</script>`)}`;
   const page_title = () => chrome(`(async () => ${W}.gBrowser.selectedBrowser.contentTitle)()`);
   const prompt_open = () => chrome(`(async () => { const w = ${W}; const box = w.gBrowser.getTabDialogBox(w.gBrowser.selectedBrowser); return box.getContentDialogManager()._dialogs.length > 0; })()`);
+
+  await window_case("in Page Info ;c labels the section tabs, and a pick shows the Security section", async () => {
+    await home("dh_page_info");
+    await chrome(`(async () => { ${W}.BrowserCommands.pageInfo(); })()`);
+    const section = () => chrome(`(async () => ${PAGE_INFO}?.document.getElementById("viewGroup").selectedItem?.id ?? null)()`);
+    await poll_until("Page Info to load and take the focus", () => chrome(`(async () => { const w = ${PAGE_INFO}; return !!w?.document.getElementById("viewGroup")?.selectedItem && Services.focus.activeWindow === w; })()`), { timeout_ms: 8000 });
+    await chrome(`(async () => { ${PAGE_INFO}.document.getElementById("viewGroup").focus(); })()`);
+    await sleep(300);
+    const labels = await start_hints(PAGE_INFO, "Page Info");
+    sits_right(labels, "Page Info");
+    const security = label_of(labels, (target) => target === "securityTab");
+    expect(security !== undefined && label_of(labels, (target) => target === "generalTab") !== undefined, `no label on the sections: ${labels.map((label) => label.target).join(", ")}`);
+    await take_shot("/tmp/desertfox-dialog-hints-pageinfo.png");
+    await press_keys(...security.split(""));
+    await poll_until("the Security section to show", async () => (await section()) === "securityTab");
+    await expect_ended(PAGE_INFO, "a pick in Page Info");
+  });
 
   await tab_case("in a tab's confirm prompt ;c labels OK and Cancel at their place, and a pick of Cancel answers false", async () => {
     await home("dh_confirm");

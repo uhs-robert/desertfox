@@ -226,6 +226,17 @@ export async function run_cases(context) {
     await first_and_last(what, place);
   }
 
+  await run_case("docked Accessibility: G selects the last row of the tree and gg the first", async () => {
+    try {
+      await home("bm_dtk_accessibility");
+      await open_tab(CONTROLS_PAGE);
+      await show_tool("accessibility");
+      await tree_table_case("accessibility", "the accessibility tree");
+    } finally {
+      await chrome(`(async () => { ${TOOLBOX} await tb?.destroy(); })()`);
+    }
+  });
+
   await run_case("docked DOM: G selects the last row of the tree and gg the first", async () => {
     on_teardown(() => chrome(`(async () => { Services.prefs.clearUserPref(${JSON.stringify(DOM_PREF)}); })()`));
     await chrome(`(async () => { Services.prefs.setBoolPref(${JSON.stringify(DOM_PREF)}, true); })()`);

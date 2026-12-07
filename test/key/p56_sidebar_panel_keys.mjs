@@ -87,6 +87,13 @@ export async function run_cases(context) {
     await closes(["E", "x"]);
   });
 
+  await run_case("Es opens synced tabs, which has no list without an account, with the focus out of its search box, and Es from inside closes it", async () => {
+    await focus_test_page();
+    await press_keys("E", "s");
+    await explain(poll_until("synced tabs to hold the focus", async () => (await now()).panel === "viewTabsSidebar" && (await now()).in_panel && (await now()).value === null, { timeout_ms: 5000 }));
+    await closes(["E", "s"]);
+  });
+
   await run_case("Ea opens the AI chat, from its provider's page Ea and Ex close it, and from the page Ea focuses it again", async () => {
     const url = await chrome(`(async () => ${W}.gBrowser.selectedBrowser.currentURI.spec)()`);
     await chrome(`(async () => { Services.prefs.setBoolPref("browser.ml.chat.enabled", true); Services.prefs.setStringPref("browser.ml.chat.provider", ${JSON.stringify(url)}); })()`);
