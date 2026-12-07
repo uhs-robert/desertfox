@@ -241,10 +241,11 @@ jobs:
           WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
           CHANNEL_VERSION: ${{ needs.plan.outputs.channel_version }}
           BUILDS: ${{ needs.plan.outputs.builds }}
+          PENDING: ${{ needs.plan.outputs.pending }}
           THIS_RUN_BUILD: ${{ needs.build.result == 'success' && needs.plan.outputs.version || '' }}
           POLL_VERSION: ${{ needs.upload.result == 'success' && needs.plan.outputs.version || '' }}
         run: >-
-          node tools/amo_signed.ts --channel-version "$CHANNEL_VERSION" --builds "$BUILDS"
+          node tools/amo_signed.ts --channel-version "$CHANNEL_VERSION" --builds "$BUILDS" --pending "$PENDING"
           --this-run-build "$THIS_RUN_BUILD" --run-id "$GITHUB_RUN_ID" --head-sha "$GITHUB_SHA" --poll-version "$POLL_VERSION"
       - if: ${{ !cancelled() && steps.fetch.outputs.version != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -1,6 +1,6 @@
 // Finds the newest beta that AMO approved and the channel has not caught up with, and downloads its signed xpi for the publish job.
 // The beta workflow's fetch job runs it with the AMO key. It imports nothing from npm, so that job installs no package and runs no build.
-// Usage: node tools/amo_signed.ts --channel-version <v or ""> --builds '<json>' [--this-run-build <v> --run-id <id> --head-sha <sha>] [--poll-version <v>] [--out-dir web-ext-artifacts]
+// Usage: node tools/amo_signed.ts --channel-version <v or ""> --builds '<json>' [--pending '<json>'] [--this-run-build <v> --run-id <id> --head-sha <sha>] [--poll-version <v>] [--out-dir web-ext-artifacts]
 // Env: WEB_EXT_API_KEY and WEB_EXT_API_SECRET (the AMO JWT issuer and secret), AMO_API_BASE (a local stub in tests), AMO_DRY_RUN=1 (read AMO, download nothing).
 // Writes version, source_run_id and source_sha to $GITHUB_OUTPUT and a table of every candidate to $GITHUB_STEP_SUMMARY.
 // Exits 1 when a candidate is rejected or waits past STUCK_LIMIT_MS, but only after the approved xpi is saved, so the publish job still runs.
@@ -129,6 +129,8 @@ export type FetchOptions = {
   secret: string;
   channel_version: string;
   builds: RunArtifact[];
+  // The uploads the plan job counts as waiting. One that AMO does not list never got there, yet it holds the nightly.
+  pending: RunArtifact[];
   poll_version: string;
   out_dir: string;
   dry_run: boolean;
@@ -164,6 +166,10 @@ export async function fetch_signed(options: FetchOptions): Promise<FetchResult> 
   if (options.poll_version !== "" && waits_for_this_run()) options.log(`${options.poll_version} still waits after ${POLL_LIMIT_MS / 60_000} minutes. A later nightly publishes it once it is approved.`);
 
   const choice = choose_version(versions, options.channel_version, options.builds, options.now());
+  const listed = new Set(versions.map((entry) => entry.version));
+  for (const upload of options.pending.filter((entry) => !listed.has(entry.version))) {
+    choice.alarms.push(`${upload.version} counts as waiting, but AMO has no such version, so its upload failed. Delete the build-${upload.version} artifact or publish a newer beta with \`just beta\`.`);
+  }
   for (const warning of choice.warnings) options.log(`::warning::${warning}`);
   const rows = choice.candidates.map(({ version, note }) => `| ${version.version} | ${version.status} | ${note} |`);
   const summary = [
@@ -189,12 +195,12 @@ export async function fetch_signed(options: FetchOptions): Promise<FetchResult> 
   return { published: { version: pick.version.version, run_id: pick.build.run_id, sha: pick.build.sha, path }, summary, alarms: choice.alarms };
 }
 
-function parse_builds(text: string): RunArtifact[] {
+function parse_run_artifacts(text: string, flag: string): RunArtifact[] {
   const parsed = JSON.parse(text) as unknown;
-  if (!Array.isArray(parsed)) throw new Error("--builds is not a JSON array");
+  if (!Array.isArray(parsed)) throw new Error(`${flag} is not a JSON array`);
   return parsed.map((entry) => {
     const { version, run_id, sha } = entry as Partial<RunArtifact>;
-    if (typeof version !== "string" || typeof run_id !== "number" || typeof sha !== "string") throw new Error(`--builds holds a bad entry: ${JSON.stringify(entry)}`);
+    if (typeof version !== "string" || typeof run_id !== "number" || typeof sha !== "string") throw new Error(`${flag} holds a bad entry: ${JSON.stringify(entry)}`);
     return { version, run_id, sha };
   });
 }
@@ -204,7 +210,7 @@ async function main(argv: string[]) {
   const key = process.env.WEB_EXT_API_KEY ?? "";
   const secret = process.env.WEB_EXT_API_SECRET ?? "";
   if (key === "" || secret === "") throw new Error("amo_signed needs WEB_EXT_API_KEY and WEB_EXT_API_SECRET (the AMO JWT issuer and secret) in the environment.");
-  const builds = parse_builds(option("builds", "[]"));
+  const builds = parse_run_artifacts(option("builds", "[]"), "--builds");
   // This run's build exists only after the plan job listed the artifacts, so the workflow names it apart.
   const this_run_build = option("this-run-build", "");
   if (this_run_build !== "") builds.push({ version: this_run_build, run_id: Number(option("run-id")), sha: option("head-sha") });
@@ -215,6 +221,7 @@ async function main(argv: string[]) {
     secret,
     channel_version: option("channel-version"),
     builds,
+    pending: parse_run_artifacts(option("pending", "[]"), "--pending"),
     poll_version: option("poll-version", ""),
     out_dir: option("out-dir", "web-ext-artifacts"),
     dry_run: process.env.AMO_DRY_RUN === "1",
