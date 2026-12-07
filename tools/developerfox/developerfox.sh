@@ -16,6 +16,8 @@ unit_dir=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 desktop_dir=${XDG_DATA_HOME:-$HOME/.local/share}/applications
 
 notified=0
+# Seconds a build waits for another one. The timer build does not wait. The launch waits, so a start at login survives the timer build.
+build_wait=0
 fail() { echo "developerfox: $*" >&2; exit 1; }
 
 # The timer and the desktop entry show no terminal, so a failure there reaches the owner only as a notification.
@@ -49,8 +51,9 @@ default_profile_dir() {
         function resolve(path, section) { return (relative[section] == 0 && path ~ /^\//) ? path : base "/" path }
         END {
             if (install_path != "") print (install_path ~ /^\// ? install_path : base "/" install_path)
-            else if (fallback != "") print resolve(profile_path[fallback], fallback)
+            else if (fallback != "" && want == "") print resolve(profile_path[fallback], fallback)
         }' "$ini")
+    [ -z "$path" ] && [ -n "${DEVELOPERFOX_INSTALL_HASH:-}" ] && fail "$ini has no [Install${DEVELOPERFOX_INSTALL_HASH}] section with a Default profile."
     [ -n "$path" ] && [ -d "$path" ] || fail "no default profile found in $ini."
     echo "$path"
 }
@@ -95,7 +98,11 @@ check_build_worktree() {
 # One build at a time: the timer, the desktop entry and a hand run share the build worktree and the output folder. The lock lives in a subshell, so web-ext does not inherit it.
 do_build() (
     exec 9>"$lock_file"
-    flock -n 9 || fail "another build is running. Try again when it ends."
+    if [ "$build_wait" -gt 0 ]; then
+        flock -n 9 || { echo "developerfox: another build is running. Waiting up to $build_wait s for it." >&2; flock -w "$build_wait" 9 || fail "the running build did not end within $build_wait s."; }
+    else
+        flock -n 9 || fail "another build is running. Try again when it ends."
+    fi
     local version
     version=$(installed_beta_version)
     check_build_worktree
@@ -149,6 +156,7 @@ do_run() {
     local profile
     profile=$(default_profile_dir)
     profile_in_use "$profile" && refuse "Firefox already runs on $profile. Close it, then start DeveloperFox again."
+    build_wait=300
     do_build
     # The build takes minutes, and Firefox may have started meanwhile.
     profile_in_use "$profile" && refuse "Firefox started on $profile during the build. Close it, then start DeveloperFox again."
