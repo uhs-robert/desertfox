@@ -26,8 +26,8 @@ const settled: PlanInput = {
     { version: "1.0.2.10", run_id: 10, sha: OLD },
   ],
   builds: [
+    { version: "1.0.2.9", run_id: 9, sha: OLDER },
     { version: "1.0.2.10", run_id: 10, sha: OLD },
-    { version: "1.0.2.11", run_id: 11, sha: OLD },
   ],
 };
 
@@ -36,7 +36,26 @@ test("a nightly with a new HEAD and nothing waiting uploads it", () => {
   assert.equal(decision.build, true);
   assert.equal(decision.fetch, false);
   assert.deepEqual(decision.pending, []);
-  assert.deepEqual(decision.builds, [{ version: "1.0.2.11", run_id: 11, sha: OLD }]);
+  assert.deepEqual(decision.builds, []);
+});
+
+test("a build with no marker and no release counts as waiting, so a lost marker never uploads HEAD again", () => {
+  const lost_marker = { ...settled, builds: [...settled.builds, { version: "1.0.2.11", run_id: 11, sha: HEAD }] };
+  const decision = plan_beta(lost_marker);
+  assert.deepEqual([decision.build, decision.fetch], [false, true]);
+  assert.deepEqual(decision.pending, [{ version: "1.0.2.11", run_id: 11, sha: HEAD }]);
+  assert.deepEqual(decision.builds, [{ version: "1.0.2.11", run_id: 11, sha: HEAD }]);
+  // It counts toward the cap beside a marked upload, and a build that has its marker counts once.
+  const crowded = {
+    ...settled,
+    markers: [...settled.markers, { version: "1.0.2.12", run_id: 12, sha: OLDER }],
+    builds: [...settled.builds, { version: "1.0.2.11", run_id: 11, sha: OLD }, { version: "1.0.2.12", run_id: 12, sha: OLDER }],
+  };
+  assert.equal(plan_beta(crowded).pending.length, 2);
+  assert.equal(plan_beta(crowded).build, false);
+  // Once a newer beta is published, the unmarked build no longer waits.
+  const superseded = { ...lost_marker, prereleases: [...settled.prereleases, { version: "1.0.2.12", target_sha: OLD }], channel_version: "1.0.2.12" };
+  assert.deepEqual(plan_beta(superseded).pending, []);
 });
 
 test("BETA_PAUSED stops the nightly upload and fetch, even with a version waiting", () => {
@@ -102,9 +121,10 @@ test("a channel behind the newest prerelease sends the fetch job to repair it wi
 });
 
 test("with no channel file every marker and build above nothing counts", () => {
-  const decision = plan_beta({ ...settled, channel_version: "", prereleases: [], markers: [{ version: "1.0.2.1", run_id: 1, sha: OLD }] });
-  assert.equal(decision.pending.length, 1);
-  assert.equal(decision.builds.length, 2);
+  const upload = { version: "1.0.2.1", run_id: 1, sha: OLD };
+  const decision = plan_beta({ ...settled, channel_version: "", prereleases: [], markers: [upload], builds: [upload] });
+  assert.deepEqual(decision.pending, [upload]);
+  assert.deepEqual(decision.builds, [upload]);
   assert.equal(decision.build, true);
 });
 

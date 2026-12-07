@@ -211,9 +211,10 @@ jobs:
 
   # Picks the newest version AMO approved above the channel that still has its build artifact, and downloads its signed xpi (tools/amo_signed.ts). It runs on a night with no upload too, so a slow approval is published a day later. It turns red on a rejected version or one held over 48 hours, after it has saved any approved xpi.
   fetch:
-    needs: [plan, build, upload]
+    needs: [plan, test, build, upload]
+    # A red test stops the publish, which runs HEAD's scripts. On a night with no upload the test job is skipped, and HEAD passed it in an earlier run.
     if: >-
-      !cancelled() && github.ref == 'refs/heads/main' && needs.plan.result == 'success'
+      !cancelled() && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && needs.test.result != 'failure'
       && (needs.upload.result == 'success' || needs.plan.outputs.fetch == 'true')
     runs-on: ubuntu-latest
     environment: beta-signing

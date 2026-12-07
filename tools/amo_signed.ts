@@ -6,12 +6,12 @@
 // Exits 1 when a candidate is rejected or waits past STUCK_LIMIT_MS, but only after the approved xpi is saved, so the publish job still runs.
 
 import { createHash, createHmac, getHashes, randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { inflateRawSync } from "node:zlib";
 import { compare_release_versions, parse_release_version } from "../src/shared/host_version.ts";
-import { version_above, type RunArtifact } from "./beta_plan.ts";
+import { option_reader, version_above, type RunArtifact } from "./beta_plan.ts";
 
 export const AMO_API_BASE = "https://addons.mozilla.org/api/v5/";
 export const ADDON_GUID = "desertfox@uhs-robert";
@@ -82,7 +82,12 @@ export function choose_version(versions: AmoVersion[], channel_version: string, 
       choice.alarms.push(`${version.version} was rejected or disabled at AMO.`);
     } else if (version.status === "unreviewed") {
       const waited_ms = now_ms - Date.parse(version.created);
-      const hours = Number.isNaN(waited_ms) ? "unknown" : (waited_ms / 3_600_000).toFixed(1);
+      if (Number.isNaN(waited_ms)) {
+        note("waiting for review, upload time unknown");
+        choice.alarms.push(`${version.version} waits for review, but AMO gave no readable upload time, so the 48-hour check cannot run.`);
+        continue;
+      }
+      const hours = (waited_ms / 3_600_000).toFixed(1);
       note(`waiting for review, ${hours} h`);
       if (waited_ms > STUCK_LIMIT_MS) choice.alarms.push(`${version.version} has waited for review for ${hours} hours.`);
     } else note(version.status);
@@ -101,48 +106,21 @@ export function hash_matches(bytes: Uint8Array, expected: string): boolean {
   return createHash(algorithm).update(bytes).digest("hex") === hex.toLowerCase();
 }
 
-const EOCD_SIGNATURE = 0x06054b50;
-const CENTRAL_SIGNATURE = 0x02014b50;
-const LOCAL_SIGNATURE = 0x04034b50;
-
-// Reads one file from a zip with node built-ins only. An xpi is a plain zip, stored or deflated, without zip64.
-export function read_zip_entry(zip: Buffer, wanted: string): Buffer | undefined {
-  let eocd = -1;
-  for (let at = zip.length - 22; at >= Math.max(0, zip.length - 22 - 0xffff); at--) {
-    if (zip.readUInt32LE(at) === EOCD_SIGNATURE) {
-      eocd = at;
-      break;
-    }
-  }
-  if (eocd < 0) throw new Error("the xpi is not a zip");
-  const entries = zip.readUInt16LE(eocd + 10);
-  let at = zip.readUInt32LE(eocd + 16);
-  for (let index = 0; index < entries; index++) {
-    if (zip.readUInt32LE(at) !== CENTRAL_SIGNATURE) throw new Error("the xpi has a broken zip directory");
-    const method = zip.readUInt16LE(at + 10);
-    const compressed_size = zip.readUInt32LE(at + 20);
-    const name_length = zip.readUInt16LE(at + 28);
-    const record_length = 46 + name_length + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
-    const local = zip.readUInt32LE(at + 42);
-    if (zip.toString("utf8", at + 46, at + 46 + name_length) === wanted) {
-      if (zip.readUInt32LE(local) !== LOCAL_SIGNATURE) throw new Error("the xpi has a broken zip entry");
-      const data_start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
-      const data = zip.subarray(data_start, data_start + compressed_size);
-      if (method === 0) return data;
-      if (method === 8) return inflateRawSync(data);
-      throw new Error(`the xpi stores ${wanted} with zip method ${method}`);
-    }
-    at += record_length;
-  }
-  return undefined;
-}
-
-export function check_signed_xpi(bytes: Buffer, version: AmoVersion): void {
+// unzip reads the manifest, as the publish job's smoke check does. The file is written first and removed again when the check fails.
+export function check_signed_xpi(path: string, bytes: Buffer, version: AmoVersion): void {
   if (!hash_matches(bytes, version.hash)) throw new Error(`the downloaded xpi of ${version.version} does not match the hash AMO gives, so it is refused`);
-  const manifest = read_zip_entry(bytes, "manifest.json");
-  if (manifest === undefined) throw new Error(`the downloaded xpi of ${version.version} has no manifest.json`);
-  const manifest_version = (JSON.parse(manifest.toString("utf8")) as { version?: unknown }).version;
-  if (manifest_version !== version.version) throw new Error(`the downloaded xpi of ${version.version} holds version ${String(manifest_version)}, so it is refused`);
+  writeFileSync(path, bytes);
+  const unzip = spawnSync("unzip", ["-p", path, "manifest.json"], { encoding: "utf8" });
+  let manifest_version: unknown;
+  try {
+    manifest_version = unzip.status === 0 ? (JSON.parse(unzip.stdout) as { version?: unknown }).version : undefined;
+  } catch {
+    manifest_version = undefined;
+  }
+  if (manifest_version !== version.version) {
+    rmSync(path, { force: true });
+    throw new Error(`the downloaded xpi of ${version.version} holds manifest version ${String(manifest_version)}, so it is refused`);
+  }
 }
 
 export type FetchOptions = {
@@ -204,10 +182,9 @@ export async function fetch_signed(options: FetchOptions): Promise<FetchResult> 
   const response = await options.fetch(new URL(pick.version.url), { headers: auth() });
   if (!response.ok) throw new Error(`AMO answered ${response.status} to the download of ${pick.version.version}`);
   const bytes = Buffer.from(await response.arrayBuffer());
-  check_signed_xpi(bytes, pick.version);
   mkdirSync(options.out_dir, { recursive: true });
   const path = join(options.out_dir, `desertfox-${pick.version.version}.xpi`);
-  writeFileSync(path, bytes);
+  check_signed_xpi(path, bytes, pick.version);
   options.log(`Saved ${path}.`);
   return { published: { version: pick.version.version, run_id: pick.build.run_id, sha: pick.build.sha, path }, summary, alarms: choice.alarms };
 }
@@ -223,15 +200,7 @@ function parse_builds(text: string): RunArtifact[] {
 }
 
 async function main(argv: string[]) {
-  const option = (name: string, fallback?: string) => {
-    const at = argv.indexOf(`--${name}`);
-    const value = at >= 0 ? argv[at + 1] : fallback;
-    if (value === undefined) {
-      console.error(`amo_signed: --${name} is missing.`);
-      process.exit(2);
-    }
-    return value;
-  };
+  const option = option_reader(argv, "amo_signed");
   const key = process.env.WEB_EXT_API_KEY ?? "";
   const secret = process.env.WEB_EXT_API_SECRET ?? "";
   if (key === "" || secret === "") throw new Error("amo_signed needs WEB_EXT_API_KEY and WEB_EXT_API_SECRET (the AMO JWT issuer and secret) in the environment.");

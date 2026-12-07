@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
-import { deflateRawSync } from "node:zlib";
+import { crc32, deflateRawSync } from "node:zlib";
 import {
   amo_jwt,
   choose_version,
@@ -15,7 +15,6 @@ import {
   hash_matches,
   parse_versions,
   POLL_LIMIT_MS,
-  read_zip_entry,
   STUCK_LIMIT_MS,
   type AmoVersion,
   type FetchOptions,
@@ -27,7 +26,7 @@ const script = new URL("../../tools/amo_signed.ts", import.meta.url).pathname;
 const NOW = Date.parse("2026-12-07T12:00:00Z");
 const SHA = "a".repeat(40);
 
-// A minimal zip writer: one stored or deflated entry per file, enough for the reader under test.
+// A minimal zip writer that unzip accepts: one stored or deflated entry per file.
 function make_zip(files: Record<string, string>, deflate = true): Buffer {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
@@ -38,13 +37,18 @@ function make_zip(files: Record<string, string>, deflate = true): Buffer {
     const name_bytes = Buffer.from(name);
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
     local.writeUInt16LE(deflate ? 8 : 0, 8);
+    local.writeUInt32LE(crc32(raw), 14);
     local.writeUInt32LE(data.length, 18);
     local.writeUInt32LE(raw.length, 22);
     local.writeUInt16LE(name_bytes.length, 26);
     const central = Buffer.alloc(46);
     central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
     central.writeUInt16LE(deflate ? 8 : 0, 10);
+    central.writeUInt32LE(crc32(raw), 16);
     central.writeUInt32LE(data.length, 20);
     central.writeUInt32LE(raw.length, 24);
     central.writeUInt16LE(name_bytes.length, 28);
@@ -142,6 +146,16 @@ test("a version waiting longer than 48 hours alarms", () => {
   assert.deepEqual(choice.alarms, ["1.0.2.11 has waited for review for 48.0 hours."]);
 });
 
+test("a waiting version with no readable upload time alarms, because its hold cannot be checked", () => {
+  const no_time = amo_version("1.0.2.11", "unreviewed", { created: "" });
+  const bad_time = amo_version("1.0.2.12", "unreviewed", { created: "yesterday-ish" });
+  const choice = choose_version(as_versions([bad_time, no_time]), "1.0.2.10", [], NOW);
+  assert.deepEqual(choice.alarms, [
+    "1.0.2.12 waits for review, but AMO gave no readable upload time, so the 48-hour check cannot run.",
+    "1.0.2.11 waits for review, but AMO gave no readable upload time, so the 48-hour check cannot run.",
+  ]);
+});
+
 test("the file hash is read as sha256:<hex>, another algorithm prefix or bare hex", () => {
   const bytes = Buffer.from("xpi");
   const hex = createHash("sha256").update(bytes).digest("hex");
@@ -152,15 +166,6 @@ test("the file hash is read as sha256:<hex>, another algorithm prefix or bare he
   assert.equal(hash_matches(bytes, `sha256:${"0".repeat(64)}`), false);
   assert.throws(() => hash_matches(bytes, ""), /form this script does not know/);
   assert.throws(() => hash_matches(bytes, "md9:abc"), /form this script does not know/);
-});
-
-test("the zip reader finds a stored or deflated manifest", () => {
-  for (const deflate of [true, false]) {
-    const zip = make_zip({ "a.txt": "a", "manifest.json": '{"version":"1.0.2.11"}' }, deflate);
-    assert.equal(read_zip_entry(zip, "manifest.json")?.toString(), '{"version":"1.0.2.11"}');
-    assert.equal(read_zip_entry(zip, "missing.json"), undefined);
-  }
-  assert.throws(() => read_zip_entry(Buffer.from("not a zip at all, just some bytes"), "manifest.json"), /not a zip/);
 });
 
 type Served = { versions: () => object[]; files: Record<string, Buffer> };
@@ -237,7 +242,7 @@ test("a hash mismatch and a manifest that names another version are refused and 
   await assert.rejects(fetch_signed(wrong_hash.options(dir)), /does not match the hash AMO gives/);
   const other = xpi_of("1.0.2.9");
   const wrong_manifest = fake_amo({ versions: () => [amo_version("1.0.2.11", "public", { hash: sha256(other) })], files: { "desertfox-1.0.2.11.xpi": other } }, clock);
-  await assert.rejects(fetch_signed(wrong_manifest.options(dir)), /holds version 1\.0\.2\.9/);
+  await assert.rejects(fetch_signed(wrong_manifest.options(dir)), /holds manifest version 1\.0\.2\.9/);
   assert.equal(existsSync(join(dir, "desertfox-1.0.2.11.xpi")), false);
 });
 
