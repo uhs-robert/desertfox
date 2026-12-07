@@ -114,9 +114,9 @@ export function picker_item(row: WorkspaceRow, now: number): SessionItem {
 // value already shows or hides with more tabs (a closed tab reopened), which join the shown workspace. `workspaces` are all it keeps or splits.
 type WakePlan = { window_id: number; tabs: WorkspaceTab[]; target: string | undefined; splits: string[]; strays: Set<number>; workspaces: string[] };
 
-// Every window's plan from one read, so no plan depends on the order of the windows. The window with most tabs of a workspace keeps it.
-// A tie goes to a window that already shows a workspace, then to the lower window id. A tag counts as a stray only when a window that
-// already showed the workspace holds more of its tabs. Windows with a value are never changed.
+// Every window's plan from one read, so no plan depends on the order of the windows. A window that already shows a workspace keeps it,
+// as recovery never rewrites a window that works. Among windows with no value, the one with most tabs keeps it, then the lower window id.
+// A tag counts as a stray only when a window that already showed the workspace holds more of its tabs. Windows with a value are never changed.
 export function plan_wakes(reads: readonly { window_id: number; shown: string | undefined; tabs: WorkspaceTab[] }[]): WakePlan[] {
   const windows = reads.map((read) => {
     const counts = new Map<string, number>();
@@ -126,7 +126,7 @@ export function plan_wakes(reads: readonly { window_id: number; shown: string | 
   const keeper_of = (workspace: string) =>
     windows
       .filter(({ counts, shown }) => counts.has(workspace) || shown === workspace)
-      .toSorted((a, b) => (b.counts.get(workspace) ?? 0) - (a.counts.get(workspace) ?? 0) || Number(b.shown !== undefined) - Number(a.shown !== undefined) || a.window_id - b.window_id)[0]!;
+      .toSorted((a, b) => Number(b.shown !== undefined) - Number(a.shown !== undefined) || (b.counts.get(workspace) ?? 0) - (a.counts.get(workspace) ?? 0) || a.window_id - b.window_id)[0]!;
   return windows.flatMap(({ window_id, shown, tabs, counts }) => {
     if (shown !== undefined) return [];
     const fate = (workspace: string) => {

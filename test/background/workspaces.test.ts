@@ -5348,3 +5348,12 @@ test("a split takes a new number and leaves the numbers of the workspaces a reco
   const { fake } = await started(tabs, { windows: [1, 2].map((id) => ({ id, incognito: false })), registry: ["x", "y"].map((id, at) => ({ id, name: id, num: at + 1 })) });
   assert.deepEqual(numbers_of(fake), [["x", 1], ["y", 2], ["x 2", 3]]);
 });
+
+test("a dormant window with more tabs of a workspace than a window with a value splits, and the window with a value keeps the name", async () => {
+  const tabs: Partial<FakeTab>[] = [{ value: "x" }, ...[2, 3, 4].map((id) => ({ id, window_id: 2, active: id === 2, value: "x" }))];
+  const { fake, id_of, names } = await started(tabs, { windows: [{ id: 1, incognito: false, value: "x" }, { id: 2, incognito: false }], registry: [{ id: "x", name: "x", num: 1 }] });
+  assert.deepEqual(names(), ["x", "x 2"]);
+  assert.equal(fake.window_values.get(1), "x");
+  assert.equal(fake.window_values.get(2), id_of("x 2"));
+  assert.deepEqual([1, 2, 3, 4].map((id) => fake.value_of(id)), ["x", ...[2, 3, 4].map(() => id_of("x 2"))]);
+});
