@@ -1,7 +1,0 @@
-[Unit]
-Description=Rebuild the DeveloperFox add-on from origin/main
-
-[Service]
-Type=oneshot
-Environment=PATH=%h/.local/share/npm/bin:/usr/local/bin:/usr/bin
-ExecStart="@SCRIPT@" build

@@ -735,19 +735,3 @@ release_beta:
         echo "dry run: skipping sign."
     fi
     just release_publish "$version" "$xpi" || { echo "The add-on is signed, but the GitHub release failed. Do not sign this version again. After fixing gh, run 'just release_publish $version $xpi'." >&2; exit 1; }
-
-# DeveloperFox, a stopgap while AMO holds signed betas (see tools/developerfox/README.md): build origin/main in the dedicated worktree desertfox-worktrees/developerfox and replace ~/.local/share/developerfox with it, stamped with the installed beta's version. DEVELOPERFOX_DIR replaces the output folder.
-developerfox-build:
-    tools/developerfox/developerfox.sh build
-
-# Rebuild, then start Firefox on the default profile with web-ext, loading the build as a temporary add-on. A later developerfox-build reloads it. Refuses when Firefox already runs on that profile.
-developerfox:
-    tools/developerfox/developerfox.sh run
-
-# Add the DeveloperFox desktop entry and a systemd user timer that runs developerfox-build daily.
-developerfox-install:
-    tools/developerfox/developerfox.sh install
-
-# Remove the desktop entry and the timer. The build folder stays.
-developerfox-uninstall:
-    tools/developerfox/developerfox.sh uninstall
