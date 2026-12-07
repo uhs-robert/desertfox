@@ -256,7 +256,7 @@ const no_effect_globs = [
   "tools/{build_browser_module,build_default_settings,build_setting_completion,build_themes,copy_oasis_css,gen-keymap-docs}.ts", "tools/keymap_docs/**", "themes/*.toml", "themes/oasis/**",
   // Release, signing, install, measuring and hand-test tools.
   "tools/module_tar.mjs", "tools/beta_canary/**",
-  "tools/{amo_key,install_policy,render_promo}.sh", "tools/{amo_notes,release_notes,release_stamp}.mjs", "tools/{amo_signed,beta_plan,stamp_beta_manifest,write_updates_json}.ts", "tools/{build-config,measure,next_page_fixtures,owner_test}/**",
+  "tools/{amo_key,install_policy,render_promo}.sh", "tools/{amo_notes,release_notes,release_stamp}.mjs", "tools/{amo_signed,beta_plan,stamp_beta_manifest,write_updates_json}.ts", "tools/{build-config,developerfox,measure,next_page_fixtures,owner_test}/**",
 ];
 const no_effect_patterns = no_effect_globs.map(glob_to_regex);
 

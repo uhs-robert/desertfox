@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=DeveloperFox
+Comment=Firefox with the DesertFox build of main, loaded by web-ext
+Exec=@SCRIPT@ run
+Terminal=false
+Categories=Network;WebBrowser;
