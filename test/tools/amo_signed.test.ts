@@ -186,6 +186,7 @@ function fake_amo(served: Served, clock: { now: number }) {
     secret: "secret",
     channel_version: "1.0.2.10",
     builds: [build("1.0.2.11"), build("1.0.2.12")],
+    pending: [],
     poll_version: "",
     out_dir,
     dry_run: false,
@@ -259,6 +260,15 @@ test("an orphan upload with no marker is published from AMO when its build exist
   const amo = fake_amo({ versions: () => [amo_version("1.0.2.12", "unreviewed"), amo_version("1.0.2.11", "public")], files: { "desertfox-1.0.2.11.xpi": xpi_of("1.0.2.11") } }, { now: NOW });
   const result = await fetch_signed(amo.options(dir, { builds: [build("1.0.2.11", 4711)] }));
   assert.equal(result.published?.run_id, 4711);
+});
+
+test("a waiting upload that AMO does not list alarms, so a failed upload cannot hold the nightly in silence", async (t) => {
+  const dir = make_tmp_dir("desertfox-amo-signed-", t);
+  const amo = fake_amo({ versions: () => [amo_version("1.0.2.11", "unreviewed")], files: {} }, { now: NOW });
+  const result = await fetch_signed(amo.options(dir, { pending: [build("1.0.2.11"), build("1.0.2.12")] }));
+  assert.deepEqual(result.alarms, [
+    "1.0.2.12 counts as waiting, but AMO has no such version, so its upload failed. Delete the build-1.0.2.12 artifact or publish a newer beta with `just beta`.",
+  ]);
 });
 
 test("a dry run reads AMO and downloads nothing", async (t) => {
