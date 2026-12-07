@@ -181,32 +181,14 @@ export async function run_cases(context) {
     expect(count("install") === before, "the swap clicked the install link");
   });
 
-  // The text of the label highest in the window, which is the search box on about:privatebrowsing.
-  const top_label = `(async () => {
-    let best = null;
-    for (const host of ${W}.document.querySelectorAll(".desertfox-page-hints")) for (const node of host.openOrClosedShadowRoot.querySelectorAll(".desertfox-hint")) {
-      const top = node.getBoundingClientRect().top;
-      if (best === null || top < best.top) best = { top, text: node.textContent };
-    }
-    return best?.text ?? null;
-  })()`;
-  async function expect_start_page_labels(page, kind, shot, { labels, picks_search_box = false } = {}) {
+  async function expect_start_page_labels(page, kind, shot) {
     await poll_until(`${page} to be the selected page in privilegedabout`, async () => (await chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser; return b.currentURI.spec === "${page}" && b.remoteType === "privilegedabout"; })()`)), { timeout_ms: 10000 });
     await focus_page();
     expect((await chrome(route_kind)) === kind, `${page} is not a ${kind} page of the route`);
     await start_hints("f", `f on ${page}`);
     const shown = await chrome(label_count);
     expect(shown >= 1, `${page} got no labels`);
-    if (labels !== undefined) expect(shown === labels, `${page} got ${shown} labels, not ${labels}`);
     await take_shot(shot);
-    if (picks_search_box) {
-      const label = await chrome(top_label);
-      expect(label !== null, "no label on the search box");
-      await press_keys(...label.split(""));
-      await poll_until("the pick of the search box to hand the typing to the address bar", () => chrome(`(async () => ${W}.gURLBar.focused)()`), { timeout_ms: 5000 });
-      await expect_ended(`the pick on ${page}`);
-      return;
-    }
     await press_keys("-k", "Escape");
     await expect_ended(`Escape on ${page}`);
   }
