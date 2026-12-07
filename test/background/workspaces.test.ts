@@ -3331,7 +3331,7 @@ test("the close list holds only this window's rows, and the send list puts what 
 // Window 1 shows "here" (tabs 1, 2 and 3, tab 1 active). Window 2 shows "docs" and hides "mail". Tabs 10 to 12 are theirs, in that order.
 // `with_other` adds a hidden tab 4 of "other" to window 1.
 // With `listening` false its background hears no event, as one that died.
-async function far_windows({ with_other = false, dormant = false, listening = true, extra = [] as Partial<FakeTab>[], windows = [] as { id: number; incognito: boolean; value?: string }[] } = {}) {
+async function far_windows({ with_other = false, dormant = false, listening = true, extra = [] as Partial<FakeTab>[], windows = [] as { id: number; incognito: boolean; value?: string }[], registry_extra = [] as WorkspaceEntry[] } = {}) {
   const here = dormant ? {} : { value: "here" };
   const tabs: Partial<FakeTab>[] = [
     { id: 1, active: true, ...here },
@@ -3343,7 +3343,7 @@ async function far_windows({ with_other = false, dormant = false, listening = tr
     { id: 12, window_id: 2, active: false, hidden: true, value: "mail" },
     ...extra,
   ];
-  const registry = ["here", "docs", "mail", ...(with_other ? ["other"] : [])].map((id, at) => ({ id, name: id, num: at + 1 }));
+  const registry = [...["here", "docs", "mail", ...(with_other ? ["other"] : [])].map((id, at) => ({ id, name: id, num: at + 1 })), ...registry_extra];
   const harness = await started(tabs, { windows: [{ id: 1, incognito: false, ...(dormant ? {} : { value: "here" }) }, { id: 2, incognito: false, value: "docs" }, ...windows], registry }, { listening });
   await settle_all(harness.workspaces);
   const of = (id: number) => harness.fake.state.find((tab) => tab.id === id);
@@ -3488,10 +3488,12 @@ test("a dormant window's tab that kept the target's id goes to the target as any
   assert.deepEqual(at(2), IN_MAIL);
 });
 
-test("a workspace that only a window with no value held is listed, as the window shows it from the start", async () => {
-  const { fake, workspaces } = await far_windows({ extra: [{ id: 20, window_id: 3, active: true, value: "old" }], windows: [{ id: 3, incognito: false }] });
+test("a workspace that only a window with no value held is listed once the window wakes, and its name is taken", async () => {
+  const { fake, workspaces } = await far_windows({ extra: [{ id: 20, window_id: 3, active: true, value: "old" }], windows: [{ id: 3, incognito: false }], registry_extra: [{ id: "old", name: "attic" }] });
   assert.equal(fake.window_values.get(3), "old");
-  assert.deepEqual((await workspaces.send_listing(1)).map((row) => row.name), ["mail", "docs", "4"]);
+  assert.deepEqual((await workspaces.send_listing(1)).map((row) => row.name), ["mail", "docs", "attic"]);
+  await assert.rejects(workspaces.send(1, [2], "attic"), /in another window/);
+  await assert.rejects(workspaces.create(1, "attic"), /A workspace named "attic" exists/);
   assert.deepEqual(moves_of(fake), []);
 });
 
@@ -5180,10 +5182,11 @@ test("a second wake changes nothing", async () => {
   assert.deepEqual({ log: fake.log.length, registry: JSON.stringify(fake.local.get(WORKSPACES_STORAGE_KEY)), windows: [...fake.window_values] }, before);
 });
 
-test("the workspace that a wake lists can be opened and its name is no ghost", async () => {
+test("the workspaces a wake lists include the one whose name was a ghost, and its name check agrees", async () => {
   const { workspaces, fake } = await ghost_windows();
   assert.deepEqual((await workspaces.rows(2)).map((row) => [row.name, row.here]), [["civil", false], ["uphill", false], ["desertfox", false], ["uphill 2", true]]);
-  await assert.rejects(workspaces.create(2, "desertfox"), /already|exists|another window/);
+  assert.deepEqual((await workspaces.rows(1)).map((row) => [row.name, row.here, row.current]), [["civil", true, false], ["uphill", true, false], ["desertfox", true, true], ["uphill 2", false, false]]);
+  await assert.rejects(workspaces.create(2, "desertfox"), /A workspace named "desertfox" exists/);
   assert.equal(fake.window_values.get(1), "desertfox");
 });
 
@@ -5238,7 +5241,110 @@ test("a marker that names a workspace none of the window's tabs carry points at 
   assert_invariant(fake, 1);
 });
 
-test("a tagged tab of a workspace that a window with a value holds does not wake a dormant window", async () => {
-  const { fake } = await started([{ value: "here" }, { window_id: 2, active: true, value: "here" }], { windows: [{ id: 1, incognito: false, value: "here" }, { id: 2, incognito: false }], registry: [{ id: "here", name: "here", num: 1 }] });
+test("a tagged tab of a workspace that a window with a value holds with more tabs does not wake a dormant window", async () => {
+  const { fake } = await started([{ value: "here" }, { value: "here" }, { window_id: 2, active: true, value: "here" }], { windows: [{ id: 1, incognito: false, value: "here" }, { id: 2, incognito: false }], registry: [{ id: "here", name: "here", num: 1 }] });
   assert.equal(fake.window_values.get(2), undefined);
+});
+
+test("a dormant window with as many tabs of a workspace as a window with a value is no stray: it splits", async () => {
+  const { fake, names } = await started([{ value: "here" }, { window_id: 2, active: true, value: "here" }], { windows: [{ id: 1, incognito: false, value: "here" }, { id: 2, incognito: false }], registry: [{ id: "here", name: "here", num: 1 }] });
+  assert.deepEqual([fake.window_values.get(1), names(), fake.value_of(2) === fake.window_values.get(2)], ["here", ["here", "here 2"], true]);
+});
+
+// A dormant window's tags per workspace name, with whether they are hidden, so a run can be compared with the same state in the other window order.
+const shape_of = (fake: ReturnType<typeof fake_firefox>["fake"], window_ids: number[]) => {
+  // A default number name depends on which window started first, so it counts as "first".
+  const name = (id: string | undefined) => registry_of(fake).find((entry) => entry.id === id)?.name.replace(/^\d+$/, "first");
+  return window_ids.map((window_id) => [name(fake.window_values.get(window_id)), fake.state.filter((tab) => tab.window_id === window_id).map((tab) => `${name(tab.value) ?? "-"}${tab.hidden ? " hidden" : ""}`).toSorted()]);
+};
+
+test("windows read in either order give the same result", async () => {
+  const results: unknown[] = [];
+  for (const big of [1, 2]) {
+    const small = 3 - big;
+    const tabs: Partial<FakeTab>[] = [
+      { id: 1, window_id: big, pinned: true, active: true },
+      ...[2, 3, 4].map((id) => ({ id, window_id: big, active: false, hidden: true, value: "x" })),
+      { id: 5, window_id: big, active: false, hidden: true, value: "y" },
+      { id: 6, window_id: small, active: true, value: "x" },
+      { id: 7, window_id: small, active: false, value: "x" },
+    ];
+    const { fake } = await started(tabs, { windows: [1, 2].map((id) => ({ id, incognito: false })), registry: ["x", "y"].map((id, at) => ({ id, name: id, num: at + 1 })) });
+    assert.deepEqual(numbers_of(fake).slice(0, 2), [["x", 1], ["y", 2]], "recovery keeps the numbers");
+    results.push(shape_of(fake, [big, small]));
+    assert.equal(fake.state.filter((tab) => tab.window_id === small && tab.value === "x").length, 0, "x is in one window");
+  }
+  assert.deepEqual(results[0], results[1]);
+});
+
+test("a window with a pinned active tab and hidden tags takes part in the split: the window with more tabs keeps the workspace", async () => {
+  const tabs: Partial<FakeTab>[] = [
+    { id: 1, pinned: true, active: true },
+    ...[2, 3, 4].map((id) => ({ id, active: false, hidden: true, value: "x" })),
+    { id: 5, window_id: 2, active: true, value: "x" },
+    { id: 6, window_id: 2, active: false, value: "x" },
+  ];
+  const { fake, id_of } = await started(tabs, { windows: [1, 2].map((id) => ({ id, incognito: false })), registry: [{ id: "x", name: "x", num: 1 }] });
+  assert.deepEqual([2, 3, 4].map((id) => fake.value_of(id)), ["x", "x", "x"]);
+  assert.deepEqual([5, 6].map((id) => fake.value_of(id)), [id_of("x 2"), id_of("x 2")]);
+  assert.equal(fake.window_values.get(2), id_of("x 2"));
+  assert.notEqual(fake.window_values.get(1), undefined);
+  assert_invariant(fake, 2);
+});
+
+test("a window that loses a workspace while its own tabs take a first workspace retags the lost tabs first", async () => {
+  const tabs: Partial<FakeTab>[] = [
+    { id: 1, active: true },
+    { id: 2, active: false, hidden: true, value: "x" },
+    { id: 3, window_id: 2, active: true, value: "x" },
+    { id: 4, window_id: 2, active: false, value: "x" },
+    { id: 5, window_id: 2, active: false, value: "x" },
+  ];
+  const { fake, id_of } = await started(tabs, { windows: [1, 2].map((id) => ({ id, incognito: false })), registry: [{ id: "x", name: "x", num: 1 }] });
+  assert.equal(fake.value_of(2), id_of("x 2"));
+  assert.deepEqual([3, 4, 5].map((id) => fake.value_of(id)), ["x", "x", "x"]);
+  assert.equal(fake.state.find((tab) => tab.id === 2)!.hidden, true);
+  assert.equal(fake.window_values.get(1) === id_of("x 2"), false, "its own tab took a workspace of its own");
+});
+
+test("an active stray tab of a dormant window that wakes for another workspace joins that workspace", async () => {
+  const tabs: Partial<FakeTab>[] = [
+    { id: 1, value: "x" },
+    { id: 2, value: "x" },
+    { id: 3, value: "x" },
+    { id: 4, window_id: 2, active: true, value: "x" },
+    { id: 5, window_id: 2, active: false, value: "y" },
+    { id: 6, window_id: 2, active: false, value: "y" },
+  ];
+  const { fake, workspaces } = await started(tabs, { windows: [{ id: 1, incognito: false, value: "x" }, { id: 2, incognito: false }], registry: ["x", "y"].map((id, at) => ({ id, name: id, num: at + 1 })) });
+  await settle_all(workspaces);
+  assert.equal(fake.window_values.get(2), "y");
+  assert.equal(fake.value_of(4), "y");
+  assert.deepEqual(fake.state.filter((tab) => tab.value === "x").map((tab) => tab.window_id), [1, 1, 1]);
+  assert_invariant(fake, 2);
+});
+
+test("a split tab that the user dragged to another window meanwhile keeps its tag", async () => {
+  const tabs: Partial<FakeTab>[] = [
+    { id: 1, active: true, value: "x" },
+    { id: 2, value: "x" },
+    { id: 3, value: "x" },
+    { id: 4, window_id: 2, active: true, value: "x" },
+    { id: 5, window_id: 2, active: false, value: "x" },
+  ];
+  const { fake, deps, workspaces } = await started(tabs, { windows: [1, 2].map((id) => ({ id, incognito: false })), registry: [{ id: "x", name: "x", num: 1 }] }, { listening: false });
+  const { window_of_tab } = deps;
+  deps.window_of_tab = async (tab_id) => (tab_id === 4 ? 1 : window_of_tab(tab_id));
+  await workspaces.reconcile_all();
+  assert.deepEqual([4, 5].map((id) => fake.value_of(id)).map((value) => value === "x"), [true, false]);
+});
+
+test("a split takes a new number and leaves the numbers of the workspaces a recovery shows, whichever window is processed first", async () => {
+  const tabs: Partial<FakeTab>[] = [
+    { id: 1, active: true, value: "y" },
+    { id: 2, active: false, hidden: true, value: "x" },
+    ...[3, 4, 5].map((id) => ({ id, window_id: 2, active: id === 3, value: "x" })),
+  ];
+  const { fake } = await started(tabs, { windows: [1, 2].map((id) => ({ id, incognito: false })), registry: ["x", "y"].map((id, at) => ({ id, name: id, num: at + 1 })) });
+  assert.deepEqual(numbers_of(fake), [["x", 1], ["y", 2], ["x 2", 3]]);
 });
