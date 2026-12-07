@@ -1,9 +1,9 @@
 // Finds the newest beta that AMO approved and the channel has not caught up with, and downloads its signed xpi for the publish job.
 // The beta workflow's fetch job runs it with the AMO key. It imports nothing from npm, so that job installs no package and runs no build.
-// Usage: node tools/amo_signed.ts --channel-version <v or ""> --builds '<json>' [--pending '<json>'] [--this-run-build <v> --run-id <id> --head-sha <sha>] [--poll-version <v>] [--out-dir web-ext-artifacts]
+// Usage: node tools/amo_signed.ts --channel-version <v or ""> --builds '<json>' [--pending '<json>'] [--this-run-build <v> --run-id <id> --head-sha <sha>] [--poll-version <v>] [--alarm-level error|warning] [--out-dir web-ext-artifacts]
 // Env: WEB_EXT_API_KEY and WEB_EXT_API_SECRET (the AMO JWT issuer and secret), AMO_API_BASE (a local stub in tests), AMO_DRY_RUN=1 (read AMO, download nothing).
 // Writes version, source_run_id and source_sha to $GITHUB_OUTPUT and a table of every candidate to $GITHUB_STEP_SUMMARY.
-// Exits 1 when a candidate is rejected or waits past STUCK_LIMIT_MS, but only after the approved xpi is saved, so the publish job still runs.
+// Exits 1 when a candidate is rejected or waits past STUCK_LIMIT_MS, but only after the approved xpi is saved, so the publish job still runs. With --alarm-level warning it reports the same alarms as warnings and exits 0.
 
 import { createHash, createHmac, getHashes, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -15,7 +15,7 @@ import { option_reader, version_above, type RunArtifact } from "./beta_plan.ts";
 
 export const AMO_API_BASE = "https://addons.mozilla.org/api/v5/";
 export const ADDON_GUID = "desertfox@uhs-robert";
-// Betas took 2 to 6 minutes to approve. A slower one is published by the next nightly, and a longer poll holds the workflow's queue.
+// Betas took 2 to 6 minutes to approve. A slower one is published by the next scheduled run, and a longer poll holds the workflow's queue.
 export const POLL_LIMIT_MS = 15 * 60_000;
 export const POLL_INTERVAL_MS = 30_000;
 export const STUCK_LIMIT_MS = 48 * 3_600_000;
@@ -163,7 +163,7 @@ export async function fetch_signed(options: FetchOptions): Promise<FetchResult> 
     await options.sleep(POLL_INTERVAL_MS);
     versions = await list();
   }
-  if (options.poll_version !== "" && waits_for_this_run()) options.log(`${options.poll_version} still waits after ${POLL_LIMIT_MS / 60_000} minutes. A later nightly publishes it once it is approved.`);
+  if (options.poll_version !== "" && waits_for_this_run()) options.log(`${options.poll_version} still waits after ${POLL_LIMIT_MS / 60_000} minutes. A later scheduled run publishes it once it is approved.`);
 
   const choice = choose_version(versions, options.channel_version, options.builds, options.now());
   const listed = new Set(versions.map((entry) => entry.version));
@@ -207,6 +207,8 @@ function parse_run_artifacts(text: string, flag: string): RunArtifact[] {
 
 async function main(argv: string[]) {
   const option = option_reader(argv, "amo_signed");
+  const alarm_level = option("alarm-level", "error");
+  if (alarm_level !== "error" && alarm_level !== "warning") throw new Error(`--alarm-level is '${alarm_level}', not error or warning.`);
   const key = process.env.WEB_EXT_API_KEY ?? "";
   const secret = process.env.WEB_EXT_API_SECRET ?? "";
   if (key === "" || secret === "") throw new Error("amo_signed needs WEB_EXT_API_KEY and WEB_EXT_API_SECRET (the AMO JWT issuer and secret) in the environment.");
@@ -239,8 +241,8 @@ async function main(argv: string[]) {
     else process.stdout.write(outputs);
   }
   if (result.alarms.length > 0) {
-    for (const alarm of result.alarms) console.error(`::error::${alarm}`);
-    process.exit(1);
+    for (const alarm of result.alarms) console.error(`::${alarm_level}::${alarm}`);
+    if (alarm_level === "error") process.exit(1);
   }
 }
 
