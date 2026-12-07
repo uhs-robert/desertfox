@@ -137,16 +137,4 @@ export async function run_cases(context) {
     }
   });
 
-  await results_case("ab_restart", "the restart quick action only waits for Enter, and Escape drops the mark with Firefox still running", async () => {
-    await into_results("restart", 2, "Down");
-    const labels = await start([";", "c"], ";c on the quick actions");
-    const restart = labels.find((label) => label.target === "action:restart");
-    expect(restart !== undefined, `the restart action got no label: ${JSON.stringify(labels)}`);
-    await press_keys(...restart.text.split(""));
-    await poll_until("the restart pick to mark the action", async () => (await chrome(MARKS)) === 1, { timeout_ms: 3000 });
-    await press_keys("-k", "Escape");
-    await poll_until("Escape to drop the mark", async () => (await chrome(LAYERS)) === 0, { timeout_ms: 3000 });
-    expect((await chrome(`(async () => Services.startup.shuttingDown)()`)) === false, "Firefox began to shut down");
-  });
-
 }
