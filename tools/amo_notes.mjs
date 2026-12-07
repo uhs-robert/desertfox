@@ -1,13 +1,13 @@
-// Converts the GitHub release text of tools/release_notes.mjs (`text`) into the plain text of the AMO "release notes" field. AMO shows that field as plain text, so markdown marks would show as typed.
-// Usage: node tools/amo_notes.mjs [file]    reads the file, or stdin without one, and prints the plain text. Fails when the result is empty or longer than MAX_LENGTH.
-// Rules: the "# " title goes. The "## Install" and "## Links" sections go, since they point at the GitHub release and not at the listing. Any other "## X" or "### X" becomes the line "X:". Bullets stay as "- ". Bold, code ticks and fences go. A link [text](url) becomes "text (url)". No HTML.
-// Node only, like release_notes.mjs. `just release_submit_listed` runs it.
+// Converts the GitHub release text of tools/release_notes.mjs (`text`) into the plain text of the AMO "release notes" field: the intro paragraph plus a link to the GitHub release of that version. The full notes live on the GitHub release and have no length cap.
+// Usage: node tools/amo_notes.mjs [file]    reads the file, or stdin without one, and prints the plain text. Fails when the title line "# DesertFox <version>" is missing, when the intro is empty or when the result is longer than MAX_LENGTH.
+// Rules: the intro is the text between the title and the first heading (any level, outside a code fence). AMO shows the field as plain text, so bold, code ticks and fences go, and a link [text](url) becomes "text (url)". Bullets stay as "- ". No HTML.
+// Node only, like release_notes.mjs. `just release` and `just release_submit_listed` run it.
 
 import { readFileSync } from "node:fs";
 
 // AMO counts code points, not UTF-16 units. AMO's API docs state no limit for version release_notes. 3000 is the limit the API itself answered with (400 "Ensure this field has no more than 3000 characters."), so the check runs before the GitHub release goes public.
 const MAX_LENGTH = 3000;
-const DROPPED_SECTIONS = new Set(["install", "links"]);
+const RELEASES_URL = "https://github.com/uhs-robert/desertfox/releases/tag";
 
 const fail = (message) => {
   console.error(`amo_notes: ${message}`);
@@ -21,38 +21,39 @@ const strip_inline = (line) =>
     .replace(/__([^_]+)__/g, "$1")
     .replace(/`([^`]*)`/g, "$1");
 
-// A fence closes only on the same character, at least as long as the opening, with nothing after it (CommonMark, as in release_notes.mjs).
-export const convert = (markdown) => {
-  const out = [];
+// The version from the title line, and the lines before the first later heading. A fence closes only on the same character, at least as long as the opening, with nothing after it (CommonMark, as in release_notes.mjs). A "#" line inside a fence is body text.
+export const split_intro = (markdown) => {
+  const lines = markdown.split("\n");
+  const title = /^# DesertFox (\S+) *$/.exec(lines[0] ?? "");
+  if (!title) return null;
+  const intro = [];
   let fence = null;
-  // The level of the dropped heading while one is open: its nested headings are dropped too, and a heading of the same or a higher level ends it.
-  let skipping_level = null;
-  for (const line of markdown.split("\n")) {
+  for (const line of lines.slice(1)) {
     const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence === null && marker) {
-      fence = marker[1];
-      continue;
-    }
-    if (fence !== null && marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && marker[2].trim() === "") {
-      fence = null;
-      continue;
-    }
-    if (fence === null) {
-      const heading = /^(#{1,6}) +(.*?) *#*$/.exec(line);
-      if (heading) {
-        const level = heading[1].length;
-        if (skipping_level !== null && level > skipping_level) continue;
-        // Release headings carry a leading emoji ("## 📦 Install"), so the name starts at the first letter or digit, and the emoji stays out of the plain text.
-        const name = heading[2].replace(/^[^\p{L}\p{N}]+/u, "").trim();
-        skipping_level = DROPPED_SECTIONS.has(name.toLowerCase()) ? level : null;
-        if (level >= 2 && skipping_level === null) out.push("", `${strip_inline(name)}:`, "");
-        continue;
-      }
-    }
-    if (skipping_level !== null) continue;
-    out.push(fence === null ? strip_inline(line.replace(/^(\s*)[*+] /, "$1- ")) : line);
+    if (fence === null && marker) fence = marker[1];
+    else if (fence !== null && marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && marker[2].trim() === "") fence = null;
+    else if (fence === null && /^#{1,6} /.test(line)) break;
+    intro.push({ line, in_fence: fence !== null || marker !== null });
   }
-  return out.join("\n").replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+  return { version: title[1], intro };
+};
+
+// Fence lines go and the code between them stays as typed.
+const to_plain = (intro) =>
+  intro
+    .filter(({ line, in_fence }) => !(in_fence && /^ {0,3}(`{3,}|~{3,})/.test(line)))
+    .map(({ line, in_fence }) => (in_fence ? line : strip_inline(line.replace(/^(\s*)[*+] /, "$1- "))))
+    .join("\n")
+    .replace(/[ \t]+$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+export const convert = (markdown) => {
+  const parts = split_intro(markdown);
+  if (parts === null) return { error: 'the release text must start with the title line "# DesertFox <version>", as `node tools/release_notes.mjs text` writes it.' };
+  const intro = to_plain(parts.intro);
+  if (intro === "") return { error: 'the release notes have no intro. Write a paragraph before the first heading under "# Next release" in RELEASE.md: AMO shows only that paragraph and a link to the GitHub release.' };
+  return { text: `${intro}\n\nFull release notes: ${RELEASES_URL}/v${parts.version}` };
 };
 
 if (process.argv[1] === import.meta.filename) {
@@ -63,9 +64,9 @@ if (process.argv[1] === import.meta.filename) {
   } catch {
     fail(`cannot read ${file ?? "stdin"}.`);
   }
-  const text = convert(input);
-  if (text === "") fail("the release notes are empty after the conversion. Write a release intro or bullets outside the Install and Links sections.");
+  const { text, error } = convert(input);
+  if (error) fail(error);
   const length = [...text].length;
-  if (length > MAX_LENGTH) fail(`the converted notes are ${length} characters long, but AMO accepts at most ${MAX_LENGTH}. Shorten "# Next release" in RELEASE.md.`);
+  if (length > MAX_LENGTH) fail(`the AMO text is ${length} characters long, but AMO accepts at most ${MAX_LENGTH}. Shorten the intro before the first heading under "# Next release" in RELEASE.md.`);
   process.stdout.write(text);
 }
