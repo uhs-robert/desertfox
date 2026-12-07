@@ -30,18 +30,23 @@ export const split_intro = (markdown) => {
   let fence = null;
   for (const line of lines.slice(1)) {
     const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence === null && marker) fence = marker[1];
-    else if (fence !== null && marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && marker[2].trim() === "") fence = null;
-    else if (fence === null && /^ {0,3}#{1,6}[ \t]/.test(line)) break;
-    intro.push({ line, in_fence: fence !== null || marker !== null });
+    let is_fence_line = false;
+    if (fence === null && marker) {
+      fence = marker[1];
+      is_fence_line = true;
+    } else if (fence !== null && marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && marker[2].trim() === "") {
+      fence = null;
+      is_fence_line = true;
+    } else if (fence === null && /^ {0,3}#{1,6}([ \t]|$)/.test(line)) break;
+    intro.push({ line, in_fence: fence !== null || is_fence_line, is_fence_line });
   }
   return { version: title[1], intro };
 };
 
-// Fence lines go and the code between them stays as typed.
+// Only the lines that open or close a fence go. Everything between stays as typed, even a shorter fence line inside a longer fence.
 const to_plain = (intro) =>
   intro
-    .filter(({ line, in_fence }) => !(in_fence && /^ {0,3}(`{3,}|~{3,})/.test(line)))
+    .filter(({ is_fence_line }) => !is_fence_line)
     .map(({ line, in_fence }) => (in_fence ? line : strip_inline(line.replace(/^(\s*)[*+] /, "$1- "))))
     .join("\n")
     .replace(/[ \t]+$/gm, "")

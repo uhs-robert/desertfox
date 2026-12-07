@@ -29,6 +29,14 @@ test("a heading with up to three leading spaces or a tab after the marker ends t
   assert.equal(run(title("1.0.2") + "Intro.\n\n##\tTabbed\n\nGone.\n").stdout, "Intro." + link("1.0.2"));
 });
 
+test("an empty heading ends the intro", () => {
+  assert.equal(run(title("1.0.2") + "Intro.\n\n##\n\nGone.\n").stdout, "Intro." + link("1.0.2"));
+});
+
+test("a shorter fence line inside a longer fence stays as code", () => {
+  assert.equal(run(title("1.0.2") + "Intro.\n\n````md\n```sh\nx\n```\n````\n").stdout, "Intro.\n\n```sh\nx\n```" + link("1.0.2"));
+});
+
 test("turns links into text and url, and strips bold and code ticks", () => {
   const done = run(title("1.0.2") + "See [the docs](https://example.com/a) and https://x.example.\n\n- **Bold** and `code` and [https://y.example](https://y.example)\n* star bullet\n");
   assert.equal(done.stdout, "See the docs (https://example.com/a) and https://x.example.\n\n- Bold and code and https://y.example\n- star bullet" + link("1.0.2"));
