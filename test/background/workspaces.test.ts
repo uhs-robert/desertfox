@@ -5357,3 +5357,54 @@ test("a dormant window with more tabs of a workspace than a window with a value 
   assert.equal(fake.window_values.get(2), id_of("x 2"));
   assert.deepEqual([1, 2, 3, 4].map((id) => fake.value_of(id)), ["x", ...[2, 3, 4].map(() => id_of("x 2"))]);
 });
+
+const two_plain_windows = { windows: [1, 2].map((id) => ({ id, incognito: false })) };
+
+test("after a close, two dormant windows that hold the same hidden workspace split it: the window with more tabs keeps the name", async () => {
+  const tabs: Partial<FakeTab>[] = [
+    { id: 1, active: true },
+    ...[2, 3, 4].map((id) => ({ id, hidden: true, value: "x" })),
+    { id: 5, window_id: 2, active: true },
+    { id: 6, window_id: 2, hidden: true, value: "x" },
+  ];
+  const { fake, workspaces, id_of, names } = await started(tabs, { ...two_plain_windows, registry: [{ id: "x", name: "x", num: 1 }] }, { listening: false });
+  await workspaces.reconcile_after_close();
+  await pass_turns(100);
+  assert.ok(names().includes("x 2") && names()[0] === "x");
+  assert.deepEqual([2, 3, 4].map((id) => fake.value_of(id)), ["x", "x", "x"]);
+  assert.equal(fake.value_of(6), id_of("x 2"));
+  assert.equal(fake.state.find((tab) => tab.id === 6)!.hidden, true);
+  assert.deepEqual([1, 2].map((id) => fake.window_values.get(id) !== undefined), [true, true]);
+});
+
+for (const flip of [false, true]) {
+  test(`a first-workspace wake keeps the workspaces the plan gave its window, whichever window is processed first (flip ${flip})`, async () => {
+    const [a, b] = flip ? [2, 1] : [1, 2];
+    const tabs: Partial<FakeTab>[] = [
+      { id: 1, window_id: a, active: true },
+      { id: 2, window_id: a, hidden: true, value: "x" },
+      { id: 3, window_id: a, value: "y" },
+      { id: 4, window_id: a, value: "y" },
+      { id: 5, window_id: b, active: true, value: "y" },
+    ];
+    const { fake, id_of } = await started(tabs, { ...two_plain_windows, registry: ["x", "y"].map((id, at) => ({ id, name: id, num: at + 1 })) });
+    assert.deepEqual([3, 4].map((id) => fake.value_of(id)), ["y", "y"], "y stays in the window with more of its tabs");
+    assert.equal(fake.value_of(5), id_of("y 2"));
+    assert.deepEqual(numbers_of(fake).slice(0, 2), [["x", 1], ["y", 2]]);
+  });
+}
+
+test("a hidden tab of a workspace that a window with a value holds with more tabs is recovered, not left unreachable", async () => {
+  const tabs: Partial<FakeTab>[] = [{ value: "x" }, { value: "x" }, { id: 3, window_id: 2, active: true }, { id: 4, window_id: 2, hidden: true, value: "x" }];
+  const { fake, id_of } = await started(tabs, { windows: [{ id: 1, incognito: false, value: "x" }, { id: 2, incognito: false }], registry: [{ id: "x", name: "x", num: 1 }] });
+  assert.notEqual(fake.window_values.get(2), undefined);
+  assert.equal(fake.value_of(4), id_of("x 2"));
+  assert.equal(fake.state.find((tab) => tab.id === 4)!.hidden, true);
+});
+
+test("a first-workspace wake leaves the number of a workspace another dormant window shows", async () => {
+  const tabs: Partial<FakeTab>[] = [{ id: 1, active: true }, { id: 2, hidden: true, value: "x" }, { id: 3, window_id: 2, active: true, value: "y" }];
+  const { fake } = await started(tabs, { ...two_plain_windows, registry: ["x", "y"].map((id, at) => ({ id, name: id, num: at + 1 })) });
+  assert.deepEqual(numbers_of(fake).slice(0, 2), [["x", 1], ["y", 2]]);
+  assert.equal(fake.window_values.get(2), "y");
+});
