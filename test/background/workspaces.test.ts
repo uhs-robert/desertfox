@@ -5408,3 +5408,34 @@ test("a first-workspace wake leaves the number of a workspace another dormant wi
   assert.deepEqual(numbers_of(fake).slice(0, 2), [["x", 1], ["y", 2]]);
   assert.equal(fake.window_values.get(2), "y");
 });
+
+test("a window that closes during the wake read leaves the plans of the other windows alone", async () => {
+  const tabs: Partial<FakeTab>[] = [{ id: 1, active: true, value: "x" }, { id: 2, window_id: 2, active: true, value: "y" }];
+  const { fake, deps, workspaces } = await started(tabs, { ...two_plain_windows, registry: ["x", "y"].map((id, at) => ({ id, name: id, num: at + 1 })) }, { listening: false });
+  const { tabs_of } = deps;
+  deps.tabs_of = async (window_id) => (window_id === 2 ? Promise.reject(new Error("The window is gone")) : tabs_of(window_id));
+  await workspaces.reconcile_all();
+  assert.deepEqual([fake.window_values.get(1), fake.window_values.get(2)], ["x", undefined]);
+});
+
+test("a stray whose other holder closed after the scan keeps its workspace", async () => {
+  const tabs: Partial<FakeTab>[] = [
+    { id: 1, active: true, value: "x" },
+    { id: 2, value: "x" },
+    { id: 3, window_id: 2, active: true, value: "x" },
+    { id: 4, window_id: 2, value: "y" },
+  ];
+  const { fake, deps, workspaces } = await started(tabs, { windows: [{ id: 1, incognito: false, value: "x" }, { id: 2, incognito: false }], registry: ["x", "y"].map((id, at) => ({ id, name: id, num: at + 1 })) }, { listening: false });
+  // The window that held x closes between the scan and the retag: the second read of window 2's value is the plan's own, in its turn.
+  const { read_active } = deps;
+  let reads_of_2 = 0;
+  deps.read_active = async (window_id) => {
+    if (window_id === 2 && (reads_of_2 += 1) === 2) {
+      for (const gone of fake.state.filter((tab) => tab.window_id === 1)) fake.state.splice(fake.state.indexOf(gone), 1);
+      fake.windows.splice(0, 1);
+    }
+    return read_active(window_id);
+  };
+  await workspaces.reconcile_all();
+  assert.equal(fake.value_of(3), "x");
+});

@@ -263,9 +263,9 @@ export function create_workspaces(deps: WorkspaceDeps) {
     await deps.write_active(window_id, first_id);
   }
 
-  // The windows the next reconcile may wake: only a window close sets them, because only the browser module's close move brings
-  // another workspace's tabs into a dormant window, and reading every tab's value on each event there would cost every user.
-  // It lives only in memory on purpose: it is set and used within one close's handling (a refused new tab keeps it for the next reconcile), and losing it leaves the window dormant until the next close.
+  // The windows the next reconcile may wake: only a window close or a recovery plan (at a start or after a close) sets them, because only the
+  // browser module's close move brings another workspace's tabs into a dormant window, and reading every tab's value on each event there would cost every user.
+  // It lives only in memory on purpose: it is set and used within one recovery's handling (a refused new tab keeps it for the next reconcile), and losing it leaves the window dormant until the next close or start.
   const wake_wanted = new Set<number>();
   // Only for a refused new tab. After a tab opened, its own event would run the next wake, which opens another, without end.
   const wake_later = (window_id: number) => (refusal: unknown): never => {
@@ -390,9 +390,14 @@ export function create_workspaces(deps: WorkspaceDeps) {
   // window value is back too, and a window whose tags have not arrived stays dormant.
   // Returns the windows it planned, each already reconciled, so the caller reconciles only the others.
   async function wake_lost_markers(): Promise<Set<number>> {
-    const reads = await Promise.all(
-      (await deps.normal_window_ids()).map(async (window_id) => ({ window_id, shown: await deps.read_active(window_id), tabs: await tagged_tabs(window_id) })),
-    );
+    // A window that closes during the read has no plan, as in `rows_now`.
+    const reads = (
+      await Promise.all(
+        (await deps.normal_window_ids()).map((window_id) =>
+          (async () => ({ window_id, shown: await deps.read_active(window_id), tabs: await tagged_tabs(window_id) }))().catch(warn_and_go("workspace wake read", undefined)),
+        ),
+      )
+    ).flatMap((read) => (read ? [read] : []));
     const plans = plan_wakes(reads);
     const reserved = plans.flatMap((plan) => plan.workspaces).filter((id) => !recovering.has(id));
     for (const id of reserved) recovering.add(id);
@@ -408,6 +413,8 @@ export function create_workspaces(deps: WorkspaceDeps) {
             for (const tab of plan.tabs) {
               const to = (tab.workspace === undefined ? undefined : renamed.get(tab.workspace)) ?? (plan.strays.has(tab.id) ? shown : undefined);
               if (to === undefined) continue;
+              // A stray stays one only while another window holds its workspace, which can close after the scan. The next reconcile settles it then.
+              if (plan.strays.has(tab.id) && !(await held_anywhere(plan.window_id)).has(tab.workspace!)) continue;
               // Read again, as `settle_strays` does: the user can drag the tab away or a value can arrive after the scan.
               const is_unchanged = (await ignore_refusal(deps.read_tag(tab.id))) === tab.workspace;
               if (is_unchanged && (await deps.window_of_tab(tab.id)) === plan.window_id) await ignore_refusal(deps.write_tag(tab.id, to));
