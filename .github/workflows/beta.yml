@@ -1,10 +1,13 @@
-# Beta channel: build, sign and publish a beta of main, nightly and on demand.
+# Beta channel: build, upload to AMO and publish a beta of main, nightly and on demand.
+# The upload does not wait for AMO's approval. The fetch job publishes the newest approved, unpublished version: this run's upload when AMO approves it within 15 minutes, else an older one, and a slower approval goes out with the next nightly.
 # This workflow holds the AMO signing key and decides what code every beta install runs. Rules that keep it safe:
 #   - It never runs for a pull request or a fork. The only triggers are the schedule and a manual dispatch, and the dispatch takes no input.
-#   - The AMO key exists only in the sign job, which runs in the beta-signing environment on main. That job installs with npm ci --ignore-scripts, runs no build and runs only the sign_only recipe on a dist/ that the build job made.
+#   - The AMO key exists only in the upload and fetch jobs, which run in the beta-signing environment on main. The upload job installs with npm ci --ignore-scripts, runs no build and runs only the sign_only recipe on a dist/ that the build job made. The fetch job installs nothing and runs only tools/amo_signed.ts, which imports nothing from npm.
 #   - The test and build jobs install with npm ci --ignore-scripts. The build job runs the repo's build with no secret and no write token. The publish job holds the write token, installs no npm dependency and runs no build tool. This keeps build code away from the AMO key and from the write token. It does not stop a compromised build from producing a bad dist/ that gets signed: the review of dependency changes is the guard for that.
+#   - The publish job runs this run's scripts on a build that an older run may have made. It tags the build's own commit, never HEAD, and the channel never moves backward.
 #   - A dispatch from another branch runs plan and test only.
 #   - GH_TOKEN is set only on the steps that run gh.
+#   - A failed run is started again, not rerun: the build job refuses a rerun, and the next run publishes whatever an earlier one left waiting.
 name: beta
 
 on:
@@ -14,7 +17,7 @@ on:
 
 permissions: {}
 
-# One beta at a time. A queued run waits: cancelling a run that already signed would leave a burned version with no release.
+# One beta at a time, so two runs never publish the same version together. A queued run waits rather than cancel a run in the middle of a publish.
 concurrency:
   group: beta-${{ github.ref }}
   cancel-in-progress: false
@@ -24,64 +27,59 @@ env:
   UPDATES_TAG: beta-channel
 
 jobs:
-  # Decides whether this run builds, and which version. Runs no repo code.
+  # Decides whether this run uploads a new version, and whether the fetch job looks for an approved one (tools/beta_plan.ts). Holds only read tokens.
   plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read
     outputs:
       build: ${{ steps.plan.outputs.build }}
       version: ${{ steps.plan.outputs.version }}
+      fetch: ${{ steps.plan.outputs.fetch }}
+      pending: ${{ steps.plan.outputs.pending }}
+      builds: ${{ steps.plan.outputs.builds }}
+      channel_version: ${{ steps.plan.outputs.channel_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      # The upload markers (amo-upload-<v>) say which versions wait at AMO. The build artifacts (build-<v>) are what a later publish runs from.
+      - name: Read the betas, the channel and the run artifacts
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$REPOSITORY/releases" --jq '.[] | {tag_name, target_commitish, prerelease}' | jq -c . > "$RUNNER_TEMP/releases.ndjson"
+          gh api --paginate "repos/$REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.name | test("^(build|amo-upload)-")) | {name, expired, run_id: .workflow_run.id, head_sha: .workflow_run.head_sha, head_branch: .workflow_run.head_branch}' | jq -c . > "$RUNNER_TEMP/artifacts.ndjson"
+          # Only a 404 on the release or a missing updates.json asset counts as "no channel file". Any other failure stops the run before it uploads anything.
+          channel_version=""
+          if channel_json=$(gh api "repos/$REPOSITORY/releases/tags/$UPDATES_TAG" 2>&1); then
+            if [ -n "$(jq -r '.assets[] | select(.name == "updates.json") | .id' <<<"$channel_json")" ]; then
+              channel_version=$(gh release download "$UPDATES_TAG" --repo "$REPOSITORY" --pattern updates.json --output - | jq -r '.addons | to_entries[0].value.updates[0].version // empty')
+            fi
+          else
+            grep -q 'HTTP 404' <<<"$channel_json" || { echo "Could not read the $UPDATES_TAG release: $channel_json" >&2; exit 1; }
+          fi
+          echo "channel_version=$channel_version" >> "$GITHUB_OUTPUT"
       - name: Decide
         id: plan
         env:
-          GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           BETA_PAUSED: ${{ vars.BETA_PAUSED }}
-          REPOSITORY: ${{ github.repository }}
           HEAD_SHA: ${{ github.sha }}
           RUN_NUMBER: ${{ github.run_number }}
-        run: |
-          set -euo pipefail
-          base=$(jq -r .version package.json)
-          if ! [[ "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "package.json holds '$base', not a stable x.y.z version." >&2
-            exit 1
-          fi
-          echo "version=$base.$RUN_NUMBER" >> "$GITHUB_OUTPUT"
-          if [ "$EVENT_NAME" = "schedule" ]; then
-            if [ -n "$BETA_PAUSED" ]; then
-              echo "BETA_PAUSED is set, so the nightly run builds nothing."
-              echo "build=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            beta_tags=$(gh api --paginate "repos/$REPOSITORY/releases" --jq '.[] | select(.prerelease and (.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$"))) | .tag_name + " " + .target_commitish')
-            newest_beta=$(cut -d ' ' -f 1 <<<"$beta_tags" | sed 's/^v//' | sort -V | tail -n 1)
-            # Only a 404 on the release or a missing updates.json asset counts as "no channel file". Any other failure stops the run before it signs anything.
-            channel_version=""
-            if channel_json=$(gh api "repos/$REPOSITORY/releases/tags/$UPDATES_TAG" 2>&1); then
-              if [ -n "$(jq -r '.assets[] | select(.name == "updates.json") | .id' <<<"$channel_json")" ]; then
-                channel_version=$(gh release download "$UPDATES_TAG" --repo "$REPOSITORY" --pattern updates.json --output - | jq -r '.addons | to_entries[0].value.updates[0].version // empty')
-              fi
-            else
-              grep -q 'HTTP 404' <<<"$channel_json" || { echo "Could not read the $UPDATES_TAG release: $channel_json" >&2; exit 1; }
-            fi
-            # A beta whose publish failed stays above updates.json, so each nightly builds again until one succeeds, and each signed attempt burns a version number. Accepted.
-            # Self-healing: when updates.json is missing or older than the newest beta, a failed or out-of-order upload left the channel behind, so this run builds again and repairs it.
-            if [ -n "$newest_beta" ] && { [ -z "$channel_version" ] || [ "$channel_version" != "$newest_beta" ] && [ "$(printf '%s\n%s\n' "$channel_version" "$newest_beta" | sort -V | tail -n 1)" = "$newest_beta" ]; }; then
-              echo "updates.json names '${channel_version:-nothing}' but the newest beta is $newest_beta, so this run builds to repair the channel."
-            elif grep -q " $HEAD_SHA\$" <<<"$beta_tags"; then
-              echo "$HEAD_SHA already has a beta build, so the nightly run builds nothing."
-              echo "build=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          fi
-          echo "build=true" >> "$GITHUB_OUTPUT"
+          CHANNEL_VERSION: ${{ steps.state.outputs.channel_version }}
+        run: >-
+          node tools/beta_plan.ts --releases "$RUNNER_TEMP/releases.ndjson" --artifacts "$RUNNER_TEMP/artifacts.ndjson"
+          --channel-version "$CHANNEL_VERSION" --base "$(jq -r .version package.json)" --run-number "$RUN_NUMBER"
+          --event "$EVENT_NAME" --head-sha "$HEAD_SHA" --paused "$BETA_PAUSED"
 
   # No secrets. A clean runner has never run this, so it installs what the checks need. key-test stays local.
   test:
@@ -102,7 +100,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: just test
 
-  # Builds with no secret and no write token, and hands dist/ and the stamped hosts to the sign job as an artifact.
+  # Builds with no secret and no write token, and hands dist/ and the stamped hosts to the upload job as an artifact. The artifact lives 90 days, so the run that publishes the version after AMO approves it can be a later one.
   build:
     needs: [plan, test]
     if: github.ref == 'refs/heads/main' && needs.plan.outputs.build == 'true'
@@ -158,13 +156,13 @@ jobs:
             release-assets
           if-no-files-found: error
 
-  # The only job with the AMO key. It runs no build and no install script: it installs the locked dependencies with scripts off, takes dist/ from the build job and signs it. The beta-signing environment allows main only.
-  sign:
+  # Uploads dist/ to AMO and returns once AMO has created the version, without waiting for approval. It runs no build and no install script: it installs the locked dependencies with scripts off and takes dist/ from the build job. The beta-signing environment allows main only.
+  upload:
     needs: [plan, build]
     if: github.ref == 'refs/heads/main' && needs.plan.outputs.build == 'true'
     runs-on: ubuntu-latest
     environment: beta-signing
-    timeout-minutes: 75
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -194,29 +192,80 @@ jobs:
             exit 1
           fi
           mv "$BUILD_DIR/dist" "$BUILD_DIR/release-assets" .
-      - name: Sign
+      - name: Upload to AMO
         env:
           WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY }}
           WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
-        run: just sign_only
-      # The version is burned once AMO signs it, so the signed file is kept even when the publish job fails.
+        run: just sign_only unlisted_nowait
+      # The version is burned once AMO creates it. The marker tells the plan job of later runs that it waits, so they neither pile more uploads on it nor forget it.
+      - name: Write the upload marker
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          jq -n --arg version "$VERSION" --arg sha "$GITHUB_SHA" --argjson run_id "$GITHUB_RUN_ID" '{version: $version, sha: $sha, run_id: $run_id}' > amo-upload.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: signed-xpi-${{ needs.plan.outputs.version }}
-          path: web-ext-artifacts/*.xpi
+          name: amo-upload-${{ needs.plan.outputs.version }}
+          path: amo-upload.json
           if-no-files-found: error
 
-  # Holds the write token. It installs no npm dependency and runs no build tool, only reviewed repo scripts that import nothing from npm.
+  # Picks the newest version AMO approved above the channel that still has its build artifact, and downloads its signed xpi (tools/amo_signed.ts). It runs on a night with no upload too, so a slow approval is published a day later. It turns red on a rejected version or one held over 48 hours, after it has saved any approved xpi.
+  fetch:
+    needs: [plan, build, upload]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && needs.plan.result == 'success'
+      && (needs.upload.result == 'success' || needs.plan.outputs.fetch == 'true')
+    runs-on: ubuntu-latest
+    environment: beta-signing
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.fetch.outputs.version }}
+      source_run_id: ${{ steps.fetch.outputs.source_run_id }}
+      source_sha: ${{ steps.fetch.outputs.source_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      # The plan job listed the build artifacts before this run's build existed, so this run's build is passed apart.
+      - name: Find and download the newest approved beta
+        id: fetch
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY }}
+          WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
+          CHANNEL_VERSION: ${{ needs.plan.outputs.channel_version }}
+          BUILDS: ${{ needs.plan.outputs.builds }}
+          THIS_RUN_BUILD: ${{ needs.build.result == 'success' && needs.plan.outputs.version || '' }}
+          POLL_VERSION: ${{ needs.upload.result == 'success' && needs.plan.outputs.version || '' }}
+        run: >-
+          node tools/amo_signed.ts --channel-version "$CHANNEL_VERSION" --builds "$BUILDS"
+          --this-run-build "$THIS_RUN_BUILD" --run-id "$GITHUB_RUN_ID" --head-sha "$GITHUB_SHA" --poll-version "$POLL_VERSION"
+      - if: ${{ !cancelled() && steps.fetch.outputs.version != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-xpi-${{ steps.fetch.outputs.version }}
+          path: web-ext-artifacts/desertfox-${{ steps.fetch.outputs.version }}.xpi
+          if-no-files-found: error
+
+  # Holds the write token. It installs no npm dependency and runs no build tool, only reviewed repo scripts that import nothing from npm. It runs on the fetch output, not on fetch success: a red fetch still hands over an approved xpi.
+  # Every step is safe to repeat, so a run that stopped halfway is finished by the next one without a new version.
   publish:
-    needs: [plan, sign]
-    if: github.ref == 'refs/heads/main' && needs.plan.outputs.build == 'true'
+    needs: [fetch]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.fetch.outputs.version != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: write
+      actions: read
     env:
       REPOSITORY: ${{ github.repository }}
-      VERSION: ${{ needs.plan.outputs.version }}
+      VERSION: ${{ needs.fetch.outputs.version }}
+      SOURCE_SHA: ${{ needs.fetch.outputs.source_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -226,10 +275,13 @@ jobs:
         with:
           node-version: 26
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      # The build can come from an older run, the one that uploaded this version.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: build-${{ needs.plan.outputs.version }}
+          name: build-${{ needs.fetch.outputs.version }}
           path: ${{ runner.temp }}/build
+          run-id: ${{ needs.fetch.outputs.source_run_id }}
+          github-token: ${{ github.token }}
       # Build code wrote this artifact, so only dist/ and release-assets/ may come into the checkout.
       - name: Unpack the build artifact
         env:
@@ -245,7 +297,7 @@ jobs:
           mv "$BUILD_DIR/dist" "$BUILD_DIR/release-assets" .
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: signed-xpi-${{ needs.plan.outputs.version }}
+          name: signed-xpi-${{ needs.fetch.outputs.version }}
           path: web-ext-artifacts
       # Before anything is published: a bad build must never become a release or a channel entry.
       - name: Smoke check the build
@@ -271,10 +323,23 @@ jobs:
       # Runs repo code, so it runs without the token. The point step only uploads the file.
       - name: Write updates.json
         run: node tools/write_updates_json.ts --tag "v$VERSION" --xpi "release-assets/desertfox-$VERSION.xpi" --manifest dist/manifest.json --repo "$REPOSITORY" --out "updates-new-$VERSION.json"
-      - name: Create the prerelease
+      # A run that made the release and stopped before the channel moved leaves the release behind. The next run checks that it holds the same xpi and goes on to the channel.
+      - name: Create the prerelease, or check the one an earlier run made
         env:
           GH_TOKEN: ${{ github.token }}
-        run: just release_publish "$VERSION" "$(ls web-ext-artifacts/*.xpi)"
+        run: |
+          set -euo pipefail
+          xpi="release-assets/desertfox-$VERSION.xpi"
+          # Only a 404 means "no release". Any other failure stops the step.
+          if release_json=$(gh api "repos/$REPOSITORY/releases/tags/v$VERSION" 2>&1); then
+            mkdir existing-release
+            gh release download "v$VERSION" --repo "$REPOSITORY" --pattern "desertfox-$VERSION.xpi" --dir existing-release || { echo "Release v$VERSION exists without desertfox-$VERSION.xpi. Add the xpi by hand or delete the release, then start a new run." >&2; exit 1; }
+            cmp -s "existing-release/desertfox-$VERSION.xpi" "$xpi" || { echo "Release v$VERSION holds a desertfox-$VERSION.xpi that differs from the one AMO signed, so the channel stays." >&2; exit 1; }
+            echo "Release v$VERSION already holds this xpi, so this run only moves the channel."
+            exit 0
+          fi
+          grep -q 'HTTP 404' <<<"$release_json" || { echo "Could not look up release v$VERSION: $release_json" >&2; exit 1; }
+          RELEASE_TARGET="$SOURCE_SHA" just release_publish "$VERSION" "$xpi"
       # Releases that finish out of order must not move the channel backward, so this step leaves a newer updates.json alone. It uploads the new file under a temporary name first, so a failed upload keeps the old one. A failed rename puts the old file back.
       - name: Point the beta channel at this build
         env:
@@ -299,7 +364,7 @@ jobs:
               exit 0
             fi
           fi
-          # A fixed name that always holds the newest beta xpi, so tools/install_policy.sh beta can pin a URL that the prune never deletes. gh deletes the old asset before it uploads, and the upload keeps the file name, so the xpi is copied to the fixed name first. This runs before updates.json moves: a failure here leaves updates.json behind, so the next run builds again and uploads it.
+          # A fixed name that always holds the newest beta xpi, so tools/install_policy.sh beta can pin a URL that the prune never deletes. gh deletes the old asset before it uploads, and the upload keeps the file name, so the xpi is copied to the fixed name first. This runs before updates.json moves: a failure here leaves updates.json behind, so the next run's fetch finds the channel behind and publishes this version again.
           mkdir fixed-asset
           cp "$(ls web-ext-artifacts/*.xpi)" fixed-asset/desertfox-beta.xpi
           gh release upload "$UPDATES_TAG" fixed-asset/desertfox-beta.xpi --repo "$REPOSITORY" --clobber
