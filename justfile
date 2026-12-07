@@ -550,8 +550,9 @@ release:
     # First, before any bump, sign, commit, push or gh call: the release body is hand-written, never a default.
     notes_source=$(just release_notes_file)
     node tools/release_notes.mjs next "$notes_source" >/dev/null
-    # The listed submit reads the same text, so a missing intro or an intro AMO cannot take stops here and not after the GitHub release is public. The placeholder version only shows in the link, which the real run rewrites.
-    node tools/release_notes.mjs text "$notes_source" 0.0.0 | node tools/amo_notes.mjs >/dev/null
+    # The listed submit reads the same text, so a missing intro or an intro AMO cannot take stops here and not after the GitHub release is public. The version is the one `npm version patch` will write, so the link has its real length.
+    next_version=$(jq -r '.version | split(".") | .[2] = ((.[2] | tonumber) + 1 | tostring) | join(".")' package.json)
+    node tools/release_notes.mjs text "$notes_source" "$next_version" | node tools/amo_notes.mjs >/dev/null
     # The key lives in shell variables that are never exported, so the build and install steps cannot read it. Only the submit command gets it. A key already in the environment moves into those variables before any child command runs. Build code on this machine stays trusted: it can still reach node_modules and an unlocked rbw.
     amo_key="${WEB_EXT_API_KEY:-}"
     amo_secret="${WEB_EXT_API_SECRET:-}"
