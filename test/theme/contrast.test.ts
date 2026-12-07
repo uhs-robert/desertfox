@@ -119,7 +119,7 @@ test("a Reticle hairline stays visible and the faint one stays quieter, in every
 
 // The command line and the in-page panels blend roles in their own style files. The blends repeat here, and the checks below tie them to the files, so a change in either place shows up as a failing test.
 const blend = (first: string, share: number, second: string) => to_hex(to_channels(first).map((channel, at) => channel * share + to_channels(second)[at]! * (1 - share)));
-// Accent text (primary and secondary) is a theme color picked for hue.
+// Accent text (primary and secondary) is a theme color picked for hue. The floor is 3, the WCAG AA level for large text and UI parts, because upstream accent colors rarely reach 4.5.
 const ACCENT_TEXT_FLOOR = 3;
 const CORE_TEXT_FLOOR = 4.5;
 const panel_surface = (colors: RoleColors) => blend(colors.bg_mantle, 0.4, colors.bg_core);
