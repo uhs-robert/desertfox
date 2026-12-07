@@ -11,88 +11,81 @@ function run(input: string) {
   return spawnSync(process.execPath, [TOOL], { input, encoding: "utf8" });
 }
 
-test("keeps the intro and the bullets, and drops the title", () => {
-  const done = run("# DesertFox 1.0.2\n\nA short intro.\n\n## Features\n\n- One thing\n- Another thing\n\n## Fixes\n\n- A fix\n");
+const title = (version: string) => `# DesertFox ${version}\n\n`;
+const link = (version: string) => `\n\nFull release notes: https://github.com/uhs-robert/desertfox/releases/tag/v${version}`;
+
+test("keeps only the intro and links to the release of the titled version", () => {
+  const done = run(title("1.0.2") + "A short intro.\n\n## Features\n\n- One thing\n- Another thing\n\n## Fixes\n\n- A fix\n");
   assert.equal(done.status, 0);
-  assert.equal(done.stdout, "A short intro.\n\nFeatures:\n\n- One thing\n- Another thing\n\nFixes:\n\n- A fix");
+  assert.equal(done.stdout, "A short intro." + link("1.0.2"));
 });
 
-test("drops the Install and Links sections up to the next section", () => {
-  const done = run("# DesertFox 1.0.2\n\nIntro.\n\n## Install\n\nRun the command.\n\n## Fixes\n\n- A fix\n\n## Links\n\n- [Docs](https://example.com)\n");
-  assert.equal(done.stdout, "Intro.\n\nFixes:\n\n- A fix");
+test("a first heading of any level ends the intro, and an intro may hold bullets", () => {
+  assert.equal(run(title("1.0.2") + "Intro.\n\n- point\n\n### Deep\n\nMore.\n").stdout, "Intro.\n\n- point" + link("1.0.2"));
 });
 
 test("turns links into text and url, and strips bold and code ticks", () => {
-  const done = run("See [the docs](https://example.com/a) and https://x.example.\n\n- **Bold** and `code` and [https://y.example](https://y.example)\n* star bullet\n");
-  assert.equal(done.stdout, "See the docs (https://example.com/a) and https://x.example.\n\n- Bold and code and https://y.example\n- star bullet");
+  const done = run(title("1.0.2") + "See [the docs](https://example.com/a) and https://x.example.\n\n- **Bold** and `code` and [https://y.example](https://y.example)\n* star bullet\n");
+  assert.equal(done.stdout, "See the docs (https://example.com/a) and https://x.example.\n\n- Bold and code and https://y.example\n- star bullet" + link("1.0.2"));
 });
 
 test("removes fence lines and keeps the code, and a # line in a fence is not a heading", () => {
-  const done = run("Intro.\n\n```sh\n# a comment\njust test\n```\n\nAfter.\n");
-  assert.equal(done.stdout, "Intro.\n\n# a comment\njust test\n\nAfter.");
+  const done = run(title("1.0.2") + "Intro.\n\n```sh\n# a comment\njust test\n```\n\nAfter.\n\n## Later\n\nGone.\n");
+  assert.equal(done.stdout, "Intro.\n\n# a comment\njust test\n\nAfter." + link("1.0.2"));
 });
 
-test("fails when nothing is left", () => {
-  const done = run("# DesertFox 1.0.2\n\n## Install\n\nRun it.\n");
-  assert.equal(done.status, 1);
-  assert.match(done.stderr, /empty/);
+test("the link names the version of the title line", () => {
+  assert.equal(run(title("0.0.0") + "Intro.\n").stdout, "Intro." + link("0.0.0"));
 });
 
-test("fails over the 3000 character AMO limit and names the length", () => {
-  const done = run("a".repeat(3001));
+test("fails when the intro is missing, and says to write one", () => {
+  for (const body of [title("1.0.2") + "## Fixes\n\n- A fix\n", title("1.0.2")]) {
+    const done = run(body);
+    assert.equal(done.status, 1);
+    assert.match(done.stderr, /no intro/);
+  }
+});
+
+test("fails without the title line", () => {
+  const done = run("Intro.\n");
   assert.equal(done.status, 1);
-  assert.match(done.stderr, /3001 characters long, but AMO accepts at most 3000/);
+  assert.match(done.stderr, /# DesertFox <version>/);
+});
+
+test("fails when the intro with the link is over the 3000 character AMO limit and names the length", () => {
+  const done = run(title("1.0.2") + "a".repeat(3000));
+  assert.equal(done.status, 1);
+  assert.match(done.stderr, /characters long, but AMO accepts at most 3000/);
   assert.match(done.stderr, /RELEASE\.md/);
 });
 
-test("passes at exactly 3000 characters", () => {
-  const done = run("a".repeat(3000));
+test("the full notes have no cap: a long section after the intro passes", () => {
+  const done = run(title("1.0.2") + "Intro.\n\n## Fixes\n\n" + "- a fix\n".repeat(2000));
   assert.equal(done.status, 0);
+  assert.equal(done.stdout, "Intro." + link("1.0.2"));
 });
 
-test("drops Install and Links sections whose headings start with an emoji, as the 1.0.1 release did", () => {
-  const body = [
-    "# DesertFox 1.0.1",
-    "",
-    "Vim keys for Firefox. See [the guide](https://example.com/guide) for `:help`.",
-    "",
-    "## \u2728 What changed",
-    "",
-    "- **Faster** hints",
-    "",
-    "## \u{1F4E6} Install",
-    "",
-    "```sh",
-    "sh -c 'curl https://example.com/install.sh'",
-    "```",
-    "",
-    "## \u{1F517} Links",
-    "",
-    "- [Docs](https://example.com/docs)",
-    "",
-  ].join("\n");
-  const done = run(body);
-  assert.equal(done.stdout, "Vim keys for Firefox. See the guide (https://example.com/guide) for :help.\n\nWhat changed:\n\n- Faster hints");
-});
-
-test("drops the subsections of a dropped section and resumes at the next section of the same level", () => {
-  const done = run("Intro.\n\n## Install\n\nRun it.\n\n### Linux\n\nLinux steps.\n\n#### Arch\n\nArch steps.\n\n## Fixes\n\n- A fix\n");
-  assert.equal(done.stdout, "Intro.\n\nFixes:\n\n- A fix");
+test("passes at exactly 3000 characters", () => {
+  const fixed = [...link("1.0.2")].length;
+  const done = run(title("1.0.2") + "a".repeat(3000 - fixed));
+  assert.equal(done.status, 0);
+  assert.equal([...done.stdout].length, 3000);
 });
 
 test("prints no trailing newline, so the sent text is the counted text", () => {
-  assert.equal(run("a".repeat(3000)).stdout, "a".repeat(3000));
+  assert.ok(run(title("1.0.2") + "Intro.\n").stdout.endsWith("v1.0.2"));
 });
 
 test("counts code points, not UTF-16 units", () => {
-  assert.equal(run("\u{1F98A}".repeat(3000)).status, 0);
-  const done = run("\u{1F98A}".repeat(3001));
+  const fixed = [...link("1.0.2")].length;
+  assert.equal(run(title("1.0.2") + "\u{1F98A}".repeat(3000 - fixed)).status, 0);
+  const done = run(title("1.0.2") + "\u{1F98A}".repeat(3001 - fixed));
   assert.equal(done.status, 1);
   assert.match(done.stderr, /3001 characters long/);
 });
 
 test("3000 characters reach jq as 3000 characters", () => {
-  const converted = run("a".repeat(3000)).stdout;
+  const converted = run(title("1.0.2") + "a".repeat(3000 - [...link("1.0.2")].length)).stdout;
   const dir = mkdtempSync(join(tmpdir(), "amo-notes-"));
   const file = join(dir, "notes.txt");
   writeFileSync(file, converted);
