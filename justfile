@@ -322,7 +322,7 @@ key-test-changed base="origin/main" head="":
 sign: build
     just sign_only
 
-# The signing alone: it builds nothing and installs nothing, so the AMO key reaches no other command. CI runs it in its own job with only the key. It needs dist/ and the locked web-ext already in place. With no arguments it signs unlisted and downloads the xpi. The channel `listed` also takes the listing metadata file and the source archive, and downloads nothing: Mozilla reviews the version first.
+# The signing alone: it builds nothing and installs nothing, so the AMO key reaches no other command. CI runs it in its own job with only the key. It needs dist/ and the locked web-ext already in place. With no arguments it signs unlisted and downloads the xpi. The channel `unlisted_nowait` uploads an unlisted version and returns once AMO has created it, without the xpi: the beta workflow's fetch job downloads it after approval (tools/amo_signed.ts). The channel `listed` also takes the listing metadata file and the source archive, and downloads nothing: Mozilla reviews the version first.
 [private]
 sign_only channel="unlisted" metadata="" source="":
     #!/usr/bin/env bash
@@ -349,6 +349,7 @@ sign_only channel="unlisted" metadata="" source="":
     channel={{quote(channel)}}
     metadata={{quote(metadata)}}
     source={{quote(source)}}
+    web_ext_channel="$channel"
     listing_args=()
     if [ "$channel" = "listed" ]; then
         if [ ! -f "$metadata" ] || [ ! -f "$source" ]; then
@@ -358,13 +359,16 @@ sign_only channel="unlisted" metadata="" source="":
         # 0 skips the wait for approval: a listed version waits for Mozilla's review, days or weeks.
         listing_args=(--amo-metadata "$metadata" --upload-source-code "$source" --approval-timeout 0)
     elif [ "$channel" = "unlisted" ]; then
-        # AMO often takes more than web-ext's 15-minute default to approve an unlisted version. 3600000 ms is 60 minutes, and the beta.yml sign job allows 75.
+        # AMO often takes more than web-ext's 15-minute default to approve an unlisted version. 3600000 ms is 60 minutes.
         listing_args=(--approval-timeout 3600000)
+    elif [ "$channel" = "unlisted_nowait" ]; then
+        web_ext_channel=unlisted
+        listing_args=(--approval-timeout 0)
     else
-        echo "sign_only takes the channel listed or unlisted, not '$channel'." >&2
+        echo "sign_only takes the channel listed, unlisted or unlisted_nowait, not '$channel'." >&2
         exit 1
     fi
-    node_modules/.bin/web-ext sign --channel="$channel" --source-dir dist --artifacts-dir web-ext-artifacts --ignore-files "**/*.map" "${listing_args[@]}"
+    node_modules/.bin/web-ext sign --channel="$web_ext_channel" --source-dir dist --artifacts-dir web-ext-artifacts --ignore-files "**/*.map" "${listing_args[@]}"
     if [ "$channel" = "unlisted" ]; then ls web-ext-artifacts/*.xpi; fi
 
 # Copy the signed add-on into a Firefox profile. Firefox loads it at the next start. No sudo.
@@ -449,7 +453,7 @@ release_stamp version:
     # Callers pass the version from src/manifest.json, not package.json: npm refuses x.y.z.N, so a beta lives in the manifest only and package.json keeps the last stable version. A script, not recipe code, so BUILD.md can give a reviewer the same step without just.
     node tools/release_stamp.mjs {{quote(version)}}
 
-# Create the GitHub release v<version> from the files release_stamp wrote: the stamped hosts, the command line, their checksums, the install script, the browser module as desertfox-module.tar and the signed xpi as desertfox-<version>.xpi, so a release build installs the host of its own version and a beta can update through updates.json. The xpi is the given file, and a missing one fails unless RELEASE_DRY_RUN=1. With no xpi argument the release carries the hosts and the module only, for a listed version whose xpi AMO signs later (add it with `gh release upload`). With a notes file the release body is that file, and an empty or missing file fails. Without one the body is a one-line note, for the beta workflow and the listed submit. A four-number version (x.y.z.N) is a prerelease. The tag targets HEAD, so push it first (release does). RELEASE_DRY_RUN=1 prints the gh command and creates nothing, and accepts a missing xpi.
+# Create the GitHub release v<version> from the files release_stamp wrote: the stamped hosts, the command line, their checksums, the install script, the browser module as desertfox-module.tar and the signed xpi as desertfox-<version>.xpi, so a release build installs the host of its own version and a beta can update through updates.json. The xpi is the given file, and a missing one fails unless RELEASE_DRY_RUN=1. With no xpi argument the release carries the hosts and the module only, for a listed version whose xpi AMO signs later (add it with `gh release upload`). With a notes file the release body is that file, and an empty or missing file fails. Without one the body is a one-line note, for the beta workflow and the listed submit. A four-number version (x.y.z.N) is a prerelease. The tag targets RELEASE_TARGET when set, else HEAD, so push it first (release does). The beta workflow sets RELEASE_TARGET to the commit the build came from, which is older than HEAD when an approval took days. RELEASE_DRY_RUN=1 prints the gh command and creates nothing, and accepts a missing xpi.
 [private]
 release_publish version xpi="" notes_file="":
     #!/usr/bin/env bash
@@ -502,7 +506,12 @@ release_publish version xpi="" notes_file="":
         echo "release_publish: the xpi $xpi does not exist. Run 'just sign' first." >&2
         exit 1
     fi
-    gh_command=(gh release create "v$version" "$assets/desertfox-host" "$assets/desertfox-host.sha256" "$assets/desertfox-bridge" "$assets/desertfox-bridge.sha256" "$assets/desertfox" "$assets/desertfox.sha256" "$assets/install.sh" "$assets/desertfox-module.tar" "${xpi_args[@]}" --target "$(git rev-parse HEAD)" --title "v$version")
+    target="${RELEASE_TARGET:-$(git rev-parse HEAD)}"
+    if ! [[ "$target" =~ ^[0-9a-f]{40}$ ]]; then
+        echo "release_publish: RELEASE_TARGET '$target' is not a full commit sha." >&2
+        exit 1
+    fi
+    gh_command=(gh release create "v$version" "$assets/desertfox-host" "$assets/desertfox-host.sha256" "$assets/desertfox-bridge" "$assets/desertfox-bridge.sha256" "$assets/desertfox" "$assets/desertfox.sha256" "$assets/install.sh" "$assets/desertfox-module.tar" "${xpi_args[@]}" --target "$target" --title "v$version")
     # Only `just release` passes a notes file. The beta workflow and the listed submit keep the one-line note, because their releases have no hand-written notes.
     if [ -n "$notes_file" ]; then
         gh_command+=(--notes-file "$notes_file")
@@ -708,7 +717,7 @@ release_beta_build:
         exit 1
     fi
 
-# Build the beta in the workspace as stamped in src/manifest.json (see tools/stamp_beta_manifest.ts): release_beta_build, then sign dist/, then create the prerelease v<version> with the signed xpi attached. CI runs the same recipes as separate jobs, each with only the secret it needs. Never bumps, never writes package.json, never installs and never commits. RELEASE_DRY_RUN=1 skips the signing and the release and runs the rest. Reads the AMO key from the environment only.
+# Build the beta in the workspace as stamped in src/manifest.json (see tools/stamp_beta_manifest.ts): release_beta_build, then sign dist/ and wait for the approval, then create the prerelease v<version> with the signed xpi attached. CI runs the same recipes as separate jobs, each with only the secret it needs, and does not wait: its upload job runs `sign_only unlisted_nowait`, and a later fetch job downloads the approved xpi (tools/amo_signed.ts). Never bumps, never writes package.json, never installs and never commits. RELEASE_DRY_RUN=1 skips the signing and the release and runs the rest. Reads the AMO key from the environment only.
 release_beta:
     #!/usr/bin/env bash
     set -euo pipefail
