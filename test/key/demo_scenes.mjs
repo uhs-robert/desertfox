@@ -42,7 +42,7 @@ export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, p
   const demo_config = config_copy();
   for (const name of ["keymap.toml", "keymap.d", "snippets", "search_engines.toml"]) rmSync(join(demo_config, name), { recursive: true, force: true });
   // The new tab defaults of a new user: no top sites and no recently closed tabs. The harness page the config loads from would otherwise show up as a top-site tile.
-  writeFileSync(join(demo_config, "settings.toml"), "newtab_top_sites = false\nnewtab_closed_tabs = false\n");
+  writeFileSync(join(demo_config, "settings.toml"), "newtab_top_sites = false\nnewtab_closed_tabs = false\nui_style = \"reticle\"\n");
   await open_page("page", "demo_config", {});
   await load_config_dir(demo_config);
 
@@ -288,6 +288,15 @@ export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, p
   await sleep(2500);
   await still("theme-switch");
   await sleep(500);
+
+  console.log("shot 8: :set ui_style modern, the live style switch that ends the film");
+  await press(":");
+  await wait_cmdline((line) => line.open, "the command line to open");
+  await sleep(500);
+  await type("set ui_style modern");
+  await sleep(800);
+  await press("-k", "Return");
+  await sleep(3000);
 
   const film_seconds = await stop_film(main_film, film_path);
   const main_presses = key_presses;
