@@ -14,7 +14,7 @@ on:
   schedule:
     # The nightly. BETA_EVENT below matches this exact string, so change both together or the nightly becomes a check run.
     - cron: "0 3 * * *"
-    # Check runs upload nothing. They publish a version that AMO approved after its own run stopped polling, so the channel waits at most 6 hours rather than a day.
+    # Check runs upload nothing. They publish a version that AMO approved after its own run stopped polling, so with the nightly a scheduled run starts every 6 hours, not once a day.
     - cron: "0 9,15,21 * * *"
   workflow_dispatch:
 
