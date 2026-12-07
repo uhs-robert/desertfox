@@ -5333,10 +5333,31 @@ test("a split tab that the user dragged to another window meanwhile keeps its ta
     { id: 5, window_id: 2, active: false, value: "x" },
   ];
   const { fake, deps, workspaces } = await started(tabs, { windows: [1, 2].map((id) => ({ id, incognito: false })), registry: [{ id: "x", name: "x", num: 1 }] }, { listening: false });
-  const { window_of_tab } = deps;
-  deps.window_of_tab = async (tab_id) => (tab_id === 4 ? 1 : window_of_tab(tab_id));
+  const { read_active } = deps;
+  let reads_of_2 = 0;
+  // The drag happens in the gap between the scan and the retag, so the fixture and `tabs_of` agree where tab 4 is.
+  deps.read_active = async (window_id) => {
+    if (window_id === 2 && (reads_of_2 += 1) === 2) {
+      const moved = fake.state.find((tab) => tab.id === 4)!;
+      Object.assign(moved, { window_id: 1, active: false });
+      fake.state.find((tab) => tab.id === 5)!.active = true;
+    }
+    return read_active(window_id);
+  };
   await workspaces.reconcile_all();
-  assert.deepEqual([4, 5].map((id) => fake.value_of(id)).map((value) => value === "x"), [true, false]);
+  const x = fake.window_values.get(1);
+  assert.equal(fake.value_of(4), "x", "the dragged tab keeps its tag");
+  assert.deepEqual([fake.window_values.get(1), fake.value_of(5) === fake.window_values.get(2), fake.window_values.get(2) !== "x"], ["x", true, true], `each workspace is shown in one window (${x})`);
+});
+
+test("three windows that lost their value and hold one workspace get the same split names in any window order", async () => {
+  const results: unknown[] = [];
+  for (const order of [[1, 2, 3], [3, 2, 1]]) {
+    const tabs: Partial<FakeTab>[] = [1, 2, 3].map((window_id) => ({ id: window_id, window_id, active: true, value: "x" }));
+    const { fake, id_of } = await started(tabs, { windows: order.map((id) => ({ id, incognito: false })), registry: [{ id: "x", name: "x", num: 1 }] });
+    results.push([1, 2, 3].map((id) => fake.window_values.get(id) === id_of("x") ? "x" : fake.window_values.get(id) === id_of("x 2") ? "x 2" : fake.window_values.get(id) === id_of("x 3") ? "x 3" : "other"));
+  }
+  assert.deepEqual(results, [["x", "x 2", "x 3"], ["x", "x 2", "x 3"]]);
 });
 
 test("a split takes a new number and leaves the numbers of the workspaces a recovery shows, whichever window is processed first", async () => {

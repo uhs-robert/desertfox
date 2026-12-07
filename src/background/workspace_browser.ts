@@ -388,7 +388,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
   // background was down). `plan_wakes` decides every window from one read of all of them, so the order of the windows changes nothing.
   // The trap is the restore order: Firefox restores a window's values with its tabs' values, so a tab that reads its tag proves the
   // window value is back too, and a window whose tags have not arrived stays dormant.
-  // Returns the windows it planned, each already reconciled, so the caller reconciles only the others.
+  // Returns the windows whose plan it carried out, so the caller reconciles the others, a planned window that another pass woke first included.
   async function wake_lost_markers(): Promise<Set<number>> {
     // A window that closes during the read has no plan, as in `rows_now`.
     const reads = (
@@ -398,13 +398,17 @@ export function create_workspaces(deps: WorkspaceDeps) {
         ),
       )
     ).flatMap((read) => (read ? [read] : []));
-    const plans = plan_wakes(reads);
+    // In window id order, so the numbers of `<name> 2` and `<name> 3` do not depend on the order Firefox lists the windows.
+    const plans = plan_wakes(reads).toSorted((a, b) => a.window_id - b.window_id);
+    const handled = new Set<number>();
     const reserved = plans.flatMap((plan) => plan.workspaces).filter((id) => !recovering.has(id));
     for (const id of reserved) recovering.add(id);
     try {
       for (const plan of plans) {
         await in_window(plan.window_id, async () => {
+          // Another pass set the value first: the fallback reconciles the window. A wake that failed here keeps `wake_wanted` for the window's next reconcile.
           if ((await deps.read_active(plan.window_id)) !== undefined) return;
+          handled.add(plan.window_id);
           const renamed = new Map<string, string>();
           try {
             for (const workspace of plan.splits) renamed.set(workspace, (await register_split(plan.window_id, workspace)).id);
@@ -431,7 +435,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
     } finally {
       for (const id of reserved) recovering.delete(id);
     }
-    return new Set(plans.map((plan) => plan.window_id));
+    return handled;
   }
 
   // Every window is planned before any is woken, at a start and after a close alike, so a close's wake cannot give two windows one workspace.
