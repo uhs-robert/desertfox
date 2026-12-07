@@ -66,6 +66,30 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
+  await run_case("with browser_module_pages true, zi, zo, 3zi, zm, zr and z= zoom the PDF and leave the browser's zoom", async () => {
+    try {
+      await home("bmz_steps_true");
+      await set_pages(true);
+      const auto = await open_pdf();
+      let scale = auto;
+      for (const [keys, step, times] of [["zi", zoomed_in, 1], ["3zi", zoomed_in, 3], ["zo", zoomed_out, 1], ["zm", zoomed_in, LARGE_STEPS], ["zr", zoomed_out, LARGE_STEPS]]) {
+        scale = steps_from(scale, step, times);
+        await press_keys(keys);
+        await scale_becomes(keys, scale);
+        // A step too many comes late.
+        await sleep(300);
+        await scale_becomes(`${keys}, and nothing more,`, scale);
+      }
+      await press_keys("z=");
+      await scale_becomes("z=", auto);
+      expect((await pdf_scale()).value === "auto", `z= left the scale ${JSON.stringify(await pdf_scale())}`);
+      expect((await browser_zoom()) === 1, `the browser's own zoom went to ${await browser_zoom()}`);
+    } finally {
+      await close_selected_tab();
+      await set_pages(false);
+    }
+  });
+
   await run_case("tabs.setZoom on a PDF changes nothing and gives no error, which the refusal without a module rests on", async () => {
     await home("bmz_readback");
     await open_pdf();

@@ -168,6 +168,20 @@ export async function run_cases(context) {
     await poll_until("the File menu to close", async () => !(await chrome(`(async () => ${W}.document.getElementById("file-menu").open)()`)));
   });
 
+  await run_case(";c labels a tab group's label in the horizontal strip, and a pick folds the group", async () => {
+    try {
+      await home("ch_group_h");
+      await make_group();
+      const labels = await start_hints("a tab group label");
+      await press_keys(...label_of(labels, "group-label").split(""));
+      await poll_until("the group label pick to fold the group", group_collapsed, { timeout_ms: 5000 });
+      await expect_no_layer("a group label pick");
+    } finally {
+      await chrome(`(async () => { for (const group of [...${W}.gBrowser.tabGroups]) group.ungroupTabs(); })()`);
+      if ((await layers()) > 0) await press_keys("-k", "Escape");
+    }
+  });
+
   await run_case("with vertical tabs ;c labels each tab and the tab group's label, a tab label selects the tab and the group label folds the group", async () => {
     await home("ch_vertical");
     await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
@@ -317,6 +331,128 @@ export async function run_cases(context) {
     return labels_now();
   }
 
+  const permission_state = (permission) => chrome(`(async () => Services.perms.testPermissionFromPrincipal(${W}.gBrowser.contentPrincipal, ${JSON.stringify(permission)}))()`);
+  const in_dialog = (url, code) =>
+    chrome(`(async () => {
+      const w = ${W};
+      const frame = [...w.document.querySelectorAll(".dialogFrame")].find((f) => f.contentDocument?.documentURI.startsWith(${JSON.stringify(url)}) && f.contentDocument.readyState === "complete");
+      if (!frame) return null;
+      const doc = frame.contentDocument;
+      const find = (root, selector) => root.querySelector(selector) ?? [...root.querySelectorAll("*")].map((e) => e.openOrClosedShadowRoot && find(e.openOrClosedShadowRoot, selector)).find(Boolean) ?? null;
+      const deep = (selector) => find(doc, selector);
+      const rect = (el) => { const r = el.getBoundingClientRect(); const f = frame.getBoundingClientRect(); return { left: r.left + f.left + frame.clientLeft, top: r.top + f.top + frame.clientTop }; };
+      return (${code})({ w, doc, deep, rect });
+    })()`);
+  const dialog_shows = (url) => poll_until(`the ${url} dialog to load`, async () => (await in_dialog(url, `({ deep }) => !!deep("button, checkbox")`)) === true, { timeout_ms: 10000 });
+  const spot_in = (url, selector) => in_dialog(url, `({ deep, rect }) => { const el = deep(${JSON.stringify(selector)}); return el ? rect(el) : null; }`);
+  // The labels after the user types ;c with the focus in the dialog, and the label text on each of `selectors`.
+  async function dialog_labels(what, url, selectors) {
+    on_teardown(async () => {
+      if ((await layers()) > 0) await press_keys("-k", "Escape");
+    });
+    await press_keys(";", "c");
+    await poll_until(`${what}: the labels to show`, async () => (await labels_now()).length > 0, { timeout_ms: 4000 });
+    await labels_seen();
+    const labels = await labels_now();
+    const found = {};
+    for (const selector of selectors) found[selector] = label_on(labels, await spot_in(url, selector));
+    return found;
+  }
+  const history_has = (url) => chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); return !!(await PlacesUtils.history.fetch(${JSON.stringify(url)})); })()`);
+  const close_dialogs = () =>
+    chrome(`(async () => {
+      const w = ${W};
+      try { w.gDialogBox?._dialog?.close?.(); } catch (_) {}
+      const box = w.gBrowser.getTabDialogBox(w.gBrowser.selectedBrowser);
+      for (const manager of [box.getTabDialogManager?.(), box.getContentDialogManager?.()]) for (const dialog of [...(manager?._dialogs ?? [])]) try { dialog.close(); } catch (_) {}
+    })()`);
+
+  const SANITIZE = "chrome://browser/content/sanitize_v2.xhtml";
+  const BOOKMARK_PROPERTIES = "chrome://browser/content/places/bookmarkProperties.xhtml";
+
+  await clean_case("with the extensions panel open, ;c labels its buttons inside the panel, and a pick of Manage extensions opens the add-ons page at once", async () => {
+    try {
+      await panels_home("ch_ext_panel");
+      await open_panel("unified-extensions-panel", `await w.gUnifiedExtensions.togglePanel();`);
+      const labels = await start_hints("the extensions panel");
+      expect(labels.length > 0 && labels.every((label) => label.panel), `a label is outside the panel: ${JSON.stringify(labels.slice(0, 4))}`);
+      const manage = await label_of_element(labels, `${W}.document.getElementById("unified-extensions-manage-extensions")`);
+      expect(manage !== undefined, `no label on Manage extensions: ${JSON.stringify(labels)}`);
+      await press_keys(...manage.split(""));
+      await poll_until("Manage extensions to open the add-ons page", () => chrome(`(async () => ${W}.gBrowser.currentURI.spec.startsWith("about:addons"))()`), { timeout_ms: 8000 });
+      await expect_no_layer("the Manage extensions pick");
+    } finally {
+      await chrome(`(async () => { const w = ${W}; for (const tab of [...w.gBrowser.tabs]) if (tab.linkedBrowser.currentURI.spec.startsWith("about:addons") && w.gBrowser.tabs.length > 1) w.gBrowser.removeTab(tab); })()`);
+    }
+  });
+
+  await clean_case("with the all-tabs panel open, ;c labels its rows inside the panel, and a pick of a tab's row selects the tab", async () => {
+    await panels_home("ch_alltabs");
+    await context.open_page("page", "ch_alltabs_two", { new_tab: true });
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; })()`);
+    await open_panel("customizationui-widget-panel", `w.gTabsPanel.showAllTabsPanel();`);
+    const labels = await start_hints("the all-tabs panel");
+    expect(labels.length > 2 && labels.every((label) => label.panel), `a label is outside the panel: ${JSON.stringify(labels.slice(0, 4))}`);
+    const row = await label_of_element(labels, `[...${W}.document.querySelectorAll("#allTabsMenu-allTabsView-tabs .all-tabs-button")][1]`);
+    expect(row !== undefined, `no label on the second tab's row: ${JSON.stringify(labels)}`);
+    await press_keys(...row.split(""));
+    await poll_until("the row's pick to select the second tab", () => chrome(`(async () => ${W}.gBrowser.selectedTab === ${W}.gBrowser.tabs[1])()`), { timeout_ms: 5000 });
+    await expect_no_layer("the all-tabs row pick");
+  });
+
+  await clean_case("with the site panel open, ;c labels it, a pick of the tracking protection toggle marks it and only Enter runs it", async () => {
+    await panels_home("ch_site_panel");
+    on_teardown(() => chrome(`(async () => Services.perms.removeFromPrincipal(${W}.gBrowser.contentPrincipal, "trackingprotection"))()`));
+    try {
+      await open_panel("trustpanel-popup", `await w.gTrustPanelHandler.showPopup();`);
+      const toggle = `${W}.document.getElementById("trustpanel-toggle")`;
+      let labels = await start_hints("the site panel");
+      expect(labels.every((label) => label.panel), `a label is outside the panel: ${JSON.stringify(labels.slice(0, 4))}`);
+      let text = await label_of_element(labels, toggle);
+      expect(text !== undefined, `no label on the tracking protection toggle: ${JSON.stringify(labels)}`);
+      await press_keys(...text.split(""));
+      await confirm_mark_shows("the toggle");
+      expect((await permission_state("trackingprotection")) === 0 && (await panel_open("trustpanel-popup")), "the pick ran the toggle with no Enter");
+      // A key that is not Enter cancels the wait, and the panel stays.
+      await press_keys("x");
+      await poll_until("the mark to go", () => chrome(`(async () => ![...${W}.document.querySelectorAll(".desertfox-chrome-hints")].some((host) => host.openOrClosedShadowRoot.querySelector(".desertfox-confirm")))()`), { timeout_ms: 4000 });
+      expect((await permission_state("trackingprotection")) === 0, "a key other than Enter turned protection off");
+      await expect_no_layer("the cancelled wait");
+      labels = await start_hints("the site panel, second start");
+      text = await label_of_element(labels, toggle);
+      await press_keys(...text.split(""));
+      await confirm_mark_shows("the toggle, second pick");
+      await sleep(700);
+      await press_keys("-k", "Return");
+      // The toggle's handler closes the panel. Whether it adds or removes the site's exception depends on the profile's protection level.
+      await poll_until("Enter to run the toggle and close the panel", async () => !(await panel_open("trustpanel-popup")), { timeout_ms: 5000 });
+    } finally {
+      await chrome(`(async () => Services.perms.removeFromPrincipal(${W}.gBrowser.contentPrincipal, "trackingprotection"))()`);
+    }
+  });
+
+  await clean_case("with the permission panel open, a pick of a permission's remove button marks it, and only Enter clears the permission", async () => {
+    await panels_home("ch_perm_panel");
+    const principal = `${W}.gBrowser.contentPrincipal`;
+    try {
+      await chrome(`(async () => { const { SitePermissions } = ChromeUtils.importESModule("resource:///modules/SitePermissions.sys.mjs"); SitePermissions.setForPrincipal(${principal}, "camera", SitePermissions.ALLOW); })()`);
+      await open_panel("permission-popup", `w.gPermissionPanel.openPopup();`);
+      const remove = `${W}.document.querySelector("#permission-popup .permission-popup-permission-remove-button")`;
+      await poll_until("the permission row to show", async () => (await chrome(rect_of(remove))) !== null, { timeout_ms: 5000 });
+      const labels = await start_hints("the permission panel");
+      const text = await label_of_element(labels, remove);
+      expect(text !== undefined, `no label on the remove button: ${JSON.stringify(labels)}`);
+      await press_keys(...text.split(""));
+      await confirm_mark_shows("the remove button");
+      expect((await permission_state("camera")) !== 0, "the pick cleared the permission with no Enter");
+      await sleep(700);
+      await press_keys("-k", "Return");
+      await poll_until("Enter to clear the permission", async () => (await permission_state("camera")) === 0, { timeout_ms: 5000 });
+    } finally {
+      await chrome(`(async () => { const { SitePermissions } = ChromeUtils.importESModule("resource:///modules/SitePermissions.sys.mjs"); SitePermissions.removeFromPrincipal(${principal}, "camera"); })()`);
+    }
+  });
+
   await clean_case("with the bookmark panel open, ;c labels it, and its Remove bookmark button waits for Enter", async () => {
     await panels_home("ch_bookmark_panel");
     const url = await chrome(`(async () => ${W}.gBrowser.currentURI.spec)()`);
@@ -413,4 +549,62 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
     await expect_no_layer("Escape after the timing");
   });
+  await clean_case("with Clear recent history open, ;c labels its checkboxes at once and its Clear button waits for Enter, which a key other than Enter cancels", async () => {
+    try {
+      await panels_home("ch_sanitize");
+      const visited = "https://desertfox-clear-mark.test/";
+      on_teardown(async () => {
+        await close_dialogs();
+        await chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); await PlacesUtils.history.remove(${JSON.stringify(visited)}); })()`);
+      });
+      await chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); await PlacesUtils.history.insert({ url: ${JSON.stringify(visited)}, visits: [{ date: new Date() }] }); })()`);
+      expect(await history_has(visited), "the test visit was not stored");
+      await chrome(`(async () => { const w = ${W}; w.Sanitizer.showUI(w); })()`);
+      await dialog_shows(SANITIZE);
+      await sleep(500);
+      const focus_clear = () => in_dialog(SANITIZE, `({ doc }) => { doc.querySelector("dialog").getButton("accept").focus(); return true; }`);
+      const checked = () => in_dialog(SANITIZE, `({ deep }) => deep("#browsingHistoryAndDownloads").checked`);
+      await focus_clear();
+      let found = await dialog_labels("Clear recent history", SANITIZE, ["#browsingHistoryAndDownloads", "#sanitizeDurationChoice", "dialog button[dlgtype=cancel], button[dlgtype=cancel]"]);
+      expect(found["#browsingHistoryAndDownloads"] !== undefined && found["#sanitizeDurationChoice"] !== undefined, `no label on a checkbox or the time range: ${JSON.stringify(found)}`);
+      const before = await checked();
+      await press_keys(...found["#browsingHistoryAndDownloads"].split(""));
+      await poll_until("the checkbox pick to flip it", async () => (await checked()) !== before, { timeout_ms: 5000 });
+      await expect_no_layer("the checkbox pick");
+      await focus_clear();
+      found = await dialog_labels("Clear recent history, second start", SANITIZE, ["button[dlgtype=accept]"]);
+      expect(found["button[dlgtype=accept]"] !== undefined, `no label on Clear: ${JSON.stringify(found)}`);
+      await press_keys(...found["button[dlgtype=accept]"].split(""));
+      await confirm_mark_shows("Clear");
+      await sleep(300);
+      expect(await history_has(visited), "the pick of Clear deleted history with no Enter");
+      await press_keys("x");
+      await expect_no_layer("the cancelled Clear wait");
+      expect(await history_has(visited), "a key other than Enter cleared history");
+    } finally {
+      await close_dialogs();
+    }
+  });
+
+  await clean_case("with bookmark properties open, ;c labels its buttons once the focus leaves the name field, and a pick of Cancel closes it", async () => {
+    try {
+      await panels_home("ch_bm_props");
+      on_teardown(close_dialogs);
+      await chrome(`(async () => { const w = ${W}; w.PlacesUIUtils.showBookmarkDialog({ action: "add", type: "bookmark", uri: Services.io.newURI("https://desertfox-props-mark.test/"), title: "props mark", hiddenRows: [] }, w); })()`);
+      await dialog_shows(BOOKMARK_PROPERTIES);
+      await sleep(600);
+      // The dialog opens with its name field focused, where ;c is text.
+      await press_keys(";", "c");
+      await sleep(500);
+      expect((await layers()) === 0, ";c typed in the name field showed labels");
+      await in_dialog(BOOKMARK_PROPERTIES, `({ doc }) => { doc.querySelector("dialog").getButton("cancel").focus(); return true; }`);
+      const found = await dialog_labels("bookmark properties", BOOKMARK_PROPERTIES, ["button[dlgtype=cancel]", "button[dlgtype=accept]", "#editBMPanel_foldersExpander"]);
+      expect(Object.values(found).every((text) => text !== undefined), `a control got no label: ${JSON.stringify(found)}`);
+      await press_keys(...found["button[dlgtype=cancel]"].split(""));
+      await poll_until("the Cancel pick to close the dialog", async () => (await in_dialog(BOOKMARK_PROPERTIES, `() => true`)) === null, { timeout_ms: 5000 });
+    } finally {
+      await close_dialogs();
+    }
+  });
+
 }

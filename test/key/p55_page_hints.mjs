@@ -7,6 +7,7 @@ export const areas = ["hints", "keys"];
 
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const SESSION_KEY = "desertfox_chrome_hints";
+const TEST_PREF = "desertfox.key_test.page_hints_flag";
 const SORT_PREF = "browser.ctrlTab.sortByRecentlyUsed";
 // LABELS_SEEN_MS of the module, with a margin.
 const LABELS_SEEN_MS = 400;
@@ -48,6 +49,8 @@ const clipboard_text = `(async () => {
 // Page code: the links in the first screen of the page, in shadow roots too, in document order.
 const VISIBLE_LINKS = `(doc, deep_find) => { const all = []; const walk = (root) => { for (const el of root.querySelectorAll("a[href]")) all.push(el); for (const el of root.querySelectorAll("*")) if (el.openOrClosedShadowRoot) walk(el.openOrClosedShadowRoot); }; walk(doc); return all.filter((a) => a.checkVisibility() && a.getBoundingClientRect().width > 4 && a.getBoundingClientRect().top >= 0 && a.getBoundingClientRect().bottom <= doc.defaultView.innerHeight); }`;
 
+
+const confirm_shown = `(async () => [...${W}.document.querySelectorAll(".desertfox-page-hints")].some((host) => host.openOrClosedShadowRoot.querySelector(".desertfox-confirm")))()`;
 
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, take_shot, run_line, on_teardown, in_background } = context;
@@ -219,6 +222,70 @@ export async function run_cases(context) {
     // The toast is the last step of the copy. At zoom 1.5 the clipboard and the register already hold this address from zoom 1, so only the toast, in this new tab, tells that the copy is done. A tab closed sooner turns the toast into a desktop notice, whose window keeps the next case's keys.
     await poll_until("the Copied toast", async () => ((await bar_message()) ?? "").includes("Copied 1 link"), { timeout_ms: 5000 });
     await expect_ended(";yl on about:addons");
+  });
+
+  await tab_case("on about:firefoxview a row's options button fires the row's secondary action, and its dismiss button waits for Enter and then closes the open tab", async () => {
+    await home("ph_fxview");
+    const target_url = "data:text/html,<title>df_fxview_target</title>df_fxview_target";
+    await chrome(`(async () => { ${W}.gBrowser.addTrustedTab(${JSON.stringify(target_url)}); })()`);
+    await open_page("about:firefoxview#opentabs", `(win) => win.document.readyState === "complete"`);
+    // The row of the data: tab: its link sits in the row's own shadow root, so the row's other buttons are that root's.
+    const row_of = (part) => `(doc, deep_find) => { const walk = (root) => { for (const a of root.querySelectorAll("a[href]")) if (a.href.includes("df_fxview_target")) return a; for (const el of root.querySelectorAll("*")) { const inner = el.openOrClosedShadowRoot && walk(el.openOrClosedShadowRoot); if (inner) return inner; } return null; }; const anchor = walk(doc); const found = anchor?.getRootNode(); return found ? (${part}) : null; }`;
+    const dismiss = row_of(`found.querySelector(".dismiss-button")`);
+    const options = row_of(`found.querySelector(".options-button")`);
+    const main = row_of(`found.querySelector("a[href]")`);
+    await poll_until("the open tab's row with its buttons", () => in_selected_page(`(win) => { ${DEEP_FIND} return !!(${dismiss})(win.document, deep_find)?.checkVisibility(); }`), { timeout_ms: 10000 });
+    await focus_page();
+    const tabs_before = await chrome(`(async () => ${W}.gBrowser.tabs.length)()`);
+    await in_selected_page(`(win) => (win.addEventListener("fxview-tab-list-secondary-action", () => { win.desertfox_secondary_seen = true; }, true), true)`);
+    await start_hints("f", "about:firefoxview");
+    expect((await chrome(label_on(dismiss))) !== null && (await chrome(label_on(options))) !== null && (await chrome(label_on(main))) !== null, "a row's link or buttons got no label");
+    const options_label = await chrome(label_on(options));
+    await press_keys(...options_label.split(""));
+    await expect_ended("a pick of the options button");
+    // The row's handler runs only for a click with `detail` 0 (a key) or a real click: a pick's element.click() is the first kind.
+    await poll_until("the options button's click to reach the row's secondary action", () => in_selected_page(`(win) => win.desertfox_secondary_seen === true`), { timeout_ms: 3000 });
+    await press_keys("-k", "Escape");
+    await sleep(300);
+    await focus_page();
+    await start_hints("f", "about:firefoxview");
+    const dismiss_label = await chrome(label_on(dismiss));
+    expect(dismiss_label !== null, "the dismiss button got no label");
+    await press_keys(...dismiss_label.split(""));
+    await poll_until("the Enter mark", () => chrome(confirm_shown), { timeout_ms: 3000 });
+    await take_shot("/tmp/desertfox-page-hints-firefoxview-confirm.png");
+    expect((await chrome(`(async () => ${W}.gBrowser.tabs.length)()`)) === tabs_before, "the pick closed the tab before Enter");
+    await sleep(700);
+    await press_keys("-k", "Return");
+    await poll_until("Enter to close the open tab (the dismiss button acts on a hint pick, as on a click)", async () => (await chrome(`(async () => ${W}.gBrowser.tabs.length)()`)) === tabs_before - 1, { timeout_ms: 5000 });
+    await expect_ended("the dismiss pick");
+  });
+
+  await tab_case("on about:config a pref toggle waits for Enter, and the risk warning's button never gets a label", async () => {
+    await home("ph_config");
+    const warning_before = await chrome(`(async () => Services.prefs.getBoolPref("browser.aboutConfig.showWarning"))()`);
+    on_teardown(() => chrome(`(async () => { Services.prefs.clearUserPref("${TEST_PREF}"); Services.prefs.setBoolPref("browser.aboutConfig.showWarning", ${warning_before}); })()`));
+    await chrome(`(async () => { Services.prefs.setBoolPref("browser.aboutConfig.showWarning", true); Services.prefs.setBoolPref("${TEST_PREF}", false); })()`);
+    await open_page("about:config", `(win) => !!win.document.getElementById("warningButton")?.checkVisibility()`);
+    await start_hints("f", "the about:config warning");
+    expect((await chrome(label_on(`(doc) => doc.getElementById("warningButton")`))) === null, "the risk warning's button got a label");
+    await press_keys("-k", "Escape");
+    await expect_ended("Escape on the warning");
+    await in_selected_page(`(win) => (win.document.getElementById("warningButton").click(), true)`);
+    await poll_until("the search box", () => in_selected_page(`(win) => !!win.document.getElementById("about-config-search")`), { timeout_ms: 5000 });
+    await in_selected_page(`(win) => { const search = win.document.getElementById("about-config-search"); search.value = "${TEST_PREF}"; search.dispatchEvent(new win.Event("input", { bubbles: true })); return true; }`);
+    const toggle = `(doc) => [...doc.querySelectorAll("#prefs tr")].find((row) => row.textContent.includes("${TEST_PREF}"))?.querySelector(".button-toggle") ?? null`;
+    await poll_until("the test pref's row", () => in_selected_page(`(win) => !!(${toggle})(win.document)`), { timeout_ms: 5000 });
+    await focus_page();
+    await start_hints("f", "about:config");
+    const label = await chrome(label_on(toggle));
+    expect(label !== null, "the pref's toggle got no label");
+    await press_keys(...label.split(""));
+    await poll_until("the Enter mark", () => chrome(confirm_shown), { timeout_ms: 3000 });
+    expect((await chrome(`(async () => Services.prefs.getBoolPref("${TEST_PREF}"))()`)) === false, "the pick toggled the pref before Enter");
+    await sleep(700);
+    await press_keys("-k", "Return");
+    await poll_until("Enter to toggle the pref", () => chrome(`(async () => Services.prefs.getBoolPref("${TEST_PREF}"))()`), { timeout_ms: 3000 });
   });
 
 }

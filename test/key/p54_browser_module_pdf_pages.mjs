@@ -8,6 +8,7 @@ import { make_pdf, module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs
 export const areas = ["hints", "keys"];
 
 const CONFIG_SNAPSHOT_KEY = "desertfox_browser_module_snapshot_config";
+const STATE_KEY = "desertfox_browser_module_state";
 const PAGES = 6;
 
 export async function run_cases(context) {
@@ -49,6 +50,18 @@ export async function run_cases(context) {
   }
 
   await setup("turn the module on", () => steps.turn_on_module());
+
+  await run_case("with browser_module_pages false, ]] and [[ move one page of a PDF, a count that many, and the ends stay", async () => {
+    try {
+      await home("bmp_pages_false");
+      await set_pages(false);
+      await poll_until("the module's tree to hold ]]", async () => (await session_value(STATE_KEY))?.tree?.children?.["]"]?.children?.["]"]?.native === "page.follow");
+      await open_pdf(false);
+      for (const [keys, from, to] of [["]]", 1, 2], ["[[", 4, 3], ["3]]", 1, 4], ["2[[", 5, 3], ["9]]", 4, PAGES], ["9[[", 3, 1], ["]]", PAGES, PAGES], ["[[", 1, 1], ["3]]", PAGES, PAGES]]) await page_becomes(keys, to, from);
+    } finally {
+      await close_selected_tab();
+    }
+  });
 
   await run_case("with browser_module_pages true, ]] moves the PDF with its toolbar hidden", async () => {
     await home("bmp_toolbar_true");

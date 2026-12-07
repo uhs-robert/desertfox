@@ -96,6 +96,22 @@ export async function run_cases(context) {
     on_teardown(hide_panel);
   });
 
+  // Escape in a search box with no list below it goes to the page, as with synced tabs signed out, so Tab leaves that box.
+  await run_case("ee and ,e go back to the page from the synced tabs, signed out panel, and ee goes there again", async () => {
+    await chrome(`(async () => Services.prefs.setBoolPref("sidebar.openTabsPanel.enabled", true))()`);
+    on_case_end(async () => {
+      await chrome(`(async () => Services.prefs.clearUserPref("sidebar.openTabsPanel.enabled"))()`);
+      await hide_panel();
+    });
+    await select_page("p56_graph_a");
+    await show_panel("viewTabsSidebar", ["-k", "Tab"]);
+    await press_to(["e", "e"], "page", "p56_graph_a");
+    await press_to(["e", "e"], "panel");
+    expect((await now()).panel === "viewTabsSidebar", `another panel opened: ${JSON.stringify(await now())}`);
+    await leave_search_box(["-k", "Tab"]);
+    await press_to([",", "e"], "page", "p56_graph_a");
+  });
+
   await run_case("ee lands on the launcher buttons with no panel, ee, ,e and el go back, and Enter there still opens a tool", async () => {
     await hide_panel();
     const launcher_visible = () => chrome(`(async () => ${W}.SidebarController.launcherVisible === true)()`);

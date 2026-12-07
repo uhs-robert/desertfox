@@ -242,6 +242,39 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
+  await run_case("on about:processes I starts at once, j and G move the box, and Enter on a row marks it, clicks nothing and waits for the user's Enter", async () => {
+    try {
+      await open_tab("about:processes");
+      await poll_until("the process rows", () => in_selected_page(`(win) => win.document.querySelectorAll("#process-tbody > tr").length > 2`), { timeout_ms: 10000 });
+      // The page moves and drops rows every 2 s unless the mouse moved in the last 5 s.
+      const freeze_rows = () => in_selected_page(`(win) => { win.document.getElementById("process-tbody").dispatchEvent(new win.MouseEvent("mousemove", { bubbles: true })); return true; }`);
+      await freeze_rows();
+      await focus_page();
+      await press_keys("I");
+      await poll_until("ITEM in the bar", mode_is("ITEM"), { timeout_ms: 8000 });
+      expect((await page_labels()).length === 0, "a lone list got a label");
+      const rows = "#process-tbody > tr";
+      await box_on_row(rows, 0);
+      await press_keys("j");
+      await box_on_row(rows, 1);
+      await freeze_rows();
+      await press_keys("G");
+      await box_on_row(rows, (await in_selected_page(`(win) => win.document.querySelectorAll("#process-tbody > tr").length`)) - 1);
+      const selected_rows = () => in_selected_page(`(win) => win.document.querySelectorAll("#process-tbody > tr[selected]").length`);
+      await press_keys("-k", "Return");
+      await poll_until("the row marked for the user's Enter", marked, { timeout_ms: 5000 });
+      await sleep(DWELL_MS);
+      expect((await selected_rows()) === 0, "the press clicked the row before the user's Enter");
+      await press_keys("-k", "Escape");
+      await poll_until("the mark gone", async () => !(await marked()), { timeout_ms: 5000 });
+      expect(await mode_is("ITEM")(), "the first Escape ended the mode and not the mark");
+      await press_keys("-k", "Escape");
+      await poll_until("NORMAL in the bar", mode_is("NORMAL"), { timeout_ms: 5000 });
+    } finally {
+      await close_selected_tab();
+    }
+  });
+
   await run_case("on about:support I starts at once on the rows of the top-level tables, j moves the box one row at a time and } jumps to the next table", async () => {
     await open_tab("about:support");
     await poll_until("the support tables", () => in_selected_page(`(win) => win.document.querySelectorAll("#contents > table tr").length > 50`), { timeout_ms: 15000 });
