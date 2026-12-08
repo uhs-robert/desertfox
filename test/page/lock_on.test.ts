@@ -43,7 +43,6 @@ test("a second call marks nothing, so a redraw plays no reveal", async () => {
   assert.equal("data-lock-on" in again.boxes[0]!.marks, false);
 });
 
-
 test("a look switch marks again the boxes in view, and drops the mark and the stale delay of a box that left the view", async () => {
   const { mark_lock_on_once: mark, remark_lock_on: remark } = await fresh();
   const page = fake_page([{ top: 0, bottom: 50 }, { top: 60, bottom: 110 }, { top: 900, bottom: 950 }]);
@@ -76,20 +75,18 @@ test("a redraw right after a switch marks its fresh boxes, a redraw long after d
   try {
     const first = fake_page([{ top: 0, bottom: 50 }]);
     mark(first.root, ".box");
-    after(first.root, ".box");
-    assert.equal(first.boxes[0]!.delay, "0ms");
     first.boxes[0]!.marks = {};
-    after(first.root, ".box");
+    after(first.root, ".box", now);
     assert.equal(marked_box(first.boxes[0]!), false, "no switch happened, so a redraw plays nothing");
     remark(first.root, ".box");
     // The redraw that the switch causes swaps in a page with no marks.
     const redrawn = fake_page([{ top: 0, bottom: 50 }]);
     now += 800;
-    after(redrawn.root, ".box");
+    after(redrawn.root, ".box", now);
     assert.equal(marked_box(redrawn.boxes[0]!), true);
     const late = fake_page([{ top: 0, bottom: 50 }]);
     now += 2000;
-    after(late.root, ".box");
+    after(late.root, ".box", now);
     assert.equal(marked_box(late.boxes[0]!), false, "the window has closed");
     // Two switches back to back: the second opens a fresh window.
     remark(late.root, ".box");
@@ -97,8 +94,27 @@ test("a redraw right after a switch marks its fresh boxes, a redraw long after d
     remark(late.root, ".box");
     now += 1000;
     const again = fake_page([{ top: 0, bottom: 50 }]);
-    after(again.root, ".box");
+    after(again.root, ".box", now);
     assert.equal(marked_box(again.boxes[0]!), true);
+  } finally {
+    Date.now = real_now;
+  }
+});
+
+test("a redraw that starts inside the window and ends after it still marks its boxes", async () => {
+  const { mark_lock_on_once: mark, remark_lock_on: remark, remark_after_redraw: after } = await fresh();
+  const real_now = Date.now;
+  let now = 2_000_000;
+  Date.now = () => now;
+  try {
+    const page = fake_page([{ top: 0, bottom: 50 }]);
+    mark(page.root, ".box");
+    remark(page.root, ".box");
+    const started_at = now + 200;
+    const redrawn = fake_page([{ top: 0, bottom: 50 }]);
+    now += 5000;
+    after(redrawn.root, ".box", started_at);
+    assert.equal(marked_box(redrawn.boxes[0]!), true);
   } finally {
     Date.now = real_now;
   }

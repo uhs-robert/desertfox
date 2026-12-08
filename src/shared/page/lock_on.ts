@@ -37,9 +37,9 @@ function mark_again(root: ParentNode, box_selector: string): void {
   mark_boxes(root, box_selector);
 }
 
-// Called after every redraw but the first: marks the new boxes when a look switch came just before.
-export function remark_after_redraw(root: ParentNode, box_selector: string): void {
-  if (Date.now() - switched_at > REPLAY_WINDOW_MS) return;
+// Called after every redraw but the first: marks the new boxes when a look switch came just before the redraw started or during it. The redraw's start time counts, so slow list reads do not use up the window.
+export function remark_after_redraw(root: ParentNode, box_selector: string, redraw_started_at: number): void {
+  if (redraw_started_at - switched_at > REPLAY_WINDOW_MS) return;
   mark_again(root, box_selector);
 }
 
