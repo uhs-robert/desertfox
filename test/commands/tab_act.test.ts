@@ -569,6 +569,7 @@ test("the prompted params open as flags after the action, in a double quote, and
   assert.equal(parsed.kind === "invocation" && parsed.invocation.args?.["window"], "2 Mail");
   assert.equal(check_args(command, { action: "attach", window: "x" }).ok, false);
   assert.equal(check_args(command, { action: "group_workspace" }).ok, false, "the workspace is required");
+  assert.equal(check_args(command, { action: "close", force: true }).ok, true, "a binding saved with --force still loads");
 });
 
 // The command line names tabs by id. Tab 3 is the line's own and the active tab of window 5. Window 6 holds tabs 11 and 12, and window 7 holds tab 21.
