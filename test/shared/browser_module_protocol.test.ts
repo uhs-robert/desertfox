@@ -265,7 +265,7 @@ const msg = (patch: Record<string, unknown>) => ({ v: V, id: "m1", kind: "ask", 
 
 test("each direction lists only its own kinds, so any other request is refused", () => {
   assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "devtools_cmdline.ask", "strip_find.ask", "strip_find.report", "tab_close.ask", "page_hints.want", "visual.report", "notice.show", "tab_range.start", "tab_range.key", "register.read", "page_position", "macro.step", "macro.mode_step", "macro.replay_stop", "workspaces.read"]);
-  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.resize_focused", "pane.focus_region", "pane.focus_direction", "pane.focus_toward", "pane.equalize", "pane.move", "sidebar_panel.toggle", "sidebar_panel.close", "sidebar_panel.toggle_addon", "sidebar_panel.list", "ai_chat.ask", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "chrome_hints.reload", "page_hints.collect", "page_hints.start_line", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools_hints.reload", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "page_box.read", "find.search", "find.again", "strip_find.search", "page_headings.read", "page_heading.go", "media.apply", "zoom.apply", "macro.replay_step", "macro.mode_replay_step"]);
+  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.resize_focused", "pane.focus_region", "pane.focus_direction", "pane.focus_toward", "pane.equalize", "pane.move", "sidebar_panel.toggle", "sidebar_panel.close", "sidebar_panel.toggle_addon", "sidebar_panel.list", "ai_chat.ask", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "chrome_hints.reload", "page_hints.collect", "page_hints.start_line", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools_hints.reload", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "page_box.read", "context_menu.open", "find.search", "find.again", "strip_find.search", "page_headings.read", "page_heading.go", "media.apply", "zoom.apply", "macro.replay_step", "macro.mode_replay_step"]);
   assert.ok(MODULE_TO_EXTENSION_KINDS["page_call"]!.reply && EXTENSION_TO_MODULE_KINDS["page_push"]!.reply, "both answer in the reply");
   assert.equal(MODULE_TO_EXTENSION_KINDS["page_gone"]!.reply, false, "chrome's word that a document went away is a push");
   // A page waits on its first calls while it starts, so they may be older than the default.
@@ -965,7 +965,7 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   const hello = checked_hello({ level: 1 });
   assert.equal(hello.off, undefined);
   const said = every_feature.filter((feature) => has_hello_feature(hello, feature));
-  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "which_key_ui_style_terminal" && feature !== "which_key_ui_style_modern"));
+  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "which_key_ui_style_terminal" && feature !== "which_key_ui_style_modern" && feature !== "context_menu" && feature !== "hint_context_menu"));
   assert.equal(has_hello_feature(checked_hello({ level: 2 }), "strip_range_rows"), false, "level 3 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 4 }), "which_key_ui_style"), false, "level 5 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 5 }), "strip_drop"), false, "level 6 is its minimum");
@@ -978,6 +978,10 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   const page_cache_level = MODULE_FEATURES["firefox-pages"].firefox_page_cache;
   assert.equal(has_hello_feature(checked_hello({ level: page_cache_level - 1 }), "firefox_page_cache"), false, "the level before its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: page_cache_level }), "firefox_page_cache"), true);
+  const context_menu_level = MODULE_FEATURES["context-menu"].context_menu;
+  assert.equal(has_hello_feature(checked_hello({ level: context_menu_level - 1 }), "context_menu"), false, "the level before its minimum");
+  assert.equal(has_hello_feature(checked_hello({ level: context_menu_level }), "context_menu"), true);
+  assert.equal(has_hello_feature(checked_hello({ level: MODULE_FEATURES["chrome-hints"].hint_context_menu - 1 }), "hint_context_menu"), false);
   assert.deepEqual(every_feature.filter((feature) => !has_hello_feature(checked_hello({ level: MODULE_LEVEL }), feature)), []);
 });
 

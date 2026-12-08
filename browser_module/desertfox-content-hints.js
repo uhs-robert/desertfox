@@ -572,6 +572,8 @@
     const DOUBLE_CLICK_FILTERS = ["buttons", "every", "prose", "inputs"];
     const DOWNLOAD_FILTERS = ["links", "images"];
     const ALWAYS_ENTER_ACTIONS = ["double_click", "download"];
+    // The action of `hint_context_menu`, the same lists as chrome hints. A pick opens a menu and changes nothing, so it runs at once.
+    const CONTEXT_MENU_FILTERS = [undefined, "links", "images", "buttons", "every", "prose", "inputs"];
     // The actions of `ht`. The frame script reads the text, markup or selector and chrome copies it, the typed label having been checked there.
     const TEXT_ACTIONS = ["copy_text", "copy_html", "copy_selector"];
     const MAX_COPY_BYTES = 65536;
@@ -591,6 +593,7 @@
       if (action === "hover") return HOVER_FILTERS.includes(filter);
       if (action === "double_click") return DOUBLE_CLICK_FILTERS.includes(filter);
       if (action === "download") return DOWNLOAD_FILTERS.includes(filter);
+      if (action === "context_menu") return CONTEXT_MENU_FILTERS.includes(filter);
       if (TEXT_ACTIONS.includes(action)) return filter === "every";
       if (action === IMAGE_ACTION) return filter === "images";
       if (filter === "frames") return action === "yank" || action === "inspect";
@@ -899,6 +902,15 @@
       return true;
     }
 
+    // Opens Firefox's own context menu at the element's center, as a right click does, with an event Firefox treats as a real one. The frame script's window sends it, never the page, so the menu is Firefox's and no page script can start it.
+    function open_context_menu(element) {
+      const box = box_of(element);
+      const at = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      if (typeof content.synthesizeMouseEvent !== "function" || !shows_at(content.document, element, at.x, at.y)) return false;
+      content.synthesizeMouseEvent("contextmenu", at.x, at.y, { button: 2, buttons: 0, clickCount: 1, modifiers: 0 }, { isDOMEventSynthesized: false, isWidgetEventSynthesized: false });
+      return true;
+    }
+
     // The text a copy of `ht` takes from a target: its text, its markup or a selector for it, cut to MAX_COPY_BYTES of UTF-8 at a whole character. The selector is a port of src/content/lib/selector_of.ts, as in chrome hints.
     // selector_of port: begin
     const GENERATED_NAME = /\d{4,}|[0-9a-f]{8,}|^(css|sc|jsx)-/i;
@@ -1007,6 +1019,7 @@
         if (owner.action === IMAGE_ACTION) return reply(image_reply(element));
         if (owner.action === "hover") return reply(pointer_events(element, HOVER_STEPS) ? { ok: true } : { ok: false, error: "gone" });
         if (owner.action === "double_click") return reply(pointer_events(element, DOUBLE_CLICK_STEPS) ? { ok: true } : { ok: false, error: "gone" });
+        if (owner.action === "context_menu") return reply(open_context_menu(element) ? { ok: true } : { ok: false, error: "gone" });
         if (owner.action === "download") {
           const href = owner.filter === "images" ? image_href(element) : web_href(element);
           if (href !== target.address) return reply({ ok: false, error: "changed" });
