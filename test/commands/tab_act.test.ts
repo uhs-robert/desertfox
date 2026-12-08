@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { DiscardTab } from "../../src/background/tab_discard.ts";
 import { create_last_tab } from "../../src/background/last_tab.ts";
 import { held_close } from "../support/held_close.ts";
-import { CLOSE_LIMIT, make_tab_act_handler } from "../../src/commands/tab_act.ts";
+import { make_tab_act_handler } from "../../src/commands/tab_act.ts";
 import type { ActTab, TabActDeps, WindowTab } from "../../src/commands/tab_act.ts";
 import { RuntimeRefusal } from "../../src/shared/command.ts";
 import type { CommandContext } from "../../src/shared/command.ts";
@@ -255,32 +255,24 @@ test("the focus skips a hidden tab and a tab of a collapsed group when another t
   assert.deepEqual(only_collapsed.log.slice(0, 1), ["activate 5"], "a collapsed tab over a hidden one");
 });
 
-test("close takes the limit and refuses one tab more, naming the count and X", async () => {
-  const at_limit = make(strip(CLOSE_LIMIT + 5), Array.from({ length: CLOSE_LIMIT }, (_, at) => at + 1), []);
-  await at_limit.run({ ...ctx, tab_id: 1 }, { action: "close" });
-  assert.equal(at_limit.log.length, CLOSE_LIMIT + 1);
-  const over = make(strip(CLOSE_LIMIT + 5), Array.from({ length: CLOSE_LIMIT + 1 }, (_, at) => at + 1));
-  await assert.rejects(over.run(ctx, { action: "close" }), refused(new RegExp(`${CLOSE_LIMIT + 1} tabs.*Press X`)));
-  assert.deepEqual(over.log, []);
-  const forced = make(strip(CLOSE_LIMIT + 5), Array.from({ length: CLOSE_LIMIT + 1 }, (_, at) => at + 1));
-  await forced.run(ctx, { action: "close", force: true });
-  assert.equal(forced.log.length, CLOSE_LIMIT + 2);
+test("close takes any number of tabs", async () => {
+  const many = make(strip(40), Array.from({ length: 30 }, (_, at) => at + 1));
+  await many.run(ctx, { action: "close" });
+  assert.equal(many.log.filter((line) => line.startsWith("remove")).length, 30);
 });
 
 test("close refuses a range of every shown tab when the window has no other workspace, hidden tabs of another add-on or not", async () => {
   const { run, log } = make(strip(3), [1, 2, 3]);
   await assert.rejects(run(ctx, { action: "close" }), refused(/every shown tab/));
   const with_hidden = make([...strip(3), tab(4, { hidden: true })], [1, 2, 3]);
-  await assert.rejects(with_hidden.run(ctx, { action: "close", force: true }), refused(/every shown tab/));
+  await assert.rejects(with_hidden.run(ctx, { action: "close" }), refused(/every shown tab/));
   assert.deepEqual([log, with_hidden.log], [[], ["show another in 5 for 1,2,3"]]);
 });
 
-test("close of every shown tab shows another workspace first and closes only the range, with and without force", async () => {
-  for (const force of [false, true]) {
-    const { run, log } = make([...strip(3), tab(4, { hidden: true })], [1, 2, 3], [], {}, true);
-    await run(ctx, { action: "close", force });
-    assert.deepEqual(log, ["show another in 5 for 1,2,3", "remove 1", "remove 2", "remove 3"]);
-  }
+test("close of every shown tab shows another workspace first and closes only the range", async () => {
+  const { run, log } = make([...strip(3), tab(4, { hidden: true })], [1, 2, 3], [], {}, true);
+  await run(ctx, { action: "close" });
+  assert.deepEqual(log, ["show another in 5 for 1,2,3", "remove 1", "remove 2", "remove 3"]);
 });
 
 test("close of every unpinned shown tab ends the workspace beside a pinned tab, and moves the focus to the pinned tab with no other workspace", async () => {
@@ -326,8 +318,6 @@ test("the schema takes each action and a format only with copy", () => {
   assert.equal(check_args(command, { action: "unload", hard: true }).ok, false);
   assert.equal(check_args(command, { action: "copy", format: "org" }).ok, true);
   assert.equal(check_args(command, { action: "pin", format: "org" }).ok, false);
-  assert.equal(check_args(command, { action: "close", force: true }).ok, true);
-  assert.equal(check_args(command, { action: "pin", force: true }).ok, false);
 });
 
 test("reopen opens each selected tab again in place, in strip order, and closes the old one, keeping the active tab active", async () => {
@@ -374,18 +364,11 @@ test("reopen skips a tab Firefox refuses to open, keeps it, and goes on with the
   assert.ok(!log.includes("remove 3"));
 });
 
-test("reopen takes at most the close limit unless force is on", async () => {
-  const many = strip(CLOSE_LIMIT + 1);
-  const ids = many.map((one) => one.id);
-  const refused_run = make(many, ids);
-  await assert.rejects(refused_run.run(ctx, { action: "reopen", container: "work" }), refused(/limit is 10/));
-  assert.deepEqual(refused_run.log, []);
-  const forced = make(many, ids);
-  await forced.run(ctx, { action: "reopen", container: "work", force: true });
-  assert.equal(forced.log.filter((line) => line.startsWith("remove")).length, CLOSE_LIMIT + 1);
-  const exact = make(many, ids.slice(0, CLOSE_LIMIT));
-  await exact.run(ctx, { action: "reopen", container: "work" });
-  assert.equal(exact.log.filter((line) => line.startsWith("remove")).length, CLOSE_LIMIT);
+test("reopen takes any number of tabs", async () => {
+  const many = strip(30);
+  const run_many = make(many, many.map((one) => one.id));
+  await run_many.run(ctx, { action: "reopen", container: "work" });
+  assert.equal(run_many.log.filter((line) => line.startsWith("remove")).length, 30);
 });
 
 test("workspace sends the visible selected tabs by name, and follow goes with it", async () => {
@@ -421,7 +404,7 @@ test("the typed workspace action takes a name of several words, needs one, and t
   assert.equal(check_args(command, { action: "workspace", workspace: " -x" }).ok, false);
   assert.equal(check_args(command, { action: "workspace", workspace: "mail", follow: true }).ok, true);
   assert.equal(check_args(command, { action: "workspace_new", workspace: "mail", follow: true }).ok, true);
-  assert.equal(check_args(command, { action: "workspace", workspace: "mail", force: true }).ok, false);
+  assert.equal(check_args(command, { action: "workspace", workspace: "mail", hard: true }).ok, false);
   assert.equal(check_args(command, { action: "pin", workspace: "mail" }).ok, false);
   assert.equal(check_args(command, { action: "pin", follow: true }).ok, false);
 });
@@ -440,7 +423,7 @@ test("reopen refuses an unknown container and a private window, and the schema n
   const command = registry.get("tab.act")!;
   assert.equal(check_args(command, { action: "reopen" }).ok, false);
   assert.equal(check_args(command, { action: "reopen", container: "work" }).ok, true);
-  assert.equal(check_args(command, { action: "reopen", container: "work", force: true }).ok, true);
+  assert.equal(check_args(command, { action: "reopen", container: "work" }).ok, true);
   assert.equal(check_args(command, { action: "pin", container: "work" }).ok, false);
 });
 
@@ -665,14 +648,11 @@ test("a window that cannot show another workspace refuses its close, and the oth
   assert.deepEqual(windows.log.filter((line) => line.startsWith("remove")), ["remove 1"]);
 });
 
-test("close by id keeps the limit of 10 over all windows, and force lifts it", async () => {
+test("close by id takes any number of tabs over all windows", async () => {
   const many = Array.from({ length: 12 }, (_, at) => elsewhere(40 + at, 6, { index: at }));
   const { run, log } = named_make({}, [...many, elsewhere(60, 6, { index: 12, hidden: true })], true);
-  const ids = many.map((one) => one.id).join(" ");
-  await assert.rejects(run(line_ctx, { action: "close", tabs: ids }), refused(/limit is 10/));
-  assert.deepEqual(log, []);
-  await run(line_ctx, { action: "close", tabs: ids, force: true });
-  assert.ok((log as string[]).some((line) => line.startsWith("remove")));
+  await run(line_ctx, { action: "close", tabs: many.map((one) => one.id).join(" ") });
+  assert.equal((log as string[]).filter((line) => line.startsWith("remove")).length, 12);
 });
 
 test("group, attach, detach and the workspace actions refuse ids from several windows with one note, and one window is fine", async () => {

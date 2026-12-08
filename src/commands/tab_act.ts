@@ -27,7 +27,6 @@ import { NEW_NAME_PATTERN } from "../background/session_store.ts";
 import { closes_every_shown_tab, counts_as_visible } from "../shared/tab_visible.ts";
 
 // The most tabs `close` takes at once. A bigger range is refused until a way to confirm exists.
-export const CLOSE_LIMIT = 10;
 
 export type ActTab = { id: number; index: number; active: boolean; pinned: boolean; muted: boolean; hidden: boolean; group_id: number; split_id: number; url: string; title: string; cookie_store_id: string | undefined; incognito: boolean };
 
@@ -72,9 +71,8 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
 const ONE_WINDOW_ACTIONS: readonly TabAction[] = ["group", "attach", "detach", "workspace", "workspace_new", "group_workspace"];
 const PER_WINDOW_ACTIONS: readonly TabAction[] = ["close", "unload", "load", "reopen"];
 
-type TabActArgs = { action: TabAction; format?: ListFormat; hard?: boolean; force?: boolean; container?: string; workspace?: string; follow?: boolean; group?: string; window?: string; folder?: string; tabs?: string; to?: string; side?: "before" | "after"; outside?: boolean };
+type TabActArgs = { action: TabAction; format?: ListFormat; hard?: boolean; container?: string; workspace?: string; follow?: boolean; group?: string; window?: string; folder?: string; tabs?: string; to?: string; side?: "before" | "after"; outside?: boolean };
 
-const close_limit_refusal = (count: number) => new RuntimeRefusal(`Refused to close ${count} tabs, the limit is ${CLOSE_LIMIT}. Press X, or add --force`);
 
 // One `tabs.move` call: a single tab, or a split view, which goes by one of its tabs because Firefox moves the pair whole. A call with several tabs is never made: Firefox shifts the first tab left for each later tab that came from before the place, so only one tab at a time lands where `index` says.
 type MoveChunk = { tabs: ActTab[]; representative: number; pinned: boolean };
@@ -91,8 +89,7 @@ function move_chunks(tabs: ActTab[]): MoveChunk[] {
 
 export function make_tab_act_handler(deps: TabActDeps) {
   // A range of every shown tab ends the shown workspace, and the window shows the one used last. Firefox would close the window.
-  async function close(window_id: number, tabs: ActTab[], force: boolean): Promise<void> {
-    if (!force && tabs.length > CLOSE_LIMIT) throw close_limit_refusal(tabs.length);
+  async function close(window_id: number, tabs: ActTab[]): Promise<void> {
     const ids = tabs.map((tab) => tab.id);
     await deps.before_close(window_id, ids, async (outcome, fresh_ids) => {
       // The outcome counts other closes under way too, and a range that leaves a shown tab is never refused for those.
@@ -115,9 +112,8 @@ export function make_tab_act_handler(deps: TabActDeps) {
   }
 
   // Each tab opens in place and its old tab closes, in strip order, so the range keeps its order. The active tab stays the active one. A tab already in the container stays, and a tab Firefox refuses to open (an about: page) stays while the rest go on.
-  async function reopen(window_id: number, tabs: ActTab[], container: string, force: boolean): Promise<void> {
+  async function reopen(window_id: number, tabs: ActTab[], container: string): Promise<void> {
     if (tabs.some((tab) => tab.incognito)) throw new RuntimeRefusal("A private window has no containers");
-    if (!force && tabs.length > CLOSE_LIMIT) throw new RuntimeRefusal(`Refused to reopen ${tabs.length} tabs, the limit is ${CLOSE_LIMIT}. Add --force`);
     const store_id = await resolve_container_store_id(container, deps.find_container_store_id);
     const { group_lost } = await reopen_tabs_in_container(deps, tabs.map((tab) => ({ ...tab, window_id })), store_id, new Set(tabs.filter((tab) => tab.active).map((tab) => tab.id)));
     if (group_lost.length > 0) throw new RuntimeRefusal(group_lost_notice(group_lost.length));
@@ -265,7 +261,7 @@ export function make_tab_act_handler(deps: TabActDeps) {
       case "duplicate":
         return duplicate(tabs);
       case "close":
-        return close(window_id, tabs, args.force ?? false);
+        return close(window_id, tabs);
       // Any tab off turns the whole range on, else it turns the whole range off, as the tab list does.
       // Firefox puts a tab it pins after the pinned tabs and a tab it unpins before the other tabs, so pinning in strip order and unpinning in reverse, one tab at a time, keeps the order.
       case "pin": {
@@ -298,7 +294,7 @@ export function make_tab_act_handler(deps: TabActDeps) {
       case "load":
         return change_loaded(ctx, window_id, tabs, args.action === "unload", explicit);
       case "reopen":
-        return reopen(window_id, tabs, args.container!, args.force ?? false);
+        return reopen(window_id, tabs, args.container!);
       case "workspace":
         return send(ctx, tabs, args.workspace!, { follow: args.follow ?? false, starts: false });
       case "workspace_new":
@@ -341,7 +337,6 @@ export function make_tab_act_handler(deps: TabActDeps) {
     const windows = new Map<number, WindowTab[]>();
     for (const tab of targets.toSorted((a, b) => a.window_id - b.window_id || a.index - b.index)) windows.set(tab.window_id, [...(windows.get(tab.window_id) ?? []), tab]);
     if (windows.size > 1 && ONE_WINDOW_ACTIONS.includes(args.action)) throw new RuntimeRefusal(`The tabs are in ${windows.size} windows, and this action works on one window`);
-    if (args.action === "close" && !(args.force ?? false) && targets.length > CLOSE_LIMIT) throw close_limit_refusal(targets.length);
     if (PER_WINDOW_ACTIONS.includes(args.action)) await in_each_window(windows, (window_id, tabs) => act({ ...ctx, window_id }, window_id, tabs, args, true));
     else {
       // A one-window action reads its window from the context, and the tabs can sit in a window other than the line's.
@@ -419,7 +414,7 @@ const handler = make_tab_act_handler(browser_tab_act_deps);
 
 define("tab.act", {
   label: "Act on the selected tabs",
-  intent: `Act on the selected tabs. They are the tab range of the focused vertical tab strip, or a selection made with the mouse. With one tab selected it acts on that tab. Duplicate opens a copy of each tab right after it, in the background. Firefox does not pin a copy. Close takes at most ${CLOSE_LIMIT} tabs unless force is on, and moves the focus to the nearest tab outside first. Pin and mute turn every tab on when any is off, else every tab off. Reload reloads each tab, and with hard it skips the cache. Unload and load unload or load each tab, as tab.unload does, except that unload also skips a tab that shares the screen, the camera or the microphone. An audible tab is skipped too, and the active tab unloads after the focus moves to another loaded tab, or stays loaded and is counted as skipped when no other loaded tab is outside the selection. Copy writes the web tabs as a list. Group puts the tabs in a group and refuses a pinned tab. Name a group of this workspace to join it, or a new title to start a group with that title. With no name it starts an untitled group. Ungroup takes each grouped tab out of its group and skips a tab with no group. Attach moves the tabs to the named window, or with no window to the one used last, as tab.attach does. Detach moves the tabs to a new window in their order, and refuses a selection of every tab in the window. Attach and detach take a tab out of its group. When they take every shown tab, the window shows the workspace used last first, and with no other workspace they refuse when a hidden tab would stay behind. Bookmark files each web tab that has no bookmark in the named folder, or with no folder in the default one. A managed folder is refused. Unbookmark removes the bookmarks of each address the tabs hold, once, and skips an address that is no web page, has none or has only managed ones. Reopen opens each tab again in the named container, in the same place, and closes the old tab. A tab already in that container stays, and so does a tab Firefox refuses to open. Reopen takes at most ${CLOSE_LIMIT} tabs unless force is on. A private window is refused. Workspace sends the tabs to the named workspace, or starts one of that name. The window stays on its workspace unless follow is on or no tab is left there. A workspace that another window hides takes the tabs there. Follow is refused for it, and the window shows the workspace used last when no tab is left. Pinned tabs show in every workspace and are skipped, and a tab leaves its group unless the whole group of two or more goes. One tab of a split view is refused. A workspace that another window shows, the workspace the tabs are in and a private window are refused. Workspace new sends the tabs to a new workspace by the same rules. With no name it gets the next free number, and a name another workspace holds is refused. Group workspace sends every shown tab of each group that holds a selected tab to the named workspace by the same rules, and each group stays a group. A selected tab in no group stays, and the toast counts it. With tabs set, the tabs are those ids and no others, and only the open command line may name them. The ids must be of the command line's own privacy. Group, attach, detach and the workspace actions refuse ids from several windows. Close and unload act on each window in turn. Reopen and unload leave out the tab of the command line, and say so. Unload never moves the focus there, and skips the active tab of a window. Move puts the tabs beside the tab of the id in to, before it or after it by side, in their strip order, and takes tabs from other windows into its window. Hidden tabs and tabs of other workspaces count for the place. A pinned tab lands among the pinned tabs and an unpinned one after them. A split view moves whole and is never cut by the drop. A tab dropped inside a group joins it, and with outside on, any moved tab that ends in the group of the destination goes out of it again. The destination may not be one of the tabs.`,
+  intent: `Act on the selected tabs. They are the tab range of the focused vertical tab strip, or a selection made with the mouse. With one tab selected it acts on that tab. Duplicate opens a copy of each tab right after it, in the background. Firefox does not pin a copy. Close moves the focus to the nearest tab outside first. Pin and mute turn every tab on when any is off, else every tab off. Reload reloads each tab, and with hard it skips the cache. Unload and load unload or load each tab, as tab.unload does, except that unload also skips a tab that shares the screen, the camera or the microphone. An audible tab is skipped too, and the active tab unloads after the focus moves to another loaded tab, or stays loaded and is counted as skipped when no other loaded tab is outside the selection. Copy writes the web tabs as a list. Group puts the tabs in a group and refuses a pinned tab. Name a group of this workspace to join it, or a new title to start a group with that title. With no name it starts an untitled group. Ungroup takes each grouped tab out of its group and skips a tab with no group. Attach moves the tabs to the named window, or with no window to the one used last, as tab.attach does. Detach moves the tabs to a new window in their order, and refuses a selection of every tab in the window. Attach and detach take a tab out of its group. When they take every shown tab, the window shows the workspace used last first, and with no other workspace they refuse when a hidden tab would stay behind. Bookmark files each web tab that has no bookmark in the named folder, or with no folder in the default one. A managed folder is refused. Unbookmark removes the bookmarks of each address the tabs hold, once, and skips an address that is no web page, has none or has only managed ones. Reopen opens each tab again in the named container, in the same place, and closes the old tab. A tab already in that container stays, and so does a tab Firefox refuses to open. A private window is refused. Workspace sends the tabs to the named workspace, or starts one of that name. The window stays on its workspace unless follow is on or no tab is left there. A workspace that another window hides takes the tabs there. Follow is refused for it, and the window shows the workspace used last when no tab is left. Pinned tabs show in every workspace and are skipped, and a tab leaves its group unless the whole group of two or more goes. One tab of a split view is refused. A workspace that another window shows, the workspace the tabs are in and a private window are refused. Workspace new sends the tabs to a new workspace by the same rules. With no name it gets the next free number, and a name another workspace holds is refused. Group workspace sends every shown tab of each group that holds a selected tab to the named workspace by the same rules, and each group stays a group. A selected tab in no group stays, and the toast counts it. With tabs set, the tabs are those ids and no others, and only the open command line may name them. The ids must be of the command line's own privacy. Group, attach, detach and the workspace actions refuse ids from several windows. Close and unload act on each window in turn. Reopen and unload leave out the tab of the command line, and say so. Unload never moves the focus there, and skips the active tab of a window. Move puts the tabs beside the tab of the id in to, before it or after it by side, in their strip order, and takes tabs from other windows into its window. Hidden tabs and tabs of other workspaces count for the place. A pinned tab lands among the pinned tabs and an unpinned one after them. A split view moves whole and is never cut by the drop. A tab dropped inside a group joins it, and with outside on, any moved tab that ends in the group of the destination goes out of it again. The destination may not be one of the tabs.`,
   params: [
     {
       name: "action",
@@ -444,7 +439,6 @@ define("tab.act", {
     { name: "group", type: "string", default: "", values: { from: "groups" }, when: { action: ["group"] }, description: "Join a group here, or start one with this title." },
     { name: "window", type: "string", default: "", values: { from: "windows" }, pattern: "^\\s*$|^\\s*\\d+(\\s|$)", when: { action: ["attach"] }, description: "Move to the window of this number." },
     { name: "folder", type: "string", default: "", values: { from: "folders" }, when: { action: ["bookmark"] }, description: "File the bookmarks in this folder." },
-    { name: "force", type: "bool", default: false, when: { action: ["close", "reopen"] }, description: `Act on more than ${CLOSE_LIMIT} tabs.` },
     // Required for `workspace`, by the same arm as `container`. A command takes one free text, so the name of a new workspace is this param too.
     {
       name: "workspace",
