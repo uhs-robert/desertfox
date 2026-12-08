@@ -135,6 +135,7 @@ bound: 698 (normal 324, media 27, item 26, item_visual 18, tab_visual 31, grab 1
 | `gx0` | `tab.close --all-before` | Close tabs before this one | yes |
 | `gx$` | `tab.close --all-after` | Close tabs after this one | yes |
 | `u` | `tab.undo_close` | Reopen the last close | yes |
+| `<C-r>` | `redo` | Close again what u reopened | yes |
 | `<A-m>` | `tab.mute` | Toggle mute | yes |
 | `a0` | `media seek reset` | Seek to the start | yes |
 | `aF` | `media fullscreen` | Toggle fullscreen | yes |

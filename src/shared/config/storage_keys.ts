@@ -105,6 +105,9 @@ export const PREVIOUS_TAB_STORAGE_PREFIX = "desertfox_previous_tab_";
 
 // The last closes that took several tabs at once, oldest first, in `storage.session`: `[{ id, started_at, ended_at?, urls }]`. `u` reopens the newest one whole. Only `background/close_batches.ts` reads and writes it. A private window never reaches it.
 export const CLOSE_BATCHES_STORAGE_KEY = "desertfox_close_batches";
+// The tabs each `u` reopened, in `storage.session`: `{ epoch, records: [[{ id, window_id, url }]] }`, oldest record first. `<C-r>` closes the newest
+// record again. Only `background/close_batches.ts` reads and writes it. Private tabs never reach it.
+export const CLOSE_REDO_STORAGE_KEY = "desertfox_close_redo";
 
 // The tab the user was on before the current one across every window, in `storage.session`: `{ focused_window_id, normal: { current, previous }, private: { current, previous } }`. `tab.alternate_any_window` reads it. A closed tab drops out.
 export const LAST_USED_TAB_STORAGE_KEY = "desertfox_last_used_tab";

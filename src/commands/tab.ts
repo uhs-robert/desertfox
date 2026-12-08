@@ -49,6 +49,8 @@ export type TabDeps = TabActionDeps & {
   restore_last_close: () => Promise<boolean>;
   // The newest closed tabs, one at a time. Answers how many reopened.
   restore_tabs: (count: number) => Promise<number>;
+  // Closes again what the newest `u` reopened, or that many of the newest reopened tabs, through `close_in_window`. Answers how many closed.
+  redo_close: (count: number, close_in_window: (window_id: number, tab_ids: number[]) => Promise<unknown>) => Promise<number>;
   record_batch: RecordBatch;
   // Undefined when no container has the name.
   find_container_store_id: FindContainerStoreId;
@@ -258,6 +260,12 @@ export function make_tab_handlers(deps: TabDeps) {
       const restored = args.count === 0 && !from_private ? await deps.restore_last_close() : (await deps.restore_tabs(Math.max(args.count, 1))) > 0;
       if (!restored) throw new RuntimeRefusal("no closed tab to restore");
     },
+    // A private window keeps no redo, as it records no batch.
+    redo_close: async (ctx: CommandContext, args: { count: number }) => {
+      if (ctx.tab_id !== undefined && (await deps.tab_place(ctx.tab_id))?.incognito === true) throw new RuntimeRefusal("a private window keeps no redo");
+      const closed = await deps.redo_close(args.count, (window_id, tab_ids) => deps.before_close(window_id, tab_ids, (_outcome, fresh_ids) => deps.remove(fresh_ids)));
+      if (closed === 0) throw new RuntimeRefusal("nothing to redo");
+    },
     switch: async (ctx: CommandContext, args: { tab: string }) => {
       const picked = pick_tab(await deps.listed_tabs(ctx), args.tab, ctx.window_id);
       await deps.activate(picked.id);
@@ -383,6 +391,7 @@ export const browser_tab_deps: TabDeps = {
   detach_to_new_window: async (tab_id) => void (await browser.windows.create({ tabId: tab_id })),
   restore_last_close: () => shared_close_batches().restore_last_close(),
   restore_tabs: (count) => shared_close_batches().restore_tabs(count),
+  redo_close: (count, close_in_window) => shared_close_batches().redo_close(count, close_in_window),
   record_batch: record_close_batch,
   find_container_store_id,
   listed_tabs: async (ctx) => {
@@ -452,6 +461,19 @@ define("tab.undo_close", {
   runs_in: "background",
   count: { param: "count" },
   run: (ctx, args) => handlers.undo_close(ctx, args),
+});
+
+define("tab.redo_close", {
+  name: "redo",
+  label: "Close again what u reopened",
+  intent: "Close again the tabs the last u reopened, as one step. A tab that closed, moved to another window or went to another address since stays. A count prefix closes that many of the tabs u reopened last.",
+  params: [{ name: "count", type: "int", min: 0, default: 0, description: "Close this many reopened tabs. 0 takes the last u whole." }],
+  bridge: false,
+  runs_in: "background",
+  count: { param: "count" },
+  // A replay after the stack runs out would close tabs that an older u reopened.
+  repeatable: false,
+  run: (ctx, args) => handlers.redo_close(ctx, args),
 });
 
 define("tab.move", {
