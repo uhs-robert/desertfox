@@ -325,7 +325,7 @@ test("the broadcast names a deadline about a second ahead", async () => {
   ask_later({ tab_id: ids.a, frame_id: 0, x: 1, y: 1 });
   await turns();
   const { until } = broadcasts().at(-1)!;
-  assert.ok(until >= before + 1000 && until <= Date.now() + 1000);
+  assert.ok(until >= before + 900 && until <= Date.now() + 900);
 });
 
 test("a timeout answers changed when the frame shows another document by then", async () => {
@@ -343,10 +343,11 @@ test("a shut down with a request in flight settles it and takes the reply listen
   const before = firefox.message_listener_count();
   const waiting = ask_later({ tab_id: ids.a, frame_id: 0, x: 1, y: 1 });
   await turns();
+  assert.equal(firefox.timer_count(), 1, "the request waits on its timer");
   (firefox.Services.desertfox_browser_module as { shut_down(): void }).shut_down();
   await turns();
   assert.ok(firefox.message_listener_count() < before);
-  assert.equal(firefox.timer_count(), 0);
+  assert.equal(firefox.timer_count(), 0, "the request settled and its timer is gone");
   void waiting;
 });
 
