@@ -26,6 +26,13 @@ test("Home, New Tab, Commands and Settings follow the chosen pages layer before 
   for (const file of ["src/help/main.ts", "src/newtab/main.ts"]) assert.match(read(file), /follow_ui_style_pages\(follow_theme\(/, file);
 });
 
+test("the new tab page marks again after a look switch and after each redraw that follows one, timed from the start of the draw", () => {
+  const main = read("src/newtab/main.ts");
+  assert.match(main, /follow_ui_style_pages\(follow_theme\([^)]*\), \(\) => remark_lock_on\(/);
+  assert.match(main, /const started_at = Date\.now\(\);/);
+  assert.match(main, /if \(first\) mark_lock_on_once\([^)]*\);\s*else remark_after_redraw\([^)]*, started_at\);/);
+});
+
 test("the toolbar popup links the Reticle layer itself and never follows the chosen style", () => {
   assert.match(read("src/popup/popup.html"), /<link rel="stylesheet" href="ui_styles\/reticle\/pages\.css">/);
   assert.doesNotMatch(read("src/popup/main.ts"), /follow_ui_style/);

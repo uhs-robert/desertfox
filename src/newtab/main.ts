@@ -11,6 +11,7 @@ const LOCK_ON_BOXES = ".desertfox-card, .digital-clock, .weather-detail, .desert
 
 // Draws the page from the settings in force. Only the first draw may redirect: a tab that already shows the built-in page stays on it when `new_tab_page` changes.
 async function draw(first: boolean): Promise<void> {
+  const started_at = Date.now();
   const { config } = await load_effective_config();
   const target = resolve_new_tab_page(config.settings.new_tab_page, location.search);
   if (first && target.kind === "redirect") {
@@ -23,7 +24,7 @@ async function draw(first: boolean): Promise<void> {
   }
   await render_new_tab(document.body, effective_settings(config.settings));
   if (first) mark_lock_on_once(document.body, LOCK_ON_BOXES);
-  else remark_after_redraw(document.body, LOCK_ON_BOXES);
+  else remark_after_redraw(document.body, LOCK_ON_BOXES, started_at);
 }
 
 listen_for_bundle_requests();
