@@ -558,7 +558,7 @@
       return every_under(doc).filter((element) => scroll_box(element) || (filter === "swipeable" && swipe_box(element)));
     }
 
-    // `follow` labels the controls, the links and the text fields, or with the `links` filter every link. The images filter labels the images. The other actions label only links to the web.
+    // `follow` and an unfiltered `context_menu` label the controls, the links and the text fields, or with the `links` filter every link. The images filter labels the images. The other actions label only links to the web.
     function page_targets(win, doc, action, filter) {
       const row = page_row(doc);
       let elements;
