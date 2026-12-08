@@ -10,7 +10,9 @@ const FILE = "desertfox-context-menu.js";
 const PREFIX = "desertfox-browser-module:context-menu-";
 type Reply = { ok: boolean; error?: string };
 type Principal = { isSystemPrincipal: boolean; addonId?: string | null; spec: string };
-type Context = { id: number; top?: Context; isDiscarded: boolean; currentWindowGlobal: { documentPrincipal: Principal | null; innerWindowId: number } | null };
+type Context = { id: number; top?: Context; isDiscarded: boolean; currentWindowGlobal: { documentPrincipal: Principal | null; innerWindowId: number; domProcess: { osPid: number } } | null };
+const HOLDER = { osPid: 4242 };
+const OWN_ADDON = { isSystemPrincipal: false, addonId: "desertfox@uhs-robert", spec: "moz-extension://own/newtab.html" };
 
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 const web: Principal = { isSystemPrincipal: false, addonId: null, spec: "https://example.test/" };
@@ -47,7 +49,7 @@ function world({ private_window = false, private_access = false } = {}) {
   // The browsing contexts Firefox holds, by id. Tab a shows the top context 5 and its frame 9, tab b a context of its own.
   const contexts = new Map<number, Context>();
   const make = (id: number, top: Context | undefined, principal: Principal | null = web, inner = id * 10): Context => {
-    const made: Context = { id, isDiscarded: false, currentWindowGlobal: { documentPrincipal: principal, innerWindowId: inner } };
+    const made: Context = { id, isDiscarded: false, currentWindowGlobal: { documentPrincipal: principal, innerWindowId: inner, domProcess: HOLDER } };
     made.top = top ?? made;
     contexts.set(id, made);
     return made;
@@ -63,7 +65,7 @@ function world({ private_window = false, private_access = false } = {}) {
   const turns = async () => {
     for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve));
   };
-  const broadcasts = () => firefox.process_broadcasts.filter(({ name }) => name === PREFIX + "open").map(({ data }) => data as { req: number; context_id: number; inner: number; x: number; y: number });
+  const broadcasts = () => firefox.process_broadcasts.filter(({ name }) => name === PREFIX + "open").map(({ data }) => data as { req: number; context_id: number; inner: number; x: number; y: number; until: number });
   function ask_later(args: Record<string, unknown>) {
     const id = `r${next_id++}`;
     firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, id, kind: "context_menu.open", args, sent_at: Date.now() }]);
@@ -77,7 +79,7 @@ function world({ private_window = false, private_access = false } = {}) {
     return { turns, reply };
   }
   const ask = (args: Record<string, unknown>) => ask_later({ tab_id: ids.a, frame_id: 0, x: 10, y: 20, ...args }).reply();
-  const answer = (data: unknown) => firefox.emit_message(PREFIX + "done", null, data);
+  const answer = (data: unknown, from: unknown = HOLDER) => firefox.emit_message(PREFIX + "done", from, data);
   // Asks, lets the process answer with `word` for the request that went out, and gives the reply.
   async function ask_answered(word: unknown, args: Record<string, unknown> = {}): Promise<Reply> {
     const asked = ask_later({ tab_id: ids.a, frame_id: 0, x: 10, y: 20, ...args });
@@ -91,9 +93,9 @@ function world({ private_window = false, private_access = false } = {}) {
 test("the top frame and a frame of the tab are asked for in their processes with the document they show now", async () => {
   const { ask_answered, broadcasts, top, frame } = world();
   assert.deepEqual(await ask_answered("sent", { x: 12.5, y: 30 }), { ok: true });
-  assert.deepEqual(plain(broadcasts().map(({ req: _req, ...rest }) => rest)), [{ context_id: top.id, inner: 50, x: 12.5, y: 30 }]);
+  assert.deepEqual(plain(broadcasts().map(({ req: _req, until: _until, ...rest }) => rest)), [{ context_id: top.id, inner: 50, x: 12.5, y: 30 }]);
   assert.deepEqual(await ask_answered("sent", { frame_id: frame.id, x: 3, y: 4 }), { ok: true });
-  assert.deepEqual(plain(broadcasts().slice(1).map(({ req: _req, ...rest }) => rest)), [{ context_id: frame.id, inner: 90, x: 3, y: 4 }]);
+  assert.deepEqual(plain(broadcasts().slice(1).map(({ req: _req, until: _until, ...rest }) => rest)), [{ context_id: frame.id, inner: 90, x: 3, y: 4 }]);
 });
 
 test("a tab that is gone, not selected or in a private window the module may not act in gets no event", async () => {
@@ -182,6 +184,7 @@ test("a start that fails leaves the part off in the hello and the module on", ()
   firefox.make_window().load();
   assert.ok(((firefox.hello() as { off?: string[] }).off ?? []).includes("context-menu"));
   assert.equal(firefox.errors.filter((line) => line.includes("the context menu feature is off for this session")).length, 1);
+  assert.equal(firefox.message_listener_count(), 1, "only the core's report listener remains");
 });
 
 // ---- The process script.
@@ -210,7 +213,7 @@ const live_window = (patch: Partial<FakeWindow> = {}): FakeWindow & { events: un
   const events: unknown[][] = [];
   return { innerWidth: 800, innerHeight: 600, windowGlobalChild: { innerWindowId: 90 }, document: { nodePrincipal: web }, synthesizeMouseEvent: (...args: unknown[]) => void events.push(args), events, ...patch };
 };
-const ask_process = (data: Record<string, unknown> = {}) => ({ req: 1, context_id: 9, inner: 90, x: 10, y: 20, ...data });
+const ask_process = (data: Record<string, unknown> = {}) => ({ req: 1, context_id: 9, inner: 90, x: 10, y: 20, until: Date.now() + 1000, ...data });
 
 test("the process script is loaded once, with the core's other scripts, and no frame script comes with it", () => {
   const { firefox } = world();
@@ -281,4 +284,86 @@ test("a process that throws before it knows it holds the frame says nothing, so 
   const child = process_child(firefox, { 9: { get docShell(): never { throw new Error("gone"); } } as never });
   child.send(ask_process());
   assert.deepEqual(child.sent, []);
+});
+
+test("DesertFox's own add-on pages take the menu, in the parent and in the process, and every other add-on's page stays refused", async () => {
+  const { ask_answered, frame, make, ask } = world();
+  frame.currentWindowGlobal = make(31, frame, OWN_ADDON).currentWindowGlobal;
+  assert.deepEqual(await ask_answered("sent", { frame_id: frame.id }), { ok: true });
+  frame.currentWindowGlobal = make(32, frame, { isSystemPrincipal: false, addonId: "other@addon.test", spec: "moz-extension://x/" }).currentWindowGlobal;
+  assert.deepEqual(await ask({ frame_id: frame.id }), refused(REFUSED.protected));
+  const { firefox } = world();
+  const own = live_window({ document: { nodePrincipal: OWN_ADDON } });
+  const child = process_child(firefox, { 9: { docShell: { domWindow: own } } });
+  child.send(ask_process());
+  assert.equal(own.events.length, 1);
+});
+
+test("an answer counts only from the process that holds the frame", async () => {
+  const { ask_later, answer, broadcasts, firefox, ids, turns } = world();
+  const waiting = ask_later({ tab_id: ids.a, frame_id: 0, x: 1, y: 1 });
+  await turns();
+  const req = broadcasts().at(-1)!.req;
+  answer({ req, word: "sent" }, { osPid: 1 });
+  answer({ req, word: "sent" }, null);
+  firefox.run_timers();
+  assert.deepEqual(await waiting.reply(), refused(REFUSED.silent));
+});
+
+test("a request carries a deadline, and the process skips one that is past it", () => {
+  const { firefox } = world();
+  const win = live_window();
+  const child = process_child(firefox, { 9: { docShell: { domWindow: win } } });
+  child.send(ask_process({ until: Date.now() - 1 }));
+  child.send(ask_process({ until: undefined }));
+  assert.deepEqual([child.sent, win.events], [[], []]);
+});
+
+test("the broadcast names a deadline about a second ahead", async () => {
+  const { ask_later, broadcasts, ids, turns } = world();
+  const before = Date.now();
+  ask_later({ tab_id: ids.a, frame_id: 0, x: 1, y: 1 });
+  await turns();
+  const { until } = broadcasts().at(-1)!;
+  assert.ok(until >= before + 1000 && until <= Date.now() + 1000);
+});
+
+test("a timeout answers changed when the frame shows another document by then", async () => {
+  const { ask_later, top, broadcasts, firefox, ids, turns } = world();
+  const waiting = ask_later({ tab_id: ids.a, frame_id: 0, x: 1, y: 1 });
+  await turns();
+  assert.equal(broadcasts().length, 1);
+  top.currentWindowGlobal!.innerWindowId = 51;
+  firefox.run_timers();
+  assert.deepEqual(await waiting.reply(), refused(REFUSED.changed));
+});
+
+test("a shut down with a request in flight settles it and takes the reply listener away", async () => {
+  const { ask_later, firefox, ids, turns } = world();
+  const before = firefox.message_listener_count();
+  const waiting = ask_later({ tab_id: ids.a, frame_id: 0, x: 1, y: 1 });
+  await turns();
+  (firefox.Services.desertfox_browser_module as { shut_down(): void }).shut_down();
+  await turns();
+  assert.ok(firefox.message_listener_count() < before);
+  assert.equal(firefox.timer_count(), 0);
+  void waiting;
+});
+
+test("the process script loads once when the pref turns on, not again after off and on, and a late add_process_script loads at once", () => {
+  const firefox = create_firefox({ pref: false, extra_files: { [FILE]: source_of(FILE) } });
+  firefox.start_extension();
+  firefox.make_window().load();
+  assert.deepEqual(firefox.process_scripts, []);
+  firefox.set_pref(true);
+  assert.equal(firefox.process_scripts.length, 1);
+  firefox.set_pref(false);
+  firefox.set_pref(true);
+  assert.equal(firefox.process_scripts.length, 1);
+  const core = firefox.Services.desertfox_browser_module as { add_process_script(fn: unknown): void };
+  core.add_process_script(function late() {});
+  assert.equal(firefox.process_scripts.length, 2);
+  core.add_process_script("not a function");
+  assert.equal(firefox.process_scripts.length, 2);
+  assert.ok(firefox.errors.some((line) => line.includes("process script that is not a function")));
 });
