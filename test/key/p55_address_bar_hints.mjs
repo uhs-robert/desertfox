@@ -1,4 +1,4 @@
-// Hints over the address bar's results (browser_module/desertfox-chrome-hints.js, started by desertfox-popup-walk.js): once Tab moved into the results, ;c labels them inside Firefox's own view and a label opens its row, with no letter typed into the field.
+// Hints over the address bar's results (browser_module/desertfox-chrome-hints.js, started by desertfox-popup-walk.js): once Tab moved into the results, ;C labels them inside Firefox's own view and a label opens its row, with no letter typed into the field.
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["hints", "toolbar", "module"];
@@ -87,9 +87,9 @@ export async function run_cases(context) {
     await chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); for (const [index, url] of ${JSON.stringify(urls)}.entries()) await PlacesUtils.bookmarks.insert({ parentGuid: PlacesUtils.bookmarks.unfiledGuid, url, title: "${RESULT_WORD} " + index }); })()`);
   });
 
-  await results_case("ab_pick", "after Tab ;c labels each row inside the view with the field untouched, and a row's label opens its page", async () => {
+  await results_case("ab_pick", "after Tab ;C labels each row inside the view with the field untouched, and a row's label opens its page", async () => {
     await into_results();
-    const labels = await start([";", "c"], ";c");
+    const labels = await start([";", "C"], ";C");
     const targets = labels.map((label) => label.target);
     for (const n of [1, 2, 3]) expect(targets.includes(address_of(n)), `no label on the bookmark ${n}: ${targets.join(", ")}`);
     expect(labels.every((label) => label.off <= 2), `a label sits away from its row: ${JSON.stringify(labels)}`);
@@ -113,7 +113,7 @@ export async function run_cases(context) {
 
     await chrome(`(async () => { const w = ${W}; w.gURLBar.value = ""; w.gURLBar.view.close(); })()`);
     await into_results();
-    labels = await start([";", "c"], ";c before the result is replaced");
+    labels = await start([";", "C"], ";C before the result is replaced");
     await chrome(`(async () => { const row = [...${W}.gURLBar.view.panel.querySelectorAll(".urlbarView-row")].find((each) => each.result?.payload?.url === ${JSON.stringify(address_of(2))}); row.result = { ...row.result, payload: { ...row.result.payload } }; })()`);
     await press_keys(...labels.find((label) => label.target === address_of(2)).text.split(""));
     await poll_until("the labels to go", async () => (await chrome(LAYERS)) === 0, { timeout_ms: 3000 });
@@ -124,7 +124,7 @@ export async function run_cases(context) {
     await chrome(`(async () => { Services.prefs.setBoolPref("browser.urlbar.filter.javascript", false); const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); await PlacesUtils.bookmarks.insert({ parentGuid: PlacesUtils.bookmarks.unfiledGuid, url: ${JSON.stringify(script)}, title: "${RESULT_WORD} script" }); const w = ${W}; w.gURLBar.value = ""; w.gURLBar.view.close(); })()`);
     try {
       await into_results(RESULT_WORD, 5);
-      labels = await start([";", "c"], ";c with a javascript: row");
+      labels = await start([";", "C"], ";C with a javascript: row");
       const label = labels.find((each) => each.target === script);
       expect(label !== undefined, `the javascript: row got no label: ${JSON.stringify(labels)}`);
       await press_keys(...label.text.split(""));
@@ -139,7 +139,7 @@ export async function run_cases(context) {
 
   await results_case("ab_restart", "the restart quick action only waits for Enter, and Escape drops the mark with Firefox still running", async () => {
     await into_results("restart", 2, "Down");
-    const labels = await start([";", "c"], ";c on the quick actions");
+    const labels = await start([";", "C"], ";C on the quick actions");
     const restart = labels.find((label) => label.target === "action:restart");
     expect(restart !== undefined, `the restart action got no label: ${JSON.stringify(labels)}`);
     await press_keys(...restart.text.split(""));

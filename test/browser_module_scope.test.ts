@@ -226,7 +226,7 @@ test("the find keys run on a locked page as their background variants, and only 
 test("the tree names the hint keys of the user's keymap, which the module claims where hints cannot run now", () => {
   for (const keys of ["f", "F", "; l", "W h"]) assert.ok(DEFAULT_TREE.hint_keys?.includes(keys), keys);
   // `;C` hints Firefox itself in the module, and `;;` only opens the line with text.
-  for (const keys of ["; c", "; ;", "x x"]) assert.equal(DEFAULT_TREE.hint_keys?.includes(keys), false, keys);
+  for (const keys of ["; C", "; ;", "x x"]) assert.equal(DEFAULT_TREE.hint_keys?.includes(keys), false, keys);
   const rebound = scope_tree_of(compiled({ normal: { f: null, e: { id: "hint.run", args: { action: "here" } } } } as KeymapConfig), allowed, real_check);
   assert.ok(rebound.hint_keys?.includes("e"), "a remapped hint key");
   assert.equal(rebound.hint_keys?.includes("f"), false, "an unbound default");

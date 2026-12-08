@@ -1,4 +1,4 @@
-// Hints over Firefox's own UI (browser_module/desertfox-chrome-hints.js, src/background/chrome_hints.ts): ;c labels the toolbar buttons, the tabs, the bookmarks toolbar and the menu bar, a label picks, vertical tabs and tab groups get labels, and an open app menu gets labels inside it.
+// Hints over Firefox's own UI (browser_module/desertfox-chrome-hints.js, src/background/chrome_hints.ts): ;C labels the toolbar buttons, the tabs, the bookmarks toolbar and the menu bar, a label picks, vertical tabs and tab groups get labels, and an open app menu gets labels inside it.
 // Also the cost of the layer: labels sit on their targets at twice the pixel density, and one typed key goes from the keydown in chrome to the narrowed labels in time.
 import { module_steps } from "./browser_module_steps.mjs";
 
@@ -79,7 +79,7 @@ export async function run_cases(context) {
     // A loading page shows the stop button in place of reload.
     await steps.wait_loaded();
     await focus_page();
-    await press_keys(";", "c");
+    await press_keys(";", "C");
     await poll_until(`${what}: the labels to show`, async () => (await labels_now()).length > 0, { timeout_ms: 4000 });
     await labels_seen();
     return labels_now();
@@ -125,9 +125,9 @@ export async function run_cases(context) {
     );
   });
 
-  await run_case(";c labels the nav bar, the tabs, the bookmarks toolbar and the menu bar with the hint style, and Escape takes the layer away", async () => {
+  await run_case(";C labels the nav bar, the tabs, the bookmarks toolbar and the menu bar with the hint style, and Escape takes the layer away", async () => {
     await home("ch_labels");
-    const labels = await start_hints(";c");
+    const labels = await start_hints(";C");
     const targets = labels.map((label) => label.target);
     for (const id of ["back-button", "reload-button", "unified-extensions-button", "PanelUI-menu-button", "tab:0"]) expect(targets.includes(id), `no label on ${id}: ${targets.join(", ")}`);
     expect(targets.some((target) => target.endsWith(":folder mark")) && targets.some((target) => target.endsWith(":robots mark")), `no label on the bookmarks: ${targets.join(", ")}`);
@@ -168,7 +168,7 @@ export async function run_cases(context) {
     await poll_until("the File menu to close", async () => !(await chrome(`(async () => ${W}.document.getElementById("file-menu").open)()`)));
   });
 
-  await run_case(";c labels a tab group's label in the horizontal strip, and a pick folds the group", async () => {
+  await run_case(";C labels a tab group's label in the horizontal strip, and a pick folds the group", async () => {
     try {
       await home("ch_group_h");
       await make_group();
@@ -182,7 +182,7 @@ export async function run_cases(context) {
     }
   });
 
-  await run_case("with vertical tabs ;c labels each tab and the tab group's label, a tab label selects the tab and the group label folds the group", async () => {
+  await run_case("with vertical tabs ;C labels each tab and the tab group's label, a tab label selects the tab and the group label folds the group", async () => {
     await home("ch_vertical");
     await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
     // Cleared here and not in a teardown, which runs at the end of the piece, so a failing case does not leave the strip vertical for the cases after it.
@@ -209,7 +209,7 @@ export async function run_cases(context) {
     }
   });
 
-  await run_case("with the app menu open, ;c labels its rows inside the panel, and a pick runs the row", async () => {
+  await run_case("with the app menu open, ;C labels its rows inside the panel, and a pick runs the row", async () => {
     await home("ch_appmenu");
     let labels = await start_hints("the app menu button");
     await press_keys(...label_of(labels, "PanelUI-menu-button").split(""));
@@ -217,7 +217,7 @@ export async function run_cases(context) {
     on_teardown(() => chrome(`(async () => ${W}.PanelUI.hide())()`));
     await sleep(300);
     const focus = await chrome(`(async () => { const f = Services.focus.focusedElement; return f ? f.localName + "#" + f.id : "none"; })()`);
-    labels = await start_hints(`;c in the app menu (focus ${focus})`);
+    labels = await start_hints(`;C in the app menu (focus ${focus})`);
     console.log(`app menu labels: ${labels.map((label) => label.text + "=" + label.target).join(", ")}`);
     expect(labels.length > 3 && labels.every((label) => label.panel), `the labels are not in the panel: ${JSON.stringify(labels.slice(0, 4))}`);
     expect(labels.every((label) => label.off <= 2), `a panel label sits away from its row: ${JSON.stringify(labels.filter((label) => label.off > 2))}`);
@@ -256,7 +256,7 @@ export async function run_cases(context) {
     poll_until(`the ${value} bar's button to be enabled`, () => chrome(`(async () => { const VALUE = ${JSON.stringify(value)}; ${BAR_BUTTON} return !!button && !button.disabled && button.checkVisibility() && button.getBoundingClientRect().width > 0; })()`), { timeout_ms: 8000 });
   const label_on = (labels, spot) => labels.find((label) => Math.abs(label.left - spot.left) + Math.abs(label.top - spot.top) <= 2)?.text;
 
-  await clean_case(";c labels the popup-blocked bar's Options button and its close button, and a pick of Options waits for Enter, which then opens the menu", async () => {
+  await clean_case(";C labels the popup-blocked bar's Options button and its close button, and a pick of Options waits for Enter, which then opens the menu", async () => {
     await home("ch_bar_popup");
     on_teardown(remove_bars);
     await in_selected_page_open_popups();
@@ -320,12 +320,12 @@ export async function run_cases(context) {
   // The label on the element that `expression` names, read from chrome.
   const label_of_element = async (labels, expression) => label_on(labels, await chrome(rect_of(expression)));
   const confirm_mark_shows = (what) => poll_until(`the mark to show on ${what}`, () => chrome(`(async () => [...${W}.document.querySelectorAll(".desertfox-chrome-hints")].some((host) => host.openOrClosedShadowRoot.querySelector(".desertfox-confirm")))()`), { timeout_ms: 4000 });
-  // The ;c the user types with the focus inside an open panel: no page focus first, which would close it.
+  // The ;C the user types with the focus inside an open panel: no page focus first, which would close it.
   async function hints_in_panel(what) {
     on_teardown(async () => {
       if ((await layers()) > 0) await press_keys("-k", "Escape");
     });
-    await press_keys(";", "c");
+    await press_keys(";", "C");
     await poll_until(`${what}: the labels to show`, async () => (await labels_now()).length > 0, { timeout_ms: 4000 });
     await labels_seen();
     return labels_now();
@@ -345,12 +345,12 @@ export async function run_cases(context) {
     })()`);
   const dialog_shows = (url) => poll_until(`the ${url} dialog to load`, async () => (await in_dialog(url, `({ deep }) => !!deep("button, checkbox")`)) === true, { timeout_ms: 10000 });
   const spot_in = (url, selector) => in_dialog(url, `({ deep, rect }) => { const el = deep(${JSON.stringify(selector)}); return el ? rect(el) : null; }`);
-  // The labels after the user types ;c with the focus in the dialog, and the label text on each of `selectors`.
+  // The labels after the user types ;C with the focus in the dialog, and the label text on each of `selectors`.
   async function dialog_labels(what, url, selectors) {
     on_teardown(async () => {
       if ((await layers()) > 0) await press_keys("-k", "Escape");
     });
-    await press_keys(";", "c");
+    await press_keys(";", "C");
     await poll_until(`${what}: the labels to show`, async () => (await labels_now()).length > 0, { timeout_ms: 4000 });
     await labels_seen();
     const labels = await labels_now();
@@ -370,7 +370,7 @@ export async function run_cases(context) {
   const SANITIZE = "chrome://browser/content/sanitize_v2.xhtml";
   const BOOKMARK_PROPERTIES = "chrome://browser/content/places/bookmarkProperties.xhtml";
 
-  await clean_case("with the extensions panel open, ;c labels its buttons inside the panel, and a pick of Manage extensions opens the add-ons page at once", async () => {
+  await clean_case("with the extensions panel open, ;C labels its buttons inside the panel, and a pick of Manage extensions opens the add-ons page at once", async () => {
     try {
       await panels_home("ch_ext_panel");
       await open_panel("unified-extensions-panel", `await w.gUnifiedExtensions.togglePanel();`);
@@ -386,7 +386,7 @@ export async function run_cases(context) {
     }
   });
 
-  await clean_case("with the all-tabs panel open, ;c labels its rows inside the panel, and a pick of a tab's row selects the tab", async () => {
+  await clean_case("with the all-tabs panel open, ;C labels its rows inside the panel, and a pick of a tab's row selects the tab", async () => {
     await panels_home("ch_alltabs");
     await context.open_page("page", "ch_alltabs_two", { new_tab: true });
     await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; })()`);
@@ -400,7 +400,7 @@ export async function run_cases(context) {
     await expect_no_layer("the all-tabs row pick");
   });
 
-  await clean_case("with the site panel open, ;c labels it, a pick of the tracking protection toggle marks it and only Enter runs it", async () => {
+  await clean_case("with the site panel open, ;C labels it, a pick of the tracking protection toggle marks it and only Enter runs it", async () => {
     await panels_home("ch_site_panel");
     on_teardown(() => chrome(`(async () => Services.perms.removeFromPrincipal(${W}.gBrowser.contentPrincipal, "trackingprotection"))()`));
     try {
@@ -453,7 +453,7 @@ export async function run_cases(context) {
     }
   });
 
-  await clean_case("with the bookmark panel open, ;c labels it, and its Remove bookmark button waits for Enter", async () => {
+  await clean_case("with the bookmark panel open, ;C labels it, and its Remove bookmark button waits for Enter", async () => {
     await panels_home("ch_bookmark_panel");
     const url = await chrome(`(async () => ${W}.gBrowser.currentURI.spec)()`);
     on_teardown(() => chrome(`(async () => { const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs"); const found = await PlacesUtils.bookmarks.fetch({ url: ${JSON.stringify(url)} }); if (found) await PlacesUtils.bookmarks.remove(found); })()`));
@@ -475,7 +475,7 @@ export async function run_cases(context) {
     await poll_until("Enter to remove the bookmark", async () => !(await bookmarked()), { timeout_ms: 5000 });
   });
 
-  await clean_case("with the tab group editor open, ;c labels it, a swatch picks at once and Delete group waits for Enter", async () => {
+  await clean_case("with the tab group editor open, ;C labels it, a swatch picks at once and Delete group waits for Enter", async () => {
     await panels_home("ch_group_editor");
     await make_group();
     on_teardown(() => chrome(`(async () => { ${W}.gBrowser.tabGroupMenu?.panel?.hidePopup?.(); })()`));
@@ -549,7 +549,7 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
     await expect_no_layer("Escape after the timing");
   });
-  await clean_case("with Clear recent history open, ;c labels its checkboxes at once and its Clear button waits for Enter, which a key other than Enter cancels", async () => {
+  await clean_case("with Clear recent history open, ;C labels its checkboxes at once and its Clear button waits for Enter, which a key other than Enter cancels", async () => {
     try {
       await panels_home("ch_sanitize");
       const visited = "https://desertfox-clear-mark.test/";
@@ -586,17 +586,17 @@ export async function run_cases(context) {
     }
   });
 
-  await clean_case("with bookmark properties open, ;c labels its buttons once the focus leaves the name field, and a pick of Cancel closes it", async () => {
+  await clean_case("with bookmark properties open, ;C labels its buttons once the focus leaves the name field, and a pick of Cancel closes it", async () => {
     try {
       await panels_home("ch_bm_props");
       on_teardown(close_dialogs);
       await chrome(`(async () => { const w = ${W}; w.PlacesUIUtils.showBookmarkDialog({ action: "add", type: "bookmark", uri: Services.io.newURI("https://desertfox-props-mark.test/"), title: "props mark", hiddenRows: [] }, w); })()`);
       await dialog_shows(BOOKMARK_PROPERTIES);
       await sleep(600);
-      // The dialog opens with its name field focused, where ;c is text.
-      await press_keys(";", "c");
+      // The dialog opens with its name field focused, where ;C is text.
+      await press_keys(";", "C");
       await sleep(500);
-      expect((await layers()) === 0, ";c typed in the name field showed labels");
+      expect((await layers()) === 0, ";C typed in the name field showed labels");
       await in_dialog(BOOKMARK_PROPERTIES, `({ doc }) => { doc.querySelector("dialog").getButton("cancel").focus(); return true; }`);
       const found = await dialog_labels("bookmark properties", BOOKMARK_PROPERTIES, ["button[dlgtype=cancel]", "button[dlgtype=accept]", "#editBMPanel_foldersExpander"]);
       expect(Object.values(found).every((text) => text !== undefined), `a control got no label: ${JSON.stringify(found)}`);

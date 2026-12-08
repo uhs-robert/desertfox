@@ -992,16 +992,16 @@ test("focus draws no mark while the page's focus style transitions", (context) =
 
 const RIGHT_CLICK = ["pointerover", "pointerenter", "mouseover", "mouseenter", "pointerdown", "mousedown", "pointerup", "mouseup", "contextmenu"];
 
-function menu_page(answer?: unknown) {
+function menu_page(answer?: unknown, extra: Record<string, unknown> = {}) {
   const sent: { type: string; button?: number; clientX?: number; clientY?: number }[] = [];
   const asked: { x: number; y: number }[] = [];
-  const page = fixture("a", { href: "https://example.com/", dispatchEvent: (event: { type: string }) => { sent.push(event); return true; } });
+  const page = fixture("a", { href: "https://example.com/", dispatchEvent: (event: { type: string }) => { sent.push(event); return true; }, ...extra });
   const context_menu_ = (at: { x: number; y: number }) => (asked.push(at), Promise.resolve(answer));
   const deps = { open_link_: () => undefined, copy: () => undefined, strip_: (address: string) => address, image_action: () => undefined, start_mode_: () => undefined, ...(answer === "none" ? {} : { context_menu_ }) };
   return { sent, asked, run: () => perform("context_menu", page.element as never, deps as never) };
 }
 
-test("context_menu without a module send sends the right-click sequence at the center, with button 2 and no click", async () => {
+test("context_menu without a module sends the right-click sequence at the center, with button 2 and no click", async () => {
   const page = menu_page("none");
   await page.run();
   assert.deepEqual(page.sent.map((event) => event.type), RIGHT_CLICK);
@@ -1023,4 +1023,29 @@ test("context_menu falls back to the page's own event after a refusal, and sends
   const unanswered = menu_page({ ok: false, message: "Needs the browser module", fall_back: false });
   assert.deepEqual(await unanswered.run(), { ok: false, message: "Needs the browser module" });
   assert.deepEqual(unanswered.sent, []);
+});
+
+test("context_menu sends the visible middle of a block taller than the viewport", async () => {
+  const win = { innerWidth: 800, innerHeight: 600 };
+  const page = menu_page({ ok: true }, { ownerDocument: { defaultView: win }, getBoundingClientRect: () => ({ left: 100, top: -500, width: 200, height: 4000 }) });
+  Object.assign(globalThis, { window: win });
+  await page.run();
+  delete (globalThis as Record<string, unknown>).window;
+  assert.deepEqual(page.asked, [{ x: 200, y: 300 }]);
+});
+
+test("context_menu maps the point of an element in a same-site frame into the viewport of the frame that runs the code", async () => {
+  const mine = { innerWidth: 800, innerHeight: 600, mozInnerScreenX: 100, mozInnerScreenY: 200 };
+  const inner = { innerWidth: 300, innerHeight: 200, mozInnerScreenX: 130, mozInnerScreenY: 250 };
+  Object.assign(globalThis, { window: mine });
+  const page = menu_page({ ok: true }, { ownerDocument: { defaultView: inner } });
+  await page.run();
+  delete (globalThis as Record<string, unknown>).window;
+  assert.deepEqual(page.asked, [{ x: 60 + 30, y: 40 + 50 }]);
+});
+
+test("context_menu falls back when the background gives no answer", async () => {
+  const page = menu_page(undefined);
+  await page.run();
+  assert.deepEqual(page.sent.map((event) => event.type), RIGHT_CLICK);
 });

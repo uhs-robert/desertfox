@@ -193,9 +193,16 @@ function double_click_like_a_mouse(target: Target, pointer_from: Hoverable | und
 
 type ScreenWindow = Window & { mozInnerScreenX: number; mozInnerScreenY: number };
 
-// The center of the element in the viewport of the frame that runs this code, read at pick time: a point read earlier can lie on a neighbouring link once the page moves. An element of a same-site frame has its own viewport, so the frame's place on the screen is added.
-function menu_point(target: Target): Point {
-  const at = center_of(target);
+// The middle of the part of the element that shows, in the viewport of its own window, so a block taller than the viewport still gets a point on screen. A point read earlier can lie on a neighbouring link once the page moves, so it is read at pick time.
+function visible_center(target: Target, win: { innerWidth: number; innerHeight: number } | null | undefined): Point {
+  const box = target.getBoundingClientRect?.();
+  if (!box) return center_of(target);
+  const middle = (start: number, size: number, limit = Infinity): number => Math.min((Math.max(start, 0) + Math.min(start + size, limit)) / 2, limit - 1);
+  return { x: middle(box.left, box.width, win?.innerWidth), y: middle(box.top, box.height, win?.innerHeight) };
+}
+
+// The module takes a point in the viewport of the frame that runs this code. An element of a same-site frame has its own viewport, so the frame's place on the screen is added.
+function menu_point(target: Target, at: Point): Point {
   const win = target.ownerDocument?.defaultView as unknown as ScreenWindow | null | undefined;
   if (!win) return at;
   const mine = window as unknown as ScreenWindow;
@@ -211,9 +218,9 @@ function right_click_like_a_mouse(target: Target, pointer_from: Hoverable | unde
 
 // The module's menu comes first. A refusal opened none, so the page's own event follows, except where the module may have opened it already.
 function open_context_menu(target: Target, pointer_from: Hoverable | undefined, deps: ActionDeps): void | Promise<unknown> {
-  const at = center_of(target);
+  const at = visible_center(target, target.ownerDocument?.defaultView);
   if (!deps.context_menu_) return right_click_like_a_mouse(target, pointer_from, at);
-  return deps.context_menu_(menu_point(target)).then((answer) => {
+  return deps.context_menu_(menu_point(target, at)).then((answer) => {
     if (answer?.ok === true) return;
     if (answer && !answer.fall_back) return { ok: false, message: answer.message };
     right_click_like_a_mouse(target, pointer_from, at);

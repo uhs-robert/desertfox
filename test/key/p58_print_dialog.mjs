@@ -1,6 +1,6 @@
 // DesertFox's keys in Firefox's tab-modal print dialog (browser_module/desertfox-print-dialog.js): the settings pane and the preview run the page's walk.
 // In the settings j, k, 5j, G and gg scroll the pane and never change the focused printer drop-down, a text field types its keys, Escape there leaves the field before a second one closes the dialog, and : and o open no command line. gi, ]i and v move no focus into the tab page under the dialog.
-// With the preview focused, ;c and f label the settings and the preview, and picks move the focus between them. There G, gg and Ctrl+D scroll the clone, which Firefox's own page count follows, and the tab under the dialog stays put.
+// With the preview focused, ;C and f label the settings and the preview, and picks move the focus between them. There G, gg and Ctrl+D scroll the clone, which Firefox's own page count follows, and the tab under the dialog stays put.
 // ]], [[ and a count move the preview by sheets, from the settings and the preview.
 // The page is the harness page, served and several sheets long: a data: page prints as one blank sheet.
 import { CTRL } from "./harness.mjs";
@@ -86,7 +86,7 @@ export async function run_cases(context) {
     expect(await dialog_open(), "a scroll key closed the dialog");
   });
 
-  await run_case("with the preview focused ;c and f label the settings and the preview and not the window behind, Escape leaves the focus on the preview, and picks move the focus to the settings and back", async () => {
+  await run_case("with the preview focused ;C and f label the settings and the preview and not the window behind, Escape leaves the focus on the preview, and picks move the focus to the settings and back", async () => {
     await open_print("pd_preview_hints", "preview");
     on_teardown(async () => {
       if ((await layers()) > 0) await press_keys("-k", "Escape");
@@ -105,7 +105,7 @@ export async function run_cases(context) {
         const picker = deep("#printer-picker").getBoundingClientRect();
         return { places: labels.map(place), picker: nearest(settings_box.left + frame.clientLeft + picker.left, settings_box.top + frame.clientTop + picker.top), preview: nearest(preview_box.left, preview_box.top) };
       }`);
-    const start = async (what, keys = [";", "c"]) => {
+    const start = async (what, keys = [";", "C"]) => {
       await press_keys(...keys);
       await poll_until(`${what}: the labels to show`, async () => (await read_labels()).places.length > 0, { timeout_ms: 4000 });
       // Only keys typed once the labels have shown a while count for a pick in a dialog.
@@ -118,7 +118,7 @@ export async function run_cases(context) {
       await poll_until(`${what}: the labels to go`, async () => (await layers()) === 0, { timeout_ms: 3000 });
     };
 
-    for (const keys of [[";", "c"], ["f"]]) {
+    for (const keys of [[";", "C"], ["f"]]) {
       const typed = keys.join("");
       const shown = await start(`${typed} in the preview`, keys);
       expect(!shown.places.includes("behind"), `${typed} in the preview labelled the window behind: ${JSON.stringify(shown)}`);
