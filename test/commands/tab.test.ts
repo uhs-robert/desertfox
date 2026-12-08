@@ -351,6 +351,20 @@ test("tab.close with all_before or all_after keeps this tab and closes the unpin
   assert.deepEqual(batches, [[101], [103, 104]], "each side close is one batch for u");
 });
 
+test("tab.close others keeps this tab, pinned, hidden and split-partner tabs, and records one batch", async () => {
+  const { handlers, log, batches } = make_fake(make_tabs(7, [{ pinned: true, active: false }, {}, {}, { hidden: true, active: false }, { split_id: 7, active: false }, { split_id: 7 }, {}]));
+  await handlers.close(ctx_at(105), { side: "others" });
+  assert.deepEqual(log, ["remove 101,102,106"]);
+  assert.deepEqual(batches, [[101, 102, 106]], "one batch for u");
+});
+
+test("tab.close others on a lone tab closes nothing", async () => {
+  const { handlers, log, batches } = make_fake(make_tabs(1));
+  await handlers.close(ctx_at(100), { side: "others" });
+  assert.deepEqual(log, []);
+  assert.deepEqual(batches, []);
+});
+
 test("tab.undo_close reopens the last close whole, and a count reopens that many single tabs", async () => {
   const { handlers, log, deps } = make_fake(make_tabs(2));
   await handlers.undo_close(ctx_at(100), { count: 0 });

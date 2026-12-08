@@ -72,14 +72,14 @@ test("keys with no flag come before flag keys, then shorter, then lowercase befo
   assert.equal(key_labels(keymap({ normal: user }), COMMANDS, "normal").get("tab.close"), "b B +2");
 });
 
-test("the real default keymap shows tab.close as dd xx +5", () => {
+test("the real default keymap shows tab.close as dd xx +6", () => {
   const { compiled } = compile_config({
     config: empty_config(),
     default_keymap: DEFAULT_KEYMAP,
     get_command: (id) => registry.get(id),
     enum_sources: { search_engines: ["google"], containers: [] },
   });
-  assert.equal(key_labels(compiled, registry.list().map(command_meta), "normal").get("tab.close"), "dd xx +5");
+  assert.equal(key_labels(compiled, registry.list().map(command_meta), "normal").get("tab.close"), "dd xx +6");
 });
 
 test("a key bound to open -t gets its label, the conditional url default counts as the default", () => {

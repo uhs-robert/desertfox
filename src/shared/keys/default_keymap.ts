@@ -260,6 +260,7 @@ const BASE_SECTIONS: KeymapConfig = {
     D: { id: "tab.close", args: { side: "focus_previous" } },
     dL: { id: "tab.close", args: { side: "all_after" }, label: "Close tabs after this one" },
     dH: { id: "tab.close", args: { side: "all_before" }, label: "Close tabs before this one" },
+    do: { id: "tab.close", args: { side: "others" }, label: "Close all other tabs" },
     gx0: { id: "tab.close", args: { side: "all_before" }, label: "Close tabs before this one" },
     gx$: { id: "tab.close", args: { side: "all_after" }, label: "Close tabs after this one" },
     u: { id: "tab.undo_close" },
