@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -395,11 +395,12 @@ test("keys that run the same binding may share a label, keys that run different 
   assert.match(found[0]!, /"Same" is shared by a c and b/);
 });
 
-// The user config is read from a copy with the symlinks resolved. The live config and the dotfiles behind it are never touched.
-// DESERTFOX_USER_CONFIG points the test at another folder, for trying a config before it goes into the dotfiles.
-const USER_CONFIG = process.env.DESERTFOX_USER_CONFIG ?? join(homedir(), ".config", "desertfox");
+// Opt-in: a clash in a personal config must not fail `just test` in every worktree, and no agent can fix it. Run it with `just check-user-config [dir]`, which sets DESERTFOX_USER_CONFIG.
+// The folder is read from a copy with the symlinks resolved, so the live config and the dotfiles behind it are never touched.
+const USER_CONFIG = process.env.DESERTFOX_USER_CONFIG;
 
-test("no which-key group of the user config has two different bindings with one label", { skip: !existsSync(USER_CONFIG) && "no user config folder on this machine" }, (t: TestContext) => {
+test("no which-key group of the user config has two different bindings with one label", { skip: !USER_CONFIG && "set DESERTFOX_USER_CONFIG, or run `just check-user-config`" }, (t: TestContext) => {
+  assert.ok(USER_CONFIG);
   const copy = mkdtempSync(join(tmpdir(), "desertfox-user-config-"));
   try {
     cpSync(USER_CONFIG, copy, { recursive: true, dereference: true });
