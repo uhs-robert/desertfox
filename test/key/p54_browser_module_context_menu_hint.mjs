@@ -6,7 +6,7 @@ export const areas = ["keys", "hints", "caret"];
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, sleep, press_keys, open_page, hint_label_count, events, wait_event } = context;
+  const { run_case, setup, expect, poll_until, sleep, press_keys, open_page, hint_label_count, press_and_wait_for_move } = context;
   const steps = module_steps(context);
   const { chrome, close_selected_tab } = steps;
 
@@ -15,6 +15,7 @@ export async function run_cases(context) {
       const w = ${W};
       return { state: w.document.getElementById("contentAreaContextMenu").state, link_url: w.gContextMenu?.linkURL ?? null, selected: w.gContextMenu?.isTextSelected ?? false };
     })()`);
+  const bar_mode = () => chrome(`(async () => ${W}.document.getElementById("desertfox-statusbar")?.querySelector(".dfx-left")?.firstElementChild?.textContent ?? null)()`);
   const close_menu = async () => {
     await chrome(`(async () => { ${W}.document.getElementById("contentAreaContextMenu").hidePopup(); })()`);
     await poll_until("the menu to close", async () => (await menu_state()).state === "closed", { timeout_ms: 3000 });
@@ -41,21 +42,14 @@ export async function run_cases(context) {
   await run_case("m in visual mode opens Firefox's own menu on the selection and ends visual mode", async () => {
     await open_page("caret", "p54_cm_visual", { new_tab: true });
     await steps.focus_page();
-    await press_keys("gV");
-    let mark = events.length;
+    await press_and_wait_for_move("p54_cm_visual", "gV", "the caret");
     await press_keys("ve");
-    // This piece's pages report no mode badge, so visual mode shows as the page selection that it paints.
-    await wait_event(mark, (event) => event.type === "selection" && event.page_id === "p54_cm_visual" && event.text !== "", "the visual selection before m");
-    mark = events.length;
+    await poll_until("VISUAL in the bar before m", async () => (await bar_mode()) === "VISUAL", { timeout_ms: 4000 });
     await press_keys("m");
     await poll_until("Firefox's context menu to open", async () => (await menu_state()).state === "open", { timeout_ms: 4000 });
     expect((await menu_state()).selected === true, "the menu was not the menu of selected text");
     await close_menu();
-    // In visual mode l would extend the selection and report it. In normal mode it moves nothing the page reports.
-    mark = events.length;
-    await press_keys("l");
-    await sleep(1000);
-    expect(!events.slice(mark).some((event) => event.type === "selection" && event.page_id === "p54_cm_visual"), "visual mode did not end: l changed the selection");
+    await poll_until("NORMAL in the bar after m", async () => (await bar_mode()) === "NORMAL", { timeout_ms: 4000 });
     await close_selected_tab();
   });
 }

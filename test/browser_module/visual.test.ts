@@ -2411,3 +2411,9 @@ test("m with no part of the selection in view sends nothing and keeps visual mod
     assert.notDeepEqual(w.reported().slice(-1), ["normal"]);
   }
 });
+
+test("m puts the point inside the part of the selection that shows, even when the rect crosses the viewport edge", () => {
+  const edge = menu_world([rect_at(799.5, 10, 10.5), rect_at(-30, 40, 20)]);
+  edge.type("m");
+  assert.deepEqual(JSON.parse(JSON.stringify(edge.sent)).map((args: unknown[]) => args.slice(0, 3)), [["contextmenu", 799.75, 20]]);
+});

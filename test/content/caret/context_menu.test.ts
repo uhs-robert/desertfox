@@ -10,7 +10,7 @@ const no_box = undefined as unknown as Box;
 const shown = (x: number, y: number): Box => ({ x, y, width: 10, height: 20 });
 
 // A page window and a text node in it, or in a same-site frame, with one box per model index. An index with no box is a line break.
-function world({ boxes, frame_at, answer = { ok: true } }: { boxes: Box[]; frame_at?: { left: number; top: number }; answer?: unknown }) {
+function world({ boxes, frame_at, answer = { ok: true }, shadow }: { boxes: Box[]; frame_at?: { left: number; top: number }; answer?: unknown; shadow?: true }) {
   const scrolls: unknown[] = [];
   const sent: Sent[] = [];
   const asked: unknown[] = [];
@@ -34,7 +34,7 @@ function world({ boxes, frame_at, answer = { ok: true } }: { boxes: Box[]; frame
     },
   });
   const model = {
-    point_at_: (index: number) => ({ node: { nodeType: 3, length: boxes.length, ownerDocument: owner, parentElement: owner.body }, offset: index }),
+    point_at_: (index: number) => ({ node: { nodeType: 3, length: boxes.length, ownerDocument: owner, parentElement: shadow ? null : owner.body, parentNode: shadow ? { host: owner.body } : owner.body }, offset: index }),
   } as unknown as TextModel;
   class FakeEvent {
     constructor(type: string, init: { clientX: number; clientY: number; button: number }) {
@@ -117,4 +117,10 @@ test("a selection with no shown text keeps the mode and the selection and asks f
   assert.deepEqual(await open_menu_at_selection(w.model, { from: 0, to: 1 }, m), { ok: false, message: "No selected text shows" });
   assert.deepEqual(m.calls, []);
   assert.deepEqual(w.asked, []);
+});
+
+test("text directly under a shadow root takes the shadow host as its target", () => {
+  const w = world({ boxes: [shown(10, 20)], shadow: true });
+  const place = menu_place(w.model, { from: 0, to: 1 });
+  assert.equal(place?.target, (w.model.point_at_(0).node as unknown as { parentNode: { host: Element } }).parentNode.host);
 });

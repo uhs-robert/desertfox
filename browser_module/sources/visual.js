@@ -468,11 +468,14 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       const view = record.doc.defaultView;
       const selection = view.getSelection();
       if (selection.rangeCount === 0 || selection.isCollapsed || typeof view.synthesizeMouseEvent !== "function") return;
-      const rects = Array.from(selection.getRangeAt(selection.rangeCount - 1).getClientRects()).reverse();
-      const rect = rects.find((each) => each.width > 0 && each.height > 0 && each.right > 0 && each.bottom > 0 && each.left < view.innerWidth && each.top < view.innerHeight);
+      // Each rect cut to the viewport: the point must lie on the part of the selection that shows.
+      const shown = Array.from(selection.getRangeAt(selection.rangeCount - 1).getClientRects())
+        .map((each) => ({ left: Math.max(each.left, 0), right: Math.min(each.right, view.innerWidth), top: Math.max(each.top, 0), bottom: Math.min(each.bottom, view.innerHeight) }))
+        .filter((each) => each.right > each.left && each.bottom > each.top);
+      const rect = shown.at(-1);
       if (!rect) return;
-      const x = Math.min(rect.right - 1, view.innerWidth - 1);
-      const y = Math.min(Math.max(rect.top + rect.height / 2, 0), view.innerHeight - 1);
+      const x = rect.right - Math.min(1, (rect.right - rect.left) / 2);
+      const y = (rect.top + rect.bottom) / 2;
       view.synthesizeMouseEvent("contextmenu", x, y, { button: 2, buttons: 0, clickCount: 1, modifiers: 0 }, { isDOMEventSynthesized: false, isWidgetEventSynthesized: false });
       leave(record.win);
     }
