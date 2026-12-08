@@ -187,6 +187,14 @@ export function plan_close(target: string, window_active: string, tabs: readonly
   return { close: tabs.filter((tab) => !tab.pinned && tab.workspace === target).map((tab) => tab.id), show_first: target === window_active ? last_used(others)?.workspace : undefined };
 }
 
+// Closing every workspace of the window but `keep`. The window shows `keep` first when it shows another one. Undefined when no other
+// workspace has a tab here, which the command refuses.
+export function plan_close_others(keep: string, window_active: string, tabs: readonly WorkspaceTab[]): ClosePlan | undefined {
+  const close = tabs.filter((tab) => !tab.closing && !tab.pinned && tab.workspace !== undefined && tab.workspace !== keep).map((tab) => tab.id);
+  if (close.length === 0) return undefined;
+  return { close, show_first: keep === window_active ? undefined : keep };
+}
+
 // One step of a move between windows, in strip order so the tabs keep their order. A group moves whole only when every tab of it
 // moves. The moving tabs of a group that also holds other tabs go loose, because the other tabs must stay.
 // `tabs` are the group's tabs at the plan, as one can leave the group before its step runs. A group of fewer than `smallest` goes loose. `pair` is a split view, which Firefox moves whole when either tab moves.

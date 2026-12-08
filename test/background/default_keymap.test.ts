@@ -476,7 +476,7 @@ test("the e group is named Pane and binds the split commands that gp and gP also
   const normal = DEFAULT_KEYMAP.normal! as Record<string, { id: string; args?: Record<string, unknown> }>;
   assert.deepEqual([normal.ep!.id, normal.es!.id], ["tab.split_other", "tab.split_swap"]);
   const keys = Object.keys(normal).filter((key) => key.startsWith("e"));
-  assert.deepEqual(keys.sort(), ["eD", "eH", "eJ", "eL", "eN", "ee", "e<", "e>", "e-", "e+", "e=", "eh", "ej", "ek", "el", "ep", "es", "eu", "ex", "en"].sort());
+  assert.deepEqual(keys.sort(), ["eD", "eH", "eJ", "eL", "eN", "ee", "e<", "e>", "e-", "e+", "e=", "eh", "ej", "ek", "el", "ep", "es", "eu", "ex", "eo", "en"].sort());
   const bound = (key: string) => `${normal[key]!.id} ${JSON.stringify(normal[key]!.args ?? {})}`;
   assert.equal(bound("en"), 'pane.split {"with":"new"}');
   assert.equal(bound("eN"), 'pane.split {"with":"next"}');

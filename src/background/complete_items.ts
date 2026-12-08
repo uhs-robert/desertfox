@@ -24,7 +24,7 @@ export type WindowLike = {
   // Only `normal` windows hold movable tabs. Popup, panel and app windows are skipped.
   type?: string | undefined;
   incognito: boolean;
-  tabs?: { active?: boolean | undefined; title?: string | undefined; url?: string | undefined; lastAccessed?: number | undefined }[] | undefined;
+  tabs?: { id?: number | undefined; active?: boolean | undefined; title?: string | undefined; url?: string | undefined; lastAccessed?: number | undefined }[] | undefined;
 };
 
 // A window the line can offer. The page gets `WindowItem` only.

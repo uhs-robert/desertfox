@@ -75,6 +75,18 @@ define("pane.close_both", {
   },
 });
 
+// No module needed: the tab that runs it stays, so the window never closes.
+define("pane.close_other", {
+  label: "Close other pane",
+  intent: "Close the other tab of the split view the tab is in. The tab you are on stays and keeps the focus.",
+  bridge: false,
+  runs_in: "background",
+  run: async (ctx) => {
+    const { current, other } = await pair_of(browser_tab_split_deps, require_tab_id(ctx));
+    await browser_last_tab.before_close(current.window_id, [other.id], (_outcome, fresh_ids) => record_close_batch(fresh_ids, () => browser.tabs.remove(fresh_ids)));
+  },
+});
+
 const RESIZES: Record<"widen" | "narrow" | "taller" | "shorter", { axis: (typeof PANE_RESIZE_AXES)[number]; sign: 1 | -1 }> = {
   widen: { axis: "width", sign: 1 },
   narrow: { axis: "width", sign: -1 },

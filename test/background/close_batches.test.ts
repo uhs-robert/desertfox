@@ -322,6 +322,34 @@ test("a batch that closed one window and tabs of another reopens whole", async (
   assert.equal(browser.closed().length, 0, "every tab of the batch reopened with one u");
 });
 
+test("a batch that closed three whole windows at once reopens all three with one u", async () => {
+  const browser = make_browser();
+  const batches = make(browser);
+  const kept = open_tabs(browser, 1, 2, undefined, false, 1);
+  const windows = [open_tabs(browser, 10, 3, undefined, false, 2), open_tabs(browser, 20, 1, undefined, false, 3), open_tabs(browser, 30, 2, undefined, false, 4)];
+  await batches.record(windows.flat(), async () => {
+    await Promise.all(windows.map(async (ids) => browser.close_window(ids)));
+  });
+  await browser.remove(kept[1]!);
+  await batches.restore_last_close();
+  assert.equal(browser.restored.length, 1, "the newer single close first");
+  await batches.restore_last_close();
+  assert.equal(browser.restored.filter((id) => id.startsWith("w")).length, 3);
+  assert.equal(browser.closed().length, 0);
+});
+
+test("closed private windows record no batch, so u does not reopen them", async () => {
+  const browser = make_browser();
+  const data = new Map<string, unknown>();
+  const batches = make(browser, data);
+  const windows = [open_tabs(browser, 10, 2, undefined, true, 2), open_tabs(browser, 20, 2, undefined, true, 3)];
+  await batches.record(windows.flat(), async () => {
+    for (const ids of windows) browser.close_window(ids);
+  });
+  assert.equal(data.has("desertfox_close_batches"), false);
+  assert.equal(await batches.restore_last_close(), false, "a window entry is no single closed tab");
+});
+
 test("a newer batch that starts in the millisecond the older one ends does not take its closes", async () => {
   const browser = make_browser();
   const batches = make(browser);

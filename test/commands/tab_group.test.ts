@@ -10,7 +10,10 @@ import { check_args } from "../../src/shared/registry/check_args.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import type { CommandContext } from "../../src/shared/command.ts";
 
-function make(tab: GroupTabInfo, groups: GroupInfo[], window_tabs: GroupedTab[] = [], has_other_workspace = false, pinned_ids: readonly number[] = []) {
+// A strip tab is pinned when `make` gets its id in `pinned_ids`.
+type StripTab = Omit<GroupedTab, "pinned">;
+
+function make(tab: GroupTabInfo, groups: GroupInfo[], window_tabs: StripTab[] = [], has_other_workspace = false, pinned_ids: readonly number[] = []) {
   const log: string[] = [];
   // The tab ids of each close that `u` reopens whole.
   const batches: number[][] = [];
@@ -24,7 +27,7 @@ function make(tab: GroupTabInfo, groups: GroupInfo[], window_tabs: GroupedTab[] 
     ungroup: async (ids) => void log.push(`ungroup ${ids.join(",")}`),
     update_group: async (id, props) => void log.push(`update ${id} ${JSON.stringify(props)}`),
     groups_in_window: async () => groups,
-    tabs_in_window: async () => window_tabs,
+    tabs_in_window: async () => window_tabs.map((one) => ({ ...one, pinned: pinned_ids.includes(one.id) })),
     activate: async (id) => void log.push(`activate ${id}`),
     remove: async (ids) => void log.push(`remove ${ids.join(",")}`),
     send_to_workspace: async (to, ids, name, { follow, whole_group }) => void log.push(`send ${ids.join(",")} of ${to.window_id} to ${name}${whole_group ? " as a group" : ""}${follow ? " and follow" : ""}`),
@@ -55,8 +58,8 @@ test("add joins the group of that title or label, and does nothing for the group
   assert.deepEqual(inside.log, []);
 });
 
-const shown = (id: number, group_id: number): GroupedTab => ({ id, index: id, group_id, active: false, hidden: false });
-const hidden = (id: number, group_id: number): GroupedTab => ({ ...shown(id, group_id), hidden: true });
+const shown = (id: number, group_id: number): StripTab => ({ id, index: id, group_id, active: false, hidden: false });
+const hidden = (id: number, group_id: number): StripTab => ({ ...shown(id, group_id), hidden: true });
 const members_of = (groups: GroupInfo[]) => groups.map((group) => shown(group.id + 100, group.id));
 
 test("add starts a new group for a name that only a group of another workspace has", async () => {
@@ -113,7 +116,7 @@ test("a tab in no group refuses remove, name, collapse, expand and toggle", asyn
 });
 
 test("the schema accepts a bare call and a free-text name for each command", () => {
-  for (const id of ["tabgroup.add", "tabgroup.name"]) {
+  for (const id of ["tabgroup.add", "tabgroup.name", "tabgroup.close_others"]) {
     const command = registry.get(id)!;
     assert.equal(check_args(command, {}, { search_engines: [], containers: [] }).ok, true, id);
     assert.equal(check_args(command, { [command.params![0]!.name]: "Some title" }, { search_engines: [], containers: [] }).ok, true, id);
@@ -137,10 +140,10 @@ test("the color param holds the Firefox colors, and the validator rejects anothe
 });
 
 // Strip: a(1) a(2) loose(3) b(4) b(5) loose(6) c(7)
-const strip: GroupedTab[] = [
+const strip: GroupedTab[] = ([
   { id: 1, index: 0, group_id: 10, active: false, hidden: false }, { id: 2, index: 1, group_id: 10, active: false, hidden: false }, { id: 3, index: 2, group_id: -1, active: false, hidden: false },
   { id: 4, index: 3, group_id: 20, active: false, hidden: false }, { id: 5, index: 4, group_id: 20, active: false, hidden: false }, { id: 6, index: 5, group_id: -1, active: false, hidden: false }, { id: 7, index: 6, group_id: 30, active: false, hidden: false },
-];
+] satisfies StripTab[]).map((one) => ({ ...one, pinned: false }));
 const stops = group_stops(strip);
 const picked = (current: number, steps: number) => pick_group_stop(stops, strip[current - 1]!, steps)?.id;
 
@@ -191,7 +194,7 @@ test("next and prev from an ungrouped tab take the group after and the group bef
 });
 
 test("a pinned tab sits before the groups, so next takes the first group and prev the last", async () => {
-  const pinned_strip: GroupedTab[] = [{ id: 9, index: 0, group_id: -1, active: false, hidden: false }, ...strip.map((t) => ({ ...t, index: t.index + 1 }))];
+  const pinned_strip: StripTab[] = [{ id: 9, index: 0, group_id: -1, active: false, hidden: false }, ...strip.map((t) => ({ ...t, index: t.index + 1 }))];
   const next = make(tab({ id: 9, pinned: true }), open_groups, pinned_strip);
   await next.handlers.next(ctx, { count: 1 });
   const prev = make(tab({ id: 9, pinned: true }), open_groups, pinned_strip);
@@ -323,4 +326,47 @@ test("workspace sends the shown tabs of the group as a group, and refuses a tab 
   assert.deepEqual(moved.log, ["send 1 of 6 to mail as a group"], "the tab's own window counts");
   await assert.rejects(make(tab(), groups).handlers.send(ctx, { workspace: "mail", follow: false }), refused(/in no group/));
   await assert.rejects(make(tab({ group_id: 7 }), groups, [shown(1, -1), shown(2, 7)]).handlers.send(ctx, { workspace: "mail", follow: false }), refused(/left its group/));
+});
+
+// Strip: pinned(9) work(1, active) work(2) loose(3) play(4, collapsed) play(5) hidden play(6) hidden loose(8)
+const keep_groups = [{ id: 7, title: "Work", collapsed: false }, { id: 8, title: "Play", collapsed: true }];
+const keep_strip = (active = 1): StripTab[] =>
+  [[9, -1], [1, 7], [2, 7], [3, -1], [4, 8], [5, 8], [6, 8, true], [8, -1, true]].map(([id, group_id, is_hidden], index) => ({ id: id as number, index, group_id: group_id as number, active: id === active, hidden: !!is_hidden }));
+
+test("close_others keeps the tab's group and closes every other shown tab as one batch, ungrouped and collapsed ones too", async () => {
+  const { handlers, log, batches } = make(tab({ group_id: 7 }), keep_groups, keep_strip(), false, [9]);
+  await handlers.close_others(ctx, { group: "" });
+  assert.deepEqual(log, ["remove 3,4,5"], "the pinned tab and the hidden tabs of other workspaces stay, and focus stays");
+  assert.deepEqual(batches, [[3, 4, 5]]);
+});
+
+test("close_others with a title keeps that group: focus moves into it first and a collapsed one expands", async () => {
+  const { handlers, log, batches } = make(tab({ group_id: 7 }), keep_groups, keep_strip(), false, [9]);
+  await handlers.close_others(ctx, { group: "Play" });
+  assert.deepEqual(log, ['update 8 {"collapsed":false}', "activate 4", "remove 1,2,3"]);
+  assert.deepEqual(batches, [[1, 2, 3]]);
+});
+
+test("close_others refuses a tab in no group, an unknown title and an ambiguous one, and closes nothing", async () => {
+  const loose = make(tab(), keep_groups, keep_strip(3));
+  await assert.rejects(loose.handlers.close_others(ctx, { group: "" }), refused(/no group/));
+  await assert.rejects(loose.handlers.close_others(ctx, { group: "Nope" }), refused(/no group "Nope"/));
+  const twins = [{ id: 7, title: "Work", collapsed: false }, { id: 8, title: "Work", collapsed: false }];
+  const ambiguous = make(tab({ group_id: 7 }), twins, keep_strip());
+  await assert.rejects(ambiguous.handlers.close_others(ctx, { group: "Work" }), refused(/several groups/));
+  assert.deepEqual([loose.log, ambiguous.log], [[], []]);
+});
+
+test("close_others leaves out a tab whose close is under way, and with nothing else to close it records no batch", async () => {
+  const { handlers, log, deps, batches } = make(tab({ group_id: 7 }), keep_groups, keep_strip(), false, [9]);
+  const other = held_close();
+  const waiting = deps.before_close(5, [3], other.run);
+  await handlers.close_others(ctx, { group: "" });
+  assert.deepEqual(log, ["remove 4,5"]);
+  other.resolve();
+  await waiting;
+  const alone = make(tab({ group_id: 7 }), keep_groups, keep_strip().filter((one) => one.group_id === 7 || one.hidden || one.id === 9), false, [9]);
+  await alone.handlers.close_others(ctx, { group: "" });
+  assert.deepEqual([alone.log, alone.batches], [[], []]);
+  assert.deepEqual(batches, [[4, 5]]);
 });

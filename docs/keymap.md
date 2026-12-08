@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 699 (normal 325, media 27, item 26, item_visual 18, tab_visual 31, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 25, caret 38, visual 47, visual_line 48, insert 5, ignore 1, browser 4, window 4)
+bound: 703 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 25, caret 38, visual 47, visual_line 48, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -98,6 +98,7 @@ bound: 699 (normal 325, media 27, item 26, item_visual 18, tab_visual 31, grab 1
 | `eN` | `pane.split --next` | Split view | yes |
 | `eu` | `pane.unsplit` | Unsplit | yes |
 | `ex` | `pane.close_both` | Close both panes | yes |
+| `eo` | `pane.close_other` | Close other pane | yes |
 | `e<` | `pane.resize --narrow` | Shrink pane | yes |
 | `e>` | `pane.resize` | Grow pane | yes |
 | `e-` | `pane.resize --shorter` | Shrink pane height | yes |
@@ -183,6 +184,7 @@ bound: 699 (normal 325, media 27, item 26, item_visual 18, tab_visual 31, grab 1
 | `tgA` | `tabgroup.add` | Add tab to a new group | yes |
 | `tgd` | `tabgroup.remove` | Remove tab from group | yes |
 | `tgD` | `tabgroup.close` | Close tab group | yes |
+| `tgo` | `tabgroup.close_others` | Close other tab groups | yes |
 | `tgn` | `tabgroup.name` (prompts) | Name tab group | yes |
 | `tgc` | `tabgroup.collapse` | Collapse tab group | yes |
 | `tge` | `tabgroup.expand` | Expand tab group | yes |
@@ -192,7 +194,8 @@ bound: 699 (normal 325, media 27, item 26, item_visual 18, tab_visual 31, grab 1
 | `tgj` | `tabgroup.next` | Next tab group | yes |
 | `tgk` | `tabgroup.prev` | Previous tab group | yes |
 | `Ww` | `window.new` (prompts) | New window, edit current URL | yes |
-| `Wo` | `window.new` (prompts) | New window, enter URL | yes |
+| `WW` | `window.new` (prompts) | New window, enter URL | yes |
+| `Wo` | `window.close_others` | Close other windows | yes |
 | `Wn` | `window.new` | New window | yes |
 | `Wp` | `window.new --private` | New private window | yes |
 | `Wc` | `window.close` | Close window | yes |
@@ -213,6 +216,7 @@ bound: 699 (normal 325, media 27, item 26, item_visual 18, tab_visual 31, grab 1
 | `wn` | `workspace.new` (prompts) | New workspace | yes |
 | `wr` | `workspace.rename` (prompts) | Rename workspace | yes |
 | `wx` | `workspace.close` | Close workspace | yes |
+| `wo` | `workspace.close_others` | Close other workspaces | yes |
 | `wm` | `tab.act --workspace` (prompts) | Move the tabs to a workspace | yes |
 | `w<` | `workspace.shift --earlier` | Move workspace earlier | yes |
 | `w>` | `workspace.shift --later` | Move workspace later | yes |

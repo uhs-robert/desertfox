@@ -5,15 +5,17 @@ import { numbered_windows } from "../background/complete_items.ts";
 import type { NumberedWindow, WindowLike } from "../background/complete_items.ts";
 import { read_recent_window_ids } from "../background/window_focus.ts";
 import { browser_workspaces } from "../background/workspace_browser.ts";
-import { clear_close_redo } from "../background/close_batches.ts";
-import { warn_and_go } from "../shared/swallow.ts";
+import { clear_close_redo, record_close_batch } from "../background/close_batches.ts";
+import type { RecordBatch } from "../background/close_batches.ts";
+import { ignore_refusal, warn_and_go } from "../shared/swallow.ts";
 import { own_pages_for, typed_url_target } from "./open_target.ts";
 
 export type WindowDeps = {
   create: (open: { url: string | undefined; private_window: boolean }) => Promise<void>;
   close: (window_id: number) => Promise<void>;
-  // Sends the window's hidden workspaces to another window, before a close would take them along.
-  move_hidden_workspaces_out: (window_id: number) => Promise<void>;
+  // Sends the window's hidden workspaces to `to`, or else to the window focused last, before a close would take them along.
+  move_hidden_workspaces_out: (window_id: number, to?: number) => Promise<void>;
+  record_batch: RecordBatch;
   // False when the closed-window list is empty.
   restore_last_closed_window: () => Promise<boolean>;
   windows: () => Promise<WindowLike[]>;
@@ -64,6 +66,33 @@ export function make_window_handlers(deps: WindowDeps) {
       await deps.move_hidden_workspaces_out(ctx.window_id).catch(warn_and_go("window.close workspace move"));
       await deps.close(ctx.window_id);
     },
+    // Every other normal window of the same privacy closes as one batch, so one `u` reopens them all. A private window's close is never
+    // recorded, so the private windows it closes stay closed.
+    close_others: async (ctx: CommandContext) => {
+      if (ctx.window_id === undefined) throw new RuntimeRefusal("no active window");
+      const current_id = ctx.window_id;
+      const windows = await deps.windows();
+      const current = windows.find((window) => window.id === current_id);
+      if (!current) throw new RuntimeRefusal("no active window");
+      const closing_in = (all: readonly WindowLike[]) => all.filter((window) => window.id !== undefined && window.id !== current_id && window.type === "normal" && window.incognito === current.incognito);
+      const first_read = closing_in(windows);
+      if (first_read.length === 0) throw new RuntimeRefusal("No other window to close");
+      // All moves land in this window, which stays: the window focused last can be one that is about to close. One at a time, as each
+      // move holds the turns of both windows.
+      for (const window of first_read) await deps.move_hidden_workspaces_out(window.id!, current_id).catch(warn_and_go("window.close_others workspace move"));
+      // Read again, so the batch holds the tabs the windows close with and not the ones the moves took away.
+      const closing = closing_in(await deps.windows()).filter((window) => first_read.some((first) => first.id === window.id));
+      const closing_ids = new Set(closing.map((window) => window.id!));
+      await deps.record_batch(
+        closing.flatMap((window) => (window.tabs ?? []).flatMap((tab) => (tab.id === undefined ? [] : [tab.id]))),
+        async () => {
+          // At once, so a page in one window that asks whether to leave holds no other window's close.
+          await Promise.all([...closing_ids].map((id) => ignore_refusal(deps.close(id))));
+          const stayed = (await deps.windows()).filter((window) => window.id !== undefined && closing_ids.has(window.id)).length;
+          if (stayed > 0) throw new RuntimeRefusal(`${stayed} ${stayed === 1 ? "window" : "windows"} stayed open`);
+        },
+      );
+    },
     attach: async (ctx: CommandContext, args: { window: string }) => {
       if (ctx.window_id === undefined || ctx.tab_id === undefined) throw new RuntimeRefusal("no active tab");
       await deps.move_tabs_to_window([ctx.tab_id], (await attach_target(ctx, args.window)).id);
@@ -94,7 +123,8 @@ export const browser_window_deps: WindowDeps = {
     void clear_close_redo();
     return browser.windows.remove(window_id);
   },
-  move_hidden_workspaces_out: (window_id) => browser_workspaces.move_out(window_id),
+  move_hidden_workspaces_out: (window_id, to) => browser_workspaces.move_out(window_id, to),
+  record_batch: record_close_batch,
   windows: () => browser.windows.getAll({ populate: true }),
   recent_window_ids: () => read_recent_window_ids(browser.storage.session),
   move_tabs_to_window: async (tab_ids, window_id) => {
@@ -144,6 +174,15 @@ define("window.close", {
   bridge: false,
   runs_in: "background",
   run: (ctx) => handlers.close(ctx),
+});
+
+define("window.close_others", {
+  label: "Close other windows",
+  intent:
+    "Close every other window of the same privacy. Their tabs close with them, and one u reopens them all. The workspaces they hide move here first. From a private window it closes the other private windows, and those cannot be reopened.",
+  bridge: false,
+  runs_in: "background",
+  run: (ctx) => handlers.close_others(ctx),
 });
 
 define("window.undo_close", {

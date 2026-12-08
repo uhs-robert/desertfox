@@ -226,6 +226,7 @@ const BASE_SECTIONS: KeymapConfig = {
     eN: { id: "pane.split", args: { with: "next" } },
     eu: { id: "pane.unsplit" },
     ex: { id: "pane.close_both" },
+    eo: { id: "pane.close_other" },
     "e<": { id: "pane.resize", args: { direction: "narrow" }, label: "Shrink pane" },
     "e>": { id: "pane.resize", args: { direction: "widen" }, label: "Grow pane" },
     "e-": { id: "pane.resize", args: { direction: "shorter" }, label: "Shrink pane height" },
@@ -297,6 +298,7 @@ const BASE_SECTIONS: KeymapConfig = {
     tgA: { id: "tabgroup.add", label: "Add tab to a new group" },
     tgd: { id: "tabgroup.remove" },
     tgD: { id: "tabgroup.close" },
+    tgo: { id: "tabgroup.close_others" },
     tgn: { id: "tabgroup.name", prompt: { param: "title" } },
     tgc: { id: "tabgroup.collapse" },
     tge: { id: "tabgroup.expand" },
@@ -308,7 +310,8 @@ const BASE_SECTIONS: KeymapConfig = {
 
     // The W group works on windows.
     Ww: { id: "window.new", prompt: { param: "url", prefill: { from: "current_url" } }, label: "New window, edit current URL" },
-    Wo: { id: "window.new", prompt: { param: "url" }, label: "New window, enter URL" },
+    WW: { id: "window.new", prompt: { param: "url" }, label: "New window, enter URL" },
+    Wo: { id: "window.close_others" },
     Wn: { id: "window.new" },
     Wp: { id: "window.new", args: { private: true }, label: "New private window" },
     Wc: { id: "window.close" },
@@ -330,6 +333,7 @@ const BASE_SECTIONS: KeymapConfig = {
     wn: { id: "workspace.new", prompt: { param: "name" } },
     wr: { id: "workspace.rename", prompt: { param: "name" } },
     wx: { id: "workspace.close" },
+    wo: { id: "workspace.close_others" },
     wm: { id: "tab.act", args: { action: "workspace" }, prompt: { param: "workspace" }, label: SEND_LABEL },
     "w<": { id: "workspace.shift", args: { direction: "earlier" }, label: "Move workspace earlier" },
     "w>": { id: "workspace.shift", args: { direction: "later" }, label: "Move workspace later" },

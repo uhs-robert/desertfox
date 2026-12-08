@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { default_name, leaving_groups, pair_refusal, plan_close, plan_move, plan_reconcile, plan_send, plan_send_move, plan_switch, plan_unload, read_left_times, read_registry, reorder_numbers, with_ids, with_numbers } from "../../src/background/workspaces.ts";
+import { default_name, leaving_groups, pair_refusal, plan_close, plan_close_others, plan_move, plan_reconcile, plan_send, plan_send_move, plan_switch, plan_unload, read_left_times, read_registry, reorder_numbers, with_ids, with_numbers } from "../../src/background/workspaces.ts";
 import type { LeftTimes, WorkspaceEntry, WorkspaceTab } from "../../src/background/workspaces.ts";
 import { listed_favicon } from "../../src/shared/completion/tab_rows.ts";
 import { browser_workspace_deps, create_workspaces, NO_WORKSPACES, picker_item, wire_workspace_events } from "../../src/background/workspace_browser.ts";
@@ -694,12 +694,82 @@ test("close keeps pinned tabs and refuses the only workspace", async () => {
   await assert.rejects(workspaces.close(1, "nope"), /No workspace named/);
 });
 
+test("close_others keeps the shown workspace and closes every other one of the window as one batch, beside pinned tabs and other windows", async () => {
+  const { fake, workspaces, names, id_of } = await two_windows();
+  await workspaces.create(1, "own");
+  await workspaces.create(1, "kept");
+  const pinned = fake.open({ window_id: 2, pinned: true });
+  await settle_all(workspaces);
+  const other_ids = fake.state.filter((tab) => tab.window_id === 2 && !tab.pinned && tab.value !== id_of("docs")).map((tab) => tab.id);
+  assert.equal(other_ids.length, 5, "the four mail tabs and the one of workspace 1");
+  const window_1 = fake.state.filter((tab) => tab.window_id === 1).map((tab) => tab.id);
+  assert.equal(await workspaces.close_others(2, ""), "docs");
+  await settle_all(workspaces);
+  assert.deepEqual(fake.batches.map((batch) => batch.toSorted()), [other_ids.toSorted()], "one batch, so one u reopens every workspace");
+  assert.deepEqual(fake.state.filter((tab) => tab.window_id === 2).map((tab) => tab.value ?? "pinned").toSorted(), [id_of("docs"), "pinned"].toSorted());
+  assert.ok(fake.state.some((tab) => tab.id === pinned));
+  assert.deepEqual(fake.state.filter((tab) => tab.window_id === 1).map((tab) => tab.id), window_1, "another window keeps its workspaces");
+  assert.deepEqual(names().sort(), ["4", "docs", "kept", "own"], "4 holds the old tabs of window 1");
+  assert_invariant(fake, 2);
+});
+
+test("close_others with a name shows that workspace first, then closes the shown one with the rest", async () => {
+  const { fake, workspaces, id_of } = await two_windows();
+  const mail_tabs = fake.state.filter((tab) => tab.value === id_of("mail")).map((tab) => tab.id);
+  assert.equal(await workspaces.close_others(2, "mail"), "mail");
+  await settle_all(workspaces);
+  assert.equal(fake.window_values.get(2), id_of("mail"));
+  assert.deepEqual(fake.state.filter((tab) => tab.window_id === 2).map((tab) => tab.id).toSorted(), mail_tabs.toSorted());
+  assert.equal(fake.batches.length, 1);
+  assert_invariant(fake, 2);
+});
+
+test("close_others refuses the only workspace, an unknown name and a workspace another window holds, and closes nothing", async () => {
+  const { fake, workspaces } = await two_windows();
+  const before = fake.state.length;
+  await assert.rejects(workspaces.close_others(2, "nope"), /No workspace named "nope"/);
+  await workspaces.create(1, "own");
+  await settle_all(workspaces);
+  await assert.rejects(workspaces.close_others(2, "own"), /Workspace "own" is not in this window/);
+  const alone = await started([{}, {}]);
+  await alone.workspaces.create(1, "two");
+  await alone.workspaces.close(1, "1");
+  await alone.settled();
+  await assert.rejects(alone.workspaces.close_others(1, ""), /"two" is the only workspace in this window/);
+  assert.equal(fake.state.length, before + 1, "only the tab that own started");
+  assert.deepEqual(alone.fake.batches.length, 1, "only the close before");
+});
+
+test("close_others leaves a lazy untagged tab of the shown workspace it closes, and says so, and reports a tab that stayed open", async () => {
+  const { fake, workspaces, settled, id_of } = await started([{}, {}]);
+  await workspaces.create(1, "two");
+  await settled();
+  const lazy = fake.open({ discarded: true });
+  await assert.rejects(workspaces.close_others(1, "1"), /1 unloaded tab stayed open/);
+  await settled();
+  assert.ok(fake.state.some((tab) => tab.id === lazy));
+  assert.equal(fake.window_values.get(1), id_of("1"));
+  await workspaces.create(1, "three");
+  await settled();
+  const stuck = fake.state.find((tab) => tab.active)!.id;
+  fake.refused_removes.add(stuck);
+  await assert.rejects(workspaces.close_others(1, "1"), /1 tab of other workspaces stayed open/);
+});
+
 test("plan_close shows another workspace first only for the shown one", () => {
   const tab = (id: number, workspace: string, last_accessed: number): WorkspaceTab => ({ id, active: false, pinned: false, hidden: false, discarded: false, last_accessed, group_id: -1, workspace, closing: false });
   const tabs = [tab(1, "a", 5), tab(2, "b", 9), tab(3, "c", 7)];
   assert.deepEqual(plan_close("a", "a", tabs), { close: [1], show_first: "b" });
   assert.deepEqual(plan_close("c", "a", tabs), { close: [3], show_first: undefined });
   assert.equal(plan_close("a", "a", [tab(1, "a", 1)]), undefined);
+});
+
+test("plan_close_others takes every other workspace's tabs but pinned and closing ones, and shows a hidden kept one first", () => {
+  const tab = (id: number, workspace: string | undefined, extra: Partial<WorkspaceTab> = {}): WorkspaceTab => ({ id, active: false, pinned: false, hidden: false, discarded: false, last_accessed: id, group_id: -1, workspace, closing: false, ...extra });
+  const tabs = [tab(1, "a"), tab(2, "b"), tab(3, "c"), tab(4, "b", { closing: true }), tab(5, undefined, { pinned: true }), tab(6, undefined)];
+  assert.deepEqual(plan_close_others("a", "a", tabs), { close: [2, 3], show_first: undefined });
+  assert.deepEqual(plan_close_others("c", "a", tabs), { close: [1, 2], show_first: "c" });
+  assert.equal(plan_close_others("a", "a", [tab(1, "a"), tab(2, "b", { closing: true })]), undefined);
 });
 
 test("open takes the earlier row of two equal matches of the same length", async () => {
@@ -989,6 +1059,19 @@ test("move_out before a close sends the hidden workspaces to the window focused 
   assert.deepEqual(moving_entries(fake), []);
   assert.equal(fake.state.filter((tab) => tab.window_id === 2).length, 1, "only the shown workspace stays to close");
   assert_invariant(fake, 1);
+});
+
+test("move_out to a named window sends the hidden workspaces there, not to the window focused last, which may be closing too", async () => {
+  const windows = [1, 2, 3].map((id) => ({ id, incognito: false }));
+  const { fake, workspaces, id_of } = await started([{}, { window_id: 2, active: true }, { window_id: 3, active: true }], { windows });
+  await workspaces.create(3, "shown");
+  await settle_all(workspaces);
+  const hidden_tab = fake.state.find((tab) => tab.window_id === 3 && tab.hidden)!.id;
+  fake.recent = [2, 1];
+  await workspaces.move_out(3, 1);
+  assert.equal(fake.state.find((tab) => tab.id === hidden_tab)!.window_id, 1);
+  assert.equal(fake.value_of(hidden_tab), id_of("1"), "it keeps its workspace");
+  assert.equal(fake.state.filter((tab) => tab.window_id === 2).length, 1, "the window focused last got nothing");
 });
 
 test("move_out into a dormant window wakes it once, and the module's close move after it finds nothing left", async () => {

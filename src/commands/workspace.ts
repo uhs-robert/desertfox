@@ -155,3 +155,13 @@ define("workspace.close", {
   repeatable: false,
   run: async (ctx, args) => void (await browser_workspaces.close(ctx.window_id, normalize_session_name(args.name ?? ""))),
 });
+
+define("workspace.close_others", {
+  label: "Close other workspaces",
+  intent:
+    "Close every other workspace in this window. Their tabs close as one batch, so one u reopens them all. With no name it keeps the shown one. A kept workspace that the window hides shows first. Pinned tabs and the workspaces of other windows stay. It refuses when the window has no other workspace.",
+  params: [{ name: "name", type: "string", rest: true, main: true, optional: true, values: { from: "here_workspaces" }, description: "Keep the workspace of this name." }],
+  bridge: false,
+  runs_in: "background",
+  run: async (ctx, args) => void (await browser_workspaces.close_others(ctx.window_id, normalize_session_name(args.name ?? ""))),
+});
