@@ -42,12 +42,12 @@ test("the locked-page set: background commands that need no page, minus the deny
     "find.page", "find.page_next", "find.page_prev", "find.page_text", "find.strip", "help.issue", "help.key", "help.open", "hint.browser", "history.open", "macro.play", "macro.record", "macro.stop", "mark.clear", "mark.delete", "mark.list",
     "native.install", "native.update", "open.anything", "open.clipboard", "open.search", "open.tabs_list", "open.url",
     "page.back", "page.forward", "page.home", "page.print", "page.reader", "page.reload", "page.save_pdf", "page.screenshot",
-    "pane.close_both", "pane.equalize", "pane.focus", "pane.focus_side", "pane.move", "pane.resize", "pane.split", "pane.unsplit", "permissions.grant",
+    "pane.close_both", "pane.close_other", "pane.equalize", "pane.focus", "pane.focus_side", "pane.move", "pane.resize", "pane.split", "pane.unsplit", "permissions.grant",
     "quickmark.add", "quickmark.delete", "quickmark.list", "quickmark.open", "register.list",
     "session.delete", "session.open", "session.rename", "session.save", "settings.set", "settings.toggle", "settings.unset", "sidebar_panel.close", "sidebar_panel.toggle",
     "tab.act", "tab.alternate", "tab.alternate_any_window", "tab.attach", "tab.close", "tab.detach", "tab.duplicate", "tab.goto", "tab.goto_audible", "tab.load", "tab.move", "tab.mute", "tab.next", "tab.pin", "tab.prev", "tab.redo_close", "tab.reopen_in_container", "tab.split_other", "tab.split_swap", "tab.switch", "tab.undo_close", "tab.unload", "tab.visual",
-    "tabgroup.add", "tabgroup.close", "tabgroup.collapse", "tabgroup.color", "tabgroup.expand", "tabgroup.name", "tabgroup.next", "tabgroup.prev", "tabgroup.remove", "tabgroup.toggle", "tabgroup.workspace",
-    "url.increment", "url.parent", "url.root", "window.close", "window.new", "window.undo_close", "workspace.close", "workspace.last", "workspace.move", "workspace.new", "workspace.number", "workspace.open", "workspace.rename", "workspace.shift", "workspace.slot", "workspace.switch", "zoom.by", "zoom.set",
+    "tabgroup.add", "tabgroup.close", "tabgroup.close_others", "tabgroup.collapse", "tabgroup.color", "tabgroup.expand", "tabgroup.name", "tabgroup.next", "tabgroup.prev", "tabgroup.remove", "tabgroup.toggle", "tabgroup.workspace",
+    "url.increment", "url.parent", "url.root", "window.close", "window.close_others", "window.new", "window.undo_close", "workspace.close", "workspace.close_others", "workspace.last", "workspace.move", "workspace.new", "workspace.number", "workspace.open", "workspace.rename", "workspace.shift", "workspace.slot", "workspace.switch", "zoom.by", "zoom.set",
   ]);
   for (const id of ["media.act", "frame.exit", "mode.insert", "hint.run", "scroll.lines", "page.stop", "sidebar.down", "sidebar.leave", "popup.move", "popup.close", "devtools.move", "devtools.hints"]) assert.equal(allowed.has(id), false, id);
   assert.equal(runs_on_locked_pages({ id: "x.y", runs_in: "background", needs: ["content"] }), false);

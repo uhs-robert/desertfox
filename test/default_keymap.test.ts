@@ -56,6 +56,11 @@ test("normal mode: the window group is on W and the workspace group on w, with n
   assert.equal(leaf_at("normal", ["W", "w"]).steps[0]!.invocation.id, "window.new");
 });
 
+test("normal mode: WW opens a window at a typed URL, and Wo, wo, tgo and eo keep only this window, workspace, tab group or pane", () => {
+  assert.deepEqual(leaf_at("normal", ["W", "W"]).steps[0]!.invocation, { id: "window.new", prompt: { param: "url" } });
+  for (const [keys, id] of [[["W", "o"], "window.close_others"], [["w", "o"], "workspace.close_others"], [["t", "g", "o"], "tabgroup.close_others"], [["e", "o"], "pane.close_other"]] as const) assert.equal(leaf_at("normal", [...keys]).steps[0]!.invocation.id, id, keys.join(""));
+});
+
 test("normal mode: ww is the workspace picker, w1 to w9 are slots, and wn, wr and wx are the other workspace keys", () => {
   assert.equal(leaf_at("normal", ["w", "w"]).steps[0]!.invocation.id, "workspace.open");
   for (let slot = 1; slot <= 9; slot += 1) assert.deepEqual(leaf_at("normal", ["w", String(slot)]).steps[0]!.invocation, { id: "workspace.slot", args: { slot } });

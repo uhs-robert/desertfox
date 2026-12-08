@@ -204,3 +204,42 @@ test("pane.close_both refuses with no module, and outside a split view, and clos
   assert.deepEqual(await close_both([...SPLIT_PAIR, HIDDEN_TAB], { has_module: false }), { removed: [], called_module: false, refusal: "Needs the browser module" });
   assert.deepEqual(await close_both([{ id: 1, active: true }, HIDDEN_TAB]), { removed: [], called_module: false, refusal: "This tab is not in a split view" });
 });
+
+// Runs pane.close_other from tab 1 of window 1 in that strip, with no module: the tabs removed, the tabs left and the refusal, if any.
+async function close_other(strip: { id: number; active?: boolean; hidden?: boolean; splitViewId?: number }[]): Promise<{ removed: number[][]; left: number[]; refusal?: string }> {
+  const globals = globalThis as { browser?: unknown };
+  const saved = { browser: globals.browser, show_another: browser_workspaces.show_another };
+  const removed: number[][] = [];
+  const tabs = strip.map((tab, index) => ({ windowId: 1, index, active: false, hidden: false, pinned: false, splitViewId: -1, url: `https://a.test/${tab.id}`, incognito: false, ...tab }));
+  globals.browser = {
+    storage: { session: { get: async () => ({}), set: async () => {} } },
+    tabs: {
+      get: async (id: number) => tabs.find((tab) => tab.id === id) ?? Promise.reject(new Error("Invalid tab ID")),
+      query: async ({ windowId }: { windowId: number }) => tabs.filter((tab) => tab.windowId === windowId),
+      remove: async (ids: number[]) => {
+        removed.push(ids);
+        for (const id of ids) tabs.splice(tabs.findIndex((tab) => tab.id === id), 1);
+      },
+    },
+  };
+  browser_workspaces.show_another = async () => false;
+  try {
+    await registry.get("pane.close_other")!.run!(ctx, {});
+    return { removed, left: tabs.map((tab) => tab.id) };
+  } catch (error) {
+    assert.ok(error instanceof RuntimeRefusal, String(error));
+    return { removed, left: tabs.map((tab) => tab.id), refusal: error.message };
+  } finally {
+    globals.browser = saved.browser;
+    browser_workspaces.show_another = saved.show_another;
+  }
+}
+
+test("pane.close_other closes only the partner, with no module, and the tab that ran it stays", async () => {
+  assert.deepEqual(await close_other([...SPLIT_PAIR, HIDDEN_TAB]), { removed: [[2]], left: [1, 3] });
+  assert.deepEqual(await close_other(SPLIT_PAIR), { removed: [[2]], left: [1] }, "the window keeps the tab, so no module close");
+});
+
+test("pane.close_other refuses outside a split view and closes nothing", async () => {
+  assert.deepEqual(await close_other([{ id: 1, active: true }, { id: 2 }]), { removed: [], left: [1, 2], refusal: "This tab is not in a split view" });
+});

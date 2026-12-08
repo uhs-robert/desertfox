@@ -15,7 +15,7 @@ import { record_close_batch } from "./close_batches.ts";
 import type { RecordBatch } from "./close_batches.ts";
 import { browser_discard_deps, unload_left_tab } from "./tab_discard.ts";
 import { read_recent_window_ids } from "./window_focus.ts";
-import { ACTIVE_WORKSPACE_WINDOW_VALUE, append_numbered, find_by_name, is_unload_candidate, is_unload_due, LEFT_WORKSPACES_WINDOW_VALUE, leaving_groups, number_as_name, pair_refusal, plan_close, plan_move, plan_reconcile, plan_send, plan_send_move, plan_switch, plan_unload, PREVIOUS_WORKSPACE_WINDOW_VALUE, previous_target, read_left_times, read_registry, registry_value, reorder_numbers, SMALLEST_SENT_GROUP, tabs_left_behind, UNLOAD_PASS_DONE, with_ids, with_numbers, WORKSPACE_TAB_VALUE, workspaces_in } from "./workspaces.ts";
+import { ACTIVE_WORKSPACE_WINDOW_VALUE, append_numbered, find_by_name, is_unload_candidate, is_unload_due, LEFT_WORKSPACES_WINDOW_VALUE, leaving_groups, number_as_name, pair_refusal, plan_close, plan_close_others, plan_move, plan_reconcile, plan_send, plan_send_move, plan_switch, plan_unload, PREVIOUS_WORKSPACE_WINDOW_VALUE, previous_target, read_left_times, read_registry, registry_value, reorder_numbers, SMALLEST_SENT_GROUP, tabs_left_behind, UNLOAD_PASS_DONE, with_ids, with_numbers, WORKSPACE_TAB_VALUE, workspaces_in } from "./workspaces.ts";
 import type { DueWorkspace, LeftTimes, MoveStep, ReconcileOptions, ReorderPlan, SendPlan, TabPlaces, WorkspaceEntry, WorkspaceRow, WorkspaceTab } from "./workspaces.ts";
 
 export type WorkspaceDeps = {
@@ -178,6 +178,16 @@ export function create_workspaces(deps: WorkspaceDeps) {
     const tabs = await deps.tabs_of(window_id);
     return Promise.all(tabs.map(async (tab) => ({ ...tab, workspace: await ignore_refusal(deps.read_tag(tab.id)), closing: deps.is_closing(tab.id) })));
   }
+
+  // One tab at a time: a tab that closed meanwhile makes Firefox refuse a whole batch, and nothing would close. One batch, so `u` reopens all.
+  const remove_as_batch = (tab_ids: readonly number[]) =>
+    deps.record_batch(tab_ids, async () => {
+      for (const id of tab_ids) await ignore_refusal(deps.remove([id]));
+    });
+
+  // An unloaded tab with no readable value may still get its workspace from session restore, so a workspace close never takes it.
+  const unreadable_ids = (tabs: readonly WorkspaceTab[]) => new Set(tabs.filter((tab) => !tab.pinned && tab.workspace === undefined && tab.discarded).map((tab) => tab.id));
+  const tab_count = (count: number) => `${count} ${count === 1 ? "tab" : "tabs"}`;
 
   // Read again just before the write: session restore can fill a tab's value after the first read, and that value wins.
   // Returns false when a value arrived, so the caller plans again with it.
@@ -1074,13 +1084,13 @@ export function create_workspaces(deps: WorkspaceDeps) {
       await Promise.all([...new Set(window_ids)].flatMap((window_id) => (window_id === undefined ? [] : [reconcile(window_id)])));
     },
 
-    // Before DesertFox closes a window: its hidden workspaces go to the window focused last, which hides them again in the same turn.
+    // Before DesertFox closes a window: its hidden workspaces go to `to`, or to the window focused last, which hides them again in the same turn.
     // The browser module's own move on close then finds nothing left to move. A dormant target starts workspaces first, as a wake does.
-    move_out: async (window_id: number): Promise<void> => {
+    move_out: async (window_id: number, to?: number): Promise<void> => {
       const window = await deps.window_of(window_id);
       // Checked before the turns too, so a window with no hidden workspace never waits behind the target's queue.
       if (!window || window.incognito || (await hidden_workspaces(window_id)).size === 0) return;
-      const target = await other_window(window_id);
+      const target = to ?? (await other_window(window_id));
       if (target === undefined) return;
       await in_windows([window_id, target], async () => {
         // A tab the user selected meanwhile may show another workspace. The reconcile makes the window follow it before the move picks.
@@ -1125,25 +1135,44 @@ export function create_workspaces(deps: WorkspaceDeps) {
         if (!plan) throw new RuntimeRefusal(`"${entry.name}" is the only workspace in this window`);
         if (plan.show_first !== undefined) await switch_now(window_id, plan.show_first);
         // The switch tagged the tabs opened since the last reconcile with the workspace it left, so the tabs to close are read again.
-        // An unloaded tab with no readable value may still get its workspace from session restore, so it is never closed.
-        const unreadable = new Set(tabs.filter((tab) => !tab.pinned && tab.workspace === undefined && tab.discarded).map((tab) => tab.id));
+        const unreadable = unreadable_ids(tabs);
+        const closes = (tab: WorkspaceTab) => !tab.pinned && tab.workspace === entry.id && !unreadable.has(tab.id);
         // A tab whose close is under way is left out, because a second remove of it would close the page without its answer.
-        const tabs_to_close = async () => (await tagged_tabs(window_id)).filter((tab) => !tab.closing && !tab.pinned && tab.workspace === entry.id && !unreadable.has(tab.id));
-        // One tab at a time: a tab that closed meanwhile makes Firefox refuse a whole batch, and nothing would close.
-        const closing = await tabs_to_close();
-        await deps.record_batch(
-          closing.map((tab) => tab.id),
-          async () => {
-            for (const tab of closing) await ignore_refusal(deps.remove([tab.id]));
-          },
-        );
+        await remove_as_batch((await tagged_tabs(window_id)).filter((tab) => !tab.closing && closes(tab)).map((tab) => tab.id));
         const after = await tagged_tabs(window_id);
-        const left = after.filter((tab) => !tab.pinned && tab.workspace === entry.id && !unreadable.has(tab.id));
-        if (left.length > 0) throw new RuntimeRefusal(`${left.length} ${left.length === 1 ? "tab" : "tabs"} of "${entry.name}" stayed open`);
+        const left = after.filter(closes);
+        if (left.length > 0) throw new RuntimeRefusal(`${tab_count(left.length)} of "${entry.name}" stayed open`);
         // Only the shown workspace's close tags the skipped tabs with it, so only then did they belong to it.
         const skipped = plan.show_first === undefined ? [] : after.filter((tab) => unreadable.has(tab.id));
         if (skipped.length > 0) throw new RuntimeRefusal(`${skipped.length} unloaded ${skipped.length === 1 ? "tab" : "tabs"} stayed in "${entry.name}"`);
         return entry.name;
+      });
+    },
+
+    // Closes the tabs of every other workspace of this window as one batch, so one `u` reopens them all, and not one batch per workspace.
+    // With no name it keeps the shown one. A kept workspace that the window hides shows first. Workspaces of other windows stay.
+    close_others: async (ctx_window_id: number | undefined, name: string): Promise<string> => {
+      const window_id = await ready_window(ctx_window_id);
+      return in_window(window_id, async () => {
+        const active = await active_of(window_id);
+        const entries = await read_entries();
+        const keep = name === "" ? entries.find((candidate) => candidate.id === active) : find_by_name(entries, name);
+        if (!keep) throw new RuntimeRefusal(`No workspace named "${name}"`);
+        const tabs = await tagged_tabs(window_id);
+        if (!workspaces_in(tabs).has(keep.id) && keep.id !== active) throw new RuntimeRefusal(`Workspace "${keep.name}" is not in this window`);
+        const plan = plan_close_others(keep.id, active, tabs);
+        if (!plan) throw new RuntimeRefusal(`"${keep.name}" is the only workspace in this window`);
+        if (plan.show_first !== undefined) await switch_now(window_id, plan.show_first);
+        const unreadable = unreadable_ids(tabs);
+        const closes = (tab: WorkspaceTab) => !tab.pinned && tab.workspace !== undefined && tab.workspace !== keep.id && !unreadable.has(tab.id);
+        await remove_as_batch((await tagged_tabs(window_id)).filter((tab) => !tab.closing && closes(tab)).map((tab) => tab.id));
+        const after = await tagged_tabs(window_id);
+        const left = after.filter(closes);
+        if (left.length > 0) throw new RuntimeRefusal(`${tab_count(left.length)} of other workspaces stayed open`);
+        // The switch tagged the skipped tabs with the workspace it left, so only then did they belong to a workspace that closed.
+        const skipped = plan.show_first === undefined ? [] : after.filter((tab) => unreadable.has(tab.id));
+        if (skipped.length > 0) throw new RuntimeRefusal(`${skipped.length} unloaded ${skipped.length === 1 ? "tab" : "tabs"} stayed open`);
+        return keep.name;
       });
     },
 
