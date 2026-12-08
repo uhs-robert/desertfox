@@ -62,6 +62,7 @@ export const SURFACE_ROUTES = {
   replay_stop: "silent",
   find_scan: "handle",
   image_action: "refuse",
+  context_menu_pick: "refuse",
   inspect_pick: "refuse",
   read_hint_selectors: "handle",
   read_strip_patterns: "handle",

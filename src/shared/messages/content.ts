@@ -376,9 +376,10 @@ export type FindScanAnswer = { ok: true; from: Int32Array; to: Int32Array } | { 
 // A screenshot takes no address. `rect` is the picked box in CSS px of the top document. It comes from a page script and is checked in the background. A `screenshot` goes to the clipboard and a `screenshot_file` to the downloads folder.
 export type ImageAction =
   | { type: "image_action"; action: "copy_image" | "download"; address: string }
-  | { type: "image_action"; action: "screenshot" | "screenshot_file"; rect: { x: number; y: number; width: number; height: number } }
-  // A hint pick of `context_menu`: the element's center in the sender frame's own viewport, in CSS px, read at pick time. It rides this message because a new content message type needs a row in the locked page route table.
-  | { type: "image_action"; action: "context_menu"; x: number; y: number };
+  | { type: "image_action"; action: "screenshot" | "screenshot_file"; rect: { x: number; y: number; width: number; height: number } };
+
+// From the `hints` bundle on a `context_menu` pick: the element's center in the sender frame's own viewport, in CSS px, read at pick time. The answer says whether a menu opened.
+export type ContextMenuPick = { type: "context_menu_pick"; x: number; y: number };
 
 // `fall_back` says the page may send its own `contextmenu` event, because no menu opened.
 export type ContextMenuAnswer = { ok: true } | { ok: false; message: string; fall_back: boolean };

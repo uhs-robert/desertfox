@@ -6,7 +6,7 @@ The `hints` bundle (`hints.js`). The background injects it into a frame on the f
 - `prompt_line.ts`: the `prompt` action (`;:`): opens the command line with the pick's address, quoted (`quote_for_line`).
 - `collect_copy.ts`: rapid `copy` and `copy_text`: `collect_pick` keeps the session's list of copied texts.
 - `inspect.ts`: the `inspect` action (`;o`): `hand_to_devtools` exposes the pick to the devtools page. `main.ts` wires its send to the `inspect_pick` message.
-- The `context_menu` action (`;c`): `main.ts` sends the center to the background (`image_action`), `../lib/actions.ts` sends the page's own events on a refusal.
+- The `context_menu` action (`;c`): `main.ts` sends the center to the background (`context_menu_pick`), `../lib/actions.ts` sends the page's own events on a refusal.
 - `view.ts`: the labels in a closed shadow root, the key line, and the Tab rotation of overlapping labels.
 - `wake_player.ts`: the main video of the frame and the repeat that keeps its controls shown while hint mode started from media mode labels them.
 - `focus_fields.ts`: the pick of `page.focus_field` (`]i`, `[i`) and `page.focus_link` (`]l`, `[l`).

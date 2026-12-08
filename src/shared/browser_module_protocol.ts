@@ -1560,6 +1560,7 @@ export const LOCKED_PAGE_ROUTES = {
   replay_stop: "background",
   find_scan: "background",
   image_action: "background",
+  context_menu_pick: "background",
   inspect_pick: "refused",
   read_hint_selectors: "background",
   read_strip_patterns: "background",
