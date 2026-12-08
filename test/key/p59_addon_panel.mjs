@@ -211,7 +211,7 @@ export async function run_cases(context) {
     await show_panel();
     await focus_panel();
     // What records or starts a mode, the content commands outside the set, the keys that ask for a value or open the line with text in it, and a key of the user that mixes both places.
-    const dead = [["q", "a"], ["."], ["m", "a"], ["'", "a"], ["p", "C"], ["I"], [";", "c"], [";", "x"], ["a", "a"], ["g", "F"], ["]", "]"], ["o"], ["O"], ["T"], ["t", "t"], ["t", "g", "a"], ["b", "f"], [",", ","], [",", '"'], [",", "m"], ["3", "q", "a"], [";", "u"], [";", ";"], ["A"], ["a", "q"], ["s", "h"], ["t", "M"]];
+    const dead = [["q", "a"], ["."], ["m", "a"], ["'", "a"], ["p", "C"], ["I"], [";", "C"], [";", "x"], ["a", "a"], ["g", "F"], ["]", "]"], ["o"], ["O"], ["T"], ["t", "t"], ["t", "g", "a"], ["b", "f"], [",", ","], [",", '"'], [",", "m"], ["3", "q", "a"], [";", "u"], [";", ";"], ["A"], ["a", "q"], ["s", "h"], ["t", "M"]];
     const tab_before = await tab_text();
     for (const keys of dead) {
       await press_keys(...keys);

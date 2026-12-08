@@ -413,7 +413,7 @@ export async function run_cases(context) {
   });
 
   // Firefox shows More tools only when the launcher's buttons overflow, so the case caps the group's height. It sits in a finally, as the style and the vertical strip outlive a failed body.
-  await walk_case("in the sidebar's More tools panel, opened by keyboard, j and k move between the tools, G and gg go to the last and the first, ;c labels them and Escape closes it", async () => {
+  await walk_case("in the sidebar's More tools panel, opened by keyboard, j and k move between the tools, G and gg go to the last and the first, ;C labels them and Escape closes it", async () => {
     await home("pw_more_tools");
     await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
     try {
@@ -444,8 +444,8 @@ export async function run_cases(context) {
       await poll_until("G to reach the last tool", async () => (await state()).at === count - 1);
       await press_keys("g", "g");
       await poll_until("gg to reach the first tool", async () => (await state()).at === 0);
-      await press_keys(";", "c");
-      await poll_until(";c to label the tool buttons", async () => (await panel_labels()) === count, { timeout_ms: 5000 });
+      await press_keys(";", "C");
+      await poll_until(";C to label the tool buttons", async () => (await panel_labels()) === count, { timeout_ms: 5000 });
       await press_keys("-k", "Escape");
       await poll_until("Escape to end the labels", async () => (await panel_labels()) === 0);
       await press_keys("-k", "Escape");
@@ -457,7 +457,7 @@ export async function run_cases(context) {
   });
 
   // A panel opened by a click leaves the focus in the page. The walk then takes the focus into the panel, so the g of gg never reaches the page, where it would wait for a t to make gt.
-  await walk_case("a panel opened by mouse takes the focus, so gg then t leaves the tab, shows one which-key panel and no page panel, and ;c still labels the tools", async () => {
+  await walk_case("a panel opened by mouse takes the focus, so gg then t leaves the tab, shows one which-key panel and no page panel, and ;C still labels the tools", async () => {
     await home("pw_mouse_prefix");
     // A served page, where the content script runs: a leaked g then shows the page's which-key panel. A data: page runs no content script.
     await open_page("page", "pw_mouse_prefix_two", { new_tab: true });
@@ -492,8 +492,8 @@ export async function run_cases(context) {
       await sleep(NO_EFFECT_MS);
       expect((await switch_count()) === 0 && (await selected_index()) === tab_before, "the t after gg switched the tab");
       expect((await page_panel()) === false, "the page showed a which-key panel after gg and t");
-      await press_keys(";", "c");
-      await poll_until(";c to label the tools", async () => (await panel_labels()) > 0, { timeout_ms: 5000 });
+      await press_keys(";", "C");
+      await poll_until(";C to label the tools", async () => (await panel_labels()) > 0, { timeout_ms: 5000 });
       await press_keys("-k", "Escape");
       await poll_until("Escape to end the labels", async () => (await panel_labels()) === 0);
       await press_keys("-k", "Escape");
