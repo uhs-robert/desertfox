@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { open_picked_menu } from "../../src/background/context_menu_pick.ts";
+import { CONTEXT_MENU_UNCONFIRMED } from "../../src/shared/browser_module_protocol.ts";
 import type { CallResult } from "../../src/background/browser_module_call.ts";
 
 const MODULE = { level: 12, off: [] };
@@ -27,7 +28,7 @@ test("a module that is off or too old gets no request and the page falls back", 
 
 test("a refusal lets the page fall back, and an unanswered request does not", async () => {
   assert.deepEqual(await pick(MODULE, { ok: false, error: "Firefox protects this page" }).run(), { ok: false, message: "Firefox protects this page", fall_back: true });
-  assert.deepEqual(await pick(MODULE, { ok: false, error: "The frame did not confirm" }).run(), { ok: false, message: "The frame did not confirm", fall_back: false });
+  assert.deepEqual(await pick(MODULE, { ok: false, error: CONTEXT_MENU_UNCONFIRMED }).run(), { ok: false, message: CONTEXT_MENU_UNCONFIRMED, fall_back: false });
   assert.deepEqual(await pick(MODULE, { ok: false, error: "Needs the browser module", unanswered: true }).run(), { ok: false, message: "Needs the browser module", fall_back: false });
 });
 

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
-import { BROWSER_MODULE_PROTOCOL_VERSION, has_hello_feature } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, CONTEXT_MENU_UNCONFIRMED, has_hello_feature } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { create_firefox, source_of } from "./fake_firefox.ts";
 
@@ -26,7 +26,7 @@ const REFUSED = {
   outside: "The point is outside the frame",
   protected: "Firefox protects this page",
   failed: "Firefox did not take the event",
-  silent: "The frame did not confirm",
+  silent: CONTEXT_MENU_UNCONFIRMED,
 };
 const refused = (error: string): Reply => ({ ok: false, error });
 
@@ -367,4 +367,9 @@ test("the process script loads once when the pref turns on, not again after off 
   core.add_process_script("not a function");
   assert.equal(firefox.process_scripts.length, 2);
   assert.ok(firefox.errors.some((line) => line.includes("process script that is not a function")));
+});
+
+test("the module's unconfirmed word is the one the extension refuses to fall back on", () => {
+  const text = source_of(FILE).match(/unconfirmed: "([^"]*)"/)?.[1];
+  assert.equal(text, CONTEXT_MENU_UNCONFIRMED);
 });
