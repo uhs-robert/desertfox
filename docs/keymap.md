@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 699 (normal 323, media 27, item 26, item_visual 18, tab_visual 32, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 26, caret 38, visual 47, visual_line 48, insert 5, ignore 1, browser 4, window 4)
+bound: 697 (normal 323, media 27, item 26, item_visual 18, tab_visual 31, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 25, caret 38, visual 47, visual_line 48, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -494,8 +494,7 @@ Every key of item mode that this table does not bind also works here: it switche
 | `gg` | `tab.visual --first` | Extend to the first tab |
 | `G` | `tab.visual --last` | Extend to the last tab |
 | `d` | `tab.act --duplicate ; mode normal` | Duplicate the tabs |
-| `x` | `tab.act --close` | Close the tabs, at most 10 |
-| `X` | `tab.act --close --force` | Close the tabs, any number |
+| `x` | `tab.act --close` | Close the selected tabs |
 | `ga` | `tab.visual --keep ; mode normal ; tab.act --group` (prompts) | Add the tabs to a group |
 | `gA` | `tab.act --group ; mode normal` | Put the tabs in a new group |
 | `gd` | `tab.act --ungroup ; mode normal` | Take the tabs out of their groups |
@@ -668,8 +667,7 @@ List mode is the command line with its keys on the list rows: Tab starts it on t
 | Key | Command | Label |
 | --- | --- | --- |
 | `d` | `tab.act --duplicate` | Duplicate the tabs |
-| `x` | `tab.act --close` | Close the tabs, at most 10 |
-| `X` | `tab.act --close --force` | Close the tabs, any number |
+| `x` | `tab.act --close` | Close the selected tabs |
 | `ga` | `tab.act --group` (prompts) | Add the tabs to a group |
 | `gA` | `tab.act --group` | Put the tabs in a new group |
 | `gd` | `tab.act --ungroup` | Take the tabs out of their groups |
@@ -692,7 +690,7 @@ List mode is the command line with its keys on the list rows: Tab starts it on t
 | `bA` | `tab.act --bookmark` (prompts) | Bookmark the tabs, pick the folder |
 | `bd` | `tab.act --unbookmark` | Remove the bookmarks of the tabs |
 | `M` | `tab.act --move` (prompts) | Move the marked tabs beside this one |
-| `c` | `tab.act --reopen --force` (prompts) | Reopen the tabs in a container |
+| `c` | `tab.act --reopen` (prompts) | Reopen the tabs in a container |
 
 Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_tab mode.
 

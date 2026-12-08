@@ -35,10 +35,11 @@ test("each motion and action key is bound, and an action ends the range except c
   for (const key of ["j", "k", "gg", "G"]) assert.deepEqual(ids_of(own.get(key)), ["tab.visual"], key);
   for (const key of ["d", "p", "m", "r", "R", "u", "U", "WD", "ba", "bd"]) assert.deepEqual(ids_of(own.get(key)), ["tab.act", "mode.set"], key);
   for (const key of ["gA", "gd", "yy", "ym", "yo", "yt"]) assert.deepEqual(ids_of(own.get(key)), ["tab.act", "mode.set"], key);
-  for (const key of ["x", "X"]) assert.deepEqual(ids_of(own.get(key)), ["tab.act"], key);
+  assert.deepEqual(ids_of(own.get("x")), ["tab.act"]);
+  assert.equal(own.get("X"), undefined);
   assert.equal(own.get("o"), undefined);
   const args_of = (key: string) => own.get(key)?.steps[0]?.invocation.args;
-  assert.deepEqual([args_of("d"), args_of("x"), args_of("X")], [{ action: "duplicate" }, { action: "close", force: false }, { action: "close", force: true }]);
+  assert.deepEqual([args_of("d"), args_of("x")], [{ action: "duplicate" }, { action: "close" }]);
   // Normal mode's D closes the active tab, so the range drops it, and the strip's own D takes the key.
   assert.equal(own.get("D"), undefined);
   assert.equal(leaves_of(resolved.tab_visual).get("D"), undefined);

@@ -569,7 +569,7 @@ for (const [route, keys] of [["selection", "w n"], ["a range", "w n"], ["selecti
     const { start, key, selection_key, acted, tabs } = line_setup({ open_line: () => line.passed });
     const asked = route === "selection" ? selection_key(keys) : Promise.all([start(), key(keys)]);
     // `a` is off the range table, so the module ends its range, and `d` then meets a selection and no range. `p` is typed twice, and `v` starts a range of its own.
-    const typed = [key("<Escape>"), selection_key("x"), selection_key("p"), selection_key("p"), start(), key("j"), key("X")];
+    const typed = [key("<Escape>"), selection_key("x"), selection_key("p"), selection_key("p"), start(), key("j"), key("r")];
     setTimeout(line.open, 20);
     assert.deepEqual(await asked, ["on", "off"]);
     assert.deepEqual((await Promise.all(typed)).flat(), Array(10).fill("off"));

@@ -225,13 +225,12 @@ test("the keys of the new modes compile and resolve to their commands", () => {
   assert.equal(leaf_id("cmdline", "<Tab>"), 'cmdline.next_completion {"into_list":true}');
   assert.equal(leaf_id("cmdline", "<S-Tab>"), 'cmdline.prev_completion {"into_list":true}');
   for (const key of ["<C-Space>", "<A-u>", "<A-x>", "<A-m>", "<A-p>", "<A-c>"]) assert.equal(DEFAULT_KEYMAP.cmdline?.[key], undefined, key);
-  assert.equal(leaf_id("list_tab", "x"), 'tab.act {"action":"close","force":false}');
-  assert.equal(leaf_id("list_tab", "X"), 'tab.act {"action":"close","force":true}');
+  assert.equal(leaf_id("list_tab", "x"), 'tab.act {"action":"close"}');
   assert.equal(leaf_id("list_tab", "m"), 'tab.act {"action":"mute"}');
   assert.equal(leaf_id("list_tab", "p"), 'tab.act {"action":"pin"}');
   assert.equal(leaf_id("list_tab", "u"), 'tab.act {"action":"unload"}', "u only unloads");
   assert.equal(leaf_id("list_tab", "U"), 'tab.act {"action":"load"}');
-  assert.equal(leaf_id("list_tab", "c"), 'tab.act {"action":"reopen","force":true}', "c in list mode reopens any number of tabs");
+  assert.equal(leaf_id("list_tab", "c"), 'tab.act {"action":"reopen"}', "c in list mode reopens any number of tabs");
   assert.equal(leaf_id("list_tab", "g", "a"), 'tab.act {"action":"group"}');
   assert.equal(leaf_id("list_tab", "w", "m"), 'tab.act {"action":"workspace"}');
   assert.equal(leaf_id("list", "g", "g"), 'list.move {"to":"first"}');
@@ -243,7 +242,7 @@ test("the keys of the new modes compile and resolve to their commands", () => {
     assert.ok(step, `${mode} ${keys.join("")} runs tab.act`);
     return step.invocation.args;
   };
-  for (const keys of [["d"], ["x"], ["X"], ["p"], ["m"], ["r"], ["R"], ["u"], ["U"], ["g", "a"], ["g", "A"], ["g", "d"], ["g", "w"], ["y", "y"], ["y", "m"], ["y", "o"], ["y", "t"], ["w", "n"], ["w", "m"], ["W", "a"], ["W", "D"], ["b", "a"], ["b", "A"], ["b", "d"]]) {
+  for (const keys of [["d"], ["x"], ["p"], ["m"], ["r"], ["R"], ["u"], ["U"], ["g", "a"], ["g", "A"], ["g", "d"], ["g", "w"], ["y", "y"], ["y", "m"], ["y", "o"], ["y", "t"], ["w", "n"], ["w", "m"], ["W", "a"], ["W", "D"], ["b", "a"], ["b", "A"], ["b", "d"]]) {
     assert.deepEqual(verb_args("list_tab", keys), verb_args("tab_visual", keys), keys.join(""));
   }
   assert.equal(leaf_id("list", "<Space>"), 'list.select {"action":"toggle"}');

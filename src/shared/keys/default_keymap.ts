@@ -639,8 +639,7 @@ const END_RANGE = { id: "mode.set", args: { mode: "normal" }, label: "End the ra
 type TabVerb = { action: string; label: string; args?: Record<string, unknown>; ask?: string; ends_range?: false };
 const TAB_VERBS: Record<string, TabVerb> = {
   d: { action: "duplicate", label: "Duplicate the tabs" },
-  x: { action: "close", label: "Close the tabs, at most 10", ends_range: false },
-  X: { action: "close", args: { force: true }, label: "Close the tabs, any number", ends_range: false },
+  x: { action: "close", label: "Close the selected tabs", ends_range: false },
   ga: { action: "group", label: "Add the tabs to a group", ask: "group" },
   gA: { action: "group", label: "Put the tabs in a new group" },
   gd: { action: "ungroup", label: "Take the tabs out of their groups" },
@@ -682,7 +681,7 @@ const TAB_VISUAL_KEYS: ModeBindings = {
   k: range_move("up", "Extend to the previous tab"),
   gg: range_move("first", "Extend to the first tab"),
   G: range_move("last", "Extend to the last tab"),
-  ...range_verbs(["d", "x", "X"]),
+  ...range_verbs(["d", "x"]),
   D: null,
   ...range_verbs(["ga", "gA", "gd", "gw", "yy", "ym", "yo", "yt", "p", "m", "r", "R", "u", "U"]),
   // Drops the whole `w` group of normal mode, whose other keys act on the window and not on the tabs.
@@ -799,8 +798,8 @@ const LIST_KEYS: ModeBindings = {
 
 // The letters for tab rows: the verbs of the tab range, and `c`, which reopens in a container. They act on the selected rows, or on the highlighted one when none is selected.
 const LIST_TAB_KEYS: ModeBindings = {
-  ...list_verbs(["d", "x", "X", "ga", "gA", "gd", "gw", "yy", "ym", "yo", "yt", "p", "m", "r", "R", "u", "U", "wn", "wm", "Wa", "WD", "ba", "bA", "bd", "M"]),
-  c: { id: "tab.act", args: { action: "reopen", force: true }, prompt: { param: "container" }, label: "Reopen the tabs in a container" },
+  ...list_verbs(["d", "x", "ga", "gA", "gd", "gw", "yy", "ym", "yo", "yt", "p", "m", "r", "R", "u", "U", "wn", "wm", "Wa", "WD", "ba", "bA", "bd", "M"]),
+  c: { id: "tab.act", args: { action: "reopen" }, prompt: { param: "container" }, label: "Reopen the tabs in a container" },
 };
 
 // The hints that pick a player or a control, and the command line. A normal key that is not about media stays out, so its letter reaches the site (`t` is YouTube's theater mode).
