@@ -151,9 +151,9 @@ export function create_close_batches(deps: CloseBatchDeps) {
     return true;
   };
 
-  const record_close = async <T>(batch_id: string, tab_ids: readonly number[], close: () => Promise<T>): Promise<T> => {
+  const record_close = async <T>(batch_id: string, tab_ids: readonly number[], close: () => Promise<T>, min_tabs: number): Promise<T> => {
     const tabs = await deps.tabs_of(tab_ids);
-    if (tabs.length < 2 || tabs.some((tab) => tab.incognito)) return close();
+    if (tabs.length < min_tabs || tabs.some((tab) => tab.incognito)) return close();
     const batch: StoredBatch = { id: batch_id, started_at: deps.now(), urls: tabs.map((tab) => tab.url) };
     await edit((batches) => [...batches, batch]);
     try {
@@ -170,10 +170,10 @@ export function create_close_batches(deps: CloseBatchDeps) {
   };
 
   // `record` without the redo clear, for the redo's own close.
-  const record_keeping_redo = async <T>(tab_ids: readonly number[], close: () => Promise<T>): Promise<T> => {
-    if (tab_ids.length < 2) return close();
+  const record_keeping_redo = async <T>(tab_ids: readonly number[], close: () => Promise<T>, min_tabs = 2): Promise<T> => {
+    if (tab_ids.length < min_tabs) return close();
     const batch_id = deps.new_id();
-    const recording = record_close(batch_id, tab_ids, close);
+    const recording = record_close(batch_id, tab_ids, close, min_tabs);
     running.add(recording);
     running_ids.add(batch_id);
     try {
@@ -207,9 +207,10 @@ export function create_close_batches(deps: CloseBatchDeps) {
   return {
     // Runs `close` as one batch when it takes more than one tab. A private window's closes are not recorded: `u` there reopens one tab, as before.
     // Every close clears the redo stack, as a change after an undo does in vim. Queued, not awaited: the clear needs only to come before a later `u` writes.
-    record: <T>(tab_ids: readonly number[], close: () => Promise<T>): Promise<T> => {
+    // `min_tabs: 1` is for a close of whole windows: plain `u` skips a window entry that no batch claims, so even one tab needs its batch.
+    record: <T>(tab_ids: readonly number[], close: () => Promise<T>, { min_tabs = 2 }: { min_tabs?: number } = {}): Promise<T> => {
       void clear_redo();
-      return record_keeping_redo(tab_ids, close);
+      return record_keeping_redo(tab_ids, close, min_tabs);
     },
     // For the closes that take no batch: a window close, the host's close verb, the sidebar's last tab close.
     clear_redo,
@@ -305,5 +306,5 @@ export function shared_close_batches(): CloseBatches {
 }
 
 // For the deps of a command module: the shared instance is made on the first close, not when the module loads.
-export const record_close_batch: RecordBatch = (tab_ids, close) => shared_close_batches().record(tab_ids, close);
+export const record_close_batch: RecordBatch = (tab_ids, close, options) => shared_close_batches().record(tab_ids, close, options);
 export const clear_close_redo = (): Promise<void> => shared_close_batches().clear_redo();

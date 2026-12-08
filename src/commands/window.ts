@@ -74,14 +74,17 @@ export function make_window_handlers(deps: WindowDeps) {
       const windows = await deps.windows();
       const current = windows.find((window) => window.id === current_id);
       if (!current) throw new RuntimeRefusal("no active window");
+      // A popup takes no moved workspace, so they would close with their windows.
+      if (current.type !== "normal") throw new RuntimeRefusal("Not a normal window");
       const closing_in = (all: readonly WindowLike[]) => all.filter((window) => window.id !== undefined && window.id !== current_id && window.type === "normal" && window.incognito === current.incognito);
       const first_read = closing_in(windows);
       if (first_read.length === 0) throw new RuntimeRefusal("No other window to close");
       // All moves land in this window, which stays: the window focused last can be one that is about to close. One at a time, as each
-      // move holds the turns of both windows.
-      for (const window of first_read) await deps.move_hidden_workspaces_out(window.id!, current_id).catch(warn_and_go("window.close_others workspace move"));
+      // move holds the turns of both windows. A window whose move failed stays open, so its hidden workspaces are not lost.
+      const kept_ids = new Set<number>();
+      for (const window of first_read) await deps.move_hidden_workspaces_out(window.id!, current_id).catch(() => kept_ids.add(window.id!));
       // Read again, so the batch holds the tabs the windows close with and not the ones the moves took away.
-      const closing = closing_in(await deps.windows()).filter((window) => first_read.some((first) => first.id === window.id));
+      const closing = closing_in(await deps.windows()).filter((window) => first_read.some((first) => first.id === window.id) && !kept_ids.has(window.id!));
       const closing_ids = new Set(closing.map((window) => window.id!));
       await deps.record_batch(
         closing.flatMap((window) => (window.tabs ?? []).flatMap((tab) => (tab.id === undefined ? [] : [tab.id]))),
@@ -91,7 +94,9 @@ export function make_window_handlers(deps: WindowDeps) {
           const stayed = (await deps.windows()).filter((window) => window.id !== undefined && closing_ids.has(window.id)).length;
           if (stayed > 0) throw new RuntimeRefusal(`${stayed} ${stayed === 1 ? "window" : "windows"} stayed open`);
         },
+        { min_tabs: 1 },
       );
+      if (kept_ids.size > 0) throw new RuntimeRefusal(`${kept_ids.size} ${kept_ids.size === 1 ? "window stayed" : "windows stayed"} open: their hidden workspaces could not move here`);
     },
     attach: async (ctx: CommandContext, args: { window: string }) => {
       if (ctx.window_id === undefined || ctx.tab_id === undefined) throw new RuntimeRefusal("no active tab");
@@ -179,7 +184,7 @@ define("window.close", {
 define("window.close_others", {
   label: "Close other windows",
   intent:
-    "Close every other window of the same privacy. Their tabs close with them, and one u reopens them all. The workspaces they hide move here first. From a private window it closes the other private windows, and those cannot be reopened.",
+    "Close every other window of the same privacy. Their tabs close with them, and one u reopens them all. The workspaces they hide move here first. From a private window it closes the other private windows, and those cannot be reopened. u brings back only the last closed windows Firefox keeps, 3 by default, and the browser.sessionstore.max_windows_undo setting raises the number.",
   bridge: false,
   runs_in: "background",
   run: (ctx) => handlers.close_others(ctx),

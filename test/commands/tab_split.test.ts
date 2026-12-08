@@ -206,7 +206,7 @@ test("pane.close_both refuses with no module, and outside a split view, and clos
 });
 
 // Runs pane.close_other from tab 1 of window 1 in that strip, with no module: the tabs removed, the tabs left and the refusal, if any.
-async function close_other(strip: { id: number; active?: boolean; hidden?: boolean; splitViewId?: number }[]): Promise<{ removed: number[][]; left: number[]; refusal?: string }> {
+async function close_other(strip: { id: number; active?: boolean; hidden?: boolean; pinned?: boolean; splitViewId?: number }[]): Promise<{ removed: number[][]; left: number[]; refusal?: string }> {
   const globals = globalThis as { browser?: unknown };
   const saved = { browser: globals.browser, show_another: browser_workspaces.show_another };
   const removed: number[][] = [];
@@ -238,6 +238,7 @@ async function close_other(strip: { id: number; active?: boolean; hidden?: boole
 test("pane.close_other closes only the partner, with no module, and the tab that ran it stays", async () => {
   assert.deepEqual(await close_other([...SPLIT_PAIR, HIDDEN_TAB]), { removed: [[2]], left: [1, 3] });
   assert.deepEqual(await close_other(SPLIT_PAIR), { removed: [[2]], left: [1] }, "the window keeps the tab, so no module close");
+  assert.deepEqual(await close_other([SPLIT_PAIR[0]!, { ...SPLIT_PAIR[1]!, pinned: true }]), { removed: [[2]], left: [1] }, "a pinned partner closes too");
 });
 
 test("pane.close_other refuses outside a split view and closes nothing", async () => {

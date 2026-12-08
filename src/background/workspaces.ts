@@ -187,12 +187,12 @@ export function plan_close(target: string, window_active: string, tabs: readonly
   return { close: tabs.filter((tab) => !tab.pinned && tab.workspace === target).map((tab) => tab.id), show_first: target === window_active ? last_used(others)?.workspace : undefined };
 }
 
-// Closing every workspace of the window but `keep`. The window shows `keep` first when it shows another one. Undefined when no other
-// workspace has a tab here, which the command refuses.
+// Closing every workspace of the window but `keep`. The window shows `keep` first when it shows another one, also when the shown one
+// holds only pinned tabs and nothing closes. Undefined when `keep` is shown and no other workspace has a tab here, which the command refuses.
 export function plan_close_others(keep: string, window_active: string, tabs: readonly WorkspaceTab[]): ClosePlan | undefined {
   const close = tabs.filter((tab) => !tab.closing && !tab.pinned && tab.workspace !== undefined && tab.workspace !== keep).map((tab) => tab.id);
-  if (close.length === 0) return undefined;
-  return { close, show_first: keep === window_active ? undefined : keep };
+  if (keep !== window_active) return { close, show_first: keep };
+  return close.length === 0 ? undefined : { close, show_first: undefined };
 }
 
 // One step of a move between windows, in strip order so the tabs keep their order. A group moves whole only when every tab of it

@@ -770,6 +770,7 @@ test("plan_close_others takes every other workspace's tabs but pinned and closin
   assert.deepEqual(plan_close_others("a", "a", tabs), { close: [2, 3], show_first: undefined });
   assert.deepEqual(plan_close_others("c", "a", tabs), { close: [1, 2], show_first: "c" });
   assert.equal(plan_close_others("a", "a", [tab(1, "a"), tab(2, "b", { closing: true })]), undefined);
+  assert.deepEqual(plan_close_others("b", "a", [tab(1, undefined, { pinned: true }), tab(2, "b")]), { close: [], show_first: "b" }, "a shown workspace of pinned tabs only still lets b show");
 });
 
 test("open takes the earlier row of two equal matches of the same length", async () => {
