@@ -15,7 +15,7 @@ The browser module: plain scripts that Firefox loads with browser privileges fro
 - `desertfox-find.js`: find through Firefox's Finder. It answers `find.search` and `find.again` and keeps each window's last search for n and N. Open it for the refusals.
 - `desertfox-zoom.js`: zoom on the PDF viewer. It answers `zoom.apply` with Firefox's own zoom messages to pdf.js on the selected tab. Open it for the refusals.
 - `desertfox-page-links.js`: the links of a page for `yL` and `yl`. It answers `page_links.read` with capped `[address, text]` pairs, reads parent-process about: pages itself and asks the content hints route for the rest (the PDF viewer and Reader View too). Open it for the caps and the refusals.
-- `desertfox-context-menu.js`: the context menu. It answers `context_menu.open` with Firefox's own menu at a point of a web page, through a process script that sends the event from the frame's own window. Open it for the refusals or the process script.
+- `desertfox-context-menu.js`: opens Firefox's own context menu at a point of a web page, with a process script that sends the event from the frame's window. Open it for the refusals.
 - `desertfox-page-box.js`: the size of a page with no page code, for `pC`. It answers `page_box.read` with four numbers, in the parent or through its own frame script. Open it for the pages it refuses.
 - `desertfox-visual.js`: generated from `sources/visual.js`, never edited. Caret and visual mode on a parent-process about: page. Runs `mode.caret` and `mode.visual` and owns the caret-browsing pref.
 - `sources/visual.js`: the source of `desertfox-visual.js`. It bundles `src/shared/text_motion.ts` and `src/shared/text_object.ts`, and `sources/visual_text.js` reads the page into the text those motions run on.
