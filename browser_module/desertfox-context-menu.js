@@ -42,6 +42,7 @@
       outside: "The point is outside the frame",
       protected: "Firefox protects this page",
       failed: "Firefox did not take the event",
+      unconfirmed: "The frame did not confirm",
     };
     const is_browser_window = (win) => !!win && !win.closed && win.document?.documentElement?.getAttribute("windowtype") === "navigator:browser" && !!win.gBrowser;
     const is_protected = (principal) => !principal || principal.isSystemPrincipal !== false || (!!principal.addonId && principal.addonId !== EXTENSION_ID);
@@ -124,12 +125,8 @@
       const frame = frame_of(tab_id, frame_id);
       if (!frame.ok) return frame;
       const word = await ask_processes(frame, x, y);
-      if (word === undefined) {
-        // A frame that moved to another process has no holder left to answer, which is a change and no silence.
-        const now = browsing_context_class()?.get(frame.context_id)?.currentWindowGlobal?.innerWindowId;
-        return refuse(now !== frame.inner ? ANSWERS.changed : "The frame gave no answer");
-      }
-      if (!Object.hasOwn(ANSWERS, word)) return refuse("The frame gave no answer");
+      // The event may already be on its way once the parent stops waiting, so every answer after that point is the one word that never invites a fallback.
+      if (word === undefined || !Object.hasOwn(ANSWERS, word)) return refuse(ANSWERS.unconfirmed);
       return word === "sent" ? { ok: true } : refuse(ANSWERS[word]);
     });
     core.set_hello_flag("context-menu", true);
