@@ -33,37 +33,53 @@ const MAX_BATCHES = 25;
 const END_SLACK_MS = 1000;
 // How long `u` waits for a batch close that is still running. A page that asks whether to leave can hold its close for good.
 const PENDING_WAIT_MS = 2000;
+// The span of a batch with no end that no close of this background runs: the background stopped during its close.
+const ORPHAN_SPAN_MS = 60_000;
+// A batch that closed its window comes back in steps: the window first, then the tabs Firefox filed inside it. Each step reads the list again.
+const MAX_RESTORE_ROUNDS = 4;
 
 const session_id_of = (entry: ClosedEntry): string | undefined => entry.tab?.sessionId ?? entry.window?.sessionId;
 const urls_of = (entry: ClosedEntry): string[] => (entry.tab ? [entry.tab.url ?? ""] : (entry.window?.tabs ?? []).map((tab) => tab.url ?? ""));
 const is_private = (entry: ClosedEntry): boolean => !!(entry.tab?.incognito ?? entry.window?.incognito);
 
-// Session id to the batch that claims it. Each batch takes the entries in its time span whose address it still misses, oldest first: its own
-// closes come before a close just after its end, which the slack lets in. A window entry is the last tab of a window that the batch closed with it.
-function claim_entries(entries: readonly ClosedEntry[], batches: readonly StoredBatch[]): Map<string, string> {
+// The addresses of `batch` without one copy of each address in `gone`.
+function without_urls(batch: StoredBatch, gone: readonly string[]): StoredBatch {
+  const urls = [...batch.urls];
+  for (const url of gone) {
+    const at = urls.indexOf(url);
+    if (at !== -1) urls.splice(at, 1);
+  }
+  return { ...batch, urls };
+}
+
+// Session id to the batch that claims it. Each batch takes the entries in a span whose address it still misses. Every batch takes from its own
+// span first, oldest batch first, and only then from the slack after its end, so a batch never takes the closes of the next one.
+// A window entry holds the last tabs of a window that the batch closed with it.
+function claim_entries(entries: readonly ClosedEntry[], batches: readonly StoredBatch[], end_of: (batch: StoredBatch) => number): Map<string, string> {
   const claimed = new Map<string, string>();
-  for (const batch of batches.toReversed()) {
-    const missing = new Map<string, number>();
-    for (const url of batch.urls) missing.set(url, (missing.get(url) ?? 0) + 1);
-    const ends = batch.ended_at === undefined ? Infinity : batch.ended_at + END_SLACK_MS;
-    const closed_during_batch = (entry: ClosedEntry) => entry.lastModified >= batch.started_at && entry.lastModified <= ends;
+  const missing_of = new Map(batches.map((batch) => [batch.id, [...batch.urls]]));
+  const claim_in = (batch: StoredBatch, from: number, to: number) => {
+    const missing = missing_of.get(batch.id)!;
     for (const entry of entries.toReversed()) {
       const session_id = session_id_of(entry);
-      if (session_id === undefined || claimed.has(session_id) || is_private(entry) || !closed_during_batch(entry)) continue;
-      const matched = urls_of(entry).filter((url) => (missing.get(url) ?? 0) > 0);
+      if (session_id === undefined || claimed.has(session_id) || is_private(entry) || entry.lastModified < from || entry.lastModified > to) continue;
+      const matched = urls_of(entry).filter((url) => missing.includes(url));
       if (matched.length === 0) continue;
-      for (const url of matched) missing.set(url, missing.get(url)! - 1);
+      for (const url of matched) missing.splice(missing.indexOf(url), 1);
       claimed.set(session_id, batch.id);
     }
-  }
+  };
+  for (const batch of batches) claim_in(batch, batch.started_at, end_of(batch));
+  for (const batch of batches) claim_in(batch, end_of(batch), end_of(batch) + END_SLACK_MS);
   return claimed;
 }
 
 export function create_close_batches(deps: CloseBatchDeps) {
   const write_in_turn = create_write_queue();
   const undo_in_turn = create_write_queue();
-  // The batch closes of this background that have not ended. Only `u` waits on them: what they close is in storage.
+  // The batch closes of this background that have not ended, from the first step of `record`. Only `u` waits on them: what they close is in storage.
   const running = new Set<Promise<unknown>>();
+  const running_ids = new Set<string>();
 
   const read = async (): Promise<StoredBatch[]> => {
     const stored = (await deps.storage.get(CLOSE_BATCHES_STORAGE_KEY))[CLOSE_BATCHES_STORAGE_KEY];
@@ -71,6 +87,14 @@ export function create_close_batches(deps: CloseBatchDeps) {
   };
   // A failed write loses the batch, and `u` then reopens its tabs one at a time.
   const edit = (change: (batches: StoredBatch[]) => StoredBatch[]) => write_in_turn(async () => deps.storage.set({ [CLOSE_BATCHES_STORAGE_KEY]: change(await read()).slice(-MAX_BATCHES) })).catch(warn_and_go("could not save the batch close"));
+  // Tabs reopened by `u` leave their batch, so a later close of the same address is no part of it.
+  const drop_reopened = (batch_id: string, urls: readonly string[]) => edit((batches) => batches.map((each) => (each.id === batch_id ? without_urls(each, urls) : each)));
+
+  const end_of = (batch: StoredBatch): number => batch.ended_at ?? (running_ids.has(batch.id) ? Infinity : batch.started_at + ORPHAN_SPAN_MS);
+  const read_claims = async () => {
+    const entries = await deps.recently_closed();
+    return { entries, claimed: claim_entries(entries, await read(), end_of) };
+  };
 
   const settle_running = async (): Promise<void> => {
     if (running.size === 0) return;
@@ -80,29 +104,41 @@ export function create_close_batches(deps: CloseBatchDeps) {
   };
 
   // The newest closed tab, as Firefox's own reopen takes it. A window entry is skipped: `window.undo_close` reopens those.
-  const restore_newest_tab = async (entries: readonly ClosedEntry[]): Promise<boolean> => {
-    const session_id = entries.find((entry) => entry.tab?.sessionId)?.tab?.sessionId;
-    if (session_id === undefined) return false;
-    await deps.restore(session_id);
+  const restore_newest_tab = async ({ entries, claimed }: { entries: readonly ClosedEntry[]; claimed: ReadonlyMap<string, string> }): Promise<boolean> => {
+    const newest_tab = entries.find((entry) => entry.tab?.sessionId);
+    if (!newest_tab) return false;
+    await deps.restore(newest_tab.tab!.sessionId!);
+    const batch_id = claimed.get(newest_tab.tab!.sessionId!);
+    if (batch_id !== undefined) await drop_reopened(batch_id, urls_of(newest_tab));
     return true;
+  };
+
+  const record_close = async <T>(batch_id: string, tab_ids: readonly number[], close: () => Promise<T>): Promise<T> => {
+    const tabs = await deps.tabs_of(tab_ids);
+    if (tabs.length < 2 || tabs.some((tab) => tab.incognito)) return close();
+    const batch: StoredBatch = { id: batch_id, started_at: deps.now(), urls: tabs.map((tab) => tab.url) };
+    await edit((batches) => [...batches, batch]);
+    try {
+      return await close();
+    } finally {
+      const ended_at = deps.now();
+      await edit((batches) => batches.map((each) => (each.id === batch.id ? { ...each, ended_at } : each)));
+    }
   };
 
   return {
     // Runs `close` as one batch when it takes more than one tab. A private window's closes are not recorded: `u` there reopens one tab, as before.
     record: async <T>(tab_ids: readonly number[], close: () => Promise<T>): Promise<T> => {
       if (tab_ids.length < 2) return close();
-      const tabs = await deps.tabs_of(tab_ids);
-      if (tabs.length < 2 || tabs.some((tab) => tab.incognito)) return close();
-      const batch: StoredBatch = { id: deps.new_id(), started_at: deps.now(), urls: tabs.map((tab) => tab.url) };
-      await edit((batches) => [...batches, batch]);
-      const closing = close();
-      running.add(closing);
+      const batch_id = deps.new_id();
+      const recording = record_close(batch_id, tab_ids, close);
+      running.add(recording);
+      running_ids.add(batch_id);
       try {
-        return await closing;
+        return await recording;
       } finally {
-        running.delete(closing);
-        const ended_at = deps.now();
-        await edit((batches) => batches.map((each) => (each.id === batch.id ? { ...each, ended_at } : each)));
+        running.delete(recording);
+        running_ids.delete(batch_id);
       }
     },
     // Reopens the newest close: every tab of a batch when the newest closed tab belongs to one, else that tab. False when nothing was closed.
@@ -110,15 +146,18 @@ export function create_close_batches(deps: CloseBatchDeps) {
     restore_last_close: async (): Promise<boolean> => {
       await settle_running();
       return undo_in_turn(async () => {
-        const entries = await deps.recently_closed();
-        const batches = await read();
-        const claimed = claim_entries(entries, batches);
-        const newest_close = entries.find((entry) => entry.tab?.sessionId !== undefined || claimed.has(session_id_of(entry) ?? ""));
-        const batch_id = newest_close && claimed.get(session_id_of(newest_close)!);
-        if (batch_id === undefined) return restore_newest_tab(entries);
-        const batch_session_ids = entries.flatMap((entry) => (claimed.get(session_id_of(entry) ?? "") === batch_id ? [session_id_of(entry)!] : []));
-        // A tab that is gone from the list since the read does not stop the rest.
-        for (const session_id of batch_session_ids) await ignore_refusal(deps.restore(session_id));
+        let claims = await read_claims();
+        const newest_close = claims.entries.find((entry) => entry.tab?.sessionId !== undefined || claims.claimed.has(session_id_of(entry) ?? ""));
+        const batch_id = newest_close && claims.claimed.get(session_id_of(newest_close)!);
+        if (batch_id === undefined) return restore_newest_tab(claims);
+        for (let round = 0; round < MAX_RESTORE_ROUNDS; round++) {
+          const batch_entries = claims.entries.filter((entry) => claims.claimed.get(session_id_of(entry) ?? "") === batch_id);
+          if (batch_entries.length === 0) break;
+          // A tab that is gone from the list since the read does not stop the rest.
+          for (const entry of batch_entries) await ignore_refusal(deps.restore(session_id_of(entry)!));
+          await drop_reopened(batch_id, batch_entries.flatMap(urls_of));
+          claims = await read_claims();
+        }
         await edit((stored) => stored.filter((each) => each.id !== batch_id));
         return true;
       });
@@ -128,7 +167,7 @@ export function create_close_batches(deps: CloseBatchDeps) {
       await settle_running();
       return undo_in_turn(async () => {
         let restored = 0;
-        while (restored < count && (await restore_newest_tab(await deps.recently_closed()))) restored++;
+        while (restored < count && (await restore_newest_tab(await read_claims()))) restored++;
         return restored;
       });
     },

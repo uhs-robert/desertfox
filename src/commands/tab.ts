@@ -248,9 +248,10 @@ export function make_tab_handlers(deps: TabDeps) {
       const neighbor_index = focus_index_after_close(visible.indexOf(current), visible.length, args.side === "focus_previous" ? "previous" : "next");
       return close_tabs([current.id], neighbor_index === undefined ? undefined : visible[neighbor_index]?.id);
     },
-    // A count reopens single tabs, so `3u` after a batch close reopens three of its tabs.
-    undo_close: async (args: { count: number }) => {
-      const restored = args.count === 0 ? await deps.restore_last_close() : (await deps.restore_tabs(args.count)) > 0;
+    // A count reopens single tabs, so `3u` after a batch close reopens three of its tabs. A private window records no batch, so `u` there reopens one tab.
+    undo_close: async (ctx: CommandContext, args: { count: number }) => {
+      const from_private = ctx.tab_id !== undefined && (await deps.tab_place(ctx.tab_id))?.incognito === true;
+      const restored = args.count === 0 && !from_private ? await deps.restore_last_close() : (await deps.restore_tabs(Math.max(args.count, 1))) > 0;
       if (!restored) throw new RuntimeRefusal("no closed tab to restore");
     },
     switch: async (ctx: CommandContext, args: { tab: string }) => {
@@ -446,7 +447,7 @@ define("tab.undo_close", {
   bridge: false,
   runs_in: "background",
   count: { param: "count" },
-  run: (_ctx, args) => handlers.undo_close(args),
+  run: (ctx, args) => handlers.undo_close(ctx, args),
 });
 
 define("tab.move", {

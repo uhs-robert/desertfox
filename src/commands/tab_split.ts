@@ -1,5 +1,6 @@
 import { define } from "../shared/registry/builtin.ts";
 import { browser_last_tab } from "../background/last_tab.ts";
+import { record_close_batch } from "../background/close_batches.ts";
 import { closes_every_shown_tab } from "../shared/tab_visible.ts";
 import { browser_tab_split_deps, focus_other_pane, pair_of, swap_panes } from "../background/tab_split.ts";
 import { browser_module_call, KIND_UNKNOWN, module_is_matched, NEEDS_MODULE, read_module_hello } from "../background/browser_module_call.ts";
@@ -69,7 +70,7 @@ define("pane.close_both", {
       // Only the module's close lets Firefox ask before the window closes (a private download, `browser.tabs.warnOnClose`).
       const takes_window = outcome === "closes_window" && closes_every_shown_tab(await shown_flags(current.window_id), fresh_ids);
       // Not the module's close for the rest: it answers while a page still asks whether to leave, and the rule needs to know when the close has ended.
-      return takes_window ? pane_call("pane.close_both") : browser.tabs.remove(fresh_ids);
+      return takes_window ? pane_call("pane.close_both") : record_close_batch(fresh_ids, () => browser.tabs.remove(fresh_ids));
     });
   },
 });

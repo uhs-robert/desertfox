@@ -92,7 +92,7 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
     send_to_workspace: async (send_ctx, ids, name, { follow, starts, whole_group, left_out }) => void log.push(`send ${ids.join(",")}${send_ctx.window_id === 5 ? "" : ` from window ${send_ctx.window_id}`} to ${starts ? "new " : ""}${name}${follow ? " and follow" : ""}${whole_group ? " as whole groups" : ""}${left_out ? `, left out ${left_out}` : ""}`),
     bookmark: async (_ctx, tabs, folder) => void log.push(`bookmark ${tabs.map((one) => one.id).join(",")}${folder === "" ? "" : ` in ${folder}`}`),
     record_batch: async (ids, close) => (batches.push([...ids]), close()),
-    before_close: create_last_tab({ tabs_of: async (window_id) => in_window(window_id), show_another: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace), close_ended: async () => undefined }).before_close,
+    ...create_last_tab({ tabs_of: async (window_id) => in_window(window_id), show_another: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace), close_ended: async () => undefined }),
   };
   return { run: make_tab_act_handler(deps), log, toasts, refused_urls, join_refused, deps, groups, batches };
 }
@@ -296,11 +296,12 @@ test("close of every unpinned shown tab ends the workspace beside a pinned tab, 
 });
 
 test("close drops a tab whose close is under way and closes the rest, and the tab closes again once that close ended", async () => {
-  const { run, log, deps } = make(strip(4), [2, 3]);
+  const { run, log, deps, batches } = make(strip(4), [2, 3]);
   const other = held_close();
   const waiting = deps.before_close(5, [2], other.run);
   await run(ctx, { action: "close" });
   assert.deepEqual(log, ["activate 4", "remove 3"]);
+  assert.deepEqual(batches, [[3]], "the batch holds only the tab this close took");
   other.reject(new Error("the remove failed"));
   await assert.rejects(waiting);
   await run(ctx, { action: "close" });
