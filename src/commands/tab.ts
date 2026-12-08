@@ -68,7 +68,7 @@ export type TabDeps = TabActionDeps & {
 
 type UnloadSide = "none" | "all_before" | "all_after" | "site";
 
-type CloseSide = "none" | "all_before" | "all_after" | "focus_previous" | "site";
+type CloseSide = "none" | "all_before" | "all_after" | "focus_previous" | "site" | "others";
 
 type Position = { tabs: TabInfo[]; current: TabInfo };
 
@@ -238,6 +238,10 @@ export function make_tab_handlers(deps: TabDeps) {
         const site = site_key(current.url ?? "").key;
         const outside = nearest_tab(visible, current.index, (tab) => site_key(tab.url ?? "").key !== site);
         return close_tabs(closing, outside?.id);
+      }
+      if (args.side === "others") {
+        // Pinned tabs and the split partner stay open, and so does every hidden tab (`visible` leaves them out). Tabs of other tab groups close.
+        return close_tabs(visible.filter((tab) => !tab.pinned && tab.id !== current.id && (current.split_id === -1 || tab.split_id !== current.split_id)).map((tab) => tab.id));
       }
       if (args.side === "all_before" || args.side === "all_after") {
         return close_tabs(side_tab_ids(visible, current.index, args.side === "all_before" ? "before" : "after"));
@@ -452,7 +456,7 @@ define("tab.undo_close", {
 
 define("tab.move", {
   label: "Move tab",
-  intent: "Move the tab to a place in the strip. Name a place number, where 1 is first and -1 last, or a tab, whose place it takes. --offset moves it along the strip, positive later and negative earlier. With both, the place wins. A move stops at the edge of the pinned tabs, so a pinned tab stays pinned-side and an unpinned tab stays after them. A count prefix repeats it.",
+  intent: "Move the tab to a place in the strip. Name a place number, where 1 is first and -1 last, or a tab, whose place it takes. --offset moves it along the strip, positive later and negative earlier. With both, the place wins. A move stops at the edge of the pinned tabs, so a pinned tab stays pinned-side and an unpinned tab stays after them. With others, it keeps this tab and its split partner and closes every other unpinned tab in the window, in any tab group. A count prefix repeats it.",
   params: [
     { name: "tab", type: "string", rest: true, main: true, optional: true, values: { from: "tabs" }, description: "Take this place number, or the place of this tab." },
     { name: "offset", type: "int", default: 0, description: "Move this many places, positive later and negative earlier." },
@@ -539,15 +543,16 @@ define("tab.close", {
     {
       name: "side",
       type: "enum",
-      values: ["none", "all_before", "all_after", "focus_previous", "site"],
+      values: ["none", "all_before", "all_after", "focus_previous", "site", "others"],
       default: "none",
-      short: { all_before: "B", all_after: "A", focus_previous: "P", site: "S" },
-      value_labels: { all_before: "for all before it", all_after: "for all after it", focus_previous: "and focus previous", site: "for its whole site" },
+      short: { all_before: "B", all_after: "A", focus_previous: "P", site: "S", others: "O" },
+      value_labels: { all_before: "for all before it", all_after: "for all after it", focus_previous: "and focus previous", site: "for its whole site", others: "for all others" },
       description: {
         all_before: "Close every unpinned tab before this one.",
         all_after: "Close every unpinned tab after this one.",
         focus_previous: "Focus the previous tab instead of the next.",
         site: "Close this tab and the unpinned tabs of its site.",
+        others: "Close every other unpinned tab, keeping its split partner.",
       },
     },
   ],

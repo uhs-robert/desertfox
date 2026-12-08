@@ -14,13 +14,13 @@ define("tab.close", {
   label: "Close tab",
   intent: "Close the current tab and focus the next one, or close the tabs around it.",
   params: [
-    { name: "side", type: "enum", values: ["none", "all_before", "all_after", "focus_previous", "site"],
-      default: "none", short: { all_before: "B", all_after: "A", focus_previous: "P", site: "S" },
-      value_labels: { focus_previous: "and focus previous", site: "for its whole site" } },
+    { name: "side", type: "enum", values: ["none", "all_before", "all_after", "focus_previous", "site", "others"],
+      default: "none", short: { all_before: "B", all_after: "A", focus_previous: "P", site: "S", others: "O" },
+      value_labels: { focus_previous: "and focus previous", site: "for its whole site", others: "for all others" } },
   ],
   runs_in: "background",
   count: "repeat",
-  run: async (ctx, { side }) => { /* side: "none" | "all_before" | "all_after" | "focus_previous" | "site" */ },
+  run: async (ctx, { side }) => { /* side: "none" | "all_before" | "all_after" | "focus_previous" | "site" | "others" */ },
 });
 
 define("open.search", {
