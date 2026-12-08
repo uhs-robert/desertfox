@@ -26,8 +26,10 @@
   function start(core) {
     const MESSAGE_PREFIX = "desertfox-browser-module:context-menu-";
     const REPLY_MS = 1000;
+    // The process stops 100 ms before the parent gives up, so an answer still in flight cannot follow a menu that opens after the refusal.
+    const DEADLINE_MARGIN_MS = 100;
     // DesertFox's own pages (the new tab, help) take the menu too. Every other add-on's page stays refused.
-    const OWN_ADDON_ID = "desertfox@uhs-robert";
+    const EXTENSION_ID = "desertfox@uhs-robert";
     const { setTimeout, clearTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
     const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
 
@@ -42,7 +44,7 @@
       failed: "Firefox did not take the event",
     };
     const is_browser_window = (win) => !!win && !win.closed && win.document?.documentElement?.getAttribute("windowtype") === "navigator:browser" && !!win.gBrowser;
-    const is_protected = (principal) => !principal || principal.isSystemPrincipal !== false || (!!principal.addonId && principal.addonId !== OWN_ADDON_ID);
+    const is_protected = (principal) => !principal || principal.isSystemPrincipal !== false || (!!principal.addonId && principal.addonId !== EXTENSION_ID);
     const browsing_context_class = () => Components.utils.getGlobalForObject(Services).BrowsingContext;
 
     // The window that holds the tab, or nothing. Not `tab.ownerGlobal`: the window as the sandbox sees it through that path hides `gBrowser`.
@@ -92,7 +94,7 @@
         const timer = setTimeout(() => settle(undefined), REPLY_MS);
         awaiting.set(req, { settle, pid });
         try {
-          Services.ppmm.broadcastAsyncMessage(MESSAGE_PREFIX + "open", { req, context_id, inner, x, y, until: Date.now() + REPLY_MS });
+          Services.ppmm.broadcastAsyncMessage(MESSAGE_PREFIX + "open", { req, context_id, inner, x, y, until: Date.now() + REPLY_MS - DEADLINE_MARGIN_MS });
         } catch (_) {
           settle(undefined);
         }
@@ -137,7 +139,7 @@
   function context_menu_process_script() {
     const MESSAGE_PREFIX = "desertfox-browser-module:context-menu-";
     const ENABLED_PREF = "desertfox.browser_module.enabled";
-    const OWN_ADDON_ID = "desertfox@uhs-robert";
+    const EXTENSION_ID = "desertfox@uhs-robert";
     const manager = Services.cpmm;
     manager.addMessageListener(MESSAGE_PREFIX + "open", (message) => {
       let req;
@@ -157,7 +159,7 @@
         const answer = (word) => manager.sendAsyncMessage(MESSAGE_PREFIX + "done", { req, word });
         if (win.windowGlobalChild?.innerWindowId !== inner) return answer("changed");
         const principal = win.document?.nodePrincipal;
-        if (!principal || principal.isSystemPrincipal !== false || (principal.addonId && principal.addonId !== OWN_ADDON_ID)) return answer("protected");
+        if (!principal || principal.isSystemPrincipal !== false || (principal.addonId && principal.addonId !== EXTENSION_ID)) return answer("protected");
         // The frame's own layout viewport in CSS px, so the check holds at any page zoom.
         if (x < 0 || y < 0 || x >= win.innerWidth || y >= win.innerHeight) return answer("outside");
         if (typeof win.synthesizeMouseEvent !== "function") return answer("failed");
