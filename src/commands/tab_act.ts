@@ -58,6 +58,7 @@ export type TabActDeps = Pick<TabActionDeps, "set_muted" | "set_pinned" | "move"
   bookmark: (ctx: CommandContext, tabs: ActTab[], folder: string) => Promise<void>;
   unbookmark: (ctx: CommandContext, tabs: ActTab[]) => Promise<void>;
   before_close: BeforeClose;
+  is_closing: (tab_id: number) => boolean;
   record_batch: RecordBatch;
   send_to_workspace: (ctx: CommandContext, tab_ids: number[], name: string, options: { follow: boolean; starts: boolean; whole_group?: true; left_out?: string }) => Promise<void>;
 };
@@ -347,8 +348,9 @@ export function make_tab_act_handler(deps: TabActDeps) {
     if (targets.length < found.length) throw new RuntimeRefusal("The tab of this line was left out");
   }
 
-  // A close of several tabs is one batch for `u`, across every window it reaches.
-  const as_one_close = (args: TabActArgs, tabs: ActTab[], run: () => Promise<void>): Promise<void> => (args.action === "close" ? deps.record_batch(tabs.map((tab) => tab.id), run) : run());
+  // A close of several tabs is one batch for `u`, across every window it reaches. A tab whose close is under way belongs to that close, and `before_close` leaves it out.
+  const as_one_close = (args: TabActArgs, tabs: ActTab[], run: () => Promise<void>): Promise<void> =>
+    args.action === "close" ? deps.record_batch(tabs.map((tab) => tab.id).filter((id) => !deps.is_closing(id)), run) : run();
 
   // One tab is a range of one: the keys and the typed command act on the tab itself.
   return async (ctx: CommandContext, args: TabActArgs): Promise<void> => {
@@ -411,6 +413,7 @@ const browser_tab_act_deps: TabActDeps = {
   bookmark: (ctx, tabs, folder) => add_many_bookmarks(ctx, tabs, folder),
   unbookmark: (ctx, tabs) => remove_many_bookmarks(ctx, tabs),
   before_close: browser_last_tab.before_close,
+  is_closing: browser_last_tab.is_closing,
   record_batch: record_close_batch,
   send_to_workspace: send_tabs_to_workspace,
 };

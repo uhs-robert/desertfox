@@ -632,7 +632,7 @@ const ITEM_VISUAL_KEYS: ModeBindings = {
   "<A-?>": { id: "help.whichkey", label: "Show the keys" },
 };
 
-// The keys of the tab range of the focused vertical tab strip, which `v` starts there with the browser module on. No page has this mode: the module runs the keys. Motions move the far end of the range through the strip. An action key runs on the whole range, and the strip ends the range at the reply. `x` and `X` leave out the end step. `D` is dropped, so normal mode's close of the active tab never runs on a range: the strip's own `D` row takes it. A key this table does not bind ends the range and goes on as a sidebar key.
+// The keys of the tab range of the focused vertical tab strip, which `v` starts there with the browser module on. No page has this mode: the module runs the keys. Motions move the far end of the range through the strip. An action key runs on the whole range, and the strip ends the range at the reply. `x` leaves out the end step. `D` is dropped, so normal mode's close of the active tab never runs on a range: the strip's own `D` row takes it. A key this table does not bind ends the range and goes on as a sidebar key.
 const range_move = (action: "down" | "up" | "first" | "last", label: string) => ({ id: "tab.visual", args: { action }, label });
 const END_RANGE = { id: "mode.set", args: { mode: "normal" }, label: "End the range" };
 // The verbs of the tab range and of the command line's tab rows. Each key runs one `tab.act` action. A verb with `ask` opens the line for that param. One with `ends_range: false` closes tabs, which ends the range by itself.

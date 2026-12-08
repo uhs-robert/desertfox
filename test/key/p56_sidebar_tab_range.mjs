@@ -350,7 +350,14 @@ export async function run_cases(context) {
       return ids.length === 14 && ids.every((id) => Object.hasOwn(known, id));
     }, { timeout_ms: 8000 }));
     const before = await ids_in(W);
-    await range_of("Gkk", [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    const first = (count) => Array.from({ length: count }, (_, at) => at);
+    await range_of("", first(1));
+    await press_keys("G");
+    await expect_selected(first(14), "G to extend the range over every tab");
+    await press_keys("k");
+    await expect_selected(first(13), "k to take the last tab out");
+    await press_keys("k");
+    await expect_selected(first(12), "k to leave the first twelve tabs");
     await press_keys("x");
     await explain(poll_until("x to close the twelve tabs", async () => (await strip()).count === 2, { timeout_ms: 8000 }));
     expect(JSON.stringify(await ids_in(W)) === JSON.stringify(before.slice(12)), `x left other tabs: ${JSON.stringify(await ids_in(W))}`);

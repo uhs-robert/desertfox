@@ -352,10 +352,13 @@ test("tab.close with all_before or all_after keeps this tab and closes the unpin
 });
 
 test("tab.undo_close reopens the last close whole, and a count reopens that many single tabs", async () => {
-  const { handlers, log } = make_fake(make_tabs(2));
-  await handlers.undo_close({ count: 0 });
-  await handlers.undo_close({ count: 3 });
+  const { handlers, log, deps } = make_fake(make_tabs(2));
+  await handlers.undo_close(ctx_at(100), { count: 0 });
+  await handlers.undo_close(ctx_at(100), { count: 3 });
   assert.deepEqual(log, ["restore last close", "restore 3 tabs"]);
+  deps.tab_place = async () => ({ window_id: 1, incognito: true });
+  await handlers.undo_close(ctx_at(100), { count: 0 });
+  assert.deepEqual(log.at(-1), "restore 1 tabs", "a private window reopens one tab, as it records no batch");
 });
 
 test("side_tab_ids skips pinned tabs and the current tab", () => {
