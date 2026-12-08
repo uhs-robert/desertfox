@@ -13,6 +13,7 @@ export const MODULE_LEVELS: readonly string[] = [
   "The module opens about:cache from the Firefox page list.",
   "The which-key panel draws the terminal look, so the extension names that style in the state only for a module of this level.",
   "The which-key panel draws the modern look, so the extension names that style in the state only for a module of this level.",
+  "The module opens Firefox's own context menu at a point of a web page, and a page hint on a locked page takes the context menu action.",
 ];
 // The computed constants here are marked pure, so a bundle that imports the protocol but reads no level, such as locked_shim.js under its size guard, drops this file.
 export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
@@ -57,9 +58,12 @@ export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
 // `which_key_ui_style_terminal`: the which-key panel knows the `terminal` ui style. A module without it would read that name as unknown and draw Reticle, so the extension leaves `ui_style` out of the state for it when the style is `terminal`.
 // `which_key_ui_style_modern`: the which-key panel knows the `modern` ui style, with the same fallback as the terminal feature above.
 // `hint_reload`: a chrome hint session or a page session reads its targets again, on `chrome_hints.reload` or on its own after a rapid pick, and sends them with their `read` number on `chrome_hints.targets` and `chrome_hints.texts`. A draw then names its read (`read`, 0 when left out), a key names the read that shows (a DevTools session that reads again on `devtools_hints.reload` names read 0 too, since a module can have this feature without that kind), and `reload: 1` on a draw puts "r: reload" in the key line.
+// `context_menu`: the module answers `context_menu.open`, which opens Firefox's own context menu at a point of a web page, in the frame that holds the point.
+// `hint_context_menu`: a page session on a locked page takes the `context_menu` action. A pick opens Firefox's own context menu at the target's center, with an event the module sends itself.
 export const MODULE_FEATURES = {
-  "chrome-hints": { page_hints: 1, cmdline_hints: 1, hint_mode_keys: 1, hint_links: 1, hint_filters: 1, hint_states: 1, hint_texts: 1, hint_frames: 1, hint_inspect: 1, hint_media: 1, rapid_toggle: 1, hint_reload: 1, visual_hints: 1 },
+  "chrome-hints": { page_hints: 1, cmdline_hints: 1, hint_mode_keys: 1, hint_links: 1, hint_filters: 1, hint_states: 1, hint_texts: 1, hint_frames: 1, hint_inspect: 1, hint_media: 1, rapid_toggle: 1, hint_reload: 1, visual_hints: 1, hint_context_menu: 12 },
   commands: { mode_keys: 1, macro_replay: 1, macro_mode_keys: 1, macro_replay_stop: 1 },
+  "context-menu": { context_menu: 12 },
   devtools: { devtools_tools: 1, devtools_cmdline: 1, devtools_search: 1, devtools_hints: 1, devtools_visual: 1 },
   "firefox-pages": { firefox_pages: 1, firefox_page_cache: 9 },
   grab: { hint_grab: 1, hint_grab_move: 1 },

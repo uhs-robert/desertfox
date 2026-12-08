@@ -29,7 +29,9 @@ function about_page(firefox: Firefox, url: string, build: (root: Node) => void, 
   };
   const window = chrome_window(firefox, "navigator:browser", (root) => root.append(button("reload-button", 10), browser));
   Object.assign(window.win, { gBrowser: tabs });
-  const page_view = Object.assign(new Node("#pagewindow"), { browsingContext: { embedderElement: browser, fullZoom: zoom }, MouseEvent: PointerLike, PointerEvent: PointerLike });
+  // The right clicks the page's window was asked to send as a real mouse would, as [type, x, y, event options, widget options].
+  const synthesized: unknown[][] = [];
+  const page_view = Object.assign(new Node("#pagewindow"), { browsingContext: { embedderElement: browser, fullZoom: zoom }, MouseEvent: PointerLike, PointerEvent: PointerLike, synthesizeMouseEvent: (...args: unknown[]) => void synthesized.push(args) });
   const page_root = new Node("html");
   build(page_root);
   const page = chrome_document(page_root, page_view, url);
@@ -40,7 +42,7 @@ function about_page(firefox: Firefox, url: string, build: (root: Node) => void, 
   const body = new Node("body");
   window.focus(body);
   Object.assign(body, { ownerDocument: page.document });
-  return { ...window, browser, page_root, page_view, page: page.document, tabs, opened };
+  return { ...window, browser, page_root, page_view, page: page.document, tabs, opened, synthesized };
 }
 
 // The pointer events the page's window builds: the class name says which constructor made one.
@@ -1409,6 +1411,50 @@ test("a hover on links takes web links only, and a hover whose target is covered
   assert.equal(covered.dispatched.length, 0, "a covered target got a hover");
 });
 
+const RIGHT_CLICK_OPTIONS = [{ button: 2, buttons: 0, clickCount: 1, modifiers: 0 }, { isDOMEventSynthesized: false, isWidgetEventSynthesized: false }];
+
+test("a context menu pick sends one real right click from the page's window at the target's center, at once, and no pointer event of the page's own", async () => {
+  for (const [filter, target] of [["links", link("https://example.test/x", 20, 20)], ["buttons", el("button", 100, 40)], ["inputs", field(200, 20)]] as const) {
+    const run = start_on("about:preferences", (root) => root.append(target));
+    const { pick } = await labelled_session(run, 5, "context_menu", { filter });
+    assert.equal((await pick(target))?.ok, true, filter);
+    assert.deepEqual(plain(run.chrome.synthesized), [["contextmenu", target.box.left + target.box.width / 2, target.box.top + target.box.height / 2, ...RIGHT_CLICK_OPTIONS]], filter);
+    assert.deepEqual(target.dispatched, [], `${filter}: the page's own script saw an event`);
+    assert.equal(run.marked(), false, `${filter}: a menu waited for Enter`);
+    assert.equal(run.held(), undefined);
+  }
+});
+
+test("a context menu pick whose keys are not typed, whose target is covered or whose window cannot send the event sends nothing", async () => {
+  const typed = link("https://example.test/x", 20, 20);
+  const run = start_on("about:preferences", (root) => root.append(typed));
+  const first = await labelled_session(run, 5, "context_menu", { filter: "links" });
+  assert.equal((await first.pick(typed, false))?.error, "The keys typed do not name this hint");
+  const covered = link("https://example.test/y", 20, 20);
+  const second_run = start_on("about:preferences", (root) => root.append(covered));
+  const second = await labelled_session(second_run, 6, "context_menu", { filter: "links" });
+  covered.setAttribute("covered", "");
+  assert.equal((await second.pick(covered))?.ok, false);
+  const quiet = link("https://example.test/z", 20, 20);
+  const third_run = start_on("about:preferences", (root) => root.append(quiet));
+  const third = await labelled_session(third_run, 7, "context_menu", { filter: "links" });
+  Object.assign(third_run.chrome.page_view, { synthesizeMouseEvent: undefined });
+  assert.equal((await third.pick(quiet))?.ok, false);
+  assert.deepEqual([run.chrome.synthesized, second_run.chrome.synthesized], [[], []]);
+});
+
+test("a context menu runs only with the filters of its own list", async () => {
+  const run = start_on("about:preferences", (root) => root.append(link("https://example.test/x", 20, 20)));
+  const started = async (session: number, filter?: string) => {
+    assert.equal(run.hint_key(), true);
+    const reply = await run.collect(session, "context_menu", undefined, filter === undefined ? {} : { filter });
+    return reply?.error !== "This hint does not run on this page";
+  };
+  const refused = ["frames", "media", "scrollable", "headings", "swipeable", "draggable", "drop", "lists"];
+  for (const [index, filter] of refused.entries()) assert.equal(await started(5 + index, filter), false, filter);
+  for (const [index, filter] of [undefined, "links", "images", "buttons", "every", "prose", "inputs"].entries()) assert.equal(await started(20 + index, filter), true, String(filter));
+});
+
 test("a double click never runs at once: even on a plain button it marks the target, and only the user's own Enter sends the two clicks of a mouse", async () => {
   const plain_button = el("button", 100, 40);
   const run = start_on("about:preferences", (root) => root.append(plain_button));
@@ -1532,8 +1578,10 @@ test("each action of hx goes only with its own filters: any other pair, or no fi
 });
 
 test("the new actions are in the protocol's list and hint_states is a feature of the chrome-hints part", () => {
-  for (const action of ["hover", "double_click", "download"]) assert.ok(protocol.PAGE_HINT_ACTIONS.includes(action as never), action);
+  for (const action of ["hover", "double_click", "download", "context_menu"]) assert.ok(protocol.PAGE_HINT_ACTIONS.includes(action as never), action);
   assert.ok(protocol.has_hello_feature(hello_of(), "hint_states"));
+  assert.ok(protocol.has_hello_feature(hello_of(), "hint_context_menu"));
+  assert.equal(protocol.has_hello_feature(hello_of({ off: ["chrome-hints"] }), "hint_context_menu"), false);
   assert.equal(protocol.has_hello_feature(hello_of({ off: ["chrome-hints"] }), "hint_states"), false);
 });
 

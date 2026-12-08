@@ -90,7 +90,7 @@
   var PANE_DIRECTIONS = ["left", "right", "down"];
   var PANE_FOCUS_DIRECTIONS = ["left", "right", "up", "down"];
   var PANE_MOVE_DIRECTIONS = ["left", "right", "down"];
-  var PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual", "inspect", "grab", "media_mode", "grab_move", "item"];
+  var PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual", "inspect", "grab", "media_mode", "grab_move", "item", "context_menu"];
   var PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media", "draggable", "drop", "lists"];
   var FIREFOX_PAGE_WHERE = ["tab", "here"];
   var VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line", "item", "item_visual"];

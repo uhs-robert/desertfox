@@ -85,6 +85,8 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
   const pref_observers = new Set<() => void>();
   const ready_listeners = new Set<(name: string, extension: FakeExtension) => void>();
   const frame_scripts: string[] = [];
+  const process_scripts: string[] = [];
+  const process_broadcasts: { name: string; data: unknown }[] = [];
   const message_listeners = new Map<string, ((message: { target: unknown; data: unknown }) => void)[]>();
   const sent_to_frames: { browser: unknown; name: string; data: unknown }[] = [];
   const broadcasts: string[] = [];
@@ -121,6 +123,8 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
     broadcasts,
     frames,
     frame_scripts,
+    process_scripts,
+    process_broadcasts,
     sent_to_frames,
     sandboxes: 0,
     // The windows `windowTracker.getWindow` finds, by id. A feature that reads windows by id gets its own stand-ins here.
@@ -212,6 +216,21 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
       broadcastAsyncMessage(name: string, data?: unknown) {
         broadcasts.push(name);
         for (const frame of [...frames]) frame(name, data);
+      },
+    },
+    // The process message manager: a script loaded into every content process, and a broadcast to all of them. The listeners share the table of `mm`, so a test answers with `emit_message`.
+    ppmm: {
+      loadProcessScript(url: string) {
+        process_scripts.push(url);
+      },
+      addMessageListener(name: string, listener: (message: { target: unknown; data: unknown }) => void) {
+        message_listeners.set(name, [...(message_listeners.get(name) ?? []), listener]);
+      },
+      removeMessageListener(name: string, listener: (message: { target: unknown; data: unknown }) => void) {
+        message_listeners.set(name, (message_listeners.get(name) ?? []).filter((each) => each !== listener));
+      },
+      broadcastAsyncMessage(name: string, data?: unknown) {
+        process_broadcasts.push({ name, data });
       },
     },
     scriptSecurityManager: { getSystemPrincipal: () => ({}) },

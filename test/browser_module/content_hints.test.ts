@@ -1457,7 +1457,7 @@ test("on about:logins the frame script runs only follow and focus, whatever acti
   const allowed = (run: Run, kind: string) => new Set(every_pair.filter((pair) => ask_pair(run, kind, pair) !== "not_here").map(({ action }) => action));
   assert.deepEqual([...allowed(logins, "logins")].sort(), ["focus", "follow"]);
   const elsewhere = allowed(other, "home");
-  for (const action of ["tab", "background", "yank", "window", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "inspect", "grab", "media_mode"]) assert.ok(elsewhere.has(action as never), `${action} runs on no page, so its refusal here shows nothing`);
+  for (const action of ["tab", "background", "yank", "window", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "inspect", "grab", "media_mode", "context_menu"]) assert.ok(elsewhere.has(action as never), `${action} runs on no page, so its refusal here shows nothing`);
   for (const action of ["bogus", undefined]) {
     logins.child.ask("collect", { req: 2, inner: 10, kind: "logins", action });
     assert.equal(targets_of(logins).error, "not_here");
@@ -1746,6 +1746,36 @@ test("a hover on a restricted host sends the pointer events from the frame scrip
   assert.equal(run.marked(), false, "a hover waited for Enter");
   assert.deepEqual(run.child_picks().map(({ confirmed }) => confirmed), [false]);
   assert.equal(run.held(), undefined);
+});
+
+test("a context menu pick on a restricted host sends one real right click from the frame script's window at the center, at once, with no event of the page's own and no Enter", async () => {
+  const { parts, build } = listing();
+  const run = start_on({}, build);
+  const sent: unknown[][] = [];
+  Object.assign(run.chrome.content, { synthesizeMouseEvent: (...args: unknown[]) => void sent.push(args) });
+  const { pick } = await labelled(run, 5, "context_menu", { filter: "buttons" });
+  assert.equal((await pick(parts.rating))?.ok, true);
+  const { left, top, width, height } = parts.rating.box;
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [["contextmenu", left + width / 2, top + height / 2, { button: 2, buttons: 0, clickCount: 1, modifiers: 0 }, { isDOMEventSynthesized: false, isWidgetEventSynthesized: false }]]);
+  assert.deepEqual(parts.rating.dispatched, []);
+  assert.equal(parts.rating.clicks, 0);
+  assert.equal(run.marked(), false, "a menu waited for Enter");
+  assert.equal(run.held(), undefined);
+});
+
+test("a context menu pick on a restricted host whose target is covered or whose window cannot send the event says gone and sends nothing", async () => {
+  const { parts, build } = listing();
+  const run = start_on({}, build);
+  const sent: unknown[][] = [];
+  Object.assign(run.chrome.content, { synthesizeMouseEvent: (...args: unknown[]) => void sent.push(args) });
+  const { pick } = await labelled(run, 5, "context_menu", { filter: "buttons" });
+  parts.rating.setAttribute("covered", "");
+  assert.equal((await pick(parts.rating))?.ok, false);
+  const other = listing();
+  const quiet = start_on({}, other.build);
+  const second = await labelled(quiet, 6, "context_menu", { filter: "buttons" });
+  assert.equal((await second.pick(other.parts.rating))?.ok, false);
+  assert.deepEqual(sent, []);
 });
 
 test("a double click on a restricted host marks even a field that acts at once, and the frame script sends the two clicks only after the user's own Enter", async () => {

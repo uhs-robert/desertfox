@@ -480,6 +480,9 @@
     const DOUBLE_CLICK_FILTERS = ["buttons", "every", "prose", "inputs"];
     const DOWNLOAD_FILTERS = ["links", "images"];
     const ALWAYS_ENTER_ACTIONS = ["double_click", "download"];
+    // The action of `hint_context_menu`: a pick opens Firefox's own context menu at the target's center. It opens a menu and changes nothing, so it runs at once on any target, as a hover does.
+    const CONTEXT_MENU_ACTION = "context_menu";
+    const CONTEXT_MENU_FILTERS = [undefined, "links", "images", "buttons", "every", "prose", "inputs"];
     // The actions of `ht`: the module copies the target's text, markup or selector itself and fills no register. Every copy, links included, needs the user's own typed label (see `pick`).
     const TEXT_ACTIONS = ["copy_text", "copy_html", "copy_selector"];
     // `copy_image` is the picture copy of `ht`: an image already loaded on the page, drawn on a canvas and put on the clipboard as a PNG. It reads no address and fetches nothing.
@@ -1570,6 +1573,7 @@
       if (action === "hover") return HOVER_FILTERS.includes(filter);
       if (action === "double_click") return DOUBLE_CLICK_FILTERS.includes(filter);
       if (action === "download") return DOWNLOAD_FILTERS.includes(filter);
+      if (action === CONTEXT_MENU_ACTION) return CONTEXT_MENU_FILTERS.includes(filter);
       if (TEXT_ACTIONS.includes(action)) return filter === "every";
       if (action === IMAGE_ACTION) return filter === "images";
       if (filter === "frames") return action === "yank" || action === INSPECT_ACTION;
@@ -2387,6 +2391,7 @@
       if (page?.action === IMAGE_ACTION) return keyed ? copy_image_of(win, element) : { ok: false, error: "Type the hint key to pick this" };
       // A hover is a pointer move and changes nothing, so it runs at once on any target. On a parent-process about: page the events are trusted, because code with the system principal makes them, whatever principal the page's window has, so a page that acts on a hover alone would act here.
       if (page?.action === "hover") return pointer_events(element, HOVER_STEPS) ? { ok: true } : { ok: false, error: "The hint's target is covered" };
+      if (page?.action === CONTEXT_MENU_ACTION) return open_context_menu(element) ? { ok: true } : { ok: false, error: "The hint's target is covered" };
       // A double click and a download always wait for the user's Enter, whatever the target is. The rule sits here and not in the page rows: a row tests only the element it is given, and a double click on a plain box acts as a click on it.
       if (ALWAYS_ENTER_ACTIONS.includes(page?.action)) {
         const marked_address = page.action === "download" ? target_address(element, page.filter) : undefined;
@@ -2550,7 +2555,7 @@
       const reply = remote.pick(target.remote_id, false, target.remote_read);
       if (page.rapid !== true) remote.clear();
       const picked = await reply;
-      if (!picked.ok || page.action === "follow" || page.action === "focus" || page.action === "hover") return { ok: picked.ok, ...(picked.error !== undefined && { error: picked.error }) };
+      if (!picked.ok || page.action === "follow" || page.action === "focus" || page.action === "hover" || page.action === CONTEXT_MENU_ACTION) return { ok: picked.ok, ...(picked.error !== undefined && { error: picked.error }) };
       if (tabs_of(win)?.selectedBrowser !== page.browser) return { ok: false, error: "The page changed" };
       if (page.action === INSPECT_ACTION) return inspect_frame(win, page.browser, picked.ref);
       if (page.action === MEDIA_MODE_ACTION) return start_media_mode(win, page.browser, picked.ref);
@@ -2754,6 +2759,15 @@
       const view = element.ownerDocument.defaultView;
       if (!view || !shows_at_its_box(element.ownerDocument, element, box)) return false;
       send_pointer_events(element, view, { x: box.left + box.width / 2, y: box.top + box.height / 2 }, steps);
+      return true;
+    }
+
+    // Opens Firefox's own context menu at the element's center, as a right click does, with an event Firefox treats as a real one. The window sends it, never the page, so the menu is Firefox's and no page script can start it. The point is in the element's own window, which may be a frame of the page.
+    function open_context_menu(element) {
+      const box = box_of(element);
+      const view = element.ownerDocument.defaultView;
+      if (!view || typeof view.synthesizeMouseEvent !== "function" || !shows_at_its_box(element.ownerDocument, element, box)) return false;
+      view.synthesizeMouseEvent("contextmenu", box.left + box.width / 2, box.top + box.height / 2, { button: 2, buttons: 0, clickCount: 1, modifiers: 0 }, { isDOMEventSynthesized: false, isWidgetEventSynthesized: false });
       return true;
     }
 

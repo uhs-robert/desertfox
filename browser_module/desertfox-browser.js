@@ -14,6 +14,7 @@
 //                              context = { window, browser, tab, args, repeat, instant? }. `instant` (a macro replay) scrolls at once as a repeat does, but the step still counts as a first press.
 //   add_frame_script(fn)       In the sandbox: load `fn` as a frame script into every tab, once, when the module turns on. The script stays loaded for the session, so it checks the pref itself.
 //   add_frame_script_text(text)  The same for the text of a script, for a feature that tools/build_browser_module.ts generated: the bundled code is no one function. The text is the feature file's own, never from storage or a page.
+//   add_process_script(fn)     In the sandbox: load `fn` as a process script into every content process, once, when the module turns on. A frame of another site runs in a process of its own, where no frame script of the tab runs. The script stays loaded for the session, so it checks the pref itself.
 //   register_kind(kind, fn)    In the sandbox: answer the extension's requests of `kind`, a kind on the copy of EXTENSION_TO_MODULE_KINDS below.
 //                              fn(args) gets checked args and returns { ok, error?, value? } or a promise of it. `value` is text, copied into the reply. A throw or a rejection replies with a fixed error.
 //   send(kind, args, on_reply) In the sandbox: start a call to the extension, a kind on the copy of MODULE_TO_EXTENSION_KINDS. Returns { ok: true, id } or { ok: false, problem }.
@@ -219,7 +220,7 @@
     const MAX_DEVTOOLS_KEY_ROWS = 16;
     const DEVTOOLS_VISUAL_OPS = ["char.back", "char.forward", "line.down", "line.up", "word.forward", "word.back", "line.start", "line.end", "copy"];
     const MAX_DEVTOOLS_VISUAL_ROWS = 16;
-    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual", "inspect", "grab", "media_mode", "grab_move", "item"];
+    const PAGE_HINT_ACTIONS = ["follow", "tab", "background", "yank", "window", "focus", "hover", "double_click", "download", "copy_text", "copy_html", "copy_selector", "copy_image", "caret", "visual", "inspect", "grab", "media_mode", "grab_move", "item", "context_menu"];
     const PAGE_HINT_FILTERS = ["links", "images", "buttons", "every", "prose", "inputs", "scrollable", "headings", "swipeable", "frames", "media", "draggable", "drop", "lists"];
     const MODULE_FIREFOX_PAGES = ["settings", "settings-general", "settings-home", "settings-search", "settings-privacy", "settings-sync", "addons", "downloads", "config", "profiles", "support", "debugging", "processes", "memory", "policies", "crashes", "protections", "cache", "addons-shortcuts"];
     const FIREFOX_PAGE_WHERE = ["tab", "here"];
@@ -278,6 +279,7 @@
       "held_keys.take": { args: {}, reply: true, max_bytes: 256 },
       "page_links.read": { args: { tab_id: "int", scope: "text" }, reply: true, max_bytes: 65536 },
       "page_box.read": { args: { tab_id: "int", session: "optional_int", id: "optional_int" }, reply: true, max_bytes: 256 },
+      "context_menu.open": { args: { tab_id: "int", frame_id: "int", x: "number", y: "number" }, reply: true, max_bytes: 256 },
       "find.search": { args: { tab_id: "int", text: "text", backwards: "int" }, reply: true, max_bytes: 2048 },
       "find.again": { args: { tab_id: "int", reverse: "int" }, reply: true, max_bytes: 256 },
       "strip_find.search": { args: { tab_id: "int", text: "text", step: "int" }, reply: true, max_bytes: 2048 },
@@ -316,7 +318,7 @@
     };
     const MODULE_VERSION = "1.0.0";
     // The hello's `level`, MODULE_LEVEL in src/shared/browser_module_levels.ts. test/browser_module/core.test.ts keeps them equal.
-    const MODULE_LEVEL = 11;
+    const MODULE_LEVEL = 12;
     // The kill switch. The module takes keys only while it is true, so a broken extension or module can be turned off from about:config.
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     const REPORT_MESSAGE = "desertfox-browser-module:report";
@@ -335,6 +337,7 @@
     const windows = new Map();
     const commands = new Map();
     const frame_scripts = [];
+    const process_scripts = [];
     const adopted = new Set();
     const logged = new Set();
     // The newest report of each tab's frame script, by its <browser>. A WeakMap, so a closed tab's report goes with it.
@@ -545,7 +548,7 @@
 
     // The parts the hello's `off` can name. A part is off until it calls set_hello_flag with its name. A missing file, a start that returned early and a start that failed all read as off.
     // They are the keys of MODULE_FEATURES in src/shared/browser_module_levels.ts, which test/browser_module/core.test.ts keeps equal.
-    const MODULE_PARTS = ["chrome-hints", "commands", "devtools", "firefox-pages", "grab", "item", "media", "panes", "popup-walk", "sidebar", "statusbar", "visual", "whichkey"];
+    const MODULE_PARTS = ["chrome-hints", "commands", "context-menu", "devtools", "firefox-pages", "grab", "item", "media", "panes", "popup-walk", "sidebar", "statusbar", "visual", "whichkey"];
     const parts_on = new Set();
     // The features that run a window key, by op, and those that hear of one.
     const window_ops = new Map();
@@ -1266,6 +1269,7 @@
       if (active || shut) return;
       active = true;
       for (const fn of frame_scripts) Services.mm.loadFrameScript(frame_script_url(fn), true);
+      for (const fn of process_scripts) Services.ppmm.loadProcessScript(frame_script_url(fn), true);
       say_hello(desertfox());
     }
 
@@ -1682,6 +1686,11 @@
       add_frame_script(fn) {
         frame_scripts.push(fn);
         if (active) Services.mm.loadFrameScript(frame_script_url(fn), true);
+      },
+      add_process_script(fn) {
+        if (typeof fn !== "function") return log_once("a process script that is not a function was refused");
+        process_scripts.push(fn);
+        if (active) Services.ppmm.loadProcessScript(frame_script_url(fn), true);
       },
       add_frame_script_text(text) {
         if (typeof text !== "string") return log_once("a frame script text that is not text was refused");
