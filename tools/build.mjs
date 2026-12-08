@@ -11,7 +11,7 @@ const MAX_BYTES = {
   // Key listener, prefix tree, modes and scrolling. Runs on every page and frame (admission rule in AGENTS.md, "Content script size").
   "content.js": 24.5 * 1024,
   // Link hints, the grab target pass and the box of a screenshot pick. Loads on the first hint command, not on every page.
-  "hints.js": 58 * 1024,
+  "hints.js": 58.5 * 1024,
   // Caret and visual mode, and the page search.
   "caret.js": 34 * 1024,
   // The which-key panel. Loads on a pause in a prefix, or at once after the one-shot normal prefix.

@@ -5,6 +5,7 @@ The `caret` bundle (`caret.js`): caret mode, visual mode, line visual mode (`vis
 Behavior is in `docs/design/interfaces_caret_search_marks.md`, section "Caret files for caret and search".
 
 - `main.ts`: the bundle entry: the mode sinks and the `caret.*` and `visual.*` handlers, around `caret_session.ts`.
+- `context_menu.ts`: `m` in a visual mode: the last shown selected character, and the menu pick with its page fallback. Reads `lib/context_menu.ts`.
 - `caret_session.ts`: the one caret or visual session: enter, exit, and adopting a selection a find, drag or click moved.
 - The vim motions over a plain string live in `src/shared/text_motion.ts`, and the text objects `aw`, `iw`, `as` and `is` in `src/shared/text_object.ts`. The browser module bundles both.
 - `selection_state.ts`: the caret and anchor indexes, one motion step and the span a session selects. Pure.

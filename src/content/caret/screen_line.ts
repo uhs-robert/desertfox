@@ -53,7 +53,7 @@ export type Band = { top: number; bottom: number };
 // Only the character, or the span up to `last_index_`, counts: its paragraph can be taller than the screen. Each scrollable ancestor scrolls first, then the window, then the same again out through each frame.
 // The boxes are all in this script's window, so a view's edges shift by the frames around it.
 // `line_` is the command line drawn over the bottom of this script's window: the match stays above its top. A frame's own viewport is not covered by it.
-export function scroll_to_index(model: TextModel, index: number, options: { line_?: Band | undefined; last_index_?: number } = {}): void {
+export function scroll_to_index(model: TextModel, index: number, options: { line_?: Band | undefined; last_index_?: number; instant_?: true } = {}): void {
   const caret_node = model.point_at_(index).node;
   for (let view = caret_node.nodeType === Node.ELEMENT_NODE ? (caret_node as Element) : outer_view(caret_node); view; ) {
     const owner = view.ownerDocument;
@@ -69,7 +69,7 @@ export function scroll_to_index(model: TextModel, index: number, options: { line
     const edges = nested ? view.getBoundingClientRect() : { left: 0, right: window_of_view.innerWidth, top: 0, bottom: owner === document && options.line_ ? options.line_.top : window_of_view.innerHeight };
     const by_x = scroll_delta({ low: box.left, high: box.right }, { low: edges.left + shift.x, high: edges.right + shift.x }, box.height);
     const by_y = scroll_delta({ low: box.top, high: box.bottom }, { low: edges.top + shift.y, high: edges.bottom + shift.y }, box.height);
-    if (by_x || by_y) (nested ? view : window_of_view).scrollBy(by_x, by_y);
+    if (by_x || by_y) (nested ? view : window_of_view).scrollBy({ left: by_x, top: by_y, behavior: options.instant_ ? "instant" : "auto" });
     // The walk stops at this script's own document: past it, the box is in a different space than the outer views.
     view = nested ? outer_view(view) : owner === document ? null : outer_view(owner);
   }

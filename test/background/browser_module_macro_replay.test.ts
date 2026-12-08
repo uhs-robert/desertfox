@@ -364,7 +364,7 @@ test("Escape that lands before the step is sent sends no step", async () => {
 
 // ---- Steps of the module's own modes (`macro.mode_replay_step`).
 
-const MODE_HELLO: ModuleHello = hello_with("commands");
+const MODE_HELLO: ModuleHello = hello_with("commands", "visual");
 const MUTE: BoundInvocation = { id: "media.act", args: { action: "mute" } };
 // Every media action has an `a` key, so a step only the mode runs needs the user to unbind that key. `a%` goes too, for the percent step.
 const MEDIA_MODE_ONLY = compiled({ ...empty_config(), keymap: { normal: { am: null, "a%": null } } } as never);
@@ -425,10 +425,10 @@ test("the router keeps a mode step for a module without the commands part, a pag
 test("a caret move goes to the module as the row of each caret mode that binds it", async () => {
   const { run, calls, place } = module_world({ hello: MODE_HELLO });
   assert.deepEqual(await run({ id: "caret.move", args: { unit: "char", direction: "forward" }, count: 2 }, place()), { ok: true });
-  assert.deepEqual(await run({ id: "visual.act", args: { action: "swap" } }, place()), { ok: true });
+  assert.deepEqual(await run({ id: "visual.act", args: { action: "yank" } }, place()), { ok: true });
   assert.deepEqual(calls, [
     { tab_id: LOCKED_TAB, rows: "caret:l\nvisual:l\nvisual_line:l", count: 2 },
-    { tab_id: LOCKED_TAB, rows: "visual:o\nvisual_line:o", count: 0 },
+    { tab_id: LOCKED_TAB, rows: "visual:y\nvisual_line:y", count: 0 },
   ]);
 });
 
@@ -521,7 +521,7 @@ test("with caret_keys a caret key past row 32 records through mode_step and repl
   const many = Object.fromEntries(Array.from({ length: 70 }, (_, index) => [`<F${index + 1}>`, index === 39 ? { id: "caret.move", args: { unit: "word" } } : { id: "caret.move", args: { unit: "line" } }]));
   const keymap = compiled({ ...empty_config(), keymap: { caret: { ...unbound, ...many } } as never });
   const wide: ModuleHello = hello_with("commands", "visual");
-  for (const [hello, recorded, rows] of [[wide, 1, "caret:<F40>\nvisual:w\nvisual_line:w"], [MODE_HELLO, 0, "visual:w\nvisual_line:w"]] as const) {
+  for (const [hello, recorded, rows] of [[wide, 1, "caret:<F40>\nvisual:w\nvisual_line:w"], [hello_with("commands"), 0, "visual:w\nvisual_line:w"]] as const) {
     const values = new Map<string, unknown>();
     const session = {
       get: async (key: string) => (values.has(key) ? { [key]: structuredClone(values.get(key)) } : {}),
