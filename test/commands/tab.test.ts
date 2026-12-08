@@ -396,6 +396,13 @@ test("tab.redo_close passes its count and closes through the last shown tab rule
   assert.equal(registry.get("tab.redo_close")?.repeatable, false, "a replay could close tabs an older u reopened");
 });
 
+test("tab.redo_close moves the focus off the active tab it closes, as dd does", async () => {
+  const { handlers, log, deps } = make_fake(make_tabs(3, [{ active: false }, { active: true }, { active: false }]));
+  deps.redo_close = async (_count, close_in_window) => (await close_in_window(1, [101]), 1);
+  await handlers.redo_close(ctx_at(100), { count: 0 });
+  assert.deepEqual(log, ["activate 102", "remove 101"]);
+});
+
 test("side_tab_ids skips pinned tabs and the current tab", () => {
   const tabs = make_tabs(5, [{ pinned: true }]);
   assert.deepEqual(side_tab_ids(tabs, 2, "before"), [101]);

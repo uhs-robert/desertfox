@@ -211,6 +211,8 @@ export function create_close_batches(deps: CloseBatchDeps) {
       void clear_redo();
       return record_keeping_redo(tab_ids, close);
     },
+    // For the closes that take no batch: a window close, the host's close verb, the sidebar's last tab close.
+    clear_redo,
     // Reopens the newest close: every tab of a batch when the newest closed tab belongs to one, else that tab. False when nothing was closed.
     // A batch reopens newest first, so each tab takes back the place it had when it closed.
     // The wait runs inside the turn, so a `u` queued behind another still waits for a batch close that started meanwhile.
@@ -247,8 +249,12 @@ export function create_close_batches(deps: CloseBatchDeps) {
         await settle_running();
         let restored = 0;
         const reopened: ReopenedTab[] = [];
-        while (restored < count && (await restore_newest_tab(await read_claims(), reopened))) restored++;
-        await push_redo(epoch, reopened);
+        // A restore that fails partway still leaves the tabs before it open, and `<C-r>` must reach them.
+        try {
+          while (restored < count && (await restore_newest_tab(await read_claims(), reopened))) restored++;
+        } finally {
+          await push_redo(epoch, reopened);
+        }
         return restored;
       }),
     // Closes again the tabs the newest `u` reopened, or with a count that many of the newest reopened tabs. Answers how many it closed.
@@ -256,17 +262,25 @@ export function create_close_batches(deps: CloseBatchDeps) {
     // The close starts inside the turn but ends outside it: a page that asks whether to leave must not hold every later `u`, and a `u` behind
     // it waits for the batch as for any other.
     redo_close: async (count: number, close_in_window: (window_id: number, tab_ids: number[]) => Promise<unknown>): Promise<number> => {
-      const { closed, closing } = await undo_in_turn(async () => {
-        const { closing: tabs, used } = await pick_redo(await redo_write_in_turn(async () => (await read_redo()).records), count);
+      const { tabs, epoch, closing } = await undo_in_turn(async () => {
+        const { epoch, records } = await redo_write_in_turn(read_redo);
+        const { closing: tabs, used } = await pick_redo(records, count);
         const used_ids = new Set(used.map((tab) => tab.id));
         await edit_redo((redo) => ({ ...redo, records: redo.records.map((record) => record.filter((tab) => !used_ids.has(tab.id))).filter((record) => record.length > 0) }));
         const close_all = async () => {
           for (const window_id of new Set(tabs.map((tab) => tab.window_id))) await close_in_window(window_id, tabs.filter((tab) => tab.window_id === window_id).map((tab) => tab.id));
         };
-        return { closed: tabs.length, closing: tabs.length === 0 ? undefined : record_keeping_redo(tabs.map((tab) => tab.id), close_all) };
+        return { tabs, epoch, closing: tabs.length === 0 ? undefined : record_keeping_redo(tabs.map((tab) => tab.id), close_all) };
       });
-      await closing;
-      return closed;
+      try {
+        await closing;
+      } catch (error) {
+        // A refused close leaves tabs open. They go back on the stack as its newest record, unless a close cleared it meanwhile.
+        const still_open = new Set((await deps.tabs_of(tabs.map((tab) => tab.id))).map((tab) => tab.id));
+        await push_redo(epoch, tabs.filter((tab) => still_open.has(tab.id)).toReversed());
+        throw error;
+      }
+      return tabs.length;
     },
   };
 }
@@ -292,3 +306,4 @@ export function shared_close_batches(): CloseBatches {
 
 // For the deps of a command module: the shared instance is made on the first close, not when the module loads.
 export const record_close_batch: RecordBatch = (tab_ids, close) => shared_close_batches().record(tab_ids, close);
+export const clear_close_redo = (): Promise<void> => shared_close_batches().clear_redo();

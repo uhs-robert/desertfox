@@ -4,6 +4,7 @@ import type { ModuleArgs } from "../shared/browser_module_protocol.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import { ignore_refusal, warn_and_go } from "../shared/swallow.ts";
 import { browser_last_tab } from "./last_tab.ts";
+import { clear_close_redo } from "./close_batches.ts";
 import type { BeforeClose } from "./last_tab.ts";
 
 export type TabCloseDeps = {
@@ -41,5 +42,8 @@ export const browser_tab_close_handlers = create_tab_close_handlers({
     return tab && { window_id: tab.windowId, incognito: tab.incognito };
   },
   before_close: browser_last_tab.before_close,
-  remove: (tab_id) => browser.tabs.remove(tab_id),
+  remove: (tab_id) => {
+    void clear_close_redo();
+    return browser.tabs.remove(tab_id);
+  },
 });

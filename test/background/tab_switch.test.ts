@@ -213,6 +213,8 @@ test("the browser's close verb runs the last tab rule", async (t) => {
   const calls: string[] = [];
   const tabs = [{ id: 10, windowId: 7, active: true, hidden: false, pinned: false, incognito: false }, { id: 11, windowId: 7, active: false, hidden: true, pinned: false, incognito: false }, { id: 12, windowId: 8, active: true, hidden: false, pinned: false, incognito: false }];
   globals.browser = {
+    // The close clears the redo stack of `u`.
+    storage: { session: { get: async () => ({}), set: async () => undefined } },
     windows: { get: async (id: number) => ({ id, type: "normal", incognito: false }) },
     tabs: { get: async (id: number) => tabs.find((tab) => tab.id === id), query: async ({ windowId }: { windowId: number }) => tabs.filter((tab) => tab.windowId === windowId), remove: async (id: number) => void (calls.push(`remove ${id}`), tabs.splice(tabs.findIndex((tab) => tab.id === id), 1)) },
   };
