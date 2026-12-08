@@ -358,6 +358,12 @@ test("tab.close others keeps this tab, pinned, hidden and split-partner tabs, an
   assert.deepEqual(batches, [[101, 102, 106]], "one batch for u");
 });
 
+test("tab.close others closes tabs of other tab groups too", async () => {
+  const { handlers, log } = make_fake(make_tabs(3, [{ group_id: 5 }, {}, { group_id: 6 }]));
+  await handlers.close(ctx_at(101), { side: "others" });
+  assert.deepEqual(log, ["remove 100,102"]);
+});
+
 test("tab.close others on a lone tab closes nothing", async () => {
   const { handlers, log, batches } = make_fake(make_tabs(1));
   await handlers.close(ctx_at(100), { side: "others" });
