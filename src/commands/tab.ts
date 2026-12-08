@@ -257,17 +257,25 @@ export function make_tab_handlers(deps: TabDeps) {
       if (args.side === "all_before" || args.side === "all_after") {
         return close_tabs(side_tab_ids(visible, current.index, args.side === "all_before" ? "before" : "after"));
       }
-      if (args.side === "none" && (args.count ?? 1) > 1) {
-        // One call for the whole count, so the close is one batch. Near the end of the strip it takes tabs to the left, as a repeat of the close did.
-        const at = visible.indexOf(current);
-        const after = visible.slice(at, at + args.count!);
-        const missing = args.count! - after.length;
-        // The fill to the left leaves pinned tabs open, as the close of a side does.
-        const before = missing > 0 ? visible.slice(0, at).filter((tab) => !tab.pinned).slice(-missing) : [];
-        const closing = [...before, ...after];
+      if ((args.side === "none" || args.side === "focus_previous") && (args.count ?? 1) > 1) {
+        // One call for the whole count, so the close is one batch. The run goes toward the focus side (right, or left for focus_previous).
+        // A split partner counts as the next tab, as the repeat of the close did. Near the end of the strip the run takes tabs from the other side.
+        const step = args.side === "focus_previous" ? -1 : 1;
+        const count = args.count!;
+        const partner = current.split_id === -1 ? undefined : tabs.find((tab) => tab.split_id === current.split_id && tab.id !== current.id);
+        const closing = [current, ...(partner ? [partner] : [])].slice(0, count);
+        const low = Math.min(...closing.map((tab) => tab.index));
+        const high = Math.max(...closing.map((tab) => tab.index));
+        const below = visible.filter((tab) => tab.index < low).reverse();
+        const above = visible.filter((tab) => tab.index > high);
+        const ahead = step === 1 ? above : below;
+        // The fill from the other side leaves pinned tabs open, as the close of a side does.
+        const behind = (step === 1 ? below : above).filter((tab) => !tab.pinned);
+        closing.push(...ahead.slice(0, count - closing.length));
+        closing.push(...behind.slice(0, count - closing.length));
         const kept = visible.filter((tab) => !closing.includes(tab));
-        const focus = kept.find((tab) => tab.index > current.index) ?? kept[kept.length - 1];
-        return close_tabs(closing.map((tab) => tab.id), focus?.id);
+        const focus = step === 1 ? (kept.find((tab) => tab.index > high) ?? kept[kept.length - 1]) : (kept.findLast((tab) => tab.index < low) ?? kept[0]);
+        return close_tabs(closing.sort((a, b) => a.index - b.index).map((tab) => tab.id), focus?.id);
       }
       // The other pane takes the focus, as Firefox does for a pair whose tab closes.
       const partner = current.split_id === -1 ? undefined : tabs.find((tab) => tab.split_id === current.split_id && tab.id !== current.id);
@@ -586,7 +594,7 @@ define("tab.mute", {
 
 define("tab.close", {
   label: "Close tab",
-  intent: "Close the tab, or the tabs around it. Without all_before or all_after, it focuses the next tab, or the previous tab with focus_previous. With all_before or all_after, it keeps this tab and closes every unpinned tab before or after it. With site, it closes this tab and the unpinned tabs of its site in the window, after moving focus to the nearest tab outside the site. With others, it keeps this tab and its split partner and closes every other unpinned tab in the window, in any tab group. A count prefix closes that many tabs in one step, this tab and the ones after it, then the ones before it when too few follow. The site side ignores a count.",
+  intent: "Close the tab, or the tabs around it. Without all_before or all_after, it focuses the next tab, or the previous tab with focus_previous. With all_before or all_after, it keeps this tab and closes every unpinned tab before or after it. With site, it closes this tab and the unpinned tabs of its site in the window, after moving focus to the nearest tab outside the site. With others, it keeps this tab and its split partner and closes every other unpinned tab in the window, in any tab group. A count prefix closes that many tabs in one step, this tab and the ones after it (before it with focus_previous), then the other side when too few remain. A split partner counts as the next tab. The other sides ignore a count.",
   params: [
     {
       name: "side",
@@ -603,7 +611,7 @@ define("tab.close", {
         others: "Close every other unpinned tab, keeping its split partner.",
       },
     },
-    { name: "count", type: "int", min: 1, default: 1, when: { side: ["none"] }, description: "Close this many tabs, this one and the ones after it." },
+    { name: "count", type: "int", min: 1, default: 1, description: "Close this many tabs from this one on." },
   ],
   bridge: false,
   runs_in: "background",
