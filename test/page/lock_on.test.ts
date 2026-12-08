@@ -2,17 +2,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mark_lock_on_once, remark_after_redraw, remark_lock_on } from "../../src/shared/page/lock_on.ts";
 
-type Box = { top: number; bottom: number; nested?: boolean; marks: Record<string, string>; delay?: string | undefined };
+type Box = { top: number; bottom: number; nested?: boolean; marks: Record<string, string>; delay?: string | undefined; animations: { currentTime: number }[] };
 const marked_box = (box: Box) => "data-lock-on" in box.marks;
 
 // A root whose boxes sit at the given places in a window of 800 px.
 function fake_page(places: Pick<Box, "top" | "bottom" | "nested">[]) {
-  const boxes: Box[] = places.map((place) => ({ ...place, marks: {} }));
+  // Each box plays two animations, such as its own and a child's, and each starts from its first frame.
+  const boxes: Box[] = places.map((place) => ({ ...place, marks: {}, animations: [{ currentTime: 0 }, { currentTime: 0 }] }));
   const nodes = boxes.map((box) => ({
     getBoundingClientRect: () => ({ top: box.top, bottom: box.bottom }),
     parentElement: { closest: () => (box.nested ? {} : null) },
     setAttribute: (name: string, value: string) => { box.marks[name] = value; },
     removeAttribute: (name: string) => { delete box.marks[name]; },
+    getAnimations: () => box.animations,
     style: { setProperty: (_name: string, value: string) => { box.delay = value; }, removeProperty: () => { box.delay = undefined; } },
   }));
   Object.assign(globalThis, { window: { innerHeight: 800 } });
@@ -115,6 +117,31 @@ test("a redraw that starts inside the window and ends after it still marks its b
     now += 5000;
     after(redrawn.root, ".box", started_at);
     assert.equal(marked_box(redrawn.boxes[0]!), true);
+  } finally {
+    Date.now = real_now;
+  }
+});
+
+test("the two redraws of one switch carry its intro on from where it is, so it plays once and never starts over", async () => {
+  const { mark_lock_on_once: mark, remark_lock_on: remark, remark_after_redraw: after } = await fresh();
+  const real_now = Date.now;
+  let now = 3_000_000;
+  Date.now = () => now;
+  try {
+    const page = fake_page([{ top: 0, bottom: 50 }]);
+    mark(page.root, ".box");
+    remark(page.root, ".box");
+    const switched_at = now;
+    // The status write redraws, then the files config write redraws again, as a real `:set ui_style` does.
+    const status_redraw = fake_page([{ top: 0, bottom: 50 }]);
+    now = switched_at + 30;
+    after(status_redraw.root, ".box", switched_at + 5);
+    const files_redraw = fake_page([{ top: 0, bottom: 50 }]);
+    now = switched_at + 100;
+    after(files_redraw.root, ".box", switched_at + 35);
+    assert.equal(marked_box(files_redraw.boxes[0]!), true);
+    assert.deepEqual(status_redraw.boxes[0]!.animations.map((animation) => animation.currentTime), [30, 30]);
+    assert.deepEqual(files_redraw.boxes[0]!.animations.map((animation) => animation.currentTime), [100, 100], "the last page joins the intro 100 ms in, not at its first frame");
   } finally {
     Date.now = real_now;
   }

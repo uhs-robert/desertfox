@@ -1,5 +1,6 @@
 // The one-time intro of the pages: each look's `ui_styles/<look>/pages.css` animates the marked boxes in its own way (Reticle pulls brackets in from the box edges while the content fades up).
 // The pages call it after their first draw. Later draws build new boxes, so nothing replays. A change of look calls `remark_lock_on`, and the new look's keyframe names restart the animation.
+// The redraws that a look switch causes carry that one intro on: their fresh boxes join it at the point it has reached, so it never starts over.
 
 const STEP_MS = 55;
 const MAX_DELAY_MS = 440;
@@ -18,7 +19,7 @@ export function mark_lock_on_once(root: ParentNode, box_selector: string): void 
   mark_boxes(root, box_selector);
 }
 
-// How long after a look switch a redraw still replays. A switch also rewrites the config status, so the page redraws, and that swaps in unmarked boxes after the switch already marked the old ones.
+// How long after a look switch a redraw still replays. A switch also rewrites the config status and then the files config, so the page redraws once or twice, and each redraw swaps in unmarked boxes after the switch already marked the old ones.
 const REPLAY_WINDOW_MS = 1500;
 let switched_at = -Infinity;
 
@@ -38,9 +39,15 @@ function mark_again(root: ParentNode, box_selector: string): void {
 }
 
 // Called after every redraw but the first: marks the new boxes when a look switch came just before the redraw started or during it. The redraw's start time counts, so slow list reads do not use up the window.
+// The new boxes then skip ahead to where the switch's intro is now. Marked alone they start from the first frame, and a switch redraws twice, so the intro would restart about 100 ms in and stutter.
 export function remark_after_redraw(root: ParentNode, box_selector: string, redraw_started_at: number): void {
   if (redraw_started_at - switched_at > REPLAY_WINDOW_MS) return;
   mark_again(root, box_selector);
+  const intro_at_ms = Date.now() - switched_at;
+  // `subtree` reaches the children and pseudo-elements that animate with a box, and the hint, whose fixed delay ignores --lock-on-delay.
+  for (const box of Array.from(root.querySelectorAll("[data-lock-on]"))) {
+    for (const animation of box.getAnimations({ subtree: true })) animation.currentTime = intro_at_ms;
+  }
 }
 
 function mark_boxes(root: ParentNode, box_selector: string): void {
