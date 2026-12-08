@@ -26,7 +26,7 @@ const REFUSED = {
   outside: "The point is outside the frame",
   protected: "Firefox protects this page",
   failed: "Firefox did not take the event",
-  silent: "The frame gave no answer",
+  silent: "The frame did not confirm",
 };
 const refused = (error: string): Reply => ({ ok: false, error });
 
@@ -328,14 +328,14 @@ test("the broadcast names a deadline about a second ahead", async () => {
   assert.ok(until >= before + 900 && until <= Date.now() + 900);
 });
 
-test("a timeout answers changed when the frame shows another document by then", async () => {
+test("a timeout answers that the frame did not confirm, even when the frame shows another document by then", async () => {
   const { ask_later, top, broadcasts, firefox, ids, turns } = world();
   const waiting = ask_later({ tab_id: ids.a, frame_id: 0, x: 1, y: 1 });
   await turns();
   assert.equal(broadcasts().length, 1);
   top.currentWindowGlobal!.innerWindowId = 51;
   firefox.run_timers();
-  assert.deepEqual(await waiting.reply(), refused(REFUSED.changed));
+  assert.deepEqual(await waiting.reply(), refused(REFUSED.silent));
 });
 
 test("a shut down with a request in flight settles it and takes the reply listener away", async () => {
