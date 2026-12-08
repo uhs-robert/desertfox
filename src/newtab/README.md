@@ -4,7 +4,7 @@ The new tab page. The manifest sets `chrome_url_overrides.newtab` to `newtab.htm
 
 Behavior is in `docs/design/interfaces_pages.md`, section "New tab files for the new tab page".
 
-- `main.ts`: reads `new_tab_page`: a web URL redirects, anything else draws the built-in page through `render.ts`.
+- `main.ts`: reads `new_tab_page`: a web URL redirects, anything else draws the built-in page through `render.ts`, then marks what each look's intro animates.
 - `render.ts`: draws the built-in page: clock, date, lists, widgets and cards. Redraws on a setting change.
 - `lists.ts`: the rows under the clock: `[[newtab_links]]` by group, Recent tabs and Bookmarks.
 - `widgets.ts`: the Recently closed and Top sites rows.

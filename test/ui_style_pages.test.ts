@@ -31,9 +31,42 @@ test("the toolbar popup links the Reticle layer itself and never follows the cho
   assert.doesNotMatch(read("src/popup/main.ts"), /follow_ui_style/);
 });
 
-test("the neovim pages layer holds no Reticle token and no animation", () => {
+test("the neovim pages layer holds no Reticle token", () => {
   const css = read("src/ui_styles/neovim/pages.css");
-  assert.doesNotMatch(css, /--reticle-|@keyframes|@font-face|@property|animation:/);
+  assert.doesNotMatch(css, /--reticle-|@font-face|@property/);
+});
+
+const LOOKS = ["reticle", "neovim", "terminal", "modern"];
+const keyframe_names = (css: string) => [...css.matchAll(/@keyframes ([\w-]+)/g)].map((match) => match[1]!);
+
+test("each look plays its intro only when motion is allowed, and a marked box holds its first frame only before it starts", () => {
+  const no_preference = /@media [^{]*prefers-reduced-motion: no-preference[^{]*\{(?:[^{}]*\{[^}]*\})*[^}]*\}/g;
+  for (const look of LOOKS) {
+    const css = read(`src/ui_styles/${look}/pages.css`);
+    const plain = css.replace(no_preference, "").replace(/@keyframes [\w-]+ \{(?:[^{}]*\{[^}]*\})*[^}]*\}/g, "");
+    assert.equal(plain.match(/\banimation:/g), null, `${look} has an animation rule outside a no-preference block`);
+    for (const rule of css.match(/[^{}]*\{[^{}]*\banimation:[^{}]*\}/g) ?? []) {
+      if (!/\[data-lock-on\]/.test(rule) || /animation: none|::after/.test(rule)) continue;
+      assert.match(rule, /\b(backwards|both)\b/, `${look}: an intro animation without backwards fill: ${rule.trim()}`);
+    }
+  }
+});
+
+test("every look names its own keyframes, so a switch of look restarts the intro", () => {
+  const seen = new Map<string, string>();
+  for (const look of LOOKS) {
+    const names = keyframe_names(read(`src/ui_styles/${look}/pages.css`));
+    assert.ok(names.length > 0, look);
+    for (const name of names) {
+      assert.equal(seen.get(name), undefined, `${name} is in ${seen.get(name)} and ${look}`);
+      seen.set(name, look);
+      assert.ok(name.startsWith(`${look}-`), `${name} does not carry the ${look} prefix`);
+    }
+  }
+});
+
+test("the terminal caret blinks three times and stops", () => {
+  assert.match(read("src/ui_styles/terminal/pages.css"), /::after \{ animation: terminal-intro-caret [^;]* 3;/);
 });
 
 test("the Commands cards carry the group number the neovim layer colors by", () => {
