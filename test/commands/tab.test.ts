@@ -40,6 +40,8 @@ function make_tabs(count: number, overrides: Partial<TabInfo>[] = []): TabInfo[]
 
 function make_fake(tabs: TabInfo[], containers: Record<string, string> = {}, has_other_workspace = true) {
   const log: string[] = [];
+  // The tab ids of each close that `u` reopens whole.
+  const batches: number[][] = [];
   const last_tab = create_last_tab({ tabs_of: async () => tabs, show_another: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace), close_ended: async () => undefined });
   const deps: TabDeps = {
     tabs_in_window: async () => tabs,
@@ -52,10 +54,12 @@ function make_fake(tabs: TabInfo[], containers: Record<string, string> = {}, has
     detach_to_new_window: async (id) => void log.push(`detach ${id}`),
     open_tab: async (open) => (log.push(`open ${open.url} ${open.index} ${open.cookie_store_id} ${open.pinned}`), 900),
     join_group: async (id, group) => void log.push(`join ${id} ${group}`),
-    restore_last_closed_tab: async () => {
-      log.push("restore");
+    restore_last_close: async () => {
+      log.push("restore last close");
       return true;
     },
+    restore_tabs: async (count) => (log.push(`restore ${count} tabs`), count),
+    record_batch: async (ids, close) => (batches.push([...ids]), close()),
     find_container_store_id: async (name) => containers[name],
     listed_tabs: async () => [],
     focus_window: async (id) => void log.push(`focus ${id}`),
@@ -65,7 +69,7 @@ function make_fake(tabs: TabInfo[], containers: Record<string, string> = {}, has
     toast: async () => {},
     ...last_tab,
   };
-  return { handlers: make_tab_handlers(deps), log, deps };
+  return { handlers: make_tab_handlers(deps), log, deps, batches };
 }
 
 const ctx_at = (tab_id: number): CommandContext => ({ tab_id, window_id: 1, frame_id: 0, mode: "normal" });
@@ -340,10 +344,18 @@ test("tab.close on the last tab closes without activating", async () => {
 });
 
 test("tab.close with all_before or all_after keeps this tab and closes the unpinned ones on that side", async () => {
-  const { handlers, log } = make_fake(make_tabs(5, [{ pinned: true }]));
+  const { handlers, log, batches } = make_fake(make_tabs(5, [{ pinned: true }]));
   await handlers.close(ctx_at(102), { side: "all_before" });
   await handlers.close(ctx_at(102), { side: "all_after" });
   assert.deepEqual(log, ["remove 101", "remove 103,104"]);
+  assert.deepEqual(batches, [[101], [103, 104]], "each side close is one batch for u");
+});
+
+test("tab.undo_close reopens the last close whole, and a count reopens that many single tabs", async () => {
+  const { handlers, log } = make_fake(make_tabs(2));
+  await handlers.undo_close({ count: 0 });
+  await handlers.undo_close({ count: 3 });
+  assert.deepEqual(log, ["restore last close", "restore 3 tabs"]);
 });
 
 test("side_tab_ids skips pinned tabs and the current tab", () => {

@@ -9,6 +9,8 @@ import { nearest_tab } from "./tab.ts";
 import { closes_every_shown_tab, counts_as_visible } from "../shared/tab_visible.ts";
 import { browser_last_tab } from "../background/last_tab.ts";
 import type { BeforeClose } from "../background/last_tab.ts";
+import { record_close_batch } from "../background/close_batches.ts";
+import type { RecordBatch } from "../background/close_batches.ts";
 import { NEW_NAME_PATTERN } from "../background/session_store.ts";
 import { send_tabs_to_workspace } from "./workspace.ts";
 
@@ -23,6 +25,7 @@ export type TabGroupDeps = GroupDeps & {
   activate: (tab_id: number) => Promise<void>;
   remove: (tab_ids: number[]) => Promise<void>;
   before_close: BeforeClose;
+  record_batch: RecordBatch;
   send_to_workspace: (ctx: CommandContext, tab_ids: number[], name: string, options: { follow: boolean; whole_group: true }) => Promise<void>;
 };
 
@@ -125,7 +128,7 @@ export function make_tab_group_handlers(deps: TabGroupDeps) {
         const outside_group = (tab: GroupedTab) => tab.group_id !== group.id && !tab.hidden;
         const outside = nearest_tab(tabs, current.index, (tab) => outside_group(tab) && !collapsed_ids.has(tab.group_id)) ?? nearest_tab(tabs, current.index, outside_group);
         if (outcome !== "ends_workspace" && outside && members.some((tab) => tab.active)) await deps.activate(outside.id);
-        await deps.remove(fresh_ids);
+        await deps.record_batch(fresh_ids, () => deps.remove(fresh_ids));
       });
     },
     send: async (ctx: CommandContext, args: { workspace: string; follow: boolean }) => {
@@ -156,6 +159,7 @@ export const browser_tab_group_deps: TabGroupDeps = {
   activate: async (tab_id) => void (await browser.tabs.update(tab_id, { active: true })),
   remove: (tab_ids) => browser.tabs.remove(tab_ids),
   before_close: browser_last_tab.before_close,
+  record_batch: record_close_batch,
   send_to_workspace: send_tabs_to_workspace,
   groups_in_window: async (window_id) => (await browser.tabGroups.query({ windowId: window_id })).map((group) => ({ id: group.id, title: group.title ?? "", collapsed: group.collapsed })),
 };

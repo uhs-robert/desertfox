@@ -11,6 +11,8 @@ import { session_age } from "./session_store.ts";
 import type { SessionStorage } from "./session_store.ts";
 import { browser_last_tab } from "./last_tab.ts";
 import { create_write_queue } from "./store_turns.ts";
+import { record_close_batch } from "./close_batches.ts";
+import type { RecordBatch } from "./close_batches.ts";
 import { browser_discard_deps, unload_left_tab } from "./tab_discard.ts";
 import { read_recent_window_ids } from "./window_focus.ts";
 import { ACTIVE_WORKSPACE_WINDOW_VALUE, append_numbered, find_by_name, is_unload_candidate, is_unload_due, LEFT_WORKSPACES_WINDOW_VALUE, leaving_groups, number_as_name, pair_refusal, plan_close, plan_move, plan_reconcile, plan_send, plan_send_move, plan_switch, plan_unload, PREVIOUS_WORKSPACE_WINDOW_VALUE, previous_target, read_left_times, read_registry, registry_value, reorder_numbers, SMALLEST_SENT_GROUP, tabs_left_behind, UNLOAD_PASS_DONE, with_ids, with_numbers, WORKSPACE_TAB_VALUE, workspaces_in } from "./workspaces.ts";
@@ -45,6 +47,7 @@ export type WorkspaceDeps = {
   activate: (tab_id: number) => Promise<void>;
   create_tab: (window_id: number, options?: { active: boolean }) => Promise<number>;
   remove: (tab_ids: number[]) => Promise<void>;
+  record_batch: RecordBatch;
   // A move into another window shows the tab and keeps its id and values. Both name the window, because a group call without one
   // acts on the focused window.
   move_group: (group_id: number, window_id: number) => Promise<void>;
@@ -1127,7 +1130,13 @@ export function create_workspaces(deps: WorkspaceDeps) {
         // A tab whose close is under way is left out, because a second remove of it would close the page without its answer.
         const tabs_to_close = async () => (await tagged_tabs(window_id)).filter((tab) => !tab.closing && !tab.pinned && tab.workspace === entry.id && !unreadable.has(tab.id));
         // One tab at a time: a tab that closed meanwhile makes Firefox refuse a whole batch, and nothing would close.
-        for (const tab of await tabs_to_close()) await ignore_refusal(deps.remove([tab.id]));
+        const closing = await tabs_to_close();
+        await deps.record_batch(
+          closing.map((tab) => tab.id),
+          async () => {
+            for (const tab of closing) await ignore_refusal(deps.remove([tab.id]));
+          },
+        );
         const after = await tagged_tabs(window_id);
         const left = after.filter((tab) => !tab.pinned && tab.workspace === entry.id && !unreadable.has(tab.id));
         if (left.length > 0) throw new RuntimeRefusal(`${left.length} ${left.length === 1 ? "tab" : "tabs"} of "${entry.name}" stayed open`);
@@ -1284,6 +1293,7 @@ export const browser_workspace_deps: WorkspaceDeps = {
   activate: async (tab_id) => void (await browser.tabs.update(tab_id, { active: true })),
   create_tab: async (window_id, { active } = { active: true }) => (await browser.tabs.create({ windowId: window_id, active })).id!,
   remove: (tab_ids) => browser.tabs.remove(tab_ids),
+  record_batch: record_close_batch,
   move_group: async (group_id, window_id) => void (await browser.tabGroups.move(group_id, { windowId: window_id, index: -1 })),
   move_tab: async (tab_id, window_id) => void (await browser.tabs.move(tab_id, { windowId: window_id, index: -1 })),
   window_of_tab: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id)))?.windowId,

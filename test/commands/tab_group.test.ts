@@ -12,6 +12,8 @@ import type { CommandContext } from "../../src/shared/command.ts";
 
 function make(tab: GroupTabInfo, groups: GroupInfo[], window_tabs: GroupedTab[] = [], has_other_workspace = false, pinned_ids: readonly number[] = []) {
   const log: string[] = [];
+  // The tab ids of each close that `u` reopens whole.
+  const batches: number[][] = [];
   const deps: TabGroupDeps = {
     tab_infos: async () => [tab],
     group_window: async (id) => (groups.some((group) => group.id === id) ? tab.window_id : undefined),
@@ -26,9 +28,10 @@ function make(tab: GroupTabInfo, groups: GroupInfo[], window_tabs: GroupedTab[] 
     activate: async (id) => void log.push(`activate ${id}`),
     remove: async (ids) => void log.push(`remove ${ids.join(",")}`),
     send_to_workspace: async (to, ids, name, { follow, whole_group }) => void log.push(`send ${ids.join(",")} of ${to.window_id} to ${name}${whole_group ? " as a group" : ""}${follow ? " and follow" : ""}`),
+    record_batch: async (ids, close) => (batches.push([...ids]), close()),
     before_close: create_last_tab({ tabs_of: async () => window_tabs.map((one) => ({ ...one, pinned: pinned_ids.includes(one.id) })), show_another: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace), close_ended: async () => undefined }).before_close,
   };
-  return { handlers: make_tab_group_handlers(deps), log, deps };
+  return { handlers: make_tab_group_handlers(deps), log, deps, batches };
 }
 const ctx = { tab_id: 1, window_id: 5 } as CommandContext;
 const tab = (extra: Partial<GroupTabInfo> = {}): GroupTabInfo => ({ id: 1, window_id: 5, pinned: false, group_id: -1, ...extra });
@@ -244,9 +247,10 @@ test("close moves focus to the nearest tab outside the group, then closes every 
     { id: 8, index: 0, group_id: -1, active: false, hidden: false }, { id: 1, index: 1, group_id: 10, active: true, hidden: false }, { id: 2, index: 2, group_id: 10, active: false, hidden: false },
     { id: 3, index: 3, group_id: 20, active: false, hidden: false }, { id: 9, index: 4, group_id: -1, active: false, hidden: false },
   ];
-  const { handlers, log } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], window_tabs);
+  const { handlers, log, batches } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], window_tabs);
   await handlers.close(ctx);
   assert.deepEqual(log, ["activate 8", "remove 1,2"]);
+  assert.deepEqual(batches, [[1, 2]], "one batch for u");
 });
 
 test("close drops a member whose close is under way and closes the rest, and it closes again once that close ended", async () => {

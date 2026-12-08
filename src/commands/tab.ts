@@ -15,6 +15,8 @@ import { shared_last_used_tabs } from "../background/last_used_tab.ts";
 import { ignore_refusal } from "../shared/swallow.ts";
 import { browser_last_tab } from "../background/last_tab.ts";
 import type { BeforeClose } from "../background/last_tab.ts";
+import { record_close_batch, shared_close_batches } from "../background/close_batches.ts";
+import type { RecordBatch } from "../background/close_batches.ts";
 import { best_match } from "../shared/score.ts";
 import { site_key } from "../shared/site_key.ts";
 import { define } from "../shared/registry/builtin.ts";
@@ -43,8 +45,11 @@ export type TabDeps = TabActionDeps & {
   activate: (tab_id: number) => Promise<void>;
   duplicate: (tab_id: number) => Promise<void>;
   detach_to_new_window: (tab_id: number) => Promise<void>;
-  // False when the closed-tab list is empty.
-  restore_last_closed_tab: () => Promise<boolean>;
+  // The newest close whole: every tab of a close that took several at once, else one tab. False when the closed-tab list is empty.
+  restore_last_close: () => Promise<boolean>;
+  // The newest closed tabs, one at a time. Answers how many reopened.
+  restore_tabs: (count: number) => Promise<number>;
+  record_batch: RecordBatch;
   // Undefined when no container has the name.
   find_container_store_id: FindContainerStoreId;
   // The tabs the line lists, the same list the completion shows: the line's window, or every window, and only tabs of the line's privacy.
@@ -223,7 +228,7 @@ export function make_tab_handlers(deps: TabDeps) {
         if (tab_ids.every(deps.is_closing)) return undefined;
         if (focus_id !== undefined && current.active) await deps.activate(focus_id);
         return deps.before_close(ctx.window_id!, tab_ids, async (outcome, fresh_ids) => {
-          await deps.remove(fresh_ids);
+          await deps.record_batch(fresh_ids, () => deps.remove(fresh_ids));
           return outcome === "ends_workspace" ? { ok: true, cancelled: true } : undefined;
         });
       };
@@ -243,8 +248,10 @@ export function make_tab_handlers(deps: TabDeps) {
       const neighbor_index = focus_index_after_close(visible.indexOf(current), visible.length, args.side === "focus_previous" ? "previous" : "next");
       return close_tabs([current.id], neighbor_index === undefined ? undefined : visible[neighbor_index]?.id);
     },
-    undo_close: async () => {
-      if (!(await deps.restore_last_closed_tab())) throw new RuntimeRefusal("no closed tab to restore");
+    // A count reopens single tabs, so `3u` after a batch close reopens three of its tabs.
+    undo_close: async (args: { count: number }) => {
+      const restored = args.count === 0 ? await deps.restore_last_close() : (await deps.restore_tabs(args.count)) > 0;
+      if (!restored) throw new RuntimeRefusal("no closed tab to restore");
     },
     switch: async (ctx: CommandContext, args: { tab: string }) => {
       const picked = pick_tab(await deps.listed_tabs(ctx), args.tab, ctx.window_id);
@@ -369,12 +376,9 @@ export const browser_tab_deps: TabDeps = {
   ...browser_tab_action_deps,
   duplicate: async (tab_id) => void (await browser.tabs.duplicate(tab_id)),
   detach_to_new_window: async (tab_id) => void (await browser.windows.create({ tabId: tab_id })),
-  restore_last_closed_tab: async () => {
-    const [closed] = (await browser.sessions.getRecentlyClosed()).filter((item) => item.tab);
-    if (!closed?.tab?.sessionId) return false;
-    await browser.sessions.restore(closed.tab.sessionId);
-    return true;
-  },
+  restore_last_close: () => shared_close_batches().restore_last_close(),
+  restore_tabs: (count) => shared_close_batches().restore_tabs(count),
+  record_batch: record_close_batch,
   find_container_store_id,
   listed_tabs: async (ctx) => {
     const tab = await browser.tabs.get(require_tab_id(ctx));
@@ -436,12 +440,13 @@ define("tab.prev", {
 });
 
 define("tab.undo_close", {
-  label: "Reopen closed tab",
-  intent: "Reopen the last closed tab. A count prefix restores that many.",
+  label: "Reopen the last close",
+  intent: "Reopen the last closed tab. When the last close took several tabs at once (a range, all before or after, a site, a group or a workspace), it reopens all of them. A count prefix reopens that many single tabs.",
+  params: [{ name: "count", type: "int", min: 0, default: 0, description: "Reopen this many single tabs. 0 reopens the last close." }],
   bridge: false,
   runs_in: "background",
-  count: "repeat",
-  run: () => handlers.undo_close(),
+  count: { param: "count" },
+  run: (_ctx, args) => handlers.undo_close(args),
 });
 
 define("tab.move", {

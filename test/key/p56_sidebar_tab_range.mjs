@@ -332,6 +332,35 @@ export async function run_cases(context) {
     await close_other_windows();
   });
 
+  // Blank tabs never reach Firefox's closed-tab list, so every tab is a web page.
+  await run_case("x closes a range of twelve tabs, and one u reopens all twelve", async () => {
+    await close_other_windows();
+    await chrome(`(async () => {
+      const w = ${W};
+      const system = Services.scriptSecurityManager.getSystemPrincipal();
+      const old = [...w.gBrowser.tabs];
+      for (let at = 0; at < 14; at++) w.gBrowser.addTab(${JSON.stringify(web_url)}.replace(/id=[^&]*/, "id=p56x" + at), { triggeringPrincipal: system });
+      w.gBrowser.selectedTab = w.gBrowser.tabs[old.length];
+      for (const tab of old) { if (tab.pinned) w.gBrowser.unpinTab(tab); w.gBrowser.removeTab(tab); }
+    })()`);
+    await explain(poll_until("fourteen web pages", () => chrome(`(async () => { const tabs = ${W}.gBrowser.tabs; return tabs.length === 14 && tabs.every((tab) => tab.linkedBrowser.currentURI.spec.includes("id=p56x") && !tab.hasAttribute("busy")); })()`), { timeout_ms: 10000 }));
+    await explain(poll_until("the module state to know the fourteen tabs", async () => {
+      const ids = await background(`(async () => (await browser.tabs.query({ currentWindow: true })).map((tab) => String(tab.id)))()`);
+      const known = (await session_value(STATE_KEY))?.tabs ?? {};
+      return ids.length === 14 && ids.every((id) => Object.hasOwn(known, id));
+    }, { timeout_ms: 8000 }));
+    const before = await ids_in(W);
+    await range_of("Gkk", [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    await press_keys("x");
+    await explain(poll_until("x to close the twelve tabs", async () => (await strip()).count === 2, { timeout_ms: 8000 }));
+    expect(JSON.stringify(await ids_in(W)) === JSON.stringify(before.slice(12)), `x left other tabs: ${JSON.stringify(await ids_in(W))}`);
+    await press_keys("u");
+    await explain(poll_until("one u to reopen all twelve tabs", async () => (await strip()).count === 14, { timeout_ms: 10000 }));
+    const after = await ids_in(W);
+    expect(JSON.stringify([...after].sort()) === JSON.stringify([...before].sort()), `u reopened other tabs: ${JSON.stringify({ before, after })}`);
+    await count_stays(14, "u reopened more than the batch");
+  });
+
   await run_case("WD moves eleven tabs to a new window in order, pinned first, and refuses a range of every tab, which stays, and Wa there lists the strip's window and moves three back in order", async () => {
     await close_other_windows();
     await web_strip("p56wd");
