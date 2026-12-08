@@ -59,6 +59,8 @@ function make_fake(tabs: TabInfo[], containers: Record<string, string> = {}, has
       return true;
     },
     restore_tabs: async (count) => (log.push(`restore ${count} tabs`), count),
+    // Closes every shown tab of the window, as a redo of a `u` that reopened all of them does.
+    redo_close: async (count, close_in_window) => (log.push(`redo ${count}`), await close_in_window(1, tabs.filter((tab) => !tab.hidden).map((tab) => tab.id)), 1),
     record_batch: async (ids, close) => (batches.push([...ids]), close()),
     find_container_store_id: async (name) => containers[name],
     listed_tabs: async () => [],
@@ -379,6 +381,19 @@ test("tab.undo_close reopens the last close whole, and a count reopens that many
   deps.tab_place = async () => ({ window_id: 1, incognito: true });
   await handlers.undo_close(ctx_at(100), { count: 0 });
   assert.deepEqual(log.at(-1), "restore 1 tabs", "a private window reopens one tab, as it records no batch");
+});
+
+test("tab.redo_close passes its count and closes through the last shown tab rule", async () => {
+  const { handlers, log, deps } = make_fake(make_tabs(3, [{}, {}, { hidden: true, active: false }]));
+  await handlers.redo_close(ctx_at(100), { count: 0 });
+  assert.deepEqual(log, ["redo 0", "show another in 1 for 100,101", "remove 100,101"], "a redo of every shown tab shows another workspace first");
+  await handlers.redo_close(ctx_at(100), { count: 3 });
+  assert.equal(log.at(-3), "redo 3");
+  deps.redo_close = async () => 0;
+  await assert.rejects(handlers.redo_close(ctx_at(100), { count: 0 }), /nothing to redo/);
+  deps.tab_place = async () => ({ window_id: 1, incognito: true });
+  await assert.rejects(handlers.redo_close(ctx_at(100), { count: 0 }), /private window keeps no redo/);
+  assert.equal(registry.get("tab.redo_close")?.repeatable, false, "a replay could close tabs an older u reopened");
 });
 
 test("side_tab_ids skips pinned tabs and the current tab", () => {

@@ -33,6 +33,8 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   // The stub config knows no theme or engine of that name, in the files or in the browser.
   "settings.set": [/no theme named "stub"/, /no search engine named "stub"/],
   "tab.alternate": [/no previous tab/],
+  // The stub storage holds no tab that `u` reopened.
+  "tab.redo_close": [/nothing to redo/],
   "tab.alternate_any_window": [/no previous tab/],
   "tab.goto_audible": [/no tab is playing sound/],
   "tab.switch": [/matches .* equally, use a number/],
@@ -183,6 +185,7 @@ const STUB_ANSWERS: Record<string, unknown> = {
   "windows.create": STUB_WINDOWS[0],
   "windows.update": STUB_WINDOWS[0],
   "sessions.getRecentlyClosed": STUB_CLOSED,
+  "sessions.restore": { tab: STUB_TAB },
   "bookmarks.search": [STUB_MARK],
   "bookmarks.getTree": [{ id: "root", title: "", children: [STUB_MARK] }],
   "bookmarks.create": STUB_MARK,

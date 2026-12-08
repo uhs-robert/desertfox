@@ -1168,7 +1168,7 @@ test("the text of a register reaches the page only while it is still the page an
   assert.deepEqual(pastes(world.firefox), [], "another tab gets nothing");
 });
 
-test("<C-r> is the page's with no register.paste row, in ignore mode and outside a field", () => {
+test("<C-r> is the page's with no register.paste row and in ignore mode, and outside a field it is the normal-mode key and reads no register", () => {
   const none = started({ written: state({ insert_keys: [{ key: "<Escape>", id: "mode.escape" }] }) });
   const field = page_with_field(none.first.browser);
   assert.equal(none.press("r", { ...field.target, ctrlKey: true }).prevented, false, "an older extension sends no paste row");
@@ -1177,7 +1177,7 @@ test("<C-r> is the page's with no register.paste row, in ignore mode and outside
   ignoring.press("Escape", { shiftKey: true, target: ignoring.first.browser, originalTarget: ignoring.first.browser });
   assert.equal(ignoring.press("r", { ...ignoring_field.target, ctrlKey: true }).prevented, false);
   const outside = started({ written: state(PASTE_TABLE) });
-  assert.equal(outside.press("r", { ctrlKey: true, target: outside.first.browser, originalTarget: outside.first.browser }).prevented, false);
+  assert.equal(outside.press("r", { ctrlKey: true, target: outside.first.browser, originalTarget: outside.first.browser }).prevented, true, "tab.redo_close");
   assert.deepEqual([register_reads(none.firefox), register_reads(ignoring.firefox), register_reads(outside.firefox)], [[], [], []]);
 });
 

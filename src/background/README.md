@@ -108,7 +108,7 @@ The detail of the long entries moved to the "Background files" section of the `d
 - `tab_discard.ts`: the one place that calls `tabs.discard`.
 - `workspaces.ts`: the pure side of workspaces: the name and number registry, the reconcile, switch, close, move and unload plans, and the reorder rule.
 - `workspace_browser.ts`: the Firefox side of workspaces: `WorkspaceDeps`, one turn queue per window, the commands' steps, window moves, the unload pass and the events `main.ts` wires.
-- `close_batches.ts`: the closes of several tabs at once that `u` reopens whole. Every multi-tab close command runs its removes in `record`.
+- `close_batches.ts`: the closes of several tabs at once that `u` reopens whole, and the redo stack `<C-r>` closes again. Every close command runs its removes in `record`.
 - `last_tab.ts`: `before_close`, what a close of the last shown tabs does to its window. The tab commands, the tab list and the host run their removes in it.
 - `media_actions.ts`: the `media` command across frames.
 - `media_quality.ts`: the `media_quality` rule.

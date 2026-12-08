@@ -264,6 +264,7 @@ const BASE_SECTIONS: KeymapConfig = {
     gx0: { id: "tab.close", args: { side: "all_before" }, label: "Close tabs before this one" },
     gx$: { id: "tab.close", args: { side: "all_after" }, label: "Close tabs after this one" },
     u: { id: "tab.undo_close" },
+    "<C-r>": { id: "tab.redo_close" },
     "<A-m>": { id: "tab.mute" },
 
     // The a group is the media mode's keys behind `a` (`MEDIA_CONTROLS`). `aa` starts the mode, and `A` types the rest of a media command.

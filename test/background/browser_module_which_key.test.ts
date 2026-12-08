@@ -65,7 +65,7 @@ test("the table's root panel lists the first keys of the scope tree, as the page
   assert.ok(first_keys.includes("I"));
   const listed = table.root!.rows.map((row) => row.keys);
   assert.deepEqual(listed.filter((keys) => !first_keys.includes(keys)), []);
-  assert.equal(listed.length, Math.min(first_keys.length, MAX_WHICH_KEY_ROWS));
+  assert.equal(listed.length, Math.min(first_keys.length, MAX_WHICH_KEY_ROOT_ROWS));
   // More first keys than the module takes leave out plain keys only, and every group stays.
   const groups = branch_paths(shown_tree).filter((path) => first_keys.includes(path));
   assert.deepEqual(groups.filter((token) => !listed.includes(token)), []);
