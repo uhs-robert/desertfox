@@ -992,12 +992,12 @@ test("focus draws no mark while the page's focus style transitions", (context) =
 
 const RIGHT_CLICK = ["pointerover", "pointerenter", "mouseover", "mouseenter", "pointerdown", "mousedown", "pointerup", "mouseup", "contextmenu"];
 
-function menu_page(answer?: unknown, extra: Record<string, unknown> = {}) {
+function menu_page(answer?: unknown, { clips, ...extra }: Record<string, unknown> = {}) {
   const sent: { type: string; button?: number; clientX?: number; clientY?: number }[] = [];
   const asked: { x: number; y: number }[] = [];
   const page = fixture("a", { href: "https://example.com/", dispatchEvent: (event: { type: string }) => { sent.push(event); return true; }, ...extra });
   const context_menu_ = (at: { x: number; y: number }) => (asked.push(at), Promise.resolve(answer));
-  const deps = { open_link_: () => undefined, copy: () => undefined, strip_: (address: string) => address, image_action: () => undefined, start_mode_: () => undefined, ...(answer === "none" ? {} : { context_menu_ }) };
+  const deps = { open_link_: () => undefined, copy: () => undefined, strip_: (address: string) => address, image_action: () => undefined, start_mode_: () => undefined, ...(clips ? { clips_of_: () => clips } : {}), ...(answer === "none" ? {} : { context_menu_ }) };
   return { sent, asked, run: () => perform("context_menu", page.element as never, deps as never) };
 }
 
@@ -1027,7 +1027,7 @@ test("context_menu falls back to the page's own event after a refusal, and sends
 
 test("context_menu sends the visible middle of a block taller than the viewport", async () => {
   const win = { innerWidth: 800, innerHeight: 600 };
-  const page = menu_page({ ok: true }, { ownerDocument: { defaultView: win }, getBoundingClientRect: () => ({ left: 100, top: -500, width: 200, height: 4000 }) });
+  const page = menu_page({ ok: true }, { ownerDocument: { defaultView: win }, getBoundingClientRect: () => ({ left: 100, top: -500, width: 200, height: 4000 }), getClientRects: () => [{ left: 100, top: -500, right: 300, bottom: 3500 }] });
   Object.assign(globalThis, { window: win });
   await page.run();
   delete (globalThis as Record<string, unknown>).window;
@@ -1048,4 +1048,11 @@ test("context_menu falls back when the background gives no answer", async () => 
   const page = menu_page(undefined);
   await page.run();
   assert.deepEqual(page.sent.map((event) => event.type), RIGHT_CLICK);
+});
+
+test("context_menu sends a point on the part of a link that an overflow ancestor leaves showing", async () => {
+  const link_lines = [{ left: 0, top: 10, right: 400, bottom: 30 }];
+  const page = menu_page({ ok: true }, { getClientRects: () => link_lines, clips: [{ left: 300, top: -Infinity, right: 340, bottom: Infinity }] });
+  await page.run();
+  assert.deepEqual(page.asked, [{ x: 320, y: 20 }]);
 });

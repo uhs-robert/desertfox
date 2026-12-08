@@ -1425,6 +1425,19 @@ test("a context menu pick sends one real right click from the page's window at t
   }
 });
 
+test("an unfiltered context menu labels buttons as well as links, as an unfiltered follow does", async () => {
+  const [button, anchor] = [el("button", 100, 40), link("https://example.test/x", 20, 20)];
+  const run = start_on("about:preferences", (root) => root.append(button, anchor));
+  const { pick } = await labelled_session(run, 5, "context_menu");
+  assert.ok(run.id_of(5, anchor), "no label on the link");
+  assert.equal((await pick(button))?.ok, true);
+  assert.equal(run.chrome.synthesized.length, 1);
+  const lone = el("button", 100, 40);
+  const only_controls = start_on("about:preferences", (root) => root.append(lone));
+  await labelled_session(only_controls, 5, "context_menu");
+  assert.ok(only_controls.id_of(5, lone), "a page with no link got no label");
+});
+
 test("a context menu pick whose keys are not typed, whose target is covered or whose window cannot send the event sends nothing", async () => {
   const typed = link("https://example.test/x", 20, 20);
   const run = start_on("about:preferences", (root) => root.append(typed));
