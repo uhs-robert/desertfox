@@ -4,7 +4,7 @@ import { render_new_tab } from "./render.ts";
 import { follow_theme, follow_ui_style_pages, follow_user_css } from "../shared/theme/apply.ts";
 import { follow_settings } from "../shared/storage_watch.ts";
 import { listen_for_bundle_requests } from "../shared/page_bundle_tag.ts";
-import { mark_lock_on_once, remark_lock_on } from "../shared/page/lock_on.ts";
+import { mark_lock_on_once, remark_after_redraw, remark_lock_on } from "../shared/page/lock_on.ts";
 
 // What the look sheets animate in the intro: the Reticle brackets sit on the cards and boxes, and the other looks also move the clock, date, headings and hint. Document order is the order they play in.
 const LOCK_ON_BOXES = ".desertfox-card, .digital-clock, .weather-detail, .desertfox-newtab .clock, .desertfox-newtab .date, .desertfox-newtab .lists h4, .desertfox-newtab .command-hint";
@@ -23,6 +23,7 @@ async function draw(first: boolean): Promise<void> {
   }
   await render_new_tab(document.body, effective_settings(config.settings));
   if (first) mark_lock_on_once(document.body, LOCK_ON_BOXES);
+  else remark_after_redraw(document.body, LOCK_ON_BOXES);
 }
 
 listen_for_bundle_requests();

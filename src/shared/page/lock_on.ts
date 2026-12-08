@@ -18,14 +18,29 @@ export function mark_lock_on_once(root: ParentNode, box_selector: string): void 
   mark_boxes(root, box_selector);
 }
 
-// Marks the boxes in view again after a look switch. A box that stays marked restarts through the new look's keyframe name, so the unmark and mark here take effect in one style pass and only refresh the delays.
+// How long after a look switch a redraw still replays. A switch also rewrites the config status, so the page redraws, and that swaps in unmarked boxes after the switch already marked the old ones.
+const REPLAY_WINDOW_MS = 1500;
+let switched_at = -Infinity;
+
+// Marks the boxes in view again after a look switch. A box that stays marked restarts through the new look's keyframe name, so the unmark and mark here take effect in one style pass and only refresh the delays. Before the first draw it does nothing, so the first intro is not spent on an empty page.
 export function remark_lock_on(root: ParentNode, box_selector: string): void {
-  played = true;
+  if (!played) return;
+  switched_at = Date.now();
+  mark_again(root, box_selector);
+}
+
+function mark_again(root: ParentNode, box_selector: string): void {
   for (const box of Array.from(root.querySelectorAll("[data-lock-on]"))) {
     box.removeAttribute("data-lock-on");
     (box as HTMLElement).style.removeProperty("--lock-on-delay");
   }
   mark_boxes(root, box_selector);
+}
+
+// Called after every redraw but the first: marks the new boxes when a look switch came just before.
+export function remark_after_redraw(root: ParentNode, box_selector: string): void {
+  if (Date.now() - switched_at > REPLAY_WINDOW_MS) return;
+  mark_again(root, box_selector);
 }
 
 function mark_boxes(root: ParentNode, box_selector: string): void {
