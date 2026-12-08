@@ -1,4 +1,4 @@
-// The browser module's sidebar keys on the Customize page, with real keys: opening it puts the focus on its first control and j, k, gg and G move between the controls. The later keys of the hint keys ;c and ;yl start no y or c group there.
+// The browser module's sidebar keys on the Customize page, with real keys: opening it puts the focus on its first control and j, k, gg and G move between the controls. The later keys of the hint keys ;C and ;yl start no y or c group there.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
@@ -124,14 +124,14 @@ export async function run_cases(context) {
     await expect_inert_hint_key([";", "y", "l"], "y");
   });
 
-  await run_case("no key of ;c starts a c group on Customize", async () => {
+  await run_case("no key of ;C starts a C group on Customize", async () => {
     const dir = config_copy();
-    const has_c_group = async () => (await session_value(STATE_KEY))?.tree?.children?.c?.children?.q !== undefined;
-    writeFileSync(join(dir, "keymap.d", "90-c-group.toml"), '[normal]\ncq = "tab.next"\n');
+    const has_c_group = async () => (await session_value(STATE_KEY))?.tree?.children?.C?.children?.q !== undefined;
+    writeFileSync(join(dir, "keymap.d", "90-c-group.toml"), '[normal]\nCq = "tab.next"\n');
     await load_config_dir(dir);
     try {
       await poll_until("the state to carry the c group", has_c_group, { timeout_ms: 5000 });
-      await expect_inert_hint_key([";", "c"], "c");
+      await expect_inert_hint_key([";", "C"], "C");
     } finally {
       await load_config_dir(config_dir);
       await poll_until("the state to drop the c group", async () => !(await has_c_group()), { timeout_ms: 5000 });

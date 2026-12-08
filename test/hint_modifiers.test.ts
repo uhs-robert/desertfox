@@ -106,9 +106,10 @@ test("a key whose required param comes from a prompt still gets variants", () =>
 test("the default modifiers give the owner's keys and no stacked or refused ones", () => {
   const { compiled, warnings } = compile(DEFAULT_KEYMAP);
   assert.deepEqual(warnings, []);
-  for (const keys of [["r", "l"], ["B", "l"], ["n", "l"], ["h", "a"], ["x", "a"], ["2", "a"], ["B", "I"]]) assert.ok(node_at(compiled, ";", ...keys), keys.join(""));
+  for (const keys of [["r", "l"], ["B", "l"], ["n", "l"], ["h", "a"], ["x", "a"], ["2", "a"], ["c", "l"], ["B", "I"]]) assert.ok(node_at(compiled, ";", ...keys), keys.join(""));
   assert.equal(args_at(compiled, ";", "h", "a")?.action, "hover");
   assert.equal(args_at(compiled, ";", "2", "a")?.action, "double_click");
+  assert.equal(args_at(compiled, ";", "c", "l")?.action, "context_menu");
   assert.equal(node_at(compiled, ";", "2", "l"), undefined);
   // Keys that set their own action, the cmdline keys and stacked modifiers do not exist.
   for (const keys of [["B", "b"], ["B", "t"], ["B", "p"], ["h", "s"], ["r", "v"], ["r", "V"], ["B", ";"], ["r", "B"], ["p"], ["R"]]) assert.equal(node_at(compiled, ";", ...keys), undefined, keys.join(""));

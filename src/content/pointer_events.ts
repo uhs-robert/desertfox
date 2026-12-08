@@ -2,7 +2,7 @@
 
 export type MouseEventName =
   | "pointerover" | "pointerenter" | "pointermove" | "pointerout" | "pointerleave" | "pointerdown" | "pointerup"
-  | "mouseover" | "mouseenter" | "mousemove" | "mouseout" | "mouseleave" | "mousedown" | "mouseup" | "click" | "dblclick";
+  | "mouseover" | "mouseenter" | "mousemove" | "mouseout" | "mouseleave" | "mousedown" | "mouseup" | "click" | "dblclick" | "contextmenu";
 
 export type Point = { x: number; y: number };
 type EventTarget_ = { dispatchEvent?: (event: Event) => boolean; getBoundingClientRect?: () => { left: number; top: number; width: number; height: number } };
@@ -13,14 +13,14 @@ export function center_of(target: EventTarget_): Point {
   return { x: box ? box.left + box.width / 2 : 0, y: box ? box.top + box.height / 2 : 0 };
 }
 
-// One mouse-side event as the left button sends it. Returns false when the page cancelled it. The enter and leave events do not bubble. The point defaults to the middle of the target. A move across several elements passes one point, so every event of it agrees. `detail` is the click count.
-export function dispatch_mouse_event(target: EventTarget_, type: MouseEventName, related_target: EventTarget | null = null, at: Point = center_of(target), detail = 0): boolean {
+// One mouse-side event as the left button sends it. Returns false when the page cancelled it. The enter and leave events do not bubble. The point defaults to the middle of the target. A move across several elements passes one point, so every event of it agrees. `detail` is the click count and `button` is 0 for the left button, 2 for the right.
+export function dispatch_mouse_event(target: EventTarget_, type: MouseEventName, related_target: EventTarget | null = null, at: Point = center_of(target), detail = 0, button = 0): boolean {
   if (!target.dispatchEvent) return true;
   const stays_inside = /(enter|leave)$/.test(type);
-  const init = { bubbles: !stays_inside, cancelable: true, composed: !stays_inside, button: 0, buttons: type.endsWith("down") ? 1 : 0, relatedTarget: related_target, clientX: at.x, clientY: at.y };
+  const init = { bubbles: !stays_inside, cancelable: true, composed: !stays_inside, button, buttons: type.endsWith("down") ? (button === 2 ? 2 : 1) : 0, relatedTarget: related_target, clientX: at.x, clientY: at.y };
   // A browser sends `click` as a PointerEvent too, so the synthetic one is built the same way. The other pointer events carry no click count.
   const pointer = type[0] === "p";
-  return target.dispatchEvent(new (pointer || type === "click" ? PointerEvent : MouseEvent)(type, { ...init, ...(pointer ? {} : { detail }), pointerType: "mouse", isPrimary: true }));
+  return target.dispatchEvent(new (pointer || type === "click" || type === "contextmenu" ? PointerEvent : MouseEvent)(type, { ...init, ...(pointer ? {} : { detail }), pointerType: "mouse", isPrimary: true }));
 }
 
 // The parent that events and hover follow: the shadow host above a shadow root's top element.

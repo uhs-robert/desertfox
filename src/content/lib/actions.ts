@@ -4,16 +4,16 @@ import { enter_for_click, hover, leave_toward } from "./hover.ts";
 import { selector_of } from "./selector_of.ts";
 import { page_box } from "./page_box.ts";
 import type { PageBox } from "./page_box.ts";
-import type { FrameCue, MediaPin } from "../../shared/messages/content.ts";
+import type { ContextMenuAnswer, FrameCue, MediaPin } from "../../shared/messages/content.ts";
 import { parent_across_shadow } from "../player_box.ts";
 import { enter_fullscreen, leave_fullscreen } from "../fullscreen.ts";
 import { best_effort } from "../../shared/swallow.ts";
 import { center_of, dispatch_mouse_event } from "../pointer_events.ts";
-import type { Hoverable } from "../pointer_events.ts";
+import type { Hoverable, Point } from "../pointer_events.ts";
 
 declare const browser: MessagingBrowser;
 
-export type HintAction = "here" | "tab" | "background" | "window" | "caret" | "visual" | "copy" | "copy_text" | "copy_image" | "copy_selector" | "copy_html" | "inspect" | "download" | "delete" | "focus" | "hover" | "double_click" | "play_pause" | "mute" | "fullscreen" | "enter_media" | "enter_item" | "prompt" | "screenshot" | "screenshot_file" | "grab" | "grab_move" | "grab_swipe";
+export type HintAction = "here" | "tab" | "background" | "window" | "caret" | "visual" | "copy" | "copy_text" | "copy_image" | "copy_selector" | "copy_html" | "inspect" | "download" | "delete" | "focus" | "hover" | "double_click" | "context_menu" | "play_pause" | "mute" | "fullscreen" | "enter_media" | "enter_item" | "prompt" | "screenshot" | "screenshot_file" | "grab" | "grab_move" | "grab_swipe";
 
 export type Place = "here" | "tab" | "background" | "window";
 
@@ -39,6 +39,8 @@ export type ActionDeps = {
   start_mode_: (target: Element, mode: ModeAction) => void | Promise<unknown>;
   // Sends the element to the Inspector through the devtools page. A failed outcome carries the toast text.
   inspect_: (target: Element) => Promise<unknown>;
+  // Asks the browser module, through the background, to open Firefox's own menu at a point of this frame's viewport. Absent in tests of the other actions, and then the page's own event is all that is sent.
+  context_menu_?: (at: Point) => Promise<ContextMenuAnswer | undefined>;
   // Draws the shared focus mark on an element that took the focus. Absent in tests of the other actions.
   mark_?: MarkFocus;
 };
@@ -189,6 +191,35 @@ function double_click_like_a_mouse(target: Target, pointer_from: Hoverable | und
   select_word_at(target, center_of(target));
 }
 
+type ScreenWindow = Window & { mozInnerScreenX: number; mozInnerScreenY: number };
+
+// The center of the element in the viewport of the frame that runs this code, read at pick time: a point read earlier can lie on a neighbouring link once the page moves. An element of a same-site frame has its own viewport, so the frame's place on the screen is added.
+function menu_point(target: Target): Point {
+  const at = center_of(target);
+  const win = target.ownerDocument?.defaultView as unknown as ScreenWindow | null | undefined;
+  if (!win) return at;
+  const mine = window as unknown as ScreenWindow;
+  if (win === mine) return at;
+  return { x: at.x + win.mozInnerScreenX - mine.mozInnerScreenX, y: at.y + win.mozInnerScreenY - mine.mozInnerScreenY };
+}
+
+// A right click as a mouse sends it. A page that draws its own menu opens it on the contextmenu event. Firefox's menu cannot open this way.
+function right_click_like_a_mouse(target: Target, pointer_from: Hoverable | undefined, at: Point): void {
+  enter_for_click(target, pointer_from);
+  for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "contextmenu"] as const) dispatch_mouse_event(target, type, null, at, 0, 2);
+}
+
+// The module's menu comes first. A refusal opened none, so the page's own event follows, except where the module may have opened it already.
+function open_context_menu(target: Target, pointer_from: Hoverable | undefined, deps: ActionDeps): void | Promise<unknown> {
+  const at = center_of(target);
+  if (!deps.context_menu_) return right_click_like_a_mouse(target, pointer_from, at);
+  return deps.context_menu_(menu_point(target)).then((answer) => {
+    if (answer?.ok === true) return;
+    if (answer && !answer.fall_back) return { ok: false, message: answer.message };
+    right_click_like_a_mouse(target, pointer_from, at);
+  });
+}
+
 export type MarkFocus = (target: Element) => void;
 
 // What a person sees of focus: the page restyles these on `:focus` when it draws its own ring. The border is read by its longhands, because the computed `border` shorthand is empty when the sides differ.
@@ -265,6 +296,7 @@ export function perform(action: HintAction, target: Target, deps: ActionDeps, wi
   }
   if (action === "hover") return hover(target);
   if (action === "double_click") return double_click_like_a_mouse(target, pointer_from);
+  if (action === "context_menu") return open_context_menu(target, pointer_from, deps);
   if (action === "play_pause" || action === "mute" || action === "fullscreen") return act_on_media(action, target);
   if (action === "enter_media") return pin_media(target);
   if (starts_mode(action)) return deps.start_mode_(target as unknown as Element, action);

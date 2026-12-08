@@ -225,7 +225,7 @@ test("the find keys run on a locked page as their background variants, and only 
 
 test("the tree names the hint keys of the user's keymap, which the module claims where hints cannot run now", () => {
   for (const keys of ["f", "F", "; l", "W h"]) assert.ok(DEFAULT_TREE.hint_keys?.includes(keys), keys);
-  // `;c` hints Firefox itself in the module, and `;;` only opens the line with text.
+  // `;C` hints Firefox itself in the module, and `;;` only opens the line with text.
   for (const keys of ["; c", "; ;", "x x"]) assert.equal(DEFAULT_TREE.hint_keys?.includes(keys), false, keys);
   const rebound = scope_tree_of(compiled({ normal: { f: null, e: { id: "hint.run", args: { action: "here" } } } } as KeymapConfig), allowed, real_check);
   assert.ok(rebound.hint_keys?.includes("e"), "a remapped hint key");
@@ -849,4 +849,16 @@ test("native_leaf_of takes a native key and refuses a forwarded one, a register 
   assert.equal(native_leaf_of(keymap, '" a J', 0, real_check), undefined);
   assert.equal(native_leaf_of(keymap, "m a", 0, real_check)?.leaf.steps[0]?.invocation.args?.["key"], "a");
   assert.equal(native_leaf_of(keymap, "m -", 0, real_check), undefined);
+});
+
+test("a module with hint_context_menu maps ;c and its filter keys, and a module without it refuses them", () => {
+  const keymap = compiled();
+  const action = (keys: string) => page_hint_action_of(keymap, keys, true, true, true, true, true, true, true, true, true, true, true, false, true);
+  assert.deepEqual(action("; c l"), { ok: true, action: "context_menu", filter: "links" });
+  assert.deepEqual(action("; c b"), { ok: true, action: "context_menu", filter: "buttons" });
+  assert.deepEqual(action("; c a"), { ok: true, action: "context_menu", filter: "every" });
+  for (const keys of ["; c s", "; c m", "; c f"]) assert.equal(action(keys).ok, false, keys);
+  assert.equal(page_hint_action_of(keymap, "; c l", true, true, true, true, true, true, true, true, true, true, true).ok, false);
+  assert.equal(page_hint_choice_of({ action: "context_menu", filter: "clickable" }, false, false, false, false, false, false, false, false, false, false, false, true).ok, true);
+  assert.equal(page_hint_choice_of({ action: "context_menu", filter: "clickable", rapid: true }, true, false, false, false, false, false, false, false, false, false, false, true).ok, false);
 });

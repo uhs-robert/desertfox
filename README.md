@@ -80,7 +80,7 @@ The host also installs a `desertfox` shell command. See [The desertfox shell com
 Firefox blocks extensions on its own pages, so a key like `J` does nothing on the settings page, a PDF or addons.mozilla.org. The browser module lifts that limit and takes your keys into Firefox itself:
 
 - Move through locked pages. Tab, scroll, search and most other keys work on `about:` pages, in the PDF viewer, in Reader View and on addons.mozilla.org. Tab and scroll keys also work on a tab that has not started loading.
-- Press the Firefox buttons that `;c` labels from the keyboard. It labels the toolbars, tabs, menus, dialogs and the downloads panel.
+- Press the Firefox buttons that `;C` labels from the keyboard. It labels the toolbars, tabs, menus, dialogs and the downloads panel.
 - Walk Firefox's own lists with `j` and `k`: the sidebar, vertical tabs, DevTools trees, menus, the Library and the print dialog.
 - Work in splits. Open, close and resize them, and move the focus between the page, the sidebar, the other pane and DevTools.
 - Get a Vim-like status bar in place of the mode badge, and a colored edge on the focused region, like an active pane.
@@ -210,7 +210,7 @@ Open a group for the details. [docs/keymap.md](docs/keymap.md) lists every defau
 
 - Click anything: press `f`, then type the short label next to a link, button, input or image. `F` opens a link in a background tab.
 - Narrow the labels by link text: press `/` in hint mode and type part of the text.
-- Do more with a label: the `;` keys copy a link, a picture, an element's text, its CSS selector or its HTML, download a file, hover, double-click, focus, inspect in DevTools, or focus a frame.
+- Do more with a label: the `;` keys copy a link, a picture, an element's text, its CSS selector or its HTML, download a file, hover, double-click, open the context menu, focus, inspect in DevTools, or focus a frame.
 - Drag and drop: `;Gg` grabs an element and moves it with `h` `j` `k` `l`, `;gg` grabs one and drops it on a target you pick, and `;s` swipes a carousel.
 - Scroll with `j` and `k`, jump with `gg` and `G`, and go back and forward with `H` and `L`.
 - Jump between headings with `sh`, and to the next or previous page with `]]` and `[[`. On a page that loads more as you scroll, `]]` loads more when the page shows at least three stacked items and has no next-page control: it clicks a load-more button below the list, or scrolls to the end of a list that fills the page.
