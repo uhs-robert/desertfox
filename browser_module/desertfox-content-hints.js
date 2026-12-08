@@ -629,7 +629,7 @@
 
     const needs_link = (action, filter, images) => filter !== "frames" && filter !== "media" && (images || LINK_ACTIONS.includes(action) || action === "download" || filter === "links");
     // A download and a hover take any link with a web address: the plain link rule leaves out a link that downloads, which is the point of the first.
-    const link_counts = (element, flags, action) => (action === "download" || action === "hover" ? web_href(element) !== undefined : (flags & LINK_BIT) !== 0);
+    const link_counts = (element, flags, action) => (action === "download" || action === "hover" || action === "context_menu" ? web_href(element) !== undefined : (flags & LINK_BIT) !== 0);
 
     function collect_targets(win, doc, action, page, filter) {
       const images = filter === "images";

@@ -1763,6 +1763,19 @@ test("a context menu pick on a restricted host sends one real right click from t
   assert.equal(run.held(), undefined);
 });
 
+test("a context menu on the links filter labels an .xpi link too, and the pick opens the menu and follows nothing", async () => {
+  const { parts, build } = listing();
+  const run = start_on({}, build);
+  const sent: unknown[][] = [];
+  Object.assign(run.chrome.content, { synthesizeMouseEvent: (...args: unknown[]) => void sent.push(args) });
+  const { pick } = await labelled(run, 5, "context_menu", { filter: "links" });
+  assert.equal((await pick(parts.install))?.ok, true);
+  assert.equal(sent.length, 1);
+  assert.equal(parts.install.clicks, 0);
+  assert.deepEqual(parts.install.dispatched, []);
+  assert.equal(run.marked(), false);
+});
+
 test("a context menu pick on a restricted host whose target is covered or whose window cannot send the event says gone and sends nothing", async () => {
   const { parts, build } = listing();
   const run = start_on({}, build);
