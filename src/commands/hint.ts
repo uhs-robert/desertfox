@@ -12,12 +12,12 @@ const GRABBABLE = [...NON_LINK_FILTERS, "draggable"];
 define("hint.run", {
   name: "hint",
   label: "Hint",
-  intent: "Pick a page element by key and act on it. It labels the elements on the page with keys, then acts on the one you pick: open it here, in a tab, in a background tab or in a window, copy its address, its text, its picture, its CSS selector or its HTML, select it in the DevTools Inspector, download it, delete it, focus it, hover it or double-click it. Hover sends the pointer events a mouse sends on entering, so menus, tooltips and previews that a script opens appear. A menu that only a CSS :hover rule opens does not. Escape or the next hover ends it. Caret and visual start caret mode or visual mode at the element. Prompt opens the command line with a command and the address of the element, to edit before Enter runs it. Rapid keeps hint mode open for more picks, and opens links in background tabs unless the action says otherwise. Rapid with copy or copy text collects the picks into one deduplicated list on the clipboard. Grab drags one element to another: it picks the element, then the target, and drops it there. The target pass labels the places the element can likely go (the other cards and the columns of a board, marked drop zones), or every visible element when it finds few. Tab in it labels every element. Grab move picks the element and moves it with h j k l, Enter drops it and Escape cancels. Swipe picks a carousel or snap box and flings it with h j k l until Escape, and l shows the next slide. A page that ignores synthetic events ignores the drag. Screenshot copies a picture of the element, or saves it with screenshot file, and the blocks filter labels what is worth one. It works in a frame of the same site only. Prompt, the grabs and swipe ignore rapid. Lists labels every list and grid and starts item mode on the one you pick, at once when the page has one. Text keeps only the links whose text holds it. In item mode the labels of the current item come first, so they are the shortest.",
+  intent: "Pick a page element by key and act on it. It labels the elements on the page with keys, then acts on the one you pick: open it here, in a tab, in a background tab or in a window, copy its address, its text, its picture, its CSS selector or its HTML, select it in the DevTools Inspector, download it, delete it, focus it, hover it double-click it or open its context menu. Hover sends the pointer events a mouse sends on entering, so menus, tooltips and previews that a script opens appear. A menu that only a CSS :hover rule opens does not. Escape or the next hover ends it. Caret and visual start caret mode or visual mode at the element. Prompt opens the command line with a command and the address of the element, to edit before Enter runs it. Rapid keeps hint mode open for more picks, and opens links in background tabs unless the action says otherwise. Rapid with copy or copy text collects the picks into one deduplicated list on the clipboard. Grab drags one element to another: it picks the element, then the target, and drops it there. The target pass labels the places the element can likely go (the other cards and the columns of a board, marked drop zones), or every visible element when it finds few. Tab in it labels every element. Grab move picks the element and moves it with h j k l, Enter drops it and Escape cancels. Swipe picks a carousel or snap box and flings it with h j k l until Escape, and l shows the next slide. A page that ignores synthetic events ignores the drag. Context menu right-clicks the element at its center: with the browser module on it opens Firefox's own menu (open link, save image, inspect), and without it the page gets a contextmenu event, which opens a menu the page draws itself. Screenshot copies a picture of the element, or saves it with screenshot file, and the blocks filter labels what is worth one. It works in a frame of the same site only. Prompt, the grabs and swipe ignore rapid. Lists labels every list and grid and starts item mode on the one you pick, at once when the page has one. Text keeps only the links whose text holds it. In item mode the labels of the current item come first, so they are the shortest.",
   params: [
     {
       name: "action",
       type: "enum",
-      values: [...WHERE, "caret", "visual", "copy", "copy_text", "copy_image", "copy_selector", "copy_html", "inspect", "download", "delete", "focus", "hover", "double_click", "play_pause", "mute", "fullscreen", "enter_media", "enter_item", "prompt", "screenshot", "screenshot_file", "grab", "grab_move", "grab_swipe"],
+      values: [...WHERE, "caret", "visual", "copy", "copy_text", "copy_image", "copy_selector", "copy_html", "inspect", "download", "delete", "focus", "hover", "double_click", "context_menu", "play_pause", "mute", "fullscreen", "enter_media", "enter_item", "prompt", "screenshot", "screenshot_file", "grab", "grab_move", "grab_swipe"],
       default: [{ value: "enter_item", when: { filter: ["lists"], frames: ["same_origin"] } }, { value: "play_pause", when: { filter: ["media"] } }, { value: "background", when: { filter: ["links"], rapid: [true] } }, { value: "tab", when: { filter: ["images"] } }, { value: "focus", when: { filter: ["frames"] } }, "here"],
       value_when: {
         prompt: { filter: HAS_ADDRESS },
@@ -46,7 +46,7 @@ define("hint.run", {
         screenshot: { frames: ["same_origin"] },
         screenshot_file: { frames: ["same_origin"] },
       },
-      short: { ...WHERE_SHORT, caret: "c", visual: "v", copy: "y", copy_text: "Y", copy_image: "C", copy_selector: "S", copy_html: "H", inspect: "o", download: "D", delete: "d", focus: "f", double_click: "k", play_pause: "P", mute: "M", fullscreen: "F", enter_media: "A", prompt: "L", screenshot: "X", screenshot_file: "x", grab: "g", grab_move: "G", grab_swipe: "z" },
+      short: { ...WHERE_SHORT, caret: "c", visual: "v", copy: "y", copy_text: "Y", copy_image: "C", copy_selector: "S", copy_html: "H", inspect: "o", download: "D", delete: "d", focus: "f", double_click: "k", context_menu: "R", play_pause: "P", mute: "M", fullscreen: "F", enter_media: "A", prompt: "L", screenshot: "X", screenshot_file: "x", grab: "g", grab_move: "G", grab_swipe: "z" },
       value_labels: {
         here: "to click",
         tab: "in new tab",
@@ -65,6 +65,7 @@ define("hint.run", {
         focus: "to focus",
         hover: "to hover",
         double_click: "to double-click",
+        context_menu: "to open the context menu",
         play_pause: "to play or pause",
         mute: "to mute or unmute",
         fullscreen: "to toggle fullscreen",
@@ -95,6 +96,7 @@ define("hint.run", {
         focus: "Focus the element.",
         hover: "Hover the element, which a CSS :hover rule ignores.",
         double_click: "Click the element twice and select its middle word.",
+        context_menu: "Open the context menu of the element.",
         play_pause: "Play the media, or pause it when it plays.",
         mute: "Mute the media, or unmute it when it is muted.",
         fullscreen: "Show the player in fullscreen, or leave fullscreen.",

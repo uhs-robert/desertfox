@@ -9,6 +9,8 @@ import { relay_plan } from "../shared/relay.ts";
 import { registry } from "../shared/registry/builtin.ts";
 import { bundle_loader, container_names, container_stores, image_deps, read_disabled, send_to_tab } from "./browser_deps.ts";
 import { capture_picked_in_browser, is_picked_capture } from "./capture_browser.ts";
+import { open_picked_menu } from "./context_menu_pick.ts";
+import type { ContextMenuPickDeps } from "./context_menu_pick.ts";
 import { run_image_action } from "./image_actions.ts";
 import { hint_selectors_reply, join_mode, media_quality_reply, read_keymap_reply, rule_addresses_of, sender_at } from "./page_keymap.ts";
 import { strip_patterns_for } from "./strip_patterns.ts";
@@ -90,6 +92,7 @@ export type ContentDeps = {
   media_quality: ReturnType<typeof create_media_quality>;
   browser_module: Pick<ReturnType<typeof create_browser_module>, "bar_report" | "bar_active" | "bar_focus" | "surface_report">;
   is_locked_tab: (tab_id: number) => Promise<boolean>;
+  context_menu_pick: ContextMenuPickDeps;
   cmdline_panel: Pick<CmdlinePanel, "opened" | "asker_of" | "closed" | "open_for_surface" | "line_step">;
 };
 
@@ -337,7 +340,7 @@ export const content_handlers = (deps: ContentDeps) => {
       // A request that is no scan gets no answer. The sender's type leaves that out, because the content script always sends a well-formed scan.
       run: (request, sender) => (is_scan_request(request) ? deps.find_scan.answer(request, is_surface_frame(sender.frameId) ? `${sender.frameId}` : `${sender.tab?.id}:${sender.frameId}`) : (undefined as never)),
     },
-    image_action: { from: "any", run: (request, sender) => is_picked_capture(request) ? capture_picked_in_browser(request, { tab_id: sender.tab?.id, frame_id: sender.frameId, document_id: (sender as { documentId?: string }).documentId }) : run_image_action(image_deps, request, { incognito: sender.tab?.incognito === true, cookie_store_id: sender.tab?.cookieStoreId }) },
+    image_action: { from: "any", run: (request, sender) => request.action === "context_menu" ? open_picked_menu(deps.context_menu_pick, sender.tab?.id, sender.frameId, request.x, request.y) : is_picked_capture(request) ? capture_picked_in_browser(request, { tab_id: sender.tab?.id, frame_id: sender.frameId, document_id: (sender as { documentId?: string }).documentId }) : run_image_action(image_deps, request, { incognito: sender.tab?.incognito === true, cookie_store_id: sender.tab?.cookieStoreId }) },
     inspect_pick: { from: "any", run: (_request, sender) => (sender.tab?.id === undefined ? Promise.resolve({ ok: false as const, message: "No tab to inspect" }) : inspect_relay.pick(sender.tab.id)) },
     read_hint_selectors: { from: "any", run: (request, sender) => hint_selectors_reply(browser.storage.local, sender_at(sender, request.url).url) },
     read_strip_patterns: { from: "any", run: (request) => strip_patterns_for(browser.storage.local, request.address) },

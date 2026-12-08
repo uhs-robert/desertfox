@@ -989,3 +989,38 @@ test("focus draws no mark while the page's focus style transitions", (context) =
   perform("focus", page.element as never, { ...NO_DEPS, mark_: (target) => marked.push(target) });
   assert.deepEqual(marked, []);
 });
+
+const RIGHT_CLICK = ["pointerover", "pointerenter", "mouseover", "mouseenter", "pointerdown", "mousedown", "pointerup", "mouseup", "contextmenu"];
+
+function menu_page(answer?: unknown) {
+  const sent: { type: string; button?: number; clientX?: number; clientY?: number }[] = [];
+  const asked: { x: number; y: number }[] = [];
+  const page = fixture("a", { href: "https://example.com/", dispatchEvent: (event: { type: string }) => { sent.push(event); return true; } });
+  const context_menu_ = (at: { x: number; y: number }) => (asked.push(at), Promise.resolve(answer));
+  const deps = { open_link_: () => undefined, copy: () => undefined, strip_: (address: string) => address, image_action: () => undefined, start_mode_: () => undefined, ...(answer === "none" ? {} : { context_menu_ }) };
+  return { sent, asked, run: () => perform("context_menu", page.element as never, deps as never) };
+}
+
+test("context_menu without a module send sends the right-click sequence at the center, with button 2 and no click", async () => {
+  const page = menu_page("none");
+  await page.run();
+  assert.deepEqual(page.sent.map((event) => event.type), RIGHT_CLICK);
+  assert.deepEqual(page.sent.slice(4).map((event) => event.button), [2, 2, 2, 2, 2]);
+  assert.deepEqual([page.sent[8]!.clientX, page.sent[8]!.clientY], [60, 40]);
+});
+
+test("context_menu sends the center to the module and sends no event of its own when the menu opened", async () => {
+  const page = menu_page({ ok: true });
+  await page.run();
+  assert.deepEqual(page.asked, [{ x: 60, y: 40 }]);
+  assert.deepEqual(page.sent.map((event) => event.type), []);
+});
+
+test("context_menu falls back to the page's own event after a refusal, and sends nothing after an unanswered request", async () => {
+  const refused = menu_page({ ok: false, message: "Firefox protects this page", fall_back: true });
+  await refused.run();
+  assert.deepEqual(refused.sent.map((event) => event.type), RIGHT_CLICK);
+  const unanswered = menu_page({ ok: false, message: "Needs the browser module", fall_back: false });
+  assert.deepEqual(await unanswered.run(), { ok: false, message: "Needs the browser module" });
+  assert.deepEqual(unanswered.sent, []);
+});

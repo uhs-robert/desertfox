@@ -20,6 +20,17 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, press_
   const link_count = async () => await in_active_tab(`document.querySelectorAll("a[href]").length`);
   const wait_for_link_count = (count, what) => poll_until(what, async () => (await link_count()) === count);
   const notice_text = () => in_active_tab(`[...document.documentElement.children].map((child) => child.openOrClosedShadowRoot?.querySelector(".desertfox-toast, .desertfox-hint-message")?.textContent ?? "").join("")`);
+  // With the module off no menu of Firefox's own can open, so the pick sends the page's own right-click sequence, which a page-drawn menu listens for.
+  await run_case(";cl a sends the page a right-click sequence on the link, with the module off", async () => {
+    await open_page("hints", "p6_context_menu", { new_tab: true });
+    await in_active_tab(`for (const type of ["mousedown", "contextmenu"]) document.addEventListener(type, (event) => { if (event.button === 2 && event.target.closest("a[href]")) document.documentElement.setAttribute("data-cm-" + type, event.target.closest("a[href]").getAttribute("href")); event.preventDefault(); }, true); 0`);
+    await press_keys(";cl");
+    await wait_for_labels(";cl");
+    await press_keys("a");
+    await wait_for_label_count(0, "gone after the pick");
+    for (const type of ["mousedown", "contextmenu"]) await poll_until(`the ${type} of button 2 on the link`, async () => (await in_active_tab(`document.documentElement.getAttribute("data-cm-${type}") ?? ""`)).endsWith("hint_one"));
+  });
+
   // A copy has no report of its own. The labels go when the pick is handled, and opening the paste page takes longer than the copy.
 
   await run_case(";yl a copies the link address", async () => {

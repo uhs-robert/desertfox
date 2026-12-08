@@ -1,4 +1,4 @@
-// The browser module's sidebar keys with real keys: j, Escape, / and e then L in the history panel, x in the open tabs panel and j and Enter in the vertical tab strip, and ;c over the history rows and the default bookmarks tree.
+// The browser module's sidebar keys with real keys: j, Escape, / and e then L in the history panel, x in the open tabs panel and j and Enter in the vertical tab strip, and ;C over the history rows and the default bookmarks tree.
 // The sidebar table is the one the extension builds from the default keymap's sidebar mode.
 import { module_steps } from "./browser_module_steps.mjs";
 
@@ -112,7 +112,7 @@ export async function run_cases(context) {
     await hide_panel();
   });
 
-  await run_case("in the history list ;c labels the rows and a row's label opens that page in the tab", async () => {
+  await run_case("in the history list ;C labels the rows and a row's label opens that page in the tab", async () => {
     await sidebar_table_ready();
     await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; })()`);
     await show_panel("viewHistorySidebar");
@@ -121,8 +121,8 @@ export async function run_cases(context) {
       if ((await row_labels()).length > 0) await press_keys("-k", "Escape");
     });
     const before = await selected_page();
-    await press_keys(";", "c");
-    await explain(poll_until(";c to label the history rows", async () => (await row_labels()).length > 0, { timeout_ms: 4000 }));
+    await press_keys(";", "C");
+    await explain(poll_until(";C to label the history rows", async () => (await row_labels()).length > 0, { timeout_ms: 4000 }));
     // A pick counts the label's letters only after the labels have shown a while.
     await sleep(450);
     const labels = await row_labels();
@@ -172,7 +172,7 @@ export async function run_cases(context) {
       return null;
     })()`);
 
-  await run_case("in the bookmarks tree ;c labels the rows, a bookmark's label opens the page and a folder's label opens the folder", async () => {
+  await run_case("in the bookmarks tree ;C labels the rows, a bookmark's label opens the page and a folder's label opens the folder", async () => {
     await sidebar_table_ready();
     await chrome(`(async () => {
       const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs");
@@ -198,8 +198,8 @@ export async function run_cases(context) {
     on_teardown(async () => {
       if ((await tree_labels()).length > 0) await press_keys("-k", "Escape");
     });
-    await press_keys(";", "c");
-    await explain(poll_until(";c to label the bookmark rows", async () => (await tree_labels()).some((label) => label.title === "tree mark"), { timeout_ms: 4000 }));
+    await press_keys(";", "C");
+    await explain(poll_until(";C to label the bookmark rows", async () => (await tree_labels()).some((label) => label.title === "tree mark"), { timeout_ms: 4000 }));
     await sleep(450);
     const mark = (await tree_labels()).find((label) => label.title === "tree mark");
     await press_keys(...mark.text.split(""));
@@ -209,8 +209,8 @@ export async function run_cases(context) {
     expect((await folder_open()) === false, "the folder is open before its label was picked");
     await chrome(`(async () => { ${W}.SidebarController.browser.contentDocument.getElementById("bookmarks-view").focus(); })()`);
     await explain(poll_until("the tree to take the focus", async () => /^tree/.test((await focus()).panel ?? "") && (await focus()).in_panel));
-    await press_keys(";", "c");
-    await explain(poll_until(";c to label the rows again", async () => (await tree_labels()).some((label) => label.title === "tree folder"), { timeout_ms: 4000 }));
+    await press_keys(";", "C");
+    await explain(poll_until(";C to label the rows again", async () => (await tree_labels()).some((label) => label.title === "tree folder"), { timeout_ms: 4000 }));
     await sleep(450);
     const folder = (await tree_labels()).find((label) => label.title === "tree folder");
     await press_keys(...folder.text.split(""));

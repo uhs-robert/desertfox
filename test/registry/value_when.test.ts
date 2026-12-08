@@ -45,7 +45,7 @@ test("inspect is refused across frames, because the devtools eval runs in the to
   const result = check_args(hint, { action: "inspect", filter: "every", frames: "all_frames" });
   assert.equal(result.ok ? "" : result.error, "action inspect needs frames same_origin");
   assert.equal(check_args(hint, { action: "inspect", filter: "every" }).ok, true);
-  for (const action of ["here", "tab", "copy", "copy_html", "hover", "double_click", "focus", "prompt"]) assert.equal(check_args(hint, { action, filter: "all", frames: "all_frames" }).ok, true, action);
+  for (const action of ["here", "tab", "copy", "copy_html", "hover", "double_click", "context_menu", "focus", "prompt"]) assert.equal(check_args(hint, { action, filter: "all", frames: "all_frames" }).ok, true, action);
 });
 
 test("caret and visual run across frames, because the owner frame starts the mode, and enter_media stays refused", () => {
@@ -154,4 +154,8 @@ test("prompt needs a filter with an address, and its command takes a command nam
   assert.equal(check_args(hint, { action: "prompt", filter: "links", command: "open -t -c" }).ok, true);
   for (const command of ["open | x", "open; x", "open 'x'", "Open", "open $(x)", "open\nx", "open --tab=x", ""]) assert.equal(check_args(hint, { action: "prompt", filter: "links", command }).ok, false, command);
   assert.equal(check_args(hint, { action: "copy", filter: "links", command: "open" }).ok, false);
+});
+
+test("context_menu is allowed for the links filter, which double_click refuses", () => {
+  assert.equal(check_args(hint, { action: "context_menu", filter: "links" }).ok, true);
 });

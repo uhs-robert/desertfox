@@ -21,7 +21,7 @@ const leaves_of = (node: TreeBranch | undefined, path = ""): Map<string, TreeLea
 const normalized = (sequence: string) => (parse_sequence(sequence).tokens ?? []).join("");
 
 // The lists the default keymap copied from normal mode before the rule. Media mode names its short list in the keymap (`only`).
-const NORMAL_ONLY_HINT_KEYS = [";fF", ";fe", ";c"];
+const NORMAL_ONLY_HINT_KEYS = [";fF", ";fe", ";C"];
 const KEPT_IN_ITEM = ["J", "K", "gt", "gT", "<C-d>", "<C-u>", "<C-f>", "<C-g>", "<CS-g>", ":", "<F1>", "g?", "f", "F", "/", "]]", "[[", "<C-o>", "<C-i>", "gi", "H", "L", "aa", "aF", "aP", "ah", "al", "a0", "a$", "a%", "aH", "aL", "aj", "ak", "a<", "a>", "a=", "ac", "a,", "a.", "am", "ap", "aq", "ar", "ai", "A", "i", "gV", "n", "N", "*", "#", "<S-Escape>", "<S-Insert>", "<AC-Escape>", "<AC-`>", ",i", "<C-v>"].map(normalized);
 const MEDIA_KEYS_OF_NORMAL = ["f", ":", "A", ";M", ";m", ";ym"];
 const COPIED: Record<"item" | "media", (sequence: string) => boolean> = {
@@ -58,7 +58,7 @@ for (const mode of ["item", "media"] as const) {
     for (const [sequence, leaf] of before) assert.deepEqual(now.get(sequence), leaf, sequence);
   });
 
-  test(`${mode} mode: the rule adds exactly the reviewed keys, and ;fF, ;fe, ;c and gF stay out`, () => {
+  test(`${mode} mode: the rule adds exactly the reviewed keys, and ;fF, ;fe, ;C and gF stay out`, () => {
     const before = old_keys(mode);
     const gained = [...leaves_of(resolved[mode]).keys()].filter((sequence) => !before.has(sequence));
     assert.deepEqual(gained.sort(), [...GAINED[mode]].sort());
