@@ -5,6 +5,7 @@ import { numbered_windows } from "../background/complete_items.ts";
 import type { NumberedWindow, WindowLike } from "../background/complete_items.ts";
 import { read_recent_window_ids } from "../background/window_focus.ts";
 import { browser_workspaces } from "../background/workspace_browser.ts";
+import { clear_close_redo } from "../background/close_batches.ts";
 import { warn_and_go } from "../shared/swallow.ts";
 import { own_pages_for, typed_url_target } from "./open_target.ts";
 
@@ -89,7 +90,10 @@ export const browser_window_deps: WindowDeps = {
   create: async ({ url, private_window }) => {
     await browser.windows.create({ ...(url === undefined ? {} : { url }), incognito: private_window });
   },
-  close: (window_id) => browser.windows.remove(window_id),
+  close: (window_id) => {
+    void clear_close_redo();
+    return browser.windows.remove(window_id);
+  },
   move_hidden_workspaces_out: (window_id) => browser_workspaces.move_out(window_id),
   windows: () => browser.windows.getAll({ populate: true }),
   recent_window_ids: () => read_recent_window_ids(browser.storage.session),

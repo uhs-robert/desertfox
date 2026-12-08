@@ -177,6 +177,7 @@ test("a file selects the pieces that a narrower rule missed", () => {
 // An imported file that selects less than its importer on purpose: `"<imported> <- <importer>"` and the reason.
 const importer_exceptions: Record<string, string> = {
   "src/background/last_tab.ts <- src/background/browser_module_close.ts": "of the pieces that use the module, only those that close tabs reach the rule, and the areas of last_tab.ts select them",
+  "src/background/close_batches.ts <- src/background/browser_module_close.ts": "of the pieces that use the module, only those that close tabs reach the redo clear, and the areas of close_batches.ts select them",
 };
 
 test("a src file selects every piece that a file importing it selects", () => {

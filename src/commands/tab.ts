@@ -99,6 +99,15 @@ export function make_tab_handlers(deps: TabDeps) {
     return { visible, place: visible.indexOf(current) };
   }
 
+  // The focus leaves the closing tabs for the nearest shown tab first, as `dd` moves it, so Firefox does not pick its own tab.
+  async function focus_outside(window_id: number, closing: readonly number[]): Promise<void> {
+    const tabs = await deps.tabs_in_window(window_id);
+    const active = tabs.find((tab) => tab.active);
+    if (!active || !closing.includes(active.id)) return;
+    const outside = nearest_tab(tabs.filter(counts_as_visible), active.index, (tab) => !closing.includes(tab.id));
+    if (outside) await deps.activate(outside.id);
+  }
+
   async function activate_at(tabs: TabInfo[], index: number): Promise<void> {
     const target = tabs[index];
     if (target) await deps.activate(target.id);
@@ -263,7 +272,12 @@ export function make_tab_handlers(deps: TabDeps) {
     // A private window keeps no redo, as it records no batch.
     redo_close: async (ctx: CommandContext, args: { count: number }) => {
       if (ctx.tab_id !== undefined && (await deps.tab_place(ctx.tab_id))?.incognito === true) throw new RuntimeRefusal("a private window keeps no redo");
-      const closed = await deps.redo_close(args.count, (window_id, tab_ids) => deps.before_close(window_id, tab_ids, (_outcome, fresh_ids) => deps.remove(fresh_ids)));
+      const closed = await deps.redo_close(args.count, (window_id, tab_ids) =>
+        deps.before_close(window_id, tab_ids, async (outcome, fresh_ids) => {
+          if (outcome !== "ends_workspace") await focus_outside(window_id, tab_ids);
+          await deps.remove(fresh_ids);
+        }),
+      );
       if (closed === 0) throw new RuntimeRefusal("nothing to redo");
     },
     switch: async (ctx: CommandContext, args: { tab: string }) => {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { create_close_batches } from "../../src/background/close_batches.ts";
-import type { ClosedEntry } from "../../src/background/close_batches.ts";
+import type { CloseBatchDeps, ClosedEntry } from "../../src/background/close_batches.ts";
 import { close_tabs } from "../../src/background/tab_actions.ts";
 
 const yield_now = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -94,8 +94,12 @@ function make_browser() {
 }
 
 function make(browser: ReturnType<typeof make_browser>, data = new Map<string, unknown>(), pending_wait_ms?: number) {
+  return create_close_batches({ ...deps_of(browser, data), ...(pending_wait_ms !== undefined && { pending_wait_ms }) });
+}
+
+function deps_of(browser: ReturnType<typeof make_browser>, data: Map<string, unknown>): CloseBatchDeps {
   let id = 0;
-  return create_close_batches({
+  return {
     storage: {
       get: async (key: string) => (data.has(key) ? { [key]: structuredClone(data.get(key)) } : {}),
       set: async (items: Record<string, unknown>) => void Object.entries(items).forEach(([key, value]) => data.set(key, structuredClone(value))),
@@ -108,8 +112,7 @@ function make(browser: ReturnType<typeof make_browser>, data = new Map<string, u
     }),
     recently_closed: async () => (await yield_now(), browser.closed()),
     restore: browser.restore,
-    ...(pending_wait_ms !== undefined && { pending_wait_ms }),
-  });
+  };
 }
 
 function open_tabs(browser: ReturnType<typeof make_browser>, from: number, count: number, url_of = (id: number) => `https://a.test/${id}`, incognito = false, window = 1): number[] {
@@ -680,4 +683,35 @@ test("a redo held by a page that asks whether to leave does not hold the next u"
   void batches.redo_close(0, () => new Promise(() => undefined));
   await yield_now();
   assert.equal(await batches.restore_tabs(1), 0, "u ran, with nothing left to reopen");
+});
+
+test("a counted u that fails partway still records the tabs it reopened", async () => {
+  const browser = make_browser();
+  const data = new Map<string, unknown>();
+  open_tabs(browser, 1, 2);
+  for (const id of [1, 2]) await browser.remove(id);
+  let restores = 0;
+  const batches = create_close_batches({
+    ...deps_of(browser, data),
+    restore: async (session_id) => {
+      if (++restores === 2) throw new Error("no session");
+      return browser.restore(session_id);
+    },
+  });
+  await assert.rejects(batches.restore_tabs(2));
+  assert.equal(browser.ids().length, 1);
+  assert.equal(await redo(make(browser, data), browser), 1, "the tab that came back is on the stack");
+});
+
+test("a redo whose close is refused keeps the tabs still open, so the next redo tries again", async () => {
+  const browser = make_browser();
+  const batches = make(browser);
+  const ids = open_tabs(browser, 10, 2);
+  await batches.record(ids, () => close_in_parallel(browser, ids));
+  await batches.restore_last_close();
+  await assert.rejects(batches.redo_close(0, async () => {
+    throw new Error("refused");
+  }));
+  assert.equal(browser.ids().length, 2);
+  assert.equal(await redo(batches, browser), 2);
 });

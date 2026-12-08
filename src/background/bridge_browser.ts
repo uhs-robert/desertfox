@@ -19,6 +19,7 @@ import { create_router } from "./router.ts";
 import type { RouterDeps } from "./router.ts";
 import { ignore_refusal, warn_and_go } from "../shared/swallow.ts";
 import { HOST_CONNECTED_STORAGE_KEY } from "../shared/config/storage_keys.ts";
+import { clear_close_redo } from "./close_batches.ts";
 
 const as_bridge_window = (window: browser.windows.Window): BridgeWindow | undefined =>
   window.id === undefined ? undefined : { id: window.id, focused: window.focused === true, private: window.incognito === true };
@@ -81,7 +82,11 @@ export const browser_tab_switch = (): TabSwitch =>
     select: async (tab_id) => void (await browser.tabs.update(tab_id, { active: true })),
     focus_window: async (window_id) => void (await browser.windows.update(window_id, { focused: true })),
     set_preface: async (window_id, text) => void (await browser.windows.update(window_id, { titlePreface: text })),
-    remove: (tab_id) => browser.tabs.remove(tab_id),
+    // The host's close verb is a DesertFox close, so it clears the redo stack as `record` does.
+    remove: (tab_id) => {
+      void clear_close_redo();
+      return browser.tabs.remove(tab_id);
+    },
     before_close: browser_last_tab.before_close,
     capture: (tab_id, options) => browser.tabs.captureTab(tab_id, options),
     after: (run, delay_ms) => void setTimeout(run, delay_ms),
