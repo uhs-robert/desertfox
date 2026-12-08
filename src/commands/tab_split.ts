@@ -70,7 +70,7 @@ define("pane.close_both", {
       // Only the module's close lets Firefox ask before the window closes (a private download, `browser.tabs.warnOnClose`).
       const takes_window = outcome === "closes_window" && closes_every_shown_tab(await shown_flags(current.window_id), fresh_ids);
       // Not the module's close for the rest: it answers while a page still asks whether to leave, and the rule needs to know when the close has ended.
-      return takes_window ? pane_call("pane.close_both") : record_close_batch(fresh_ids, () => browser.tabs.remove(fresh_ids));
+      return record_close_batch(fresh_ids, () => (takes_window ? pane_call("pane.close_both") : browser.tabs.remove(fresh_ids)));
     });
   },
 });

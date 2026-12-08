@@ -6,9 +6,9 @@ import { close_tabs } from "../../src/background/tab_actions.ts";
 
 const yield_now = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-// Firefox's closed-tab list, newest first, capped at 25 entries as `browser.sessionstore.max_tabs_undo` is. The clock moves 1 ms per close.
-// As `getRecentlyClosed` does, it lists the closed tabs of open windows only: a window's earlier closed tabs go inside its window entry when it
-// closes, and come back as tab entries when the window reopens.
+// Firefox's closed tabs: each window keeps its newest 25, as `browser.sessionstore.max_tabs_undo` says. The clock moves 1 ms per close.
+// As `getRecentlyClosed` does, the list shows the newest 25 entries of all windows and hides the rest, and it lists the closed tabs of open
+// windows only: a window's earlier closed tabs go inside its window entry when it closes, and come back as tab entries when the window reopens.
 function make_browser() {
   const tabs = new Map<number, { url: string; incognito: boolean; window: number }>();
   let closed: ClosedEntry[] = [];
@@ -18,7 +18,11 @@ function make_browser() {
   let next_session = 1;
   const restored: string[] = [];
   const by_newest = (a: ClosedEntry, b: ClosedEntry) => b.lastModified - a.lastModified;
-  const push = (entry: ClosedEntry) => (closed = [entry, ...closed].slice(0, 25));
+  const push = (entry: ClosedEntry, window?: number) => {
+    closed = [entry, ...closed];
+    const kept_by_window = closed.filter((each) => each.tab && window_of_session.get(each.tab.sessionId!) === window);
+    closed = closed.filter((each) => !kept_by_window.slice(25).includes(each));
+  };
   const browser = {
     open: (id: number, url: string, incognito = false, window = 1) => void tabs.set(id, { url, incognito, window }),
     tab: (id: number) => tabs.get(id),
@@ -32,7 +36,7 @@ function make_browser() {
       const session_id = `s${next_session++}`;
       window_of_session.set(session_id, tab.window);
       // A private tab is listed only while its window is open, as Firefox does.
-      push({ lastModified: clock, tab: { sessionId: session_id, url: tab.url, incognito: tab.incognito } });
+      push({ lastModified: clock, tab: { sessionId: session_id, url: tab.url, incognito: tab.incognito } }, tab.window);
     },
     // The last tab of a window closes the window: Firefox lists a window entry holding that tab, with the window's closed tabs filed inside it.
     remove_last_of_window: (id: number) => {
@@ -53,7 +57,8 @@ function make_browser() {
       closed = [...closed, ...(filed_in_window.get(session_id) ?? [])].sort(by_newest);
       restored.push(session_id);
     },
-    closed: () => closed,
+    closed: () => closed.slice(0, 25),
+    stored_count: () => closed.length,
     restored,
     tick: (ms: number) => void (clock += ms),
     now: () => clock,
@@ -269,7 +274,7 @@ test("a count reopens single tabs, also after a batch close", async () => {
   assert.equal(await batches.restore_tabs(3), 0);
 });
 
-test("a batch over 25 tabs across two windows reopens whole, past the 25 entries one read shows", async () => {
+test("a batch that closed one window and tabs of another reopens whole", async () => {
   const browser = make_browser();
   const batches = make(browser);
   // Firefox lists at most 25 entries in all. The fake caps its one list, so the second window's tabs wait behind a closed window instead.
@@ -335,4 +340,65 @@ test("a tab that a count reopened leaves its batch, so its next lone close is no
   await browser.remove(50);
   await batches.restore_last_close();
   assert.equal(browser.closed().length, 2, "u reopened the lone close only");
+});
+
+test("a batch of 20 tabs in each of two windows reopens whole, past the 25 entries one read shows", async () => {
+  const browser = make_browser();
+  const batches = make(browser);
+  const first = open_tabs(browser, 100, 20, undefined, false, 1);
+  const second = open_tabs(browser, 200, 20, undefined, false, 2);
+  await batches.record([...first, ...second], () => close_in_parallel(browser, [...first, ...second]));
+  assert.equal(browser.closed().length, 25, "one read shows 25 of the 40");
+  await batches.restore_last_close();
+  assert.equal(browser.restored.length, 40);
+  assert.equal(browser.stored_count(), 0);
+});
+
+test("a u whose wait ran out mid-close keeps the batch, so the next u reopens the rest whole", async () => {
+  const browser = make_browser();
+  const batches = make(browser, new Map(), 20);
+  const ids = open_tabs(browser, 10, 5);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const closing = batches.record(ids, async () => {
+    await close_in_parallel(browser, ids.slice(0, 2));
+    await gate;
+    await close_in_parallel(browser, ids.slice(2));
+  });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await batches.restore_last_close();
+  assert.equal(browser.restored.length, 2);
+  release();
+  await closing;
+  await batches.restore_last_close();
+  assert.equal(browser.restored.length, 5, "the three tabs closed after the first u reopened together");
+});
+
+test("a u queued behind another u waits for a batch close that started while it queued", async () => {
+  const browser = make_browser();
+  const batches = make(browser);
+  open_tabs(browser, 1, 2);
+  await browser.remove(1);
+  await browser.remove(2);
+  const first_u = batches.restore_last_close();
+  const second_u = batches.restore_last_close();
+  await yield_now();
+  const ids = open_tabs(browser, 10, 4);
+  // The batch is still closing when the first u ends.
+  const closing = batches.record(ids, () => close_tabs({ remove: ([id]) => browser.remove(id!, 20 * (ids.indexOf(id!) + 1)) }, ids));
+  await Promise.all([first_u, second_u, closing]);
+  assert.deepEqual(browser.closed().map((entry) => entry.tab?.url), ["https://a.test/1"], "the second u reopened the whole batch");
+});
+
+test("a refused close keeps its open tabs out of the batch", async () => {
+  const browser = make_browser();
+  const batches = make(browser);
+  const ids = open_tabs(browser, 10, 3);
+  await assert.rejects(batches.record(ids, async () => {
+    throw new Error("refused");
+  }));
+  await browser.remove(10);
+  await browser.remove(11);
+  await batches.restore_last_close();
+  assert.equal(browser.restored.length, 1, "two lone closes after the refusal are no batch");
 });

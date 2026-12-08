@@ -59,13 +59,13 @@ function claim_entries(entries: readonly ClosedEntry[], batches: readonly Stored
   const claimed = new Map<string, string>();
   const missing_of = new Map(batches.map((batch) => [batch.id, [...batch.urls]]));
   const claim_in = (batch: StoredBatch, from: number, to: number) => {
-    const missing = missing_of.get(batch.id)!;
     for (const entry of entries.toReversed()) {
+      const missing = missing_of.get(batch.id)!;
       const session_id = session_id_of(entry);
       if (session_id === undefined || claimed.has(session_id) || is_private(entry) || entry.lastModified < from || entry.lastModified > to) continue;
-      const matched = urls_of(entry).filter((url) => missing.includes(url));
-      if (matched.length === 0) continue;
-      for (const url of matched) missing.splice(missing.indexOf(url), 1);
+      const still_missing = without_urls({ ...batch, urls: missing }, urls_of(entry)).urls;
+      if (still_missing.length === missing.length) continue;
+      missing_of.set(batch.id, still_missing);
       claimed.set(session_id, batch.id);
     }
   };
@@ -120,6 +120,11 @@ export function create_close_batches(deps: CloseBatchDeps) {
     await edit((batches) => [...batches, batch]);
     try {
       return await close();
+    } catch (error) {
+      // A refused close can leave tabs open, and a later close of one of them is no part of this batch.
+      const still_open = (await deps.tabs_of(tab_ids)).map((tab) => tab.url);
+      await edit((batches) => batches.map((each) => (each.id === batch.id ? without_urls(each, still_open) : each)));
+      throw error;
     } finally {
       const ended_at = deps.now();
       await edit((batches) => batches.map((each) => (each.id === batch.id ? { ...each, ended_at } : each)));
@@ -143,9 +148,10 @@ export function create_close_batches(deps: CloseBatchDeps) {
     },
     // Reopens the newest close: every tab of a batch when the newest closed tab belongs to one, else that tab. False when nothing was closed.
     // A batch reopens newest first, so each tab takes back the place it had when it closed.
-    restore_last_close: async (): Promise<boolean> => {
-      await settle_running();
-      return undo_in_turn(async () => {
+    // The wait runs inside the turn, so a `u` queued behind another still waits for a batch close that started meanwhile.
+    restore_last_close: (): Promise<boolean> =>
+      undo_in_turn(async () => {
+        await settle_running();
         let claims = await read_claims();
         const newest_close = claims.entries.find((entry) => entry.tab?.sessionId !== undefined || claims.claimed.has(session_id_of(entry) ?? ""));
         const batch_id = newest_close && claims.claimed.get(session_id_of(newest_close)!);
@@ -158,19 +164,18 @@ export function create_close_batches(deps: CloseBatchDeps) {
           await drop_reopened(batch_id, batch_entries.flatMap(urls_of));
           claims = await read_claims();
         }
-        await edit((stored) => stored.filter((each) => each.id !== batch_id));
+        // A close that outlasted the wait keeps its batch, so the next `u` reopens the tabs it closes after this one.
+        if (!running_ids.has(batch_id)) await edit((stored) => stored.filter((each) => each.id !== batch_id));
         return true;
-      });
-    },
+      }),
     // Reopens the newest closed tabs one at a time. Returns how many reopened.
-    restore_tabs: async (count: number): Promise<number> => {
-      await settle_running();
-      return undo_in_turn(async () => {
+    restore_tabs: (count: number): Promise<number> =>
+      undo_in_turn(async () => {
+        await settle_running();
         let restored = 0;
         while (restored < count && (await restore_newest_tab(await read_claims()))) restored++;
         return restored;
-      });
-    },
+      }),
   };
 }
 

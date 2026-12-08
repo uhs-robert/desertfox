@@ -444,6 +444,8 @@ define("tab.act", {
     // The one arm never holds under this param's own `when`, which is how a conditional param is required: reopen has no container to fall back on.
     { name: "container", type: "string", short: "c", values: { from: "containers" }, default: [{ value: "default", when: { action: ["close"] } }], when: { action: ["reopen"] }, description: "Reopen in this container, or in none for default." },
     { name: "hard", type: "bool", default: false, when: { action: ["reload"] }, description: "Skip the cache." },
+    // Betas capped close and reopen, and `--force` lifted the cap. The flag stays so a binding saved with it still loads.
+    { name: "force", type: "bool", when: { action: ["close", "reopen"] }, description: "Do nothing, as older bindings may pass it." },
     { name: "group", type: "string", default: "", values: { from: "groups" }, when: { action: ["group"] }, description: "Join a group here, or start one with this title." },
     { name: "window", type: "string", default: "", values: { from: "windows" }, pattern: "^\\s*$|^\\s*\\d+(\\s|$)", when: { action: ["attach"] }, description: "Move to the window of this number." },
     { name: "folder", type: "string", default: "", values: { from: "folders" }, when: { action: ["bookmark"] }, description: "File the bookmarks in this folder." },

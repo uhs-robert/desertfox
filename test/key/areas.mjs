@@ -42,7 +42,7 @@ const shared_files = [
   "src/shared/browser_module_protocol.ts",
   // Files that many areas import, or that only such files import.
   "src/shared/{config_build,theme}/**.ts",
-  "src/background/{autoconfig_mirror,bookmark_title,browser_module_call,browser_module_rpc,browser_module_run,strip_drop,surfaces,close_batches,cmdline_panel,complete_items,completion_rank,config_file_writes,config_import,config_reload,config_setting_writes,config_store,config_swap,count,css_limits,ctrl_find,default_site_rows,edit_layers,engine_file,engine_keys_file,extension_page,history_cache,host_start,host_update,host_update_browser,import_reach,item_hover,item_landings,item_select,jump_store,keymap_message,last_used_tab,list_keys,load_log,macro_replay,native_client,open_help,page_ready,previous_tab,rank_service,register_store,text_origin,repeat_memory,saved_fold,selection_ask,session_store,snippets,store_turns,strip_patterns,tab_actions,tab_discard,tab_modes,tab_steps,tab_visual,theme_message,toolbar,window_focus}.ts",
+  "src/background/{autoconfig_mirror,bookmark_title,browser_module_call,browser_module_rpc,browser_module_run,strip_drop,surfaces,cmdline_panel,complete_items,completion_rank,config_file_writes,config_import,config_reload,config_setting_writes,config_store,config_swap,count,css_limits,ctrl_find,default_site_rows,edit_layers,engine_file,engine_keys_file,extension_page,history_cache,host_start,host_update,host_update_browser,import_reach,item_hover,item_landings,item_select,jump_store,keymap_message,last_used_tab,list_keys,load_log,macro_replay,native_client,open_help,page_ready,previous_tab,rank_service,register_store,text_origin,repeat_memory,saved_fold,selection_ask,session_store,snippets,store_turns,strip_patterns,tab_actions,tab_discard,tab_modes,tab_steps,tab_visual,theme_message,toolbar,window_focus}.ts",
   "src/commands/{bookmark,copy_tabs,firefox_page,help_tab,native,open_tabs_list,open_target,register_param,tab,window}.ts",
   "src/content/{align_target,hidden_frame,panel_fonts,player_box,relay,surface}.ts",
   "src/content/handlers/page.ts",
@@ -141,7 +141,7 @@ export const area_rules = [
   { globs: ["src/commands/{tab_visual,tab_act}.ts"], areas: ["tabs", "keys"] },
   { globs: ["src/commands/session.ts", "src/background/sessions_transfer.ts"], areas: ["cmdline", "tabs"] },
   { globs: ["src/commands/workspace.ts"], areas: ["cmdline", "tabs", "keys", "bundles", "ui"] },
-  { globs: ["src/background/{workspaces,workspace_browser,last_tab}.ts"], areas: ["cmdline", "tabs", "keys", "bundles", "ui"] },
+  { globs: ["src/background/{workspaces,workspace_browser,last_tab,close_batches}.ts"], areas: ["cmdline", "tabs", "keys", "bundles", "ui"] },
   {
     globs: ["src/cmdline/**", "src/commands/history.ts", "src/background/{cmdline_service,rank_index,rank_worker}.ts", "src/shared/completion/**"],
     areas: ["cmdline"],
