@@ -6,14 +6,14 @@ import { character_box, frame_offset, scroll_to_index } from "./screen_line.ts";
 import type { Span } from "./selection_state.ts";
 import type { TextModel } from "./text_model.ts";
 
-// The last character of the selection, scrolled into view: its center in this script's window, and the element that holds it. A line break has no box, so the search steps back to the character before it. The scroll is instant, so the point read next is where the page stands.
+// The last character of the selection, scrolled into view: its center in this script's window, and the element that holds it, or the shadow host for text directly in a shadow root. A line break has no box, so the search steps back to the character before it. The scroll is instant, so the point read next is where the page stands.
 export function menu_place(model: TextModel, span: Span): { at: { x: number; y: number }; target: Element } | undefined {
   for (let index = span.to - 1; index >= span.from; index--) {
     scroll_to_index(model, index, { instant_: true });
     const box = character_box(model, index);
     if (!box) continue;
     const node = model.point_at_(index).node;
-    return { at: { x: box.x + box.width / 2, y: box.y + box.height / 2 }, target: node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement! };
+    return { at: { x: box.x + box.width / 2, y: box.y + box.height / 2 }, target: node.nodeType === Node.ELEMENT_NODE ? (node as Element) : (node.parentElement ?? (node.parentNode as ShadowRoot).host) };
   }
 }
 
