@@ -210,7 +210,7 @@ Open a group for the details. [docs/keymap.md](docs/keymap.md) lists every defau
 
 - Click anything: press `f`, then type the short label next to a link, button, input or image. `F` opens a link in a background tab.
 - Narrow the labels by link text: press `/` in hint mode and type part of the text.
-- Do more with a label: the `;` keys copy a link, a picture, an element's text, its CSS selector or its HTML, download a file, hover, double-click, open the context menu, focus, inspect in DevTools, or focus a frame.
+- Do more with a label: the `;` keys copy a link, a picture, an element's text, its CSS selector or its HTML, download a file, hover, double-click, open the context menu (Firefox's own menu needs the browser module, and without it only menus a page draws itself open), focus, inspect in DevTools, or focus a frame.
 - Drag and drop: `;Gg` grabs an element and moves it with `h` `j` `k` `l`, `;gg` grabs one and drops it on a target you pick, and `;s` swipes a carousel.
 - Scroll with `j` and `k`, jump with `gg` and `G`, and go back and forward with `H` and `L`.
 - Jump between headings with `sh`, and to the next or previous page with `]]` and `[[`. On a page that loads more as you scroll, `]]` loads more when the page shows at least three stacked items and has no next-page control: it clicks a load-more button below the list, or scrolls to the end of a list that fills the page.

@@ -569,7 +569,7 @@
       else if (filter === "images") elements = deep_all(doc, "img").filter((element) => (action === IMAGE_ACTION ? image_loaded(element) : image_address(element) !== undefined));
       else if (filter !== undefined && filter !== "links") elements = filtered_elements(doc, action, filter);
       else if (action === "follow" && filter === "links") elements = deep_all(doc, LINKS);
-      else if (action === "follow") elements = [...deep_all(doc, `${PAGE_CONTROLS}, ${PAGE_FIELDS}${row?.also_controls ? `, ${row.also_controls}` : ""}`).filter((element) => !element.matches(PAGE_FIELDS) || element.matches(CONTROLS) || core.is_field(element)), ...doc.querySelectorAll(DOWNLOAD_ROWS)];
+      else if (action === "follow" || action === CONTEXT_MENU_ACTION) elements = [...deep_all(doc, `${PAGE_CONTROLS}, ${PAGE_FIELDS}${row?.also_controls ? `, ${row.also_controls}` : ""}`).filter((element) => !element.matches(PAGE_FIELDS) || element.matches(CONTROLS) || core.is_field(element)), ...doc.querySelectorAll(DOWNLOAD_ROWS)];
       else elements = deep_all(doc, LINKS).filter((element) => web_address(element) !== undefined);
       return visible_targets(win, elements.filter((element) => !row?.never?.(element))).map((target) => (row?.silent?.(target.element) ? { ...target, silent: true } : target));
     }

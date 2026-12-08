@@ -1,6 +1,8 @@
 // What a picked hint does to its element.
 
 import { enter_for_click, hover, leave_toward } from "./hover.ts";
+import { clip_to, points_to_probe } from "./visible.ts";
+import type { Rect } from "./visible.ts";
 import { selector_of } from "./selector_of.ts";
 import { page_box } from "./page_box.ts";
 import type { PageBox } from "./page_box.ts";
@@ -41,11 +43,13 @@ export type ActionDeps = {
   inspect_: (target: Element) => Promise<unknown>;
   // Asks the browser module, through the background, to open Firefox's own menu at a point of this frame's viewport. Absent in tests of the other actions, and then the page's own event is all that is sent.
   context_menu_?: (at: Point) => Promise<ContextMenuAnswer | undefined>;
+  // The boxes of the scroll ancestors that clip an element, so a menu point lands on the part that shows. Absent in tests.
+  clips_of_?: (target: Element) => Rect[];
   // Draws the shared focus mark on an element that took the focus. Absent in tests of the other actions.
   mark_?: MarkFocus;
 };
 
-type Target = Pick<HTMLElement, "click" | "focus" | "remove"> & { dispatchEvent?: (event: Event) => boolean; getBoundingClientRect?: () => { left: number; top: number; width: number; height: number } } & { tabIndex?: number; setAttribute?: (name: string, value: string) => void; style?: CSSStyleDeclaration } & { textContent?: string | null; href?: unknown; localName: string; type?: unknown; isContentEditable?: boolean } & { currentSrc?: string; src?: string; getAttribute?: (name: string) => string | null; ownerDocument?: Document; baseURI?: string };
+type Target = Pick<HTMLElement, "click" | "focus" | "remove"> & { dispatchEvent?: (event: Event) => boolean; getBoundingClientRect?: () => { left: number; top: number; width: number; height: number }; getClientRects?: () => ArrayLike<Rect> } & { tabIndex?: number; setAttribute?: (name: string, value: string) => void; style?: CSSStyleDeclaration } & { textContent?: string | null; href?: unknown; localName: string; type?: unknown; isContentEditable?: boolean } & { currentSrc?: string; src?: string; getAttribute?: (name: string) => string | null; ownerDocument?: Document; baseURI?: string };
 
 const NON_TEXT_INPUTS = new Set(["button", "submit", "reset", "checkbox", "radio", "image", "file", "color", "range"]);
 
@@ -193,12 +197,12 @@ function double_click_like_a_mouse(target: Target, pointer_from: Hoverable | und
 
 type ScreenWindow = Window & { mozInnerScreenX: number; mozInnerScreenY: number };
 
-// The middle of the part of the element that shows, in the viewport of its own window, so a block taller than the viewport still gets a point on screen. A point read earlier can lie on a neighbouring link once the page moves, so it is read at pick time.
-function visible_center(target: Target, win: { innerWidth: number; innerHeight: number } | null | undefined): Point {
-  const box = target.getBoundingClientRect?.();
-  if (!box) return center_of(target);
-  const middle = (start: number, size: number, limit = Infinity): number => Math.min((Math.max(start, 0) + Math.min(start + size, limit)) / 2, limit - 1);
-  return { x: middle(box.left, box.width, win?.innerWidth), y: middle(box.top, box.height, win?.innerHeight) };
+// A point on the part of the element that shows, in the viewport of its own window: the middle of its first line box that survives the clipping of the scroll boxes around it and the viewport. A point read earlier can lie on a neighbouring link once the page moves, so it is read at pick time. The bounding box is the fallback for a target with no line box.
+function visible_center(target: Target, deps: ActionDeps): Point {
+  const win = target.ownerDocument?.defaultView;
+  const clips = deps.clips_of_?.(target as unknown as Element) ?? [];
+  const lines = Array.from(target.getClientRects?.() ?? []).map(({ left, top, right, bottom }) => clip_to({ left, top, right, bottom }, clips));
+  return points_to_probe(lines, { width: win?.innerWidth ?? Infinity, height: win?.innerHeight ?? Infinity })[0] ?? center_of(target);
 }
 
 // The module takes a point in the viewport of the frame that runs this code. An element of a same-site frame has its own viewport, so the frame's place on the screen is added.
@@ -218,7 +222,7 @@ function right_click_like_a_mouse(target: Target, pointer_from: Hoverable | unde
 
 // The module's menu comes first. A refusal opened none, so the page's own event follows, except where the module may have opened it already.
 function open_context_menu(target: Target, pointer_from: Hoverable | undefined, deps: ActionDeps): void | Promise<unknown> {
-  const at = visible_center(target, target.ownerDocument?.defaultView);
+  const at = visible_center(target, deps);
   if (!deps.context_menu_) return right_click_like_a_mouse(target, pointer_from, at);
   return deps.context_menu_(menu_point(target, at)).then((answer) => {
     if (answer?.ok === true) return;
