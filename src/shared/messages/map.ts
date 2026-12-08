@@ -43,6 +43,7 @@ export type ContentRequests = Checked<{
   replay_stop: Entry<content.ReplayStop, Void>;
   find_scan: Entry<content.FindScan, content.FindScanAnswer>;
   image_action: Entry<content.ImageAction, content.Outcome>;
+  context_menu_pick: Entry<content.ContextMenuPick, content.ContextMenuAnswer>;
   inspect_pick: Entry<content.InspectPick, InspectAnswer>;
   read_hint_selectors: Entry<content.ReadHintSelectors, FrameSiteValues<(typeof HINT_SITE_SETTINGS)[number]>>;
   read_strip_patterns: Entry<content.ReadStripPatterns, readonly string[]>;
