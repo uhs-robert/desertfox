@@ -7,6 +7,7 @@ Code that more than one bundle, or `content.js` and a bundle, needs. The import 
 - `groups.ts`: the repeated blocks of a page (`list_groups`, `main_list`). The item finder and the `]]` load step read them, so both agree on the main list.
 - `dom_reader.ts`: the `PageReader` over real elements, for the item finder and the `]]` detector.
 - `item_types.ts`: the item finder's `Region` and the `page.item` args and cursor types, which `bundle_calls.ts` and `next_page` read.
+- `context_menu.ts`: the right click that a hint pick and a visual selection share: the pick message, the answer rule and the synthetic events. The `hints` and `caret` bundles read it.
 - `actions.ts`: what a picked element gets (`click_like_a_hint`, focus, open, copy, download and the rest). The `hints`, `item_act`, `tree` and `next_page` bundles read it.
 - `candidates.ts`: the query and filters that find the elements to label. The `hints` bundle and the `]]` link finder read them.
 - `visible.ts`: keeps what a person can click, reading the page through `PageProbe`.

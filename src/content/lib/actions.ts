@@ -1,6 +1,7 @@
 // What a picked hint does to its element.
 
 import { enter_for_click, hover, leave_toward } from "./hover.ts";
+import { open_menu_or_fall_back, send_right_click } from "./context_menu.ts";
 import { clip_to, points_to_probe } from "./visible.ts";
 import type { Rect } from "./visible.ts";
 import { selector_of } from "./selector_of.ts";
@@ -214,21 +215,12 @@ function menu_point(target: Target, at: Point): Point {
   return { x: at.x + win.mozInnerScreenX - mine.mozInnerScreenX, y: at.y + win.mozInnerScreenY - mine.mozInnerScreenY };
 }
 
-// A right click as a mouse sends it. A page that draws its own menu opens it on the contextmenu event. Firefox's menu cannot open this way.
-function right_click_like_a_mouse(target: Target, pointer_from: Hoverable | undefined, at: Point): void {
-  enter_for_click(target, pointer_from);
-  for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "contextmenu"] as const) dispatch_mouse_event(target, type, null, at, 0, 2);
-}
-
 // The module's menu comes first. A refusal opened none, so the page's own event follows, except where the module may have opened it already.
 function open_context_menu(target: Target, pointer_from: Hoverable | undefined, deps: ActionDeps): void | Promise<unknown> {
   const at = visible_center(target, deps);
-  if (!deps.context_menu_) return right_click_like_a_mouse(target, pointer_from, at);
-  return deps.context_menu_(menu_point(target, at)).then((answer) => {
-    if (answer?.ok === true) return;
-    if (answer && !answer.fall_back) return { ok: false, message: answer.message };
-    right_click_like_a_mouse(target, pointer_from, at);
-  });
+  // The pointer comes the way a mouse moves it: from the element hovered last, onto the target.
+  const fall_back = () => (enter_for_click(target, pointer_from), send_right_click(target, at));
+  return deps.context_menu_ ? open_menu_or_fall_back(deps.context_menu_, menu_point(target, at), fall_back) : fall_back();
 }
 
 export type MarkFocus = (target: Element) => void;

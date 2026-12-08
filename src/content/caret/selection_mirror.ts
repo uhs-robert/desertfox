@@ -112,6 +112,11 @@ export function create_selection_mirror() {
 
     set_mode_colors_: (mode: CaretMode): Promise<void> => apply_selection_colors(mode),
 
+    // Hands the painted selection to the page: the end of the session then leaves it where it is, as a page selection of someone else's.
+    release_selection_(): void {
+      painted = [];
+    },
+
     // Ends the session's cell and selection, wherever the last paint left them, such as a frame that lost its text. A selection that moved since is someone else's, such as a focused contenteditable field's caret, and stays.
     clear(): void {
       for (const { selection, ends } of painted) {

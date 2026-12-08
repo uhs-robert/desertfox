@@ -6,9 +6,9 @@ import { YANK_REGISTER_PARAM } from "./register_param.ts";
 define("visual.act", {
   completion: ["visual", "visual_line"],
   label: "Act on selection",
-  intent: "Act on the selection: copy it, search it or ask a chatbot.",
+  intent: "Act on the selection: copy, search, ask or open a menu.",
   params: [
-    { name: "action", type: "enum", values: ["yank", "swap", "search", "ask"], value_labels: { yank: "to copy", swap: "to swap ends", search: "to search", ask: "to ask the chatbot" }, description: { yank: "Copy the selection.", swap: "Swap the ends of the selection.", search: "Search for the selection.", ask: "Send the selection to the chatbot you chose in Firefox." } },
+    { name: "action", type: "enum", values: ["yank", "swap", "search", "ask", "menu"], value_labels: { yank: "to copy", swap: "to swap ends", search: "to search", ask: "to ask the chatbot", menu: "to open the context menu" }, description: { yank: "Copy the selection.", swap: "Swap the ends of the selection.", search: "Search for the selection.", ask: "Send the selection to the chatbot you chose in Firefox.", menu: "Open the right-click menu at the selection." } },
     YANK_REGISTER_PARAM,
     // A string with pattern arms and not the shared enum: an optional param cannot carry `when`, and a defaulted enum would make `visual.act yank` print as a flag.
     {

@@ -52,6 +52,22 @@ export async function run_cases({ sleep, take_shot, run_case, expect, expect_abs
     expect(pasted.value === "bar", `y copied "${pasted.value}", expected "bar"`);
   });
 
+  // With the module off no menu of Firefox's own can open, so `m` sends the page's own right-click sequence at the last selected character. Visual mode ends and the page keeps the selection.
+  await run_case("m in visual mode sends the page a right-click sequence on the selection, ends the mode and keeps the selection", async () => {
+    await open_page("caret", "caret_menu", { new_tab: true });
+    await press_and_wait_for_move("caret_menu", "gV", "the caret");
+    await in_active_tab(`for (const type of ["mousedown", "contextmenu"]) document.addEventListener(type, (event) => { if (event.button === 2) document.documentElement.setAttribute("data-cm-" + type, String(window.getSelection())); event.preventDefault(); }, true); 0`);
+    let mark = events.length;
+    await press_keys("v");
+    await wait_event(mark, badge_is("caret_menu", "VISUAL"), "the VISUAL badge");
+    await press_and_wait_for_move("caret_menu", "e", "e to extend the selection");
+    mark = events.length;
+    await press_keys("m");
+    for (const type of ["mousedown", "contextmenu"]) await poll_until(`the ${type} of button 2 on the selection`, async () => (await in_active_tab(`document.documentElement.getAttribute("data-cm-${type}") ?? ""`)) !== "");
+    await wait_event(mark, badge_is("caret_menu", "NORMAL"), "the NORMAL badge after m");
+    expect((await in_active_tab(`String(window.getSelection())`)) !== "", "the page kept the selection");
+  });
+
   await run_case("V shows the caret at once in the caret color, and Escape clears it with the colors", async () => {
     await open_page("caret", "caret_enter", { new_tab: true });
     const mark = events.length;

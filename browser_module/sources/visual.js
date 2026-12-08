@@ -215,7 +215,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
     const MAX_OBJECT_LINE_CHARS = 20_000;
     // The ask of `ga`: the op names the prompt of Firefox's chatbot menu.
     const ASK_PROMPTS = new Map([["ask_summarize", "summarize"], ["ask_explain", "explain"], ["ask_quiz", "quiz"], ["ask_proofread", "proofread"]]);
-    const VISUAL_ONLY_OPS = new Set(["swap", "yank", ...ASK_PROMPTS.keys(), ...TEXT_OBJECTS.keys()]);
+    const VISUAL_ONLY_OPS = new Set(["swap", "yank", "menu", ...ASK_PROMPTS.keys(), ...TEXT_OBJECTS.keys()]);
     const MAX_COUNT = 99;
     const SCROLLS = /^(auto|scroll)$/;
     const SHOW_TEXT = 4;
@@ -462,6 +462,21 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       core.copy_text(text, record.doc.defaultView);
     }
 
+    // `m`: opens Firefox's own context menu on the last selected character that shows, as a right click on the selection does, then leaves visual mode and keeps the selection, so the menu offers its items. The window sends the event, never the page, as for a hint pick. A selection with no part in view opens nothing and keeps the mode.
+    // Only the claim calls this, and it takes no argument.
+    function open_menu(record) {
+      const view = record.doc.defaultView;
+      const selection = view.getSelection();
+      if (selection.rangeCount === 0 || selection.isCollapsed || typeof view.synthesizeMouseEvent !== "function") return;
+      const rects = Array.from(selection.getRangeAt(selection.rangeCount - 1).getClientRects()).reverse();
+      const rect = rects.find((each) => each.width > 0 && each.height > 0 && each.right > 0 && each.bottom > 0 && each.left < view.innerWidth && each.top < view.innerHeight);
+      if (!rect) return;
+      const x = Math.min(rect.right - 1, view.innerWidth - 1);
+      const y = Math.min(Math.max(rect.top + rect.height / 2, 0), view.innerHeight - 1);
+      view.synthesizeMouseEvent("contextmenu", x, y, { button: 2, buttons: 0, clickCount: 1, modifiers: 0 }, { isDOMEventSynthesized: false, isWidgetEventSynthesized: false });
+      leave(record.win);
+    }
+
     // A larger copy is refused, so a held key cannot fill the clipboard with megabytes.
     const MAX_COPY_CHARS = 1_000_000;
 
@@ -659,7 +674,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
     // ---- The key tables. A table maps key tokens (joined by one space) to an op, and its prefixes are the first tokens of its two-token rows.
 
     // A copy of CARET_KEY_OPS and CARET_KEY_MODES in src/shared/browser_module_protocol.ts. MAX_CARET_KEY_ROWS equals MAX_HELLO_KEY_ROWS there, which the extension sends to a module whose hello says `caret_keys`. test/browser_module/visual.test.ts keeps them equal.
-    const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner", "which_key", "ask_summarize", "ask_explain", "ask_quiz", "ask_proofread"];
+    const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner", "which_key", "ask_summarize", "ask_explain", "ask_quiz", "ask_proofread", "menu"];
     const CARET_KEY_MODES = ["caret", "visual", "visual_line"];
     const MAX_CARET_KEY_ROWS = 64;
     const MAX_KEY_TOKENS = 2;
@@ -672,7 +687,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
     // The table of a module whose DesertFox sends none, the default keymap's keys.
     const MOVE_ROWS = [["h", "char_back"], ["l", "char_forward"], ["j", "line_down"], ["k", "line_up"], ["w", "word_forward"], ["b", "word_back"], ["W", "big_word_forward"], ["B", "big_word_back"], ["e", "word_end_forward"], ["E", "big_word_end_forward"], ["g e", "word_end_back"], ["g E", "big_word_end_back"], ["0", "line_start"], ["^", "line_first"], ["$", "line_end"], ["g g", "text_start"], ["G", "text_end"], ["f", "find_char_forward"], ["t", "find_till_forward"], ["F", "find_char_back"], ["T", "find_till_back"], [";", "find_repeat"], [",", "find_repeat_back"]];
     const CARET_ROWS = [...MOVE_ROWS, ["v", "to_visual"], ["V", "to_visual_line"]];
-    const VISUAL_ROWS = [...MOVE_ROWS, ["o", "swap"], ["y", "yank"], ["a w", "object_word"], ["i w", "object_word_inner"], ["a s", "object_sentence"], ["i s", "object_sentence_inner"]];
+    const VISUAL_ROWS = [...MOVE_ROWS, ["o", "swap"], ["y", "yank"], ["m", "menu"], ["a w", "object_word"], ["i w", "object_word_inner"], ["a s", "object_sentence"], ["i s", "object_sentence_inner"]];
     const fixed_table_of = (pairs) => table_of(pairs.map(([keys, op]) => ({ keys: keys.split(" "), op })));
     const FIXED_TABLES = { caret: fixed_table_of(CARET_ROWS), visual: fixed_table_of([...VISUAL_ROWS, ["V", "to_visual_line"]]), visual_line: fixed_table_of([...VISUAL_ROWS, ["v", "to_visual"], ["V", "to_caret"]]) };
 
@@ -772,6 +787,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       if (FIND_CHAR_OPS.has(op) || FIND_REPEATS.has(op)) run_find(record, op, count, char);
       else if (op === "swap") swap_ends(record);
       else if (op === "yank") yank(record);
+      else if (op === "menu") open_menu(record);
       else if (ASK_PROMPTS.has(op)) ask_chat(record, ASK_PROMPTS.get(op));
       else if (TEXT_OBJECTS.has(op)) run_object(record, op, count);
       else if (MODE_SWITCHES.has(op)) switch_mode(record, MODE_SWITCHES.get(op));

@@ -425,10 +425,10 @@ test("the router keeps a mode step for a module without the commands part, a pag
 test("a caret move goes to the module as the row of each caret mode that binds it", async () => {
   const { run, calls, place } = module_world({ hello: MODE_HELLO });
   assert.deepEqual(await run({ id: "caret.move", args: { unit: "char", direction: "forward" }, count: 2 }, place()), { ok: true });
-  assert.deepEqual(await run({ id: "visual.act", args: { action: "yank" } }, place()), { ok: true });
+  assert.deepEqual(await run({ id: "visual.act", args: { action: "swap" } }, place()), { ok: true });
   assert.deepEqual(calls, [
     { tab_id: LOCKED_TAB, rows: "caret:l\nvisual:l\nvisual_line:l", count: 2 },
-    { tab_id: LOCKED_TAB, rows: "visual:y\nvisual_line:y", count: 0 },
+    { tab_id: LOCKED_TAB, rows: "visual:o\nvisual_line:o", count: 0 },
   ]);
 });
 

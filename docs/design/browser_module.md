@@ -941,6 +941,7 @@ The request `context_menu.open { tab_id, frame_id, x, y }` opens Firefox's own c
 - Not measured: nested frames of other sites, CSS transforms and pinch zoom. The caller maps a hint's center through its own frame offsets.
 - On a locked page the page hint action `context_menu` does the same from the process that holds the page: a parent-process about: page sends it from the page's own window, a restricted host from the frame script's window. The hello feature is `hint_context_menu`, a feature of the `chrome-hints` part.
 - Tests: `test/browser_module/context_menu.test.ts` (the parent's refusals and the process script), `p54_browser_module_context_menu` (the real menu over a link of the top page and of a frame of another site, at zoom 1 and 1.5, and the refusals).
+- In visual mode on a page where the module runs it itself, `m` is the op `menu` of the visual modes. The visual part sends a trusted `contextmenu` event from the page's window at the last selection rectangle in view, ends visual mode and keeps the selection, so Firefox's menu offers the items for selected text. A selection with no part in view sends nothing and keeps the mode. It needs no request kind and no level: a module without the op skips the row.
 
 ## Page code on locked pages
 
