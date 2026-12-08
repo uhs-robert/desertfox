@@ -1,12 +1,12 @@
 // The hint action `context_menu` (`;cl`) and the visual key `m` with the browser module on: a pick sends the element's center through the background, and Firefox's own context menu opens over that link. The request itself is checked in p54_browser_module_context_menu.
 import { module_steps } from "./browser_module_steps.mjs";
 
-export const areas = ["keys", "hints"];
+export const areas = ["keys", "hints", "caret"];
 
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, sleep, press_keys, open_page, hint_label_count } = context;
+  const { run_case, setup, expect, poll_until, sleep, press_keys, open_page, hint_label_count, in_active_tab } = context;
   const steps = module_steps(context);
   const { chrome, close_selected_tab } = steps;
 
@@ -47,6 +47,8 @@ export async function run_cases(context) {
     await poll_until("Firefox's context menu to open", async () => (await menu_state()).state === "open", { timeout_ms: 4000 });
     expect((await menu_state()).selected === true, "the menu was not the menu of selected text");
     await close_menu();
+    const mode = await in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? null`);
+    expect(!/visual/i.test(mode ?? ""), `visual mode did not end, the mode is ${mode}`);
     await close_selected_tab();
   });
 }

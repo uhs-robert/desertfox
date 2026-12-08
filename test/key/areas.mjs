@@ -105,7 +105,9 @@ export const area_rules = [
   { globs: ["src/shared/relay.ts", "src/background/frame_cue.ts"], areas: ["hints", "cmdline", "whichkey", "ui"] },
   { globs: ["src/content/strip_setting.ts"], areas: ["hints", "bundles"] },
   // The user-left watch serves the next_page load wait and the end follow of page.item.
-  { globs: ["src/content/user_left.ts", "src/content/pointer_events.ts"], areas: ["hints", "engines", "bundles", "keys"] },
+  // The hint pick and the visual `m` share one right-click path.
+  { globs: ["src/content/lib/context_menu.ts"], areas: ["hints", "engines", "bundles", "keys", "caret"] },
+  { globs: ["src/content/user_left.ts", "src/content/pointer_events.ts"], areas: ["hints", "engines", "bundles", "keys", "caret"] },
   { globs: ["src/content/hints/**", "src/content/grab/**", "src/shared/grab_steps.ts", "src/commands/grab.ts", "src/background/{image_actions,capture_actions,capture_browser,context_menu_pick}.ts", "src/commands/screenshot.ts", "src/background/inspect_relay.ts", "src/background/hint_frames.ts", "src/devtools/**", "src/shared/inspect.ts"], areas: ["hints"] },
   // Ahead of page/**: first match wins, and scroll.align belongs to the scroll area.
   { globs: ["src/content/page/align.ts"], areas: ["scroll", "engines", "bundles", "keys"] },

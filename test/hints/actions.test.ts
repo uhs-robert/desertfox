@@ -1021,7 +1021,7 @@ test("context_menu falls back to the page's own event after a refusal, and sends
   await refused.run();
   assert.deepEqual(refused.sent.map((event) => event.type), RIGHT_CLICK);
   const unanswered = menu_page({ ok: false, message: "Needs the browser module", fall_back: false });
-  assert.deepEqual(await unanswered.run(), { ok: false, message: "Needs the browser module", fall_back: false });
+  assert.deepEqual(await unanswered.run(), { ok: false, message: "Needs the browser module" });
   assert.deepEqual(unanswered.sent, []);
 });
 

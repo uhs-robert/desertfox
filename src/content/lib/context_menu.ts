@@ -17,4 +17,4 @@ export const ask_for_context_menu = (at: Point): Promise<ContextMenuAnswer | und
 
 // A refusal opened no menu, so the page's own event follows, except where the module may have opened one already.
 export const open_menu_or_fall_back = (ask: (at: Point) => Promise<ContextMenuAnswer | undefined>, at: Point, fall_back: () => void) =>
-  ask(at).then((answer) => (answer?.ok ? void 0 : answer && !answer.fall_back ? answer : void fall_back()));
+  ask(at).then((answer) => (answer?.ok ? void 0 : answer && !answer.fall_back ? { ok: false, message: answer.message } : void fall_back()));
