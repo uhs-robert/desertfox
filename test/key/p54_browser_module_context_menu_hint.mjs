@@ -6,7 +6,7 @@ export const areas = ["keys", "hints", "caret"];
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, sleep, press_keys, open_page, hint_label_count, in_active_tab } = context;
+  const { run_case, setup, expect, poll_until, sleep, press_keys, open_page, hint_label_count, events, wait_event } = context;
   const steps = module_steps(context);
   const { chrome, close_selected_tab } = steps;
 
@@ -42,13 +42,20 @@ export async function run_cases(context) {
     await open_page("caret", "p54_cm_visual", { new_tab: true });
     await steps.focus_page();
     await press_keys("gV");
+    let mark = events.length;
     await press_keys("ve");
+    // This piece's pages report no mode badge, so visual mode shows as the page selection that it paints.
+    await wait_event(mark, (event) => event.type === "selection" && event.page_id === "p54_cm_visual" && event.text !== "", "the visual selection before m");
+    mark = events.length;
     await press_keys("m");
     await poll_until("Firefox's context menu to open", async () => (await menu_state()).state === "open", { timeout_ms: 4000 });
     expect((await menu_state()).selected === true, "the menu was not the menu of selected text");
     await close_menu();
-    const mode = await in_active_tab(`document.querySelector("[data-desertfox-mode]")?.getAttribute("data-desertfox-mode") ?? null`);
-    expect(!/visual/i.test(mode ?? ""), `visual mode did not end, the mode is ${mode}`);
+    // In visual mode l would extend the selection and report it. In normal mode it moves nothing the page reports.
+    mark = events.length;
+    await press_keys("l");
+    await sleep(1000);
+    expect(!events.slice(mark).some((event) => event.type === "selection" && event.page_id === "p54_cm_visual"), "visual mode did not end: l changed the selection");
     await close_selected_tab();
   });
 }
