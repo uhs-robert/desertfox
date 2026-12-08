@@ -103,6 +103,9 @@ export const CMDLINE_PANEL_STORAGE_KEY = "desertfox_cmdline_panel";
 // Prefix of one `storage.session` key per window, holding the id of the tab the user was on before the current one. The `#` of a tab row. Removed when that tab or the window closes.
 export const PREVIOUS_TAB_STORAGE_PREFIX = "desertfox_previous_tab_";
 
+// The last closes that took several tabs at once, oldest first, in `storage.session`: `[{ id, started_at, ended_at?, urls }]`. `u` reopens the newest one whole. Only `background/close_batches.ts` reads and writes it. A private window never reaches it.
+export const CLOSE_BATCHES_STORAGE_KEY = "desertfox_close_batches";
+
 // The tab the user was on before the current one across every window, in `storage.session`: `{ focused_window_id, normal: { current, previous }, private: { current, previous } }`. `tab.alternate_any_window` reads it. A closed tab drops out.
 export const LAST_USED_TAB_STORAGE_KEY = "desertfox_last_used_tab";
 

@@ -133,7 +133,7 @@ bound: 697 (normal 323, media 27, item 26, item_visual 18, tab_visual 31, grab 1
 | `dH` | `tab.close --all-before` | Close tabs before this one | yes |
 | `gx0` | `tab.close --all-before` | Close tabs before this one | yes |
 | `gx$` | `tab.close --all-after` | Close tabs after this one | yes |
-| `u` | `tab.undo_close` | Reopen closed tab | yes |
+| `u` | `tab.undo_close` | Reopen the last close | yes |
 | `<A-m>` | `tab.mute` | Toggle mute | yes |
 | `a0` | `media seek reset` | Seek to the start | yes |
 | `aF` | `media fullscreen` | Toggle fullscreen | yes |

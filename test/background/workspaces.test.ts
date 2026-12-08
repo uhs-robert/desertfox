@@ -58,6 +58,7 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
     // reads every write and not the end state.
     registry_writes: 0,
     registry_log: [] as WorkspaceEntry[][],
+    batches: [] as number[][],
     // Runs after the nth registry read of a test that sets it, in the gap before the code acts on what it read.
     after_registry_read: undefined as (() => void) | undefined,
     before_hide: undefined as (() => void) | undefined,
@@ -250,6 +251,7 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
       if (ids.some((id) => !tab(id) || fake.refused_removes.has(id))) throw new Error("Invalid tab ID");
       for (const id of ids) fake.remove(id);
     },
+    record_batch: async (ids, close) => (fake.batches.push([...ids]), close()),
     move_group: async (group_id, window_id) => {
       await yield_now();
       await fake.before_move?.();
@@ -663,6 +665,7 @@ test("close ends the shown workspace: the window shows the one used last first, 
   assert.equal(await workspaces.close(1, ""), "two");
   await settled();
   assert.equal(fake.state.some((tab) => tab.id === two_tab), false);
+  assert.deepEqual(fake.batches, [[two_tab]], "the close is one batch for u");
   assert.equal(fake.window_values.get(1), id_of("1"));
   assert.deepEqual(fake.state.filter((tab) => tab.hidden), []);
   assert.equal(id_of("two"), undefined);

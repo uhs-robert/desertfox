@@ -24,6 +24,8 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
   const in_window = (window_id: number): ActTab[] => (window_id === 5 ? window_tabs : other_windows.filter((one) => one.window_id === window_id));
   const named: WindowTab[] = [...window_tabs.map((one) => ({ ...one, window_id: 5 })), ...other_windows];
   const log: string[] = [];
+  // The tab ids of each close that `u` reopens whole.
+  const batches: number[][] = [];
   const toasts: string[] = [];
   const discarded = new Set(loaded.discarded ?? []);
   let active_id = window_tabs.find((one) => one.active)?.id;
@@ -89,9 +91,10 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
     groups_in_window: async () => groups,
     send_to_workspace: async (send_ctx, ids, name, { follow, starts, whole_group, left_out }) => void log.push(`send ${ids.join(",")}${send_ctx.window_id === 5 ? "" : ` from window ${send_ctx.window_id}`} to ${starts ? "new " : ""}${name}${follow ? " and follow" : ""}${whole_group ? " as whole groups" : ""}${left_out ? `, left out ${left_out}` : ""}`),
     bookmark: async (_ctx, tabs, folder) => void log.push(`bookmark ${tabs.map((one) => one.id).join(",")}${folder === "" ? "" : ` in ${folder}`}`),
+    record_batch: async (ids, close) => (batches.push([...ids]), close()),
     before_close: create_last_tab({ tabs_of: async (window_id) => in_window(window_id), show_another: async (id, closing) => (log.push(`show another in ${id} for ${closing.join(",")}`), has_other_workspace), close_ended: async () => undefined }).before_close,
   };
-  return { run: make_tab_act_handler(deps), log, toasts, refused_urls, join_refused, deps, groups };
+  return { run: make_tab_act_handler(deps), log, toasts, refused_urls, join_refused, deps, groups, batches };
 }
 
 const strip = (count: number, active_id = 3) => Array.from({ length: count }, (_, at) => tab(at + 1, { active: at + 1 === active_id }));
@@ -255,10 +258,17 @@ test("the focus skips a hidden tab and a tab of a collapsed group when another t
   assert.deepEqual(only_collapsed.log.slice(0, 1), ["activate 5"], "a collapsed tab over a hidden one");
 });
 
-test("close takes any number of tabs", async () => {
+test("close takes any number of tabs, as one batch for u", async () => {
   const many = make(strip(40), Array.from({ length: 30 }, (_, at) => at + 1));
   await many.run(ctx, { action: "close" });
   assert.equal(many.log.filter((line) => line.startsWith("remove")).length, 30);
+  assert.deepEqual(many.batches, [Array.from({ length: 30 }, (_, at) => at + 1)]);
+});
+
+test("reopen in a container is no batch close: its tabs still exist", async () => {
+  const { run, batches } = make(strip(5, 3), [2, 3]);
+  await run(ctx, { action: "reopen", container: "work" });
+  assert.deepEqual(batches, []);
 });
 
 test("close refuses a range of every shown tab when the window has no other workspace, hidden tabs of another add-on or not", async () => {
@@ -640,6 +650,7 @@ test("close by id applies the last shown tab rule in each window", async () => {
   await windows.run(line_ctx, { action: "close", tabs: "1 11 12 21" });
   assert.deepEqual(windows.log.filter((line) => line.startsWith("show")), ["show another in 6 for 11,12", "show another in 7 for 21"]);
   assert.deepEqual(windows.log.filter((line) => line.startsWith("remove")), ["remove 1", "remove 11", "remove 12", "remove 21"]);
+  assert.deepEqual(windows.batches, [[1, 11, 12, 21]], "one batch over every window");
 });
 
 test("a window that cannot show another workspace refuses its close, and the other windows still close", async () => {

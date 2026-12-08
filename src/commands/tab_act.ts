@@ -21,12 +21,12 @@ import { show_toast_on_tab } from "../background/browser_deps.ts";
 import type { ToastKind } from "../shared/messages/index.ts";
 import { browser_last_tab } from "../background/last_tab.ts";
 import type { BeforeClose } from "../background/last_tab.ts";
+import { record_close_batch } from "../background/close_batches.ts";
+import type { RecordBatch } from "../background/close_batches.ts";
 import { attach_target_id, move_tabs_to_new_window, move_tabs_to_window } from "./window.ts";
 import { send_tabs_to_workspace } from "./workspace.ts";
 import { NEW_NAME_PATTERN } from "../background/session_store.ts";
 import { closes_every_shown_tab, counts_as_visible } from "../shared/tab_visible.ts";
-
-// The most tabs `close` takes at once. A bigger range is refused until a way to confirm exists.
 
 export type ActTab = { id: number; index: number; active: boolean; pinned: boolean; muted: boolean; hidden: boolean; group_id: number; split_id: number; url: string; title: string; cookie_store_id: string | undefined; incognito: boolean };
 
@@ -58,6 +58,7 @@ export type TabActDeps = Pick<TabActionDeps, "set_muted" | "set_pinned" | "move"
   bookmark: (ctx: CommandContext, tabs: ActTab[], folder: string) => Promise<void>;
   unbookmark: (ctx: CommandContext, tabs: ActTab[]) => Promise<void>;
   before_close: BeforeClose;
+  record_batch: RecordBatch;
   send_to_workspace: (ctx: CommandContext, tab_ids: number[], name: string, options: { follow: boolean; starts: boolean; whole_group?: true; left_out?: string }) => Promise<void>;
 };
 
@@ -337,7 +338,7 @@ export function make_tab_act_handler(deps: TabActDeps) {
     const windows = new Map<number, WindowTab[]>();
     for (const tab of targets.toSorted((a, b) => a.window_id - b.window_id || a.index - b.index)) windows.set(tab.window_id, [...(windows.get(tab.window_id) ?? []), tab]);
     if (windows.size > 1 && ONE_WINDOW_ACTIONS.includes(args.action)) throw new RuntimeRefusal(`The tabs are in ${windows.size} windows, and this action works on one window`);
-    if (PER_WINDOW_ACTIONS.includes(args.action)) await in_each_window(windows, (window_id, tabs) => act({ ...ctx, window_id }, window_id, tabs, args, true));
+    if (PER_WINDOW_ACTIONS.includes(args.action)) await as_one_close(args, targets, () => in_each_window(windows, (window_id, tabs) => act({ ...ctx, window_id }, window_id, tabs, args, true)));
     else {
       // A one-window action reads its window from the context, and the tabs can sit in a window other than the line's.
       const [first_window] = windows.keys();
@@ -346,13 +347,16 @@ export function make_tab_act_handler(deps: TabActDeps) {
     if (targets.length < found.length) throw new RuntimeRefusal("The tab of this line was left out");
   }
 
+  // A close of several tabs is one batch for `u`, across every window it reaches.
+  const as_one_close = (args: TabActArgs, tabs: ActTab[], run: () => Promise<void>): Promise<void> => (args.action === "close" ? deps.record_batch(tabs.map((tab) => tab.id), run) : run());
+
   // One tab is a range of one: the keys and the typed command act on the tab itself.
   return async (ctx: CommandContext, args: TabActArgs): Promise<void> => {
     if (ctx.window_id === undefined) throw new RuntimeRefusal("No window");
     if (args.tabs) return act_on_ids(ctx, args);
     const tabs = await deps.selected_tabs(ctx.window_id);
     if (tabs.length === 0) throw new RuntimeRefusal("No tabs selected");
-    return act(ctx, ctx.window_id, tabs, args);
+    return as_one_close(args, tabs, () => act(ctx, ctx.window_id!, tabs, args));
   };
 }
 
@@ -407,6 +411,7 @@ const browser_tab_act_deps: TabActDeps = {
   bookmark: (ctx, tabs, folder) => add_many_bookmarks(ctx, tabs, folder),
   unbookmark: (ctx, tabs) => remove_many_bookmarks(ctx, tabs),
   before_close: browser_last_tab.before_close,
+  record_batch: record_close_batch,
   send_to_workspace: send_tabs_to_workspace,
 };
 
