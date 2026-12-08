@@ -2108,8 +2108,8 @@ test("the module's copy of the ops, the modes and the row cap matches the protoc
   const find_ops = /const FIND_CHAR_OPS = .*?new Map\(\[([\s\S]*?)\]\);/.exec(source)![1]!;
   assert.deepEqual([...find_ops.matchAll(/\["(\w+)",/g)].map((match) => match[1]), FIND_CHAR_OPS);
   const text_objects = /const TEXT_OBJECTS = new Map\(\[([\s\S]*?)\]\);/.exec(source_of("sources/visual.js"))![1]!;
-  assert.match(source_of("sources/visual.js"), /const VISUAL_ONLY_OPS = new Set\(\["swap", "yank", \.\.\.ASK_PROMPTS\.keys\(\), \.\.\.TEXT_OBJECTS\.keys\(\)\]\);/);
-  assert.deepEqual(["swap", "yank", "ask_summarize", "ask_explain", "ask_quiz", "ask_proofread", ...[...text_objects.matchAll(/\["(\w+)",/g)].map((match) => match[1])], VISUAL_ONLY_OPS);
+  assert.match(source_of("sources/visual.js"), /const VISUAL_ONLY_OPS = new Set\(\["swap", "yank", "menu", \.\.\.ASK_PROMPTS\.keys\(\), \.\.\.TEXT_OBJECTS\.keys\(\)\]\);/);
+  assert.deepEqual(["swap", "yank", "menu", "ask_summarize", "ask_explain", "ask_quiz", "ask_proofread", ...[...text_objects.matchAll(/\["(\w+)",/g)].map((match) => match[1])], VISUAL_ONLY_OPS);
   assert.equal(Number(/const MAX_CHAT_CHARS = (\d+);/.exec(source)![1]), MAX_CHAT_TEXT_CHARS);
   assert.equal(Number(/const CHAT_NO_TEXT = (\d+);/.exec(source)![1]), CHAT_REFUSAL_TEXTS.indexOf(CHAT_NO_TEXT_REFUSAL), "the place of the empty-selection words");
   assert.equal(Number(/const CHAT_UNAVAILABLE = (\d+);/.exec(source)![1]), CHAT_REFUSAL_TEXTS.length - 1, "the place of the catch-all words");
@@ -2379,4 +2379,35 @@ test("an ask row is a visual row only, so caret mode cancels it", () => {
   w.type("g");
   w.type("a");
   assert.deepEqual(w.asked, []);
+});
+
+// `m` on a page the module runs visual mode on: the window sends a trusted contextmenu event at the last selected character that shows.
+function menu_world(rects: { left: number; right: number; top: number; bottom: number; width: number; height: number }[]) {
+  const w = world();
+  w.run("mode.visual");
+  w.calls();
+  const view = w.shown.document.defaultView as Record<string, unknown>;
+  const sent: unknown[][] = [];
+  view.synthesizeMouseEvent = (...args: unknown[]) => void sent.push(args);
+  Object.assign(w.shown.selection, { rangeCount: 1, isCollapsed: false, getRangeAt: () => ({ getClientRects: () => rects }) });
+  return { ...w, sent };
+}
+const rect_at = (left: number, top: number, width = 40, height = 20) => ({ left, top, width, height, right: left + width, bottom: top + height });
+
+test("m in visual mode opens the menu at the last shown selection rect, leaves the mode and keeps the selection", () => {
+  const w = menu_world([rect_at(10, 10), rect_at(10, 40), rect_at(10, 700)]);
+  assert.equal(w.type("m"), true);
+  assert.deepEqual(JSON.parse(JSON.stringify(w.sent)), [["contextmenu", 49, 50, { button: 2, buttons: 0, clickCount: 1, modifiers: 0 }, { isDOMEventSynthesized: false, isWidgetEventSynthesized: false }]]);
+  assert.deepEqual(w.reported().slice(-1), ["normal"]);
+  assert.equal(w.shown.selection.isCollapsed, false);
+  assert.deepEqual(w.calls().filter((call) => call === "collapse" || call === "removeAllRanges"), []);
+});
+
+test("m with no part of the selection in view sends nothing and keeps visual mode", () => {
+  for (const rects of [[rect_at(10, 900)], [rect_at(10, -50)], [rect_at(10, 10, 0)]]) {
+    const w = menu_world(rects);
+    w.type("m");
+    assert.deepEqual(w.sent, []);
+    assert.notDeepEqual(w.reported().slice(-1), ["normal"]);
+  }
 });

@@ -1,4 +1,4 @@
-// The hint action `context_menu` (`;cl`) with the browser module on: a pick sends the element's center through the background, and Firefox's own context menu opens over that link. The request itself is checked in p54_browser_module_context_menu.
+// The hint action `context_menu` (`;cl`) and the visual key `m` with the browser module on: a pick sends the element's center through the background, and Firefox's own context menu opens over that link. The request itself is checked in p54_browser_module_context_menu.
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["keys", "hints"];
@@ -13,7 +13,7 @@ export async function run_cases(context) {
   const menu_state = () =>
     chrome(`(async () => {
       const w = ${W};
-      return { state: w.document.getElementById("contentAreaContextMenu").state, link_url: w.gContextMenu?.linkURL ?? null };
+      return { state: w.document.getElementById("contentAreaContextMenu").state, link_url: w.gContextMenu?.linkURL ?? null, selected: w.gContextMenu?.isTextSelected ?? false };
     })()`);
   const close_menu = async () => {
     await chrome(`(async () => { ${W}.document.getElementById("contentAreaContextMenu").hidePopup(); })()`);
@@ -33,6 +33,19 @@ export async function run_cases(context) {
     await poll_until("Firefox's context menu to open", async () => (await menu_state()).state === "open", { timeout_ms: 4000 });
     const state = await menu_state();
     expect(state.link_url?.endsWith("/page?id=hint_one") === true, `the menu opened over ${state.link_url}`);
+    await close_menu();
+    await close_selected_tab();
+  });
+
+  // The fixture page /caret has the text "caret p7". The selection is the first word, and the menu offers the items for selected text.
+  await run_case("m in visual mode opens Firefox's own menu on the selection and ends visual mode", async () => {
+    await open_page("caret", "p54_cm_visual", { new_tab: true });
+    await steps.focus_page();
+    await press_keys("gV");
+    await press_keys("ve");
+    await press_keys("m");
+    await poll_until("Firefox's context menu to open", async () => (await menu_state()).state === "open", { timeout_ms: 4000 });
+    expect((await menu_state()).selected === true, "the menu was not the menu of selected text");
     await close_menu();
     await close_selected_tab();
   });

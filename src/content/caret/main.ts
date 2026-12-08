@@ -13,7 +13,8 @@ import type { FindView } from "./find_mode.ts";
 import { browser_find_deps, create_find, read_find_colors } from "./find_session.ts";
 import { create_page_text } from "./page_text.ts";
 import { select_object } from "../../shared/text_object.ts";
-import { scroll_to_index, screen_line_target } from "./screen_line.ts";
+import { character_box, scroll_to_index, screen_line_target } from "./screen_line.ts";
+import { ask_for_context_menu, open_menu_or_fall_back, send_right_click } from "../lib/context_menu.ts";
 import { create_selection_mirror, selections_of } from "./selection_mirror.ts";
 import { create_sessions, SESSION_MODES } from "./caret_session.ts";
 import type { Session } from "./caret_session.ts";
@@ -221,11 +222,32 @@ async function run_in_background(id: string, args: Record<string, unknown>): Pro
   return answer.ok ? answer : { ok: true, cancelled: true };
 }
 
+// The last character of the selection, scrolled into view: its center in this script's window, and the element that holds it. A line break has no box, so the search steps back to the character before it.
+function menu_place(open: Session): { at: { x: number; y: number }; target: Element } | undefined {
+  for (let index = open.span_.to - 1; index >= open.span_.from; index--) {
+    scroll_to_index(open.model_, index);
+    const box = character_box(open.model_, index);
+    if (!box) continue;
+    const node = open.model_.point_at_(index).node;
+    return { at: { x: box.x + box.width / 2, y: box.y + box.height / 2 }, target: node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement! };
+  }
+}
+
+// Leaves visual mode and keeps the page selection, so a click on it keeps it and Firefox offers the items for selected text.
+async function open_menu_at_selection(open: Session): Promise<Outcome> {
+  const place = menu_place(open);
+  if (!place) return { ok: false, message: "No selected text shows" };
+  mirror.release_selection_();
+  page.desertfox_host.set_mode_("normal");
+  return (await open_menu_or_fall_back(ask_for_context_menu, place.at, () => send_right_click(place.target, place.at))) ?? { ok: true };
+}
+
 const handle_act = (args: Record<string, unknown>): Outcome | Promise<Outcome> | undefined => {
   find_mode.end();
   const open = sessions.selected_();
   if (typeof open === "string") return { ok: false, message: open };
-  const action = args.action as "yank" | "swap" | "search" | "ask";
+  const action = args.action as "yank" | "swap" | "search" | "ask" | "menu";
+  if (action === "menu") return open_menu_at_selection(open);
   if (action === "swap") {
     open.cursor = swap_ends(open.cursor);
     paint(open);

@@ -550,7 +550,7 @@
       ]);
       const MAX_OBJECT_LINE_CHARS = 2e4;
       const ASK_PROMPTS = /* @__PURE__ */ new Map([["ask_summarize", "summarize"], ["ask_explain", "explain"], ["ask_quiz", "quiz"], ["ask_proofread", "proofread"]]);
-      const VISUAL_ONLY_OPS = /* @__PURE__ */ new Set(["swap", "yank", ...ASK_PROMPTS.keys(), ...TEXT_OBJECTS.keys()]);
+      const VISUAL_ONLY_OPS = /* @__PURE__ */ new Set(["swap", "yank", "menu", ...ASK_PROMPTS.keys(), ...TEXT_OBJECTS.keys()]);
       const MAX_COUNT = 99;
       const SCROLLS = /^(auto|scroll)$/;
       const SHOW_TEXT = 4;
@@ -754,6 +754,18 @@
       function copy_text(record, text) {
         core2.copy_text(text, record.doc.defaultView);
       }
+      function open_menu(record) {
+        const view = record.doc.defaultView;
+        const selection = view.getSelection();
+        if (selection.rangeCount === 0 || selection.isCollapsed || typeof view.synthesizeMouseEvent !== "function") return;
+        const rects = Array.from(selection.getRangeAt(selection.rangeCount - 1).getClientRects()).reverse();
+        const rect = rects.find((each) => each.width > 0 && each.height > 0 && each.right > 0 && each.bottom > 0 && each.left < view.innerWidth && each.top < view.innerHeight);
+        if (!rect) return;
+        const x = Math.min(rect.right - 1, view.innerWidth - 1);
+        const y = Math.min(Math.max(rect.top + rect.height / 2, 0), view.innerHeight - 1);
+        view.synthesizeMouseEvent("contextmenu", x, y, { button: 2, buttons: 0, clickCount: 1, modifiers: 0 }, { isDOMEventSynthesized: false, isWidgetEventSynthesized: false });
+        leave(record.win);
+      }
       const MAX_COPY_CHARS = 1e6;
       function yank(record) {
         const selection = record.doc.defaultView.getSelection();
@@ -905,7 +917,7 @@
       const KEYS_PAST_READING_MODES = /^<(?:S-)?(?:Tab|F\d+|PageUp|PageDown|Home|End|Escape|ArrowLeft|ArrowRight|ArrowUp|ArrowDown)>$/;
       const is_chord = (token) => /^<[ACM][ACMS]*-/.test(token);
       const cancels_in_reading_mode = (token) => typeof token === "string" && !is_chord(token) && !KEYS_PAST_READING_MODES.test(token);
-      const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner", "which_key", "ask_summarize", "ask_explain", "ask_quiz", "ask_proofread"];
+      const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner", "which_key", "ask_summarize", "ask_explain", "ask_quiz", "ask_proofread", "menu"];
       const CARET_KEY_MODES = ["caret", "visual", "visual_line"];
       const MAX_CARET_KEY_ROWS = 64;
       const MAX_KEY_TOKENS = 2;
@@ -915,7 +927,7 @@
       const is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
       const MOVE_ROWS = [["h", "char_back"], ["l", "char_forward"], ["j", "line_down"], ["k", "line_up"], ["w", "word_forward"], ["b", "word_back"], ["W", "big_word_forward"], ["B", "big_word_back"], ["e", "word_end_forward"], ["E", "big_word_end_forward"], ["g e", "word_end_back"], ["g E", "big_word_end_back"], ["0", "line_start"], ["^", "line_first"], ["$", "line_end"], ["g g", "text_start"], ["G", "text_end"], ["f", "find_char_forward"], ["t", "find_till_forward"], ["F", "find_char_back"], ["T", "find_till_back"], [";", "find_repeat"], [",", "find_repeat_back"]];
       const CARET_ROWS = [...MOVE_ROWS, ["v", "to_visual"], ["V", "to_visual_line"]];
-      const VISUAL_ROWS = [...MOVE_ROWS, ["o", "swap"], ["y", "yank"], ["a w", "object_word"], ["i w", "object_word_inner"], ["a s", "object_sentence"], ["i s", "object_sentence_inner"]];
+      const VISUAL_ROWS = [...MOVE_ROWS, ["o", "swap"], ["y", "yank"], ["m", "menu"], ["a w", "object_word"], ["i w", "object_word_inner"], ["a s", "object_sentence"], ["i s", "object_sentence_inner"]];
       const fixed_table_of = (pairs) => table_of(pairs.map(([keys, op]) => ({ keys: keys.split(" "), op })));
       const FIXED_TABLES = { caret: fixed_table_of(CARET_ROWS), visual: fixed_table_of([...VISUAL_ROWS, ["V", "to_visual_line"]]), visual_line: fixed_table_of([...VISUAL_ROWS, ["v", "to_visual"], ["V", "to_caret"]]) };
       function table_of(rows) {
@@ -996,6 +1008,7 @@
         if (FIND_CHAR_OPS.has(op) || FIND_REPEATS.has(op)) run_find(record, op, count, char);
         else if (op === "swap") swap_ends(record);
         else if (op === "yank") yank(record);
+        else if (op === "menu") open_menu(record);
         else if (ASK_PROMPTS.has(op)) ask_chat(record, ASK_PROMPTS.get(op));
         else if (TEXT_OBJECTS.has(op)) run_object(record, op, count);
         else if (MODE_SWITCHES.has(op)) switch_mode(record, MODE_SWITCHES.get(op));

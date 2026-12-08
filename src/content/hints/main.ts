@@ -1,10 +1,11 @@
 // The `hints` bundle: registers the hint sink and the `hint.run` handler with the host.
 // `hint.run` enters hint mode at once, finds and labels the visible elements, then waits for a label to be typed.
 
-import type { HintFramesPick, HintFramesPickAnswer, HintFramesReport, HintFramesStart, HintFramesStartAnswer, HintFramesTyped, HintFramesMessage, Outcome, ContextMenuAnswer, ContextMenuPick } from "../../shared/messages/content.ts";
+import type { HintFramesPick, HintFramesPickAnswer, HintFramesReport, HintFramesStart, HintFramesStartAnswer, HintFramesTyped, HintFramesMessage, Outcome } from "../../shared/messages/content.ts";
 import { CONFIG_STATUS_STORAGE_KEY } from "../../shared/storage_watch.ts";
 import type { PageHostApi } from "../bundle_host.ts";
 import { is_hovering, unhover } from "../lib/hover.ts";
+import { ask_for_context_menu } from "../lib/context_menu.ts";
 import type { ImageRequest } from "../lib/actions.ts";
 import { click_like_a_hint, enter_frame, has_usable_address, is_inside_link, is_media, OPEN_PLACES, perform, starts_mode, takes_typing } from "../lib/actions.ts";
 import { click_first_shown } from "./click_first.ts";
@@ -346,10 +347,7 @@ const send_across = (message: Exclude<HintFramesMessage, { type: "hint_frames_co
 // The item bundle draws the mark, so the first one loads it. It checks the focus is still there when it runs, so a blur in between leaves no mark.
 const mark_focus = (element: Element): void => void page.desertfox_host.run_command_("item.mark", "item", { element });
 
-// The element's center goes at once, so a page that moved meanwhile cannot send the menu to a neighbour.
-const context_menu_ = (at: { x: number; y: number }): Promise<ContextMenuAnswer | undefined> => ignore_refusal(browser.runtime.sendMessage({ type: "context_menu_pick", x: at.x, y: at.y } satisfies ContextMenuPick));
-
-const deps = { mark_: mark_focus, context_menu_, clips_of_: (target: Element) => scroll_clips_in_page(target), open_link_, copy: (text: string, what?: string) => copy_to_clipboard(text, undefined, what), strip_: (address: string) => strip_tracking(address, strip_patterns), image_action, start_mode_, inspect_ };
+const deps = { mark_: mark_focus, context_menu_: ask_for_context_menu, clips_of_: (target: Element) => scroll_clips_in_page(target), open_link_, copy: (text: string, what?: string) => copy_to_clipboard(text, undefined, what), strip_: (address: string) => strip_tracking(address, strip_patterns), image_action, start_mode_, inspect_ };
 
 function register(host: PageHostApi): void {
   let session: Session | undefined;

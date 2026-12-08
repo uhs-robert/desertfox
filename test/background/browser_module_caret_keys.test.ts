@@ -33,9 +33,9 @@ test("the default keymap gives each caret mode its moves, and the visual modes o
   // 64 rows, the limit of a module whose hello says caret_keys: the visual modes hold more than 32 with ga.
   const tables = caret_rows_of(compiled(), real_check, 64)!;
   assert.deepEqual(pairs(tables.caret), [...[...CARET_DEFAULTS, ...FIND_DEFAULTS, "V=to_visual_line", "v=to_visual"].sort(), LIST_ROW]);
-  assert.deepEqual(pairs(tables.visual), [...CARET_DEFAULTS.slice(0, -1), ...FIND_DEFAULTS, ...OBJECT_DEFAULTS, "g a=ask_explain", "V=to_visual_line", "o=swap", "w=word_forward", "y=yank"].sort().concat(LIST_ROW));
-  assert.deepEqual(pairs(tables.visual_line), [...CARET_DEFAULTS.slice(0, -1), ...FIND_DEFAULTS, ...OBJECT_DEFAULTS, "g a=ask_explain", "V=to_caret", "o=swap", "v=to_visual", "w=word_forward", "y=yank"].sort().concat(LIST_ROW));
-  assert.deepEqual([tables.caret!.length, tables.visual!.length, tables.visual_line!.length], [26, 32, 33]);
+  assert.deepEqual(pairs(tables.visual), [...CARET_DEFAULTS.slice(0, -1), ...FIND_DEFAULTS, ...OBJECT_DEFAULTS, "g a=ask_explain", "V=to_visual_line", "m=menu", "o=swap", "w=word_forward", "y=yank"].sort().concat(LIST_ROW));
+  assert.deepEqual(pairs(tables.visual_line), [...CARET_DEFAULTS.slice(0, -1), ...FIND_DEFAULTS, ...OBJECT_DEFAULTS, "g a=ask_explain", "V=to_caret", "m=menu", "o=swap", "v=to_visual", "w=word_forward", "y=yank"].sort().concat(LIST_ROW));
+  assert.deepEqual([tables.caret!.length, tables.visual!.length, tables.visual_line!.length], [26, 33, 34]);
   // The arrows stay Firefox's own moves, the page finds have no op, and the live repeat under f is no row.
   for (const rows of Object.values(tables)) assert.ok(!rows.some((row) => /Arrow|live|^[nN/?*#sp]$/.test(row.keys.join(" "))), pairs(rows).join(","));
   assert.deepEqual(caret_keys_of(tables), tables);
@@ -183,12 +183,12 @@ test("the list key follows the user's own binding per mode, and an unbound one h
   assert.deepEqual(pairs(tables.visual_line).filter((row) => row.endsWith("which_key")), [LIST_ROW]);
 });
 
-test("a cut at 33 rows drops the list key and keeps every move that fit before it", (t) => {
+test("a cut at 34 rows drops the list key and keeps every move that fit before it", (t) => {
   t.mock.method(console, "warn", () => {});
   const row = { id: "caret.move", args: { unit: "line" } };
-  const listed = (extra: Record<string, unknown>) => pairs(caret_rows_of(compiled({ visual_line: extra }), real_check, 33)!.visual_line);
-  assert.ok(listed({}).includes(LIST_ROW), "the default fits with its 32 other rows");
+  const listed = (extra: Record<string, unknown>) => pairs(caret_rows_of(compiled({ visual_line: extra }), real_check, 34)!.visual_line);
+  assert.ok(listed({}).includes(LIST_ROW), "the default fits with its 33 other rows");
   const full = listed({ zz: row });
-  assert.equal(full.length, 33);
+  assert.equal(full.length, 34);
   assert.ok(full.includes("z z=line_down") && !full.includes(LIST_ROW), full.join(","));
 });
