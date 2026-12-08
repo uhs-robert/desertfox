@@ -12,6 +12,7 @@ import {
   type TabInfo,
 } from "../../src/commands/tab.ts";
 import { create_last_tab } from "../../src/background/last_tab.ts";
+import { apply_count } from "../../src/background/count.ts";
 import { held_close } from "../support/held_close.ts";
 import { create_model_client } from "../../src/shared/completion/model_client.ts";
 import { listed_tabs } from "../../src/shared/completion/tab_rows.ts";
@@ -217,6 +218,44 @@ test("tab.close with the site side ignores a count", async () => {
   const { handlers, log } = make_fake(make_tabs(4, [{ url: same, active: false }, { url: same }, { active: false }, { active: false }]));
   await handlers.close(ctx_at(101), { side: "site", count: 3 });
   assert.deepEqual(log, ["activate 102", "remove 100,101"]);
+});
+
+test("a count prefix on tab.close passes the argument check for every side, as a key press sends it", () => {
+  const close = registry.get("tab.close")!;
+  for (const side of ["none", "focus_previous", "all_before", "all_after", "others", "site"]) {
+    const counted = apply_count(close, { id: "tab.close", args: { side }, count: 3 });
+    const checked = check_args(close, counted.args);
+    assert.equal(checked.ok, true, `side ${side}`);
+  }
+});
+
+test("tab.close with a count and focus_previous closes this tab and the ones before it in one batch and focuses the one before the run", async () => {
+  const { handlers, log, batches } = make_fake(make_tabs(6, [{ active: false }, { active: false }, { active: false }, {}, { active: false }, { active: false }]));
+  await handlers.close(ctx_at(103), { side: "focus_previous", count: 3 });
+  assert.deepEqual(log, ["activate 100", "remove 101,102,103"]);
+  assert.deepEqual(batches, [[101, 102, 103]]);
+});
+
+test("tab.close with a count and focus_previous near the start takes tabs to the right and focuses the first one kept", async () => {
+  const { handlers, log } = make_fake(make_tabs(5, [{ active: false }, {}, { active: false }, { active: false }, { active: false }]));
+  await handlers.close(ctx_at(101), { side: "focus_previous", count: 3 });
+  assert.deepEqual(log, ["activate 103", "remove 100,101,102"]);
+});
+
+test("tab.close with a count that runs out to the left leaves pinned tabs open and focuses the tab before the run", async () => {
+  const { handlers, log } = make_fake(make_tabs(5, [{ pinned: true, active: false }, { active: false }, { active: false }, {}, { active: false }]));
+  await handlers.close(ctx_at(103), { side: "none", count: 5 });
+  assert.deepEqual(log, ["activate 100", "remove 101,102,103,104"]);
+});
+
+test("tab.close with a count on a split pair closes the partner as the next tab, then the tabs after the pair", async () => {
+  const pair = { split_id: 7 };
+  const first = make_fake(make_tabs(5, [{ active: false }, { ...pair }, { ...pair, active: false }, { active: false }, { active: false }]));
+  await first.handlers.close(ctx_at(101), { side: "none", count: 3 });
+  assert.deepEqual(first.log, ["activate 104", "remove 101,102,103"]);
+  const second = make_fake(make_tabs(5, [{ active: false }, { ...pair, active: false }, { ...pair }, { active: false }, { active: false }]));
+  await second.handlers.close(ctx_at(102), { side: "none", count: 3 });
+  assert.deepEqual(second.log, ["activate 104", "remove 101,102,103"]);
 });
 
 test("tab.close of a tab whose close is under way does nothing and leaves the focus, and the tab closes again once that close ended", async () => {
