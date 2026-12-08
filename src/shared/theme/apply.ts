@@ -80,8 +80,8 @@ export function follow_user_css(): HTMLStyleElement {
 
 // Links one file of the chosen ui style, named by the stored record. The link goes before the theme sheet, so the theme still wins at equal
 // specificity. The page stays hidden until the file loads or fails, so it never shows a frame without its look. `live` false links once, so
-// a page that is open keeps its style until it is opened again.
-export function follow_ui_style_file(file: "cmdline.css" | "pages.css", live: boolean, theme_sheet: HTMLStyleElement): void {
+// a page that is open keeps its style until it is opened again. `on_switch` runs once the new file has replaced a loaded one, so a page can redo what depends on the look.
+export function follow_ui_style_file(file: "cmdline.css" | "pages.css", live: boolean, theme_sheet: HTMLStyleElement, on_switch?: () => void): void {
   const release = hold_page_for_first_read();
   const page = document;
   // `active` is the loaded sheet. `pending` is a switch still loading, which a failed load drops and leaves `active` as it was.
@@ -100,10 +100,12 @@ export function follow_ui_style_file(file: "cmdline.css" | "pages.css", live: bo
     next.setAttribute("href", href);
     next.onload = () => {
       if (pending !== next) return;
+      const switched = active !== undefined;
       active?.remove();
       active = next;
       pending = undefined;
       release();
+      if (switched) on_switch?.();
     };
     next.onerror = () => {
       if (pending === next) {
@@ -118,4 +120,4 @@ export function follow_ui_style_file(file: "cmdline.css" | "pages.css", live: bo
 }
 
 // Home, New Tab, Commands and Settings link the pages layer of the chosen style, or Reticle's when the style has none. A change of style swaps it on the open page.
-export const follow_ui_style_pages = (theme_sheet: HTMLStyleElement): void => follow_ui_style_file("pages.css", true, theme_sheet);
+export const follow_ui_style_pages = (theme_sheet: HTMLStyleElement, on_switch?: () => void): void => follow_ui_style_file("pages.css", true, theme_sheet, on_switch);

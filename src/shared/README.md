@@ -31,7 +31,7 @@ The detail of the long entries is in the "Shared files for ..." sections of thes
 - `bundles.ts`: the names of the scripts loaded on first use, and which mode loads which. Also `MEDIA_PANEL_HANDLER`, the handler id the background sends to `whichkey`.
 - `help_route.ts` (in `page/`): the help page ids, the hash parser (`parse_route`) and the help URL builders. The popup, the background, the commands and the help page share it.
 - `icon_cache.ts` (in `page/`): the favicon cache in `storage.local` (`favicon_cache`), which the background saver fills and the new tab page reads.
-- `lock_on.ts` (in `page/`): marks the boxes in view once per page load, for the Reticle look's reveal (`ui_styles/reticle/pages.css`).
+- `lock_on.ts` (in `page/`): marks the boxes in view once per page load, and again after a look switch, for each look's intro (`ui_styles/<look>/pages.css`).
 - `storage_keys.ts` (in `config/`): every `storage.local` key the background owns. The keymap key lives in `prefix_tree.ts`, the theme and user CSS keys in `theme/apply.ts`.
 - `config_load.ts` (in `config/`): reads the stored config, the setting edits and `build_config_status`. It touches `browser.storage`, so the background and every extension page import it.
 - `site/`, `completion/`, `hints/`, `ui/`: pure views, rows and text rules. See their READMEs.
