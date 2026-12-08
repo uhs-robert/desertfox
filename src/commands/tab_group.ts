@@ -221,7 +221,7 @@ define("tabgroup.close", {
 
 define("tabgroup.close_others", {
   label: "Close other tab groups",
-  intent: "Close every tab outside the tab group. The group is the one that holds the tab, or the named one. Every other shown tab of the window closes, also tabs in no group and in collapsed groups. Pinned tabs and the tabs of other workspaces stay. When the named group does not hold the active tab, focus first moves into it. A tab in no group refuses with no name.",
+  intent: "Close every tab outside the tab group. The group is the one that holds the tab, or the named one. Every other shown tab of the window closes, also tabs in no group and in collapsed groups. Pinned tabs and the tabs of other workspaces stay. When the active tab closes, focus first moves into the kept group. A tab in no group refuses with no name.",
   params: [{ name: "group", type: "string", rest: true, main: true, optional: true, values: { from: "groups" }, description: "Keep the group of this title." }],
   bridge: false,
   runs_in: "background",

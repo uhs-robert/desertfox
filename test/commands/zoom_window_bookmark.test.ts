@@ -358,24 +358,26 @@ const closing_windows = (): WindowLike[] => [
   { id: 9, type: "popup", incognito: false, tabs: [{ id: 90 }] },
 ];
 
-// `stays`: windows whose close a page holds or refuses. `move`: what a move does besides its log line.
-function close_others_fake({ stays = [] as number[], move = async (): Promise<void> => {} } = {}) {
+// `stays`: windows whose close a page refuses. `held`: a window whose close waits on that promise, as a page that asks whether to leave.
+// `move`: what a move does besides its log line.
+function close_others_fake({ stays = [] as number[], held = new Map<number, Promise<void>>(), move = async (_id: number): Promise<void> => {} } = {}) {
   const log: string[] = [];
   let windows = closing_windows();
   const handlers = make_window_handlers({
     create: async () => {},
     close: async (id) => {
       log.push(`close ${id}`);
+      await held.get(id);
       if (!stays.includes(id)) windows = windows.filter((window) => window.id !== id);
     },
     move_hidden_workspaces_out: async (id, to) => {
       log.push(`move out ${id} to ${to}`);
       windows = windows.map((window) => (window.id === id ? { ...window, tabs: window.tabs!.filter((tab) => tab.id !== 63) } : window));
-      await move();
+      await move(id);
     },
     restore_last_closed_window: async () => false,
-    record_batch: async (ids, close) => {
-      log.push(`batch ${ids.join(",")}`);
+    record_batch: async (ids, close, options) => {
+      log.push(`batch ${ids.join(",")}${options?.min_tabs === 1 ? " of whole windows" : ""}`);
       return close();
     },
     windows: async () => windows,
@@ -389,24 +391,44 @@ test("window.close_others moves every hidden workspace here before any close, th
   const { handlers, log, open } = close_others_fake();
   await handlers.close_others(ctx);
   // The window focused last (7) is closing, so every move names this window.
-  assert.deepEqual(log, ["move out 6 to 2", "move out 7 to 2", "batch 60,61,70", "close 6", "close 7"]);
+  assert.deepEqual(log, ["move out 6 to 2", "move out 7 to 2", "batch 60,61,70 of whole windows", "close 6", "close 7"]);
   assert.deepEqual(open(), [2, 5, 8, 9], "private windows and the popup stay");
 });
 
 test("window.close_others from a private window closes only the other private windows", async () => {
   const { handlers, log, open } = close_others_fake();
   await handlers.close_others({ ...ctx, window_id: 5 });
-  assert.deepEqual(log, ["move out 8 to 5", "batch 80,81", "close 8"]);
+  assert.deepEqual(log, ["move out 8 to 5", "batch 80,81 of whole windows", "close 8"]);
   assert.deepEqual(open(), [2, 5, 6, 7, 9]);
 });
 
-test("window.close_others closes also when a move fails, and names the windows a page kept open", async () => {
-  const failed = close_others_fake({ move: async () => Promise.reject(new Error("refused")) });
-  await failed.handlers.close_others(ctx);
-  assert.deepEqual(failed.open(), [2, 5, 8, 9]);
+test("window.close_others keeps open a window whose workspace move failed, closes the rest, and names the windows a page kept open", async () => {
+  const failed = close_others_fake({ move: async (id) => (id === 6 ? Promise.reject(new Error("refused")) : undefined) });
+  await assert.rejects(failed.handlers.close_others(ctx), /1 window stayed open: their hidden workspaces could not move here/);
+  assert.deepEqual(failed.open(), [2, 5, 6, 8, 9]);
+  assert.ok(!failed.log.includes("close 6"));
   const held = close_others_fake({ stays: [6] });
   await assert.rejects(held.handlers.close_others(ctx), /1 window stayed open/);
   assert.deepEqual(held.open(), [2, 5, 6, 8, 9]);
+});
+
+test("window.close_others closes the other windows while a page in one of them asks whether to leave", async () => {
+  let answer = () => {};
+  const asking = new Promise<void>((resolve) => (answer = resolve));
+  const { handlers, log, open } = close_others_fake({ held: new Map([[6, asking]]) });
+  const running = handlers.close_others(ctx);
+  for (let turn = 0; turn < 20; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.ok(log.includes("close 7"), "window 7 closed before the page in window 6 got its answer");
+  assert.deepEqual(open(), [2, 5, 6, 8, 9]);
+  answer();
+  await running;
+  assert.deepEqual(open(), [2, 5, 8, 9]);
+});
+
+test("window.close_others refuses from a popup and closes nothing", async () => {
+  const { handlers, log } = close_others_fake();
+  await assert.rejects(handlers.close_others({ ...ctx, window_id: 9 }), /Not a normal window/);
+  assert.deepEqual(log, []);
 });
 
 test("window.close_others refuses with no other window of its privacy", async () => {

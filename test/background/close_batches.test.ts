@@ -338,6 +338,17 @@ test("a batch that closed three whole windows at once reopens all three with one
   assert.equal(browser.closed().length, 0);
 });
 
+test("a whole-window batch of one tab still reopens with u, ahead of an older closed tab", async () => {
+  const browser = make_browser();
+  const batches = make(browser);
+  const older = open_tabs(browser, 1, 2);
+  await browser.remove(older[1]!);
+  const [lone] = open_tabs(browser, 10, 1, undefined, false, 2);
+  await batches.record([lone!], async () => browser.close_window([lone!]), { min_tabs: 1 });
+  await batches.restore_last_close();
+  assert.deepEqual(browser.restored.map((id) => id[0]), ["w"], "the window, not the older tab");
+});
+
 test("closed private windows record no batch, so u does not reopen them", async () => {
   const browser = make_browser();
   const data = new Map<string, unknown>();
