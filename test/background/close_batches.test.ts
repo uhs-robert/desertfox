@@ -49,6 +49,13 @@ function make_browser() {
       filed_in_window.set(session_id, filed);
       push({ lastModified: clock, window: { sessionId: session_id, tabs: [{ url: tab.url }] } });
     },
+    // Several tabs close their window at once: one window entry holds all of them.
+    close_window: (ids: number[]) => {
+      const urls = ids.map((id) => tabs.get(id)!.url);
+      for (const id of ids) tabs.delete(id);
+      clock += 1;
+      push({ lastModified: clock, window: { sessionId: `w${next_session++}`, tabs: urls.map((url) => ({ url })) } });
+    },
     restore: async (session_id: string) => {
       await yield_now();
       const index = closed.findIndex((entry) => (entry.tab?.sessionId ?? entry.window?.sessionId) === session_id);
@@ -401,4 +408,19 @@ test("a refused close keeps its open tabs out of the batch", async () => {
   await browser.remove(11);
   await batches.restore_last_close();
   assert.equal(browser.restored.length, 1, "two lone closes after the refusal are no batch");
+});
+
+test("a window entry that repeats an address the batch misses once still leaves the batch's other tabs claimed", async () => {
+  const browser = make_browser();
+  const batches = make(browser);
+  const twice = () => "https://a.test/twice";
+  // Tab 21 shares the address of tab 20 and closes with its window, but the batch did not list it.
+  open_tabs(browser, 20, 2, twice, false, 2);
+  open_tabs(browser, 10, 1);
+  await batches.record([20, 10], async () => {
+    browser.close_window([20, 21]);
+    await browser.remove(10);
+  });
+  await batches.restore_last_close();
+  assert.equal(browser.closed().length, 0, "one u reopened the window and tab 10");
 });
