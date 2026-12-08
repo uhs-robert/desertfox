@@ -227,7 +227,7 @@ export function make_tab_handlers(deps: TabDeps) {
       await set_muted(deps, [current.id], !current.muted);
     },
     // A close never activates or closes a hidden tab, as Firefox's own tab menu skips them.
-    close: async (ctx: CommandContext, args: { side: CloseSide }): Promise<Outcome | undefined> => {
+    close: async (ctx: CommandContext, args: { side: CloseSide; count?: number }): Promise<Outcome | undefined> => {
       const { tabs, current } = await position_of(ctx);
       const visible = tabs.filter(counts_as_visible);
       // A close of the shown workspace's last tabs ends that workspace and keeps the window, as tmux does when a session's last window
@@ -256,6 +256,18 @@ export function make_tab_handlers(deps: TabDeps) {
       }
       if (args.side === "all_before" || args.side === "all_after") {
         return close_tabs(side_tab_ids(visible, current.index, args.side === "all_before" ? "before" : "after"));
+      }
+      if (args.side === "none" && (args.count ?? 1) > 1) {
+        // One call for the whole count, so the close is one batch. Near the end of the strip it takes tabs to the left, as a repeat of the close did.
+        const at = visible.indexOf(current);
+        const after = visible.slice(at, at + args.count!);
+        const missing = args.count! - after.length;
+        // The fill to the left leaves pinned tabs open, as the close of a side does.
+        const before = missing > 0 ? visible.slice(0, at).filter((tab) => !tab.pinned).slice(-missing) : [];
+        const closing = [...before, ...after];
+        const kept = visible.filter((tab) => !closing.includes(tab));
+        const focus = kept.find((tab) => tab.index > current.index) ?? kept[kept.length - 1];
+        return close_tabs(closing.map((tab) => tab.id), focus?.id);
       }
       // The other pane takes the focus, as Firefox does for a pair whose tab closes.
       const partner = current.split_id === -1 ? undefined : tabs.find((tab) => tab.split_id === current.split_id && tab.id !== current.id);
@@ -574,7 +586,7 @@ define("tab.mute", {
 
 define("tab.close", {
   label: "Close tab",
-  intent: "Close the tab, or the tabs around it. Without all_before or all_after, it focuses the next tab, or the previous tab with focus_previous. With all_before or all_after, it keeps this tab and closes every unpinned tab before or after it. With site, it closes this tab and the unpinned tabs of its site in the window, after moving focus to the nearest tab outside the site. With others, it keeps this tab and its split partner and closes every other unpinned tab in the window, in any tab group. A count prefix repeats it.",
+  intent: "Close the tab, or the tabs around it. Without all_before or all_after, it focuses the next tab, or the previous tab with focus_previous. With all_before or all_after, it keeps this tab and closes every unpinned tab before or after it. With site, it closes this tab and the unpinned tabs of its site in the window, after moving focus to the nearest tab outside the site. With others, it keeps this tab and its split partner and closes every other unpinned tab in the window, in any tab group. A count prefix closes that many tabs in one step, this tab and the ones after it, then the ones before it when too few follow. The site side ignores a count.",
   params: [
     {
       name: "side",
@@ -591,10 +603,11 @@ define("tab.close", {
         others: "Close every other unpinned tab, keeping its split partner.",
       },
     },
+    { name: "count", type: "int", min: 1, default: 1, when: { side: ["none"] }, description: "Close this many tabs, this one and the ones after it." },
   ],
   bridge: false,
   runs_in: "background",
-  count: "repeat",
+  count: { param: "count" },
   repeat_limit: 20,
   run: (ctx, args) => handlers.close(ctx, args),
 });

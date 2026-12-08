@@ -184,7 +184,7 @@ test("tab.close with side=site that takes every shown tab shows another workspac
 
 test("a close that ends the workspace answers cancelled, which ends a count, and another close does not", async () => {
   const last = make_fake(make_tabs(2, [{ hidden: true, active: false }]));
-  assert.deepEqual(await last.handlers.close(ctx_at(101), { side: "none" }), { ok: true, cancelled: true });
+  assert.deepEqual(await last.handlers.close(ctx_at(101), { side: "none", count: 5 }), { ok: true, cancelled: true });
   const kept = make_fake(make_tabs(2));
   assert.equal(await kept.handlers.close(ctx_at(100), { side: "none" }), undefined);
   // Only another add-on's hidden tab: no workspace took over, so Firefox closes the window.
@@ -194,8 +194,29 @@ test("a close that ends the workspace answers cancelled, which ends a count, and
 
 test("closing the last unpinned shown tab ends the workspace and a count, although a pinned tab stays shown", async () => {
   const { handlers, log } = make_fake(make_tabs(3, [{ pinned: true, active: false }, {}, { hidden: true, active: false }]));
-  assert.deepEqual(await handlers.close(ctx_at(101), { side: "none" }), { ok: true, cancelled: true });
+  assert.deepEqual(await handlers.close(ctx_at(101), { side: "none", count: 3 }), { ok: true, cancelled: true });
   assert.deepEqual(log, ["activate 100", "show another in 1 for 101", "remove 101"]);
+});
+
+test("tab.close with a count closes this tab and the next ones in one call that records one batch", async () => {
+  const { handlers, log, batches } = make_fake(make_tabs(6, [{ active: false }, {}, { active: false }, { active: false }, { active: false }, { active: false }]));
+  await handlers.close(ctx_at(101), { side: "none", count: 3 });
+  assert.deepEqual(log, ["activate 104", "remove 101,102,103"]);
+  assert.deepEqual(batches, [[101, 102, 103]]);
+});
+
+test("tab.close with a count near the end of the strip takes tabs to the left until the count closes", async () => {
+  const { handlers, log, batches } = make_fake(make_tabs(5, [{ active: false }, { active: false }, { active: false }, {}, { active: false }]));
+  await handlers.close(ctx_at(103), { side: "none", count: 4 });
+  assert.deepEqual(log, ["activate 100", "remove 101,102,103,104"]);
+  assert.deepEqual(batches, [[101, 102, 103, 104]]);
+});
+
+test("tab.close with the site side ignores a count", async () => {
+  const same = "https://same.test/";
+  const { handlers, log } = make_fake(make_tabs(4, [{ url: same, active: false }, { url: same }, { active: false }, { active: false }]));
+  await handlers.close(ctx_at(101), { side: "site", count: 3 });
+  assert.deepEqual(log, ["activate 102", "remove 100,101"]);
 });
 
 test("tab.close of a tab whose close is under way does nothing and leaves the focus, and the tab closes again once that close ended", async () => {
