@@ -59,7 +59,7 @@ test("a run request runs its binding in the active tab, in normal mode, with the
   const { run, runs, shown } = run_setup();
   await run({ keys: "x x", count: 3 });
   assert.equal(runs.length, 1);
-  assert.deepEqual(runs[0], { invocations: [{ id: "tab.close", args: { side: "none" }, count: 3 }], mode: "normal", may_prompt: true, sender_tab_id: 7 });
+  assert.deepEqual(runs[0], { invocations: [{ id: "tab.close", args: { side: "none", count: 1 }, count: 3 }], mode: "normal", may_prompt: true, sender_tab_id: 7 });
   // The tab the background found active carries the binding, never one the module names.
   assert.equal(runs[0]!.sender_tab_id, 7);
   await run({ keys: "H", count: 0 });
