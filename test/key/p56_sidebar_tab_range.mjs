@@ -17,7 +17,8 @@ const CLIPBOARD_TEXT = `(async () => {
   return data.value.QueryInterface(Ci.nsISupportsString).data;
 })()`;
 const HELPERS = `
-  const w = ${W};
+  // A window that is still opening has no gBrowser yet and can be the newest, so the helpers take the newest one that has it.
+  const w = ${W}?.gBrowser ? ${W} : [...Services.wm.getEnumerator("navigator:browser")].find((each) => each.gBrowser && !each.closed);
   const name = (n) => n ? n.localName + (n.id ? "#" + n.id : "") : null;
 `;
 
@@ -253,8 +254,8 @@ export async function run_cases(context) {
   const OTHER = `[...Services.wm.getEnumerator("navigator:browser")].find((each) => !each.p56r_main && !each.closed)`;
   // Closing a window of several tabs can ask first, so its tabs close one by one and the last one takes the window.
   const close_other_windows = async () => {
-    await chrome(`(async () => { for (const w of [...Services.wm.getEnumerator("navigator:browser")]) if (!w.p56r_main && !w.closed) for (const tab of [...w.gBrowser.tabs].reverse()) w.gBrowser.removeTab(tab); })()`);
-    await poll_until("one window again", () => chrome(`(async () => [...Services.wm.getEnumerator("navigator:browser")].filter((w) => !w.closed).length === 1)()`), { timeout_ms: 8000 });
+    // A window still opening has no gBrowser, so each round closes the tabs of the windows that have one and waits for the rest.
+    await poll_until("one window again", () => chrome(`(async () => { for (const w of [...Services.wm.getEnumerator("navigator:browser")]) if (!w.p56r_main && !w.closed && w.gBrowser) for (const tab of [...w.gBrowser.tabs].reverse()) w.gBrowser.removeTab(tab); return [...Services.wm.getEnumerator("navigator:browser")].filter((w) => !w.closed).length === 1; })()`), { timeout_ms: 8000 });
   };
   on_teardown(close_other_windows);
 
