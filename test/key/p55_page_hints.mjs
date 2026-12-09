@@ -207,8 +207,9 @@ export async function run_cases(context) {
     await press_keys(...tab_label.split(""));
     await poll_until("a new tab", async () => (await chrome(`(async () => ${W}.gBrowser.tabs.length)()`)) === tabs_before + 1, { timeout_ms: 3000 });
     const new_tab = `${W}.gBrowser.tabs.find((tab) => !Services.desertfox_key_test_tabs_before.has(tab))`;
-    // The link is a redirect, so its own address shows for 100 to 300 ms at most. Beta also renamed the typed value the test read. The origin holds through the redirect.
-    await poll_until("the new tab to load from the link's site", async () => (await chrome(`(async () => (${new_tab})?.linkedBrowser?.currentURI?.spec?.startsWith(${JSON.stringify(new URL(href).origin + "/")}) === true)()`)) === true, { timeout_ms: 5000 });
+    // The link is a redirect, so its own address shows for 100 to 300 ms at most. Release shows it as the typed value, Beta renamed that to urlbarOverrideValue. The origin holds through the redirect, so it is the fallback.
+    const origin_prefix = JSON.stringify(new URL(href).origin + "/");
+    await poll_until("the new tab to take the address", async () => (await chrome(`(async () => { const b = (${new_tab})?.linkedBrowser; const typed = b?.urlbarOverrideValue ?? b?.userTypedValue; return b?.currentURI?.spec === ${JSON.stringify(href)} || typed === ${JSON.stringify(href)} || b?.currentURI?.spec?.startsWith(${origin_prefix}) === true; })()`)) === true, { timeout_ms: 5000 });
     await chrome(`(async () => { ${W}.gBrowser.removeTab(${new_tab}); delete Services.desertfox_key_test_tabs_before; })()`);
     await expect_ended("F on about:addons");
     await focus_page();
