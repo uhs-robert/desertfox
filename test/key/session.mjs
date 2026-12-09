@@ -459,11 +459,14 @@ export async function start_session({ name, session_dir }) {
     }
   };
 
-  // Hyprland 0.57 takes a Lua call as the dispatch argument, and it reports a Lua error on stdout with a zero exit. A closed window leaves a mapped Firefox client with an empty title that holds the focus (measured), so the target is picked by address: the client titled after the page, else any client with a title.
+  // The class prefix covers Beta, whose Wayland app_id is firefox-beta. Hyprland 0.57 takes a Lua call as the dispatch argument, and it reports a Lua error on stdout with a zero exit. A closed window leaves a mapped Firefox client with an empty title that holds the focus (measured), so the target is picked by address: the client titled after the page, else any client with a title.
   async function focus_firefox_window(page_title = "") {
-    const clients = JSON.parse(await hyprctl("clients", "-j")).filter((client) => client.class === "firefox" && client.mapped);
+    const clients = JSON.parse(await hyprctl("clients", "-j")).filter((client) => client.class.startsWith("firefox") && client.mapped);
     const target = clients.find((client) => page_title !== "" && client.title.startsWith(page_title)) ?? clients.find((client) => client.title !== "");
-    if (!target) return;
+    if (!target) {
+      console.warn(`focus_firefox_window: no mapped Firefox window to focus. Clients: ${await window_list()}`);
+      return;
+    }
     const reply = await hyprctl("dispatch", `hl.dsp.focus({ window = "address:${target.address}" })`);
     if (!/^ok\b/.test(reply.trim())) throw new Error(`hyprctl focus ${target.address}: ${reply.trim()}`);
   }
