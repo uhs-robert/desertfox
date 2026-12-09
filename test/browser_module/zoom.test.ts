@@ -17,10 +17,11 @@ function world({ private_window = false } = {}) {
   const a = window.add_tab();
   const b = window.add_tab();
   const sent: unknown[][] = [];
+  for (const [name, tab] of [["a", a], ["other", b]] as const) {
+    Object.assign(tab.browser as object, { sendMessageToActor: (message: string, data: unknown, actor: string) => sent.push([name, message, JSON.stringify(data), actor]) });
+  }
   Object.assign(window.win, {
     FullZoom: {
-      _isPDFViewer: (browser: { contentPrincipal: { spec: string } }) => browser.contentPrincipal.spec === VIEWER,
-      sendMessageToPDFViewer: (browser: unknown, name: string) => sent.push([browser === a.browser ? "a" : "other", name]),
       reset: () => assert.fail("reset drops the saved zoom of the host"),
     },
   });
@@ -52,7 +53,7 @@ test("each step sends its one fixed message to the selected tab's PDF viewer, as
   assert.deepEqual(await ask({ tab_id: ids.a, step: "in", times: 3 }), { ok: true });
   assert.deepEqual(await ask({ tab_id: ids.a, step: "out", times: 1 }), { ok: true });
   assert.deepEqual(await ask({ tab_id: ids.a, step: "reset", times: 1 }), { ok: true });
-  assert.deepEqual(sent, [["a", "PDFJS:ZoomIn"], ["a", "PDFJS:ZoomIn"], ["a", "PDFJS:ZoomIn"], ["a", "PDFJS:ZoomOut"], ["a", "PDFJS:ZoomReset"]]);
+  assert.deepEqual(sent, [["a", "PDFJS:ZoomIn", "{}", "PdfJs"], ["a", "PDFJS:ZoomIn", "{}", "PdfJs"], ["a", "PDFJS:ZoomIn", "{}", "PdfJs"], ["a", "PDFJS:ZoomOut", "{}", "PdfJs"], ["a", "PDFJS:ZoomReset", "{}", "PdfJs"]]);
 });
 
 test("a step off the list or a count past the cap reaches no page", async () => {

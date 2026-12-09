@@ -14,6 +14,7 @@ export const MODULE_LEVELS: readonly string[] = [
   "The which-key panel draws the terminal look, so the extension names that style in the state only for a module of this level.",
   "The which-key panel draws the modern look, so the extension names that style in the state only for a module of this level.",
   "The module opens Firefox's own context menu at a point of a web page, and a page hint on a locked page takes the context menu action.",
+  "The module zooms the PDF viewer without the private FullZoom methods that Firefox 163 hides, so a module of an older level no longer zooms a PDF there.",
 ];
 // The computed constants here are marked pure, so a bundle that imports the protocol but reads no level, such as locked_shim.js under its size guard, drops this file.
 export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
@@ -60,6 +61,7 @@ export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
 // `hint_reload`: a chrome hint session or a page session reads its targets again, on `chrome_hints.reload` or on its own after a rapid pick, and sends them with their `read` number on `chrome_hints.targets` and `chrome_hints.texts`. A draw then names its read (`read`, 0 when left out), a key names the read that shows (a DevTools session that reads again on `devtools_hints.reload` names read 0 too, since a module can have this feature without that kind), and `reload: 1` on a draw puts "r: reload" in the key line.
 // `context_menu`: the module answers `context_menu.open`, which opens Firefox's own context menu at a point of a web page, in the frame that holds the point.
 // `hint_context_menu`: a page session on a locked page takes the `context_menu` action. A pick opens Firefox's own context menu at the target's center, with an event the module sends itself.
+// `pdf_zoom`: the module answers `zoom.apply` with its own check for the PDF viewer and its own message to pdf.js. An older module calls `FullZoom._isPDFViewer` and `FullZoom.sendMessageToPDFViewer`, which Firefox 163 made private, so it does nothing on a PDF there. The extension sends the request either way.
 export const MODULE_FEATURES = {
   "chrome-hints": { page_hints: 1, cmdline_hints: 1, hint_mode_keys: 1, hint_links: 1, hint_filters: 1, hint_states: 1, hint_texts: 1, hint_frames: 1, hint_inspect: 1, hint_media: 1, rapid_toggle: 1, hint_reload: 1, visual_hints: 1, hint_context_menu: 12 },
   commands: { mode_keys: 1, macro_replay: 1, macro_mode_keys: 1, macro_replay_stop: 1 },
@@ -75,6 +77,7 @@ export const MODULE_FEATURES = {
   statusbar: { bar: 1, bar_message: 1 },
   visual: { visual_mode: 1, caret_keys: 1 },
   whichkey: { which_key_root: 1, which_key_256: 1, which_key_ui_style: 5, which_key_ui_style_terminal: 10, which_key_ui_style_modern: 11 },
+  zoom: { pdf_zoom: 13 },
 } as const satisfies Record<string, Record<string, number>>;
 export type ModulePart = keyof typeof MODULE_FEATURES;
 export type HelloFeature = { [part in ModulePart]: keyof (typeof MODULE_FEATURES)[part] }[ModulePart];

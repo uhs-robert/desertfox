@@ -23,6 +23,8 @@
 
   function start(core) {
     const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
+    // The pdf.js viewer's principal, as Firefox's own check read it. FullZoom keeps that check and the message sender private from Firefox 163, so both are inlined here.
+    const PDF_VIEWER_SPEC = "resource://pdf.js/web/viewer.html";
     const PDF_MESSAGES = new Map([["in", "PDFJS:ZoomIn"], ["out", "PDFJS:ZoomOut"], ["reset", "PDFJS:ZoomReset"]]);
 
     const refuse = (error) => ({ ok: false, error });
@@ -49,11 +51,12 @@
       if (!core.may_act(win)) return refuse("The browser module may not act in this window");
       const browser = tab.linkedBrowser;
       // Before the selected check: a page with no zoom for the module is the extension's, selected or not.
-      if (!win.FullZoom._isPDFViewer(browser)) return refuse("This page is not the PDF viewer");
+      if (browser.contentPrincipal.spec !== PDF_VIEWER_SPEC) return refuse("This page is not the PDF viewer");
       if (win.gBrowser.selectedTab !== tab) return refuse("The tab that asked is no longer selected");
       // Not FullZoom.enlarge, reduce and reset: its reset also drops the zoom Firefox saved for the PDF's host.
-      for (let sent = 0; sent < times; sent++) win.FullZoom.sendMessageToPDFViewer(browser, PDF_MESSAGES.get(step));
+      for (let sent = 0; sent < times; sent++) browser.sendMessageToActor(PDF_MESSAGES.get(step), {}, "PdfJs");
       return { ok: true };
     });
+    core.set_hello_flag("zoom", true);
   }
 })(this);

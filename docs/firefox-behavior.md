@@ -302,11 +302,11 @@ What it means for the `zoom` setting: setting the level writes Firefox's memory 
 Measured in Firefox 161 in the key-test session with throwaway pieces, on a PDF of 6 pages over http. Chrome code called `FullZoom`, and an extension background called `tabs.setZoom`. The scale is `PDFViewerApplication.pdfViewer.currentScale`. It starts at `auto`, which was 1.25 in that window.
 
 - `tabs.setZoom` on a PDF tab resolves and does nothing. `getZoom` reads 1 before it and up to 2 s after it, and pdf.js keeps its scale.
-- `FullZoom.sendMessageToPDFViewer(browser, name)` zooms pdf.js. `PDFJS:ZoomIn` went 1.25, 1.4, 1.6, 1.8, and `PDFJS:ZoomOut` went 1.6, 1.4, 1.2. A step is 0.1 to 0.2, because pdf.js multiplies by 1.1 and rounds to a tenth. Five steps in one tick all applied (1.25 to 2.2). `PDFJS:ZoomReset` goes to `auto`, not to 1. The browser's own zoom stayed 1 throughout.
+- `browser.sendMessageToActor(name, {}, "PdfJs")` zooms pdf.js. It is the body of `FullZoom.sendMessageToPDFViewer`, which is private from Firefox 163 (as is `FullZoom._isPDFViewer`, the check `contentPrincipal.spec === "resource://pdf.js/web/viewer.html"`). `PDFJS:ZoomIn` went 1.25, 1.4, 1.6, 1.8, and `PDFJS:ZoomOut` went 1.6, 1.4, 1.2. A step is 0.1 to 0.2, because pdf.js multiplies by 1.1 and rounds to a tenth. Five steps in one tick all applied (1.25 to 2.2). `PDFJS:ZoomReset` goes to `auto`, not to 1. The browser's own zoom stayed 1 throughout.
 - `FullZoom.enlarge`, `reduce` and `reset` make the same steps on a PDF. With a site zoom of 1.5 saved for the PDF's host, `FullZoom.reset()` drops it. The three messages keep it.
 - A zoom message sent before the viewer has loaded is lost with no error. Sent 0 and 40 ms after the tab was added it was lost, though at 40 ms the tab had the viewer's principal already. At 150 ms and later it applied. Each time is one sample on one machine.
 - A message to a loaded PDF in a background tab applies.
-- A PDF in an embed or an iframe: the tab's principal is the web page's, `_isPDFViewer` is false, and `tabs.setZoom` zooms the web page with the viewer in it.
+- A PDF in an embed or an iframe: the tab's principal is the web page's, not the viewer's, and `tabs.setZoom` zooms the web page with the viewer in it.
 - A reload and a switch to another tab and back keep the scale. A new tab of the same PDF opens at `auto`.
 
 Not measured: zoom messages in a private window, in a window without the focus, and to a PDF that failed to load.
