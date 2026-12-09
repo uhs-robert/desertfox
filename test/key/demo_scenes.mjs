@@ -54,7 +54,7 @@ export async function run_cases({ on_teardown, spawn_client, take_shot, sleep, p
 
   const clients_path = join(stage_dir, "clients.json");
   await run_client(["sh", "-c", `hyprctl clients -j > ${clients_path}`]);
-  const window = JSON.parse(readFileSync(clients_path, "utf8")).find((client) => client.class === "firefox" && client.mapped);
+  const window = JSON.parse(readFileSync(clients_path, "utf8")).find((client) => client.class.startsWith("firefox") && client.mapped);
   const region = `${window.at[0]},${window.at[1]} ${window.size[0]}x${window.size[1]}`;
   const still = async (name) => {
     await sleep(250);

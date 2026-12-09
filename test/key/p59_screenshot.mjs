@@ -32,7 +32,7 @@ const PAGES = {
 };
 
 export async function run_cases(context) {
-  const { run_case, setup, on_teardown, expect, poll_until, press_keys, sleep, run_line, in_background, in_active_tab, extension_id, settle_focus } = context;
+  const { firefox_major, clear_notices, run_case, setup, on_teardown, expect, poll_until, press_keys, sleep, run_line, in_background, in_active_tab, extension_id, settle_focus } = context;
   const steps = module_steps(context);
   const { chrome, open_tab, focus_page, home, in_selected_page, close_private_windows, wait_main_window_focus } = steps;
   const server = createServer((request, response) => response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(PAGES[request.url] ?? ""));
@@ -275,10 +275,29 @@ export async function run_cases(context) {
     near(image.height, BANDS_HEIGHT * view.scale, "the height");
     same(image.colors, band_colors, "the bands");
   }
+  // Firefox 163 blurs every capture of a page the add-on cannot access (bug 1840319), so the probe strip comes back one px and the command refuses. The refusal shows as a page toast where DesertFox's page code runs (Reader View, view-source:), else in the status bar, else as a notification.
+  const REFUSES_LOCKED_PAGES = firefox_major >= 163;
+  const REFUSAL = "Firefox lets no add-on capture this page";
+  const shown_refusals = async () => {
+    const toast = await in_selected_page(`(win) => {
+      const host = [...win.document.documentElement.children].find((child) => child.style.zIndex === "2147483645");
+      return host ? host.openOrClosedShadowRoot.querySelector(".desertfox-toast")?.textContent ?? "" : "";
+    }`).catch(() => "");
+    const notifications = Object.values((await in_background(`browser.notifications.getAll()`)) ?? {}).map((notice) => notice.message);
+    return [toast, await steps.bar_message(), ...notifications];
+  };
+  async function expect_refused(what, keys) {
+    await clear_clipboard();
+    await clear_notices();
+    await press_keys(keys);
+    await poll_until(`the refusal of ${what}`, async () => (await shown_refusals()).includes(REFUSAL), { timeout_ms: 8000 });
+    expect((await clipboard_text()) === "before", `${what} left the clipboard alone`);
+  }
   await run_case("pC on about:robots, in the parent process, copies the part below the fold too, zoomed or not", async () => {
     await home("shot_robots_full");
     await open_tab("about:robots");
     await focus_page();
+    if (REFUSES_LOCKED_PAGES) return expect_refused("pC on about:robots", "pC");
     await lay_bands();
     await expect_bands("pC on about:robots");
     on_teardown(() => in_background(`browser.tabs.query({ url: "about:robots" }).then((tabs) => Promise.all(tabs.map((tab) => browser.tabs.setZoom(tab.id, 1))))`));
@@ -298,6 +317,7 @@ export async function run_cases(context) {
     await open_tab(`${restricted}/bands`, { loaded: (spec) => spec.startsWith(restricted) });
     await focus_page();
     expect((await in_selected_page(`(win) => win.document.documentElement.hasAttribute("data-desertfox-tree-read-ms")`)) === false, "DesertFox's content script runs on the restricted host");
+    if (REFUSES_LOCKED_PAGES) return expect_refused("pC on the restricted host", "pC");
     await in_selected_page(`(win) => (win.scrollTo(0, 2000), true)`);
     await expect_bands("pC on the restricted host");
     expect((await in_selected_page(`(win) => win.scrollY`)) === 2000, "the page scrolled");
@@ -315,6 +335,10 @@ export async function run_cases(context) {
       await poll_until("the page to be filled", async () => (await in_selected_page(`(win) => win.document.body.textContent.length`)) > 1000);
       await focus_page();
       await sleep(500);
+      if (REFUSES_LOCKED_PAGES) {
+        await expect_refused(`pc on ${name}`, "pc");
+        return expect_refused(`pC on ${name}`, "pC");
+      }
       const view = await page_view();
       await clear_clipboard();
       await press_keys("pc");
