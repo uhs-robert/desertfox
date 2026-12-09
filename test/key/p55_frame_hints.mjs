@@ -210,7 +210,7 @@ export async function run_cases(context) {
   // The Inspector's selected node, read in chrome as the frame element's own id. The first toolbox takes longer than one debugger call, so a read only polls.
   const DEVTOOLS = `const { require } = ChromeUtils.importESModule("resource://devtools/shared/loader/Loader.sys.mjs"); const { gDevTools } = require("devtools/client/framework/devtools");`;
   const inspected_id = () => chrome(`(async () => { ${DEVTOOLS} return gDevTools.getToolboxForTab(${W}.gBrowser.selectedTab)?.getPanel("inspector")?.selection?.nodeFront?.id ?? null; })()`);
-  const close_toolbox = () => chrome(`(async () => { ${DEVTOOLS} for (const tab of ${W}.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); })()`);
+  const close_toolbox = () => chrome(`(async () => { ${DEVTOOLS} for (const tab of ${W}.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); Services.prefs.clearUserPref("devtools.toolbox.splitconsole.open"); })()`);
   async function expect_inspected(id, what) {
     await poll_until(`${what}: the Inspector to select ${id}`, async () => (await inspected_id()) === id, { timeout_ms: 20000 });
     await expect_ended(what);

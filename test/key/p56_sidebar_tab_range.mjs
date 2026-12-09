@@ -251,7 +251,7 @@ export async function run_cases(context) {
     await expect_selected(wanted, `${keys || "v"} to make the range`);
   };
   // The window that is not the strip's, which WD opens.
-  const OTHER = `[...Services.wm.getEnumerator("navigator:browser")].find((each) => !each.p56r_main && !each.closed)`;
+  const OTHER = `[...Services.wm.getEnumerator("navigator:browser")].find((each) => !each.p56r_main && !each.closed && each.gBrowser)`;
   // Closing a window of several tabs can ask first, so its tabs close one by one and the last one takes the window.
   const close_other_windows = async () => {
     // A window still opening has no gBrowser, so each round closes the tabs of the windows that have one and waits for the rest.

@@ -39,7 +39,7 @@ export async function run_cases({ config_dir, load_config_dir, take_shot, run_ca
     const cards_config = mkdtempSync(join(tmpdir(), "desertfox-cards-"));
     cpSync(test_config_dir, cards_config, { recursive: true });
     const links = ["Docs", "Mail", "News"].map((name) => `[[newtab_links]]\nlabel = "${name}"\nurl = "https://${name.toLowerCase()}.example.org/"\ngroup = "Pinned"\n`).join("\n");
-    writeFileSync(join(cards_config, "settings.toml"), `newtab_weather = false\nnewtab_recent_tabs = true\nnewtab_bookmarks = true\nnewtab_bookmarks_max = 4\nnewtab_closed_tabs = true\nnewtab_top_sites = true\n\n${links}`);
+    writeFileSync(join(cards_config, "settings.toml"), `newtab_weather = false\nnewtab_recent_tabs = true\nnewtab_recent_tabs_max = 4\nnewtab_bookmarks = true\nnewtab_bookmarks_max = 4\nnewtab_closed_tabs = true\nnewtab_closed_tabs_max = 4\nnewtab_top_sites = true\nnewtab_top_sites_max = 4\n\n${links}`);
     await close_new_tabs();
     await open_page("page", "cards_a", { new_tab: true });
     await open_page("page", "cards_b", { new_tab: true });
@@ -68,7 +68,7 @@ export async function run_cases({ config_dir, load_config_dir, take_shot, run_ca
       const label_layout = () => in_background(`(() => { const view = ${NEWTAB_VIEW}; const doc = view.document; const lists = doc.querySelector(".lists"); const place = (node) => { const box = node.getBoundingClientRect(); return Math.round(box.top) + "/" + Math.round(box.left); }; return { window: view.innerWidth + "x" + view.innerHeight, lists_top_bottom: lists && [lists.getBoundingClientRect().top, lists.getBoundingClientRect().bottom].map(Math.round), lists_scroll_client: lists && [lists.scrollHeight, lists.clientHeight], cards: [...doc.querySelectorAll(".tiles .tile")].map(place), labels: [...doc.documentElement.children].flatMap((child) => [...(child.openOrClosedShadowRoot?.querySelectorAll(".desertfox-hint") ?? [])].map(place)) }; })()`);
       // A settings write redraws the page and swaps its whole tree, and the labels of a page that is still settling can miss cards. So `f` waits for the same tiles node, count and window size on two reads in a row.
       // The first read of a tiles node answers "new", so a swapped-in page starts the count again.
-      // Hints skip a card that the lists box clips, so a clipped box answers "clipped" and never counts as settled. The case assumes the lists box fits all its cards, which the 20 cards of a full run do in the test window.
+      // Hints skip a card that the lists box clips, so a clipped box answers "clipped" and never counts as settled. The case assumes the lists box fits all its cards, which the at most 19 cards of a full run do in the test window (recent 4, bookmarks 4, closed 4, top sites 4, links 3).
       // The 1 px allowance covers rounding: scrollHeight and clientHeight round the same fractional height on their own.
       const tiles_state = () => in_background(`(() => { const view = ${NEWTAB_VIEW}; const tiles = view.document.querySelector(".tiles"); if (!tiles) return "none"; const fresh = !tiles.read_by_test; tiles.read_by_test = true; const lists = tiles.closest(".lists"); if (lists && lists.scrollHeight > lists.clientHeight + 1) return "clipped"; return fresh ? "new" : tiles.querySelectorAll(".tile").length + " " + view.innerWidth + "x" + view.innerHeight; })()`);
       let previous = "";

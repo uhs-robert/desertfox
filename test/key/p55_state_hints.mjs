@@ -1,7 +1,7 @@
 // Hover and download on a host of Firefox's restricted list, where only the browser module runs hints (browser_module/desertfox-content-hints.js, with desertfox-chrome-hints.js drawing and picking): ;hb sends a mouse move at once, and ;dl waits for the user's Enter, then saves the link to the default folder.
 // Offline, with a test host that network.dns.localDomains points at this piece's server, added to the restricted list in the test Firefox only.
 import { createServer } from "node:http";
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { module_steps } from "./browser_module_steps.mjs";
@@ -43,6 +43,19 @@ export async function run_cases(context) {
   const origin = `http://${HOST}:${server.address().port}`;
   // The default folder of the test Firefox, so a saved file lands here and in no user folder.
   const download_dir = mkdtempSync(join(tmpdir(), "desertfox-state-hints-"));
+  // A saved download stays in the session list and in Places history, and about:downloads shows both to a later piece.
+  on_teardown(() => chrome(`(async () => {
+    const { Downloads } = ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
+    const { PlacesUtils } = ChromeUtils.importESModule("resource://gre/modules/PlacesUtils.sys.mjs");
+    const list = await Downloads.getList(Downloads.ALL);
+    for (const download of await list.getAll()) {
+      if (!download.target.path?.startsWith(${JSON.stringify(download_dir)})) continue;
+      await list.remove(download);
+      await download.finalize(true);
+    }
+    await PlacesUtils.history.remove(${JSON.stringify(origin + "/file.bin")});
+  })()`));
+  on_teardown(() => rmSync(download_dir, { recursive: true, force: true }));
 
   const tab_case = (name, body) =>
     run_case(name, async () => {
