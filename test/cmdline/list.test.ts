@@ -80,12 +80,16 @@ test("only the selected row is marked, and only the matched letters of the name 
   assert.deepEqual(name.children.map((part) => [part.tag, part.textContent]), [["b", "cm"], ["span", "d1"]]);
 });
 
-test("the name column is as wide as the longest visible name, within a cap", () => {
+test("the name column is as wide as the longest visible name, with no cap and a 60% share", () => {
   const { element, list } = setup();
   list.render(rows(3), -1);
   assert.equal(element.style.vars["--desertfox-name-width"], "4ch");
   list.render([{ ...rows(1)[0]!, name: "x".repeat(60) }], -1);
-  assert.equal(element.style.vars["--desertfox-name-width"], "28ch");
+  assert.equal(element.style.vars["--desertfox-name-width"], "60ch");
+  assert.equal(element.style.vars["--desertfox-name-share"], "60%");
+  list.render([{ ...rows(1)[0]!, name: "x".repeat(150), indent: 0 }], -1);
+  assert.equal(element.style.vars["--desertfox-name-width"], "100ch");
+  assert.equal(element.style.vars["--desertfox-name-share"], "85%");
 });
 
 test("a new ranking starts at the top, and the same ranking keeps its window while previewed", () => {
