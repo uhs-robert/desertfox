@@ -79,8 +79,8 @@ export async function run_cases(context) {
       await sleep(NO_EFFECT_MS);
       await explain(poll_until("the burst to end closed, with the focus in the page", async () => (await now()).panel === "" && (await now()).page, { timeout_ms: 5000 }));
       const new_replies = async () => (await replies()).filter(({ reply_to }) => !answered.has(reply_to));
-      // The reply list is session storage the module writes after the burst, so it can still be empty here.
-      await explain(poll_until("the burst's replies to arrive", async () => (await new_replies()).length > 0, { timeout_ms: 5000 }));
+      // The module writes its replies to session storage after the burst. The burst asks twice, to show history and to close it, so wait for both before checking that none was refused. A turn may also hold a reply of the turn before, so the count is a floor.
+      await explain(poll_until("both replies of the burst to arrive", async () => (await new_replies()).length >= 2, { timeout_ms: 5000 }));
       const answers = await new_replies();
       expect(answers.length > 0 && answers.every(({ ok }) => ok === true), `the burst was refused: ${JSON.stringify(answers)}`);
     }
