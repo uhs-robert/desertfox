@@ -255,8 +255,6 @@ export async function create_session({ name: session_name, timings, sweep = true
     teardown_started ??= (async () => {
       if (wait_for_capture) await stall_capture?.settled();
       if (keep_diagnostics && diagnostics_dir) save_diagnostics();
-      // The session stop ends Firefox and the DevTools hold with it. This release is best effort and capped, because a hung Firefox never answers.
-      if (rdp && !rdp.lost_reason()) await Promise.race([evaluate_in_chrome(rdp, `(async () => { try { Services.desertfox_key_test_devtools_hold?.close(); } finally { delete Services.desertfox_key_test_devtools_hold; } })()`).catch(() => undefined), raw_sleep(2000)]);
       rdp?.close();
       // A signal during the start leaves no session object, so the session is found by its name.
       await (session ? session.stop() : stop_session_named(session_name)).catch((error) => console.error(`session stop failed: ${error.message}`));
@@ -538,7 +536,7 @@ export async function create_session({ name: session_name, timings, sweep = true
       await ExtensionPermissions.add("${EXTENSION_ID}", { permissions: ["nativeMessaging", "browsingData"], origins: [] }, extension);
     })()`);
     if (permission_grant?.error) throw new Error(`granting the optional permissions failed: ${permission_grant.error}`);
-    // Hold one idle DevTools server connection for the session, so the server stays up and its watcher ids stay new.
+    // Hold one idle DevTools server connection for the session, so the server stays up and its watcher ids stay new. The session stop ends Firefox and releases it.
     // Without it, the server restarts with the last toolbox and reuses watcher ids. A stale watcher that an earlier toolbox left under the same id then drops the new toolbox's targets, and the toolbox never opens.
     const devtools_hold = await evaluate_in_chrome(rdp, `(async () => {
       const { require } = ChromeUtils.importESModule("resource://devtools/shared/loader/Loader.sys.mjs");
