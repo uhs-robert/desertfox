@@ -275,7 +275,7 @@ export async function run_cases(context) {
     near(image.height, BANDS_HEIGHT * view.scale, "the height");
     same(image.colors, band_colors, "the bands");
   }
-  // Firefox 163 blurs every capture of a page the add-on cannot access (bug 1840319), so the probe strip comes back one px and the command refuses. The refusal shows as a page toast where DesertFox's page code runs (Reader View, view-source:), else in the status bar, else as a notification.
+  // Firefox 163 gives one px for every capture with a rect of a page the add-on cannot access (bug 1840319), so the probe strip comes back one px and the command refuses. Mozilla can uplift that change to an earlier release: then this gate needs the lower version. The refusal shows as a page toast where DesertFox's page code runs (Reader View, view-source:), else in the status bar, else as a notification.
   const REFUSES_LOCKED_PAGES = firefox_major >= 163;
   const REFUSAL = "Firefox lets no add-on capture this page";
   const shown_refusals = async () => {
@@ -289,6 +289,7 @@ export async function run_cases(context) {
   async function expect_refused(what, keys) {
     await clear_clipboard();
     await clear_notices();
+    await poll_until(`an earlier refusal to leave before ${what}`, async () => !(await shown_refusals()).includes(REFUSAL), { timeout_ms: 15000 });
     await press_keys(keys);
     await poll_until(`the refusal of ${what}`, async () => (await shown_refusals()).includes(REFUSAL), { timeout_ms: 8000 });
     expect((await clipboard_text()) === "before", `${what} left the clipboard alone`);
