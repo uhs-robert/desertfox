@@ -25,6 +25,9 @@ export async function run_cases(context) {
   const { chrome, session_value, set_session_value, module_status, home, open_tab, in_selected_page } = steps;
 
   await setup("turn the module on", () => steps.turn_on_module());
+  // Firefox's local DevTools server shuts down with the last toolbox and numbers its actors from scratch when it starts again, so every first toolbox gets the same watcher id. A content process that started while an earlier piece had a toolbox open can keep that piece's watcher under the id, and it then drops the new watcher's targets: the toolbox never opens. An idle connection held for the piece keeps the server up, so the ids of its toolboxes stay new.
+  await setup("hold a DevTools server connection", () => chrome(`(async () => { ${DT} const { DevToolsServer } = require("devtools/server/devtools-server"); DevToolsServer.init(); DevToolsServer.registerAllActors(); Services.desertfox_key_test_devtools_hold = DevToolsServer.connectPipe(); })()`));
+  on_teardown(() => chrome(`(async () => { Services.desertfox_key_test_devtools_hold?.close(); delete Services.desertfox_key_test_devtools_hold; })()`));
 
   async function show_tool(tool) {
     on_teardown(() => chrome(`(async () => { ${DT} const w = ${W}; for (const tab of w.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); delete Services.desertfox_key_test_toolbox; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; for (const tab of [...w.gBrowser.tabs].slice(1)) w.gBrowser.removeTab(tab); w.focus(); w.gBrowser.selectedBrowser.focus(); })()`));
