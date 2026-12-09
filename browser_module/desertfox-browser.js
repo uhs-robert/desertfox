@@ -318,7 +318,7 @@
     };
     const MODULE_VERSION = "1.0.0";
     // The hello's `level`, MODULE_LEVEL in src/shared/browser_module_levels.ts. test/browser_module/core.test.ts keeps them equal.
-    const MODULE_LEVEL = 12;
+    const MODULE_LEVEL = 13;
     // The kill switch. The module takes keys only while it is true, so a broken extension or module can be turned off from about:config.
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     const REPORT_MESSAGE = "desertfox-browser-module:report";
@@ -548,7 +548,7 @@
 
     // The parts the hello's `off` can name. A part is off until it calls set_hello_flag with its name. A missing file, a start that returned early and a start that failed all read as off.
     // They are the keys of MODULE_FEATURES in src/shared/browser_module_levels.ts, which test/browser_module/core.test.ts keeps equal.
-    const MODULE_PARTS = ["chrome-hints", "commands", "context-menu", "devtools", "firefox-pages", "grab", "item", "media", "panes", "popup-walk", "sidebar", "statusbar", "visual", "whichkey"];
+    const MODULE_PARTS = ["chrome-hints", "commands", "context-menu", "devtools", "firefox-pages", "grab", "item", "media", "panes", "popup-walk", "sidebar", "statusbar", "visual", "whichkey", "zoom"];
     const parts_on = new Set();
     // The features that run a window key, by op, and those that hear of one.
     const window_ops = new Map();
