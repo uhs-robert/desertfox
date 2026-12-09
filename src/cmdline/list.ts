@@ -1,15 +1,16 @@
 // The list view: a window of at most ten rows over the ranked rows, with no scroll bar. It draws rows only.
-// Widths belong to the page's CSS: the description shrinks first, then the args collapse to "…".
+// Widths belong to the page's CSS: the name takes what it needs up to its share of the row, the description keeps a floor and the args collapse to "…".
 
 import { mark_key } from "../shared/completion/sources.ts";
 import type { Row, TabMarks } from "../shared/completion/sources.ts";
 import type { Ranked } from "../shared/score.ts";
 
 export const MAX_ROWS = 10;
-// Names longer than this are cut with an ellipsis, so one long name cannot take the whole row.
-const MAX_NAME_COLUMNS = 28;
 // A heading is a sentence, so its rows may use more of the line. The page sends the whole text, so this is where a long heading is cut.
 const MAX_HEADING_COLUMNS = 100;
+// The share of the row that the name may take (style.ts reads it). The `ch` width only says what the name needs.
+const NAME_SHARE = "60%";
+const HEADING_NAME_SHARE = "85%";
 // How far each level below the shallowest one moves a heading name in.
 const INDENT_COLUMNS = 1.2;
 // The triangle before the name of a current row takes this much of the name column (style.ts).
@@ -146,8 +147,10 @@ export function create_list(element: HTMLElement, keys_of: (id: string) => strin
     drawn_marks = marks;
     const visible = rows.slice(top, top + MAX_ROWS);
     const name_columns = visible.map((row) => row.name.length + (row.indent ?? 0) * INDENT_COLUMNS + (row.current ? MARK_COLUMNS : 0));
-    const name_cap = visible.some((row) => row.indent !== undefined) ? MAX_HEADING_COLUMNS : MAX_NAME_COLUMNS;
-    element.style.setProperty("--desertfox-name-width", `${Math.min(name_cap, Math.max(...name_columns, 0))}ch`);
+    const has_headings = visible.some((row) => row.indent !== undefined);
+    const name_need = Math.max(...name_columns, 0);
+    element.style.setProperty("--desertfox-name-width", `${has_headings ? Math.min(MAX_HEADING_COLUMNS, name_need) : name_need}ch`);
+    element.style.setProperty("--desertfox-name-share", has_headings ? HEADING_NAME_SHARE : NAME_SHARE);
     const keys = visible.map((row) => (row.id === undefined ? "" : keys_of(row.id)));
     element.style.setProperty("--desertfox-keys-width", `${Math.max(...keys.map((text) => text.length), 0)}ch`);
     const flag_count = Math.max(...visible.map((row) => (row.tab ?? row.lead)?.flags.length ?? 0), 0);
