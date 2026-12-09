@@ -42,13 +42,13 @@ export async function run_cases(context) {
   const steps = module_steps(context);
   const { chrome, session_value, open_tab, close_selected_tab, home, in_selected_page } = steps;
   const label_of = (labels, test) => labels.find((label) => test(label.target))?.text;
-  // Beta keeps compositor focus on a Page Info window that is still closing, so wait until both kinds are gone before focusing the browser window.
-  const close_windows = () => chrome(`(async () => {
-    const open_windows = () => ["Places:Organizer", "Browser:page-info"].flatMap((type) => [...Services.wm.getEnumerator(type)]);
-    for (const w of open_windows()) w.close();
-    for (let i = 0; i < 50 && open_windows().length > 0; i++) await new Promise((resolve) => setTimeout(resolve, 100));
-    ${W}.focus();
-  })()`);
+  // Beta keeps compositor focus on a Page Info window that is still closing, so wait until both kinds are gone before focusing the browser window. The wait runs in Node: a wait in chrome code could reach the 5 s result timeout.
+  const open_dialog_count = `(async () => ["Places:Organizer", "Browser:page-info"].flatMap((type) => [...Services.wm.getEnumerator(type)]).length)()`;
+  const close_windows = async () => {
+    await chrome(`(async () => { for (const type of ["Places:Organizer", "Browser:page-info"]) for (const w of [...Services.wm.getEnumerator(type)]) w.close(); })()`);
+    await poll_until("the Places and Page Info windows to close", async () => (await chrome(open_dialog_count)) === 0, { timeout_ms: 5000 });
+    await chrome(`(async () => { ${W}.focus(); })()`);
+  };
   // A case closes the window or the tab it opened whether it passes or not, so the next case types into the browser window's own page.
   const case_closing = (close) => (name, body) =>
     run_case(name, async () => {
