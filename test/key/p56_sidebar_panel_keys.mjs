@@ -78,7 +78,10 @@ export async function run_cases(context) {
       // Long enough for a show that lost the race to open the panel.
       await sleep(NO_EFFECT_MS);
       await explain(poll_until("the burst to end closed, with the focus in the page", async () => (await now()).panel === "" && (await now()).page, { timeout_ms: 5000 }));
-      const answers = (await replies()).filter(({ reply_to }) => !answered.has(reply_to));
+      const new_replies = async () => (await replies()).filter(({ reply_to }) => !answered.has(reply_to));
+      // The reply list is session storage the module writes after the burst, so it can still be empty here.
+      await explain(poll_until("the burst's replies to arrive", async () => (await new_replies()).length > 0, { timeout_ms: 5000 }));
+      const answers = await new_replies();
       expect(answers.length > 0 && answers.every(({ ok }) => ok === true), `the burst was refused: ${JSON.stringify(answers)}`);
     }
     await opens_on_list(["E", "h", "E", "x", "E", "h"], "viewHistorySidebar");
