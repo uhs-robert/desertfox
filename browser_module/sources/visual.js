@@ -870,7 +870,9 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
 
     // ---- Entering and leaving.
 
+    // The tab or window can close before the mode ends, and a gone tab has no id to report.
     function report(record, mode) {
+      if (!record.tab.parentNode || record.win.closed) return;
       const tab_id = tab_id_of(record.tab);
       if (tab_id === undefined) return core.log_once("the visual mode was not reported: the tab has no id");
       const sent = core.send("visual.report", { tab_id, mode });

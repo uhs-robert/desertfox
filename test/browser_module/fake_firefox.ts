@@ -451,7 +451,7 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
         removeAttribute: (name: string) => void attributes.delete(name),
         messageManager: { sendAsyncMessage: (name: string, data: unknown) => sent_to_frames.push({ browser, name, data }) },
       };
-      const tab = { browser, linkedBrowser: browser };
+      const tab = { browser, linkedBrowser: browser, parentNode: {} };
       tabs.set(tab, tab);
       tab_of_browser.set(browser, tab);
       return { tab, browser };
