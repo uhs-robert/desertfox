@@ -41,6 +41,18 @@ export async function run_cases(context) {
   const origin = `http://127.0.0.1:${server.address().port}`;
   const downloads_dir = mkdtempSync(join(tmpdir(), "desertfox-screenshot-"));
   on_teardown(() => rmSync(downloads_dir, { recursive: true, force: true }));
+  // A saved shot stays in the download list after its file is gone, and a later piece that reads the list sees it.
+  on_teardown(() => chrome(`(async () => {
+    const { Downloads } = ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
+    for (const type of [Downloads.PUBLIC, Downloads.PRIVATE]) {
+      const list = await Downloads.getList(type);
+      for (const download of await list.getAll()) {
+        if (!download.target.path?.startsWith(${JSON.stringify(downloads_dir)})) continue;
+        await list.remove(download);
+        await download.finalize(true);
+      }
+    }
+  })()`));
 
   const READ_IMAGE = `async (blob, points) => {
     const bitmap = await createImageBitmap(blob);

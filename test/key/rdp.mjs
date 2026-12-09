@@ -184,11 +184,12 @@ export async function install_temporary_addon(rdp, addon_path) {
   const { addonsActor } = await rdp.request("root", { type: "getRoot" });
   const reply = await rdp.request(addonsActor, { type: "installTemporaryAddon", addonPath: addon_path });
   if (!reply.addon) throw new Error(`rdp: install failed: ${JSON.stringify(reply)}`);
+  background_trackers.get(rdp)?.delete(reply.addon.id);
   return reply.addon;
 }
 
 // The live background page of an add-on, per connection, kept from the watcher's events as they arrive.
-// Firefox sends a target form once per watcher, and the add-on reuses one watcher for the whole run, so a second watchTargets sends none. State must come from the events, not from asking again.
+// Firefox sends a target form once per watcher, and the add-on reuses one watcher for the whole run, so a second watchTargets sends none. State must come from the events, not from asking again. install_temporary_addon drops an id's entry, because a reinstall brings a new background page that the old tracker never sees.
 const background_trackers = new WeakMap();
 
 const is_console_target_form = (event) => event.type === "target-available-form" && event.target?.consoleActor !== undefined;
