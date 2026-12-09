@@ -25,10 +25,6 @@ export async function run_cases(context) {
   const { chrome, session_value, set_session_value, module_status, home, open_tab, in_selected_page } = steps;
 
   await setup("turn the module on", () => steps.turn_on_module());
-  // Hold one idle DevTools server connection, so the server stays up and its watcher ids stay new.
-  // The server restarts with the last toolbox and reuses watcher ids. A stale watcher an earlier toolbox left under the same id then drops the new toolbox's targets, and it never opens.
-  await setup("hold a DevTools server connection", () => chrome(`(async () => { ${DT} const { DevToolsServer } = require("devtools/server/devtools-server"); DevToolsServer.init(); DevToolsServer.registerAllActors(); Services.desertfox_key_test_devtools_hold = DevToolsServer.connectPipe(); })()`));
-  on_teardown(() => chrome(`(async () => { try { Services.desertfox_key_test_devtools_hold?.close(); } finally { delete Services.desertfox_key_test_devtools_hold; } })()`));
 
   async function show_tool(tool) {
     on_teardown(() => chrome(`(async () => { ${DT} const w = ${W}; for (const tab of w.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); delete Services.desertfox_key_test_toolbox; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; for (const tab of [...w.gBrowser.tabs].slice(1)) w.gBrowser.removeTab(tab); w.focus(); w.gBrowser.selectedBrowser.focus(); })()`));
