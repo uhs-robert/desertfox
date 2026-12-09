@@ -199,7 +199,7 @@ export async function run_cases(context) {
     await show_tool("webconsole");
     const windows_before = (await module_status()).windows;
     await chrome(`(async () => { ${TOOLBOX} Services.desertfox_key_test_host = tb.switchHost("window").then(() => "window", (error) => String(error)); })()`);
-    on_teardown(() => chrome(`(async () => { ${TOOLBOX} delete Services.desertfox_key_test_host; if (tb?.hostType === "window") await tb.switchHost("bottom"); })()`));
+    on_teardown(() => chrome(`(async () => { ${TOOLBOX} delete Services.desertfox_key_test_host; if (tb?.hostType === "window") await tb.switchHost("bottom"); for (const name of ["host", "previousHost"]) Services.prefs.clearUserPref("devtools.toolbox." + name); })()`));
     await poll_until("the DevTools window to get the module", async () => (await module_status()).windows === windows_before + 1, { timeout_ms: 10000 });
     await poll_until("the console in the DevTools window", () => chrome(`(async () => { ${TOOLBOX} return tb.hostType === "window" && !!tb.getPanel("webconsole")?.hud; })()`), { timeout_ms: 10000 });
     await chrome(`(async () => { ${TOOLBOX} tb.win.top.focus(); })()`);
