@@ -194,9 +194,9 @@ export async function run_cases({ config_copy, load_config_dir, config_dir, take
         // Equal backgrounds mean the scheme switch did not take, and the two shots would be the same picture.
         expect(backgrounds[0] !== backgrounds[1], `the ${name} shots share the background ${backgrounds[0]}`);
       };
-      // Top to bottom: the site card, the theme, the notice, one section with Reload config and the page row, then the Support footer.
+      // Top to bottom: the site card, the style, the theme, the notice, one section with Reload config and the page row, then the Support footer.
       const layout = await popup_eval(`[...document.querySelector(".desertfox-popup").children].map((node) => node.className.split(" ").find((name) => name.startsWith("desertfox-popup-") && name !== "desertfox-popup-row") ?? node.className).join()`);
-      expect(layout === "desertfox-popup-header,desertfox-popup-segments,desertfox-popup-card,desertfox-popup-theme,desertfox-popup-notice,desertfox-popup-pages,desertfox-popup-support", `the popup layout is ${layout}`);
+      expect(layout === "desertfox-popup-header,desertfox-popup-segments,desertfox-popup-card,desertfox-popup-style,desertfox-popup-theme,desertfox-popup-notice,desertfox-popup-pages,desertfox-popup-support", `the popup layout is ${layout}`);
       const section = await popup_eval(`[...document.querySelector(".desertfox-popup-pages").querySelectorAll("button")].map((button) => button.textContent).join("|")`);
       expect(section === "Reload config|Settings|Help|Keys", `the bottom section holds ${section}`);
       // The Warnings row is absent while the page has no warnings, and Reload config is a button.
@@ -243,6 +243,15 @@ export async function run_cases({ config_copy, load_config_dir, config_dir, take
       await popup_eval(`(() => { const select = document.querySelector(".desertfox-popup-theme-select"); select.value = "desktop"; select.dispatchEvent(new Event("change")); return true; })()`);
       await poll_until("the desktop pick to finish", async () => (await notice()) === 'theme = "desktop", saved to settings.toml', { timeout_ms: 8000 });
       expect(settings_text().includes('theme = "desktop"') && !settings_text().includes("catppuccin"), `settings.toml after the desktop pick: ${settings_text()}`);
+      // A style pick writes settings.toml the same way. The popup itself stays Reticle.
+      const styles = await popup_eval(`[...document.querySelectorAll(".desertfox-popup-style-select option")].map((option) => option.value).join()`);
+      expect(styles === "reticle,neovim,terminal,modern", `the style list is ${styles}`);
+      await popup_eval(`(() => { const select = document.querySelector(".desertfox-popup-style-select"); select.value = "modern"; select.dispatchEvent(new Event("change")); return true; })()`);
+      await poll_until("the style pick to finish", async () => (await notice()) === 'ui_style = "modern", saved to settings.toml', { timeout_ms: 8000 });
+      expect(settings_text().includes('ui_style = "modern"'), `settings.toml after the style pick: ${settings_text()}`);
+      await poll_until("the popup select to show the style pick", async () => (await popup_eval(`document.querySelector(".desertfox-popup-style-select")?.value`)) === "modern");
+      expect((await popup_eval(`getComputedStyle(document.querySelector(".desertfox-popup-wordmark")).fontFamily`)).includes("Share Tech Mono"), "the popup left the Reticle look after the style pick");
+      await shoot("style");
       // Stub the tab creation so the click proves the URL without opening the Sponsors page. The click closes the popup, so the record lives in the background.
       await popup_eval(`(globalThis.support_tabs = [], popup_browser.tabs.create = async (options) => { globalThis.support_tabs.push(options.url); }, true)`);
       const support = `[...document.querySelectorAll(".desertfox-popup-row")].find((button) => button.textContent === "Support DesertFox")`;

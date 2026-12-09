@@ -6,6 +6,7 @@ import { effective_settings } from "../shared/config.ts";
 import type { ChangeSetting, ToolbarAnswer, ToolbarRequest } from "../shared/messages/page.ts";
 import { HELP_PAGE_FILE, plan_help_tab } from "../shared/page/help_route.ts";
 import { follow_theme } from "../shared/theme/apply.ts";
+import { UI_STYLE_NAMES } from "../shared/ui_style_names.ts";
 import { DISABLED_STORAGE_KEY, HOST_CONNECTED_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import { build_rows, create_host_flag, create_notice, disabled_after_click, host_dot, release_url, site_card, theme_options, COMMANDS_HASH, HOME_HASH, SETTINGS_HASH, SUPPORT_URL, SITE_RULES_HASH, WARNINGS_HASH, site_keys_hash } from "./model.ts";
 import type { HostDot, PopupRow } from "./model.ts";
@@ -73,9 +74,9 @@ async function act(row: PopupRow): Promise<void> {
   await draw();
 }
 
-// The settings page's own request, so the one validator checks the name and `desktop` passes like any theme. Layer `file` writes settings.toml, so the pick lasts and the file stays the one source.
-async function pick_theme(name: string): Promise<void> {
-  show_notice(await browser.runtime.sendMessage({ type: "change_setting", name: "theme", action: "set", layer: "file", value: name } satisfies ChangeSetting));
+// The settings page's own request, so the one validator checks the value and `desktop` passes like any theme. Layer `file` writes settings.toml, so the pick lasts and the file stays the one source.
+async function pick_setting(name: "ui_style" | "theme", value: string): Promise<void> {
+  show_notice(await browser.runtime.sendMessage({ type: "change_setting", name, action: "set", layer: "file", value } satisfies ChangeSetting));
   await draw();
 }
 
@@ -175,11 +176,13 @@ function power_element(row: PopupRow): HTMLElement {
   return group;
 }
 
-function theme_element(names: readonly string[], current: string): HTMLElement {
-  const label = element("label", "desertfox-popup-theme");
+// The popup itself stays Reticle whatever the style pick, so the style row changes the other surfaces only.
+function picker_element(setting: "ui_style" | "theme", text: string, names: readonly string[], current: string): HTMLElement {
+  const kind = setting === "ui_style" ? "style" : "theme";
+  const label = element("label", `desertfox-popup-${kind} desertfox-popup-pick`);
   const select = document.createElement("select");
-  select.className = "desertfox-popup-theme-select";
-  select.dataset.focusKey = "theme";
+  select.className = `desertfox-popup-${kind}-select desertfox-popup-pick-select`;
+  select.dataset.focusKey = kind;
   for (const name of names) {
     const option = document.createElement("option");
     option.value = name;
@@ -187,8 +190,8 @@ function theme_element(names: readonly string[], current: string): HTMLElement {
     option.selected = name === current;
     select.append(option);
   }
-  select.addEventListener("change", () => void pick_theme(select.value));
-  label.append(element("span", "desertfox-popup-theme-text", "Theme"), select);
+  select.addEventListener("change", () => void pick_setting(setting, select.value));
+  label.append(element("span", "desertfox-popup-pick-text", text), select);
   return label;
 }
 
@@ -215,13 +218,14 @@ async function draw(): Promise<void> {
   // A newer draw started while this one waited, and it paints the newer state.
   if (mine !== draw_generation) return;
   host_permission = host;
+  const settings = effective_settings(loaded.config.settings);
   const inputs = {
     disabled: stored[DISABLED_STORAGE_KEY] === true,
     site: read_site(tab?.url, loaded),
     warning_count: ((stored[WARNINGS_STORAGE_KEY] as string[] | undefined) ?? []).length,
     version: browser.runtime.getManifest().version,
     has_native_host: host,
-    theme: effective_settings(loaded.config.settings).theme,
+    theme: settings.theme,
     extra_theme_names: Object.keys(loaded.config.local_themes ?? {}),
   };
   const rows = build_rows(inputs);
@@ -232,7 +236,7 @@ async function draw(): Promise<void> {
   pair.append(icon_button(by_id("settings"), "settings", "desertfox-popup-half"), icon_button(by_id("home"), "home", "desertfox-popup-half"), icon_button(by_id("keys"), "keys", "desertfox-popup-half"));
   const pages = element("div", "desertfox-popup-pages");
   pages.append(icon_button(by_id("reload_config"), "reload", "desertfox-popup-action"), pair);
-  elements.push(theme_element(theme_options(inputs.theme, inputs.extra_theme_names), inputs.theme), notice_line, pages, icon_button(by_id("support"), "support", "desertfox-popup-support"));
+  elements.push(picker_element("ui_style", "Style", UI_STYLE_NAMES, settings.ui_style), picker_element("theme", "Theme", theme_options(inputs.theme, inputs.extra_theme_names), inputs.theme), notice_line, pages, icon_button(by_id("support"), "support", "desertfox-popup-support"));
   // A redraw replaces every control, so the one that had focus gets it back by its key. The power radios share a key, and the checked one takes it.
   const focus_key = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.focusKey : undefined;
   root.replaceChildren(...elements);
