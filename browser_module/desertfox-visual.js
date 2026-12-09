@@ -1072,6 +1072,7 @@
         if (takes_typing(focus_of(record.top_doc).element) || record.doc !== record.top_doc && takes_typing(core2.deep_active(record.doc))) leave(record.win);
       }
       function report(record, mode) {
+        if (!record.tab.parentNode || record.win.closed) return;
         const tab_id = tab_id_of(record.tab);
         if (tab_id === void 0) return core2.log_once("the visual mode was not reported: the tab has no id");
         const sent = core2.send("visual.report", { tab_id, mode });

@@ -176,6 +176,21 @@ test("caret mode turns caret browsing on, reports CARET and Escape gives the pre
   assert.deepEqual(w.reported(), ["caret", "normal"]);
 });
 
+for (const [name, gone] of [
+  ["its tab has left the strip", (w: ReturnType<typeof world>) => void ((w.a.tab as { parentNode: unknown }).parentNode = null)],
+  ["its window is closed", (w: ReturnType<typeof world>) => void ((w.key_window as { closed: boolean }).closed = true)],
+] as const) {
+  test(`ending a mode when ${name} reports nothing and logs no error`, () => {
+    const w = world();
+    w.run("mode.caret");
+    assert.deepEqual(w.reported(), ["caret"]);
+    gone(w);
+    w.window.press(page_escape(w.shown));
+    assert.deepEqual(w.reported(), ["caret"], "a report for a gone tab");
+    assert.deepEqual(w.firefox.errors, []);
+  });
+}
+
 test("the user's own value comes back, true or false, and an unset pref goes back to unset", () => {
   for (const original of [true, false]) {
     const w = world({ caret: original });
