@@ -70,27 +70,32 @@ function range_container_bindings(keymap: KeymapConfig, settings: Partial<Settin
 // A variant exists only when the registry validator accepts its args, so which-key and help never show a combination that would be refused.
 // A key that sets its own `action` gets no variants: the modifier would fight it.
 // Explicit keys win over variants without a warning, so a user can rebind one variant, or remove it with a null.
-// A modifier the user declared (not in `shipped_modifiers`) replaces a shipped leaf or a user null at its key, and warns. A shipped modifier gives way to a user key there.
+// A modifier the user declared (not among `shipped_modifiers`, which leaves out any the user redeclared) replaces a shipped leaf at its key and warns, and a user null there leaves it standing. A shipped modifier gives way to a user key or null there.
 function modifier_variants(modifiers: Record<string, Modifier>, shipped_modifiers: Record<string, Modifier>, taken: Map<string, Entry>, removed: Set<string>, resolve: ResolveCommand, warnings: string[]): Entry[] {
-  const parsed_modifiers = Object.entries(modifiers).flatMap(([sequence, { label: _label, ...args }]) => {
+  const shipped_keys = new Set(Object.keys(shipped_modifiers).map((sequence) => parse_sequence(sequence).tokens?.join("")));
+  const parsed_modifiers: { sequence: string; tokens: string[]; args: Record<string, unknown> }[] = [];
+  for (const [sequence, { label: _label, ...args }] of Object.entries(modifiers)) {
     const parsed = parse_sequence(sequence);
-    const key = parsed.tokens?.join("") ?? "";
-    const replaced = taken.get(key);
-    const is_user_modifier = !(sequence in shipped_modifiers);
-    if (parsed.error !== undefined) warnings.push(`modifiers: skipped "${sequence}": ${parsed.error}`);
-    else if (parsed.tokens.length < 2) warnings.push(`modifiers: skipped "${sequence}": a modifier must sit inside a group, for example ";r"`);
-    else if (is_user_modifier && replaced?.layer === "defaults" && !Array.isArray(replaced.binding)) {
-      warnings.push(`modifiers: "${sequence}" replaces the default key ${replaced.binding.id}`);
+    if (parsed.error !== undefined) {
+      warnings.push(`modifiers: skipped "${sequence}": ${parsed.error}`);
+      continue;
+    }
+    if (parsed.tokens.length < 2) {
+      warnings.push(`modifiers: skipped "${sequence}": a modifier must sit inside a group, for example ";r"`);
+      continue;
+    }
+    const key = parsed.tokens.join("");
+    const occupant = taken.get(key);
+    const declared_by_user = !shipped_keys.has(key);
+    if (declared_by_user && occupant?.layer === "defaults") {
+      warnings.push(`modifiers: "${sequence}" replaces the default key ${[occupant.binding].flat().map(({ id }) => id).join(", ")}`);
       taken.delete(key);
-      return [{ sequence, tokens: parsed.tokens, args }];
-    } else if (is_user_modifier && replaced === undefined && removed.has(key)) {
-      warnings.push(`modifiers: "${sequence}" replaces the default key you unbound`);
-      return [{ sequence, tokens: parsed.tokens, args }];
-    } else if (replaced) warnings.push(`modifiers: skipped "${sequence}": the key has its own binding, which wins`);
-    else if (removed.has(key)) return [];
-    else return [{ sequence, tokens: parsed.tokens, args }];
-    return [];
-  });
+    } else if (occupant) {
+      warnings.push(`modifiers: skipped "${sequence}": the key has its own binding, which wins`);
+      continue;
+    } else if (removed.has(key) && !declared_by_user) continue;
+    parsed_modifiers.push({ sequence, tokens: parsed.tokens, args });
+  }
   // Every declared modifier counts, also one that was skipped because a user key took its place. Otherwise the keys under it turn into sources for the other modifiers.
   const modifier_keys = Object.entries(modifiers).flatMap(([sequence]) => {
     const parsed = parse_sequence(sequence);
