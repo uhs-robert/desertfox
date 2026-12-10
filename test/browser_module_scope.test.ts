@@ -873,15 +873,15 @@ test("hint_features_of maps each field to its own hello feature, and item_mode i
     grabs: ["hint_grab"], media_modes: ["hint_media_mode"], grab_moves: ["hint_grab_move"], items: ["item_mode"], context_menus: ["hint_context_menu"],
   };
   const parts = Object.keys(MODULE_FEATURES) as ModulePart[];
-  const hellos = [undefined, { level: 0 }, { level: 1 }, { level: 11 }, { level: 12 }, { level: 99 }, ...parts.flatMap((part) => [{ level: 99, off: [part] }, { level: 1, off: [part] }])].map((hello) => (hello && { v: 1, module_version: "t", ...hello }));
+  const hellos = [undefined, { level: 0 }, { level: 1 }, { level: 11 }, { level: 12 }, { level: 99 }, ...parts.flatMap((part) => [{ level: 99, off: [part] }, { level: 1, off: [part] }])];
   const fields = Object.keys(sources) as (keyof HintFeatures)[];
   assert.deepEqual(Object.keys(hint_features_of(undefined)), fields);
   for (const hello of hellos) {
     const got = hint_features_of(hello);
     for (const field of fields) assert.equal(got[field], sources[field]!.every((feature) => has_hello_feature(hello, feature as never)), `${field} for ${JSON.stringify(hello)}`);
   }
-  assert.ok(Object.values(hint_features_of({ v: 1, module_version: "t", level: 99 })).every(Boolean));
+  assert.ok(Object.values(hint_features_of({ level: 99 })).every(Boolean));
   assert.ok(Object.values(hint_features_of(undefined)).every((on) => !on));
-  const media_off = hint_features_of({ v: 1, module_version: "t", level: 99, off: ["media"] });
+  const media_off = hint_features_of({ level: 99, off: ["media"] });
   assert.deepEqual([media_off.media, media_off.media_modes], [true, false]);
 });
