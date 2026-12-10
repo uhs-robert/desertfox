@@ -1271,6 +1271,7 @@ test("a refused row stands alone: the other rows still go, and the note counts t
   line.press("x");
   await until(() => line.runs().length === 3);
   assert.deepEqual(line.runs().map((run) => run[0]!.args.quickmark), ["g", "t", "w"]);
+  await line.answer("saved_quickmarks", ["g", "w"]);
   await until(() => line.note.textContent.startsWith("2 done"));
   assert.equal(line.note.textContent, "2 done, 1 refused: Quickmark t is not saved, its key comes from quickmarks.toml and must be removed there");
 });
@@ -1335,7 +1336,7 @@ test("the second run waits for the first answer, and a verb key pressed meanwhil
   await settle();
   assert.equal(line.runs().length, 3, "the ignored x sent nothing after the first loop passed row 2");
   answers[2]!({ ok: true });
-  await until(() => line.asks().filter((kind) => kind === "marks").length === 2);
+  await line.answer("marks", ["a", "b", "c"]);
   line.press("x");
   await until(() => line.runs().length === 4);
   assert.equal(line.runs().length, 4, "a verb key works again once the loop settled");
@@ -1350,8 +1351,45 @@ test("an ask that fails mid-loop keeps the count of the rows done, names the kin
   line.press("a", { ctrlKey: true });
   line.press("x");
   await until(() => line.runs().length === 3);
+  await until(() => line.asks().filter((kind) => kind === "marks").length === 2);
+  await line.answer("marks", ["a", "b", "c"]);
   await until(() => line.note.textContent.startsWith("2 done"));
   assert.equal(line.note.textContent, "2 done, 1 refused: could not change the mark rows");
-  await until(() => line.asks().filter((kind) => kind === "marks").length === 2);
   assert.deepEqual(line.asks(), ["marks", "marks"]);
+});
+
+test("a verb key pressed during a run changes nothing, so the highlight still moves to the row after the deleted one", async (t) => {
+  const answers: ((value: unknown) => void)[] = [];
+  const line = await marks_line(t, "marks_busy_state", "mark.delete ", () => new Promise((resolve) => void answers.push(resolve)));
+  await line.answer("marks", ["a", "b"]);
+  line.press("Tab");
+  await until(() => line.prompt.textContent === "mark: ");
+  line.press("x");
+  await until(() => line.runs().length === 1);
+  line.press("a", { ctrlKey: true });
+  line.press("x");
+  await settle();
+  assert.equal(line.runs().length, 1, "the busy x sent nothing");
+  answers[0]!({ ok: true });
+  await line.answer("marks", ["b"]);
+  await until(() => /b/.test(line.input.value));
+  assert.match(line.input.value, /mark\.delete b/, "the highlight went to the row after the deleted one");
+});
+
+test("the guard holds until the rows are read again, so a key pressed before the re-read does not delete the same mark twice", async (t) => {
+  const line = await marks_line(t, "marks_busy_refresh", "mark.delete ", async () => ({ ok: true }));
+  await line.answer("marks", ["a", "b"]);
+  line.press("Tab");
+  await until(() => line.prompt.textContent === "mark: ");
+  line.press("x");
+  await until(() => line.runs().length === 1);
+  await until(() => line.asks().filter((kind) => kind === "marks").length === 2);
+  line.press("x");
+  await settle();
+  assert.equal(line.runs().length, 1, "the stale row a is not deleted again before the re-read lands");
+  await line.answer("marks", ["b"]);
+  await until(() => /mark\.delete b/.test(line.input.value));
+  line.press("x");
+  await until(() => line.runs().length === 2);
+  assert.deepEqual(line.runs()[1], [{ id: "mark.delete", args: { mark: "b" } }]);
 });

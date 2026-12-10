@@ -285,6 +285,8 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     model_port?.disconnect();
     rank_port?.disconnect();
   };
+  // True while the runs of a kind that reads its rows again are on their way, until the re-read lands. The list still holds the rows being deleted, so the session ignores those verb keys and changes nothing. The tab model patches at once, and its keys stay free.
+  let verb_running = false;
   // The tab model holds the tabs and the groups, so only the fetched kinds come from the live source.
   // One cast on the function: the return type follows the kind, which a plain arrow cannot say.
   const peek_sources = ((kind: LiveKind) => (kind === "tabs" ? model?.items(true) : kind === "groups" ? undefined : live.peek(kind))) as Peek;
@@ -297,6 +299,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     command_id_of: (word) => lookup.find(word)?.id,
     has_param: (command_id, name) => lookup.find(command_id)?.params?.some((param) => param.name === name) === true,
     peek: peek_sources,
+    busy: () => verb_running,
     containers: opened.container_stores,
     complete: start.search ? undefined : create_completer(lookup, opened.commands, opened.command_aliases, opened.sources, opened_from, live, opened.theme_names, ranked, opened.font_names, opened.current_cookie_store_id === undefined ? undefined : opened.container_stores.find((store) => store.cookie_store_id === opened.current_cookie_store_id)?.name, setting_rows.read, finder_rows.read),
     // Only a missing value is caught here. The router still checks everything else when it runs the command.
@@ -380,24 +383,18 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   // How long after an accepted drop the highlight still waits for the patch that shows it.
   const MOVE_PATCH_WAIT_MS = 2000;
 
-  // True while the runs of a kind that reads its rows again are on their way. Until the re-read the list still holds the rows being deleted, so a second verb key would rebuild the same rows and send them again. The tab model patches at once, and its keys stay free.
-  let verb_running = false;
-
   // The line stays open, and the rows change only when the model's patch arrives. `skip_repeat` keeps `.` and a macro from replaying ids the user no longer sees.
   // The answer of a line that ended meanwhile is dropped: there is no note to show it in.
   const run_verb = (effect: Extract<Effect, { kind: "run_verb" }>) => {
-    // A drop that is refused, or that changes no order, never gets the patch its highlight waits for.
-    const pending_move = effect.move;
-    const kind = LIST_KINDS[kind_of_verb(effect.invocations[0]!.id)!];
-    const guarded = kind.stale_after_verb !== undefined;
-    if (guarded && verb_running) return session.cancel_move(pending_move);
-    if (guarded) verb_running = true;
     const settled = (note: string | undefined) => {
-      if (guarded) verb_running = false;
       if (late_keys) return;
       if (note !== undefined) session.set_message(note);
       render();
     };
+    // A drop that is refused, or that changes no order, never gets the patch its highlight waits for.
+    const pending_move = effect.move;
+    const kind = LIST_KINDS[kind_of_verb(effect.invocations[0]!.id)!];
+    if (kind.stale_after_verb !== undefined) verb_running = true;
     // A kind whose rows the line fetched once reads them again, so the deleted ones leave the list.
     const refresh_rows = () => live.refresh(kind.stale_after_verb ?? []);
     // One run message at a time and each answers alone, so a refused row never stops the rows after it.
@@ -412,13 +409,16 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
       }
       return { done, refusals };
     };
-    void run_all().then(({ done, refusals }) => {
-      if (!late_keys) refresh_rows();
-      if (refusals.length > 0 && done === 0) session.cancel_move(pending_move);
-      else if (pending_move) setTimeout(() => session.cancel_move(pending_move), MOVE_PATCH_WAIT_MS);
-      const first = refusals[0];
-      settled(first === undefined ? undefined : done === 0 ? first : `${done} done, ${refusals.length} refused: ${first}`);
-    });
+    // The guard stays on until the re-read lands, because until then the list still holds the rows that were deleted.
+    void run_all()
+      .then(async ({ done, refusals }) => {
+        if (!late_keys) await refresh_rows();
+        if (refusals.length > 0 && done === 0) session.cancel_move(pending_move);
+        else if (pending_move) setTimeout(() => session.cancel_move(pending_move), MOVE_PATCH_WAIT_MS);
+        const first = refusals[0];
+        settled(first === undefined ? undefined : done === 0 ? first : `${done} done, ${refusals.length} refused: ${first}`);
+      })
+      .finally(() => void (verb_running = false));
   };
 
   const carry_out = (effect: Effect) => {

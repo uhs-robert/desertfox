@@ -42,7 +42,7 @@ export function create_live_source(deps: LiveDeps) {
     const request = ++latest;
     pending.set(kind, request);
     // The background answers nothing for a line it did not open, and a failed call looks the same. Either way the line has no candidates.
-    deps.ask(kind).then(
+    return deps.ask(kind).then(
       (answer) => land(kind, request, answer?.items ?? empty_items(kind)),
       () => land(kind, request, empty_items(kind)),
     );
@@ -60,14 +60,15 @@ export function create_live_source(deps: LiveDeps) {
       }
       const items = cache[kind as FetchedKind] as LiveItems[Kind] | undefined;
       if (items) return { loading: false, items };
-      if (!pending.has(kind as FetchedKind)) start(kind as FetchedKind);
+      if (!pending.has(kind as FetchedKind)) void start(kind as FetchedKind);
       return { loading: true };
     },
     // What a fetched kind holds now, with no fetch: list mode reads the sources of rows already on the list.
     peek: <Kind extends FetchedKind>(kind: Kind): LiveItems[Kind] | undefined => cache[kind] as LiveItems[Kind] | undefined,
     // Reads these kinds again after a verb changed them. The rows stay as they are until the new ones land, and a kind never read is left alone.
-    refresh: (kinds: readonly LiveKind[]) => {
-      for (const kind of kinds) if (kind in cache && kind !== "tabs" && kind !== "groups") start(kind as FetchedKind);
+    // The promise settles when every re-read has landed or failed.
+    refresh: async (kinds: readonly LiveKind[]): Promise<void> => {
+      await Promise.all(kinds.filter((kind) => kind in cache && kind !== "tabs" && kind !== "groups").map((kind) => start(kind as FetchedKind)));
     },
     // The finder lists every window. `tabs` is not fetched, so this is not a kind.
     read_all_tabs: (): TabItem[] | undefined => deps.all_tabs(),
