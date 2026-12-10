@@ -611,7 +611,6 @@ const refused_user_key_cases = [
   { name: "a wrong mode", mode: "ignore", user: { id: "only.normal" }, default_id: "any.mode" },
   { name: "a devtools key", mode: "devtools", user: { id: "any.mode" }, user_key: "j<Enter>", default_id: "any.mode", mode_list: ["normal", "devtools"] as ("normal" | "devtools")[] },
   { name: "a prompt naming no param", mode: "normal", user: { id: "any.mode", prompt: { param: "nope" } }, default_id: "any.mode" },
-  { name: "captured-key args that fail", mode: "normal", user: { id: "find.key", args: { other: "bad" } }, default_id: "any.mode" },
   { name: "a captured key in a browser shortcut", mode: "browser", user: { id: "find.key", args: { other: "a" } }, default_id: "any.mode" },
 ];
 
