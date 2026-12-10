@@ -519,7 +519,11 @@ function define(core) {
     let user_presses = 0;
     let pending_returns = 0;
     const on_user_press = (event) => void (event.isTrusted && user_presses++);
-    const watch_presses = () => pending_returns++ === 0 && win.addEventListener("mousedown", on_user_press, true);
+    // A walk that ended at its leaf still waits for the answer, so its end cannot stop the listener. The answer settles it: the core fails a call that waits past its cap, and a newer walk stops this one. A walk that a newer one replaced never listens again.
+    const watch_presses = () => {
+      if (latest_once_walks.get(win) !== handle) return;
+      if (pending_returns++ === 0) win.addEventListener("mousedown", on_user_press, true);
+    };
     const unwatch_presses = () => {
       pending_returns = 0;
       win.removeEventListener("mousedown", on_user_press, true);

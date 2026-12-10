@@ -1694,6 +1694,45 @@ test("a click on a page between the forwarded key and its answer keeps the focus
   assert.equal(world.window.listener_count("mousedown"), 0, "the finished walk left its listener");
 });
 
+test("a click during one walk's wait does not cancel the return of the walk after it", () => {
+  const world = armed_world();
+  const focus = with_focus(world);
+  world.chord();
+  world.in_field("g");
+  world.in_field("t");
+  focus.move_away();
+  world.window.fire("mousedown");
+  focus.back_to_field();
+  world.chord();
+  world.in_field("g");
+  world.in_field("t");
+  focus.move_away();
+  answer_runs(world.firefox);
+  world.window.run_timers();
+  assert.equal(focus.focuses(), 1, "the newer walk gives the focus back");
+});
+
+test("a walk whose answer never comes leaves no listener once a newer walk starts, and a failed answer settles it", () => {
+  const world = armed_world();
+  const focus = with_focus(world);
+  world.chord();
+  world.in_field("g");
+  world.in_field("t");
+  assert.equal(world.window.listener_count("mousedown"), 1, "the walk waits for its answer");
+  world.chord();
+  assert.equal(world.window.listener_count("mousedown"), 0, "a newer walk took over");
+  world.in_field("Escape");
+  focus.back_to_field();
+  world.chord();
+  world.in_field("g");
+  world.in_field("t");
+  const writes = (world.firefox.read_holder("desertfox_browser_module_from_module") ?? []) as { id?: string; kind?: string }[];
+  const last_run = writes.filter((message) => message.kind === "run").at(-1);
+  world.firefox.extension_writes("desertfox_browser_module_from_extension", [{ v: BROWSER_MODULE_PROTOCOL_VERSION, reply_to: last_run?.id, ok: false, error: "too many calls wait for a reply" }]);
+  world.window.run_timers();
+  assert.equal(world.window.listener_count("mousedown"), 0, "a failed answer left its listener");
+});
+
 test("a press the page script made is no user input, and a newer one-shot leaves no listener behind", () => {
   const world = armed_world();
   const focus = with_focus(world);
