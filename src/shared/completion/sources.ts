@@ -30,7 +30,7 @@ export type TabFlag = "pinned" | "audible" | "muted" | "discarded" | "split";
 export type TabMarks = { id: number; status: string; flags: TabFlag[]; favicon?: string; container?: TabContainer; window_number?: number };
 
 // The kinds of row that list mode can mark and act on. A kind adds its name here and registers in `src/cmdline/list_kinds.ts`.
-export type RowKind = "tab";
+export type RowKind = "tab" | "mark" | "quickmark";
 
 export type RowLead = Pick<TabMarks, "status" | "flags" | "favicon"> & { num: number };
 
@@ -248,6 +248,9 @@ export const marks_of = (tab: TabItem): TabMarks => ({
   ...(tab.window_number === undefined ? {} : { window_number: tab.window_number }),
 });
 
+// The sources whose rows list mode can act on. A key letter names a mark or a quickmark, so it is the row's ref.
+const LIST_KIND_OF_SOURCE: Partial<Record<LiveKind, RowKind>> = { marks: "mark", quickmarks: "quickmark", saved_quickmarks: "quickmark" };
+
 // The number first, so a typed `3` finds the tab at place 3 of the tab bar. The pick puts the number and title in the
 // line and the handler reads the leading number. A title with a quote is quoted whole, or the line would not parse.
 function tab_rows(tabs: readonly TabItem[], usage: string): Row[] {
@@ -282,9 +285,10 @@ function window_rows(windows: readonly WindowItem[], usage: string, in_flag: boo
 
 // The name is the whole subject, so the handler matches it as typed. Newest first is the order the background sends, and an empty word keeps it.
 // An inserted id that starts with `@` or `-` goes in quotes, since bare it reads as a context source or a flag. Mozilla allows both forms.
-function name_rows(sessions: readonly SessionItem[], usage: string): Row[] {
+function name_rows(sessions: readonly SessionItem[], usage: string, row_kind?: RowKind): Row[] {
   return sessions.map((session) => ({
     name: session.name,
+    ...(row_kind === undefined ? {} : { kind: row_kind, row_ref: session.name }),
     insert: `${session.insert !== undefined && /^[@-]/.test(session.insert) ? `"${session.insert}"` : quote_word(session.insert ?? session.name)} `,
     description: session.description,
     args: session.args ?? "",
@@ -462,7 +466,7 @@ export function create_completer(
                   ? bookmark_folder_rows(read.items as BookmarkRows, context.kind === "subject" ? context.typed.folder : undefined, usage)
                   : kind === "chapters"
                     ? chapter_rows(read.items as SessionItem[], usage)
-                    : name_rows(read.items as SessionItem[], usage);
+                    : name_rows(read.items as SessionItem[], usage, LIST_KIND_OF_SOURCE[kind]);
       // A muted row of this list is the reason it is empty, so a typed word never filters it out.
       const ranked =
         kind === "addon_panels"

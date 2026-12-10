@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 705 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 25, caret 38, visual 48, visual_line 49, insert 5, ignore 1, browser 4, window 4)
+bound: 707 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 25, list_mark 1, list_quickmark 1, caret 38, visual 48, visual_line 49, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -666,7 +666,7 @@ In the vertical tab strip, the container key groups of normal mode (`c` and `C` 
 | `q` | `list.leave close` | Close the line |
 | `?` | `list.keys` | Show the keys |
 
-List mode is the command line with its keys on the list rows: Tab starts it on tab rows, and a letter acts on the row instead of typing. A letter that no key binds does nothing, and `i` goes back to typing.
+List mode is the command line with its keys on the list rows: Tab starts it on rows that have actions, such as tabs, marks and quickmarks, and a letter acts on the row instead of typing. A letter that no key binds does nothing, and `i` goes back to typing.
 
 ### list_tab
 
@@ -701,6 +701,26 @@ List mode is the command line with its keys on the list rows: Tab starts it on t
 Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_tab mode.
 
 Each key acts on the selected tabs, or on the highlighted tab when none is selected.
+
+### list_mark
+
+| Key | Command | Label |
+| --- | --- | --- |
+| `x` | `mark.delete` (prompts) | Delete the marks |
+
+Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_mark mode.
+
+The key acts on the selected marks, or on the highlighted mark when none is selected.
+
+### list_quickmark
+
+| Key | Command | Label |
+| --- | --- | --- |
+| `x` | `quickmark.delete` (prompts) | Delete the quickmarks |
+
+Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_quickmark mode.
+
+The key acts on the selected quickmarks, or on the highlighted quickmark when none is selected. A quickmark that quickmarks.toml gives stays: the note shows why.
 
 ### caret
 

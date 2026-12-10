@@ -1215,3 +1215,143 @@ test("a search line opens at the bottom whatever the place, and the next line go
   assert.equal(command.body_data.placement, "center");
   assert.deepEqual(line.received[0], { desertfox_cmdline: { kind: "placement", placement: "center" } });
 });
+
+// List mode on mark and quickmark rows over the page. The rows come from `complete_items` asks the test answers, and `x` sends one `run` message for each row.
+const DELETE_COMMANDS = [
+  { id: "mark.delete", label: "Delete mark", intent: "", params: [{ name: "mark", type: "string", rest: true, main: true, values: { from: "marks" } }] },
+  { id: "quickmark.delete", label: "Delete quickmark", intent: "", params: [{ name: "quickmark", type: "string", rest: true, main: true, values: { from: "saved_quickmarks" } }] },
+  { id: "quickmark.list", name: "quickmarks", label: "List quickmarks", intent: "", params: [{ name: "quickmark", type: "string", rest: true, main: true, values: { from: "quickmarks" } }] },
+];
+
+async function marks_line(t: TestContext, tag: string, text: string, run_answer: (message: unknown) => Promise<unknown>) {
+  const key = (id: string, args?: Record<string, unknown>) => ({ kind: "leaf", steps: [{ invocation: { id, ...(args && { args }) }, runs_in: "content", count_rule: "ignore" }] });
+  const verbs = (id: string) => ({ kind: "branch", children: { x: key(id), q: key("list.leave", { to: "close" }), "<Space>": key("list.select", { action: "toggle" }), "<C-a>": key("list.select", { action: "all" }) } });
+  const cmdline = (KEYMAP.modes.cmdline as { children: Record<string, unknown> }).children;
+  const list_modes = { list_mark: verbs("mark.delete"), list_quickmark: verbs("quickmark.delete") };
+  const keymap = { ...KEYMAP, modes: { ...KEYMAP.modes, cmdline: { kind: "branch", children: { ...cmdline, "<Tab>": key("cmdline.next_completion", { into_list: true }) } }, ...list_modes } };
+  const page = await load_page(t, tag, { extra_commands: DELETE_COMMANDS, keymap, list_modes, run_answer });
+  const host = page.post_start(TICKET, text);
+  await host.opened();
+  host.port.postMessage({ desertfox_cmdline: { kind: "focused" } });
+  const answered = new Set<number>();
+  const asks = () => page.sent.filter((message) => message.type === "complete_items").map((message) => message.kind as string);
+  // Answers the oldest ask of this kind that nobody answered yet.
+  const answer = async (kind: string, names: string[]) => {
+    await until(() => asks().some((asked, index) => asked === kind && !answered.has(index)));
+    const index = asks().findIndex((asked, at) => asked === kind && !answered.has(at));
+    answered.add(index);
+    page.item_asks[index]!(names.map((name) => ({ name, description: `${name} row` })));
+    await settle();
+  };
+  const runs = () => page.sent.filter((message) => message.type === "run").map((message) => (message as unknown as { invocations: { id: string; args: Record<string, string> }[] }).invocations);
+  return { ...page, asks, answer, runs };
+}
+
+test("x on marked marks sends one run for each row, in order, and reads the marks again when the last one answers", async (t) => {
+  const answers = [{ ok: true }, { ok: true }];
+  const line = await marks_line(t, "marks_two_runs", "mark.delete ", async () => answers.shift());
+  await line.answer("marks", ["a", "b", "c"]);
+  line.press("Tab");
+  await until(() => line.prompt.textContent === "mark: ");
+  line.press(" ");
+  line.press(" ");
+  line.press("x");
+  await until(() => line.runs().length === 2);
+  assert.deepEqual(line.runs(), [[{ id: "mark.delete", args: { mark: "a" } }], [{ id: "mark.delete", args: { mark: "b" } }]]);
+  await until(() => line.asks().filter((kind) => kind === "marks").length === 2);
+  assert.deepEqual(line.asks(), ["marks", "marks"], "the marks are asked for again once, and no other source");
+});
+
+test("a refused row stands alone: the other rows still go, and the note counts the refusal", async (t) => {
+  const line = await marks_line(t, "quickmarks_refused", "quickmark.delete ", async (message) => ((message as { invocations: { args: { quickmark: string } }[] }).invocations[0]!.args.quickmark === "t" ? { ok: false, refusal: { id: "quickmark.delete", message: "Quickmark t is not saved, its key comes from quickmarks.toml and must be removed there" } } : { ok: true }));
+  await line.answer("saved_quickmarks", ["g", "t", "w"]);
+  line.press("Tab");
+  await until(() => line.prompt.textContent === "quickmark: ");
+  line.press("a", { ctrlKey: true });
+  line.press("x");
+  await until(() => line.runs().length === 3);
+  assert.deepEqual(line.runs().map((run) => run[0]!.args.quickmark), ["g", "t", "w"]);
+  await until(() => line.note.textContent.startsWith("2 done"));
+  assert.equal(line.note.textContent, "2 done, 1 refused: Quickmark t is not saved, its key comes from quickmarks.toml and must be removed there");
+});
+
+test("a list of saved quickmarks asks for no other source, and acts on the saved ones with the cache it has", async (t) => {
+  const line = await marks_line(t, "quickmarks_peek", "quickmark.delete ", async () => ({ ok: true }));
+  await line.answer("saved_quickmarks", ["g", "w"]);
+  line.press("Tab");
+  await until(() => line.prompt.textContent === "quickmark: ");
+  line.press("a", { ctrlKey: true });
+  line.press("x");
+  await until(() => line.runs().length === 2);
+  await until(() => line.asks().length === 2);
+  assert.deepEqual(line.asks(), ["saved_quickmarks", "saved_quickmarks"], "the saved quickmarks are the only cached source, so only they are read again");
+  assert.deepEqual(line.runs().map((run) => run[0]!.args.quickmark), ["g", "w"], "both marked rows run with no fetch of the full table");
+});
+
+test("the full quickmark table, when it is cached, is read again with the saved ones", async (t) => {
+  const line = await marks_line(t, "quickmarks_both", "quickmarks ", async () => ({ ok: true }));
+  await line.answer("quickmarks", ["g", "t"]);
+  line.press("Tab");
+  await until(() => line.prompt.textContent === "quickmark: ");
+  line.press("x");
+  await until(() => line.runs().length === 1);
+  await until(() => line.asks().length === 2);
+  assert.deepEqual(line.asks(), ["quickmarks", "quickmarks"]);
+});
+
+test("an answer that comes after the line ended reads nothing again", async (t) => {
+  let answer: (value: unknown) => void = () => {};
+  const line = await marks_line(t, "marks_late", "mark.delete ", () => new Promise((resolve) => void (answer = resolve)));
+  await line.answer("marks", ["a", "b"]);
+  line.press("Tab");
+  await until(() => line.prompt.textContent === "mark: ");
+  line.press("x");
+  await until(() => line.runs().length === 1);
+  line.press("q");
+  await until(() => line.to_parent.some((message) => JSON.stringify(message).includes("close")));
+  answer({ ok: true });
+  await settle();
+  assert.deepEqual(line.asks(), ["marks"], "the ended line asks for nothing");
+});
+
+test("the second run waits for the first answer, and a verb key pressed meanwhile starts no second loop", async (t) => {
+  const answers: ((value: unknown) => void)[] = [];
+  const line = await marks_line(t, "marks_in_flight", "mark.delete ", () => new Promise((resolve) => void answers.push(resolve)));
+  await line.answer("marks", ["a", "b", "c"]);
+  line.press("Tab");
+  await until(() => line.prompt.textContent === "mark: ");
+  line.press("a", { ctrlKey: true });
+  line.press("x");
+  await until(() => line.runs().length === 1);
+  await settle();
+  assert.equal(line.runs().length, 1, "the second row waits for the first answer");
+  line.press("x");
+  await settle();
+  assert.equal(line.runs().length, 1, "a second x starts no loop while the first one runs");
+  answers[0]!({ ok: true });
+  await until(() => line.runs().length === 2);
+  answers[1]!({ ok: true });
+  await until(() => line.runs().length === 3);
+  await settle();
+  assert.equal(line.runs().length, 3, "the ignored x sent nothing after the first loop passed row 2");
+  answers[2]!({ ok: true });
+  await until(() => line.asks().filter((kind) => kind === "marks").length === 2);
+  line.press("x");
+  await until(() => line.runs().length === 4);
+  assert.equal(line.runs().length, 4, "a verb key works again once the loop settled");
+});
+
+test("an ask that fails mid-loop keeps the count of the rows done, names the kind's rows and still reads the marks again", async (t) => {
+  let calls = 0;
+  const line = await marks_line(t, "marks_ask_fails", "mark.delete ", async () => (++calls === 2 ? Promise.reject(new Error("port closed")) : { ok: true }));
+  await line.answer("marks", ["a", "b", "c"]);
+  line.press("Tab");
+  await until(() => line.prompt.textContent === "mark: ");
+  line.press("a", { ctrlKey: true });
+  line.press("x");
+  await until(() => line.runs().length === 3);
+  await until(() => line.note.textContent.startsWith("2 done"));
+  assert.equal(line.note.textContent, "2 done, 1 refused: could not change the mark rows");
+  await until(() => line.asks().filter((kind) => kind === "marks").length === 2);
+  assert.deepEqual(line.asks(), ["marks", "marks"]);
+});

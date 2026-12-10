@@ -1,11 +1,12 @@
 // Local marks: m<a-z> sets, '<key> and the backtick jump, '' toggles with the position the last jump left, and which-key lists the page's marks.
 // Global marks: m<A-Z> keeps an address, and '<A-Z> switches to the tab on it or opens it in the current tab, then scrolls.
 // Quickmarks: M<key> saves the address, go<key> and gn<key> open it here and in a new tab.
+// List mode: `:mark.delete ` and `:quickmark.delete ` list the keys, Tab starts list mode on them, and x deletes the marked rows, or the highlighted one.
 // A private window keeps its marks apart from the normal ones, and the harness has no private window or second window helper, so only the unit tests cover those and the tab order across windows.
 
 export const areas = ["scroll", "keys", "whichkey", "tabs"];
 
-export async function run_cases({ run_case, open_page, press_keys, poll_until, events, wait_event, wait_active_tab, scroll_of, last_scroll_y, scroll_delta_by_press, expect, expect_no_scroll, expect_absent, barrier, badge_is, in_active_tab, in_background, which_key_delay_ms, sleep, settle_focus }) {
+export async function run_cases({ run_case, open_page, press_keys, poll_until, events, wait_event, wait_active_tab, scroll_of, last_scroll_y, scroll_delta_by_press, expect, wait_cmdline, close_cmdline, type_in_line, read_cmdline_state, expect_no_scroll, expect_absent, barrier, badge_is, in_active_tab, in_background, which_key_delay_ms, sleep, settle_focus }) {
   const to_y = async (page_id, keys, y, what) => {
     const mark = events.length;
     await press_keys(...keys);
@@ -126,4 +127,58 @@ export async function run_cases({ run_case, open_page, press_keys, poll_until, e
 
   const quickmark_url = (key) => in_background(`browser.storage.local.get("desertfox_quickmarks").then((stored) => stored.desertfox_quickmarks?.["${key}"])`);
 
+  // Escape in list mode goes back to typing first, which only changes the prompt, so the steps are pressed here.
+  const close_list_line = async () => {
+    for (let presses = 0; presses < 3; presses++) {
+      const line = await read_cmdline_state();
+      if (!line.open || !["mark: ", "quickmark: "].includes(line.prompt)) break;
+      await press_keys("-k", "Escape");
+      await wait_cmdline((after) => !after.open || after.prompt !== line.prompt || after.selected_tabs !== line.selected_tabs, "Escape to step back out of list mode");
+    }
+    await close_cmdline();
+  };
+
+  await run_case("mark list: Tab starts list mode on the marks and x deletes the highlighted mark", async () => {
+    await open_page("aligned", "p9ml_page", { new_tab: true });
+    await settle_focus();
+    await press_keys("m", "a");
+    await press_keys("m", "b");
+    await poll_until("both marks to be stored", async () => (await stored_y("p9ml_page", "a")) != null && (await stored_y("p9ml_page", "b")) != null);
+    try {
+      await press_keys(":");
+      await wait_cmdline((line) => line.ready, "the command line to open");
+      await type_in_line("mark.delete ", { until: (line) => line.row_texts.length >= 2 });
+      await press_keys("-k", "Tab");
+      await wait_cmdline((line) => line.prompt === "mark: " && line.selected !== null && line.note.startsWith("list: mark"), "list mode on a mark row");
+      await press_keys("x");
+      await poll_until("x to delete the highlighted mark", async () => (await stored_y("p9ml_page", "a")) == null);
+      expect((await stored_y("p9ml_page", "b")) != null, "x deleted a mark that was not highlighted");
+      await wait_cmdline((line) => !line.row_texts.some((text) => text.startsWith("a")), "the deleted mark to leave the list");
+    } finally {
+      await close_list_line().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
+    }
+  });
+
+  await run_case("quickmark list: Space marks two rows and x deletes them, and the rest stays", async () => {
+    await in_background(`browser.storage.local.set({ desertfox_quickmarks: { q: "https://q.test/", r: "https://r.test/", s: "https://s.test/" } })`);
+    try {
+      await settle_focus();
+      await press_keys(":");
+      await wait_cmdline((line) => line.ready, "the command line to open");
+      await type_in_line("quickmark.delete ", { until: (line) => line.row_texts.length >= 3 });
+      await press_keys("-k", "Tab");
+      await wait_cmdline((line) => line.prompt === "quickmark: " && line.selected !== null && line.note.startsWith("list: quickmark"), "list mode on a quickmark row");
+      await press_keys("-k", "space");
+      await wait_cmdline((line) => line.selected_tabs === 1, "the first quickmark to be selected");
+      await press_keys("-k", "space");
+      await wait_cmdline((line) => line.selected_tabs === 2, "the second quickmark to be selected");
+      await press_keys("x");
+      await poll_until("x to delete both selected quickmarks", async () => (await quickmark_url("q")) == null && (await quickmark_url("r")) == null);
+      expect((await quickmark_url("s")) === "https://s.test/", "x deleted a quickmark that was not selected");
+      await wait_cmdline((line) => line.row_texts.length === 1, "the deleted quickmarks to leave the list");
+    } finally {
+      await in_background(`browser.storage.local.remove("desertfox_quickmarks")`);
+      await close_list_line().catch((error) => console.log(`cleanup: the command line stayed open: ${error.message}`));
+    }
+  });
 }

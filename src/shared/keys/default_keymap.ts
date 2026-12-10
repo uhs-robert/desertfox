@@ -778,7 +778,7 @@ const DEVTOOLS_KEYS: ModeBindings = {
   "?": { id: "help.whichkey", label: "Show the keys" },
 };
 
-// The keys of the command line's list mode, which Tab starts on rows that have actions. They take no text: a letter that no key binds does nothing here, and `i` goes back to typing. `v` and `V` start a range that selects or deselects as the highlight moves, `<C-a>` selects every shown row and `<C-r>` inverts them. `list_tab` takes these keys too (`MODE_PARENTS`).
+// The keys of the command line's list mode, which Tab starts on rows that have actions. They take no text: a letter that no key binds does nothing here, and `i` goes back to typing. `v` and `V` start a range that selects or deselects as the highlight moves, `<C-a>` selects every shown row and `<C-r>` inverts them. The kind modes (`list_tab`, `list_mark`, `list_quickmark`) take these keys too (`MODE_PARENTS`).
 const LIST_KEYS: ModeBindings = {
   "<Escape>": { id: "mode.escape", label: "Clear the selection, then go back to typing" },
   "<C-c>": { id: "cmdline.close", label: "Close the line (copies when text is selected)" },
@@ -810,10 +810,14 @@ const LIST_TAB_KEYS: ModeBindings = {
   c: { id: "tab.act", args: { action: "reopen" }, prompt: { param: "container" }, label: "Reopen the tabs in a container" },
 };
 
+// The letter for mark rows and for quickmark rows: `x` deletes the selected rows, or the highlighted one when none is selected. The prompt only lets the key compile with its param missing: the list names the rows.
+const LIST_MARK_KEYS: ModeBindings = { x: { id: "mark.delete", prompt: { param: "mark" }, label: "Delete the marks" } };
+const LIST_QUICKMARK_KEYS: ModeBindings = { x: { id: "quickmark.delete", prompt: { param: "quickmark" }, label: "Delete the quickmarks" } };
+
 // The hints that pick a player or a control, and the command line. A normal key that is not about media stays out, so its letter reaches the site (`t` is YouTube's theater mode).
 const MEDIA_KEYS_OF_NORMAL: readonly string[] = ["f", ":", "A", ";M", ";m", ";ym"];
 
 // Each child mode takes the keys of its parent that it does not bind itself (`src/shared/keys/mode_parents.ts`).
-const MODE_PARENTS: KeymapConfig["mode_parents"] = { item: { parent: "normal" }, media: { parent: "normal", only: MEDIA_KEYS_OF_NORMAL }, item_visual: { parent: "item", leave: true }, tab_visual: { parent: "normal", leave: true }, list_tab: { parent: "list" } };
+const MODE_PARENTS: KeymapConfig["mode_parents"] = { item: { parent: "normal" }, media: { parent: "normal", only: MEDIA_KEYS_OF_NORMAL }, item_visual: { parent: "item", leave: true }, tab_visual: { parent: "normal", leave: true }, list_tab: { parent: "list" }, list_mark: { parent: "list" }, list_quickmark: { parent: "list" } };
 
-export const DEFAULT_KEYMAP: KeymapConfig = { ...BASE_SECTIONS, media: MEDIA_KEYS, grab: GRAB_KEYS, sidebar: SIDEBAR_KEYS, popup: POPUP_KEYS, devtools: DEVTOOLS_KEYS, item: ITEM_KEYS, item_visual: ITEM_VISUAL_KEYS, tab_visual: TAB_VISUAL_KEYS, list: LIST_KEYS, list_tab: LIST_TAB_KEYS, mode_parents: MODE_PARENTS };
+export const DEFAULT_KEYMAP: KeymapConfig = { ...BASE_SECTIONS, media: MEDIA_KEYS, grab: GRAB_KEYS, sidebar: SIDEBAR_KEYS, popup: POPUP_KEYS, devtools: DEVTOOLS_KEYS, item: ITEM_KEYS, item_visual: ITEM_VISUAL_KEYS, tab_visual: TAB_VISUAL_KEYS, list: LIST_KEYS, list_tab: LIST_TAB_KEYS, list_mark: LIST_MARK_KEYS, list_quickmark: LIST_QUICKMARK_KEYS, mode_parents: MODE_PARENTS };

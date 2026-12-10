@@ -73,6 +73,7 @@ define("mark.delete", {
   bridge: false,
   runs_in: "background",
   repeatable: false,
+  modes: ["normal", "list_mark"],
   run: (ctx, args) => handlers.delete(ctx, args),
 });
 

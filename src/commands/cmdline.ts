@@ -1,3 +1,4 @@
+import { LIST_KIND_MODES } from "../shared/command.ts";
 import { define } from "../shared/registry/builtin.ts";
 import { WHERE, WHERE_SHORT } from "./open_target.ts";
 
@@ -23,7 +24,7 @@ define("cmdline.next_completion", {
   bridge: false,
   runs_in: "content",
   repeatable: false,
-  modes: ["cmdline", "list", "list_tab"],
+  modes: ["cmdline", "list", ...LIST_KIND_MODES],
   bundle: "cmdline",
 });
 
@@ -35,7 +36,7 @@ define("cmdline.prev_completion", {
   bridge: false,
   runs_in: "content",
   repeatable: false,
-  modes: ["cmdline", "list", "list_tab"],
+  modes: ["cmdline", "list", ...LIST_KIND_MODES],
   bundle: "cmdline",
 });
 
@@ -47,7 +48,7 @@ define("cmdline.submit", {
   bridge: false,
   runs_in: "content",
   repeatable: false,
-  modes: ["cmdline", "list", "list_tab"],
+  modes: ["cmdline", "list", ...LIST_KIND_MODES],
   bundle: "cmdline",
 });
 
@@ -70,7 +71,7 @@ define("cmdline.close", {
   bridge: false,
   runs_in: "content",
   repeatable: false,
-  modes: ["cmdline", "list", "list_tab"],
+  modes: ["cmdline", "list", ...LIST_KIND_MODES],
   bundle: "cmdline",
 });
 
@@ -118,7 +119,7 @@ define("list.select", {
   bridge: false,
   runs_in: "content",
   repeatable: false,
-  modes: ["list", "list_tab"],
+  modes: ["list", ...LIST_KIND_MODES],
   bundle: "cmdline",
 });
 
@@ -130,7 +131,7 @@ define("list.move", {
   bridge: false,
   runs_in: "content",
   repeatable: false,
-  modes: ["list", "list_tab"],
+  modes: ["list", ...LIST_KIND_MODES],
   bundle: "cmdline",
 });
 
@@ -142,7 +143,7 @@ define("list.leave", {
   bridge: false,
   runs_in: "content",
   repeatable: false,
-  modes: ["list", "list_tab"],
+  modes: ["list", ...LIST_KIND_MODES],
   bundle: "cmdline",
 });
 
@@ -153,6 +154,6 @@ define("list.keys", {
   bridge: false,
   runs_in: "content",
   repeatable: false,
-  modes: ["list", "list_tab"],
+  modes: ["list", ...LIST_KIND_MODES],
   bundle: "cmdline",
 });

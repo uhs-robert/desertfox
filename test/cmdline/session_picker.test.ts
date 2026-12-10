@@ -1,4 +1,5 @@
 // The picker a tab verb opens inside the line (`ga`, `wm`, `Wa`, `bA`, `c`): its rows come from the completion of the verb's param, and Enter runs `tab.act` on the ids the key press fixed.
+import type { Peek } from "../../src/shared/completion/live.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
@@ -43,7 +44,7 @@ async function make() {
   const session = create_session({
     history: [],
     parse: (text) => parse_command_line(lookup, text, SOURCES),
-    tabs: () => TABS,
+    peek: ((kind) => (kind === "tabs" ? TABS : undefined)) as Peek,
     containers: STORES,
     complete: create_completer(lookup, COMMANDS, {}, SOURCES, "normal", live),
     precheck: (invocation) => {
@@ -60,7 +61,7 @@ async function make() {
 const ask = (session: Awaited<ReturnType<typeof make>>["session"], action: string, param: string) => session.run("tab.act", { action }, { param });
 const enter = (session: Awaited<ReturnType<typeof make>>["session"]) => session.run("cmdline.submit", undefined);
 const names = (session: Awaited<ReturnType<typeof make>>["session"]) => session.get_rows().map((row) => row.name);
-const args_of = (effect: ReturnType<ReturnType<typeof create_session>["run"]>) => (effect.kind === "run_verb" ? effect.invocation.args : undefined);
+const args_of = (effect: ReturnType<ReturnType<typeof create_session>["run"]>) => (effect.kind === "run_verb" ? effect.invocations[0]!.args : undefined);
 const accepted = (args: Record<string, unknown> | undefined) => check_args(registry.get("tab.act")!, args ?? {}, SOURCES);
 
 test("the group picker lists the groups, ranks what is typed, and Enter on a row runs the verb with that group on the fixed ids", async () => {
