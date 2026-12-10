@@ -273,9 +273,14 @@ test("a user modifier at a key where a user leaf sits gives way to the leaf, wit
 
 test("a user key under a modifier warns and names the variants it does not make", () => {
   const defaults = keymap_with({}, { ";r": { rapid: true }, ";c": { action: "context_menu" } });
-  const { compiled, warnings } = compile_with_user(defaults, { normal: { ";cl": hint({ filter: "images" }) } as never });
-  assert.deepEqual(warnings, ['modifiers: ";cl" is under the modifier ";c", so it makes no variants (";rcl")']);
-  assert.equal(node_at(compiled, ";", "r", "c", "l"), undefined);
+  const { compiled, warnings } = compile_with_user(defaults, { normal: { ";cx": hint({ filter: "images" }) } as never });
+  assert.deepEqual(warnings, ['modifiers: ";cx" is under the modifier ";c", so it makes no variants (";rcx")']);
+  assert.equal(node_at(compiled, ";", "r", "c", "x"), undefined);
+});
+
+test("a user key on a variant slot overrides it with no warning", () => {
+  const defaults = keymap_with({}, { ";r": { rapid: true }, ";c": { action: "context_menu" } });
+  for (const key of [";rl", ";cl"]) assert.deepEqual(compile_with_user(defaults, { normal: { [key]: hint({ filter: "images" }) } as never }).warnings, [], key);
 });
 
 test("the shipped keymap alone warns about no key under a modifier", () => {
