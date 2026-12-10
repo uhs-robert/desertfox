@@ -28,7 +28,7 @@ import { wheel_rows } from "./wheel.ts";
 import type { Wheel_state } from "./wheel.ts";
 import type { LiveKind, Peek } from "../shared/completion/live.ts";
 import { DEFAULT_LIST_KIND, LIST_KIND_HEADS } from "./list_kind_heads.ts";
-import { create_session, LIST_CHUNK_COMMANDS, ROW_COMMANDS } from "./session.ts";
+import { create_session, ROW_COMMANDS } from "./session.ts";
 import { create_keys_loader } from "./keys_loader.ts";
 import { create_finder_loader } from "./finder_loader.ts";
 import { create_list_ops_loader } from "./list_ops_loader.ts";
@@ -344,7 +344,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     // Back from list mode the caret was off, so it goes to the end of the text.
     if (was_in_list_mode && !session.in_list_mode()) {
       input.setSelectionRange(input.value.length, input.value.length);
-      drop_keys_held_for_list_chunk();
+      if (!session.in_list_kind()) drop_keys_held_for_list(true);
     }
     if (!session.in_list_mode()) keys.close_();
     was_in_list_mode = session.in_list_mode();
@@ -365,18 +365,21 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   // The waiting key's own steps go first. All of them run anyway `HOLD_LIMIT_MS` after the first one waited.
   let held: ({ steps: Extract<KeyOutcome, { kind: "hold" }>["steps"] } | { token: string })[] = [];
   let hold_timer: ReturnType<typeof setTimeout> | undefined;
-  // Keys still waiting for `focused`, and keys held for rows, came after the key that ended the line, so they are late too.
-  // A list key waiting for the chunk, and every key queued behind it, belong to a list mode that ended. They must neither replay on the typing line nor reach the page as late keys.
-  const drop_keys_held_for_list_chunk = () => {
+  // Except the keys held for list mode: they belong to a list that ended, so they must neither replay on the typing line nor reach the page as late keys.
+  // That is every key held while list mode lasts, and the keys behind a Tab that waits for rows to enter it (Enter stays, which is a line key whatever the mode).
+  const drop_keys_held_for_list = (in_list: boolean) => {
     const first = held[0];
-    if (first && "steps" in first && LIST_CHUNK_COMMANDS.has(first.steps[0]!.id)) {
-      held = [];
+    const tab_into_list = first && "steps" in first && first.steps[0]!.args?.into_list === true;
+    if (!in_list && !tab_into_list) return;
+    held = held.filter((entry) => !in_list && "token" in entry && entry.token === "<Enter>");
+    if (held.length === 0) {
       clearTimeout(hold_timer);
       hold_timer = undefined;
     }
   };
+  // Keys still waiting for `focused`, and keys held for rows, came after the key that ended the line, so they are late too.
   const take_late_keys = () => {
-    drop_keys_held_for_list_chunk();
+    drop_keys_held_for_list(session.in_list_mode());
     if (!late_keys) {
       late_keys = [...(typed_before_focused ?? []), ...held.flatMap((entry) => ("token" in entry ? [entry.token] : []))];
       held = [];
