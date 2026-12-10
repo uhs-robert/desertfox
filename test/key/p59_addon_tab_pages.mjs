@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { install_temporary_addon } from "./rdp.mjs";
 import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
 
-export const areas = ["hints", "caret", "find", "bundles", "ui", "module"];
+export const areas = ["hints", "caret", "find", "bundles", "ui", "module", "whichkey"];
 
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const FIXTURE_DIR = join(import.meta.dirname, "fixtures/addon_pages");
@@ -169,6 +169,14 @@ export async function run_cases(context) {
     expect(copied.startsWith("First"), `the yank copied ${copied}`);
     await poll_until("the notice to say only how many characters", async () => (await shown_text()).includes(`Copied ${copied.length} character`), { timeout_ms: 5000 });
     expect(!(await shown_text()).includes("First"), "the notice shows the copied text");
+    await to_normal();
+    // A hint pick that copies draws its own notice in the hints' root.
+    await chrome(set_clipboard(CLIPBOARD_BEFORE));
+    await pick_hint_at("#link", [";", "y", "l"]);
+    await poll_until("the hint copy to reach the clipboard", async () => (await chrome(clipboard_text)) !== CLIPBOARD_BEFORE, { timeout_ms: 5000 });
+    const hint_copied = await chrome(clipboard_text);
+    await poll_until("the hint copy notice to say only how many characters", async () => (await shown_text()).includes(`Copied ${hint_copied.length} character`), { timeout_ms: 5000 });
+    expect(!(await shown_text()).includes(hint_copied.slice(0, 12)), `the hint copy notice shows the copied text ${hint_copied}`);
     await to_normal();
     await close_selected_tab();
   });

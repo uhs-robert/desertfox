@@ -52,7 +52,7 @@ export type CopyPageDeps = {
   strip_patterns: () => Promise<(address: string) => readonly string[]>;
   write_clipboard: (text: string) => Promise<void>;
   store: RegisterStore;
-  toast: (ctx: CommandContext, message: string) => Promise<void>;
+  toast: (ctx: CommandContext, message: string, copied_chars?: number) => Promise<void>;
 };
 
 // `copy.url` for a page with no DesertFox page code (see `LOCKED_VARIANTS` in shared/browser_module_scope.ts). It reads what the browser already lists of the tab, its address and title, and nothing from the page.
@@ -69,7 +69,7 @@ export function make_copy_page_handler(deps: CopyPageDeps) {
     // A private window's registers stay apart from the normal ones, as for every yank.
     await deps.store.yank(register, text, { is_private: await deps.is_private(ctx), from_addon: deps.is_other_addon_page(page.url) });
     if (!copied) throw new RuntimeRefusal("Could not copy to the clipboard");
-    await deps.toast(ctx, `Copied ${text}`);
+    await deps.toast(ctx, `Copied ${text}`, text.length);
   };
 }
 
@@ -80,7 +80,7 @@ const copy_page = make_copy_page_handler({
   strip_patterns: () => strip_resolver(browser.storage.local),
   write_clipboard: (text) => navigator.clipboard.writeText(text),
   store: browser_register_store,
-  toast: (ctx, message) => show_toast_on_tab(ctx, "copy_page", message, "success"),
+  toast: (ctx, message, copied_chars) => show_toast_on_tab(ctx, "copy_page", message, "success", { copied_chars }),
 });
 
 define("copy.page", {

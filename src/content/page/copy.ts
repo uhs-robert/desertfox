@@ -9,7 +9,7 @@ function link_href(rel: string): string | undefined {
   return document.querySelector<HTMLLinkElement>(`link[rel~="${rel}"][href]`)?.href || undefined;
 }
 
-export async function copy_page_url(format: CopyFormat, register: string | undefined, show_toast: (message: string) => void): Promise<Outcome | void> {
+export async function copy_page_url(format: CopyFormat, register: string | undefined, show_toast: (message: string, copied_chars?: number) => void): Promise<Outcome | void> {
   const patterns = await read_strip_patterns(location.href);
   const stripped = (address: string | undefined) => address && strip_tracking(address, patterns);
   const text = format_page_link(format, {
@@ -21,6 +21,6 @@ export async function copy_page_url(format: CopyFormat, register: string | undef
   // The failure goes to the caller, which shows it once.
   return copy_yank(navigator.clipboard, text, register).then((copied) => {
     if (!copied.ok) return copied;
-    if (!("dropped" in copied)) show_toast(`Copied ${text}`);
+    if (!("dropped" in copied)) show_toast(`Copied ${text}`, text.length);
   });
 }

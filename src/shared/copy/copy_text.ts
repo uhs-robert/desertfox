@@ -34,11 +34,11 @@ export async function yank_text(
   clipboard: Parameters<typeof copy_text>[0],
   text: string,
   register: string | undefined,
-  steps: { is_same_session_: () => boolean; toast: (message: string) => void; leave_visual_: () => void },
+  steps: { is_same_session_: () => boolean; toast: (message: string, copied_chars?: number) => void; leave_visual_: () => void },
 ): Promise<Outcome> {
   const copied = await copy_yank(clipboard, text, register);
   if (!copied.ok) return copied;
-  if (!("dropped" in copied)) steps.toast(`Copied ${text.length > 40 ? text.slice(0, 40) + "..." : text}`);
+  if (!("dropped" in copied)) steps.toast(`Copied ${text.length > 40 ? text.slice(0, 40) + "..." : text}`, text.length);
   if (steps.is_same_session_()) steps.leave_visual_();
   return { ok: true };
 }

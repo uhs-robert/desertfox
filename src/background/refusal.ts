@@ -18,9 +18,10 @@ export async function deliver_toast(
   refusal: Refusal,
   kind: ToastKind,
   frame_id?: number,
+  copied_chars?: number,
 ): Promise<RefusalPath> {
   // An error leaves `kind` out, so the message is the one a refusal always sent.
-  const message: BackgroundToContent = kind === "error" ? { type: "refusal", refusal } : { type: "refusal", refusal, kind };
+  const message: BackgroundToContent = { type: "refusal", refusal, ...(kind !== "error" && { kind }), ...(copied_chars !== undefined && { copied_chars }) };
   // The text can quote the panel or popup of another add-on, and a notification stays in the desktop's own list.
   if (is_surface_frame(frame_id)) {
     try {

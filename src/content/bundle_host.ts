@@ -37,7 +37,8 @@ export type BundleHostApi = {
   // Runs a handler of another bundle, loading that bundle first if needed. The id need not be a registry command: a bundle may offer handlers only its sibling calls. The args are bundle-internal and unchecked by the validator, and may hold functions.
   // The answer is the handler's real outcome, and stays pending while the handler waits on the user. A missing handler or a failed load answers failed.
   run_command_: <Id extends string>(command_id: Id, name: BundleOf<Id>, args: ArgsOf<Id>) => Promise<Outcome>;
-  show_toast_: (message: string) => void;
+  // `copied_chars` is the length of a copy that the notice reports. A notice on the tab page of another add-on says only that.
+  show_toast_: (message: string, copied_chars?: number) => void;
   // The field the last Escape left, which a bundle cannot see.
   last_blurred_: () => Element | undefined;
   // The box the vertical scroll keys move now. Ends a smooth scroll in flight first, because the flight state lives in content.js and a copy in a bundle could not cancel it.
@@ -61,7 +62,7 @@ export type BundleHostDeps = {
   hold_first_: (tokens: readonly string[]) => void;
   show_error_: (message: string) => void;
   // Without it a bundle's toast goes to show_error_.
-  show_toast_?: (message: string) => void;
+  show_toast_?: (message: string, copied_chars?: number) => void;
   set_mode_: (mode: Mode) => void;
   // The frame's own Escape: hint and command line mode return to where they began. Content passes it, a test host may not.
   escape_?: () => void;
@@ -195,7 +196,7 @@ export function create_bundle_host() {
       get_mode: () => current_mode,
       escape_: () => in_mode_order_(() => deps.escape_?.()),
       run_command_: (command_id, name, args) => run_command_(command_id, name, args, `${name} has no ${command_id}`),
-      show_toast_: (message) => (deps.show_toast_ ?? deps.show_error_)(message),
+      show_toast_: (message: string, copied_chars?: number) => (deps.show_toast_ ?? deps.show_error_)(message, copied_chars),
       last_blurred_: last_blurred_element,
       scroll_box_: () => (end_flight(), scroll_target("y")),
       hold_keys_until_: (handed_back, drop_on_hide?: boolean) => {

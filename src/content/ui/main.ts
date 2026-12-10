@@ -16,9 +16,9 @@ if (!page.desertfox_ui_ready) {
   page.desertfox_ui_ready = true;
   // The top frame draws every toast, so one from a frame the user cannot see still reaches them. A top frame that does not answer leaves it here.
   page.desertfox_host.register_handler_("ui.toast", (args) => {
-    const draw = () => show_toast(args.message, args.duration_ms, args.kind);
+    const draw = () => show_toast(args.message, args.duration_ms, args.kind, args.copied_chars);
     if (window === window.top) return draw();
-    void relay("top", "ui.toast", { message: args.message, duration_ms: args.duration_ms, kind: args.kind }).then((shown) => shown || draw());
+    void relay("top", "ui.toast", { message: args.message, duration_ms: args.duration_ms, kind: args.kind, copied_chars: args.copied_chars }).then((shown) => shown || draw());
   });
   // Not a command: content.js in the top frame turns it on while a child frame holds the focus. Taking the focus back is what `<A-,>` does.
   const watch_focused_frame = create_frame_hide_watch(() => {

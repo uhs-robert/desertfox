@@ -1,10 +1,14 @@
 // Draws the labels in a closed shadow root and keeps them over their elements.
 
 import { LAYERS } from "../../shared/layers.ts";
+import type { MessagingBrowser } from "../../shared/messages/map.ts";
+import { plain_notice_text } from "../../shared/ui/plain_notice.ts";
 import { create_surface, mount_surface } from "../surface.ts";
 import type { Found } from "../lib/candidates.ts";
 import { anchor_box } from "../lib/visible.ts";
 import { overlap_groups, rotate, rotate_back } from "../../shared/hints/labels.ts";
+
+declare const browser: MessagingBrowser;
 
 const MESSAGE_MS = 1500;
 
@@ -155,10 +159,11 @@ export function create_view() {
         else stack[0]!.before(rotate(stack)[0]!);
       }
     },
-    show_message_: (message: string): void => {
+    // On the tab page of another add-on the message goes through the same notice rule as a toast.
+    show_message_: (message: string, copied_chars?: number): void => {
       const note = document.createElement("div");
       note.className = "desertfox-hint-message";
-      note.textContent = message;
+      note.textContent = browser.runtime.in_addon_page ? plain_notice_text(message, "success", copied_chars) : message;
       surface.text.replaceChildren(note);
       mount();
       clearTimeout(message_timer);

@@ -83,8 +83,8 @@ export async function send_to_tab<R extends BackgroundToContent>(tab_id: number,
 export const send_editor_done = (tab_id: number, frame_id: number, message: EditorDone): Promise<unknown> => send_to_tab(tab_id, message, frame_id);
 
 // A warning, info or success toast on the command's tab, with the notification fallback a refusal has. `desktop_fallback: false` drops the toast instead where neither the page nor the bar can show it.
-export async function show_toast_on_tab(ctx: { tab_id?: number | undefined; frame_id?: number | undefined }, id: string, message: string, kind: ToastKind, { desktop_fallback = true } = {}): Promise<void> {
-  await deliver_toast({ send_to_tab, show_in_bar, notify: desktop_fallback ? notify : async () => {} }, ctx.tab_id, { id, message }, kind, ctx.frame_id);
+export async function show_toast_on_tab(ctx: { tab_id?: number | undefined; frame_id?: number | undefined }, id: string, message: string, kind: ToastKind, { desktop_fallback = true, copied_chars }: { desktop_fallback?: boolean; copied_chars?: number | undefined } = {}): Promise<void> {
+  await deliver_toast({ send_to_tab, show_in_bar, notify: desktop_fallback ? notify : async () => {} }, ctx.tab_id, { id, message }, kind, ctx.frame_id, copied_chars);
 }
 
 // A tab whose DesertFox page code runs in the browser module: Reader View, the PDF viewer and the other kinds of `runs_page_code`.
