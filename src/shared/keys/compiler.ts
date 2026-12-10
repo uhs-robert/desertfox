@@ -99,7 +99,7 @@ function modifier_variants(modifiers: Record<string, Modifier>, shipped_modifier
   // Every declared modifier counts, also one that was skipped because a user key took its place. Otherwise the keys under it turn into sources for the other modifiers.
   const modifier_keys = Object.entries(modifiers).flatMap(([sequence]) => {
     const parsed = parse_sequence(sequence);
-    return parsed.error === undefined && parsed.tokens.length >= 2 ? [{ key: parsed.tokens.join(""), sequence }] : [];
+    return parsed.error === undefined && parsed.tokens.length >= 2 ? [{ key: parsed.tokens.join(""), sequence, tokens: parsed.tokens }] : [];
   });
   const is_source = (entry: Entry) => !Array.isArray(entry.binding) && entry.binding.args?.action === undefined;
   const sources = [...taken.values()].filter((entry) => is_source(entry) && !modifier_keys.some(({ key }) => entry.tokens.join("").startsWith(key)));
@@ -113,10 +113,13 @@ function modifier_variants(modifiers: Record<string, Modifier>, shipped_modifier
     const variant_tokens = [...group, tokens[tokens.length - 1]!, ...source.tokens.slice(group.length)];
     return { variant_tokens, variant_args, binding };
   };
-  // A user key under a modifier key makes no variants, so say which ones it misses.
+  // A user key under a modifier key, off every variant slot, makes no variants, so say which ones it misses.
   for (const entry of taken.values()) {
     const under = modifier_keys.find(({ key }) => entry.tokens.join("") !== key && entry.tokens.join("").startsWith(key));
     if (entry.layer !== "user" || !under || !is_source(entry)) continue;
+    // A key on a variant slot (the modifier, then a source key) is an override of that variant, so it stays silent.
+    const slot_source = [...under.tokens.slice(0, -1), ...entry.tokens.slice(under.tokens.length)].join("");
+    if (sources.some((source) => source.tokens.join("") === slot_source)) continue;
     const missed = parsed_modifiers.flatMap((modifier) => {
       const variant = under.key.startsWith(modifier.tokens.join("")) ? undefined : variant_of(entry, modifier);
       const key = variant?.variant_tokens.join("");
