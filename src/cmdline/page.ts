@@ -374,12 +374,16 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   let replaying = false;
   // The keys held for list mode: every key held while list mode lasts, for the chunk or for rows, and the keys behind a Tab that waits for rows to enter it.
   // A key or a close that runs ahead of them and ends or hides that list drops them, so they neither replay on the line nor reach the page as late keys.
-  // A key that submits behind such a Tab stays: in typing mode it runs the line's text and needs no list, so it runs as it would have without the hold.
-  // Keys held before that Tab, such as an Alt+Down that waits for the same rows, do not wait for list mode, so they stay too.
+  // A key that submits stays, and so does a typed key: they run the line's text as typed and need no list.
+  // Out of list mode, a held key that waits for rows (Alt+Down, a Tab that cycles, history) drops too, or the rows would later cycle or reshow a list that was hidden.
   const drop_keys_held_for_list = (in_list: boolean) => {
-    const from = in_list ? 0 : held.findIndex((entry) => typing_step(entry)?.args?.into_list === true);
-    if (from < 0) return;
-    held = [...held.slice(0, from), ...held.slice(from).filter((entry) => !in_list && "token" in entry && typing_step(entry)?.id === "cmdline.submit")];
+    const into_list_at = held.findIndex((entry) => typing_step(entry)?.args?.into_list === true);
+    const from = in_list ? 0 : into_list_at < 0 ? held.length : into_list_at;
+    const wants_rows = (entry: (typeof held)[number]) => {
+      const id = typing_step(entry)?.id;
+      return id !== undefined && id !== "cmdline.submit" && ROW_COMMANDS.has(id);
+    };
+    held = [...held.slice(0, from).filter((entry) => in_list || !wants_rows(entry)), ...held.slice(from).filter((entry) => !in_list && "token" in entry && typing_step(entry)?.id === "cmdline.submit")];
     if (held.length === 0) {
       clearTimeout(hold_timer);
       hold_timer = undefined;
