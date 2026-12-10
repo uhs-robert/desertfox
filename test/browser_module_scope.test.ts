@@ -9,7 +9,7 @@ import { site_columns_for } from "../src/shared/site/site_columns.ts";
 import { BROWSER_MODULE_PROTOCOL_VERSION, check_module_args, MAX_ADDRESS_TREES, MAX_COUNT, MAX_SEQUENCE_KEYS, MAX_TREE_BYTES, MODULE_TO_EXTENSION_KINDS, validate_message, validate_module_state, validate_scope_tree } from "../src/shared/browser_module_protocol.ts";
 import type { ScopeNode, ScopeTree } from "../src/shared/browser_module_protocol.ts";
 import { address_entry_of, address_trees_of_keymap, counted_steps, HINT_LINE_WORD, keymap_for_page, line_text_of, locked_page_command_ids, matcher_keymap_of, native_allowed_by, native_leaf_of, page_hint_action_of, page_hint_choice_of, resolve_run, runs_on_locked_pages, scope_tree_of } from "../src/shared/browser_module_scope.ts";
-import type { MatcherLeaf } from "../src/shared/browser_module_scope.ts";
+import type { HintFeatures, MatcherLeaf } from "../src/shared/browser_module_scope.ts";
 import { empty_config } from "../src/shared/config/config_load.ts";
 import type { KeymapConfig } from "../src/shared/keymap.ts";
 import { DEFAULT_KEYMAP } from "../src/shared/keys/default_keymap.ts";
@@ -380,7 +380,7 @@ test("a forged, stale or page key, a typed count or register and junk are refuse
 
 test("a hint key on one of Firefox's own pages maps to the page action of its binding, and any other hint is refused", () => {
   const keymap = compiled({ normal: { gF: { id: "hint.run", args: { action: "tab" } }, gY: { id: "hint.run", args: { action: "copy", filter: "links", rapid: true } }, gX: [{ id: "hint.run", args: {} }, { id: "page.item", args: { direction: "current" } }] } });
-  const action = (keys: string) => page_hint_action_of(keymap, keys);
+  const action = (keys: string) => page_hint_action_of(keymap, keys, {});
   assert.deepEqual(action("f"), { ok: true, action: "follow" });
   assert.deepEqual(action("F"), { ok: true, action: "background" });
   assert.deepEqual(action("g F"), { ok: true, action: "tab" });
@@ -390,8 +390,8 @@ test("a hint key on one of Firefox's own pages maps to the page action of its bi
   for (const keys of ["W h", "; b", "; l", "g Y", "g X", "; v", "j"]) assert.deepEqual(action(keys), refused, keys);
   // Half a sequence or more keys than the binding reach no leaf.
   for (const keys of [";", "f f"]) assert.deepEqual(action(keys), refused, keys);
-  assert.equal(page_hint_action_of(keymap, "a b".repeat(9)).ok, false);
-  assert.equal(page_hint_action_of(undefined, "f").ok, false);
+  assert.equal(page_hint_action_of(keymap, "a b".repeat(9), {}).ok, false);
+  assert.equal(page_hint_action_of(undefined, "f", {}).ok, false);
 });
 
 test("the mode keys of the keymap become the module's own commands: v and gV caret, V visual, never item mode", () => {
@@ -416,7 +416,7 @@ test("a check that refuses mode.set leaves the mode keys out, so a module withou
 
 test("a module with the hb feature also maps links alone, images, a new window and a repeating session, and the rest stay refused", () => {
   const keymap = compiled({ normal: { gR: { id: "hint.run", args: { action: "here", filter: "links", rapid: true } }, gT: { id: "hint.run", args: { action: "tab", filter: "links", rapid: true } }, gM: { id: "hint.run", args: { filter: "media" } } } });
-  const action = (keys: string) => page_hint_action_of(keymap, keys, true);
+  const action = (keys: string) => page_hint_action_of(keymap, keys, { links: true });
   assert.deepEqual(action("; l"), { ok: true, action: "follow", filter: "links" });
   assert.deepEqual(action("; I"), { ok: true, action: "tab", filter: "images" });
   assert.deepEqual(action("; y I"), { ok: true, action: "yank", filter: "images" });
@@ -431,13 +431,13 @@ test("a module with the hb feature also maps links alone, images, a new window a
   const refused = { ok: false, problem: "This hint does not run on this page" };
   // A rapid click, a filter that needs page code and a delete are refused still. So is every new mapping for a module without the feature.
   for (const keys of ["g R", "g M", "; b", "; x l", "; y h"]) assert.deepEqual(action(keys), refused, keys);
-  for (const keys of ["; l", "; I", "W h", "; Y", "; y I", "; n l"]) assert.deepEqual(page_hint_action_of(keymap, keys), refused, keys);
-  assert.deepEqual(page_hint_action_of(keymap, "; y l"), { ok: true, action: "yank" });
+  for (const keys of ["; l", "; I", "W h", "; Y", "; y I", "; n l"]) assert.deepEqual(page_hint_action_of(keymap, keys, {}), refused, keys);
+  assert.deepEqual(page_hint_action_of(keymap, "; y l", {}), { ok: true, action: "yank" });
 });
 
 test("a module with the hf feature also maps the click filters and the focus keys, and a module with hb alone refuses them", () => {
   const keymap = compiled({ normal: { gR: { id: "hint.run", args: { action: "here", filter: "buttons", rapid: true } }, gC: { id: "hint.run", args: { action: "copy_text", filter: "all" } }, gU: { id: "hint.run", args: { action: "here", filter: "custom" } } } });
-  const action = (keys: string) => page_hint_action_of(keymap, keys, true, true);
+  const action = (keys: string) => page_hint_action_of(keymap, keys, { links: true, filters: true });
   assert.deepEqual(action("; b"), { ok: true, action: "follow", filter: "buttons" });
   assert.deepEqual(action("; a"), { ok: true, action: "follow", filter: "every" });
   assert.deepEqual(action("; t"), { ok: true, action: "follow", filter: "prose" });
@@ -450,12 +450,12 @@ test("a module with the hf feature also maps the click filters and the focus key
   const refused = { ok: false, problem: "This hint does not run on this page" };
   // A rapid click, the text copy and the custom filter stay refused: each needs more than a filter. Hover, double click and download need `hx`.
   for (const keys of ["g R", "g C", "g U", "; y t", "; u"]) assert.deepEqual(action(keys), refused, keys);
-  for (const keys of ["; b", "; a", "; t", "; i", "; f s", "; f h", "; s"]) assert.deepEqual(page_hint_action_of(keymap, keys, true), refused, keys);
+  for (const keys of ["; b", "; a", "; t", "; i", "; f s", "; f h", "; s"]) assert.deepEqual(page_hint_action_of(keymap, keys, { links: true }), refused, keys);
 });
 
 test("a module with the hx feature also maps hover, double click and download, and a module without it refuses each", () => {
   const keymap = compiled({ normal: { gR: { id: "hint.run", args: { action: "hover", filter: "buttons", rapid: true } } } });
-  const action = (keys: string) => page_hint_action_of(keymap, keys, true, true, true);
+  const action = (keys: string) => page_hint_action_of(keymap, keys, { links: true, filters: true, states: true });
   assert.deepEqual(action("; h b"), { ok: true, action: "hover", filter: "buttons" });
   assert.deepEqual(action("; h a"), { ok: true, action: "hover", filter: "every" });
   assert.deepEqual(action("; h t"), { ok: true, action: "hover", filter: "prose" });
@@ -474,13 +474,13 @@ test("a module with the hx feature also maps hover, double click and download, a
   for (const keys of ["g R", "; h I", "; h m", "; h f", "; d m", "; 2 l", "; 2 I", "; h s", "; x l"]) assert.deepEqual(action(keys), refused, keys);
   // An older module has no hx: nothing of the three maps, whichever other features it has.
   for (const keys of ["; h b", "; h l", "; 2 b", "; d l", "; d I"]) {
-    for (const [extended, filters] of [[false, false], [true, false], [true, true]]) assert.deepEqual(page_hint_action_of(keymap, keys, extended, filters, false), refused, `${keys} ${extended} ${filters}`);
+    for (const [extended, filters] of [[false, false], [true, false], [true, true]] as const) assert.deepEqual(page_hint_action_of(keymap, keys, { links: extended, filters }), refused, `${keys} ${extended} ${filters}`);
   }
 });
 
 test("a module with the ht feature maps the three text copies to the every filter and the picture copy to the images filter, and a module without it, a rapid copy or another filter is refused", () => {
   const keymap = compiled({ normal: { gT: { id: "hint.run", args: { action: "copy_text", filter: "all", rapid: true } }, gB: { id: "hint.run", args: { action: "copy_html", filter: "links" } }, gX: { id: "hint.run", args: { action: "copy_image", filter: "links" } }, gR: { id: "hint.run", args: { action: "copy_image", filter: "images", rapid: true } } } });
-  const action = (keys: string) => page_hint_action_of(keymap, keys, true, true, true, true);
+  const action = (keys: string) => page_hint_action_of(keymap, keys, { links: true, filters: true, states: true, texts: true });
   assert.deepEqual(action("; y t"), { ok: true, action: "copy_text", filter: "every" }, "the web's all filter maps to every");
   assert.deepEqual(action("; y h"), { ok: true, action: "copy_html", filter: "every" });
   assert.deepEqual(action("; y c"), { ok: true, action: "copy_selector", filter: "every" });
@@ -490,7 +490,7 @@ test("a module with the ht feature maps the three text copies to the every filte
   for (const keys of ["g T", "g B", "g X", "g R"]) assert.deepEqual(action(keys), refused, keys);
   // An older module has no ht, whichever other features it has.
   for (const keys of ["; y t", "; y h", "; y c", "; y i"]) {
-    for (const [extended, filters, states] of [[false, false, false], [true, false, false], [true, true, false], [true, true, true]]) assert.deepEqual(page_hint_action_of(keymap, keys, extended, filters, states, false), refused, `${keys} ${extended} ${filters} ${states}`);
+    for (const [extended, filters, states] of [[false, false, false], [true, false, false], [true, true, false], [true, true, true]] as const) assert.deepEqual(page_hint_action_of(keymap, keys, { links: extended, filters, states }), refused, `${keys} ${extended} ${filters} ${states}`);
   }
   // The link copies and the hx keys keep their own mapping.
   assert.deepEqual(action("; y l"), { ok: true, action: "yank", filter: "links" });
@@ -682,35 +682,35 @@ test("the run check follows the trees published to the module: eight mode-key ru
 test("a module with the hint_media feature maps ;m and ;ym to the media filter, and a module without it or ;M is refused", () => {
   const keymap = compiled();
   const refused = { ok: false, problem: "This hint does not run on this page" };
-  const action = (keys: string, media: boolean) => page_hint_action_of(keymap, keys, true, true, true, true, true, false, media);
+  const action = (keys: string, media: boolean) => page_hint_action_of(keymap, keys, { links: true, filters: true, states: true, texts: true, frames: true, media: media });
   assert.deepEqual(action("; m", true), { ok: true, action: "follow", filter: "media" });
   assert.deepEqual(action("; y m", true), { ok: true, action: "yank", filter: "media" });
   assert.deepEqual(action("; M", true), refused, "a module without the media mode");
   for (const keys of ["; m", "; y m"]) assert.deepEqual(action(keys, false), refused, keys);
-  assert.deepEqual(page_hint_action_of(keymap, "; M", true, true, true, true, true, false, true, false, false, true), { ok: true, action: "media_mode", filter: "media" });
-  assert.deepEqual(page_hint_action_of(keymap, "; M", true, true, true, true, true, false, false, false, false, true), refused, "the mode needs the media filter too");
+  assert.deepEqual(page_hint_action_of(keymap, "; M", { links: true, filters: true, states: true, texts: true, frames: true, media: true, media_modes: true }), { ok: true, action: "media_mode", filter: "media" });
+  assert.deepEqual(page_hint_action_of(keymap, "; M", { links: true, filters: true, states: true, texts: true, frames: true, media_modes: true }), refused, "the mode needs the media filter too");
 });
 
 test("a module with the hint_grab feature maps ;gg to the grab of a draggable element, and nothing maps the target pass, the other ;g variants or ;Gg", () => {
   const keymap = compiled();
   const refused = { ok: false, problem: "This hint does not run on this page" };
-  const action = (keys: string, grabs: boolean) => page_hint_action_of(keymap, keys, true, true, true, true, true, true, true, true, grabs);
+  const action = (keys: string, grabs: boolean) => page_hint_action_of(keymap, keys, { links: true, filters: true, states: true, texts: true, frames: true, visuals: true, media: true, inspects: true, grabs: grabs });
   assert.deepEqual(action("; g g", true), { ok: true, action: "grab", filter: "draggable" });
   assert.deepEqual(action("; g g", false), refused, "a module without hint_grab got ;gg");
   for (const keys of ["; G g", "; g a", "; g b"]) assert.deepEqual(action(keys, true), refused, keys);
   // The `drop` pass is the module's own: neither a typed line nor a rapid grab maps.
-  assert.deepEqual(page_hint_choice_of({ action: "grab", filter: "drop" }, true, true, true, true, true, true, true, true, true), refused);
-  assert.deepEqual(page_hint_choice_of({ action: "grab", filter: "draggable", rapid: true }, true, true, true, true, true, true, true, true, true), refused);
+  assert.deepEqual(page_hint_choice_of({ action: "grab", filter: "drop" }, { links: true, filters: true, states: true, texts: true, frames: true, visuals: true, media: true, inspects: true, grabs: true }), refused);
+  assert.deepEqual(page_hint_choice_of({ action: "grab", filter: "draggable", rapid: true }, { links: true, filters: true, states: true, texts: true, frames: true, visuals: true, media: true, inspects: true, grabs: true }), refused);
 });
 
 test("the screenshot picks of ;S have no route on a locked page and keep the usual notice", () => {
-  for (const action of ["screenshot", "screenshot_file"]) assert.equal(page_hint_choice_of({ action, filter: "blocks" }, true, true, true, true, true, true, true, true, true, true, true).ok, false, action);
+  for (const action of ["screenshot", "screenshot_file"]) assert.equal(page_hint_choice_of({ action, filter: "blocks" }, { links: true, filters: true, states: true, texts: true, frames: true, visuals: true, media: true, inspects: true, grabs: true, media_modes: true, grab_moves: true }).ok, false, action);
 });
 
 test("a module with the hint_grab_move feature also maps the other ;g sources and the ;G keys, and never a link, the target pass or a rapid grab", () => {
   const keymap = compiled();
   const refused = { ok: false, problem: "This hint does not run on this page" };
-  const action = (keys: string, moves = true) => page_hint_action_of(keymap, keys, true, true, true, true, true, true, true, true, true, true, moves);
+  const action = (keys: string, moves = true) => page_hint_action_of(keymap, keys, { links: true, filters: true, states: true, texts: true, frames: true, visuals: true, media: true, inspects: true, grabs: true, media_modes: true, grab_moves: moves });
   const sources = { g: "draggable", b: "buttons", a: "every", t: "prose", i: "inputs", I: "images", m: "media" } as const;
   for (const [letter, filter] of Object.entries(sources)) {
     assert.deepEqual(action(`; g ${letter}`), { ok: true, action: "grab", filter }, `;g${letter}`);
@@ -718,14 +718,14 @@ test("a module with the hint_grab_move feature also maps the other ;g sources an
     assert.deepEqual(action(`; G ${letter}`, false), refused, `;G${letter} without hint_grab_move`);
     if (letter !== "g") assert.deepEqual(action(`; g ${letter}`, false), refused, `;g${letter} without hint_grab_move`);
   }
-  const choice = (args: Record<string, unknown>) => page_hint_choice_of(args, true, true, true, true, true, true, true, true, true, true, true);
+  const choice = (args: Record<string, unknown>) => page_hint_choice_of(args, { links: true, filters: true, states: true, texts: true, frames: true, visuals: true, media: true, inspects: true, grabs: true, media_modes: true, grab_moves: true });
   for (const args of [{ action: "grab_move", filter: "drop" }, { action: "grab", filter: "links" }, { action: "grab_move", filter: "links" }, { action: "grab_move", filter: "frames" }, { action: "grab_move", filter: "draggable", rapid: true }]) assert.deepEqual(choice(args), refused, JSON.stringify(args));
-  assert.deepEqual(page_hint_action_of(keymap, "; G g", true, true, true, true, true, true, true, true, false, true, true), refused, "a module with no hint_grab at all");
+  assert.deepEqual(page_hint_action_of(keymap, "; G g", { links: true, filters: true, states: true, texts: true, frames: true, visuals: true, media: true, inspects: true, media_modes: true, grab_moves: true }), refused, "a module with no hint_grab at all");
 });
 
 test("a module with the hint_frames feature maps ;ff, ;hf and ;yf to the frames filter, and a module without it, an inspect, a delete or a click on frames is refused", () => {
   const keymap = compiled({ normal: { gI: { id: "hint.run", args: { action: "here", filter: "frames" } }, gR: { id: "hint.run", args: { action: "copy", filter: "frames", rapid: true } } } });
-  const action = (keys: string) => page_hint_action_of(keymap, keys, true, true, true, true, true);
+  const action = (keys: string) => page_hint_action_of(keymap, keys, { links: true, filters: true, states: true, texts: true, frames: true });
   assert.deepEqual(action("; f f"), { ok: true, action: "focus", filter: "frames" }, "the registry's default action for frames is a focus");
   assert.deepEqual(action("; h f"), { ok: true, action: "hover", filter: "frames" });
   assert.deepEqual(action("; y f"), { ok: true, action: "yank", filter: "frames" });
@@ -734,7 +734,7 @@ test("a module with the hint_frames feature maps ;ff, ;hf and ;yf to the frames 
   assert.deepEqual(action("g R"), refused, "a frame copy never repeats");
   // An older module has no hint_frames, whichever other features it has.
   for (const keys of ["; f f", "; h f", "; y f"]) {
-    for (const [extended, filters, states, texts] of [[false, false, false, false], [true, false, false, false], [true, true, true, true]]) assert.deepEqual(page_hint_action_of(keymap, keys, extended, filters, states, texts, false, false), refused, `${keys} ${extended} ${filters}`);
+    for (const [extended, filters, states, texts] of [[false, false, false, false], [true, false, false, false], [true, true, true, true]] as const) assert.deepEqual(page_hint_action_of(keymap, keys, { links: extended, filters, states, texts }), refused, `${keys} ${extended} ${filters}`);
   }
   // The keys of the other features keep their own mapping.
   assert.deepEqual(action("; f s"), { ok: true, action: "focus", filter: "scrollable" });
@@ -745,12 +745,12 @@ test("a module with the hint_frames feature maps ;ff, ;hf and ;yf to the frames 
 test("a module with visual_hints and visual_mode maps ;v and ;V to the caret and visual actions on prose, and a module without both, a rapid pick or another filter is refused", () => {
   const keymap = compiled({ normal: { ";v": { id: "hint.run", args: { action: "caret", filter: "prose" } }, ";V": { id: "hint.run", args: { action: "visual", filter: "prose" } }, gC: { id: "hint.run", args: { action: "caret", filter: "all" } }, gR: { id: "hint.run", args: { action: "visual", filter: "prose", rapid: true } } } });
   const refused = { ok: false, problem: "This hint does not run on this page" };
-  const action = (keys: string, visuals = true) => page_hint_action_of(keymap, keys, true, true, true, true, false, visuals);
+  const action = (keys: string, visuals = true) => page_hint_action_of(keymap, keys, { links: true, filters: true, states: true, texts: true, visuals: visuals });
   assert.deepEqual(action("; v"), { ok: true, action: "caret", filter: "prose" });
   assert.deepEqual(action("; V"), { ok: true, action: "visual", filter: "prose" });
   for (const keys of ["g C", "g R"]) assert.deepEqual(action(keys), refused, keys);
   for (const keys of ["; v", "; V"]) {
-    for (const [extended, filters, states, texts] of [[false, false, false, false], [true, true, true, true]]) assert.deepEqual(page_hint_action_of(keymap, keys, extended, filters, states, texts, false, false), refused, `${keys} ${extended}`);
+    for (const [extended, filters, states, texts] of [[false, false, false, false], [true, true, true, true]] as const) assert.deepEqual(page_hint_action_of(keymap, keys, { links: extended, filters, states, texts }), refused, `${keys} ${extended}`);
   }
 });
 
@@ -772,9 +772,9 @@ test("the typed line maps to the same page action as the key of the same args, f
     const raw = args_of(typed);
     const checked = real_check("hint.run", raw);
     assert.ok(checked, typed);
-    for (const flags of [[false, false, false, false], [true, false, false, false], [true, true, false, false], [true, true, true, false], [true, true, true, true], [true, true, true, true, true, false], [true, true, true, true, false, true], [true, true, true, true, true, true]] as const) {
-      const choice = page_hint_choice_of(checked, ...flags);
-      assert.deepEqual(choice, page_hint_action_of(keymap, typed, ...flags), `${typed} ${flags.join(" ")}`);
+    for (const flags of [{}, { links: true }, { links: true, filters: true }, { links: true, filters: true, states: true }, { links: true, filters: true, states: true, texts: true }, { links: true, filters: true, states: true, texts: true, frames: true }, { links: true, filters: true, states: true, texts: true, visuals: true }, { links: true, filters: true, states: true, texts: true, frames: true, visuals: true }] satisfies HintFeatures[]) {
+      const choice = page_hint_choice_of(checked, flags);
+      assert.deepEqual(choice, page_hint_action_of(keymap, typed, flags), `${typed} ${JSON.stringify(flags)}`);
       if (choice.ok && choice.filter === "frames") mapped.add("frames");
       if (choice.ok && (choice.action === "caret" || choice.action === "visual")) mapped.add(choice.action);
     }
@@ -784,12 +784,12 @@ test("the typed line maps to the same page action as the key of the same args, f
 
 test("a typed hint line with an arg the keys never map is refused, and a plain one maps", () => {
   const refused = { ok: false, problem: "This hint does not run on this page" };
-  const choice = (args: Record<string, unknown>) => page_hint_choice_of(real_check("hint.run", args), true, true, true, true);
+  const choice = (args: Record<string, unknown>) => page_hint_choice_of(real_check("hint.run", args), { links: true, filters: true, states: true, texts: true });
   assert.deepEqual(choice({}), { ok: true, action: "follow" });
   assert.deepEqual(choice({ filter: "links" }), { ok: true, action: "follow", filter: "links" });
   assert.deepEqual(choice({ action: "background", filter: "links", rapid: true }), { ok: true, action: "background", rapid: true });
   for (const args of [{ action: "grab" }, { action: "prompt" }, { action: "delete" }, { action: "caret" }, { filter: "custom", selector: "a" }, { filter: "lists" }, { text: "x" }, { register: "a" }, { rapid: true }, { filter: "media" }, { filter: "frames" }]) assert.deepEqual(choice(args), refused, JSON.stringify(args));
-  assert.deepEqual(page_hint_choice_of(undefined), { ok: true, action: "follow" });
+  assert.deepEqual(page_hint_choice_of(undefined, {}), { ok: true, action: "follow" });
 });
 
 test("`;;` opens the line only when the word hint is allowed, and the word is no command of the locked-page set", () => {
@@ -809,14 +809,14 @@ test("`;;` opens the line only when the word hint is allowed, and the word is no
 test("a module with hint_inspect maps ;of to the inspect action on frames, and one without it, or without hint_frames, refuses it", () => {
   const keymap = compiled({ normal: { gI: { id: "hint.run", args: { action: "inspect", filter: "links" } }, gR: { id: "hint.run", args: { action: "inspect", filter: "frames", rapid: true } } } });
   const refused = { ok: false, problem: "This hint does not run on this page" };
-  assert.deepEqual(page_hint_action_of(keymap, "; o f", true, true, true, true, true, false, false, true), { ok: true, action: "inspect", filter: "frames" });
-  assert.deepEqual(page_hint_action_of(keymap, "; o f", true, true, true, true, true, false, false, false), refused);
-  assert.deepEqual(page_hint_action_of(keymap, "; o f", true, true, true, true, false, false, false, true), refused);
-  assert.deepEqual(page_hint_action_of(keymap, "g I", true, true, true, true, true, false, false, true), refused, "inspect on another filter");
-  assert.deepEqual(page_hint_action_of(keymap, "g R", true, true, true, true, true, false, false, true), refused, "an inspect never repeats");
+  assert.deepEqual(page_hint_action_of(keymap, "; o f", { links: true, filters: true, states: true, texts: true, frames: true, inspects: true }), { ok: true, action: "inspect", filter: "frames" });
+  assert.deepEqual(page_hint_action_of(keymap, "; o f", { links: true, filters: true, states: true, texts: true, frames: true }), refused);
+  assert.deepEqual(page_hint_action_of(keymap, "; o f", { links: true, filters: true, states: true, texts: true, inspects: true }), refused);
+  assert.deepEqual(page_hint_action_of(keymap, "g I", { links: true, filters: true, states: true, texts: true, frames: true, inspects: true }), refused, "inspect on another filter");
+  assert.deepEqual(page_hint_action_of(keymap, "g R", { links: true, filters: true, states: true, texts: true, frames: true, inspects: true }), refused, "an inspect never repeats");
   // The typed `hint --inspect --frames` line takes the same choice.
-  assert.deepEqual(page_hint_choice_of({ action: "inspect", filter: "frames" }, true, true, true, true, true, false, false, true), { ok: true, action: "inspect", filter: "frames" });
-  assert.deepEqual(page_hint_choice_of({ action: "inspect", filter: "frames" }, true, true, true, true, true, false, false, false), refused);
+  assert.deepEqual(page_hint_choice_of({ action: "inspect", filter: "frames" }, { links: true, filters: true, states: true, texts: true, frames: true, inspects: true }), { ok: true, action: "inspect", filter: "frames" });
+  assert.deepEqual(page_hint_choice_of({ action: "inspect", filter: "frames" }, { links: true, filters: true, states: true, texts: true, frames: true }), refused);
 });
 
 test("a hint line opens the panel only as the bare word, so `;u` stays with the page and an older module admits no hint line", () => {
@@ -853,12 +853,12 @@ test("native_leaf_of takes a native key and refuses a forwarded one, a register 
 
 test("a module with hint_context_menu maps ;c and its filter keys, and a module without it refuses them", () => {
   const keymap = compiled();
-  const action = (keys: string) => page_hint_action_of(keymap, keys, true, true, true, true, true, true, true, true, true, true, true, false, true);
+  const action = (keys: string) => page_hint_action_of(keymap, keys, { links: true, filters: true, states: true, texts: true, frames: true, visuals: true, media: true, inspects: true, grabs: true, media_modes: true, grab_moves: true, context_menus: true });
   assert.deepEqual(action("; c l"), { ok: true, action: "context_menu", filter: "links" });
   assert.deepEqual(action("; c b"), { ok: true, action: "context_menu", filter: "buttons" });
   assert.deepEqual(action("; c a"), { ok: true, action: "context_menu", filter: "every" });
   for (const keys of ["; c s", "; c m", "; c f"]) assert.equal(action(keys).ok, false, keys);
-  assert.equal(page_hint_action_of(keymap, "; c l", true, true, true, true, true, true, true, true, true, true, true).ok, false);
-  assert.equal(page_hint_choice_of({ action: "context_menu", filter: "clickable" }, false, false, false, false, false, false, false, false, false, false, false, true).ok, true);
-  assert.equal(page_hint_choice_of({ action: "context_menu", filter: "clickable", rapid: true }, true, false, false, false, false, false, false, false, false, false, false, true).ok, false);
+  assert.equal(page_hint_action_of(keymap, "; c l", { links: true, filters: true, states: true, texts: true, frames: true, visuals: true, media: true, inspects: true, grabs: true, media_modes: true, grab_moves: true }).ok, false);
+  assert.equal(page_hint_choice_of({ action: "context_menu", filter: "clickable" }, { context_menus: true }).ok, true);
+  assert.equal(page_hint_choice_of({ action: "context_menu", filter: "clickable", rapid: true }, { links: true, context_menus: true }).ok, false);
 });

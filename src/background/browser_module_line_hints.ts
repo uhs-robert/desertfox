@@ -2,8 +2,8 @@
 // No key press stands behind a typed line, so the module mints the start token itself, for the selected tab the line opened over. The extension sends that request only from here, and only for a run the command line panel's own page sent. A page has no way to send it.
 
 import type { ModuleArgs, ModuleHello } from "../shared/browser_module_protocol.ts";
-import { has_hello_feature, module_runs_visual_hints, module_toggles_rapid } from "../shared/browser_module_protocol.ts";
-import { page_hint_choice_of } from "../shared/browser_module_scope.ts";
+import { has_hello_feature, module_toggles_rapid } from "../shared/browser_module_protocol.ts";
+import { hint_features_of, page_hint_choice_of } from "../shared/browser_module_scope.ts";
 import type { PageHintChoice } from "../shared/browser_module_scope.ts";
 import type { CheckedArgs } from "../shared/command.ts";
 import type { Outcome } from "../shared/messages/content.ts";
@@ -28,7 +28,7 @@ export function create_line_hints(deps: LineHintDeps) {
     if (command_id !== HINT_COMMAND_ID || !from_panel) return undefined;
     const hello = await deps.read_hello();
     if (!has_hello_feature(hello, "cmdline_hints")) return undefined;
-    const chosen = page_hint_choice_of(args, has_hello_feature(hello, "hint_links"), has_hello_feature(hello, "hint_filters"), has_hello_feature(hello, "hint_states"), has_hello_feature(hello, "hint_texts"), has_hello_feature(hello, "hint_frames"), module_runs_visual_hints(hello), has_hello_feature(hello, "hint_media"), has_hello_feature(hello, "hint_inspect"), has_hello_feature(hello, "hint_grab"), has_hello_feature(hello, "hint_media_mode"), has_hello_feature(hello, "hint_grab_move"), has_hello_feature(hello, "hint_context_menu"));
+    const chosen = page_hint_choice_of(args, hint_features_of(hello));
     if (!chosen.ok) return { ok: false, message: chosen.problem };
     const minted = await deps.call("page_hints.start_line", { tab_id });
     if (!minted.ok && minted.error === NEEDS_MODULE) return undefined;

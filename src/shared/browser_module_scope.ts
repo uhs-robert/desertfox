@@ -3,8 +3,8 @@
 
 import type { CommandDef } from "./command.ts";
 import type { BoundInvocation } from "./invocation.ts";
-import type { AddressTree, MacroMode, NativeLeaf, PageHintAction, PageHintFilter, ScopeNode, ScopeTree, TabRangeKeyKind } from "./browser_module_protocol.ts";
-import { CAPTURE_NATIVES, check_module_args, GRAB_SOURCE_FILTERS, is_key_token, is_module_command_id, MAX_ADDRESS_TREES, MAX_ADDRESS_TREE_SITES, MAX_COUNT, MAX_SEQUENCE_KEYS, MODE_KEY_COMMAND_IDS, validate_scope_tree } from "./browser_module_protocol.ts";
+import type { AddressTree, MacroMode, ModuleHello, NativeLeaf, PageHintAction, PageHintFilter, ScopeNode, ScopeTree, TabRangeKeyKind } from "./browser_module_protocol.ts";
+import { CAPTURE_NATIVES, check_module_args, GRAB_SOURCE_FILTERS, has_hello_feature, is_key_token, is_module_command_id, MAX_ADDRESS_TREES, MAX_ADDRESS_TREE_SITES, MAX_COUNT, MAX_SEQUENCE_KEYS, MODE_KEY_COMMAND_IDS, module_runs_visual_hints, validate_scope_tree } from "./browser_module_protocol.ts";
 import { about_pattern_of, matches_about_pattern } from "./match_pattern.ts";
 import { normal_tree_for, unguarded_columns_for } from "./site/site_columns.ts";
 import { keymap_while_recording, with_stop_for_record } from "./macro_stop_key.ts";
@@ -295,7 +295,7 @@ export function native_leaf_of(keymap: CompiledKeymap | undefined, keys_text: st
 
 // The action of a page hint session (see `page_hints.want`) for the hint key the module matched on one of Firefox's own pages, matched again against the full normal tree.
 // With `hf` (the `filters` flag) it also maps the click filters `;b ;a ;t ;i` and the focus keys `;fs ;fh ;fi ;s`. With `hx` (the `states` flag) it maps hover, double click and download, such as `;hb`, `;2b` and `;dl`. With `ht` (the `texts` flag) it maps the text copies `;yt`, `;yh` and `;yc` and the picture copy `;yi`. With `hint_frames` it maps the frame keys `;ff`, `;hf` and `;yf`. With `visuals` (a module with `visual_hints` and `visual_mode`) it maps `;v` and `;V`. With `hint_media` it maps the media keys `;m` and `;ym`. With `hint_context_menu` (`context_menus`) it maps `;c` and its filter keys. With `hint_grab` (`grabs`) it maps `;gg`, and with `hint_grab_move` (`grab_moves`) also the other `;g` keys and the `;G` keys.
-// Only a lone `hint.run` step maps: a plain click, a tab, a background tab or a window, or a copy of a link's address, and with a module of the `hb` feature (`extended`) also a click on links alone, the same on images and a session that repeats (`rapid`). Any other action, filter or arg value needs DesertFox's page code, so it is refused.
+// Only a lone `hint.run` step maps: a plain click, a tab, a background tab or a window, or a copy of a link's address, and with a module of the `hb` feature (`links`) also a click on links alone, the same on images and a session that repeats (`rapid`). Any other action, filter or arg value needs DesertFox's page code, so it is refused.
 export type PageHintChoice = { ok: true; action: PageHintAction; filter?: PageHintFilter; rapid?: true } | { ok: false; problem: string };
 const PAGE_HINT_REFUSAL = "This hint does not run on this page";
 const ANY_ELEMENT_FILTERS: readonly unknown[] = [undefined, "all", "clickable"];
@@ -307,7 +307,27 @@ const IMAGE_ACTIONS: Readonly<Record<string, PageHintAction>> = { here: "tab", t
 // Only these actions repeat: each pick goes on with no page of its own to change. `tab` is not one, because its pick selects the new tab and that ends the session, so a rapid `tab` is accepted and runs one pick.
 const RAPID_ACTIONS: readonly PageHintAction[] = ["background", "yank"];
 
-export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string, extended = false, filters = false, states = false, texts = false, frames = false, visuals = false, media = false, inspects = false, grabs = false, media_modes = false, grab_moves = false, items = false, context_menus = false): PageHintChoice {
+// The hello features that change which page hint keys a module runs. A flag left out reads as false, the same as a module without the feature. `links` is `hint_links`, the `hb` feature, and `items` is `item_mode`.
+export type HintFeatures = { links?: boolean; filters?: boolean; states?: boolean; texts?: boolean; frames?: boolean; visuals?: boolean; media?: boolean; inspects?: boolean; grabs?: boolean; media_modes?: boolean; grab_moves?: boolean; items?: boolean; context_menus?: boolean };
+
+// Every field is set, in one fixed order, so two results compare by their JSON.
+export const hint_features_of = (hello: Pick<ModuleHello, "level" | "off"> | undefined): Required<HintFeatures> => ({
+  links: has_hello_feature(hello, "hint_links"),
+  filters: has_hello_feature(hello, "hint_filters"),
+  states: has_hello_feature(hello, "hint_states"),
+  texts: has_hello_feature(hello, "hint_texts"),
+  frames: has_hello_feature(hello, "hint_frames"),
+  visuals: module_runs_visual_hints(hello),
+  media: has_hello_feature(hello, "hint_media"),
+  inspects: has_hello_feature(hello, "hint_inspect"),
+  grabs: has_hello_feature(hello, "hint_grab"),
+  media_modes: has_hello_feature(hello, "hint_media_mode"),
+  grab_moves: has_hello_feature(hello, "hint_grab_move"),
+  items: has_hello_feature(hello, "item_mode"),
+  context_menus: has_hello_feature(hello, "hint_context_menu"),
+});
+
+export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_text: string, features: HintFeatures = {}): PageHintChoice {
   const keys = keys_text.split(" ");
   if (keys.length > MAX_SEQUENCE_KEYS || !keys.every((key) => KEY_TOKEN.test(key))) return { ok: false, problem: "the keys are not a key sequence" };
   const current = current_keymap(keymap);
@@ -321,10 +341,10 @@ export function page_hint_action_of(keymap: CompiledKeymap | undefined, keys_tex
     if (result.kind_ === "match" && last && result.count === undefined && result.held_ === undefined && result.keys?.length === keys.length) leaf = result.leaf;
     break;
   }
-  if (items && leaf && is_item_pick(leaf)) return { ok: true, action: "item", filter: "lists" };
+  if (features.items && leaf && is_item_pick(leaf)) return { ok: true, action: "item", filter: "lists" };
   const step = leaf && !has_guard(leaf) && leaf.steps.length === 1 ? leaf.steps[0] : undefined;
   if (!step || step.invocation.id !== "hint.run" || step.capture !== undefined || step.invocation.prompt !== undefined) return { ok: false, problem: PAGE_HINT_REFUSAL };
-  return page_hint_choice_of(step.invocation.args, extended, filters, states, texts, frames, visuals, media, inspects, grabs, media_modes, grab_moves, context_menus);
+  return page_hint_choice_of(step.invocation.args, features);
 }
 
 // `I` on a module with `item_mode` (`items`): the item mode list pick and its landing, with every arg at its default, so a site's own item selector or another landing stays refused. The module starts item mode itself on the picked list.
@@ -339,7 +359,8 @@ function is_item_pick(leaf: TreeLeaf): boolean {
 }
 
 // The same mapping for the args of a typed `hint` line, after the registry checked them (every default filled in). A key binding and a typed line with the same args get the same choice, and any arg the page route does not map refuses.
-export function page_hint_choice_of(args: Record<string, unknown> | undefined, extended = false, filters = false, states = false, texts = false, frames = false, visuals = false, media = false, inspects = false, grabs = false, media_modes = false, grab_moves = false, context_menus = false): PageHintChoice {
+export function page_hint_choice_of(args: Record<string, unknown> | undefined, features: HintFeatures = {}): PageHintChoice {
+  const { links: extended = false, filters = false, states = false, texts = false, frames = false, visuals = false, media = false, inspects = false, grabs = false, media_modes = false, grab_moves = false, context_menus = false } = features;
   const { action: given_action, filter, frames: _frames, rapid, ...rest } = args ?? {};
   const action = given_action ?? "here";
   if (!Object.entries(rest).every(([name, value]) => Object.hasOwn(PLAIN_HINT_ARGS, name) && PLAIN_HINT_ARGS[name]!.includes(value))) return { ok: false, problem: PAGE_HINT_REFUSAL };

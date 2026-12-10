@@ -69,7 +69,7 @@ const surface_table = (surface_keys: typeof ADDON_PANEL_KEYS | null = ADDON_PANE
     const checked = command && check_args(command, args);
     return checked?.ok ? checked.args : undefined;
   };
-  return which_key_table_of_keymap(keymap, scope_tree_of(keymap, locked_page_command_ids(registry.list()), check)!, (id) => registry.get(id), true, true, true, true, { sidebar_keys: [], chrome_hint_keys: [], tab_range_keys: [], ...(surface_keys && { surface_keys }), ...(addon_popup_keys && { addon_popup_keys }) }, true, true, true, true, MAX_WHICH_KEY_PANELS, true, true, true, true, true, { modes: MAX_WHICH_KEY_KEYMAP_MODES, root_rows: MAX_WHICH_KEY_ROOT_ROWS })!;
+  return which_key_table_of_keymap(keymap, scope_tree_of(keymap, locked_page_command_ids(registry.list()), check)!, (id) => registry.get(id), { links: true, filters: true, states: true, texts: true, frames: true, visuals: true, media: true, inspects: true, grabs: true, media_modes: true, grab_moves: true, items: true }, { mode_rows: { sidebar_keys: [], chrome_hint_keys: [], tab_range_keys: [], ...(surface_keys && { surface_keys }), ...(addon_popup_keys && { addon_popup_keys }) }, max_panels: MAX_WHICH_KEY_PANELS, media_which_key: true, limits: { modes: MAX_WHICH_KEY_KEYMAP_MODES, root_rows: MAX_WHICH_KEY_ROOT_ROWS } })!;
 };
 
 test("a panel's which-key holds no stored text and nothing of the tab, and the background answers a panel's ask with no rows", async () => {
@@ -210,7 +210,7 @@ test("a user's own binding of a sidebar command shows in a panel's list, and a k
     const command = registry.get(id);
     const checked = command && check_args(command, args);
     return checked?.ok ? checked.args : undefined;
-  })!, (id) => registry.get(id), true, true, true, true, { sidebar_keys: [], chrome_hint_keys: [], tab_range_keys: [], surface_keys: ADDON_PANEL_KEYS }, true, true, true, true, MAX_WHICH_KEY_PANELS, true, true, true, true, true, { modes: MAX_WHICH_KEY_KEYMAP_MODES, root_rows: MAX_WHICH_KEY_ROOT_ROWS })!;
+  })!, (id) => registry.get(id), { links: true, filters: true, states: true, texts: true, frames: true, visuals: true, media: true, inspects: true, grabs: true, media_modes: true, grab_moves: true, items: true }, { mode_rows: { sidebar_keys: [], chrome_hint_keys: [], tab_range_keys: [], surface_keys: ADDON_PANEL_KEYS }, max_panels: MAX_WHICH_KEY_PANELS, media_which_key: true, limits: { modes: MAX_WHICH_KEY_KEYMAP_MODES, root_rows: MAX_WHICH_KEY_ROOT_ROWS } })!;
   const paths = listed_paths(table, "surface");
   assert.deepEqual(["Z z", "Z q"].map((path) => paths.has(path)), [true, true]);
   assert.equal(paths.has("Q q") || paths.has("Q"), false, "a tab key under its own prefix shows");

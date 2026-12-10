@@ -5,13 +5,13 @@ import { THEME_STORAGE_KEY } from "../shared/theme/apply.ts";
 import type { StoredTheme } from "../shared/theme/apply.ts";
 import { get_config } from "../background/config_main.ts";
 import { browser_module_call, browser_module_push, read_module_hello } from "../background/browser_module_call.ts";
-import { has_hello_feature, module_runs_visual_hints, module_toggles_rapid, PICKED_LINKS_SCOPE } from "../shared/browser_module_protocol.ts";
+import { has_hello_feature, module_toggles_rapid, PICKED_LINKS_SCOPE } from "../shared/browser_module_protocol.ts";
 import { copy_page_links } from "./copy.ts";
 import { refused_as } from "../shared/swallow.ts";
 import { show_toast_on_tab } from "../background/browser_deps.ts";
 import { create_chrome_hints } from "../background/chrome_hints.ts";
 import { stored_keymap } from "../background/keymap_source.ts";
-import { page_hint_action_of } from "../shared/browser_module_scope.ts";
+import { hint_features_of, page_hint_action_of } from "../shared/browser_module_scope.ts";
 
 // The roles the label sheet reads, for the dark and the light scheme.
 const LABEL_ROLES = ["primary", "bg_core", "fg_core"] as const;
@@ -32,7 +32,7 @@ export const chrome_hints = create_chrome_hints({
   new_session: () => 1 + Math.floor(Math.random() * 0x7ffffffe),
   page_action: async (keys) => {
     const hello = await read_module_hello();
-    const chosen = page_hint_action_of(await stored_keymap(browser.storage.local), keys, has_hello_feature(hello, "hint_links"), has_hello_feature(hello, "hint_filters"), has_hello_feature(hello, "hint_states"), has_hello_feature(hello, "hint_texts"), has_hello_feature(hello, "hint_frames"), module_runs_visual_hints(hello), has_hello_feature(hello, "hint_media"), has_hello_feature(hello, "hint_inspect"), has_hello_feature(hello, "hint_grab"), has_hello_feature(hello, "hint_media_mode"), has_hello_feature(hello, "hint_grab_move"), has_hello_feature(hello, "item_mode"), has_hello_feature(hello, "hint_context_menu"));
+    const chosen = page_hint_action_of(await stored_keymap(browser.storage.local), keys, hint_features_of(hello));
     return module_toggles_rapid(hello) ? { ...chosen, rapid_toggle: true } : chosen;
   },
   // The picks stay in the module until this read, and then the page's own copy path runs on them. The tab is the one the session started on, and the module hands the picks only to that tab.

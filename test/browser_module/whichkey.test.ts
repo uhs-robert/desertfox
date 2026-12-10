@@ -26,7 +26,7 @@ const real_check = (id: string, args: Record<string, unknown> | undefined) => {
   return checked?.ok ? checked.args : undefined;
 };
 const TREE = scope_tree_of(KEYMAP, locked_page_command_ids(registry.list()), real_check);
-const TABLE = which_key_table_of_keymap(KEYMAP, TREE, (id) => registry.get(id), false, false, false, false, { sidebar_keys: sidebar_rows_of(KEYMAP, real_check), chrome_hint_keys: chrome_hint_keys_of_keymap(KEYMAP), tab_range_keys: tab_range_rows_of(KEYMAP, real_check), devtools_keys: DEVTOOLS_TOOL_SECOND_KEYS })!;
+const TABLE = which_key_table_of_keymap(KEYMAP, TREE, (id) => registry.get(id), {}, { mode_rows: { sidebar_keys: sidebar_rows_of(KEYMAP, real_check), chrome_hint_keys: chrome_hint_keys_of_keymap(KEYMAP), tab_range_keys: tab_range_rows_of(KEYMAP, real_check), devtools_keys: DEVTOOLS_TOOL_SECOND_KEYS } })!;
 const COLORS = { bg_core: "#101010", fg_core: "#cdd6f4", primary: "#89b4fa", secondary: "#b4befe" };
 const state = (patch: Record<string, unknown> = {}) => ({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: [], tabs: {}, tree: TREE, which_key: TABLE, bar_theme: { dark: COLORS, light: { ...COLORS, bg_core: "#eff1f5" } }, ...patch });
 
