@@ -515,12 +515,31 @@ function define(core) {
     // `finished`: the leaf ran and no hold keeps the group open. An end before that cancels the sequence.
     let finished = false;
     let cancelled = false;
+    // The user's own mouse press moves the focus on purpose, so a return that was due before it must not undo it. `user_presses` counts them, and a send keeps the count it saw. `pending_returns` keeps the listener on only while a return waits.
+    let user_presses = 0;
+    let pending_returns = 0;
+    const on_user_press = (event) => void (event.isTrusted && user_presses++);
+    const watch_presses = () => pending_returns++ === 0 && win.addEventListener("mousedown", on_user_press, true);
+    const unwatch_presses = () => {
+      pending_returns = 0;
+      win.removeEventListener("mousedown", on_user_press, true);
+    };
+    const settle_return = () => --pending_returns <= 0 && unwatch_presses();
     const may_return_focus = () => return_focus_to !== undefined && latest_once_walks.get(win) === handle && !cancelled;
-    const return_focus_soon = () => win.setTimeout(() => may_return_focus() && return_focus(win, return_focus_to, browser, walk.inner), 0);
+    const return_focus_soon = (presses) =>
+      win.setTimeout(() => {
+        if (may_return_focus() && presses === user_presses) return_focus(win, return_focus_to, browser, walk.inner);
+        settle_return();
+      }, 0);
     // Each send decides for itself, so in a Space hold the late answer to a `focus_keys` leaf moves no focus after a later leaf.
-    const reply_for = (refocus) => (reply) => {
-      on_reply?.(reply);
-      if (refocus && may_return_focus()) return_focus_soon();
+    const reply_for = (refocus) => {
+      const presses = user_presses;
+      return (reply) => {
+        on_reply?.(reply);
+        if (!refocus) return;
+        if (may_return_focus()) return_focus_soon(presses);
+        else settle_return();
+      };
     };
     const still_on_its_page = () => walks.get(win) === walk && win.gBrowser.selectedBrowser === browser && browser.innerWindowID === walk.inner;
     function feed(event) {
@@ -549,7 +568,12 @@ function define(core) {
       const keys = path.join(" ");
       const forward = result.leaf.scope === "forward";
       const refocus = forward && !walk.line_keys.has(keys) && !core.focus_keys(win).includes(keys);
-      if (!run_leaf(result, path, walk, context, token, reply_for(refocus))) return { kind: "ended" };
+      const returns = return_focus_to !== undefined && (refocus || !forward);
+      if (returns) watch_presses();
+      if (!run_leaf(result, path, walk, context, token, reply_for(refocus))) {
+        if (returns) settle_return();
+        return { kind: "ended" };
+      }
       if (forward && walk.line_keys.has(keys) && holds.get(win)?.browser === browser) {
         line_hold = holds.get(win);
         line_hold.on_taken = on_line_taken;
@@ -557,15 +581,18 @@ function define(core) {
         return { kind: "line", keys };
       }
       finished = !walk.held;
-      if (!forward && return_focus_to !== undefined) return_focus_soon();
+      if (!forward && return_focus_to !== undefined) return_focus_soon(user_presses);
       return { kind: "ran", keys, held: walk.held, forward };
     }
     // The line's hold outlives the walk: the line takes its text when it opens.
     const end = () => {
-      if (!finished) cancelled = true;
+      if (!finished) {
+        cancelled = true;
+        unwatch_presses();
+      }
       if (walks.get(win) === walk) walks.delete(win);
     };
-    const handle = { feed, end };
+    const handle = { feed, end, stop_watching: unwatch_presses };
     if (group !== undefined) {
       binding_tokens.push(group);
       if (advance(walk, group).result.kind_ !== "pending") {
@@ -573,6 +600,8 @@ function define(core) {
         return undefined;
       }
     }
+    // A newer walk takes over the window's focus return, so the older one stops listening.
+    latest_once_walks.get(win)?.stop_watching();
     latest_once_walks.set(win, handle);
     return handle;
   }
