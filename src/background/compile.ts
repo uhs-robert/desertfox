@@ -11,7 +11,7 @@ import { spelling_of } from "./edit_layers.ts";
 import type { KeymapEdits } from "./edit_layers.ts";
 import { capture_branch, LIVE_KEY } from "../shared/prefix_tree.ts";
 import type { CompiledKeymap, LeafStep, SiteBind, SiteRule, SiteRuleSource, TreeBranch, TreeLeaf, TreeNode } from "../shared/prefix_tree.ts";
-import type { Prompt } from "../shared/invocation.ts";
+import type { BoundInvocation, Prompt } from "../shared/invocation.ts";
 import { captured_key_param, find_param, is_context_source, without_param } from "../shared/registry/params.ts";
 import { check_args } from "../shared/registry/check_args.ts";
 import type { EnumSources } from "../shared/registry/check_args.ts";
@@ -134,7 +134,10 @@ export function compile_config(input: CompileInput): CompileOutput {
   const row_sources: SiteRuleSource[] = [...user_rows.map((): SiteRuleSource => ({ origin: "user" })), ...default_rows.map(({ name }): SiteRuleSource => ({ origin: "default", name }))];
   const { compiled, warnings } = compile_keymap(keymap, settings, (command_id) => {
     const command = input.get_command(command_id);
-    return command && { runs_in: command.runs_in, ...(command.bundle && { bundle: command.bundle }), label: command.label, count: command.count ?? "ignore", params: command.params ?? [], accepts_args: (args, prompt) => {
+    return command && { runs_in: command.runs_in, ...(command.bundle && { bundle: command.bundle }), label: command.label, count: command.count ?? "ignore", params: command.params ?? [], step_problem: (invocation, mode) => {
+      const verdict = step_verdict(mode, command, invocation, input);
+      return "problem" in verdict ? verdict.problem : undefined;
+    }, accepts_args: (args, prompt) => {
       // A captured key is filled when the key runs, so the rest of the args are checked without it.
       const captured = captured_key_param(command, args);
       const result = check_args(captured ? without_param(command, captured.name) : command, args, input.enum_sources);
@@ -271,6 +274,37 @@ function live_repeat_child(captured: TreeLeaf, input: CompileInput): Record<stri
 // Only the router reads the offset a jump leaves, so a first press of a content command that moves the view goes to the router.
 const moves_view = (command: Pick<CommandDef, "jumps">, args: Record<string, unknown>): boolean => (typeof command.jumps === "function" ? command.jumps(args) : command.jumps === true);
 
+// What keep_node does with one step: refuse it with a problem, or accept it in one of four ways. The keymap compile asks the same question through `step_problem` before it drops a default key for a user key, so a refused key never unbinds one.
+type StepVerdict = { problem: string } | { kind: "prompt" } | { kind: "capture"; param: string } | { kind: "count"; args: Record<string, unknown> } | { kind: "plain"; args: Record<string, unknown> };
+
+function step_verdict(mode: string, command: Pick<CommandDef, "id" | "params" | "modes" | "count">, invocation: BoundInvocation, input: CompileInput): StepVerdict {
+  const mode_error = mode_problem(mode, command);
+  if (mode_error) return { problem: mode_error };
+  const prompt_error = prompt_problem(invocation.prompt, command);
+  if (prompt_error) return { problem: prompt_error };
+  if (invocation.prompt) {
+    // The fixed args must be good. Only the prompted param may be left out.
+    const fixed = check_args(command, invocation.args, input.enum_sources);
+    if (!fixed.ok && fixed.missing_param === undefined) return { problem: fixed.error };
+    return { kind: "prompt" };
+  }
+  const captured = captured_key_param(command, invocation.args);
+  if (captured) {
+    if (mode === "browser") return { problem: "a Firefox shortcut cannot wait for a key press" };
+    const rest = check_args(without_param(command, captured.name), invocation.args, input.enum_sources);
+    if (!rest.ok) return { problem: rest.error };
+    return { kind: "capture", param: captured.name };
+  }
+  const result = check_args(command, invocation.args, input.enum_sources);
+  if (result.ok) return { kind: "plain", args: result.args };
+  if (COUNT_MODES.includes(mode) && result.missing_param !== undefined && typeof command.count === "object" && result.missing_param === command.count.param) {
+    // The typed count fills this param when the key runs (`50%`), and a key with no count is refused then. A stand-in count lets every other arg get its check. A Firefox shortcut takes no count, so it gets no such pass.
+    const stand_in = check_args(command, { ...invocation.args, [result.missing_param]: 1 }, input.enum_sources);
+    return stand_in.ok ? { kind: "count", args: stand_in.args } : { problem: stand_in.error };
+  }
+  return { problem: result.error };
+}
+
 function keep_node(node: TreeNode, path: string[], mode: string, input: CompileInput, warnings: string[]): boolean {
   if (node.kind === "branch") {
     check_branch(node, path, mode, input, warnings);
@@ -285,60 +319,25 @@ function keep_node(node: TreeNode, path: string[], mode: string, input: CompileI
     const command = input.get_command(step.invocation.id);
     if (!command) continue;
     if (find_param(command, "register")?.type === "string") step.register = true;
-    const mode_error = mode_problem(mode, command);
-    if (mode_error) {
-      warnings.push(`${mode}: skipped "${path.join("")}": ${mode_error}`);
+    const verdict = step_verdict(mode, command, step.invocation, input);
+    if ("problem" in verdict) {
+      warnings.push(`${mode}: skipped "${path.join("")}": ${verdict.problem}`);
       return false;
     }
-    const prompt_error = prompt_problem(step.invocation.prompt, command);
-    if (prompt_error) {
-      warnings.push(`${mode}: skipped "${path.join("")}": ${prompt_error}`);
-      return false;
-    }
-    if (step.invocation.prompt) {
-      // The fixed args must be good. Only the prompted param may be left out.
-      const fixed = check_args(command, step.invocation.args, input.enum_sources);
-      if (!fixed.ok && fixed.missing_param === undefined) {
-        warnings.push(`${mode}: skipped "${path.join("")}": ${fixed.error}`);
-        return false;
-      }
+    if (verdict.kind === "prompt") {
       // Only the router can open the command line with the typed text, so the step goes to the background.
       step.runs_in = "background";
-      continue;
-    }
-    const captured = captured_key_param(command, step.invocation.args);
-    if (captured) {
-      if (mode === "browser") {
-        warnings.push(`browser: skipped "${path.join("")}": a Firefox shortcut cannot wait for a key press`);
-        return false;
-      }
-      const rest = check_args(without_param(command, captured.name), step.invocation.args, input.enum_sources);
-      if (!rest.ok) {
-        warnings.push(`${mode}: skipped "${path.join("")}": ${rest.error}`);
-        return false;
-      }
+    } else if (verdict.kind === "capture") {
       // The key press fills the param once the key flow has it. Only the router can check and fill defaults then, so the step goes to the background.
-      step.capture = captured.name;
+      step.capture = verdict.param;
       step.runs_in = "background";
-      continue;
-    }
-    const result = check_args(command, step.invocation.args, input.enum_sources);
-    if (result.ok) {
-      // Defaults filled in, so a content-side leaf runs without the registry.
-      step.invocation = { ...step.invocation, args: result.args };
-      if (moves_view(command, result.args)) step.jump = true;
-    } else if (COUNT_MODES.includes(mode) && result.missing_param !== undefined && typeof command.count === "object" && result.missing_param === command.count.param) {
-      // The typed count fills this param when the key runs (`50%`), and a key with no count is refused then. A stand-in count lets every other arg get its check. A Firefox shortcut takes no count, so it gets no such pass.
-      const stand_in = check_args(command, { ...step.invocation.args, [result.missing_param]: 1 }, input.enum_sources);
-      if (!stand_in.ok) {
-        warnings.push(`${mode}: skipped "${path.join("")}": ${stand_in.error}`);
-        return false;
-      }
+    } else if (verdict.kind === "count") {
       step.runs_in = "background";
-      if (moves_view(command, stand_in.args)) step.jump = true;
+      if (moves_view(command, verdict.args)) step.jump = true;
     } else {
-      warnings.push(`${mode}: skipped "${path.join("")}": ${result.error}`);
-      return false;
+      // Defaults filled in, so a content-side leaf runs without the registry.
+      step.invocation = { ...step.invocation, args: verdict.args };
+      if (moves_view(command, verdict.args)) step.jump = true;
     }
   }
   if (mode === "browser" && node.steps.every((step) => runs_in_every_mode(input.get_command(step.invocation.id)))) node.any_mode = true;

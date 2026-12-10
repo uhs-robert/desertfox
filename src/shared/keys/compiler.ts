@@ -17,10 +17,12 @@ import { parse_sequence } from "./notation.ts";
 import { is_chord } from "./token.ts";
 
 // `accepts_args` is the registry validator, passed in because the content bundle includes the keys index: importing the validator here grew content.js over its size guard. Without it a modifier variant is never judged and always inserted.
-export type CommandInfo = { runs_in: RunsIn; bundle?: BundleName; label: string; count: CountBehavior; params?: readonly ParamDef[]; accepts_args?: (args: Record<string, unknown>, prompt?: Prompt) => boolean };
+export type CommandInfo = { runs_in: RunsIn; bundle?: BundleName; label: string; count: CountBehavior; params?: readonly ParamDef[]; accepts_args?: (args: Record<string, unknown>, prompt?: Prompt) => boolean; step_problem?: (invocation: BoundInvocation, mode: KeymapMode) => string | undefined };
 
 // Search engine name to the label the user gave it. A key that searches with an engine reads as that label.
 export type LabelSources = { engine_labels: Record<string, string> };
+
+// `step_problem` is the background's whole refusal check for one step (wrong mode, bad prompt, captured key, args), the one that prunes the tree after this compile. It is passed in for the same size reason, and it lets a key that the prune would refuse leave the defaults alone.
 
 // Returns undefined for an id the registry does not know.
 export type ResolveCommand = (command_id: string) => CommandInfo | undefined;
@@ -154,8 +156,8 @@ type Drop = { default_sequence: string; extenders: string[] };
 // Only an extender that can compile counts, so a user key the registry refuses never leaves both keys unbound.
 // A dropped key joins `removed`, so a modifier variant cannot refill its slot.
 // The reverse, a user leaf shorter than a default group, needs no rule: the leaf is inserted first and the default longer key is skipped.
-function drop_default_leaves_under_user_keys(entries: Map<string, Entry>, removed: Set<string>, resolve: ResolveCommand, drops: Drop[]) {
-  const user_entries = [...entries.values()].filter((entry) => entry.layer === "user" && can_compile(entry, resolve));
+function drop_default_leaves_under_user_keys(entries: Map<string, Entry>, removed: Set<string>, mode: KeymapMode, resolve: ResolveCommand, drops: Drop[]) {
+  const user_entries = [...entries.values()].filter((entry) => entry.layer === "user" && can_compile(entry, mode, resolve));
   for (const [normalized, entry] of entries) {
     if (entry.layer !== "defaults") continue;
     const extenders = user_entries.filter(({ tokens }) => tokens.length > entry.tokens.length && entry.tokens.every((token, index) => tokens[index] === token));
@@ -166,10 +168,11 @@ function drop_default_leaves_under_user_keys(entries: Map<string, Entry>, remove
   }
 }
 
-function can_compile({ binding }: Entry, resolve: ResolveCommand): boolean {
+function can_compile({ binding, tokens }: Entry, mode: KeymapMode, resolve: ResolveCommand): boolean {
+  if (mode === "devtools" && devtools_key_problem(tokens) !== undefined) return false;
   return (Array.isArray(binding) ? binding : [binding]).every((invocation) => {
     const info = resolve(invocation.id);
-    return info !== undefined && info.accepts_args?.(invocation.args ?? {}, invocation.prompt) !== false;
+    return info !== undefined && info.accepts_args?.(invocation.args ?? {}, invocation.prompt) !== false && info.step_problem?.(invocation, mode) === undefined;
   });
 }
 
@@ -215,14 +218,14 @@ function entries_for_mode(
     }
   }
   const drops: Drop[] = [];
-  drop_default_leaves_under_user_keys(by_normalized_sequence, removed, resolve, drops);
+  drop_default_leaves_under_user_keys(by_normalized_sequence, removed, mode, resolve, drops);
   // Item mode takes the variants with the rest of the hint group from normal mode (`mode_parents`). Media mode takes none, because its list names no variant.
   if (mode === "normal") {
     for (const variant of modifier_variants(keymap.modifiers ?? {}, default_layer.modifiers ?? {}, by_normalized_sequence, removed, resolve, warnings)) {
       by_normalized_sequence.set(variant.tokens.join(""), variant);
     }
     // A generated variant is a default key too: a user key may extend it.
-    drop_default_leaves_under_user_keys(by_normalized_sequence, removed, resolve, drops);
+    drop_default_leaves_under_user_keys(by_normalized_sequence, removed, mode, resolve, drops);
   }
   if (drops.length > 0) {
     warnings.push(`${mode}: dropped default keys that your keys extend: ${drops.map(({ default_sequence, extenders }) => `"${default_sequence}" by ${extenders.join(", ")}`).join("; ")}`);

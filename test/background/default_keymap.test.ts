@@ -12,6 +12,7 @@ import { panel_after_prefix } from "../../src/background/list_keys.ts";
 import { sidebar_rows_of } from "../../src/background/browser_module.ts";
 import { check_args } from "../../src/shared/registry/index.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
+import { make_fake } from "./fakes.ts";
 
 const bindings_of = (keymap: KeymapConfig) => Object.entries(keymap).filter(([name]) => name !== "group_names" && name !== "site_keys" && name !== "modifiers" && name !== "mode_parents");
 
@@ -604,3 +605,31 @@ test("which-key reads Move left, Move right and Dock DevTools at the bottom for 
   assert.equal(rows.find((row) => row.keys === "J")?.command, "Dock DevTools at the bottom");
   assert.equal(rows.find((row) => row.keys === "K"), undefined);
 });
+
+// A user key that the compile refuses must leave the shorter default key it extends in place. Each case binds default `j` and user `jx`, and `jx` is refused for a different reason.
+const refused_user_key_cases = [
+  { name: "a wrong mode", mode: "ignore", user: { id: "only.normal" }, default_id: "any.mode" },
+  { name: "a devtools key", mode: "devtools", user: { id: "any.mode" }, user_key: "j<Enter>", default_id: "any.mode", mode_list: ["normal", "devtools"] as ("normal" | "devtools")[] },
+  { name: "a prompt naming no param", mode: "normal", user: { id: "any.mode", prompt: { param: "nope" } }, default_id: "any.mode" },
+  { name: "captured-key args that fail", mode: "normal", user: { id: "find.key", args: { other: "bad" } }, default_id: "any.mode" },
+  { name: "a captured key in a browser shortcut", mode: "browser", user: { id: "find.key", args: { other: "a" } }, default_id: "any.mode" },
+];
+
+for (const { name, mode, user, user_key = "jx", default_id, mode_list } of refused_user_key_cases) {
+  test(`a user key refused for ${name} keeps the default key it extends`, () => {
+    const { registry: fake } = make_fake({
+      "any.mode": { label: "Any", intent: "x", runs_in: "background", modes: mode_list ?? (["normal", "ignore"] as ("normal" | "ignore")[]), run: () => {} },
+      "only.normal": { label: "Only", intent: "x", runs_in: "background", run: () => {} },
+      "find.key": { label: "Find", intent: "x", runs_in: "background", params: [{ name: "char", type: "key" as const }, { name: "other", type: "enum" as const, values: ["a"] }], run: () => {} },
+    });
+    const { compiled, warnings } = compile_config({
+      config: { ...empty_config(), keymap: { [mode]: { [user_key]: user } } } as never,
+      default_keymap: { [mode]: { j: { id: default_id } } } as never,
+      get_command: (id) => fake.get(id),
+      enum_sources: { search_engines: [], containers: [] },
+    });
+    assert.equal(compiled.modes[mode as "normal"]!.children.j?.kind, "leaf");
+    assert.ok(warnings.some((warning) => warning.includes("skipped")));
+    assert.ok(!warnings.some((warning) => warning.includes("dropped default keys")));
+  });
+}
