@@ -803,7 +803,6 @@
       let pending_returns = 0;
       const on_user_press = (event) => void (event.isTrusted && user_presses++);
       const watch_presses = () => {
-        if (latest_once_walks.get(win) !== handle) return;
         if (pending_returns++ === 0) win.addEventListener("mousedown", on_user_press, true);
       };
       const unwatch_presses = () => {
