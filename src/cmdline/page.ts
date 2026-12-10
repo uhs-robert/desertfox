@@ -379,6 +379,14 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
       hold_timer = undefined;
     }
   };
+  // Runs a key or an edit that does not wait in `held`, and drops the keys held for list mode when it ends or hides the list.
+  const ahead_of_held = <T>(act: () => T): T => {
+    const in_list_before = session.in_list_mode();
+    const stage_before = session.list_stage();
+    const result = act();
+    if (!replaying && session.list_stage() < stage_before) drop_keys_held_for_list(in_list_before);
+    return result;
+  };
   // Keys still waiting for `focused`, and keys held for rows, came after the key that ended the line, so they are late too.
   const take_late_keys = () => {
     if (!replaying) drop_keys_held_for_list(session.in_list_mode());
@@ -520,11 +528,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
       held.push({ token });
       return true;
     }
-    const in_list_before = session.in_list_mode();
-    const stage_before = session.list_stage();
-    const taken = press_now(token, waits);
-    if (session.list_stage() < stage_before) drop_keys_held_for_list(in_list_before);
-    return taken;
+    return ahead_of_held(() => press_now(token, waits));
   };
   // Behind a held key, a key the line types and a key bound to a row command wait too, so the text and the rows they act on stay in order.
   // Any other key acts at once: a bound key such as Ctrl+U runs, and the browser keeps its own keys (paste, select all, Shift with an arrow), which a replay cannot do.
@@ -608,8 +612,9 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     session.pick(Number(index));
     render();
   });
+  // A paste or a drop edits the text after `press` returned, or with no key at all, so it can end list mode ahead of the held keys too.
   input.addEventListener("input", () => {
-    session.edit(input.value, input.selectionStart ?? input.value.length);
+    ahead_of_held(() => session.edit(input.value, input.selectionStart ?? input.value.length));
     render();
   });
 

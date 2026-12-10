@@ -249,7 +249,7 @@ async function load_page(t: TestContext, tag: string, { list_chunk = "loads", ke
     has_focus = focused;
     if (!focused) other_window_listeners.blur?.();
   };
-  return { body_classes, body_data, set_focus, input, list, panel, note, prompt, status, to_parent, to_background, sent, item_asks, model_ports, head, storage_listeners, post_start, press_enter, press, script_tags, list_tags, land_list, fail_list, keys_log, keys_is_open: () => keys_shown !== undefined };
+  return { body_classes, body_data, set_focus, input, input_listeners, list, panel, note, prompt, status, to_parent, to_background, sent, item_asks, model_ports, head, storage_listeners, post_start, press_enter, press, script_tags, list_tags, land_list, fail_list, keys_log, keys_is_open: () => keys_shown !== undefined };
 }
 
 // Port messages arrive on a later turn, and later still on a busy machine.
@@ -1634,14 +1634,46 @@ test("keys held behind a Tab that waits for the newest rows never replay after E
 });
 
 test("a host close while keys wait for the list chunk sends none of them to the page", async (t) => {
-  const { press, host, land_list } = await keys_line(t, "list_chunk_host_close", { list_chunk: "waits" });
+  const { press, host, land_list, input, sent } = await keys_line(t, "list_chunk_host_close", { list_chunk: "waits" });
   press("x");
   press("j");
+  const before = input.value;
   host.port.postMessage({ desertfox_cmdline: { kind: "drain" } });
   await until(() => late_keys_of(host.received) !== undefined);
   land_list();
   await settle();
   assert.deepEqual(late_keys_of(host.received), []);
+  assert.equal(input.value, before);
+  assert.equal(sent.some((message) => message.type === "run"), false);
+});
+
+test("a paste that leaves list mode while keys wait for the list chunk drops them", async (t) => {
+  const { press, input, input_listeners, land_list, sent } = await keys_line(t, "list_chunk_paste", { list_chunk: "waits", run_answer: async () => ({ ok: true }) });
+  press("x");
+  press("j");
+  // Ctrl+V is no list key, so the browser pastes, and the line sees only the input event.
+  assert.equal(press("v", { ctrlKey: true }), false);
+  input.value += "zz";
+  input.selectionStart = input.selectionEnd = input.value.length;
+  input_listeners.input!({});
+  const pasted = input.value;
+  land_list();
+  await settle();
+  assert.equal(input.value, pasted);
+  assert.equal(sent.some((message) => message.type === "run"), false);
+});
+
+test("a submit replayed from the queue sends the keys after it to the page as late keys", async (t) => {
+  const submit_key = { kind: "leaf", steps: [{ invocation: { id: "cmdline.submit" }, runs_in: "content", count_rule: "ignore" }] };
+  const { press, host, land_list } = await keys_line(t, "list_chunk_replayed_submit", { list_chunk: "waits", extra_keys: { "<Enter>": submit_key } });
+  press(" ");
+  press("Enter");
+  press("a");
+  land_list();
+  await until(() => host.submits().length === 1);
+  host.port.postMessage({ desertfox_cmdline: { kind: "drain" } });
+  await until(() => late_keys_of(host.received) !== undefined);
+  assert.deepEqual(late_keys_of(host.received), ["a"]);
 });
 
 test("keys typed in order after a held list key keep their text when a replayed key leaves list mode", async (t) => {
