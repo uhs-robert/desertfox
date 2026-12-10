@@ -104,5 +104,6 @@ define("quickmark.delete", {
   bridge: false,
   runs_in: "background",
   repeatable: false,
+  modes: ["normal", "list_quickmark"],
   run: (ctx, args) => handlers.delete(ctx, args),
 });

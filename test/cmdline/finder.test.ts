@@ -1,3 +1,4 @@
+import type { Peek } from "../../src/shared/completion/live.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { anything_ranked } from "../../src/shared/completion/anything.ts";
@@ -75,7 +76,7 @@ function make(items: AnythingItems = ITEMS) {
     parse: (text) => parse_command_line(lookup, text, { search_engines: [], containers: [] }),
     complete: create_completer(lookup, COMMANDS, {}, { search_engines: [], containers: [] }, "normal", live, [], ranked_items({ anything: items }), [], undefined, undefined, LOADED_FINDER),
     has_param: (command_id, name) => lookup.find(command_id)?.params?.some((param) => param.name === name) === true,
-    tabs: () => TABS,
+    peek: ((kind) => (kind === "tabs" ? TABS : undefined)) as Peek,
     precheck: () => undefined,
   });
   session.open("anything ");
@@ -191,7 +192,7 @@ test("row keys act on the highlighted tab row", async () => {
   assert.equal(session.get_rows()[0]?.tab?.id, 2);
   assert.deepEqual([session.get_rows()[0]?.kind, session.get_rows()[0]?.row_ref], ["tab", "2"]);
   const effect = session.run("tab.act", { action: "close", force: false });
-  assert.deepEqual(effect, { kind: "run_verb", invocation: { id: "tab.act", args: { action: "close", force: false, tabs: "2" } } });
+  assert.deepEqual(effect, { kind: "run_verb", invocations: [{ id: "tab.act", args: { action: "close", force: false, tabs: "2" } }] });
 });
 
 test("an engine keyword with a space and more text puts that engine's row before the default row", () => {

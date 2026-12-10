@@ -124,7 +124,7 @@ test("visual item mode: v enters it from item mode and v or Escape leaves it", (
   assert.deepEqual(DEFAULT_KEYMAP.item_visual?.v, { id: "mode.set", args: { mode: "item" }, label: "End the selection" });
   assert.deepEqual(DEFAULT_KEYMAP.item_visual?.V, DEFAULT_KEYMAP.item_visual?.v, "V ends the selection as v does");
   assert.deepEqual(DEFAULT_KEYMAP.item_visual?.["<Escape>"], { id: "mode.escape" });
-  assert.deepEqual(DEFAULT_KEYMAP.mode_parents, { item: { parent: "normal" }, media: { parent: "normal", only: ["f", ":", "A", ";M", ";m", ";ym"] }, item_visual: { parent: "item", leave: true }, tab_visual: { parent: "normal", leave: true }, list_tab: { parent: "list" } });
+  assert.deepEqual(DEFAULT_KEYMAP.mode_parents, { item: { parent: "normal" }, media: { parent: "normal", only: ["f", ":", "A", ";M", ";m", ";ym"] }, item_visual: { parent: "item", leave: true }, tab_visual: { parent: "normal", leave: true }, list_tab: { parent: "list" }, list_mark: { parent: "list" }, list_quickmark: { parent: "list" } });
 });
 
 test("visual item mode takes the other item keys, each after a step back to item mode", () => {
@@ -176,7 +176,7 @@ test("zz, zt and zb align the focused field", () => {
 test("the keys of the new modes compile and resolve to their commands", () => {
   const { warnings, compiled } = compile(DEFAULT_KEYMAP);
   assert.deepEqual(warnings, []);
-  const leaf_id = (mode: "normal" | "hint" | "cmdline" | "list" | "list_tab" | "caret" | "visual" | "visual_line", ...tokens: string[]) => {
+  const leaf_id = (mode: "normal" | "hint" | "cmdline" | "list" | "list_tab" | "list_mark" | "list_quickmark" | "caret" | "visual" | "visual_line", ...tokens: string[]) => {
     let node: { kind: string; children?: Record<string, unknown>; steps?: { invocation: { id: string; args?: Record<string, unknown> } }[] } | undefined = compiled.modes[mode];
     for (const token of tokens) node = node?.children?.[token] as typeof node;
     return node?.steps?.map((step) => `${step.invocation.id} ${JSON.stringify(step.invocation.args ?? {})}`).join(",");
@@ -227,6 +227,8 @@ test("the keys of the new modes compile and resolve to their commands", () => {
   assert.equal(leaf_id("cmdline", "<S-Tab>"), 'cmdline.prev_completion {"into_list":true}');
   for (const key of ["<C-Space>", "<A-u>", "<A-x>", "<A-m>", "<A-p>", "<A-c>"]) assert.equal(DEFAULT_KEYMAP.cmdline?.[key], undefined, key);
   assert.equal(leaf_id("list_tab", "x"), 'tab.act {"action":"close"}');
+  assert.equal(leaf_id("list_mark", "x"), "mark.delete {}");
+  assert.equal(leaf_id("list_quickmark", "x"), "quickmark.delete {}");
   assert.equal(leaf_id("list_tab", "m"), 'tab.act {"action":"mute"}');
   assert.equal(leaf_id("list_tab", "p"), 'tab.act {"action":"pin"}');
   assert.equal(leaf_id("list_tab", "u"), 'tab.act {"action":"unload"}', "u only unloads");

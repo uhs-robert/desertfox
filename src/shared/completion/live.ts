@@ -5,6 +5,8 @@ import type { BookmarkRows, CompleteItemsAnswer, EngineItem, HeadingItem, Folder
 
 export type LiveKind = "tabs" | "bookmarks" | "engines" | "windows" | "headings" | "sessions" | "registers" | "folders" | "marks" | "quickmarks" | "saved_quickmarks" | "quality_levels" | "chapters" | "groups" | "workspaces" | "here_workspaces" | "send_workspaces" | "addon_panels";
 export type LiveItems = { tabs: TabItem[]; bookmarks: BookmarkRows; engines: EngineItem[]; windows: WindowItem[]; headings: HeadingItem[]; chapters: SessionItem[]; sessions: SessionItem[]; registers: RegisterItem[]; folders: FolderItem[]; marks: RegisterItem[]; quality_levels: RegisterItem[]; quickmarks: RegisterItem[]; saved_quickmarks: RegisterItem[]; groups: SessionItem[]; workspaces: SessionItem[]; here_workspaces: SessionItem[]; send_workspaces: SessionItem[]; addon_panels: SessionItem[] };
+// What a kind holds now, with no fetch, or undefined when it has nothing yet. List mode reads the sources of rows already on the list through it.
+export type Peek = <Kind extends LiveKind>(kind: Kind) => LiveItems[Kind] | undefined;
 export type LiveRead<Kind extends LiveKind> = { loading: true } | { loading: false; items: LiveItems[Kind] };
 
 type FetchedKind = Exclude<LiveKind, "tabs" | "groups">;
@@ -60,6 +62,12 @@ export function create_live_source(deps: LiveDeps) {
       if (items) return { loading: false, items };
       if (!pending.has(kind as FetchedKind)) start(kind as FetchedKind);
       return { loading: true };
+    },
+    // What a fetched kind holds now, with no fetch: list mode reads the sources of rows already on the list.
+    peek: <Kind extends FetchedKind>(kind: Kind): LiveItems[Kind] | undefined => cache[kind] as LiveItems[Kind] | undefined,
+    // Reads these kinds again after a verb changed them. The rows stay as they are until the new ones land, and a kind never read is left alone.
+    refresh: (kinds: readonly LiveKind[]) => {
+      for (const kind of kinds) if (kind in cache && kind !== "tabs" && kind !== "groups") start(kind as FetchedKind);
     },
     // The finder lists every window. `tabs` is not fetched, so this is not a kind.
     read_all_tabs: (): TabItem[] | undefined => deps.all_tabs(),

@@ -4,7 +4,8 @@
 import { FINDER_PARAM } from "../shared/anything_ref.ts";
 import type { LIST_KIND_MODES } from "../shared/command.ts";
 import type { Invocation } from "../shared/invocation.ts";
-import type { ContainerStore, TabItem } from "../shared/messages/content.ts";
+import type { Peek } from "../shared/completion/live.ts";
+import type { ContainerStore } from "../shared/messages/content.ts";
 import type { ParseResult } from "../shared/registry/index.ts";
 import { rank } from "../shared/score.ts";
 import { kind_of_mark, make_mark_key, mark_key, ref_of_mark } from "../shared/completion/sources.ts";
@@ -23,10 +24,10 @@ export type Effect =
   | { kind: "find_commit" }
   // Open the help page at this command.
   | { kind: "help"; command_id: string }
-  // A verb on the marked rows, or the highlighted one: the page runs it with the kind's target args (for tabs, `tabs` set to the ids), which the key press fixed, and keeps the line open.
+  // A verb on the marked rows, or the highlighted one: the page runs it with the kind's target args (for tabs, `tabs` set to the ids), which the key press fixed, and keeps the line open. A kind whose command takes one row at a time gives one invocation for each row, and the page runs them in order.
   // The rows change when the source's patch arrives, so the refs never follow them.
   // `move` is set for a drop. The page hands it back to `cancel_move` when the answer says no patch will follow.
-  | { kind: "run_verb"; invocation: Invocation; move?: PendingMove }
+  | { kind: "run_verb"; invocations: Invocation[]; move?: PendingMove }
   // `list.keys`: the page shows its keys panel. The page closes an open panel itself, before the matcher.
   | { kind: "keys" };
 
@@ -43,8 +44,8 @@ export type SessionDeps = {
   complete?: ((text: string, caret: number) => Completion) | undefined;
   // The line is a page search. Its text is a pattern and no command: Enter commits it, and the history and the list stay off.
   search?: boolean;
-  // The tab model's rows, undefined before its first snapshot. The selection is checked against them, hidden tabs included.
-  tabs?: () => readonly TabItem[] | undefined;
+  // What the sources hold now, with no fetch. The tab model's rows, hidden tabs included, are undefined before its first snapshot, and the selection is checked against them. Every other kind is undefined until its fetch lands.
+  peek?: Peek;
   // The containers a tab list can reopen tabs in. Empty on a private line, which has none.
   containers?: readonly ContainerStore[];
   // Whether a command takes a param of this name. Shift+Enter sets `where` on the commands that have one.
@@ -63,6 +64,7 @@ const NO_ROWS: Completion["rows"] = [];
 export const ROW_COMMANDS: ReadonlySet<string> = new Set(["cmdline.next_completion", "cmdline.prev_completion", "cmdline.history", "cmdline.submit", ...Object.values(LIST_KINDS).flatMap((kind) => Object.keys(kind.verbs)), "list.select", "list.move"]);
 
 export function create_session(deps: SessionDeps) {
+  const peek: Peek = (kind) => deps.peek?.(kind);
   const cursor = create_history_cursor(deps.history);
   let text = "";
   let caret = 0;
@@ -331,7 +333,7 @@ export function create_session(deps: SessionDeps) {
 
   const acted_rows = (kind: RowKind): { refs: string[]; skipped: number } => {
     if (selection.size > 0 && on_marked_list()) {
-      const live = LIST_KINDS[kind].live_refs(deps) ?? [];
+      const live = LIST_KINDS[kind].live_refs(peek) ?? [];
       const marked = new Set([...selection].filter((key) => kind_of_mark(key) === kind).map(ref_of_mark));
       return { refs: live.filter((ref) => marked.has(ref)), skipped: [...selection].filter((key) => kind_of_mark(key) !== kind).length };
     }
@@ -354,7 +356,7 @@ export function create_session(deps: SessionDeps) {
 
   // The container that every tab the picker acts on still uses, else none. The ids stay as the key press fixed them, and a tab that closed no longer counts for the mark.
   const shared_store_id = (): string | undefined => {
-    const store_ids = new Set((deps.tabs?.() ?? []).filter((item) => picking?.refs.includes(String(item.id))).map((item) => item.cookie_store_id));
+    const store_ids = new Set((deps.peek?.("tabs") ?? []).filter((item) => picking?.refs.includes(String(item.id))).map((item) => item.cookie_store_id));
     return store_ids.size === 1 ? [...store_ids][0] : undefined;
   };
 
@@ -389,10 +391,10 @@ export function create_session(deps: SessionDeps) {
 
   // The kind's target args name the rows. A value the command still needs shows as the line's note, else the count of marked rows of other kinds that the verb skipped.
   const run_verb = (kind: RowKind, verb_id: string, args: Record<string, unknown>, refs: readonly string[], skipped = 0): Effect => {
-    const invocation = { id: verb_id, args: { ...args, ...LIST_KINDS[kind].target(refs) } };
-    const problem = deps.precheck?.(invocation);
+    const invocations = LIST_KINDS[kind].target(refs).map((target) => ({ id: verb_id, args: { ...args, ...target } }));
+    const problem = invocations.map((invocation) => deps.precheck?.(invocation)).find((found) => found !== undefined);
     message = problem ?? (skipped > 0 ? `skipped ${skipped} marked row${skipped === 1 ? "" : "s"} of another kind` : undefined);
-    return problem === undefined ? { kind: "run_verb", invocation } : { kind: "render" };
+    return problem === undefined ? { kind: "run_verb", invocations } : { kind: "render" };
   };
 
   // The line the picker stands for, read as a typed command. A row's insert brings its own quotes, and typed text is quoted here by the command line's rules.
@@ -422,7 +424,8 @@ export function create_session(deps: SessionDeps) {
       message = `select a ${LIST_KINDS[kind].name} row first`;
       return { kind: "render" };
     }
-    if (prompt_param !== undefined) return open_picker(kind, verb_id, args ?? {}, prompt_param, refs);
+    // The key binds `prompt` only so it compiles with the param still missing, and the kind's target args fill that param, as the marked keys of a mark.
+    if (prompt_param !== undefined && !(prompt_param in LIST_KINDS[kind].target(refs)[0]!)) return open_picker(kind, verb_id, args ?? {}, prompt_param, refs);
     if (LIST_KINDS[kind].verbs[verb_id]!.removes(args)) {
       const closing = new Set(refs.map((ref) => make_mark_key(kind, ref)));
       const highlighted_row = rows()[highlighted()];
@@ -471,7 +474,7 @@ export function create_session(deps: SessionDeps) {
 
   // The moved rows form the run beside the destination on the chosen side. A split row in the run may be the partner of a moved tab, which moves along without being marked.
   const sits_beside = ({ refs, to, side }: PendingMove): boolean => {
-    const items = deps.tabs?.() ?? [];
+    const items = deps.peek?.("tabs") ?? [];
     const at = items.findIndex((item) => String(item.id) === to);
     if (at < 0) return false;
     const step = side === "after" ? 1 : -1;
@@ -570,7 +573,7 @@ export function create_session(deps: SessionDeps) {
   // A previewed marked row stays on the same row by mark key: its number in the line follows the tab, and a row that is gone ends the preview.
   // Any other previewed row stays as it is.
   const rank_for_source = () => {
-    const gone = (key: string) => LIST_KINDS[kind_of_mark(key)].live_refs(deps)?.includes(ref_of_mark(key)) === false;
+    const gone = (key: string) => LIST_KINDS[kind_of_mark(key)].live_refs(peek)?.includes(ref_of_mark(key)) === false;
     for (const key of selection) if (gone(key)) selection.delete(key);
     if (range) range = gone(range.anchor) ? undefined : { ...range, base: range.base.filter((key) => !gone(key)) };
     if (!completion) return;

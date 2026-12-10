@@ -1,3 +1,4 @@
+import type { Peek } from "../../src/shared/completion/live.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { create_session } from "../../src/cmdline/session.ts";
@@ -18,7 +19,7 @@ function make(initial: Row[], initial_tabs: number[] = initial.map((row) => Numb
     history: [],
     parse: () => ({ kind: "error", error: "no" }),
     complete: () => ({ rows: rows as never, start: 0, end: 0, listing: true }),
-    tabs: () => tabs,
+    peek: ((kind) => (kind === "tabs" ? tabs : undefined)) as Peek,
   });
   session.edit("t");
   return {
@@ -100,7 +101,7 @@ test("a verb builds its invocation from the kind's target and acts on the marked
   mark(session);
   mark(session);
   const effect = session.run("tab.act", { action: "mute" });
-  assert.deepEqual(effect, { kind: "run_verb", invocation: { id: "tab.act", args: { action: "mute", tabs: "5 6" } } });
+  assert.deepEqual(effect, { kind: "run_verb", invocations: [{ id: "tab.act", args: { action: "mute", tabs: "5 6" } }] });
 });
 
 test("a removing verb moves the cursor to the first row that stays", () => {
@@ -114,7 +115,7 @@ test("a removing verb moves the cursor to the first row that stays", () => {
 // A second kind registered for the test, as a kind PR registers its own.
 function with_mark_kind(run: () => void) {
   const registry = LIST_KINDS as Record<string, ListKind>;
-  registry.mark = { name: "mark", mode: "list_mark" as never, verbs: { "mark.delete": { removes: () => true }, "mark.rename": { removes: () => false } }, live_refs: () => ["a", "b"], target: (refs) => ({ pattern: refs.join("") }) };
+  registry.mark = { name: "mark", mode: "list_mark" as never, verbs: { "mark.delete": { removes: () => true }, "mark.rename": { removes: () => false } }, live_refs: () => ["a", "b"], target: (refs) => [{ pattern: refs.join("") }] };
   try {
     run();
   } finally {
@@ -151,10 +152,10 @@ test("in a mixed list a verb acts on the marked rows of the highlighted row's ki
     assert.deepEqual(marks(session), ["mark:a", "mark:b", "tab:5"]);
     session.run("list.move", { to: "last" });
     const effect = session.run("mark.delete", undefined);
-    assert.deepEqual(effect, { kind: "run_verb", invocation: { id: "mark.delete", args: { pattern: "ab" } } });
+    assert.deepEqual(effect, { kind: "run_verb", invocations: [{ id: "mark.delete", args: { pattern: "ab" } }] });
     assert.equal(session.get_message(), "skipped 1 marked row of another kind");
     session.run("list.move", { to: "first" });
-    assert.deepEqual(session.run("tab.act", { action: "mute" }), { kind: "run_verb", invocation: { id: "tab.act", args: { action: "mute", tabs: "5" } } });
+    assert.deepEqual(session.run("tab.act", { action: "mute" }), { kind: "run_verb", invocations: [{ id: "tab.act", args: { action: "mute", tabs: "5" } }] });
     assert.equal(session.get_message(), "skipped 2 marked rows of another kind");
   });
 });
@@ -163,16 +164,16 @@ test("a kind with two verbs: each runs its own command, and only the removing on
   with_mark_kind(() => {
     const { session, refresh } = make([row_of("mark", "a"), row_of("mark", "b"), row_of("mark", "c")], []);
     enter_list(session);
-    assert.deepEqual(session.run("mark.rename", undefined), { kind: "run_verb", invocation: { id: "mark.rename", args: { pattern: "a" } } });
+    assert.deepEqual(session.run("mark.rename", undefined), { kind: "run_verb", invocations: [{ id: "mark.rename", args: { pattern: "a" } }] });
     refresh([row_of("mark", "a"), row_of("mark", "b"), row_of("mark", "c")], []);
     assert.equal(highlighted_ref(session), "a", "a rename keeps the cursor on its row");
-    assert.deepEqual(session.run("mark.delete", undefined), { kind: "run_verb", invocation: { id: "mark.delete", args: { pattern: "a" } } });
+    assert.deepEqual(session.run("mark.delete", undefined), { kind: "run_verb", invocations: [{ id: "mark.delete", args: { pattern: "a" } }] });
     refresh([row_of("mark", "b"), row_of("mark", "c")], []);
     assert.equal(highlighted_ref(session), "b", "a delete moves the cursor to the next row");
   });
 });
 
-const invocation_of = (effect: ReturnType<ReturnType<typeof make>["session"]["run"]>) => (effect.kind === "run_verb" ? effect.invocation : undefined);
+const invocation_of = (effect: ReturnType<ReturnType<typeof make>["session"]["run"]>) => (effect.kind === "run_verb" ? effect.invocations[0] : undefined);
 const move_verb = (session: ReturnType<typeof make>["session"]) => session.run("tab.act", { action: "move" });
 
 test("a move drops marks above the highlighted row below it", () => {
@@ -308,7 +309,7 @@ test("a gather skips the partner of a moving split view when it picks the destin
   mark(session);
   session.run("list.move", { to: "prev" });
   assert.equal(highlighted_ref(session), "6");
-  assert.deepEqual(move_verb(session), { kind: "run_verb", invocation: { id: "tab.act", args: { action: "move", to: "8", side: "before", tabs: "6" } }, move: { key: "tab:6", refs: ["6"], to: "8", side: "before" } });
+  assert.deepEqual(move_verb(session), { kind: "run_verb", invocations: [{ id: "tab.act", args: { action: "move", to: "8", side: "before", tabs: "6" } }], move: { key: "tab:6", refs: ["6"], to: "8", side: "before" } });
 });
 test("a highlighted partner of a moving split view is no destination, so the block gathers beside the rows that stay", () => {
   const split_row = (id: number) => row_of("tab", String(id), { tab: { id, status: "", flags: ["split"] } });
@@ -317,7 +318,7 @@ test("a highlighted partner of a moving split view is no destination, so the blo
   session.run("list.move", { to: "next" });
   mark(session);
   assert.equal(highlighted_ref(session), "7");
-  assert.deepEqual(move_verb(session), { kind: "run_verb", invocation: { id: "tab.act", args: { action: "move", to: "8", side: "before", tabs: "6" } }, move: { key: "tab:6", refs: ["6"], to: "8", side: "before" } });
+  assert.deepEqual(move_verb(session), { kind: "run_verb", invocations: [{ id: "tab.act", args: { action: "move", to: "8", side: "before", tabs: "6" } }], move: { key: "tab:6", refs: ["6"], to: "8", side: "before" } });
 });
 
 test("a moved tab that leaves the model before it arrives elsewhere does not end the wait", () => {

@@ -1,4 +1,4 @@
-import { MODES, SETTABLE_MODES } from "../shared/command.ts";
+import { LIST_KIND_MODES, MODES, SETTABLE_MODES } from "../shared/command.ts";
 import { define } from "../shared/registry/builtin.ts";
 import { require_tab_id } from "./open_target.ts";
 
@@ -55,7 +55,7 @@ define("mode.escape", {
   bridge: true,
   runs_in: "content",
   repeatable: false,
-  modes: ["normal", "insert", "hint", "cmdline", "list", "list_tab", "caret", "visual", "visual_line", "media", "item", "item_visual", "tab_visual"],
+  modes: ["normal", "insert", "hint", "cmdline", "list", ...LIST_KIND_MODES, "caret", "visual", "visual_line", "media", "item", "item_visual", "tab_visual"],
 });
 
 define("mode.pass_next", {

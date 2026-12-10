@@ -1,3 +1,4 @@
+import type { Peek } from "../../src/shared/completion/live.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { edit_forwarded, run_steps, run_token, run_token_without_keymap } from "../../src/cmdline/key_input.ts";
@@ -98,7 +99,7 @@ test("a step's prompt reaches the session, so a verb that asks opens its picker"
     history: [],
     parse: () => ({ kind: "error", error: "no" }),
     complete: () => ({ rows: [row(5), row(6)], start: 0, end: 0, listing: true }),
-    tabs: () => [],
+    peek: ((kind) => (kind === "tabs" ? [] : undefined)) as Peek,
   });
   session.edit("tab ");
   session.run("cmdline.next_completion", undefined);

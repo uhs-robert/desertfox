@@ -1,3 +1,4 @@
+import type { Peek } from "../../src/shared/completion/live.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { create_live_source } from "../../src/shared/completion/live.ts";
@@ -121,7 +122,7 @@ function make(containers: { name: string; cookie_store_id: string }[] = STORES, 
   const session = create_session({
     history,
     parse: (text) => parse_command_line(lookup, text, SOURCES),
-    tabs: () => tab_items,
+    peek: ((kind) => (kind === "tabs" ? tab_items : undefined)) as Peek,
     containers,
     complete: wrap_rows(create_completer(lookup, COMMANDS, {}, SOURCES, "normal", live, [], ranked), shape_rows),
   });
@@ -502,7 +503,7 @@ type Session = ReturnType<typeof make>["session"];
 const act = (session: Session, action: string, extra: Record<string, unknown> = {}) => session.run("tab.act", { action, ...extra });
 const unload_key = (session: Session) => act(session, "unload");
 // What a verb on tab ids asks the page to run: the keymap's args with the ids the key press fixed.
-const ran = (action: string, ids: number[], extra: Record<string, unknown> = {}) => ({ kind: "run_verb", invocation: { id: "tab.act", args: { action, ...extra, tabs: ids.join(" ") } } });
+const ran = (action: string, ids: number[], extra: Record<string, unknown> = {}) => ({ kind: "run_verb", invocations: [{ id: "tab.act", args: { action, ...extra, tabs: ids.join(" ") } }] });
 const select_key = (session: Session, action = "toggle") => session.run("list.select", { action });
 const selected_tabs = (session: Session) => [...session.get_marks()].map((key) => Number(key.replace("tab:", "")));
 
