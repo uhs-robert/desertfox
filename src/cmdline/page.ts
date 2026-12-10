@@ -364,11 +364,11 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   // The waiting key's own steps go first. All of them run anyway `HOLD_LIMIT_MS` after the first one waited.
   let held: ({ steps: Extract<KeyOutcome, { kind: "hold" }>["steps"] } | { token: string })[] = [];
   let hold_timer: ReturnType<typeof setTimeout> | undefined;
-  // The step a held key waits on, or the typing-mode binding of a key queued behind it.
-  const typing_step = (entry: (typeof held)[number]) => {
-    if ("steps" in entry) return entry.steps[0];
+  // The steps a held key waits on, or every step of the typing-mode binding of a key queued behind it.
+  const typing_steps = (entry: (typeof held)[number]) => {
+    if ("steps" in entry) return entry.steps;
     const bound = keymap_with_lists?.modes.cmdline?.children[entry.token];
-    return bound?.kind === "leaf" ? bound.steps[0]?.invocation : undefined;
+    return bound?.kind === "leaf" ? bound.steps.map((step) => step.invocation) : [];
   };
   // Set while `replay_held` runs. A key replayed from the queue runs in the user's order, so it never drops the keys behind it.
   let replaying = false;
@@ -377,13 +377,11 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   // A key that submits stays, and so does a typed key: they run the line's text as typed and need no list.
   // Out of list mode, a held key that waits for rows (Alt+Down, a Tab that cycles, history) drops too, or the rows would later cycle or reshow a list that was hidden.
   const drop_keys_held_for_list = (in_list: boolean) => {
-    const into_list_at = held.findIndex((entry) => typing_step(entry)?.args?.into_list === true);
+    const into_list_at = held.findIndex((entry) => typing_steps(entry).some((step) => step.args?.into_list === true));
     const from = in_list ? 0 : into_list_at < 0 ? held.length : into_list_at;
-    const wants_rows = (entry: (typeof held)[number]) => {
-      const id = typing_step(entry)?.id;
-      return id !== undefined && id !== "cmdline.submit" && ROW_COMMANDS.has(id);
-    };
-    held = [...held.slice(0, from).filter((entry) => in_list || !wants_rows(entry)), ...held.slice(from).filter((entry) => !in_list && "token" in entry && typing_step(entry)?.id === "cmdline.submit")];
+    const only_submits = (entry: (typeof held)[number]) => typing_steps(entry).length > 0 && typing_steps(entry).every((step) => step.id === "cmdline.submit");
+    const wants_rows = (entry: (typeof held)[number]) => typing_steps(entry).some((step) => ROW_COMMANDS.has(step.id)) && !only_submits(entry);
+    held = [...held.slice(0, from).filter((entry) => in_list || !wants_rows(entry)), ...held.slice(from).filter((entry) => !in_list && "token" in entry && only_submits(entry))];
     if (held.length === 0) {
       clearTimeout(hold_timer);
       hold_timer = undefined;

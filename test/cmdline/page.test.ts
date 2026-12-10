@@ -1667,7 +1667,7 @@ async function line_with_rows_loading(t: TestContext, tag: string) {
 
 for (const [name, keys] of [["Alt+Down, Tab, Escape", ["Tab"]], ["Alt+Down, Escape", []]] as const) {
   test(`${name}: a held Alt+Down never cycles the line or shows the list once the rows land`, async (t) => {
-    const { input, answer, press, sent, body_classes } = await line_with_rows_loading(t, `hold_alt_down_escape_${keys.length}`);
+    const { input, answer, press, sent, body_classes, list } = await line_with_rows_loading(t, `hold_alt_down_escape_${keys.length}`);
     press("ArrowDown", { altKey: true });
     for (const key of keys) press(key);
     press("Escape");
@@ -1675,9 +1675,26 @@ for (const [name, keys] of [["Alt+Down, Tab, Escape", ["Tab"]], ["Alt+Down, Esca
     await settle();
     assert.equal(input.value, "open gi");
     assert.equal(body_classes.has("desertfox-cmdline-list"), false);
+    assert.equal(list.children.length, 0);
     assert.equal(sent.some((message) => message.type === "run"), false);
   });
 }
+
+test("a held binding whose later step is a row command is dropped when Escape hides the list", async (t) => {
+  const clear_then_next = { kind: "leaf", steps: [{ invocation: { id: "cmdline.clear" }, runs_in: "content", count_rule: "ignore" }, { invocation: { id: "cmdline.next_completion" }, runs_in: "content", count_rule: "ignore" }] };
+  const keymap = { ...INTO_LIST_KEYMAP, modes: { ...INTO_LIST_KEYMAP.modes, cmdline: { kind: "branch", children: { ...(INTO_LIST_KEYMAP.modes.cmdline as { children: Record<string, unknown> }).children, "<C-x>": clear_then_next } } } };
+  const line = await ranked_line(t, "hold_multi_step_escape", "open g", undefined, keymap as unknown as typeof INTO_LIST_KEYMAP);
+  line.press("i");
+  line.answer([ranked_row("Old", "https://old.test/")]);
+  await until(() => line.rank_port.posted.length === 2);
+  line.press("ArrowDown", { altKey: true });
+  line.press("x", { ctrlKey: true });
+  line.press("Escape");
+  line.answer([ranked_row("GitHub", "https://github.com/")]);
+  await settle();
+  assert.equal(line.input.value, "open gi");
+  assert.equal(line.list.children.length, 0);
+});
 
 test("a letter held behind an Alt+Down still types when Escape drops the Alt+Down", async (t) => {
   const { input, answer, press } = await line_with_rows_loading(t, "hold_letter_alt_down_escape");
