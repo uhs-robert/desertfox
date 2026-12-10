@@ -11,10 +11,12 @@ export async function run_cases(context) {
   const whichkey_events = (mark, page_id) => events.slice(mark).filter((event) => event.type === "whichkey" && event.page_id === page_id);
 
   // The status and the compiled keymap are written in one call, but an open page installs the new keymap later: it asks after a tree_updated message, and nothing in the page shows when that reply came. A fresh page asks for the keymap as it starts, and its tree_read event is the proof that it holds the stored one, so each change ends in a new tab on the "wk" page id.
-  const effective_settings = () => evaluate_in_background(rdp, extension_id, `browser.storage.local.get("desertfox_config_status").then((got) => got.desertfox_config_status?.settings ?? {})`);
+  const config_status = () => evaluate_in_background(rdp, extension_id, `browser.storage.local.get("desertfox_config_status").then((got) => got.desertfox_config_status ?? {})`);
+  const effective_settings = async () => (await config_status()).settings ?? {};
+  // `landed` reads the whole status, so a temp edit that sets the saved value can still be told from no edit by its name in `temp`.
   const change_temp = async (line, landed) => {
     await run_line(line);
-    await poll_until(`"${line}" to land`, async () => landed(await effective_settings()), { timeout_ms: 8000 });
+    await poll_until(`"${line}" to land`, async () => landed(await config_status()), { timeout_ms: 8000 });
     await wait_cmdline((state) => !state.open, "the command line to close");
     await open_page("page", "wk", { new_tab: true });
   };
@@ -95,9 +97,10 @@ export async function run_cases(context) {
     };
   })()`;
   const home_view = `(browser.extension.getViews({ type: "tab" }).find((candidate) => candidate.location.pathname === "/home.html"))`;
+  const temp_ui_style_is = (style) => (status) => status.settings?.ui_style === style && status.temp?.includes("ui_style") === true;
   for (const style of ["reticle", "neovim", "terminal", "modern"]) {
     await run_case(`${style}: the which-key panel on a DesertFox page has the metrics it has on a web page`, async () => {
-      await change_temp(`:set -t ui_style ${style}`, (settings) => settings.ui_style === style);
+      await change_temp(`:set -t ui_style ${style}`, temp_ui_style_is(style));
       await press_keys("g");
       await poll_until("the web page panel", async () => (await in_active_tab(metrics_code("document"))) !== null, { timeout_ms: 5000 });
       const on_web_page = await in_active_tab(metrics_code("document"));
@@ -112,7 +115,7 @@ export async function run_cases(context) {
       expect(JSON.stringify(on_home) === JSON.stringify(on_web_page), `which-key metrics differ: web page ${JSON.stringify(on_web_page)}, DesertFox page ${JSON.stringify(on_home)}`);
     });
   }
-  await change_temp(":set -t ui_style reticle", (settings) => settings.ui_style === "reticle");
+  await change_temp(":set -t ui_style reticle", temp_ui_style_is("reticle"));
 
   // Escape closes the panel, and the report of the closed panel says the key arrived.
   const close_panel = async () => {
