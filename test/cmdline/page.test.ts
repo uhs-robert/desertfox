@@ -1447,6 +1447,7 @@ test("a list key still held after the hold limit says the list keys are unavaila
   const { press, sent, note } = await keys_line(t, "list_chunk_limit", { list_chunk: "waits" });
   press("x");
   await until(() => note.textContent === LIST_UNAVAILABLE);
+  assert.equal(note.textContent, LIST_UNAVAILABLE, "the note appeared");
   assert.equal(sent.some((message) => message.type === "run"), false);
 });
 
@@ -1454,6 +1455,7 @@ test("a failed list chunk shows the note for a list key, keeps the keys that nee
   const { press, sent, note, list_tags, body_classes, prompt } = await keys_line(t, "list_chunk_fails", { list_chunk: "fails" });
   press("x");
   await until(() => note.textContent === LIST_UNAVAILABLE);
+  assert.equal(note.textContent, LIST_UNAVAILABLE, "the note appeared");
   assert.equal(sent.some((message) => message.type === "run"), false);
   assert.equal(press("j"), true, "list.move needs no chunk");
   press("i");
@@ -1462,6 +1464,7 @@ test("a failed list chunk shows the note for a list key, keeps the keys that nee
   await until(() => prompt.textContent === "tab: ");
   press(" ");
   await until(() => note.textContent === LIST_UNAVAILABLE);
+  assert.equal(note.textContent, LIST_UNAVAILABLE, "the note appeared");
   assert.deepEqual(list_tags, ["cmdline_list.js"], "a failed load is not tried again on the line");
 });
 
@@ -1471,6 +1474,7 @@ test("a list key held for a chunk that then fails runs as unavailable at once an
   await settle();
   fail_list();
   await until(() => note.textContent === LIST_UNAVAILABLE);
+  assert.equal(note.textContent, LIST_UNAVAILABLE, "the note appeared");
   assert.equal(sent.some((message) => message.type === "run"), false);
 });
 
@@ -1536,6 +1540,7 @@ test("a chunk that lands after the hold limit takes the unavailable note away", 
   const { press, note, land_list } = await keys_line(t, "list_chunk_slow", { list_chunk: "waits" });
   press("x");
   await until(() => note.textContent === LIST_UNAVAILABLE);
+  assert.equal(note.textContent, LIST_UNAVAILABLE, "the note appeared");
   land_list();
   await until(() => note.textContent !== LIST_UNAVAILABLE);
   assert.notEqual(note.textContent, LIST_UNAVAILABLE);
@@ -1566,4 +1571,33 @@ test("keys queued behind a held verb never type into the line after Escape leave
   await settle();
   assert.equal(input.value, before);
   assert.equal(sent.some((message) => message.type === "run"), false);
+});
+
+test("navigation replayed after the hold limit keeps the unavailable note", async (t) => {
+  const { press, note, input } = await keys_line(t, "list_chunk_note_motion", { list_chunk: "waits" });
+  const before = input.value;
+  press("x");
+  press("j");
+  await until(() => input.value !== before);
+  assert.notEqual(input.value, before, "j replayed and moved the highlight");
+  assert.equal(note.textContent, LIST_UNAVAILABLE);
+});
+
+test("list.select clear does not wait for the chunk, so a leave after it runs at once", async (t) => {
+  const key = { kind: "leaf", steps: [{ invocation: { id: "list.select", args: { action: "clear" } }, runs_in: "content", count_rule: "ignore" }, { invocation: { id: "list.leave", args: { to: "type" } }, runs_in: "content", count_rule: "ignore" }] };
+  const { press, body_classes } = await keys_line(t, "list_chunk_clear", { list_chunk: "waits", extra_keys: { z: key } });
+  press("z");
+  assert.equal(body_classes.has("desertfox-cmdline-list"), false, "left list mode without waiting for the chunk");
+});
+
+test("a chunk that lands after the line left list mode takes the unavailable note away", async (t) => {
+  const { press, note, land_list, body_classes } = await keys_line(t, "list_chunk_note_typing", { list_chunk: "waits" });
+  press("x");
+  await until(() => note.textContent === LIST_UNAVAILABLE);
+  assert.equal(note.textContent, LIST_UNAVAILABLE, "the note appeared");
+  press("i");
+  assert.equal(body_classes.has("desertfox-cmdline-list"), false);
+  land_list();
+  await until(() => note.textContent !== LIST_UNAVAILABLE);
+  assert.notEqual(note.textContent, LIST_UNAVAILABLE);
 });
