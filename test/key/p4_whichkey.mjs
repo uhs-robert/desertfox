@@ -97,9 +97,7 @@ export async function run_cases(context) {
   const home_view = `(browser.extension.getViews({ type: "tab" }).find((candidate) => candidate.location.pathname === "/home.html"))`;
   for (const style of ["reticle", "neovim", "terminal", "modern"]) {
     await run_case(`${style}: the which-key panel on a DesertFox page has the metrics it has on a web page`, async () => {
-      await run_line(`:set -t ui_style ${style}`);
-      await wait_cmdline((state) => !state.open, "the command line to close");
-      await open_page("page", "wk", { new_tab: true });
+      await change_temp(`:set -t ui_style ${style}`, (settings) => settings.ui_style === style);
       await press_keys("g");
       await poll_until("the web page panel", async () => (await in_active_tab(metrics_code("document"))) !== null, { timeout_ms: 5000 });
       const on_web_page = await in_active_tab(metrics_code("document"));
@@ -114,8 +112,7 @@ export async function run_cases(context) {
       expect(JSON.stringify(on_home) === JSON.stringify(on_web_page), `which-key metrics differ: web page ${JSON.stringify(on_web_page)}, DesertFox page ${JSON.stringify(on_home)}`);
     });
   }
-  await run_line(":set -t ui_style reticle");
-  await wait_cmdline((state) => !state.open, "the command line to close");
+  await change_temp(":set -t ui_style reticle", (settings) => settings.ui_style === "reticle");
 
   // Escape closes the panel, and the report of the closed panel says the key arrived.
   const close_panel = async () => {
