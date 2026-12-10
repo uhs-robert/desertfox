@@ -80,6 +80,13 @@ test("a tab page of another add-on is told so, and DesertFox's own page and a we
   assert.deepEqual(await run({ join: false }, sender_of({ id: 7, url: PDF }, { url: PDF })), { address: PDF });
 });
 
+test("a web subframe inside another add-on's tab is told it is an add-on page, and one in a web tab is not", async () => {
+  const { run } = handler({ locked: true });
+  const addon = "moz-extension://vault/page.html";
+  assert.deepEqual(await run({ join: false }, sender_of({ id: 7, url: addon }, { url: "https://frame.test/", frameId: 3 })), { address: addon, addon_page: true });
+  assert.deepEqual(await run({ join: false }, sender_of({ id: 7, url: PDF }, { url: "https://frame.test/", frameId: 3 })), { address: PDF });
+});
+
 test("only the sender's frame says that a page is a panel: a tab page that names one gets its tab's answer byte for byte", async () => {
   const { run } = handler({ locked: true });
   const plain_answer = JSON.stringify(await run({ join: false }, sender_of({ id: 7, url: PDF })));

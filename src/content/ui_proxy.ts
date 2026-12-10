@@ -17,8 +17,8 @@ export const set_toast_durations = (keymap: { toast_ms: number; toast_error_ms: 
   toast_error_ms = keymap?.toast_error_ms ?? DEFAULT_TOAST_ERROR_MS;
 };
 
-export const show_toast = (message: string, kind?: ToastKind): void =>
-  void bundles.run_command_("ui.toast", "ui", { message, kind, duration_ms: (kind ?? "error") === "error" ? toast_error_ms : toast_ms }, MISSING, false);
+export const show_toast = (message: string, kind?: ToastKind, copied_chars?: number): void =>
+  void bundles.run_command_("ui.toast", "ui", { message, kind, copied_chars, duration_ms: (kind ?? "error") === "error" ? toast_error_ms : toast_ms }, MISSING, false);
 
 // A plain NORMAL badge waits for the load event: drawn during load, the bundle injection, two storage reads and the page-wide style cost the page about 30 ms of load time. Every other state is a user-visible change and draws at once.
 // The 2 s timer covers a page whose load event never fires (a stuck subresource), so the badge still shows.

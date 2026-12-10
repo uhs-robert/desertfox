@@ -146,7 +146,7 @@ bundles.connect({
   hold_first_: key_flow.hold_first_,
   set_mode_: page_mode.set_mode_,
   escape_: page_mode.escape,
-  show_toast_: show_toast,
+  show_toast_: (message, copied_chars) => show_toast(message, undefined, copied_chars),
   // The toast needs the ui bundle, so without it an error has nowhere to show.
   show_error_: (message) => (bundles.has_handler_("ui.toast") ? show_toast(message) : console.error(message)),
 });
@@ -540,7 +540,7 @@ function start(): void {
       // The keys wait the whole replay, in the mode the macro leaves. They are dropped when the replay fails or stops, or when the background is gone.
       replaying = true;
       bundles.api.hold_keys_until_(send_to_background({ type: "replay_end" }).then((ended) => ((replaying = false), ended.ok || key_flow.drop_held_(), [])), true);
-    } else if (message.type === "refusal") show_toast(message.refusal.message, message.kind);
+    } else if (message.type === "refusal") show_toast(message.refusal.message, message.kind, message.copied_chars);
     else if (message.type === "media" && takes_media_step(message, browser.runtime.getFrameId(window))) media_step(message.on, undefined, message.item);
     else if (message.type === "set_mode" && !(message.held && was_all_off)) {
       void bundles.set_mode_(message.mode);

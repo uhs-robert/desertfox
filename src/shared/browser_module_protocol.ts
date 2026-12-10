@@ -2,6 +2,7 @@
 // The extension writes the state and reads the hello, both in its own `storage.session`. The module is a thin executor: it receives only typed rows (a fixed command id with checked args) and never code, selectors or URLs.
 // The module file holds a copy of the names and the version, and a test keeps the copy equal to this file.
 
+import { copied_chars_text } from "./ui/plain_notice.ts";
 import { MODES } from "./command.ts";
 import type { Mode } from "./command.ts";
 import type { ContentRequests } from "./messages/map.ts";
@@ -150,7 +151,7 @@ const media_info_text = (n: number | undefined, more: readonly number[] | undefi
 // Each text is a plain function, never a call that makes one, so a bundle that leaves the table unread drops it whole.
 const with_players = (text: string, n: number | undefined): string => (n === undefined || n <= 1 ? text : `${text}, ${n} players`);
 export const MODULE_NOTICES = {
-  copied_chars: { kind: "success", text: (n: number | undefined) => (n === undefined || n < 1 ? undefined : `Copied ${n} character${n === 1 ? "" : "s"}`) },
+  copied_chars: { kind: "success", text: copied_chars_text },
   // The media keys (`media.act`) say what they did in the words the web page's notice uses, from numbers only: a count of players, a speed in hundredths, a volume in percent, a position in whole seconds.
   media_playing: { kind: "info", text: (n: number | undefined) => with_players("Playing", n) },
   media_paused: { kind: "info", text: (n: number | undefined) => with_players("Paused", n) },

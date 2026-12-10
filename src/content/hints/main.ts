@@ -234,7 +234,7 @@ function copy_to_clipboard(text: string, register: string | undefined, what?: st
     if (!copied.ok) return copied;
     if ("dropped" in copied) return;
     // A view of its own, so the notice does not wipe the labels that rapid mode shows.
-    create_view().show_message_(`Copied ${what ?? (text.length > 40 ? text.slice(0, 40) + "..." : text)}`);
+    create_view().show_message_(`Copied ${what ?? (text.length > 40 ? text.slice(0, 40) + "..." : text)}`, text.length);
   });
 }
 

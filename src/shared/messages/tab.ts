@@ -27,6 +27,8 @@ export type ShowRefusal = {
   type: "refusal";
   refusal: Refusal;
   kind?: ToastKind;
+  // The length of the text a copy put on the clipboard. On the tab page of another add-on, the notice says only this count.
+  copied_chars?: number;
 };
 
 export type SetMode = {

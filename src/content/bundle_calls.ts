@@ -58,7 +58,7 @@ type BundleCalls = {
   "cmdline.find_end": { bundle: "cmdline"; args: OfLine & { keep?: boolean } };
   "cmdline.headings_ask": { bundle: "cmdline"; args: OfLine & { clear?: boolean } };
 
-  "ui.toast": { bundle: "ui"; args: { message: string; duration_ms: number; kind?: ToastKind | undefined } };
+  "ui.toast": { bundle: "ui"; args: { message: string; duration_ms: number; kind?: ToastKind | undefined; copied_chars?: number | undefined } };
   "ui.frame_watch": { bundle: "ui"; args: { on: boolean } };
   "ui.badge_count": { bundle: "ui"; args: { count?: number | undefined; from_frame: number } };
   "ui.badge": { bundle: "ui"; args: Partial<BadgeState> };
