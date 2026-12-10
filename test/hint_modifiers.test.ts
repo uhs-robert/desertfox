@@ -243,11 +243,32 @@ test("a user modifier at a shipped leaf replaces the leaf, keeps its variants an
   assert.equal(args_at(compiled, ";", "C", "l")?.action, "background");
 });
 
-test("a user modifier at a key the user unbound keeps the modifier and warns", () => {
+test("a user modifier at a shipped command list replaces it the same way", () => {
+  const defaults = keymap_with({ ";C": [{ id: "hint.browser" }, { id: "hint.browser" }] }, {});
+  const { compiled, warnings } = compile_with_user(defaults, { modifiers: { ";C": { action: "background" } } });
+  assert.deepEqual(warnings, ['modifiers: ";C" replaces the default key hint.browser, hint.browser']);
+  assert.equal(args_at(compiled, ";", "C", "l")?.action, "background");
+});
+
+test("a user modifier at a key the user unbound stays, with no warning", () => {
   const defaults = keymap_with({ ";C": { id: "hint.browser" } }, {});
   const { compiled, warnings } = compile_with_user(defaults, { modifiers: { ";C": { action: "background" } }, normal: { ";C": null } } as never);
-  assert.deepEqual(warnings, ['modifiers: ";C" replaces the default key you unbound']);
+  assert.deepEqual(warnings, []);
   assert.equal(args_at(compiled, ";", "C", "l")?.action, "background");
+});
+
+test("a user who redeclares a shipped modifier and nulls its key keeps the modifier, with no warning", () => {
+  const defaults = keymap_with({}, { ";r": { rapid: true } });
+  const { compiled, warnings } = compile_with_user(defaults, { modifiers: { ";r": { rapid: true, label: "Mine" } }, normal: { ";r": null } } as never);
+  assert.deepEqual(warnings, []);
+  assert.equal(args_at(compiled, ";", "r", "i")?.rapid, true);
+});
+
+test("a user modifier at a key where a user leaf sits gives way to the leaf, with a warning", () => {
+  const defaults = keymap_with({}, {});
+  const { compiled, warnings } = compile_with_user(defaults, { modifiers: { ";r": { rapid: true } }, normal: { ";r": { id: "page.reload" } } } as never);
+  assert.deepEqual(warnings, ['modifiers: skipped ";r": the key has its own binding, which wins']);
+  assert.equal(node_at(compiled, ";", "r")?.kind, "leaf");
 });
 
 test("a user key under a modifier warns and names the variants it does not make", () => {
