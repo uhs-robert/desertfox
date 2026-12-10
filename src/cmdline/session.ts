@@ -189,7 +189,10 @@ export function create_session(deps: SessionDeps) {
     // A new preview replaces the accepted row, so a model change follows the preview.
     accepted = undefined;
     selected = index;
+    // Queued motion replayed after the hold limit must not hide the note that says the key before it did nothing.
+    const kept_unavailable = message === LIST_OPS_UNAVAILABLE;
     caret = apply_pick(base.text, completion, row.insert);
+    if (kept_unavailable) message = LIST_OPS_UNAVAILABLE;
     if (range) ops!.apply_range_();
   };
 
@@ -469,9 +472,10 @@ export function create_session(deps: SessionDeps) {
     // The mark keys of the marked rows, which the list draws on their rows.
     get_marks: (): ReadonlySet<string> => selection,
     // Whether a key would act on rows that are still on their way (from the background, or the tabs, bookmarks or engines they rank): the rows of the text before, or none. The page holds it until they land.
-    waits_for_rows: (command_id: string): boolean => {
+    waits_for_rows: (command_id: string, args?: Record<string, unknown>): boolean => {
       // A list key waits for the chunk that acts on the rows.
-      if (list_kind !== undefined && LIST_CHUNK_COMMANDS.has(command_id) && list_chunk_loading()) return true;
+      // Clearing the selection needs no chunk, and a leave bound after it must not wait either.
+      if (list_kind !== undefined && LIST_CHUNK_COMMANDS.has(command_id) && !(command_id === "list.select" && args?.action === "clear") && list_chunk_loading()) return true;
       if (completion?.loading !== true) return false;
       // Enter submits the finder's highlighted row, so it waits for that row. Any other Enter runs the text.
       if (command_id === "cmdline.submit") return completion.highlight_first === true;
@@ -507,7 +511,8 @@ export function create_session(deps: SessionDeps) {
       refresh();
     },
     source_ready: () => {
-      if (list_kind !== undefined) list_ops();
+      // The note shows only after a load started, so reading here starts none. It clears in any mode once the chunk is in.
+      if (list_kind !== undefined || message === LIST_OPS_UNAVAILABLE) list_ops();
       rank_for_source();
       if (cursor_after_move) ops?.land_on_moved_tab_();
     },

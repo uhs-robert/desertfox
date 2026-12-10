@@ -17,7 +17,7 @@ export type KeyOutcome =
   | { kind: "hold"; steps: Step[] };
 
 // Whether a command must wait before it runs. Without it nothing waits.
-export type Waits = ((command_id: string) => boolean) | undefined;
+export type Waits = ((command_id: string, args?: Record<string, unknown>) => boolean) | undefined;
 
 export function run_token(matcher: TokenMatcher, session: Session, token: string, waits?: Waits): KeyOutcome {
   const result = matcher.feed(session.get_mode(), token);
@@ -29,7 +29,7 @@ export function run_token(matcher: TokenMatcher, session: Session, token: string
 // In order, like the normal key flow. A close or a submit ends the line, so the steps after it have nothing to act on.
 export function run_steps(session: Session, steps: readonly Step[], waits?: Waits): KeyOutcome {
   for (const [index, step] of steps.entries()) {
-    if (waits?.(step.id)) return { kind: "hold", steps: steps.slice(index) };
+    if (waits?.(step.id, step.args)) return { kind: "hold", steps: steps.slice(index) };
     const effect = session.run(step.id, step.args, step.prompt);
     if (effect.kind !== "render") return { kind: "effect", effect };
   }

@@ -455,7 +455,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     } else render();
   };
 
-  const waits: Waits = (command_id) => session.waits_for_rows(command_id);
+  const waits: Waits = (command_id, args) => session.waits_for_rows(command_id, args);
   let held_again = false;
   // The waiting steps go to the front: during a replay the keys after them are still queued.
   const hold = (steps: Extract<KeyOutcome, { kind: "hold" }>["steps"]) => {
