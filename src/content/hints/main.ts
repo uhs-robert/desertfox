@@ -259,7 +259,7 @@ function start_mode_(target: Element, mode: ModeAction): Promise<Outcome> {
   return page.desertfox_host.run_command_(`${bundle}.mode`, bundle, { mode });
 }
 
-const inspect_ = (target: Element): Promise<Outcome> => hand_to_devtools(window as never, target, () => browser.runtime.sendMessage({ type: "inspect_pick" }), setTimeout, (message) => create_view().show_message_(message));
+const inspect_ = (target: Element): Promise<Outcome> => hand_to_devtools(window as never, target, () => browser.runtime.sendMessage({ type: "inspect_pick" }), setTimeout, (message) => create_view().show_message_(message, undefined, "error"));
 
 // A pick copies into the register its own `hint.run` was typed with.
 const COLLECT_NOUNS = { copy: ["address", "addresses"], copy_text: ["text", "texts"] } as const;
@@ -398,7 +398,7 @@ function register(host: PageHostApi): void {
       // A refused open comes back as a RunResponse with no message. The background already showed it, so it only stops the sequence.
       if (!outcome.ok && typeof outcome.message !== "string") outcome = cancelled_outcome;
       if (first) answer(outcome);
-      else if (!outcome.ok) create_view().show_message_(outcome.message);
+      else if (!outcome.ok) create_view().show_message_(outcome.message, undefined, "error");
     };
     // A throw from the action is a failed pick, and a rejected open means the page went away, which cancels.
     return (run) => {
@@ -519,7 +519,7 @@ function register(host: PageHostApi): void {
       current.finish({ ok: false, message });
       leave_unlabeled();
       // A pick already settled the promise, so nobody else shows the message.
-      if (current.picked) create_view().show_message_(message);
+      if (current.picked) create_view().show_message_(message, undefined, "error");
       return;
     }
     // One match needs no label. Only the first build does this, so rapid mode cannot repeat the same pick.
@@ -617,7 +617,7 @@ function register(host: PageHostApi): void {
       return "handled";
     }
     if (outcome.kind === "rapid") {
-      if (!can_repeat(current.action)) create_view().show_message_("This hint action does not repeat");
+      if (!can_repeat(current.action)) create_view().show_message_("This hint action does not repeat", undefined, "warning");
       else ready.view.set_rapid_((current.rapid = !current.rapid) ? "on" : "off");
       return "handled";
     }
