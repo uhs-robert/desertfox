@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import type { ToastKind } from "../../src/shared/messages/tab.ts";
 
+Object.assign(globalThis, { browser: { runtime: {} } });
+
 type FakeNode = Record<string, unknown> & { removed: boolean };
 
 // A document just big enough for `create_surface` and `mount_surface`. `remove` is the only call the test reads.

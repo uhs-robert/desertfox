@@ -147,8 +147,8 @@ export type Ask<M = ToBackground> = <R extends AnyRequest<M>>(message: R) => Pro
 export type TabAnswer<R> = AnswerOf<ToTab, TypeOf<R> & keyof ToTab> | undefined;
 export type AskTab = <R extends AnyRequest<ToTab>>(tab_id: number, message: R, options?: browser.tabs._SendMessageOptions) => Promise<TabAnswer<R>>;
 
-// The global `browser` with typed sends. `in_panel` (a sidebar panel or popup of another add-on) and `in_sidebar` (only the panel) are set by the shim of a locked page alone (`src/content/locked_shim.ts`). A sender file declares `declare const browser: MessagingBrowser;`, which shadows the global in that file only and emits nothing. A global overload cannot do this: the library's `any` overload wins.
+// The global `browser` with typed sends. `in_panel` (a sidebar panel or popup of another add-on) and `in_sidebar` (only the panel) and `in_addon_page` (the tab page of another add-on) are set by the shim of a locked page alone (`src/content/locked_shim.ts`). A sender file declares `declare const browser: MessagingBrowser;`, which shadows the global in that file only and emits nothing. A global overload cannot do this: the library's `any` overload wins.
 export type MessagingBrowser = Omit<typeof browser, "runtime" | "tabs"> & {
-  runtime: Omit<typeof browser.runtime, "sendMessage"> & { sendMessage: Ask; in_panel?: boolean; in_sidebar?: boolean };
+  runtime: Omit<typeof browser.runtime, "sendMessage"> & { sendMessage: Ask; in_panel?: boolean; in_sidebar?: boolean; in_addon_page?: boolean };
   tabs: Omit<typeof browser.tabs, "sendMessage"> & { sendMessage: AskTab };
 };

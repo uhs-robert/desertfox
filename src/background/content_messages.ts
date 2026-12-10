@@ -213,6 +213,8 @@ export const content_handlers = (deps: ContentDeps) => {
         const located = sender_at(sender, request.url);
         // The route table keeps a panel's ask from here. Rows of the stores and the tab must never reach a panel that another add-on reads.
         if (is_surface_frame(sender.frameId)) return Promise.resolve({ title: [], rows: [], border: "square" as const });
+        // The tab page of another add-on reads the closed roots DesertFox draws, so it gets no row of a store, as a panel gets none.
+        const withheld = text_origin_of(sender, browser.runtime.getURL(""))?.from_addon === true;
         return get_config().then((config) =>
           list_keys(browser.storage.local, (id) => registry.get(id), request, {
             availability: {
@@ -221,12 +223,16 @@ export const content_handlers = (deps: ContentDeps) => {
               site_engine_label_of: (invocation) => config.search_engines[site_engine_for(config.search_engines, invocation.site_search?.engines ?? [], page) ?? ""]?.label,
             },
             addresses: rule_addresses_of(located),
-            registers: () => browser_register_store.items(tab?.incognito === true),
-            marks: () => browser_mark_store.items(sender.url ?? "", tab?.incognito === true),
-            quickmarks: () => browser_quickmark_store.table(config.quickmarks, tab?.incognito === true),
-            macros: () => browser_register_store.macro_items(tab?.incognito === true),
-            workspaces: () => browser_workspaces.rows(tab?.incognito === true ? undefined : tab?.windowId),
-            current_container: async () => (await container_stores()).find((store) => store.cookie_store_id === tab?.cookieStoreId)?.name,
+            ...(withheld
+              ? { withheld: true }
+              : {
+                  registers: () => browser_register_store.items(tab?.incognito === true),
+                  marks: () => browser_mark_store.items(sender.url ?? "", tab?.incognito === true),
+                  quickmarks: () => browser_quickmark_store.table(config.quickmarks, tab?.incognito === true),
+                  macros: () => browser_register_store.macro_items(tab?.incognito === true),
+                  workspaces: () => browser_workspaces.rows(tab?.incognito === true ? undefined : tab?.windowId),
+                  current_container: async () => (await container_stores()).find((store) => store.cookie_store_id === tab?.cookieStoreId)?.name,
+                }),
           }),
         );
       },
@@ -330,7 +336,7 @@ export const content_handlers = (deps: ContentDeps) => {
           deps.browser_module.bar_active(),
           join_mode(request.join, () => tab_insert.join(tab_id, 0), () => Promise.resolve(false), () => Promise.resolve(false)),
         ]);
-        return { address, ...(recording !== undefined && { recording }), ...(join === "insert" && { join }), ...(bar && { bar: true as const }) };
+        return { address, ...(recording !== undefined && { recording }), ...(join === "insert" && { join }), ...(bar && { bar: true as const }), ...(text_origin_of(sender, browser.runtime.getURL(""))?.from_addon && { addon_page: true as const }) };
       },
     },
     replay_end: { from: "any", run: () => macro_replay.ended() },

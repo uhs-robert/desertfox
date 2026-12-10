@@ -17,6 +17,7 @@ Object.assign(globalThis, {
       },
     },
     tabs: { query: async () => [] },
+    runtime: { getURL: (path: string) => `moz-extension://own/${path}` },
   },
 });
 
@@ -69,6 +70,14 @@ test("the bar flag and the register of the macro being recorded come with the st
   await browser_macro_recorder.stop(false);
   await browser_macro_recorder.stop(true);
   assert.deepEqual(await run({ join: false }, sender_of({ id: 7, url: PDF })), { address: PDF, bar: true });
+});
+
+test("a tab page of another add-on is told so, and DesertFox's own page and a web page are not", async () => {
+  const { run } = handler({ locked: true });
+  const addon = "moz-extension://vault/page.html";
+  assert.deepEqual(await run({ join: false }, sender_of({ id: 7, url: addon }, { url: addon })), { address: addon, addon_page: true });
+  assert.deepEqual(await run({ join: false }, sender_of({ id: 7, url: "moz-extension://own/help.html" }, { url: "moz-extension://own/help.html" })), { address: "moz-extension://own/help.html" });
+  assert.deepEqual(await run({ join: false }, sender_of({ id: 7, url: PDF }, { url: PDF })), { address: PDF });
 });
 
 test("only the sender's frame says that a page is a panel: a tab page that names one gets its tab's answer byte for byte", async () => {
