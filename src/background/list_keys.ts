@@ -56,6 +56,11 @@ export function without_unavailable(node: TreeBranch, availability: PageAvailabi
   return Object.keys(children).length === 0 ? undefined : { ...node, children };
 }
 
+// The one row a prefix of stored rows shows on a page that another add-on can read. It sits with the other help text of the panel.
+export const HIDDEN_ROWS_TEXT = "Hidden on add-on pages";
+const hidden_row = (keys: string): WhichKeyRow => ({ keys, command: HIDDEN_ROWS_TEXT, description: "", more: false });
+const hidden_panel = (panel: WhichKeyPanel): WhichKeyPanel => ({ ...panel, rows: [hidden_row(panel.rows[0]?.keys ?? "<key>")] });
+
 // Everything beyond the request is optional: the page the keys are for, and one reader per stored list that fills a capture row.
 export type ListKeysOptions = {
   availability?: PageAvailability;
@@ -66,6 +71,8 @@ export type ListKeysOptions = {
   marks?: () => Promise<MarkItem[]>;
   quickmarks?: () => Promise<QuickmarkTable>;
   macros?: () => Promise<RegisterItem[]>;
+  // The asking page can be read by another add-on. A prefix that would list stored rows lists the one row `HIDDEN_ROWS_TEXT` instead, and no reader is asked.
+  withheld?: boolean;
   workspaces?: () => Promise<WorkspaceRow[]>;
   // The name of the container the asking tab is in, as the container keys name it.
   current_container?: () => Promise<string | undefined>;
@@ -75,12 +82,13 @@ export async function list_keys(
   storage: KeymapStorage,
   find_command: (id: string) => CommandMeta | undefined,
   request: Pick<ListKeys, "mode" | "prefix">,
-  { availability, addresses = [], own, registers, marks, quickmarks, macros, workspaces, current_container }: ListKeysOptions = {},
+  { availability, addresses = [], own, registers, marks, quickmarks, macros, workspaces, current_container, withheld = false }: ListKeysOptions = {},
 ): Promise<WhichKeyPanel> {
   const keymap = await stored_keymap(storage);
   // The register prefix is no key of the tree: it waits for a register name, so the panel lists the registers that hold something. A user binding of `"` keeps its own tree.
-  if (registers && request.prefix.length === 1 && request.prefix[0] === UNNAMED_REGISTER && REGISTER_PREFIX_MODES.includes(request.mode) && !keymap?.modes[request.mode as keyof CompiledKeymap["modes"]]?.children[UNNAMED_REGISTER]) {
-    const items = await registers().catch(warn_and_go("list_keys.registers", [] as RegisterItem[]));
+  if ((registers || withheld) && request.prefix.length === 1 && request.prefix[0] === UNNAMED_REGISTER && REGISTER_PREFIX_MODES.includes(request.mode) && !keymap?.modes[request.mode as keyof CompiledKeymap["modes"]]?.children[UNNAMED_REGISTER]) {
+    if (withheld) return { title: ["registers"], rows: [hidden_row("<key>")], border: keymap?.which_key_border ?? "square" };
+    const items = await registers!().catch(warn_and_go("list_keys.registers", [] as RegisterItem[]));
     return { title: ["registers"], rows: items.map(({ name, description }) => ({ keys: name, command: description, description: "", more: false })), border: keymap?.which_key_border ?? "square" };
   }
   const mode_root = keymap?.modes[request.mode as keyof CompiledKeymap["modes"]];
@@ -92,9 +100,9 @@ export async function list_keys(
   const root = listed && own ? only_own_keys(own, listed) : listed;
   const shown = root && availability ? without_unavailable(root, availability) : root;
   const panel = panel_after_prefix(shown, request.prefix, find_command, keymap?.which_key_border);
-  const marked = marks ? await with_page_marks(panel, shown, request.prefix, marks) : panel;
-  const quickmarked = quickmarks ? await with_quickmarks(marked, shown, request.prefix, quickmarks) : marked;
-  const with_macros = macros ? await with_stored_macros(quickmarked, shown, request.prefix, macros) : quickmarked;
+  const marked = marks || withheld ? await with_page_marks(panel, shown, request.prefix, marks, withheld) : panel;
+  const quickmarked = quickmarks || withheld ? await with_quickmarks(marked, shown, request.prefix, quickmarks, withheld) : marked;
+  const with_macros = macros || withheld ? await with_stored_macros(quickmarked, shown, request.prefix, macros, withheld) : quickmarked;
   const named = workspaces ? await with_workspace_names(with_macros, shown, request.prefix, workspaces) : with_macros;
   return current_container ? with_container_mark(named, shown, request.prefix, current_container) : named;
 }
@@ -155,32 +163,35 @@ async function with_workspace_names(panel: WhichKeyPanel, root: TreeBranch | und
 }
 
 // The capture row `<key>` under `go` and `gn` says a key is expected. Once a quickmark exists the rows name the keys with their addresses.
-async function with_quickmarks(panel: WhichKeyPanel, root: TreeBranch | undefined, prefix: string[], quickmarks: () => Promise<QuickmarkTable>): Promise<WhichKeyPanel> {
+async function with_quickmarks(panel: WhichKeyPanel, root: TreeBranch | undefined, prefix: string[], quickmarks: (() => Promise<QuickmarkTable>) | undefined, withheld: boolean): Promise<WhichKeyPanel> {
   let node: TreeNode | undefined = root;
   for (const token of prefix) node = node?.kind === "branch" ? node.children[token] : undefined;
   const capture = node?.kind === "branch" && Object.keys(node.children).length === 1 ? node.children[ANY_KEY] : undefined;
   if (capture?.kind !== "leaf" || !capture.steps.every((step) => step.invocation.id === "quickmark.open" || step.invocation.id === "quickmark.add")) return panel;
-  const rows = Object.entries(await quickmarks().catch(warn_and_go("list_keys.quickmarks", {} as QuickmarkTable))).map(([key, url]) => ({ keys: key, command: shorten_address(url), description: "", more: false })).sort(compare_rows);
+  if (withheld) return hidden_panel(panel);
+  const rows = Object.entries(await quickmarks!().catch(warn_and_go("list_keys.quickmarks", {} as QuickmarkTable))).map(([key, url]) => ({ keys: key, command: shorten_address(url), description: "", more: false })).sort(compare_rows);
   return rows.length === 0 ? panel : { ...panel, rows };
 }
 
 // The capture row under `q` or `@` says a register key is expected. Once a macro is stored the rows name the macros, with their step counts.
-async function with_stored_macros(panel: WhichKeyPanel, root: TreeBranch | undefined, prefix: string[], macros: () => Promise<RegisterItem[]>): Promise<WhichKeyPanel> {
+async function with_stored_macros(panel: WhichKeyPanel, root: TreeBranch | undefined, prefix: string[], macros: (() => Promise<RegisterItem[]>) | undefined, withheld: boolean): Promise<WhichKeyPanel> {
   let node: TreeNode | undefined = root;
   for (const token of prefix) node = node?.kind === "branch" ? node.children[token] : undefined;
   const capture = node?.kind === "branch" && Object.keys(node.children).length === 1 ? node.children[ANY_KEY] : undefined;
   if (capture?.kind !== "leaf" || !capture.steps.every((step) => step.invocation.id === "macro.record" || step.invocation.id === "macro.play")) return panel;
-  const items = await macros().catch(warn_and_go("list_keys.macros", [] as RegisterItem[]));
+  if (withheld) return hidden_panel(panel);
+  const items = await macros!().catch(warn_and_go("list_keys.macros", [] as RegisterItem[]));
   return items.length === 0 ? panel : { ...panel, rows: items.map(({ name, description }) => ({ keys: name, command: description, description: "", more: false })) };
 }
 
 // The capture row `<key>` under a mark key says a key is expected. Once the page has marks the rows name them instead, with the scroll offset. Global marks follow with their address.
-async function with_page_marks(panel: WhichKeyPanel, root: TreeBranch | undefined, prefix: string[], marks: () => Promise<MarkItem[]>): Promise<WhichKeyPanel> {
+async function with_page_marks(panel: WhichKeyPanel, root: TreeBranch | undefined, prefix: string[], marks: (() => Promise<MarkItem[]>) | undefined, withheld: boolean): Promise<WhichKeyPanel> {
   let node: TreeNode | undefined = root;
   for (const token of prefix) node = node?.kind === "branch" ? node.children[token] : undefined;
   const capture = node?.kind === "branch" && Object.keys(node.children).length === 1 ? node.children[ANY_KEY] : undefined;
   if (capture?.kind !== "leaf" || !capture.steps.every((step) => step.invocation.id === "mark.add" || step.invocation.id === "mark.jump")) return panel;
-  const stored = await marks().catch(warn_and_go("list_keys.marks", [] as MarkItem[]));
+  if (withheld) return hidden_panel(panel);
+  const stored = await marks!().catch(warn_and_go("list_keys.marks", [] as MarkItem[]));
   const shown_items = capture.steps[0]?.invocation.id === "mark.add" ? stored.filter((item) => item.key !== PREVIOUS_MARK) : stored;
   if (shown_items.length === 0) return panel;
   const rows_of = (items: MarkItem[]) => items.map(mark_row).sort(compare_rows);

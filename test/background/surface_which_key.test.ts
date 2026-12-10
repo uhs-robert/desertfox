@@ -101,13 +101,28 @@ test("a popup's ask for keys answers no rows, as a panel's does", async () => {
   }
 });
 
-test("an add-on's tab page gets the same bytes as before, with each stored row", async () => {
+test("an add-on's tab page gets no stored row, only one row that says they are hidden, and the keys of the page unchanged elsewhere", async () => {
   const page = { url: ADDON, title: "Vault" };
-  for (const prefix of [[], ["g"], ...STORED_PREFIXES, ["s", "/"]]) {
+  for (const prefix of [[], ["g"], ["s", "/"]]) {
     const answer = JSON.stringify(await ask(prefix, { url: ADDON, frameId: 0, tab: { ...tab, ...page } }));
     assert.equal(answer, JSON.stringify(await on_tab_page(prefix, page)), prefix.join(""));
-    if (STORED_PREFIXES.includes(prefix)) assert.ok(answer.includes(STORED), `the case reads no store: ${prefix.join("")} ${answer}`);
   }
+  for (const prefix of ["'", "m", "q", "@", '"'].map((key) => [key]).concat([["g", "o"]])) {
+    const answer = await ask(prefix, { url: ADDON, frameId: 0, tab: { ...tab, ...page } });
+    assert.ok(!JSON.stringify(answer).includes(STORED), `a stored row reaches the page: ${prefix.join("")}`);
+    assert.deepEqual(answer.rows.map((row) => row.command), ["Hidden on add-on pages"], prefix.join(""));
+  }
+  const workspaces = JSON.stringify(await ask(["w"], { url: ADDON, frameId: 0, tab: { ...tab, ...page } }));
+  assert.ok(!workspaces.includes(STORED), workspaces.slice(0, 300));
+});
+
+test("a subframe of an add-on's tab page is withheld by its tab's page", async () => {
+  const answer = await ask(["'"], { url: "https://frame.test/", frameId: 3, tab: { ...tab, url: ADDON } });
+  assert.deepEqual(answer.rows.map((row) => row.command), ["Hidden on add-on pages"]);
+});
+
+test("a web page still reads each stored row", async () => {
+  for (const prefix of STORED_PREFIXES) assert.ok(JSON.stringify(await ask(prefix, { url: tab.url, frameId: 0, tab })).includes(STORED), prefix.join(""));
 });
 
 test("a web page that the same keys are asked on still reads its site's label", async () => {

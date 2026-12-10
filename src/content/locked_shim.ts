@@ -49,6 +49,8 @@ function locked_browser(transport: Transport) {
   // Whether the background says, with each keymap read, that this page is a sidebar panel or popup of another add-on, and whether it is the panel.
   let in_panel = false;
   let in_sidebar = false;
+  // The tab page of another add-on. Its script reads the closed roots DesertFox draws, so a notice there carries no text.
+  let in_addon_page = false;
   // Counts keymap snapshots, so a read that started on an older one does not set the flag above.
   let keymap_seen = 0;
   const alive = (): boolean => !refused && transport.alive();
@@ -79,7 +81,8 @@ function locked_browser(transport: Transport) {
     try {
       const state = (await call({ type: "read_keymap_state", join: is_record(message) && message.join === true })) as KeymapPageState | undefined;
       if (!is_record(state) || typeof state.address !== "string") return refuse();
-      const { address, recording, join, bar, own, kind } = state;
+      const { address, recording, join, bar, own, kind, addon_page } = state;
+      in_addon_page = addon_page === true;
       in_panel = own !== undefined;
       in_sidebar = in_panel && kind === "sidebar";
       if (read_on === keymap_seen) root_panel_from_snapshot = !in_panel && site_rules_matching(keymap, [address]).length === 0;
@@ -179,6 +182,9 @@ function locked_browser(transport: Transport) {
       },
       get in_sidebar(): boolean {
         return in_sidebar;
+      },
+      get in_addon_page(): boolean {
+        return in_addon_page;
       },
       // The module runs only in the top frame.
       getFrameId: (): number => 0,

@@ -149,6 +149,30 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
+  await run_case("on the add-on's tab page the key list shows no stored row and a notice carries no text, while a web page keeps both", async () => {
+    const SECRET = "stored-secret-text";
+    const HIDDEN = "Hidden on add-on pages";
+    await set_register("r", SECRET);
+    await context.in_background(`(async () => browser.storage.local.set({ desertfox_quickmarks: { g: "https://example.org/${SECRET}" } }))()`);
+    await open_page("at_withheld");
+    for (const keys of [["'"], ['"'], ["q"], ["g", "o"]]) {
+      await press_keys(...keys);
+      await poll_until(`the key list after ${keys.join("")} to say its rows are hidden`, async () => (await shown_text()).includes(HIDDEN), { timeout_ms: 5000 });
+      expect(!(await shown_text()).includes(SECRET), `the key list after ${keys.join("")} shows the stored text`);
+      await to_normal();
+    }
+    await chrome(set_clipboard(CLIPBOARD_BEFORE));
+    await start_visual();
+    await press_keys("y");
+    await mode_is("caret");
+    const copied = await chrome(clipboard_text);
+    expect(copied.startsWith("First"), `the yank copied ${copied}`);
+    await poll_until("the notice to say only how many characters", async () => (await shown_text()).includes(`Copied ${copied.length} character`), { timeout_ms: 5000 });
+    expect(!(await shown_text()).includes("First"), "the notice shows the copied text");
+    await to_normal();
+    await close_selected_tab();
+  });
+
   await run_case("a page that sends DesertFox's message types and types untrusted keys runs nothing, and sees nothing of DesertFox on its window", async () => {
     await open_page("at_hostile");
     const tabs = await tab_count();

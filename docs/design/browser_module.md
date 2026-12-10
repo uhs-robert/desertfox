@@ -996,6 +996,11 @@ The attach rule (kind `addon`):
 - Chrome reads all of it from its own window global. The frame script tests the same rule and has no kind to send.
 - The background serves a page call and a push for a `moz-extension:` address only while all three settings are on and the address is not DesertFox's own. It tests that before and after the dispatch, and in `is_locked_tab`. The one exception is a surface call of kind popup (`surface_call`), which accepts DesertFox's own address, because the toolbar popup is the one own page that gets page code from the module. A tab page and a panel call with that address stay refused.
 
+What an add-on's tab page can read:
+
+- DesertFox draws in the page, in closed shadow roots that the add-on's script can read. So the page gets no stored data in what it draws. The background answers `list_keys` for a sender whose address (or whose tab's address, for a subframe) is another add-on's with no stored row. A prefix that would list registers, marks, quickmarks or macros lists one row, "Hidden on add-on pages", and the workspace rows keep their default labels. The key names stay, because they are no user data. A web page and DesertFox's own pages keep every row.
+- `read_keymap_state` tells the page code with `addon_page` that it is such a page, and the shim sets `browser.runtime.in_addon_page`. `toast.ts` reads it for every notice: a copy shows "Copied N characters", and a find match keeps its numbers, and any other notice shows only "Failed", "Refused" or "Done" by its kind, because the message alone does not say which part is a copied text, a name or an address. The module's own panel, and a panel or popup of another add-on, work as before.
+
 #### A sidebar panel as a surface
 
 A panel has no tab. Chrome names it by its browser id (`surface`) and the attach id of its document, and reads the selected tab of its window at each call (the context tab). The background gives a message of the panel a negative frame id. That id alone decides that the text is another add-on's, what the panel can send and run (`surfaces.ts`), and where an answer goes. Nothing of a tab ever stands in for a panel.

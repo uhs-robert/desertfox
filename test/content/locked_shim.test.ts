@@ -24,6 +24,7 @@ type Shimmed = {
     getFrameId: () => number;
     in_panel?: boolean;
     in_sidebar?: boolean;
+    in_addon_page?: boolean;
     sendMessage: (message: unknown) => Promise<unknown>;
     onMessage: { addListener: (listener: (...args: never[]) => unknown) => void; removeListener: (listener: (...args: never[]) => unknown) => void };
   };
@@ -454,4 +455,13 @@ test("a bundle load the module answers with anything but a RunResponse counts as
   }
   state.load_answer = { ok: false, refusal: { id: "x", message: "missing" } };
   assert.deepEqual(plain(await browser.runtime.sendMessage({ type: "load_bundle", name: "hints" })), { ok: false, refusal: { id: "x", message: "missing" } });
+});
+
+test("the page code learns from the background that it is the tab page of another add-on, and a panel or a web page never is", async () => {
+  for (const [state, expected] of [[{ address: PANEL, addon_page: true }, true], [{ address: PANEL }, false], [{ address: PANEL, own: ADDON_PANEL_KEYS, kind: "sidebar" }, false]] as const) {
+    const shim = load_place(state);
+    assert.equal(shim.browser.runtime.in_addon_page ?? false, false, "off before the first read");
+    await shim.browser.runtime.sendMessage({ type: "read_keymap", join: false });
+    assert.equal(shim.browser.runtime.in_addon_page, expected, JSON.stringify(state));
+  }
 });
