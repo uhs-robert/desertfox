@@ -364,16 +364,22 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   // The waiting key's own steps go first. All of them run anyway `HOLD_LIMIT_MS` after the first one waited.
   let held: ({ steps: Extract<KeyOutcome, { kind: "hold" }>["steps"] } | { token: string })[] = [];
   let hold_timer: ReturnType<typeof setTimeout> | undefined;
+  // The step a held key waits on, or the typing-mode binding of a key queued behind it.
+  const typing_step = (entry: (typeof held)[number]) => {
+    if ("steps" in entry) return entry.steps[0];
+    const bound = keymap_with_lists?.modes.cmdline?.children[entry.token];
+    return bound?.kind === "leaf" ? bound.steps[0]?.invocation : undefined;
+  };
   // Set while `replay_held` runs. A key replayed from the queue runs in the user's order, so it never drops the keys behind it.
   let replaying = false;
   // The keys held for list mode: every key held while list mode lasts, for the chunk or for rows, and the keys behind a Tab that waits for rows to enter it.
   // A key or a close that runs ahead of them and ends or hides that list drops them, so they neither replay on the line nor reach the page as late keys.
-  // Enter behind such a Tab stays: in typing mode it runs the line's text and needs no list, so it runs as it would have without the hold.
+  // A key that submits behind such a Tab stays: in typing mode it runs the line's text and needs no list, so it runs as it would have without the hold.
+  // Keys held before that Tab, such as an Alt+Down that waits for the same rows, do not wait for list mode, so they stay too.
   const drop_keys_held_for_list = (in_list: boolean) => {
-    const first = held[0];
-    const tab_into_list = first && "steps" in first && first.steps[0]!.args?.into_list === true;
-    if (!in_list && !tab_into_list) return;
-    held = held.filter((entry) => !in_list && "token" in entry && entry.token === "<Enter>");
+    const from = in_list ? 0 : held.findIndex((entry) => typing_step(entry)?.args?.into_list === true);
+    if (from < 0) return;
+    held = [...held.slice(0, from), ...held.slice(from).filter((entry) => !in_list && "token" in entry && typing_step(entry)?.id === "cmdline.submit")];
     if (held.length === 0) {
       clearTimeout(hold_timer);
       hold_timer = undefined;
