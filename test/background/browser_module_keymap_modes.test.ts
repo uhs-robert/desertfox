@@ -61,7 +61,7 @@ const DEFAULT_DEVTOOLS_KEYS = ["j", "k", "h", "l", "gg", "G", "f", ";", "v", "/"
 const devtools_table = (keymap: CompiledKeymap, with_rows = true) => {
   const tree = scope_tree_of(keymap, new Set(locked_page_command_ids(registry.list())), real_check);
   const keymap_modes = with_rows ? keymap_mode_rows_of(keymap, real_check, []) : undefined;
-  return which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, { sidebar_keys: [], chrome_hint_keys: [], tab_range_keys: [], ...(keymap_modes && { keymap_modes }) });
+  return which_key_table_of_keymap(keymap, tree, find_command, { links: true, filters: true, states: true, texts: true }, { mode_rows: { sidebar_keys: [], chrome_hint_keys: [], tab_range_keys: [], ...(keymap_modes && { keymap_modes }) } });
 };
 
 test("the devtools rows add a list under a name of their own and leave the pushed list as it was", () => {
@@ -108,12 +108,12 @@ test("the which-key table carries the popup root list and its g panel, and stays
   const keymap = compiled();
   const tree = scope_tree_of(keymap, new Set(locked_page_command_ids(registry.list())), real_check);
   const keymap_modes = keymap_mode_rows_of(keymap, real_check, ["popup"]);
-  const table = which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, { sidebar_keys: [], chrome_hint_keys: [], tab_range_keys: [], ...(keymap_modes && { keymap_modes }) });
+  const table = which_key_table_of_keymap(keymap, tree, find_command, { links: true, filters: true, states: true, texts: true }, { mode_rows: { sidebar_keys: [], chrome_hint_keys: [], tab_range_keys: [], ...(keymap_modes && { keymap_modes }) } });
   const popup = table?.keymap_modes?.popup;
   assert.ok(popup?.root?.rows.some((row) => row.keys === "j" && row.command === "Next item"), JSON.stringify(popup?.root));
   assert.deepEqual(popup?.panels["g"]?.rows.map((row) => row.keys), ["g"]);
   assert.ok((json_bytes(table) ?? Infinity) <= MAX_WHICH_KEY_BYTES);
-  const without = which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, { sidebar_keys: [], chrome_hint_keys: [], tab_range_keys: [] });
+  const without = which_key_table_of_keymap(keymap, tree, find_command, { links: true, filters: true, states: true, texts: true }, { mode_rows: { sidebar_keys: [], chrome_hint_keys: [], tab_range_keys: [] } });
   assert.equal(without?.keymap_modes, undefined);
 });
 
@@ -166,7 +166,7 @@ test("a popup mode with 17 prefixes keeps 16 panels, and the other lists and the
   const tree = scope_tree_of(keymap, new Set(locked_page_command_ids(registry.list())), real_check);
   const keymap_modes = keymap_mode_rows_of(keymap, real_check, ["popup"])!;
   assert.equal(new Set(keymap_modes.popup!.filter((row) => row.keys.length > 1).map((row) => row.keys[0])).size, MAX_WHICH_KEY_MODE_PANELS + 1);
-  const table = which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, { sidebar_keys: [{ keys: ["g", "g"], id: "sidebar.first" }], chrome_hint_keys: [], tab_range_keys: [], keymap_modes })!;
+  const table = which_key_table_of_keymap(keymap, tree, find_command, { links: true, filters: true, states: true, texts: true }, { mode_rows: { sidebar_keys: [{ keys: ["g", "g"], id: "sidebar.first" }], chrome_hint_keys: [], tab_range_keys: [], keymap_modes } })!;
   assert.equal(Object.keys(table.keymap_modes?.popup?.panels ?? {}).length, MAX_WHICH_KEY_MODE_PANELS);
   assert.ok(table.keymap_modes?.popup?.root && table.keymap_modes.sidebar?.root && table.modes?.sidebar);
 });
@@ -175,7 +175,7 @@ test("the popup g panel and root list leave out the hint.browser bindings, which
   const keymap = compiled();
   const tree = scope_tree_of(keymap, new Set(locked_page_command_ids(registry.list())), real_check);
   const keymap_modes = keymap_mode_rows_of(keymap, real_check, ["popup"]);
-  const popup = which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, { sidebar_keys: [], chrome_hint_keys: [[";", "C"]], tab_range_keys: [], ...(keymap_modes && { keymap_modes }) })?.keymap_modes?.popup;
+  const popup = which_key_table_of_keymap(keymap, tree, find_command, { links: true, filters: true, states: true, texts: true }, { mode_rows: { sidebar_keys: [], chrome_hint_keys: [[";", "C"]], tab_range_keys: [], ...(keymap_modes && { keymap_modes }) } })?.keymap_modes?.popup;
   assert.deepEqual(popup?.panels["g"]?.rows.map((row) => row.keys), ["g"]);
   assert.ok(!popup?.root?.rows.some((row) => row.keys.startsWith(";C")), JSON.stringify(popup?.root));
 });

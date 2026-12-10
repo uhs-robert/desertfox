@@ -24,7 +24,7 @@ const real_check = (id: string, args: Record<string, unknown> | undefined) => {
 };
 const table_for = (normal: Record<string, unknown> = {}) => {
   const keymap = compile_config({ config: { ...empty_config(), keymap: { normal } as never }, default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => registry.get(id), enum_sources: {} }).compiled;
-  return which_key_table_of_keymap(keymap, scope_tree_of(keymap, locked_page_command_ids(registry.list()), real_check), (id) => registry.get(id))!;
+  return which_key_table_of_keymap(keymap, scope_tree_of(keymap, locked_page_command_ids(registry.list()), real_check), (id) => registry.get(id), {})!;
 };
 const slots_of = (table: ReturnType<typeof table_for>, path: string) => Object.fromEntries(table.panels[path]!.rows.flatMap((row) => (row.slot === undefined ? [] : [[row.keys, row.slot]])));
 

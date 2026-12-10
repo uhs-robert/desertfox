@@ -8,6 +8,7 @@ import { create_browser_module, which_key_table_of_keymap } from "../../src/back
 import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_MIN_INTERVAL_MS, item_keys_of, MAX_KEY_ROWS } from "../../src/shared/browser_module_protocol.ts";
 import type { ItemKeys, ModuleState } from "../../src/shared/browser_module_protocol.ts";
 import { locked_page_command_ids, page_hint_action_of, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
+import type { HintFeatures } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
 import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
@@ -61,15 +62,15 @@ test("the item tables check each row again: a row with an unknown op is none, an
 
 test("I maps to the item pick on the lists only for a module with item_mode, and a remapped I with other args stays refused", () => {
   const keymap = compiled();
-  const flags = (items: boolean) => [true, true, true, true, true, true, true, true, true, true, true, items] as const;
-  assert.deepEqual(page_hint_action_of(keymap, "I", ...flags(true)), { ok: true, action: "item", filter: "lists" });
-  assert.equal(page_hint_action_of(keymap, "I", ...flags(false)).ok, false);
+  const flags = (items: boolean): HintFeatures => ({ links: true, filters: true, states: true, texts: true, frames: true, visuals: true, media: true, inspects: true, grabs: true, media_modes: true, grab_moves: true, items });
+  assert.deepEqual(page_hint_action_of(keymap, "I", flags(true)), { ok: true, action: "item", filter: "lists" });
+  assert.equal(page_hint_action_of(keymap, "I", flags(false)).ok, false);
   const site = compiled({ normal: { I: [{ id: "hint.run", args: { filter: "lists", items: ".row" } }, { id: "page.item", args: { direction: "current" } }] } });
-  assert.equal(page_hint_action_of(site, "I", ...flags(true)).ok, false, "a site's own item selector mapped");
+  assert.equal(page_hint_action_of(site, "I", flags(true)).ok, false, "a site's own item selector mapped");
   const first = compiled({ normal: { I: [{ id: "hint.run", args: { filter: "lists" } }, { id: "page.item", args: { direction: "first" } }] } });
-  assert.equal(page_hint_action_of(first, "I", ...flags(true)).ok, false, "another landing mapped");
+  assert.equal(page_hint_action_of(first, "I", flags(true)).ok, false, "another landing mapped");
   const tree = scope_tree_of(keymap, new Set(locked_page_command_ids(registry.list())), real_check);
-  const listed = (items: boolean) => (which_key_table_of_keymap(keymap, tree, find_command, true, true, true, true, undefined, true, true, true, true, undefined, true, true, true, items)?.root?.rows ?? []).some((row) => row.keys === "I");
+  const listed = (items: boolean) => (which_key_table_of_keymap(keymap, tree, find_command, { links: true, filters: true, states: true, texts: true, frames: true, visuals: true, media: true, inspects: true, grabs: true, media_modes: true, grab_moves: true, items })?.root?.rows ?? []).some((row) => row.keys === "I");
   assert.equal(listed(true), true, "the which-key panel left I out");
   assert.equal(listed(false), false);
 });
