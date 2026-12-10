@@ -710,8 +710,8 @@ test("a search line shows no widgets", async (t) => {
   assert.deepEqual(status.children, []);
 });
 
-// The shipped Tab, which starts list mode on rows that have actions.
-const INTO_LIST_KEYMAP = { ...KEYMAP, modes: { ...KEYMAP.modes, cmdline: { kind: "branch", children: { ...(KEYMAP.modes.cmdline as { children: Record<string, unknown> }).children, "<Tab>": { kind: "leaf", steps: [{ invocation: { id: "cmdline.next_completion", args: { into_list: true } }, runs_in: "content", count_rule: "ignore" }] } } } } };
+// The shipped Tab, which starts list mode on rows that have actions, and the shipped Alt+Down and Shift+Enter.
+const INTO_LIST_KEYMAP = { ...KEYMAP, modes: { ...KEYMAP.modes, cmdline: { kind: "branch", children: { ...(KEYMAP.modes.cmdline as { children: Record<string, unknown> }).children, "<Tab>": { kind: "leaf", steps: [{ invocation: { id: "cmdline.next_completion", args: { into_list: true } }, runs_in: "content", count_rule: "ignore" }] }, "<A-ArrowDown>": leaf("cmdline.next_completion"), "<S-Enter>": { kind: "leaf", steps: [{ invocation: { id: "cmdline.submit", args: { where: "tab" } }, runs_in: "content", count_rule: "ignore" }] } } } } };
 const OPEN_COMMAND = { id: "open.url", name: "open", label: "Open", intent: "Open a page.", params: [{ name: "url", type: "string", rest: true, main: true, values: { from: "open" } }] };
 const FINDER_COMMAND = { id: "open.anything", name: "anything", label: "Find anything", intent: "Find a page.", params: [{ name: "query", type: "string", rest: true, main: true, values: { from: "anything" } }] };
 const ranked_row = (name: string, url: string, extra: Record<string, unknown> = {}) => ({ name, url, score: 10, positions: [], ...extra });
@@ -1601,6 +1601,29 @@ test("a Tab held for rows with Enter behind it still sends Enter as a late key w
   host.port.postMessage({ desertfox_cmdline: { kind: "drain" } });
   await until(() => late_keys_of(host.received) !== undefined);
   assert.deepEqual(late_keys_of(host.received), ["<Enter>"]);
+});
+
+test("a Tab queued behind another row key still takes the keys after it when Escape closes the line", async (t) => {
+  const { host, press } = await ranked_line(t, "hold_down_tab_escape", "open git", undefined, INTO_LIST_KEYMAP);
+  // Alt+Down waits for the same rows but never starts list mode, so the Tab behind it is a queued key, not the held one.
+  press("ArrowDown", { altKey: true });
+  press("Tab");
+  press("j");
+  press("x");
+  press("Escape");
+  host.port.postMessage({ desertfox_cmdline: { kind: "drain" } });
+  await until(() => late_keys_of(host.received) !== undefined);
+  assert.deepEqual(late_keys_of(host.received), []);
+});
+
+test("a Tab held for rows with Shift+Enter behind it still sends Shift+Enter as a late key when the line closes", async (t) => {
+  const { host, press } = await ranked_line(t, "hold_tab_shift_enter", "open git", undefined, INTO_LIST_KEYMAP);
+  press("Tab");
+  press("Enter", { shiftKey: true });
+  press("c", { ctrlKey: true });
+  host.port.postMessage({ desertfox_cmdline: { kind: "drain" } });
+  await until(() => late_keys_of(host.received) !== undefined);
+  assert.deepEqual(late_keys_of(host.received), ["<S-Enter>"]);
 });
 
 test("opening the picker from a held verb does not end list mode for the keys queued behind it", async (t) => {
