@@ -8,7 +8,10 @@ import { page_keymap_of } from "../src/shared/site/page_keymap_resolve.ts";
 import { site_columns_for } from "../src/shared/site/site_columns.ts";
 import { BROWSER_MODULE_PROTOCOL_VERSION, check_module_args, MAX_ADDRESS_TREES, MAX_COUNT, MAX_SEQUENCE_KEYS, MAX_TREE_BYTES, MODULE_TO_EXTENSION_KINDS, validate_message, validate_module_state, validate_scope_tree } from "../src/shared/browser_module_protocol.ts";
 import type { ScopeNode, ScopeTree } from "../src/shared/browser_module_protocol.ts";
-import { address_entry_of, address_trees_of_keymap, counted_steps, HINT_LINE_WORD, keymap_for_page, line_text_of, locked_page_command_ids, matcher_keymap_of, native_allowed_by, native_leaf_of, page_hint_action_of, page_hint_choice_of, resolve_run, runs_on_locked_pages, scope_tree_of } from "../src/shared/browser_module_scope.ts";
+import { address_entry_of, address_trees_of_keymap, counted_steps, HINT_LINE_WORD, hint_features_of, keymap_for_page, line_text_of, locked_page_command_ids, matcher_keymap_of, native_allowed_by, native_leaf_of, page_hint_action_of, page_hint_choice_of, resolve_run, runs_on_locked_pages, scope_tree_of } from "../src/shared/browser_module_scope.ts";
+import type { ModulePart } from "../src/shared/browser_module_levels.ts";
+import { MODULE_FEATURES } from "../src/shared/browser_module_levels.ts";
+import { has_hello_feature } from "../src/shared/browser_module_protocol.ts";
 import type { HintFeatures, MatcherLeaf } from "../src/shared/browser_module_scope.ts";
 import { empty_config } from "../src/shared/config/config_load.ts";
 import type { KeymapConfig } from "../src/shared/keymap.ts";
@@ -861,4 +864,24 @@ test("a module with hint_context_menu maps ;c and its filter keys, and a module 
   assert.equal(page_hint_action_of(keymap, "; c l", { links: true, filters: true, states: true, texts: true, frames: true, visuals: true, media: true, inspects: true, grabs: true, media_modes: true, grab_moves: true }).ok, false);
   assert.equal(page_hint_choice_of({ action: "context_menu", filter: "clickable" }, { context_menus: true }).ok, true);
   assert.equal(page_hint_choice_of({ action: "context_menu", filter: "clickable", rapid: true }, { links: true, context_menus: true }).ok, false);
+});
+
+// No hello turns on one hint feature alone: features share a part and a level. So each field is held to the hello feature it names, over hellos that split the parts and the levels apart.
+test("hint_features_of maps each field to its own hello feature, and item_mode is the items field", () => {
+  const sources: Record<keyof HintFeatures, string[]> = {
+    links: ["hint_links"], filters: ["hint_filters"], states: ["hint_states"], texts: ["hint_texts"], frames: ["hint_frames"], visuals: ["visual_hints", "visual_mode"], media: ["hint_media"], inspects: ["hint_inspect"],
+    grabs: ["hint_grab"], media_modes: ["hint_media_mode"], grab_moves: ["hint_grab_move"], items: ["item_mode"], context_menus: ["hint_context_menu"],
+  };
+  const parts = Object.keys(MODULE_FEATURES) as ModulePart[];
+  const hellos = [undefined, { level: 0 }, { level: 1 }, { level: 11 }, { level: 12 }, { level: 99 }, ...parts.flatMap((part) => [{ level: 99, off: [part] }, { level: 1, off: [part] }])].map((hello) => (hello && { v: 1, module_version: "t", ...hello }));
+  const fields = Object.keys(sources) as (keyof HintFeatures)[];
+  assert.deepEqual(Object.keys(hint_features_of(undefined)), fields);
+  for (const hello of hellos) {
+    const got = hint_features_of(hello);
+    for (const field of fields) assert.equal(got[field], sources[field]!.every((feature) => has_hello_feature(hello, feature as never)), `${field} for ${JSON.stringify(hello)}`);
+  }
+  assert.ok(Object.values(hint_features_of({ v: 1, module_version: "t", level: 99 })).every(Boolean));
+  assert.ok(Object.values(hint_features_of(undefined)).every((on) => !on));
+  const media_off = hint_features_of({ v: 1, module_version: "t", level: 99, off: ["media"] });
+  assert.deepEqual([media_off.media, media_off.media_modes], [true, false]);
 });
