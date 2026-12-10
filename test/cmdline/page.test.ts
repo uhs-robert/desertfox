@@ -710,6 +710,8 @@ test("a search line shows no widgets", async (t) => {
   assert.deepEqual(status.children, []);
 });
 
+// The shipped Tab, which starts list mode on rows that have actions.
+const INTO_LIST_KEYMAP = { ...KEYMAP, modes: { ...KEYMAP.modes, cmdline: { kind: "branch", children: { ...(KEYMAP.modes.cmdline as { children: Record<string, unknown> }).children, "<Tab>": { kind: "leaf", steps: [{ invocation: { id: "cmdline.next_completion", args: { into_list: true } }, runs_in: "content", count_rule: "ignore" }] } } } } };
 const OPEN_COMMAND = { id: "open.url", name: "open", label: "Open", intent: "Open a page.", params: [{ name: "url", type: "string", rest: true, main: true, values: { from: "open" } }] };
 const FINDER_COMMAND = { id: "open.anything", name: "anything", label: "Find anything", intent: "Find a page.", params: [{ name: "query", type: "string", rest: true, main: true, values: { from: "anything" } }] };
 const ranked_row = (name: string, url: string, extra: Record<string, unknown> = {}) => ({ name, url, score: 10, positions: [], ...extra });
@@ -717,8 +719,8 @@ type Posted = { seq: number; word: string; source: string };
 
 // A line on `text` whose rank port opened and asked for its first word.
 // The finder asks only once the engines and the tabs are in, so `before_rank` answers those first.
-async function ranked_line(t: TestContext, tag: string, text: string, before_rank: (page: Awaited<ReturnType<typeof load_page>>) => Promise<void> = async () => {}) {
-  const page = await load_page(t, tag, { extra_commands: [OPEN_COMMAND, FINDER_COMMAND] });
+async function ranked_line(t: TestContext, tag: string, text: string, before_rank: (page: Awaited<ReturnType<typeof load_page>>) => Promise<void> = async () => {}, keymap: typeof KEYMAP | typeof INTO_LIST_KEYMAP = KEYMAP) {
+  const page = await load_page(t, tag, { extra_commands: [OPEN_COMMAND, FINDER_COMMAND], keymap });
   const host = page.post_start(TICKET, text);
   await host.opened();
   host.port.postMessage({ desertfox_cmdline: { kind: "focused" } });
@@ -1571,6 +1573,46 @@ test("keys queued behind a held verb never type into the line after Escape leave
   await settle();
   assert.equal(input.value, before);
   assert.equal(sent.some((message) => message.type === "run"), false);
+});
+
+test("keys held behind a Tab that waits for rows never type or leave as late keys when Escape closes the line", async (t) => {
+  const { input, host, answer, press, sent } = await ranked_line(t, "hold_tab_escape", "open git", undefined, INTO_LIST_KEYMAP);
+  press("Tab");
+  press("j");
+  press("x");
+  press("Escape");
+  await until(() => host.received.some((data) => (data as { desertfox_cmdline: { kind: string } }).desertfox_cmdline.kind === "close"));
+  answer([ranked_row("GitHub", "https://github.com/")]);
+  await settle();
+  assert.equal(input.value, "open git");
+  host.port.postMessage({ desertfox_cmdline: { kind: "drain" } });
+  await until(() => late_keys_of(host.received) !== undefined);
+  assert.deepEqual(late_keys_of(host.received), [], "no held key goes back to the page");
+  assert.equal(sent.some((message) => message.type === "run"), false);
+});
+
+test("a Tab held for rows with Enter behind it still sends Enter as a late key when the line closes", async (t) => {
+  const { host, press, answer } = await ranked_line(t, "hold_tab_enter", "open git", undefined, INTO_LIST_KEYMAP);
+  press("Tab");
+  press("Enter");
+  press("c", { ctrlKey: true });
+  await until(() => host.received.some((data) => (data as { desertfox_cmdline: { kind: string } }).desertfox_cmdline.kind === "close"));
+  answer([ranked_row("GitHub", "https://github.com/")]);
+  host.port.postMessage({ desertfox_cmdline: { kind: "drain" } });
+  await until(() => late_keys_of(host.received) !== undefined);
+  assert.deepEqual(late_keys_of(host.received), ["<Enter>"]);
+});
+
+test("opening the picker from a held verb does not end list mode for the keys queued behind it", async (t) => {
+  const picker_key = { kind: "leaf", steps: [{ invocation: { id: "tab.act", args: { action: "group" }, prompt: { param: "group" } }, runs_in: "content", count_rule: "ignore" }] };
+  const { press, input, prompt, land_list } = await keys_line(t, "list_chunk_picker", { list_chunk: "waits", extra_keys: { z: picker_key } });
+  press("z");
+  press("y");
+  land_list();
+  await until(() => prompt.textContent === "group: ");
+  await until(() => input.value.includes("y"));
+  assert.equal(prompt.textContent, "group: ");
+  assert.ok(input.value.includes("y"), "the key behind the verb typed into the picker");
 });
 
 test("navigation replayed after the hold limit keeps the unavailable note", async (t) => {

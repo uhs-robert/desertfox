@@ -466,6 +466,8 @@ export function create_session(deps: SessionDeps) {
     // The keymap mode of the kind the keys panel shows.
     get_list_mode: (): string => LIST_KIND_HEADS[active_kind() ?? DEFAULT_LIST_KIND].mode,
     in_list_mode,
+    // Whether the line still has a list kind, which a picker opened from list mode keeps.
+    in_list_kind: () => list_kind !== undefined,
     // The rows to draw: none while the list is closed.
     get_rows: rows,
     get_selected: highlighted,
