@@ -470,7 +470,7 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
     };
     const select = (tab: { browser: unknown }) => void (selected = tab);
     // A window event with no data, as `deactivate` when the window loses the focus.
-    const fire = (type: string, target?: unknown) => [...(listeners.get(type) ?? [])].forEach((listener) => listener(key_event(type, { target })));
+    const fire = (type: string, target?: unknown, patch: Partial<FakeEvent> = {}) => [...(listeners.get(type) ?? [])].forEach((listener) => listener(key_event(type, { target, ...patch })));
     const fire_root = (type: string) => [...root_others].forEach(([each, listener]) => each === type && listener(key_event(type)));
     const hook_count = () => root_keydown.size + root_others.size + [...listeners.values()].reduce((sum, each) => sum + each.size, 0);
     // A tab's location change as Firefox's progress listeners hear it. `flags` 1 is a change in the same document (a pushState).

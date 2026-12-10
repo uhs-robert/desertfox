@@ -799,11 +799,28 @@
       let line_hold;
       let finished = false;
       let cancelled = false;
+      let user_presses = 0;
+      let pending_returns = 0;
+      const on_user_press = (event) => void (event.isTrusted && user_presses++);
+      const watch_presses = () => pending_returns++ === 0 && win.addEventListener("mousedown", on_user_press, true);
+      const unwatch_presses = () => {
+        pending_returns = 0;
+        win.removeEventListener("mousedown", on_user_press, true);
+      };
+      const settle_return = () => --pending_returns <= 0 && unwatch_presses();
       const may_return_focus = () => return_focus_to !== void 0 && latest_once_walks.get(win) === handle && !cancelled;
-      const return_focus_soon = () => win.setTimeout(() => may_return_focus() && return_focus(win, return_focus_to, browser2, walk.inner), 0);
-      const reply_for = (refocus) => (reply) => {
-        on_reply?.(reply);
-        if (refocus && may_return_focus()) return_focus_soon();
+      const return_focus_soon = (presses) => win.setTimeout(() => {
+        if (may_return_focus() && presses === user_presses) return_focus(win, return_focus_to, browser2, walk.inner);
+        settle_return();
+      }, 0);
+      const reply_for = (refocus) => {
+        const presses = user_presses;
+        return (reply) => {
+          on_reply?.(reply);
+          if (!refocus) return;
+          if (may_return_focus()) return_focus_soon(presses);
+          else settle_return();
+        };
       };
       const still_on_its_page = () => walks.get(win) === walk && win.gBrowser.selectedBrowser === browser2 && browser2.innerWindowID === walk.inner;
       function feed(event) {
@@ -830,7 +847,12 @@
         const keys = path.join(" ");
         const forward2 = result.leaf.scope === "forward";
         const refocus = forward2 && !walk.line_keys.has(keys) && !core2.focus_keys(win).includes(keys);
-        if (!run_leaf(result, path, walk, context, token, reply_for(refocus))) return { kind: "ended" };
+        const returns = return_focus_to !== void 0 && (refocus || !forward2);
+        if (returns) watch_presses();
+        if (!run_leaf(result, path, walk, context, token, reply_for(refocus))) {
+          if (returns) settle_return();
+          return { kind: "ended" };
+        }
         if (forward2 && walk.line_keys.has(keys) && holds.get(win)?.browser === browser2) {
           line_hold = holds.get(win);
           line_hold.on_taken = on_line_taken;
@@ -838,14 +860,17 @@
           return { kind: "line", keys };
         }
         finished = !walk.held;
-        if (!forward2 && return_focus_to !== void 0) return_focus_soon();
+        if (!forward2 && return_focus_to !== void 0) return_focus_soon(user_presses);
         return { kind: "ran", keys, held: walk.held, forward: forward2 };
       }
       const end = () => {
-        if (!finished) cancelled = true;
+        if (!finished) {
+          cancelled = true;
+          unwatch_presses();
+        }
         if (walks.get(win) === walk) walks.delete(win);
       };
-      const handle = { feed, end };
+      const handle = { feed, end, stop_watching: unwatch_presses };
       if (group !== void 0) {
         binding_tokens.push(group);
         if (advance(walk, group).result.kind_ !== "pending") {
@@ -853,6 +878,7 @@
           return void 0;
         }
       }
+      latest_once_walks.get(win)?.stop_watching();
       latest_once_walks.set(win, handle);
       return handle;
     }

@@ -1671,6 +1671,49 @@ test("after the one-shot's leaf the focus goes back to the field: at once for a 
   assert.equal(focus.focuses(), 2, "the answer gives the focus back");
 });
 
+test("a click on a page between the forwarded key and its answer keeps the focus where the user put it", () => {
+  const world = armed_world();
+  const focus = with_focus(world);
+  world.chord();
+  world.in_field("g");
+  world.in_field("t");
+  focus.move_away();
+  world.window.fire("mousedown");
+  answer_runs(world.firefox);
+  world.window.run_timers();
+  assert.equal(focus.focuses(), 0, "the late return must not take the focus from the clicked page");
+  assert.equal(world.window.listener_count("mousedown"), 0, "the cancelled walk left its listener");
+  focus.back_to_field();
+  world.chord();
+  world.in_field("g");
+  world.in_field("t");
+  focus.move_away();
+  answer_runs(world.firefox);
+  world.window.run_timers();
+  assert.equal(focus.focuses(), 1, "a later walk is not cancelled by the old click");
+  assert.equal(world.window.listener_count("mousedown"), 0, "the finished walk left its listener");
+});
+
+test("a press the page script made is no user input, and a newer one-shot leaves no listener behind", () => {
+  const world = armed_world();
+  const focus = with_focus(world);
+  world.chord();
+  world.in_field("g");
+  world.in_field("t");
+  assert.equal(world.window.listener_count("mousedown"), 1);
+  focus.move_away();
+  world.window.fire("mousedown", undefined, { isTrusted: false });
+  answer_runs(world.firefox);
+  world.window.run_timers();
+  assert.equal(focus.focuses(), 1, "an untrusted press is no user input");
+  world.chord();
+  world.in_field("g");
+  world.in_field("t");
+  world.chord();
+  world.in_field("Escape");
+  assert.equal(world.window.listener_count("mousedown"), 0, "an ended walk left its listener");
+});
+
 test("the focus stays where the leaf put it in a field, and a late answer after a newer one-shot was cancelled moves no focus", () => {
   const world = armed_world();
   const focus = with_focus(world);
