@@ -868,6 +868,8 @@ export async function create_session({ name: session_name, timings, sweep = true
     // The count settles before Firefox picks the new active tab, and a late close of the old active tab can move it.
     await wait_for_tabs("the home tab to be the active tab", `browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => tab?.id)`, home.tab_id);
     await wait_event(mark, (event) => event.type === "tree_read" && event.page_id === home_id, `content script ready on ${home_id}`, 10000);
+    // A trusted mouse event, such as a click in a docked toolbox, leaves the window's pointer place behind, and a sidebar a later piece opens under it gets :hover. A mouseout from the widget forgets the place.
+    await evaluate_in_chrome(rdp, `(async () => { for (const w of Services.wm.getEnumerator("navigator:browser")) try { w.synthesizeMouseEvent("mouseout", -1, -1, { button: 0, buttons: 0, clickCount: 0, modifiers: 0 }, { isDOMEventSynthesized: false, isWidgetEventSynthesized: false }); } catch {} })()`);
     await confirm_page_focus(home.tab_id, home.window_id);
     // A page drops the keys of its first moments, and restore_config types ,r, so a pending load waits for the key probe first.
     if (config_restore_pending()) await wait_takes_keys(home_id);

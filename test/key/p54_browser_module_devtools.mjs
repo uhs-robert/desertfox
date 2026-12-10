@@ -64,8 +64,6 @@ export async function run_cases(context) {
   await setup("turn the module on", () => steps.turn_on_module());
   // Moving a toolbox saves its docked height (83 px after the window cases) and its previous host. Later pieces open toolboxes in that panel and miss their clicks.
   on_teardown(() => chrome(`(async () => { for (const name of ["devtools.toolbox.footer.height", "devtools.toolbox.previousHost"]) Services.prefs.clearUserPref(name); })()`));
-  // A trusted click in a docked toolbox leaves the window's pointer place there, so a sidebar a later piece opens under that place gets :hover. A mouseout from the widget forgets the place.
-  on_teardown(() => chrome(`(async () => { for (const w of Services.wm.getEnumerator("navigator:browser")) w.synthesizeMouseEvent("mouseout", -1, -1, { button: 0, buttons: 0, clickCount: 0, modifiers: 0 }, { isDOMEventSynthesized: false, isWidgetEventSynthesized: false }); })()`));
 
   // Each case opens DevTools on a data: page in a tab of its own, which the teardown closes. With DevTools on a test page's origin, no test page took the focus again after the toolbox closed (measured).
   // The first toolbox takes longer than one debugger call may run, so the call starts it and the case waits for it. The same holds for a tool's first load.
