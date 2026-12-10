@@ -27,10 +27,11 @@ import { create_list } from "./list.ts";
 import { wheel_rows } from "./wheel.ts";
 import type { Wheel_state } from "./wheel.ts";
 import type { LiveKind, Peek } from "../shared/completion/live.ts";
-import { DEFAULT_LIST_KIND, kind_of_verb, LIST_KINDS } from "./list_kinds.ts";
-import { create_session, ROW_COMMANDS } from "./session.ts";
+import { DEFAULT_LIST_KIND, LIST_KIND_HEADS } from "./list_kind_heads.ts";
+import { create_session, LIST_CHUNK_COMMANDS, ROW_COMMANDS } from "./session.ts";
 import { create_keys_loader } from "./keys_loader.ts";
 import { create_finder_loader } from "./finder_loader.ts";
+import { create_list_ops_loader } from "./list_ops_loader.ts";
 import { create_setting_completion_loader } from "./setting_completion_loader.ts";
 import type { Effect, Session } from "./session.ts";
 import { status_widgets } from "./status.ts";
@@ -194,7 +195,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   // The stored keymap holds each list mode's own letters. The background sends the trees with the shared keys in.
   const keymap_with_lists = keymap && { ...keymap, modes: { ...keymap.modes, ...opened.list_modes } };
   const matcher: TokenMatcher | undefined = keymap_with_lists?.modes.cmdline ? create_matcher(keymap_with_lists) : undefined;
-  const list_tree = keymap_with_lists?.modes[LIST_KINDS[DEFAULT_LIST_KIND].mode];
+  const list_tree = keymap_with_lists?.modes[LIST_KIND_HEADS[DEFAULT_LIST_KIND].mode];
   const leaf_command = (node: TreeNode | undefined) => (node?.kind === "leaf" ? node.steps[0]?.invocation.id : undefined);
   // The keys of the shortest binding of a command, a sequence such as `g?` included.
   const binding_of = (branch: TreeBranch | undefined, id: string): string[] | undefined => {
@@ -276,7 +277,10 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   const setting_rows = create_setting_completion_loader(document, () => sources_changed());
   // The finder's ranking loads on the first `,,` completion. Until it lands, that completion is loading.
   const finder_rows = create_finder_loader(document, () => sources_changed());
+  // The list operations load when list mode starts. A list key pressed meanwhile waits for them. A failed load stays failed for the line, so the keys say they are unavailable.
+  const list_ops = create_list_ops_loader(document, () => sources_changed());
   const close_sources = () => {
+    list_ops.close();
     setting_rows.close();
     finder_rows.close();
     keys.close_();
@@ -300,6 +304,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     has_param: (command_id, name) => lookup.find(command_id)?.params?.some((param) => param.name === name) === true,
     peek: peek_sources,
     busy: () => verb_running,
+    list_chunk: () => list_ops.read("list"),
     containers: opened.container_stores,
     complete: start.search ? undefined : create_completer(lookup, opened.commands, opened.command_aliases, opened.sources, opened_from, live, opened.theme_names, ranked, opened.font_names, opened.current_cookie_store_id === undefined ? undefined : opened.container_stores.find((store) => store.cookie_store_id === opened.current_cookie_store_id)?.name, setting_rows.read, finder_rows.read),
     // Only a missing value is caught here. The router still checks everything else when it runs the command.
@@ -337,7 +342,10 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     prompt.textContent = session.get_prompt() ?? line_prompt;
     document.body.classList.toggle("desertfox-cmdline-list", session.in_list_mode());
     // Back from list mode the caret was off, so it goes to the end of the text.
-    if (was_in_list_mode && !session.in_list_mode()) input.setSelectionRange(input.value.length, input.value.length);
+    if (was_in_list_mode && !session.in_list_mode()) {
+      input.setSelectionRange(input.value.length, input.value.length);
+      drop_keys_held_for_list_chunk();
+    }
     if (!session.in_list_mode()) keys.close_();
     was_in_list_mode = session.in_list_mode();
     draw_note();
@@ -358,7 +366,17 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   let held: ({ steps: Extract<KeyOutcome, { kind: "hold" }>["steps"] } | { token: string })[] = [];
   let hold_timer: ReturnType<typeof setTimeout> | undefined;
   // Keys still waiting for `focused`, and keys held for rows, came after the key that ended the line, so they are late too.
+  // A list key waiting for the chunk, and every key queued behind it, belong to a list mode that ended. They must neither replay on the typing line nor reach the page as late keys.
+  const drop_keys_held_for_list_chunk = () => {
+    const first = held[0];
+    if (first && "steps" in first && LIST_CHUNK_COMMANDS.has(first.steps[0]!.id)) {
+      held = [];
+      clearTimeout(hold_timer);
+      hold_timer = undefined;
+    }
+  };
   const take_late_keys = () => {
+    drop_keys_held_for_list_chunk();
     if (!late_keys) {
       late_keys = [...(typed_before_focused ?? []), ...held.flatMap((entry) => ("token" in entry ? [entry.token] : []))];
       held = [];
@@ -393,16 +411,15 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     };
     // A drop that is refused, or that changes no order, never gets the patch its highlight waits for.
     const pending_move = effect.move;
-    const kind = LIST_KINDS[kind_of_verb(effect.invocations[0]!.id)!];
-    if (kind.stale_after_verb !== undefined) verb_running = true;
+    if (effect.stale_after_verb !== undefined) verb_running = true;
     // A kind whose rows the line fetched once reads them again, so the deleted ones leave the list.
-    const refresh_rows = () => live.refresh(kind.stale_after_verb ?? []);
+    const refresh_rows = () => live.refresh(effect.stale_after_verb ?? []);
     // One run message at a time and each answers alone, so a refused row never stops the rows after it.
     const run_all = async () => {
       const refusals: string[] = [];
       let done = 0;
       for (const invocation of effect.invocations) {
-        const lost = { ok: false as const, refusal: { id: invocation.id, message: `could not change the ${kind.name} rows` } };
+        const lost = { ok: false as const, refusal: { id: invocation.id, message: `could not change the ${effect.kind_name} rows` } };
         const answer = await refused_as(ask_background<RunResponse | undefined>({ type: "run", invocations: [invocation], mode: "normal", from_line: true, skip_repeat: true }), lost);
         if (answer === undefined || answer.ok) done++;
         else refusals.push(answer.refusal.message);

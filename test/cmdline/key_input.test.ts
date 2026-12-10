@@ -2,7 +2,7 @@ import type { Peek } from "../../src/shared/completion/live.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { edit_forwarded, run_steps, run_token, run_token_without_keymap } from "../../src/cmdline/key_input.ts";
-import { create_session } from "../../src/cmdline/session.ts";
+import { create_session } from "./session_with_list.ts";
 import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import { create_matcher } from "../../src/shared/keys/index.ts";
 import { COMPILED_KEYMAP_VERSION } from "../../src/shared/prefix_tree.ts";
