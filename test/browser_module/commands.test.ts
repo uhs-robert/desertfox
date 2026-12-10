@@ -1733,6 +1733,38 @@ test("a walk whose answer never comes leaves no listener once a newer walk start
   assert.equal(world.window.listener_count("mousedown"), 0, "a failed answer left its listener");
 });
 
+test("a click after the walk ended at its leaf and before the answer still cancels the return", () => {
+  const world = armed_world();
+  const focus = with_focus(world);
+  const win = vm.runInContext("globalThis", world.window.win.context!);
+  const walk = walk_of(world.core, win, { return_focus_to: world.page.field })!;
+  walk.feed(key_event("g"));
+  assert.equal(walk.feed(key_event("t")).kind, "ran");
+  walk.end();
+  focus.move_away();
+  world.window.fire("mousedown");
+  answer_runs(world.firefox);
+  world.window.run_timers();
+  assert.equal(focus.focuses(), 0, "the walk stopped listening at its end, before its answer");
+  assert.equal(world.window.listener_count("mousedown"), 0);
+});
+
+test("a held walk that a newer walk replaced ends at its next key and starts no listener", () => {
+  const tree: ScopeTree = { children: { e: { children: { x: "forward", y: "forward" } } } };
+  const world = armed_world({ tree });
+  with_focus(world);
+  const win = vm.runInContext("globalThis", world.window.win.context!);
+  const options = { return_focus_to: world.page.field };
+  const held = walk_of(world.core, win, { ...options, group: "e" })!;
+  held.feed(key_event(" "));
+  assert.equal(held.feed(key_event("x")).kind, "ran");
+  assert.equal(world.window.listener_count("mousedown"), 1);
+  assert.ok(walk_of(world.core, win, options));
+  assert.equal(world.window.listener_count("mousedown"), 0, "the newer walk stopped the older one");
+  assert.equal(held.feed(key_event("y")).kind, "ended", "the replaced walk sends nothing");
+  assert.equal(world.window.listener_count("mousedown"), 0, "the replaced walk listened again");
+});
+
 test("a press the page script made is no user input, and a newer one-shot leaves no listener behind", () => {
   const world = armed_world();
   const focus = with_focus(world);
