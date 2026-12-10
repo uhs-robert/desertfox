@@ -490,3 +490,16 @@ test("matcher: binds_after_ counts a Space that ends a hold as binding", () => {
   assert.equal(matcher.binds_after_("normal", [], "<Space>"), true);
   assert.equal(matcher.binds_after_("normal", ["i"], "<Space>"), true);
 });
+
+test("a user key that the compile refuses keeps the default key it extends", () => {
+  const defaults: KeymapConfig = { normal: { j: { id: "a.b" } }, devtools: { j: { id: "a.b" } } };
+  const user: KeymapConfig = { normal: { jx: { id: "refused.id" } }, devtools: { "j<Enter>": { id: "a.b" } } };
+  const refusing = (id: string) => {
+    const info = resolve(id);
+    return info && { ...info, step_problem: (invocation: { id: string }) => (invocation.id === "refused.id" ? "refused" : undefined) };
+  };
+  const { compiled, warnings } = compile_keymap(merge_keymaps(defaults, user), {}, refusing, undefined, default_layer_of(defaults, user));
+  assert.equal(compiled.modes.normal!.children["j"]!.kind, "leaf");
+  assert.equal(compiled.modes.devtools!.children["j"]!.kind, "leaf");
+  assert.ok(!warnings.some((warning) => warning.includes("dropped default keys")));
+});
