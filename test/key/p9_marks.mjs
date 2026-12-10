@@ -4,7 +4,7 @@
 // List mode: `:mark.delete ` and `:quickmark.delete ` list the keys, Tab starts list mode on them, and x deletes the marked rows, or the highlighted one.
 // A private window keeps its marks apart from the normal ones, and the harness has no private window or second window helper, so only the unit tests cover those and the tab order across windows.
 
-export const areas = ["scroll", "keys", "whichkey", "tabs"];
+export const areas = ["scroll", "keys", "whichkey", "tabs", "cmdline"];
 
 export async function run_cases({ run_case, open_page, press_keys, poll_until, events, wait_event, wait_active_tab, scroll_of, last_scroll_y, scroll_delta_by_press, expect, wait_cmdline, close_cmdline, type_in_line, read_cmdline_state, expect_no_scroll, expect_absent, barrier, badge_is, in_active_tab, in_background, which_key_delay_ms, sleep, settle_focus }) {
   const to_y = async (page_id, keys, y, what) => {

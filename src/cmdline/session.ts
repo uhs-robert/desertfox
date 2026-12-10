@@ -46,6 +46,8 @@ export type SessionDeps = {
   search?: boolean;
   // What the sources hold now, with no fetch. The tab model's rows, hidden tabs included, are undefined before its first snapshot, and the selection is checked against them. Every other kind is undefined until its fetch lands.
   peek?: Peek;
+  // Whether a verb of a kind that reads its rows again is still running. Its keys do nothing meanwhile, and the session keeps its state as it was.
+  busy?: () => boolean;
   // The containers a tab list can reopen tabs in. Empty on a private line, which has none.
   containers?: readonly ContainerStore[];
   // Whether a command takes a param of this name. Shift+Enter sets `where` on the commands that have one.
@@ -417,6 +419,7 @@ export function create_session(deps: SessionDeps) {
 
   // Mute, pin and the other verbs run on the marked rows of the kind, else the highlighted one, and a verb that asks for a value opens its picker first.
   const act_on_rows = (kind: RowKind, verb_id: string, args: Record<string, unknown> | undefined, prompt_param: string | undefined): Effect => {
+    if (LIST_KINDS[kind].stale_after_verb !== undefined && deps.busy?.()) return { kind: "render" };
     if (LIST_KINDS[kind].verbs[verb_id]!.drops_at_cursor?.(args)) return drop_at_cursor(kind, verb_id, args);
     range = undefined;
     const { refs, skipped } = acted_rows(active_kind() ?? kind);

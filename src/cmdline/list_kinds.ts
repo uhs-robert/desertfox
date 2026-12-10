@@ -38,13 +38,16 @@ export const LIST_KINDS: Record<RowKind, ListKind> = {
     live_refs: (peek) => peek("marks")?.map((item) => item.name),
     target: (refs) => refs.map((key) => ({ mark: key })),
   },
-  // The list holds the configured quickmarks too, which the verb refuses with its own message. The rows come from `quickmarks` or `saved_quickmarks`. The saved ones are a subset of all of them, and a list of the saved ones never fetches the rest.
+  // The list holds the configured quickmarks too, which the verb refuses with its own message. The rows come from `quickmarks` or `saved_quickmarks`. Either source can be the older snapshot, so the refs of both count. A list of the saved ones never fetches the full table.
   quickmark: {
     name: "quickmark",
     mode: "list_quickmark",
     verbs: { "quickmark.delete": { removes: () => true } },
     stale_after_verb: ["quickmarks", "saved_quickmarks"],
-    live_refs: (peek) => (peek("quickmarks") ?? peek("saved_quickmarks"))?.map((item) => item.name),
+    live_refs: (peek) => {
+      const cached = [peek("quickmarks"), peek("saved_quickmarks")].filter((items) => items !== undefined);
+      return cached.length === 0 ? undefined : [...new Set(cached.flatMap((items) => items.map((item) => item.name)))];
+    },
     target: (refs) => refs.map((key) => ({ quickmark: key })),
   },
 };

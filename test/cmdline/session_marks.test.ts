@@ -18,7 +18,7 @@ const COMMANDS = registry.list().map(command_meta);
 const lookup = create_word_lookup(COMMANDS, {});
 const SOURCES = { search_engines: [], containers: [] };
 
-const make = async (line: string, answers: Record<string, CompleteItemsAnswer["items"]>) => {
+const make = async (line: string, answers: Record<string, CompleteItemsAnswer["items"]>, { cached_before = [] as ("quickmarks" | "marks")[] } = {}) => {
   const live = create_live_source({
     ask: async (kind) => ({ items: answers[kind] ?? [] }) as CompleteItemsAnswer,
     tabs: () => [],
@@ -37,6 +37,9 @@ const make = async (line: string, answers: Record<string, CompleteItemsAnswer["i
       return checked && !checked.ok && checked.missing_param !== undefined ? checked.error : undefined;
     },
   });
+  // A source an earlier list of this line already read, so its snapshot is older than the one the list shows.
+  for (const kind of cached_before) live.read(kind);
+  await new Promise((resolve) => setTimeout(resolve, 0));
   session.open(line);
   await new Promise((resolve) => setTimeout(resolve, 0));
   return session;
@@ -103,4 +106,13 @@ test("a source read again drops the deleted marks from the list", async () => {
   assert.deepEqual(live_asks, ["marks", "marks"], "a kind never read is not fetched");
   const read = live.read("marks");
   assert.deepEqual(read.loading ? [] : read.items.map((item) => item.name), ["b", "C"]);
+});
+
+test("an older full quickmark table in the cache does not drop a displayed saved row from the call", async () => {
+  const session = await make("quickmark.delete ", { quickmarks: [{ name: "a", description: "a.test" }], saved_quickmarks: [{ name: "a", description: "a.test" }, { name: "b", description: "b.test" }] }, { cached_before: ["quickmarks"] });
+  session.run("cmdline.next_completion", { into_list: true });
+  session.run("list.select", { action: "all" });
+  const effect = session.run("quickmark.delete", undefined, { param: "quickmark" });
+  const calls = effect.kind === "run_verb" ? effect.invocations : [];
+  assert.deepEqual(calls.map((call) => call.args), [{ quickmark: "a" }, { quickmark: "b" }]);
 });
