@@ -9,7 +9,7 @@ import { RANKED_ROWS } from "../../src/shared/rank_port.ts";
 import { create_model_client } from "../../src/shared/completion/model_client.ts";
 import { create_live_source } from "../../src/shared/completion/live.ts";
 import { create_completer } from "../../src/shared/completion/sources.ts";
-import { create_session } from "../../src/cmdline/session.ts";
+import { create_session } from "./session_with_list.ts";
 import { decode_ref, FINDER_PARAM } from "../../src/shared/anything_ref.ts";
 import type { AnythingRef } from "../../src/shared/anything_ref.ts";
 import type { CommandMeta } from "../../src/shared/command.ts";
@@ -192,7 +192,7 @@ test("row keys act on the highlighted tab row", async () => {
   assert.equal(session.get_rows()[0]?.tab?.id, 2);
   assert.deepEqual([session.get_rows()[0]?.kind, session.get_rows()[0]?.row_ref], ["tab", "2"]);
   const effect = session.run("tab.act", { action: "close", force: false });
-  assert.deepEqual(effect, { kind: "run_verb", invocations: [{ id: "tab.act", args: { action: "close", force: false, tabs: "2" } }] });
+  assert.deepEqual(effect, { kind: "run_verb", kind_name: "tab", invocations: [{ id: "tab.act", args: { action: "close", force: false, tabs: "2" } }] });
 });
 
 test("an engine keyword with a space and more text puts that engine's row before the default row", () => {

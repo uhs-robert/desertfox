@@ -3,7 +3,7 @@ import type { Peek } from "../../src/shared/completion/live.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
-import { create_session } from "../../src/cmdline/session.ts";
+import { create_session } from "./session_with_list.ts";
 import { create_completer } from "../../src/shared/completion/sources.ts";
 import { create_live_source } from "../../src/shared/completion/live.ts";
 import { create_word_lookup } from "../../src/shared/completion/word_lookup.ts";

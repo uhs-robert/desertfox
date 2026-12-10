@@ -1,4 +1,5 @@
 import { anything_ranked } from "../../src/shared/completion/anything.ts";
+import { create_list_ops } from "../../src/cmdline/list_ops.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CMDLINE_STYLE } from "../../src/cmdline/style.ts";
@@ -66,9 +67,10 @@ function fake_element() {
 type StorageListener = (changes: Record<string, { newValue?: unknown }>, area: string) => void;
 // `keys_chunk`: whether the keys panel script loads (the default) or fails. `keys_opens_on_prefix`: whether the stand-in panel shows for a held prefix at once, as the real one does after its delay.
 // `theme`: the stored theme record, which carries the style name and `cmdline_position`. Absent reads as no record.
-type PageSetup = { keys_chunk?: "loads" | "fails" | "fails_once"; keys_opens_on_prefix?: boolean; keymap?: unknown; with_tab_command?: boolean; without_prompt?: boolean; prompt?: string; widgets?: string[]; extra_commands?: unknown[]; list_modes?: unknown; run_answer?: (message: unknown) => Promise<unknown>; theme?: unknown };
+// `list_chunk`: whether the list script loads at once (the default), fails, or waits for `land_list` or `fail_list`.
+type PageSetup = { list_chunk?: "loads" | "fails" | "waits"; keys_chunk?: "loads" | "fails" | "fails_once"; keys_opens_on_prefix?: boolean; keymap?: unknown; with_tab_command?: boolean; without_prompt?: boolean; prompt?: string; widgets?: string[]; extra_commands?: unknown[]; list_modes?: unknown; run_answer?: (message: unknown) => Promise<unknown>; theme?: unknown };
 
-async function load_page(t: TestContext, tag: string, { keys_chunk = "loads", keys_opens_on_prefix = true, keymap = KEYMAP, with_tab_command = false, without_prompt = false, prompt: configured, widgets, extra_commands = [], list_modes, run_answer, theme }: PageSetup = {}) {
+async function load_page(t: TestContext, tag: string, { list_chunk = "loads", keys_chunk = "loads", keys_opens_on_prefix = true, keymap = KEYMAP, with_tab_command = false, without_prompt = false, prompt: configured, widgets, extra_commands = [], list_modes, run_answer, theme }: PageSetup = {}) {
   // The classes on the body, as `toggle` left them.
   const body_classes = new Set<string>();
   // The body's data attributes: the place the page read, and `placed` once the host moved the frame.
@@ -84,6 +86,19 @@ async function load_page(t: TestContext, tag: string, { keys_chunk = "loads", ke
   // The script tags the page added, and what it asked of the keys panel, in order. `keys_shown` is what the stand-in says is shown.
   const script_tags: string[] = [];
   const keys_log: string[] = [];
+  // The list script tags the page added, and the one that `list_chunk: "waits"` holds back.
+  const list_tags: string[] = [];
+  let waiting_list_tag: { onload?: () => void; onerror?: () => void } | undefined;
+  const land_list = () => {
+    (globalThis as Record<string, unknown>).desertfox_cmdline_list = { create_list_ops };
+    waiting_list_tag?.onload?.();
+  };
+  const land_list_for = (element: { onload?: () => void }) => () => {
+    (globalThis as Record<string, unknown>).desertfox_cmdline_list = { create_list_ops };
+    element.onload?.();
+  };
+  const fail_list = () => waiting_list_tag?.onerror?.();
+  delete (globalThis as Record<string, unknown>).desertfox_cmdline_list;
   let keys_shown: "all" | "prefix" | undefined;
   const stand_in_panel = () => ({
     show_all_: () => void (keys_log.push("all"), (keys_shown = "all")),
@@ -155,6 +170,12 @@ async function load_page(t: TestContext, tag: string, { keys_chunk = "loads", ke
           if (element.src === "cmdline_finder.js") {
             (globalThis as Record<string, unknown>).desertfox_cmdline_finder = { anything_ranked };
             return void queueMicrotask(() => element.onload?.());
+          }
+          if (element.src === "cmdline_list.js") {
+            list_tags.push(element.src);
+            if (list_chunk === "waits") return void (waiting_list_tag = element);
+            if (list_chunk === "fails") return void queueMicrotask(() => element.onerror?.());
+            return void queueMicrotask(land_list_for(element));
           }
           script_tags.push(element.src);
           if (keys_chunk === "fails" || (keys_chunk === "fails_once" && script_tags.length === 1)) return void queueMicrotask(() => element.onerror?.());
@@ -228,7 +249,7 @@ async function load_page(t: TestContext, tag: string, { keys_chunk = "loads", ke
     has_focus = focused;
     if (!focused) other_window_listeners.blur?.();
   };
-  return { body_classes, body_data, set_focus, input, list, panel, note, prompt, status, to_parent, to_background, sent, item_asks, model_ports, head, storage_listeners, post_start, press_enter, press, script_tags, keys_log, keys_is_open: () => keys_shown !== undefined };
+  return { body_classes, body_data, set_focus, input, list, panel, note, prompt, status, to_parent, to_background, sent, item_asks, model_ports, head, storage_listeners, post_start, press_enter, press, script_tags, list_tags, land_list, fail_list, keys_log, keys_is_open: () => keys_shown !== undefined };
 }
 
 // Port messages arrive on a later turn, and later still on a busy machine.
@@ -969,7 +990,7 @@ async function keys_line(t: TestContext, tag: string, { keys_key = "?", delay_ms
   const draw = page.list.replaceChildren;
   page.list.replaceChildren = (...nodes: unknown[]) => (counted.redraws++, draw(...nodes));
   const selected_rows = () => (page.list.children as { className: string }[]).filter((row) => row.className.includes("desertfox-cmdline-item-selected")).length;
-  return { ...page, counted, selected_rows };
+  return { ...page, host, counted, selected_rows };
 }
 
 test("? loads the keys chunk once and shows the panel, and the tab rows are not drawn again", async (t) => {
@@ -1223,13 +1244,13 @@ const DELETE_COMMANDS = [
   { id: "quickmark.list", name: "quickmarks", label: "List quickmarks", intent: "", params: [{ name: "quickmark", type: "string", rest: true, main: true, values: { from: "quickmarks" } }] },
 ];
 
-async function marks_line(t: TestContext, tag: string, text: string, run_answer: (message: unknown) => Promise<unknown>) {
+async function marks_line(t: TestContext, tag: string, text: string, run_answer: (message: unknown) => Promise<unknown>, setup: PageSetup = {}) {
   const key = (id: string, args?: Record<string, unknown>) => ({ kind: "leaf", steps: [{ invocation: { id, ...(args && { args }) }, runs_in: "content", count_rule: "ignore" }] });
   const verbs = (id: string) => ({ kind: "branch", children: { x: key(id), q: key("list.leave", { to: "close" }), "<Space>": key("list.select", { action: "toggle" }), "<C-a>": key("list.select", { action: "all" }) } });
   const cmdline = (KEYMAP.modes.cmdline as { children: Record<string, unknown> }).children;
   const list_modes = { list_mark: verbs("mark.delete"), list_quickmark: verbs("quickmark.delete") };
   const keymap = { ...KEYMAP, modes: { ...KEYMAP.modes, cmdline: { kind: "branch", children: { ...cmdline, "<Tab>": key("cmdline.next_completion", { into_list: true }) } }, ...list_modes } };
-  const page = await load_page(t, tag, { extra_commands: DELETE_COMMANDS, keymap, list_modes, run_answer });
+  const page = await load_page(t, tag, { extra_commands: DELETE_COMMANDS, keymap, list_modes, run_answer, ...setup });
   const host = page.post_start(TICKET, text);
   await host.opened();
   host.port.postMessage({ desertfox_cmdline: { kind: "focused" } });
@@ -1392,4 +1413,157 @@ test("the guard holds until the rows are read again, so a key pressed before the
   line.press("x");
   await until(() => line.runs().length === 2);
   assert.deepEqual(line.runs()[1], [{ id: "mark.delete", args: { mark: "b" } }]);
+});
+
+// The list chunk (`cmdline_list.js`) loads when Tab starts list mode. These drive a key against each state of that load.
+const LIST_UNAVAILABLE = "list keys unavailable";
+
+test("a verb key pressed before the list chunk lands waits, then runs on the highlighted row once it lands", async (t) => {
+  const { press, sent, list_tags, land_list } = await keys_line(t, "list_chunk_hold", { list_chunk: "waits", run_answer: async () => ({ ok: true }) });
+  assert.deepEqual(list_tags, ["cmdline_list.js"], "Tab started the load");
+  press("x");
+  await settle();
+  assert.equal(sent.some((message) => message.type === "run"), false, "nothing runs while the chunk is on its way");
+  land_list();
+  await until(() => sent.some((message) => message.type === "run"));
+  assert.deepEqual(sent.filter((message) => message.type === "run"), [RUN_CLOSE]);
+});
+
+test("keys after a held list key replay in order once the chunk lands", async (t) => {
+  const { press, sent, land_list, input } = await keys_line(t, "list_chunk_order", { list_chunk: "waits", run_answer: async () => ({ ok: true }) });
+  press(" ");
+  press(" ");
+  press("x");
+  await settle();
+  assert.equal(sent.some((message) => message.type === "run"), false);
+  land_list();
+  await until(() => sent.some((message) => message.type === "run"));
+  const [run] = sent.filter((message) => message.type === "run") as unknown as { invocations: { args: { tabs: string } }[] }[];
+  assert.equal(run!.invocations[0]!.args.tabs, "1 2", "both marks were set before the verb ran");
+  assert.ok(input.value.length > 0);
+});
+
+test("a list key still held after the hold limit says the list keys are unavailable and runs nothing", async (t) => {
+  const { press, sent, note } = await keys_line(t, "list_chunk_limit", { list_chunk: "waits" });
+  press("x");
+  await until(() => note.textContent === LIST_UNAVAILABLE);
+  assert.equal(sent.some((message) => message.type === "run"), false);
+});
+
+test("a failed list chunk shows the note for a list key, keeps the keys that need no chunk and starts no second load", async (t) => {
+  const { press, sent, note, list_tags, body_classes, prompt } = await keys_line(t, "list_chunk_fails", { list_chunk: "fails" });
+  press("x");
+  await until(() => note.textContent === LIST_UNAVAILABLE);
+  assert.equal(sent.some((message) => message.type === "run"), false);
+  assert.equal(press("j"), true, "list.move needs no chunk");
+  press("i");
+  assert.equal(body_classes.has("desertfox-cmdline-list"), false);
+  press("Tab");
+  await until(() => prompt.textContent === "tab: ");
+  press(" ");
+  await until(() => note.textContent === LIST_UNAVAILABLE);
+  assert.deepEqual(list_tags, ["cmdline_list.js"], "a failed load is not tried again on the line");
+});
+
+test("a list key held for a chunk that then fails runs as unavailable at once and does not wait out the hold limit", async (t) => {
+  const { press, note, fail_list, sent } = await keys_line(t, "list_chunk_fails_late", { list_chunk: "waits" });
+  press("x");
+  await settle();
+  fail_list();
+  await until(() => note.textContent === LIST_UNAVAILABLE);
+  assert.equal(sent.some((message) => message.type === "run"), false);
+});
+
+test("closing the line while the list chunk loads leaves the landing chunk nothing to redraw", async (t) => {
+  const { press, host, land_list, counted, sent } = await keys_line(t, "list_chunk_close", { list_chunk: "waits" });
+  press("x");
+  press("q");
+  await until(() => host.received.some((data) => (data as { desertfox_cmdline: { kind: string } }).desertfox_cmdline.kind === "close"));
+  assert.ok(host.received.some((data) => (data as { desertfox_cmdline: { kind: string } }).desertfox_cmdline.kind === "close"), "the line closed");
+  const redraws = counted.redraws;
+  land_list();
+  await settle();
+  assert.equal(counted.redraws, redraws, "the closed loader does not call the page");
+  assert.equal(sent.some((message) => message.type === "run"), false, "the held key never runs");
+});
+
+test("entering list mode a second time loads the chunk once", async (t) => {
+  const { press, list_tags, sent, body_classes } = await keys_line(t, "list_chunk_twice", { run_answer: async () => ({ ok: true }) });
+  assert.deepEqual(list_tags, ["cmdline_list.js"]);
+  press("i");
+  assert.equal(body_classes.has("desertfox-cmdline-list"), false);
+  press("Tab");
+  await until(() => body_classes.has("desertfox-cmdline-list"));
+  press("x");
+  await until(() => sent.some((message) => message.type === "run"));
+  assert.deepEqual(list_tags, ["cmdline_list.js"], "no second script tag");
+});
+
+test("a verb held for the chunk runs once, and the guard and the re-read still follow it", async (t) => {
+  const answers: ((value: unknown) => void)[] = [];
+  const line = await marks_line(t, "list_chunk_guard", "mark.delete ", () => new Promise((resolve) => void answers.push(resolve)), { list_chunk: "waits" });
+  await line.answer("marks", ["a", "b"]);
+  line.press("Tab");
+  await until(() => line.prompt.textContent === "mark: ");
+  line.press("x");
+  await settle();
+  assert.equal(line.runs().length, 0);
+  line.land_list();
+  await until(() => line.runs().length === 1);
+  line.press("x");
+  await settle();
+  assert.equal(line.runs().length, 1, "the verb guard is on while the run is in flight");
+  answers[0]!({ ok: true });
+  await until(() => line.asks().filter((kind) => kind === "marks").length === 2);
+  await line.answer("marks", ["b"]);
+  await until(() => /mark\.delete b/.test(line.input.value));
+  line.press("x");
+  await until(() => line.runs().length === 2);
+  assert.deepEqual(line.runs()[1], [{ id: "mark.delete", args: { mark: "b" } }]);
+});
+
+test("a verb held for the chunk never runs after the line left list mode", async (t) => {
+  const { press, sent, land_list, body_classes } = await keys_line(t, "list_chunk_left", { list_chunk: "waits", run_answer: async () => ({ ok: true }) });
+  press("x");
+  press("Escape");
+  assert.equal(body_classes.has("desertfox-cmdline-list"), false, "Escape left list mode at once");
+  land_list();
+  await settle();
+  assert.equal(sent.some((message) => message.type === "run"), false);
+});
+
+test("a chunk that lands after the hold limit takes the unavailable note away", async (t) => {
+  const { press, note, land_list } = await keys_line(t, "list_chunk_slow", { list_chunk: "waits" });
+  press("x");
+  await until(() => note.textContent === LIST_UNAVAILABLE);
+  land_list();
+  await until(() => note.textContent !== LIST_UNAVAILABLE);
+  assert.notEqual(note.textContent, LIST_UNAVAILABLE);
+});
+
+test("keys queued behind a verb held for the chunk are dropped when list mode ends, and none reaches the page as a late key", async (t) => {
+  const { press, host, land_list, sent } = await keys_line(t, "list_chunk_queue_close", { list_chunk: "waits", run_answer: async () => ({ ok: true }) });
+  press("x");
+  press("x");
+  press("x");
+  press("q");
+  await until(() => host.received.some((data) => (data as { desertfox_cmdline: { kind: string } }).desertfox_cmdline.kind === "close"));
+  land_list();
+  await settle();
+  host.port.postMessage({ desertfox_cmdline: { kind: "drain" } });
+  await until(() => late_keys_of(host.received) !== undefined);
+  assert.deepEqual(late_keys_of(host.received), [], "no held x goes back to the page");
+  assert.equal(sent.some((message) => message.type === "run"), false);
+});
+
+test("keys queued behind a held verb never type into the line after Escape leaves list mode", async (t) => {
+  const { press, input, land_list, sent } = await keys_line(t, "list_chunk_queue_escape", { list_chunk: "waits", run_answer: async () => ({ ok: true }) });
+  const before = input.value;
+  press("x");
+  press("j");
+  press("Escape");
+  land_list();
+  await settle();
+  assert.equal(input.value, before);
+  assert.equal(sent.some((message) => message.type === "run"), false);
 });

@@ -7,7 +7,12 @@ The command line: press `:` and a bar opens at the bottom, the top or the center
 - `cmdline.html`: the page in the iframe. `tools/build.mjs` puts `CMDLINE_STYLE` in at the `<!--cmdline-style-->` marker.
 - `page.ts`: the page (`cmdline_page.js`), in the iframe or top-level in the browser module's panel: its own matcher over the stored keymap, and Enter parses the line with `parse_command_line`.
 - `session.ts`: the text, the inline message, the completion list, the history walk and list mode, apart from the DOM. Pure.
-- `list_kinds.ts`: what list mode knows about each kind of row (name, keymap mode, verb commands, target args). A new kind registers here, and `session.ts` holds no per-kind logic.
+- `list_kind_heads.ts`: what the page needs of each row kind before the list chunk loads (prompt word, keymap mode, verb command ids).
+- `list_kinds.ts`: the rest of each kind of row (verbs, live refs, target args), inside the list chunk. A new kind registers here and in the heads, and `session.ts` holds no per-kind logic.
+- `list_ops.ts`: list mode's verbs, marks, ranges, picker and drop over a context the session hands in. It is the lazy chunk `cmdline_list.js`.
+- `list_ops_chunk.ts`: the entry of the list chunk: puts `create_list_ops` on the global.
+- `list_ops_loader.ts`: the list chunk's loader, on the shared chunk loader.
+- `list_ops_types.ts`: the hand-off between the page and the list chunk: the file and global names and the unavailable note.
 - Completion: what the list offers is in `src/shared/completion/` (see its README), because the omnibox in the background builds the same rows.
 - `keys_panel.ts`: the keys panel of list mode, a lazy chunk (`cmdline_keys.js`): `?` shows the row kind's keys, a held prefix shows the keys that follow it. Draws with `src/shared/whichkey/`.
 - `keys_loader.ts`: adds the chunk's script tag on first use and keeps what the page wants shown until it arrives.

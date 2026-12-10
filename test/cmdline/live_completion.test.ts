@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { create_live_source } from "../../src/shared/completion/live.ts";
 import { create_completer } from "../../src/shared/completion/sources.ts";
-import { create_session } from "../../src/cmdline/session.ts";
+import { create_session } from "./session_with_list.ts";
 import type { CommandMeta } from "../../src/shared/command.ts";
 import type { BookmarkItem, BookmarkRows, CompleteItemsAnswer, EngineItem, HeadingItem, HistoryItems, OpenItems, SessionItem, WindowItem, TabItem } from "../../src/shared/messages/content.ts";
 import type { SourceItems } from "../../src/background/completion_rank.ts";
@@ -503,7 +503,7 @@ type Session = ReturnType<typeof make>["session"];
 const act = (session: Session, action: string, extra: Record<string, unknown> = {}) => session.run("tab.act", { action, ...extra });
 const unload_key = (session: Session) => act(session, "unload");
 // What a verb on tab ids asks the page to run: the keymap's args with the ids the key press fixed.
-const ran = (action: string, ids: number[], extra: Record<string, unknown> = {}) => ({ kind: "run_verb", invocations: [{ id: "tab.act", args: { action, ...extra, tabs: ids.join(" ") } }] });
+const ran = (action: string, ids: number[], extra: Record<string, unknown> = {}) => ({ kind: "run_verb", kind_name: "tab", invocations: [{ id: "tab.act", args: { action, ...extra, tabs: ids.join(" ") } }] });
 const select_key = (session: Session, action = "toggle") => session.run("list.select", { action });
 const selected_tabs = (session: Session) => [...session.get_marks()].map((key) => Number(key.replace("tab:", "")));
 
