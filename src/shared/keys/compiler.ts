@@ -70,42 +70,68 @@ function range_container_bindings(keymap: KeymapConfig, settings: Partial<Settin
 // A variant exists only when the registry validator accepts its args, so which-key and help never show a combination that would be refused.
 // A key that sets its own `action` gets no variants: the modifier would fight it.
 // Explicit keys win over variants without a warning, so a user can rebind one variant, or remove it with a null.
-function modifier_variants(modifiers: Record<string, Modifier>, taken: Map<string, Entry>, removed: Set<string>, resolve: ResolveCommand, warnings: string[]): Entry[] {
+// A modifier the user declared (not in `shipped_modifiers`) replaces a shipped leaf or a user null at its key, and warns. A shipped modifier gives way to a user key there.
+function modifier_variants(modifiers: Record<string, Modifier>, shipped_modifiers: Record<string, Modifier>, taken: Map<string, Entry>, removed: Set<string>, resolve: ResolveCommand, warnings: string[]): Entry[] {
   const parsed_modifiers = Object.entries(modifiers).flatMap(([sequence, { label: _label, ...args }]) => {
     const parsed = parse_sequence(sequence);
+    const key = parsed.tokens?.join("") ?? "";
+    const replaced = taken.get(key);
+    const is_user_modifier = !(sequence in shipped_modifiers);
     if (parsed.error !== undefined) warnings.push(`modifiers: skipped "${sequence}": ${parsed.error}`);
     else if (parsed.tokens.length < 2) warnings.push(`modifiers: skipped "${sequence}": a modifier must sit inside a group, for example ";r"`);
-    else if (taken.has(parsed.tokens.join(""))) warnings.push(`modifiers: skipped "${sequence}": the key has its own binding, which wins`);
-    else if (removed.has(parsed.tokens.join(""))) return [];
+    else if (is_user_modifier && replaced?.layer === "defaults" && !Array.isArray(replaced.binding)) {
+      warnings.push(`modifiers: "${sequence}" replaces the default key ${replaced.binding.id}`);
+      taken.delete(key);
+      return [{ sequence, tokens: parsed.tokens, args }];
+    } else if (is_user_modifier && replaced === undefined && removed.has(key)) {
+      warnings.push(`modifiers: "${sequence}" replaces the default key you unbound`);
+      return [{ sequence, tokens: parsed.tokens, args }];
+    } else if (replaced) warnings.push(`modifiers: skipped "${sequence}": the key has its own binding, which wins`);
+    else if (removed.has(key)) return [];
     else return [{ sequence, tokens: parsed.tokens, args }];
     return [];
   });
   // Every declared modifier counts, also one that was skipped because a user key took its place. Otherwise the keys under it turn into sources for the other modifiers.
-  const modifier_keys = Object.keys(modifiers).flatMap((sequence) => {
+  const modifier_keys = Object.entries(modifiers).flatMap(([sequence]) => {
     const parsed = parse_sequence(sequence);
-    return parsed.error === undefined && parsed.tokens.length >= 2 ? [parsed.tokens.join("")] : [];
+    return parsed.error === undefined && parsed.tokens.length >= 2 ? [{ key: parsed.tokens.join(""), sequence }] : [];
   });
-  const sources = [...taken.values()].filter(({ tokens, binding }) => {
-    const joined = tokens.join("");
-    return !Array.isArray(binding) && binding.args?.action === undefined && !modifier_keys.some((key) => joined.startsWith(key));
-  });
-  const variants: Entry[] = [];
-  for (const { sequence, tokens, args } of parsed_modifiers) {
+  const is_source = (entry: Entry) => !Array.isArray(entry.binding) && entry.binding.args?.action === undefined;
+  const sources = [...taken.values()].filter((entry) => is_source(entry) && !modifier_keys.some(({ key }) => entry.tokens.join("").startsWith(key)));
+  const variant_of = (source: Entry, { tokens, args }: { tokens: string[]; args: Record<string, unknown> }) => {
     const group = tokens.slice(0, -1);
-    const in_group = sources.filter((source) => source.tokens.length > group.length && group.every((token, index) => source.tokens[index] === token));
+    if (!(source.tokens.length > group.length && group.every((token, index) => source.tokens[index] === token))) return undefined;
+    const binding = source.binding as BoundInvocation;
+    const info = resolve(binding.id);
+    const variant_args = { ...binding.args, ...args };
+    if (!info || info.accepts_args?.(variant_args, binding.prompt) === false) return undefined;
+    const variant_tokens = [...group, tokens[tokens.length - 1]!, ...source.tokens.slice(group.length)];
+    return { variant_tokens, variant_args, binding };
+  };
+  // A user key under a modifier key makes no variants, so say which ones it misses.
+  for (const entry of taken.values()) {
+    const under = modifier_keys.find(({ key }) => entry.tokens.join("") !== key && entry.tokens.join("").startsWith(key));
+    if (entry.layer !== "user" || !under || !is_source(entry)) continue;
+    const missed = parsed_modifiers.flatMap((modifier) => {
+      const variant = under.key.startsWith(modifier.tokens.join("")) ? undefined : variant_of(entry, modifier);
+      const key = variant?.variant_tokens.join("");
+      return key === undefined || taken.has(key) || removed.has(key) ? [] : [`"${key}"`];
+    });
+    if (missed.length > 0) warnings.push(`modifiers: "${entry.sequence}" is under the modifier "${under.sequence}", so it makes no variants (${missed.join(", ")})`);
+  }
+  const variants: Entry[] = [];
+  for (const modifier of parsed_modifiers) {
     let accepted = 0;
-    for (const source of in_group) {
-      const binding = source.binding as BoundInvocation;
-      const info = resolve(binding.id);
-      const variant_args = { ...binding.args, ...args };
-      if (!info || info.accepts_args?.(variant_args, binding.prompt) === false) continue;
+    for (const source of sources) {
+      const variant = variant_of(source, modifier);
+      if (!variant) continue;
       accepted++;
-      const variant_tokens = [...group, tokens[tokens.length - 1]!, ...source.tokens.slice(group.length)];
-      const variant_key = variant_tokens.join("");
+      const variant_key = variant.variant_tokens.join("");
       if (taken.has(variant_key) || removed.has(variant_key)) continue;
+      const { binding, variant_tokens, variant_args } = variant;
       variants.push({ sequence: variant_key, tokens: variant_tokens, binding: { ...without_intent(binding), args: variant_args, ...(binding.variant_label === undefined ? {} : { label: binding.variant_label }) }, source_index: -1, layer: "defaults" });
     }
-    if (accepted === 0) warnings.push(`modifiers: "${sequence}" matches no key of its group, so it makes no variants`);
+    if (accepted === 0) warnings.push(`modifiers: "${modifier.sequence}" matches no key of its group, so it makes no variants`);
   }
   return variants;
 }
@@ -184,7 +210,7 @@ function entries_for_mode(
   drop_default_leaves_under_user_keys(by_normalized_sequence, removed, resolve, drops);
   // Item mode takes the variants with the rest of the hint group from normal mode (`mode_parents`). Media mode takes none, because its list names no variant.
   if (mode === "normal") {
-    for (const variant of modifier_variants(keymap.modifiers ?? {}, by_normalized_sequence, removed, resolve, warnings)) {
+    for (const variant of modifier_variants(keymap.modifiers ?? {}, default_layer.modifiers ?? {}, by_normalized_sequence, removed, resolve, warnings)) {
       by_normalized_sequence.set(variant.tokens.join(""), variant);
     }
     // A generated variant is a default key too: a user key may extend it.

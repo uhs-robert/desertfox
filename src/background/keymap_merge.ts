@@ -31,7 +31,8 @@ export function default_layer_of(defaults: KeymapConfig, user: KeymapConfig): Ke
     Object.fromEntries(Object.entries(own ?? {}).filter(([key]) => !(key in (over ?? {}))));
   const layer: Record<string, unknown> = {};
   for (const name of Object.keys(defaults)) {
-    if (name === "modifiers" || name === "group_names" || name === "mode_parents") continue;
+    if (name === "group_names" || name === "mode_parents") continue;
+    // The modifiers stay in the layer so the compiler can tell the shipped ones from the user's.
     layer[name] = kept(defaults[name as keyof KeymapConfig] as Record<string, unknown>, user[name as keyof KeymapConfig] as Record<string, unknown>);
   }
   return layer as KeymapConfig;

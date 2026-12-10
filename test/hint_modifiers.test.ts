@@ -229,3 +229,34 @@ test(";Y copies link addresses in rapid mode", () => {
   const { compiled } = compile(DEFAULT_KEYMAP);
   assert.deepEqual(args_at(compiled, ";", "Y"), { action: "copy", filter: "links", text: "", frames: "same_origin", rapid: true, register: "" });
 });
+
+// The shipped keymap is the default layer and `user` is the user's keymap file.
+function compile_with_user(defaults: KeymapConfig, user: KeymapConfig) {
+  return compile_config({ config: { ...empty_config(), keymap: user }, default_keymap: defaults, get_command: (id) => registry.get(id), enum_sources: { search_engines: ["site"], containers: [] } });
+}
+
+test("a user modifier at a shipped leaf replaces the leaf, keeps its variants and warns", () => {
+  const defaults = keymap_with({ ";C": { id: "hint.browser" } }, {});
+  const { compiled, warnings } = compile_with_user(defaults, { modifiers: { ";C": { action: "background" } } });
+  assert.deepEqual(warnings, ['modifiers: ";C" replaces the default key hint.browser']);
+  assert.equal(node_at(compiled, ";", "C")?.kind, "branch");
+  assert.equal(args_at(compiled, ";", "C", "l")?.action, "background");
+});
+
+test("a user modifier at a key the user unbound keeps the modifier and warns", () => {
+  const defaults = keymap_with({ ";C": { id: "hint.browser" } }, {});
+  const { compiled, warnings } = compile_with_user(defaults, { modifiers: { ";C": { action: "background" } }, normal: { ";C": null } } as never);
+  assert.deepEqual(warnings, ['modifiers: ";C" replaces the default key you unbound']);
+  assert.equal(args_at(compiled, ";", "C", "l")?.action, "background");
+});
+
+test("a user key under a modifier warns and names the variants it does not make", () => {
+  const defaults = keymap_with({}, { ";r": { rapid: true }, ";c": { action: "context_menu" } });
+  const { compiled, warnings } = compile_with_user(defaults, { normal: { ";cl": hint({ filter: "images" }) } as never });
+  assert.deepEqual(warnings, ['modifiers: ";cl" is under the modifier ";c", so it makes no variants (";rcl")']);
+  assert.equal(node_at(compiled, ";", "r", "c", "l"), undefined);
+});
+
+test("the shipped keymap alone warns about no key under a modifier", () => {
+  assert.deepEqual(compile(DEFAULT_KEYMAP).warnings, []);
+});
