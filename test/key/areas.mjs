@@ -196,6 +196,7 @@ export const area_rules = [
   { globs: ["src/background/chapter_list.ts"], areas: ["media", "hints", "bundles", "keys"] },
   { globs: ["src/content/lib/chapters.ts"], areas: ["media", "cmdline", "engines", "bundles", "keys"] },
   { globs: ["src/content/{media,quality}/**", "src/commands/media.ts", "src/background/{media_actions,media_quality,quality_levels}.ts", "src/shared/{media_values,quality}.ts"], areas: ["media"] },
+  { globs: ["src/shared/ui/plain_notice.ts"], areas: ["ui", "keys", "hints"] },
   { globs: ["src/shared/ui/mode_label.ts", "src/content/{ui/**,toast,ui_proxy,mode_indicator,badge_state,mode_report,badge_hosts}.ts"], areas: ["ui", "keys"] },
 ];
 
