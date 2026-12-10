@@ -92,8 +92,8 @@ build-config dir="" *flags="": build
     node tools/build-config/cli.ts {{ if dir == "" { "" } else { quote(dir) } }} {{flags}}
 
 # Check the user config (default ~/.config/desertfox) for which-key labels shared by different bindings. Runs only that test, which `just test` skips.
-check-user-config dir="~/.config/desertfox": install_deps
-    DESERTFOX_USER_CONFIG={{ if dir == "~/.config/desertfox" { "\"$HOME/.config/desertfox\"" } else { quote(dir) } }} node --test --no-warnings --test-name-pattern="user config has two different" test/background/labels.test.ts
+check-user-config dir="": install_deps
+    DESERTFOX_USER_CONFIG={{ if dir == "" { "\"$HOME/.config/desertfox\"" } else { quote(dir) } }} node --test --no-warnings --test-name-pattern="user config has two different" test/background/labels.test.ts
 
 # Open a real Firefox window on the maintainer's desktop with a worktree's build, replacing that worktree's own window if one is open. Each argument after the worktree is one command the maintainer must type, quoted, for example ':set newtab_weather true'. See tools/owner_test/README.md.
 [positional-arguments]
