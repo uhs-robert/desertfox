@@ -1615,6 +1615,65 @@ test("opening the picker from a held verb does not end list mode for the keys qu
   assert.ok(input.value.includes("y"), "the key behind the verb typed into the picker");
 });
 
+test("keys held behind a Tab that waits for the newest rows never replay after Escape hides the old rows", async (t) => {
+  const { input, rank_port, answer, press, sent } = await ranked_line(t, "hold_tab_escape_stale", "open g", undefined, INTO_LIST_KEYMAP);
+  input.value = "open gi";
+  input.selectionStart = input.selectionEnd = input.value.length;
+  press("i");
+  // The rows of `g` land, so they show while the rows of `gi` load, and Escape hides them instead of closing the line.
+  answer([ranked_row("Old", "https://old.test/")]);
+  await until(() => rank_port.posted.length === 2);
+  press("Tab");
+  press("j");
+  press("x");
+  press("Escape");
+  answer([ranked_row("Gitea", "https://gitea.test/")]);
+  await settle();
+  assert.equal(input.value, "open gi");
+  assert.equal(sent.some((message) => message.type === "run"), false);
+});
+
+test("a host close while keys wait for the list chunk sends none of them to the page", async (t) => {
+  const { press, host, land_list } = await keys_line(t, "list_chunk_host_close", { list_chunk: "waits" });
+  press("x");
+  press("j");
+  host.port.postMessage({ desertfox_cmdline: { kind: "drain" } });
+  await until(() => late_keys_of(host.received) !== undefined);
+  land_list();
+  await settle();
+  assert.deepEqual(late_keys_of(host.received), []);
+});
+
+test("keys typed in order after a held list key keep their text when a replayed key leaves list mode", async (t) => {
+  const { press, input, land_list, body_classes } = await keys_line(t, "list_chunk_typed_after", { list_chunk: "waits" });
+  press(" ");
+  press("Backspace");
+  press("h");
+  press("e");
+  land_list();
+  await until(() => input.value.endsWith("he"));
+  assert.ok(input.value.endsWith("he"), input.value);
+  assert.equal(body_classes.has("desertfox-cmdline-list"), false);
+});
+
+test("Tab, i and Enter typed while the tabs load still submit once the rows land", async (t) => {
+  const key = (id: string, args?: Record<string, unknown>) => ({ kind: "leaf", steps: [{ invocation: { id, ...(args && { args }) }, runs_in: "content", count_rule: "ignore" }] });
+  const list_tab = { kind: "branch", children: { i: key("list.leave", { to: "type" }) } };
+  const page = await load_page(t, "hold_tab_leave_enter", { with_tab_command: true, keymap: { ...INTO_LIST_KEYMAP, modes: { ...INTO_LIST_KEYMAP.modes, list_tab } }, list_modes: { list_tab } });
+  const host = page.post_start(TICKET, "tab ");
+  await host.opened();
+  host.port.postMessage({ desertfox_cmdline: { kind: "focused" } });
+  await until(() => page.model_ports.length === 1);
+  await settle();
+  page.press("Tab");
+  page.press("i");
+  page.press("Enter");
+  assert.deepEqual(host.submits(), []);
+  page.model_ports[0]!.deliver({ type: "snapshot", rev: 0, tabs: [ROW, { ...ROW, id: 2, index: 1, title: "Alpine" }], groups: [] });
+  await until(() => host.submits().length === 1);
+  assert.equal(host.submits().length, 1);
+});
+
 test("navigation replayed after the hold limit keeps the unavailable note", async (t) => {
   const { press, note, input } = await keys_line(t, "list_chunk_note_motion", { list_chunk: "waits" });
   const before = input.value;

@@ -344,7 +344,6 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     // Back from list mode the caret was off, so it goes to the end of the text.
     if (was_in_list_mode && !session.in_list_mode()) {
       input.setSelectionRange(input.value.length, input.value.length);
-      if (!session.in_list_kind()) drop_keys_held_for_list(true);
     }
     if (!session.in_list_mode()) keys.close_();
     was_in_list_mode = session.in_list_mode();
@@ -365,8 +364,11 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   // The waiting key's own steps go first. All of them run anyway `HOLD_LIMIT_MS` after the first one waited.
   let held: ({ steps: Extract<KeyOutcome, { kind: "hold" }>["steps"] } | { token: string })[] = [];
   let hold_timer: ReturnType<typeof setTimeout> | undefined;
-  // Except the keys held for list mode: they belong to a list that ended, so they must neither replay on the typing line nor reach the page as late keys.
-  // That is every key held while list mode lasts, and the keys behind a Tab that waits for rows to enter it (Enter stays, which is a line key whatever the mode).
+  // Set while `replay_held` runs. A key replayed from the queue runs in the user's order, so it never drops the keys behind it.
+  let replaying = false;
+  // The keys held for list mode: every key held while list mode lasts, for the chunk or for rows, and the keys behind a Tab that waits for rows to enter it.
+  // A key or a close that runs ahead of them and ends or hides that list drops them, so they neither replay on the line nor reach the page as late keys.
+  // Enter behind such a Tab stays: in typing mode it runs the line's text and needs no list, so it runs as it would have without the hold.
   const drop_keys_held_for_list = (in_list: boolean) => {
     const first = held[0];
     const tab_into_list = first && "steps" in first && first.steps[0]!.args?.into_list === true;
@@ -379,7 +381,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   };
   // Keys still waiting for `focused`, and keys held for rows, came after the key that ended the line, so they are late too.
   const take_late_keys = () => {
-    drop_keys_held_for_list(session.in_list_mode());
+    if (!replaying) drop_keys_held_for_list(session.in_list_mode());
     if (!late_keys) {
       late_keys = [...(typed_before_focused ?? []), ...held.flatMap((entry) => ("token" in entry ? [entry.token] : []))];
       held = [];
@@ -479,12 +481,17 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   };
   // `wait` is undefined once the time limit passed: then every held key runs. A key that still waits stops the replay where it is.
   const replay_held = (wait: Waits) => {
-    while (held.length > 0 && !late_keys) {
-      held_again = false;
-      const entry = held.shift()!;
-      if ("token" in entry) type_token(entry.token, wait);
-      else settle(run_steps(session, entry.steps, wait));
-      if (held_again) return;
+    replaying = true;
+    try {
+      while (held.length > 0 && !late_keys) {
+        held_again = false;
+        const entry = held.shift()!;
+        if ("token" in entry) type_token(entry.token, wait);
+        else settle(run_steps(session, entry.steps, wait));
+        if (held_again) return;
+      }
+    } finally {
+      replaying = false;
     }
     clearTimeout(hold_timer);
     hold_timer = undefined;
@@ -513,7 +520,11 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
       held.push({ token });
       return true;
     }
-    return press_now(token, waits);
+    const in_list_before = session.in_list_mode();
+    const stage_before = session.list_stage();
+    const taken = press_now(token, waits);
+    if (session.list_stage() < stage_before) drop_keys_held_for_list(in_list_before);
+    return taken;
   };
   // Behind a held key, a key the line types and a key bound to a row command wait too, so the text and the rows they act on stay in order.
   // Any other key acts at once: a bound key such as Ctrl+U runs, and the browser keeps its own keys (paste, select all, Shift with an arrow), which a replay cannot do.
