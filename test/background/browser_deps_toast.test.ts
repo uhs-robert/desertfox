@@ -32,3 +32,23 @@ test("a toast without the desktop fallback reaches the bar when it is up, and no
   await show_toast_on_tab({ tab_id: 3 }, "copy_page", "Copied the address", "success");
   assert.equal(notified.length, 1, "a toast with the fallback still notifies");
 });
+
+test("a notice for another add-on's tab page loses its text before it is sent, and one for a web page keeps it", async () => {
+  const sent: string[] = [];
+  const { deliver_toast } = await import("../../src/background/refusal.ts");
+  const channels = (addon: boolean) => ({ send_to_tab: async (_tab: number, message: unknown) => void sent.push((message as { refusal: { message: string } }).refusal.message), shows_addon_page: async () => addon, notify: async () => undefined });
+  await deliver_toast(channels(true), 3, { id: "copy_page", message: "Copied secret words" }, "success", 0, 19);
+  await deliver_toast(channels(true), 3, { id: "x", message: "No mark named secret" }, "error");
+  await deliver_toast(channels(false), 3, { id: "copy_page", message: "Copied secret words" }, "success", 0, 19);
+  assert.deepEqual(sent, ["Copied 19 characters", "Failed", "Copied secret words"]);
+});
+
+test("show_toast_on_tab asks the tab's address, so a tab on another add-on's page gets the plain text", async () => {
+  const tabs = (globalThis as unknown as { browser: { tabs: { get: (id: number) => Promise<unknown>; sendMessage: (id: number, message: unknown) => Promise<unknown> } } }).browser.tabs;
+  const sent: string[] = [];
+  const get = tabs.get;
+  tabs.get = async (tab_id: number) => ({ ...((await get(tab_id)) as object), url: "moz-extension://vault/page.html" });
+  tabs.sendMessage = async (_id: number, message: unknown) => void sent.push((message as { refusal: { message: string } }).refusal.message);
+  await show_toast_on_tab({ tab_id: 3 }, "copy_page", "Copied secret words", "success", { copied_chars: 19 });
+  assert.deepEqual(sent, ["Copied 19 characters"]);
+});

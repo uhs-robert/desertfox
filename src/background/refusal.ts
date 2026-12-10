@@ -1,3 +1,4 @@
+import { plain_notice_text } from "../shared/ui/plain_notice.ts";
 import { is_surface_frame } from "./surfaces.ts";
 import type { Refusal, BackgroundToContent, ToastKind } from "../shared/messages/index.ts";
 
@@ -5,6 +6,8 @@ export type RefusalChannels = {
   send_to_tab: (tab_id: number, message: BackgroundToContent, frame_id?: number) => Promise<unknown>;
   // Puts the message in the status bar's slot for the tab. Gives false when no bar shows it.
   show_in_bar?: (tab_id: number, text: string, kind: ToastKind) => Promise<boolean>;
+  // Whether the page at the tab or frame is another add-on's, which can read a notice there.
+  shows_addon_page?: (tab_id: number, frame_id?: number) => Promise<boolean>;
   notify: (refusal: Refusal) => Promise<unknown>;
 };
 
@@ -20,6 +23,8 @@ export async function deliver_toast(
   frame_id?: number,
   copied_chars?: number,
 ): Promise<RefusalPath> {
+  // The page's own gate comes after its first keymap read, so a notice for another add-on's page loses its text here.
+  if (tab_id !== undefined && (await channels.shows_addon_page?.(tab_id, frame_id))) refusal = { ...refusal, message: plain_notice_text(refusal.message, kind, copied_chars) };
   // An error leaves `kind` out, so the message is the one a refusal always sent.
   const message: BackgroundToContent = { type: "refusal", refusal, ...(kind !== "error" && { kind }), ...(copied_chars !== undefined && { copied_chars }) };
   // The text can quote the panel or popup of another add-on, and a notification stays in the desktop's own list.

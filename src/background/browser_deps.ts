@@ -65,6 +65,15 @@ async function show_in_bar_now(tab_id: number, text: string, kind: ToastKind): P
   return bar_toasts.show_toast(tab_id, is_private, is_private && (await browser.extension.isAllowedIncognitoAccess()), text, kind);
 }
 
+// Whether the tab, or the frame a notice is for, shows another add-on's page. Its script reads the notice, and the page's own gate can come too late: a notice sent as the tab navigates reaches the page before its first keymap read.
+async function shows_addon_page_now(tab_id: number, frame_id?: number): Promise<boolean> {
+  if (in_browser_is_other_addon_page((await ignore_refusal(browser.tabs.get(tab_id)))?.url)) return true;
+  if (frame_id === undefined || frame_id <= 0) return false;
+  return in_browser_is_other_addon_page((await refused_as(browser.webNavigation.getFrame({ tabId: tab_id, frameId: frame_id }), null))?.url);
+}
+
+const shows_addon_page = (tab_id: number, frame_id?: number): Promise<boolean> => refused_as(shows_addon_page_now(tab_id, frame_id), false);
+
 // Without a frame id the message reaches every frame, which shows a toast in each.
 export async function send_to_tab<R extends BackgroundToContent>(tab_id: number, message: R, frame_id?: number): Promise<TabAnswer<R>> {
   if (is_surface_frame(frame_id)) {
@@ -84,7 +93,7 @@ export const send_editor_done = (tab_id: number, frame_id: number, message: Edit
 
 // A warning, info or success toast on the command's tab, with the notification fallback a refusal has. `desktop_fallback: false` drops the toast instead where neither the page nor the bar can show it.
 export async function show_toast_on_tab(ctx: { tab_id?: number | undefined; frame_id?: number | undefined }, id: string, message: string, kind: ToastKind, { desktop_fallback = true, copied_chars }: { desktop_fallback?: boolean; copied_chars?: number | undefined } = {}): Promise<void> {
-  await deliver_toast({ send_to_tab, show_in_bar, notify: desktop_fallback ? notify : async () => {} }, ctx.tab_id, { id, message }, kind, ctx.frame_id, copied_chars);
+  await deliver_toast({ send_to_tab, show_in_bar, shows_addon_page, notify: desktop_fallback ? notify : async () => {} }, ctx.tab_id, { id, message }, kind, ctx.frame_id, copied_chars);
 }
 
 // A tab whose DesertFox page code runs in the browser module: Reader View, the PDF viewer and the other kinds of `runs_page_code`.
@@ -182,7 +191,7 @@ export function create_enum_sources(search_engines: () => Promise<string[]>, con
 
 // `open_panel`: the command line in a panel over a tab with no content script (`cmdline_panel.ts`). Only the background's own router opens one.
 export function make_router_deps(get_config: () => Promise<MergedConfig>, repeat_memory: RepeatMemory, open_panel: (tab_id: number, text: string, from_addon?: boolean) => Promise<boolean> = async () => false): RouterDeps {
-  const channels = { send_to_tab, show_in_bar, notify };
+  const channels = { send_to_tab, show_in_bar, shows_addon_page, notify };
   return {
     get_command: (command_id) => registry.get(command_id),
     get_enum_sources: create_enum_sources(async () => Object.keys((await get_config()).search_engines), container_names),
