@@ -125,7 +125,7 @@ async function main(argv: string[]) {
     });
     if (result.attached.length === 0 && result.waiting.length === 0 && result.errors.length === 0) console.log("Every stable release from 1.0.3 up already has its xpi.");
     for (const error of result.errors) console.error(`::error::${error}`);
-    if (result.errors.length > 0) process.exit(1);
+    if (result.errors.length > 0) process.exitCode = 1;
   } finally {
     rmSync(work_dir, { recursive: true, force: true });
   }
