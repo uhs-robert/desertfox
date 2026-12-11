@@ -118,3 +118,16 @@ test("after a refused r the cursor stays on the old row", async () => {
   assert.equal(session.get_prompt(), "session: ");
   assert.equal(highlighted_name(session), "kt work");
 });
+
+test("a key that binds the new name skips the picker and the cursor still follows the stored name", async () => {
+  const answers = { sessions: SESSIONS };
+  const session = await make("session.rename ", answers);
+  session.run("cmdline.next_completion", { into_list: true });
+  session.run("list.move", { to: "next" });
+  const effect = session.run("session.rename", { to: "  my   work " });
+  assert.deepEqual(effect.kind === "run_verb" && effect.invocations, [{ id: "session.rename", args: { to: "  my   work ", name: "kt work" } }]);
+  answers.sessions = [SESSIONS[0]!, SESSIONS[2]!, { name: "my work", description: "2 tabs" }];
+  await session.live.refresh(["sessions"]);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(highlighted_name(session), "my work");
+});
