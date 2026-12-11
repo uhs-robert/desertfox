@@ -79,6 +79,9 @@ type BundleCalls = {
   "once.start": { bundle: "page"; args: { mode_: Mode; focused_: Element | null } };
   "once.mode": { bundle: "page"; args: { mode_: Mode } };
 
+  // The mode just began in this frame. The bundle loads on this call, and the keys wait for it.
+  "vim.start": { bundle: "vim"; args: { back?: 1 | undefined } };
+
   "page.send_key": { bundle: "site_actions"; args: SendKeyArgs };
   "page.clipboard": { bundle: "site_actions"; args: ClipboardArgs };
   "chapter.go": { bundle: "site_actions"; args: { chapter: string } };

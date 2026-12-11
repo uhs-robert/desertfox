@@ -1,7 +1,7 @@
 // Messages that content scripts, bundles and the command line page send to the background with `runtime.sendMessage`. The `type` field selects the shape.
 
 import type { BundleName } from "../bundles.ts";
-import type { CommandMeta, LIST_KIND_MODES, Mode } from "../command.ts";
+import type { CommandMeta, LIST_KIND_MODES, Mode, VimBadgeMode } from "../command.ts";
 import type { WhichKeyBorder } from "../config.ts";
 import type { Settings } from "../settings_table.ts";
 import type { BoundInvocation, Invocation } from "../invocation.ts";
@@ -41,6 +41,8 @@ export type ModeChanged = {
   step: boolean;
   activated: boolean;
   in_field: boolean;
+  // The part of a vim session that the mode alone does not say (insert inside the session). The bar and the top frame's badge draw it.
+  badge?: VimBadgeMode;
 };
 
 // What the browser module's status bar shows of the tab, sent only while the bar is up. Keys are in keymap notation (`g`, `<Space>`). `count` is a typed count, `pass` says pass-next is armed, `once` says <A-o> waits for its one normal command, `site` is the label of a site mode and `recording` the macro register. A field that is absent is not set.

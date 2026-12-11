@@ -44,6 +44,8 @@ const MAX_BYTES = {
   "next_page.js": 20.5 * 1024,
   // Keyboard drag.
   "grab.js": 6.5 * 1024,
+  // Vim mode: the editing engine, the direct adapter for a textarea and an input, and the block on typed characters. Loads when a box enters the mode.
+  "vim.js": 23.5 * 1024,
   // The command line page: the registry validator, the completion sources and the key-capture matcher. Opened by the first `:`. Setting completion, the finder and the list operations are separate chunks.
   "cmdline_page.js": 60.5 * 1024,
   // The which-key panel inside the command line page: the shared panel code, the row builder and a small glue. Loads on the first `?` in list mode.

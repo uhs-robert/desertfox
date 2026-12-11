@@ -15,7 +15,7 @@ export function takes_typing(tag_name: string, input_type: string, is_content_ed
 }
 
 // The frame's per-site rules for what counts as a field, set from the page keymap reply. `editable_remove_unsized` limits `editable_remove` to elements with no width: Sheets keeps its cell editor focused while a cell is only selected, parked off screen with no width, and gives it the cell's width for an edit. No focus event marks either end, so the key listeners re-read the focus.
-let rules: FrameSiteValues<"editable_add" | "editable_remove" | "editable_remove_unsized"> = {};
+let rules: FrameSiteValues<"editable_add" | "editable_remove" | "editable_remove_unsized" | "vim_on_escape"> = {};
 
 export const set_editable_rules = (values: typeof rules = {}): void => {
   rules = values;
@@ -44,3 +44,13 @@ export function deepest_focused_element(start: Element | null = document.activeE
   while (focused && shadow_root_of(focused)?.activeElement) focused = shadow_root_of(focused)!.activeElement;
   return focused;
 }
+
+// Whether Escape in a field enters vim mode, from the page keymap reply.
+export const vim_on_escape = (): boolean => !!rules.vim_on_escape;
+
+// The roots of editors that keep their own text model and type through a hidden textarea. An edit made there would reach the editor as typing, so vim mode stays out of them.
+const EDITOR_ROOTS = ".CodeMirror,.ace_editor,.monaco-editor";
+
+// Which focused elements vim mode can take: the ones with a caret API, so the mode can read and place the caret. Other types (email, number, dates) and contenteditable stay insert only. A disabled box takes no keys.
+export const takes_vim_mode = (element: Element | null): boolean =>
+  (element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && /^(?:text|search|url|tel|password)$/.test(element.type))) && !element.disabled && !element.closest(EDITOR_ROOTS);

@@ -51,11 +51,11 @@ define("mode.insert", {
 define("mode.escape", {
   completion: "hidden",
   label: "Escape",
-  intent: "Return to normal mode. It works from insert, hint, command line, caret, both visual modes, media mode and item mode, and from visual item mode back to item mode, where it also leaves fullscreen, and drops the focus from the field.",
+  intent: "Return to normal mode. It works from insert, vim mode, hint, command line, caret, both visual modes, media mode and item mode, and from visual item mode back to item mode, where it also leaves fullscreen, and drops the focus from the field.",
   bridge: true,
   runs_in: "content",
   repeatable: false,
-  modes: ["normal", "insert", "hint", "cmdline", "list", ...LIST_KIND_MODES, "caret", "visual", "visual_line", "media", "item", "item_visual", "tab_visual"],
+  modes: ["normal", "insert", "vim", "hint", "cmdline", "list", ...LIST_KIND_MODES, "caret", "visual", "visual_line", "media", "item", "item_visual", "tab_visual"],
 });
 
 define("mode.pass_next", {

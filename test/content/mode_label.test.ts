@@ -42,3 +42,12 @@ test("content hides the badge where the setting shows nothing and no macro recor
   assert.ok(badge_state("normal", true, "not_normal", undefined));
   assert.ok(badge_state("insert", false, "not_normal", undefined));
 });
+
+test("the vim session names its part in the badge, and plain insert stays INSERT", () => {
+  assert.equal(mode_label("vim", false, "always", undefined), "VIM [N]");
+  assert.equal(mode_label("vim_insert", false, "always", undefined), "VIM [I]");
+  assert.equal(mode_label("vim_visual", false, "always", undefined), "VIM [V]");
+  assert.equal(mode_label("vim_visual_line", false, "always", undefined), "VIM [VL]");
+  assert.equal(mode_label("vim_insert", false, "not_normal", undefined), "VIM [I]");
+  assert.equal(mode_label("insert", false, "always", undefined), "INSERT");
+});

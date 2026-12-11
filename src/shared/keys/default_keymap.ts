@@ -35,6 +35,15 @@ const MOTIONS: Record<string, { id: string; args: Record<string, unknown>; label
   ",": { id: "caret.move", args: { unit: "find_repeat", direction: "back" }, label: "Repeat the character find backward" },
 };
 
+const VIM_KEYS: ModeBindings = {
+  i: { id: "vim.enter_insert" },
+  a: { id: "vim.enter_insert", args: { where: "after" } },
+  I: { id: "vim.enter_insert", args: { where: "line_start" } },
+  A: { id: "vim.enter_insert", args: { where: "line_end" } },
+  o: { id: "vim.enter_insert", args: { where: "below" } },
+  O: { id: "vim.enter_insert", args: { where: "above" } },
+};
+
 // The keys both visual modes share.
 const VISUAL_KEYS: ModeBindings = {
   ...MOTIONS,
@@ -545,6 +554,16 @@ const BASE_SECTIONS: KeymapConfig = {
     "<C-r>": { id: "register.paste", label: "Paste register" },
     "<C-o>": { id: "text.edit_external", label: "Edit the field in the external editor" },
     "<A-Escape>": { id: "page.send_key", args: { key: "Escape", key_code: 27 }, label: "Send Escape to the page" },
+    "<A-n>": { id: "vim.enter", label: "Vim mode" },
+  },
+  // Normal mode inside a text box. Every other key does nothing: key_flow.ts cancels it, so none types.
+  vim: {
+    ...VIM_KEYS,
+    "<Escape>": { id: "mode.escape" },
+    "<C-[>": { id: "mode.escape" },
+    "<C-o>": { id: "text.edit_external", label: "Edit the field in the external editor" },
+    "<A-Escape>": { id: "page.send_key", args: { key: "Escape", key_code: 27 }, label: "Send Escape to the page" },
+    "<A-?>": { id: "help.whichkey", label: "Show the keys" },
   },
   ignore: {
     "<S-Escape>": { id: "mode.set", args: { mode: "normal" } },

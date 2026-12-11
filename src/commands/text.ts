@@ -37,7 +37,7 @@ define("text.edit_external", {
   ],
   bridge: false,
   runs_in: "content",
-  modes: ["insert"],
+  modes: ["insert", "vim"],
   repeatable: false,
   bundle: "editor",
 });

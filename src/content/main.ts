@@ -2,6 +2,7 @@
 // the background, and the modes. Runs in every frame. A subframe starts on its first focus.
 
 import type { BackgroundToContent, CompiledKeymap, ContentToBackground, Mode, ModeIndicator, PageKeymap, ReadKeymap, RunResponse } from "../shared/index.ts";
+import type { VimBadgeMode } from "../shared/command.ts";
 import { DEFAULT_MODE_INDICATOR, is_freed } from "../shared/index.ts";
 import { KEY_TEST_BUILD } from "../shared/key_test_build.ts";
 import { create_matcher, event_to_token, physical_token } from "../shared/keys/index.ts";
@@ -11,7 +12,7 @@ import { message_of } from "./bundle_host.ts";
 import type { PageHostApi } from "./bundle_host.ts";
 import { keep_chain } from "../shared/swallow.ts";
 import { bundles } from "./bundles.ts";
-import { deepest_focused_element, is_editable_element, set_editable_rules } from "./editable.ts";
+import { deepest_focused_element, is_editable_element, set_editable_rules, takes_vim_mode } from "./editable.ts";
 import { scroll_by, set_scroll_selector } from "./handlers/scroll.ts";
 import { shadow_root_of } from "./shadow.ts";
 import { create_cancelled_keys, type HeldPress } from "./cancelled_keys.ts";
@@ -38,6 +39,8 @@ declare const browser: MessagingBrowser;
 let mode_indicator: ModeIndicator = DEFAULT_MODE_INDICATOR;
 // Set in the top frame only, from the background, while a child frame holds focus.
 let focused_frame_mode: Mode | undefined;
+// The vim part of that frame's mode (insert inside its session).
+let focused_frame_badge: VimBadgeMode | undefined;
 let focused_frame = 0;
 // A frame of another site was handed back to this page, so the hints label its targets too.
 let frame_parked = false;
@@ -54,7 +57,7 @@ function refresh_mode_indicator(): void {
   const pass_next_armed = !focused_frame_mode && page_mode.is_pass_next_armed_();
   // A subframe that holds the focus in normal mode shows FRAME, so the user sees the keys act there.
   const site_label = focused_frame_mode ? "FRAME" : site_mode.modes_?.[site_mode.name_ ?? ""]?.label;
-  show_mode_label(bar_on ? undefined : badge_state(focused_frame_mode ?? page_mode.key_mode_(), pass_next_armed, mode_indicator, recording, site_label, visual_counts[focused_frame]));
+  show_mode_label(bar_on ? undefined : badge_state(focused_frame_mode ? focused_frame_badge ?? focused_frame_mode : page_mode.badge_mode_(true), pass_next_armed, mode_indicator, recording, site_label, visual_counts[focused_frame]));
   // Once is armed on the top frame only. A child frame's armed once shows no parentheses, as with pass-next.
   const once_armed = !focused_frame_mode && page_mode.is_once_armed_();
   bar_flags = { ...(pass_next_armed && { pass: true as const }), ...(once_armed && { once: true as const }), ...(site_label && { site: site_label }) };
@@ -295,6 +298,8 @@ function follow_field_change(): void {
   const focused = deepest_focused_element();
   const field = is_editable_element(focused) ? focused : null;
   if (field !== field_at_last_key) sync_mode_to_focus();
+  // The page can change the box (disable it, change its type) with no focus event, and vim mode needs a box that takes it. Insert mode stays, as on a field that never qualified.
+  else if (!takes_vim_mode(focused)) page_mode.leave_vim_();
   field_at_last_key = field;
 }
 
@@ -457,9 +462,13 @@ function start(): void {
   // One late report covers the several that one focus event starts, because the background reads a second claim as the frame taking the focus back from its park. The claim is the one made when the report was asked for or the one at send time: the focus can slip away in that task, and the document can get it only in that task.
   let late_claim = false;
   let late_pending = false;
+  // The vim part this frame last reported.
+  let reported_badge: VimBadgeMode | undefined;
+  const own_badge = () => (page_mode.badge_mode_() === "vim_insert" ? "vim_insert" : undefined);
   const report_mode = () => {
     setTimeout(hand_focus_to_parent);
-    const send = (focus: boolean) => void send_to_background({ type: "mode_changed", mode: page_mode.get_mode_(), focus, step: media_by_step, activated: activated(), in_field: is_editable_element(deepest_focused_element()) });
+    reported_badge = own_badge();
+    const send = (focus: boolean) => void send_to_background({ type: "mode_changed", mode: page_mode.get_mode_(), ...(reported_badge && { badge: reported_badge }), focus, step: media_by_step, activated: activated(), in_field: is_editable_element(deepest_focused_element()) });
     if (window === window.top || activated()) return send(holds_own_focus(document));
     late_claim = holds_own_focus(document);
     if (!late_pending) (late_pending = true), setTimeout(() => ((late_pending = false), send(late_claim || holds_own_focus(document))));
@@ -510,6 +519,8 @@ function start(): void {
 
   page_mode.listen_display_(() => {
     refresh_mode_indicator();
+    // The session ends or starts with no mode change (its field is disabled), and the background still shows the old part.
+    if (own_badge() !== reported_badge) report_mode();
     // The which-key panel lists the normal keys as soon as the one-shot normal prefix is armed.
     // Past `follow_prefix`, which drops a prefix with no keys (a bare count): the root with no keys lists the first keys.
     if (page_mode.is_once_armed_()) follow_which_key(bundles, { mode: "normal", typed_: [] }, true, which_key_delay_ms, undefined, bar_on);
@@ -547,6 +558,7 @@ function start(): void {
       sync_mode_to_focus();
     } else if (message.type === "frame_mode") {
       focused_frame_mode = message.mode;
+      focused_frame_badge = message.badge;
       focused_frame = message.frame_id ?? 0;
       frame_parked = message.parked === true;
       // Only the top frame hears `frame_mode`. Its watch on the focused child frame lives in the ui bundle, loaded when a child first takes the focus.

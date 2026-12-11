@@ -2,7 +2,7 @@
 // A tab's mode is the mode of the child frame whose document holds the keyboard focus, else the top frame's. Ignore mode in the top frame beats both.
 // A page can type into a child frame (Google Docs types into a hidden one), so the badge and the shortcut gate follow the frame that gets the keys.
 
-import type { CommandDef, Mode } from "../shared/command.ts";
+import type { CommandDef, Mode, VimBadgeMode } from "../shared/command.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
 import { TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
 import { keep_chain, refused_as } from "../shared/swallow.ts";
@@ -16,10 +16,10 @@ const TOP_FRAME = 0;
 // `parked` is the cross-origin child frame that took the focus on load and was handed back to the top page. `focused_once` holds every child frame that has had its first focus, parked or not: a frame is parked at that first focus only, so a frame that takes the focus back after a park, or a user's Tab into it, enters frame mode. A frame keeps its id through its own navigations, so a reloaded frame stays in `focused_once` until the top page navigates and the record goes.
 // `live` is set by the top frame's report (its content script runs in the shown document) and goes with the record at the next load start, so the browser module (`browser_module.ts`) never takes a key for a page whose content script may be about to run.
 // `entering` marks a focus the extension is about to move into a frame (`;ff`, a hint pick), so that frame's first focus is the user's own and is not parked. `frame_id` names the frame when the frame itself asked, and is absent when the top page asked, because it cannot read the id of a frame of another site. Only a first focus spends the mark.
-export type TabModeRecord = { top_mode?: Mode; focused_child?: { frame_id: number; mode: Mode }; awaiting_commit?: true; parked?: number; parked_blurred?: true; focused_once?: number[]; entering?: { ms: number; frame_id?: number }; live?: true };
+export type TabModeRecord = { top_mode?: Mode; top_badge?: VimBadgeMode; focused_child?: { frame_id: number; mode: Mode; badge?: VimBadgeMode }; awaiting_commit?: true; parked?: number; parked_blurred?: true; focused_once?: number[]; entering?: { ms: number; frame_id?: number }; live?: true };
 
 // `ModeChanged` in src/shared/messages/content.ts, with the frame that sent it. `cross_origin` is the background's own reading of the frame's address against the tab's.
-export type ModeReport = { frame_id: number; mode: Mode; focus: boolean; activated?: boolean; in_field?: boolean; cross_origin?: boolean; now?: number };
+export type ModeReport = { frame_id: number; mode: Mode; badge?: VimBadgeMode | undefined; focus: boolean; activated?: boolean; in_field?: boolean; cross_origin?: boolean; now?: number };
 
 // How long after a hint pick the next frame focus counts as the pick's.
 export const ENTRY_WINDOW_MS = 3000;
@@ -62,7 +62,7 @@ export const write_insert_hold = (storage: ModeStorage, tab_id: number): Promise
 export const clear_insert_hold = (storage: ModeStorage, tab_id: number): Promise<void> => storage.remove(manual_insert_key_of(tab_id));
 
 export function apply_mode_report(record: TabModeRecord, report: ModeReport): TabModeRecord {
-  const { frame_id, mode, focus } = report;
+  const { frame_id, mode, focus, badge } = report;
   const next = { ...record };
   const parked_now = parks(record, report);
   if (frame_id !== TOP_FRAME && focus) {
@@ -82,10 +82,12 @@ export function apply_mode_report(record: TabModeRecord, report: ModeReport): Ta
   }
   if (frame_id === TOP_FRAME) {
     next.top_mode = mode;
+    if (badge) next.top_badge = badge;
+    else delete next.top_badge;
     next.live = true;
     // The top frame without the focus says nothing about the child frames: one of them may hold it, or the window may be in the background.
     if (focus) delete next.focused_child;
-  } else if (focus) next.focused_child = { frame_id, mode };
+  } else if (focus) next.focused_child = { frame_id, mode, ...(badge && { badge }) };
   else if (next.focused_child?.frame_id === frame_id) delete next.focused_child;
   return next;
 }
@@ -96,6 +98,12 @@ export function apply_mode_report(record: TabModeRecord, report: ModeReport): Ta
 const shown_child = (record: TabModeRecord): TabModeRecord["focused_child"] => (record.top_mode === "ignore" ? undefined : record.focused_child);
 
 export const mode_of_record = (record: TabModeRecord): Mode => shown_child(record)?.mode ?? record.top_mode ?? "normal";
+
+// The vim part of the mode that the tab shows, from the same frame.
+export const badge_of_record = (record: TabModeRecord): VimBadgeMode | undefined => {
+  const child = shown_child(record);
+  return child ? child.badge : record.top_badge;
+};
 
 export function create_tab_modes(storage: ModeStorage) {
   // One read-then-write at a time, so two frames reporting together do not drop each other's change.
@@ -114,7 +122,7 @@ export function create_tab_modes(storage: ModeStorage) {
     // A report that changes nothing writes nothing: every frame reports again on each focus and each pageshow.
     // `park` says this report parked its frame: the caller hands the focus to the top page. A park reaches the top frame too, which labels the parked frame's targets.
     // `child_frame` is the frame whose mode `child_mode` is: the top frame shows that frame's count of visual item mode. A move of the focus between two child frames in the same mode tells the top frame too.
-    report: (tab_id: number, report: ModeReport): Promise<{ child_mode: Mode | undefined; child_frame: number | undefined; tell_top: boolean; park: boolean; parked: boolean }> =>
+    report: (tab_id: number, report: ModeReport): Promise<{ child_mode: Mode | undefined; child_badge?: VimBadgeMode; child_frame: number | undefined; tell_top: boolean; park: boolean; parked: boolean }> =>
       in_turn(async () => {
         const before = await read(tab_id);
         report = { ...report, now: Date.now() };
@@ -122,8 +130,8 @@ export function create_tab_modes(storage: ModeStorage) {
         const [child, child_before] = [shown_child(record), shown_child(before)];
         if (JSON.stringify(record) !== JSON.stringify(before)) await storage.set({ [key_of(tab_id)]: record });
         const parked_changed = record.parked !== before.parked;
-        const child_changed = child?.mode !== child_before?.mode || child?.frame_id !== child_before?.frame_id;
-        return { child_mode: child?.mode, child_frame: child?.frame_id, tell_top: child_changed || report.frame_id === TOP_FRAME || parked_changed, park: parks(before, report), parked: record.parked !== undefined };
+        const child_changed = child?.mode !== child_before?.mode || child?.badge !== child_before?.badge || child?.frame_id !== child_before?.frame_id;
+        return { child_mode: child?.mode, ...(child?.badge && { child_badge: child.badge }), child_frame: child?.frame_id, tell_top: child_changed || report.frame_id === TOP_FRAME || parked_changed, park: parks(before, report), parked: record.parked !== undefined };
       }),
     // The extension is about to focus a frame, so the frame's first focus is the user's own. `frame_id` is the frame that asked, or undefined for the top page.
     expect_entry: (tab_id: number, frame_id?: number): Promise<void> =>
@@ -133,13 +141,13 @@ export function create_tab_modes(storage: ModeStorage) {
       }),
     parked_frame: (tab_id: number): Promise<number | undefined> => in_turn(async () => (await read(tab_id)).parked),
     // The parked frame is gone or refused a script. Resolves with the mode the top page shows for a child, or undefined when the record no longer named the frame and the top page needs no word.
-    unpark: (tab_id: number, frame_id: number): Promise<{ child_mode: Mode | undefined; child_frame: number | undefined } | undefined> =>
+    unpark: (tab_id: number, frame_id: number): Promise<{ child_mode: Mode | undefined; child_badge?: VimBadgeMode; child_frame: number | undefined } | undefined> =>
       in_turn(async () => {
         const { parked, parked_blurred, ...rest } = await read(tab_id);
         if (parked !== frame_id) return undefined;
         await storage.set({ [key_of(tab_id)]: rest });
         const child = shown_child(rest);
-        return { child_mode: child?.mode, child_frame: child?.frame_id };
+        return { child_mode: child?.mode, ...(child?.badge && { child_badge: child.badge }), child_frame: child?.frame_id };
       }),
     recall: (tab_id: number): Promise<Mode> => in_turn(async () => mode_of_record(await read(tab_id))),
     forget,
