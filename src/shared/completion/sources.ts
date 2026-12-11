@@ -30,7 +30,7 @@ export type TabFlag = "pinned" | "audible" | "muted" | "discarded" | "split";
 export type TabMarks = { id: number; status: string; flags: TabFlag[]; favicon?: string; container?: TabContainer; window_number?: number };
 
 // The kinds of row that list mode can mark and act on. A kind adds its name here and registers in `src/cmdline/list_kinds.ts`.
-export type RowKind = "tab" | "mark" | "quickmark" | "session";
+export type RowKind = "tab" | "mark" | "quickmark" | "session" | "workspace";
 
 export type RowLead = Pick<TabMarks, "status" | "flags" | "favicon"> & { num: number };
 
@@ -249,7 +249,7 @@ export const marks_of = (tab: TabItem): TabMarks => ({
 });
 
 // The sources whose rows list mode can act on. A key letter names a mark or a quickmark, and a session's name is unique, so each is the row's ref.
-const LIST_KIND_OF_SOURCE: Partial<Record<LiveKind, RowKind>> = { marks: "mark", quickmarks: "quickmark", saved_quickmarks: "quickmark", sessions: "session" };
+const LIST_KIND_OF_SOURCE: Partial<Record<LiveKind, RowKind>> = { marks: "mark", quickmarks: "quickmark", saved_quickmarks: "quickmark", sessions: "session", workspaces: "workspace", here_workspaces: "workspace" };
 
 // The number first, so a typed `3` finds the tab at place 3 of the tab bar. The pick puts the number and title in the
 // line and the handler reads the leading number. A title with a quote is quoted whole, or the line would not parse.

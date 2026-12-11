@@ -209,4 +209,41 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     });
     await settle_focus();
   });
+
+  // Tab on a workspace line starts list mode: x closes the highlighted workspace, r renames it and n numbers it, through the value picker.
+  await run_case("workspace list: x closes, r renames and n numbers the highlighted workspace", async () => {
+    const registry = () => in_background(`browser.storage.local.get("desertfox_workspaces").then((stored) => stored.desertfox_workspaces.workspaces.map((entry) => [entry.name, entry.num]))`);
+    const list_on = async (line, word) => {
+      await settle_focus();
+      await press_keys(":");
+      await wait_cmdline((state) => state.ready, "the line");
+      await type_in_line(`${line} ${word}`, { until: (state) => state.row_texts.some((row) => row.includes(word)) });
+      await press_keys("-k", "Tab");
+      await wait_cmdline((state) => state.prompt === "workspace: " && state.selected !== null && state.note.startsWith("list: workspace"), `list mode on ${word}`);
+    };
+    // The 3w< case made p58_a and p58_b, which hide with a tab each and show in the lists.
+    const before = await read_window();
+    expect(["p58_a", "p58_b"].every((name) => before.names.includes(name) && before.active !== before.ids[name]), `the case needs p58_a and p58_b hidden: ${JSON.stringify(before.names)}`);
+    await list_on("workspace.close", "p58_a");
+    await press_keys("x");
+    await poll_until("p58_a to close", async () => !(await read_window()).names.includes("p58_a"));
+    await press_keys("-k", "Escape");
+    await press_keys("-k", "Escape");
+    await wait_cmdline((state) => !state.open, "the line to close");
+    await list_on("workspace.switch", "p58_b");
+    await press_keys("r");
+    await wait_cmdline((state) => state.prompt === "name: ", "the rename picker");
+    await type_in_line("p58_b_renamed");
+    await press_keys("-k", "Return");
+    await poll_until("p58_b to take the new name", async () => (await read_window()).names.includes("p58_b_renamed") && !(await read_window()).names.includes("p58_b"));
+    await wait_cmdline((state) => state.prompt === "workspace: " && state.selected !== null, "list mode back on the renamed row");
+    await press_keys("n");
+    await wait_cmdline((state) => state.prompt === "number: ", "the number picker");
+    await type_in_line("41");
+    await press_keys("-k", "Return");
+    await poll_until("p58_b_renamed to take number 41", async () => (await registry()).some(([name, num]) => name === "p58_b_renamed" && num === 41));
+    for (let step = 0; step < 3; step++) await press_keys("-k", "Escape");
+    await wait_cmdline((state) => !state.open, "the line to close");
+    await settle_focus();
+  });
 }

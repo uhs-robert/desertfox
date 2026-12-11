@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 709 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 25, list_mark 1, list_quickmark 1, list_session 2, caret 38, visual 48, visual_line 49, insert 5, ignore 1, browser 4, window 4)
+bound: 712 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 25, list_mark 1, list_quickmark 1, list_session 2, list_workspace 3, caret 38, visual 48, visual_line 49, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -666,7 +666,7 @@ In the vertical tab strip, the container key groups of normal mode (`c` and `C` 
 | `q` | `list.leave close` | Close the line |
 | `?` | `list.keys` | Show the keys |
 
-List mode is the command line with its keys on the list rows: Tab starts it on rows that have actions, such as tabs, marks, quickmarks and sessions, and a letter acts on the row instead of typing. A letter that no key binds does nothing, and `i` goes back to typing.
+List mode is the command line with its keys on the list rows: Tab starts it on rows that have actions, such as tabs, marks, quickmarks, sessions and workspaces, and a letter acts on the row instead of typing. A letter that no key binds does nothing, and `i` goes back to typing.
 
 ### list_tab
 
@@ -732,6 +732,18 @@ The key acts on the selected quickmarks, or on the highlighted quickmark when no
 Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_session mode.
 
 `x` acts on the selected sessions, or on the highlighted session when none is selected. `r` asks for a new name and renames the highlighted session only: selected rows do not apply.
+
+### list_workspace
+
+| Key | Command | Label |
+| --- | --- | --- |
+| `x` | `workspace.close` (prompts) | Close the workspaces |
+| `r` | `workspace.rename` (prompts) | Rename the highlighted workspace |
+| `n` | `workspace.number` (prompts) | Number the highlighted workspace |
+
+Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_workspace mode.
+
+`x` acts on the selected workspaces, or on the highlighted workspace when none is selected. `r` and `n` ask for a new name or number and act on the highlighted workspace only: selected rows do not apply. A workspace that another window shows stays out of the selection.
 
 ### caret
 

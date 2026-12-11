@@ -53,6 +53,9 @@ export async function send_tabs_to_workspace(ctx: CommandContext, tab_ids: numbe
   await show_toast_on_tab({ tab_id: shown?.id, frame_id: 0 }, "workspace", notice, "info");
 }
 
+// For a command that acts on the shown workspace unless told which one. List mode names the row's workspace here.
+const WORKSPACE_PARAM = { name: "workspace", type: "string", optional: true, description: "Act on the workspace of this name, not the shown one." } as const;
+
 define("workspace.new", {
   label: "New workspace",
   intent:
@@ -116,22 +119,24 @@ define("workspace.shift", {
 
 define("workspace.number", {
   label: "Give the workspace a number",
-  intent: "Give the workspace this window shows this number. A workspace that holds it takes this workspace's number instead. A free number leaves a gap. A workspace named by its number takes the new number as its name. It changes numbers only.",
-  params: [{ name: "number", type: "int", min: 1, max: 99, description: "Take this number." }],
+  intent: "Number the shown workspace or the --workspace one. A workspace that holds it takes this workspace's number instead. A free number leaves a gap. A workspace named by its number takes the new number as its name. It changes numbers only.",
+  params: [{ name: "number", type: "int", min: 1, max: 99, description: "Take this number." }, WORKSPACE_PARAM],
   bridge: false,
   runs_in: "background",
-  run: async (ctx, args) => void (await show_toast_on_tab(ctx, "workspace", await browser_workspaces.reorder(ctx.window_id, { kind: "set", number: args.number }), "success")),
+  modes: ["normal", "list_workspace"],
+  run: async (ctx, args) => void (await show_toast_on_tab(ctx, "workspace", await browser_workspaces.reorder(ctx.window_id, { kind: "set", number: args.number }, args.workspace), "success")),
 });
 
 define("workspace.rename", {
   label: "Rename workspace",
-  intent: "Give the workspace this window shows a new name. Names are unique across windows, ignoring case.",
-  params: [{ ...NEW_NAME, description: "Give the workspace this name." }],
+  intent: "Rename the shown workspace or the --workspace one. Names are unique across windows, ignoring case.",
+  params: [{ ...NEW_NAME, description: "Give the workspace this name." }, WORKSPACE_PARAM],
   bridge: false,
   runs_in: "background",
+  modes: ["normal", "list_workspace"],
   run: async (ctx, args) => {
     const name = normalize_session_name(args.name);
-    const old_name = await browser_workspaces.rename(ctx.window_id, name);
+    const old_name = await browser_workspaces.rename(ctx.window_id, name, args.workspace);
     await show_toast_on_tab(ctx, "workspace", `Workspace ${old_name} is now ${name}`, "success");
   },
 });
@@ -153,6 +158,7 @@ define("workspace.close", {
   runs_in: "background",
   // A replay after the close would close the next workspace the window shows.
   repeatable: false,
+  modes: ["normal", "list_workspace"],
   run: async (ctx, args) => void (await browser_workspaces.close(ctx.window_id, normalize_session_name(args.name ?? ""))),
 });
 
