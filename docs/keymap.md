@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 717 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 25, list_mark 1, list_quickmark 1, list_session 2, list_workspace 3, list_bookmark 4, list_history 1, caret 38, visual 48, visual_line 49, insert 5, ignore 1, browser 4, window 4)
+bound: 720 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 25, list_mark 1, list_quickmark 1, list_session 2, list_workspace 3, list_bookmark 4, list_history 1, list_group 2, list_window 1, caret 38, visual 48, visual_line 49, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -666,7 +666,7 @@ In the vertical tab strip, the container key groups of normal mode (`c` and `C` 
 | `q` | `list.leave close` | Close the line |
 | `?` | `list.keys` | Show the keys |
 
-List mode is the command line with its keys on the list rows: Tab starts it on rows that have actions, such as tabs, marks, quickmarks, sessions, workspaces, bookmarks and history, and a letter acts on the row instead of typing. A letter that no key binds does nothing, and `i` goes back to typing.
+List mode is the command line with its keys on the list rows: Tab starts it on rows that have actions, such as tabs, marks, quickmarks, sessions, workspaces, bookmarks, history, tab groups and windows, and a letter acts on the row instead of typing. A letter that no key binds does nothing, and `i` goes back to typing.
 
 ### list_tab
 
@@ -767,6 +767,27 @@ Every key of list mode that this table does not bind also works here: it runs as
 Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_history mode.
 
 `x` deletes every visit of the selected addresses, or of the highlighted one when none is selected. A bookmark, quickmark or mark at the address stays. The `open` list and the finder mix history rows with other rows: `x` acts on the selected history rows only, and the note counts the selected rows of another kind it skipped. A deleted page also leaves a list open in another window.
+
+### list_group
+
+| Key | Command | Label |
+| --- | --- | --- |
+| `x` | `tabgroup.close` (prompts) | Close the groups and their tabs |
+| `r` | `tabgroup.name` (prompts) | Rename the highlighted group |
+
+Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_group mode.
+
+`x` closes the selected groups and every shown tab in them, or the highlighted group when none is selected. `r` asks for a new title and renames the highlighted group only: selected rows do not apply. The list shows the groups of this window that hold a tab this workspace shows. It starts on `tabgroup.close`, and on `tabgroup.name` after `--group=`. The `ga` picker, `tga` and `tabgroup.close_others` stay plain lists.
+
+### list_window
+
+| Key | Command | Label |
+| --- | --- | --- |
+| `x` | `window.close` (prompts) | Close the windows |
+
+Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_window mode.
+
+`x` closes the selected windows with their tabs, or the highlighted window when none is selected, highest number first so the numbers of the windows still to close do not shift. It then clears the selection, because the windows left take new numbers. The list shows the windows of this privacy except the current one, and starts on `window.close`. `Wa` and `tab.attach` stay plain lists.
 
 ### caret
 

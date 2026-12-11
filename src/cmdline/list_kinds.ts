@@ -80,4 +80,17 @@ export const LIST_KINDS: Record<RowKind, ListKind> = {
     live_refs: () => undefined,
     target: (refs) => refs.map((url) => ({ url })),
   },
+  // The ref is the group id, which no rename changes. The tab model patches the rows, so no verb reads them again. Closing a group closes its tabs, and the model drops the row as they go. A rename acts on the highlighted row only.
+  group: {
+    verbs: { "tabgroup.close": { removes: () => true }, "tabgroup.name": { removes: () => false, highlighted_only: true } },
+    live_refs: (peek) => peek("groups")?.flatMap((item) => (item.ref === undefined ? [] : [item.ref])),
+    target: (refs) => refs.map((id) => ({ id })),
+  },
+  // The ref is the window's number, which shifts when a window closes: closing 2 turns the old 3 into 2. So the calls go highest number first, and the marks clear after, because the windows left take new numbers.
+  window: {
+    verbs: { "window.close": { removes: () => true, clears_marks: true } },
+    stale_after_verb: ["windows"],
+    live_refs: (peek) => peek("windows")?.map((item) => String(item.number)),
+    target: (refs) => [...refs].sort((a, b) => Number(b) - Number(a)).map((window) => ({ window })),
+  },
 };

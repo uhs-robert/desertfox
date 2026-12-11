@@ -293,7 +293,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   let verb_running = false;
   // The tab model holds the tabs and the groups, so only the fetched kinds come from the live source.
   // One cast on the function: the return type follows the kind, which a plain arrow cannot say.
-  const peek_sources = ((kind: LiveKind) => (kind === "tabs" ? model?.items(true) : kind === "groups" ? undefined : live.peek(kind))) as Peek;
+  const peek_sources = ((kind: LiveKind) => (kind === "tabs" ? model?.items(true) : kind === "groups" ? model?.group_items() : live.peek(kind))) as Peek;
   const session: Session = create_session({
     search: start.search !== undefined,
     history: start.search ? [] : opened.history,

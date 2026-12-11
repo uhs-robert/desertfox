@@ -38,6 +38,7 @@ function make(tab: GroupTabInfo, groups: GroupInfo[], window_tabs: StripTab[] = 
 }
 const ctx = { tab_id: 1, window_id: 5 } as CommandContext;
 const tab = (extra: Partial<GroupTabInfo> = {}): GroupTabInfo => ({ id: 1, window_id: 5, pinned: false, group_id: -1, ...extra });
+const NO_GROUP = { group: "", id: "" };
 const refused = (pattern: RegExp) => (error: unknown) => error instanceof RuntimeRefusal && pattern.test(error.message);
 
 test("add with no name starts an untitled group, with a new title starts a titled one", async () => {
@@ -94,7 +95,7 @@ test("add refuses a pinned tab", async () => {
 test("remove, name, collapse, expand and toggle act on the group of the tab", async () => {
   const { handlers, log } = make(tab({ group_id: 7 }), [{ id: 7, title: "Work", collapsed: false }]);
   await handlers.remove(ctx);
-  await handlers.name(ctx, { title: " New " });
+  await handlers.name(ctx, { ...NO_GROUP, title: " New " });
   await handlers.collapse(ctx);
   await handlers.expand(ctx);
   await handlers.toggle(ctx);
@@ -109,7 +110,7 @@ test("toggle expands a collapsed group", async () => {
 
 test("a tab in no group refuses remove, name, collapse, expand and toggle", async () => {
   const { handlers, log } = make(tab(), [{ id: 7, title: "Work", collapsed: false }]);
-  for (const run of [() => handlers.remove(ctx), () => handlers.name(ctx, { title: "x" }), () => handlers.collapse(ctx), () => handlers.expand(ctx), () => handlers.toggle(ctx)]) {
+  for (const run of [() => handlers.remove(ctx), () => handlers.name(ctx, { ...NO_GROUP, title: "x" }), () => handlers.collapse(ctx), () => handlers.expand(ctx), () => handlers.toggle(ctx)]) {
     await assert.rejects(run(), refused(/no group/));
   }
   assert.deepEqual(log, []);
@@ -218,20 +219,20 @@ test("with one collapsed group that holds the tab, next expands it and focuses i
 });
 
 test("close refuses a tab in no group and a group that holds every tab of the window", async () => {
-  await assert.rejects(make(tab(), []).handlers.close(ctx), refused(/no group/));
+  await assert.rejects(make(tab(), []).handlers.close(ctx, NO_GROUP), refused(/no group/));
   const whole = [{ id: 1, index: 0, group_id: 10, active: true, hidden: false }, { id: 2, index: 1, group_id: 10, active: false, hidden: false }];
   const { handlers, log } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], whole);
-  await assert.rejects(handlers.close(ctx), refused(/every shown tab in the window/));
+  await assert.rejects(handlers.close(ctx, NO_GROUP), refused(/every shown tab in the window/));
   assert.deepEqual(log, []);
   const with_hidden = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], [...whole, { id: 3, index: 2, group_id: -1, active: false, hidden: true }]);
-  await assert.rejects(with_hidden.handlers.close(ctx), refused(/every shown tab in the window/));
+  await assert.rejects(with_hidden.handlers.close(ctx, NO_GROUP), refused(/every shown tab in the window/));
   assert.deepEqual(with_hidden.log, ["show another in 5 for 1,2"]);
 });
 
 test("close of a group of every unpinned shown tab ends the workspace beside a pinned tab, and the focus stays with the workspace shown next", async () => {
   const window_tabs = [{ id: 9, index: 0, group_id: -1, active: false, hidden: false }, { id: 1, index: 1, group_id: 10, active: true, hidden: false }, { id: 8, index: 2, group_id: -1, active: false, hidden: true }];
   const { handlers, log } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], window_tabs, true, [9]);
-  await handlers.close(ctx);
+  await handlers.close(ctx, NO_GROUP);
   assert.deepEqual(log, ["show another in 5 for 1", "remove 1"]);
 });
 
@@ -241,7 +242,7 @@ test("close of a group of every shown tab shows another workspace first, and nev
     { id: 2, index: 2, group_id: 10, active: false, hidden: false }, { id: 3, index: 3, group_id: 10, active: false, hidden: true },
   ];
   const { handlers, log } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], window_tabs, true);
-  await handlers.close(ctx);
+  await handlers.close(ctx, NO_GROUP);
   assert.deepEqual(log, ["show another in 5 for 1,2", "remove 1,2"]);
 });
 
@@ -251,7 +252,7 @@ test("close moves focus to the nearest tab outside the group, then closes every 
     { id: 3, index: 3, group_id: 20, active: false, hidden: false }, { id: 9, index: 4, group_id: -1, active: false, hidden: false },
   ];
   const { handlers, log, batches } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], window_tabs);
-  await handlers.close(ctx);
+  await handlers.close(ctx, NO_GROUP);
   assert.deepEqual(log, ["activate 8", "remove 1,2"]);
   assert.deepEqual(batches, [[1, 2]], "one batch for u");
 });
@@ -261,11 +262,11 @@ test("close drops a member whose close is under way and closes the rest, and it 
   const { handlers, log, deps } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], window_tabs);
   const other = held_close();
   const waiting = deps.before_close(5, [2], other.run);
-  await handlers.close(ctx);
+  await handlers.close(ctx, NO_GROUP);
   assert.deepEqual(log, ["remove 1"]);
   other.resolve();
   await waiting;
-  await handlers.close(ctx);
+  await handlers.close(ctx, NO_GROUP);
   assert.deepEqual(log, ["remove 1", "remove 1,2"]);
 });
 
@@ -273,14 +274,14 @@ test("close of a group that leaves a shown tab is not refused because that tab's
   const window_tabs = [{ id: 8, index: 0, group_id: -1, active: false, hidden: false }, { id: 1, index: 1, group_id: 10, active: true, hidden: false }];
   const { handlers, log, deps } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], window_tabs);
   void deps.before_close(5, [8], held_close().run);
-  await handlers.close(ctx);
+  await handlers.close(ctx, NO_GROUP);
   assert.deepEqual(log, ["activate 8", "remove 1"]);
 });
 
 test("close leaves focus alone when no tab of the group is active", async () => {
   const window_tabs = [{ id: 8, index: 0, group_id: -1, active: true, hidden: false }, { id: 1, index: 1, group_id: 10, active: false, hidden: false }];
   const { handlers, log } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], window_tabs);
-  await handlers.close(ctx);
+  await handlers.close(ctx, NO_GROUP);
   assert.deepEqual(log, ["remove 1"]);
 });
 
@@ -289,7 +290,7 @@ test("close from a tab that is not active still moves focus when another member 
     { id: 1, index: 0, group_id: 10, active: false, hidden: false }, { id: 2, index: 1, group_id: 10, active: true, hidden: false }, { id: 9, index: 2, group_id: -1, active: false, hidden: false },
   ];
   const { handlers, log } = make(tab({ id: 1, group_id: 10 }), [{ id: 10, title: "", collapsed: false }], window_tabs);
-  await handlers.close({ tab_id: 1, window_id: 5 } as CommandContext);
+  await handlers.close({ tab_id: 1, window_id: 5 } as CommandContext, NO_GROUP);
   assert.deepEqual(log, ["activate 9", "remove 1,2"]);
 });
 
@@ -299,16 +300,16 @@ test("close prefers an outside tab that is not in a collapsed group, and falls b
   ];
   const groups = [{ id: 10, title: "", collapsed: false }, { id: 20, title: "", collapsed: true }];
   const prefer = make(tab({ group_id: 10 }), groups, window_tabs);
-  await prefer.handlers.close(ctx);
+  await prefer.handlers.close(ctx, NO_GROUP);
   assert.deepEqual(prefer.log, ["activate 9", "remove 1"]);
   const only_collapsed = make(tab({ group_id: 10 }), groups, window_tabs.slice(0, 2));
-  await only_collapsed.handlers.close(ctx);
+  await only_collapsed.handlers.close(ctx, NO_GROUP);
   assert.deepEqual(only_collapsed.log, ["activate 3", "remove 1"]);
 });
 
 test("close refuses when the tab left its group between the queries", async () => {
   const { handlers, log } = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], [{ id: 1, index: 0, group_id: -1, active: true, hidden: false }, { id: 2, index: 1, group_id: -1, active: false, hidden: false }]);
-  await assert.rejects(handlers.close(ctx), refused(/left its group/));
+  await assert.rejects(handlers.close(ctx, NO_GROUP), refused(/left its group/));
   assert.deepEqual(log, []);
 });
 
@@ -369,4 +370,64 @@ test("close_others leaves out a tab whose close is under way, and with nothing e
   await alone.handlers.close_others(ctx, { group: "" });
   assert.deepEqual([alone.log, alone.batches], [[], []]);
   assert.deepEqual(batches, [[4, 5]]);
+});
+
+// The line's tab (1) sits in group 10 and is active. Group 20 holds tabs 3 and 4, group 30 only a hidden tab.
+const two_groups = () => {
+  const window_tabs = [
+    { id: 8, index: 0, group_id: -1, active: false, hidden: false }, { id: 1, index: 1, group_id: 10, active: true, hidden: false },
+    { id: 3, index: 2, group_id: 20, active: false, hidden: false }, { id: 4, index: 3, group_id: 20, active: false, hidden: false },
+    { id: 5, index: 4, group_id: 30, active: false, hidden: true },
+  ];
+  const groups = [{ id: 10, title: "Mine", collapsed: false }, { id: 20, title: "Other", collapsed: false }, { id: 30, title: "Away", collapsed: false }];
+  return make(tab({ group_id: 10 }), groups, window_tabs);
+};
+
+test("close with an id or a title closes that group though the line's tab sits in another", async () => {
+  const by_id = two_groups();
+  await by_id.handlers.close(ctx, { group: "", id: "20" });
+  assert.deepEqual(by_id.log, ["remove 3,4"]);
+  const by_name = two_groups();
+  await by_name.handlers.close(ctx, { group: "Other", id: "" });
+  assert.deepEqual(by_name.log, ["remove 3,4"]);
+  const both = two_groups();
+  await both.handlers.close(ctx, { group: "Mine", id: " 20 " });
+  assert.deepEqual(both.log, ["remove 3,4"], "the id wins");
+});
+
+test("close with a blank id and a blank group acts on the group of the line's tab", async () => {
+  const { handlers, log } = two_groups();
+  await handlers.close(ctx, { group: "  ", id: "  " });
+  assert.deepEqual(log, ["activate 3", "remove 1"]);
+});
+
+test("close refuses an unknown id, a title no shown tab holds and a group with no shown tab, and still refuses a tab that left its group", async () => {
+  const { handlers, log } = two_groups();
+  await assert.rejects(handlers.close(ctx, { group: "", id: "99" }), refused(/no group 99/));
+  await assert.rejects(handlers.close(ctx, { group: "Away", id: "" }), refused(/no group "Away"/));
+  await assert.rejects(handlers.close(ctx, { group: "", id: "30" }), refused(/no shown tab/));
+  assert.deepEqual(log, []);
+  const left = make(tab({ group_id: 10 }), [{ id: 10, title: "", collapsed: false }], [{ id: 1, index: 0, group_id: -1, active: true, hidden: false }, { id: 2, index: 1, group_id: -1, active: false, hidden: false }]);
+  await assert.rejects(left.handlers.close(ctx, NO_GROUP), refused(/left its group/));
+});
+
+test("name with an id or a group names that group, and with neither names the line's tab's group", async () => {
+  const by_id = two_groups();
+  await by_id.handlers.name(ctx, { title: " Fresh ", group: "", id: "20" });
+  const by_name = two_groups();
+  await by_name.handlers.name(ctx, { title: "Fresh", group: "Other", id: "" });
+  const neither = two_groups();
+  await neither.handlers.name(ctx, { title: "Fresh", group: " ", id: " " });
+  assert.deepEqual([by_id.log, by_name.log, neither.log], [['update 20 {"title":"Fresh"}'], ['update 20 {"title":"Fresh"}'], ['update 10 {"title":"Fresh"}']]);
+  await assert.rejects(by_id.handlers.name(ctx, { title: "x", group: "", id: "99" }), refused(/no group 99/));
+});
+
+test("the schema takes the group and id of close and name, omitted, blank or set, and rejects an id that is not digits", () => {
+  const sources = { search_engines: [], containers: [] };
+  for (const id of ["tabgroup.close", "tabgroup.name"]) {
+    const command = registry.get(id)!;
+    for (const args of [{}, { id: "" }, { id: "12" }, { group: "Work" }, { group: "Work", id: "" }]) assert.equal(check_args(command, args, sources).ok, true, `${id} ${JSON.stringify(args)}`);
+    assert.equal(check_args(command, { id: "x1" }, sources).ok, false, id);
+  }
+  assert.equal(check_args(registry.get("tabgroup.close")!, { group: "Work" }, sources).ok, true);
 });

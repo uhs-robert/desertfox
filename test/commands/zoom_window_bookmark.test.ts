@@ -398,8 +398,8 @@ test("window.close moves the hidden workspaces out first, and closes also when t
       recent_window_ids: async () => [],
       move_tabs_to_window: async () => {},
     });
-  await fake(async () => {}).close(ctx);
-  await fake(async () => Promise.reject(new Error("refused"))).close(ctx);
+  await fake(async () => {}).close(ctx, { window: "" });
+  await fake(async () => Promise.reject(new Error("refused"))).close(ctx, { window: "" });
   assert.deepEqual(log, ["move out 2", "close 2", "move out 2", "close 2"]);
 });
 
@@ -968,4 +968,36 @@ test("the filter tie rule takes a folder over several child siblings, and refuse
   assert.throws(() => pick_filter_folder([folder("a", "A / Work"), folder("b", "B / Work"), folder("c", "B / Work / C")], "work"), /equally/);
   // Two folders that share the ancestor's path are refused, because the text cannot say which one is meant.
   assert.throws(() => pick_filter_folder([folder("w1", "Work"), folder("w2", "Work"), folder("a", "Work / A")], "work"), /equally/);
+});
+
+test("window.close with a window number closes that window and moves its hidden workspaces to the line's window", async () => {
+  const { handlers, log, open } = close_others_fake();
+  await handlers.close(ctx, { window: "3" });
+  assert.deepEqual(log, ["move out 6 to 2", "close 6"]);
+  assert.deepEqual(open(), [2, 5, 7, 8, 9]);
+  const text = close_others_fake();
+  await text.handlers.close(ctx, { window: "  3 Old title " });
+  assert.deepEqual(text.log, ["move out 6 to 2", "close 6"]);
+});
+
+test("window.close with a blank window, or the line's own number, closes the line's window", async () => {
+  const blank = close_others_fake();
+  await blank.handlers.close(ctx, { window: "   " });
+  assert.deepEqual(blank.log, ["move out 2 to undefined", "close 2"]);
+  const own = close_others_fake();
+  await own.handlers.close(ctx, { window: "1" });
+  assert.deepEqual(own.log, ["move out 2 to undefined", "close 2"]);
+});
+
+test("window.close refuses an unknown window and a window of the other privacy, and closes nothing", async () => {
+  const { handlers, log } = close_others_fake();
+  await assert.rejects(handlers.close(ctx, { window: "8" }), /No window 8/);
+  await assert.rejects(handlers.close(ctx, { window: "2" }), /other privacy/);
+  assert.deepEqual(log, []);
+});
+
+test("window.close params pass the schema with the window omitted, blank or numbered", () => {
+  const command = registry.get("window.close")!;
+  for (const args of [{}, { window: "" }, { window: "2" }, { window: "2 GitHub" }]) assert.equal(check_args(command, args, { search_engines: [], containers: [] }).ok, true, JSON.stringify(args));
+  assert.equal(check_args(command, { window: "two" }, { search_engines: [], containers: [] }).ok, false);
 });

@@ -1405,6 +1405,57 @@ test("x on marked history rows sends one run for each address, and the stale pus
   assert.equal(page.input.value, "history https://three.test/ ");
 });
 
+test("x on marked group rows sends one close for each group id, and a mark of a group that closed elsewhere is dropped", async (t) => {
+  const key = (id: string, prompt: Record<string, unknown>) => ({ kind: "leaf", steps: [{ invocation: { id, prompt }, runs_in: "content", count_rule: "ignore" }] });
+  const list_modes = { list_group: { kind: "branch", children: { x: key("tabgroup.close", { param: "id" }), "<Space>": { kind: "leaf", steps: [{ invocation: { id: "list.select", args: { action: "toggle" } }, runs_in: "content", count_rule: "ignore" }] } } } };
+  const commands = [{ id: "tabgroup.close", label: "Close tab group", intent: "", params: [{ name: "group", type: "string", rest: true, main: true, optional: true, values: { from: "groups" } }, { name: "id", type: "string", optional: true }] }];
+  const page = await load_page(t, "group_runs", { extra_commands: commands, keymap: { ...INTO_LIST_KEYMAP, modes: { ...INTO_LIST_KEYMAP.modes, ...list_modes } }, list_modes, run_answer: async () => ({ ok: true }) });
+  const host = page.post_start(TICKET, "tabgroup.close ");
+  await host.opened();
+  host.port.postMessage({ desertfox_cmdline: { kind: "focused" } });
+  await until(() => page.model_ports.some((port) => port.name === "desertfox_tab_model"));
+  const model = page.model_ports.find((port) => port.name === "desertfox_tab_model")!;
+  const group = (id: number, title: string) => ({ id, window_id: 10, title, color: "blue", collapsed: false });
+  model.deliver({ type: "snapshot", rev: 0, tabs: [1, 2, 3].map((id) => ({ ...ROW, id, index: id, group_id: id })), groups: [group(1, "One"), group(2, "Two"), group(3, "Three")] });
+  await until(() => page.list.children.length === 3);
+  page.press("Tab");
+  await until(() => page.prompt.textContent === "group: ");
+  assert.equal(page.prompt.textContent, "group: ");
+  for (const _ of [1, 2, 3]) page.press(" ");
+  // Group 2 closes in another window or from the strip before x: its mark goes, the other two stay.
+  model.deliver({ type: "patch", rev: 1, upserts: [], removed: [2], groups_removed: [2] });
+  await until(() => page.list.children.length === 2);
+  assert.equal(page.list.children.length, 2);
+  page.press("x");
+  const runs = () => page.sent.filter((message) => message.type === "run").map((message) => (message as unknown as { invocations: unknown[] }).invocations);
+  await until(() => runs().length === 2);
+  assert.deepEqual(runs(), [[{ id: "tabgroup.close", args: { id: "1" } }], [{ id: "tabgroup.close", args: { id: "3" } }]]);
+});
+
+test("x on marked window rows sends the closes highest number first, then reads the windows again", async (t) => {
+  const key = (id: string, prompt: Record<string, unknown>) => ({ kind: "leaf", steps: [{ invocation: { id, prompt }, runs_in: "content", count_rule: "ignore" }] });
+  const list_modes = { list_window: { kind: "branch", children: { x: key("window.close", { param: "window" }), "<C-a>": { kind: "leaf", steps: [{ invocation: { id: "list.select", args: { action: "all" } }, runs_in: "content", count_rule: "ignore" }] } } } };
+  const commands = [{ id: "window.close", label: "Close window", intent: "", params: [{ name: "window", type: "string", rest: true, main: true, optional: true, values: { from: "windows" } }] }];
+  const page = await load_page(t, "window_runs", { extra_commands: commands, keymap: { ...INTO_LIST_KEYMAP, modes: { ...INTO_LIST_KEYMAP.modes, ...list_modes } }, list_modes, run_answer: async () => ({ ok: true }) });
+  const host = page.post_start(TICKET, "window.close ");
+  await host.opened();
+  host.port.postMessage({ desertfox_cmdline: { kind: "focused" } });
+  const asked = () => page.sent.filter((message) => message.type === "complete_items" && message.kind === "windows").length;
+  await until(() => asked() === 1);
+  page.item_asks[page.sent.filter((message) => message.type === "complete_items").findIndex((message) => message.kind === "windows")]!([2, 3, 4].map((number) => ({ number, title: `window ${number}` })));
+  await until(() => page.list.children.length === 3);
+  page.press("Tab");
+  await until(() => page.prompt.textContent === "window: ");
+  assert.equal(page.prompt.textContent, "window: ");
+  page.press("a", { ctrlKey: true });
+  page.press("x");
+  const runs = () => page.sent.filter((message) => message.type === "run").map((message) => (message as unknown as { invocations: { args: unknown }[] }).invocations[0]!.args);
+  await until(() => runs().length === 3);
+  assert.deepEqual(runs(), [{ window: "4" }, { window: "3" }, { window: "2" }]);
+  await until(() => asked() === 2);
+  assert.equal(asked(), 2, "the windows are read again after the closes");
+});
+
 test("a refused row stands alone: the other rows still go, and the note counts the refusal", async (t) => {
   const line = await marks_line(t, "quickmarks_refused", "quickmark.delete ", async (message) => ((message as { invocations: { args: { quickmark: string } }[] }).invocations[0]!.args.quickmark === "t" ? { ok: false, refusal: { id: "quickmark.delete", message: "Quickmark t is not saved, its key comes from quickmarks.toml and must be removed there" } } : { ok: true }));
   await line.answer("saved_quickmarks", ["g", "t", "w"]);

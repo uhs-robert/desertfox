@@ -45,7 +45,7 @@ const MAX_BYTES = {
   // Keyboard drag.
   "grab.js": 6.5 * 1024,
   // The command line page: the registry validator, the completion sources and the key-capture matcher. Opened by the first `:`. Setting completion, the finder and the list operations are separate chunks.
-  "cmdline_page.js": 60 * 1024,
+  "cmdline_page.js": 60.5 * 1024,
   // The which-key panel inside the command line page: the shared panel code, the row builder and a small glue. Loads on the first `?` in list mode.
   "cmdline_keys.js": 7.25 * 1024,
   // The setting completion rows of the command line page, generated from the settings. Loads on the first `set`, `toggle` or `unset` completion.
@@ -53,7 +53,7 @@ const MAX_BYTES = {
   // The finder (`,,`) ranking of the command line page. Loads on the first `,,` completion.
   "cmdline_finder.js": 4.25 * 1024,
   // The list mode operations of the command line page: verbs, marks, picker and drop. Loads when Tab starts list mode.
-  "cmdline_list.js": 9 * 1024,
+  "cmdline_list.js": 9.5 * 1024,
   // The regex page search Worker.
   "find_worker.js": 2 * 1024,
   // The history rank Worker. Loads once per background start, never in a page.

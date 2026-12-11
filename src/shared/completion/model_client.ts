@@ -63,7 +63,7 @@ export function create_model_client(deps: ModelClientDeps) {
     const in_window = [...groups.values()].filter((group) => group.window_id === deps.line_window_id);
     const mine = groups_with_shown_tab(in_window, [...rows.values()].filter((row) => row.window_id === deps.line_window_id)).sort((a, b) => a.id - b.id);
     const labels = group_labels(mine);
-    return mine.map((group) => ({ name: labels.get(group.id)!, description: group.collapsed ? "collapsed" : "" }));
+    return mine.map((group) => ({ ref: String(group.id), name: labels.get(group.id)!, description: group.collapsed ? "collapsed" : "" }));
   };
 
   // A patch for a tab the list does not show, or one that changes nothing shown, must not rank the list again: that would reset its scroll position.

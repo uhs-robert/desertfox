@@ -1,5 +1,5 @@
 import { RuntimeRefusal } from "../shared/command.ts";
-import type { CommandContext } from "../shared/command.ts";
+import type { CommandContext, ParamDef } from "../shared/command.ts";
 import { define } from "../shared/registry/builtin.ts";
 import { find_group, groups_with_shown_tab } from "../shared/group_name.ts";
 import { browser_group_deps, group_tabs, set_group, ungroup_tabs } from "../background/tab_actions.ts";
@@ -90,15 +90,28 @@ export function make_tab_group_handlers(deps: TabGroupDeps) {
   }
 
   // The group a typed title names among the groups with a tab this workspace shows, or the tab's own group for an empty text.
-  async function named_group(ctx: CommandContext, text: string): Promise<{ group: GroupInfo; info: GroupTabInfo }> {
+  async function named_group(ctx: CommandContext, text: string): Promise<{ group: GroupInfo; groups: GroupInfo[]; info: GroupTabInfo }> {
     if (text === "") return group_and_tab_of_current(ctx);
     const [info] = await deps.tab_infos([require_tab_id(ctx)]);
     if (!info) throw new RuntimeRefusal("the active tab is gone");
-    const joinable = groups_with_shown_tab(await deps.groups_in_window(info.window_id), await deps.tabs_in_window(info.window_id));
+    const groups = await deps.groups_in_window(info.window_id);
+    const joinable = groups_with_shown_tab(groups, await deps.tabs_in_window(info.window_id));
     const match = find_group(joinable, text);
     if (match.kind === "ambiguous") throw new RuntimeRefusal(`several groups are titled "${text}", name one with its id, for example "${text} #${match.ids[0]}"`);
     if (match.kind === "none") throw new RuntimeRefusal(`no group "${text}" in this workspace`);
-    return { group: joinable.find((group) => group.id === match.id)!, info };
+    return { group: joinable.find((group) => group.id === match.id)!, groups, info };
+  }
+
+  // The group a command acts on. The validator fills an omitted optional string with "", so a blank `id` or `group` means omitted. A group id wins over a title, and neither needs the line's tab to sit in the group.
+  async function chosen_group(ctx: CommandContext, args: { group: string; id: string }): Promise<{ group: GroupInfo; groups: GroupInfo[]; info: GroupTabInfo; chosen: boolean }> {
+    const id = args.id.trim();
+    if (id === "") return { ...(await named_group(ctx, args.group.trim())), chosen: args.group.trim() !== "" };
+    const [info] = await deps.tab_infos([require_tab_id(ctx)]);
+    if (!info) throw new RuntimeRefusal("the active tab is gone");
+    const groups = await deps.groups_in_window(info.window_id);
+    const group = groups.find((candidate) => String(candidate.id) === id);
+    if (!group) throw new RuntimeRefusal(`no group ${id} in this window`);
+    return { group, groups, info, chosen: true };
   }
 
   return {
@@ -124,11 +137,12 @@ export function make_tab_group_handlers(deps: TabGroupDeps) {
       await group_of_current(ctx);
       await ungroup_tabs(deps, [require_tab_id(ctx)]);
     },
-    close: async (ctx: CommandContext) => {
-      const { group, groups, info } = await group_and_tab_of_current(ctx);
+    close: async (ctx: CommandContext, args: { group: string; id: string }) => {
+      const { group, groups, info, chosen } = await chosen_group(ctx, args);
       const { tabs, members } = await shown_members(group, info.window_id);
-      const current = members.find((tab) => tab.id === info.id);
-      if (!current) throw new RuntimeRefusal("the tab left its group");
+      // A group chosen by name or id may not hold the line's tab, and focus then moves from the group's first shown tab.
+      const current = members.find((tab) => tab.id === info.id) ?? (chosen ? members[0] : undefined);
+      if (!current) throw new RuntimeRefusal(chosen ? "the group has no shown tab" : "the tab left its group");
       const member_ids = members.map((tab) => tab.id);
       // A group of every shown tab ends the shown workspace, and the window shows the one used last. Firefox would close the window.
       await deps.before_close(info.window_id, member_ids, async (outcome, fresh_ids) => {
@@ -165,8 +179,8 @@ export function make_tab_group_handlers(deps: TabGroupDeps) {
       if (!members.some((tab) => tab.id === info.id)) throw new RuntimeRefusal("the tab left its group");
       await deps.send_to_workspace({ ...ctx, window_id: info.window_id }, members.map((tab) => tab.id), args.workspace, { follow: args.follow, whole_group: true });
     },
-    name: async (ctx: CommandContext, args: { title: string }) => {
-      const group = await group_of_current(ctx);
+    name: async (ctx: CommandContext, args: { title: string; group: string; id: string }) => {
+      const { group } = await chosen_group(ctx, args);
       await set_group(deps, group.id, { title: args.title.trim() });
     },
     collapse: (ctx: CommandContext) => collapse_to(ctx, () => true),
@@ -194,6 +208,8 @@ export const browser_tab_group_deps: TabGroupDeps = {
 
 const handlers = make_tab_group_handlers(browser_tab_group_deps);
 
+const GROUP_ID_PARAM = { name: "id", type: "string", optional: true, pattern: "^\\d+$", description: "Act on the group with this id." } as const satisfies ParamDef;
+
 define("tabgroup.add", {
   label: "Add tab to group",
   intent: "Put the tab in a tab group. Name an existing group of this workspace to join it, or a new title to start a group with that title. A group that has no tab in this workspace is not listed, and its name starts a new group. A window without workspaces lists all its groups. With no name it starts an untitled group. Pinned tabs cannot join a group. When several groups share a title, name one with its id suffix, as the completion shows.",
@@ -213,10 +229,12 @@ define("tabgroup.remove", {
 
 define("tabgroup.close", {
   label: "Close tab group",
-  intent: "Close the tab group and every shown tab in it. Focus first moves to the nearest tab outside the group. When the group holds every shown tab, the window shows the workspace used last first, and the command refuses when there is none.",
+  intent: "Close the tab group and every shown tab in it. The group is the one that holds the tab, or the named one, or the one with the given id. Focus first moves to the nearest tab outside the group. When the group holds every shown tab, the window shows the workspace used last first, and the command refuses when there is none.",
+  params: [{ name: "group", type: "string", rest: true, main: true, optional: true, values: { from: "groups" }, description: "Close the group of this title." }, GROUP_ID_PARAM],
   bridge: false,
   runs_in: "background",
-  run: (ctx) => handlers.close(ctx),
+  modes: ["normal", "list_group"],
+  run: (ctx, args) => handlers.close(ctx, args),
 });
 
 define("tabgroup.close_others", {
@@ -244,10 +262,15 @@ define("tabgroup.workspace", {
 
 define("tabgroup.name", {
   label: "Name tab group",
-  intent: "Set the title of the tab group that holds the tab. An empty title clears it.",
-  params: [{ name: "title", type: "string", rest: true, main: true, optional: true, description: "Set this title." }],
+  intent: "Set the title of a tab group. The group is the one that holds the tab, or the named one, or the one with the given id. An empty title clears it.",
+  params: [
+    { name: "title", type: "string", rest: true, main: true, optional: true, description: "Set this title." },
+    { name: "group", type: "string", optional: true, values: { from: "groups" }, description: "Name the group of this title, not the tab's own." },
+    GROUP_ID_PARAM,
+  ],
   bridge: false,
   runs_in: "background",
+  modes: ["normal", "list_group"],
   run: (ctx, args) => handlers.name(ctx, args),
 });
 
