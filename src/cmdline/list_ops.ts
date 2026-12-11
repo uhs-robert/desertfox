@@ -206,16 +206,20 @@ export function create_list_ops(ctx: ListCtx): ListOps {
 
   // The kind's target args name the rows. A value the command still needs shows as the line's note, else the count of marked rows of other kinds that the verb skipped.
   const run_verb = (kind: RowKind, verb_id: string, args: Record<string, unknown>, refs: readonly string[], skipped = 0): Effect => {
-    const line_arg = LIST_KINDS[kind].verbs[verb_id]!.line_arg;
-    const typed = line_arg && deps.parse(ctx.saved_()?.text ?? ctx.text_());
-    const carried = typed?.kind === "invocation" && line_arg!.includes(typed.invocation.id) && typed.invocation.args?.[line_arg![0]!] ? { [line_arg![0]!]: typed.invocation.args[line_arg![0]!] } : {};
-    const invocations = LIST_KINDS[kind].target(refs, LIST_KINDS[kind].verbs[verb_id]!.target_key).map((target) => ({ id: verb_id, args: { ...args, ...carried, ...target } }));
+    const list_kind = LIST_KINDS[kind];
+    const verb = list_kind.verbs[verb_id]!;
+    const [param, ...ids] = verb.line_arg ?? [];
+    const typed = param && deps.parse(ctx.saved_()?.text ?? ctx.text_());
+    // A line that does not parse names no folder, and dropping the filter would widen a remove, so nothing runs.
+    if (typed && typed.kind !== "invocation") return note(typed.kind === "error" ? typed.error : typed.usage);
+    const carried = typed && ids.includes(typed.invocation.id) && typed.invocation.args?.[param!];
+    const invocations = list_kind.target(refs, verb.target_key).map((target) => ({ id: verb_id, args: { ...args, ...(carried ? { [param!]: carried } : {}), ...target } }));
     const problem = invocations.map((invocation) => deps.precheck?.(invocation)).find((found) => found !== undefined);
     ctx.message_ = problem ?? (skipped > 0 ? `skipped ${skipped} marked row${skipped === 1 ? "" : "s"} of another kind` : undefined);
-    const stale_after_verb = LIST_KINDS[kind].stale_after_verb;
+    const stale_after_verb = list_kind.stale_after_verb;
     // A verb whose rows change ref (a rename) sets the cursor here, so a key with fixed args and a value from the picker both follow the stored name.
-    const lands_on = LIST_KINDS[kind].verbs[verb_id]!.lands_on?.(args);
-    if (problem === undefined && LIST_KINDS[kind].verbs[verb_id]!.clears_marks) selection.clear();
+    const lands_on = verb.lands_on?.(args);
+    if (problem === undefined && verb.clears_marks) selection.clear();
     if (lands_on !== undefined) ctx.cursor_after_close_ = make_mark_key(kind, lands_on);
     return problem === undefined ? { kind: "run_verb", kind_name: LIST_KIND_HEADS[kind].name, invocations, ...(stale_after_verb && { stale_after_verb }) } : { kind: "render" };
   };

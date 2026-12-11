@@ -96,6 +96,15 @@ test("x on a line with --folder= sends the folder with each guid, and a line wit
   }
 });
 
+test("x on a line whose folder does not parse sends no run and shows the error", async () => {
+  const session = await make('bookmark.remove --folder="Work ', { bookmarks: answer() });
+  session.run("cmdline.next_completion", { into_list: true });
+  session.run("list.select", { action: "all" });
+  const effect = session.run("bookmark.remove", undefined, { param: "id" });
+  assert.equal(effect.kind, "render");
+  assert.notEqual(session.get_message(), undefined);
+});
+
 test("a row with no guid takes no mark and x does nothing on it", async () => {
   const session = await make("bookmark ", { bookmarks: answer([{ title: "No id", url: "https://noid.test/", folders: [0] }] as never) });
   session.run("cmdline.next_completion", { into_list: true });
