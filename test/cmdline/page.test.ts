@@ -1387,6 +1387,7 @@ test("x on marked history rows sends one run for each address, and the stale pus
   await settle();
   page.press("Tab");
   await until(() => page.prompt.textContent === "history: ");
+  assert.equal(page.prompt.textContent, "history: ");
   page.press(" ");
   page.press(" ");
   page.press("x");
@@ -1397,8 +1398,10 @@ test("x on marked history rows sends one run for each address, and the stale pus
   const asked = rank_port.posted.length;
   rank_port.deliver({ type: "stale" });
   await until(() => rank_port.posted.length > asked);
+  assert.ok(rank_port.posted.length > asked, "the stale push makes the page ask again");
   answer(rows.slice(2));
   await until(() => page.list.children.length === 1);
+  assert.equal(page.list.children.length, 1);
   assert.equal(page.input.value, "history https://three.test/ ");
 });
 
