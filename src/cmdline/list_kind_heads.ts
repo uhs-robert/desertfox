@@ -16,6 +16,7 @@ export const LIST_KIND_HEADS: Record<RowKind, ListKindHead> = {
   tab: { name: "tab", mode: "list_tab", verbs: ["tab.act"] },
   mark: { name: "mark", mode: "list_mark", verbs: ["mark.delete"] },
   quickmark: { name: "quickmark", mode: "list_quickmark", verbs: ["quickmark.delete"] },
+  session: { name: "session", mode: "list_session", verbs: ["session.delete", "session.rename"] },
 };
 
 // The kind a verb command belongs to.

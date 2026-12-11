@@ -7,7 +7,7 @@ import { UNLISTED_KEYMAP_MODES } from "../../src/shared/keymap.ts";
 import { print_command } from "../../src/shared/registry/print_command.ts";
 import { cell, code } from "./splice.ts";
 
-const MODE_ORDER: readonly KeymapMode[] = ["normal", "media", "item", "item_visual", "tab_visual", "grab", "sidebar", "popup", "devtools", "hint", "cmdline", "list", "list_tab", "list_mark", "list_quickmark", "caret", "visual", "visual_line", "insert", "ignore", "browser", "window"];
+const MODE_ORDER: readonly KeymapMode[] = ["normal", "media", "item", "item_visual", "tab_visual", "grab", "sidebar", "popup", "devtools", "hint", "cmdline", "list", "list_tab", "list_mark", "list_quickmark", "list_session", "caret", "visual", "visual_line", "insert", "ignore", "browser", "window"];
 
 type Lookup = { get(id: string): CommandDef | undefined };
 
@@ -85,13 +85,15 @@ const MODE_NOTES: Partial<Record<KeymapMode, string>> = {
   window:
     "These keys need the browser module. It takes them in the whole Firefox window, text fields, the address bar, the sidebar and DevTools included, docked or in its own window, ahead of every other key on the same chord. Without a module that takes them, the same chord in the browser table runs. A page in ignore mode keeps them. Pass-next and a site's off and only rules do not stop them on web pages. A key you bind on one of these chords in another table, a site row that passes the chord and an unbind in `[browser]` take the default row away everywhere. On `<A-j>` and `<A-k>` the default chord of the browser table still beats a normal, insert or site row key and a pass on a page. A row of your own in `[window]` wins over every other table, and an empty text unbinds one.",
   list:
-    "List mode is the command line with its keys on the list rows: Tab starts it on rows that have actions, such as tabs, marks and quickmarks, and a letter acts on the row instead of typing. A letter that no key binds does nothing, and `i` goes back to typing.",
+    "List mode is the command line with its keys on the list rows: Tab starts it on rows that have actions, such as tabs, marks, quickmarks and sessions, and a letter acts on the row instead of typing. A letter that no key binds does nothing, and `i` goes back to typing.",
   list_tab:
     "Each key acts on the selected tabs, or on the highlighted tab when none is selected.",
   list_mark:
     "The key acts on the selected marks, or on the highlighted mark when none is selected.",
   list_quickmark:
     "The key acts on the selected quickmarks, or on the highlighted quickmark when none is selected. A quickmark that quickmarks.toml gives stays: the note shows why.",
+  list_session:
+    "`x` acts on the selected sessions, or on the highlighted session when none is selected. `r` asks for a new name and renames the highlighted session only: selected rows do not apply.",
   tab_visual:
     "These keys are the tab range of the focused vertical tab strip, which `v` starts there with the browser module on. A key this table does not bind ends the range and goes on as a sidebar key. A tab range also takes `c` and a container key (from `container_keys`, `c` by default), which reopens every tab of the range in that container and ends the range. A tab already in the container stays. There is no `C` row: it ends the range and acts on the focused tab. These rows depend on the user's config, so they are not in the table.",
 };
