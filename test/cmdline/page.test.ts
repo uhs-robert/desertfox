@@ -1348,17 +1348,24 @@ test("x on marked bookmarks sends one run for each guid, r and M open their pick
   line.press("x");
   await until(() => line.runs().length === 2);
   assert.deepEqual(line.runs(), [[{ id: "bookmark.remove", args: { id: "guid00000000" } }], [{ id: "bookmark.remove", args: { id: "guid00000001" } }]]);
+  // The page reads the bookmarks again after the runs, and the keys wait for that read.
+  await until(() => line.asks().filter((kind) => kind === "bookmarks").length === 2);
+  line.item_asks[1]!({ rows: rows.slice(2), folders: ["Toolbar"] } as never);
+  await settle();
   line.press("r");
   await until(() => line.prompt.textContent === "title: ");
+  assert.equal(line.prompt.textContent, "title: ");
   line.press("Escape");
   await until(() => line.prompt.textContent === "bookmark: ");
   line.press("e");
   await until(() => line.prompt.textContent === "url: ");
-  await until(() => line.input.value === "https://one.test/");
+  assert.equal(line.prompt.textContent, "url: ");
+  assert.equal(line.input.value, "https://three.test/");
   line.press("Escape");
   await until(() => line.prompt.textContent === "bookmark: ");
   line.press("M");
   await until(() => line.prompt.textContent === "folder: ");
+  assert.equal(line.prompt.textContent, "folder: ");
 });
 
 test("a refused row stands alone: the other rows still go, and the note counts the refusal", async (t) => {
