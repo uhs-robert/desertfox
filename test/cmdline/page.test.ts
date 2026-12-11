@@ -1368,6 +1368,40 @@ test("x on marked bookmarks sends one run for each guid, r and M open their pick
   assert.equal(line.prompt.textContent, "folder: ");
 });
 
+test("x on marked history rows sends one run for each address, and the stale push after the removals takes the rows out", async (t) => {
+  const key = (id: string, args?: Record<string, unknown>, prompt?: Record<string, unknown>) => ({ kind: "leaf", steps: [{ invocation: { id, ...(args && { args }), ...(prompt && { prompt }) }, runs_in: "content", count_rule: "ignore" }] });
+  const list_modes = { list_history: { kind: "branch", children: { x: key("history.delete", undefined, { param: "url" }), "<Space>": key("list.select", { action: "toggle" }) } } };
+  const commands = [
+    { id: "history.open", name: "history", label: "Open history entry", intent: "", params: [{ name: "entry", type: "string", rest: true, main: true, values: { from: "history" } }] },
+    { id: "history.delete", label: "Delete history entry", intent: "", params: [{ name: "url", type: "string", rest: true, main: true, format: "url", values: { from: "history" } }] },
+  ];
+  const page = await load_page(t, "history_runs", { extra_commands: commands, keymap: { ...INTO_LIST_KEYMAP, modes: { ...INTO_LIST_KEYMAP.modes, ...list_modes } }, list_modes, run_answer: async () => ({ ok: true }) });
+  const host = page.post_start(TICKET, "history ");
+  await host.opened();
+  host.port.postMessage({ desertfox_cmdline: { kind: "focused" } });
+  await until(() => page.model_ports.some((port) => port.name === "desertfox_rank" && port.posted.length > 0));
+  const rank_port = page.model_ports.find((port) => port.name === "desertfox_rank")!;
+  const answer = (rows: unknown[]) => rank_port.deliver({ type: "ranked", seq: (rank_port.posted.at(-1) as Posted).seq, rows, partial: false });
+  const rows = ["one", "two", "three"].map((name) => ranked_row(name, `https://${name}.test/`));
+  answer(rows);
+  await settle();
+  page.press("Tab");
+  await until(() => page.prompt.textContent === "history: ");
+  page.press(" ");
+  page.press(" ");
+  page.press("x");
+  const runs = () => page.sent.filter((message) => message.type === "run").map((message) => (message as unknown as { invocations: unknown[] }).invocations);
+  await until(() => runs().length === 2);
+  assert.deepEqual(runs(), [[{ id: "history.delete", args: { url: "https://one.test/" } }], [{ id: "history.delete", args: { url: "https://two.test/" } }]]);
+  // The Worker pushes stale once the removals apply, and the page asks again.
+  const asked = rank_port.posted.length;
+  rank_port.deliver({ type: "stale" });
+  await until(() => rank_port.posted.length > asked);
+  answer(rows.slice(2));
+  await until(() => page.list.children.length === 1);
+  assert.equal(page.input.value, "history https://three.test/ ");
+});
+
 test("a refused row stands alone: the other rows still go, and the note counts the refusal", async (t) => {
   const line = await marks_line(t, "quickmarks_refused", "quickmark.delete ", async (message) => ((message as { invocations: { args: { quickmark: string } }[] }).invocations[0]!.args.quickmark === "t" ? { ok: false, refusal: { id: "quickmark.delete", message: "Quickmark t is not saved, its key comes from quickmarks.toml and must be removed there" } } : { ok: true }));
   await line.answer("saved_quickmarks", ["g", "t", "w"]);

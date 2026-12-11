@@ -10,7 +10,7 @@ export const COMMANDS_THAT_WALK: readonly string[] = [
   "engine.show",
   "find.page", "find.page_next", "find.page_prev", "find.page_text", "find.strip",
   "help.issue", "help.key", "help.open",
-  "history.open",
+  "history.delete", "history.open",
   "mark.clear", "mark.delete", "mark.list",
   "native.install", "native.update",
   "open.anything", "open.clipboard", "open.search", "open.tabs_list", "open.url",

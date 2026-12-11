@@ -103,6 +103,16 @@ test("empty query: quickmarks, tabs by last use without the current one, history
   assert.equal(session.get_selected(), -1);
 });
 
+test("only the tab and history rows carry a list kind, in the empty list and for a typed query", async () => {
+  const { session, type } = make();
+  const kinds = () => session.get_rows().map((row) => `${row.tag ?? "tab"}:${row.kind ?? "-"}:${row.row_ref ?? "-"}`).filter((cell) => !cell.startsWith("tab:"));
+  await type("");
+  assert.deepEqual(kinds(), ["qm:-:-", "hist:history:https://history.test/", "closed:-:-"]);
+  await type("notes");
+  assert.deepEqual(kinds(), ["qm:-:-", "bm:-:-", "hist:history:https://history.test/", "closed:-:-", "search:-:-"]);
+  assert.ok(session.get_rows().filter((row) => row.tag === undefined).every((row) => row.kind === "tab"));
+});
+
 test("typed query: one ranked list, an equal score keeps the group order, and an address shows once, as the first group that holds it", async () => {
   const { session, type } = make();
   await type("notes");

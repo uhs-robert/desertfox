@@ -151,7 +151,7 @@ test("history events during the fill and between ranks apply in the order they f
   history.shift();
   await pipeline.settle();
   assert.deepEqual(await open_line(pipeline).names(""), ["delta", "alpha renamed"]);
-  // A line's snapshot does not change under it: the first line still ranks what it read.
+  // The removal took a row the first line never held, so its ranking reads the same.
   assert.deepEqual(await first.names("e"), ["delta", "alpha renamed"]);
 });
 
@@ -375,4 +375,111 @@ test("usage_for and pick_history read undefined when the Worker does not answer 
   await pipeline.settle();
   assert.equal(await pipeline.service.pick_history("alpha"), undefined);
   assert.deepEqual(pipeline.timer_delays, [2000]);
+});
+
+// A gate the test opens: every answer it holds goes on at once, and later ones pass.
+function answer_gate() {
+  let open = false;
+  const held: (() => void)[] = [];
+  return {
+    wait: () => (open ? Promise.resolve() : new Promise<void>((resolve) => void held.push(resolve))),
+    open: () => {
+      open = true;
+      held.splice(0).forEach((resolve) => resolve());
+    },
+  };
+}
+
+test("a removal drops the snapshot of every line and list that reads history, pushes stale, and the next rank leaves the row out", async () => {
+  const history = [visit("alpha", 1), visit("beta", 2), visit("gamma", 3)];
+  const { pipeline } = make(history);
+  pipeline.service.start();
+  await pipeline.settle();
+  const lines = [open_line(pipeline), open_line(pipeline)];
+  assert.deepEqual(await lines[0]!.names("a", "history"), ["alpha", "beta", "gamma"]);
+  assert.deepEqual(await lines[1]!.names("a", "open"), ["alpha", "beta", "gamma"]);
+  history.splice(1, 1);
+  pipeline.service.visit_removed({ allHistory: false, urls: ["https://beta.test/"] });
+  await pipeline.settle();
+  for (const line of lines) assert.equal(line.pushes.at(-1)?.type, "stale");
+  assert.deepEqual(await lines[0]!.names("a", "history"), ["alpha", "gamma"]);
+  assert.deepEqual(await lines[1]!.names("a", "open"), ["alpha", "gamma"]);
+});
+
+test("a visit pushes no stale, and a clear drops every history snapshot", async () => {
+  const history = [visit("alpha", 1), visit("beta", 2)];
+  const { pipeline } = make(history);
+  pipeline.service.start();
+  await pipeline.settle();
+  const { names, pushes } = open_line(pipeline);
+  assert.deepEqual(await names(""), ["alpha", "beta"]);
+  history.unshift(visit("delta", 0));
+  pipeline.service.visited(visit("delta", 0));
+  pipeline.service.title_changed({ url: "https://alpha.test/", title: "alpha renamed" });
+  await pipeline.settle();
+  assert.deepEqual(pushes.map((push) => push.type), ["ranked"]);
+  history.splice(0);
+  pipeline.service.visit_removed({ allHistory: true, urls: [] });
+  await pipeline.settle();
+  assert.equal(pushes.at(-1)?.type, "stale");
+  assert.deepEqual(await names(""), []);
+});
+
+test("a removal queued behind a visit that waits for its check pushes stale only once it has applied", async () => {
+  const history = [visit("alpha", 1), visit("beta", 2)];
+  const gate = answer_gate();
+  const { pipeline } = make(history, { answer_gate: async (kind) => (kind === "listed" ? gate.wait() : undefined) });
+  pipeline.service.start();
+  await pipeline.settle();
+  const { names, pushes } = open_line(pipeline);
+  assert.deepEqual(await names(""), ["alpha", "beta"]);
+  // The new address waits for its check, and the removal queues behind it.
+  history.unshift(visit("zeta", 0));
+  pipeline.service.visited(visit("zeta", 0));
+  history.splice(2, 1);
+  pipeline.service.visit_removed({ allHistory: false, urls: ["https://beta.test/"] });
+  await pipeline.settle();
+  assert.deepEqual(pushes.map((push) => push.type), ["ranked"], "no stale while the removal waits");
+  gate.open();
+  await pipeline.settle();
+  assert.equal(pushes.at(-1)?.type, "stale");
+  assert.deepEqual(await names(""), ["zeta", "alpha"]);
+});
+
+test("a rank waiting on the fallback when a removal lands answers without the removed row", async () => {
+  const history = [visit("alpha", 1), visit("beta", 2)];
+  const gate = answer_gate();
+  const { pipeline } = make(history, { answer_gate: async (kind) => (kind === "fallback" ? gate.wait() : undefined) });
+  pipeline.hold_searches();
+  pipeline.service.start();
+  const { line, names } = open_line(pipeline);
+  line.client.read({ source: "history", word: "", over_fetch: 0 });
+  // The background has read the fallback rows, beta among them, and the answer waits at the gate.
+  await pipeline.settle();
+  history.splice(1, 1);
+  pipeline.service.visit_removed({ allHistory: false, urls: ["https://beta.test/"] });
+  await pipeline.settle();
+  gate.open();
+  await pipeline.settle();
+  assert.deepEqual(await names(""), ["alpha"]);
+  pipeline.release_searches();
+  await pipeline.settle();
+  assert.deepEqual(await names(""), ["alpha"]);
+});
+
+test("thirty removals back to back while the line keeps asking settle on the rows that are left", async () => {
+  const history = Array.from({ length: 40 }, (_, index) => visit(`page${index}`, index));
+  const { pipeline } = make(history);
+  pipeline.service.start();
+  await pipeline.settle();
+  const { line, names } = open_line(pipeline);
+  assert.equal((await names("page")).length, 40);
+  for (let index = 0; index < 30; index++) {
+    const [gone] = history.splice(0, 1);
+    pipeline.service.visit_removed({ allHistory: false, urls: [gone!.url!] });
+    line.client.read({ source: "history", word: "page", over_fetch: 0 });
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  await pipeline.settle();
+  assert.deepEqual(await names("page"), history.map((item) => item.title));
 });

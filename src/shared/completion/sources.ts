@@ -30,7 +30,7 @@ export type TabFlag = "pinned" | "audible" | "muted" | "discarded" | "split";
 export type TabMarks = { id: number; status: string; flags: TabFlag[]; favicon?: string; container?: TabContainer; window_number?: number };
 
 // The kinds of row that list mode can mark and act on. A kind adds its name here and registers in `src/cmdline/list_kinds.ts`.
-export type RowKind = "tab" | "mark" | "quickmark" | "session" | "workspace" | "bookmark";
+export type RowKind = "tab" | "mark" | "quickmark" | "session" | "workspace" | "bookmark" | "history";
 
 export type RowLead = Pick<TabMarks, "status" | "flags" | "favicon"> & { num: number };
 
@@ -427,7 +427,7 @@ export function create_completer(
     }
     const read = ranked.read({ source, word, over_fetch: 0 });
     if (!read.ready) return { rows: shown?.source === source ? shown.rows : [], loading: true };
-    shown = { source, rows: read.reply.rows.map((wire) => row_of_wire(wire, usage)) };
+    shown = { source, rows: read.reply.rows.map((wire) => row_of_wire(wire, usage, source === "history")) };
     return { rows: shown.rows };
   };
   return (text: string, caret: number): Completion => {
