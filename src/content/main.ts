@@ -439,7 +439,7 @@ function read_page_keymap(): Promise<PageKeymap | undefined> {
 let media_by_step = false;
 
 function start(): void {
-  (window as unknown as { desertfox_host: PageHostApi }).desertfox_host = Object.assign(bundles.api, { is_editable_: is_editable_element, grab_step_px_: () => grab_step_px, pressed_keys_: () => pressed_keys, frame_parked_: () => frame_parked, scroll_by_: scroll_by, focused_: deepest_focused_element, leaf_end_: () => keep_chain(leaf_ran), visual_count_: (count: number | undefined, frame_id = 0) => ((visual_counts[frame_id] = count), refresh_mode_indicator()) });
+  (window as unknown as { desertfox_host: PageHostApi }).desertfox_host = Object.assign(bundles.api, { is_editable_: is_editable_element, grab_step_px_: () => grab_step_px, pressed_keys_: () => pressed_keys, frame_parked_: () => frame_parked, scroll_by_: scroll_by, focused_: deepest_focused_element, leaf_end_: () => keep_chain(leaf_ran), vim_part_: page_mode.set_vim_part_, visual_count_: (count: number | undefined, frame_id = 0) => ((visual_counts[frame_id] = count), refresh_mode_indicator()) });
   listen("keydown", on_keydown);
   listen("keypress", on_keypress);
   listen("keyup", on_keyup);
@@ -464,7 +464,7 @@ function start(): void {
   let late_pending = false;
   // The vim part this frame last reported.
   let reported_badge: VimBadgeMode | undefined;
-  const own_badge = () => (page_mode.badge_mode_() === "vim_insert" ? "vim_insert" : undefined);
+  const own_badge = () => (/^vim_/.test(page_mode.badge_mode_()) ? (page_mode.badge_mode_() as VimBadgeMode) : undefined);
   const report_mode = () => {
     setTimeout(hand_focus_to_parent);
     reported_badge = own_badge();

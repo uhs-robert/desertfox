@@ -22,6 +22,7 @@ class FakeBox implements TextBox {
   readOnly = false;
   selectionStart: number | null = 0;
   selectionEnd: number | null = 0;
+  selectionDirection: string | null = null;
   page: Page = {};
   undo_stack: Snapshot[] = [];
   redo_stack: Snapshot[] = [];
@@ -101,7 +102,7 @@ function make_exec(box: FakeBox, log: string[], on_call?: () => void): Exec {
   };
 }
 
-type Setup = { box: FakeBox; deps: SessionDeps; log: string[]; modes: string[]; toasts: string[]; written: RegisterWrite[][]; reads: string[]; holds: Promise<unknown>[]; store: Map<string, Register>; focus: { element: FakeBox | null }; session: ReturnType<typeof create_session> };
+type Setup = { parts: (string | undefined)[]; box: FakeBox; deps: SessionDeps; log: string[]; modes: string[]; toasts: string[]; written: RegisterWrite[][]; reads: string[]; holds: Promise<unknown>[]; store: Map<string, Register>; focus: { element: FakeBox | null }; session: ReturnType<typeof create_session> };
 
 function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean } = {}): Setup {
   const box = box_with(text, caret, options.page);
@@ -111,6 +112,7 @@ function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean
   const written: RegisterWrite[][] = [];
   const reads: string[] = [];
   const holds: Promise<unknown>[] = [];
+  const parts: (string | undefined)[] = [];
   const store = new Map<string, Register>();
   const focus = { element: box as FakeBox | null };
   const deps: SessionDeps = {
@@ -120,8 +122,9 @@ function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean
     show_toast: (message) => toasts.push(message),
     set_mode: (mode) => {
       modes.push(mode);
-      session.exit();
+      session.exit(mode);
     },
+    set_part: (part) => parts.push(part),
     hold_keys: (until) => holds.push(until),
     read_register: async (name) => (reads.push(name), store.get(name)),
     write_registers: (wrote) => written.push([...wrote]),
@@ -129,7 +132,7 @@ function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean
   };
   const session = create_session(deps);
   session.start();
-  return { box, deps, log, modes, toasts, written, reads, holds, store, focus, session };
+  return { parts, box, deps, log, modes, toasts, written, reads, holds, store, focus, session };
 }
 
 // Types keys as the key layer hands them over: the first key through a command, the rest through the sink.
@@ -428,22 +431,36 @@ test("a put that does not fit the maxlength lands nothing, not a part of it", as
   assert.equal(s.box.value, "aXbc");
 });
 
-test("i, a and I collapse a selection to the caret, so the first typed character does not replace it", async () => {
-  for (const key of ["i", "a", "I"]) {
+test("a selection the mouse made is a visual selection, so i is the start of a text object and nothing types", async () => {
+  const s = setup("hello world", 0);
+  s.box.setSelectionRange(0, 5);
+  s.session.mouse_up();
+  await s.session.run(["i"], undefined, undefined);
+  assert.deepEqual(s.modes, []);
+  assert.equal(s.log.length, 0);
+  assert.equal(s.parts.at(-1), "vim_visual");
+});
+
+test("a selection that no mouse made (the page's undo, a refused edit, a focus by Tab) collapses and starts no visual mode", async () => {
+  for (const key of ["i", "j", "x"]) {
     const s = setup("hello world", 0);
     s.box.setSelectionRange(0, 5);
     await s.session.run([key], undefined, undefined);
+    assert.equal(s.parts.at(-1), undefined, key);
     assert.equal(s.box.selectionStart, s.box.selectionEnd, key);
-    assert.deepEqual(s.modes, ["insert"], key);
-    assert.equal(s.log.length, 0, key);
   }
-});
-
-test("a selection that the user made in the mode collapses on a motion too", async () => {
   const s = setup("hello world", 0);
   s.box.setSelectionRange(0, 5);
-  await s.session.run(["i"], undefined, undefined);
-  assert.equal(s.box.selectionStart, 0, "the engine's caret is the start of the selection");
+  s.session.mouse_up();
+  s.box.setSelectionRange(2, 2);
+  s.session.mouse_up();
+  await s.session.run(["j"], undefined, undefined);
+  assert.equal(s.parts.at(-1), undefined, "a click that selects nothing starts no visual mode");
+  const stale = setup("hello world", 0);
+  stale.session.mouse_up();
+  stale.box.setSelectionRange(0, 5);
+  await stale.session.run(["j"], undefined, undefined);
+  assert.equal(stale.parts.at(-1), undefined, "a selection after the click, with no mouse, is not visual");
 });
 
 test("ctrl-[ with an operator pending clears it as Escape does, and with nothing pending it goes to the keymap", async () => {
@@ -507,11 +524,191 @@ test("the return from an insert steps the caret one character left, but not past
   }
 });
 
+// Native typing in the insert of a session: the user types at the caret.
+const typing = (box: FakeBox, text: string) => {
+  const at = box.selectionStart!;
+  box.inside_exec = true;
+  box.value = box.value.slice(0, at) + text + box.value.slice(box.selectionEnd!);
+  box.inside_exec = false;
+  box.setSelectionRange(at + text.length, at + text.length);
+};
+// Escape from the insert of a session: the key layer starts the session again, with the return flag.
+const escape_insert = (s: Setup) => s.session.start(true);
+
+test("v draws the selection with the native selection and reports the part, and Escape collapses it", async () => {
+  const s = setup("hello world", 0);
+  await type(s, "v", "l", "l");
+  assert.deepEqual([s.box.selectionStart, s.box.selectionEnd], [0, 3]);
+  assert.equal(s.parts.at(-1), "vim_visual");
+  await type(s, "<Escape>");
+  assert.deepEqual([s.box.selectionStart, s.box.selectionEnd], [2, 2]);
+  assert.equal(s.parts.at(-1), undefined);
+  await type(s, "V");
+  assert.equal(s.parts.at(-1), "vim_visual_line");
+});
+
+test("a visual delete is one range delete, and a visual change is one insertText followed by the session insert", async () => {
+  const s = setup("one two three", 0);
+  await type(s, "v", "e", "d");
+  assert.equal(s.box.value, " two three");
+  assert.deepEqual(s.log, ["delete @0-3"]);
+  assert.equal(s.parts.at(-1), undefined);
+  await type(s, "V", "c");
+  assert.equal(s.box.value, "");
+  assert.deepEqual(s.modes, ["insert"]);
+  assert.equal(s.box.outside_writes, 0);
+});
+
+test("a visual put reads the register first, and a password reads none", async () => {
+  const s = setup("ab cd", 0);
+  s.store.set('"', { text: "ZZ", linewise: false });
+  await type(s, "v", "l");
+  s.session.on_token("p");
+  await Promise.all(s.holds);
+  assert.equal(s.box.value, "ZZ cd");
+  assert.deepEqual(s.reads, ['"']);
+  const secret = setup("ab cd", 0, { secret: true });
+  secret.store.set('"', { text: "ZZ", linewise: false });
+  await type(secret, "v", "l", "p");
+  assert.deepEqual(secret.reads, []);
+});
+
+test("a mouse selection in normal mode becomes a visual selection on the next key", async () => {
+  const s = setup("hello world", 0);
+  s.box.setSelectionRange(2, 7);
+  s.session.mouse_up();
+  await s.session.run(["d"], undefined, undefined);
+  assert.equal(s.box.value, "heorld");
+  const backward = setup("hello world", 0);
+  backward.box.setSelectionRange(2, 7);
+  backward.box.selectionDirection = "backward";
+  backward.session.mouse_up();
+  await backward.session.run(["y"], undefined, undefined);
+  assert.equal(backward.box.selectionStart, 2);
+});
+
+test("the page changes the value in visual mode: the ends are clamped to the new text", async () => {
+  const s = setup("hello world", 0);
+  await type(s, "v", "$");
+  s.box.inside_exec = true;
+  s.box.value = "hi";
+  s.box.inside_exec = false;
+  await type(s, "d");
+  assert.equal(s.box.value, "");
+});
+
+test("a field that goes away in visual mode ends the session with no edit", async () => {
+  const s = setup("hello", 0);
+  await type(s, "v", "l");
+  s.box.isConnected = false;
+  await type(s, "d");
+  assert.equal(s.box.value, "hello");
+  assert.deepEqual(s.modes, ["normal"]);
+  assert.equal(s.parts.at(-1), undefined);
+});
+
+test(". repeats a change with its count, and a change with its typed text types the text again", async () => {
+  const s = setup("one two three four", 0);
+  await type(s, "d", "w");
+  await s.session.run(["."], undefined, undefined);
+  assert.equal(s.box.value, "three four");
+  const c = setup("aa bb cc dd", 0);
+  await type(c, "c", "w");
+  typing(c.box, "XY");
+  escape_insert(c);
+  assert.equal(c.box.selectionStart, 1);
+  await type(c, "w");
+  await c.session.run(["."], undefined, undefined);
+  assert.equal(c.box.value, "XY XY cc dd");
+  assert.equal(c.box.selectionStart, 4, "the caret rests on the last typed character");
+  assert.deepEqual(c.log.map((entry) => entry.split(" ")[0]), ["delete", "delete", "insertText"], "the replay is the delete and the typed text, and the first typing was native");
+});
+
+test("a count before i repeats the typed text when the insert ends, and o puts it on new lines", async () => {
+  const s = setup("a", 0);
+  await s.session.run(["i"], undefined, 3);
+  typing(s.box, "x");
+  escape_insert(s);
+  assert.equal(s.box.value, "xxxa");
+  const o = setup("a", 0);
+  await o.session.run(["o"], undefined, 2);
+  typing(o.box, "b");
+  escape_insert(o);
+  assert.equal(o.box.value, "a\nb\nb");
+  await o.session.run(["."], undefined, undefined);
+  assert.equal(o.box.value, "a\nb\nb\nb\nb");
+});
+
+test(". after the page changed the value acts on the new text", async () => {
+  const s = setup("one two three", 0);
+  await type(s, "d", "w");
+  s.box.inside_exec = true;
+  s.box.value = "alpha beta";
+  s.box.inside_exec = false;
+  s.box.setSelectionRange(0, 0);
+  await s.session.run(["."], undefined, undefined);
+  assert.equal(s.box.value, "beta");
+});
+
+test(". repeats a visual change over the same amount of text", async () => {
+  const s = setup("abcd efgh", 0);
+  await type(s, "v", "l", "d");
+  await s.session.run(["."], undefined, undefined);
+  assert.equal(s.box.value, " efgh");
+});
+
+test("the typed text of a change goes to another field, but never into or out of a password", async () => {
+  const s = setup("aa bb", 0);
+  await type(s, "c", "w");
+  typing(s.box, "Q");
+  escape_insert(s);
+  const other = box_with("cc dd", 0);
+  s.focus.element = other;
+  await s.session.run(["."], undefined, undefined);
+  assert.equal(other.value, "Q dd", "Vim's repeat carries the text across fields");
+  const secret = setup("aa bb", 0, { secret: true });
+  await type(secret, "c", "w");
+  typing(secret.box, "PW");
+  escape_insert(secret);
+  await secret.session.run(["."], undefined, undefined);
+  assert.equal(secret.box.value.includes("PW"), true, "a password repeats within its session");
+  secret.session.drop_secret();
+  const again = box_with("zz yy", 0);
+  secret.focus.element = again;
+  await secret.session.run(["."], undefined, undefined);
+  assert.equal(again.value.includes("PW"), false, "the text of a password is gone once the focus leaves");
+});
+
+test("the text typed in a password is dropped when the session ends", async () => {
+  const s = setup("aa bb", 0, { secret: true });
+  await type(s, "c", "w");
+  typing(s.box, "PW");
+  escape_insert(s);
+  s.session.exit("normal");
+  s.session.start();
+  s.box.setSelectionRange(0, 0);
+  await s.session.run(["."], undefined, undefined);
+  assert.equal(s.box.value.includes("PW"), false);
+});
+
+test("a visual J joins the rows and a visual r replaces the characters, each as one edit", async () => {
+  const s = setup("a\nb\nc", 0);
+  await type(s, "V", "j", "J");
+  assert.equal(s.box.value, "a b\nc");
+  assert.equal(s.log.length, 1);
+  const r = setup("a😀b", 0);
+  await type(r, "v", "l", "l", "r", "x");
+  assert.equal(r.box.value, "xxx");
+  assert.equal(r.log.length, 1);
+});
+
 test("a yank or delete in a password sends no register write", async () => {
   const s = setup("secret word", 0, { secret: true });
   await type(s, "y", "w");
   await type(s, "d", "w");
   await type(s, "x");
+  await type(s, "v", "e", "y");
+  await type(s, "v", "e", "d");
   assert.deepEqual(s.written.flat(), []);
   assert.deepEqual(s.reads, []);
 });
@@ -523,4 +720,19 @@ test("the caret follows the text of a put in a single-line input that drops the 
   await s.session.run(["p"], undefined, undefined);
   assert.equal(s.box.value, "xab");
   assert.equal(s.box.selectionStart, 1);
+});
+
+test("an insert that ends without Escape leaves no text of the one before for .", async () => {
+  const s = setup("aa bb cc", 0);
+  await type(s, "c", "w");
+  typing(s.box, "foo");
+  escape_insert(s);
+  await type(s, "w");
+  await type(s, "c", "w");
+  typing(s.box, "bar");
+  s.session.exit("normal");
+  s.session.start();
+  s.box.setSelectionRange(0, 0);
+  await s.session.run(["."], undefined, undefined);
+  assert.equal(s.box.value.includes("foo"), false);
 });

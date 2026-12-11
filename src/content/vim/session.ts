@@ -1,10 +1,10 @@
 // Vim mode in one frame: the engine's state, the box it works on and the path from a key to a landed edit. The engine in `src/shared/vim_edit/` knows no DOM, and the direct adapter knows no keys. This file joins them.
 
-import { vim_key, initial_state } from "../../shared/vim_edit/index.ts";
-import type { VimResult, VimState, Register, RegisterWrite } from "../../shared/vim_edit/index.ts";
+import { vim_key, initial_state, selection_through_break, visual_span } from "../../shared/vim_edit/index.ts";
+import type { VimMode, VimResult, VimState, Register, RegisterWrite } from "../../shared/vim_edit/index.ts";
 import { is_chord } from "../../shared/keys/token.ts";
 import type { Outcome } from "../../shared/messages/content.ts";
-import { land_edit, place_caret, read_box, real_exec, walk_history } from "./direct_adapter.ts";
+import { land_edit, place_caret, read_box, real_exec, step_left, walk_history } from "./direct_adapter.ts";
 import type { Exec, Landing, TextBox } from "./direct_adapter.ts";
 
 export type SessionDeps = {
@@ -15,6 +15,8 @@ export type SessionDeps = {
   is_secret: (box: Element) => boolean;
   show_toast: (message: string) => void;
   set_mode: (mode: "insert" | "normal") => void;
+  // The visual part of the session, for the badge and the status bar.
+  set_part: (part: "vim_visual" | "vim_visual_line" | undefined) => void;
   // Keys typed while a register is read wait for the answer, so they cannot overtake the command.
   hold_keys: (until: Promise<unknown>) => void;
   read_register: (name: string) => Promise<Register | undefined>;
@@ -31,19 +33,45 @@ const ENGINE_REGISTER = /^[a-zA-Z"_]$/;
 const PAGE_KEYS = /^<(?:S-)?(?:Tab|F\d+)>$/;
 // The chords that are keys of the engine, not of the page.
 const ENGINE_CHORDS = /^<C-[r[]>$/;
+const PARTS: Partial<Record<VimMode, "vim_visual" | "vim_visual_line">> = { visual: "vim_visual", visual_line: "vim_visual_line" };
+
+// The insert a command began: where it started and how long the text was, so the text typed in it is what grew between them. No content is kept, because the box may be a password.
+type Insert = { box: Element & TextBox; start: number; length: number; count: number; line: boolean; secret: boolean };
+// The text typed in the last insert of the session, which `.` types again. It belongs to a password only while the session lasts.
+type Typed = { text: string; secret: boolean };
+
+const repeated = (text: string, line: boolean, times: number): string => ((line ? "\n" : "") + text).repeat(times);
 
 export function create_session(deps: SessionDeps) {
   const exec = deps.exec ?? real_exec;
   let state: VimState = initial_state();
   let box: (Element & TextBox) | undefined;
+  // The selection of visual mode: the engine keeps the ends, the box only draws them.
+  let ends = { anchor: 0, caret: 0 };
+  let insert: Insert | undefined;
+  let typed: Typed | undefined;
+  // The mouse just made a selection in the box. Only such a selection starts visual mode: a page undo, a refused edit, a focus by Tab or a page's `select()` leave one too, and none of those is the user's choice.
+  let mouse_selected = false;
   // Counts every start and exit, so an answer from the store that comes late finds the session it was asked for gone.
   let epoch = 0;
 
   // A new command starts clean. The registers, the last find and the last change stay for the next one.
   const fresh = (): VimState => ({ ...initial_state(), registers: state.registers, last_find: state.last_find, last_change: state.last_change });
 
+  const put = (next: VimState): void => {
+    state = next;
+    deps.set_part(PARTS[next.mode]);
+  };
+
+  // Nothing typed in a password outlives the session, and no insert is left half-counted.
+  const forget = (): void => {
+    insert = undefined;
+    if (typed?.secret) typed = undefined;
+  };
+
   const leave = (mode: "insert" | "normal"): void => {
-    state = fresh();
+    forget();
+    put(fresh());
     deps.set_mode(mode);
   };
 
@@ -55,15 +83,16 @@ export function create_session(deps: SessionDeps) {
       return undefined;
     }
     if (found !== box) {
+      forget();
       box = found;
-      state = fresh();
+      put(fresh());
     }
     return found;
   }
 
   function refuse(landing: Extract<Landing, { ok: false }>): Outcome {
     // A page that cancels or rewrites the edit owns the box, and nothing is tried again. The session stays in vim mode with no half-typed command, so the keys that follow do not type into that page, and the toast says what happened.
-    if (landing.why === "refused") state = fresh();
+    if (landing.why === "refused") put(fresh());
     return { ok: false, message: landing.message };
   }
 
@@ -72,7 +101,17 @@ export function create_session(deps: SessionDeps) {
     return walk_history(target, kind, count, exec) > 0 ? DONE : { ok: false, message: `Nothing to ${kind}` };
   }
 
-  function apply(target: Element & TextBox, result: VimResult, caret_before: number): Outcome {
+  const opens_line = (): boolean => /^[oO]$/.test(state.last_change?.keys.at(-1) ?? "");
+
+  // `.` after a change that ended in an insert types the last typed text again, then leaves the caret on its last character, as Vim does. A text from a password goes only into a password.
+  function type_again(target: Element & TextBox, count: number): void {
+    const secret = deps.is_secret(target);
+    const at = target.selectionStart ?? 0;
+    if (typed?.text && typed.secret === secret) land_edit(target, { start: at, end: at, insert: typed.text + repeated(typed.text, opens_line(), count - 1) }, exec);
+    step_left(target);
+  }
+
+  function apply(target: Element & TextBox, result: VimResult, caret_before: number, replay: boolean): Outcome {
     if (result.status !== "") return DONE;
     if (result.edit) {
       const landing = land_edit(target, result.edit, exec);
@@ -82,24 +121,42 @@ export function create_session(deps: SessionDeps) {
     try {
       // A single-line box drops the line breaks of an edit, so the caret the engine computed moves left by the breaks before it.
       const caret = result.edit && target.localName === "input" ? result.caret - (result.edit.insert.slice(0, Math.max(0, result.caret - result.edit.start)).match(/[\r\n]/g)?.length ?? 0) : result.caret;
-      if (result.edit || result.caret !== caret_before || target.selectionEnd !== target.selectionStart) place_caret(target, caret, result.insert ? "insert" : "normal");
+      if (state.mode !== "normal") {
+        const span = visual_span(target.value, state.mode, ends, selection_through_break(state, ends));
+        target.setSelectionRange(span.start, span.end, ends.caret < ends.anchor ? "backward" : "forward");
+      } else if (result.edit || result.caret !== caret_before || target.selectionEnd !== target.selectionStart) place_caret(target, caret, result.insert ? "insert" : "normal");
     } catch {
       // The page changed the type of the box to one with no caret API.
       leave("insert");
       return { ok: false, message: "The field has no cursor to place" };
     }
+    if (result.insert && replay) type_again(target, result.insert.count);
     // The page can blur the box while the edit runs, and insert mode with no field would end only on Escape.
-    if (result.insert && deps.focused() === target) deps.set_mode("insert");
+    else if (result.insert && deps.focused() === target) {
+      // An insert that ends some other way than Escape must not leave the text of the one before it for `.`.
+      typed = undefined;
+      insert = { box: target, start: target.selectionStart ?? 0, length: target.value.length, count: result.insert.count, line: opens_line(), secret: deps.is_secret(target) };
+      deps.set_mode("insert");
+    }
     return DONE;
   }
 
   function feed(token: string): Outcome {
     const target = current_box();
     if (!target) return NO_BOX;
-    const view = read_box(target, deps.is_secret(target));
+    // A selection made with the mouse in normal mode is a visual selection, as in Vim.
+    if (mouse_selected && state.mode === "normal" && target.selectionEnd !== target.selectionStart) {
+      const [first, last] = [target.selectionStart!, target.selectionEnd! - 1];
+      ends = target.selectionDirection === "backward" ? { anchor: last, caret: first } : { anchor: first, caret: last };
+      put({ ...state, mode: "visual" });
+    }
+    mouse_selected = false;
+    const view = { ...read_box(target, deps.is_secret(target)), ...(state.mode === "normal" ? {} : ends) };
+    const replay = token === "." && state.mode === "normal" && !state.parse.wait && !state.parse.operator;
     const result = vim_key(state, token, view);
-    state = result.state;
-    return result.request ? walk(target, result) : apply(target, result, view.caret);
+    put(result.state);
+    ends = { anchor: result.anchor, caret: result.caret };
+    return result.request ? walk(target, result) : apply(target, result, view.caret, replay);
   }
 
   function feed_all(tokens: readonly string[]): Outcome {
@@ -118,42 +175,63 @@ export function create_session(deps: SessionDeps) {
     state = { ...state, registers };
   };
 
+  // Feeds the keys, after the register they read is fetched from the store.
+  function read_then(tokens: readonly string[], reads: string | undefined): Outcome | Promise<Outcome> {
+    const target = deps.as_box(deps.focused());
+    if (!target || reads === undefined || reads === "_" || deps.is_secret(target)) return feed_all(tokens);
+    const asked = epoch;
+    // An answer that finds the session ended, or another box focused, edits nothing.
+    const answered = deps.read_register(reads).then((stored) => (asked !== epoch || deps.as_box(deps.focused()) !== target ? NO_BOX : (set_register(reads, stored), feed_all(tokens))));
+    deps.hold_keys(answered);
+    return answered;
+  }
+
   return {
     // The mode began or the box changed. The engine starts clean. `back` is the return from an insert: the caret steps left of where the insert ended, but not past the start of its row.
     start: (back?: boolean): void => {
       epoch++;
       box = deps.as_box(deps.focused());
-      state = fresh();
-      const at = box?.selectionStart ?? 0;
-      if (back && box && at > 0 && box.value[at - 1] !== "\n") place_caret(box, at - (/[\udc00-\udfff]/.test(box.value[at - 1]!) && /[\ud800-\udbff]/.test(box.value[at - 2] ?? "") ? 2 : 1));
+      put(fresh());
+      const began = insert;
+      insert = undefined;
+      if (!back || !box) return forget();
+      // The text typed since the insert began, if the caret is still where that text ends. A count repeats it, on new lines after `o` and `O`.
+      if (began?.box === box) {
+        const end = box.value.length - (began.length - began.start);
+        typed = { text: end >= began.start && box.selectionStart === end ? box.value.slice(began.start, end) : "", secret: began.secret };
+        if (typed.text && began.count > 1) land_edit(box, { start: end, end, insert: repeated(typed.text, began.line, began.count - 1) }, exec);
+      }
+      step_left(box);
     },
-    // Every way out of the mode ends here, so no half-typed command outlives it.
-    exit: (): void => {
+    // Every way out of the mode ends here, so no half-typed command outlives it. The insert of a session leaves the mode for a moment and comes back.
+    exit: (to?: string): void => {
       epoch++;
-      state = fresh();
+      put(fresh());
       box = undefined;
+      if (to !== "insert") forget();
+    },
+    // The focus left a box: the text typed in a password goes with it, even from an insert that never came back to the mode.
+    drop_secret: forget,
+    // A mouse button went up. A selection in the box is the user's, and the next key reads it as visual.
+    mouse_up: (): void => {
+      const target = deps.as_box(deps.focused());
+      mouse_selected = !!target && target.selectionEnd !== target.selectionStart;
     },
     // One command of the keymap: a register, a count and the keys of the command, in the order the engine reads them.
     // A put, or any command with a named register, reads the store first and so answers a promise. The keys after it wait.
     run(keys: readonly string[], register: string | undefined, count: number | undefined): Outcome | Promise<Outcome> {
       if (register !== undefined && !ENGINE_REGISTER.test(register)) return { ok: false, message: `Register ${register} is not available in a text box` };
       const tokens = [...(register === undefined ? [] : ['"', register]), ...(count ? [...String(count)] : []), ...keys];
-      const target = deps.as_box(deps.focused());
-      const reads = register === undefined ? (/^[pP]$/.test(keys.at(-1)!) ? '"' : undefined) : register.toLowerCase();
-      if (!target || reads === undefined || reads === "_" || deps.is_secret(target)) return feed_all(tokens);
-      const asked = epoch;
-      // An answer that finds the session ended, or another box focused, edits nothing.
-      const answered = deps.read_register(reads).then((stored) => (asked !== epoch || deps.as_box(deps.focused()) !== target ? NO_BOX : (set_register(reads, stored), feed_all(tokens))));
-      deps.hold_keys(answered);
-      return answered;
+      return read_then(tokens, register === undefined ? (/^[pP]$/.test(keys.at(-1)!) ? '"' : undefined) : register.toLowerCase());
     },
     // The sink of the mode: a key after an operator, a text object or a find goes to the engine. With nothing half-typed the keymap reads it.
     on_token: (token: string): "handled" | "pass" => {
       // A box that is gone ended the mode, and the key goes with it: the keymap would read it in the mode it left for.
       if (!current_box()) return "handled";
-      if (state.parse.typed.length === 0 || PAGE_KEYS.test(token) || (is_chord(token) && !ENGINE_CHORDS.test(token))) return "pass";
-      const outcome = feed_all([token]);
-      if (!outcome.ok) deps.show_toast(outcome.message);
+      if ((state.parse.typed.length === 0 && state.mode === "normal") || PAGE_KEYS.test(token) || (is_chord(token) && !ENGINE_CHORDS.test(token))) return "pass";
+      // Visual mode reads every key itself. A put there reads its register first.
+      const reads = state.mode !== "normal" && !state.parse.wait && /^[pP]$/.test(token) ? (state.parse.register ?? '"').toLowerCase() : undefined;
+      void Promise.resolve(read_then([token], reads)).then((outcome) => outcome.ok || deps.show_toast(outcome.message));
       return "handled";
     },
   };

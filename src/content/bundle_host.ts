@@ -51,7 +51,7 @@ export type BundleHostApi = {
 };
 
 // What main.ts adds to the host a bundle sees: the frame's own answer to `is_editable_element`, which holds the per-site rules (a bundle's copy of editable.ts has none), and the `grab_step_px` the compiled keymap carries.
-export type PageHostApi = BundleHostApi & { is_editable_: (element: Element | null) => boolean; grab_step_px_: () => number; pressed_keys_: () => number; frame_parked_: () => boolean; scroll_by_: (dx: number, dy: number) => void; focused_: () => Element | null; leaf_end_: () => Promise<void>; visual_count_: (count: number | undefined, frame_id?: number) => void };
+export type PageHostApi = BundleHostApi & { is_editable_: (element: Element | null) => boolean; grab_step_px_: () => number; pressed_keys_: () => number; frame_parked_: () => boolean; scroll_by_: (dx: number, dy: number) => void; focused_: () => Element | null; leaf_end_: () => Promise<void>; visual_count_: (count: number | undefined, frame_id?: number) => void; vim_part_: (part: "vim_visual" | "vim_visual_line" | undefined) => void };
 
 export type BundleHostDeps = {
   // Never rejects: a failure answers false.

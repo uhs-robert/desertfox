@@ -21,7 +21,7 @@ define("vim.enter", {
 
 define("vim.enter_insert", {
   label: "Back to insert mode",
-  intent: "Type in the text box again. The box keeps the focus and insert mode starts there. The place decides where the cursor goes first, and a new line opens below or above.",
+  intent: "Type in the text box again. The box keeps the focus and insert mode starts there. The place decides where the cursor goes first, and a new line opens below or above. A count repeats the typed text when the insert ends.",
   params: [
     {
       name: "where",
@@ -37,7 +37,9 @@ define("vim.enter_insert", {
         above: "Open a new line above and start there.",
       },
     },
+    COUNT_PARAM,
   ],
+  count: { param: "count" },
   ...IN_VIM,
 });
 
@@ -148,6 +150,21 @@ define("vim.put", {
   label: "Put the register",
   intent: "Put a register into the box. Whole lines go on new lines.",
   params: [{ name: "where", type: "enum", values: ["after", "before"], default: "after", value_labels: { before: "before the cursor" }, description: { before: "Put before the cursor." } }, USE_REGISTER, COUNT_PARAM],
+  count: { param: "count" },
+  ...IN_VIM,
+});
+
+define("vim.visual", {
+  label: "Select text",
+  intent: "Start selecting text in the box, as `v` and `V` do in vim. Motions then widen the selection, and delete, change, yank, put and the case toggle act on it. The same key or Escape ends the selection.",
+  params: [{ name: "kind", type: "enum", values: ["char", "line"], default: "char", value_labels: { line: "whole lines" }, description: { line: "Select whole lines." } }],
+  ...IN_VIM,
+});
+
+define("vim.repeat", {
+  label: "Repeat the last change",
+  intent: "Run the last change again, with the text typed after it.",
+  params: [COUNT_PARAM],
   count: { param: "count" },
   ...IN_VIM,
 });

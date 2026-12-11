@@ -26,6 +26,7 @@ const MOVES: Record<string, readonly [forward: string, back?: string]> = {
   find_repeat: [";", ","],
 };
 const INSERT_KEYS: Record<string, string> = { here: "i", after: "a", line_start: "I", line_end: "A", below: "o", above: "O" };
+const VISUAL_KEYS: Record<string, string> = { char: "v", line: "V" };
 const OPERATOR_KEYS: Record<string, string> = { delete: "d", change: "c", yank: "y" };
 const EDIT_KEYS: Record<string, string> = { delete_char: "x", delete_char_back: "X", delete_to_end: "D", change_to_end: "C", change_char: "s", change_line: "S", yank_line: "Y", join: "J", toggle_case: "~" };
 
@@ -47,6 +48,7 @@ function commands(host: PageHostApi): void {
     is_secret: is_secret_field,
     show_toast: (message) => host.show_toast_(message),
     set_mode: (mode) => host.set_mode_(mode),
+    set_part: host.vim_part_,
     hold_keys: (until) => host.hold_keys_until_(until.then(() => []), true),
     read_register: read_stored,
     write_registers: write_stored,
@@ -60,6 +62,8 @@ function commands(host: PageHostApi): void {
   host.register_handler_("vim.edit", run((args) => [EDIT_KEYS[args.edit as string]!]));
   host.register_handler_("vim.replace", run((args) => ["r", args.char as string]));
   host.register_handler_("vim.put", run((args) => [args.where === "before" ? "P" : "p"]));
+  host.register_handler_("vim.visual", run((args) => [VISUAL_KEYS[args.kind as string]!]));
+  host.register_handler_("vim.repeat", run(() => ["."]));
   host.register_handler_("vim.undo", run(() => ["u"]));
   host.register_handler_("vim.redo", run(() => ["<C-r>"]));
   // The mode began here, or began again. A mode left before the bundle was in has nothing to start.
@@ -67,6 +71,8 @@ function commands(host: PageHostApi): void {
     if (host.get_mode() === "vim") session.start(args.back === 1);
   });
   host.register_sink_("vim", { on_token_: session.on_token, exit: session.exit });
+  window.addEventListener("focusout", session.drop_secret, true);
+  window.addEventListener("mouseup", session.mouse_up, true);
 }
 
 // A second run would register again for nothing. With no host, content.js has not started here, and the load it asks for later registers.
