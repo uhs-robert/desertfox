@@ -87,8 +87,6 @@ function load_input<T>(step: string, what: string, load: () => T): T {
 // AMO resizes a preview in a background task: the upload answers at once, and image_size stays empty until the task ran.
 const CONFIRM_ATTEMPTS = 5;
 const CONFIRM_DELAY_MS = 2000;
-// No limit on the number of previews exists in the addons-server code (API view, serializer, model). AMO's own help names no number either. A reviewer claimed 10, so a replace stays within it to be safe.
-export const ASSUMED_PREVIEW_CAP = 10;
 
 const addon_path = (suffix: string) => `addons/addon/${encodeURIComponent(ADDON_GUID)}/${suffix}`;
 
@@ -129,36 +127,33 @@ async function read_live_previews(request: ReturnType<typeof make_request>): Pro
   return parse_live_previews(await request("GET", addon_path("")));
 }
 
-// Waits until every new id is listed with the full-size image the file has, which proves the background resize ran.
-async function new_previews_ready(options: ListingOptions, request: ReturnType<typeof make_request>, new_ids: number[], wanted: WantedPreview[]): Promise<boolean> {
+// Waits until every new id is listed with the full-size image the file has, which proves the background resize ran. Returns what is still wrong after the last try, one line per id.
+async function unready_previews(options: ListingOptions, request: ReturnType<typeof make_request>, new_ids: number[], wanted: WantedPreview[]): Promise<string[]> {
+  let problems: string[] = [];
   for (let attempt = 1; attempt <= CONFIRM_ATTEMPTS; attempt++) {
     const live = await read_live_previews(request);
-    const ready = new_ids.every((id, index) => {
-      const size = live.find((preview) => preview.id === id)?.size;
-      return size?.[0] === wanted[index]!.size[0] && size?.[1] === wanted[index]!.size[1];
+    problems = new_ids.flatMap((id, index) => {
+      const have = live.find((preview) => preview.id === id);
+      const size = have?.size;
+      const expected = wanted[index]!.size;
+      if (size?.[0] === expected[0] && size?.[1] === expected[1]) return [];
+      return [`id ${id} expected ${expected.join("x")}, AMO reported ${have === undefined ? "no such preview" : size === undefined ? "no size" : size.join("x")}`];
     });
-    if (ready) return true;
+    if (problems.length === 0) return [];
     if (attempt < CONFIRM_ATTEMPTS) await options.sleep(CONFIRM_DELAY_MS);
   }
-  return false;
+  return problems;
 }
 
 // Order matters for safety. Every new preview is uploaded, captioned and confirmed before the first delete, and the deletes name only the ids read before the first upload. A failure before the deletes removes what this run uploaded, so the old previews stay as they were. A rerun reads the live set and replaces it again.
-// When the live set is so large that the uploads would pass ASSUMED_PREVIEW_CAP (strays from an older failed run), the surplus old previews go first, and at least one old preview always stays, so the listing never holds none.
 export async function sync_previews(options: ListingOptions): Promise<"unchanged" | "replaced"> {
   const step = "previews";
   const wanted = load_input(step, "amo/previews.json and its images", options.load_previews);
   const request = make_request(options, step);
-  let live = await read_live_previews(request);
+  const live = await read_live_previews(request);
   if (previews_match(live, wanted)) {
     options.log(`previews: the listing already shows these ${live.length}.`);
     return "unchanged";
-  }
-  const surplus = Math.min(live.length - 1, live.length + wanted.length - ASSUMED_PREVIEW_CAP);
-  if (surplus > 0) {
-    for (const stray of live.slice(live.length - surplus)) await request("DELETE", addon_path(`previews/${stray.id}/`));
-    live = live.slice(0, live.length - surplus);
-    options.log(`previews: removed ${surplus} surplus previews to stay within ${ASSUMED_PREVIEW_CAP}.`);
   }
   const old_ids = live.map((preview) => preview.id);
   const new_ids: number[] = [];
@@ -172,7 +167,8 @@ export async function sync_previews(options: ListingOptions): Promise<"unchanged
       new_ids.push(created.id);
       await request("PATCH", addon_path(`previews/${created.id}/`), { json: { caption: { [LOCALE]: preview.caption }, position } });
     }
-    if (!(await new_previews_ready(options, request, new_ids, wanted))) throw new StepFailure(step, "the new previews did not show their image sizes in time");
+    const unready = await unready_previews(options, request, new_ids, wanted);
+    if (unready.length > 0) throw new StepFailure(step, `the new previews did not show their image sizes in time (${unready.join("; ")})`);
   } catch (error) {
     const problem = error instanceof StepFailure ? error.message : "the replace failed unexpectedly";
     const stuck: number[] = [];
