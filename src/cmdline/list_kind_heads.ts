@@ -18,6 +18,7 @@ export const LIST_KIND_HEADS: Record<RowKind, ListKindHead> = {
   quickmark: { name: "quickmark", mode: "list_quickmark", verbs: ["quickmark.delete"] },
   session: { name: "session", mode: "list_session", verbs: ["session.delete", "session.rename"] },
   workspace: { name: "workspace", mode: "list_workspace", verbs: ["workspace.close", "workspace.rename", "workspace.number"] },
+  bookmark: { name: "bookmark", mode: "list_bookmark", verbs: ["bookmark.remove", "bookmark.rename", "bookmark.edit_url", "bookmark.move"] },
 };
 
 // The kind a verb command belongs to.

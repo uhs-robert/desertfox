@@ -109,7 +109,7 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   "tabgroup.prev": [/no tab groups/],
   "bookmark.open": [/no bookmark matches/, /no folder matches/],
   "history.open": [/no history entry matches/],
-  "bookmark.remove": [/no bookmark matches/, /No bookmark for this page/, /no folder matches/],
+  "bookmark.remove": [/no bookmark matches/, /No bookmark for this page/, /no folder matches/, /No bookmark with that id/],
   "bookmark.add": [/Already bookmarked/, /no folder matches/],
   "bookmark.move": [/no folder matches/],
   "bookmark.open_folder": [/no folder matches/],
@@ -230,6 +230,8 @@ function candidates(param: ParamDef): readonly unknown[] {
       if (param.name === "register") return [""];
       // The panel param takes a panel word or an add-on id, and the schema rejects the other texts.
       if (param.name === "panel") return ["bookmarks", "x@y"];
+      // The id param takes a bookmark id of 12 characters. The blank last candidate keeps the all-params set on the typed-text path.
+      if (param.name === "id") return ["abcdefghijkl", "", " "];
       // An address param refuses the other texts in the schema, so it needs one address to reach the handler.
       return ["", " ", "1", "x", "1 x", ...(param.format === "url" ? ["https://example.org/m"] : []), ...(static_values(param) ?? [])];
   }

@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 712 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 25, list_mark 1, list_quickmark 1, list_session 2, list_workspace 3, caret 38, visual 48, visual_line 49, insert 5, ignore 1, browser 4, window 4)
+bound: 716 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 25, list_mark 1, list_quickmark 1, list_session 2, list_workspace 3, list_bookmark 4, caret 38, visual 48, visual_line 49, insert 5, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -666,7 +666,7 @@ In the vertical tab strip, the container key groups of normal mode (`c` and `C` 
 | `q` | `list.leave close` | Close the line |
 | `?` | `list.keys` | Show the keys |
 
-List mode is the command line with its keys on the list rows: Tab starts it on rows that have actions, such as tabs, marks, quickmarks, sessions and workspaces, and a letter acts on the row instead of typing. A letter that no key binds does nothing, and `i` goes back to typing.
+List mode is the command line with its keys on the list rows: Tab starts it on rows that have actions, such as tabs, marks, quickmarks, sessions, workspaces and bookmarks, and a letter acts on the row instead of typing. A letter that no key binds does nothing, and `i` goes back to typing.
 
 ### list_tab
 
@@ -744,6 +744,19 @@ Every key of list mode that this table does not bind also works here: it runs as
 Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_workspace mode.
 
 `x` acts on the selected workspaces, or on the highlighted workspace when none is selected. `r` and `n` ask for a new name or number and act on the highlighted workspace only: selected rows do not apply. `n` also clears the selection, because a number can swap the numeric names of two workspaces. A workspace that another window shows stays out of the selection.
+
+### list_bookmark
+
+| Key | Command | Label |
+| --- | --- | --- |
+| `x` | `bookmark.remove` (prompts) | Remove the bookmarks |
+| `r` | `bookmark.rename` (prompts) | Rename the highlighted bookmark |
+| `e` | `bookmark.edit_url` (prompts) | Change the address of the highlighted bookmark |
+| `M` | `bookmark.move` (prompts) | Move the bookmarks to a folder |
+
+Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_bookmark mode.
+
+`x` and `M` act on the selected bookmarks, or on the highlighted bookmark when none is selected. `M` asks for a folder. `r` and `e` ask for a new title or address and act on the highlighted bookmark only: selected rows do not apply, and `e` starts with the current address. Each key acts on every copy of the row's address, as a picked bookmark does. With nothing typed, the list shows the 20 newest bookmarks, so type a word before selecting all.
 
 ### caret
 

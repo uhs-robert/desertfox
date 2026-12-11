@@ -523,17 +523,17 @@ test("bookmark_rows lists each address once with its folders newest copy first, 
     { id: "a", path: "A", managed: false, bookmarks: [{ url: "https://x.test/", dateAdded: 1 }, { url: "https://y.test/", dateAdded: 5 }] },
     { id: "b", path: "A / B", managed: false, bookmarks: [{ url: "https://x.test/", dateAdded: 9, title: "X" }] },
   ];
-  const nodes: BookmarkNode[] = [{ url: "https://x.test/", dateAdded: 9, title: "X" }, { url: "https://y.test/", dateAdded: 5, title: "Y" }, { url: "https://x.test/", dateAdded: 1 }];
+  const nodes: BookmarkNode[] = [{ id: "newest000001", url: "https://x.test/", dateAdded: 9, title: "X" }, { id: "guidy0000001", url: "https://y.test/", dateAdded: 5, title: "Y" }, { id: "older0000001", url: "https://x.test/", dateAdded: 1 }];
   assert.deepEqual(bookmark_rows(nodes, folders), {
-    rows: [{ title: "X", url: "https://x.test/", folders: [1, 0] }, { title: "Y", url: "https://y.test/", folders: [0] }],
+    rows: [{ title: "X", url: "https://x.test/", folders: [1, 0], id: "newest000001" }, { title: "Y", url: "https://y.test/", folders: [0], id: "guidy0000001" }],
     folders: ["A", "A / B"],
   });
 });
 
 test("the bookmarks kind answers rows with folder indexes", async () => {
   const folders: FolderNode[] = [{ id: "a", path: "A", managed: false, bookmarks: [{ url: "https://x.test/", dateAdded: 1 }] }];
-  const { service } = make({ bookmarks: [{ type: "bookmark", url: "https://x.test/", title: "X", dateAdded: 1 }], folders });
-  assert.deepEqual((await service.answer("bookmarks", NORMAL_LINE))?.items, { rows: [{ title: "X", url: "https://x.test/", folders: [0] }], folders: ["A"] });
+  const { service } = make({ bookmarks: [{ id: "guidx0000001", type: "bookmark", url: "https://x.test/", title: "X", dateAdded: 1 }], folders });
+  assert.deepEqual((await service.answer("bookmarks", NORMAL_LINE))?.items, { rows: [{ title: "X", url: "https://x.test/", folders: [0], id: "guidx0000001" }], folders: ["A"] });
 });
 
 test("bookmark_rows orders each row's folders newest copy first and lists a folder once", () => {
@@ -542,8 +542,8 @@ test("bookmark_rows orders each row's folders newest copy first and lists a fold
     { id: "b", path: "B", managed: false, bookmarks: [{ url: "https://x.test/", dateAdded: 9 }, { url: "https://x.test/", dateAdded: 1 }] },
     { id: "c", path: "C", managed: false, bookmarks: [{ url: "https://x.test/", dateAdded: 7 }] },
   ];
-  const { rows } = bookmark_rows([{ type: "bookmark", url: "https://x.test/", title: "X", dateAdded: 9 }], folders);
-  assert.deepEqual(rows, [{ title: "X", url: "https://x.test/", folders: [1, 2, 0] }]);
+  const { rows } = bookmark_rows([{ id: "guidx0000001", type: "bookmark", url: "https://x.test/", title: "X", dateAdded: 9 }], folders);
+  assert.deepEqual(rows, [{ title: "X", url: "https://x.test/", folders: [1, 2, 0], id: "guidx0000001" }]);
 });
 
 test("the finder list holds quickmarks, bookmarks, history, closed tabs and the tab use times, and a private line gets quickmarks and bookmarks only", async () => {

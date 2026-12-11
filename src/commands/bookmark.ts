@@ -24,6 +24,8 @@ export type BookmarkDeps = {
   // The nodes Firefox finds for `url`. It ignores case and a trailing slash, so the handler checks the address again.
   nodes_for_url: (url: string) => Promise<{ id: string; parentId?: string | undefined; url?: string | undefined; type?: string | undefined; unmodifiable?: string | undefined }[]>;
   tab_url: (tab_id: number | undefined) => Promise<string | undefined>;
+  // The node with this id, or undefined when Firefox has none.
+  node_of_id: (id: string) => Promise<{ url?: string | undefined; type?: string | undefined } | undefined>;
   remove: (id: string) => Promise<void>;
   update: (id: string, changes: { title?: string; url?: string }) => Promise<void>;
   move: (id: string, parent_id: string) => Promise<void>;
@@ -31,6 +33,8 @@ export type BookmarkDeps = {
   open_many: (ctx: CommandContext, urls: readonly string[], where: Exclude<Where, "here">, report: (failed: number) => Promise<void>, options: OpenOptions) => Promise<void>;
   toast: (ctx: CommandContext, kind: ToastKind, message: string) => Promise<void>;
 };
+
+const ID_PARAM = { name: "id", type: "string", optional: true, pattern: "^[A-Za-z0-9_-]{12}$", description: "Act on this bookmark id and every copy of its address." } as const satisfies ParamDef;
 
 export const pick_bookmark = (bookmarks: readonly BookmarkItem[], text: string): BookmarkItem => pick_entry(bookmarks, text, "bookmark");
 
@@ -51,13 +55,22 @@ export function make_bookmark_handlers(deps: BookmarkDeps) {
 
   // The unmanaged bookmarks a command acts on. An empty `bookmark` means the current page. Completion lists one row per address, so a picked row stands for every bookmark with that address.
   // With a `folder`, only the copies filed in it or below it count, so a bookmark kept in two folders loses just the copy there.
-  async function editable_bookmarks(ctx: CommandContext, bookmark: string, verb: string, folder_text = ""): Promise<{ id: string }[]> {
-    const { view, folder, rows } = folder_text.trim() === "" && bookmark.trim() === "" ? { view: undefined, folder: undefined, rows: [] } : await scoped_view(ctx, folder_text);
-    const url = bookmark.trim() === "" ? await deps.tab_url(ctx.tab_id) : pick_bookmark(rows, bookmark).url;
+  // An `id` wins over `bookmark`: it names one node, and its address stands for every copy. An omitted optional string arrives as "", so a blank `id` counts as omitted.
+  async function editable_bookmarks(ctx: CommandContext, bookmark: string, verb: string, folder_text = "", id = ""): Promise<{ id: string }[]> {
+    const by_id = id.trim() !== "";
+    const needs_view = folder_text.trim() !== "" || (!by_id && bookmark.trim() !== "");
+    const { view, folder, rows } = needs_view ? await scoped_view(ctx, folder_text) : { view: undefined, folder: undefined, rows: [] };
+    const url = by_id ? await url_of_id(id) : bookmark.trim() === "" ? await deps.tab_url(ctx.tab_id) : pick_bookmark(rows, bookmark).url;
     const copies = await bookmarks_at(url);
     const inside = folder && view ? new Set(view.folders.filter((candidate) => in_folder(candidate.path, folder.path)).map((candidate) => candidate.id)) : undefined;
     const found = inside ? copies.filter((node) => node.parentId !== undefined && inside.has(node.parentId)) : copies;
     return unmanaged_of(found, verb, folder ? `No bookmark for this page in ${folder.path}` : "No bookmark for this page");
+  }
+
+  async function url_of_id(id: string): Promise<string> {
+    const node = await deps.node_of_id(id);
+    if (node?.url === undefined || (node.type !== undefined && node.type !== "bookmark")) throw new RuntimeRefusal("No bookmark with that id");
+    return node.url;
   }
 
   function unmanaged_of<T extends { id: string; unmodifiable?: string | undefined }>(found: T[], verb: string, none_text: string): T[] {
@@ -117,9 +130,9 @@ export function make_bookmark_handlers(deps: BookmarkDeps) {
       if (removed === 0) throw new RuntimeRefusal(addresses.length === 1 ? refusals[0]! : `Nothing to remove, ${refusals.length} skipped`);
       await deps.toast(ctx, "success", `Removed ${count_of(removed)}${refusals.length > 0 ? `, skipped ${refusals.length}` : ""}`);
     },
-    move: async (ctx: CommandContext, args: { folder: string; bookmark: string }) => {
+    move: async (ctx: CommandContext, args: { folder: string; bookmark: string; id?: string }) => {
       const folder = await writable_folder(args.folder);
-      const matches = await editable_bookmarks(ctx, args.bookmark, "moved");
+      const matches = await editable_bookmarks(ctx, args.bookmark, "moved", "", args.id);
       for (const { id } of matches) await deps.move(id, folder.id);
       await deps.toast(ctx, "success", `Moved ${count_of(matches.length)} to ${folder.path}`);
     },
@@ -143,18 +156,18 @@ export function make_bookmark_handlers(deps: BookmarkDeps) {
       const picked = pick_bookmark((await scoped_view(ctx, args.folder)).rows, args.bookmark);
       await deps.open(ctx, picked.url, args.where);
     },
-    remove: async (ctx: CommandContext, args: { bookmark: string; folder: string }) => {
-      const matches = await editable_bookmarks(ctx, args.bookmark, "removed", args.folder);
+    remove: async (ctx: CommandContext, args: { bookmark: string; folder: string; id?: string }) => {
+      const matches = await editable_bookmarks(ctx, args.bookmark, "removed", args.folder, args.id);
       for (const { id } of matches) await deps.remove(id);
       await deps.toast(ctx, "success", `Removed ${count_of(matches.length)}`);
     },
-    rename: async (ctx: CommandContext, args: { bookmark: string; title: string }) => {
-      const matches = await editable_bookmarks(ctx, args.bookmark, "renamed");
+    rename: async (ctx: CommandContext, args: { bookmark: string; title: string; id?: string }) => {
+      const matches = await editable_bookmarks(ctx, args.bookmark, "renamed", "", args.id);
       for (const { id } of matches) await deps.update(id, { title: args.title });
       await deps.toast(ctx, "success", `Renamed ${count_of(matches.length)}`);
     },
-    edit_url: async (ctx: CommandContext, args: { bookmark: string; url: string }) => {
-      const matches = await editable_bookmarks(ctx, args.bookmark, "changed");
+    edit_url: async (ctx: CommandContext, args: { bookmark: string; url: string; id?: string }) => {
+      const matches = await editable_bookmarks(ctx, args.bookmark, "changed", "", args.id);
       // Moving a bookmark onto an address that has one would make the duplicate that add refuses. The same address is a no-op, not a clash.
       const taken = (await bookmarks_at(args.url)).some((node) => !matches.some((match) => match.id === node.id));
       if (taken) throw new RuntimeRefusal("Already bookmarked");
@@ -175,6 +188,7 @@ export const browser_bookmark_deps: BookmarkDeps = {
   open: (ctx, url, where) => open_in(ctx, url, where),
   nodes_for_url: (url) => browser.bookmarks.search({ url }),
   tab_url: async (tab_id) => (tab_id === undefined ? undefined : (await browser.tabs.get(tab_id)).url),
+  node_of_id: (id) => refused_as(browser.bookmarks.get(id).then((nodes) => nodes[0]), undefined),
   remove: (id) => browser.bookmarks.remove(id),
   update: async (id, changes) => void (await browser.bookmarks.update(id, changes)),
   move: async (id, parent_id) => void (await browser.bookmarks.move(id, { parentId: parent_id })),
@@ -219,9 +233,11 @@ define("bookmark.remove", {
   params: [
     { name: "bookmark", type: "string", rest: true, main: true, optional: true, values: { from: "bookmarks" } },
     { name: "folder", type: "string", optional: true, values: { from: "folders" }, description: "Only copies in this folder or its subfolders." },
+    ID_PARAM,
   ],
   bridge: false,
   runs_in: "background",
+  modes: ["normal", "list_bookmark"],
   run: (ctx, args) => handlers.remove(ctx, args),
 });
 
@@ -231,9 +247,11 @@ define("bookmark.rename", {
   params: [
     { name: "title", type: "string", rest: true, main: true },
     { name: "bookmark", type: "string", optional: true, values: { from: "bookmarks" }, description: "Rename this bookmark, not the current page's." },
+    ID_PARAM,
   ],
   bridge: false,
   runs_in: "background",
+  modes: ["normal", "list_bookmark"],
   run: (ctx, args) => handlers.rename(ctx, args),
 });
 
@@ -243,9 +261,11 @@ define("bookmark.edit_url", {
   params: [
     { name: "url", type: "string", main: true, format: "url" },
     { name: "bookmark", type: "string", optional: true, values: { from: "bookmarks" }, description: "Change this bookmark, not the current page's." },
+    ID_PARAM,
   ],
   bridge: false,
   runs_in: "background",
+  modes: ["normal", "list_bookmark"],
   run: (ctx, args) => handlers.edit_url(ctx, args),
 });
 
@@ -255,9 +275,11 @@ define("bookmark.move", {
   params: [
     { name: "folder", type: "string", rest: true, main: true, values: { from: "folders" } },
     { name: "bookmark", type: "string", optional: true, values: { from: "bookmarks" }, description: "Move this bookmark, not the current page's." },
+    ID_PARAM,
   ],
   bridge: false,
   runs_in: "background",
+  modes: ["normal", "list_bookmark"],
   run: (ctx, args) => handlers.move(ctx, args),
 });
 

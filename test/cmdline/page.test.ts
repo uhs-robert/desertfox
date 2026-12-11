@@ -1248,6 +1248,10 @@ const DELETE_COMMANDS = [
   { id: "workspace.close", label: "Close workspace", intent: "", params: [{ name: "name", type: "string", rest: true, main: true, optional: true, values: { from: "here_workspaces" } }] },
   { id: "workspace.rename", label: "Rename workspace", intent: "", params: [{ name: "name", type: "string", rest: true, main: true }, { name: "workspace", type: "string", optional: true }] },
   { id: "workspace.number", label: "Number workspace", intent: "", params: [{ name: "number", type: "int", min: 1, max: 99 }, { name: "workspace", type: "string", optional: true }] },
+  { id: "bookmark.remove", label: "Remove bookmark", intent: "", params: [{ name: "bookmark", type: "string", rest: true, main: true, optional: true, values: { from: "bookmarks" } }, { name: "id", type: "string", optional: true }] },
+  { id: "bookmark.rename", label: "Rename bookmark", intent: "", params: [{ name: "title", type: "string", rest: true, main: true }, { name: "bookmark", type: "string", optional: true, values: { from: "bookmarks" } }, { name: "id", type: "string", optional: true }] },
+  { id: "bookmark.edit_url", label: "Edit bookmark address", intent: "", params: [{ name: "url", type: "string", main: true }, { name: "bookmark", type: "string", optional: true, values: { from: "bookmarks" } }, { name: "id", type: "string", optional: true }] },
+  { id: "bookmark.move", label: "Move bookmark", intent: "", params: [{ name: "folder", type: "string", rest: true, main: true, values: { from: "folders" } }, { name: "bookmark", type: "string", optional: true, values: { from: "bookmarks" } }, { name: "id", type: "string", optional: true }] },
   { id: "quickmark.list", name: "quickmarks", label: "List quickmarks", intent: "", params: [{ name: "quickmark", type: "string", rest: true, main: true, values: { from: "quickmarks" } }] },
 ];
 
@@ -1255,7 +1259,7 @@ async function marks_line(t: TestContext, tag: string, text: string, run_answer:
   const key = (id: string, args?: Record<string, unknown>) => ({ kind: "leaf", steps: [{ invocation: { id, ...(args && { args }) }, runs_in: "content", count_rule: "ignore" }] });
   const verbs = (id: string, extra: Record<string, unknown> = {}) => ({ kind: "branch", children: { ...extra, x: key(id), q: key("list.leave", { to: "close" }), "<Space>": key("list.select", { action: "toggle" }), "<C-a>": key("list.select", { action: "all" }) } });
   const cmdline = (KEYMAP.modes.cmdline as { children: Record<string, unknown> }).children;
-  const list_modes = { list_mark: verbs("mark.delete"), list_quickmark: verbs("quickmark.delete"), list_session: verbs("session.delete", { r: { kind: "leaf", steps: [{ invocation: { id: "session.rename", prompt: { param: "to" } }, runs_in: "content", count_rule: "ignore" }] } }), list_workspace: verbs("workspace.close", { r: { kind: "leaf", steps: [{ invocation: { id: "workspace.rename", prompt: { param: "name" } }, runs_in: "content", count_rule: "ignore" }] }, n: { kind: "leaf", steps: [{ invocation: { id: "workspace.number", prompt: { param: "number" } }, runs_in: "content", count_rule: "ignore" }] } }) };
+  const list_modes = { list_mark: verbs("mark.delete"), list_quickmark: verbs("quickmark.delete"), list_session: verbs("session.delete", { r: { kind: "leaf", steps: [{ invocation: { id: "session.rename", prompt: { param: "to" } }, runs_in: "content", count_rule: "ignore" }] } }), list_workspace: verbs("workspace.close", { r: { kind: "leaf", steps: [{ invocation: { id: "workspace.rename", prompt: { param: "name" } }, runs_in: "content", count_rule: "ignore" }] }, n: { kind: "leaf", steps: [{ invocation: { id: "workspace.number", prompt: { param: "number" } }, runs_in: "content", count_rule: "ignore" }] } }), list_bookmark: verbs("bookmark.remove", { r: { kind: "leaf", steps: [{ invocation: { id: "bookmark.rename", prompt: { param: "title" } }, runs_in: "content", count_rule: "ignore" }] }, e: { kind: "leaf", steps: [{ invocation: { id: "bookmark.edit_url", prompt: { param: "url" } }, runs_in: "content", count_rule: "ignore" }] }, M: { kind: "leaf", steps: [{ invocation: { id: "bookmark.move", prompt: { param: "folder" } }, runs_in: "content", count_rule: "ignore" }] } }) };
   const keymap = { ...KEYMAP, modes: { ...KEYMAP.modes, cmdline: { kind: "branch", children: { ...cmdline, "<Tab>": key("cmdline.next_completion", { into_list: true }) } }, ...list_modes } };
   const page = await load_page(t, tag, { extra_commands: DELETE_COMMANDS, keymap, list_modes, run_answer, ...setup });
   const host = page.post_start(TICKET, text);
@@ -1329,6 +1333,32 @@ test("x on marked workspaces sends one run for each row, and r and n open the va
   line.press("n");
   await until(() => line.prompt.textContent === "number: ");
   assert.equal(line.prompt.textContent, "number: ");
+});
+
+test("x on marked bookmarks sends one run for each guid, r and M open their pickers, and e opens the picker with the row's address", async (t) => {
+  const line = await marks_line(t, "bookmarks_runs", "bookmark.remove ", async () => ({ ok: true }));
+  await until(() => line.asks().includes("bookmarks"));
+  const rows = ["one", "two", "three"].map((name, index) => ({ title: name, url: `https://${name}.test/`, folders: [0], id: `guid0000000${index}` }));
+  line.item_asks[line.asks().indexOf("bookmarks")]!({ rows, folders: ["Toolbar"] } as never);
+  await settle();
+  line.press("Tab");
+  await until(() => line.prompt.textContent === "bookmark: ");
+  line.press(" ");
+  line.press(" ");
+  line.press("x");
+  await until(() => line.runs().length === 2);
+  assert.deepEqual(line.runs(), [[{ id: "bookmark.remove", args: { id: "guid00000000" } }], [{ id: "bookmark.remove", args: { id: "guid00000001" } }]]);
+  line.press("r");
+  await until(() => line.prompt.textContent === "title: ");
+  line.press("Escape");
+  await until(() => line.prompt.textContent === "bookmark: ");
+  line.press("e");
+  await until(() => line.prompt.textContent === "url: ");
+  await until(() => line.input.value === "https://one.test/");
+  line.press("Escape");
+  await until(() => line.prompt.textContent === "bookmark: ");
+  line.press("M");
+  await until(() => line.prompt.textContent === "folder: ");
 });
 
 test("a refused row stands alone: the other rows still go, and the note counts the refusal", async (t) => {
