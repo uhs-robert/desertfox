@@ -141,7 +141,7 @@ export const area_rules = [
   // The last search sits in register `/`, and `:registers` completes through the command line.
   { globs: ["src/commands/register.ts"], areas: ["find", "cmdline", "keys"] },
   { globs: ["src/commands/{tab_visual,tab_act}.ts"], areas: ["tabs", "keys"] },
-  { globs: ["src/commands/session.ts", "src/background/sessions_transfer.ts"], areas: ["cmdline", "tabs"] },
+  { globs: ["src/commands/session.ts", "src/background/sessions_transfer.ts", "src/shared/session_name.ts"], areas: ["cmdline", "tabs"] },
   { globs: ["src/commands/workspace.ts"], areas: ["cmdline", "tabs", "keys", "bundles", "ui"] },
   { globs: ["src/background/{workspaces,workspace_browser,last_tab,close_batches}.ts"], areas: ["cmdline", "tabs", "keys", "bundles", "ui"] },
   {
