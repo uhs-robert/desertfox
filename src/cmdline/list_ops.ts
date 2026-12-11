@@ -209,6 +209,9 @@ export function create_list_ops(ctx: ListCtx): ListOps {
     const problem = invocations.map((invocation) => deps.precheck?.(invocation)).find((found) => found !== undefined);
     ctx.message_ = problem ?? (skipped > 0 ? `skipped ${skipped} marked row${skipped === 1 ? "" : "s"} of another kind` : undefined);
     const stale_after_verb = LIST_KINDS[kind].stale_after_verb;
+    // A verb whose rows change ref (a rename) sets the cursor here, so a key with fixed args and a value from the picker both follow the stored name.
+    const lands_on = LIST_KINDS[kind].verbs[verb_id]!.lands_on?.(args);
+    if (lands_on !== undefined) ctx.cursor_after_close_ = make_mark_key(kind, lands_on);
     return problem === undefined ? { kind: "run_verb", kind_name: LIST_KIND_HEADS[kind].name, invocations, ...(stale_after_verb && { stale_after_verb }) } : { kind: "render" };
   };
 
@@ -225,8 +228,6 @@ export function create_list_ops(ctx: ListCtx): ListOps {
     const repeated = source === "containers" && (ctx.ranked_rows_()?.filter((row) => row.name === name).length ?? 0) > 1;
     leave_picker();
     const verb_args = { ...args, ...parsed.invocation.args };
-    const lands_on = LIST_KINDS[kind].verbs[verb_id]!.lands_on?.(verb_args);
-    if (lands_on !== undefined) ctx.cursor_after_close_ = make_mark_key(kind, lands_on);
     const effect = run_verb(kind, verb_id, verb_args, refs);
     if (repeated && effect.kind !== "render") ctx.message_ = `several containers are named ${name}, used the first`;
     return effect;
