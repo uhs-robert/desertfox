@@ -215,7 +215,7 @@ test("a new preview that never gets its image size is rolled back, the old set s
   const stub = await start_stub([live_row(1, "old1", 0), live_row(2, "old2", 1)], "x", Infinity);
   try {
     const sleeps: number[] = [];
-    await assert.rejects(sync_previews(options_for(stub, wanted(["a", "b"]), { sleep: async (ms) => void sleeps.push(ms) })), /did not show their image sizes in time; the new previews were removed again/);
+    await assert.rejects(sync_previews(options_for(stub, wanted(["a", "b"]), { sleep: async (ms) => void sleeps.push(ms) })), /did not show their image sizes in time \(id 900 expected 1280x800, AMO reported no size; id 901 expected 1280x800, AMO reported no size\); the new previews were removed again/);
     assert.deepEqual(stub.previews.map((row) => row.id), [1, 2]);
     assert.ok(sleeps.length <= 4 && sleeps.reduce((sum, ms) => sum + ms, 0) <= 10_000, "the wait is bounded");
     const results = await run_listing(options_for(stub, wanted(["a", "b"])));
@@ -226,26 +226,14 @@ test("a new preview that never gets its image size is rolled back, the old set s
   }
 });
 
-test("a rerun that finds strays over the cap removes surplus old previews first, never reaches zero and ends with exactly the wanted set", async () => {
-  const strays = Array.from({ length: 10 }, (_, index) => live_row(index + 1, index < 5 ? `x${index}` : `y${index}`, index));
+test("a rerun that finds strays replaces them through the normal path and ends with exactly the wanted set", async () => {
+  const strays = Array.from({ length: 10 }, (_, index) => live_row(index + 1, `stray${index}`, index));
   const stub = await start_stub(strays, "x");
   try {
-    let least = Infinity;
-    const counting_fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      const response = await fetch(input, init);
-      least = Math.min(least, stub.previews.length);
-      return response;
-    }) as typeof fetch;
-    let most = 0;
-    const watching_fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      const response = await counting_fetch(input, init);
-      most = Math.max(most, stub.previews.length);
-      return response;
-    }) as typeof fetch;
-    await sync_previews(options_for(stub, wanted(["a", "b", "c", "d", "e"]), { fetch: watching_fetch }));
+    await sync_previews(options_for(stub, wanted(["a", "b", "c", "d", "e"])));
     assert.deepEqual(live_captions(stub), ["caption a", "caption b", "caption c", "caption d", "caption e"]);
-    assert.ok(least >= 1, "never zero");
-    assert.ok(most <= 10, "never above the assumed cap");
+    const order = writes(stub).map((entry) => entry.method);
+    assert.ok(order.indexOf("DELETE") > order.lastIndexOf("PATCH"), "no delete before the new set is uploaded and captioned");
   } finally {
     await stub.close();
   }
