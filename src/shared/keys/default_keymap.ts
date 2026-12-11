@@ -818,7 +818,7 @@ const LIST_SESSION_KEYS: ModeBindings = {
   x: { id: "session.delete", prompt: { param: "name" }, label: "Delete the sessions" },
   r: { id: "session.rename", prompt: { param: "to" }, label: "Rename the highlighted session" },
 };
-// The letters for workspace rows: `x` closes the selected rows, or the highlighted one. `r` and `n` act on the highlighted row only, because one new name or number cannot serve many rows, and their prompts open the value picker. `n` takes the row's number, and a workspace that holds the number takes the old one.
+// The letters for workspace rows: `x` closes the selected rows, or the highlighted one. `r` and `n` act on the highlighted row only, because one new name or number cannot serve many rows, and their prompts open the value picker. `n` clears the marks, because a number can swap two numeric names. It takes the row's number, and a workspace that holds the number takes the old one.
 const LIST_WORKSPACE_KEYS: ModeBindings = {
   x: { id: "workspace.close", prompt: { param: "name" }, label: "Close the workspaces" },
   r: { id: "workspace.rename", prompt: { param: "name" }, label: "Rename the highlighted workspace" },

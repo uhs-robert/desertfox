@@ -474,9 +474,10 @@ export function create_workspaces(deps: WorkspaceDeps) {
 
   // The workspace a rename or a number acts on: the one named, else the one the window shows.
   // The validator fills an omitted optional string with "", so that counts as omitted too.
-  async function target_of(active: string, text: string | undefined): Promise<string> {
+  // A named one needs no shown workspace, so a window that shows none can still act on it.
+  async function target_of(window_id: number, text: string | undefined): Promise<string> {
     const name = normalize_session_name(text ?? "");
-    if (name === "") return active;
+    if (name === "") return active_of(window_id);
     const entry = find_by_name(await read_entries(), name);
     if (!entry) throw new RuntimeRefusal(`No workspace named "${name}"`);
     return entry.id;
@@ -1056,11 +1057,11 @@ export function create_workspaces(deps: WorkspaceDeps) {
     reorder: async (ctx_window_id: number | undefined, plan: ReorderPlan, target_name?: string): Promise<string> => {
       const window_id = await ready_window(ctx_window_id);
       return in_window(window_id, async () => {
-        const active = await active_of(window_id);
-        const target = await target_of(active, target_name);
+        const target = await target_of(window_id, target_name);
         return registry_turn(async () => {
           const live = new Set([...(await numbered_live()), target]);
-          const named = await live_ids();
+          // The target keeps its name even when no window holds it, so its numeric name follows its number and no other workspace takes it.
+          const named = new Set([...(await live_ids()), target]);
           const entries = with_ids(with_numbers(await read_entries(), live), [target], { live, named });
           const result = reorder_numbers(entries, { live, named }, target, plan);
           if (result.refused) throw new RuntimeRefusal(result.text);
@@ -1191,8 +1192,7 @@ export function create_workspaces(deps: WorkspaceDeps) {
     rename: async (ctx_window_id: number | undefined, name: string, target_name?: string): Promise<string> => {
       const window_id = await ready_window(ctx_window_id);
       return in_window(window_id, async () => {
-        const active = await active_of(window_id);
-        const target = await target_of(active, target_name);
+        const target = await target_of(window_id, target_name);
         return registry_turn(async () => {
           const live = new Set([...(await numbered_live()), target]);
           const named = await live_ids();

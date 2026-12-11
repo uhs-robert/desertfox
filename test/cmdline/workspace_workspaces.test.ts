@@ -159,3 +159,17 @@ test("after n the rows reorder and the cursor follows the numbered row", async (
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(highlighted_name(session), "work");
 });
+
+test("n clears every mark, because a swap of numeric names can leave a mark on another workspace", async () => {
+  const session = await make("workspace.switch ", { workspaces: WORKSPACES });
+  session.run("cmdline.next_completion", { into_list: true });
+  session.run("list.select", { action: "all" });
+  session.run("list.move", { to: "last" });
+  session.run("workspace.number", undefined, { param: "number" });
+  session.edit("5");
+  const effect = session.run("cmdline.submit", undefined);
+  assert.equal(effect.kind, "run_verb");
+  const after = session.run("workspace.close", undefined, { param: "name" });
+  const calls = after.kind === "run_verb" ? after.invocations : [];
+  assert.deepEqual(calls.map((call) => call.args), [{ name: "-odd @" }], "only the highlighted row closes, so no mark is left");
+});
