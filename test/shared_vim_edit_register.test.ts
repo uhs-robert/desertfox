@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { field, press, run, shown } from "./support/vim_edit_run.ts";
+
+test("x and dw fill the unnamed register, p and P put it back", () => {
+  assert.equal(run("|abc", "xp"), "b|ac");
+  assert.equal(run("|abc", "xP"), "|abc");
+  assert.equal(run("|one two", "dwP"), "one| two");
+  assert.equal(run("|one two", "dwp"), "tone| wo");
+  assert.equal(run("|ab", "x3p"), "baa|a");
+});
+
+test("a charwise put of one line leaves the caret on its last character, of several lines on its first", () => {
+  assert.equal(run("|ab cd", "yeP"), "a|bab cd");
+  assert.equal(run("|ab\ncd", "vjyP"), "|ab\ncab\ncd");
+});
+
+test("yy and dd are linewise, p goes below and P above", () => {
+  assert.equal(run("a\n|b\nc", "yyp"), "a\nb\n|b\nc");
+  assert.equal(run("a\n|b\nc", "yyP"), "a\n|b\nb\nc");
+  assert.equal(run("a\n  b\nc", "jyyGp"), "a\n  b\nc\n  |b");
+  assert.equal(run("|a\nb", "ddp"), "b\n|a");
+  assert.equal(run("|a\nb", "yy2p"), "a\n|a\na\nb");
+  assert.equal(run("a\n|b", "yyp"), "a\nb\n|b");
+});
+
+test("a linewise put on the last line without a line break adds one", () => {
+  assert.equal(run("|a", "yyp"), "a\n|a");
+  assert.equal(run("|a", "yyP"), "|a\na");
+});
+
+test("yank moves the caret to the start of the range, and a yank of lines keeps it unless it reaches up", () => {
+  assert.equal(run("one |two", "yb"), "|one two");
+  assert.equal(run("|one two", "yw"), "|one two");
+  assert.equal(run("a\nb|c\nd", "yk"), "|a\nbc\nd");
+  assert.equal(run("a\nb|c\nd", "yj"), "a\nb|c\nd");
+});
+
+test("y does not edit", () => {
+  const f = press(field("|one two"), "yw");
+  assert.equal(f.results.every((result) => result.edit === undefined), true);
+});
+
+test("a named register keeps its text, an uppercase name appends", () => {
+  assert.equal(run("|ab cd", '"ayw"Ayw"ap'), "aab ab| b cd");
+  assert.equal(run("|ab cd", '"aywwP'), "ab ab| cd");
+  assert.equal(run("|ab cd", '"ayww"bywgg"bP'), "c|dab cd");
+});
+
+test("the delete registers shift, the small delete register holds a short delete", () => {
+  assert.equal(run("|a\nb\nc", 'dd' + 'dd"2p'), "c\n|a");
+  assert.equal(run("|a\nb\nc", 'dddd"1p'), "c\n|b");
+  assert.equal(run("|ab", 'x"-p'), "b|a");
+});
+
+test("the yank register 0 survives a delete", () => {
+  assert.equal(run("|ab cd", 'yiwwdiw"0P'), "aba|b ");
+  assert.equal(run("|ab cd", "yiwwdiwP"), "abc|d ");
+});
+
+test("the black hole register neither writes nor reads", () => {
+  assert.equal(run("|abc", 'x"_xp'), "c|a");
+  assert.equal(run("|abc", 'x"_p'), "|bc");
+});
+
+test("an unknown register name cancels, and the next key starts a new command", () => {
+  assert.equal(run("|abc", '"?'), "|abc");
+  assert.equal(run("|abc", '"?x'), "|bc");
+});
+
+test("writes are reported", () => {
+  const f = press(field("|ab"), '"qyl');
+  const last = f.results[f.results.length - 1]!;
+  assert.deepEqual(last.wrote.map((write) => write.name), ["q", '"']);
+  assert.deepEqual(last.wrote[0]!.register, { text: "a", linewise: false });
+});
+
+test("a secret field neither reads nor writes a register", () => {
+  const f = press(field("|abc", true), "x");
+  assert.equal(f.text, "bc");
+  assert.deepEqual(f.results[0]!.wrote, []);
+  assert.deepEqual(f.state.registers, {});
+  const filled = press(field("|abc"), "x");
+  const secret = { ...field("|bc", true), state: filled.state };
+  press(secret, "p");
+  assert.equal(secret.text, "bc");
+});
+
+test("a yanked empty row puts back as an empty row", () => {
+  assert.equal(run("|", "yyp"), "\n|");
+  assert.equal(run("a\n|\nb", "yyp"), "a\n\n|\nb");
+  assert.equal(run("a\n|\nb", "yyP"), "a\n|\n\nb");
+  assert.equal(run("a\n|\nb", "dd" + "p"), "a\nb\n|");
+  assert.equal(run("a\n|\nb", "yy2p"), "a\n\n|\n\nb");
+});
+
+test("a put with an empty register is refused", () => {
+  const f = press(field("|abc"), "p");
+  assert.equal(f.results[0]!.refused, true);
+  assert.equal(shown(f), "|abc");
+});
