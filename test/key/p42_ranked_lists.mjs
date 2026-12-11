@@ -56,7 +56,7 @@ const read_probe = (frame_window) => JSON.parse(frame_window.document.documentEl
 
 const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 
-export async function run_cases({ rdp, extension_id, run_case, setup, on_teardown, expect, press_keys, poll_until, settle_focus, wait_cmdline, close_cmdline, open_cmdline, url_of, events, wait_event, read_cmdline_state }) {
+export async function run_cases({ rdp, extension_id, run_case, setup, on_teardown, expect, press_keys, poll_until, settle_focus, wait_cmdline, close_cmdline, open_cmdline, url_of, events, wait_event, read_cmdline_state, type_in_line }) {
   const background = (code) => evaluate_in_background(rdp, extension_id, code);
   const target = url_of("page", "p42_target");
   const shows_target_only = (line) => line.rows === 1 && line.row_texts[0].includes(TARGET_TITLE) && line.note !== "loading";
@@ -123,7 +123,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, on_teardow
   });
 
   // Tab on history rows starts list mode, and x deletes. The case adds its own pages and waits for the Worker to list them, so it needs no earlier case. Each key waits for its effect in the history and the list before the next one.
-  await run_case("history list: x deletes the marked page, then the highlighted one, and the rows leave the open list", async () => {
+  await run_case("history list: x deletes the marked page, then the highlighted one, and each deleted row leaves the list", async () => {
     const pages = ["one", "two", "three"].map((name, index) => ({ url: url_of("page", `p42h_${name}`), title: `Quokka history ${name}`, at: SEED_START + (SEEDED + 10 + index) * 1000 }));
     const urls = JSON.stringify(pages.map((page) => page.url));
     on_teardown(() => background(`Promise.all(${urls}.map((url) => browser.history.deleteUrl({ url })))`));
@@ -133,8 +133,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, on_teardow
     const started = Date.now();
     for (;;) {
       await open_cmdline();
-      await press_keys("history quokka");
-      const found = await wait_cmdline((line) => line.rows === 3 && line.note !== "loading", "the three pages in the history list", 2000).then(() => true, () => false);
+      const found = await type_in_line("history quokka", { until: (line) => line.rows === 3 && line.note !== "loading", what: "the three pages in the history list" }).then(() => true, () => false);
       if (found) break;
       await close_cmdline();
       expect(Date.now() - started < SEED_INTAKE_LIMIT_MS, "the rank Worker never listed the three pages");

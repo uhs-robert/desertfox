@@ -36,7 +36,7 @@ export type PickedHistory = { row: HistoryItem } | { refusal: string };
 export type FromWorker =
   | { type: "ask"; id: number; question: Question }
   | { type: "ranked"; line: number; reply: RankedReply }
-  // A line's snapshot came from the fallback rows and the fill has ended: its page should ask again.
+  // A line's snapshot is out of date and its page should ask again: it came from the fallback rows and the fill has ended, or it held history rows and a removal or clear has applied.
   | { type: "stale"; line: number }
   // The answer to `usage_for` (`[string, number][]`) or `pick_history` (`PickedHistory`). Undefined while the fill has not ended, and when a pick threw something other than a refusal. A `usage_for` that throws ends the Worker instead, and the service answers its caller undefined.
   | { type: "reply"; id: number; value: [string, number][] | PickedHistory | undefined };
@@ -106,7 +106,8 @@ export function create_rank_index(post: (message: FromWorker) => void, max = HIS
   });
 
   // A removal (a verb of the line, the Library, another window) or a clear: the snapshots that hold history rows drop, so each line that holds one asks again.
-  // The removal may queue behind earlier events, so the push waits until it has applied. A rank before then still builds from the old rows, and the push that follows drops that snapshot too.
+  // After the fill the removal may queue behind earlier events, so the push waits until they and it have applied. A rank before then still builds from the old rows, and the push that follows drops that snapshot too.
+  // During the fill `idle` resolves at once and the removal waits for the fill, but the snapshots then come from the fallback rows, which the browser reads after the removal.
   // A visit drops nothing, so a list never reshuffles under the cursor from browsing.
   const drop_history_snapshots = async () => {
     await history.idle();

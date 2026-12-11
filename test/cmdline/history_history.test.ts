@@ -142,9 +142,7 @@ test("in the open list only the history rows take a kind, and x on one skips the
   const session = await make("open ", [visit("alpha", 1), visit("beta", 2), visit("gamma", 3)], [{ title: "Beta mark", url: "https://beta.test/" }, { title: "Zeta mark", url: "https://zeta.test/" }]);
   const tagged = () => session.get_rows().map((row) => [row.tag, row.kind ?? "-"]);
   assert.deepEqual(tagged(), [["bm", "-"], ["bm", "-"], ["hist", "history"], ["hist", "history"]]);
-  assert.ok(tagged().some(([tag, kind]) => tag === "hist" && kind === "history"));
   // Tab on a bookmark row previews it, and the next Tab that reaches a history row starts list mode.
-  assert.equal(tagged()[0]![0], "bm");
   enter_list(session);
   assert.equal(session.get_mode(), "cmdline");
   enter_list(session);
