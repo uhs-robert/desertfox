@@ -326,7 +326,7 @@ function heading_rows(headings: readonly HeadingItem[], usage: string): Row[] {
 const chapter_rows = (chapters: readonly SessionItem[], usage: string): Row[] =>
   name_rows(chapters, usage).map((row, index) => (row.muted ? row : { ...row, insert: `${index + 1} ${row.insert}` }));
 
-const bookmark_row = (bookmark: BookmarkItem & { id: string }, usage: string): Row => ({ kind: "bookmark", row_ref: bookmark.id, name: bookmark.title, insert: `${quote_word(bookmark.url)} `, description: bookmark.url, args: "", also_named: [], keywords: [], usage, ...(bookmark.boost ? { boost: bookmark.boost } : {}) });
+const bookmark_row = (bookmark: BookmarkItem & { id?: string | undefined }, usage: string): Row => ({ ...(bookmark.id ? { kind: "bookmark" as const, row_ref: bookmark.id } : {}), name: bookmark.title, insert: `${quote_word(bookmark.url)} `, description: bookmark.url, args: "", also_named: [], keywords: [], usage, ...(bookmark.boost ? { boost: bookmark.boost } : {}) });
 
 // The dim cell of a bookmark row: the last part of its newest folder, and how many more folders hold the address. Under a filter the newest folder inside it is the one named.
 function folder_tag(answer: BookmarkRows, folders: readonly number[], root_path: string | undefined): string {

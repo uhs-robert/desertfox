@@ -371,6 +371,12 @@ test("an id of no bookmark or of a folder is refused, and nothing changes", asyn
   assert.deepEqual(fixture.log, []);
 });
 
+test("an id with a folder text keeps the copies in other folders", async () => {
+  const fixture = remove_fixture([{ id: "x", type: "bookmark", parentId: "f3" }, { id: "y", type: "bookmark", parentId: "f1" }], "https://a.test/", { guid00000001: { url: "https://wiki.archlinux.org/", type: "bookmark" } });
+  await fixture.handlers.remove(ctx, run_checked("bookmark.remove", { id: "guid00000001", folder: "Bookmarks Toolbar" }));
+  assert.deepEqual(fixture.log, ["remove y", "success Removed 1 bookmark"]);
+});
+
 test("an id with a folder text removes only the copies in that folder", async () => {
   const fixture = remove_fixture([{ id: "x", type: "bookmark", parentId: "f3" }, { id: "y", type: "bookmark", parentId: "f1" }], "https://a.test/", { guid00000001: { url: "https://wiki.archlinux.org/", type: "bookmark" } });
   await fixture.handlers.remove(ctx, run_checked("bookmark.remove", { id: "guid00000001", folder: "Other Bookmarks / Work" }));

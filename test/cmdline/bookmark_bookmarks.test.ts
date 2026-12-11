@@ -81,6 +81,28 @@ test("x removes every marked bookmark with one call each, and each call passes t
   for (const call of calls) assert.equal(check_args(registry.get("bookmark.remove")!, call.args ?? {}).ok, true);
 });
 
+test("x on a line with --folder= sends the folder with each guid, and a line without one sends none", async () => {
+  for (const [line, folder] of [['bookmark.remove --folder="Other Bookmarks / Work" ', "Other Bookmarks / Work"], ['bookmark --folder="Other Bookmarks / Work" ', "Other Bookmarks / Work"], ["bookmark.remove ", undefined]] as const) {
+    const session = await make(line, { bookmarks: answer() });
+    session.run("cmdline.next_completion", { into_list: true });
+    session.run("list.select", { action: "all" });
+    const effect = session.run("bookmark.remove", undefined, { param: "id" });
+    const calls = effect.kind === "run_verb" ? effect.invocations : [];
+    assert.ok(calls.length > 0, line);
+    for (const call of calls) {
+      assert.equal(call.args?.folder, folder, line);
+      assert.equal(check_args(registry.get("bookmark.remove")!, call.args ?? {}).ok, true);
+    }
+  }
+});
+
+test("a row with no guid takes no mark and x does nothing on it", async () => {
+  const session = await make("bookmark ", { bookmarks: answer([{ title: "No id", url: "https://noid.test/", folders: [0] }] as never) });
+  session.run("cmdline.next_completion", { into_list: true });
+  const effect = session.run("bookmark.remove", undefined, { param: "id" });
+  assert.equal(effect.kind, "render");
+});
+
 test("M opens the folder picker and moves every marked bookmark, one call each", async () => {
   const session = await make("bookmark ", { bookmarks: answer() });
   session.run("cmdline.next_completion", { into_list: true });
