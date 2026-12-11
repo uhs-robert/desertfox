@@ -319,7 +319,7 @@
 
   // src/shared/keys/matcher.ts
   var MAX_COUNT_DIGITS = 6;
-  var COUNT_MODES = ["normal", "caret", "visual", "visual_line", "media", "item", "item_visual"];
+  var COUNT_MODES = ["normal", "caret", "visual", "visual_line", "media", "item", "item_visual", "vim"];
   function create_matcher(keymap, frees) {
     let walk_mode = "";
     let node;

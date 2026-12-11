@@ -35,13 +35,62 @@ const MOTIONS: Record<string, { id: string; args: Record<string, unknown>; label
   ",": { id: "caret.move", args: { unit: "find_repeat", direction: "back" }, label: "Repeat the character find backward" },
 };
 
+// The first keys of vim mode. `0` and `$` are line ends, `^` the first non-blank, `gg` and `G` the ends of the text. A count and `"x` go before any of them.
+const VIM_MOVES: ModeBindings = {
+  h: { id: "vim.move", args: { unit: "char", direction: "back" } },
+  l: { id: "vim.move", args: { unit: "char" } },
+  j: { id: "vim.move", args: { unit: "line" } },
+  k: { id: "vim.move", args: { unit: "line", direction: "back" } },
+  "<ArrowLeft>": { id: "vim.move", args: { unit: "char", direction: "back" } },
+  "<ArrowRight>": { id: "vim.move", args: { unit: "char" } },
+  "<ArrowDown>": { id: "vim.move", args: { unit: "line" } },
+  "<ArrowUp>": { id: "vim.move", args: { unit: "line", direction: "back" } },
+  w: { id: "vim.move", args: { unit: "word" } },
+  b: { id: "vim.move", args: { unit: "word", direction: "back" } },
+  e: { id: "vim.move", args: { unit: "word_end" } },
+  W: { id: "vim.move", args: { unit: "word", big: true }, label: "Move by WORD", intent: "Move the cursor to the next WORD, a run of characters between spaces." },
+  B: { id: "vim.move", args: { unit: "word", direction: "back", big: true }, label: "Move by WORD backward", intent: "Move the cursor to the start of the previous WORD, a run of characters between spaces." },
+  E: { id: "vim.move", args: { unit: "word_end", big: true }, label: "Move to WORD end", intent: "Move the cursor to the end of the current WORD, a run of characters between spaces." },
+  ge: { id: "vim.move", args: { unit: "word_end", direction: "back" }, label: "Move to previous word end", intent: "Move the cursor to the end of the previous word." },
+  gE: { id: "vim.move", args: { unit: "word_end", direction: "back", big: true }, label: "Move to previous WORD end", intent: "Move the cursor to the end of the previous WORD, a run of characters between spaces." },
+  "0": { id: "vim.move", args: { unit: "line_start" } },
+  "^": { id: "vim.move", args: { unit: "line_first" } },
+  $: { id: "vim.move", args: { unit: "line_end" } },
+  gg: { id: "vim.move", args: { unit: "start" } },
+  G: { id: "vim.move", args: { unit: "end" } },
+  f: { id: "vim.find", args: {}, label: "Move to a character" },
+  t: { id: "vim.find", args: { till: true }, label: "Move before a character" },
+  F: { id: "vim.find", args: { direction: "back" }, label: "Move back to a character" },
+  T: { id: "vim.find", args: { direction: "back", till: true }, label: "Move back after a character" },
+  ";": { id: "vim.move", args: { unit: "find_repeat" }, label: "Repeat the character find" },
+  ",": { id: "vim.move", args: { unit: "find_repeat", direction: "back" }, label: "Repeat the character find backward" },
+};
+
 const VIM_KEYS: ModeBindings = {
+  ...VIM_MOVES,
   i: { id: "vim.enter_insert" },
   a: { id: "vim.enter_insert", args: { where: "after" } },
   I: { id: "vim.enter_insert", args: { where: "line_start" } },
   A: { id: "vim.enter_insert", args: { where: "line_end" } },
   o: { id: "vim.enter_insert", args: { where: "below" } },
   O: { id: "vim.enter_insert", args: { where: "above" } },
+  d: { id: "vim.operator", args: { operator: "delete" }, label: "Delete" },
+  c: { id: "vim.operator", args: { operator: "change" }, label: "Change" },
+  y: { id: "vim.operator", args: { operator: "yank" }, label: "Yank" },
+  x: { id: "vim.edit", args: { edit: "delete_char" } },
+  X: { id: "vim.edit", args: { edit: "delete_char_back" } },
+  D: { id: "vim.edit", args: { edit: "delete_to_end" } },
+  C: { id: "vim.edit", args: { edit: "change_to_end" } },
+  s: { id: "vim.edit", args: { edit: "change_char" } },
+  S: { id: "vim.edit", args: { edit: "change_line" } },
+  Y: { id: "vim.edit", args: { edit: "yank_line" } },
+  J: { id: "vim.edit", args: { edit: "join" } },
+  "~": { id: "vim.edit", args: { edit: "toggle_case" } },
+  r: { id: "vim.replace" },
+  p: { id: "vim.put" },
+  P: { id: "vim.put", args: { where: "before" } },
+  u: { id: "vim.undo" },
+  "<C-r>": { id: "vim.redo" },
 };
 
 // The keys both visual modes share.
@@ -556,7 +605,7 @@ const BASE_SECTIONS: KeymapConfig = {
     "<A-Escape>": { id: "page.send_key", args: { key: "Escape", key_code: 27 }, label: "Send Escape to the page" },
     "<A-n>": { id: "vim.enter", label: "Vim mode" },
   },
-  // Normal mode inside a text box. Every other key does nothing: key_flow.ts cancels it, so none types.
+  // Normal mode inside a text box: the first key of each command. The keys after an operator, a text object and the digits after it go to the vim bundle's sink. Every other key does nothing: key_flow.ts cancels it, so none types.
   vim: {
     ...VIM_KEYS,
     "<Escape>": { id: "mode.escape" },

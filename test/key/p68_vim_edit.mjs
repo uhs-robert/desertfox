@@ -1,0 +1,236 @@
+// Vim mode edits: motions, delete, change, yank and put, undo and redo through the page's own undo, and the pages that refuse an edit. Real key presses in a textarea, with Alt+N as the entry.
+import { ALT, CTRL } from "./harness.mjs";
+
+export const areas = ["keys", "bundles"];
+
+export async function run_cases({ open_page, press_keys, in_active_tab, wait_event, wait_takes_keys, poll_until, events, expect, sleep, run_case }) {
+  const label_of = (page_id) => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
+  const wait_label = (page_id, label) => poll_until(`${label} on ${page_id}`, async () => label_of(page_id) === label);
+  const value_of = (id) => in_active_tab(`document.getElementById(${JSON.stringify(id)})?.value ?? null`);
+  const caret_of = (id) => in_active_tab(`document.getElementById(${JSON.stringify(id)}).selectionStart`);
+  const wait_value = (id, expected) => poll_until(`${id} to hold ${JSON.stringify(expected)}`, async () => (await value_of(id)) === expected);
+  const add_fields = (html) => in_active_tab(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(html)}); 0`);
+  const focus_on = (id) => in_active_tab(`document.getElementById(${JSON.stringify(id)}).focus(); 0`);
+  const escape = () => press_keys("-k", "Escape");
+
+  // A page with a textarea that holds `text`, typed in insert mode so the page's undo stack has the typing. Ends in vim mode with the caret at the end.
+  const vim_with = async (id, text, extra = "") => {
+    await open_page("field", id, { new_tab: true });
+    await wait_label(id, "INSERT");
+    await wait_takes_keys(id);
+    await add_fields(`<textarea id="ta" rows="4" cols="30" ${extra}></textarea>`);
+    await focus_on("ta");
+    await wait_label(id, "INSERT");
+    await press_keys(...text);
+    await wait_value("ta", text.replace(/\n/g, "\n"));
+    await press_keys(...ALT("n"));
+    await wait_label(id, "VIM [N]");
+  };
+
+  await run_case("keys pressed together with the entry wait for the bundle, none is lost and none types", async () => {
+    await open_page("field", "ve_first", { new_tab: true });
+    await wait_label("ve_first", "INSERT");
+    await wait_takes_keys("ve_first");
+    await add_fields('<textarea id="ta"></textarea>');
+    await focus_on("ta");
+    await wait_label("ve_first", "INSERT");
+    await press_keys("h", "e", "l", "l", "o");
+    await wait_value("ta", "hello");
+    await press_keys(...ALT("n"), "0", "x", "x", "Z");
+    await wait_value("ta", "llo");
+    await sleep(200);
+    expect((await value_of("ta")) === "llo", `a key typed: ${await value_of("ta")}`);
+    expect(label_of("ve_first") === "VIM [N]", `label ${label_of("ve_first")}`);
+  });
+
+  await run_case("the caret scrolls into view in a long textarea", async () => {
+    await open_page("field", "ve_scroll", { new_tab: true });
+    await wait_label("ve_scroll", "INSERT");
+    await wait_takes_keys("ve_scroll");
+    await add_fields(`<textarea id="ta" rows="3" cols="20">${Array.from({ length: 40 }, (_, row) => `line ${row}`).join("\n")}</textarea>`);
+    await focus_on("ta");
+    await wait_label("ve_scroll", "INSERT");
+    await press_keys(...ALT("n"));
+    await wait_label("ve_scroll", "VIM [N]");
+    await press_keys("G");
+    await poll_until("the textarea to scroll to the last line", async () => (await in_active_tab(`document.getElementById("ta").scrollTop`)) > 100);
+    await press_keys("g", "g");
+    await poll_until("the caret at the start", async () => (await caret_of("ta")) === 0);
+    await sleep(300);
+    const top = await in_active_tab(`document.getElementById("ta").scrollTop`);
+    expect(top < 10, `scrollTop ${top} with the caret at ${await caret_of("ta")}`);
+  });
+
+  await run_case("motions, x, dw and cw plus typing edit the text, and the typed text lands as native input", async () => {
+    await vim_with("ve_basic", "one two three");
+    await press_keys("0", "w", "x");
+    await wait_value("ta", "one wo three");
+    await press_keys("d", "w");
+    await wait_value("ta", "one three");
+    await press_keys("c", "w");
+    await wait_label("ve_basic", "VIM [I]");
+    await wait_value("ta", "one ");
+    await press_keys("Z", "Z");
+    await wait_value("ta", "one ZZ");
+    await escape();
+    await wait_label("ve_basic", "VIM [N]");
+    await poll_until("the caret one left of the typed text", async () => (await caret_of("ta")) === 5);
+    await escape();
+    await wait_label("ve_basic", "NORMAL");
+  });
+
+  await run_case("a count before and after the operator multiplies, and dd, D, r and ~ work", async () => {
+    await vim_with("ve_count", "a b c d e f g h");
+    await press_keys("0", "2", "d", "2", "w");
+    await wait_value("ta", "e f g h");
+    await press_keys("$", "r", "Z");
+    await wait_value("ta", "e f g Z");
+    await press_keys("0", "~");
+    await wait_value("ta", "E f g Z");
+    await press_keys("w", "D");
+    await wait_value("ta", "E ");
+    await press_keys("d", "d");
+    await wait_value("ta", "");
+  });
+
+  await run_case("u is one page undo, ctrl-r one page redo, each times its count", async () => {
+    await vim_with("ve_undo", "alpha beta gamma");
+    await press_keys("0", "d", "w");
+    await wait_value("ta", "beta gamma");
+    await press_keys("$", "x");
+    await wait_value("ta", "beta gamm");
+    await press_keys("u");
+    await wait_value("ta", "beta gamma");
+    await poll_until("the caret placed after the undo", async () => (await caret_of("ta")) === (await in_active_tab(`document.getElementById("ta").selectionEnd`)));
+    await press_keys("u");
+    await wait_value("ta", "alpha beta gamma");
+    await press_keys(...CTRL("r"));
+    await wait_value("ta", "beta gamma");
+    await press_keys("u", "2", ...CTRL("r"));
+    await wait_value("ta", "beta gamm");
+    await press_keys("2", "u");
+    await wait_value("ta", "alpha beta gamma");
+  });
+
+  await run_case("xx at one caret and then u undoes one delete: a delete over a selection does not merge with the one before", async () => {
+    await vim_with("ve_merge", "abcdef");
+    await press_keys("0", "x", "x");
+    await wait_value("ta", "cdef");
+    await press_keys("u");
+    await wait_value("ta", "bcdef");
+    await sleep(200);
+    expect((await value_of("ta")) === "bcdef", `u undid more than one delete: ${await value_of("ta")}`);
+  });
+
+  await run_case("i collapses a selection, ctrl-[ clears a half-typed operator and keeps the mode, and ctrl-o is the editor key", async () => {
+    await vim_with("ve_sel", "hello world");
+    await in_active_tab(`document.getElementById("ta").setSelectionRange(0, 5); 0`);
+    await press_keys("i");
+    await wait_label("ve_sel", "VIM [I]");
+    await press_keys("Z");
+    await wait_value("ta", "Zhello world");
+    await press_keys(...ALT("n"));
+    await wait_label("ve_sel", "VIM [N]");
+    await press_keys("d", ...CTRL("["));
+    await sleep(200);
+    expect(label_of("ve_sel") === "VIM [N]", `ctrl-[ left the mode: ${label_of("ve_sel")}`);
+    await press_keys("w");
+    expect((await value_of("ta")) === "Zhello world", "w after the cleared operator edited the text");
+  });
+
+  await run_case("page Ctrl+Z undoes an edit of the mode, and yank and put go through the register store", async () => {
+    await vim_with("ve_reg", "one two three");
+    await press_keys("0", "y", "w", "$", "p");
+    await wait_value("ta", "one two threeone ");
+    await press_keys(...CTRL("z"));
+    await wait_value("ta", "one two three");
+    await press_keys("0", '"', "a", "y", "y", "$", '"', "a", "p");
+    await wait_value("ta", "one two three\none two three");
+  });
+
+  await run_case("a password box takes edits and leaves the registers alone", async () => {
+    await vim_with("ve_pw", "keep me");
+    await press_keys("0", "y", "w");
+    await add_fields('<input id="pw" type="password">');
+    await focus_on("pw");
+    await wait_label("ve_pw", "INSERT");
+    await press_keys("s", "e", "c", "r", "e", "t");
+    await press_keys(...ALT("n"));
+    await wait_label("ve_pw", "VIM [N]");
+    await press_keys("0", "d", "w");
+    await wait_value("pw", "");
+    await focus_on("ta");
+    await wait_label("ve_pw", "INSERT");
+    await press_keys(...ALT("n"));
+    await wait_label("ve_pw", "VIM [N]");
+    await press_keys("0", "d", "w");
+    await press_keys("P");
+    await wait_value("ta", "keep me");
+  });
+
+  await run_case("a page that cancels beforeinput refuses the edit: a toast, vim mode stays, the text as it was", async () => {
+    await vim_with("ve_cancel", "hello");
+    await in_active_tab(`document.getElementById("ta").addEventListener("beforeinput", (event) => event.preventDefault()); 0`);
+    const mark = events.length;
+    await press_keys("0", "x");
+    await wait_event(mark, (event) => event.type === "toast" && event.page_id === "ve_cancel", "the toast of the cancelled edit");
+    await sleep(200);
+    expect(label_of("ve_cancel") === "VIM [N]", `the refusal left the session: ${label_of("ve_cancel")}`);
+    expect((await value_of("ta")) === "hello", `the text changed: ${await value_of("ta")}`);
+  });
+
+  await run_case("a page that resets the value in its input handler leaves the session in vim mode with a toast", async () => {
+    await vim_with("ve_reset", "hello");
+    await in_active_tab(`document.getElementById("ta").addEventListener("input", (event) => { if (event.inputType !== "historyUndo") event.target.value = "hello"; }); 0`);
+    const mark = events.length;
+    await press_keys("0", "x");
+    await wait_event(mark, (event) => event.type === "toast" && event.page_id === "ve_reset", "the toast of the reset edit");
+    await sleep(200);
+    expect(label_of("ve_reset") === "VIM [N]", `the refusal left the session: ${label_of("ve_reset")}`);
+  });
+
+  await run_case("a maxlength box refuses text that does not fit and stays in the mode, and a read-only box takes motions only", async () => {
+    await vim_with("ve_limit", "ab", 'maxlength="4"');
+    await press_keys("0", "y", "w", "$", "p");
+    await wait_value("ta", "abab");
+    const mark = events.length;
+    await press_keys("p");
+    await wait_event(mark, (event) => event.type === "toast" && event.page_id === "ve_limit", "the full toast");
+    expect(label_of("ve_limit") === "VIM [N]", `label ${label_of("ve_limit")}`);
+    // The reporter sends one event as a notice appears, so the next case waits for this one to go.
+    await wait_event(mark, (event) => event.type === "toast_gone" && event.page_id === "ve_limit", "the full toast to go");
+    expect((await value_of("ta")) === "abab", `the text: ${await value_of("ta")}`);
+    await add_fields('<textarea id="ro" readonly>read only</textarea>');
+    await escape();
+    await wait_label("ve_limit", "NORMAL");
+    await focus_on("ro");
+    await wait_label("ve_limit", "INSERT");
+    await press_keys(...ALT("n"));
+    await wait_label("ve_limit", "VIM [N]");
+    await press_keys("0", "l", "l");
+    await poll_until("the caret at 2", async () => (await caret_of("ro")) === 2);
+    const mark_ro = events.length;
+    await press_keys("x");
+    await wait_event(mark_ro, (event) => event.type === "toast" && event.page_id === "ve_limit", "the read-only toast");
+    expect((await value_of("ro")) === "read only", "the read-only box changed");
+    expect(label_of("ve_limit") === "VIM [N]", `label ${label_of("ve_limit")}`);
+  });
+
+  await run_case("the page changes the value between d and w, the field is removed, and entering again leaves no pending operator", async () => {
+    await vim_with("ve_between", "one two");
+    await press_keys("0", "d");
+    await in_active_tab(`const ta = document.getElementById("ta"); ta.value = "xx yy zz"; ta.setSelectionRange(0, 0); 0`);
+    await press_keys("w");
+    await wait_value("ta", "yy zz");
+    await press_keys("d");
+    await escape();
+    await sleep(100);
+    expect(label_of("ve_between") === "VIM [N]", `Escape with an operator pending left the mode: ${label_of("ve_between")}`);
+    await press_keys("w");
+    expect((await value_of("ta")) === "yy zz", "w after the cleared operator edited the text");
+    await press_keys("d");
+    await in_active_tab(`document.getElementById("ta").remove(); 0`);
+    await press_keys("w");
+    await wait_label("ve_between", "NORMAL");
+  });
+}

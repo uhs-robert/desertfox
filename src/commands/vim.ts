@@ -1,4 +1,11 @@
 import { define } from "../shared/registry/builtin.ts";
+import { REGISTER_PARAM } from "./register_param.ts";
+
+// The names the vim session takes: a letter, the unnamed register and the black hole. `+` and the search registers are refused there.
+const USE_REGISTER = { ...REGISTER_PARAM, pattern: '^\\s*[A-Za-z"_]\\s*$', description: "Use this register instead of the unnamed one." } as const;
+
+// A typed count goes to the engine as digits, so `3G` is line 3 and `G` is the last line. A count of 0 stands for none.
+const COUNT_PARAM = { name: "count", type: "int", default: 0, min: 0, description: "Repeat this many times. 0 means no count." } as const;
 
 // The code of every command below sits in the `vim` bundle, and the keys of its mode are in the `vim` section of the default keymap.
 const IN_VIM = { bridge: false, runs_in: "content", repeatable: false, modes: ["vim"], bundle: "vim" } as const;
@@ -31,5 +38,132 @@ define("vim.enter_insert", {
       },
     },
   ],
+  ...IN_VIM,
+});
+
+define("vim.move", {
+  label: "Move the cursor",
+  intent: "Move the cursor in the text box, as in vim. Lines are the lines of the text, not the wrapped rows.",
+  params: [
+    {
+      name: "unit",
+      type: "enum",
+      values: ["char", "word", "word_end", "line", "line_start", "line_first", "line_end", "start", "end", "find_repeat"],
+      value_labels: { char: "by character", word: "by word", word_end: "to word end", line: "by line", line_start: "to line start", line_first: "to first non-blank", line_end: "to line end", start: "to text start", end: "to text end", find_repeat: "repeat the character find" },
+      description: {
+        char: "Move by character.",
+        word: "Move by word.",
+        word_end: "Move to the end of the word.",
+        line: "Move by line.",
+        line_start: "Move to the start of the line.",
+        line_first: "Move to the first character that is not blank.",
+        line_end: "Move to the end of the line.",
+        start: "Move to the start of the text, or to the line of the count.",
+        end: "Move to the end of the text, or to the line of the count.",
+        find_repeat: "Repeat the last character find.",
+      },
+    },
+    { name: "direction", type: "enum", values: ["forward", "back"], default: "forward", value_labels: { back: "backward" }, description: { back: "Move backward." } },
+    { name: "big", type: "bool", default: false, description: "Read a word as any run of non-blank characters." },
+    COUNT_PARAM,
+  ],
+  count: { param: "count" },
+  ...IN_VIM,
+});
+
+// The target is a `key` param, so the key layer reads the character.
+define("vim.find", {
+  label: "Move to a character",
+  intent: "Move to a typed character in the line, as `f` does in vim.",
+  params: [
+    { name: "char", type: "key", description: "Move to this character." },
+    { name: "direction", type: "enum", values: ["forward", "back"], default: "forward", value_labels: { back: "backward" }, description: { back: "Search backward." } },
+    { name: "till", type: "bool", default: false, description: "Stop before the match, or after it going backward." },
+    COUNT_PARAM,
+  ],
+  count: { param: "count" },
+  ...IN_VIM,
+});
+
+define("vim.operator", {
+  label: "Operator",
+  intent: "Start delete, change or yank. A motion or a text object follows and sets the text it acts on. The same key twice acts on whole lines.",
+  params: [
+    { name: "operator", type: "enum", values: ["delete", "change", "yank"], description: { delete: "Delete the text.", change: "Delete the text and start typing.", yank: "Copy the text." } },
+    USE_REGISTER,
+    COUNT_PARAM,
+  ],
+  count: { param: "count" },
+  ...IN_VIM,
+});
+
+define("vim.edit", {
+  label: "Edit the text",
+  intent: "Change the text at the cursor with one key, as in vim.",
+  params: [
+    {
+      name: "edit",
+      type: "enum",
+      values: ["delete_char", "delete_char_back", "delete_to_end", "change_to_end", "change_char", "change_line", "yank_line", "join", "toggle_case"],
+      value_labels: {
+        delete_char: "delete a character",
+        delete_char_back: "delete the character before",
+        delete_to_end: "delete to the line end",
+        change_to_end: "change to the line end",
+        change_char: "change a character",
+        change_line: "change the line",
+        yank_line: "yank the line",
+        join: "join lines",
+        toggle_case: "toggle the case",
+      },
+      description: {
+        delete_char: "Delete the character under the cursor.",
+        delete_char_back: "Delete the character before the cursor.",
+        delete_to_end: "Delete to the end of the line.",
+        change_to_end: "Delete to the end of the line and start typing.",
+        change_char: "Delete the character under the cursor and start typing.",
+        change_line: "Delete the line and start typing.",
+        yank_line: "Copy the line.",
+        join: "Join the line with the next one.",
+        toggle_case: "Switch the case of the characters and move on.",
+      },
+    },
+    USE_REGISTER,
+    COUNT_PARAM,
+  ],
+  count: { param: "count" },
+  ...IN_VIM,
+});
+
+// The new character is a `key` param, so the key layer reads it.
+define("vim.replace", {
+  label: "Replace characters",
+  intent: "Replace the character under the cursor with a typed one.",
+  params: [{ name: "char", type: "key", description: "Replace with this character." }, COUNT_PARAM],
+  count: { param: "count" },
+  ...IN_VIM,
+});
+
+define("vim.put", {
+  label: "Put the register",
+  intent: "Put a register into the box. Whole lines go on new lines.",
+  params: [{ name: "where", type: "enum", values: ["after", "before"], default: "after", value_labels: { before: "before the cursor" }, description: { before: "Put before the cursor." } }, USE_REGISTER, COUNT_PARAM],
+  count: { param: "count" },
+  ...IN_VIM,
+});
+
+define("vim.undo", {
+  label: "Undo",
+  intent: "Undo with the page's own undo, which Ctrl+Z also uses.",
+  params: [COUNT_PARAM],
+  count: { param: "count" },
+  ...IN_VIM,
+});
+
+define("vim.redo", {
+  label: "Redo",
+  intent: "Redo with the page's own redo.",
+  params: [COUNT_PARAM],
+  count: { param: "count" },
   ...IN_VIM,
 });
