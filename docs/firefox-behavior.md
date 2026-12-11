@@ -73,6 +73,24 @@ A second test checked whether Firefox reads `~/.mozilla/managed-storage/<extensi
 - Measured in Firefox 161 on Linux: an add-on shortcut on Alt+H never fires. Firefox's Help menu opened on a web page, in the address bar and on `about:license`. A capture listener on the chrome window that prevents the default of the keydown keeps the menu shut in those places and in the print dialog, and the menu bar stays inactive.
 - `<A-j>` and `<A-k>` also switch tabs from an `about:license` page (the key test) and from `about:support`, where no content script runs.
 
+## Edits and undo in text fields
+
+Measured in Firefox 162.0 on Linux, headless, with a fresh profile, as a page script and as a content script of the add-on. Edits are `document.execCommand` calls on a field that has the focus. Real key presses (Ctrl+Z and typing) came from Marionette, so they are trusted.
+
+- `insertText` over a `setSelectionRange` selection replaces exactly that range and returns true. The caret ends after the inserted text. It is the same in a `textarea` and in input types text, search, url, tel and password.
+- `delete` with a selection removes exactly that range. With a collapsed caret it removes one character back, and `forwardDelete` one forward. `insertText` with `""` over a selection deletes it and reports `inputType` `insertText` with data `""`.
+- From a content script the page sees `beforeinput` (cancelable) and then `input`, both trusted, with `inputType` `insertText`, `deleteContentBackward`, `deleteContentForward`, `historyUndo` or `historyRedo`. A page script that calls `execCommand` itself fires no `beforeinput` at all.
+- `undo` and `redo` work on text controls, return true, change the value and fire `historyUndo` and `historyRedo`. They walk the same stack as the user's Ctrl+Z, whichever side made the edit. With nothing to undo they return false and fire nothing.
+- After an undo or a redo of a delete, the restored text is selected, not a collapsed caret. An undo of an insert leaves a collapsed caret at the insert point. So an adapter places the caret itself.
+- One `execCommand` call is one undo step, of any length. Several `delete` or `forwardDelete` calls at one collapsed caret merge into one step, and after a caret move between them they are separate steps. Several `insertText` calls never merge, even at one caret and after a pause. Native typing merges (`abc` and then ` def` is one step). An `insertText` mixed with native typing never merges with it. A delete followed by an `insertText` is two steps. The one way to make a change of several edits a single step is one net `insertText` or one range `delete`.
+- A `delete` over a selection that `setSelectionRange` made does not merge with the `delete` before it, even at one caret: `x`, `x` and then an undo restores one character. Only the deletes of a collapsed caret merge.
+- `setRangeText` clears the undo stack, and so does `.value = x` with a different value. A later `insertText` starts a new stack. `.value` set to the same value does not clear it.
+- `selectionStart` is a number in `textarea` and in input types text, search, url, tel and password. It is null, with no throw, in email, number and date, where `setSelectionRange` throws `InvalidStateError`. In email and number `execCommand` edits at the end of the text only, and in date every call returns false.
+- A page that cancels `beforeinput` (a page-world listener, with the edit made from a content script) blocks the edit. `insertText` still returns true. `delete`, `forwardDelete` and `undo` return false. So the value after the call is the proof of an edit.
+- A page that rejects or rewrites the value in its `input` handler wins: the edit lands, then the page sets `.value`. `execCommand` returned true, and a later `undo` returns false because the page's write cleared the history. A handler that sets the same value keeps the undo.
+
+Not measured: Ctrl+Z from a physical keyboard through a real profile, other Firefox versions and focus effects of a Wayland session.
+
 ## Extension pages and `tabs.sendMessage` (0.1.1)
 
 Question: does `tabs.sendMessage` reach a page of the extension itself, so the help page can run `content.js` as a plain script tag? Manifest `content_scripts` never match `moz-extension://` pages.

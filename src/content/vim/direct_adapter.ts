@@ -1,4 +1,4 @@
-// The direct adapter: it reads a textarea or an input for the engine and lands the engine's edit with the page's own editing command.
+// The direct adapter: it reads a textarea or an input for the engine and lands the engine's edit with the page's own editing command. The measured behavior is in `docs/firefox-behavior.md`, "Edits and undo in text fields".
 
 import { clamp_caret } from "../../shared/vim_edit/index.ts";
 import type { Edit, VimView } from "../../shared/vim_edit/index.ts";
@@ -16,7 +16,7 @@ export type TextBox = {
 };
 
 // The page's editing command, `document.execCommand`. A fake stands in for it in tests.
-export type Exec = (command: "insertText" | "delete", text?: string) => boolean;
+export type Exec = (command: "insertText" | "delete" | "undo" | "redo", text?: string) => boolean;
 
 // `read_only` and `full` leave the box as it was and the mode where it is. `refused` means that the page cancelled the edit or changed its result, so the mode ends.
 export type Landing = { ok: true } | { ok: false; why: "read_only" | "full" | "refused"; message: string };
@@ -50,6 +50,14 @@ export function land_edit(box: TextBox, edit: Edit, exec: Exec = real_exec): Lan
   if (after === expected) return LANDED;
   // `insertText` answers true when the page cancels, so only the value says what happened.
   return { ok: false, why: "refused", message: after === before ? "The field did not take the edit" : "The field changed the edit" };
+}
+
+// The page's own undo or redo, up to `count` times, and how many ran. Firefox selects the text it restores, so the caret goes to the start of the change.
+export function walk_history(box: TextBox, kind: "undo" | "redo", count: number, exec: Exec = real_exec): number {
+  let steps = 0;
+  while (steps < count && as_own_edit(() => exec(kind))) steps++;
+  if (steps > 0) place_caret(box, box.selectionStart ?? 0);
+  return steps;
 }
 
 // A caret in normal mode stands on a character, so one past the end of a line or the text is clamped back.

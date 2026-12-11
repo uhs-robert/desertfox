@@ -1,0 +1,526 @@
+// The direct adapter and the session of vim mode, with a fake box that has the page's undo stack and the page behaviors measured in docs/firefox-behavior.md: a cancelled `beforeinput` (where `insertText` still answers true), a handler that resets the value, a `maxlength` and a read-only box.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { land_edit, walk_history } from "../../src/content/vim/direct_adapter.ts";
+import type { Exec, TextBox } from "../../src/content/vim/direct_adapter.ts";
+import { create_session } from "../../src/content/vim/session.ts";
+import type { SessionDeps } from "../../src/content/vim/session.ts";
+import type { Register, RegisterWrite } from "../../src/shared/vim_edit/index.ts";
+
+type Snapshot = { value: string; start: number; end: number };
+
+// What the page does to an edit, set per test.
+type Page = { cancel_input?: boolean; on_input?: (box: FakeBox) => void };
+
+class FakeBox implements TextBox {
+  localName = "textarea";
+  type = "textarea";
+  isConnected = true;
+  disabled = false;
+  maxLength = -1;
+  readOnly = false;
+  selectionStart: number | null = 0;
+  selectionEnd: number | null = 0;
+  page: Page = {};
+  undo_stack: Snapshot[] = [];
+  redo_stack: Snapshot[] = [];
+  // Every write of the value from outside an `execCommand` call. The adapter must make none: it would clear the undo stack of the page.
+  outside_writes = 0;
+  inside_exec = false;
+  private text = "";
+  get value(): string {
+    return this.text;
+  }
+  set value(next: string) {
+    if (!this.inside_exec) this.outside_writes++;
+    this.text = next;
+  }
+  setSelectionRange(start: number, end: number): void {
+    this.selectionStart = Math.min(start, this.text.length);
+    this.selectionEnd = Math.min(end, this.text.length);
+  }
+  snapshot(): Snapshot {
+    return { value: this.text, start: this.selectionStart!, end: this.selectionEnd! };
+  }
+  // Firefox selects the text that an undo or a redo restores.
+  restore(from: Snapshot): void {
+    const before = this.text;
+    let start = 0;
+    while (start < before.length && start < from.value.length && before[start] === from.value[start]) start++;
+    let tail = 0;
+    while (tail < before.length - start && tail < from.value.length - start && before.at(-1 - tail) === from.value.at(-1 - tail)) tail++;
+    this.text = from.value;
+    this.selectionStart = start;
+    this.selectionEnd = from.value.length - tail;
+  }
+}
+
+const box_with = (text: string, caret = 0, page: Page = {}): FakeBox => {
+  const box = new FakeBox();
+  box.inside_exec = true;
+  box.value = text;
+  box.inside_exec = false;
+  box.setSelectionRange(caret, caret);
+  box.page = page;
+  return box;
+};
+
+// `execCommand` on the focused box, as Firefox answers it: `insertText` says true even when the page cancels, `delete` and the history commands say false.
+function make_exec(box: FakeBox, log: string[], on_call?: () => void): Exec {
+  return (command, text) => {
+    log.push(command === "insertText" ? `insertText ${JSON.stringify(text)} @${box.selectionStart}-${box.selectionEnd}` : `${command} @${box.selectionStart}-${box.selectionEnd}`);
+    on_call?.();
+    if (command === "undo" || command === "redo") {
+      const [from, to] = command === "undo" ? [box.undo_stack, box.redo_stack] : [box.redo_stack, box.undo_stack];
+      const target = from.pop();
+      if (!target || box.page.cancel_input) return false;
+      to.push(box.snapshot());
+      box.inside_exec = true;
+      box.restore(target);
+      box.inside_exec = false;
+      return true;
+    }
+    if (box.page.cancel_input) return command === "insertText";
+    if (box.readOnly) return false;
+    const start = box.selectionStart!;
+    const end = box.selectionEnd!;
+    if (command === "delete" && start === end) return false;
+    let insert = command === "insertText" ? text! : "";
+    if (box.localName === "input") insert = insert.replace(/[\r\n]/g, "");
+    let next = box.value.slice(0, start) + insert + box.value.slice(end);
+    if (box.maxLength >= 0) next = next.slice(0, box.maxLength);
+    box.undo_stack.push(box.snapshot());
+    box.redo_stack.length = 0;
+    box.inside_exec = true;
+    box.value = next;
+    box.inside_exec = false;
+    box.setSelectionRange(start + insert.length, start + insert.length);
+    box.page.on_input?.(box);
+    return true;
+  };
+}
+
+type Setup = { box: FakeBox; deps: SessionDeps; log: string[]; modes: string[]; toasts: string[]; written: RegisterWrite[][]; reads: string[]; holds: Promise<unknown>[]; store: Map<string, Register>; focus: { element: FakeBox | null }; session: ReturnType<typeof create_session> };
+
+function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean } = {}): Setup {
+  const box = box_with(text, caret, options.page);
+  const log: string[] = [];
+  const modes: string[] = [];
+  const toasts: string[] = [];
+  const written: RegisterWrite[][] = [];
+  const reads: string[] = [];
+  const holds: Promise<unknown>[] = [];
+  const store = new Map<string, Register>();
+  const focus = { element: box as FakeBox | null };
+  const deps: SessionDeps = {
+    focused: () => focus.element as unknown as Element | null,
+    as_box: (element) => (element && (element as unknown as FakeBox).isConnected && !(element as unknown as FakeBox).disabled ? (element as unknown as Element & TextBox) : undefined),
+    is_secret: () => options.secret === true,
+    show_toast: (message) => toasts.push(message),
+    set_mode: (mode) => {
+      modes.push(mode);
+      session.exit();
+    },
+    hold_keys: (until) => holds.push(until),
+    read_register: async (name) => (reads.push(name), store.get(name)),
+    write_registers: (wrote) => written.push([...wrote]),
+    exec: (command, text) => make_exec(focus.element ?? box, log)(command, text),
+  };
+  const session = create_session(deps);
+  session.start();
+  return { box, deps, log, modes, toasts, written, reads, holds, store, focus, session };
+}
+
+// Types keys as the key layer hands them over: the first key through a command, the rest through the sink.
+const type = async (s: Setup, ...keys: string[]) => {
+  for (const key of keys) {
+    const first = s.session.on_token(key);
+    if (first === "pass") await s.session.run([key], undefined, undefined);
+  }
+};
+
+test("x is one range delete after the selection is set, and never writes the value outside execCommand", async () => {
+  const s = setup("hello world", 6);
+  await type(s, "x");
+  assert.equal(s.box.value, "hello orld");
+  assert.deepEqual(s.log, ["delete @6-7"]);
+  assert.equal(s.box.outside_writes, 0);
+  assert.equal(s.box.selectionStart, 6);
+});
+
+test("3dw is one delete call, so it is one undo step", async () => {
+  const s = setup("one two three four", 0);
+  await s.session.run(["d"], undefined, 3);
+  await type(s, "w");
+  assert.equal(s.box.value, "four");
+  assert.equal(s.log.length, 1);
+  assert.equal(s.box.undo_stack.length, 1);
+});
+
+test("cw lands as one insertText over the word, then the mode goes to insert and the caret stays at the start", async () => {
+  const s = setup("foo bar", 0);
+  await type(s, "c", "w");
+  assert.equal(s.box.value, " bar");
+  assert.equal(s.log.length, 1);
+  assert.deepEqual(s.modes, ["insert"]);
+  assert.equal(s.box.selectionStart, 0);
+});
+
+test("a change that adds text is one insertText over the span (p over text, o)", async () => {
+  const s = setup("ab\ncd", 0);
+  s.store.set('"', { text: "ZZ", linewise: false });
+  await s.session.run(["p"], undefined, undefined);
+  assert.equal(s.box.value, "aZZb\ncd");
+  assert.deepEqual(s.log, ['insertText "ZZ" @1-1']);
+  await s.session.run(["o"], undefined, undefined);
+  assert.equal(s.box.value, "aZZb\n\ncd");
+  assert.equal(s.log.length, 2);
+  assert.deepEqual(s.modes, ["insert"]);
+});
+
+test("when the page cancels beforeinput, insertText says true but the value did not change: a toast, the session stays in vim mode and nothing is tried again", async () => {
+  const s = setup("hello", 0, { page: { cancel_input: true } });
+  const outcome = await s.session.run(["x"], undefined, undefined);
+  assert.equal((outcome as { ok: boolean }).ok, false);
+  assert.match((outcome as { message: string }).message, /did not take the edit/, "a cancelled insertText answers true, but nothing changed");
+  assert.deepEqual(s.modes, [], "the session stays in vim mode, not in its insert");
+  assert.equal(s.log.length, 1);
+  assert.equal(s.box.value, "hello");
+  s.session.start();
+  const put = setup("hello", 0, { page: { cancel_input: true } });
+  put.store.set('"', { text: "ab", linewise: false });
+  const outcome_put = (await put.session.run(["p"], undefined, undefined)) as { ok: boolean; message: string };
+  assert.equal(outcome_put.ok, false);
+  assert.equal(put.log.length, 1, "insertText that answers true is not a success");
+});
+
+test("a page that resets the value in its input handler leaves the session in vim mode, and the page's value stays", async () => {
+  const s = setup("hello", 0, { page: { on_input: (box) => ((box.inside_exec = true), (box.value = "hello"), (box.inside_exec = false)) } });
+  const outcome = (await s.session.run(["x"], undefined, undefined)) as { ok: boolean; message: string };
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.message, /did not take the edit/);
+  assert.deepEqual(s.modes, []);
+  assert.equal(s.box.value, "hello");
+  assert.equal(s.box.outside_writes, 0);
+});
+
+test("a box at its maxlength refuses a longer edit with a toast and stays in the mode", async () => {
+  const s = setup("abcd", 1);
+  s.box.maxLength = 4;
+  s.store.set('"', { text: "ZZ", linewise: false });
+  const outcome = (await s.session.run(["p"], undefined, undefined)) as { ok: boolean; message: string };
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.message, /full/);
+  assert.deepEqual(s.modes, []);
+  assert.equal(s.box.value.length <= 4, true);
+});
+
+test("a read-only box takes motions and refuses an edit without leaving the mode", async () => {
+  const s = setup("hello", 0);
+  s.box.readOnly = true;
+  await type(s, "l", "l");
+  assert.equal(s.box.selectionStart, 2);
+  const outcome = (await s.session.run(["x"], undefined, undefined)) as { ok: boolean; message: string };
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.message, /read-only/);
+  assert.deepEqual(s.modes, []);
+  assert.equal(s.log.length, 0, "no execCommand on a read-only box");
+});
+
+test("a single-line input takes the edit without line breaks", async () => {
+  const s = setup("ab", 0);
+  s.box.localName = "input";
+  s.store.set('"', { text: "x", linewise: true });
+  const outcome = (await s.session.run(["p"], undefined, undefined)) as { ok: boolean };
+  assert.equal(outcome.ok, true);
+  assert.equal(s.box.value, "abx");
+});
+
+test("u is one page undo and ctrl-r one page redo, each times its count, and the caret is placed after them", async () => {
+  const s = setup("one two three", 0);
+  await type(s, "x");
+  s.box.setSelectionRange(0, 0);
+  await type(s, "x");
+  await type(s, "x");
+  assert.equal(s.box.value, " two three");
+  const stack = s.box.undo_stack.length;
+  // A delete over a selection merges with no other, as measured in p68_vim_edit, so each x is a step.
+  assert.equal(stack, 3);
+  s.log.length = 0;
+  await s.session.run(["u"], undefined, 2);
+  assert.deepEqual(s.log.map((entry) => entry.split(" ")[0]), ["undo", "undo"]);
+  assert.equal(s.box.undo_stack.length, 1);
+  assert.equal(s.box.selectionStart, s.box.selectionEnd, "the restored text is selected by Firefox, so the adapter collapses it");
+  s.log.length = 0;
+  await s.session.run(["<C-r>"], undefined, undefined);
+  assert.deepEqual(s.log.map((entry) => entry.split(" ")[0]), ["redo"]);
+  assert.equal(s.box.selectionStart, s.box.selectionEnd);
+  assert.equal(s.box.redo_stack.length, 1);
+});
+
+test("u with nothing to undo tells so and stops at the first refusal of the page", async () => {
+  const s = setup("abc", 0);
+  const outcome = (await s.session.run(["u"], undefined, 3)) as { ok: boolean; message: string };
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.message, /Nothing to undo/);
+  assert.equal(s.log.length, 1);
+});
+
+test("walk_history places the caret at the start of the restored text", () => {
+  const box = box_with("hello world", 0);
+  const log: string[] = [];
+  const exec = make_exec(box, log);
+  box.setSelectionRange(6, 11);
+  land_edit(box, { start: 6, end: 11, insert: "" }, exec);
+  assert.equal(box.value, "hello ");
+  assert.equal(walk_history(box, "undo", 1, exec), 1);
+  assert.equal(box.value, "hello world");
+  assert.deepEqual([box.selectionStart, box.selectionEnd], [6, 6]);
+});
+
+test("the page changes the value between d and w: the motion reads the new text", async () => {
+  const s = setup("one two", 0);
+  await type(s, "d");
+  s.box.page = {};
+  (s.box as unknown as { text: string }).text = "xx yy zz";
+  await type(s, "w");
+  assert.equal(s.box.value, "yy zz");
+});
+
+test("the box is removed between d and w: the key ends the mode, is spent and edits nothing", async () => {
+  const s = setup("one two", 0);
+  await type(s, "d");
+  s.box.isConnected = false;
+  s.focus.element = null;
+  assert.equal(s.session.on_token("w"), "handled");
+  assert.deepEqual(s.modes, ["normal"]);
+  assert.equal(s.log.length, 0);
+});
+
+test("focus moves to another box between d and w: the half-typed command is dropped and w does not edit the new box", async () => {
+  const s = setup("one two", 0);
+  const other = box_with("alpha beta", 0);
+  await type(s, "d");
+  s.focus.element = other;
+  assert.equal(s.session.on_token("w"), "pass");
+  assert.equal(other.value, "alpha beta");
+  assert.equal(s.box.value, "one two");
+  assert.deepEqual(s.log, []);
+});
+
+test("leaving the mode and entering it again leaves no pending operator and no own-edit flag", async () => {
+  const s = setup("one two three", 0);
+  await type(s, "d");
+  s.session.exit();
+  s.session.start();
+  assert.equal(s.session.on_token("w"), "pass", "nothing is pending after the mode ended");
+  await s.session.run(["w"], undefined, undefined);
+  assert.equal(s.box.value, "one two three");
+  assert.equal(s.box.selectionStart, 4);
+});
+
+test("an Escape with an operator pending clears it and is spent, and with nothing pending it goes on to the keymap", async () => {
+  const s = setup("one two", 0);
+  await type(s, "d");
+  assert.equal(s.session.on_token("<Escape>"), "handled");
+  assert.equal(s.session.on_token("<Escape>"), "pass");
+  assert.equal(s.log.length, 0);
+});
+
+test("a chord, Tab and a function key pass while a command is half-typed, and the command stays", async () => {
+  const s = setup("one two", 0);
+  await type(s, "d");
+  for (const key of ["<C-v>", "<Tab>", "<S-Tab>", "<F5>"]) assert.equal(s.session.on_token(key), "pass", key);
+  assert.equal(s.session.on_token("w"), "handled");
+  assert.equal(s.box.value, "two");
+});
+
+test("a count after the operator and a count before it multiply", async () => {
+  const s = setup("a b c d e f g h", 0);
+  await s.session.run(["d"], undefined, 2);
+  await type(s, "2", "w");
+  assert.equal(s.box.value, "e f g h");
+});
+
+test("a yank writes the unnamed register once, through the store, and a named yank writes both", async () => {
+  const s = setup("hello world", 0);
+  await type(s, "y");
+  await type(s, "w");
+  assert.equal(s.written.length, 1);
+  assert.deepEqual(s.written[0]!.find((write) => write.name === '"')?.register, { text: "hello ", linewise: false });
+  await s.session.run(["y"], "a", undefined);
+  await type(s, "y");
+  const named = s.written.at(-1)!;
+  assert.deepEqual(named.map((write) => write.name).sort(), ['"', "a"]);
+  assert.equal(s.box.value, "hello world", "a yank edits nothing");
+  assert.equal(s.log.length, 0);
+});
+
+test("a put reads the register from the store first and holds the keys until it is read", async () => {
+  const s = setup("ab", 0);
+  s.store.set("a", { text: "XY", linewise: false });
+  const answered = s.session.run(["p"], "a", undefined);
+  assert.equal(s.holds.length, 1);
+  await answered;
+  assert.deepEqual(s.reads, ["a"]);
+  assert.equal(s.box.value, "aXYb");
+});
+
+test("a put of an empty register edits nothing", async () => {
+  const s = setup("ab", 0);
+  await s.session.run(["p"], undefined, undefined);
+  assert.equal(s.box.value, "ab");
+  assert.equal(s.log.length, 0);
+});
+
+test("a register the engine does not take is refused before any key reaches it", async () => {
+  const s = setup("ab", 0);
+  const outcome = (await s.session.run(["p"], "+", undefined)) as { ok: boolean; message: string };
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.message, /not available/);
+  assert.equal(s.log.length, 0);
+});
+
+test("a password box takes edits and reads and writes no register", async () => {
+  const s = setup("secret", 0, { secret: true });
+  s.store.set('"', { text: "LEAK", linewise: false });
+  await s.session.run(["p"], undefined, undefined);
+  assert.deepEqual(s.reads, []);
+  assert.equal(s.box.value, "secret");
+  await type(s, "d");
+  await type(s, "w");
+  assert.equal(s.box.value, "");
+  assert.ok(s.written.every((wrote) => wrote.length === 0), "the engine reports no write for a secret box");
+  await s.session.run(["y"], "a", undefined);
+  assert.deepEqual(s.reads, []);
+});
+
+test("a linewise yank is stored with a trailing line break and read back as lines", async () => {
+  const s = setup("one\ntwo", 0);
+  await type(s, "y", "y");
+  assert.deepEqual(s.written.at(-1)!.find((write) => write.name === '"')?.register, { text: "one", linewise: true });
+  const { from_stored } = await import("../../src/content/vim/registers.ts");
+  assert.deepEqual(from_stored("one\n"), { text: "one", linewise: true });
+  assert.deepEqual(from_stored("one"), { text: "one", linewise: false });
+  s.store.set('"', from_stored("one\n"));
+  await s.session.run(["p"], undefined, undefined);
+  assert.equal(s.box.value, "one\none\ntwo");
+});
+
+test("a page that rewrites the value to another text gets the changed message", async () => {
+  const s = setup("hello", 0, { page: { on_input: (box) => ((box.inside_exec = true), (box.value = "HELLO"), (box.inside_exec = false)) } });
+  const outcome = (await s.session.run(["x"], undefined, undefined)) as { ok: boolean; message: string };
+  assert.match(outcome.message, /changed the edit/);
+});
+
+test("a put that does not fit the maxlength lands nothing, not a part of it", async () => {
+  const s = setup("abc", 0);
+  s.box.maxLength = 4;
+  s.store.set('"', { text: "XY", linewise: false });
+  const outcome = (await s.session.run(["p"], undefined, undefined)) as { ok: boolean; message: string };
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.message, /full/);
+  assert.equal(s.box.value, "abc");
+  assert.equal(s.log.length, 0);
+  s.store.set('"', { text: "X", linewise: false });
+  assert.equal(((await s.session.run(["p"], undefined, undefined)) as { ok: boolean }).ok, true);
+  assert.equal(s.box.value, "aXbc");
+});
+
+test("i, a and I collapse a selection to the caret, so the first typed character does not replace it", async () => {
+  for (const key of ["i", "a", "I"]) {
+    const s = setup("hello world", 0);
+    s.box.setSelectionRange(0, 5);
+    await s.session.run([key], undefined, undefined);
+    assert.equal(s.box.selectionStart, s.box.selectionEnd, key);
+    assert.deepEqual(s.modes, ["insert"], key);
+    assert.equal(s.log.length, 0, key);
+  }
+});
+
+test("a selection that the user made in the mode collapses on a motion too", async () => {
+  const s = setup("hello world", 0);
+  s.box.setSelectionRange(0, 5);
+  await s.session.run(["i"], undefined, undefined);
+  assert.equal(s.box.selectionStart, 0, "the engine's caret is the start of the selection");
+});
+
+test("ctrl-[ with an operator pending clears it as Escape does, and with nothing pending it goes to the keymap", async () => {
+  const s = setup("one two", 0);
+  await type(s, "d");
+  assert.equal(s.session.on_token("<C-[>"), "handled");
+  assert.equal(s.session.on_token("w"), "pass", "the operator is gone");
+  assert.equal(s.session.on_token("<C-[>"), "pass");
+});
+
+// A read of the store that the test answers by hand.
+function hold_reads(s: Setup): { answer: (register: Register | undefined) => void } {
+  let answer!: (register: Register | undefined) => void;
+  s.deps.read_register = () => new Promise((resolve) => (answer = resolve));
+  return { answer: (register) => answer(register) };
+}
+
+test("a register read that resolves after the session ended edits nothing", async () => {
+  const s = setup("ab", 0);
+  const read = hold_reads(s);
+  const outcome = s.session.run(["p"], "a", undefined);
+  s.session.exit();
+  read.answer({ text: "XY", linewise: false });
+  assert.deepEqual(await outcome, { ok: true, cancelled: true });
+  assert.equal(s.box.value, "ab");
+  assert.deepEqual(s.log, []);
+});
+
+test("a register read that resolves after the focus moved to another box edits neither box", async () => {
+  const s = setup("one two", 0);
+  const other = box_with("alpha", 0);
+  const read = hold_reads(s);
+  const outcome = s.session.run(["p"], undefined, undefined);
+  s.focus.element = other;
+  read.answer({ text: "XY", linewise: false });
+  assert.deepEqual(await outcome, { ok: true, cancelled: true });
+  assert.equal(other.value, "alpha");
+  assert.equal(s.box.value, "one two");
+  assert.deepEqual(s.log, []);
+});
+
+test("a read that resolves after the session ended and began again in the same box edits nothing", async () => {
+  const s = setup("ab", 0);
+  const read = hold_reads(s);
+  const outcome = s.session.run(["p"], "a", undefined);
+  s.session.exit();
+  s.session.start();
+  read.answer({ text: "XY", linewise: false });
+  await outcome;
+  assert.equal(s.box.value, "ab");
+});
+
+test("the return from an insert steps the caret one character left, but not past the start of its row", () => {
+  for (const [text, caret, expected] of [["abc", 3, 2], ["abc", 0, 0], ["ab\ncd", 3, 3], ["ab\ncd", 4, 3], ["a😀", 3, 1]] as const) {
+    const s = setup(text, caret);
+    s.session.start(true);
+    assert.equal(s.box.selectionStart, expected, `${JSON.stringify(text)} at ${caret}`);
+    assert.equal(s.box.selectionEnd, expected);
+    s.session.start();
+    assert.equal(s.box.selectionStart, expected, "a start with no return leaves the caret");
+  }
+});
+
+test("a yank or delete in a password sends no register write", async () => {
+  const s = setup("secret word", 0, { secret: true });
+  await type(s, "y", "w");
+  await type(s, "d", "w");
+  await type(s, "x");
+  assert.deepEqual(s.written.flat(), []);
+  assert.deepEqual(s.reads, []);
+});
+
+test("the caret follows the text of a put in a single-line input that drops the line breaks", async () => {
+  const s = setup("x", 0);
+  s.box.localName = "input";
+  s.store.set('"', { text: "ab", linewise: true });
+  await s.session.run(["p"], undefined, undefined);
+  assert.equal(s.box.value, "xab");
+  assert.equal(s.box.selectionStart, 1);
+});

@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 732 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 25, list_mark 1, list_quickmark 1, list_session 2, list_workspace 3, list_bookmark 4, list_history 1, list_group 2, list_window 1, caret 38, visual 48, visual_line 49, insert 6, vim 11, ignore 1, browser 4, window 4)
+bound: 776 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 25, list_mark 1, list_quickmark 1, list_session 2, list_workspace 3, list_bookmark 4, list_history 1, list_group 2, list_window 1, caret 38, visual 48, visual_line 49, insert 6, vim 55, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -954,19 +954,63 @@ Every key of list mode that this table does not bind also works here: it runs as
 
 | Key | Command | Label |
 | --- | --- | --- |
+| `0` | `vim.move --line-start` | Move the cursor |
+| `h` | `vim.move --char --back` | Move the cursor |
+| `l` | `vim.move --char` | Move the cursor |
+| `j` | `vim.move --line` | Move the cursor |
+| `k` | `vim.move --line --back` | Move the cursor |
+| `<ArrowLeft>` | `vim.move --char --back` | Move the cursor |
+| `<ArrowRight>` | `vim.move --char` | Move the cursor |
+| `<ArrowDown>` | `vim.move --line` | Move the cursor |
+| `<ArrowUp>` | `vim.move --line --back` | Move the cursor |
+| `w` | `vim.move --word` | Move the cursor |
+| `b` | `vim.move --word --back` | Move the cursor |
+| `e` | `vim.move --word-end` | Move the cursor |
+| `W` | `vim.move --word --big` | Move by WORD |
+| `B` | `vim.move --word --back --big` | Move by WORD backward |
+| `E` | `vim.move --word-end --big` | Move to WORD end |
+| `ge` | `vim.move --word-end --back` | Move to previous word end |
+| `gE` | `vim.move --word-end --back --big` | Move to previous WORD end |
+| `^` | `vim.move --line-first` | Move the cursor |
+| `$` | `vim.move --line-end` | Move the cursor |
+| `gg` | `vim.move --start` | Move the cursor |
+| `G` | `vim.move --end` | Move the cursor |
+| `f` | `vim.find` | Move to a character |
+| `t` | `vim.find --till` | Move before a character |
+| `F` | `vim.find --back` | Move back to a character |
+| `T` | `vim.find --back --till` | Move back after a character |
+| `;` | `vim.move --find-repeat` | Repeat the character find |
+| `,` | `vim.move --find-repeat --back` | Repeat the character find backward |
 | `i` | `vim.enter_insert` | Back to insert mode |
 | `a` | `vim.enter_insert --after` | Back to insert mode |
 | `I` | `vim.enter_insert --line-start` | Back to insert mode |
 | `A` | `vim.enter_insert --line-end` | Back to insert mode |
 | `o` | `vim.enter_insert --below` | Back to insert mode |
 | `O` | `vim.enter_insert --above` | Back to insert mode |
+| `d` | `vim.operator --delete` | Delete |
+| `c` | `vim.operator --change` | Change |
+| `y` | `vim.operator --yank` | Yank |
+| `x` | `vim.edit --delete-char` | Edit the text |
+| `X` | `vim.edit --delete-char-back` | Edit the text |
+| `D` | `vim.edit --delete-to-end` | Edit the text |
+| `C` | `vim.edit --change-to-end` | Edit the text |
+| `s` | `vim.edit --change-char` | Edit the text |
+| `S` | `vim.edit --change-line` | Edit the text |
+| `Y` | `vim.edit --yank-line` | Edit the text |
+| `J` | `vim.edit --join` | Edit the text |
+| `~` | `vim.edit --toggle-case` | Edit the text |
+| `r` | `vim.replace` | Replace characters |
+| `p` | `vim.put` | Put the register |
+| `P` | `vim.put --before` | Put the register |
+| `u` | `vim.undo` | Undo |
+| `<C-r>` | `vim.redo` | Redo |
 | `<Escape>` | `mode.escape` | Escape |
 | `<C-[>` | `mode.escape` | Escape |
 | `<C-o>` | `text.edit_external` | Edit the field in the external editor |
 | `<A-Escape>` | `page.send_key --key=Escape --key_code=27` | Send Escape to the page |
 | `<A-?>` | `help.whichkey` | Show the keys |
 
-Vim mode is normal mode inside a text box: the box keeps the focus and no key types. It starts with `<A-n>` in insert mode, or with Escape when the setting `vim_on_escape` is on. The box then stays in a vim session: `i`, `a` and `o` start insert mode inside it, and Escape from that insert returns here, with the setting on or off. The badge reads VIM [N] here and VIM [I] in that insert. Any other key that no row binds does nothing, apart from Tab, Shift+Tab, the function keys, Page Up, Page Down, Home, End and every chord with Ctrl, Alt or Meta. Escape leaves the box.
+Vim mode is normal mode inside a text box: the box keeps the focus and no key types. It starts with `<A-n>` in insert mode, or with Escape when the setting `vim_on_escape` is on. The box then stays in a vim session: `i`, `a`, `o` and the change keys start insert mode inside it, and Escape from that insert returns here, with the setting on or off. The badge reads VIM [N] here and VIM [I] in that insert. A digit is a count and `"` starts a register name, so neither has a row of its own. Any other key that no row binds does nothing, apart from Tab, Shift+Tab, the function keys, Page Up, Page Down, Home, End and every chord with Ctrl, Alt or Meta. Escape after `d`, `c` or `y` cancels the operator and keeps the cursor in the box, and Escape with nothing pending leaves the box.
 
 ### ignore
 
