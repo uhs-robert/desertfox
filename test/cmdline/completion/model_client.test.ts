@@ -138,10 +138,10 @@ test("group items cover the line's window only, labeled by title with the id on 
   const tabs = [1, 2, 3, 4, 5].map((id) => row(id, id === 5 ? 11 : 10, id, { group_id: id }));
   client.receive({ type: "snapshot", rev: 0, tabs, groups: [group(1, 10, "Work"), group(2, 10, "Play", true), group(3, 10, "Play"), group(4, 10, ""), group(5, 11, "Other")] });
   assert.deepEqual(client.group_items(), [
-    { name: "Work", description: "" },
-    { name: "Play #2", description: "collapsed" },
-    { name: "Play #3", description: "" },
-    { name: "#4", description: "" },
+    { ref: "1", name: "Work", description: "" },
+    { ref: "2", name: "Play #2", description: "collapsed" },
+    { ref: "3", name: "Play #3", description: "" },
+    { ref: "4", name: "#4", description: "" },
   ]);
 });
 

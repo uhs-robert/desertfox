@@ -20,6 +20,8 @@ export const LIST_KIND_HEADS: Record<RowKind, ListKindHead> = {
   workspace: { name: "workspace", mode: "list_workspace", verbs: ["workspace.close", "workspace.rename", "workspace.number"] },
   bookmark: { name: "bookmark", mode: "list_bookmark", verbs: ["bookmark.remove", "bookmark.rename", "bookmark.edit_url", "bookmark.move"] },
   history: { name: "history", mode: "list_history", verbs: ["history.delete"] },
+  group: { name: "group", mode: "list_group", verbs: ["tabgroup.close", "tabgroup.name"] },
+  window: { name: "window", mode: "list_window", verbs: ["window.close"] },
 };
 
 // The kind a verb command belongs to.

@@ -60,11 +60,20 @@ export function make_window_handlers(deps: WindowDeps) {
   return {
     create: (args: { url: string; private: boolean }) =>
       deps.create({ url: args.url === "" ? undefined : args.url, private_window: args.private }),
-    close: async (ctx: CommandContext) => {
+    close: async (ctx: CommandContext, args: { window: string }) => {
       if (ctx.window_id === undefined) throw new RuntimeRefusal("no active window");
-      // A failed move must not keep the window open: the hidden tabs stay with the closed window, which reopens with them.
-      await deps.move_hidden_workspaces_out(ctx.window_id).catch(warn_and_go("window.close workspace move"));
-      await deps.close(ctx.window_id);
+      const text = args.window.trim();
+      let closing_id = ctx.window_id;
+      if (text !== "") {
+        const windows = numbered_windows(await deps.windows());
+        const current = windows.find((window) => window.id === ctx.window_id);
+        const target = window_by_number(windows, text);
+        if (current && target.incognito !== current.incognito) throw new RuntimeRefusal("Cannot close a window of the other privacy");
+        closing_id = target.id;
+      }
+      // A failed move must not keep the window open: the hidden tabs stay with the closed window, which reopens with them. They land in the window the line is in, as `close_others` does, unless that one closes too.
+      await deps.move_hidden_workspaces_out(closing_id, closing_id === ctx.window_id ? undefined : ctx.window_id).catch(warn_and_go("window.close workspace move"));
+      await deps.close(closing_id);
     },
     // Every other normal window of the same privacy closes as one batch, so one `u` reopens them all. A private window's close is never
     // recorded, so the private windows it closes stay closed.
@@ -175,10 +184,12 @@ define("window.new", {
 
 define("window.close", {
   label: "Close window",
-  intent: "Close the current window with all its tabs. The workspaces it hides first move to the normal window you used last, when there is one.",
+  intent: "Close the current window, or the numbered one. All its tabs close with it. The workspaces it hides first move to the normal window you used last, when there is one, or to the current window when another one closes. A window of the other privacy is refused.",
+  params: [{ name: "window", type: "string", rest: true, main: true, optional: true, values: { from: "windows" }, pattern: "^\\s*\\d+(\\s|$)" }],
   bridge: false,
   runs_in: "background",
-  run: (ctx) => handlers.close(ctx),
+  modes: ["normal", "list_window"],
+  run: (ctx, args) => handlers.close(ctx, args),
 });
 
 define("window.close_others", {

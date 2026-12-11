@@ -124,7 +124,7 @@ test("visual item mode: v enters it from item mode and v or Escape leaves it", (
   assert.deepEqual(DEFAULT_KEYMAP.item_visual?.v, { id: "mode.set", args: { mode: "item" }, label: "End the selection" });
   assert.deepEqual(DEFAULT_KEYMAP.item_visual?.V, DEFAULT_KEYMAP.item_visual?.v, "V ends the selection as v does");
   assert.deepEqual(DEFAULT_KEYMAP.item_visual?.["<Escape>"], { id: "mode.escape" });
-  assert.deepEqual(DEFAULT_KEYMAP.mode_parents, { item: { parent: "normal" }, media: { parent: "normal", only: ["f", ":", "A", ";M", ";m", ";ym"] }, item_visual: { parent: "item", leave: true }, tab_visual: { parent: "normal", leave: true }, list_tab: { parent: "list" }, list_mark: { parent: "list" }, list_quickmark: { parent: "list" }, list_session: { parent: "list" }, list_workspace: { parent: "list" }, list_bookmark: { parent: "list" }, list_history: { parent: "list" } });
+  assert.deepEqual(DEFAULT_KEYMAP.mode_parents, { item: { parent: "normal" }, media: { parent: "normal", only: ["f", ":", "A", ";M", ";m", ";ym"] }, item_visual: { parent: "item", leave: true }, tab_visual: { parent: "normal", leave: true }, list_tab: { parent: "list" }, list_mark: { parent: "list" }, list_quickmark: { parent: "list" }, list_session: { parent: "list" }, list_workspace: { parent: "list" }, list_bookmark: { parent: "list" }, list_history: { parent: "list" }, list_group: { parent: "list" }, list_window: { parent: "list" } });
 });
 
 test("visual item mode takes the other item keys, each after a step back to item mode", () => {
@@ -176,7 +176,7 @@ test("zz, zt and zb align the focused field", () => {
 test("the keys of the new modes compile and resolve to their commands", () => {
   const { warnings, compiled } = compile(DEFAULT_KEYMAP);
   assert.deepEqual(warnings, []);
-  const leaf_id = (mode: "normal" | "hint" | "cmdline" | "list" | "list_tab" | "list_mark" | "list_quickmark" | "list_session" | "list_workspace" | "list_bookmark" | "list_history" | "caret" | "visual" | "visual_line", ...tokens: string[]) => {
+  const leaf_id = (mode: "normal" | "hint" | "cmdline" | "list" | "list_tab" | "list_mark" | "list_quickmark" | "list_session" | "list_workspace" | "list_bookmark" | "list_history" | "list_group" | "list_window" | "caret" | "visual" | "visual_line", ...tokens: string[]) => {
     let node: { kind: string; children?: Record<string, unknown>; steps?: { invocation: { id: string; args?: Record<string, unknown> } }[] } | undefined = compiled.modes[mode];
     for (const token of tokens) node = node?.children?.[token] as typeof node;
     return node?.steps?.map((step) => `${step.invocation.id} ${JSON.stringify(step.invocation.args ?? {})}`).join(",");
@@ -239,6 +239,9 @@ test("the keys of the new modes compile and resolve to their commands", () => {
   assert.equal(leaf_id("list_bookmark", "e"), "bookmark.edit_url {}");
   assert.equal(leaf_id("list_bookmark", "M"), "bookmark.move {}");
   assert.equal(leaf_id("list_history", "x"), "history.delete {}");
+  assert.equal(leaf_id("list_group", "x"), "tabgroup.close {}");
+  assert.equal(leaf_id("list_group", "r"), "tabgroup.name {}");
+  assert.equal(leaf_id("list_window", "x"), "window.close {}");
   assert.equal(leaf_id("list_tab", "m"), 'tab.act {"action":"mute"}');
   assert.equal(leaf_id("list_tab", "p"), 'tab.act {"action":"pin"}');
   assert.equal(leaf_id("list_tab", "u"), 'tab.act {"action":"unload"}', "u only unloads");

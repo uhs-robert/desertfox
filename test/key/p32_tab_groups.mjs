@@ -100,4 +100,45 @@ export async function run_cases({ rdp, extension_id, run_case, setup, press_keys
     await type_in_line("Alp", { until: (line) => line.row_texts.length === 1 && line.row_texts[0].includes("Alpha"), what: "the list to show Alpha" });
     await close_cmdline();
   });
+
+  // Tab on a tabgroup.close line starts list mode on the groups of this window: x closes the marked groups with their tabs, and r renames the highlighted group through the value picker.
+  await run_case("group list: x closes the marked groups and r renames the highlighted group", async () => {
+    // The case makes its own groups, so it holds under KEY_TEST_ONLY. A group of the same title would make the rows ambiguous.
+    const make_group = async (id, title) => {
+      await open_page("page", id, { new_tab: true });
+      const tab = (await active()).id;
+      await settle_focus();
+      await press_keys("tgA");
+      await wait_group(tab, `${title}'s tab to join a group`, (group) => group.id !== -1);
+      await background(`browser.tabGroups.update(${(await group_of(tab)).id}, { title: ${JSON.stringify(title)} })`);
+      await wait_group(tab, `the group ${title} to take its title`, (group) => group.title === title);
+      return tab;
+    };
+    const groups_titled = (prefix) => background(`browser.tabGroups.query({}).then((groups) => groups.filter((group) => group.title.startsWith(${JSON.stringify(prefix)})).map((group) => group.title).sort())`);
+    const first = await make_group("p32_lg1", "p32lg_one");
+    await make_group("p32_lg2", "p32lg_two");
+    const last = await make_group("p32_lg3", "p32lg_three");
+    await settle_focus();
+    await press_keys(":");
+    await wait_cmdline((line) => line.ready, "the line");
+    await type_in_line("tabgroup.close p32lg", { until: (line) => line.row_texts.length === 3, what: "the three groups in the list" });
+    await press_keys("-k", "Tab");
+    await wait_cmdline((line) => line.prompt === "group: " && line.selected !== null && line.note.startsWith("list: group"), "list mode on a group row");
+    // r renames the highlighted group, whatever its title, and the list follows the model.
+    await press_keys("r");
+    await wait_cmdline((line) => line.prompt === "title: ", "the title picker");
+    await type_in_line("p32lg_renamed");
+    await press_keys("-k", "Return");
+    await poll_until("a group to take the new title", async () => (await groups_titled("p32lg_renamed")).length === 1);
+    await wait_cmdline((line) => line.prompt === "group: " && line.row_texts.length === 3, "list mode back on the groups");
+    await press_keys("-M", "ctrl", "a", "-m", "ctrl");
+    await wait_cmdline((line) => line.selected_tabs === 3, "all three groups to be selected");
+    await press_keys("x");
+    await poll_until("every marked group to close with its tabs", async () => (await groups_titled("p32lg")).length === 0);
+    await poll_until("the groups' tabs to close", async () => (await background(`browser.tabs.query({}).then((tabs) => tabs.filter((tab) => [${first}, ${last}].includes(tab.id)).length)`)) === 0);
+    await press_keys("-k", "Escape");
+    await press_keys("-k", "Escape");
+    await wait_cmdline((line) => !line.open, "the line to close");
+    await settle_focus();
+  });
 }

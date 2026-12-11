@@ -167,4 +167,36 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await background(`browser.windows.remove(${window_id})`);
     await settle_focus();
   });
+
+  // Tab on a window.close line starts list mode on the other windows, and x closes the marked ones, highest number first. Closing 2 first would turn the old 3 into 2, so the windows that stay prove the order.
+  await run_case("window list: x on two marked windows closes those two and no other", async () => {
+    const window_ids = () => background(`browser.windows.getAll().then((windows) => windows.filter((window) => window.type === "normal" && !window.incognito).map((window) => window.id))`);
+    // Windows left by the cases before are not under test, and a leftover would take a number.
+    await background(`(async () => { for (const window of await browser.windows.getAll()) if (window.id !== ${main_id}) await browser.windows.remove(window.id); })()`);
+    await poll_until("the other windows to close", async () => (await window_ids()).length === 1);
+    const opened = [];
+    for (const id of ["p58b_win_a", "p58b_win_b", "p58b_win_c"]) opened.push((await open_window(id)).window_id);
+    await poll_until("windows 2, 3 and 4 to exist", async () => (await window_ids()).length === 4);
+    const numbers = await window_ids();
+    expect(JSON.stringify(numbers) === JSON.stringify([main_id, ...opened]), `the windows are not numbered in the order they opened: ${JSON.stringify([numbers, main_id, opened])}`);
+    // The line sits in window 4, so it lists windows 1, 2 and 3. Windows 2 and 3 get the marks: closing 2 first would turn the old 3 into 2 and leave a window the case did not mark.
+    await press_keys(":");
+    await wait_cmdline((line) => line.ready, "the line");
+    await type_in_line("window.close ", { until: (line) => line.row_texts.length === 3, what: "the three other windows in the list" });
+    await press_keys("-k", "Tab");
+    await wait_cmdline((line) => line.prompt === "window: " && line.selected !== null && line.note.startsWith("list: window"), "list mode on a window row");
+    await press_keys("-k", "Down");
+    await wait_cmdline((line) => String(line.selected) === "1", "the cursor on window 2");
+    await press_keys("-k", "space");
+    await wait_cmdline((line) => line.selected_tabs === 1, "window 2 to be selected");
+    await press_keys("-k", "space");
+    await wait_cmdline((line) => line.selected_tabs === 2, "window 3 to be selected");
+    await press_keys("x");
+    await poll_until("the two marked windows to close", async () => (await window_ids()).length === 2);
+    expect(JSON.stringify(await window_ids()) === JSON.stringify([main_id, opened[2]]), `the wrong windows stayed: ${JSON.stringify(await window_ids())}`);
+    // Closing window 4 takes its command line along.
+    await background(`browser.windows.remove(${opened[2]})`);
+    await poll_until("the last helper window to close", async () => (await window_ids()).length === 1);
+    await settle_focus({ tab_id: home_tab_id });
+  });
 }

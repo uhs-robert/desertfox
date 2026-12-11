@@ -264,7 +264,8 @@ export type ChapterList = { type: "chapter_list" };
 // `insert` is the word a pick puts in the line when it is not the name (an add-on panel shows its title and inserts its id).
 // `lead` makes the row draw the cells a tab row has before its name: the sound icon, the favicon and the number. A row without it draws none.
 export type SessionLead = { num: number; current?: true; sound?: true; favicon?: string };
-export type SessionItem = { name: string; description: string; args?: string; tag?: string; muted?: true; lead?: SessionLead; insert?: string };
+// `ref` is the id that names the row to a list-mode verb, where the name is not unique or not stable.
+export type SessionItem = { ref?: string; name: string; description: string; args?: string; tag?: string; muted?: true; lead?: SessionLead; insert?: string };
 
 // A register that holds something: its name and a short preview of the value.
 export type RegisterItem = { name: string; description: string };
