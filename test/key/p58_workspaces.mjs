@@ -213,6 +213,16 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
   // Tab on a workspace line starts list mode: x closes the highlighted workspace, r renames it and n numbers it, through the value picker.
   await run_case("workspace list: x closes, r renames and n numbers the highlighted workspace", async () => {
     const registry = () => in_background(`browser.storage.local.get("desertfox_workspaces").then((stored) => stored.desertfox_workspaces.workspaces.map((entry) => [entry.name, entry.num]))`);
+    // Escape goes back to typing, then hides the list, then closes the line. Each press waits for its own effect before the next.
+    const leave_line = async () => {
+      await press_keys("-k", "Escape");
+      const typing = await wait_cmdline((state) => state.prompt !== "workspace: ", "Escape to go back to typing");
+      await press_keys("-k", "Escape");
+      const next = await wait_cmdline((state) => JSON.stringify(state) !== JSON.stringify(typing), "the second Escape to change the line");
+      if (!next.open) return;
+      await press_keys("-k", "Escape");
+      await wait_cmdline((state) => !state.open, "Escape to close the line");
+    };
     const list_on = async (line, word) => {
       await settle_focus();
       await press_keys(":");
@@ -227,9 +237,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await list_on("workspace.close", "p58_a");
     await press_keys("x");
     await poll_until("p58_a to close", async () => !(await read_window()).names.includes("p58_a"));
-    await press_keys("-k", "Escape");
-    await press_keys("-k", "Escape");
-    await wait_cmdline((state) => !state.open, "the line to close");
+    await leave_line();
     await list_on("workspace.switch", "p58_b");
     await press_keys("r");
     await wait_cmdline((state) => state.prompt === "name: ", "the rename picker");
@@ -242,8 +250,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await type_in_line("41");
     await press_keys("-k", "Return");
     await poll_until("p58_b_renamed to take number 41", async () => (await registry()).some(([name, num]) => name === "p58_b_renamed" && num === 41));
-    for (let step = 0; step < 3; step++) await press_keys("-k", "Escape");
-    await wait_cmdline((state) => !state.open, "the line to close");
+    await leave_line();
     await settle_focus();
   });
 }

@@ -1313,6 +1313,7 @@ test("x on marked workspaces sends one run for each row, and r and n open the va
   await line.answer("here_workspaces", ["mail", "docs", "play"]);
   line.press("Tab");
   await until(() => line.prompt.textContent === "workspace: ");
+  assert.equal(line.prompt.textContent, "workspace: ");
   line.press(" ");
   line.press(" ");
   line.press("x");
@@ -1321,10 +1322,13 @@ test("x on marked workspaces sends one run for each row, and r and n open the va
   await line.answer("here_workspaces", ["play"]);
   line.press("r");
   await until(() => line.prompt.textContent === "name: ");
+  assert.equal(line.prompt.textContent, "name: ");
   line.press("Escape");
   await until(() => line.prompt.textContent === "workspace: ");
+  assert.equal(line.prompt.textContent, "workspace: ");
   line.press("n");
   await until(() => line.prompt.textContent === "number: ");
+  assert.equal(line.prompt.textContent, "number: ");
 });
 
 test("a refused row stands alone: the other rows still go, and the note counts the refusal", async (t) => {
