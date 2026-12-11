@@ -122,20 +122,23 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
     expect((await value_of("ta")) === "bcdef", `u undid more than one delete: ${await value_of("ta")}`);
   });
 
-  await run_case("i collapses a selection, ctrl-[ clears a half-typed operator and keeps the mode, and ctrl-o is the editor key", async () => {
+  await run_case("a selection the page made collapses on the next key, and ctrl-[ clears a half-typed operator and keeps the mode", async () => {
     await vim_with("ve_sel", "hello world");
     await in_active_tab(`document.getElementById("ta").setSelectionRange(0, 5); 0`);
+    await press_keys("l");
+    await poll_until("the selection collapsed with the caret moved", async () => (await caret_of("ta")) === 1);
+    expect(label_of("ve_sel") === "VIM [N]", `a selection of the page started visual mode: ${label_of("ve_sel")}`);
     await press_keys("i");
     await wait_label("ve_sel", "VIM [I]");
     await press_keys("Z");
-    await wait_value("ta", "Zhello world");
+    await wait_value("ta", "hZello world");
     await press_keys(...ALT("n"));
     await wait_label("ve_sel", "VIM [N]");
     await press_keys("d", ...CTRL("["));
     await sleep(200);
     expect(label_of("ve_sel") === "VIM [N]", `ctrl-[ left the mode: ${label_of("ve_sel")}`);
     await press_keys("w");
-    expect((await value_of("ta")) === "Zhello world", "w after the cleared operator edited the text");
+    expect((await value_of("ta")) === "hZello world", "w after the cleared operator edited the text");
   });
 
   await run_case("page Ctrl+Z undoes an edit of the mode, and yank and put go through the register store", async () => {
@@ -163,9 +166,8 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
     await wait_label("ve_pw", "INSERT");
     await press_keys(...ALT("n"));
     await wait_label("ve_pw", "VIM [N]");
-    await press_keys("0", "d", "w");
-    await press_keys("P");
-    await wait_value("ta", "keep me");
+    await press_keys("0", "P");
+    await wait_value("ta", "keep keep me");
   });
 
   await run_case("a page that cancels beforeinput refuses the edit: a toast, vim mode stays, the text as it was", async () => {

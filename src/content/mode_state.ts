@@ -26,6 +26,8 @@ export function create_mode_state(initial: Mode = "normal", focused: () => unkno
   // A field stays in a vim session from entry until Escape from vim mode or focus leaving it: the mode is `vim`, or `insert` entered from it.
   let in_vim = false;
   let vim_field: unknown;
+  // The visual part of the session, which only the vim bundle knows. It shows in place of vim mode.
+  let vim_part: BadgeMode | undefined;
   // Where hint and command line mode return to: media mode when they were opened from it, else normal.
   let back_mode: Mode = "normal";
   // The media mode began in item mode, so Escape goes back to item mode.
@@ -41,6 +43,7 @@ export function create_mode_state(initial: Mode = "normal", focused: () => unkno
     // Focus ends media mode without set_mode_, so the origin is dropped here for every route out.
     if (next !== "media" && !is_line(next)) media_from_item = false;
     mode = next;
+    vim_part = undefined;
     on_change(mode);
     on_display_change();
   };
@@ -97,7 +100,10 @@ export function create_mode_state(initial: Mode = "normal", focused: () => unkno
     // The mode as the badge and the reports name it: insert inside a session reads `vim_insert`. `shown` follows the one-shot normal prefix, as the badge does.
     badge_mode_: (shown?: boolean): BadgeMode => {
       const own = shown && armed === 2 ? "normal" : mode;
-      return in_vim && own === "insert" ? "vim_insert" : own;
+      return in_vim && own === "insert" ? "vim_insert" : (own === "vim" && vim_part) || own;
+    },
+    set_vim_part_: (part: BadgeMode | undefined) => {
+      if (mode === "vim" && part !== vim_part) (vim_part = part), on_display_change();
     },
     get_mode_: () => mode,
     set_mode_,

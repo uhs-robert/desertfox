@@ -9,10 +9,11 @@ export type TextBox = {
   value: string;
   selectionStart: number | null;
   selectionEnd: number | null;
+  selectionDirection?: string | null;
   maxLength: number;
   readOnly: boolean;
   localName: string;
-  setSelectionRange: (start: number, end: number) => void;
+  setSelectionRange: (start: number, end: number, direction?: "forward" | "backward") => void;
 };
 
 // The page's editing command, `document.execCommand`. A fake stands in for it in tests.
@@ -58,6 +59,12 @@ export function walk_history(box: TextBox, kind: "undo" | "redo", count: number,
   while (steps < count && as_own_edit(() => exec(kind))) steps++;
   if (steps > 0) place_caret(box, box.selectionStart ?? 0);
   return steps;
+}
+
+// The caret one character left of where an insert ended, but not past the start of its row: where Vim leaves it on Escape.
+export function step_left(box: TextBox): void {
+  const at = box.selectionStart ?? 0;
+  if (at > 0 && box.value[at - 1] !== "\n") place_caret(box, at - (/[\udc00-\udfff]/.test(box.value[at - 1]!) && /[\ud800-\udbff]/.test(box.value[at - 2] ?? "") ? 2 : 1));
 }
 
 // A caret in normal mode stands on a character, so one past the end of a line or the text is clamped back.
