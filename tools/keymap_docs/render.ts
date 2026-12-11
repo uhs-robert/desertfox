@@ -95,7 +95,7 @@ const MODE_NOTES: Partial<Record<KeymapMode, string>> = {
   list_session:
     "`x` acts on the selected sessions, or on the highlighted session when none is selected. `r` asks for a new name and renames the highlighted session only: selected rows do not apply.",
   list_workspace:
-    "`x` acts on the selected workspaces, or on the highlighted workspace when none is selected. `r` and `n` ask for a new name or number and act on the highlighted workspace only: selected rows do not apply. A workspace that another window shows stays out of the selection.",
+    "`x` acts on the selected workspaces, or on the highlighted workspace when none is selected. `r` and `n` ask for a new name or number and act on the highlighted workspace only: selected rows do not apply. `n` also clears the selection, because a number can swap the numeric names of two workspaces. A workspace that another window shows stays out of the selection.",
   tab_visual:
     "These keys are the tab range of the focused vertical tab strip, which `v` starts there with the browser module on. A key this table does not bind ends the range and goes on as a sidebar key. A tab range also takes `c` and a container key (from `container_keys`, `c` by default), which reopens every tab of the range in that container and ends the range. A tab already in the container stays. There is no `C` row: it ends the range and acts on the focused tab. These rows depend on the user's config, so they are not in the table.",
 };

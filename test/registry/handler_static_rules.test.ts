@@ -130,14 +130,14 @@ const EXPECTED_REFUSALS: Record<string, RegExp[]> = {
   // A switch or move looks the name up first, and the stub registry holds none.
   "workspace.switch": [/No workspace named/],
   "workspace.move": [/No workspace named/],
-  "workspace.rename": [/has no workspaces/],
+  "workspace.rename": [/has no workspaces/, /No workspace named/],
   "workspace.close": [/has no workspaces/],
   "workspace.close_others": [/has no workspaces/],
   "workspace.open": [/has no workspaces/],
   "workspace.slot": [/No workspace with number/],
   "workspace.last": [/has no workspaces/],
   "workspace.shift": [/has no workspaces/],
-  "workspace.number": [/has no workspaces/],
+  "workspace.number": [/has no workspaces/, /No workspace named/],
   "tabgroup.workspace": [/the tab is in no group/],
   // The stub window has no range to keep.
   "tab.visual": [/The tab range has ended/],

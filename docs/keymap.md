@@ -743,7 +743,7 @@ Every key of list mode that this table does not bind also works here: it runs as
 
 Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_workspace mode.
 
-`x` acts on the selected workspaces, or on the highlighted workspace when none is selected. `r` and `n` ask for a new name or number and act on the highlighted workspace only: selected rows do not apply. A workspace that another window shows stays out of the selection.
+`x` acts on the selected workspaces, or on the highlighted workspace when none is selected. `r` and `n` ask for a new name or number and act on the highlighted workspace only: selected rows do not apply. `n` also clears the selection, because a number can swap the numeric names of two workspaces. A workspace that another window shows stays out of the selection.
 
 ### caret
 

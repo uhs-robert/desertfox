@@ -67,7 +67,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     const fresh = state.tabs.find((tab) => tab.active);
     expect(home.workspace === state.ids["1"], `the home tab is in ${home.workspace}`);
     expect(fresh.workspace === state.ids.mail && state.active === state.ids.mail, `the new tab or the window is not in mail: ${JSON.stringify(state)}`);
-  });
+  }, { setup: true });
 
   await run_case("a page opened in mail joins mail, and workspace.switch 1 goes back to the home tab and hides mail", async () => {
     await open_page("page", "p58_mail", { new_tab: true });
@@ -82,7 +82,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
       return tab_with(now, "home_p58")?.active === true && now.tabs.find((tab) => tab.id === mail_id)?.hidden === true && now.active === now.ids["1"];
     });
     await settle_focus();
-  });
+  }, { setup: true });
 
   await run_case("activating a hidden mail tab from outside moves the window to mail and hides workspace 1", async () => {
     const home_id = tab_with(await read_window(), "home_p58").id;
@@ -93,7 +93,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
       return now.active === now.ids.mail && now.tabs.find((tab) => tab.id === home_id)?.hidden === true;
     });
     await settle_focus();
-  });
+  }, { setup: true });
 
   await run_case("3w< carries the shown workspace past three others in one step, and 3w> carries it back", async () => {
     // Two more workspaces make four, and each new one is shown and numbered last.
@@ -124,7 +124,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
     await run_line(":workspace.switch mail");
     await poll_until("mail to show again", async () => { const now = await read_window(); return now.active === now.ids.mail; });
     await settle_focus();
-  });
+  }, { setup: true });
 
   // Firefox 161 resolves remove with true for a required permission and still holds it, so nothing can strand the hidden tabs.
   await run_case("permissions.remove of the required tabHide changes nothing", async () => {
@@ -213,7 +213,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
   // Tab on a workspace line starts list mode: x closes the highlighted workspace, r renames it and n numbers it, through the value picker.
   await run_case("workspace list: x closes, r renames and n numbers the highlighted workspace", async () => {
     const registry = () => in_background(`browser.storage.local.get("desertfox_workspaces").then((stored) => stored.desertfox_workspaces.workspaces.map((entry) => [entry.name, entry.num]))`);
-    // Escape goes back to typing, then hides the list, then closes the line. Each press waits for its own effect before the next.
+    // Escape goes back to typing, then hides the list, then closes the line. The harness's close_cmdline does not see the first step, because the list and the text stay as they were.
     const leave_line = async () => {
       await press_keys("-k", "Escape");
       const typing = await wait_cmdline((state) => state.prompt !== "workspace: ", "Escape to go back to typing");
@@ -231,7 +231,7 @@ export async function run_cases({ rdp, extension_id, run_case, setup, expect, po
       await press_keys("-k", "Tab");
       await wait_cmdline((state) => state.prompt === "workspace: " && state.selected !== null && state.note.startsWith("list: workspace"), `list mode on ${word}`);
     };
-    // The 3w< case made p58_a and p58_b, which hide with a tab each and show in the lists.
+    // The setup cases made p58_a and p58_b (the 3w< case), which hide with a tab each and show in the lists.
     const before = await read_window();
     expect(["p58_a", "p58_b"].every((name) => before.names.includes(name) && before.active !== before.ids[name]), `the case needs p58_a and p58_b hidden: ${JSON.stringify(before.names)}`);
     await list_on("workspace.close", "p58_a");

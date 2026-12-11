@@ -211,6 +211,7 @@ export function create_list_ops(ctx: ListCtx): ListOps {
     const stale_after_verb = LIST_KINDS[kind].stale_after_verb;
     // A verb whose rows change ref (a rename) sets the cursor here, so a key with fixed args and a value from the picker both follow the stored name.
     const lands_on = LIST_KINDS[kind].verbs[verb_id]!.lands_on?.(args);
+    if (problem === undefined && LIST_KINDS[kind].verbs[verb_id]!.clears_marks) selection.clear();
     if (lands_on !== undefined) ctx.cursor_after_close_ = make_mark_key(kind, lands_on);
     return problem === undefined ? { kind: "run_verb", kind_name: LIST_KIND_HEADS[kind].name, invocations, ...(stale_after_verb && { stale_after_verb }) } : { kind: "render" };
   };

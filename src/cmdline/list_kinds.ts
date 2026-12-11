@@ -7,8 +7,8 @@ import type { LiveKind, Peek } from "../shared/completion/live.ts";
 export type ListKind = {
   // The commands that act on the kind's rows, by command id. `removes` says whether a call takes its rows out of the list, so the cursor moves off them.
   // `drops_at_cursor` says whether a call moves the marked rows beside the highlighted row, which the session passes as `to` and `side`.
-  // `highlighted_only` makes a call ignore the marks, for a verb that one value cannot serve for many rows. `lands_on` gives the ref the row has after the call, so the cursor follows a row whose ref changes. `target_key` is the param that carries the row's ref, where it is not the kind's usual one.
-  verbs: Record<string, { removes: (verb_args: Record<string, unknown> | undefined) => boolean; drops_at_cursor?: (verb_args: Record<string, unknown> | undefined) => boolean; highlighted_only?: true; target_key?: string; lands_on?: (verb_args: Record<string, unknown>) => string | undefined }>;
+  // `highlighted_only` makes a call ignore the marks, for a verb that one value cannot serve for many rows. `lands_on` gives the ref the row has after the call, so the cursor follows a row whose ref changes. `clears_marks` drops every mark when the call runs, for a verb that changes the refs of rows other than its own. `target_key` is the param that carries the row's ref, where it is not the kind's usual one.
+  verbs: Record<string, { removes: (verb_args: Record<string, unknown> | undefined) => boolean; drops_at_cursor?: (verb_args: Record<string, unknown> | undefined) => boolean; highlighted_only?: true; clears_marks?: true; target_key?: string; lands_on?: (verb_args: Record<string, unknown>) => string | undefined }>;
   // The fetched sources whose rows a verb changes. The page reads them again after the verb answers. A kind whose rows the tab model patches has none.
   stale_after_verb?: readonly LiveKind[];
   // The refs of the rows that still exist, in the order a verb acts on them, or undefined before the kind's source has a snapshot. A mark whose ref is missing here is dropped.
@@ -48,12 +48,12 @@ export const LIST_KINDS: Record<RowKind, ListKind> = {
     live_refs: (peek) => peek("sessions")?.map((item) => item.name),
     target: (refs) => refs.map((name) => ({ name })),
   },
-  // A workspace's name is unique too. Closing names it in `name`, but rename and number already use `name` or `number` for their value, so they name the row in `workspace`. Both act on the highlighted row only, and a number reorders the rows without changing the ref.
+  // A workspace's name is unique too. Closing names it in `name`, but rename and number already use `name` or `number` for their value, so they name the row in `workspace`. Both act on the highlighted row only, and a number reorders the rows without changing the ref. A number also swaps the numeric names of two workspaces, so a mark could name another row afterwards, and the call clears every mark.
   workspace: {
     verbs: {
       "workspace.close": { removes: () => true },
       "workspace.rename": { removes: () => false, highlighted_only: true, target_key: "workspace", lands_on: (verb_args) => (typeof verb_args.name === "string" ? normalize_session_name(verb_args.name) : undefined) },
-      "workspace.number": { removes: () => false, highlighted_only: true, target_key: "workspace" },
+      "workspace.number": { removes: () => false, highlighted_only: true, clears_marks: true, target_key: "workspace" },
     },
     stale_after_verb: ["workspaces", "here_workspaces"],
     live_refs: (peek) => {

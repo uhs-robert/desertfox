@@ -560,6 +560,23 @@ test("an empty or padded workspace target acts on the shown workspace or the nam
   assert.deepEqual(names(), ["first", "second"]);
 });
 
+test("a named target needs no shown workspace, and an omitted one still does", async () => {
+  const registry = [{ id: "a", name: "a", num: 1 }];
+  const { fake, workspaces } = await started([{ window_id: 2, value: "a" }, {}], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false, value: "a" }], registry });
+  await assert.rejects(workspaces.rename(1, "x"), /no workspaces/);
+  await assert.rejects(workspaces.reorder(1, { kind: "set", number: 4 }), /no workspaces/);
+  assert.equal(await workspaces.rename(1, "b", "a"), "a");
+  await workspaces.reorder(1, { kind: "set", number: 4 }, "b");
+  assert.deepEqual(numbers_of(fake), [["b", 4]]);
+});
+
+test("a number for a target that no window holds keeps its numeric name in step and drops no other workspace", async () => {
+  const registry = [{ id: "a", name: "a", num: 1 }, { id: "b", name: "2", num: 2 }, { id: "t", name: "3", num: 3 }];
+  const { fake, workspaces } = await started([{ value: "a" }, { value: "b", hidden: true }], { windows: [{ id: 1, incognito: false, value: "a" }], registry });
+  await workspaces.reorder(1, { kind: "set", number: 2 }, "3");
+  assert.deepEqual(registry_of(fake).map((entry) => [entry.id, entry.name, entry.num]), [["a", "a", 1], ["b", "3", 3], ["t", "2", 2]]);
+});
+
 test("a tab dragged in from another window joins the shown workspace", async () => {
   const { fake, workspaces, settled, id_of } = await started([{}], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
   await workspaces.create(1, "two");
