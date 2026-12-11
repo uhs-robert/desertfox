@@ -15,6 +15,7 @@ export const MODULE_LEVELS: readonly string[] = [
   "The which-key panel draws the modern look, so the extension names that style in the state only for a module of this level.",
   "The module opens Firefox's own context menu at a point of a web page, and a page hint on a locked page takes the context menu action.",
   "The module zooms the PDF viewer without the private FullZoom methods that Firefox 163 hides, so a module of an older level no longer zooms a PDF there.",
+  "The status bar draws the parts of a vim session in a text box (VIM [N], VIM [I], VIM [V], VIM [VL]), and the locked pages feature loads the vim bundle of the extension. A module of an older level draws the session as normal or insert mode, and refuses the bundle on the PDF viewer and Reader View.",
 ];
 // The computed constants here are marked pure, so a bundle that imports the protocol but reads no level, such as locked_shim.js under its size guard, drops this file.
 export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
@@ -62,6 +63,7 @@ export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
 // `context_menu`: the module answers `context_menu.open`, which opens Firefox's own context menu at a point of a web page, in the frame that holds the point.
 // `hint_context_menu`: a page session on a locked page takes the `context_menu` action. A pick opens Firefox's own context menu at the target's center, with an event the module sends itself.
 // `pdf_zoom`: the module answers `zoom.apply` with its own check for the PDF viewer and its own message to pdf.js. An older module calls `FullZoom._isPDFViewer` and `FullZoom.sendMessageToPDFViewer`, which Firefox 163 made private, so it does nothing on a PDF there. The extension sends the request either way.
+// `bar_vim`: the bar knows the modes `vim`, `vim_insert`, `vim_visual` and `vim_visual_line` that a vim session reports, and draws VIM [N], VIM [I], VIM [V] and VIM [VL]. The extension names them in the state only for a module with it. For an older module the state says insert mode in place of any of them, because its bar skips a mode it does not know and would keep the old one.
 export const MODULE_FEATURES = {
   "chrome-hints": { page_hints: 1, cmdline_hints: 1, hint_mode_keys: 1, hint_links: 1, hint_filters: 1, hint_states: 1, hint_texts: 1, hint_frames: 1, hint_inspect: 1, hint_media: 1, rapid_toggle: 1, hint_reload: 1, visual_hints: 1, hint_context_menu: 12 },
   commands: { mode_keys: 1, macro_replay: 1, macro_mode_keys: 1, macro_replay_stop: 1 },
@@ -74,7 +76,7 @@ export const MODULE_FEATURES = {
   panes: { pane_moves: 1, pane_focus_down: 1, addon_panels: 7, chat_ask: 8 },
   "popup-walk": { popup_keymap: 1 },
   sidebar: { strip_marks: 1, strip_tab_keys: 1, strip_find: 1, strip_range_rows: 3, strip_drop: 6 },
-  statusbar: { bar: 1, bar_message: 1 },
+  statusbar: { bar: 1, bar_message: 1, bar_vim: 14 },
   visual: { visual_mode: 1, caret_keys: 1 },
   whichkey: { which_key_root: 1, which_key_256: 1, which_key_ui_style: 5, which_key_ui_style_terminal: 10, which_key_ui_style_modern: 11 },
   zoom: { pdf_zoom: 13 },

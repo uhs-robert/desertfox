@@ -965,7 +965,7 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   const hello = checked_hello({ level: 1 });
   assert.equal(hello.off, undefined);
   const said = every_feature.filter((feature) => has_hello_feature(hello, feature));
-  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "pdf_zoom" && feature !== "which_key_ui_style_terminal" && feature !== "which_key_ui_style_modern" && feature !== "context_menu" && feature !== "hint_context_menu"));
+  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "pdf_zoom" && feature !== "bar_vim" && feature !== "which_key_ui_style_terminal" && feature !== "which_key_ui_style_modern" && feature !== "context_menu" && feature !== "hint_context_menu"));
   assert.equal(has_hello_feature(checked_hello({ level: 2 }), "strip_range_rows"), false, "level 3 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 4 }), "which_key_ui_style"), false, "level 5 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 5 }), "strip_drop"), false, "level 6 is its minimum");
@@ -984,6 +984,10 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   assert.equal(has_hello_feature(checked_hello({ level: MODULE_FEATURES["chrome-hints"].hint_context_menu - 1 }), "hint_context_menu"), false);
   assert.equal(has_hello_feature(checked_hello({ level: MODULE_FEATURES.zoom.pdf_zoom - 1 }), "pdf_zoom"), false, "the level before its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: MODULE_FEATURES.zoom.pdf_zoom }), "pdf_zoom"), true);
+  const bar_vim_level = MODULE_FEATURES.statusbar.bar_vim;
+  assert.equal(has_hello_feature(checked_hello({ level: bar_vim_level - 1 }), "bar_vim"), false, "an older module is not asked for the vim parts");
+  assert.equal(has_hello_feature(checked_hello({ level: bar_vim_level }), "bar_vim"), true);
+  assert.equal(has_hello_feature(checked_hello({ level: bar_vim_level, off: ["statusbar"] }), "bar_vim"), false, "with the bar off there is no bar to draw them");
   assert.deepEqual(every_feature.filter((feature) => !has_hello_feature(checked_hello({ level: MODULE_LEVEL }), feature)), []);
 });
 

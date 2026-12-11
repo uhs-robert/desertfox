@@ -131,7 +131,7 @@ import { is_reply, MAX_ERROR_CHARS } from "../shared/browser_module_protocol.ts"
 import { UI_STYLE_NAMES } from "../shared/ui_style_names.ts";
 import { touches_settings } from "../shared/storage_watch.ts";
 import { keep_chain, warn_and_go } from "../shared/swallow.ts";
-import { mode_of_record } from "./tab_modes.ts";
+import { badge_of_record, mode_of_record } from "./tab_modes.ts";
 import type { TabModeRecord } from "./tab_modes.ts";
 
 type SessionStorage = Pick<typeof browser.storage.session, "get" | "set" | "remove">;
@@ -678,7 +678,11 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   return checked;
 }
 
-export const tab_state_of = (record: TabModeRecord): TabState => ({ mode: mode_of_record(record), live: record.live === true });
+// The mode the bar shows. A module with `bar_vim` gets the vim part of the session (`vim_insert`). An older one skips a mode it does not know and keeps the last, so it gets insert mode for the whole session.
+export const tab_state_of = (record: TabModeRecord, with_vim = false): TabState => {
+  const mode = mode_of_record(record);
+  return { mode: with_vim ? badge_of_record(record) ?? mode : mode === "vim" ? "insert" : mode, live: record.live === true };
+};
 
 // The tab id of a tab mode key, or undefined for the manual insert hold key that shares the prefix.
 export const tab_id_of_key = (key: string): string | undefined => (key.startsWith(TAB_MODE_STORAGE_PREFIX) && /^\d{1,10}$/.test(key.slice(TAB_MODE_STORAGE_PREFIX.length)) ? key.slice(TAB_MODE_STORAGE_PREFIX.length) : undefined);
@@ -805,6 +809,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   let hello_visual = false;
   // Whether that hello says the bar draws toasts. An older module builds a bar that ignores the field, so its refusals stay desktop notices.
   let hello_message = false;
+  // Whether that hello says the bar draws the parts of a vim session.
+  let hello_vim = false;
   // Whether that hello says the module defines the mode commands, so the tree may carry them.
   let hello_mode_keys = false;
   // The hello features that change which page hint keys the module runs: `hb`, `hf`, `hx`, `ht`, `hint_frames`, the visual picks, `hint_media`, `hint_inspect`, `hint_grab`, `hint_media_mode`, `hint_grab_move`, `item_mode` and `hint_context_menu`.
@@ -906,7 +912,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   const tab_of_record = (id: string, record: TabModeRecord): TabState => {
     if (record.awaiting_commit) loading.add(id);
     else loading.delete(id);
-    return tab_with_bar(id, tab_state_of(record), false);
+    return tab_with_bar(id, tab_state_of(record, hello_vim), false);
   };
 
   const kinds = deps.kinds ?? { from_module: MODULE_TO_EXTENSION_KINDS, from_extension: EXTENSION_TO_MODULE_KINDS };
@@ -1033,6 +1039,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     hello_bar = bar_built(hello);
     const checked_hello = validate_module_hello(hello);
     hello_message = hello_bar && checked_hello.ok && has_hello_feature(checked_hello.value, "bar_message");
+    hello_vim = hello_bar && checked_hello.ok && has_hello_feature(checked_hello.value, "bar_vim");
     const root_list_changed = hello_root_list !== root_list_built(hello);
     hello_root_list = root_list_built(hello);
     const visual_changed = hello_visual !== visual_built(hello);
@@ -1096,6 +1103,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       hello_visual = false;
       visual_modes.clear();
       hello_message = false;
+      hello_vim = false;
       hello_mode_keys = false;
       hello_hints = hint_features_of(undefined);
       hello_strip_find = false;

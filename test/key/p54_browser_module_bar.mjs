@@ -1,6 +1,7 @@
 // The status bar the browser module draws under the page area: it shows the mode, the half-typed keys and the scroll place of a locked page, it takes the corner badge's place, its ignore text reads against the real bar background, and the focus edge marks real sidebars, split views and TextFox borders.
 // Set DESERTFOX_SHOT_DIR to also save screenshots of the bar.
 import { createServer } from "node:http";
+import { ALT } from "./harness.mjs";
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["ui", "keys"];
@@ -76,6 +77,21 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
     await poll_until("the pending keys to clear", async () => !(await bar_now())?.left.includes("g"));
     expect(!(await badge_present()), "the corner badge is still on the page while the bar is up");
+  });
+
+  await run_case("the bar names the parts of a vim session: VIM [N], VIM [I] in its insert, VIM [N] again, then NORMAL on leaving", async () => {
+    await home("bm_bar_vim");
+    await poll_until("the bar to show NORMAL", left_is("NORMAL"), { timeout_ms: 8000 });
+    await in_selected_page(`(win) => { const box = win.document.createElement("textarea"); box.id = "bar_vim_box"; win.document.body.append(box); box.focus(); return true; }`);
+    await poll_until("INSERT in the bar with the box focused", left_is("INSERT"));
+    await press_keys(...ALT("n"));
+    await poll_until("VIM [N] in the bar", left_is("VIM [N]"));
+    await press_keys("i");
+    await poll_until("VIM [I] in the bar", left_is("VIM [I]"));
+    await press_keys("-k", "Escape");
+    await poll_until("VIM [N] again", left_is("VIM [N]"));
+    await press_keys("-k", "Escape");
+    await poll_until("NORMAL after leaving", left_is("NORMAL"));
   });
 
   await run_case("a locked page shows its scroll place, which moves with j", async () => {
