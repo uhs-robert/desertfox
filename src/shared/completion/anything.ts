@@ -63,7 +63,7 @@ function search_rows(word: string, engines: readonly EngineItem[], usage: string
 
 const tab_with_ref = (tab: FinderTab, boost?: number): Row => ({ ...tab.row, ref: encode_ref({ kind: "tab", id: tab.id }), ...(boost ? { boost } : {}) });
 const closed_row = (entry: AnythingItems["closed"][number], usage: string) => url_row(entry.title, entry.url, "closed", { kind: "closed", session_id: entry.session_id }, usage, entry.boost);
-const history_row = (entry: AnythingItems["history"][number], usage: string) => url_row(entry.title, entry.url, "hist", { kind: "page", url: entry.url }, usage, entry.boost);
+const history_row = (entry: AnythingItems["history"][number], usage: string): Row => ({ ...url_row(entry.title, entry.url, "hist", { kind: "page", url: entry.url }, usage, entry.boost), kind: "history", row_ref: entry.url });
 const quickmark_row = (mark: AnythingItems["quickmarks"][number], usage: string) => url_row(mark.key, mark.url, "qm", { kind: "page", url: mark.url }, usage, mark.boost);
 
 // Only the rows the list shows claim an address, so a page that a hidden group also holds still shows. The line's own tab claims its address, so its page is not offered again.

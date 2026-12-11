@@ -56,7 +56,7 @@ const read_probe = (frame_window) => JSON.parse(frame_window.document.documentEl
 
 const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 
-export async function run_cases({ rdp, extension_id, run_case, setup, on_teardown, expect, press_keys, poll_until, settle_focus, wait_cmdline, close_cmdline, open_cmdline, url_of, events, wait_event }) {
+export async function run_cases({ rdp, extension_id, run_case, setup, on_teardown, expect, press_keys, poll_until, settle_focus, wait_cmdline, close_cmdline, open_cmdline, url_of, events, wait_event, read_cmdline_state }) {
   const background = (code) => evaluate_in_background(rdp, extension_id, code);
   const target = url_of("page", "p42_target");
   const shows_target_only = (line) => line.rows === 1 && line.row_texts[0].includes(TARGET_TITLE) && line.note !== "loading";
@@ -120,6 +120,44 @@ export async function run_cases({ rdp, extension_id, run_case, setup, on_teardow
     expect(Math.max(...frames) < frame_bound_ms, `a key took ${Math.max(...frames)} ms to draw, bound ${frame_bound_ms} ms`);
     expect(rows_ms < rows_bound_ms, `the last word's rows took ${rows_ms} ms, bound ${rows_bound_ms} ms`);
     await close_cmdline();
+  });
+
+  // Tab on history rows starts list mode, and x deletes. The case adds its own pages and waits for the Worker to list them, so it needs no earlier case. Each key waits for its effect in the history and the list before the next one.
+  await run_case("history list: x deletes the marked page, then the highlighted one, and the rows leave the open list", async () => {
+    const pages = ["one", "two", "three"].map((name, index) => ({ url: url_of("page", `p42h_${name}`), title: `Quokka history ${name}`, at: SEED_START + (SEEDED + 10 + index) * 1000 }));
+    const urls = JSON.stringify(pages.map((page) => page.url));
+    on_teardown(() => background(`Promise.all(${urls}.map((url) => browser.history.deleteUrl({ url })))`));
+    for (const page of pages) await background(`browser.history.addUrl({ url: ${JSON.stringify(page.url)}, title: ${JSON.stringify(page.title)}, visitTime: ${page.at} })`);
+    const gone = () => background(`Promise.all(${urls}.map((url) => browser.history.getVisits({ url }).then((visits) => visits.length === 0)))`).then((flags) => flags.filter(Boolean).length);
+    // Each line ranks a snapshot of its own, so each try opens a new line until the Worker has taken the three addresses.
+    const started = Date.now();
+    for (;;) {
+      await open_cmdline();
+      await press_keys("history quokka");
+      const found = await wait_cmdline((line) => line.rows === 3 && line.note !== "loading", "the three pages in the history list", 2000).then(() => true, () => false);
+      if (found) break;
+      await close_cmdline();
+      expect(Date.now() - started < SEED_INTAKE_LIMIT_MS, "the rank Worker never listed the three pages");
+    }
+    try {
+      await press_keys("-k", "Tab");
+      await wait_cmdline((line) => line.prompt === "history: " && line.selected !== null && line.note.startsWith("list: history"), "list mode on the history rows");
+      await press_keys("-k", "space");
+      await wait_cmdline((line) => line.selected_tabs === 1, "Space to mark the first row");
+      await press_keys("x");
+      await poll_until("x to delete the marked page", async () => (await gone()) === 1);
+      await wait_cmdline((line) => line.rows === 2 && line.selected_tabs === 0 && line.prompt === "history: ", "the deleted row to leave the list, with its mark");
+      await press_keys("x");
+      await poll_until("x to delete the highlighted page", async () => (await gone()) === 2);
+      await wait_cmdline((line) => line.rows === 1 && line.prompt === "history: ", "the second deleted row to leave the list");
+    } finally {
+      const line = await read_cmdline_state();
+      if (line.open && line.prompt === "history: ") {
+        await press_keys("-k", "Escape");
+        await wait_cmdline((after) => !after.open || after.prompt !== "history: ", "Escape to leave list mode");
+      }
+      await close_cmdline();
+    }
   });
 
   // Last: Enter opens the target, which adds a visit of its own.

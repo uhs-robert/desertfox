@@ -53,7 +53,7 @@ const MAX_BYTES = {
   // The finder (`,,`) ranking of the command line page. Loads on the first `,,` completion.
   "cmdline_finder.js": 4.25 * 1024,
   // The list mode operations of the command line page: verbs, marks, picker and drop. Loads when Tab starts list mode.
-  "cmdline_list.js": 8.5 * 1024,
+  "cmdline_list.js": 9 * 1024,
   // The regex page search Worker.
   "find_worker.js": 2 * 1024,
   // The history rank Worker. Loads once per background start, never in a page.

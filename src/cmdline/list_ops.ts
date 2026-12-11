@@ -139,9 +139,9 @@ export function create_list_ops(ctx: ListCtx): ListOps {
   // Marks belong to their list: a list with no row of a kind hides its marks, so they neither act nor clear there. In a mixed list the verb acts on the marked rows of one kind and the rest is counted as skipped.
   const acted_rows = (kind: RowKind, highlighted_only = false): { refs: string[]; skipped: number } => {
     if (!highlighted_only && selection.size > 0 && ctx.on_marked_list_()) {
-      const live = LIST_KINDS[kind].live_refs(ctx.peek_) ?? [];
       const marked = new Set([...selection].filter((key) => kind_of_mark(key) === kind).map(ref_of_mark));
-      return { refs: live.filter((ref) => marked.has(ref)), skipped: [...selection].filter((key) => kind_of_mark(key) !== kind).length };
+      const live = LIST_KINDS[kind].live_refs(ctx.peek_);
+      return { refs: live ? live.filter((ref) => marked.has(ref)) : [...marked], skipped: [...selection].filter((key) => kind_of_mark(key) !== kind).length };
     }
     const row = rows()[highlighted()];
     return { refs: row?.kind === kind && row.row_ref !== undefined ? [row.row_ref] : [], skipped: 0 };
@@ -220,6 +220,7 @@ export function create_list_ops(ctx: ListCtx): ListOps {
     // A verb whose rows change ref (a rename) sets the cursor here, so a key with fixed args and a value from the picker both follow the stored name.
     const lands_on = verb.lands_on?.(args);
     if (problem === undefined && verb.clears_marks) selection.clear();
+    if (problem === undefined && verb.unmarks_acted) for (const ref of refs) selection.delete(make_mark_key(kind, ref));
     if (lands_on !== undefined) ctx.cursor_after_close_ = make_mark_key(kind, lands_on);
     return problem === undefined ? { kind: "run_verb", kind_name: LIST_KIND_HEADS[kind].name, invocations, ...(stale_after_verb && { stale_after_verb }) } : { kind: "render" };
   };

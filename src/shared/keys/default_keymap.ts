@@ -778,7 +778,7 @@ const DEVTOOLS_KEYS: ModeBindings = {
   "?": { id: "help.whichkey", label: "Show the keys" },
 };
 
-// The keys of the command line's list mode, which Tab starts on rows that have actions. They take no text: a letter that no key binds does nothing here, and `i` goes back to typing. `v` and `V` start a range that selects or deselects as the highlight moves, `<C-a>` selects every shown row and `<C-r>` inverts them. The kind modes (`list_tab`, `list_mark`, `list_quickmark`, `list_session`, `list_workspace`, `list_bookmark`) take these keys too (`MODE_PARENTS`).
+// The keys of the command line's list mode, which Tab starts on rows that have actions. They take no text: a letter that no key binds does nothing here, and `i` goes back to typing. `v` and `V` start a range that selects or deselects as the highlight moves, `<C-a>` selects every shown row and `<C-r>` inverts them. The kind modes (`list_tab`, `list_mark`, `list_quickmark`, `list_session`, `list_workspace`, `list_bookmark`, `list_history`) take these keys too (`MODE_PARENTS`).
 const LIST_KEYS: ModeBindings = {
   "<Escape>": { id: "mode.escape", label: "Clear the selection, then go back to typing" },
   "<C-c>": { id: "cmdline.close", label: "Close the line (copies when text is selected)" },
@@ -833,10 +833,13 @@ const LIST_BOOKMARK_KEYS: ModeBindings = {
   M: { id: "bookmark.move", prompt: { param: "folder" }, label: "Move the bookmarks to a folder" },
 };
 
+// The letter for history rows: `x` deletes every visit of the selected addresses, or of the highlighted one. In a mixed list (`open`, the finder) only the history rows take it.
+const LIST_HISTORY_KEYS: ModeBindings = { x: { id: "history.delete", prompt: { param: "url" }, label: "Delete the pages from history" } };
+
 // The hints that pick a player or a control, and the command line. A normal key that is not about media stays out, so its letter reaches the site (`t` is YouTube's theater mode).
 const MEDIA_KEYS_OF_NORMAL: readonly string[] = ["f", ":", "A", ";M", ";m", ";ym"];
 
 // Each child mode takes the keys of its parent that it does not bind itself (`src/shared/keys/mode_parents.ts`).
-const MODE_PARENTS: KeymapConfig["mode_parents"] = { item: { parent: "normal" }, media: { parent: "normal", only: MEDIA_KEYS_OF_NORMAL }, item_visual: { parent: "item", leave: true }, tab_visual: { parent: "normal", leave: true }, list_tab: { parent: "list" }, list_mark: { parent: "list" }, list_quickmark: { parent: "list" }, list_session: { parent: "list" }, list_workspace: { parent: "list" }, list_bookmark: { parent: "list" } };
+const MODE_PARENTS: KeymapConfig["mode_parents"] = { item: { parent: "normal" }, media: { parent: "normal", only: MEDIA_KEYS_OF_NORMAL }, item_visual: { parent: "item", leave: true }, tab_visual: { parent: "normal", leave: true }, list_tab: { parent: "list" }, list_mark: { parent: "list" }, list_quickmark: { parent: "list" }, list_session: { parent: "list" }, list_workspace: { parent: "list" }, list_bookmark: { parent: "list" }, list_history: { parent: "list" } };
 
-export const DEFAULT_KEYMAP: KeymapConfig = { ...BASE_SECTIONS, media: MEDIA_KEYS, grab: GRAB_KEYS, sidebar: SIDEBAR_KEYS, popup: POPUP_KEYS, devtools: DEVTOOLS_KEYS, item: ITEM_KEYS, item_visual: ITEM_VISUAL_KEYS, tab_visual: TAB_VISUAL_KEYS, list: LIST_KEYS, list_tab: LIST_TAB_KEYS, list_mark: LIST_MARK_KEYS, list_quickmark: LIST_QUICKMARK_KEYS, list_session: LIST_SESSION_KEYS, list_workspace: LIST_WORKSPACE_KEYS, list_bookmark: LIST_BOOKMARK_KEYS, mode_parents: MODE_PARENTS };
+export const DEFAULT_KEYMAP: KeymapConfig = { ...BASE_SECTIONS, media: MEDIA_KEYS, grab: GRAB_KEYS, sidebar: SIDEBAR_KEYS, popup: POPUP_KEYS, devtools: DEVTOOLS_KEYS, item: ITEM_KEYS, item_visual: ITEM_VISUAL_KEYS, tab_visual: TAB_VISUAL_KEYS, list: LIST_KEYS, list_tab: LIST_TAB_KEYS, list_mark: LIST_MARK_KEYS, list_quickmark: LIST_QUICKMARK_KEYS, list_session: LIST_SESSION_KEYS, list_workspace: LIST_WORKSPACE_KEYS, list_bookmark: LIST_BOOKMARK_KEYS, list_history: LIST_HISTORY_KEYS, mode_parents: MODE_PARENTS };
