@@ -604,7 +604,7 @@ release:
 release_listed_lint:
     #!/usr/bin/env bash
     set -euo pipefail
-    jq -e '.version.license and (.summary["en-US"] | length <= 250)' amo/metadata.json >/dev/null || { echo "amo/metadata.json needs version.license and a summary of at most 250 characters." >&2; exit 1; }
+    jq -e '.version.license and (.summary["en-US"] | length <= 250) and (.version.approval_notes | length <= 3000)' amo/metadata.json >/dev/null || { echo "amo/metadata.json needs version.license, a summary of at most 250 characters and approval_notes of at most 3000 characters." >&2; exit 1; }
     # The source archive is HEAD, so a bad one shows before the bump too. AMO takes at most 200 MB of source.
     archive_tmp=$(mktemp)
     trap 'rm -f "$archive_tmp"' EXIT
