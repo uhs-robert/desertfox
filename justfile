@@ -457,7 +457,7 @@ release_stamp version:
     # Callers pass the version from src/manifest.json, not package.json: npm refuses x.y.z.N, so a beta lives in the manifest only and package.json keeps the last stable version. A script, not recipe code, so BUILD.md can give a reviewer the same step without just.
     node tools/release_stamp.mjs {{quote(version)}}
 
-# Create the GitHub release v<version> from the files release_stamp wrote: the stamped hosts, the command line, their checksums, the install script, the browser module as desertfox-module.tar and the signed xpi as desertfox-<version>.xpi, so a release build installs the host of its own version and a beta can update through updates.json. The xpi is the given file, and a missing one fails unless RELEASE_DRY_RUN=1. With no xpi argument the release carries the hosts and the module only, for a listed version whose xpi AMO signs later (add it with `gh release upload`). With a notes file the release body is that file, and an empty or missing file fails. Without one the body is a one-line note, for the beta workflow and the listed submit. A four-number version (x.y.z.N) is a prerelease. The tag targets RELEASE_TARGET when set, else HEAD, so push it first (release does). The beta workflow sets RELEASE_TARGET to the commit the build came from, which is older than HEAD when an approval took days. RELEASE_DRY_RUN=1 prints the gh command and creates nothing, and accepts a missing xpi.
+# Create the GitHub release v<version> from the files release_stamp wrote: the stamped hosts, the command line, their checksums, the install script, the browser module as desertfox-module.tar and the signed xpi as desertfox-<version>.xpi, so a release build installs the host of its own version and a beta can update through updates.json. The xpi is the given file, and a missing one fails unless RELEASE_DRY_RUN=1. With no xpi argument the release carries the hosts and the module only, for a listed version whose xpi AMO signs later (the nightly attach-listed workflow adds it). With a notes file the release body is that file, and an empty or missing file fails. Without one the body is a one-line note, for the beta workflow and the listed submit. A four-number version (x.y.z.N) is a prerelease. The tag targets RELEASE_TARGET when set, else HEAD, so push it first (release does). The beta workflow sets RELEASE_TARGET to the commit the build came from, which is older than HEAD when an approval took days. RELEASE_DRY_RUN=1 prints the gh command and creates nothing, and accepts a missing xpi.
 [private]
 release_publish version xpi="" notes_file="":
     #!/usr/bin/env bash
@@ -547,7 +547,7 @@ release_notes_file:
 release_notes_reset version:
     node tools/release_notes.mjs reset "$(just release_notes_file)" "$RELEASE_ASSETS_DIR/release-notes-{{version}}.source.md"
 
-# Release the next stable version (x.y.z) to the AMO listing: bump the patch version, stamp the hosts, write the module tar, hash both into host_sha256.json, commit and push the bump, create the GitHub release with the hosts, the module tar and the notes of RELEASE.md as its body, then submit the same build to the listed channel with the intro paragraph of the notes (the text before the first heading) plus a link to that GitHub release as plain text (tools/amo_notes.mjs) and the source archive (release_submit_listed). It signs nothing unlisted and installs nothing: Mozilla reviews the listed version for days, and you install it from AMO after approval. Add the approved xpi to the release with `gh release upload` (amo/README.md). The matching beta comes after the release PR merges: the nightly builds it because main changed, or run `just beta` for it at once. Fills the AMO key from rbw when either variable is empty. Needs a clean release branch and the release text under "# Next release" in RELEASE.md of the main checkout (git-ignored, see tools/release_notes.mjs), which must be non-empty and have an intro that fits the AMO cap before anything else runs (the full notes have no cap). RELEASE.md is reset after the listed submit succeeds, not after the publish, so a failed submit keeps the text for the recovery: `just sign_listed` (it takes the notes kept in RELEASE_ASSETS_DIR), then `just release_notes_reset <version>`. RELEASE_DRY_RUN=1 rehearses it: it still bumps the version and commits the bump locally (undo with `git reset --hard HEAD~1`), and it builds and lints, but it pushes nothing, creates no GitHub release, submits nothing to AMO, needs no AMO key and leaves RELEASE.md alone.
+# Release the next stable version (x.y.z) to the AMO listing: bump the patch version, stamp the hosts, write the module tar, hash both into host_sha256.json, commit and push the bump, create the GitHub release with the hosts, the module tar and the notes of RELEASE.md as its body, then submit the same build to the listed channel with the intro paragraph of the notes (the text before the first heading) plus a link to that GitHub release as plain text (tools/amo_notes.mjs) and the source archive (release_submit_listed). It signs nothing unlisted and installs nothing: Mozilla reviews the listed version for days, and you install it from AMO after approval. The nightly attach-listed workflow adds the approved xpi to the release (amo/README.md). After the submit and the reset it syncs the privacy policy and the previews of the listing (release_sync_listing), and a failed sync only prints the step and `just amo_listing`. The matching beta comes after the release PR merges: the nightly builds it because main changed, or run `just beta` for it at once. Fills the AMO key from rbw when either variable is empty. Needs a clean release branch and the release text under "# Next release" in RELEASE.md of the main checkout (git-ignored, see tools/release_notes.mjs), which must be non-empty and have an intro that fits the AMO cap before anything else runs (the full notes have no cap). RELEASE.md is reset after the listed submit succeeds, not after the publish, so a failed submit keeps the text for the recovery: `just sign_listed` (it takes the notes kept in RELEASE_ASSETS_DIR), then `just release_notes_reset <version>`. RELEASE_DRY_RUN=1 rehearses it: it still bumps the version and commits the bump locally (undo with `git reset --hard HEAD~1`), and it builds and lints, but it pushes nothing, creates no GitHub release, submits nothing to AMO, needs no AMO key and leaves RELEASE.md alone.
 release:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -591,13 +591,15 @@ release:
     # AMO validates the same way, so a validation error shows here and not after the GitHub release is public.
     node_modules/.bin/web-ext lint --source-dir dist --ignore-files "**/*.map" || { echo "web-ext lint found errors in dist/. Nothing was pushed or published. Fix them, undo the bump with 'git checkout -- package.json package-lock.json src/manifest.json', then rerun 'just release'." >&2; exit 1; }
     just release_commit_push
-    # The host release comes before the submit: the add-on's install command points at it, and Mozilla may approve fast. It has no xpi, which the maintainer adds after approval.
+    # The host release comes before the submit: the add-on's install command points at it, and Mozilla may approve fast. It has no xpi: the nightly attach-listed workflow adds it after approval.
     just release_publish "$version" "" "$notes_file" || { echo "The bump is pushed, but the GitHub release failed and nothing was submitted to AMO. After fixing gh, run 'just release_publish $version \"\" $notes_file', then 'just sign_listed' and 'just release_notes_reset $version'. RELEASE.md is unchanged until then." >&2; exit 1; }
     WEB_EXT_API_KEY="$amo_key" WEB_EXT_API_SECRET="$amo_secret" just release_submit_listed "$version" "$notes_file" || { echo "The GitHub release v$version is published, but the listed submit failed. First look at the AMO developer hub: if it lists $version, the number is burned, so do not submit again. Otherwise fix the cause and run 'just sign_listed' (it submits $version with the notes in $notes_file). Then run 'just release_notes_reset $version'. RELEASE.md is unchanged until then. Do not rerun 'just release': it bumps a second version." >&2; exit 1; }
     # A dry run publishes nothing, so the notes are still unpublished.
     if [ "${RELEASE_DRY_RUN:-}" != "1" ]; then just release_notes_reset "$version"; fi
     if [ "${RELEASE_DRY_RUN:-}" = "1" ]; then echo "Dry run done. The bump is committed locally only."; exit 0; fi
-    echo "Submitted $(jq -r .version package.json) for review and published the GitHub release with the hosts. The bump is committed and pushed on this branch. Open a PR. After Mozilla approves, add the signed xpi to the release (amo/README.md)."
+    # The submit is done and cannot be undone, so a failed sync never fails the release. It names its step on stderr and the rerun command here.
+    WEB_EXT_API_KEY="$amo_key" WEB_EXT_API_SECRET="$amo_secret" just release_sync_listing || echo "The listing sync did not finish (the step is named above). The submit itself is done. Run 'just amo_listing' to sync the privacy policy and the previews again." >&2
+    echo "Submitted $(jq -r .version package.json) for review and published the GitHub release with the hosts. The bump is committed and pushed on this branch. Open a PR. The nightly attach-listed workflow adds the approved xpi to the release after Mozilla approves."
 
 # Check without a key what AMO would refuse after the GitHub release is public: the license and summary length of the listing metadata, and a source archive of HEAD that builds and fits the 200 MB limit.
 [private]
@@ -677,7 +679,7 @@ source_archive:
     git archive --format=zip -o "$archive" HEAD
     echo "$archive"
 
-# Submit the version in src/manifest.json to the listed channel on addons.mozilla.org: the manual entry and the recovery after a failed submit of `release` (release_submit_listed does the work). PUBLIC and one-way: AMO signs a version number once, and the listing page exists afterwards. The release notes come from RELEASE_ASSETS_DIR/release-notes-<version>.md when `release` kept them there, and otherwise amo/metadata.json keeps its neutral line. Mozilla then reviews it. Publish the GitHub release with the hosts first (`just release_publish <version>`), because the install command of the add-on points at it. Needs a clean release branch with the version bump committed. CI never runs it.
+# Submit the version in src/manifest.json to the listed channel on addons.mozilla.org: the manual entry and the recovery after a failed submit of `release` (release_submit_listed does the work). PUBLIC and one-way: AMO signs a version number once, and the listing page exists afterwards. The release notes come from RELEASE_ASSETS_DIR/release-notes-<version>.md when `release` kept them there, and otherwise amo/metadata.json keeps its neutral line. Mozilla then reviews it. Publish the GitHub release with the hosts first (`just release_publish <version>`), because the install command of the add-on points at it. Needs a clean release branch with the version bump committed. CI never runs it. After the submit it runs the listing sync (release_sync_listing), and a failed sync only prints the step and `just amo_listing`.
 sign_listed:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -698,7 +700,35 @@ sign_listed:
     source tools/amo_key.sh
     load_amo_key
     WEB_EXT_API_KEY="$amo_key" WEB_EXT_API_SECRET="$amo_secret" just release_submit_listed "$version" "$notes_file"
-    echo "Submitted $version for review. Publish the GitHub release with the hosts now if you have not: 'just release_publish $version' (push the commit first, since the tag targets HEAD). Paste docs/privacy.md into the privacy policy field and add the previews on the listing page (see amo/README.md). After a recovery of 'just release', run 'just release_notes_reset $version'."
+    # Same rule as release: the submit is done, so a failed sync only says how to run it again.
+    WEB_EXT_API_KEY="$amo_key" WEB_EXT_API_SECRET="$amo_secret" just release_sync_listing || echo "The listing sync did not finish (the step is named above). The submit itself is done. Run 'just amo_listing' to sync the privacy policy and the previews again." >&2
+    echo "Submitted $version for review. Publish the GitHub release with the hosts now if you have not: 'just release_publish $version' (push the commit first, since the tag targets HEAD). After a recovery of 'just release', run 'just release_notes_reset $version'."
+
+# Sync the privacy policy (docs/privacy.md) and the previews (amo/previews.json) of the AMO listing, in the checkout you run it from (tools/amo_listing.ts). Each step reads the live listing and writes only when it differs, so it is safe to rerun and it fixes a sync that failed after a submit. The edits need no approved version. Reads the AMO key from rbw when the variables are empty, keeps it in unexported shell variables and gives it to the one node command. PUBLIC: it edits the live listing. CI never runs it.
+amo_listing:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -n "${CI:-}" ]; then
+        echo "amo_listing never runs in CI: it edits the public listing and GitHub holds no AMO key." >&2
+        exit 1
+    fi
+    amo_key="${WEB_EXT_API_KEY:-}"
+    amo_secret="${WEB_EXT_API_SECRET:-}"
+    unset WEB_EXT_API_KEY WEB_EXT_API_SECRET
+    source tools/amo_key.sh
+    load_amo_key
+    WEB_EXT_API_KEY="$amo_key" WEB_EXT_API_SECRET="$amo_secret" just release_sync_listing
+
+# The sync that `release`, `sign_listed` and `amo_listing` share. Needs the AMO key in WEB_EXT_API_KEY and WEB_EXT_API_SECRET, which only the node command sees.
+[private]
+release_sync_listing:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -z "${WEB_EXT_API_KEY:-}" ] || [ -z "${WEB_EXT_API_SECRET:-}" ]; then
+        echo "The listing sync needs WEB_EXT_API_KEY and WEB_EXT_API_SECRET in its environment." >&2
+        exit 1
+    fi
+    node tools/amo_listing.ts
 
 # Everything the beta does before signing, with no secret: check the stamped manifest, stamp and hash the hosts, build dist/ and check that it carries the hashes. CI runs it as its own job.
 [private]

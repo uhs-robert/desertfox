@@ -43,6 +43,14 @@ RBW_STUB = """#!/bin/sh
 echo "rbw $*" >> "$CALL_LOG"
 exit 1
 """
+# Stands in for tools/amo_listing.ts, which the real tests drive against a local AMO stub. Records whether the key reached it and fails like the tool does, naming the step.
+LISTING_STUB = """import { appendFileSync } from "node:fs";
+appendFileSync(process.env.CALL_LOG, `amo_listing key=${process.env.WEB_EXT_API_KEY ? "yes" : "no"} secret=${process.env.WEB_EXT_API_SECRET ? "yes" : "no"}\\n`);
+if (process.env.LISTING_FAIL) {
+  console.error('amo_listing: step "previews" failed: AMO answered 500 to POST previews/');
+  process.exit(1);
+}
+"""
 PRE_RECEIVE = """#!/bin/sh
 echo "git push" >> "%s"
 """
@@ -81,6 +89,8 @@ class ReleaseFlowCase(unittest.TestCase):
         shutil.copy(os.path.join(REPO, "justfile"), work)
         for name in ("release_stamp.mjs", "module_tar.mjs", "release_notes.mjs", "amo_notes.mjs", "amo_key.sh"):
             shutil.copy(os.path.join(REPO, "tools", name), os.path.join(work, "tools"))
+        with open(os.path.join(work, "tools", "amo_listing.ts"), "w") as handle:
+            handle.write(LISTING_STUB)
         shutil.copy(os.path.join(REPO, "amo", "metadata.json"), os.path.join(work, "amo"))
         for name in ("desertfox-host", "desertfox-bridge", "desertfox", "install.sh"):
             shutil.copy(os.path.join(HOST_DIR, name), os.path.join(work, "host"))
@@ -118,6 +128,12 @@ class ReleaseFlowCase(unittest.TestCase):
             env.update(WEB_EXT_API_KEY="user:1:1", WEB_EXT_API_SECRET="secret")
         return subprocess.run(["just", "release"], cwd=self.work, env=env, capture_output=True, text=True, timeout=120)
 
+    def sign_listed(self, **extra):
+        env = dict(os.environ, **GIT_ENV, PATH=self.stubs + os.pathsep + os.environ["PATH"], CALL_LOG=self.log, RELEASE_NOTES_FILE=self.release_md, TMPDIR=self.tmp.name, WEB_EXT_API_KEY="user:1:1", WEB_EXT_API_SECRET="secret")
+        env.pop("CI", None)
+        env.update(extra)
+        return subprocess.run(["just", "sign_listed"], cwd=self.work, env=env, capture_output=True, text=True, timeout=120)
+
     def calls(self):
         if not os.path.exists(self.log):
             return []
@@ -145,6 +161,51 @@ class ReleaseFlowCase(unittest.TestCase):
         builds = self.read(self.log + ".build_env").splitlines()
         self.assertEqual(builds, ["build key vars: 0"] * len(builds), "the AMO key never reaches the build")
         self.assertTrue(builds, "the stub build ran")
+
+    def test_the_listing_sync_runs_after_the_submit_with_the_key_and_the_reset_does_not_wait_for_it(self):
+        done = self.release()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        calls = self.calls()
+        submit = next(i for i, call in enumerate(calls) if call.startswith("web-ext sign"))
+        sync = next(i for i, call in enumerate(calls) if call.startswith("amo_listing"))
+        self.assertLess(submit, sync, "the sync follows the submit")
+        self.assertEqual(calls[sync], "amo_listing key=yes secret=yes")
+        self.assertEqual(self.read(self.release_md), RESET_NOTES)
+        self.assertNotIn("user:1:1", done.stdout + done.stderr)
+
+    def test_a_failed_listing_sync_does_not_fail_the_release_and_names_the_rerun_command(self):
+        done = self.release(LISTING_FAIL="1")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn('step "previews" failed', done.stderr)
+        self.assertIn("just amo_listing", done.stderr)
+        self.assertEqual(self.read(self.release_md), RESET_NOTES, "the failed sync leaves the finished release as it is")
+
+    def test_a_failed_submit_runs_no_listing_sync(self):
+        self.release(WEB_EXT_FAIL="1")
+        self.assertEqual([call for call in self.calls() if call.startswith("amo_listing")], [])
+
+    def test_a_dry_run_runs_no_listing_sync(self):
+        self.assertEqual(self.release(dry_run=True).returncode, 0)
+        self.assertEqual([call for call in self.calls() if call.startswith("amo_listing")], [])
+
+    def test_sign_listed_syncs_the_listing_after_the_submit_and_survives_a_failed_sync(self):
+        done = self.sign_listed(LISTING_FAIL="1")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        calls = self.calls()
+        submit = next(i for i, call in enumerate(calls) if call.startswith("web-ext sign"))
+        sync = next(i for i, call in enumerate(calls) if call.startswith("amo_listing"))
+        self.assertLess(submit, sync)
+        self.assertIn("just amo_listing", done.stderr)
+
+    def test_the_standalone_recipe_refuses_ci_and_passes_the_key_only_to_the_tool(self):
+        refused = subprocess.run(["just", "amo_listing"], cwd=REPO, env=dict(os.environ, CI="true"), capture_output=True, text=True)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("never runs in CI", refused.stderr)
+        env = dict(os.environ, **GIT_ENV, PATH=self.stubs + os.pathsep + os.environ["PATH"], CALL_LOG=self.log, WEB_EXT_API_KEY="user:1:1", WEB_EXT_API_SECRET="secret")
+        env.pop("CI", None)
+        done = subprocess.run(["just", "amo_listing"], cwd=self.work, env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.calls(), ["amo_listing key=yes secret=yes"])
 
     def test_the_submit_carries_the_converted_notes_and_the_committed_metadata_stays(self):
         before = self.read(os.path.join(self.work, "amo", "metadata.json"))

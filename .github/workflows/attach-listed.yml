@@ -1,0 +1,38 @@
+# Attaches the xpi that AMO approved to the GitHub release of each stable version, every night and on demand (tools/attach_listed.ts).
+# The listed xpi cannot be built here: Mozilla signs it after a review that takes days. This job reads AMO anonymously, so no AMO key exists in this workflow. Rules that keep it safe:
+#   - The only triggers are the schedule and a manual dispatch, which takes no input. It never runs for a pull request, a fork or a branch other than main.
+#   - The one job holds contents: write and no other token. GH_TOKEN is set only on the step that runs gh. Nothing is installed from npm and nothing is built.
+#   - The tool uploads without --clobber, and the asset name desertfox-<version>.xpi is the record that a version is done. A downloaded file that fails the AMO hash or the manifest check is never uploaded and fails the run.
+#   - Its own concurrency group keeps two runs from uploading the same asset. It shares nothing with the beta workflow.
+name: attach-listed
+
+on:
+  schedule:
+    - cron: "30 4 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: attach-listed-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  attach:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      - name: Attach the approved xpi to each release that lacks it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node tools/attach_listed.ts
