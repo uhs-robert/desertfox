@@ -3,6 +3,7 @@
 
 import { RuntimeRefusal } from "../shared/command.ts";
 import type { SessionItem } from "../shared/messages/content.ts";
+import { normalize_session_name } from "../shared/session_name.ts";
 import { SESSIONS_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import { keep_chain } from "../shared/swallow.ts";
 
@@ -32,8 +33,7 @@ export const browser_session_storage: SessionStorage = {
   set: (key, value) => browser.storage.local.set({ [key]: value }),
 };
 
-// Text typed in a line may carry any run of spaces, and the line's tokenizer joins words with one space, so the stored name does too.
-export const normalize_session_name = (text: string): string => text.split(/\s+/).filter(Boolean).join(" ");
+export { normalize_session_name };
 
 // The line reads a leading `-` as a flag and a leading `@` as a slot, so a name that starts so would not run again when picked from the list. The param schema of `session.save` and `session.rename` and the import use this one rule. The ones that look a name up take any text, so a stored name always resolves.
 export const NEW_NAME_PATTERN = "^\\s*[^\\s@-]";

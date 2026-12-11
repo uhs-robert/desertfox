@@ -1,5 +1,6 @@
 // What list mode needs to know about each kind of row, inside the list chunk. A new kind adds its name to `RowKind`, builds `kind` and `row_ref` on its rows, registers here and adds its head to `list_kind_heads.ts`. The session holds no per-kind logic.
 
+import { normalize_session_name } from "../shared/session_name.ts";
 import type { RowKind } from "../shared/completion/sources.ts";
 import type { LiveKind, Peek } from "../shared/completion/live.ts";
 
@@ -42,7 +43,7 @@ export const LIST_KINDS: Record<RowKind, ListKind> = {
   },
   // Names can hold spaces, so each row goes with its own call and a record, never a joined string. A rename takes one new name, so it acts on the highlighted row only and the cursor follows the row to its new name.
   session: {
-    verbs: { "session.delete": { removes: () => true }, "session.rename": { removes: () => false, highlighted_only: true, lands_on: (verb_args) => (typeof verb_args.to === "string" ? verb_args.to : undefined) } },
+    verbs: { "session.delete": { removes: () => true }, "session.rename": { removes: () => false, highlighted_only: true, lands_on: (verb_args) => (typeof verb_args.to === "string" ? normalize_session_name(verb_args.to) : undefined) } },
     stale_after_verb: ["sessions"],
     live_refs: (peek) => peek("sessions")?.map((item) => item.name),
     target: (refs) => refs.map((name) => ({ name })),

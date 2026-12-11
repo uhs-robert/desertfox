@@ -1252,7 +1252,7 @@ async function marks_line(t: TestContext, tag: string, text: string, run_answer:
   const key = (id: string, args?: Record<string, unknown>) => ({ kind: "leaf", steps: [{ invocation: { id, ...(args && { args }) }, runs_in: "content", count_rule: "ignore" }] });
   const verbs = (id: string, extra: Record<string, unknown> = {}) => ({ kind: "branch", children: { ...extra, x: key(id), q: key("list.leave", { to: "close" }), "<Space>": key("list.select", { action: "toggle" }), "<C-a>": key("list.select", { action: "all" }) } });
   const cmdline = (KEYMAP.modes.cmdline as { children: Record<string, unknown> }).children;
-  const list_modes = { list_mark: verbs("mark.delete"), list_quickmark: verbs("quickmark.delete"), list_session: verbs("session.delete", { r: { kind: "leaf", steps: [{ invocation: { id: "session.rename" }, prompt: { param: "to" }, runs_in: "content", count_rule: "ignore" }] } }) };
+  const list_modes = { list_mark: verbs("mark.delete"), list_quickmark: verbs("quickmark.delete"), list_session: verbs("session.delete", { r: { kind: "leaf", steps: [{ invocation: { id: "session.rename", prompt: { param: "to" } }, runs_in: "content", count_rule: "ignore" }] } }) };
   const keymap = { ...KEYMAP, modes: { ...KEYMAP.modes, cmdline: { kind: "branch", children: { ...cmdline, "<Tab>": key("cmdline.next_completion", { into_list: true }) } }, ...list_modes } };
   const page = await load_page(t, tag, { extra_commands: DELETE_COMMANDS, keymap, list_modes, run_answer, ...setup });
   const host = page.post_start(TICKET, text);
@@ -1297,9 +1297,12 @@ test("x on marked sessions sends one run for each row, and r renames the highlig
   line.press("x");
   await until(() => line.runs().length === 2);
   assert.deepEqual(line.runs(), [[{ id: "session.delete", args: { name: "kt work" } }], [{ id: "session.delete", args: { name: "-odd @" } }]]);
+  await until(() => line.asks().filter((kind) => kind === "sessions").length === 2);
+  assert.deepEqual(line.asks(), ["sessions", "sessions"], "the sessions are asked for again once, and no other source");
   await line.answer("sessions", ["play"]);
   line.press("r");
   await until(() => line.prompt.textContent === "to: ");
+  assert.equal(line.prompt.textContent, "to: ");
 });
 
 test("a refused row stands alone: the other rows still go, and the note counts the refusal", async (t) => {
