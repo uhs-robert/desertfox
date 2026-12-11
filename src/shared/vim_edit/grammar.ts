@@ -1,0 +1,264 @@
+// The key grammar of vim mode and visual mode: counts on both sides of an operator, registers, `g` and find keys that wait for one more key, operators with a motion or a text object, and the single-key commands.
+// A key goes in, the new state and at most one net edit come out. The engine holds every half-typed part in `state.parse`, so a caller stores nothing but the state.
+
+import { repeated_find } from "../text_motion.ts";
+import type { CharFind } from "../text_motion.ts";
+import { select_object } from "../text_object.ts";
+import { join_rows, open_row, replace_chars, toggle_case } from "./edits.ts";
+import { after_char, clamp_caret, first_non_blank_in_row, row_end } from "./lines.ts";
+import { MOTION_KEYS, reach } from "./motion.ts";
+import type { MotionSpec, Reach } from "./motion.ts";
+import { apply_operator, span_of_reach } from "./operator.ts";
+import type { OperatorContext, Span } from "./operator.ts";
+import { put_register } from "./put.ts";
+import { is_register_name, read_register } from "./registers.ts";
+import { selection_through_break, shape_selection, visual_operate } from "./visual.ts";
+import type { VisualContext } from "./visual.ts";
+import type { Change, Done, Edit, VimResult, VimState, VimView, Operator, Parse } from "./types.ts";
+
+const MAX_COUNT = 99999;
+export const EMPTY_PARSE: Parse = { keys: [], typed: [] };
+export const initial_state = (): VimState => ({ mode: "normal", registers: {}, parse: EMPTY_PARSE });
+
+type Where = { text: string; caret: number; anchor: number; secret: boolean };
+// A command that still waits for keys, or the finished command with the parse that led to it.
+type Step = { pending: Parse } | { done: Done; parse: Parse };
+
+const OPERATORS: readonly string[] = ["d", "c", "y"];
+// Single keys that are an operator and a motion: `x` is `dl`, `D` is `d$`. `S` and `Y` are the doubled `cc` and `yy`.
+const OPERATOR_ALIASES: Record<string, { operator: Operator; motion: string }> = {
+  x: { operator: "d", motion: "l" },
+  X: { operator: "d", motion: "h" },
+  D: { operator: "d", motion: "$" },
+  C: { operator: "c", motion: "$" },
+  s: { operator: "c", motion: "l" },
+  S: { operator: "c", motion: "" },
+  Y: { operator: "y", motion: "" },
+};
+
+export const total_count = (parse: Parse): number | undefined => (parse.operator_count === undefined && parse.count === undefined ? undefined : (parse.operator_count ?? 1) * (parse.count ?? 1));
+
+// The character that `r`, `f` and the like take from a key: a printable key, or the named keys of a space and a line break.
+function typed_char(key: string): string | undefined {
+  if (key === "<Space>") return " ";
+  if (key === "<Enter>") return "\n";
+  return Array.from(key).length === 1 ? key : undefined;
+}
+
+const finish = (parse: Parse, done: Done): Step => ({ done, parse });
+const cancel = (parse: Parse, where: Where): Step => finish(parse, { caret: where.caret, anchor: where.anchor });
+
+function operator_context(state: VimState, parse: Parse, where: Where): OperatorContext {
+  return { text: where.text, registers: state.registers, register: parse.register, secret: where.secret };
+}
+
+// A motion on its own moves the caret. In visual mode the anchor stays.
+function move_caret(state: VimState, found: Reach, where: Where, remembered?: CharFind): Done {
+  const caret = clamp_caret(where.text, found.target);
+  const want = found.want_col === undefined ? undefined : { col: found.want_col, caret };
+  return { caret, anchor: state.mode === "normal" ? caret : where.anchor, want, last_find: remembered };
+}
+
+function motion_step(state: VimState, parse: Parse, spec: MotionSpec, where: Where, remembered?: CharFind): Step {
+  const found = reach(spec, { text: where.text, caret: where.caret, count: total_count(parse), operator: parse.operator, want: state.want });
+  if (!found) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true, want: state.want });
+  if (!parse.operator) return finish(parse, move_caret(state, found, where, remembered));
+  const span = span_of_reach(where.text, where.caret, found);
+  return finish(parse, { ...apply_operator(parse.operator, span, Math.min(where.caret, found.target), operator_context(state, parse, where)), last_find: remembered });
+}
+
+// `dd`, `cc`, `yy` and the aliases `S` and `Y`: the caret's row and the rows below it.
+function doubled_step(state: VimState, parse: Parse, where: Where): Step {
+  const count = total_count(parse) ?? 1;
+  const found = count > 1 ? reach({ key: "j" }, { text: where.text, caret: where.caret, count: count - 1, operator: parse.operator, want: undefined }) : { target: where.caret, kind: "linewise" as const };
+  if (!found) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true });
+  const span = span_of_reach(where.text, where.caret, found);
+  return finish(parse, apply_operator(parse.operator!, span, where.caret, operator_context(state, parse, where)));
+}
+
+function object_step(state: VimState, parse: Parse, key: string, scope: "inner" | "around", where: Where): Step {
+  if (key !== "w" && key !== "s") return cancel(parse, where);
+  const visual = state.mode !== "normal";
+  // An empty field or the empty last row has no character to build an object on.
+  const no_character = where.caret >= where.text.length || where.text[where.caret] === "\n";
+  // `ciw` on an empty row has nothing to change and still starts the insert, as in vim.
+  if (no_character && !visual && parse.operator === "c" && key === "w" && scope === "inner") return finish(parse, { caret: where.caret, insert: true, repeatable: true });
+  if (where.caret >= where.text.length) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true });
+  const cursor = visual ? { anchor: where.anchor, caret: where.caret } : { anchor: where.caret, caret: where.caret };
+  const picked = select_object(where.text, cursor, { object: key === "w" ? "word" : "sentence", scope: scope === "inner" ? "inner" : "around" }, total_count(parse) ?? 1);
+  if (!picked) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true });
+  if (visual) return finish(parse, { caret: picked.caret, anchor: picked.anchor });
+  const span: Span = { start: Math.min(picked.anchor, picked.caret), end: Math.max(picked.anchor, picked.caret) + 1, linewise: false };
+  return finish(parse, apply_operator(parse.operator!, span, span.start, operator_context(state, parse, where)));
+}
+
+// The key that follows `g`, `f`, `t`, `F`, `T`, `r`, `"` or `i` and `a` of a text object.
+function wait_step(state: VimState, parse: Parse, key: string, where: Where): Step {
+  const waiting = parse.wait!;
+  const next: Parse = { ...parse, wait: undefined };
+  if (waiting === "register") return is_register_name(key) ? { pending: { ...next, register: key } } : cancel(next, where);
+  const keyed: Parse = { ...next, keys: [...next.keys, key] };
+  if (waiting === "g") return ["g", "e", "E"].includes(key) ? motion_step(state, keyed, { key: `g${key}` }, where) : cancel(keyed, where);
+  if (waiting === "inner" || waiting === "around") return object_step(state, keyed, key, waiting, where);
+  const char = typed_char(key);
+  if (char === undefined) return cancel(keyed, where);
+  if (waiting === "r") return state.mode === "normal" ? finish(keyed, replace_chars(where.text, where.caret, total_count(keyed) ?? 1, char)) : finish(keyed, visual_operate("r", { ...visual_context(state, parse, where), char }));
+  const find: CharFind = { char, direction: waiting === "f" || waiting === "t" ? "forward" : "back", till: waiting === "t" || waiting === "T" };
+  return motion_step(state, keyed, { find, again: false }, where, find);
+}
+
+function escape_step(state: VimState, parse: Parse, where: Where): Step {
+  if (parse.typed.length > 1) return cancel(EMPTY_PARSE, where);
+  if (state.mode !== "normal") return finish(parse, { mode: "normal", caret: where.caret, anchor: where.caret });
+  return finish(parse, { caret: where.caret, leave: true });
+}
+
+function visual_context(state: VimState, parse: Parse, where: Where): VisualContext {
+  const ends = { anchor: where.anchor, caret: where.caret };
+  return { ...operator_context(state, parse, where), mode: state.mode, ends, count: total_count(parse) ?? 1, break_at: selection_through_break(state, ends) };
+}
+
+function visual_step(state: VimState, parse: Parse, key: string, where: Where): Step | undefined {
+  const same = (mode: "visual" | "visual_line"): Done => (state.mode === mode ? { mode: "normal", caret: where.caret, anchor: where.caret } : { mode, caret: where.caret, anchor: where.anchor });
+  if (key === "v") return finish(parse, same("visual"));
+  if (key === "V") return finish(parse, same("visual_line"));
+  if (key === "o") return finish(parse, { caret: where.anchor, anchor: where.caret, want: state.want });
+  if (key === "r") return { pending: { ...parse, keys: [...parse.keys, key], wait: "r" } };
+  const action = { d: "d", x: "d", c: "c", s: "c", y: "y", "~": "~", p: "p", P: "P", J: "J" }[key];
+  if (!action) return undefined;
+  return finish({ ...parse, keys: [...parse.keys, key] }, visual_operate(action, visual_context(state, parse, where)));
+}
+
+function normal_step(state: VimState, parse: Parse, key: string, where: Where): Step {
+  const { text, caret } = where;
+  const keyed: Parse = { ...parse, keys: [...parse.keys, key] };
+  const count = total_count(keyed) ?? 1;
+  const alias = OPERATOR_ALIASES[key];
+  if (alias) {
+    const aliased: Parse = { ...keyed, operator: alias.operator, operator_count: keyed.count, count: undefined };
+    return alias.motion === "" ? doubled_step(state, aliased, where) : motion_step(state, aliased, { key: alias.motion }, where);
+  }
+  const register = () => (where.secret ? undefined : read_register(state.registers, parse.register));
+  switch (key) {
+    case "r":
+      return { pending: { ...keyed, wait: "r" } };
+    case "J":
+      return finish(keyed, join_rows(text, caret, total_count(keyed)));
+    case "~":
+      return finish(keyed, toggle_case(text, caret, count));
+    case "p":
+    case "P": {
+      const reg = register();
+      return finish(keyed, reg ? put_register(text, caret, reg, count, key === "P") : { caret, refused: true });
+    }
+    case "o":
+    case "O":
+      return finish(keyed, { ...open_row(text, caret, key === "O"), insert_count: count });
+    case "i":
+      return finish(keyed, { caret, insert: true, insert_count: count, repeatable: true });
+    case "a":
+      return finish(keyed, { caret: caret < text.length && text[caret] !== "\n" ? after_char(text, caret) : caret, insert: true, insert_count: count, repeatable: true });
+    case "I":
+      return finish(keyed, { caret: first_non_blank_in_row(text, caret), insert: true, insert_count: count, repeatable: true });
+    case "A":
+      return finish(keyed, { caret: row_end(text, caret), insert: true, insert_count: count, repeatable: true });
+    case "u":
+      return finish(parse, { caret, request: { kind: "undo", count } });
+    case "<C-r>":
+      return finish(parse, { caret, request: { kind: "redo", count } });
+    case "v":
+      return finish(parse, { mode: "visual", caret, anchor: caret });
+    case "V":
+      return finish(parse, { mode: "visual_line", caret, anchor: caret });
+    default:
+      return cancel(EMPTY_PARSE, where);
+  }
+}
+
+function dispatch(state: VimState, key: string, where: Where): Step {
+  const parse = state.parse;
+  const visual = state.mode !== "normal";
+  if (key === "<Escape>" || key === "<C-[>") return escape_step(state, parse, where);
+  if (parse.wait) return wait_step(state, parse, key, where);
+  if (/^[1-9]$/.test(key) || (key === "0" && parse.count !== undefined)) return { pending: { ...parse, count: Math.min((parse.count ?? 0) * 10 + Number(key), MAX_COUNT) } };
+  if (key === '"') return { pending: { ...parse, wait: "register" } };
+  const keyed: Parse = { ...parse, keys: [...parse.keys, key] };
+  if (!parse.operator && visual) {
+    const step = visual_step(state, parse, key, where);
+    if (step) return step;
+  }
+  if (!visual && OPERATORS.includes(key)) {
+    if (!parse.operator) return { pending: { ...keyed, operator: key as Operator, operator_count: parse.count, count: undefined } };
+    return key === parse.operator ? doubled_step(state, keyed, where) : cancel(EMPTY_PARSE, where);
+  }
+  if (key === "g") return { pending: { ...keyed, wait: "g" } };
+  if (key === "f" || key === "t" || key === "F" || key === "T") return { pending: { ...keyed, wait: key } };
+  if (key === ";" || key === ",") {
+    if (!state.last_find) return cancel(EMPTY_PARSE, where);
+    return motion_step(state, keyed, { find: repeated_find(state.last_find, key === ","), again: true }, where);
+  }
+  if ((key === "i" || key === "a") && (parse.operator || visual)) return { pending: { ...keyed, wait: key === "i" ? "inner" : "around" } };
+  // After `$` the caret stands on the line break, which the selection shows one cell past the last character. The first `h` steps onto the character.
+  if (visual && key === "h" && selection_through_break(state, { anchor: where.anchor, caret: where.caret }) === where.caret) {
+    const left = (total_count(keyed) ?? 1) - 1;
+    return left === 0 ? finish(keyed, { caret: where.caret, anchor: where.anchor }) : motion_step(state, { ...keyed, count: left }, { key }, where);
+  }
+  if (MOTION_KEYS.has(key)) return motion_step(state, keyed, { key }, where);
+  if (parse.operator || visual) return cancel(EMPTY_PARSE, where);
+  return normal_step(state, parse, key, where);
+}
+
+// The edit as the adapter applies it: none when it changes nothing.
+const net_edit = (text: string, edit: Edit | undefined): Edit | undefined => (edit && text.slice(edit.start, edit.end) !== edit.insert ? edit : undefined);
+
+export function vim_key(state: VimState, key: string, view: VimView): VimResult {
+  if (key === "." && state.mode === "normal" && !state.parse.wait && !state.parse.operator) return repeat_last(state, view, state.parse.count);
+  const caret = clamp_caret(view.text, view.caret);
+  const where: Where = { text: view.text, caret, anchor: state.mode === "normal" ? caret : clamp_caret(view.text, view.anchor), secret: view.secret === true };
+  const typed_state: VimState = { ...state, parse: { ...state.parse, typed: [...state.parse.typed, key] } };
+  const step = dispatch(typed_state, key, where);
+  if ("pending" in step) return { state: { ...state, parse: step.pending }, caret: where.caret, anchor: where.anchor, wrote: [], status: step.pending.typed.join("") };
+  const { done, parse } = step;
+  const edit = net_edit(view.text, done.edit);
+  const mode = done.mode ?? state.mode;
+  const change: Change | undefined = done.repeatable && (edit || done.insert) ? { register: parse.register, count: total_count(parse), keys: parse.keys, visual: done.visual } : undefined;
+  const next: VimState = {
+    mode,
+    registers: done.registers ?? state.registers,
+    parse: EMPTY_PARSE,
+    last_find: done.last_find ?? state.last_find,
+    last_change: change ?? state.last_change,
+    want: done.want,
+  };
+  return {
+    state: next,
+    edit,
+    caret: done.caret,
+    anchor: mode === "normal" || done.insert ? done.caret : (done.anchor ?? done.caret),
+    insert: done.insert ? { count: done.insert_count ?? 1 } : undefined,
+    request: done.request,
+    leave: done.leave,
+    refused: done.refused,
+    wrote: done.wrote ?? [],
+    status: "",
+  };
+}
+
+// `.`: run the last change again from the caret, with its own count unless `count` is given. A visual change first selects the same amount of text.
+export function repeat_last(state: VimState, view: VimView, count?: number): VimResult {
+  const change = state.last_change;
+  const idle: VimState = { ...state, mode: "normal", parse: EMPTY_PARSE };
+  const caret = clamp_caret(view.text, view.caret);
+  if (!change) return { state: idle, caret, anchor: caret, refused: true, wrote: [], status: "" };
+  const ends = change.visual ? shape_selection(view.text, caret, change.visual) : { anchor: caret, caret };
+  const replayed = count ?? change.count;
+  const keys = [...(change.register ? ['"', change.register] : []), ...(replayed === undefined ? [] : String(replayed).split("")), ...change.keys];
+  let current: VimState = change.visual ? { ...idle, mode: change.visual.linewise ? "visual_line" : "visual" } : idle;
+  if (change.visual?.through_break) current = { ...current, want: { col: Infinity, caret: ends.caret } };
+  let result: VimResult | undefined;
+  for (const key of keys) {
+    result = vim_key(current, key, { text: view.text, caret: ends.caret, anchor: ends.anchor, secret: view.secret });
+    current = result.state;
+  }
+  return result!;
+}

@@ -62,6 +62,22 @@ The keymap is data, not code. It maps a mode and a key sequence to an invocation
 - The which-key panel shows the group after the pause, and a key outside the group starts a new sequence, so `,G` scrolls to the bottom. A lone `,` in normal mode no longer reaches the page. `pass = ","` in a site rule gives it back on one site, and `<C-v>,` passes one comma. DesertFox reserves no user leader: `\` and `<Space>` are unbound by default, and a user who binds Space as a leader loses Space on the page. A `<Space>` child of a group wins over the hold, which Space in a group otherwise opens.
 - In every mode except insert, ignore, hint and cmdline, DesertFox cancels a `/` or `'` keydown that no binding takes, when focus is not in a field. Shift does not matter, but Ctrl, Alt or Meta do. Firefox starts Quick Find on these keys in page content (see [Firefox behavior](../firefox-behavior.md#firefox-defaults-not-measured)), and Quick Find competes with DesertFox's own [page search](interfaces_caret_search_marks.md#page-search). Insert and ignore mode give keys to the page, and hint and cmdline mode own theirs. Every other mode is covered, so a new mode is covered without a change.
 - In caret, visual and line visual mode, DesertFox also cancels every other unbound key without Ctrl, Alt or Meta, outside fields. These are reading modes, and a site shortcut (a letter in a mail app, a digit in a video player) moves the user away from the caret. Tab and Shift+Tab, the function keys, Escape, Page Up, Page Down, Home and End still reach the page. So focus moves, Firefox's own keys work, a page dialog closes and the page scrolls. Space and Backspace stay blocked. Every chord passes too, so Ctrl+C copies a selection. Normal mode passes unbound keys, apart from `/` and `'`.
+### Vim mode
+
+- Vim edit engine contract (`src/shared/vim_edit/`). An adapter follows these rules:
+  - Every command is one edit that replaces `[start, end)` with a string. Apply it as one `insertText` or one range `delete`, because each call is one undo step in the page.
+  - The engine never undoes. It answers `u` and `<C-r>` with a `request` of kind `undo` or `redo` and a count. The adapter runs them and then sets the caret itself.
+  - Read the field before every key and pass its text. The engine clamps a caret that the page moved. Keep the result's `anchor` and `caret` between keys in visual mode.
+  - A result with `insert` ends in insert mode, with the caret as given, and the adapter lets the user type natively. A change command (`cw`, `cc`, `C`,
+    `s`, `S`, `o`, `O`) returns its one net edit first. The typed text is a second undo step, so `u` takes two steps back. There is no step counting.
+  - `.` goes through `vim_key` (key `.`, with a typed count) or `repeat_last(state, view, count)`. Both give the same result. `last_change` in the state
+    holds what to replay. A result with `insert` after `.` has no typed text. The adapter keeps the text typed in the last insert session and writes it
+    after the replayed edit, `insert.count` times.
+  - Keys are tokens: a single character for a printable key, and `<Escape>`, `<C-[>` and `<C-r>`. `<Space>` and `<Enter>` count only as the character that
+    `r`, `f`, `t`, `F` and `T` take. Map the keymap's key names to these.
+  - In visual mode `$` extends the selection through the line break, and `.` after such a change keeps it.
+    `visual_span(text, mode, ends, selection_through_break(state, ends))` gives the span to draw.
+  - A secret field (`view.secret`) reads and writes no register.
 ### Key editor capture
 
 - The Keys section of the settings page edits one binding in a row editor: a capture box, a command field and a live check. The capture box is a focusable `div`, not a text field, so insert mode and the IME stay out. One window `keydown` listener in the capture phase takes the keys. `main.ts` registers it before `content.js` and the drawer's Escape handler load, so it runs first and stops the event. It acts only while the box holds focus: the box binds on focus and unbinds on blur, on a route change and on removal from the page. No other listener is added.
