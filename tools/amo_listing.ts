@@ -28,10 +28,12 @@ export type ListingOptions = {
   api_base: string;
   key: string;
   secret: string;
-  privacy_text: string;
-  previews: WantedPreview[];
+  // Read inside the step that needs them, so an unreadable input fails that step alone.
+  load_privacy_text: () => string;
+  load_previews: () => WantedPreview[];
   fetch: typeof globalThis.fetch;
   now: () => number;
+  sleep: (ms: number) => Promise<void>;
   log: (line: string) => void;
 };
 
@@ -74,19 +76,34 @@ function make_request(options: ListingOptions, step: string) {
   };
 }
 
+function load_input<T>(step: string, what: string, load: () => T): T {
+  try {
+    return load();
+  } catch (error) {
+    throw new StepFailure(step, `could not read ${what}: ${error instanceof Error ? error.message : "unknown error"}`);
+  }
+}
+
+// AMO resizes a preview in a background task: the upload answers at once, and image_size stays empty until the task ran.
+const CONFIRM_ATTEMPTS = 5;
+const CONFIRM_DELAY_MS = 2000;
+// No limit on the number of previews exists in the addons-server code (API view, serializer, model). AMO's own help names no number either. A reviewer claimed 10, so a replace stays within it to be safe.
+export const ASSUMED_PREVIEW_CAP = 10;
+
 const addon_path = (suffix: string) => `addons/addon/${encodeURIComponent(ADDON_GUID)}/${suffix}`;
 
 export async function sync_privacy_policy(options: ListingOptions): Promise<"unchanged" | "replaced"> {
   const step = "privacy policy";
+  const privacy_text = load_input(step, "docs/privacy.md", options.load_privacy_text);
   const request = make_request(options, step);
   const live = (await request("GET", addon_path("eula_policy/?show_source=true"))) as { privacy_policy?: Record<string, unknown> | null } | undefined;
   const live_text = live?.privacy_policy?.[LOCALE];
   // The source AMO returns may lose a final newline, which is not a difference worth a write.
-  if (typeof live_text === "string" && live_text.trimEnd() === options.privacy_text.trimEnd()) {
+  if (typeof live_text === "string" && live_text.trimEnd() === privacy_text.trimEnd()) {
     options.log("privacy policy: the listing already has this text.");
     return "unchanged";
   }
-  await request("PATCH", addon_path("eula_policy/"), { json: { privacy_policy: { [LOCALE]: options.privacy_text } } });
+  await request("PATCH", addon_path("eula_policy/"), { json: { privacy_policy: { [LOCALE]: privacy_text } } });
   options.log("privacy policy: replaced.");
   return "replaced";
 }
@@ -108,25 +125,66 @@ export function previews_match(live: LivePreview[], wanted: WantedPreview[]): bo
   return live.length === wanted.length && live.every((preview, index) => preview.caption === wanted[index]!.caption && preview.size?.[0] === wanted[index]!.size[0] && preview.size?.[1] === wanted[index]!.size[1]);
 }
 
-// Order matters for safety: every new preview is uploaded and captioned before the first delete, and the deletes name only the ids read before the first upload. A failure before the deletes leaves every old preview live, and a rerun reads the then-live set (old and new together) and replaces it again, so it ends with exactly the wanted set and never with none.
+async function read_live_previews(request: ReturnType<typeof make_request>): Promise<LivePreview[]> {
+  return parse_live_previews(await request("GET", addon_path("")));
+}
+
+// Waits until every new id is listed with the full-size image the file has, which proves the background resize ran.
+async function new_previews_ready(options: ListingOptions, request: ReturnType<typeof make_request>, new_ids: number[], wanted: WantedPreview[]): Promise<boolean> {
+  for (let attempt = 1; attempt <= CONFIRM_ATTEMPTS; attempt++) {
+    const live = await read_live_previews(request);
+    const ready = new_ids.every((id, index) => {
+      const size = live.find((preview) => preview.id === id)?.size;
+      return size?.[0] === wanted[index]!.size[0] && size?.[1] === wanted[index]!.size[1];
+    });
+    if (ready) return true;
+    if (attempt < CONFIRM_ATTEMPTS) await options.sleep(CONFIRM_DELAY_MS);
+  }
+  return false;
+}
+
+// Order matters for safety. Every new preview is uploaded, captioned and confirmed before the first delete, and the deletes name only the ids read before the first upload. A failure before the deletes removes what this run uploaded, so the old previews stay as they were. A rerun reads the live set and replaces it again.
+// When the live set is so large that the uploads would pass ASSUMED_PREVIEW_CAP (strays from an older failed run), the surplus old previews go first, and at least one old preview always stays, so the listing never holds none.
 export async function sync_previews(options: ListingOptions): Promise<"unchanged" | "replaced"> {
   const step = "previews";
+  const wanted = load_input(step, "amo/previews.json and its images", options.load_previews);
   const request = make_request(options, step);
-  const live = parse_live_previews(await request("GET", addon_path("")));
-  if (previews_match(live, options.previews)) {
+  let live = await read_live_previews(request);
+  if (previews_match(live, wanted)) {
     options.log(`previews: the listing already shows these ${live.length}.`);
     return "unchanged";
   }
+  const surplus = Math.min(live.length - 1, live.length + wanted.length - ASSUMED_PREVIEW_CAP);
+  if (surplus > 0) {
+    for (const stray of live.slice(live.length - surplus)) await request("DELETE", addon_path(`previews/${stray.id}/`));
+    live = live.slice(0, live.length - surplus);
+    options.log(`previews: removed ${surplus} surplus previews to stay within ${ASSUMED_PREVIEW_CAP}.`);
+  }
   const old_ids = live.map((preview) => preview.id);
   const new_ids: number[] = [];
-  for (const [position, wanted] of options.previews.entries()) {
-    const form = new FormData();
-    form.set("image", new Blob([new Uint8Array(wanted.image)], { type: "image/png" }), wanted.file_name);
-    form.set("position", String(position));
-    const created = (await request("POST", addon_path("previews/"), { form })) as { id?: unknown } | undefined;
-    if (typeof created?.id !== "number") throw new StepFailure(step, `AMO gave no id for the uploaded ${wanted.file_name}`);
-    new_ids.push(created.id);
-    await request("PATCH", addon_path(`previews/${created.id}/`), { json: { caption: { [LOCALE]: wanted.caption }, position } });
+  try {
+    for (const [position, preview] of wanted.entries()) {
+      const form = new FormData();
+      form.set("image", new Blob([new Uint8Array(preview.image)], { type: "image/png" }), preview.file_name);
+      form.set("position", String(position));
+      const created = (await request("POST", addon_path("previews/"), { form })) as { id?: unknown } | undefined;
+      if (typeof created?.id !== "number") throw new StepFailure(step, `AMO gave no id for the uploaded ${preview.file_name}`);
+      new_ids.push(created.id);
+      await request("PATCH", addon_path(`previews/${created.id}/`), { json: { caption: { [LOCALE]: preview.caption }, position } });
+    }
+    if (!(await new_previews_ready(options, request, new_ids, wanted))) throw new StepFailure(step, "the new previews did not show their image sizes in time");
+  } catch (error) {
+    const problem = error instanceof StepFailure ? error.message : "the replace failed unexpectedly";
+    const stuck: number[] = [];
+    for (const id of new_ids) {
+      try {
+        await request("DELETE", addon_path(`previews/${id}/`));
+      } catch {
+        stuck.push(id);
+      }
+    }
+    const rollback = stuck.length === 0 ? "the new previews were removed again" : `rollback failed for preview ids ${stuck.join(", ")}`;
+    throw new StepFailure(step, `${problem}; ${rollback}`);
   }
   for (const id of old_ids) await request("DELETE", addon_path(`previews/${id}/`));
   options.log(`previews: uploaded ${new_ids.length}, removed ${old_ids.length}.`);
@@ -157,10 +215,11 @@ async function main(argv: string[]) {
     api_base: process.env.AMO_API_BASE || AMO_API_BASE,
     key,
     secret,
-    privacy_text: readFileSync(resolve(REPO_ROOT, option("privacy", "docs/privacy.md")), "utf8"),
-    previews: read_wanted_previews(resolve(REPO_ROOT, option("previews", "amo/previews.json")), REPO_ROOT),
+    load_privacy_text: () => readFileSync(resolve(REPO_ROOT, option("privacy", "docs/privacy.md")), "utf8"),
+    load_previews: () => read_wanted_previews(resolve(REPO_ROOT, option("previews", "amo/previews.json")), REPO_ROOT),
     fetch: globalThis.fetch,
     now: Date.now,
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     log: (line) => console.log(line),
   });
   const failed = results.filter((result) => result.failure !== undefined);

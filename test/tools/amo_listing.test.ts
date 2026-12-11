@@ -37,10 +37,12 @@ function read_body(request: IncomingMessage): Promise<string> {
 }
 
 // A stand-in for the AMO add-on API with real state: uploads add a preview, deletes remove it, so the end state of a run can be read.
-async function start_stub(previews: ReturnType<typeof live_row>[], policy: string | null): Promise<Stub> {
+async function start_stub(previews: ReturnType<typeof live_row>[], policy: string | null, resize_gets = 0): Promise<Stub> {
   const seen: Seen[] = [];
   const failures: { method: string; pattern: RegExp; status: number }[] = [];
   const state = { previews: [...previews], policy: { text: policy }, next_id: 900 };
+  // A new preview shows an empty image_size for this many reads of the add-on detail, as AMO does until its resize task ran.
+  const hidden = new Map<number, number>();
   const server = createServer(async (request, response) => {
     const body = await read_body(request);
     const url = new URL(request.url ?? "/", "http://stub");
@@ -57,7 +59,15 @@ async function start_stub(previews: ReturnType<typeof live_row>[], policy: strin
     if (failure) return send(failure.status);
     if (!url.pathname.startsWith(GUID_PATH)) return send(404);
     const rest = url.pathname.slice(GUID_PATH.length);
-    if (method === "GET" && rest === "/") return send(200, { previews: state.previews });
+    if (method === "GET" && rest === "/") {
+      return send(200, {
+        previews: state.previews.map((row) => {
+          const left = hidden.get(row.id) ?? 0;
+          if (left > 0) hidden.set(row.id, left - 1);
+          return left > 0 ? { ...row, image_size: [] } : row;
+        }),
+      });
+    }
     if (rest === "/eula_policy/" && method === "GET") return send(200, { privacy_policy: state.policy.text === null ? null : { "en-US": state.policy.text } });
     if (rest === "/eula_policy/" && method === "PATCH") {
       state.policy.text = (JSON.parse(body) as { privacy_policy: { "en-US": string } }).privacy_policy["en-US"];
@@ -66,6 +76,7 @@ async function start_stub(previews: ReturnType<typeof live_row>[], policy: strin
     if (rest === "/previews/" && method === "POST") {
       const id = state.next_id++;
       assert.match(body, /name="image"; filename="[^"]+\.png"/);
+      hidden.set(id, resize_gets);
       state.previews.push({ id, caption: { "en-US": "" }, position: Number(/name="position"\r\n\r\n(\d+)/.exec(body)?.[1] ?? "0"), image_size: [1280, 800] });
       return send(201, { id });
     }
@@ -99,7 +110,7 @@ async function start_stub(previews: ReturnType<typeof live_row>[], policy: strin
 }
 
 function options_for(stub: Stub, wanted_previews: WantedPreview[], overrides: Partial<ListingOptions> = {}): ListingOptions {
-  return { api_base: stub.base, key: KEY, secret: SECRET, privacy_text: "the policy\n", previews: wanted_previews, fetch: globalThis.fetch, now: Date.now, log: () => {}, ...overrides };
+  return { api_base: stub.base, key: KEY, secret: SECRET, load_privacy_text: () => "the policy\n", load_previews: () => wanted_previews, fetch: globalThis.fetch, now: Date.now, sleep: async () => {}, log: () => {}, ...overrides };
 }
 
 const writes = (stub: Stub) => stub.seen.filter((entry) => entry.method !== "GET");
@@ -156,15 +167,13 @@ for (const [name, method, pattern] of [
   ["a caption patch", "PATCH", /\/previews\/900\/$/],
   ["the last caption patch", "PATCH", /\/previews\/902\/$/],
 ] as const) {
-  test(`a failure at ${name} leaves every old preview live and deletes nothing, and a rerun converges`, async () => {
+  test(`a failure at ${name} removes what this run uploaded, leaves exactly the old set, and a rerun converges`, async () => {
     const stub = await start_stub([live_row(1, "old1", 0), live_row(2, "old2", 1)], "x");
     try {
       stub.fail_on(method, pattern);
-      await assert.rejects(sync_previews(options_for(stub, wanted(["a", "b", "c"]))), /AMO answered 500/);
-      assert.deepEqual(writes(stub).filter((entry) => entry.method === "DELETE"), []);
-      const ids = stub.previews.map((row) => row.id);
-      assert.ok(ids.includes(1) && ids.includes(2), "both old previews are still live");
-      // The rerun reads the mixed set, so it replaces the lot, and the end state is exactly the wanted set.
+      await assert.rejects(sync_previews(options_for(stub, wanted(["a", "b", "c"]))), /AMO answered 500.*the new previews were removed again/);
+      assert.deepEqual(stub.previews.map((row) => row.id), [1, 2], "exactly the old set is live");
+      assert.deepEqual(live_captions(stub), ["caption old1", "caption old2"]);
       stub.clear_failures();
       await sync_previews(options_for(stub, wanted(["a", "b", "c"])));
       assert.deepEqual(live_captions(stub), ["caption a", "caption b", "caption c"]);
@@ -174,6 +183,73 @@ for (const [name, method, pattern] of [
     }
   });
 }
+
+test("a rollback that fails is named in the error with the stuck ids", async () => {
+  const stub = await start_stub([live_row(1, "old", 0)], "x");
+  try {
+    stub.fail_on("PATCH", /\/previews\/901\/$/);
+    stub.fail_on("DELETE", /\/previews\/900\/$/);
+    await assert.rejects(sync_previews(options_for(stub, wanted(["a", "b"]))), /AMO answered 500 to PATCH.*rollback failed for preview ids 900/);
+    assert.deepEqual(stub.previews.map((row) => row.id).sort((a, b) => a - b), [1, 900], "the old preview stays, the stuck one is named");
+  } finally {
+    await stub.close();
+  }
+});
+
+test("a new preview whose image size shows up after a few reads is accepted before the deletes", async () => {
+  const stub = await start_stub([live_row(1, "old", 0)], "x", 2);
+  try {
+    const sleeps: number[] = [];
+    assert.equal(await sync_previews(options_for(stub, wanted(["a", "b"]), { sleep: async (ms) => void sleeps.push(ms) })), "replaced");
+    assert.ok(sleeps.length >= 1 && sleeps.length <= 4, "a short bounded wait");
+    assert.deepEqual(live_captions(stub), ["caption a", "caption b"]);
+    const last_read = stub.seen.map((entry) => entry.method).lastIndexOf("GET");
+    const first_delete = stub.seen.findIndex((entry) => entry.method === "DELETE");
+    assert.ok(last_read < first_delete, "the confirming read comes before the first delete");
+  } finally {
+    await stub.close();
+  }
+});
+
+test("a new preview that never gets its image size is rolled back, the old set stays and the step fails", async () => {
+  const stub = await start_stub([live_row(1, "old1", 0), live_row(2, "old2", 1)], "x", Infinity);
+  try {
+    const sleeps: number[] = [];
+    await assert.rejects(sync_previews(options_for(stub, wanted(["a", "b"]), { sleep: async (ms) => void sleeps.push(ms) })), /did not show their image sizes in time; the new previews were removed again/);
+    assert.deepEqual(stub.previews.map((row) => row.id), [1, 2]);
+    assert.ok(sleeps.length <= 4 && sleeps.reduce((sum, ms) => sum + ms, 0) <= 10_000, "the wait is bounded");
+    const results = await run_listing(options_for(stub, wanted(["a", "b"])));
+    assert.equal(results[1]!.step, "previews");
+    assert.match(results[1]!.failure!, /image sizes/);
+  } finally {
+    await stub.close();
+  }
+});
+
+test("a rerun that finds strays over the cap removes surplus old previews first, never reaches zero and ends with exactly the wanted set", async () => {
+  const strays = Array.from({ length: 10 }, (_, index) => live_row(index + 1, index < 5 ? `x${index}` : `y${index}`, index));
+  const stub = await start_stub(strays, "x");
+  try {
+    let least = Infinity;
+    const counting_fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const response = await fetch(input, init);
+      least = Math.min(least, stub.previews.length);
+      return response;
+    }) as typeof fetch;
+    let most = 0;
+    const watching_fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const response = await counting_fetch(input, init);
+      most = Math.max(most, stub.previews.length);
+      return response;
+    }) as typeof fetch;
+    await sync_previews(options_for(stub, wanted(["a", "b", "c", "d", "e"]), { fetch: watching_fetch }));
+    assert.deepEqual(live_captions(stub), ["caption a", "caption b", "caption c", "caption d", "caption e"]);
+    assert.ok(least >= 1, "never zero");
+    assert.ok(most <= 10, "never above the assumed cap");
+  } finally {
+    await stub.close();
+  }
+});
 
 test("a failure during the deletes keeps the new set live, and a rerun ends with exactly the wanted set and never zero", async () => {
   const stub = await start_stub([live_row(1, "old1", 0), live_row(2, "old2", 1)], "x");
@@ -252,6 +328,26 @@ test("the command line with real repo files syncs against the stub and never pri
     assert.match(done.stderr, /amo_listing: step "previews" failed: AMO answered 500 to DELETE/);
     for (const text of [done.stdout, done.stderr]) for (const secret of [KEY, SECRET, "eyJ", "JWT "]) assert.ok(!text.includes(secret), `output holds ${secret}`);
     assert.equal(stub.policy.text, (await import("node:fs")).readFileSync(`${repo_root}docs/privacy.md`, "utf8"), "the policy step still ran and sent the file as it is");
+  } finally {
+    await stub.close();
+  }
+});
+
+test("a missing image fails the previews step only, and an unreadable policy fails the policy step only", async () => {
+  const stub = await start_stub([live_row(1, "old", 0)], "other");
+  try {
+    const missing_image = (): WantedPreview[] => {
+      throw new Error("ENOENT: no such file or directory, open 'docs/images/gone.png'");
+    };
+    const first = await run_listing(options_for(stub, [], { load_previews: missing_image }));
+    assert.equal(first[0]!.failure, undefined, "the policy step ran");
+    assert.equal(stub.policy.text, "the policy\n");
+    assert.match(first[1]!.failure!, /could not read amo\/previews.json and its images: ENOENT/);
+    assert.deepEqual(live_captions(stub), ["caption old"], "nothing was changed in the previews");
+    const second = await run_listing(options_for(stub, wanted(["a"]), { load_privacy_text: () => { throw new Error("EACCES"); } }));
+    assert.match(second[0]!.failure!, /could not read docs\/privacy.md: EACCES/);
+    assert.equal(second[1]!.failure, undefined, "the previews step ran");
+    assert.deepEqual(live_captions(stub), ["caption a"]);
   } finally {
     await stub.close();
   }
