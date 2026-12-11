@@ -1,0 +1,123 @@
+// Vim mode in one frame: the engine's state, the box it works on and the path from a key to a landed edit. The engine in `src/shared/vim_edit/` knows no DOM, and the direct adapter knows no keys. This file joins them.
+
+import { vim_key, initial_state } from "../../shared/vim_edit/index.ts";
+import type { VimResult, VimState } from "../../shared/vim_edit/index.ts";
+import { is_chord } from "../../shared/keys/token.ts";
+import type { Outcome } from "../../shared/messages/content.ts";
+import { land_edit, place_caret, read_box, real_exec } from "./direct_adapter.ts";
+import type { Exec, Landing, TextBox } from "./direct_adapter.ts";
+
+export type SessionDeps = {
+  // The focused element, looked at again for every key because the page can move the focus or remove the box between two keys.
+  focused: () => Element | null;
+  // The box the mode can work on: a textarea or an input of a type with a caret API, still in the page.
+  as_box: (element: Element | null) => (Element & TextBox) | undefined;
+  is_secret: (box: Element) => boolean;
+  show_toast: (message: string) => void;
+  set_mode: (mode: "insert" | "normal") => void;
+  exec?: Exec;
+};
+
+const DONE: Outcome = { ok: true };
+// Not an error: the command found nothing to act on, so the keys after it may go on.
+const NO_BOX: Outcome = { ok: true, cancelled: true };
+// Focus moves and function keys are no part of a half-typed command. They go on to the page.
+const PAGE_KEYS = /^<(?:S-)?(?:Tab|F\d+)>$/;
+// The chords that are keys of the engine, not of the page.
+const ENGINE_CHORDS = /^<C-[r[]>$/;
+
+export function create_session(deps: SessionDeps) {
+  const exec = deps.exec ?? real_exec;
+  let state: VimState = initial_state();
+  let box: (Element & TextBox) | undefined;
+
+  // A new command starts clean. The registers, the last find and the last change stay for the next one.
+  const fresh = (): VimState => ({ ...initial_state(), registers: state.registers, last_find: state.last_find, last_change: state.last_change });
+
+  const leave = (mode: "insert" | "normal"): void => {
+    state = fresh();
+    deps.set_mode(mode);
+  };
+
+  // The box of this key. A key that finds none ends the mode. Another box than the last key's starts over, so a half-typed command of one box never acts on the next.
+  function current_box(): (Element & TextBox) | undefined {
+    const found = deps.as_box(deps.focused());
+    if (!found) {
+      leave("normal");
+      return undefined;
+    }
+    if (found !== box) {
+      box = found;
+      state = fresh();
+    }
+    return found;
+  }
+
+  function refuse(landing: Extract<Landing, { ok: false }>): Outcome {
+    // A page that cancels or rewrites the edit owns the box, and nothing is tried again. The session stays in vim mode with no half-typed command, so the keys that follow do not type into that page, and the toast says what happened.
+    if (landing.why === "refused") state = fresh();
+    return { ok: false, message: landing.message };
+  }
+
+  function apply(target: Element & TextBox, result: VimResult, caret_before: number): Outcome {
+    if (result.status !== "") return DONE;
+    if (result.edit) {
+      const landing = land_edit(target, result.edit, exec);
+      if (!landing.ok) return refuse(landing);
+    }
+    try {
+      // A single-line box drops the line breaks of an edit, so the caret the engine computed moves left by the breaks before it.
+      const caret = result.edit && target.localName === "input" ? result.caret - (result.edit.insert.slice(0, Math.max(0, result.caret - result.edit.start)).match(/[\r\n]/g)?.length ?? 0) : result.caret;
+      if (result.edit || result.caret !== caret_before || target.selectionEnd !== target.selectionStart) place_caret(target, caret, result.insert ? "insert" : "normal");
+    } catch {
+      // The page changed the type of the box to one with no caret API.
+      leave("insert");
+      return { ok: false, message: "The field has no cursor to place" };
+    }
+    if (result.insert) deps.set_mode("insert");
+    return DONE;
+  }
+
+  function feed(token: string): Outcome {
+    const target = current_box();
+    if (!target) return NO_BOX;
+    const view = read_box(target, deps.is_secret(target));
+    const result = vim_key(state, token, view);
+    state = result.state;
+    return apply(target, result, view.caret);
+  }
+
+  function feed_all(tokens: readonly string[]): Outcome {
+    for (const token of tokens) {
+      const outcome = feed(token);
+      if (!outcome.ok || outcome.cancelled) return outcome;
+    }
+    return DONE;
+  }
+
+  return {
+    // The mode began or the box changed. The engine starts clean. `back` is the return from an insert: the caret steps left of where the insert ended, but not past the start of its row.
+    start: (back?: boolean): void => {
+      box = deps.as_box(deps.focused());
+      state = fresh();
+      const at = box?.selectionStart ?? 0;
+      if (back && box && at > 0 && box.value[at - 1] !== "\n") place_caret(box, at - (/[\udc00-\udfff]/.test(box.value[at - 1]!) && /[\ud800-\udbff]/.test(box.value[at - 2] ?? "") ? 2 : 1));
+    },
+    // Every way out of the mode ends here, so no half-typed command outlives it.
+    exit: (): void => {
+      state = fresh();
+      box = undefined;
+    },
+    // One command of the keymap: the keys of the command, in the order the engine reads them.
+    run: (keys: readonly string[]): Outcome => feed_all(keys),
+    // The sink of the mode: a key after an operator, a text object or a find goes to the engine. With nothing half-typed the keymap reads it.
+    on_token: (token: string): "handled" | "pass" => {
+      // A box that is gone ended the mode, and the key goes with it: the keymap would read it in the mode it left for.
+      if (!current_box()) return "handled";
+      if (state.parse.typed.length === 0 || PAGE_KEYS.test(token) || (is_chord(token) && !ENGINE_CHORDS.test(token))) return "pass";
+      const outcome = feed_all([token]);
+      if (!outcome.ok) deps.show_toast(outcome.message);
+      return "handled";
+    },
+  };
+}

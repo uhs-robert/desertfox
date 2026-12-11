@@ -167,6 +167,16 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     ]
   },
   {
+    "name": "vim_on_escape",
+    "settable": true,
+    "is_toggle": true,
+    "expectation": "true or false",
+    "values": [
+      "true",
+      "false"
+    ]
+  },
+  {
     "name": "scroll_selector",
     "settable": true,
     "is_toggle": false,

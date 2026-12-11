@@ -21,7 +21,7 @@ const PANEL_CLASSES = new Set([
   "desertfox-whichkey", "bar", "title", "chip", "frame", "square", "round", "chamfer", "body", "rows", "row", "group", "muted", "current", "divider", "key", "arrow", "label", "footer", "repeat",
   "desertfox-item-box", "desertfox-item-selected",
 ]);
-const MODES = ["normal", "insert", "ignore", "caret", "media", "item", "item_visual", "visual", "visual_line", "site"];
+const MODES = ["normal", "vim", "vim_insert", "vim_visual", "vim_visual_line", "insert", "ignore", "caret", "media", "item", "item_visual", "visual", "visual_line", "site"];
 
 const folders = readdirSync(new URL("../src/ui_styles/", import.meta.url), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
 const classes_in = (css: string) => new Set([...css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/url\([^)]*\)/g, "").matchAll(/\.(-?[a-z_][\w-]*)/gi)].map((match) => match[1]!).filter((name) => !/^\d/.test(name)));

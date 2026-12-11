@@ -103,6 +103,7 @@ export const BINDINGS = {
   help: { mode: "normal", id: "help.open", args: {} },
   settings_page: { mode: "normal", id: "help.open", args: { name: "settings" } },
   // Host features: the keys follow the keymap like the rest, so a rebind never leaves this section wrong.
+  vim_enter: { mode: "insert", id: "vim.enter", args: {} },
   edit_external: { mode: "insert", id: "text.edit_external", args: {} },
   reload: { mode: "normal", id: "config.reload", args: {} },
   find_anything: { mode: "normal", id: "open.anything", args: {} },

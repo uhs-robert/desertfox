@@ -14,9 +14,9 @@ const shared_files = [
   "src/manifest.json",
   "src/background/{availability,browser_deps,content_messages,keymap_source,main,message_table,page_keymap,page_messages,refusal,router,services,slots}.ts",
   "src/background/{config_main,config_start}.ts",
-  "src/commands/{command,copy,mode}.ts",
+  "src/commands/{command,copy,mode,vim}.ts",
   "src/content/{ask_keymap,cancelled_keys,editable,handler_map,invocation_args,key_flow,main,mode_state,page_mode,replay_key,run_content,run_leaf,shadow,shown,site_mode,site_rule}.ts",
-  "src/content/handlers/{focus,mode,stop,types}.ts",
+  "src/content/handlers/{focus,mode,stop,types,vim}.ts",
   "src/content/page/copy.ts",
   "src/shared/{browser_bar_lists,command,index,key_test_build,load_commands,swallow}.ts",
   "src/shared/messages/*.ts",
@@ -118,9 +118,11 @@ export const area_rules = [
   { globs: ["src/shared/{icons,key_caps,page_base}.*", "src/shared/page/lock_on.ts"], areas: ["help", "newtab"] },
   { globs: ["src/background/{find_scan,find_worker,regex_scan}.ts"], areas: ["find"] },
   // The pure vim editing engine, for the `vim` bundle.
-  { globs: ["src/shared/vim_edit/**"], areas: ["keys"] },
+  { globs: ["src/shared/vim_edit/**"], areas: ["keys", "bundles"] },
+  // The `vim` bundle: vim mode in a textarea or an input.
+  { globs: ["src/content/vim/**"], areas: ["keys", "bundles"] },
   // The web caret bundle and the browser module's visual feature both run the shared motions.
-  { globs: ["src/shared/{text_motion,text_object}.ts"], areas: ["caret", "find", "keys"] },
+  { globs: ["src/shared/{text_motion,text_object}.ts"], areas: ["caret", "find", "keys", "bundles"] },
   { globs: ["src/content/caret/**"], areas: ["caret", "find"] },
   { globs: ["src/content/leaf_for_page.ts"], areas: ["keys", "whichkey"] },
   { globs: ["src/content/whichkey/**", "src/content/which_key_timer.ts"], areas: ["whichkey"] },

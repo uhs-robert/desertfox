@@ -7,9 +7,14 @@ import type { Outcome } from "./messages/content.ts";
 // `key` is one key press. A key binding that leaves a required `key` param out captures the next key into it.
 export type ParamType = "int" | "float" | "string" | "bool" | "enum" | "key";
 
-// Runtime modes. `browser` is not here: it is a keymap section, see KeymapMode.
-export const MODES = ["normal", "insert", "ignore", "hint", "cmdline", "caret", "visual", "visual_line", "media", "grab", "item", "item_visual", "tab_visual", "list", "list_tab", "list_mark", "list_quickmark", "list_session", "list_workspace", "list_bookmark", "list_history", "list_group", "list_window", "sidebar", "popup", "devtools"] as const;
+// Runtime modes. `browser` is not here: it is a keymap section, see KeymapMode. `vim` is normal mode inside a focused text field: the field keeps the focus and no key types.
+export const MODES = ["normal", "insert", "ignore", "hint", "cmdline", "caret", "visual", "visual_line", "media", "grab", "item", "item_visual", "tab_visual", "vim", "list", "list_tab", "list_mark", "list_quickmark", "list_session", "list_workspace", "list_bookmark", "list_history", "list_group", "list_window", "sidebar", "popup", "devtools"] as const;
 export type Mode = (typeof MODES)[number];
+
+// The parts of a vim session that no runtime mode names. Inside the session, insert mode reads `vim_insert`, and the two visual kinds. The badge and the browser module's status bar draw them, and the page reports them beside its mode.
+export const VIM_BADGE_MODES = ["vim_insert", "vim_visual", "vim_visual_line"] as const;
+export type VimBadgeMode = (typeof VIM_BADGE_MODES)[number];
+export type BadgeMode = Mode | VimBadgeMode;
 
 // The command line's list mode. `list` holds the keys every row kind shares, and each `list_<kind>` adds the letters of one kind (`MODE_PARENTS`).
 export const LIST_KIND_MODES = ["list_tab", "list_mark", "list_quickmark", "list_session", "list_workspace", "list_bookmark", "list_history", "list_group", "list_window"] as const;

@@ -114,7 +114,7 @@ test("a page.send_key row sends the table only as a plain Escape: another key, a
 });
 
 test("a keymap that unbinds every insert key gives an empty table, so the module keeps no Escape of its own", () => {
-  const unbound = Object.fromEntries(["<A-?>", "<Escape>", "<C-r>", "<C-o>", "<A-Escape>"].map((key) => [key, ""]));
+  const unbound = Object.fromEntries(["<A-?>", "<Escape>", "<C-r>", "<C-o>", "<A-Escape>", "<A-n>"].map((key) => [key, ""]));
   const keymap = compiled({ ...empty_config(), keymap: { insert: unbound } as never });
   assert.equal((keymap.modes as Record<string, unknown>)["insert"], undefined, "the compiler drops the empty insert mode");
   assert.deepEqual(insert_rows_of(keymap, real_check), []);

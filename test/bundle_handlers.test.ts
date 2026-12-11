@@ -18,6 +18,7 @@ const INTERNAL_IDS: Record<BundleName, string[]> = {
   editor: [],
   site_actions: [],
   grab: ["grab.mode"],
+  vim: ["vim.start"],
   item: ["item.start", "item.mark", "item.lists", "item.current", "item.range", "item.cursor"],
   tree: [],
   item_act: [],

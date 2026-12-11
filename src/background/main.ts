@@ -373,7 +373,7 @@ const hint_frames = create_hint_frames({
   parked_frame: (tab_id) => tab_modes.parked_frame(tab_id),
   unpark: async (tab_id, frame_id) => {
     const unparked = await tab_modes.unpark(tab_id, frame_id);
-    if (unparked) void best_effort(browser.tabs.sendMessage(tab_id, { type: "frame_mode", ...(unparked.child_mode === undefined ? {} : { mode: unparked.child_mode, frame_id: unparked.child_frame }) } satisfies FocusedFrameMode, { frameId: 0 }));
+    if (unparked) void best_effort(browser.tabs.sendMessage(tab_id, { type: "frame_mode", ...(unparked.child_mode === undefined ? {} : { mode: unparked.child_mode, ...(unparked.child_badge && { badge: unparked.child_badge }), frame_id: unparked.child_frame }) } satisfies FocusedFrameMode, { frameId: 0 }));
   },
 });
 const toolbar = create_toolbar({

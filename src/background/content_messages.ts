@@ -112,12 +112,12 @@ export const content_handlers = (deps: ContentDeps) => {
     if (frame_id === 0 && request.mode !== "insert") void tab_insert.top_frame_left_insert(tab_id, request.mode).catch(warn_and_go("tab_insert.top_frame_left_insert"));
     if (request.focus === true && frame_id !== 0) void deps.browser_module.bar_focus(tab_id, frame_id);
     void media_discovery.reported(tab_id, frame_id, request.mode).catch(warn_and_go("media_discovery.reported"));
-    const report = { frame_id, mode: request.mode, focus: request.focus === true, activated: request.activated, in_field: request.in_field, cross_origin: is_cross_origin(sender.url, tab.url) };
+    const report = { frame_id, mode: request.mode, badge: request.badge, focus: request.focus === true, activated: request.activated, in_field: request.in_field, cross_origin: is_cross_origin(sender.url, tab.url) };
     const { documentId: document_id } = sender as LoadSender;
     void tab_media.reported(tab_id, frame_id, request.mode, report.focus, request.step === true, document_id).catch(warn_and_go("tab_media.reported"));
     void tab_item.reported(tab_id, frame_id, request.mode, request.step === true, document_id).catch(warn_and_go("tab_item.reported"));
     // The top frame may still be loading and miss the message. Its own start report brings a fresh one.
-    return tab_modes.report(tab_id, report).then(({ child_mode, child_frame, tell_top, park, parked }) => {
+    return tab_modes.report(tab_id, report).then(({ child_mode, child_badge, child_frame, tell_top, park, parked }) => {
       // The frame that takes the focus on load is handed back through the path of `gF`. Gecko may give the focus back to the frame, and the park then ends in frame mode, as it was before parking.
       if (park) {
         const park_message = { type: "focus_page", park: true } satisfies FocusPage;
@@ -125,7 +125,7 @@ export const content_handlers = (deps: ContentDeps) => {
       }
       // The bridge shows the tab's mode, which a focused child frame or ignore mode in the top frame decides. Every top frame report publishes, as a new page's first one must, and a child frame's report does when it changed what the tab shows.
       if (frame_id === 0 || tell_top) void tab_modes.recall(tab_id).then((mode) => bridge.mode_changed(tab, mode));
-      if (tell_top) void best_effort(browser.tabs.sendMessage(tab_id, { type: "frame_mode", ...(child_mode === undefined ? {} : { mode: child_mode, frame_id: child_frame }), ...(parked && { parked: true as const }) } satisfies FocusedFrameMode, { frameId: 0 }));
+      if (tell_top) void best_effort(browser.tabs.sendMessage(tab_id, { type: "frame_mode", ...(child_mode === undefined ? {} : { mode: child_mode, ...(child_badge && { badge: child_badge }), frame_id: child_frame }), ...(parked && { parked: true as const }) } satisfies FocusedFrameMode, { frameId: 0 }));
     });
   };
   return {

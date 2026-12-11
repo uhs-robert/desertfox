@@ -3,6 +3,7 @@ import "../commands/config.ts";
 import "../commands/settings.ts";
 import "../commands/scroll.ts";
 import "../commands/mode.ts";
+import "../commands/vim.ts";
 import "../commands/tab.ts";
 import "../commands/window.ts";
 import "../commands/tab_group.ts";

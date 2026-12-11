@@ -3,6 +3,7 @@
 import type { Mode } from "../shared/index.ts";
 import type { MediaStep } from "../shared/messages/tab.ts";
 import { is_caret_mode } from "../shared/command.ts";
+import type { BadgeMode } from "../shared/command.ts";
 
 // The mode a fullscreen change brings, or the media mode starting or ending in another frame, or undefined when the mode stays. Normal mode starts the media mode and the item mode. The two also take each other, so `aa` in item mode and the Escape back from media mode reach every frame in either order. Insert, ignore, hint and the reading modes win, and only the held mode ends with the step (visual item mode ends with item mode's).
 // `held` is the mode the step is for: item mode takes the same step, started and ended by the background (`tab_item.ts`).
@@ -15,12 +16,16 @@ export const takes_media_step = (step: MediaStep, frame_id: number): boolean => 
 // Hint and command line mode, the two that return to where they began.
 const is_line = (mode: Mode): boolean => mode === "hint" || mode === "cmdline";
 
-export function create_mode_state(initial: Mode = "normal") {
+// `focused` is the focused element, which tells a session its field from another one.
+export function create_mode_state(initial: Mode = "normal", focused: () => unknown = () => undefined) {
   let mode = initial;
   // The one-shot flag that is armed: 1 passes the next key to the page, 2 reads the next key sequence as normal mode. Arming one drops the other.
   let armed: 0 | 1 | 2 = 0;
   // Insert entered by `i` has no field, so focus leaving a field must not end it. Only a mode set ends it.
   let manual_insert = false;
+  // A field stays in a vim session from entry until Escape from vim mode or focus leaving it: the mode is `vim`, or `insert` entered from it.
+  let in_vim = false;
+  let vim_field: unknown;
   // Where hint and command line mode return to: media mode when they were opened from it, else normal.
   let back_mode: Mode = "normal";
   // The media mode began in item mode, so Escape goes back to item mode.
@@ -32,6 +37,7 @@ export function create_mode_state(initial: Mode = "normal") {
 
   const follow_focus_to_ = (next: Mode) => {
     if (next === mode) return;
+    in_vim = next === "vim" || (in_vim && next === "insert");
     // Focus ends media mode without set_mode_, so the origin is dropped here for every route out.
     if (next !== "media" && !is_line(next)) media_from_item = false;
     mode = next;
@@ -40,7 +46,8 @@ export function create_mode_state(initial: Mode = "normal") {
   };
 
   const set_mode_ = (next: Mode) => {
-    manual_insert = next === "insert";
+    // Insert from vim mode follows the field, as the mode it came from does.
+    manual_insert = next === "insert" && mode !== "vim";
     if (next === "media") media_from_item ||= mode === "item" || (is_line(mode) && back_mode === "item");
     if (is_line(next) && !is_line(mode)) back_mode = mode === "media" || mode === "item" ? mode : "normal";
     follow_focus_to_(next);
@@ -55,6 +62,14 @@ export function create_mode_state(initial: Mode = "normal") {
     } finally {
       escaping = false;
     }
+  };
+
+  // The session ends, and vim mode falls back to insert.
+  const leave_vim = () => {
+    const was_in = in_vim;
+    in_vim = false;
+    if (mode === "vim") follow_focus_to_("insert");
+    else if (was_in) on_display_change();
   };
 
   const arm = (flag: typeof armed) => {
@@ -78,6 +93,12 @@ export function create_mode_state(initial: Mode = "normal") {
     key_ended_: false,
     is_escaping_: () => escaping,
     is_manual_insert_: () => manual_insert,
+    in_vim_: () => in_vim,
+    // The mode as the badge and the reports name it: insert inside a session reads `vim_insert`. `shown` follows the one-shot normal prefix, as the badge does.
+    badge_mode_: (shown?: boolean): BadgeMode => {
+      const own = shown && armed === 2 ? "normal" : mode;
+      return in_vim && own === "insert" ? "vim_insert" : own;
+    },
     get_mode_: () => mode,
     set_mode_,
     listen: (listener: (mode: Mode) => void) => {
@@ -92,12 +113,23 @@ export function create_mode_state(initial: Mode = "normal") {
     // The mode the keys read: normal while the one-shot normal prefix is armed. The frame's own mode stays, so a command that changes no mode leaves the frame in it.
     key_mode_: (): Mode => (armed === 2 ? "normal" : mode),
     // Normal, media, item, caret and both visual modes follow focus, so a field never loses typing to motion keys. Ignore, hint and command line modes keep the keys.
+    // A field other than the session's ends the session: the page can drop the session's field without a focus event.
     focus_entered_editable_: () => {
+      if (focused() !== vim_field) leave_vim();
       if (mode === "normal" || mode === "media" || mode === "item" || mode === "item_visual" || is_caret_mode(mode)) follow_focus_to_("insert");
     },
     focus_left_editable_: () => {
-      if (mode === "insert" && !manual_insert) follow_focus_to_("normal");
+      if ((mode === "insert" && !manual_insert) || mode === "vim") follow_focus_to_("normal");
     },
+    // Insert mode and vim mode follow the field, so neither move sets the manual flag that `i` sets: a click away still ends the mode. True when insert mode moved to vim mode.
+    enter_vim_: (): boolean => {
+      if (mode !== "insert") return false;
+      manual_insert = false;
+      vim_field = focused();
+      follow_focus_to_("vim");
+      return true;
+    },
+    leave_vim_: leave_vim,
     escape,
     arm_pass_next_: () => arm(1),
     // Hint and command line mode end first: their labels and line would go stale under a normal command.

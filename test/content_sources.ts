@@ -19,6 +19,7 @@ export const CONTENT_SOURCES: Record<string, AdmissionClause> = {
   "src/content/editable.ts": before_first_key,
   "src/content/gate.ts": before_first_key,
   "src/content/handler_map.ts": before_first_key,
+  "src/content/handlers/vim.ts": before_first_key,
   "src/content/handlers/focus.ts": navigation,
   "src/content/handlers/mode.ts": before_first_key,
   "src/content/handlers/page.ts": before_first_key,

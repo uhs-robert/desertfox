@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 720 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 25, list_mark 1, list_quickmark 1, list_session 2, list_workspace 3, list_bookmark 4, list_history 1, list_group 2, list_window 1, caret 38, visual 48, visual_line 49, insert 5, ignore 1, browser 4, window 4)
+bound: 732 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 25, list_mark 1, list_quickmark 1, list_session 2, list_workspace 3, list_bookmark 4, list_history 1, list_group 2, list_window 1, caret 38, visual 48, visual_line 49, insert 6, vim 11, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -948,6 +948,25 @@ Every key of list mode that this table does not bind also works here: it runs as
 | `<C-r>` | `register.paste` | Paste register |
 | `<C-o>` | `text.edit_external` | Edit the field in the external editor |
 | `<A-Escape>` | `page.send_key --key=Escape --key_code=27` | Send Escape to the page |
+| `<A-n>` | `vim.enter` | Vim mode |
+
+### vim
+
+| Key | Command | Label |
+| --- | --- | --- |
+| `i` | `vim.enter_insert` | Back to insert mode |
+| `a` | `vim.enter_insert --after` | Back to insert mode |
+| `I` | `vim.enter_insert --line-start` | Back to insert mode |
+| `A` | `vim.enter_insert --line-end` | Back to insert mode |
+| `o` | `vim.enter_insert --below` | Back to insert mode |
+| `O` | `vim.enter_insert --above` | Back to insert mode |
+| `<Escape>` | `mode.escape` | Escape |
+| `<C-[>` | `mode.escape` | Escape |
+| `<C-o>` | `text.edit_external` | Edit the field in the external editor |
+| `<A-Escape>` | `page.send_key --key=Escape --key_code=27` | Send Escape to the page |
+| `<A-?>` | `help.whichkey` | Show the keys |
+
+Vim mode is normal mode inside a text box: the box keeps the focus and no key types. It starts with `<A-n>` in insert mode, or with Escape when the setting `vim_on_escape` is on. The box then stays in a vim session: `i`, `a` and `o` start insert mode inside it, and Escape from that insert returns here, with the setting on or off. The badge reads VIM [N] here and VIM [I] in that insert. Any other key that no row binds does nothing, apart from Tab, Shift+Tab, the function keys, Page Up, Page Down, Home, End and every chord with Ctrl, Alt or Meta. Escape leaves the box.
 
 ### ignore
 

@@ -83,7 +83,9 @@ const bundle_may_take = (active: Matcher, held: readonly string[], bundle: Bundl
   sink_takes_by_itself(bundle, token) || !!MODES_OF_BUNDLE[bundle]?.some((mode) => active.binds_after_(mode, held, token));
 
 // Which unbound keys the page never sees. Firefox starts Quick Find on `/` and `'` in page content, beside DesertFox's own page search. A caret mode is for reading, so a site shortcut there moves the user away from the caret. In a field every key is typing, and a chord stays with Firefox and the page (Ctrl+C copies a selection).
+// Vim mode is the exception: no key may type there, so it cancels every plain key, in a field too, but focus moves, function keys and the keys that scroll or move the caret (`CARET_PAGE_KEYS`) pass.
 export const cancels_unbound_key = (mode: Mode, token: string, in_field: boolean): boolean => {
+  if (mode === "vim") return !is_chord(token) && !CARET_PAGE_KEYS.test(token);
   if (in_field || is_chord(token)) return false;
   if (is_caret_mode(mode)) return !KEYS_PAST_CARET_MODES.test(token);
   return (token === "/" || token === "'") && !MODES_WITHOUT_QUICK_FIND_BLOCK.includes(mode);
@@ -171,7 +173,7 @@ export function create_key_flow(deps: KeyFlowDeps) {
     const typed_token = token;
     token = layout_token(token, physical);
     // Keys in a field never wait, except an any-mode chord and the keys behind it, which it may make normal keys. A chord waits only when the keymap binds it, so a bound chord runs after the load and does not reach Firefox's own shortcut. A waiting key is cancelled, so the page does not act on it twice.
-    if ((deps.in_editable_field_() && !arm_held(token)) || (is_chord(token) && matcher?.binds_after_(mode, held_tokens(), token) === false && !browser_chord_in(mode, token))) return "pass";
+    if ((deps.in_editable_field_() && mode !== "vim" && !arm_held(token)) || (is_chord(token) && matcher?.binds_after_(mode, held_tokens(), token) === false && !browser_chord_in(mode, token))) return "pass";
     // Before the keymap is read nothing is known to bind, so every key waits, and a default chord such as <C-o> must not reach Firefox's own shortcut (Open File). A chord outside the default keymap passes at once, because a held one replays as a synthetic key and loses its Firefox action.
     if (!matcher && is_chord(token) && !DEFAULT_CHORDS.test(token)) return "pass";
     if (!matcher || browser_chord_in(mode, token) || waits_for_replay(matcher, mode, token)) {
@@ -226,7 +228,7 @@ export function create_key_flow(deps: KeyFlowDeps) {
     if (result.kind_ === "no_match" && result.ended_) return "cancel";
     if (result.kind_ === "pending") return "cancel";
     // The page sees this Escape too, so it can close its own dialog.
-    if (mode === "insert" && token === "<Escape>") deps.leave_insert_();
+    if ((mode === "insert" || mode === "vim") && token === "<Escape>") deps.leave_insert_();
     return !active.passes_(mode, token) && cancels_unbound_key(mode, token, deps.in_editable_field_()) ? "cancel" : "pass";
   };
 

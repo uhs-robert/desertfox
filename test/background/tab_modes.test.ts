@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { apply_mode_report, create_tab_modes, ENTRY_WINDOW_MS, hand_back_parked_frame, is_cross_origin, shortcut_allowed, read_insert_hold, write_insert_hold } from "../../src/background/tab_modes.ts";
+import { apply_mode_report, badge_of_record, create_tab_modes, ENTRY_WINDOW_MS, hand_back_parked_frame, is_cross_origin, shortcut_allowed, read_insert_hold, write_insert_hold } from "../../src/background/tab_modes.ts";
 
 function fake_storage() {
   const data: Record<string, unknown> = {};
@@ -516,4 +516,26 @@ test("a discarded tab loses its live mark and keeps the rest of its record", asy
   assert.deepEqual(storage.data, { desertfox_tab_mode_4: { top_mode: "ignore" } });
   await modes.forget_live(5);
   assert.equal("desertfox_tab_mode_5" in storage.data, false);
+});
+
+test("the vim part of a frame follows the frame that holds the focus, and a change of it alone tells the top frame", async () => {
+  const modes = create_tab_modes(fake_storage());
+  const first = await modes.report(4, { frame_id: CHILD, mode: "insert", focus: true });
+  assert.equal(first.child_badge, undefined);
+  const inside = await modes.report(4, { frame_id: CHILD, mode: "insert", badge: "vim_insert", focus: true });
+  assert.equal(inside.child_badge, "vim_insert");
+  assert.equal(inside.tell_top, true, "the mode is the same, the part changed");
+  const again = await modes.report(4, { frame_id: CHILD, mode: "insert", badge: "vim_insert", focus: true });
+  assert.equal(again.tell_top, false);
+  const left = await modes.report(4, { frame_id: CHILD, mode: "insert", focus: true });
+  assert.equal(left.child_badge, undefined);
+  assert.equal(left.tell_top, true);
+});
+
+test("badge_of_record reads the focused child's part, else the top frame's", () => {
+  const top = apply_mode_report({}, { frame_id: TOP, mode: "insert", badge: "vim_insert", focus: true });
+  assert.equal(badge_of_record(top), "vim_insert");
+  const child = apply_mode_report(top, { frame_id: CHILD, mode: "insert", focus: true });
+  assert.equal(badge_of_record(child), undefined, "the child holds the focus and has no part");
+  assert.equal(badge_of_record(apply_mode_report(child, { frame_id: TOP, mode: "insert", focus: true })), undefined);
 });

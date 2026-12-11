@@ -2,7 +2,9 @@ import type { Mode } from "../../shared/index.ts";
 import type { LeaveTabInsert, RunRequest } from "../../shared/messages/content.ts";
 import { bundles } from "../bundles.ts";
 import { page_mode } from "../page_mode.ts";
+import { vim_on_escape } from "../editable.ts";
 import { site_mode } from "../site_mode.ts";
+import { enter_vim_mode } from "./vim.ts";
 import type { ContentHandler } from "./types.ts";
 import { blur_focused_element, hand_focus_to_parent } from "./page.ts";
 import { best_effort } from "../../shared/swallow.ts";
@@ -28,6 +30,9 @@ export const mode_site: ContentHandler = {
 
 export const mode_escape: ContentHandler = {
   run: (_args, repeat) => {
+    // With the setting on, Escape in a field that can take the mode enters it and keeps the focus. This runs from the command, so the typed-text flush, a rebound key and `<C-[>` all follow. The auto-repeat of a held Escape ends nothing, so it cannot leave the field it just entered.
+    // A vim session holds until Escape from vim mode: Escape from its insert returns to vim mode, with the setting on or off. A held Escape ends nothing in the session.
+    if (page_mode.in_vim_() ? repeat || enter_vim_mode(1) : vim_on_escape() && (enter_vim_mode() || repeat)) return;
     // In a sidebar panel of another add-on, an Escape that finds nothing to end leaves the panel, as in Firefox's own sidebar. A held key ends one thing only. A popup has no such leave: the module closes it.
     const may_leave = browser.runtime.in_sidebar && !repeat && !page_mode.key_ended_ && page_mode.get_mode_() === "normal" && !site_mode.name_ && document.activeElement === document.body;
     site_mode.set_();

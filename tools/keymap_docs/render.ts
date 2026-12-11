@@ -7,7 +7,7 @@ import { UNLISTED_KEYMAP_MODES } from "../../src/shared/keymap.ts";
 import { print_command } from "../../src/shared/registry/print_command.ts";
 import { cell, code } from "./splice.ts";
 
-const MODE_ORDER: readonly KeymapMode[] = ["normal", "media", "item", "item_visual", "tab_visual", "grab", "sidebar", "popup", "devtools", "hint", "cmdline", "list", "list_tab", "list_mark", "list_quickmark", "list_session", "list_workspace", "list_bookmark", "list_history", "list_group", "list_window", "caret", "visual", "visual_line", "insert", "ignore", "browser", "window"];
+const MODE_ORDER: readonly KeymapMode[] = ["normal", "media", "item", "item_visual", "tab_visual", "grab", "sidebar", "popup", "devtools", "hint", "cmdline", "list", "list_tab", "list_mark", "list_quickmark", "list_session", "list_workspace", "list_bookmark", "list_history", "list_group", "list_window", "caret", "visual", "visual_line", "insert", "vim", "ignore", "browser", "window"];
 
 type Lookup = { get(id: string): CommandDef | undefined };
 
@@ -104,6 +104,8 @@ const MODE_NOTES: Partial<Record<KeymapMode, string>> = {
     "`x` closes the selected groups and every shown tab in them, or the highlighted group when none is selected. `r` asks for a new title and renames the highlighted group only: selected rows do not apply. The list shows the groups of this window that hold a tab this workspace shows. It starts on `tabgroup.close`, and on `tabgroup.name` after `--group=`. The `ga` picker, `tga` and `tabgroup.close_others` stay plain lists.",
   list_window:
     "`x` closes the selected windows with their tabs, or the highlighted window when none is selected by the window's id, so a number that shifts after a close never changes which window a mark names. The list shows the windows of this privacy except the current one, and starts on `window.close`. `Wa` and `tab.attach` stay plain lists.",
+  vim:
+    "Vim mode is normal mode inside a text box: the box keeps the focus and no key types. It starts with `<A-n>` in insert mode, or with Escape when the setting `vim_on_escape` is on. The box then stays in a vim session: `i`, `a` and `o` start insert mode inside it, and Escape from that insert returns here, with the setting on or off. The badge reads VIM [N] here and VIM [I] in that insert. Any other key that no row binds does nothing, apart from Tab, Shift+Tab, the function keys, Page Up, Page Down, Home, End and every chord with Ctrl, Alt or Meta. Escape leaves the box.",
   tab_visual:
     "These keys are the tab range of the focused vertical tab strip, which `v` starts there with the browser module on. A key this table does not bind ends the range and goes on as a sidebar key. A tab range also takes `c` and a container key (from `container_keys`, `c` by default), which reopens every tab of the range in that container and ends the range. A tab already in the container stays. There is no `C` row: it ends the range and acts on the focused tab. These rows depend on the user's config, so they are not in the table.",
 };
