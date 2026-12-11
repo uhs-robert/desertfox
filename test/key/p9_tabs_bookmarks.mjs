@@ -65,6 +65,8 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
     await press_keys("-k", "Return");
     await wait_event(mark, (event) => event.type === "tree_read" && event.page_id === "p9e_mark", "the bookmarked page in a new tab");
     await close_tabs_with("id=p9e_mark");
+    // The bookmark would match the fuzzy word of the list case below.
+    await background(`browser.bookmarks.search({ url: ${JSON.stringify(url_of("page", "p9e_mark"))} }).then((nodes) => Promise.all(nodes.map((node) => browser.bookmarks.remove(node.id))))`);
   });
 
   await run_case("br opens the line filled with the page's bookmark title, and Enter renames it", async () => {
