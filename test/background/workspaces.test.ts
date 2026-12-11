@@ -533,6 +533,20 @@ test("rename refuses a name a live workspace holds and takes one only a closed w
   assert.deepEqual(names(), ["1", "old"]);
 });
 
+test("rename and reorder act on the workspace they are told to, and refuse an unknown name", async () => {
+  const { fake, workspaces, settled, names } = await started([{}]);
+  await workspaces.create(1, "two");
+  await settled();
+  assert.equal(await workspaces.rename(1, "first", "1"), "1", "the shown workspace is two, and the call renamed workspace 1");
+  assert.deepEqual(names(), ["first", "two"]);
+  await assert.rejects(workspaces.rename(1, "x", "nope"), /No workspace named "nope"/);
+  const before = registry_of(fake).map((entry) => [entry.name, entry.num]);
+  await workspaces.reorder(1, { kind: "set", number: 7 }, "first");
+  const after = Object.fromEntries(registry_of(fake).map((entry) => [entry.name, entry.num]));
+  assert.equal(after.first, 7, `took the number from ${JSON.stringify(before)}`);
+  await assert.rejects(workspaces.reorder(1, { kind: "set", number: 7 }, "nope"), /No workspace named "nope"/);
+});
+
 test("a tab dragged in from another window joins the shown workspace", async () => {
   const { fake, workspaces, settled, id_of } = await started([{}], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
   await workspaces.create(1, "two");

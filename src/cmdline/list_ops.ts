@@ -205,7 +205,7 @@ export function create_list_ops(ctx: ListCtx): ListOps {
 
   // The kind's target args name the rows. A value the command still needs shows as the line's note, else the count of marked rows of other kinds that the verb skipped.
   const run_verb = (kind: RowKind, verb_id: string, args: Record<string, unknown>, refs: readonly string[], skipped = 0): Effect => {
-    const invocations = LIST_KINDS[kind].target(refs).map((target) => ({ id: verb_id, args: { ...args, ...target } }));
+    const invocations = LIST_KINDS[kind].target(refs, LIST_KINDS[kind].verbs[verb_id]!.target_key).map((target) => ({ id: verb_id, args: { ...args, ...target } }));
     const problem = invocations.map((invocation) => deps.precheck?.(invocation)).find((found) => found !== undefined);
     ctx.message_ = problem ?? (skipped > 0 ? `skipped ${skipped} marked row${skipped === 1 ? "" : "s"} of another kind` : undefined);
     const stale_after_verb = LIST_KINDS[kind].stale_after_verb;
@@ -302,7 +302,7 @@ export function create_list_ops(ctx: ListCtx): ListOps {
     const { refs, skipped } = acted_rows(ctx.active_kind_() ?? kind, LIST_KINDS[kind].verbs[verb_id]!.highlighted_only);
     if (refs.length === 0) return note(`select a ${LIST_KIND_HEADS[kind].name} row first`);
     // The key binds `prompt` only so it compiles with the param still missing, and the kind's target args fill that param, as the marked keys of a mark.
-    if (prompt_param !== undefined && !(prompt_param in LIST_KINDS[kind].target(refs)[0]!)) return open_picker(kind, verb_id, args ?? {}, prompt_param, refs);
+    if (prompt_param !== undefined && !(prompt_param in LIST_KINDS[kind].target(refs, LIST_KINDS[kind].verbs[verb_id]!.target_key)[0]!)) return open_picker(kind, verb_id, args ?? {}, prompt_param, refs);
     if (LIST_KINDS[kind].verbs[verb_id]!.removes(args)) {
       const closing = new Set(refs.map((ref) => make_mark_key(kind, ref)));
       const highlighted_row = rows()[highlighted()];
