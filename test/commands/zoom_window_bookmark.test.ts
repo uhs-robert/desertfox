@@ -170,6 +170,7 @@ test("browser.focus_page focuses window, tab, then page content", async () => {
 const UNUSED_REMOVE = {
   nodes_for_url: async () => [],
   tab_url: async () => undefined,
+  node_of_id: async () => undefined,
   remove: async () => {},
   update: async () => {},
   move: async () => {},
@@ -237,16 +238,16 @@ const FOLDERS: FolderNode[] = [
 // Rust reference is filed twice, newest in "Other Bookmarks / Work", so it has two folders. Arch wiki sits in the toolbar folder, which holds Work as a subfolder.
 const BOOKMARK_ROWS = {
   rows: [
-    { ...BOOKMARKS[0]!, folders: [1] },
-    { ...BOOKMARKS[1]!, folders: [2, 1] },
-    { ...BOOKMARKS[2]!, folders: [0] },
+    { ...BOOKMARKS[0]!, folders: [1], id: "rustbook0001" },
+    { ...BOOKMARKS[1]!, folders: [2, 1], id: "rustref00001" },
+    { ...BOOKMARKS[2]!, folders: [0], id: "archwiki0001" },
   ],
   folders: FOLDERS.map((folder) => folder.path),
 };
 
 type FakeNode = { id: string; parentId?: string; url?: string; type?: string; unmodifiable?: string };
 
-function remove_fixture(nodes: FakeNode[], tab_url: string | null = "https://a.test/") {
+function remove_fixture(nodes: FakeNode[], tab_url: string | null = "https://a.test/", by_id: Record<string, { url?: string; type?: string }> = {}) {
   const log: string[] = [];
   const asked: string[] = [];
   const handlers = make_bookmark_handlers({
@@ -255,6 +256,7 @@ function remove_fixture(nodes: FakeNode[], tab_url: string | null = "https://a.t
     open: async () => {},
     bookmarks: async () => ({ rows: BOOKMARK_ROWS, folders: FOLDERS }),
     tab_url: async () => tab_url ?? undefined,
+    node_of_id: async (id) => by_id[id],
     nodes_for_url: async (url) => (asked.push(url), nodes.map((node) => ({ url, ...node }))),
     remove: async (id) => void log.push(`remove ${id}`),
     update: async (id, changes) => void log.push(`update ${id} ${JSON.stringify(changes)}`),
@@ -319,6 +321,60 @@ test("bookmark.remove refuses before removing anything when every match is manag
   const fixture = remove_fixture([{ id: "managed", unmodifiable: "managed" }]);
   await assert.rejects(fixture.handlers.remove(ctx, { bookmark: "", folder: "" }), /managed and cannot be removed/);
   assert.deepEqual(fixture.log, []);
+});
+
+// Each handler runs the way a typed or keyed call reaches it: through the validator, which fills an omitted optional string with "".
+const run_checked = (id: string, args: Record<string, unknown>) => {
+  const checked = check_args(registry.get(id)!, args);
+  assert.equal(checked.ok, true, JSON.stringify(checked));
+  return (checked as unknown as { args: never }).args;
+};
+
+test("an omitted id arrives as an empty string and the bookmark commands act on the page or the typed text as before", async () => {
+  const cases = [
+    ["remove", "bookmark.remove", {}, ["remove a", "success Removed 1 bookmark"]],
+    ["rename", "bookmark.rename", { title: "T" }, ['update a {"title":"T"}', "success Renamed 1 bookmark"]],
+    ["edit_url", "bookmark.edit_url", { url: "https://new.test/" }, ['update a {"url":"https://new.test/"}', "success Changed the address of 1 bookmark"]],
+    ["move", "bookmark.move", { folder: "Other Bookmarks / Work" }, ["move a f3", "success Moved 1 bookmark to Other Bookmarks / Work"]],
+  ] as const;
+  for (const [verb, id, args, expected] of cases) {
+    for (const blank of [undefined, "", "   "]) {
+      const fixture = remove_fixture([{ id: "a", type: "bookmark" }]);
+      const checked = run_checked(id, { ...args, ...(blank === undefined ? {} : { id: blank }) });
+      assert.equal((checked as { id: string }).id, "");
+      await (fixture.handlers[verb] as (c: typeof ctx, a: unknown) => Promise<void>)(ctx, checked);
+      assert.deepEqual(fixture.log, expected, `${id} with id ${JSON.stringify(blank)}`);
+    }
+  }
+});
+
+test("an id names a bookmark and the command acts on every copy of its address, whatever bookmark text is typed", async () => {
+  const by_id = { guid00000001: { url: "https://wiki.archlinux.org/", type: "bookmark" } };
+  const nodes: FakeNode[] = [{ id: "x", type: "bookmark" }, { id: "y", type: "bookmark" }, { id: "m", type: "bookmark", unmodifiable: "managed" }];
+  const removing = remove_fixture(nodes, "https://a.test/", by_id);
+  await removing.handlers.remove(ctx, run_checked("bookmark.remove", { id: "guid00000001", bookmark: "zzzz" }));
+  assert.deepEqual([removing.asked, removing.log], [["https://wiki.archlinux.org/"], ["remove x", "remove y", "success Removed 2 bookmarks"]]);
+  const renaming = remove_fixture(nodes, "https://a.test/", by_id);
+  await renaming.handlers.rename(ctx, run_checked("bookmark.rename", { id: "guid00000001", title: "Wiki" }));
+  assert.deepEqual(renaming.log, ['update x {"title":"Wiki"}', 'update y {"title":"Wiki"}', "success Renamed 2 bookmarks"]);
+  const editing = remove_fixture(nodes.slice(0, 2), "https://a.test/", by_id);
+  await editing.handlers.edit_url(ctx, run_checked("bookmark.edit_url", { id: "guid00000001", url: "https://new.test/" }));
+  assert.deepEqual(editing.log.at(-1), "success Changed the address of 2 bookmarks");
+  const moving = remove_fixture(nodes, "https://a.test/", by_id);
+  await moving.handlers.move(ctx, run_checked("bookmark.move", { id: "guid00000001", folder: "Other Bookmarks / Work" }));
+  assert.deepEqual(moving.log, ["move x f3", "move y f3", "success Moved 2 bookmarks to Other Bookmarks / Work"]);
+});
+
+test("an id of no bookmark or of a folder is refused, and nothing changes", async () => {
+  const fixture = remove_fixture([{ id: "x", type: "bookmark" }], "https://a.test/", { folder000001: { type: "folder" }, noaddress001: { type: "bookmark" } });
+  for (const id of ["unknown00001", "folder000001", "noaddress001"]) await assert.rejects(fixture.handlers.remove(ctx, run_checked("bookmark.remove", { id })), /No bookmark with that id/);
+  assert.deepEqual(fixture.log, []);
+});
+
+test("an id with a folder text removes only the copies in that folder", async () => {
+  const fixture = remove_fixture([{ id: "x", type: "bookmark", parentId: "f3" }, { id: "y", type: "bookmark", parentId: "f1" }], "https://a.test/", { guid00000001: { url: "https://wiki.archlinux.org/", type: "bookmark" } });
+  await fixture.handlers.remove(ctx, run_checked("bookmark.remove", { id: "guid00000001", folder: "Other Bookmarks / Work" }));
+  assert.deepEqual(fixture.log, ["remove x", "success Removed 1 bookmark"]);
 });
 
 // Windows in getAll order: 1 normal (the current one), 2 private, 3 normal used long ago, 4 normal used just now.

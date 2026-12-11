@@ -778,7 +778,7 @@ const DEVTOOLS_KEYS: ModeBindings = {
   "?": { id: "help.whichkey", label: "Show the keys" },
 };
 
-// The keys of the command line's list mode, which Tab starts on rows that have actions. They take no text: a letter that no key binds does nothing here, and `i` goes back to typing. `v` and `V` start a range that selects or deselects as the highlight moves, `<C-a>` selects every shown row and `<C-r>` inverts them. The kind modes (`list_tab`, `list_mark`, `list_quickmark`, `list_session`, `list_workspace`) take these keys too (`MODE_PARENTS`).
+// The keys of the command line's list mode, which Tab starts on rows that have actions. They take no text: a letter that no key binds does nothing here, and `i` goes back to typing. `v` and `V` start a range that selects or deselects as the highlight moves, `<C-a>` selects every shown row and `<C-r>` inverts them. The kind modes (`list_tab`, `list_mark`, `list_quickmark`, `list_session`, `list_workspace`, `list_bookmark`) take these keys too (`MODE_PARENTS`).
 const LIST_KEYS: ModeBindings = {
   "<Escape>": { id: "mode.escape", label: "Clear the selection, then go back to typing" },
   "<C-c>": { id: "cmdline.close", label: "Close the line (copies when text is selected)" },
@@ -825,10 +825,18 @@ const LIST_WORKSPACE_KEYS: ModeBindings = {
   n: { id: "workspace.number", prompt: { param: "number" }, label: "Number the highlighted workspace" },
 };
 
+// The letters for bookmark rows: `x` removes and `M` moves the selected rows, or the highlighted one, and `M` opens the folder picker. `r` and `e` act on the highlighted row only, because one new title or address cannot serve many rows, and their prompts open the value picker. Each acts on every copy of the row's address.
+const LIST_BOOKMARK_KEYS: ModeBindings = {
+  x: { id: "bookmark.remove", prompt: { param: "id" }, label: "Remove the bookmarks" },
+  r: { id: "bookmark.rename", prompt: { param: "title" }, label: "Rename the highlighted bookmark" },
+  e: { id: "bookmark.edit_url", prompt: { param: "url" }, label: "Change the address of the highlighted bookmark" },
+  M: { id: "bookmark.move", prompt: { param: "folder" }, label: "Move the bookmarks to a folder" },
+};
+
 // The hints that pick a player or a control, and the command line. A normal key that is not about media stays out, so its letter reaches the site (`t` is YouTube's theater mode).
 const MEDIA_KEYS_OF_NORMAL: readonly string[] = ["f", ":", "A", ";M", ";m", ";ym"];
 
 // Each child mode takes the keys of its parent that it does not bind itself (`src/shared/keys/mode_parents.ts`).
-const MODE_PARENTS: KeymapConfig["mode_parents"] = { item: { parent: "normal" }, media: { parent: "normal", only: MEDIA_KEYS_OF_NORMAL }, item_visual: { parent: "item", leave: true }, tab_visual: { parent: "normal", leave: true }, list_tab: { parent: "list" }, list_mark: { parent: "list" }, list_quickmark: { parent: "list" }, list_session: { parent: "list" }, list_workspace: { parent: "list" } };
+const MODE_PARENTS: KeymapConfig["mode_parents"] = { item: { parent: "normal" }, media: { parent: "normal", only: MEDIA_KEYS_OF_NORMAL }, item_visual: { parent: "item", leave: true }, tab_visual: { parent: "normal", leave: true }, list_tab: { parent: "list" }, list_mark: { parent: "list" }, list_quickmark: { parent: "list" }, list_session: { parent: "list" }, list_workspace: { parent: "list" }, list_bookmark: { parent: "list" } };
 
-export const DEFAULT_KEYMAP: KeymapConfig = { ...BASE_SECTIONS, media: MEDIA_KEYS, grab: GRAB_KEYS, sidebar: SIDEBAR_KEYS, popup: POPUP_KEYS, devtools: DEVTOOLS_KEYS, item: ITEM_KEYS, item_visual: ITEM_VISUAL_KEYS, tab_visual: TAB_VISUAL_KEYS, list: LIST_KEYS, list_tab: LIST_TAB_KEYS, list_mark: LIST_MARK_KEYS, list_quickmark: LIST_QUICKMARK_KEYS, list_session: LIST_SESSION_KEYS, list_workspace: LIST_WORKSPACE_KEYS, mode_parents: MODE_PARENTS };
+export const DEFAULT_KEYMAP: KeymapConfig = { ...BASE_SECTIONS, media: MEDIA_KEYS, grab: GRAB_KEYS, sidebar: SIDEBAR_KEYS, popup: POPUP_KEYS, devtools: DEVTOOLS_KEYS, item: ITEM_KEYS, item_visual: ITEM_VISUAL_KEYS, tab_visual: TAB_VISUAL_KEYS, list: LIST_KEYS, list_tab: LIST_TAB_KEYS, list_mark: LIST_MARK_KEYS, list_quickmark: LIST_QUICKMARK_KEYS, list_session: LIST_SESSION_KEYS, list_workspace: LIST_WORKSPACE_KEYS, list_bookmark: LIST_BOOKMARK_KEYS, mode_parents: MODE_PARENTS };

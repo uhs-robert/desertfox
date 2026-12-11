@@ -13,7 +13,7 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
   const close_list_line = async () => {
     for (let presses = 0; presses < 4; presses++) {
       const line = await read_cmdline_state();
-      if (!line.open || !["tab: ", "container: ", "group: "].includes(line.prompt)) break;
+      if (!line.open || !["tab: ", "container: ", "group: ", "bookmark: ", "title: ", "url: ", "folder: "].includes(line.prompt)) break;
       await press_keys("-k", "Escape");
       await wait_cmdline((after) => !after.open || after.prompt !== line.prompt || after.selected_tabs !== line.selected_tabs, "Escape to step back out of list mode");
     }
@@ -60,6 +60,8 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
     const mark = events.length;
     await type_in_line("bookmark -t zeta", { until: shows_row("Zeta bookmark") });
     await complete_in_line();
+    // Tab on a bookmark row starts list mode, and Enter there runs the line with the highlighted row.
+    await wait_cmdline((line) => line.prompt === "bookmark: ", "Tab to start list mode on the bookmark row");
     await press_keys("-k", "Return");
     await wait_event(mark, (event) => event.type === "tree_read" && event.page_id === "p9e_mark", "the bookmarked page in a new tab");
     await close_tabs_with("id=p9e_mark");
@@ -89,6 +91,51 @@ export async function run_cases({ rdp, extension_id, run_case, send_keys, sleep,
   const parent_of = (url) => background(`browser.bookmarks.search({ url: ${JSON.stringify(url)} }).then((nodes) => nodes[0]?.parentId)`);
   const remove_tree = (folder_id) => background(`browser.bookmarks.removeTree(${JSON.stringify(folder_id)}).catch(() => {})`);
   const remove_at = (url) => background(`browser.bookmarks.search({ url: ${JSON.stringify(url)} }).then((nodes) => Promise.all(nodes.map((node) => browser.bookmarks.remove(node.id))))`);
+
+  // Tab on a bookmark line starts list mode. The case makes its own folders and bookmarks, so it needs no earlier case. Each key waits for its effect in the bookmarks before the next one.
+  await run_case("bookmark list: M moves the marked bookmarks, r renames and e edits the highlighted one, and x removes the marked ones", async () => {
+    const folders = [await make_folder("P9g Src"), await make_folder("P9g Dest")];
+    const address = (name) => url_of("page", `p9g_${name}`);
+    const titles = ["Alpha", "Beta", "Gamma"];
+    for (const name of titles) await background(`browser.bookmarks.create({ title: ${JSON.stringify(`P9g ${name}`)}, url: ${JSON.stringify(address(name.toLowerCase()))}, parentId: ${JSON.stringify(folders[0])} })`);
+    const nodes = () => background(`browser.bookmarks.search("P9g").then((found) => found.filter((node) => node.url).map((node) => [node.title, node.url, node.parentId]))`);
+    const prompt_is = (prompt) => (line) => line.prompt === prompt;
+    try {
+      await open_line();
+      await type_in_line("bookmark P9g", { until: (line) => titles.every((name) => shows_row(`P9g ${name}`)(line)) });
+      await press_keys("-k", "Tab");
+      await wait_cmdline((line) => line.prompt === "bookmark: " && line.selected !== null && line.note.startsWith("list: bookmark"), "list mode on the bookmark rows");
+      await press_keys(...CTRL("a"));
+      await wait_cmdline((line) => line.selected_tabs === 3, "Ctrl-A to mark the three rows");
+      await press_keys("M");
+      await wait_cmdline(prompt_is("folder: "), "the folder picker");
+      await type_in_line("P9g Dest");
+      await press_keys("-k", "Return");
+      await poll_until("the three bookmarks to move into the other folder", async () => (await nodes()).length === 3 && (await nodes()).every(([, , parent]) => parent === folders[1]));
+      await wait_cmdline(prompt_is("bookmark: "), "list mode back after the move");
+      const highlighted = (await read_cmdline_state()).value;
+      await press_keys("r");
+      await wait_cmdline(prompt_is("title: "), "the rename picker");
+      await type_in_line("P9g Renamed");
+      await press_keys("-k", "Return");
+      await poll_until("only the highlighted bookmark to take the new title", async () => (await nodes()).filter(([title]) => title === "P9g Renamed").length === 1 && highlighted.includes((await nodes()).find(([title]) => title === "P9g Renamed")[1]));
+      await wait_cmdline(prompt_is("bookmark: "), "list mode back after the rename");
+      await press_keys("e");
+      await wait_cmdline(prompt_is("url: "), "the address picker");
+      await wait_cmdline((line) => highlighted.includes(line.value) && line.value.startsWith("http"), "the picker to start with the row's address");
+      await press_keys(...CTRL("u"));
+      await wait_cmdline((line) => line.value === "", "Ctrl-u to clear the address");
+      await type_in_line(address("edited"));
+      await press_keys("-k", "Return");
+      await poll_until("only the highlighted bookmark to take the new address", async () => (await nodes()).filter(([, url]) => url === address("edited")).length === 1);
+      await wait_cmdline(prompt_is("bookmark: "), "list mode back after the edit");
+      await press_keys("x");
+      await poll_until("x to remove the three marked bookmarks", async () => (await nodes()).length === 0);
+    } finally {
+      for (const folder of folders) await remove_tree(folder);
+      await close_list_line();
+    }
+  });
 
   // Set DESERTFOX_SHOT_DIR to also save a screenshot of the tab list: a pinned tab with a favicon, a container tab, a muted tab and a discarded tab.
   const shot_dir = process.env.DESERTFOX_SHOT_DIR;

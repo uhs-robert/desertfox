@@ -6,7 +6,7 @@ import type { CompleteItemsAnswer } from "../../../src/shared/messages/content.t
 
 const TABS = [{ number: 1, title: "One", url: "https://one.test/" }];
 const TAB_ITEMS = [{ id: 1, number: 1, title: "One", url: "https://one.test/" }];
-const BOOKMARKS = { rows: [{ title: "Mark", url: "https://mark.test/", folders: [0] }], folders: ["Toolbar"] };
+const BOOKMARKS = { rows: [{ title: "Mark", url: "https://mark.test/", folders: [0], id: "mark00000001" }], folders: ["Toolbar"] };
 
 // Each ask waits until the test answers it, so replies can come in any order.
 function make() {
@@ -122,19 +122,19 @@ test("a bookmark reply that lands after close is dropped, and the fetch after th
   assert.deepEqual(live.read("bookmarks"), { loading: true });
   assert.equal(asks.length, 2);
   // The first reply comes last of the two, so it must not overwrite the newer one.
-  asks[1]!.answer({ items: { rows: [{ title: "New", url: "https://new.test/", folders: [] }], folders: [] } });
+  asks[1]!.answer({ items: { rows: [{ title: "New", url: "https://new.test/", folders: [], id: "bookmark0001" }], folders: [] } });
   await settle();
-  asks[0]!.answer({ items: { rows: [{ title: "Old", url: "https://old.test/", folders: [] }], folders: [] } });
+  asks[0]!.answer({ items: { rows: [{ title: "Old", url: "https://old.test/", folders: [], id: "bookmark0001" }], folders: [] } });
   await settle();
   assert.equal(ready(), 1);
-  assert.deepEqual(live.read("bookmarks"), { loading: false, items: { rows: [{ title: "New", url: "https://new.test/", folders: [] }], folders: [] } });
+  assert.deepEqual(live.read("bookmarks"), { loading: false, items: { rows: [{ title: "New", url: "https://new.test/", folders: [], id: "bookmark0001" }], folders: [] } });
 });
 
 test("a bookmark reply that lands after close, with no reopen, changes nothing", async () => {
   const { live, asks, settle, ready } = make();
   live.read("bookmarks");
   live.close();
-  asks[0]!.answer({ items: { rows: [{ title: "Old", url: "https://old.test/", folders: [] }], folders: [] } });
+  asks[0]!.answer({ items: { rows: [{ title: "Old", url: "https://old.test/", folders: [], id: "bookmark0001" }], folders: [] } });
   await settle();
   assert.equal(ready(), 0);
 });

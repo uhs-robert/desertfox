@@ -8,11 +8,11 @@ import type { Outcome } from "./messages/content.ts";
 export type ParamType = "int" | "float" | "string" | "bool" | "enum" | "key";
 
 // Runtime modes. `browser` is not here: it is a keymap section, see KeymapMode.
-export const MODES = ["normal", "insert", "ignore", "hint", "cmdline", "caret", "visual", "visual_line", "media", "grab", "item", "item_visual", "tab_visual", "list", "list_tab", "list_mark", "list_quickmark", "list_session", "list_workspace", "sidebar", "popup", "devtools"] as const;
+export const MODES = ["normal", "insert", "ignore", "hint", "cmdline", "caret", "visual", "visual_line", "media", "grab", "item", "item_visual", "tab_visual", "list", "list_tab", "list_mark", "list_quickmark", "list_session", "list_workspace", "list_bookmark", "sidebar", "popup", "devtools"] as const;
 export type Mode = (typeof MODES)[number];
 
 // The command line's list mode. `list` holds the keys every row kind shares, and each `list_<kind>` adds the letters of one kind (`MODE_PARENTS`).
-export const LIST_KIND_MODES = ["list_tab", "list_mark", "list_quickmark", "list_session", "list_workspace"] as const;
+export const LIST_KIND_MODES = ["list_tab", "list_mark", "list_quickmark", "list_session", "list_workspace", "list_bookmark"] as const;
 
 // The modes `mode.set` can switch to.
 export const SETTABLE_MODES = ["normal", "insert", "ignore", "caret", "visual", "visual_line", "item", "item_visual"] as const;

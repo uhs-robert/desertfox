@@ -188,7 +188,8 @@ export function create_list_ops(ctx: ListCtx): ListOps {
     if (source === "containers" && !deps.containers?.length) return note("this line has no containers");
     const highlighted_row = rows()[highlighted()];
     ctx.picking_ = { back: ctx.saved_() ?? { text: ctx.text_(), caret: ctx.caret_() }, highlighted_key: highlighted_row && mark_key(highlighted_row), kind, verb_id, refs, args, param, source };
-    ctx.retype_("", 0);
+    const start = (highlighted_row && LIST_KINDS[kind].verbs[verb_id]!.prefill?.(highlighted_row)) || "";
+    ctx.retype_(start, start.length);
     ctx.refresh_();
     return { kind: "render" };
   };

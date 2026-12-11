@@ -76,7 +76,7 @@ const TABS: TabItem[] = [
   { id: 14, number: 4, title: "Bob's \"page\"", url: "https://bob.test/" },
 ];
 const BOOKMARKS: BookmarkRows = {
-  rows: Array.from({ length: 30 }, (_, index) => ({ title: `Mark ${index}`, url: `https://m${index}.test/`, folders: [index % 3 === 0 ? 1 : 0] })),
+  rows: Array.from({ length: 30 }, (_, index) => ({ title: `Mark ${index}`, url: `https://m${index}.test/`, folders: [index % 3 === 0 ? 1 : 0], id: `mark${String(index).padStart(8, "0")}` })),
   folders: ["Bookmarks Toolbar", "Bookmarks Toolbar / Work", "Other Bookmarks / Work"],
 };
 
@@ -190,10 +190,10 @@ test("bookmark --folder= keeps the rows in that folder and below, and a row show
   session.edit("bookmark --folder=\"Bookmarks Toolbar\" ");
   asks[0]!.answer({
     rows: [
-      { title: "Both", url: "https://both.test/", folders: [2, 1] },
-      { title: "Work", url: "https://work.test/", folders: [1] },
-      { title: "Plain", url: "https://plain.test/", folders: [0] },
-      { title: "Elsewhere", url: "https://else.test/", folders: [2] },
+      { title: "Both", url: "https://both.test/", folders: [2, 1], id: "both0000000" },
+      { title: "Work", url: "https://work.test/", folders: [1], id: "work0000000" },
+      { title: "Plain", url: "https://plain.test/", folders: [0], id: "plai0000000" },
+      { title: "Elsewhere", url: "https://else.test/", folders: [2], id: "else0000000" },
     ],
     folders: BOOKMARKS.folders,
   });
@@ -216,7 +216,7 @@ test("bookmark --folder= with text that matches a folder and its subfolder keeps
   const { session, asks, settle } = make();
   session.edit("bookmark --folder=toolbar ");
   asks[0]!.answer({
-    rows: [{ title: "Both", url: "https://both.test/", folders: [2, 0, 1] }, { title: "Sub", url: "https://sub.test/", folders: [1] }],
+    rows: [{ title: "Both", url: "https://both.test/", folders: [2, 0, 1], id: "both0000000" }, { title: "Sub", url: "https://sub.test/", folders: [1], id: "subx0000000" }],
     folders: BOOKMARKS.folders,
   });
   await settle();
@@ -598,8 +598,8 @@ test("previewing another row after an accept ends the accept: a model change the
 
 test("a model change under a previewed row that is no tab row leaves the preview alone", async () => {
   const { session, asks, settle, change_tabs } = make();
-  session.edit("bookmark -t ");
-  asks[0]!.answer(BOOKMARKS);
+  session.edit("engine.show ");
+  asks[0]!.answer(ENGINES);
   await settle();
   session.run("cmdline.next_completion", undefined);
   const before = session.get_rows();

@@ -71,8 +71,11 @@ export function bookmark_rows(nodes: readonly BookmarkNode[], folders: readonly 
   folders.forEach((folder, index) => {
     for (const node of folder.bookmarks) copies.set(node.url as string, [...(copies.get(node.url as string) ?? []), { added: node.dateAdded ?? 0, folder: index }]);
   });
+  const newest_ids = new Map<string, string>();
+  for (const node of nodes) if (node.url !== undefined && node.id !== undefined && !newest_ids.has(node.url)) newest_ids.set(node.url, node.id);
   const rows = with_usage(bookmark_items(nodes), usage).map((item) => ({
     ...item,
+    id: newest_ids.get(item.url) ?? "",
     folders: [...new Set((copies.get(item.url) ?? []).sort((a, b) => b.added - a.added).map((copy) => copy.folder))],
   }));
   return { rows, folders: folders.map((folder) => folder.path) };
