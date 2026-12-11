@@ -137,8 +137,8 @@ export function create_list_ops(ctx: ListCtx): ListOps {
 
   // The marked rows of the kind the keys act for, else the highlighted row. A history recall leaves `selected` set with no row behind it, so the row is read, not the index.
   // Marks belong to their list: a list with no row of a kind hides its marks, so they neither act nor clear there. In a mixed list the verb acts on the marked rows of one kind and the rest is counted as skipped.
-  const acted_rows = (kind: RowKind): { refs: string[]; skipped: number } => {
-    if (selection.size > 0 && ctx.on_marked_list_()) {
+  const acted_rows = (kind: RowKind, highlighted_only = false): { refs: string[]; skipped: number } => {
+    if (!highlighted_only && selection.size > 0 && ctx.on_marked_list_()) {
       const live = LIST_KINDS[kind].live_refs(ctx.peek_) ?? [];
       const marked = new Set([...selection].filter((key) => kind_of_mark(key) === kind).map(ref_of_mark));
       return { refs: live.filter((ref) => marked.has(ref)), skipped: [...selection].filter((key) => kind_of_mark(key) !== kind).length };
@@ -167,7 +167,7 @@ export function create_list_ops(ctx: ListCtx): ListOps {
   };
 
   // The command line the picker stands for, up to the value. The open quote lets a typed value hold spaces, as the line of a prompt does.
-  const picker_lead = ({ args, param, verb_id }: { args: Record<string, unknown>; param: string; verb_id: string }) => `${verb_id} --${String(args.action).replaceAll("_", "-")} --${param}="`;
+  const picker_lead = ({ args, param, verb_id }: { args: Record<string, unknown>; param: string; verb_id: string }) => `${verb_id}${args.action === undefined ? "" : ` --${String(args.action).replaceAll("_", "-")}`} --${param}="`;
 
   // Each row carries its store id, which the mark of the tabs' own container reads.
   const container_rows = (): Row[] =>
@@ -224,7 +224,10 @@ export function create_list_ops(ctx: ListCtx): ListOps {
     const name = text.trim();
     const repeated = source === "containers" && (ctx.ranked_rows_()?.filter((row) => row.name === name).length ?? 0) > 1;
     leave_picker();
-    const effect = run_verb(kind, verb_id, { ...args, ...parsed.invocation.args }, refs);
+    const verb_args = { ...args, ...parsed.invocation.args };
+    const lands_on = LIST_KINDS[kind].verbs[verb_id]!.lands_on?.(verb_args);
+    if (lands_on !== undefined) ctx.cursor_after_close_ = make_mark_key(kind, lands_on);
+    const effect = run_verb(kind, verb_id, verb_args, refs);
     if (repeated && effect.kind !== "render") ctx.message_ = `several containers are named ${name}, used the first`;
     return effect;
   };
@@ -295,7 +298,7 @@ export function create_list_ops(ctx: ListCtx): ListOps {
     if (LIST_KINDS[kind].stale_after_verb !== undefined && deps.busy?.()) return { kind: "render" };
     if (LIST_KINDS[kind].verbs[verb_id]!.drops_at_cursor?.(args)) return drop_at_cursor(kind, verb_id, args);
     ctx.range_ = undefined;
-    const { refs, skipped } = acted_rows(ctx.active_kind_() ?? kind);
+    const { refs, skipped } = acted_rows(ctx.active_kind_() ?? kind, LIST_KINDS[kind].verbs[verb_id]!.highlighted_only);
     if (refs.length === 0) return note(`select a ${LIST_KIND_HEADS[kind].name} row first`);
     // The key binds `prompt` only so it compiles with the param still missing, and the kind's target args fill that param, as the marked keys of a mark.
     if (prompt_param !== undefined && !(prompt_param in LIST_KINDS[kind].target(refs)[0]!)) return open_picker(kind, verb_id, args ?? {}, prompt_param, refs);

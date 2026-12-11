@@ -252,6 +252,7 @@ define("session.delete", {
   params: [NAME_PARAM],
   bridge: false,
   runs_in: "background",
+  modes: ["normal", "list_session"],
   run: (ctx, args) => handlers.remove(ctx, args),
 });
 
@@ -261,5 +262,6 @@ define("session.rename", {
   params: [NAME_PARAM, { name: "to", type: "string", pattern: NEW_NAME_PATTERN, description: "Give the session this name." }],
   bridge: false,
   runs_in: "background",
+  modes: ["normal", "list_session"],
   run: (ctx, args) => handlers.rename(ctx, args),
 });

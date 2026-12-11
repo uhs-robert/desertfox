@@ -1243,14 +1243,16 @@ test("a search line opens at the bottom whatever the place, and the next line go
 const DELETE_COMMANDS = [
   { id: "mark.delete", label: "Delete mark", intent: "", params: [{ name: "mark", type: "string", rest: true, main: true, values: { from: "marks" } }] },
   { id: "quickmark.delete", label: "Delete quickmark", intent: "", params: [{ name: "quickmark", type: "string", rest: true, main: true, values: { from: "saved_quickmarks" } }] },
+  { id: "session.delete", label: "Delete session", intent: "", params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "sessions" } }] },
+  { id: "session.rename", label: "Rename session", intent: "", params: [{ name: "name", type: "string", rest: true, main: true, values: { from: "sessions" } }, { name: "to", type: "string" }] },
   { id: "quickmark.list", name: "quickmarks", label: "List quickmarks", intent: "", params: [{ name: "quickmark", type: "string", rest: true, main: true, values: { from: "quickmarks" } }] },
 ];
 
 async function marks_line(t: TestContext, tag: string, text: string, run_answer: (message: unknown) => Promise<unknown>, setup: PageSetup = {}) {
   const key = (id: string, args?: Record<string, unknown>) => ({ kind: "leaf", steps: [{ invocation: { id, ...(args && { args }) }, runs_in: "content", count_rule: "ignore" }] });
-  const verbs = (id: string) => ({ kind: "branch", children: { x: key(id), q: key("list.leave", { to: "close" }), "<Space>": key("list.select", { action: "toggle" }), "<C-a>": key("list.select", { action: "all" }) } });
+  const verbs = (id: string, extra: Record<string, unknown> = {}) => ({ kind: "branch", children: { ...extra, x: key(id), q: key("list.leave", { to: "close" }), "<Space>": key("list.select", { action: "toggle" }), "<C-a>": key("list.select", { action: "all" }) } });
   const cmdline = (KEYMAP.modes.cmdline as { children: Record<string, unknown> }).children;
-  const list_modes = { list_mark: verbs("mark.delete"), list_quickmark: verbs("quickmark.delete") };
+  const list_modes = { list_mark: verbs("mark.delete"), list_quickmark: verbs("quickmark.delete"), list_session: verbs("session.delete", { r: { kind: "leaf", steps: [{ invocation: { id: "session.rename" }, prompt: { param: "to" }, runs_in: "content", count_rule: "ignore" }] } }) };
   const keymap = { ...KEYMAP, modes: { ...KEYMAP.modes, cmdline: { kind: "branch", children: { ...cmdline, "<Tab>": key("cmdline.next_completion", { into_list: true }) } }, ...list_modes } };
   const page = await load_page(t, tag, { extra_commands: DELETE_COMMANDS, keymap, list_modes, run_answer, ...setup });
   const host = page.post_start(TICKET, text);
@@ -1283,6 +1285,21 @@ test("x on marked marks sends one run for each row, in order, and reads the mark
   assert.deepEqual(line.runs(), [[{ id: "mark.delete", args: { mark: "a" } }], [{ id: "mark.delete", args: { mark: "b" } }]]);
   await until(() => line.asks().filter((kind) => kind === "marks").length === 2);
   assert.deepEqual(line.asks(), ["marks", "marks"], "the marks are asked for again once, and no other source");
+});
+
+test("x on marked sessions sends one run for each row, and r renames the highlighted session only, through the value picker", async (t) => {
+  const line = await marks_line(t, "sessions_runs", "session.delete ", async () => ({ ok: true }));
+  await line.answer("sessions", ["kt work", "-odd @", "play"]);
+  line.press("Tab");
+  await until(() => line.prompt.textContent === "session: ");
+  line.press(" ");
+  line.press(" ");
+  line.press("x");
+  await until(() => line.runs().length === 2);
+  assert.deepEqual(line.runs(), [[{ id: "session.delete", args: { name: "kt work" } }], [{ id: "session.delete", args: { name: "-odd @" } }]]);
+  await line.answer("sessions", ["play"]);
+  line.press("r");
+  await until(() => line.prompt.textContent === "to: ");
 });
 
 test("a refused row stands alone: the other rows still go, and the note counts the refusal", async (t) => {

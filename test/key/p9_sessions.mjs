@@ -55,6 +55,24 @@ export async function run_cases({ rdp, extension_id, run_case, press_keys, settl
     await type_in_line("kt");
     await complete_in_line();
     await wait_cmdline((line) => line.value === "session.open \"kt work\" ", "the pick to put the session name in the line");
+    // Tab on a session row starts list mode, and the first Escape only goes back to typing.
+    await wait_cmdline((line) => line.prompt === "session: ", "Tab to start list mode on the session row");
+    await press_keys("-k", "Escape");
+    await wait_cmdline((line) => line.prompt !== "session: ", "Escape to go back to typing");
+    await close_cmdline();
+  });
+
+  // Tab on a session.* line starts list mode on the session rows, and x deletes the highlighted one.
+  await run_case("session list: Tab starts list mode and x deletes the highlighted session", async () => {
+    await press_keys("t", "S");
+    await wait_cmdline((line) => line.open && line.value === "session.open ", "tS to open the line with session.open");
+    await wait_cmdline(shows_row("kt work"), "the session in the list");
+    await press_keys("-k", "Tab");
+    await wait_cmdline((line) => line.prompt === "session: " && line.selected !== null && line.note.startsWith("list: session"), "list mode on a session row");
+    await press_keys("x");
+    await poll_until("x to delete the session", async () => !(await read_local("desertfox_sessions"))?.sessions?.["kt work"]);
+    await press_keys("-k", "Escape");
+    await wait_cmdline((line) => line.prompt !== "session: ", "Escape to go back to typing");
     await close_cmdline();
   });
 }
