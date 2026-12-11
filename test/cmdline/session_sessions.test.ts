@@ -40,7 +40,7 @@ const make = async (line: string, answers: Record<string, CompleteItemsAnswer["i
   await new Promise((resolve) => setTimeout(resolve, 0));
   session.open(line);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  return session;
+  return Object.assign(session, { live });
 };
 
 
@@ -87,4 +87,34 @@ test("r asks for the new name and renames the highlighted session only, whatever
   const calls = effect.kind === "run_verb" ? effect.invocations : [];
   assert.deepEqual(calls, [{ id: "session.rename", args: { name: "kt work", to: "my work" } }]);
   assert.equal(check_args(registry.get("session.rename")!, calls[0]!.args ?? {}).ok, true);
+});
+
+// Renames the second row (`kt work`) through the picker. The store gives the renamed session the last place, which the next answer shows.
+const rename_second = async (typed: string, after: { name: string; description: string }[]) => {
+  const answers = { sessions: SESSIONS };
+  const session = await make("session.rename ", answers);
+  session.run("cmdline.next_completion", { into_list: true });
+  session.run("list.move", { to: "next" });
+  session.run("session.rename", undefined, { param: "to" });
+  session.edit(typed);
+  session.run("cmdline.submit", undefined);
+  answers.sessions = after;
+  await session.live.refresh(["sessions"]);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  return session;
+};
+
+const highlighted_name = (session: Awaited<ReturnType<typeof make>>) => session.get_rows()[session.get_selected()]?.name;
+
+test("after r the cursor lands on the renamed row, found by the name the store keeps", async () => {
+  const kept = [SESSIONS[0]!, SESSIONS[2]!, { name: "my work", description: "2 tabs" }];
+  const session = await rename_second("  my   work ", kept);
+  assert.equal(session.get_prompt(), "session: ");
+  assert.equal(highlighted_name(session), "my work");
+});
+
+test("after a refused r the cursor stays on the old row", async () => {
+  const session = await rename_second("work", SESSIONS);
+  assert.equal(session.get_prompt(), "session: ");
+  assert.equal(highlighted_name(session), "kt work");
 });
