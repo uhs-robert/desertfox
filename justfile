@@ -246,6 +246,32 @@ readme-demo: build build-key-test
     fi
     exec flock -o -w 900 "$lock_file" node test/key/demo.mjs
 
+# Film the launch video take and cut it: take.mp4 and take.json, then short_cut.mp4, cut_a.mp4 and cut_b.mp4, in `out_dir` (never in git). Plays about 4 minutes of scripted keys in a key-test session, with the signed release xpi of src/manifest.json's version sideloaded (downloaded from the GitHub release when `xpi` is empty, `dist` uses this checkout's temporary add-on instead), live DuckDuckGo and Brave Images, a second-origin sign-in page and the host and bridge in the session's private HOME. Needs wf-recorder, ffmpeg, foot and nvim. Takes the key-test lock, so never wrap it in `flock`.
+launch-video out_dir xpi="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export DEMO_TAKE=1 DEMO_OUT_DIR="$(realpath -m "{{out_dir}}")"
+    if [ "{{xpi}}" = dist ]; then
+        just build build-key-test
+    elif [ -n "{{xpi}}" ]; then
+        export DEMO_XPI="$(realpath "{{xpi}}")"
+    else
+        version="$(node -p 'require("./src/manifest.json").version')"
+        download_dir="$(mktemp -d)"
+        trap 'rm -rf "$download_dir"' EXIT
+        gh release download "v$version" --repo uhs-robert/desertfox --pattern "desertfox-$version.xpi" --dir "$download_dir"
+        export DEMO_XPI="$download_dir/desertfox-$version.xpi"
+    fi
+    lock_file=/tmp/desertfox-key-test.lock
+    if ! flock -n -o "$lock_file" true; then
+        echo "launch-video: the lock $lock_file is busy, waiting up to 900 s. Holders:" >&2
+        for holder_pid in $(fuser "$lock_file" 2>/dev/null); do
+            ps -o pid=,args= -p "$holder_pid" >&2 || true
+        done
+    fi
+    flock -o -w 900 "$lock_file" node test/key/demo.mjs
+    node test/key/demo_trim.mjs "$DEMO_OUT_DIR"
+
 # Replay the key-test lifecycle probes: signals at startup and mid-run, a killed worker, a crashed Firefox, the deadline, distinct ports, a foreign sweep and a SIGKILLed run followed by a rerun. Serial, about 2 minutes, one probe at a time. Takes the key-test lock like `just key-test`, so never wrap it in `flock`. Name probes to run only those: `just key-test-lifecycle deadline kill-worker`.
 key-test-lifecycle *probes: build build-key-test
     #!/usr/bin/env bash

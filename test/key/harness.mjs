@@ -138,7 +138,7 @@ function padded_bundle_text() {
 // One nested Firefox, its page server and its helpers. `timings` is the run's timing recorder from create_timings.
 // `sweep: false` skips the leftover sweep, for a caller that swept once for many sessions. `debug_port` lets that caller pick distinct ports, since two sessions that each probe for a free port can pick the same one.
 // `diagnostics_dir` keeps Firefox's output and crash dumps there when the session ends with a failure, since the teardown deletes both. `print_summary: false` leaves the timings summary to the caller. `create_timings_dir: false` skips a write whose folder is gone.
-export async function create_session({ name: session_name, timings, sweep = true, debug_port: given_debug_port, diagnostics_dir, print_summary = true, create_timings_dir = true }) {
+export async function create_session({ name: session_name, timings, sweep = true, debug_port: given_debug_port, diagnostics_dir, print_summary = true, create_timings_dir = true, extension_xpi }) {
   const results = [];
   const measurements = {};
   const sleep = (ms) => timings.time("sleeps", () => raw_sleep(ms));
@@ -213,6 +213,11 @@ export async function create_session({ name: session_name, timings, sweep = true
   cpSync(join(key_test_dir, "config"), config_dir, { recursive: true });
   mkdirSync(profile_dir);
   cpSync(join(key_test_dir, "user.js"), join(profile_dir, "user.js"), { recursive: true });
+  // The signed release as a user installs it: Firefox picks the file up from the profile at start. It carries none of the key-test page attributes.
+  if (extension_xpi) {
+    mkdirSync(join(profile_dir, "extensions"));
+    copyFileSync(extension_xpi, join(profile_dir, "extensions", `${EXTENSION_ID}.xpi`));
+  }
   // DESERTFOX_CONFIG_DIR points the native host here (launch_firefox.sh). load_config_dir moves the link.
   const active_config = join(work_dir, "active_config");
   symlinkSync(config_dir, active_config);
@@ -493,6 +498,15 @@ export async function create_session({ name: session_name, timings, sweep = true
     timings.record_tab_count(label, tab_count);
   }
 
+  // A sideloaded add-on starts with the browser, so the first tab list that its background answers is the signal.
+  async function wait_for_sideloaded_extension() {
+    for (let attempt = 0; ; attempt++) {
+      if (await evaluate_in_background(rdp, EXTENSION_ID, `browser.tabs.query({}).then((tabs) => tabs.length)`).then((count) => count > 0, () => false)) return;
+      if (attempt >= 120) throw new Error("the sideloaded add-on's background never answered within 60 s");
+      await sleep(500);
+    }
+  }
+
   let firefox_info;
   try {
     if (sweep) await sweep_dead_sessions();
@@ -513,11 +527,15 @@ export async function create_session({ name: session_name, timings, sweep = true
     }
     if (stall_capture) rdp.on_close(() => stall_capture.note_lost(rdp.lost_reason()));
     // The padded bundles stand in for a 20 KB hints or caret bundle. They go into a copy, so dist-key-test/ stays as built.
-    const extension_dir = join(work_dir, "extension");
-    cpSync(dist_dir, extension_dir, { recursive: true });
-    // The caret bundle keeps its real code and gains the padding after it, so the caret cases run the real sinks. The which-key bundle stays real.
-    writeFileSync(join(extension_dir, "caret.js"), readFileSync(join(dist_dir, "caret.js"), "utf8") + padded_bundle_text());
-    await install_temporary_addon(rdp, extension_dir);
+    if (extension_xpi) {
+      await wait_for_sideloaded_extension();
+    } else {
+      const extension_dir = join(work_dir, "extension");
+      cpSync(dist_dir, extension_dir, { recursive: true });
+      // The caret bundle keeps its real code and gains the padding after it, so the caret cases run the real sinks. The which-key bundle stays real.
+      writeFileSync(join(extension_dir, "caret.js"), readFileSync(join(dist_dir, "caret.js"), "utf8") + padded_bundle_text());
+      await install_temporary_addon(rdp, extension_dir);
+    }
     // The first new tab of the extension's page shows Firefox's "Your new tab has changed" notice. Once shown, its closed
     // panel keeps the access key K of "Keep Changes" for the session, and that eats Alt+K on pages Firefox draws itself,
     // such as about:support. Confirming the notice the way "Keep Changes" does keeps it from ever showing.

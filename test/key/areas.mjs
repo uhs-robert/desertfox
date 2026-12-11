@@ -254,7 +254,7 @@ const no_effect_globs = [
   "test/{content_sources,import_boundaries,typed_define_types}.ts", "test/{background,browser_module,cmdline,registry}/**",
   "test/fixtures/{amazon,build-config,next_page,settings}/**", "test/support/{fake_events,held_close,ui_style_files,history_fixture,keymap_mode_rows,metafile,module_hello,rank_pipeline,ranked_items,snapshot_page,stub_send,surface_commands,text_origins}.ts",
   // Scripts that start the key-test code for another purpose: the README demo, the flake loop and the lifecycle probes.
-  "test/key/{demo,demo_scenes,flakes,lifecycle_probe}.mjs",
+  "test/key/{demo,demo_scenes,demo_take,demo_trim,flakes,lifecycle_probe}.mjs",
   // Generators and their inputs. `just test` fails when the committed output is stale, and the output has its own rule.
   "tools/{build_browser_module,build_default_settings,build_setting_completion,build_themes,copy_oasis_css,gen-keymap-docs}.ts", "tools/keymap_docs/**", "themes/*.toml", "themes/oasis/**",
   // Release, signing, install, measuring and hand-test tools.

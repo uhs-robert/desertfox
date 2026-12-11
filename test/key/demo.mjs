@@ -1,5 +1,7 @@
 // The README demo: plays the scenes of demo_scenes.mjs in a key-test session, burns the key overlay into the film and turns it into a looping GIF.
 // Run through `just readme-demo`. The stills and the GIF land in docs/images, or in DEMO_OUT_DIR, and only after the whole run worked.
+// With DEMO_TAKE=1 (`just launch-video`) it plays the full take of demo_take.mjs instead and writes take.mp4 and take.json to DEMO_OUT_DIR, which demo_trim.mjs cuts.
+// DEMO_XPI names a signed xpi to sideload in place of the temporary add-on of the checkout.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,6 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { create_session } from "./harness.mjs";
 import * as scenes from "./demo_scenes.mjs";
+import { run_take } from "./demo_take.mjs";
 import { create_timings } from "./timings.mjs";
 
 const repo_dir = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -32,13 +35,13 @@ function run_tool(tool, args) {
 }
 
 // One drawtext per press, in the top right corner under the toolbar. The text goes through a file so no key needs escaping.
-function overlay_filter(key_presses, stage_dir, file_prefix = "") {
+function overlay_filter(key_presses, stage_dir, file_prefix = "", { font_size = 26, top = 104 } = {}) {
   const stops = key_presses.map((press, index) => Math.min(key_presses[index + 1]?.at_s ?? Infinity, press.at_s + OVERLAY_HOLD_S));
   return key_presses.map((press, index) => {
     const recent = key_presses.slice(0, index + 1).filter((earlier) => press.at_s - earlier.at_s <= OVERLAY_HOLD_S).slice(-OVERLAY_KEYS_SHOWN);
     const text_path = join(stage_dir, `${file_prefix}overlay_${index}.txt`);
     writeFileSync(text_path, recent.map((earlier) => earlier.label).join(" "));
-    return `drawtext=textfile=${text_path}:expansion=none:fontfile=${process.env.DEMO_FONT ?? "/usr/share/fonts/TTF/DejaVuSansMono.ttf"}:fontsize=26:fontcolor=white:box=1:boxcolor=black@0.7:boxborderw=10:x=w-tw-28:y=104:enable='between(t,${press.at_s.toFixed(2)},${stops[index].toFixed(2)})'`;
+    return `drawtext=textfile=${text_path}:expansion=none:fontfile=${process.env.DEMO_FONT ?? "/usr/share/fonts/TTF/DejaVuSansMono.ttf"}:fontsize=${font_size}:fontcolor=white:box=1:boxcolor=black@0.7:boxborderw=10:x=w-tw-28:y=${top}:enable='between(t,${press.at_s.toFixed(2)},${stops[index].toFixed(2)})'`;
   }).join(",");
 }
 
@@ -67,8 +70,35 @@ function check_film_length(film_path, film_seconds) {
   if (!(length_s >= film_seconds - FILM_LENGTH_SLACK_S)) throw new Error(`the film is ${length_s} s long, short of the ${film_seconds.toFixed(1)} s played`);
 }
 
+// The full take: one film with the key overlay burned in, and the beat times that demo_trim.mjs cuts at.
+async function main_take(session, xpi) {
+  scenes.set_stage_dir(mkdtempSync(join(tmpdir(), "desertfox-take-")));
+  try {
+    try {
+      await run_take(session.context_for("demo_take.mjs"), { release_build: Boolean(xpi) });
+    } finally {
+      await session.close();
+    }
+    const take = JSON.parse(readFileSync(join(scenes.stage_dir, "take.json"), "utf8"));
+    check_film_length(join(scenes.stage_dir, "take.mkv"), take.film_seconds);
+    const take_path = join(scenes.stage_dir, "take.mp4");
+    run_tool("ffmpeg", ["-y", "-v", "error", "-t", String(take.film_seconds), "-i", join(scenes.stage_dir, "take.mkv"), "-vf", overlay_filter(take.key_presses, scenes.stage_dir, "take_", { font_size: 34, top: 150 }), "-c:v", "libx264", "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p", "-movflags", "+faststart", take_path]);
+    mkdirSync(output_dir, { recursive: true });
+    copyFileSync(take_path, join(output_dir, "take.mp4"));
+    writeFileSync(join(output_dir, "take.json"), JSON.stringify({ film_seconds: take.film_seconds, beats: take.beats }, null, 2));
+    console.log(`take: ${take.film_seconds.toFixed(1)} s in ${output_dir}`);
+  } finally {
+    rmSync(scenes.stage_dir, { recursive: true, force: true });
+  }
+}
+
 async function main() {
-  const session = await create_session({ name: `demo${process.pid.toString(36)}`, timings: create_timings(), print_summary: false });
+  const xpi = process.env.DEMO_XPI;
+  const session = await create_session({ name: `demo${process.pid.toString(36)}`, timings: create_timings(), print_summary: false, extension_xpi: xpi });
+  if (process.env.DEMO_TAKE) {
+    await main_take(session, xpi);
+    return;
+  }
   try {
     scenes.set_stage_dir(mkdtempSync(join(tmpdir(), "desertfox-demo-")));
     try {
