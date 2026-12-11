@@ -22,7 +22,7 @@ export const char_class = (text: string, index: number, big: boolean): number =>
   return 2;
 };
 
-const line_start_of = (text: string, index: number) => text.lastIndexOf("\n", index - 1) + 1;
+export const line_start_of = (text: string, index: number) => text.lastIndexOf("\n", index - 1) + 1;
 
 // Last character of the line, or the empty line's "\n".
 const line_end_of = (text: string, index: number) => {
@@ -31,7 +31,7 @@ const line_end_of = (text: string, index: number) => {
   return Math.max(end - 1, line_start_of(text, index));
 };
 
-const first_non_blank_of = (text: string, index: number) => {
+export const first_non_blank_of = (text: string, index: number) => {
   const end = line_end_of(text, index);
   let at = line_start_of(text, index);
   while (at < end && char_class(text, at, false) === 0) at++;
