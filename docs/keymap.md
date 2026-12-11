@@ -756,7 +756,7 @@ Every key of list mode that this table does not bind also works here: it runs as
 
 Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_bookmark mode.
 
-`x` and `M` act on the selected bookmarks, or on the highlighted bookmark when none is selected. `M` asks for a folder. `r` and `e` ask for a new title or address and act on the highlighted bookmark only: selected rows do not apply, and `e` starts with the current address. Each key acts on every copy of the row's address, as a picked bookmark does, except that `x` on a line with `--folder=` removes only the copies inside that folder. With nothing typed, the list shows the 20 newest bookmarks, so type a word before selecting all.
+`x` and `M` act on the selected bookmarks, or on the highlighted bookmark when none is selected. `M` asks for a folder. `r` and `e` ask for a new title or address and act on the highlighted bookmark only: selected rows do not apply, and `e` starts with the current address. Each key acts on every copy of the row's address, as a picked bookmark does, except that `x` on a `bookmark` or `bookmark.remove` line with `--folder=` removes only the copies inside that folder. On `bookmark.move` the folder is the destination, so `x` there removes every copy. With nothing typed, the list shows the 20 newest bookmarks, so type a word before selecting all.
 
 ### caret
 
