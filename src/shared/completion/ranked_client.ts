@@ -46,7 +46,7 @@ export function create_ranked_client(deps: RankedClientDeps) {
   const receive = (message: RankPush) => {
     if (ended) return;
     if (message.type === "stale") {
-      // The answers came from the newest 1000 pages while the history loaded. One in flight was ranked after the push, so it lands.
+      // The answers came from the newest 1000 pages while the history loaded, or a history removal has taken rows out of them. One in flight was ranked after the push, so it lands.
       answers.clear();
       failed_key = undefined;
       return deps.on_ready();

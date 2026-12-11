@@ -446,6 +446,26 @@ test("a removal queued behind a visit that waits for its check pushes stale only
   assert.deepEqual(await names(""), ["zeta", "alpha"]);
 });
 
+test("a rank sent while the removal waits in the queue answers from the old rows, then the stale push comes, and the next rank leaves the row out", async () => {
+  const history = [visit("alpha", 1), visit("beta", 2)];
+  const gate = answer_gate();
+  const { pipeline } = make(history, { answer_gate: async (kind) => (kind === "listed" ? gate.wait() : undefined) });
+  pipeline.service.start();
+  await pipeline.settle();
+  history.unshift(visit("zeta", 0));
+  pipeline.service.visited(visit("zeta", 0));
+  history.splice(2, 1);
+  pipeline.service.visit_removed({ allHistory: false, urls: ["https://beta.test/"] });
+  await pipeline.settle();
+  // A line that first ranks now builds its snapshot while the removal still waits behind the visit's check.
+  const { names, pushes } = open_line(pipeline);
+  assert.deepEqual(await names(""), ["alpha", "beta"]);
+  gate.open();
+  await pipeline.settle();
+  assert.deepEqual(pushes.map((push) => push.type), ["ranked", "stale"]);
+  assert.deepEqual(await names(""), ["zeta", "alpha"]);
+});
+
 test("a rank waiting on the fallback when a removal lands answers without the removed row", async () => {
   const history = [visit("alpha", 1), visit("beta", 2)];
   const gate = answer_gate();
