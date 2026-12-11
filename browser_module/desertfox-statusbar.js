@@ -54,8 +54,8 @@
     const TOAST_KINDS = ["error", "warning", "info", "success"];
     const MAX_STATE_SURFACES = 32;
     // The label of each mode, as src/shared/ui/mode_label.ts has it. Hint and command line mode get a label here because the bar overlaps nothing.
-    const MODE_LABELS = { normal: "NORMAL", insert: "INSERT", ignore: "IGNORE", caret: "CARET", visual: "VISUAL", visual_line: "V-LINE", media: "MEDIA", grab: "GRAB", item: "ITEM", item_visual: "VISUAL", hint: "HINT", cmdline: "COMMAND" };
-    const MODE_ROLES = { normal: "normal", insert: "insert", ignore: "ignore", caret: "caret", visual: "visual", visual_line: "visual", media: "media", grab: "normal", item: "item", item_visual: "item", hint: "normal", cmdline: "command", pass: "ignore", site: "visual" };
+    const MODE_LABELS = { normal: "NORMAL", vim: "VIM [N]", vim_insert: "VIM [I]", vim_visual: "VIM [V]", vim_visual_line: "VIM [VL]", insert: "INSERT", ignore: "IGNORE", caret: "CARET", visual: "VISUAL", visual_line: "V-LINE", media: "MEDIA", grab: "GRAB", item: "ITEM", item_visual: "VISUAL", hint: "HINT", cmdline: "COMMAND" };
+    const MODE_ROLES = { normal: "normal", vim: "normal", vim_insert: "insert", vim_visual: "visual", vim_visual_line: "visual", insert: "insert", ignore: "ignore", caret: "caret", visual: "visual", visual_line: "visual", media: "media", grab: "normal", item: "item", item_visual: "item", hint: "normal", cmdline: "command", pass: "ignore", site: "visual" };
     const IDENTITY_COLORS = ["blue", "turquoise", "green", "yellow", "orange", "red", "pink", "purple", "toolbar"];
     // What a narrow bar drops first. The mode label is never dropped.
     const DROP_ORDER = ["url", "container", "scroll", "tabs", "recording", "pending"];

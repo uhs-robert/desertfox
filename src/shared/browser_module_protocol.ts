@@ -3,7 +3,8 @@
 // The module file holds a copy of the names and the version, and a test keeps the copy equal to this file.
 
 import { copied_chars_text } from "./ui/plain_notice.ts";
-import { MODES } from "./command.ts";
+import { MODES, VIM_BADGE_MODES } from "./command.ts";
+import type { BadgeMode } from "./command.ts";
 import type { Mode } from "./command.ts";
 import type { ContentRequests } from "./messages/map.ts";
 import type { ToastKind } from "./messages/tab.ts";
@@ -499,7 +500,7 @@ export type KeyRow = { key: string; id: ModuleCommandId; args: ModuleArgs };
 export type BarFields = { pending?: string[]; count?: number; pass?: true; once?: true; site?: string; recording?: string };
 // A message in the bar's slot for the tab: `until` is epoch milliseconds, and the module stops drawing it then. `id` counts up, so a repeat of the same text draws again. The extension writes it, and a page never reports one.
 export type BarToast = { id: number; text: string; kind: ToastKind; until: number };
-export type TabState = { mode: Mode; live: boolean; toast?: BarToast } & BarFields;
+export type TabState = { mode: BadgeMode; live: boolean; toast?: BarToast } & BarFields;
 // What the sidebar panel of another add-on reports while DesertFox's page code runs there, keyed in `surfaces` by the `browserId` of the panel's <browser>. The panel draws no badge and no which-key, so the status bar shows this while the panel has the focus and the module's which-key lists its keys. `list` counts the panel's asks for the root list, so a new count shows it. A panel has no site label, and the recording and the message slot stay the tab's.
 export type SurfaceState = { mode: Mode; list?: number } & Pick<BarFields, "pending" | "count" | "pass" | "once">;
 export const MAX_STATE_SURFACES = 32;
@@ -1154,9 +1155,9 @@ export function validate_module_state(value: unknown): Checked<ModuleState> {
   for (const id of tab_ids) {
     const tab = given_tabs[id];
     if (!/^\d{1,10}$/.test(id)) return bad("a tab id must be a number");
-    if (!is_record(tab) || typeof tab.live !== "boolean" || !(MODES as readonly unknown[]).includes(tab.mode)) return bad("a tab needs a mode and a live mark");
+    if (!is_record(tab) || typeof tab.live !== "boolean" || !(MODES as readonly unknown[]).includes(tab.mode) && !(VIM_BADGE_MODES as readonly unknown[]).includes(tab.mode)) return bad("a tab needs a mode and a live mark");
     const toast = bar_toast_of(tab.toast);
-    tabs[id] = { mode: tab.mode as Mode, live: tab.live, ...bar_fields_of(tab), ...(toast && { toast }) };
+    tabs[id] = { mode: tab.mode as BadgeMode, live: tab.live, ...bar_fields_of(tab), ...(toast && { toast }) };
   }
   // The theme is optional and a bad one is left out, as the bar fields are.
   const bar_theme = bar_theme_of(value.bar_theme);

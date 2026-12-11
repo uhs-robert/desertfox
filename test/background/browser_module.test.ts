@@ -52,6 +52,14 @@ test("key rows skip guarded leaves, args the registry refuses, multi-step leaves
 test("a tab record gives its mode and live mark, and only tab mode keys name a tab", () => {
   assert.deepEqual(tab_state_of({ top_mode: "insert", live: true }), { mode: "insert", live: true });
   assert.deepEqual(tab_state_of({ awaiting_commit: true }), { mode: "normal", live: false });
+  const session = (mode: "vim" | "insert", badge?: "vim_insert") => ({ top_mode: mode, ...(badge && { top_badge: badge }), live: true }) as const;
+  // The bar across a session: enter, insert, Escape back, leave.
+  const steps = [session("vim"), session("insert", "vim_insert"), session("vim"), { top_mode: "normal", live: true } as const].map((record) => tab_state_of(record, true).mode);
+  assert.deepEqual(steps, ["vim", "vim_insert", "vim", "normal"]);
+  assert.equal(tab_state_of(session("insert"), true).mode, "insert", "plain insert stays insert");
+  // A module without `bar_vim` skips a mode it does not know and keeps the old one, so it gets insert for the whole session.
+  assert.deepEqual([session("vim"), session("insert", "vim_insert")].map((record) => tab_state_of(record).mode), ["insert", "insert"]);
+  assert.equal(tab_state_of({ top_mode: "normal", live: true }).mode, "normal");
   assert.equal(tab_id_of_key(`${TAB_MODE_STORAGE_PREFIX}12`), "12");
   assert.equal(tab_id_of_key(`${TAB_MODE_STORAGE_PREFIX}insert_12`), undefined);
 });
