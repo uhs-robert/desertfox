@@ -547,6 +547,19 @@ test("rename and reorder act on the workspace they are told to, and refuse an un
   await assert.rejects(workspaces.reorder(1, { kind: "set", number: 7 }, "nope"), /No workspace named "nope"/);
 });
 
+// The validator fills an omitted optional string with "", so that is what a plain `workspace.rename Office` carries.
+test("an empty or padded workspace target acts on the shown workspace or the named one", async () => {
+  const { fake, workspaces, settled, names } = await started([{}]);
+  await workspaces.create(1, "two");
+  await settled();
+  assert.equal(await workspaces.rename(1, "second", ""), "two");
+  assert.deepEqual(names(), ["1", "second"]);
+  await workspaces.reorder(1, { kind: "set", number: 9 }, "");
+  assert.equal(registry_of(fake).find((entry) => entry.name === "second")!.num, 9);
+  assert.equal(await workspaces.rename(1, "first", "  1 "), "1");
+  assert.deepEqual(names(), ["first", "second"]);
+});
+
 test("a tab dragged in from another window joins the shown workspace", async () => {
   const { fake, workspaces, settled, id_of } = await started([{}], { windows: [{ id: 1, incognito: false }, { id: 2, incognito: false }] });
   await workspaces.create(1, "two");

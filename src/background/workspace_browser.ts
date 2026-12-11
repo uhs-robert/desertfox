@@ -15,6 +15,7 @@ import { record_close_batch } from "./close_batches.ts";
 import type { RecordBatch } from "./close_batches.ts";
 import { browser_discard_deps, unload_left_tab } from "./tab_discard.ts";
 import { read_recent_window_ids } from "./window_focus.ts";
+import { normalize_session_name } from "./session_store.ts";
 import { ACTIVE_WORKSPACE_WINDOW_VALUE, append_numbered, find_by_name, is_unload_candidate, is_unload_due, LEFT_WORKSPACES_WINDOW_VALUE, leaving_groups, number_as_name, pair_refusal, plan_close, plan_close_others, plan_move, plan_reconcile, plan_send, plan_send_move, plan_switch, plan_unload, PREVIOUS_WORKSPACE_WINDOW_VALUE, previous_target, read_left_times, read_registry, registry_value, reorder_numbers, SMALLEST_SENT_GROUP, tabs_left_behind, UNLOAD_PASS_DONE, with_ids, with_numbers, WORKSPACE_TAB_VALUE, workspaces_in } from "./workspaces.ts";
 import type { DueWorkspace, LeftTimes, MoveStep, ReconcileOptions, ReorderPlan, SendPlan, TabPlaces, WorkspaceEntry, WorkspaceRow, WorkspaceTab } from "./workspaces.ts";
 
@@ -472,8 +473,10 @@ export function create_workspaces(deps: WorkspaceDeps) {
   }
 
   // The workspace a rename or a number acts on: the one named, else the one the window shows.
-  async function target_of(active: string, name: string | undefined): Promise<string> {
-    if (name === undefined) return active;
+  // The validator fills an omitted optional string with "", so that counts as omitted too.
+  async function target_of(active: string, text: string | undefined): Promise<string> {
+    const name = normalize_session_name(text ?? "");
+    if (name === "") return active;
     const entry = find_by_name(await read_entries(), name);
     if (!entry) throw new RuntimeRefusal(`No workspace named "${name}"`);
     return entry.id;
