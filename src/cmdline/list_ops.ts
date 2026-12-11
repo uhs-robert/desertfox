@@ -206,7 +206,10 @@ export function create_list_ops(ctx: ListCtx): ListOps {
 
   // The kind's target args name the rows. A value the command still needs shows as the line's note, else the count of marked rows of other kinds that the verb skipped.
   const run_verb = (kind: RowKind, verb_id: string, args: Record<string, unknown>, refs: readonly string[], skipped = 0): Effect => {
-    const invocations = LIST_KINDS[kind].target(refs, LIST_KINDS[kind].verbs[verb_id]!.target_key).map((target) => ({ id: verb_id, args: { ...args, ...target } }));
+    const line_arg = LIST_KINDS[kind].verbs[verb_id]!.line_arg;
+    const typed = line_arg && deps.parse(ctx.saved_()?.text ?? ctx.text_());
+    const carried = typed?.kind === "invocation" && line_arg!.includes(typed.invocation.id) && typed.invocation.args?.[line_arg![0]!] ? { [line_arg![0]!]: typed.invocation.args[line_arg![0]!] } : {};
+    const invocations = LIST_KINDS[kind].target(refs, LIST_KINDS[kind].verbs[verb_id]!.target_key).map((target) => ({ id: verb_id, args: { ...args, ...carried, ...target } }));
     const problem = invocations.map((invocation) => deps.precheck?.(invocation)).find((found) => found !== undefined);
     ctx.message_ = problem ?? (skipped > 0 ? `skipped ${skipped} marked row${skipped === 1 ? "" : "s"} of another kind` : undefined);
     const stale_after_verb = LIST_KINDS[kind].stale_after_verb;

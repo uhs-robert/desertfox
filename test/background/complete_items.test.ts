@@ -530,6 +530,11 @@ test("bookmark_rows lists each address once with its folders newest copy first, 
   });
 });
 
+test("a bookmark node without an id gives a row without an id", () => {
+  const { rows } = bookmark_rows([{ type: "bookmark", url: "https://x.test/", title: "X", dateAdded: 1 }], []);
+  assert.equal("id" in rows[0]!, false);
+});
+
 test("the bookmarks kind answers rows with folder indexes", async () => {
   const folders: FolderNode[] = [{ id: "a", path: "A", managed: false, bookmarks: [{ url: "https://x.test/", dateAdded: 1 }] }];
   const { service } = make({ bookmarks: [{ id: "guidx0000001", type: "bookmark", url: "https://x.test/", title: "X", dateAdded: 1 }], folders });

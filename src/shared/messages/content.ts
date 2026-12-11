@@ -223,8 +223,8 @@ export type Boosted = { boost?: number };
 // Newest first.
 export type BookmarkItem = { title: string; url: string } & Boosted;
 
-// A bookmark row of the `bookmark` list. `folders` indexes `BookmarkRows.folders`, the newest copy's folder first. `id` is the guid of the newest copy, which list mode uses as the row's ref.
-export type BookmarkRow = BookmarkItem & { folders: number[]; id: string };
+// A bookmark row of the `bookmark` list. `folders` indexes `BookmarkRows.folders`, the newest copy's folder first. `id` is the guid of the newest copy, which list mode uses as the row's ref. A node without one gives a row with no ref, so no key acts on it.
+export type BookmarkRow = BookmarkItem & { folders: number[]; id?: string | undefined };
 
 // The `bookmark` list: one row per address, and the folder paths sent once for the rows to point at.
 export type BookmarkRows = { rows: BookmarkRow[]; folders: string[] };

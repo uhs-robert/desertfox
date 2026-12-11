@@ -825,7 +825,7 @@ const LIST_WORKSPACE_KEYS: ModeBindings = {
   n: { id: "workspace.number", prompt: { param: "number" }, label: "Number the highlighted workspace" },
 };
 
-// The letters for bookmark rows: `x` removes and `M` moves the selected rows, or the highlighted one, and `M` opens the folder picker. `r` and `e` act on the highlighted row only, because one new title or address cannot serve many rows, and their prompts open the value picker. Each acts on every copy of the row's address.
+// The letters for bookmark rows: `x` removes and `M` moves the selected rows, or the highlighted one, and `M` opens the folder picker. `r` and `e` act on the highlighted row only, because one new title or address cannot serve many rows, and their prompts open the value picker. Each acts on every copy of the row's address, except that `x` on a line with `--folder=` removes only the copies inside that folder.
 const LIST_BOOKMARK_KEYS: ModeBindings = {
   x: { id: "bookmark.remove", prompt: { param: "id" }, label: "Remove the bookmarks" },
   r: { id: "bookmark.rename", prompt: { param: "title" }, label: "Rename the highlighted bookmark" },
