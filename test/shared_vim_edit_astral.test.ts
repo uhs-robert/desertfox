@@ -117,3 +117,10 @@ test("an emoji is a word of its own, apart from punctuation and letters", () => 
   assert.equal(run("|a\u{1F600}", "cwX<Escape>"), "|X\u{1F600}");
   assert.equal(run("|\u{1F600}\u{1F600} a", "cwX<Escape>"), "|X a");
 });
+
+// Cases below were compared with `vim -es` 9.2.
+test("Vr and V~ keep the caret on a character when the text changes length", () => {
+  assert.equal(run("b\u{1F600}|\u00DF", "Vrx"), "xx|x");
+  assert.equal(run("\u{1F600}\u{1F600}|a", "Vrx"), "xx|x");
+  assert.equal(run("\u00DF\u{1F600}|.", "V~"), "SS|\u{1F600}.");
+});
