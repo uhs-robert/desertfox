@@ -65,6 +65,11 @@ function replace_selection(key: "p" | "P", span: Span, c: VisualContext): Done {
   return { edit, caret: clamp_caret(after, caret), ...written, repeatable: true };
 }
 
+// The caret is clamped against the text after the edit, which can be shorter or longer than before.
+function edited(text: string, edit: { start: number; end: number; insert: string }, home: number): Done {
+  return { edit, caret: clamp_caret(apply_edit(text, edit), home), repeatable: true };
+}
+
 // A visual operator or `~` or a put: the selection becomes one edit, and the mode returns to normal.
 export function visual_operate(key: string, c: VisualContext): Done {
   const span = visual_span(c.text, c.mode, c.ends, c.break_at);
@@ -75,11 +80,11 @@ export function visual_operate(key: string, c: VisualContext): Done {
     if (key === "J") return join_rows(c.text, span.start, shape.lines > 1 ? shape.lines : undefined);
     if (key === "r") {
       const insert = Array.from(c.text.slice(span.start, span.end), (char) => (char === "\n" ? char : c.char!)).join("");
-      return { edit: { start: span.start, end: span.end, insert }, caret: clamp_caret(c.text, home), repeatable: true };
+      return edited(c.text, { start: span.start, end: span.end, insert }, home);
     }
     if (key === "~") {
       const insert = toggled_case(c.text.slice(span.start, span.end));
-      return { edit: { start: span.start, end: span.end, insert }, caret: clamp_caret(c.text, home), repeatable: true };
+      return edited(c.text, { start: span.start, end: span.end, insert }, home);
     }
     return replace_selection(key as "p" | "P", span, c);
   })();
