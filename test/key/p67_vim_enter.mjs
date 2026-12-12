@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { evaluate_in_chrome } from "./rdp.mjs";
 import { ALT } from "./harness.mjs";
 
-export const areas = ["keys"];
+export const areas = ["keys", "vim"];
 
 export async function run_cases({ config_copy, load_config_dir, setup, on_teardown, run_case, open_page, press_keys, in_background, in_active_tab, wait_event, wait_takes_keys, poll_until, events, expect, sleep, rdp }) {
   const label_of = (page_id) => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
@@ -48,12 +48,13 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     expect((await focused_id()) === "field", "the field lost the focus");
     const mark = events.length;
     await press_keys("Z", "q", "@", "%", "m", "/", "'", "-k", "space", "-k", "BackSpace", "-k", "Return", "-k", "Left");
-    await sleep(400);
+    // `i` after the batch ends the mode only once every earlier key was handled, so a lost batch cannot pass the checks below.
+    await press_keys("i");
+    await wait_label("ve_off", "VIM [I]");
     expect((await value_of("field")) === "", `keys typed into the field: "${await value_of("field")}"`);
     // A modifier alone types nothing, so the page may see the Shift of G.
     const seen = events.slice(mark).filter((event) => event.type === "keydown" && !/^(Shift|Control|Alt|Meta)$/.test(event.key));
     expect(seen.length === 0, `the page saw a key: ${JSON.stringify(seen)}`);
-    expect(label_of("ve_off") === "VIM [N]", `the badge left VIM: ${label_of("ve_off")}`);
   });
 
   await run_case("i goes back to insert mode in the same field and keys type again, then a click away ends insert mode", async () => {
@@ -212,8 +213,9 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     await wait_label("ve_tabs", "VIM [N]");
     const tab_id = await in_background(`browser.tabs.query({ active: true, currentWindow: true }).then(([tab]) => tab.id)`);
     await open_page("page", "ve_tabs_other", { new_tab: true });
+    const mark = events.length;
     await in_background(`browser.tabs.update(${tab_id}, { active: true }).then(() => true)`);
-    await wait_event(0, (event) => event.type === "visibility" && event.state === "visible" && event.page_id === "ve_tabs", "the first tab to show again");
+    await wait_event(mark, (event) => event.type === "visibility" && event.state === "visible" && event.page_id === "ve_tabs", "the first tab to show again");
     await poll_until("the mode to leave VIM", async () => label_of("ve_tabs") !== "VIM [N]");
     await sleep(300);
     expect(label_of("ve_tabs") !== "VIM [N]", `badge ${label_of("ve_tabs")}`);
@@ -351,6 +353,13 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     await escape();
     await wait_label("ve_chg_on", "VIM [N]");
     expect((await focused_id()) === "field", "the field lost the focus");
+    await escape();
+    await wait_label("ve_chg_on", "NORMAL");
+    // A frame that ignored the update would still be in the session above, so the proof is a plain insert that the new value turns into vim mode.
+    await focus_on("field");
+    await wait_label("ve_chg_on", "INSERT");
+    await escape();
+    await wait_label("ve_chg_on", "VIM [N]");
     await wait_setting_applied("ve_chg_on", "false");
     await escape();
     await wait_label("ve_chg_on", "NORMAL");

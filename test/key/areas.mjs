@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const key_test_dir = dirname(fileURLToPath(import.meta.url));
 const repo_dir = resolve(key_test_dir, "../..");
 
-export const area_names = ["hints", "caret", "find", "whichkey", "cmdline", "help", "newtab", "tabs", "scroll", "config", "engines", "bundles", "keys", "ui", "toolbar", "media", "omnibox", "module"];
+export const area_names = ["hints", "caret", "find", "whichkey", "cmdline", "help", "newtab", "tabs", "scroll", "config", "engines", "bundles", "keys", "ui", "toolbar", "media", "omnibox", "module", "vim"];
 
 // Key path and command contract: any change here can break any piece.
 const shared_files = [
@@ -118,9 +118,9 @@ export const area_rules = [
   { globs: ["src/shared/{icons,key_caps,page_base}.*", "src/shared/page/lock_on.ts"], areas: ["help", "newtab"] },
   { globs: ["src/background/{find_scan,find_worker,regex_scan}.ts"], areas: ["find"] },
   // The pure vim editing engine, for the `vim` bundle.
-  { globs: ["src/shared/vim_edit/**"], areas: ["keys", "bundles"] },
+  { globs: ["src/shared/vim_edit/**"], areas: ["keys", "bundles", "vim"] },
   // The `vim` bundle: vim mode in a textarea or an input.
-  { globs: ["src/content/vim/**"], areas: ["keys", "bundles"] },
+  { globs: ["src/content/vim/**"], areas: ["keys", "bundles", "vim"] },
   // The web caret bundle and the browser module's visual feature both run the shared motions.
   { globs: ["src/shared/{text_motion,text_object}.ts"], areas: ["caret", "find", "keys", "bundles"] },
   { globs: ["src/content/caret/**"], areas: ["caret", "find"] },

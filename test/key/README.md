@@ -86,6 +86,7 @@ Each piece exports `export const areas = ["hints", ...]`, the feature areas it e
 | `media` | `content/media`, the media command and its frame fan-out |
 | `omnibox` | `background/omnibox.ts`, the `df` address bar keyword |
 | `module` | the extension side of the browser module. Every module piece is selected by it or by an area those rules share, and a unit test checks that |
+| `vim` | `content/vim/`, `shared/vim_edit/` and vim mode entry and exit |
 
 - The table in `areas.mjs` is `area_rules`. The first matching rule wins, so order matters. `areas.test.ts` fails when the first rule lacks an area of a later rule for the same file, and when a src file selects less than a file that imports it. An importer that every piece runs is skipped, and where all importers are skipped, the files that import those count. Give the imported file the importer's areas, or list it in the test's exceptions with the reason.
 - A rule with no areas (README files) selects nothing. A diff made only of `.css` files under `src/` and no-effect files selects nothing too, but a `.css` file keeps its areas when the diff also changes code. CSS inside a `.ts` module, such as `src/shared/whichkey/style.ts`, and CSS under `test/` count as code. A piece can assert a value from a style sheet, so a CSS-only change that renames a selector or changes such a value still needs that piece.
