@@ -106,6 +106,12 @@ function paragraph_step(state: VimState, parse: Parse, scope: "inner" | "around"
   return finish(parse, apply_operator(parse.operator!, span, span.start, operator_context(state, parse, where)));
 }
 
+// `I` goes after the blanks of a row that holds only blanks, where `^` stops on the last one.
+function insert_column(text: string, caret: number): number {
+  const at = first_non_blank_in_row(text, caret);
+  return text[at] === " " || text[at] === "\t" ? at + 1 : at;
+}
+
 function object_step(state: VimState, parse: Parse, key: string, scope: "inner" | "around", where: Where): Step {
   if (key in PAIR_OBJECTS) return pair_step(state, parse, key, scope, where);
   if (key === "p") return paragraph_step(state, parse, scope, where);
@@ -115,6 +121,8 @@ function object_step(state: VimState, parse: Parse, key: string, scope: "inner" 
   const no_character = where.caret >= where.text.length || where.text[where.caret] === "\n";
   // `ciw` on an empty row has nothing to change and still starts the insert, as in vim.
   if (no_character && !visual && parse.operator === "c" && key !== "s" && scope === "inner") return finish(parse, { caret: where.caret, insert: true, repeatable: true });
+  // `yiw` on an empty row yanks nothing and still sets the register to an empty text, so `p` puts nothing.
+  if (no_character && !visual && parse.operator === "y" && key !== "s" && scope === "inner") return finish(parse, apply_operator("y", { start: where.caret, end: where.caret, linewise: false }, where.caret, operator_context(state, parse, where)));
   if (where.caret >= where.text.length) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true, want: state.want });
   // The object code goes by UTF-16 units, so an emoji is named by its last unit going in and by its first coming out.
   const last_unit = (index: number) => after_char(where.text, index) - 1;
@@ -194,7 +202,7 @@ function normal_step(state: VimState, parse: Parse, key: string, where: Where): 
     case "a":
       return finish(keyed, { caret: caret < text.length && text[caret] !== "\n" ? after_char(text, caret) : caret, insert: true, insert_count: count, repeatable: true });
     case "I":
-      return finish(keyed, { caret: first_non_blank_in_row(text, caret), insert: true, insert_count: count, repeatable: true });
+      return finish(keyed, { caret: insert_column(text, caret), insert: true, insert_count: count, repeatable: true });
     case "A":
       return finish(keyed, { caret: row_end(text, caret), insert: true, insert_count: count, repeatable: true });
     case "u":

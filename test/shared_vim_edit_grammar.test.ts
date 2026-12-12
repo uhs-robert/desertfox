@@ -107,3 +107,12 @@ test("a count before the operator and one after it multiply for a pair object", 
   assert.equal(run("f(a(b|c)d)", "d2i("), "f(|)");
   assert.equal(run("f(a(b|c)d)", "2d1i("), "f(|)");
 });
+
+// Cases below were compared with `vim -es` 9.2.
+test("I goes after the blanks of a row that holds only blanks, and before the first word otherwise", () => {
+  assert.equal(run("|   ", "IX<Escape>"), "   |X");
+  assert.equal(run("|\t\t", "IX<Escape>"), "\t\t|X");
+  assert.equal(run("| a ", "IX<Escape>"), " |Xa ");
+  assert.equal(run("|", "IX<Escape>"), "|X");
+  assert.equal(run("a\n |  \nb", "IX<Escape>"), "a\n   |X\nb");
+});

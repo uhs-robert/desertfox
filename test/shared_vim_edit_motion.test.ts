@@ -265,3 +265,15 @@ test("di\" and ci\" keep the opening quote when a mark follows it", () => {
   assert.equal(run("\"́|x\"", 'di"'), '"|"');
   assert.equal(run("\"́|x\"", 'ci"Z<Escape>'), '"|Z"');
 });
+
+// Cases below were compared with `vim -es` 9.2.
+test("w W e E from the last word land on the empty last row when the text ends with a line break", () => {
+  assert.equal(run("|a\n\n\n\n", "e"), "a\n\n\n\n|");
+  assert.equal(run("a  a.|b\n", "w"), "a  a.b\n|");
+  assert.equal(run("a  a.|b\n", "W"), "a  a.b\n|");
+  assert.equal(run("a  a.|b\n", "e"), "a  a.b\n|");
+  assert.equal(run("|a\n", "E"), "a\n|");
+  assert.equal(run("|a\n", "2w"), "a\n|");
+  assert.equal(run("|a\n\n", "w"), "a\n|\n");
+  assert.equal(run("a\n\n|", "w"), "a\n\n|");
+});
