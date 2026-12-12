@@ -164,3 +164,54 @@ test("a word motion that runs off a text ending in a line break follows the excl
   assert.equal(run("\n| \n", "d3W"), "\n|");
   assert.equal(run("\n|\t\n", "d2w"), "\n|");
 });
+
+test("* and # go to the next and previous whole word, case sensitive, around the end of the text", () => {
+  assert.equal(run("|foo bar foo baz foo", "*"), "foo bar |foo baz foo");
+  assert.equal(run("foo bar foo baz |foo", "*"), "|foo bar foo baz foo");
+  assert.equal(run("|foo bar foo baz foo", "#"), "foo bar foo baz |foo");
+  assert.equal(run("foo bar foo baz fo|o", "#"), "foo bar |foo baz foo");
+  assert.equal(run("|abc xabc abc Abc", "*"), "abc xabc |abc Abc");
+  assert.equal(run("x\n|foo\nbar foo", "*"), "x\nfoo\nbar |foo");
+  assert.equal(run("a|b", "*"), "|ab");
+  assert.equal(run("fo|o bar", "*"), "|foo bar");
+});
+
+test("* on a non-keyword searches the next keyword on the line, else the punctuation run", () => {
+  assert.equal(run("a |+++ b a b", "*"), "a +++ b a |b");
+  assert.equal(run("a |+++ +++", "*"), "a +++ |+++");
+  assert.equal(run("a +|++", "*"), "a |+++");
+  assert.equal(run("a.|b a.b", "*"), "a.b a.|b");
+  assert.equal(run("ab|-- ab--", "*"), "|ab-- ab--");
+  assert.equal(run("abc | ", "*"), "abc | ");
+  assert.equal(run("abc\n|\nabc", "*"), "abc\n|\nabc");
+  assert.equal(press(field("abc\n|\nabc"), "*").results[0]!.refused, true);
+});
+
+test("n and N repeat the search in its direction and against it, and a count steps further", () => {
+  assert.equal(run("|abc abc abc", "*n"), "abc abc |abc");
+  assert.equal(run("|abc abc abc", "*N"), "|abc abc abc");
+  assert.equal(run("|abc abc abc", "#nN"), "abc abc |abc");
+  assert.equal(run("|abc abc abc", "2*"), "abc abc |abc");
+  assert.equal(run("|abc abc abc", "5*"), "abc abc |abc");
+  assert.equal(run("|abc abc abc", "*2n"), "|abc abc abc");
+  assert.equal(run("|abc", "*"), "|abc");
+});
+
+test("n with no search is refused and changes nothing", () => {
+  const f = press(field("a|bc abc"), "n");
+  assert.equal(f.results[0]!.refused, true);
+  assert.equal(shown(f), "a|bc abc");
+  assert.equal(press(field("a|bc abc"), "N").results[0]!.refused, true);
+});
+
+test("a search made in a password box is not kept", () => {
+  const f = press(field("|foo foo", true), "*");
+  assert.equal(shown(f), "foo |foo");
+  assert.equal(f.state.last_search, undefined);
+  assert.equal(press(f, "n").results.at(-1)!.refused, true);
+});
+
+test("the search keys widen a visual selection", () => {
+  assert.equal(run("|abc def abc", "v*d"), "|bc");
+  assert.equal(run("|abc def abc", "*vnd"), "|bc");
+});

@@ -75,6 +75,18 @@ define("vim.move", {
   ...IN_VIM,
 });
 
+define("vim.search", {
+  label: "Search for the word",
+  intent: "Search the text box for the word under the cursor. With no word there, the next word to its right on the line is used. The search matches whole words with the same case and wraps around the text, as `*` and `#` do in vim. With last, repeat the previous search instead, as `n` and `N` do.",
+  params: [
+    { name: "direction", type: "enum", values: ["forward", "back"], default: "forward", value_labels: { back: "backward" }, description: { back: "Search backward." } },
+    { name: "last", type: "bool", default: false, description: "Repeat the last search, and backward turns it around." },
+    COUNT_PARAM,
+  ],
+  count: { param: "count" },
+  ...IN_VIM,
+});
+
 // The target is a `key` param, so the key layer reads the character.
 define("vim.find", {
   label: "Move to a character",

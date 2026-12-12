@@ -78,3 +78,10 @@ test("normal mode: 0 and ^ scroll fully left, as the counterpart to $", () => {
     assert.deepEqual([invocation.id, invocation.args], ["scroll.to", { axis: "x", percent: 0 }], key);
   }
 });
+
+test("the vim section binds the word search keys to vim.search", () => {
+  const vim = compiled.compiled.modes["vim" as "normal"]!.children;
+  const invocation = (key: string) => (vim[key] as TreeLeaf).steps[0]!.invocation;
+  assert.deepEqual(["*", "#", "n", "N"].map((key) => invocation(key).id), ["vim.search", "vim.search", "vim.search", "vim.search"]);
+  assert.deepEqual(["*", "#", "n", "N"].map((key) => [invocation(key).args?.direction, invocation(key).args?.last]), [["forward", false], ["back", false], ["forward", true], ["back", true]]);
+});

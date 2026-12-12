@@ -11,7 +11,7 @@ Start in `index.ts`: `initial_state`, `vim_key(state, key, view)` and `repeat_la
 
 - `types.ts`: the state, the view the adapter reads, the result, the register and the edit.
 - `grammar.ts`: the key parser. Counts, registers, `g` and find keys, operators, text objects, the single-key commands and `.`.
-- `motion.ts`: where each motion takes the caret over logical lines, `w` and `cw` under an operator, `%`, `{` and `}`.
+- `motion.ts`: where each motion takes the caret over logical lines, `w` and `cw` under an operator, `%`, `{` `}` and the word search `*` `#` `n` `N`.
 - `operator.ts`: `d`, `c` and `y` over a span, the span a motion gives, and the whole-row rule of `d`.
 - `edits.ts`: `r`, `~`, `J`, `o` and `O`.
 - `pair_object.ts`: the quote and bracket objects (`i"`, `a(`, `iB`), the paragraph objects (`ip`, `ap`) and the text that makes `iW` see a big word.

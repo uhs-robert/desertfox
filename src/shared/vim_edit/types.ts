@@ -24,12 +24,16 @@ export type VisualShape = { linewise: boolean; lines: number; width: number; thr
 // A finished change that `.` can run again. `count` is the whole count of the command, if one was typed.
 export type Change = { register?: string | undefined; count?: number | undefined; keys: string[]; visual?: VisualShape | undefined };
 
+// The last word search of the field: the text to find, whether it must be a whole word, and the direction `n` goes.
+export type LastSearch = { needle: string; whole: boolean; forward: boolean };
+
 export type VimState = {
   mode: VimMode;
   registers: Registers;
   parse: Parse;
   last_find?: CharFind | undefined;
   last_change?: Change | undefined;
+  last_search?: LastSearch | undefined;
   // The column that `j` and `k` aim for, valid only while the caret is still where they left it.
   want?: { col: number; caret: number } | undefined;
 };
@@ -72,6 +76,7 @@ export type Done = {
   request?: VimResult["request"] | undefined;
   leave?: boolean | undefined;
   last_find?: CharFind | undefined;
+  last_search?: LastSearch | undefined;
   // The command changes text or starts an insert, so `.` repeats it.
   repeatable?: boolean | undefined;
   // `.` repeats the command although it changed nothing, as `di(` on an empty pair.
