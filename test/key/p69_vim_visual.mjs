@@ -92,7 +92,13 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_tak
 
   await run_case("vip selects the paragraph as whole rows and a second ip widens it over the blank rows", async () => {
     await vim_with("vv_para", "one\ntwo\n\nthree");
-    await press_keys("g", "g", "j", "v", "i", "p");
+    await press_keys("g", "g");
+    await poll_until("the caret at the start", async () => (await selection_of("ta")) === "0-0");
+    await press_keys("j");
+    await poll_until("the caret on the second row", async () => (await selection_of("ta")) === "4-4");
+    await press_keys("v");
+    await wait_label("vv_para", "VIM [V]");
+    await press_keys("i", "p");
     await wait_label("vv_para", "VIM [VL]");
     await poll_until("the two rows selected", async () => (await selection_of("ta")) === "0-7");
     await press_keys("i", "p");
