@@ -355,7 +355,7 @@ test("a window pick puts its number and title in the line, and the list is fetch
   session.edit("tab.attach ");
   assert.equal(session.get_hint(), "loading");
   assert.deepEqual(asks.map((ask) => ask.kind), ["windows"]);
-  asks[0]!.answer([{ number: 2, title: "Mail" }, { number: 3, title: "Docs" }]);
+  asks[0]!.answer([{ number: 2, title: "Mail", id: 20 }, { number: 3, title: "Docs", id: 30 }]);
   await settle();
   assert.deepEqual(names(session), ["2 Mail", "3 Docs"]);
   session.edit("tab.attach doc");

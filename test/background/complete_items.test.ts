@@ -262,9 +262,9 @@ test("a private line lists only private windows, and its own window drops out", 
   assert.deepEqual(listed_windows(WINDOWS, { window_id: 20, incognito: true }), []);
 });
 
-test("the windows answer holds the number and title only, and a failed call gives an empty list", async () => {
+test("the windows answer holds the number, title and id only, and a failed call gives an empty list", async () => {
   const { service } = make();
-  assert.deepEqual(await service.answer("windows", NORMAL_LINE), { items: [{ number: 3, title: "Docs tab" }] });
+  assert.deepEqual(await service.answer("windows", NORMAL_LINE), { items: [{ number: 3, title: "Docs tab", id: 11 }] });
   assert.equal(await make({ openers: [] }).service.answer("windows", NORMAL_LINE), undefined);
   assert.deepEqual(await make({ fail: true }).service.answer("windows", NORMAL_LINE), { items: [] });
 });

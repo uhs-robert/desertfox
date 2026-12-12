@@ -272,11 +272,11 @@ function tab_rows(tabs: readonly TabItem[], usage: string): Row[] {
 // Groups and windows have more than one command that lists them, so the line's command decides whether the rows carry a kind: only the commands that close or rename them do. `ga`, `tga` and `Wa` stay plain lists.
 const LIST_KIND_OF_COMMAND: Record<string, RowKind> = { "tabgroup.close": "group", "tabgroup.name": "group", "window.close": "window" };
 
-// The number first, as in a tab row, so the handler reads the leading number and a typed `2` finds window 2. The number is also the ref: it shifts when a window closes, so a verb closes the highest first.
+// The number first, as in a tab row, so the handler reads the leading number and a typed `2` finds window 2. The ref is the window id, not the number: the number shifts when any earlier window closes, also between a mark and the verb.
 // A flag value ends at a space, so there the number and title go in quoted whole.
 function window_rows(windows: readonly WindowItem[], usage: string, in_flag: boolean, row_kind?: RowKind): Row[] {
   return windows.map((window) => ({
-    ...(row_kind === undefined ? {} : { kind: row_kind, row_ref: String(window.number) }),
+    ...(row_kind === undefined ? {} : { kind: row_kind, row_ref: String(window.id) }),
     name: `${window.number} ${window.title}`,
     insert: in_flag ? `${quote_word(`${window.number} ${window.title}`)} ` : `${window.number} ${/["'\\]/.test(window.title) ? quote_word(window.title) : window.title} `,
     description: "",

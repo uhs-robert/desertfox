@@ -28,7 +28,7 @@ export type WindowLike = {
 };
 
 // A window the line can offer. The page gets `WindowItem` only.
-export type NumberedWindow = WindowItem & { id: number; incognito: boolean; last_used: number };
+export type NumberedWindow = WindowItem & { incognito: boolean; last_used: number };
 
 // Every normal window with its place in `windows.getAll` (popups still count a place, so numbers stay stable), whatever its privacy: a typed number for a window the list hides still has to be found, to be refused by name.
 export function numbered_windows(windows: readonly WindowLike[]): NumberedWindow[] {
@@ -224,7 +224,7 @@ export function create_complete_items(deps: CompleteItemsDeps) {
     if (kind === "send_workspaces") return asker.incognito ? [] : deps.send_workspaces(asker.window_id);
     if (kind === "saved_quickmarks") return deps.saved_quickmarks(asker.incognito);
     if (kind === "folders") return folder_items(await deps.folders());
-    if (kind === "windows") return listed_windows(await deps.query_windows(), asker).map(({ number, title }) => ({ number, title }));
+    if (kind === "windows") return listed_windows(await deps.query_windows(), asker).map(({ number, title, id }) => ({ number, title, id }));
     return (await deps.bookmark_view(asker.incognito)).rows;
   };
 

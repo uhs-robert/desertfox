@@ -102,16 +102,16 @@ export function make_tab_group_handlers(deps: TabGroupDeps) {
     return { group: joinable.find((group) => group.id === match.id)!, groups, info };
   }
 
-  // The group a command acts on. The validator fills an omitted optional string with "", so a blank `id` or `group` means omitted. A group id wins over a title, and neither needs the line's tab to sit in the group.
-  async function chosen_group(ctx: CommandContext, args: { group: string; id: string }): Promise<{ group: GroupInfo; groups: GroupInfo[]; info: GroupTabInfo; chosen: boolean }> {
+  // The group a command acts on. The validator fills an omitted optional string with "", so a blank `id` or `group` means omitted. A group id wins over a title, and neither needs the line's tab to sit in the group. An id reads the window from the group itself, so the line's tab may be gone: a list that closes several groups closes the one holding the line's tab first, and the next call still runs.
+  async function chosen_group(ctx: CommandContext, args: { group: string; id: string }): Promise<{ group: GroupInfo; groups: GroupInfo[]; info: Pick<GroupTabInfo, "id" | "window_id">; chosen: boolean }> {
     const id = args.id.trim();
     if (id === "") return { ...(await named_group(ctx, args.group.trim())), chosen: args.group.trim() !== "" };
-    const [info] = await deps.tab_infos([require_tab_id(ctx)]);
-    if (!info) throw new RuntimeRefusal("the active tab is gone");
-    const groups = await deps.groups_in_window(info.window_id);
+    const window_id = await deps.group_window(Number(id));
+    if (window_id === undefined || (ctx.window_id !== undefined && window_id !== ctx.window_id)) throw new RuntimeRefusal(`no group ${id} in this window`);
+    const groups = await deps.groups_in_window(window_id);
     const group = groups.find((candidate) => String(candidate.id) === id);
     if (!group) throw new RuntimeRefusal(`no group ${id} in this window`);
-    return { group, groups, info, chosen: true };
+    return { group, groups, info: { id: ctx.tab_id ?? -1, window_id }, chosen: true };
   }
 
   return {

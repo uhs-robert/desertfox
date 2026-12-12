@@ -60,15 +60,19 @@ export function make_window_handlers(deps: WindowDeps) {
   return {
     create: (args: { url: string; private: boolean }) =>
       deps.create({ url: args.url === "" ? undefined : args.url, private_window: args.private }),
-    close: async (ctx: CommandContext, args: { window: string }) => {
+    // A window id wins over a typed number. Both refuse a window of the other privacy, and a line whose own window left during the read.
+    close: async (ctx: CommandContext, args: { window: string; id: string }) => {
       if (ctx.window_id === undefined) throw new RuntimeRefusal("no active window");
+      const id = args.id.trim();
       const text = args.window.trim();
       let closing_id = ctx.window_id;
-      if (text !== "") {
+      if (id !== "" || text !== "") {
         const windows = numbered_windows(await deps.windows());
         const current = windows.find((window) => window.id === ctx.window_id);
-        const target = window_by_number(windows, text);
-        if (current && target.incognito !== current.incognito) throw new RuntimeRefusal("Cannot close a window of the other privacy");
+        if (!current) throw new RuntimeRefusal("no active window");
+        const target = id !== "" ? windows.find((window) => String(window.id) === id) : window_by_number(windows, text);
+        if (!target) throw new RuntimeRefusal(`No window with id ${id}`);
+        if (target.incognito !== current.incognito) throw new RuntimeRefusal("Cannot close a window of the other privacy");
         closing_id = target.id;
       }
       // A failed move must not keep the window open: the hidden tabs stay with the closed window, which reopens with them. They land in the window the line is in, as `close_others` does, unless that one closes too.
@@ -185,7 +189,10 @@ define("window.new", {
 define("window.close", {
   label: "Close window",
   intent: "Close the current window, or the numbered one. All its tabs close with it. The workspaces it hides first move to the normal window you used last, when there is one, or to the current window when another one closes. A window of the other privacy is refused.",
-  params: [{ name: "window", type: "string", rest: true, main: true, optional: true, values: { from: "windows" }, pattern: "^\\s*\\d+(\\s|$)" }],
+  params: [
+    { name: "window", type: "string", rest: true, main: true, optional: true, values: { from: "windows" }, pattern: "^\\s*\\d+(\\s|$)" },
+    { name: "id", type: "string", optional: true, pattern: "^\\d+$", description: "Close the window with this id, whatever its number is now." },
+  ],
   bridge: false,
   runs_in: "background",
   modes: ["normal", "list_window"],

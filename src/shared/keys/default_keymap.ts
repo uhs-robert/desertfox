@@ -842,8 +842,8 @@ const LIST_GROUP_KEYS: ModeBindings = {
   r: { id: "tabgroup.name", prompt: { param: "title" }, label: "Rename the highlighted group" },
 };
 
-// The letter for window rows: `x` closes the selected windows with their tabs, or the highlighted one, highest number first. It clears the selection, because the windows left take new numbers.
-const LIST_WINDOW_KEYS: ModeBindings = { x: { id: "window.close", prompt: { param: "window" }, label: "Close the windows" } };
+// The letter for window rows: `x` closes the selected windows with their tabs, or the highlighted one.
+const LIST_WINDOW_KEYS: ModeBindings = { x: { id: "window.close", prompt: { param: "id" }, label: "Close the windows" } };
 
 // The hints that pick a player or a control, and the command line. A normal key that is not about media stays out, so its letter reaches the site (`t` is YouTube's theater mode).
 const MEDIA_KEYS_OF_NORMAL: readonly string[] = ["f", ":", "A", ";M", ";m", ";ym"];

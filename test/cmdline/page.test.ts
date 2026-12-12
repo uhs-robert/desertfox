@@ -1432,17 +1432,17 @@ test("x on marked group rows sends one close for each group id, and a mark of a 
   assert.deepEqual(runs(), [[{ id: "tabgroup.close", args: { id: "1" } }], [{ id: "tabgroup.close", args: { id: "3" } }]]);
 });
 
-test("x on marked window rows sends the closes highest number first, then reads the windows again", async (t) => {
+test("x on marked window rows sends one close for each window id, then reads the windows again", async (t) => {
   const key = (id: string, prompt: Record<string, unknown>) => ({ kind: "leaf", steps: [{ invocation: { id, prompt }, runs_in: "content", count_rule: "ignore" }] });
-  const list_modes = { list_window: { kind: "branch", children: { x: key("window.close", { param: "window" }), "<C-a>": { kind: "leaf", steps: [{ invocation: { id: "list.select", args: { action: "all" } }, runs_in: "content", count_rule: "ignore" }] } } } };
-  const commands = [{ id: "window.close", label: "Close window", intent: "", params: [{ name: "window", type: "string", rest: true, main: true, optional: true, values: { from: "windows" } }] }];
+  const list_modes = { list_window: { kind: "branch", children: { x: key("window.close", { param: "id" }), "<C-a>": { kind: "leaf", steps: [{ invocation: { id: "list.select", args: { action: "all" } }, runs_in: "content", count_rule: "ignore" }] } } } };
+  const commands = [{ id: "window.close", label: "Close window", intent: "", params: [{ name: "window", type: "string", rest: true, main: true, optional: true, values: { from: "windows" } }, { name: "id", type: "string", optional: true }] }];
   const page = await load_page(t, "window_runs", { extra_commands: commands, keymap: { ...INTO_LIST_KEYMAP, modes: { ...INTO_LIST_KEYMAP.modes, ...list_modes } }, list_modes, run_answer: async () => ({ ok: true }) });
   const host = page.post_start(TICKET, "window.close ");
   await host.opened();
   host.port.postMessage({ desertfox_cmdline: { kind: "focused" } });
   const asked = () => page.sent.filter((message) => message.type === "complete_items" && message.kind === "windows").length;
   await until(() => asked() === 1);
-  page.item_asks[page.sent.filter((message) => message.type === "complete_items").findIndex((message) => message.kind === "windows")]!([2, 3, 4].map((number) => ({ number, title: `window ${number}` })));
+  page.item_asks[page.sent.filter((message) => message.type === "complete_items").findIndex((message) => message.kind === "windows")]!([2, 3, 4].map((number) => ({ number, id: number * 10, title: `window ${number}` })));
   await until(() => page.list.children.length === 3);
   page.press("Tab");
   await until(() => page.prompt.textContent === "window: ");
@@ -1451,7 +1451,7 @@ test("x on marked window rows sends the closes highest number first, then reads 
   page.press("x");
   const runs = () => page.sent.filter((message) => message.type === "run").map((message) => (message as unknown as { invocations: { args: unknown }[] }).invocations[0]!.args);
   await until(() => runs().length === 3);
-  assert.deepEqual(runs(), [{ window: "4" }, { window: "3" }, { window: "2" }]);
+  assert.deepEqual(runs(), [{ id: "20" }, { id: "30" }, { id: "40" }]);
   await until(() => asked() === 2);
   assert.equal(asked(), 2, "the windows are read again after the closes");
 });
