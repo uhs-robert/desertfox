@@ -39,6 +39,14 @@ test("pair objects and iW select in visual mode", () => {
   assert.equal(run("f(a, b|)", "vi(y$p"), "f(a, b)a, |b");
 });
 
+test("ip and ap in visual mode switch to linewise and act on whole rows", () => {
+  assert.equal(run("a\n|b\n\nc", "vipd"), "|\nc");
+  assert.equal(run("a\n|b\n\nc", "vapd"), "|c");
+  assert.equal(run("a\n|b\n\nc", "Vipy"), "|a\nb\n\nc");
+  assert.equal(run("a\n|b\n\nc\nd", "vipdjvipd"), "|");
+  assert.equal(run("|a\n\nb\n\nc", "vipip<Escape>"), "a\n|\nb\n\nc");
+});
+
 test("d x c s y act on the selection and return to normal mode", () => {
   assert.equal(run("|one two", "ved"), "| two");
   assert.equal(run("|one two", "vex"), "| two");

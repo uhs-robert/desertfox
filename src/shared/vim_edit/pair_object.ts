@@ -1,8 +1,8 @@
-// Vim text objects that need more than one unit of a line: quotes (`i"`), brackets (`i(`) and the big word (`iW`), over plain text. Pure.
+// Vim text objects that need more than one unit of a line: quotes (`i"`), brackets (`i(`), the big word (`iW`) and paragraphs (`ip`), over plain text. Pure.
 // Quotes follow vim's current_quote and brackets follow current_block, so the odd cases (a quote found ahead on the line, a closing brace on its own line) come out the same.
 // Positions are UTF-16 indexes. Every delimiter is ASCII, so no span starts or ends inside an emoji.
 
-import { after_char, char_start, row_end, row_start } from "./lines.ts";
+import { after_char, char_start, row_end, row_of, row_start, start_of_row } from "./lines.ts";
 
 export type PairSpec = { kind: "quote"; open: string } | { kind: "block"; open: string; close: string };
 
@@ -254,4 +254,64 @@ function block_pick(text: string, caret: number, anchor: number | undefined, ope
 // The pair object `spec` around the caret. `anchor` is the visual anchor, undefined after an operator.
 export function pair_pick(text: string, caret: number, anchor: number | undefined, spec: PairSpec, around: boolean, count: number): PairPick | undefined {
   return spec.kind === "quote" ? quote_pick(text, caret, anchor, spec.open, around, count) : block_pick(text, caret, anchor, spec.open, spec.close, around, count);
+}
+
+// A paragraph object takes whole rows, from the row of `anchor` to the row of `caret`, both at a row start. In visual mode `linewise` is the mode that results. `refused` marks a widening that ran out of text part way, which vim still moves for.
+export type ParagraphPick = { anchor: number; caret: number; linewise: boolean; refused: boolean };
+
+// Vim's startPS: a form feed or an nroff paragraph or section macro starts a paragraph even without a blank row before it.
+const starts_paragraph = (row: string): boolean => /^(\f|\.(SH|NH|HU|nh|sh|IP|LP|PP|QP|TP|HP|LI|Pp|Lp|It|pp|lp|ip|bp|[PH]( |$)))/.test(row);
+
+// The paragraph object around the caret, ported from vim's current_par. A row of blanks counts as blank. `anchor` is the visual anchor and `line_mode` tells that the selection is linewise, both unused after an operator.
+export function paragraph_pick(text: string, caret: number, anchor: number | undefined, line_mode: boolean, include: boolean, count: number): ParagraphPick | undefined {
+  const rows = text.split("\n");
+  const last_row = rows.length - 1;
+  const white = (row: number): boolean => /^[ \t]*$/.test(rows[row]!);
+  const anchor_row = anchor === undefined ? -1 : row_of(text, anchor);
+  let start = row_of(text, caret);
+  const pick = (from: number, to: number, linewise: boolean, refused = false): ParagraphPick => ({ anchor: from === anchor_row ? anchor! : start_of_row(text, from), caret: start_of_row(text, to), linewise, refused });
+  // A selection of more than one row grows by whole paragraphs, backward when its caret is above the anchor.
+  const widen = (): ParagraphPick => {
+    const step = start < anchor_row ? -1 : 1;
+    const edge = step < 0 ? 0 : last_row;
+    let refused = false;
+    for (let left = count; left > 0 && !refused; left--) {
+      refused = start === edge;
+      let before: boolean | undefined;
+      for (let part = 0; part < 2 && !refused; part++) {
+        start += step;
+        const blank = white(start);
+        if (before === blank) {
+          start -= step;
+          break;
+        }
+        while (start !== edge && blank === white(start + step) && (blank || !starts_paragraph(rows[start + (step > 0 ? 1 : 0)]!))) start += step;
+        if (!include || start === edge) break;
+        before = blank;
+      }
+    }
+    return pick(anchor_row, start, line_mode, refused);
+  };
+  if (anchor_row >= 0 && start !== anchor_row) return widen();
+  const white_in_front = white(start);
+  while (start > 0 && (white_in_front ? white(start - 1) : !white(start - 1) && !starts_paragraph(rows[start]!))) start--;
+  let end = start;
+  while (end <= last_row && white(end)) end++;
+  end--;
+  let left = count - (!include && white_in_front ? 1 : 0);
+  let blank_next = false;
+  while (left-- > 0) {
+    if (end === last_row) return undefined;
+    if (!include) blank_next = white(end + 1);
+    if (include || !blank_next) {
+      end++;
+      while (end < last_row && !white(end + 1) && !starts_paragraph(rows[end + 1]!)) end++;
+    }
+    if (left === 0 && white_in_front && include) break;
+    if (include || blank_next) while (end < last_row && white(end + 1)) end++;
+  }
+  // A paragraph with no blank rows after it takes the blank rows before it instead.
+  if (!white_in_front && !white(end) && include) while (start > 0 && white(start - 1)) start--;
+  if (line_mode && start === row_of(text, caret)) return widen();
+  return pick(start, end, true);
 }

@@ -10,7 +10,7 @@ import { MOTION_KEYS, reach } from "./motion.ts";
 import type { MotionSpec, Reach } from "./motion.ts";
 import { apply_operator, span_of_reach } from "./operator.ts";
 import type { OperatorContext, Span } from "./operator.ts";
-import { big_word_text, PAIR_OBJECTS, pair_pick } from "./pair_object.ts";
+import { big_word_text, PAIR_OBJECTS, pair_pick, paragraph_pick } from "./pair_object.ts";
 import { put_register } from "./put.ts";
 import { is_register_name, read_register, write_register } from "./registers.ts";
 import { selection_through_break, shape_selection, visual_operate } from "./visual.ts";
@@ -93,8 +93,19 @@ function pair_step(state: VimState, parse: Parse, key: string, scope: "inner" | 
   return finish(parse, apply_operator(parse.operator!, span, span.start, operator_context(state, parse, where)));
 }
 
+// `ip` and `ap` take whole rows. In visual mode they switch to linewise selection, as in vim.
+function paragraph_step(state: VimState, parse: Parse, scope: "inner" | "around", where: Where): Step {
+  const visual = state.mode !== "normal";
+  const picked = paragraph_pick(where.text, where.caret, visual ? where.anchor : undefined, state.mode === "visual_line", scope === "around", total_count(parse) ?? 1);
+  if (!picked) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true });
+  if (visual) return finish(parse, { mode: picked.linewise ? "visual_line" : "visual", caret: picked.caret, anchor: picked.anchor, refused: picked.refused });
+  const span = span_of_reach(where.text, picked.anchor, { target: picked.caret, kind: "linewise" });
+  return finish(parse, apply_operator(parse.operator!, span, span.start, operator_context(state, parse, where)));
+}
+
 function object_step(state: VimState, parse: Parse, key: string, scope: "inner" | "around", where: Where): Step {
   if (key in PAIR_OBJECTS) return pair_step(state, parse, key, scope, where);
+  if (key === "p") return paragraph_step(state, parse, scope, where);
   if (key !== "w" && key !== "W" && key !== "s") return cancel(parse, where);
   const visual = state.mode !== "normal";
   // An empty field or the empty last row has no character to build an object on.

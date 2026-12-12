@@ -90,6 +90,17 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_tak
     await poll_until("the word selected", async () => (await selection_of("ta")) === "0-5");
   });
 
+  await run_case("vip selects the paragraph as whole rows and a second ip widens it over the blank rows", async () => {
+    await vim_with("vv_para", "one\ntwo\n\nthree");
+    await press_keys("g", "g", "j", "v", "i", "p");
+    await wait_label("vv_para", "VIM [VL]");
+    await poll_until("the two rows selected", async () => (await selection_of("ta")) === "0-7");
+    await press_keys("i", "p");
+    await poll_until("the blank row selected too", async () => (await selection_of("ta")) === "0-8");
+    await press_keys("d");
+    await wait_value("ta", "three");
+  });
+
   await run_case(". repeats the last change with its count, and a change with its typed text types it again", async () => {
     await vim_with("vv_dot", "a b c d e f g h");
     await press_keys("0", "d", "w", ".");
