@@ -36,6 +36,15 @@ test("aw takes only the blank before the word, and not the indent, when it decid
   assert.equal(take(" b", 1, aw), "b");
 });
 
+test("as takes the indent before the last sentence, as vim does", () => {
+  assert.equal(take("  Hello.", 4, as), "  Hello.");
+});
+
+test("a growing aw keeps its start and takes no blank before it", () => {
+  assert.equal(take("a one two", 2, aw, 4), "one two");
+  assert.equal(take("a one two c", 2, aw, 8), "one two c");
+});
+
 test("aw on punctuation takes the run of punctuation", () => {
   assert.equal(take("a.b, c", 1, aw), ".");
   assert.equal(take("foo(bar)", 3, aw), "(");
