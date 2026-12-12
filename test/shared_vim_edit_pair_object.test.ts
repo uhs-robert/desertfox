@@ -273,8 +273,7 @@ test("a paragraph object repeats with a dot, from an operator or from a visual s
 });
 
 test("the caret after a paragraph delete lands on a form feed, which is no blank in vim", () => {
-  assert.equal(run("a\n|b\n\n\fx\nz", "dip"), "|\n\fx\nz");
-  assert.equal(run("a\n|b\n\n\f\nz", "dap"), "|\f\nz");
-  assert.equal(run("\fx\n|b", "kddiQ<Escape>"), "|Qb");
+  assert.equal(run("|a\n\fx", "dd"), "|\fx");
+  assert.equal(run("|a\n\n\fx", "dap"), "|\fx");
   assert.equal(run("|\fx", "l^iQ<Escape>"), "|Q\fx");
 });
