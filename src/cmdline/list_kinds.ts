@@ -86,11 +86,11 @@ export const LIST_KINDS: Record<RowKind, ListKind> = {
     live_refs: (peek) => peek("groups")?.flatMap((item) => (item.ref === undefined ? [] : [item.ref])),
     target: (refs) => refs.map((id) => ({ id })),
   },
-  // The ref is the window's number, which shifts when a window closes: closing 2 turns the old 3 into 2. So the calls go highest number first, and the marks clear after, because the windows left take new numbers.
+  // The ref is the browser window id. The number shifts when any earlier window closes, so a mark made on a number could name another window by the time x runs. A mark of a window that closed drops with the next read of the list.
   window: {
-    verbs: { "window.close": { removes: () => true, clears_marks: true } },
+    verbs: { "window.close": { removes: () => true } },
     stale_after_verb: ["windows"],
-    live_refs: (peek) => peek("windows")?.map((item) => String(item.number)),
-    target: (refs) => [...refs].sort((a, b) => Number(b) - Number(a)).map((window) => ({ window })),
+    live_refs: (peek) => peek("windows")?.map((item) => String(item.id)),
+    target: (refs) => refs.map((id) => ({ id })),
   },
 };

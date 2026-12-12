@@ -431,3 +431,17 @@ test("the schema takes the group and id of close and name, omitted, blank or set
   }
   assert.equal(check_args(registry.get("tabgroup.close")!, { group: "Work" }, sources).ok, true);
 });
+
+test("close by id runs after the line's own group closed, and reads the window from the group", async () => {
+  const window_tabs = [
+    { id: 8, index: 0, group_id: -1, active: false, hidden: false }, { id: 1, index: 1, group_id: 10, active: true, hidden: false },
+    { id: 3, index: 2, group_id: 20, active: false, hidden: false },
+  ];
+  const groups = [{ id: 10, title: "Mine", collapsed: false }, { id: 20, title: "Other", collapsed: false }];
+  const { handlers, deps, log } = make(tab({ group_id: 10 }), groups, window_tabs);
+  // The line's group closes first, as when it sits first in the marks. The tab is gone for the next call.
+  await handlers.close(ctx, { group: "", id: "10" });
+  deps.tab_infos = async () => [];
+  await handlers.close(ctx, { group: "", id: "20" });
+  assert.deepEqual(log, ["activate 3", "remove 1", "remove 3"]);
+});

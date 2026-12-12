@@ -250,7 +250,8 @@ export type OpenItems = { rows: OpenRow[]; history_max: number; sites: SiteItem[
 export type HistoryItems = { rows: HistoryItem[]; max: number };
 
 // `number` is the window's place in `windows.getAll`, counted from 1, so it stays when other windows drop out of the list. `title` is its active tab's.
-export type WindowItem = { number: number; title: string };
+// `id` is the browser window id, which no close renumbers. The number is the window's place and shifts.
+export type WindowItem = { number: number; title: string; id: number };
 
 // A heading of the page, from the host script. `level` is 1 to 6, `text` is the rendered text, trimmed.
 export type HeadingItem = { level: number; text: string };

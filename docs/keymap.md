@@ -787,7 +787,7 @@ Every key of list mode that this table does not bind also works here: it runs as
 
 Every key of list mode that this table does not bind also works here: it runs as in list mode. A key of list mode comes here only when each command of the key runs in list_window mode.
 
-`x` closes the selected windows with their tabs, or the highlighted window when none is selected, highest number first so the numbers of the windows still to close do not shift. It then clears the selection, because the windows left take new numbers. The list shows the windows of this privacy except the current one, and starts on `window.close`. `Wa` and `tab.attach` stay plain lists.
+`x` closes the selected windows with their tabs, or the highlighted window when none is selected by the window's id, so a number that shifts after a close never changes which window a mark names. The list shows the windows of this privacy except the current one, and starts on `window.close`. `Wa` and `tab.attach` stay plain lists.
 
 ### caret
 

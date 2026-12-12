@@ -398,8 +398,8 @@ test("window.close moves the hidden workspaces out first, and closes also when t
       recent_window_ids: async () => [],
       move_tabs_to_window: async () => {},
     });
-  await fake(async () => {}).close(ctx, { window: "" });
-  await fake(async () => Promise.reject(new Error("refused"))).close(ctx, { window: "" });
+  await fake(async () => {}).close(ctx, { window: "", id: "" });
+  await fake(async () => Promise.reject(new Error("refused"))).close(ctx, { window: "", id: "" });
   assert.deepEqual(log, ["move out 2", "close 2", "move out 2", "close 2"]);
 });
 
@@ -972,27 +972,27 @@ test("the filter tie rule takes a folder over several child siblings, and refuse
 
 test("window.close with a window number closes that window and moves its hidden workspaces to the line's window", async () => {
   const { handlers, log, open } = close_others_fake();
-  await handlers.close(ctx, { window: "3" });
+  await handlers.close(ctx, { window: "3", id: "" });
   assert.deepEqual(log, ["move out 6 to 2", "close 6"]);
   assert.deepEqual(open(), [2, 5, 7, 8, 9]);
   const text = close_others_fake();
-  await text.handlers.close(ctx, { window: "  3 Old title " });
+  await text.handlers.close(ctx, { window: "  3 Old title ", id: "" });
   assert.deepEqual(text.log, ["move out 6 to 2", "close 6"]);
 });
 
 test("window.close with a blank window, or the line's own number, closes the line's window", async () => {
   const blank = close_others_fake();
-  await blank.handlers.close(ctx, { window: "   " });
+  await blank.handlers.close(ctx, { window: "   ", id: "" });
   assert.deepEqual(blank.log, ["move out 2 to undefined", "close 2"]);
   const own = close_others_fake();
-  await own.handlers.close(ctx, { window: "1" });
+  await own.handlers.close(ctx, { window: "1", id: "" });
   assert.deepEqual(own.log, ["move out 2 to undefined", "close 2"]);
 });
 
 test("window.close refuses an unknown window and a window of the other privacy, and closes nothing", async () => {
   const { handlers, log } = close_others_fake();
-  await assert.rejects(handlers.close(ctx, { window: "8" }), /No window 8/);
-  await assert.rejects(handlers.close(ctx, { window: "2" }), /other privacy/);
+  await assert.rejects(handlers.close(ctx, { window: "8", id: "" }), /No window 8/);
+  await assert.rejects(handlers.close(ctx, { window: "2", id: "" }), /other privacy/);
   assert.deepEqual(log, []);
 });
 
