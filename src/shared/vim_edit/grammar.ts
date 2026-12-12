@@ -81,7 +81,7 @@ function doubled_step(state: VimState, parse: Parse, where: Where): Step {
 function pair_step(state: VimState, parse: Parse, key: string, scope: "inner" | "around", where: Where): Step {
   const visual = state.mode !== "normal";
   const picked = pair_pick(where.text, where.caret, visual ? where.anchor : undefined, PAIR_OBJECTS[key]!, scope === "around", total_count(parse) ?? 1);
-  if (!picked) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true });
+  if (!picked) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true, want: state.want });
   if (picked.kind === "selection") return finish(parse, { mode: "visual", caret: picked.caret, anchor: picked.anchor, want: picked.through_break ? { col: Infinity, caret: picked.caret } : undefined });
   const span = span_of_reach(where.text, picked.start, { target: picked.end, kind: "exclusive" });
   // An empty pair still counts for `.`, and a yank of it empties the register, as in vim.
@@ -101,13 +101,13 @@ function object_step(state: VimState, parse: Parse, key: string, scope: "inner" 
   const no_character = where.caret >= where.text.length || where.text[where.caret] === "\n";
   // `ciw` on an empty row has nothing to change and still starts the insert, as in vim.
   if (no_character && !visual && parse.operator === "c" && key !== "s" && scope === "inner") return finish(parse, { caret: where.caret, insert: true, repeatable: true });
-  if (where.caret >= where.text.length) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true });
+  if (where.caret >= where.text.length) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true, want: state.want });
   // The object code goes by UTF-16 units, so an emoji is named by its last unit going in and by its first coming out.
   const last_unit = (index: number) => after_char(where.text, index) - 1;
   const cursor = visual ? { anchor: last_unit(where.anchor), caret: last_unit(where.caret) } : { anchor: where.caret, caret: where.caret };
   const text = key === "W" ? big_word_text(where.text) : where.text;
   const picked = select_object(text, cursor, { object: key === "s" ? "sentence" : "word", scope: scope === "inner" ? "inner" : "around" }, total_count(parse) ?? 1);
-  if (!picked) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true });
+  if (!picked) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true, want: state.want });
   if (visual) return finish(parse, { caret: char_start(where.text, picked.caret), anchor: char_start(where.text, picked.anchor) });
   const span: Span = { start: Math.min(picked.anchor, picked.caret), end: Math.max(picked.anchor, picked.caret) + 1, linewise: false };
   return finish(parse, apply_operator(parse.operator!, span, span.start, operator_context(state, parse, where)));

@@ -188,3 +188,13 @@ test("a visual change on a pair object repeats with a dot", () => {
 test("a pair object in visual mode on another line than the anchor is refused for quotes", () => {
   assert.deepEqual(ends('"a\nb|"', 'vki"'), { mode: "visual", anchor: 4, caret: 1, text: '"a\nb"' });
 });
+
+test("a refused pair object keeps a selection that runs through a line break", () => {
+  assert.equal(run('{\n  foo\n}\nz', 'vi{i"d'), "{\n|}\nz");
+});
+
+test("a long indent before a brace is read once per row", () => {
+  const started = Date.now();
+  assert.equal(run(" ".repeat(20000) + "{|x}", "di{").length, 20003);
+  assert.ok(Date.now() - started < 2000);
+});

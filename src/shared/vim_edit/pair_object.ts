@@ -161,10 +161,18 @@ function decl(text: string, from: number): { at: number; step: number } {
   return first.step === 1 && first.at !== row_start(text, first.at) ? dec(text, first.at) : first;
 }
 
-function in_indent(text: string, at: number): boolean {
-  let end = row_start(text, at);
-  while (is_white(text[end])) end++;
-  return at < end;
+// Whether an index is on the blank run that starts its row. It remembers the last row, so a long indent is read once.
+function indent_checker(text: string): (at: number) => boolean {
+  let row = { start: 1, end: 0, indent: 0 };
+  return (at) => {
+    if (at < row.start || at > row.end) {
+      const start = row_start(text, at);
+      let indent = start;
+      while (is_white(text[indent])) indent++;
+      row = { start, end: row_end(text, at), indent };
+    }
+    return at < row.indent;
+  };
 }
 
 const slashes_before = (text: string, at: number): number => {
@@ -192,12 +200,13 @@ const MAX_WIDENING = 64;
 // The bracket pair around the caret, `count` pairs out. Inner objects leave out the brackets, and when the closing bracket stands on a line of its own they stop at the start of that line.
 function block_pick(text: string, caret: number, anchor: number | undefined, open: string, close: string, include: boolean, count: number): PairPick | undefined {
   const visual = anchor !== undefined;
+  const in_indent = indent_checker(text);
   let cursor = caret;
   let old_start = caret;
   let old_end = caret;
   if (!visual || anchor === caret) {
     // Braces ignore the indent before them, so the caret on a brace's own line counts as on the brace.
-    if (open === "{") while (in_indent(text, cursor)) {
+    if (open === "{") while (in_indent(cursor)) {
       const moved = inc(text, cursor);
       cursor = moved.at;
       if (moved.step !== 0) break;
@@ -222,7 +231,7 @@ function block_pick(text: string, caret: number, anchor: number | undefined, ope
     start_pos = incl(text, start_pos);
     after_own_line = cursor === row_start(text, cursor);
     cursor = decl(text, cursor).at;
-    while (in_indent(text, cursor)) {
+    while (in_indent(cursor)) {
       after_own_line = true;
       const back = decl(text, cursor);
       cursor = back.at;
