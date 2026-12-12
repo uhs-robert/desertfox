@@ -257,3 +257,24 @@ test("a widening that runs out of text moves as far as it can and is refused", (
   const f = press(field("|a\nb\n\nc"), "vip5ip");
   assert.deepEqual([f.state.mode, f.caret, f.results[f.results.length - 1]!.refused], ["visual_line", 5, true]);
 });
+
+test("V on a one-row paragraph widens from the caret row, where v takes just the row", () => {
+  assert.deepEqual(ends("|a\n\nb", "Vip"), { mode: "visual_line", anchor: 0, caret: 2, text: "a\n\nb" });
+  assert.deepEqual(ends("|a\n\nb", "vip"), { mode: "visual_line", anchor: 0, caret: 0, text: "a\n\nb" });
+  assert.deepEqual(ends("|a\n\nb", "Vap"), { mode: "visual_line", anchor: 0, caret: 3, text: "a\n\nb" });
+});
+
+test("a paragraph object repeats with a dot, from an operator or from a visual selection", () => {
+  const changed = press(field("|a\nb\n\nc\nd"), "cipX<Escape>jj.");
+  assert.deepEqual([changed.text, changed.inserting], ["X\n\n", true]);
+  assert.equal(run("|a\n\nb\n\nc\n\nd", "dap."), "|c\n\nd");
+  assert.equal(run("|a\nb\n\nc\nd\n\ne\nf", "vipd."), "|d\n\ne\nf");
+  assert.equal(run("|a\n\nb\n\nc", "vapd."), "|c");
+});
+
+test("the caret after a paragraph delete lands on a form feed, which is no blank in vim", () => {
+  assert.equal(run("a\n|b\n\n\fx\nz", "dip"), "|\n\fx\nz");
+  assert.equal(run("a\n|b\n\n\f\nz", "dap"), "|\f\nz");
+  assert.equal(run("\fx\n|b", "kddiQ<Escape>"), "|Qb");
+  assert.equal(run("|\fx", "l^iQ<Escape>"), "|Q\fx");
+});

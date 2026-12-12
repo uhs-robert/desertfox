@@ -106,7 +106,11 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
 
   await run_case("dip takes the paragraph under the caret as whole rows in one native edit", async () => {
     await vim_with("ve_para", "one\ntwo\n\nthree");
-    await press_keys("g", "g", "j", "d", "i", "p");
+    await press_keys("g", "g");
+    await poll_until("the caret at the start", async () => (await caret_of("ta")) === 0);
+    await press_keys("j");
+    await poll_until("the caret on the second row", async () => (await caret_of("ta")) === 4);
+    await press_keys("d", "i", "p");
     await wait_value("ta", "\nthree");
   });
 

@@ -1,6 +1,6 @@
 // Lines of a field's text, and where the caret may rest in normal mode.
 
-import { first_non_blank_of, line_start_of } from "../text_motion.ts";
+import { line_start_of } from "../text_motion.ts";
 
 export const row_start = (text: string, index: number): number => (index <= 0 ? 0 : line_start_of(text, index));
 
@@ -58,10 +58,11 @@ export function clamp_caret(text: string, index: number): number {
   return at;
 }
 
-// The first character of the row that holds `index` that is no blank. The helper of text_motion.ts misreads an empty row 0, so an empty row answers here.
+// The first character of the row that holds `index` that is no space or tab, as vim reads a blank. A form feed is no blank, so `^` and the caret after `dd` land on it. An empty row answers with its own start.
 export function first_non_blank_in_row(text: string, index: number): number {
-  const start = row_start(text, index);
-  return start >= text.length || text[start] === "\n" ? start : first_non_blank_of(text, start);
+  let at = row_start(text, index);
+  while (text[at] === " " || text[at] === "\t") at++;
+  return text[at] === "\n" || at >= text.length ? row_last(text, at) : at;
 }
 
 // The last character of the row that holds `index`, or the row's own break when it is empty.
