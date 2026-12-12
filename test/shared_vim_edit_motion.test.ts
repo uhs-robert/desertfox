@@ -254,3 +254,14 @@ test("a combining mark stays with its base for w, e and dw", () => {
   assert.equal(run("|e\u0301 x", "e"), "e\u0301 |x");
   assert.equal(run("|a\u05c1a b", "w"), "a\u05c1a |b");
 });
+
+// Compared with `vim -es` 9.2: a mark on the next row is not part of an empty row, and a mark after an opening quote is inside the quote.
+test("viw on an empty row takes no mark of the next row", () => {
+  assert.equal(run("|\ńx", "viwd"), "|́x");
+  assert.equal(run("|\ńx", "viwx"), "|́x");
+});
+
+test("di\" and ci\" keep the opening quote when a mark follows it", () => {
+  assert.equal(run("\"́|x\"", 'di"'), '"|"');
+  assert.equal(run("\"́|x\"", 'ci"Z<Escape>'), '"|Z"');
+});
