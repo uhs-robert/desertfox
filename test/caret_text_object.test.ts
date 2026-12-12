@@ -23,6 +23,19 @@ test("aw takes the blanks before the word when none follow", () => {
   assert.equal(take("one two\nthree", 5, aw), " two");
 });
 
+test("aw takes only the blank before the word, and not the indent, when it decides the blank once after the count", () => {
+  const counted = (text: string, at: number, count: number) => {
+    const cursor = select_object(text, { anchor: at, caret: at }, aw, count);
+    return cursor && text.slice(Math.min(cursor.anchor, cursor.caret), Math.max(cursor.anchor, cursor.caret) + 1);
+  };
+  assert.equal(counted("a one two", 2, 2), " one two");
+  assert.equal(counted("x  b c", 3, 2), "  b c");
+  assert.equal(counted("a b c d", 4, 2), " c d");
+  assert.equal(counted("  a b", 2, 2), "a b");
+  assert.equal(take("  b", 2, aw), "b");
+  assert.equal(take(" b", 1, aw), "b");
+});
+
 test("aw on punctuation takes the run of punctuation", () => {
   assert.equal(take("a.b, c", 1, aw), ".");
   assert.equal(take("foo(bar)", 3, aw), "(");

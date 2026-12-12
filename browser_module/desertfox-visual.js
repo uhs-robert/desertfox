@@ -149,9 +149,6 @@
     const at = units.findIndex((unit2) => index >= unit2.from && index < unit2.to);
     const unit = units[at];
     if (scope === "inner") return { anchor: unit.from, caret: unit.to - 1 };
-    const next = units[at + 1];
-    const before = units[at - 1];
-    if (!unit.blank && !next?.blank && before?.blank) return { anchor: before.from, caret: unit.to - 1 };
     return { anchor: unit.from, caret: around_end(units, at) };
   }
   function grow(units, cursor, scope) {
@@ -161,6 +158,14 @@
     if (at < 0) return void 0;
     return { anchor: first, caret: scope === "inner" ? units[at].to - 1 : around_end(units, at) };
   }
+  function with_leading_blank(units, selected, line_start) {
+    const first = Math.min(selected.anchor, selected.caret);
+    const last = Math.max(selected.anchor, selected.caret);
+    const end_unit = units.find((unit) => last >= unit.from && last < unit.to);
+    const before = units[units.findIndex((unit) => first >= unit.from && first < unit.to) - 1];
+    if (end_unit.blank || !before?.blank || before.from <= line_start) return selected;
+    return { anchor: before.from, caret: last };
+  }
   function select_object(text, cursor, { object, scope }, count = 1) {
     const reach = Math.max(cursor.anchor, cursor.caret);
     if (text[cursor.caret] === "\n" || cursor.anchor !== cursor.caret && text[reach + 1] === "\n") return void 0;
@@ -168,13 +173,14 @@
     const newline = text.indexOf("\n", cursor.caret);
     const line = text.slice(start, newline < 0 ? text.length : newline);
     const units = (object === "word" ? word_units : sentence_units)(line, start);
-    let selected = cursor.anchor === cursor.caret ? pick(units, cursor.caret, scope) : grow(units, cursor, scope);
+    const fresh = cursor.anchor === cursor.caret;
+    let selected = fresh ? pick(units, cursor.caret, scope) : grow(units, cursor, scope);
     for (let step = 1; step < count && selected; step++) {
       const grown = grow(units, selected, scope);
       if (!grown) break;
       selected = grown;
     }
-    return selected;
+    return selected && fresh && scope === "around" ? with_leading_blank(units, selected, start) : selected;
   }
 
   // browser_module/sources/visual_text.js

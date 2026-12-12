@@ -49,10 +49,6 @@ function pick(units: Unit[], index: number, scope: TextObject["scope"]): Cursor 
   const at = units.findIndex((unit) => index >= unit.from && index < unit.to);
   const unit = units[at]!;
   if (scope === "inner") return { anchor: unit.from, caret: unit.to - 1 };
-  const next = units[at + 1];
-  const before = units[at - 1];
-  // A text unit with no blank after it takes the blank before it, as vim does at the end of a line.
-  if (!unit.blank && !next?.blank && before?.blank) return { anchor: before.from, caret: unit.to - 1 };
   return { anchor: unit.from, caret: around_end(units, at) };
 }
 
@@ -65,6 +61,16 @@ function grow(units: Unit[], cursor: Cursor, scope: TextObject["scope"]): Cursor
   return { anchor: first, caret: scope === "inner" ? units[at]!.to - 1 : around_end(units, at) };
 }
 
+// A fresh `around` object (not a growing selection, which vim leaves alone) that ends on text, with no blank after it, takes the blank before its start instead, as vim does at the end of a line. It is decided once, after the whole count, and never takes the indent.
+function with_leading_blank(units: Unit[], selected: Cursor, line_start: number): Cursor {
+  const first = Math.min(selected.anchor, selected.caret);
+  const last = Math.max(selected.anchor, selected.caret);
+  const end_unit = units.find((unit) => last >= unit.from && last < unit.to)!;
+  const before = units[units.findIndex((unit) => first >= unit.from && first < unit.to) - 1];
+  if (end_unit.blank || !before?.blank || before.from <= line_start) return selected;
+  return { anchor: before.from, caret: last };
+}
+
 // Undefined when the caret has no text object to take: an empty line, or a selection that already reaches the line's end.
 // A count takes one object and grows by count - 1 more, as vim's does, so a one-character object grows too. Pressing the keys again picks again from a one-character selection, as in vim. A count past the line's end keeps what it took.
 export function select_object(text: string, cursor: Cursor, { object, scope }: TextObject, count = 1): Cursor | undefined {
@@ -74,11 +80,12 @@ export function select_object(text: string, cursor: Cursor, { object, scope }: T
   const newline = text.indexOf("\n", cursor.caret);
   const line = text.slice(start, newline < 0 ? text.length : newline);
   const units = (object === "word" ? word_units : sentence_units)(line, start);
-  let selected = cursor.anchor === cursor.caret ? pick(units, cursor.caret, scope) : grow(units, cursor, scope);
+  const fresh = cursor.anchor === cursor.caret;
+  let selected = fresh ? pick(units, cursor.caret, scope) : grow(units, cursor, scope);
   for (let step = 1; step < count && selected; step++) {
     const grown = grow(units, selected, scope);
     if (!grown) break;
     selected = grown;
   }
-  return selected;
+  return selected && fresh && scope === "around" ? with_leading_blank(units, selected, start) : selected;
 }
