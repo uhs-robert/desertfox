@@ -74,7 +74,8 @@ export function create_session(deps: SessionDeps) {
       leave("insert");
       return { ok: false, message: "The field has no cursor to place" };
     }
-    if (result.insert) deps.set_mode("insert");
+    // The page can blur the box while the edit runs, and insert mode with no field would end only on Escape.
+    if (result.insert && deps.focused() === target) deps.set_mode("insert");
     return DONE;
   }
 
