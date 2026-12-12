@@ -2,71 +2,71 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { field, press, run } from "./support/vim_edit_run.ts";
 
-// "😀" takes two UTF-16 units. No command may leave half of it.
+// An emoji takes two UTF-16 units. No command may leave half of it.
 const lone_surrogate = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 
 test("x takes a whole emoji and the register holds it whole", () => {
-  assert.equal(run("|😀a", "x"), "|a");
-  assert.equal(run("a|😀b", "x"), "a|b");
+  assert.equal(run("|\u{1F600}a", "x"), "|a");
+  assert.equal(run("a|\u{1F600}b", "x"), "a|b");
   assert.equal(run("|ab", "x").includes("\ud83d"), false);
-  const f = press(field("|😀a"), "x");
-  assert.equal(f.state.registers['"']!.text, "😀");
+  const f = press(field("|\u{1F600}a"), "x");
+  assert.equal(f.state.registers['"']!.text, "\u{1F600}");
 });
 
 test("h and l step over an emoji, also under an operator", () => {
-  assert.equal(run("|a😀b", "ll"), "a😀|b");
-  assert.equal(run("a😀|b", "hh"), "|a😀b");
-  assert.equal(run("a|😀b", "lx"), "a|😀");
-  assert.equal(run("a|😀b", "dl"), "a|b");
-  assert.equal(run("a😀|b", "dh"), "a|b");
-  assert.equal(run("|a😀b", "d2l"), "|b");
+  assert.equal(run("|a\u{1F600}b", "ll"), "a\u{1F600}|b");
+  assert.equal(run("a\u{1F600}|b", "hh"), "|a\u{1F600}b");
+  assert.equal(run("a|\u{1F600}b", "lx"), "a|\u{1F600}");
+  assert.equal(run("a|\u{1F600}b", "dl"), "a|b");
+  assert.equal(run("a\u{1F600}|b", "dh"), "a|b");
+  assert.equal(run("|a\u{1F600}b", "d2l"), "|b");
 });
 
 test("$ rests on a whole emoji and x takes it", () => {
-  assert.equal(run("|a😀", "$"), "a|😀");
-  assert.equal(run("|a😀", "$x"), "|a");
+  assert.equal(run("|a\u{1F600}", "$"), "a|\u{1F600}");
+  assert.equal(run("|a\u{1F600}", "$x"), "|a");
 });
 
 test("~ r and a handle an emoji whole", () => {
-  assert.equal(run("|😀a", "~"), "😀|a");
-  assert.equal(run("a|😀", "2~"), "a|😀");
-  assert.equal(run("|😀", "rx"), "|x");
-  assert.equal(run("|😀a", "2rx"), "x|x");
-  assert.equal(run("|😀a", "3rx"), "|😀a");
-  assert.equal(run("|😀b", "aX<Escape>"), "😀|Xb");
+  assert.equal(run("|\u{1F600}a", "~"), "\u{1F600}|a");
+  assert.equal(run("a|\u{1F600}", "2~"), "a|\u{1F600}");
+  assert.equal(run("|\u{1F600}", "rx"), "|x");
+  assert.equal(run("|\u{1F600}a", "2rx"), "x|x");
+  assert.equal(run("|\u{1F600}a", "3rx"), "|\u{1F600}a");
+  assert.equal(run("|\u{1F600}b", "aX<Escape>"), "\u{1F600}|Xb");
 });
 
 test("f t p yank and visual keep an emoji whole", () => {
-  assert.equal(run("|a😀b", "f😀x"), "a|b");
-  assert.equal(run("|a😀b", "yl$p"), "a😀ba".replace("ba", "b|a"));
-  assert.equal(run("|😀a", "vd"), "|a");
-  assert.equal(run("a|😀", "vd"), "|a");
-  assert.equal(run("|😀a", "vly"), "|😀a");
+  assert.equal(run("|a\u{1F600}b", "f\u{1F600}x"), "a|b");
+  assert.equal(run("|a\u{1F600}b", "yl$p"), "a\u{1F600}ba".replace("ba", "b|a"));
+  assert.equal(run("|\u{1F600}a", "vd"), "|a");
+  assert.equal(run("a|\u{1F600}", "vd"), "|a");
+  assert.equal(run("|\u{1F600}a", "vly"), "|\u{1F600}a");
 });
 
 test("T and its repeats stop after a whole emoji", () => {
-  assert.equal(run("a😀b|c", "dT😀"), "a😀|c");
-  assert.equal(run("a😀b|c", "T😀x"), "a😀|c");
-  assert.equal(run("a😀b😀c|d", "T😀;"), "a😀|b😀cd");
+  assert.equal(run("a\u{1F600}b|c", "dT\u{1F600}"), "a\u{1F600}|c");
+  assert.equal(run("a\u{1F600}b|c", "T\u{1F600}x"), "a\u{1F600}|c");
+  assert.equal(run("a\u{1F600}b\u{1F600}c|d", "T\u{1F600};"), "a\u{1F600}|b\u{1F600}cd");
 });
 
 test("; after t over an emoji advances, and dge takes the emoji whole", () => {
-  assert.equal(run("|a😀x b x", "tx"), "a|😀x b x");
-  assert.equal(run("|a😀x b x", "tx;"), "a😀x b| x");
-  assert.equal(run("😀 |a", "dge"), "|");
+  assert.equal(run("|a\u{1F600}x b x", "tx"), "a|\u{1F600}x b x");
+  assert.equal(run("|a\u{1F600}x b x", "tx;"), "a\u{1F600}x b| x");
+  assert.equal(run("\u{1F600} |a", "dge"), "|");
 });
 
 test("a visual change repeats by characters, not by UTF-16 units", () => {
-  assert.equal(run("|ab\n😀z", "vldj."), "\n|");
+  assert.equal(run("|ab\n\u{1F600}z", "vldj."), "\n|");
 });
 
 test("Escape from insert steps back over a whole emoji", () => {
-  assert.equal(run("|", "i😀<Escape>"), "|😀");
+  assert.equal(run("|", "i\u{1F600}<Escape>"), "|\u{1F600}");
 });
 
 test("no lone surrogate survives a set of commands over emoji text", () => {
-  for (const keys of ["x", "$x", "lx", "Xp", "2x", "dw", "de", "db", "D", "d$", "~", "5~", "rx", "3rx", "dl", "dh", "vd", "v$d", "vlld", "yl$p", "yllP", "J", "cwZ<Escape>", "ciwZ<Escape>", "daw", "dT😀", "yT😀P", "$T😀x", "T😀;x", "t😀,x"]) {
-    for (const start of ["|😀a😀b", "😀|a😀b", "😀a|😀b", "😀a😀|b", "|😀😀😀", "a😀😀|"]) {
+  for (const keys of ["x", "$x", "lx", "Xp", "2x", "dw", "de", "db", "D", "d$", "~", "5~", "rx", "3rx", "dl", "dh", "vd", "v$d", "vlld", "yl$p", "yllP", "J", "cwZ<Escape>", "ciwZ<Escape>", "daw", "dT\u{1F600}", "yT\u{1F600}P", "$T\u{1F600}x", "T\u{1F600};x", "t\u{1F600},x"]) {
+    for (const start of ["|\u{1F600}a\u{1F600}b", "\u{1F600}|a\u{1F600}b", "\u{1F600}a|\u{1F600}b", "\u{1F600}a\u{1F600}|b", "|\u{1F600}\u{1F600}\u{1F600}", "a\u{1F600}\u{1F600}|"]) {
       const f = press(field(start), keys);
       assert.equal(lone_surrogate.test(f.text), false, `${keys} on ${start} gave ${JSON.stringify(f.text)}`);
       assert.equal(lone_surrogate.test(f.state.registers['"']?.text ?? ""), false, `${keys} on ${start} wrote half an emoji`);
