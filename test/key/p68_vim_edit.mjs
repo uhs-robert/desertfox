@@ -3,7 +3,7 @@ import { ALT, CTRL } from "./harness.mjs";
 
 export const areas = ["keys", "bundles"];
 
-export async function run_cases({ open_page, press_keys, in_active_tab, wait_event, wait_takes_keys, poll_until, events, expect, sleep, run_case }) {
+export async function run_cases({ open_page, press_keys, in_active_tab, wait_event, wait_takes_keys, poll_until, barrier, events, expect, sleep, run_case }) {
   const label_of = (page_id) => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
   const wait_label = (page_id, label) => poll_until(`${label} on ${page_id}`, async () => label_of(page_id) === label);
   const value_of = (id) => in_active_tab(`document.getElementById(${JSON.stringify(id)})?.value ?? null`);
@@ -11,6 +11,12 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
   const wait_value = (id, expected) => poll_until(`${id} to hold ${JSON.stringify(expected)}`, async () => (await value_of(id)) === expected);
   const add_fields = (html) => in_active_tab(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(html)}); 0`);
   const focus_on = (id) => in_active_tab(`document.getElementById(${JSON.stringify(id)}).focus(); 0`);
+  // A two-key command, one key at a time. The barrier proves the first key reached the page, so the second finds the half-typed command.
+  const press_in_turn = async (page_id, first, second) => {
+    await press_keys(first);
+    await barrier(page_id);
+    await press_keys(second);
+  };
   const escape = () => press_keys("-k", "Escape");
 
   // A page with a textarea that holds `text`, typed in insert mode so the page's undo stack has the typing. Ends in vim mode with the caret at the end.
@@ -116,7 +122,7 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
 
   await run_case("% and } move from the keymap, and d} after an operator takes whole rows", async () => {
     await vim_with("ve_pmove", "(a b) c\nd\n\ne");
-    await press_keys("g", "g");
+    await press_in_turn("ve_pmove", "g", "g");
     await poll_until("the caret at the start", async () => (await caret_of("ta")) === 0);
     await press_keys("%");
     await poll_until("the caret on the closing bracket", async () => (await caret_of("ta")) === 4);
@@ -124,13 +130,13 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
     await poll_until("the caret on the empty row", async () => (await caret_of("ta")) === 10);
     await press_keys("{");
     await poll_until("the caret back at the start", async () => (await caret_of("ta")) === 0);
-    await press_keys("d", "}");
+    await press_in_turn("ve_pmove", "d", "}");
     await wait_value("ta", "\ne");
   });
 
   await run_case("* and n search for the word from the keymap, and d with N takes the text up to the match against the direction", async () => {
     await vim_with("ve_search", "foo bar foo baz foo");
-    await press_keys("g", "g");
+    await press_in_turn("ve_search", "g", "g");
     await poll_until("the caret at the start", async () => (await caret_of("ta")) === 0);
     await press_keys("*");
     await poll_until("the caret on the second foo", async () => (await caret_of("ta")) === 8);
@@ -140,7 +146,7 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
     await poll_until("the caret back on the second foo", async () => (await caret_of("ta")) === 8);
     await press_keys("n");
     await poll_until("the caret on the first foo", async () => (await caret_of("ta")) === 0);
-    await press_keys("d", "N");
+    await press_in_turn("ve_search", "d", "N");
     await wait_value("ta", "foo baz foo");
   });
 
