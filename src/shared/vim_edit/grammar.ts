@@ -10,6 +10,7 @@ import { MOTION_KEYS, reach } from "./motion.ts";
 import type { MotionSpec, Reach } from "./motion.ts";
 import { apply_operator, span_of_reach } from "./operator.ts";
 import type { OperatorContext, Span } from "./operator.ts";
+import { big_word_text, PAIR_OBJECTS, pair_pick } from "./pair_object.ts";
 import { put_register } from "./put.ts";
 import { is_register_name, read_register } from "./registers.ts";
 import { selection_through_break, shape_selection, visual_operate } from "./visual.ts";
@@ -76,16 +77,28 @@ function doubled_step(state: VimState, parse: Parse, where: Where): Step {
   return finish(parse, apply_operator(parse.operator!, span, where.caret, operator_context(state, parse, where)));
 }
 
+// A quote or bracket object. An operator takes the exclusive span, which stays empty for an empty pair, so `ci(` on `()` inserts between them.
+function pair_step(state: VimState, parse: Parse, key: string, scope: "inner" | "around", where: Where): Step {
+  const visual = state.mode !== "normal";
+  const picked = pair_pick(where.text, where.caret, visual ? where.anchor : undefined, PAIR_OBJECTS[key]!, scope === "around", total_count(parse) ?? 1);
+  if (!picked) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true });
+  if (picked.kind === "selection") return finish(parse, { mode: "visual", caret: picked.caret, anchor: picked.anchor, want: picked.through_break ? { col: Infinity, caret: picked.caret } : undefined });
+  const span = span_of_reach(where.text, picked.start, { target: picked.end, kind: "exclusive" });
+  return finish(parse, apply_operator(parse.operator!, span, span.start, operator_context(state, parse, where)));
+}
+
 function object_step(state: VimState, parse: Parse, key: string, scope: "inner" | "around", where: Where): Step {
-  if (key !== "w" && key !== "s") return cancel(parse, where);
+  if (key in PAIR_OBJECTS) return pair_step(state, parse, key, scope, where);
+  if (key !== "w" && key !== "W" && key !== "s") return cancel(parse, where);
   const visual = state.mode !== "normal";
   // An empty field or the empty last row has no character to build an object on.
   const no_character = where.caret >= where.text.length || where.text[where.caret] === "\n";
   // `ciw` on an empty row has nothing to change and still starts the insert, as in vim.
-  if (no_character && !visual && parse.operator === "c" && key === "w" && scope === "inner") return finish(parse, { caret: where.caret, insert: true, repeatable: true });
+  if (no_character && !visual && parse.operator === "c" && key !== "s" && scope === "inner") return finish(parse, { caret: where.caret, insert: true, repeatable: true });
   if (where.caret >= where.text.length) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true });
   const cursor = visual ? { anchor: where.anchor, caret: where.caret } : { anchor: where.caret, caret: where.caret };
-  const picked = select_object(where.text, cursor, { object: key === "w" ? "word" : "sentence", scope: scope === "inner" ? "inner" : "around" }, total_count(parse) ?? 1);
+  const text = key === "W" ? big_word_text(where.text) : where.text;
+  const picked = select_object(text, cursor, { object: key === "s" ? "sentence" : "word", scope: scope === "inner" ? "inner" : "around" }, total_count(parse) ?? 1);
   if (!picked) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true });
   if (visual) return finish(parse, { caret: picked.caret, anchor: picked.anchor });
   const span: Span = { start: Math.min(picked.anchor, picked.caret), end: Math.max(picked.anchor, picked.caret) + 1, linewise: false };

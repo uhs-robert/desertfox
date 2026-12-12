@@ -93,6 +93,17 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
     await wait_value("ta", "");
   });
 
+  await run_case("ci quote from a caret before the pair changes the text inside it as one native edit", async () => {
+    await vim_with("ve_pair", 'say "hi" now');
+    await press_keys("0", "c", "i", '"');
+    await wait_label("ve_pair", "VIM [I]");
+    await wait_value("ta", 'say "" now');
+    await press_keys("Z");
+    await wait_value("ta", 'say "Z" now');
+    await escape();
+    await wait_label("ve_pair", "VIM [N]");
+  });
+
   await run_case("u is one page undo, ctrl-r one page redo, each times its count", async () => {
     await vim_with("ve_undo", "alpha beta gamma");
     await press_keys("0", "d", "w");
