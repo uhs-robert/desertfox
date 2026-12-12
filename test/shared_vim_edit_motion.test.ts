@@ -155,3 +155,12 @@ test("% scans a long single row in one pass", () => {
   assert.equal(f.caret, text.length - 1);
   assert.ok(performance.now() - started < 300, `took ${performance.now() - started} ms`);
 });
+
+test("a word motion that runs off a text ending in a line break follows the exclusive rule for column 0, as vim does", () => {
+  assert.equal(run("aa\n\n|.\n\t\n()", "d2W"), "aa\n|");
+  assert.equal(run("aa\n\n.\n|\t\n()", "d2W"), "aa\n\n|.");
+  assert.equal(run("\n|a\n.((", "d3W"), "|");
+  assert.equal(run("b\t.\n \n.\n| b", "d3w"), "b\t.\n \n.\n|");
+  assert.equal(run("\n| \n", "d3W"), "\n|");
+  assert.equal(run("\n|\t\n", "d2w"), "\n|");
+});
