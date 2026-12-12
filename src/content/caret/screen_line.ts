@@ -1,7 +1,7 @@
 // Motions along the screen line, answered by Firefox's Selection.modify because only layout knows where text wraps.
 // The text model lets us ask from any character and read the answer back as a character.
 
-import type { Direction, ScreenMotion } from "../../shared/text_motion.ts";
+import { line_start_of, type Direction, type ScreenMotion } from "../../shared/text_motion.ts";
 import { scroll_delta } from "./scroll_delta.ts";
 import type { TextModel, TreeRun } from "./text_model.ts";
 
@@ -96,8 +96,8 @@ function adjacent_line_start(text: string, from: number, direction: Direction): 
     const line_end = text.indexOf("\n", from);
     return line_end >= 0 && line_end + 1 < text.length ? line_end + 1 : from;
   }
-  const line_start = text.lastIndexOf("\n", from - 1) + 1;
-  return line_start > 0 ? text.lastIndexOf("\n", line_start - 2) + 1 : from;
+  const line_start = line_start_of(text, from);
+  return line_start > 0 ? line_start_of(text, line_start - 1) : from;
 }
 
 // Selection.modify walks into a shadow root of its own document, so an inline host in a wrapped paragraph is on the screen line it shows. It stalls on a block host and stays inside one frame, so those two need the model's line.

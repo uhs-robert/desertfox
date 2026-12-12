@@ -96,3 +96,24 @@ test("no lone surrogate survives a set of commands over emoji text", () => {
     }
   }
 });
+
+// Cases below were compared with `vim -es` 9.2.
+test("e and 2e step over an emoji to the next word ends", () => {
+  assert.equal(run("|\u{1F600} a b", "e"), "\u{1F600} |a b");
+  assert.equal(run("|\u{1F600} a b", "2e"), "\u{1F600} a |b");
+  assert.equal(run("|a\u{1F600}\u{1F600}b", "e"), "a\u{1F600}|\u{1F600}b");
+});
+
+test("w, e, dw and cw treat an astral letter as a word character", () => {
+  assert.equal(run("|\u{10428}b c", "w"), "\u{10428}b |c");
+  assert.equal(run("|\u{10428}b c", "e"), "\u{10428}|b c");
+  assert.equal(run("|\u{10428}b c", "dw"), "|c");
+  assert.equal(run("|\u{10428}b c", "cwX<Escape>"), "|X c");
+});
+
+test("an emoji is a word of its own, apart from punctuation and letters", () => {
+  assert.equal(run("|\u{1F600}.", "dw"), "|.");
+  assert.equal(run("|.\u{1F600}", "w"), ".|\u{1F600}");
+  assert.equal(run("|a\u{1F600}", "cwX<Escape>"), "|X\u{1F600}");
+  assert.equal(run("|\u{1F600}\u{1F600} a", "cwX<Escape>"), "|X a");
+});
