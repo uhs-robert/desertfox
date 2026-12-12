@@ -158,12 +158,12 @@
     if (at < 0) return void 0;
     return { anchor: first, caret: scope === "inner" ? units[at].to - 1 : around_end(units, at) };
   }
-  function with_leading_blank(units, selected, line_start) {
+  function with_leading_blank(units, selected, indent_start) {
     const first = Math.min(selected.anchor, selected.caret);
     const last = Math.max(selected.anchor, selected.caret);
     const end_unit = units.find((unit) => last >= unit.from && last < unit.to);
     const before = units[units.findIndex((unit) => first >= unit.from && first < unit.to) - 1];
-    if (end_unit.blank || !before?.blank || before.from <= line_start) return selected;
+    if (end_unit.blank || !before?.blank || before.from <= indent_start) return selected;
     return { anchor: before.from, caret: last };
   }
   function select_object(text, cursor, { object, scope }, count = 1) {
@@ -180,7 +180,7 @@
       if (!grown) break;
       selected = grown;
     }
-    return selected && fresh && scope === "around" ? with_leading_blank(units, selected, start) : selected;
+    return selected && fresh && scope === "around" ? with_leading_blank(units, selected, object === "word" ? start : -1) : selected;
   }
 
   // browser_module/sources/visual_text.js

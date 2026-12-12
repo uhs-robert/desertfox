@@ -61,13 +61,13 @@ function grow(units: Unit[], cursor: Cursor, scope: TextObject["scope"]): Cursor
   return { anchor: first, caret: scope === "inner" ? units[at]!.to - 1 : around_end(units, at) };
 }
 
-// A fresh `around` object (not a growing selection, which vim leaves alone) that ends on text, with no blank after it, takes the blank before its start instead, as vim does at the end of a line. It is decided once, after the whole count, and never takes the indent.
-function with_leading_blank(units: Unit[], selected: Cursor, line_start: number): Cursor {
+// A fresh `around` object (not a growing selection, which vim leaves alone) that ends on text, with no blank after it, takes the blank before its start instead, as vim does at the end of a line. It is decided once, after the whole count, and never takes the indent of a word object. A sentence takes it, as vim's `das` on an indented line takes the whole line.
+function with_leading_blank(units: Unit[], selected: Cursor, indent_start: number): Cursor {
   const first = Math.min(selected.anchor, selected.caret);
   const last = Math.max(selected.anchor, selected.caret);
   const end_unit = units.find((unit) => last >= unit.from && last < unit.to)!;
   const before = units[units.findIndex((unit) => first >= unit.from && first < unit.to) - 1];
-  if (end_unit.blank || !before?.blank || before.from <= line_start) return selected;
+  if (end_unit.blank || !before?.blank || before.from <= indent_start) return selected;
   return { anchor: before.from, caret: last };
 }
 
@@ -87,5 +87,5 @@ export function select_object(text: string, cursor: Cursor, { object, scope }: T
     if (!grown) break;
     selected = grown;
   }
-  return selected && fresh && scope === "around" ? with_leading_blank(units, selected, start) : selected;
+  return selected && fresh && scope === "around" ? with_leading_blank(units, selected, object === "word" ? start : -1) : selected;
 }
