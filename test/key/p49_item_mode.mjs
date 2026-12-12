@@ -34,20 +34,23 @@ export async function run_cases({ events, wait_event, run_line, config_copy, loa
   });
 
   // The test build lets the test read the closed root of the box's host. It holds the structure sheet, the ui style of the stored record and the box.
-  const box_sheets = () => in_active_tab(`(() => { for (const child of document.documentElement.children) { const root = child.openOrClosedShadowRoot; if (root?.querySelector(".desertfox-item-box")) return { sheets: [...root.querySelectorAll("style")].map((sheet) => sheet.textContent), hidden: getComputedStyle(child).visibility === "hidden" }; } return null; })()`);
+  // A sheet of the shipped style is about 10 KB, as long as the debugger's reply limit, so the page returns a digest of each sheet and the test compares digests.
+  const digest_source = `(text) => { let hash = 0; for (const char of text ?? "") hash = (hash * 31 + char.charCodeAt(0)) | 0; return (text ?? "").length + ":" + hash; }`;
+  const box_sheets = () => in_active_tab(`(() => { const digest = ${digest_source}; for (const child of document.documentElement.children) { const root = child.openOrClosedShadowRoot; if (root?.querySelector(".desertfox-item-box")) { const sheets = [...root.querySelectorAll("style")].map((sheet) => sheet.textContent); return { is_structure: sheets[0].includes("position: fixed") && !/border:|box-shadow/.test(sheets[0]), has_ui_style: sheets[1]?.includes(":where(.desertfox-item-box") === true, style_digest: digest(sheets[1]), hidden: getComputedStyle(child).visibility === "hidden" }; } } return null; })()`);
 
   await run_case("the item box draws the stored ui style after its structure sheet, and a changed style restyles it with no reload", async () => {
     await open_list("im_style");
     await press_keys("I");
     await expect_badge("ITEM");
-    await poll_until("the box to carry the ui style", async () => (await box_sheets())?.sheets[1]?.includes(":where(.desertfox-item-box") === true);
+    await poll_until("the box to carry the ui style", async () => (await box_sheets())?.has_ui_style === true);
     const drawn = await box_sheets();
-    expect(drawn.sheets[0].includes("position: fixed") && !/border:|box-shadow/.test(drawn.sheets[0]), `the first sheet is not the structure sheet: ${drawn.sheets[0].slice(0, 80)}`);
+    expect(drawn.is_structure, "the first sheet is not the structure sheet");
     expect(!drawn.hidden, "the box is hidden after its first read");
-    const stored = await in_background(`browser.storage.local.get("desertfox_theme").then((got) => got.desertfox_theme.ui_style)`);
-    expect(stored?.panels === drawn.sheets[1], "the box sheet is not the text of the stored record");
+    const stored_digest = await in_background(`browser.storage.local.get("desertfox_theme").then((got) => (${digest_source})(got.desertfox_theme.ui_style?.panels))`);
+    expect(stored_digest === drawn.style_digest, "the box sheet is not the text of the stored record");
+    const probe_digest = await in_background(`(${digest_source})(":where(.desertfox-item-box) { --probe: 1; }")`);
     await in_background(`browser.storage.local.get("desertfox_theme").then((got) => browser.storage.local.set({ desertfox_theme: { ...got.desertfox_theme, ui_style: { name: "probe", panels: ":where(.desertfox-item-box) { --probe: 1; }" } } }))`);
-    await poll_until("the open box to take the new style", async () => (await box_sheets())?.sheets[1] === ":where(.desertfox-item-box) { --probe: 1; }");
+    await poll_until("the open box to take the new style", async () => (await box_sheets())?.style_digest === probe_digest);
     await press_keys("-k", "Escape");
     await expect_badge("NORMAL");
     await run_line(":set ui_style reticle");
