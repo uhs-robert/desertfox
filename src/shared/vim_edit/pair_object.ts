@@ -75,7 +75,7 @@ function quote_pick(text: string, caret: number, anchor: number | undefined, quo
   if (visual && !empty) {
     const low = Math.min(anchor_col, cursor);
     const high = Math.max(anchor_col, cursor);
-    inside = low > 0 && line[low - 1] === quote && line[high + 1] === quote;
+    inside = low > 0 && line[low - 1] === quote && line[after_char(line, high)] === quote;
     selected = line.slice(low, high + 1).includes(quote);
   }
   let start = cursor;
@@ -122,15 +122,13 @@ function quote_pick(text: string, caret: number, anchor: number | undefined, quo
   const from = !include && count < 2 && (empty || !inside) ? start + 1 : start;
   const stop = include || count > 1 || (!empty && inside) ? end + 1 : end;
   if (!visual) return { kind: "span", start: base + from, end: base + stop };
-  const last_col = Math.max(line.length - 1, 0);
   let new_anchor: number;
   let new_caret: number;
   if (empty || before) {
-    new_anchor = empty || inside || (line[anchor_col] !== quote && (anchor_col === 0 || line[anchor_col - 1] !== quote)) ? from : anchor_col;
+    new_anchor = empty || (!selected && (inside || (line[anchor_col] !== quote && (anchor_col === 0 || line[anchor_col - 1] !== quote)))) ? from : anchor_col;
     new_caret = char_start(text, base + stop - 1) - base;
-    if (new_caret < new_anchor) return undefined;
   } else {
-    new_anchor = inside || (!selected && line[anchor_col] !== quote && line[anchor_col + 1] !== quote) ? Math.min(stop, last_col) : anchor_col;
+    new_anchor = inside || (!selected && line[anchor_col] !== quote && line[after_char(line, anchor_col)] !== quote) ? char_start(text, base + stop - 1) - base : anchor_col;
     new_caret = from;
   }
   return { kind: "selection", anchor: base + new_anchor, caret: base + new_caret, through_break: false };
@@ -209,9 +207,11 @@ function block_pick(text: string, caret: number, anchor: number | undefined, ope
     old_start = anchor;
     cursor = anchor;
   } else old_end = anchor;
+  // Outside any pair the search goes forward to the next opening bracket, as vim does.
+  const forward = find_unmatched(text, cursor, open, close, false) < 0;
   let start_pos = -1;
   for (let level = 0; level < count; level++) {
-    start_pos = find_unmatched(text, cursor, open, close, false);
+    start_pos = find_unmatched(text, cursor, open, close, forward);
     if (start_pos < 0) return undefined;
     cursor = start_pos;
   }
