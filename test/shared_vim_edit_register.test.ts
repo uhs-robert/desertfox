@@ -99,3 +99,7 @@ test("a put with an empty register is refused", () => {
   assert.equal(f.results[0]!.refused, true);
   assert.equal(shown(f), "|abc");
 });
+
+test("a numbered shift empties register 9 when register 8 holds nothing", () => {
+  assert.equal(run("|a\nb\nc", '"9dd' + "dd" + '"9p'), "|c");
+});

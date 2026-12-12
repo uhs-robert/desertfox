@@ -48,11 +48,12 @@ function walk(text: string, from: number, motion: TextMotion, count: number): nu
   return at;
 }
 
-// `w` found no further word: the text ends first. `text_motion` then stops on the last character, which an operator must also take.
+// `w` found no further word: the text ends first. `text_motion` then stops on the last character, which an operator must also take. Blanks alone on a later row are not part of the word, so the row limit decides there.
 function ran_off_the_end(text: string, from: number, next: number, big: boolean): boolean {
   if (next === from) return true;
   if (next !== text.length - 1) return false;
   const own = char_class(text, next, big);
+  if (own === 0 && row_of(text, next) > row_of(text, from)) return false;
   return own === 0 || (own > 0 && char_class(text, next - 1, big) === own);
 }
 

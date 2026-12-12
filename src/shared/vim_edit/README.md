@@ -1,13 +1,13 @@
 # shared/vim_edit
 
-The editing engine of Vim keys in a text field, over a string. Text, caret and key state go in. One net edit and the new caret come out.
+The editing engine of Vim keys in a text field, over a string.
 It reads no DOM and calls no browser API. A field adapter reads the field, feeds each key to `vim_key` and lands the edit.
 The contract of an adapter is in `docs/design/keys.md`, "Vim mode" (the engine contract).
 
 DesertBird copies this folder with its vendor script, so keep the imports few and inside `src/shared`.
 The motions and text objects come from `text_motion.ts` and `text_object.ts`. Never rewrite them here.
 
-Start in `index.ts`: `initial_state`, `vim_key(state, key, view)` and `repeat_last(state, view, count)`. Each call returns a new state and never changes the one it got.
+Start in `index.ts`: `initial_state`, `vim_key(state, key, view)` and `repeat_last(state, view, count)`.
 
 - `types.ts`: the state, the view the adapter reads, the result, the register and the edit.
 - `grammar.ts`: the key parser. Counts, registers, `g` and find keys, operators, text objects, the single-key commands and `.`.

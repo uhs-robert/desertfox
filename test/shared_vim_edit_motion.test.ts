@@ -72,3 +72,8 @@ test("the caret stays on a character in normal mode", () => {
   assert.equal(run("ab|c\n", "j"), "abc\n|");
   assert.equal(run("|", "w"), "|");
 });
+
+test("dw on the last word stops at its line when only blanks follow on a later row", () => {
+  assert.equal(run("|ab\n ", "dw"), "|\n ");
+  assert.equal(run("|ab cd\n ", "d2w"), "|\n ");
+});
