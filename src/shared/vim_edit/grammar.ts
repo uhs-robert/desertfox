@@ -122,7 +122,7 @@ function object_step(state: VimState, parse: Parse, key: string, scope: "inner" 
   // `ciw` on an empty row has nothing to change and still starts the insert, as in vim.
   if (no_character && !visual && parse.operator === "c" && key !== "s" && scope === "inner") return finish(parse, { caret: where.caret, insert: true, repeatable: true });
   // `yiw` on an empty row yanks nothing and still sets the register to an empty text, so `p` puts nothing.
-  if (no_character && !visual && parse.operator === "y" && key !== "s" && scope === "inner") return finish(parse, apply_operator("y", { start: where.caret, end: where.caret, linewise: false }, where.caret, operator_context(state, parse, where)));
+  if (no_character && !visual && parse.operator === "y" && key !== "s" && scope === "inner" && (total_count(parse) ?? 1) === 1) return finish(parse, apply_operator("y", { start: where.caret, end: where.caret, linewise: false }, where.caret, operator_context(state, parse, where)));
   if (where.caret >= where.text.length) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true, want: state.want });
   // The object code goes by UTF-16 units, so an emoji is named by its last unit going in and by its first coming out.
   const last_unit = (index: number) => after_char(where.text, index) - 1;
