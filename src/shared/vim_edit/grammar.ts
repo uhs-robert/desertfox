@@ -61,12 +61,14 @@ function move_caret(state: VimState, found: Reach, where: Where, remembered?: Ch
 }
 
 function motion_step(state: VimState, parse: Parse, spec: MotionSpec, where: Where, remembered?: CharFind): Step {
-  const found = reach(spec, { text: where.text, caret: where.caret, count: total_count(parse), operator: parse.operator, want: state.want });
+  const found = reach(spec, { text: where.text, caret: where.caret, count: total_count(parse), operator: parse.operator, want: state.want, last_search: state.last_search });
   if (!found) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true, want: state.want });
-  if (!parse.operator) return finish(parse, move_caret(state, found, where, remembered));
+  // A password box keeps no search, as it keeps no register.
+  const searched = where.secret ? undefined : found.search;
+  if (!parse.operator) return finish(parse, { ...move_caret(state, found, where, remembered), last_search: searched });
   const reached = span_of_reach(where.text, where.caret, found);
   const span = parse.operator === "d" ? whole_rows_for_delete(where.text, reached) : reached;
-  return finish(parse, { ...apply_operator(parse.operator, span, Math.min(where.caret, found.target), operator_context(state, parse, where)), last_find: remembered });
+  return finish(parse, { ...apply_operator(parse.operator, span, Math.min(where.caret, found.target), operator_context(state, parse, where)), last_find: remembered, last_search: searched, counts_without_edit: found.search !== undefined && parse.operator === "d" });
 }
 
 // `dd`, `cc`, `yy` and the aliases `S` and `Y`: the caret's row and the rows below it.
@@ -260,6 +262,7 @@ export function vim_key(state: VimState, key: string, view: VimView): VimResult 
     registers: done.registers ?? state.registers,
     parse: EMPTY_PARSE,
     last_find: done.last_find ?? state.last_find,
+    last_search: done.last_search ?? state.last_search,
     last_change: change ?? state.last_change,
     want: done.want,
   };

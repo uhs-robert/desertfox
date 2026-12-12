@@ -128,6 +128,22 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
     await wait_value("ta", "\ne");
   });
 
+  await run_case("* and n search for the word from the keymap, and d with N takes the text up to the match against the direction", async () => {
+    await vim_with("ve_search", "foo bar foo baz foo");
+    await press_keys("g", "g");
+    await poll_until("the caret at the start", async () => (await caret_of("ta")) === 0);
+    await press_keys("*");
+    await poll_until("the caret on the second foo", async () => (await caret_of("ta")) === 8);
+    await press_keys("n");
+    await poll_until("the caret on the last foo", async () => (await caret_of("ta")) === 16);
+    await press_keys("#");
+    await poll_until("the caret back on the second foo", async () => (await caret_of("ta")) === 8);
+    await press_keys("n");
+    await poll_until("the caret on the first foo", async () => (await caret_of("ta")) === 0);
+    await press_keys("d", "N");
+    await wait_value("ta", "foo baz foo");
+  });
+
   await run_case("u is one page undo, ctrl-r one page redo, each times its count", async () => {
     await vim_with("ve_undo", "alpha beta gamma");
     await press_keys("0", "d", "w");

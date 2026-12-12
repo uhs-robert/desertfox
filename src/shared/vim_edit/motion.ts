@@ -5,15 +5,15 @@ import { char_class, find_char_hit, move_once } from "../text_motion.ts";
 import type { CharFind, TextMotion } from "../text_motion.ts";
 import { advance_in_row, after_char, char_start, first_non_blank_in_row, row_count, row_end, row_last, row_of, row_start, start_of_row } from "./lines.ts";
 import { slashes_before, starts_paragraph } from "./pair_object.ts";
-import type { VimState, Operator } from "./types.ts";
+import type { LastSearch, VimState, Operator } from "./types.ts";
 
 export type MotionKind = "exclusive" | "inclusive" | "linewise";
 export type MotionSpec = { key: string } | { find: CharFind; again: boolean };
-export type MotionContext = { text: string; caret: number; count: number | undefined; operator: Operator | undefined; want: VimState["want"] };
-// `whole` marks a range that already follows an operator's special case, so the exclusive-to-linewise rule skips it.
-export type Reach = { target: number; kind: MotionKind; want_col?: number; whole?: boolean };
+export type MotionContext = { text: string; caret: number; count: number | undefined; operator: Operator | undefined; want: VimState["want"]; last_search?: LastSearch | undefined };
+// `whole` marks a range that already follows an operator's special case, so the exclusive-to-linewise rule skips it. `search` is the search that the motion set.
+export type Reach = { target: number; kind: MotionKind; want_col?: number; whole?: boolean; search?: LastSearch };
 
-export const MOTION_KEYS: ReadonlySet<string> = new Set(["h", "l", "j", "k", "w", "b", "e", "W", "B", "E", "0", "^", "$", "G", "ge", "gE", "gg", "%", "{", "}"]);
+export const MOTION_KEYS: ReadonlySet<string> = new Set(["h", "l", "j", "k", "w", "b", "e", "W", "B", "E", "0", "^", "$", "G", "ge", "gE", "gg", "%", "{", "}", "*", "#", "n", "N"]);
 
 const WORDS: Record<string, { motion: TextMotion; kind: MotionKind }> = {
   w: { motion: { unit: "word", direction: "forward", big: false }, kind: "exclusive" },
@@ -205,6 +205,55 @@ function paragraph_edge(c: MotionContext, forward: boolean): Reach | undefined {
   return { target: start, kind: "exclusive" };
 }
 
+// Vim's class of a character for `*` and `\<` `\>`: 0 blank, 1 punctuation, 2 word, 3 emoji. Other scripts share the word class, as `w` does in this engine.
+function search_class(text: string, at: number): number {
+  const char = at < 0 || at >= text.length ? " " : String.fromCodePoint(text.codePointAt(at)!);
+  if (" \t\n\u00a0".includes(char)) return 0;
+  if (char.length > 1 && /\p{Extended_Pictographic}/u.test(char)) return 3;
+  return /[\p{L}\p{N}_]/u.test(char) ? 2 : 1;
+}
+
+// What `*` searches for, as vim's find_ident_under_cursor: the run of one class at or after the caret on its row that is a word, else the run of punctuation under or after it. Only a word is searched whole.
+function word_under(text: string, caret: number): (LastSearch & { start: number }) | undefined {
+  const first = row_start(text, caret);
+  const end = row_end(text, caret);
+  for (const whole of [true, false]) {
+    let at = caret;
+    while (at < end && (whole ? search_class(text, at) < 2 : search_class(text, at) === 0)) at = after_char(text, at);
+    if (at >= end) continue;
+    const own = search_class(text, at);
+    let start = at;
+    while (start > first && search_class(text, char_start(text, start - 1)) === own) start = char_start(text, start - 1);
+    let stop = at;
+    while (stop < end && (whole ? search_class(text, stop) === own : search_class(text, stop) !== 0)) stop = after_char(text, stop);
+    return { start, needle: text.slice(start, stop), whole, forward: true };
+  }
+  return undefined;
+}
+
+// The starts of the matches in text order. A match never overlaps the one before it, as in vim with its default `cpo`.
+function search_starts(text: string, { needle, whole }: LastSearch): number[] {
+  const own = search_class(needle, 0);
+  const starts: number[] = [];
+  for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
+    if (whole && (search_class(text, at > 0 ? char_start(text, at - 1) : -1) === own || search_class(text, at + needle.length) === own)) continue;
+    starts.push(at);
+    at += needle.length - 1;
+  }
+  return starts;
+}
+
+// The `count`th match from `from` in the direction, around the end of the text as vim does with `wrapscan`. A match at `from` counts only after a full lap.
+function search_reach(c: MotionContext, search: LastSearch, from: number, forward: boolean): Reach | undefined {
+  const starts = search_starts(c.text, search);
+  if (!starts.length) return undefined;
+  const total = starts.length;
+  // The index of the first match that satisfies `past`, or `total` when none does.
+  const first_at = (past: (start: number) => boolean) => (starts.findIndex(past) + total + 1) % (total + 1);
+  const index = forward ? first_at((start) => start > from) + (c.count ?? 1) - 1 : first_at((start) => start >= from) - (c.count ?? 1);
+  return { target: starts[((index % total) + total) % total]!, kind: "exclusive", search };
+}
+
 // Undefined when the motion has nowhere to go.
 export function reach(spec: MotionSpec, c: MotionContext): Reach | undefined {
   if ("find" in spec) return find_on_row(c, spec.find, spec.again);
@@ -238,6 +287,16 @@ export function reach(spec: MotionSpec, c: MotionContext): Reach | undefined {
     case "{":
     case "}":
       return paragraph_edge(c, spec.key === "}");
+    case "*":
+    case "#": {
+      const word = word_under(text, caret);
+      if (!word) return undefined;
+      const search = { needle: word.needle, whole: word.whole, forward: spec.key === "*" };
+      return search_reach(c, search, word.start, search.forward);
+    }
+    case "n":
+    case "N":
+      return c.last_search && search_reach(c, c.last_search, caret, (spec.key === "n") === c.last_search.forward);
     case "gg":
     case "G": {
       const rows = row_count(text);

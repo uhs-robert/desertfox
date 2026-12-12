@@ -40,6 +40,9 @@ export function move_keys(args: Args): string[] {
   return [...(args.big === true && /^word/.test(args.unit as string) ? key.replace(/.$/, (last) => last.toUpperCase()) : key)];
 }
 
+// `*` and `#` search for the word under the caret, `n` and `N` repeat the search. Backward turns `*` into `#` and `n` into `N`.
+export const search_keys = (args: Args): string[] => [(args.last === true ? "nN" : "*#")[args.direction === "back" ? 1 : 0]!];
+
 const find_keys = (args: Args): string[] => [(args.direction === "back" ? "FT" : "ft")[args.till === true ? 1 : 0]!, args.char as string];
 
 // A handler for one command: the keys the args stand for go to the session with the register and count the key layer filled in.
@@ -59,6 +62,7 @@ function commands(host: PageHostApi): void {
   const run = (keys: (args: Args) => string[]) => (args: Args) => session.run(keys(args), (args.register as string | undefined) || undefined, args.count as number | undefined);
   host.register_handler_("vim.move", run(move_keys));
   host.register_handler_("vim.find", run(find_keys));
+  host.register_handler_("vim.search", run(search_keys));
   host.register_handler_("vim.enter_insert", run((args) => [INSERT_KEYS[args.where as string]!]));
   host.register_handler_("vim.operator", run((args) => [OPERATOR_KEYS[args.operator as string]!]));
   host.register_handler_("vim.edit", run((args) => [EDIT_KEYS[args.edit as string]!]));

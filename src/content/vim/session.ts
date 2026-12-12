@@ -55,8 +55,8 @@ export function create_session(deps: SessionDeps) {
   // Counts every start and exit, so an answer from the store that comes late finds the session it was asked for gone.
   let epoch = 0;
 
-  // A new command starts clean. The registers, the last find and the last change stay for the next one.
-  const fresh = (): VimState => ({ ...initial_state(), registers: state.registers, last_find: state.last_find, last_change: state.last_change });
+  // A new command starts clean. The registers, the last find, the last search and the last change stay for the next one.
+  const fresh = (): VimState => ({ ...initial_state(), registers: state.registers, last_find: state.last_find, last_search: state.last_search, last_change: state.last_change });
 
   const put = (next: VimState): void => {
     state = next;

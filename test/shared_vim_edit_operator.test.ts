@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { field, press, run } from "./support/vim_edit_run.ts";
+import { field, press, run, shown } from "./support/vim_edit_run.ts";
 
 const last_result = (start: string, keys: string) => {
   const f = press(field(start), keys);
@@ -208,4 +208,39 @@ test("an unknown key cancels the pending operator", () => {
   assert.equal(run("|one two", "dQ"), "|one two");
   assert.equal(run("|one two", "dcw"), "one |two");
   assert.equal(run("|one two", "d<Escape>x"), "|ne two");
+});
+
+test("d* and dn take the text up to the match, exclusive", () => {
+  assert.equal(run("|abc def abc", "d*"), "|abc");
+  assert.equal(run("a|bc def abc", "d*"), "a|abc");
+  assert.equal(run("|abc abc abc", "*dn"), "abc |abc");
+  assert.equal(run("a|bc def abc abc", "*dn"), "abc def |abc");
+  assert.equal(run("|abc abc abc", "d2*"), "|abc");
+  assert.equal(run("|abc abc abc", "*dN"), "|abc abc");
+  assert.equal(run("|abc abc abc", "2d2*"), "|abc abc");
+  assert.equal(last_result("|abc def", "dn").result.refused, true);
+});
+
+test("d* that wraps takes the text back to the match, as in vim", () => {
+  const f = press(field("foo bar foo baz |foo"), "d*");
+  assert.equal(shown(f), "|foo");
+  assert.deepEqual(f.state.registers['"'], { text: "foo bar foo baz ", linewise: false });
+  assert.equal(run("f|oo bar foo", "d#"), "f|foo");
+  assert.equal(run("foo bar fo|o", "d*"), "|o");
+});
+
+test("d* to the start of a later row follows the exclusive rule of vim", () => {
+  assert.equal(run("|abc\nabc", "d*"), "|abc");
+  assert.equal(run("a|bc\nabc", "d*"), "|a\nabc");
+  assert.equal(run("x a|bc\nabc", "d*"), "x |a\nabc");
+});
+
+test("a search that lands on the caret takes nothing, still empties a yank and still repeats", () => {
+  assert.equal(run("|abc def", "d*"), "|abc def");
+  assert.equal(run("|abc def", "c*Z<Escape>"), "|Zabc def");
+  const f = press(field("|abc def"), "yw");
+  assert.equal(f.state.registers['"']!.text, "abc ");
+  assert.deepEqual(press(f, "y*").state.registers['"'], { text: "", linewise: false });
+  assert.equal(run("|abc def", "d*w."), "abc |def");
+  assert.equal(press(field("|abc def"), "d*w.").results.at(-1)!.refused, undefined);
 });

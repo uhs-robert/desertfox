@@ -64,3 +64,14 @@ test("a repeat leaves the state ready for the next key", () => {
   assert.equal(repeated.edit?.start, 0);
   assert.equal(repeated.state.parse.typed.length, 0);
 });
+
+test(". after d* searches again from the caret, and . after dn uses the current search", () => {
+  assert.equal(run("f|oo bar foo baz foo", "d*."), "|foo baz foo");
+  assert.equal(run("|foo bar foo bar foo bar", "*dn."), "|foo bar");
+  assert.equal(run("|foo bar foo baz foo", "*dn."), "|foo");
+});
+
+test("n after a repeat uses the search of the last * or #", () => {
+  assert.equal(run("|ab cd ab cd", "*x.n"), "|ab cd  cd");
+  assert.equal(run("|ab cd ab cd", "*xn"), "|ab cd b cd");
+});
