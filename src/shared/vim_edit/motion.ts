@@ -64,7 +64,7 @@ function word_under_operator(c: MotionContext, motion: TextMotion): Reach {
   let at = c.caret;
   for (let step = 0; step < (c.count ?? 1); step++) {
     const next = move_once(c.text, at, motion);
-    if (ran_off_the_end(c.text, at, next, motion.big)) return { target: c.text.length, kind: "exclusive", whole: true };
+    if (ran_off_the_end(c.text, at, next, motion.big)) return { target: c.text.length, kind: "exclusive", whole: !c.text.endsWith("\n") };
     from = at;
     at = next;
   }

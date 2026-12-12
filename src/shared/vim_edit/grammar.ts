@@ -65,7 +65,7 @@ function motion_step(state: VimState, parse: Parse, spec: MotionSpec, where: Whe
   if (!found) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true, want: state.want });
   if (!parse.operator) return finish(parse, move_caret(state, found, where, remembered));
   const reached = span_of_reach(where.text, where.caret, found);
-  const span = parse.operator === "d" && !found.whole ? whole_rows_for_delete(where.text, reached) : reached;
+  const span = parse.operator === "d" ? whole_rows_for_delete(where.text, reached) : reached;
   return finish(parse, { ...apply_operator(parse.operator, span, Math.min(where.caret, found.target), operator_context(state, parse, where)), last_find: remembered });
 }
 
