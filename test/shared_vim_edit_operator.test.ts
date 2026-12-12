@@ -178,6 +178,20 @@ test("text objects after an operator", () => {
   assert.equal(run("|a b c d", "d2aw"), "|c d");
   assert.equal(run("One. T|wo. Three.", "dis"), "One. | Three.");
   assert.equal(run("one t|wo", "dix"), "one t|wo");
+  assert.equal(run("one t|wo three", "diW"), "one | three");
+  assert.equal(run("a(b, c|)", "ci(X<Escape>"), "a(|X)");
+  assert.equal(run('say "h|i"', 'ci"X<Escape>'), 'say "|X"');
+});
+
+test("a pair object that finds nothing is refused and changes nothing", () => {
+  assert.equal(last_result("a|b", "di(").result.refused, true);
+  assert.equal(last_result("a|b", 'ci"').result.refused, true);
+});
+
+test("a pair object over several lines follows the exclusive span rule", () => {
+  assert.equal(run("f {\n  a\n  b|\n}", "di{"), "f {\n|}");
+  assert.equal(run("f {\n  a|\n  b\n}", "ci{X<Escape>"), "f {\n|X\n}");
+  assert.equal(run("f(\n  a|,\n  b)", "da("), "|f");
 });
 
 test("an unknown key cancels the pending operator", () => {

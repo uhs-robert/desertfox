@@ -29,6 +29,16 @@ test("text objects select in visual mode and grow", () => {
   assert.deepEqual(ends("o|ne two three", "vawaw"), { mode: "visual", anchor: 0, caret: 7, text: "one two three" });
 });
 
+test("pair objects and iW select in visual mode", () => {
+  assert.deepEqual(ends("a (b |c) d", "vi("), { mode: "visual", anchor: 3, caret: 5, text: "a (b c) d" });
+  assert.deepEqual(ends("a (b |c) d", "va("), { mode: "visual", anchor: 2, caret: 6, text: "a (b c) d" });
+  assert.deepEqual(ends("a o|ne.two c", "viW"), { mode: "visual", anchor: 2, caret: 8, text: "a one.two c" });
+  assert.deepEqual(ends("a o|ne.two c", "vaW"), { mode: "visual", anchor: 2, caret: 9, text: "a one.two c" });
+  assert.deepEqual(ends("a |one.two c.d", "vaWaW"), { mode: "visual", anchor: 2, caret: 12, text: "a one.two c.d" });
+  assert.equal(run('x "a|b" y', 'vi"c1<Escape>'), 'x "|1" y');
+  assert.equal(run("f(a, b|)", "vi(y$p"), "f(a, b)a, |b");
+});
+
 test("d x c s y act on the selection and return to normal mode", () => {
   assert.equal(run("|one two", "ved"), "| two");
   assert.equal(run("|one two", "vex"), "| two");

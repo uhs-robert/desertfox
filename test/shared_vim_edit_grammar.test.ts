@@ -93,3 +93,17 @@ test("every command is one edit", () => {
   const f = press(field("|one two three\nfour five\nsix"), "3dwddJp~ocwX<Escape>P");
   for (const result of f.results) assert.ok(result.edit === undefined || typeof result.edit.insert === "string");
 });
+
+test("a pair object key waits after i and a, and an unknown key cancels", () => {
+  assert.equal(last_result("(a|b)", "di").status, "di");
+  assert.equal(last_result("(a|b)", "d2i").status, "d2i");
+  assert.equal(run("(a|b)", "dix"), "(a|b)");
+  assert.equal(run('"a|b"', 'di"'), '"|"');
+  assert.equal(last_result("(a|b)", "di(").state.parse.operator, undefined);
+});
+
+test("a count before the operator and one after it multiply for a pair object", () => {
+  assert.equal(run("f(a(b|c)d)", "2di("), "f(|)");
+  assert.equal(run("f(a(b|c)d)", "d2i("), "f(|)");
+  assert.equal(run("f(a(b|c)d)", "2d1i("), "f(|)");
+});

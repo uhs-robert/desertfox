@@ -14,6 +14,7 @@ Start in `index.ts`: `initial_state`, `vim_key(state, key, view)` and `repeat_la
 - `motion.ts`: where each motion takes the caret over logical lines, and how `w` and `cw` differ under an operator.
 - `operator.ts`: `d`, `c` and `y` over a span, and the span a motion gives.
 - `edits.ts`: `r`, `~`, `J`, `o` and `O`.
+- `pair_object.ts`: the quote and bracket objects (`i"`, `a(`, `iB`) and the text that makes `iW` see a big word. Open it for an object that needs more than one unit of a line.
 - `put.ts`: `p` and `P`.
 - `visual.ts`: the visual selection span, the visual operators and the shape `.` replays.
 - `registers.ts`: the register file and its write rules.

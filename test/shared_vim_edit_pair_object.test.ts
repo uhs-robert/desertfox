@@ -1,0 +1,170 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { field, press, run } from "./support/vim_edit_run.ts";
+
+const ends = (start: string, keys: string) => {
+  const f = press(field(start), keys);
+  return { mode: f.state.mode, anchor: f.anchor, caret: f.caret, text: f.text };
+};
+
+test("a quote object takes the pair around the caret, or the first pair ahead on the line", () => {
+  assert.equal(run('say "h|i" now', 'di"'), 'say "|" now');
+  assert.equal(run('say |"hi" now', 'di"'), 'say "|" now');
+  assert.equal(run('say "hi|" now', 'di"'), 'say "|" now');
+  assert.equal(run('a|b "x" "y"', 'di"'), 'ab "|" "y"');
+  assert.equal(run('a|b "x', 'di"'), 'a|b "x');
+  assert.equal(run("it's |here", "di'"), "it's |here");
+  assert.equal(run("a `c|d` b", "da`"), "a |b");
+});
+
+test("a quote object works on the caret's line only", () => {
+  assert.equal(run('a|b\n"x"', 'di"'), 'a|b\n"x"');
+  assert.equal(run('"a\nb|" "c"', 'di"'), '"a\nb"|"c"');
+});
+
+test("a quote after the caret and before another pair pairs from the nearest quote behind, as vim does", () => {
+  assert.equal(run('"a" |b "c"', 'di"'), '"a"|"c"');
+});
+
+test("a backslash escapes a quote", () => {
+  assert.equal(run('"a\\"|b" c', 'di"'), '"|" c');
+  assert.equal(run('x |"a\\"b" c', 'di"'), 'x "|" c');
+  assert.equal(run('"a\\\\|" b', 'di"'), '"|" b');
+});
+
+test("a quote around takes the blanks after the pair, else the blanks before it", () => {
+  assert.equal(run('say "h|i"  now', 'da"'), "say |now");
+  assert.equal(run('say "h|i"', 'da"'), "sa|y");
+  assert.equal(run('"h|i" now', 'da"'), "|now");
+});
+
+test("a count of two on a quote object takes the quotes without the blanks", () => {
+  assert.equal(run('say "h|i" now', 'd2i"'), "say | now");
+});
+
+test("an empty quote pair changes between the quotes", () => {
+  assert.equal(run('x |"" y', 'ci"Z<Escape>'), 'x "|Z" y');
+  assert.equal(run('x "|" y', 'ci"Z<Escape>'), 'x "|Z" y');
+  assert.equal(run('x "|" y', 'di"'), 'x "|" y');
+});
+
+test("a bracket object takes the innermost pair around the caret, a count takes outer pairs", () => {
+  assert.equal(run("(a|b)", "di("), "(|)");
+  assert.equal(run("(a|b)", "da)"), "|");
+  assert.equal(run("f(a(b|c)d)", "dib"), "f(a(|)d)");
+  assert.equal(run("f(a(b|c)d)", "d2ib"), "f(|)");
+  assert.equal(run("f(a(b|c)d)", "d2ab"), "|f");
+  assert.equal(run("f(a(b|c)d)", "d3ib"), "f(a(b|c)d)");
+  assert.equal(run("x = [a, [b|, c], d]", "da["), "x = [a, |, d]");
+  assert.equal(run("x = [a, [b|, c], d]", "di]"), "x = [a, [|], d]");
+  assert.equal(run("a <b|> c", "di<"), "a <|> c");
+  assert.equal(run("a <b|> c", "da>"), "a | c");
+  assert.equal(run("{a|b}", "diB"), "{|}");
+  assert.equal(run("{a|b}", "daB"), "|");
+});
+
+test("the caret on a bracket counts as inside its pair", () => {
+  assert.equal(run("|(ab)", "di("), "(|)");
+  assert.equal(run("(ab|)", "di("), "(|)");
+  assert.equal(run("(a|b)c", "da("), "|c");
+});
+
+test("a bracket object outside any pair does nothing", () => {
+  assert.equal(run("a(b)|c", "di("), "a(b)|c");
+  assert.equal(run("|ab", "da]"), "|ab");
+});
+
+test("a bracket object ignores quotes and a bracket after a backslash", () => {
+  assert.equal(run('f("a|)b")', "di("), 'f(|)b")');
+  assert.equal(run("f(a \\) |b)", "di("), "f(|)");
+});
+
+test("an empty bracket pair changes between the brackets, and is not changed by d", () => {
+  assert.equal(run("f(|)", "ci(Z<Escape>"), "f(|Z)");
+  assert.equal(run("f(|)", "di("), "f(|)");
+});
+
+test("an inner brace object on its own lines takes the lines between, linewise", () => {
+  assert.equal(run("if (x) {\n    fo|o\n}", "di{"), "if (x) {\n|}");
+  assert.equal(run("if (x) {\n  foo\n  b|ar\n}", "di{"), "if (x) {\n|}");
+  assert.equal(run("if (x) {\n    fo|o\n  }", "di{"), "if (x) {\n  |}");
+  assert.equal(run("if (x) {\n    fo|o\n}", "ci{Z<Escape>"), "if (x) {\n|Z\n}");
+  const f = press(field("if (x) {\n    fo|o\n}"), "yi{");
+  assert.deepEqual(f.state.registers['"'], { text: "    foo", linewise: true });
+});
+
+test("an inner brace object not on its own lines is characterwise", () => {
+  assert.equal(run("if (x) { fo|o }", "di{"), "if (x) {|}");
+  assert.equal(run("f(\n  a,\n  b|)", "di("), "f(\n|)");
+  assert.equal(run("{\n|}", "di{"), "{\n|}");
+});
+
+test("the caret on the indent before a brace counts as on that brace", () => {
+  assert.equal(run("|  {\n  x\n  }", "di{"), "  {\n  |}");
+});
+
+test("an around brace object takes the braces and no more", () => {
+  assert.equal(run("if (x) {\n    fo|o\n}\nz", "da{"), "if (x)| \nz");
+});
+
+test("iW and aW take a run of non-blanks", () => {
+  assert.equal(run("a |one two  three", "diW"), "a | two  three");
+  assert.equal(run("a one.t|wo  three", "diW"), "a |  three");
+  assert.equal(run("a one.t|wo  three", "daW"), "a |three");
+  assert.equal(run("a o|ne two three", "d2aW"), "a |three");
+  assert.equal(run("a o|ne.two three", "ciWX<Escape>"), "a |X three");
+  assert.equal(run("one two|", "daW"), "on|e");
+});
+
+test("iW on an empty row starts an insert when changed", () => {
+  assert.equal(run("a\n|\nb", "ciWX<Escape>"), "a\n|X\nb");
+});
+
+test("an operator on a pair object repeats with a dot", () => {
+  assert.equal(run('"a|b" "cd"', 'ci"Z<Escape>fc.'), '"Z" "|"');
+  assert.equal(run("(a|b) (cd)", "di(f(."), "() (|)");
+});
+
+test("a pair object sets the register for a yank and the caret at its start", () => {
+  const f = press(field('x "h|ey" y'), 'yi"');
+  assert.equal(f.state.registers['"']!.text, "hey");
+  assert.equal(f.caret, 3);
+});
+
+test("visual mode selects the inside of a pair, and a second object takes the pair with its delimiters", () => {
+  assert.deepEqual(ends("(a|b c)", "vi("), { mode: "visual", anchor: 1, caret: 4, text: "(ab c)" });
+  assert.deepEqual(ends("(a|b c)", "va("), { mode: "visual", anchor: 0, caret: 5, text: "(ab c)" });
+  assert.deepEqual(ends("(a|b c)", "vi(i("), { mode: "visual", anchor: 1, caret: 4, text: "(ab c)" });
+  assert.deepEqual(ends("f(a(b|c)d)", "vi(i("), { mode: "visual", anchor: 2, caret: 7, text: "f(a(bc)d)" });
+  assert.deepEqual(ends("x \"h|i\" y", 'vi"'), { mode: "visual", anchor: 3, caret: 4, text: 'x "hi" y' });
+  assert.deepEqual(ends('x "h|i" y', 'va"'), { mode: "visual", anchor: 2, caret: 6, text: 'x "hi" y' });
+  assert.deepEqual(ends('x "h|i" y', 'vi"i"'), { mode: "visual", anchor: 2, caret: 5, text: 'x "hi" y' });
+});
+
+test("visual mode with a count takes outer pairs, and quotes with the quotes", () => {
+  assert.deepEqual(ends("f(a(b|c)d)", "v2i("), { mode: "visual", anchor: 2, caret: 7, text: "f(a(bc)d)" });
+  assert.deepEqual(ends('x "h|i" y', 'v2i"'), { mode: "visual", anchor: 2, caret: 5, text: 'x "hi" y' });
+});
+
+test("visual mode refuses an empty inner object and keeps the selection", () => {
+  assert.deepEqual(ends("f(|)", "vi("), { mode: "visual", anchor: 2, caret: 2, text: "f()" });
+  assert.deepEqual(ends('x "|" y', 'vi"'), { mode: "visual", anchor: 3, caret: 3, text: 'x "" y' });
+});
+
+test("visual line mode becomes characterwise on a pair object", () => {
+  assert.equal(ends("(a|b)", "Vi(").mode, "visual");
+  assert.equal(ends('"a|b"', 'Vi"').mode, "visual");
+});
+
+test("visual mode over an inner brace object on its own lines takes the line break after the last line", () => {
+  assert.equal(run("if (x) {\n    fo|o\n}\nz", "vi{d"), "if (x) {\n|}\nz");
+  assert.equal(run("if (x) {\n  a\n  b|\n}", "vi{y"), "if (x) {\n|  a\n  b\n}");
+});
+
+test("a visual change on a pair object repeats with a dot", () => {
+  assert.equal(run("(a|b) (cd)", "vi(df(l."), "() (|)");
+});
+
+test("a pair object in visual mode on another line than the anchor is refused for quotes", () => {
+  assert.deepEqual(ends('"a\nb|"', 'vki"'), { mode: "visual", anchor: 4, caret: 1, text: '"a\nb"' });
+});

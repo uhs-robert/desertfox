@@ -44,6 +44,16 @@ test("f t p yank and visual keep an emoji whole", () => {
   assert.equal(run("|\u{1F600}a", "vly"), "|\u{1F600}a");
 });
 
+test("pair objects take an emoji inside whole and an emoji beside the delimiters", () => {
+  assert.equal(run("(\u{1F600}|\u{1F600})", "di("), "(|)");
+  assert.equal(run("\u{1F600}(a|\u{1F600})\u{1F600}", "da("), "\u{1F600}|\u{1F600}");
+  assert.equal(run('\u{1F600} "\u{1F600}|a" \u{1F600}', 'di"'), '\u{1F600} "|" \u{1F600}');
+  assert.equal(run('\u{1F600} |"a\u{1F600}" b', 'da"'), "\u{1F600} |b");
+  assert.equal(run("\u{1F600}|\u{1F600}b \u{1F600}", "diW"), "| \u{1F600}");
+  const picked = press(field('x "\u{1F600}|\u{1F600}" y'), 'vi"');
+  assert.deepEqual([picked.anchor, picked.caret], [3, 5]);
+});
+
 test("T and its repeats stop after a whole emoji", () => {
   assert.equal(run("a\u{1F600}b|c", "dT\u{1F600}"), "a\u{1F600}|c");
   assert.equal(run("a\u{1F600}b|c", "T\u{1F600}x"), "a\u{1F600}|c");
@@ -65,7 +75,7 @@ test("Escape from insert steps back over a whole emoji", () => {
 });
 
 test("no lone surrogate survives a set of commands over emoji text", () => {
-  for (const keys of ["x", "$x", "lx", "Xp", "2x", "dw", "de", "db", "D", "d$", "~", "5~", "rx", "3rx", "dl", "dh", "vd", "v$d", "vlld", "yl$p", "yllP", "J", "cwZ<Escape>", "ciwZ<Escape>", "daw", "dT\u{1F600}", "yT\u{1F600}P", "$T\u{1F600}x", "T\u{1F600};x", "t\u{1F600},x"]) {
+  for (const keys of ["x", "$x", "lx", "Xp", "2x", "dw", "de", "db", "D", "d$", "~", "5~", "rx", "3rx", "dl", "dh", "vd", "v$d", "vlld", "yl$p", "yllP", "J", "cwZ<Escape>", "ciwZ<Escape>", "daw", "diW", "daW", "di(", "da(", "ci\"X<Escape>", "va(d", "vi\"d", "dT\u{1F600}", "yT\u{1F600}P", "$T\u{1F600}x", "T\u{1F600};x", "t\u{1F600},x"]) {
     for (const start of ["|\u{1F600}a\u{1F600}b", "\u{1F600}|a\u{1F600}b", "\u{1F600}a|\u{1F600}b", "\u{1F600}a\u{1F600}|b", "|\u{1F600}\u{1F600}\u{1F600}", "a\u{1F600}\u{1F600}|"]) {
       const f = press(field(start), keys);
       assert.equal(lone_surrogate.test(f.text), false, `${keys} on ${start} gave ${JSON.stringify(f.text)}`);
