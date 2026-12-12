@@ -49,6 +49,19 @@ function walk(text: string, from: number, motion: TextMotion, count: number): nu
   return at;
 }
 
+// A forward word step that finds no further word in a text that ends with a line break goes on to the empty last row, as vim does. `text_motion` stops on the last character instead, because a caret field has no index at `text.length`.
+function walk_to_last_row(text: string, from: number, motion: TextMotion, count: number): number {
+  if (motion.direction !== "forward" || !text.endsWith("\n")) return walk(text, from, motion, count);
+  let at = from;
+  for (let step = 0; step < count && at < text.length; step++) {
+    const next = move_once(text, at, motion);
+    // A word end never rests on an empty row, so reaching the last break means no word was left.
+    const ran_out = next === text.length - 1 && (motion.unit === "word_end" || (next > 0 && text[next - 1] !== "\n"));
+    at = next <= at || ran_out ? text.length : next;
+  }
+  return at;
+}
+
 // `w` found no further word: the text ends first. `text_motion` then stops on the last character, which an operator must also take. Blanks alone on a later row are not part of the word, so the row limit decides there.
 function ran_off_the_end(text: string, from: number, next: number, big: boolean): boolean {
   if (next === from) return true;
@@ -307,7 +320,7 @@ export function reach(spec: MotionSpec, c: MotionContext): Reach | undefined {
   if (!word) return undefined;
   if (c.operator === "c" && (spec.key === "w" || spec.key === "W") && caret < text.length && char_class(text, caret, word.motion.big) > 0) return change_word(c, word.motion.big);
   if (c.operator && (spec.key === "w" || spec.key === "W")) return word_under_operator(c, word.motion);
-  const target = walk(text, caret, word.motion, count);
+  const target = (c.operator ? walk : walk_to_last_row)(text, caret, word.motion, count);
   // An operator on the last character of the text still takes it: `de` there deletes the character.
   if (target === caret) return c.operator && word.motion.unit === "word_end" && word.motion.direction === "forward" ? { target, kind: word.kind } : undefined;
   return { target, kind: word.kind };

@@ -255,3 +255,10 @@ test("a yank of nothing empties the register where vim does, and a delete of not
   for (const [start, keys] of [["|abc def", "y0"], ["|abc def", "y^"], ["|abc def", "yh"], ["|abc def", "y*"], ["a\n|\nb", "y$"]] as const) assert.equal(taken(start, keys), "", `${start} ${keys}`);
   for (const [start, keys] of [["|abc def", "dh"], ["|abc def", "d0"]] as const) assert.equal(taken(start, keys), start.includes("abc") ? "abc " : "", `${start} ${keys}`);
 });
+
+// Cases below were compared with `vim -es` 9.2.
+test("yiw, yiW and \"ayiw on an empty row set the register to an empty text, so a put adds nothing", () => {
+  assert.equal(run("|ab\n\nc", "yljyiwP"), "ab\n|\nc");
+  assert.equal(run("|ab\n\nc", "yljyiWP"), "ab\n|\nc");
+  assert.equal(run("|ab\n\nc", 'yl"aylj"ayiw"aP'), "ab\n|\nc");
+});
