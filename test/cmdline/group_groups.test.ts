@@ -89,3 +89,11 @@ test("r asks for the new title and renames the highlighted group only, whatever 
   assert.deepEqual(calls, [{ id: "tabgroup.name", args: { title: "Reading list", id: "9" } }]);
   assert.equal(check_args(registry.get("tabgroup.name")!, calls[0]!.args ?? {}).ok, true);
 });
+
+test("x sends the close of the group that holds the line's tab last, whatever its place in the list", () => {
+  const groups = { items: [{ ...GROUPS[0]!, holds_line: true as const }, GROUPS[1]!, GROUPS[2]!] };
+  const session = make("tabgroup.close ", groups);
+  enter_list(session);
+  session.run("list.select", { action: "all" });
+  assert.deepEqual(calls_of(session.run("tabgroup.close", undefined, { param: "id" })).map((call) => call.args), [{ id: "9" }, { id: "12" }, { id: "7" }]);
+});

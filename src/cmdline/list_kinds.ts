@@ -80,10 +80,13 @@ export const LIST_KINDS: Record<RowKind, ListKind> = {
     live_refs: () => undefined,
     target: (refs) => refs.map((url) => ({ url })),
   },
-  // The ref is the group id, which no rename changes. The tab model patches the rows, so no verb reads them again. Closing a group closes its tabs, and the model drops the row as they go. A rename acts on the highlighted row only.
+  // The ref is the group id, which no rename changes. The line is an iframe in the tab it sits in, so closing the group that holds that tab ends the page that sends the next calls. `live_refs` gives the order a verb acts on the rows, so that group goes last. The tab model patches the rows, so no verb reads them again. Closing a group closes its tabs, and the model drops the row as they go. A rename acts on the highlighted row only.
   group: {
     verbs: { "tabgroup.close": { removes: () => true }, "tabgroup.name": { removes: () => false, highlighted_only: true } },
-    live_refs: (peek) => peek("groups")?.flatMap((item) => (item.ref === undefined ? [] : [item.ref])),
+    live_refs: (peek) => {
+      const items = peek("groups");
+      return items && [...items.filter((item) => !item.holds_line), ...items.filter((item) => item.holds_line)].flatMap((item) => (item.ref === undefined ? [] : [item.ref]));
+    },
     target: (refs) => refs.map((id) => ({ id })),
   },
   // The ref is the browser window id. The number shifts when any earlier window closes, so a mark made on a number could name another window by the time x runs. A mark of a window that closed drops with the next read of the list.
