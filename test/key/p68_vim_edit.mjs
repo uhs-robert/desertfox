@@ -158,7 +158,7 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
     await press_keys("*");
     await poll_until("the caret on the second foo", async () => (await caret_of("ta")) === 8);
     await press_keys("i");
-    await wait_label("ve_search_insert", "INSERT");
+    await wait_label("ve_search_insert", "VIM [I]");
     await escape();
     await wait_label("ve_search_insert", "VIM [N]");
     await press_keys("n");
