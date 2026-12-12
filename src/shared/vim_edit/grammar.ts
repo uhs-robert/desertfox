@@ -5,14 +5,14 @@ import { repeated_find } from "../text_motion.ts";
 import type { CharFind } from "../text_motion.ts";
 import { select_object } from "../text_object.ts";
 import { join_rows, open_row, replace_chars, toggle_case } from "./edits.ts";
-import { after_char, clamp_caret, first_non_blank_in_row, row_end } from "./lines.ts";
+import { after_char, char_start, clamp_caret, first_non_blank_in_row, row_end } from "./lines.ts";
 import { MOTION_KEYS, reach } from "./motion.ts";
 import type { MotionSpec, Reach } from "./motion.ts";
 import { apply_operator, span_of_reach } from "./operator.ts";
 import type { OperatorContext, Span } from "./operator.ts";
 import { big_word_text, PAIR_OBJECTS, pair_pick } from "./pair_object.ts";
 import { put_register } from "./put.ts";
-import { is_register_name, read_register } from "./registers.ts";
+import { is_register_name, read_register, write_register } from "./registers.ts";
 import { selection_through_break, shape_selection, visual_operate } from "./visual.ts";
 import type { VisualContext } from "./visual.ts";
 import type { Change, Done, Edit, VimResult, VimState, VimView, Operator, Parse } from "./types.ts";
@@ -84,6 +84,12 @@ function pair_step(state: VimState, parse: Parse, key: string, scope: "inner" | 
   if (!picked) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true });
   if (picked.kind === "selection") return finish(parse, { mode: "visual", caret: picked.caret, anchor: picked.anchor, want: picked.through_break ? { col: Infinity, caret: picked.caret } : undefined });
   const span = span_of_reach(where.text, picked.start, { target: picked.end, kind: "exclusive" });
+  // An empty pair still counts for `.`, and a yank of it empties the register, as in vim.
+  if (span.start === span.end) {
+    const yanked = parse.operator === "y" && !where.secret ? write_register(state.registers, parse.register, { text: "", linewise: false }, "yank") : undefined;
+    if (yanked) return finish(parse, { caret: clamp_caret(where.text, span.start), registers: yanked.registers, wrote: yanked.wrote });
+    if (parse.operator === "d") return finish(parse, { caret: clamp_caret(where.text, span.start), repeatable: true, counts_without_edit: true });
+  }
   return finish(parse, apply_operator(parse.operator!, span, span.start, operator_context(state, parse, where)));
 }
 
@@ -96,11 +102,13 @@ function object_step(state: VimState, parse: Parse, key: string, scope: "inner" 
   // `ciw` on an empty row has nothing to change and still starts the insert, as in vim.
   if (no_character && !visual && parse.operator === "c" && key !== "s" && scope === "inner") return finish(parse, { caret: where.caret, insert: true, repeatable: true });
   if (where.caret >= where.text.length) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true });
-  const cursor = visual ? { anchor: where.anchor, caret: where.caret } : { anchor: where.caret, caret: where.caret };
+  // The object code goes by UTF-16 units, so an emoji is named by its last unit going in and by its first coming out.
+  const last_unit = (index: number) => after_char(where.text, index) - 1;
+  const cursor = visual ? { anchor: last_unit(where.anchor), caret: last_unit(where.caret) } : { anchor: where.caret, caret: where.caret };
   const text = key === "W" ? big_word_text(where.text) : where.text;
   const picked = select_object(text, cursor, { object: key === "s" ? "sentence" : "word", scope: scope === "inner" ? "inner" : "around" }, total_count(parse) ?? 1);
   if (!picked) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true });
-  if (visual) return finish(parse, { caret: picked.caret, anchor: picked.anchor });
+  if (visual) return finish(parse, { caret: char_start(where.text, picked.caret), anchor: char_start(where.text, picked.anchor) });
   const span: Span = { start: Math.min(picked.anchor, picked.caret), end: Math.max(picked.anchor, picked.caret) + 1, linewise: false };
   return finish(parse, apply_operator(parse.operator!, span, span.start, operator_context(state, parse, where)));
 }
@@ -234,7 +242,7 @@ export function vim_key(state: VimState, key: string, view: VimView): VimResult 
   const { done, parse } = step;
   const edit = net_edit(view.text, done.edit);
   const mode = done.mode ?? state.mode;
-  const change: Change | undefined = done.repeatable && (edit || done.insert) ? { register: parse.register, count: total_count(parse), keys: parse.keys, visual: done.visual } : undefined;
+  const change: Change | undefined = done.repeatable && (edit || done.insert || done.counts_without_edit) ? { register: parse.register, count: total_count(parse), keys: parse.keys, visual: done.visual } : undefined;
   const next: VimState = {
     mode,
     registers: done.registers ?? state.registers,

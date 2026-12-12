@@ -69,9 +69,29 @@ test("the caret on a bracket counts as inside its pair", () => {
   assert.equal(run("(a|b)c", "da("), "|c");
 });
 
-test("a bracket object outside any pair does nothing", () => {
+test("a bracket object outside any pair goes forward to the next opening bracket, as vim does", () => {
+  assert.equal(run("|x (ab) y", "di("), "x (|) y");
+  assert.equal(run("|x (a (b) c) y", "di("), "x (|) y");
+  assert.equal(run("|x (a (b) c) y", "d2i("), "x (a (|) c) y");
+  assert.equal(run("|x\n(ab)", "di("), "x\n(|)");
+  assert.equal(run("|x (ab) y", "da("), "x | y");
+  assert.equal(run("|x ) (ab) y", "di("), "|x ) (ab) y");
   assert.equal(run("a(b)|c", "di("), "a(b)|c");
   assert.equal(run("|ab", "da]"), "|ab");
+});
+
+test("a yank of an empty pair empties the register, and a delete of one leaves it", () => {
+  assert.equal(run("|abc\n()", "yiwjyi(P"), "abc\n(|)");
+  assert.equal(run("|abc\n()", "yiwjdi(P"), "abc\n(ab|c)");
+});
+
+test("a delete of an empty pair is repeated by a dot", () => {
+  assert.equal(run("|() (xy)", "di(f(."), "() (|)");
+});
+
+test("a selection that holds a quote keeps its anchor for another quote object", () => {
+  assert.equal(run('"a|bc" xx "def"', 'v4li"d'), '"a|"');
+  assert.equal(run('"a|bc"', 'vhi"d'), '"|"');
 });
 
 test("a bracket object ignores quotes and a bracket after a backslash", () => {
@@ -146,9 +166,9 @@ test("visual mode with a count takes outer pairs, and quotes with the quotes", (
   assert.deepEqual(ends('x "h|i" y', 'v2i"'), { mode: "visual", anchor: 2, caret: 5, text: 'x "hi" y' });
 });
 
-test("visual mode refuses an empty inner object and keeps the selection", () => {
+test("visual mode refuses an empty inner bracket object, and selects both quotes of an empty quote pair", () => {
   assert.deepEqual(ends("f(|)", "vi("), { mode: "visual", anchor: 2, caret: 2, text: "f()" });
-  assert.deepEqual(ends('x "|" y', 'vi"'), { mode: "visual", anchor: 3, caret: 3, text: 'x "" y' });
+  assert.deepEqual(ends('x "|" y', 'vi"'), { mode: "visual", anchor: 3, caret: 2, text: 'x "" y' });
 });
 
 test("visual line mode becomes characterwise on a pair object", () => {

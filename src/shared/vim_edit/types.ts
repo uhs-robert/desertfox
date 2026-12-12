@@ -74,5 +74,7 @@ export type Done = {
   last_find?: CharFind | undefined;
   // The command changes text or starts an insert, so `.` repeats it.
   repeatable?: boolean | undefined;
+  // `.` repeats the command although it changed nothing, as `di(` on an empty pair.
+  counts_without_edit?: boolean | undefined;
   visual?: VisualShape | undefined;
 };

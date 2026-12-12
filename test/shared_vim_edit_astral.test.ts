@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { field, press, run } from "./support/vim_edit_run.ts";
+import { field, press, run, shown } from "./support/vim_edit_run.ts";
 
 // An emoji takes two UTF-16 units. No command may leave half of it.
 const lone_surrogate = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
@@ -50,6 +50,11 @@ test("pair objects take an emoji inside whole and an emoji beside the delimiters
   assert.equal(run('\u{1F600} "\u{1F600}|a" \u{1F600}', 'di"'), '\u{1F600} "|" \u{1F600}');
   assert.equal(run('\u{1F600} |"a\u{1F600}" b', 'da"'), "\u{1F600} |b");
   assert.equal(run("\u{1F600}|\u{1F600}b \u{1F600}", "diW"), "| \u{1F600}");
+  const again = press(field('x "|\u{1F600}\u{1F600}" y'), 'vi"i"d');
+  assert.equal(shown(again), 'x | y');
+  assert.equal(shown(press(field("|a\u{1F600} b"), "viWd")), "| b");
+  assert.equal(lone_surrogate.test(press(field("|a\u{1F600} b"), "viW").text), false);
+  assert.equal(press(field("|\u{1F600}\u{1F600} b"), "viWiW").caret, 4);
   const picked = press(field('x "\u{1F600}|\u{1F600}" y'), 'vi"');
   assert.deepEqual([picked.anchor, picked.caret], [3, 5]);
 });
