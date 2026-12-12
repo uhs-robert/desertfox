@@ -261,4 +261,6 @@ test("yiw, yiW and \"ayiw on an empty row set the register to an empty text, so 
   assert.equal(run("|ab\n\nc", "yljyiwP"), "ab\n|\nc");
   assert.equal(run("|ab\n\nc", "yljyiWP"), "ab\n|\nc");
   assert.equal(run("|ab\n\nc", 'yl"aylj"ayiw"aP'), "ab\n|\nc");
+  // A counted object crosses rows in vim. The engine refuses it and keeps the register, a known difference.
+  assert.equal(run("|ab\n\nc", "yljy2iwP"), "ab\n|a\nc");
 });
