@@ -260,7 +260,7 @@ export function pair_pick(text: string, caret: number, anchor: number | undefine
 export type ParagraphPick = { anchor: number; caret: number; linewise: boolean; refused: boolean };
 
 // Vim's startPS: a form feed or an nroff paragraph or section macro starts a paragraph even without a blank row before it.
-const starts_paragraph = (row: string): boolean => /^(\f|\.(SH|NH|HU|nh|sh|IP|LP|PP|QP|TP|HP|LI|Pp|Lp|It|pp|lp|ip|bp|[PH]( |$)))/.test(row);
+export const starts_paragraph = (row: string): boolean => /^(\f|\.(SH|NH|HU|nh|sh|IP|LP|PP|QP|TP|HP|LI|Pp|Lp|It|pp|lp|ip|bp|[PH]( |$)))/.test(row);
 
 // The paragraph object around the caret, ported from vim's current_par. A row of blanks counts as blank. `anchor` is the visual anchor and `line_mode` tells that the selection is linewise, both unused after an operator.
 export function paragraph_pick(text: string, caret: number, anchor: number | undefined, line_mode: boolean, include: boolean, count: number): ParagraphPick | undefined {

@@ -1,7 +1,7 @@
 // The operators `d`, `c` and `y` over a span of the text, as one edit.
 
 import type { Reach } from "./motion.ts";
-import { after_char, apply_edit, char_start, clamp_caret, first_non_blank_in_row, row_count, row_end, row_of, start_of_row } from "./lines.ts";
+import { after_char, apply_edit, char_start, clamp_caret, first_non_blank_in_row, row_count, row_end, row_of, row_start, start_of_row } from "./lines.ts";
 import { write_register } from "./registers.ts";
 import type { Done, Operator, Registers } from "./types.ts";
 
@@ -29,6 +29,13 @@ export function span_of_reach(text: string, caret: number, motion: Reach): Span 
     if (start <= first_non_blank_in_row(text, start)) return rows_span(text, row_of(text, start), row_of(text, end));
   }
   return { start, end, linewise: false };
+}
+
+// Vim's op_delete rule for `d`: a charwise span over several rows that starts in the indent and leaves only blanks after its end takes whole rows.
+export function whole_rows_for_delete(text: string, span: Span): Span {
+  if (span.linewise || !text.slice(span.start, span.end).includes("\n")) return span;
+  const indent = /^[ \t]*$/.test(text.slice(row_start(text, span.start), span.start));
+  return indent && /^[ \t]*$/.test(text.slice(span.end, row_end(text, span.end))) ? rows_span(text, row_of(text, span.start), row_of(text, span.end)) : span;
 }
 
 // The edit that removes whole rows with their break: the one after, or at the end of the text the one before.

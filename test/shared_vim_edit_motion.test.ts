@@ -77,3 +77,59 @@ test("dw on the last word stops at its line when only blanks follow on a later r
   assert.equal(run("|ab\n ", "dw"), "|\n ");
   assert.equal(run("|ab cd\n ", "d2w"), "|\n ");
 });
+
+test("% jumps to the match of the first bracket at or after the caret, through nesting and rows", () => {
+  assert.equal(run("|x (a (b) c) y", "%"), "x (a (b) c|) y");
+  assert.equal(run("x (a (b) c|) y", "%"), "x |(a (b) c) y");
+  assert.equal(run("|(a\nb)", "%"), "(a\nb|)");
+  assert.equal(run("|(a [b] }", "%"), "|(a [b] }");
+  assert.equal(run("|no brackets", "%"), "|no brackets");
+});
+
+test("% skips brackets in quotes and escaped brackets, as vim does", () => {
+  assert.equal(run("|(a ')' b)", "%"), "(a ')' b|)");
+  assert.equal(run('x |(a "(" b) y', "%"), 'x (a "(" b|) y');
+  assert.equal(run("|(a \\) b)", "%"), "(a \\) b|)");
+});
+
+test("d% and y% take the span from the caret through the match, and d% on a closer reaches back", () => {
+  assert.equal(run("|x (a b) y", "d%"), "| y");
+  assert.equal(run("x |(a\nb) y", "d%"), "x | y");
+  assert.equal(run("x (a b|) y", "d%"), "x | y");
+  assert.equal(run("|x (a b) y", "y%p"), "xx (a b|) (a b) y");
+});
+
+test("a count before % goes to that percent of the rows, and over 100 is refused", () => {
+  assert.equal(run("|a\nb\nc\nd", "50%"), "a\n|b\nc\nd");
+  assert.equal(run("|a\nb\nc\nd", "100%"), "a\nb\nc\n|d");
+  const f = press(field("|a\nb"), "101%");
+  assert.equal(f.results.at(-1)!.refused, true);
+});
+
+test("} and { go to the nearest empty row, and a row of blanks is not empty", () => {
+  assert.equal(run("|a\nb\n\nc", "}"), "a\nb\n|\nc");
+  assert.equal(run("|a\n \nb\n\nc", "}"), "a\n \nb\n|\nc");
+  assert.equal(run("|a\n\nb\n\nc", "2}"), "a\n\nb\n|\nc");
+  assert.equal(run("a\n\nb\n|c", "{"), "a\n|\nb\nc");
+  assert.equal(run("a\nb|", "{"), "|a\nb");
+});
+
+test("} without a later empty row ends on the last character, and a count that runs out is refused", () => {
+  assert.equal(run("|ab\ncd", "}"), "ab\nc|d");
+  const f = press(field("|a\n\nb"), "3}");
+  assert.equal(f.results.at(-1)!.refused, true);
+});
+
+test("d} and d{ follow the exclusive-to-linewise rule, and d} at the end of the text takes whole rows", () => {
+  assert.equal(run("|a\nb\n\nc", "d}"), "|\nc");
+  assert.equal(run("a\n\nb\n|c", "d{"), "a\n|c");
+  assert.equal(run("|a\nb\nc", "d}"), "|");
+  assert.equal(run("|a\n\nb", "d}"), "|\nb");
+  assert.equal(run("x a| b\n\nc", "d}"), "x |a\n\nc");
+  assert.equal(run("|a\nb\nc", "d2e"), "|");
+});
+
+test("% { and } move the caret in visual mode and extend the selection", () => {
+  assert.equal(run("|(a b) c", "v%d"), "| c");
+  assert.equal(run("|a\nb\n\nc", "v}d"), "|c");
+});

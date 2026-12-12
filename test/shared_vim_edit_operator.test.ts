@@ -73,7 +73,7 @@ test("d with line motions", () => {
   assert.equal(run("one |two three", "d0"), "|two three");
   assert.equal(run("  one |two", "d^"), "  |two");
   assert.equal(run("|\nb", "d$"), "|\nb");
-  assert.equal(run("|a\nb\nc", "2D"), "|\nc");
+  assert.equal(run("|a\nb\nc", "2D"), "|c");
 });
 
 test("dd deletes whole lines and leaves the caret on the first non-blank", () => {

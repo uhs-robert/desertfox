@@ -4,6 +4,7 @@
 import { char_class, find_char_hit, move_once } from "../text_motion.ts";
 import type { CharFind, TextMotion } from "../text_motion.ts";
 import { advance_in_row, after_char, char_start, first_non_blank_in_row, row_count, row_end, row_last, row_of, row_start, start_of_row } from "./lines.ts";
+import { starts_paragraph } from "./pair_object.ts";
 import type { VimState, Operator } from "./types.ts";
 
 export type MotionKind = "exclusive" | "inclusive" | "linewise";
@@ -12,7 +13,7 @@ export type MotionContext = { text: string; caret: number; count: number | undef
 // `whole` marks a range that already follows an operator's special case, so the exclusive-to-linewise rule skips it.
 export type Reach = { target: number; kind: MotionKind; want_col?: number; whole?: boolean };
 
-export const MOTION_KEYS: ReadonlySet<string> = new Set(["h", "l", "j", "k", "w", "b", "e", "W", "B", "E", "0", "^", "$", "G", "ge", "gE", "gg"]);
+export const MOTION_KEYS: ReadonlySet<string> = new Set(["h", "l", "j", "k", "w", "b", "e", "W", "B", "E", "0", "^", "$", "G", "ge", "gE", "gg", "%", "{", "}"]);
 
 const WORDS: Record<string, { motion: TextMotion; kind: MotionKind }> = {
   w: { motion: { unit: "word", direction: "forward", big: false }, kind: "exclusive" },
@@ -120,6 +121,94 @@ function find_on_row(c: MotionContext, find: CharFind, again: boolean): Reach | 
   return { target: start + hit.caret, kind: find.direction === "forward" ? "inclusive" : "exclusive" };
 }
 
+const BRACKETS = "()[]{}";
+
+const backslashes_before = (text: string, at: number): number => {
+  let count = 0;
+  while (text[at - count - 1] === "\\") count++;
+  return count;
+};
+
+// Vim's findmatchlimit for the bracket at `from`: nesting, a bracket after an odd run of backslashes only matches another such bracket, brackets between quotes are skipped on a line with an even number of `"`, and so are `'x'` and `'\x'`.
+function matching_bracket(text: string, from: number): number | undefined {
+  const index = BRACKETS.indexOf(text[from]!);
+  const forward = index % 2 === 0;
+  const found = BRACKETS[index ^ 1];
+  const escaped = backslashes_before(text, from) % 2;
+  let depth = 0;
+  let in_quote = false;
+  let quotes_count: boolean | undefined;
+  let at = from;
+  for (;;) {
+    let start = row_start(text, at);
+    let end = row_end(text, at);
+    if (forward ? at >= end : at <= start) {
+      if (forward ? end >= text.length : at === 0) return undefined;
+      at += forward ? 1 : -1;
+      quotes_count = undefined;
+      start = row_start(text, at);
+      end = row_end(text, at);
+    } else at += forward ? 1 : -1;
+    const unit = (i: number) => (i >= start && i < end ? text[i]! : "");
+    if (quotes_count === undefined) {
+      let quotes = 0;
+      for (let i = start; i < end; i++) {
+        if (text[i] === '"' && (i === start || text[i - 1] !== "'" || unit(i + 1) !== "'")) quotes++;
+        if (text[i] === "\\" && i + 1 < end) i++;
+      }
+      quotes_count = quotes % 2 === 0;
+    }
+    const c = unit(at);
+    if (c === "") {
+      if (at === start || text[at - 1] !== "\\") in_quote = false;
+    } else if (c === '"') {
+      if (quotes_count && backslashes_before(text, at) % 2 === 0) in_quote = !in_quote;
+    } else if (c === "'") {
+      const skip = forward ? (unit(at + 1) === "\\" && unit(at + 2) && unit(at + 3) === "'" ? 3 : unit(at + 1) && unit(at + 2) === "'" ? 2 : 0) : at - start > 1 ? (unit(at - 2) === "'" ? 2 : unit(at - 2) === "\\" && at - start > 2 && unit(at - 3) === "'" ? 3 : 0) : 0;
+      if (skip) at += forward ? skip : -skip;
+    } else if (!in_quote && (c === text[from] || c === found) && backslashes_before(text, at) % 2 === escaped) {
+      if (c === found && depth === 0) return at;
+      depth += c === found ? -1 : 1;
+    }
+  }
+}
+
+// `%`: the first bracket at or after the caret on its line, and its match. A count is a percentage of the text, as in vim.
+function pair_match(c: MotionContext): Reach | undefined {
+  const { text, caret, count } = c;
+  if (count !== undefined) {
+    if (count > 100) return undefined;
+    const row = Math.max(0, Math.floor((count * row_count(text) + 99) / 100) - 1);
+    return { target: first_non_blank_in_row(text, start_of_row(text, row)), kind: "linewise" };
+  }
+  let from = caret;
+  while (from < row_end(text, caret) && !BRACKETS.includes(text[from]!)) from++;
+  const target = from < row_end(text, caret) ? matching_bracket(text, from) : undefined;
+  return target === undefined ? undefined : { target, kind: "inclusive" };
+}
+
+// `}` and `{`, as vim's findpar: the next empty row (or form feed or nroff macro row) after a row that held text. Running out of rows fails, unless this is the last count. A `}` that ends the text rests on its last character and includes it.
+function paragraph_edge(c: MotionContext, forward: boolean): Reach | undefined {
+  const rows = c.text.split("\n");
+  const step = forward ? 1 : -1;
+  let row = row_of(c.text, c.caret);
+  for (let left = c.count ?? 1; left > 0; left--) {
+    let seen_text = false;
+    for (let first = true; ; first = false) {
+      seen_text ||= rows[row] !== "";
+      if (!first && seen_text && (rows[row] === "" || starts_paragraph(rows[row]!))) break;
+      if (rows[row + step] === undefined) {
+        if (left > 1) return undefined;
+        break;
+      }
+      row += step;
+    }
+  }
+  const start = start_of_row(c.text, row);
+  if (forward && row === rows.length - 1 && rows[row] !== "") return { target: char_start(c.text, row_end(c.text, start) - 1), kind: "inclusive" };
+  return { target: start, kind: "exclusive" };
+}
+
 // Undefined when the motion has nowhere to go.
 export function reach(spec: MotionSpec, c: MotionContext): Reach | undefined {
   if ("find" in spec) return find_on_row(c, spec.find, spec.again);
@@ -148,6 +237,11 @@ export function reach(spec: MotionSpec, c: MotionContext): Reach | undefined {
       const row = Math.min(row_of(text, caret) + count - 1, row_count(text) - 1);
       return { target: row_last(text, start_of_row(text, row)), kind: "inclusive", want_col: Infinity };
     }
+    case "%":
+      return pair_match(c);
+    case "{":
+    case "}":
+      return paragraph_edge(c, spec.key === "}");
     case "gg":
     case "G": {
       const rows = row_count(text);

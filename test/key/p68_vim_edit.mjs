@@ -114,6 +114,20 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
     await wait_value("ta", "\nthree");
   });
 
+  await run_case("% and } move from the keymap, and d} after an operator takes whole rows", async () => {
+    await vim_with("ve_pmove", "(a b) c\nd\n\ne");
+    await press_keys("g", "g");
+    await poll_until("the caret at the start", async () => (await caret_of("ta")) === 0);
+    await press_keys("%");
+    await poll_until("the caret on the closing bracket", async () => (await caret_of("ta")) === 4);
+    await press_keys("}");
+    await poll_until("the caret on the empty row", async () => (await caret_of("ta")) === 10);
+    await press_keys("{");
+    await poll_until("the caret back at the start", async () => (await caret_of("ta")) === 0);
+    await press_keys("d", "}");
+    await wait_value("ta", "\ne");
+  });
+
   await run_case("u is one page undo, ctrl-r one page redo, each times its count", async () => {
     await vim_with("ve_undo", "alpha beta gamma");
     await press_keys("0", "d", "w");
