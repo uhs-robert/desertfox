@@ -133,3 +133,25 @@ test("% { and } move the caret in visual mode and extend the selection", () => {
   assert.equal(run("|(a b) c", "v%d"), "| c");
   assert.equal(run("|a\nb\n\nc", "v}d"), "|c");
 });
+
+test("d2w with the count running off a text that ends in an empty row keeps that row, as vim does", () => {
+  assert.equal(run("a\n|\n\n", "d2w"), "a\n|");
+  assert.equal(run("a\n|\n\n", "d2W"), "a\n|");
+  assert.equal(run("a\n|\n\n", "d3w"), "a\n|");
+});
+
+test("c and y do not take whole rows for a multi-row span, only d does", () => {
+  assert.equal(run("x\n|a\nb", "c2e"), "x\n|");
+  assert.equal(run("x\n|a\nb", "d2e"), "|x");
+  const f = press(field("x\n|a\nb"), "y2e");
+  assert.deepEqual(f.state.registers['"'], { text: "a\nb", linewise: false });
+  assert.equal(f.text, "x\na\nb");
+});
+
+test("% scans a long single row in one pass", () => {
+  const text = `(${"a".repeat(80000)})`;
+  const started = performance.now();
+  const f = press(field(text), "%");
+  assert.equal(f.caret, text.length - 1);
+  assert.ok(performance.now() - started < 300, `took ${performance.now() - started} ms`);
+});
