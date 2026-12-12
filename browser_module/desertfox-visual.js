@@ -11,10 +11,10 @@
   }
   var char_width = (text, index) => text.codePointAt(index) > 65535 ? 2 : 1;
   var char_start = (text, index) => index > 0 && text.codePointAt(index - 1) > 65535 ? index - 1 : index;
-  var is_mark_at = (text, index) => new RegExp("^\\p{M}", "u").test(text.slice(index, index + 2));
+  var is_mark_at = (text, index) => text[index - 1] !== "\n" && new RegExp("^\\p{M}", "u").test(text.slice(index, index + 2));
   var base_start = (text, index) => {
     let start = char_start(text, index);
-    while (start > 0 && text[start - 1] !== "\n" && is_mark_at(text, start)) start = char_start(text, start - 1);
+    while (start > 0 && is_mark_at(text, start)) start = char_start(text, start - 1);
     return start;
   };
   var after_base = (text, index) => {

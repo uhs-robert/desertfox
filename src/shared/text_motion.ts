@@ -24,11 +24,11 @@ for (let at = 0, last = 0; at < run_numbers.length; at += 2) {
 export const char_width = (text: string, index: number) => (text.codePointAt(index)! > 0xffff ? 2 : 1);
 // Where the character that holds `index` starts.
 const char_start = (text: string, index: number) => (index > 0 && text.codePointAt(index - 1)! > 0xffff ? index - 1 : index);
-const is_mark_at = (text: string, index: number) => /^\p{M}/u.test(text.slice(index, index + 2));
+const is_mark_at = (text: string, index: number) => text[index - 1] !== "\n" && /^\p{M}/u.test(text.slice(index, index + 2));
 // A combining mark or variation selector belongs to the character before it on its line, as in vim. This is where that whole character starts, and where it ends.
 export const base_start = (text: string, index: number) => {
   let start = char_start(text, index);
-  while (start > 0 && text[start - 1] !== "\n" && is_mark_at(text, start)) start = char_start(text, start - 1);
+  while (start > 0 && is_mark_at(text, start)) start = char_start(text, start - 1);
   return start;
 };
 export const after_base = (text: string, index: number) => {

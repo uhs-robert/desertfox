@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { char_class, find_char, line_start_of, find_char_hit, find_char_matches, move_once } from "../src/shared/text_motion.ts";
+import { after_base, char_class, find_char, line_start_of, find_char_hit, find_char_matches, move_once } from "../src/shared/text_motion.ts";
 import type { TextMotion } from "../src/shared/text_motion.ts";
 import { selected_span, selected_text, swap_ends, with_caret } from "../src/content/caret/selection_state.ts";
 
@@ -274,4 +274,10 @@ test("a mark at the start of a line is a character of its own line", () => {
   assert.equal(move_once(text, 0, motion("word_end")), 3);
   assert.equal(move_once("a\n\u0301 x", 0, motion("word")), 2);
   assert.equal(move_once("a\n\u0301 x", 2, motion("word")), 4);
+});
+
+test("after_base ends at a line break and takes no mark of the next line", () => {
+  assert.equal(after_base("\ńx", 0), 1);
+  assert.equal(after_base("áb", 0), 2);
+  assert.equal(after_base("a\ń", 0), 1);
 });
