@@ -50,8 +50,8 @@ define("vim.move", {
     {
       name: "unit",
       type: "enum",
-      values: ["char", "word", "word_end", "line", "line_start", "line_first", "line_end", "start", "end", "find_repeat"],
-      value_labels: { char: "by character", word: "by word", word_end: "to word end", line: "by line", line_start: "to line start", line_first: "to first non-blank", line_end: "to line end", start: "to text start", end: "to text end", find_repeat: "repeat the character find" },
+      values: ["char", "word", "word_end", "line", "line_start", "line_first", "line_end", "start", "end", "find_repeat", "pair", "paragraph"],
+      value_labels: { char: "by character", word: "by word", word_end: "to word end", line: "by line", line_start: "to line start", line_first: "to first non-blank", line_end: "to line end", start: "to text start", end: "to text end", find_repeat: "repeat the character find", pair: "to the matching bracket", paragraph: "by paragraph" },
       description: {
         char: "Move by character.",
         word: "Move by word.",
@@ -63,6 +63,8 @@ define("vim.move", {
         start: "Move to the start of the text, or to the line of the count.",
         end: "Move to the end of the text, or to the line of the count.",
         find_repeat: "Repeat the last character find.",
+        pair: "Move to the matching bracket.",
+        paragraph: "Move to the next empty line.",
       },
     },
     { name: "direction", type: "enum", values: ["forward", "back"], default: "forward", value_labels: { back: "backward" }, description: { back: "Move backward." } },

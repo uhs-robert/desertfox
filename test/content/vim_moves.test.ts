@@ -15,3 +15,9 @@ test("big turns a word motion into its capital and leaves every other unit alone
   assert.deepEqual(move_keys({ unit: "line", direction: "back", big: true }), ["k"]);
   assert.deepEqual(move_keys({ unit: "char", direction: "forward", big: true }), ["l"]);
 });
+
+test("the pair unit is the percent key and the paragraph unit the brace keys", () => {
+  assert.deepEqual(move_keys({ unit: "pair" }), ["%"]);
+  assert.deepEqual(move_keys({ unit: "paragraph", direction: "forward" }), ["}"]);
+  assert.deepEqual(move_keys({ unit: "paragraph", direction: "back" }), ["{"]);
+});

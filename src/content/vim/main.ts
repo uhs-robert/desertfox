@@ -24,6 +24,8 @@ const MOVES: Record<string, readonly [forward: string, back?: string]> = {
   start: ["gg"],
   end: ["G"],
   find_repeat: [";", ","],
+  pair: ["%"],
+  paragraph: ["}", "{"],
 };
 const INSERT_KEYS: Record<string, string> = { here: "i", after: "a", line_start: "I", line_end: "A", below: "o", above: "O" };
 const VISUAL_KEYS: Record<string, string> = { char: "v", line: "V" };

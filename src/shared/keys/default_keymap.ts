@@ -35,7 +35,7 @@ const MOTIONS: Record<string, { id: string; args: Record<string, unknown>; label
   ",": { id: "caret.move", args: { unit: "find_repeat", direction: "back" }, label: "Repeat the character find backward" },
 };
 
-// The first keys of vim mode. `0` and `$` are line ends, `^` the first non-blank, `gg` and `G` the ends of the text. A count and `"x` go before any of them.
+// The first keys of vim mode. `0` and `$` are line ends, `^` the first non-blank, `gg` and `G` the ends of the text, `%` the matching bracket, `{` and `}` the empty lines. A count and `"x` go before any of them.
 const VIM_MOVES: ModeBindings = {
   h: { id: "vim.move", args: { unit: "char", direction: "back" } },
   l: { id: "vim.move", args: { unit: "char" } },
@@ -64,6 +64,9 @@ const VIM_MOVES: ModeBindings = {
   T: { id: "vim.find", args: { direction: "back", till: true }, label: "Move back after a character" },
   ";": { id: "vim.move", args: { unit: "find_repeat" }, label: "Repeat the character find" },
   ",": { id: "vim.move", args: { unit: "find_repeat", direction: "back" }, label: "Repeat the character find backward" },
+  "%": { id: "vim.move", args: { unit: "pair" }, label: "Jump to the matching bracket" },
+  "}": { id: "vim.move", args: { unit: "paragraph" }, label: "Move to the next empty line" },
+  "{": { id: "vim.move", args: { unit: "paragraph", direction: "back" }, label: "Move to the previous empty line" },
 };
 
 const VIM_KEYS: ModeBindings = {

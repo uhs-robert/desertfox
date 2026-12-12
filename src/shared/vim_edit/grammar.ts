@@ -8,7 +8,7 @@ import { join_rows, open_row, replace_chars, toggle_case } from "./edits.ts";
 import { after_char, char_start, clamp_caret, first_non_blank_in_row, row_end } from "./lines.ts";
 import { MOTION_KEYS, reach } from "./motion.ts";
 import type { MotionSpec, Reach } from "./motion.ts";
-import { apply_operator, span_of_reach } from "./operator.ts";
+import { apply_operator, span_of_reach, whole_rows_for_delete } from "./operator.ts";
 import type { OperatorContext, Span } from "./operator.ts";
 import { big_word_text, PAIR_OBJECTS, pair_pick, paragraph_pick } from "./pair_object.ts";
 import { put_register } from "./put.ts";
@@ -64,7 +64,8 @@ function motion_step(state: VimState, parse: Parse, spec: MotionSpec, where: Whe
   const found = reach(spec, { text: where.text, caret: where.caret, count: total_count(parse), operator: parse.operator, want: state.want });
   if (!found) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true, want: state.want });
   if (!parse.operator) return finish(parse, move_caret(state, found, where, remembered));
-  const span = span_of_reach(where.text, where.caret, found);
+  const reached = span_of_reach(where.text, where.caret, found);
+  const span = parse.operator === "d" ? whole_rows_for_delete(where.text, reached) : reached;
   return finish(parse, { ...apply_operator(parse.operator, span, Math.min(where.caret, found.target), operator_context(state, parse, where)), last_find: remembered });
 }
 
