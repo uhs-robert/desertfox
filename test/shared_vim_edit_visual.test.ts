@@ -118,7 +118,7 @@ test("r puts one character in place of every selected character and keeps the li
   assert.equal(run("|one two", "ver"), "on|e two", "a half-typed r changes nothing yet");
   assert.equal(run("|one two", "ver-"), "|--- two");
   assert.equal(run("|ab\ncd", "Vjrx"), "|xx\nxx");
-  assert.equal(run("|a😀b", "vllrx"), "|xxx", "an emoji is one character");
+  assert.equal(run("|a\u{1F600}b", "vllrx"), "|xxx", "an emoji is one character");
   assert.equal(ends("|ab", "vlrx").mode, "normal");
 });
 
