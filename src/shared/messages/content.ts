@@ -266,7 +266,8 @@ export type ChapterList = { type: "chapter_list" };
 // `lead` makes the row draw the cells a tab row has before its name: the sound icon, the favicon and the number. A row without it draws none.
 export type SessionLead = { num: number; current?: true; sound?: true; favicon?: string };
 // `ref` is the id that names the row to a list-mode verb, where the name is not unique or not stable.
-export type SessionItem = { ref?: string; name: string; description: string; args?: string; tag?: string; muted?: true; lead?: SessionLead; insert?: string };
+// `holds_line` marks the group that holds the tab the command line sits in.
+export type SessionItem = { ref?: string; holds_line?: true; name: string; description: string; args?: string; tag?: string; muted?: true; lead?: SessionLead; insert?: string };
 
 // A register that holds something: its name and a short preview of the value.
 export type RegisterItem = { name: string; description: string };

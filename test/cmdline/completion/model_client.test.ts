@@ -184,3 +184,10 @@ test("a group change reports a change only after a source asked for groups", () 
   client.receive({ type: "patch", rev: 2, upserts: [], removed: [], groups: [group(1, "Job")] });
   assert.equal(changes(), before + 1);
 });
+
+test("group items mark the group that holds the line's active tab", () => {
+  const { client } = make({ line_window_id: 10 });
+  const group = (id: number) => ({ id, window_id: 10, title: `G${id}`, color: "blue", collapsed: false });
+  client.receive({ type: "snapshot", rev: 0, tabs: [row(1, 10, 0, { group_id: 1 }), row(2, 10, 1, { group_id: 2, active: true })], groups: [group(1), group(2)] });
+  assert.deepEqual(client.group_items()?.map((item) => item.holds_line === true), [false, true]);
+});
