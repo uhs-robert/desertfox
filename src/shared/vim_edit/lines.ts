@@ -1,8 +1,8 @@
 // Lines of a field's text, and where the caret may rest in normal mode.
 
-import { line_start_of } from "../text_motion.ts";
+import { after_base, base_start as char_start, line_start_of } from "../text_motion.ts";
 
-export const row_start = (text: string, index: number): number => (index <= 0 ? 0 : line_start_of(text, index));
+export const row_start = line_start_of;
 
 // The index of the line break that ends the line, or the text's length on the last line.
 export function row_end(text: string, index: number): number {
@@ -35,12 +35,9 @@ export function start_of_row(text: string, row: number): number {
 
 export const apply_edit = (text: string, { start, end, insert }: { start: number; end: number; insert: string }): string => text.slice(0, start) + insert + text.slice(end);
 
-const is_high = (unit: string | undefined) => unit !== undefined && unit >= "\ud800" && unit <= "\udbff";
-const is_low = (unit: string | undefined) => unit !== undefined && unit >= "\udc00" && unit <= "\udfff";
-
-// Positions are UTF-16 indexes, but an emoji takes two of them. Every step and every end of a range goes by whole characters, so no edit leaves half of one.
-export const char_start = (text: string, index: number): number => (index > 0 && is_low(text[index]) && is_high(text[index - 1]) ? index - 1 : index);
-export const after_char = (text: string, index: number): number => Math.min(index + (is_high(text[index]) && is_low(text[index + 1]) ? 2 : 1), Math.max(text.length, index));
+// Every step and every end of a range goes by whole characters, so no edit leaves half of one or its combining marks behind.
+export { char_start };
+export const after_char = (text: string, index: number): number => index < text.length ? after_base(text, index) : index;
 
 // `count` characters forward from `from`, stopping at the end of the row.
 export function advance_in_row(text: string, from: number, count: number): number {

@@ -10,19 +10,47 @@ export type Direction = "forward" | "back";
 export type TextMotion = { unit: TextUnit; direction: Direction; big: boolean };
 export type ScreenMotion = { unit: ScreenUnit; direction: Direction };
 
-// Letters and digits of any script, and the underscore.
-const WORD_CHAR = /[\p{L}\p{N}_]/u;
+// The word classes of vim 9.2, from the `classes[]` table of `utf_class` in its mbyte.c, which `w`, `e`, `b` and the word objects use. Above Latin-1 every character is a word character unless a run here says otherwise. Emoji win over these runs.
+// Each run is two base 36 numbers, the gap after the end of the run before (the first run counts from 0) and the run's length less one times 16 plus its class. The classes are 0 blank, 2 punctuation and 4 and up one script each. The readable list is in test/caret_motion.test.ts, which pins every edge.
+const CLASS_RUNS: [number, number, number][] = [];
+const run_numbers = "ou 2 9 2 cz 2a 16 2 1h 2 2 2 3 2 1c i o 2 f 2 4 2 23 1e 2v 2 18 5u gn i b 2 w4 2 2j 2 b i 4p 6a 14 1e 20 2 5h 2a 4s 2 h2 36 lh i 19 i 27 y 20 i 4e 3m 10 4i 1ky 182 1 6s 1 91 c naq 1 35i 1 1vm 1s 1e x i sj 1ki aq du w 16f 1 16g e9 9khl 2dd 3tx6 6l9 6bd fz i 6p qa 45 6q b 2q r 2a r 4i 157f 7aq c1 cmq 4qp vle 16p eneh x 1i49 cm9 6pl".split(" ").map((number) => parseInt(number, 36));
+for (let at = 0, last = 0; at < run_numbers.length; at += 2) {
+  const first = last + run_numbers[at]!;
+  last = first + (run_numbers[at + 1]! >> 4);
+  CLASS_RUNS.push([first, last, run_numbers[at + 1]! & 15]);
+}
 
-// Class of a character: -1 newline, 0 blank, 1 word, 2 punctuation. A big word has only classes -1, 0 and 1.
-export const char_class = (text: string, index: number, big: boolean): number => {
-  const char = text[index]!;
-  if (char === "\n") return -1;
-  if (/\s/.test(char)) return 0;
-  if (big || WORD_CHAR.test(char)) return 1;
-  return 2;
+// Positions are UTF-16 indexes, but an emoji takes two of them. Every step goes by whole characters, so no edit leaves half of one.
+export const char_width = (text: string, index: number) => (text.codePointAt(index)! > 0xffff ? 2 : 1);
+// Where the character that holds `index` starts.
+export const char_start = (text: string, index: number) => (index > 0 && text.codePointAt(index - 1)! > 0xffff ? index - 1 : index);
+const is_mark_at = (text: string, index: number) => /^\p{M}/u.test(text.slice(index, index + 2));
+// A combining mark or variation selector belongs to the character before it, as in vim. This is where that whole character starts, and where it ends.
+export const base_start = (text: string, index: number) => {
+  let start = char_start(text, index);
+  while (start > 0 && is_mark_at(text, start)) start = char_start(text, start - 1);
+  return start;
+};
+export const after_base = (text: string, index: number) => {
+  let at = index + char_width(text, index);
+  while (is_mark_at(text, at)) at += char_width(text, at);
+  return at;
 };
 
-export const line_start_of = (text: string, index: number) => text.lastIndexOf("\n", index - 1) + 1;
+// Class of a character: -1 newline, 0 blank, 1 word, 2 punctuation, 3 emoji, 4 and up one script each. A big word has only classes -1, 0 and 1. `*` counts every class but 0 and 2 as a word.
+export const char_class = (text: string, index: number, big: boolean): number => {
+  const code = text.codePointAt(base_start(text, index));
+  if (code === undefined) return 1; // past the end counts as a word, as it always has
+  const char = String.fromCodePoint(code);
+  if (char === "\n") return -1;
+  if (/[\t-\r \xa0\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u3000]/.test(char)) return 0;
+  if (big) return 1;
+  if (code < 0x100) return /[\w\xb5\xc0-\xff]/.test(char) ? 1 : 2;
+  if (/\p{Emoji}/u.test(char)) return 3;
+  return CLASS_RUNS.find(([first, last]) => code >= first && code <= last)?.[2] ?? 1;
+};
+
+export const line_start_of = (text: string, index: number) => (index <= 0 ? 0 : text.lastIndexOf("\n", index - 1) + 1);
 
 // Last character of the line, or the empty line's "\n".
 const line_end_of = (text: string, index: number) => {
@@ -49,7 +77,7 @@ function word_forward(text: string, from: number, big: boolean): number {
   if (own > 0) while (index < text.length && char_class(text, index, big) === own) index++;
   else if (own < 0) index++;
   while (index < text.length && is_gap(text, index, big)) index++;
-  return Math.min(index, text.length - 1);
+  return base_start(text, Math.min(index, text.length - 1));
 }
 
 function word_back(text: string, from: number, big: boolean): number {
@@ -62,12 +90,12 @@ function word_back(text: string, from: number, big: boolean): number {
 }
 
 function word_end_forward(text: string, from: number, big: boolean): number {
-  let index = from + 1;
-  while (index < text.length && (char_class(text, index, big) <= 0)) index++;
-  if (index >= text.length) return text.length - 1;
+  let index = after_base(text, from);
+  while (index < text.length && char_class(text, index, big) <= 0) index++;
+  if (index >= text.length) return base_start(text, text.length - 1);
   const own = char_class(text, index, big);
   while (index + 1 < text.length && char_class(text, index + 1, big) === own) index++;
-  return index;
+  return base_start(text, index);
 }
 
 // An empty line counts as a word, so `ge` from one goes on to the word end before it.
@@ -77,7 +105,7 @@ function word_end_back(text: string, from: number, big: boolean): number {
   if (own > 0) while (index > 0 && char_class(text, index, big) === own) index--;
   else if (index > 0) index--;
   while (index > 0 && char_class(text, index, big) <= 0 && !is_empty_line(text, index)) index--;
-  return index;
+  return base_start(text, index);
 }
 
 const SCREEN_UNITS: readonly MotionUnit[] = ["line", "line_start", "line_first", "line_end"];

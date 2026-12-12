@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { find_char, find_char_hit, find_char_matches, move_once } from "../src/shared/text_motion.ts";
+import { char_class, find_char, line_start_of, find_char_hit, find_char_matches, move_once } from "../src/shared/text_motion.ts";
 import type { TextMotion } from "../src/shared/text_motion.ts";
 import { selected_span, selected_text, swap_ends, with_caret } from "../src/content/caret/selection_state.ts";
 
@@ -145,4 +145,122 @@ test("repeating a till find steps over the adjacent match", () => {
   assert.equal(find(0, "o", "forward", true, 1, true), 1);
   assert.equal(find(10, "a", "back", true), 10);
   assert.equal(find(10, "a", "back", true, 1, true), 6);
+});
+
+test("start goes to index 0 when the text opens with a line break", () => {
+  assert.equal(line_start_of("\nabc", 0), 0);
+  assert.equal(line_start_of("\nabc", 1), 1);
+  assert.equal(line_start_of("a\nbc", 3), 2);
+  assert.equal(move_once("\nabc", 2, motion("start")), 0);
+});
+
+test("e steps over an emoji and ends on the start of an emoji that closes the word", () => {
+  const text = "\u{1F600} a b\u{1F600}\u{1F600}";
+  assert.equal(move_once(text, 0, motion("word_end")), 3);
+  assert.equal(move_once(text, 3, motion("word_end")), 5);
+  assert.equal(move_once(text, 5, motion("word_end")), 8);
+  assert.equal(move_once("a\u{1F600}", 0, motion("word_end")), 1);
+});
+
+// The runs of vim 9.2's `utf_class` table (mbyte.c) as [first, last, class], class 2 punctuation and 4 and up one script each. The packed string in text_motion.ts must give exactly these.
+const VIM_RUNS = [
+  [0x37e, 0x37e, 2],
+  [0x387, 0x387, 2],
+  [0x55a, 0x55f, 2],
+  [0x589, 0x589, 2],
+  [0x5be, 0x5be, 2],
+  [0x5c0, 0x5c0, 2],
+  [0x5c3, 0x5c3, 2],
+  [0x5f3, 0x5f4, 2],
+  [0x60c, 0x60c, 2],
+  [0x61b, 0x61b, 2],
+  [0x61f, 0x61f, 2],
+  [0x66a, 0x66d, 2],
+  [0x6d4, 0x6d4, 2],
+  [0x700, 0x70d, 2],
+  [0x964, 0x965, 2],
+  [0x970, 0x970, 2],
+  [0xdf4, 0xdf4, 2],
+  [0xe4f, 0xe4f, 2],
+  [0xe5a, 0xe5b, 2],
+  [0xf04, 0xf12, 2],
+  [0xf3a, 0xf3d, 2],
+  [0xf85, 0xf85, 2],
+  [0x104a, 0x104f, 2],
+  [0x10fb, 0x10fb, 2],
+  [0x1361, 0x1368, 2],
+  [0x166d, 0x166e, 2],
+  [0x169b, 0x169c, 2],
+  [0x16eb, 0x16ed, 2],
+  [0x1735, 0x1736, 2],
+  [0x17d4, 0x17dc, 2],
+  [0x1800, 0x180a, 2],
+  [0x200c, 0x206f, 2],
+  [0x2070, 0x207f, 4],
+  [0x2080, 0x2094, 5],
+  [0x20a0, 0x27ff, 2],
+  [0x2800, 0x28ff, 6],
+  [0x2900, 0x2998, 2],
+  [0x29d8, 0x29db, 2],
+  [0x29fc, 0x29fd, 2],
+  [0x2e00, 0x2e7f, 2],
+  [0x3001, 0x3020, 2],
+  [0x3040, 0x309f, 7],
+  [0x30a0, 0x30ff, 8],
+  [0x3300, 0x9fff, 9],
+  [0xac00, 0xd7a3, 10],
+  [0xf900, 0xfaff, 9],
+  [0xfd3e, 0xfd3f, 2],
+  [0xfe30, 0xfe6b, 2],
+  [0xff00, 0xff0f, 2],
+  [0xff1a, 0xff20, 2],
+  [0xff3b, 0xff40, 2],
+  [0xff5b, 0xff65, 2],
+  [0x1d000, 0x1d24f, 2],
+  [0x1d400, 0x1d7ff, 2],
+  [0x1f000, 0x1f9ff, 2],
+  [0x20000, 0x2a6df, 9],
+  [0x2a700, 0x2b81f, 9],
+  [0x2f800, 0x2fa1f, 9],
+
+] as const;
+
+test("the packed word class table has the edges of vim's own table", () => {
+  const class_of = (code: number) => char_class(String.fromCodePoint(code), 0, false);
+  const emoji = (code: number) => /\p{Emoji}/u.test(String.fromCodePoint(code));
+  for (const [first, last, wanted] of VIM_RUNS) {
+    for (const edge of [first, last]) assert.equal(class_of(edge), emoji(edge) ? 3 : wanted, `U+${edge.toString(16)} inside a run`);
+    for (const edge of [first - 1, last + 1]) if (!emoji(edge)) assert.notEqual(class_of(edge), wanted, `U+${edge.toString(16)} outside a run`);
+  }
+});
+
+test("Hebrew keeps only three of its points as punctuation, as in vim", () => {
+  assert.deepEqual([0x5bd, 0x5be, 0x5bf, 0x5c0, 0x5c1, 0x5c2, 0x5c3, 0x5c4].map((code) => char_class(String.fromCodePoint(code), 0, false)), [1, 2, 1, 2, 1, 1, 2, 1]);
+});
+
+test("a combining mark or a variation selector takes the class of its base", () => {
+  assert.equal(char_class("a\u0301", 1, false), 1);
+  assert.equal(char_class(".\u0301", 1, false), 2);
+  assert.equal(char_class(" \u0301", 1, false), 0);
+  assert.equal(char_class("\u2764\ufe0f", 1, false), 3);
+  assert.equal(move_once("\u2764\ufe0fx y", 0, motion("word")), 2);
+  assert.equal(move_once(".\u0301a b", 0, motion("word")), 2);
+  assert.equal(move_once("e\u0301 x", 0, motion("word_end")), 3);
+});
+
+test("b, ge, B, E and gE walk over emoji and CJK as vim does", () => {
+  const text = "a \u{1F600}. \u6f22\u5b57\u3072\u3089 b";
+  const back = (from: number, big = false) => move_once(text, from, motion("word", { direction: "back", big }));
+  const back_end = (from: number, big = false) => move_once(text, from, motion("word_end", { direction: "back", big }));
+  assert.equal(back(4), 2);
+  assert.equal(back(2), 0);
+  assert.equal(back(11, true), 6);
+  assert.equal(back_end(2), 0);
+  assert.equal(back_end(6), 4);
+  assert.equal(back_end(8), 7);
+  assert.equal(back_end(11), 9);
+  assert.equal(back_end(11, true), 9);
+  assert.equal(move_once("\u{1F600}.", 2, motion("word_end", { direction: "back" })), 0);
+  assert.equal(move_once(text, 2, motion("word_end", { big: true })), 4);
+  assert.equal(move_once(text, 6, motion("word_end", { big: true })), 9);
 });

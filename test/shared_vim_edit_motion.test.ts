@@ -221,3 +221,36 @@ test("a BMP emoji is a word of its own, and a combining mark stays with its base
   assert.equal(run("|café cafe café", "*"), "café cafe |café");
   assert.equal(run("|a❤b a❤b", "*"), "a❤b |a❤b");
 });
+
+test("Hiragana, Katakana, Han and Hangul are word classes of their own, as in vim", () => {
+  assert.equal(run("|ひらカナ ひら ひらカナ", "*"), "ひらカナ |ひら ひらカナ");
+  assert.equal(run("ab|カナ カナ", "*"), "abカナ |カナ");
+  assert.equal(run("|한글ab 한글 한글ab", "*"), "한글ab |한글 한글ab");
+  assert.equal(run("|abカナ", "w"), "ab|カナ");
+  assert.equal(run("|abカナ", "e"), "a|bカナ");
+  assert.equal(run("|ひら漢字", "e"), "ひ|ら漢字");
+  assert.equal(run("|abひらカナ漢字", "diw"), "|ひらカナ漢字");
+});
+
+test("a zero-width space is a blank, and a character above Latin-1 is a word character unless vim's table says otherwise", () => {
+  assert.equal(run("|a​b c", "w"), "a​|b c");
+  assert.equal(run("|a†b c", "w"), "a|†b c");
+  assert.equal(run("|aअb c", "w"), "aअb |c");
+  assert.equal(run("|a×b c", "w"), "a×b |c");
+  assert.equal(run("|aªb c", "w"), "a|ªb c");
+});
+
+test("# and * over emoji and CJK find the same run, as in vim", () => {
+  assert.equal(run("a \u{1F600} b |\u{1F600}", "#"), "a |\u{1F600} b \u{1F600}");
+  assert.equal(run("a \u{1F600} b |\u{1F600}", "*"), "a |\u{1F600} b \u{1F600}");
+  assert.equal(run("\u6f22\u5b57 a |\u6f22\u5b57", "#"), "|\u6f22\u5b57 a \u6f22\u5b57");
+  assert.equal(run("a |\u6f22\u5b57\u3072\u3089 \u6f22\u5b57", "*"), "a \u6f22\u5b57\u3072\u3089 |\u6f22\u5b57");
+});
+
+test("a combining mark stays with its base for w, e and dw", () => {
+  assert.equal(run("|\u2764\ufe0fx y", "w"), "\u2764\ufe0f|x y");
+  assert.equal(run("|\u2764\ufe0fx y", "dw"), "|x y");
+  assert.equal(run("|.\u0301a b", "dw"), "|a b");
+  assert.equal(run("|e\u0301 x", "e"), "e\u0301 |x");
+  assert.equal(run("|a\u05c1a b", "w"), "a\u05c1a |b");
+});

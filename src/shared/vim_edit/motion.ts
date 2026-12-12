@@ -1,9 +1,9 @@
 // Where a motion takes the caret, over the field's logical lines (a line is the text between two line breaks, however the page wraps it).
 // Word, word end, character and find steps come from text_motion.ts. This file adds what a field needs on top: the count, the column that `j` and `k` keep, `$`, `gg` and `G`, and the way a motion behaves under an operator.
 
-import { char_class, find_char_hit, move_once } from "../text_motion.ts";
+import { after_base, char_class, char_start, find_char_hit, move_once } from "../text_motion.ts";
 import type { CharFind, TextMotion } from "../text_motion.ts";
-import { advance_in_row, after_char, char_start, first_non_blank_in_row, row_count, row_end, row_last, row_of, row_start, start_of_row } from "./lines.ts";
+import { advance_in_row, after_char, first_non_blank_in_row, row_count, row_end, row_last, row_of, row_start, start_of_row } from "./lines.ts";
 import { slashes_before, starts_paragraph } from "./pair_object.ts";
 import type { LastSearch, VimState, Operator } from "./types.ts";
 
@@ -52,7 +52,7 @@ function walk(text: string, from: number, motion: TextMotion, count: number): nu
 // `w` found no further word: the text ends first. `text_motion` then stops on the last character, which an operator must also take. Blanks alone on a later row are not part of the word, so the row limit decides there.
 function ran_off_the_end(text: string, from: number, next: number, big: boolean): boolean {
   if (next === from) return true;
-  if (next !== text.length - 1) return false;
+  if (after_char(text, next) !== text.length) return false;
   const own = char_class(text, next, big);
   if (own === 0 && row_of(text, next) > row_of(text, from)) return false;
   return own === 0 || (own > 0 && char_class(text, next - 1, big) === own);
@@ -78,7 +78,8 @@ function word_under_operator(c: MotionContext, motion: TextMotion): Reach {
 function change_word(c: MotionContext, big: boolean): Reach {
   const motion: TextMotion = { unit: "word_end", direction: "forward", big };
   const own = char_class(c.text, c.caret, big);
-  const at_word_end = c.caret + 1 >= c.text.length || char_class(c.text, c.caret + 1, big) !== own;
+  const after = after_base(c.text, c.caret);
+  const at_word_end = after >= c.text.length || char_class(c.text, after, big) !== own;
   const count = c.count ?? 1;
   const target = walk(c.text, c.caret, motion, at_word_end ? count - 1 : count);
   return { target, kind: "inclusive", whole: true };
@@ -205,16 +206,9 @@ function paragraph_edge(c: MotionContext, forward: boolean): Reach | undefined {
   return { target: start, kind: "exclusive" };
 }
 
-// Vim's class of a character for `*` and `\<` `\>`: 0 blank, 1 punctuation, 2 word, 3 emoji. Other scripts share the word class, as `w` does in this engine. A combining mark has the class of the character it sits on.
+// The class of a character for `*` and `\<` `\>`: the shared word classes of `w`, with the ends of the text as blanks.
 function search_class(text: string, at: number): number {
-  let char = at < 0 || at >= text.length ? " " : String.fromCodePoint(text.codePointAt(at)!);
-  while (at > 0 && /\p{M}/u.test(char)) {
-    at = char_start(text, at - 1);
-    char = String.fromCodePoint(text.codePointAt(at)!);
-  }
-  if (" \t\n\u00a0".includes(char)) return 0;
-  if (char > "\u00ff" && /\p{Extended_Pictographic}/u.test(char)) return 3;
-  return /[\p{L}\p{N}_]/u.test(char) ? 2 : 1;
+  return at < 0 || at >= text.length ? 0 : char_class(text, at, false);
 }
 
 // What `*` searches for, as vim's find_ident_under_cursor: the run of one class at or after the caret on its row that is a word, else the run of punctuation under or after it. Only a word is searched whole.
@@ -223,7 +217,7 @@ function word_under(text: string, caret: number): (LastSearch & { start: number 
   const end = row_end(text, caret);
   for (const whole of [true, false]) {
     let at = caret;
-    while (at < end && (whole ? search_class(text, at) < 2 : search_class(text, at) === 0)) at = after_char(text, at);
+    while (at < end && (whole ? [-1, 0, 2].includes(search_class(text, at)) : search_class(text, at) === 0)) at = after_char(text, at);
     if (at >= end) continue;
     const own = search_class(text, at);
     let start = at;
