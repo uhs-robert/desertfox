@@ -14,7 +14,7 @@
   var is_mark_at = (text, index) => new RegExp("^\\p{M}", "u").test(text.slice(index, index + 2));
   var base_start = (text, index) => {
     let start = char_start(text, index);
-    while (start > 0 && is_mark_at(text, start)) start = char_start(text, start - 1);
+    while (start > 0 && text[start - 1] !== "\n" && is_mark_at(text, start)) start = char_start(text, start - 1);
     return start;
   };
   var after_base = (text, index) => {
@@ -401,12 +401,12 @@
     return text[index] === "\n" && index > 0 && text[index - 1] !== "\n" ? index - 1 : index;
   }
   function cursor_of_boundaries(text, anchor, focus) {
-    if (focus > anchor) return { anchor: clamp(text, anchor), caret: clamp(text, focus - 1) };
-    if (focus < anchor) return { anchor: clamp(text, anchor - 1), caret: clamp(text, focus) };
+    if (focus > anchor) return { anchor: clamp(text, anchor), caret: base_start(text, clamp(text, focus - 1)) };
+    if (focus < anchor) return { anchor: base_start(text, clamp(text, anchor - 1)), caret: clamp(text, focus) };
     return { anchor: clamp(text, focus), caret: clamp(text, focus) };
   }
-  function boundaries_of_cursor({ anchor, caret }) {
-    return caret >= anchor ? { anchor, focus: caret + 1 } : { anchor: anchor + 1, focus: caret };
+  function boundaries_of_cursor(text, { anchor, caret }) {
+    return caret >= anchor ? { anchor, focus: after_base(text, caret) } : { anchor: after_base(text, anchor), focus: caret };
   }
 
   // browser_module/sources/visual.js
@@ -909,7 +909,7 @@
         record.anchor = record.focus = record.painted = void 0;
       }
       function selection_ends_of(page_text, anchor_caret, focus_caret) {
-        const ends = convert_ends(page_text, anchor_caret, focus_caret, (text, anchor, focus) => boundaries_of_cursor({ anchor: clamp_index(text, anchor), caret: clamp_index(text, focus) }));
+        const ends = convert_ends(page_text, anchor_caret, focus_caret, (text, anchor, focus) => boundaries_of_cursor(text, { anchor: clamp_index(text, anchor), caret: clamp_index(text, focus) }));
         return ends ?? [anchor_caret, focus_caret];
       }
       function extend_to_lines(selection) {

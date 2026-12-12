@@ -222,15 +222,17 @@ const VIM_RUNS = [
   [0x20000, 0x2a6df, 9],
   [0x2a700, 0x2b81f, 9],
   [0x2f800, 0x2fa1f, 9],
-
 ] as const;
 
-test("the packed word class table has the edges of vim's own table", () => {
+test("the packed word class table gives every code point the class of vim's table", () => {
   const class_of = (code: number) => char_class(String.fromCodePoint(code), 0, false);
-  const emoji = (code: number) => /\p{Emoji}/u.test(String.fromCodePoint(code));
-  for (const [first, last, wanted] of VIM_RUNS) {
-    for (const edge of [first, last]) assert.equal(class_of(edge), emoji(edge) ? 3 : wanted, `U+${edge.toString(16)} inside a run`);
-    for (const edge of [first - 1, last + 1]) if (!emoji(edge)) assert.notEqual(class_of(edge), wanted, `U+${edge.toString(16)} outside a run`);
+  const is_emoji = (code: number) => /\p{Emoji}/u.test(String.fromCodePoint(code));
+  const is_blank = (code: number) => class_of(code) === 0;
+  const wanted_in_runs = (code: number) => VIM_RUNS.find(([first, last]) => code >= first && code <= last)?.[2] ?? 1;
+  for (let code = 0x100; code < 0x30000; code++) {
+    if (code >= 0xd800 && code < 0xe000) continue;
+    if (is_blank(code)) continue;
+    assert.equal(class_of(code), is_emoji(code) ? 3 : wanted_in_runs(code), `U+${code.toString(16)}`);
   }
 });
 
@@ -263,4 +265,13 @@ test("b, ge, B, E and gE walk over emoji and CJK as vim does", () => {
   assert.equal(move_once("\u{1F600}.", 2, motion("word_end", { direction: "back" })), 0);
   assert.equal(move_once(text, 2, motion("word_end", { big: true })), 4);
   assert.equal(move_once(text, 6, motion("word_end", { big: true })), 9);
+});
+
+test("a mark at the start of a line is a character of its own line", () => {
+  const text = "a\n\u0301x";
+  assert.equal(char_class(text, 2, false), 1);
+  assert.equal(move_once(text, 0, motion("word")), 2);
+  assert.equal(move_once(text, 0, motion("word_end")), 3);
+  assert.equal(move_once("a\n\u0301 x", 0, motion("word")), 2);
+  assert.equal(move_once("a\n\u0301 x", 2, motion("word")), 4);
 });

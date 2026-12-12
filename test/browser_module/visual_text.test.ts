@@ -12,7 +12,7 @@ const { text_window_of, caret_of_boundary, cursor_of_boundaries, boundaries_of_c
   text_window_around(doc: unknown, node: unknown, offset: number): TextWindow | undefined;
   caret_of_boundary(text: string, boundary: number): number;
   cursor_of_boundaries(text: string, anchor: number, focus: number): Cursor;
-  boundaries_of_cursor(cursor: Cursor): { anchor: number; focus: number };
+  boundaries_of_cursor(text: string, cursor: Cursor): { anchor: number; focus: number };
   MAX_WINDOW_CHARS: number;
   WINDOW_REACH: number;
 };
@@ -75,13 +75,23 @@ test("a visual selection takes both end characters, whichever way it runs", () =
   assert.deepEqual(cursor_of_boundaries(text, 4, 1), { anchor: 3, caret: 1 }, "a backward anchor is after the anchor's character");
   assert.deepEqual(cursor_of_boundaries(text, 2, 2), { anchor: 2, caret: 2 });
   assert.deepEqual(cursor_of_boundaries(text, 0, 9), { anchor: 0, caret: 5 });
-  assert.deepEqual(boundaries_of_cursor({ anchor: 1, caret: 3 }), { anchor: 1, focus: 4 });
-  assert.deepEqual(boundaries_of_cursor({ anchor: 3, caret: 1 }), { anchor: 4, focus: 1 });
-  assert.deepEqual(boundaries_of_cursor({ anchor: 2, caret: 2 }), { anchor: 2, focus: 3 });
+  assert.deepEqual(boundaries_of_cursor(text, { anchor: 1, caret: 3 }), { anchor: 1, focus: 4 });
+  assert.deepEqual(boundaries_of_cursor(text, { anchor: 3, caret: 1 }), { anchor: 4, focus: 1 });
+  assert.deepEqual(boundaries_of_cursor(text, { anchor: 2, caret: 2 }), { anchor: 2, focus: 3 });
   for (const [anchor, focus] of [[1, 4], [4, 1], [0, 6], [5, 2]] as const) {
-    const ends = boundaries_of_cursor(cursor_of_boundaries(text, anchor, focus));
+    const ends = boundaries_of_cursor(text, cursor_of_boundaries(text, anchor, focus));
     assert.deepEqual([ends.anchor, ends.focus], [anchor, focus], `${anchor} ${focus} round trip`);
   }
+});
+
+test("a visual selection takes a whole emoji or a base with its marks at either end", () => {
+  const text = "a \u{1F600} e\u0301x";
+  assert.deepEqual(boundaries_of_cursor(text, { anchor: 0, caret: 2 }), { anchor: 0, focus: 4 });
+  assert.deepEqual(boundaries_of_cursor(text, { anchor: 2, caret: 0 }), { anchor: 4, focus: 0 });
+  assert.deepEqual(boundaries_of_cursor(text, { anchor: 5, caret: 5 }), { anchor: 5, focus: 7 });
+  assert.deepEqual(cursor_of_boundaries(text, 0, 4), { anchor: 0, caret: 2 });
+  assert.deepEqual(cursor_of_boundaries(text, 4, 0), { anchor: 2, caret: 0 });
+  assert.deepEqual(cursor_of_boundaries(text, 5, 7), { anchor: 5, caret: 5 });
 });
 
 test("hidden visibility leaves text out unless a child shows again, a display: contents wrapper keeps its text, and a block of only <br> keeps its empty line", () => {

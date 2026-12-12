@@ -1,7 +1,7 @@
 // The operators `d`, `c` and `y` over a span of the text, as one edit.
 
 import type { Reach } from "./motion.ts";
-import { after_char, apply_edit, char_start, clamp_caret, first_non_blank_in_row, row_count, row_end, row_of, row_start, start_of_row } from "./lines.ts";
+import { after_char, apply_edit, base_start, clamp_caret, first_non_blank_in_row, row_count, row_end, row_of, row_start, start_of_row } from "./lines.ts";
 import { write_register } from "./registers.ts";
 import type { Done, Operator, Registers } from "./types.ts";
 
@@ -20,7 +20,7 @@ export function span_of_reach(text: string, caret: number, motion: Reach): Span 
     const rows = [row_of(text, caret), row_of(text, motion.target)];
     return rows_span(text, Math.min(...rows), Math.max(...rows));
   }
-  const start = char_start(text, Math.min(caret, motion.target));
+  const start = base_start(text, Math.min(caret, motion.target));
   const last = Math.max(caret, motion.target);
   if (motion.kind === "inclusive") return { start, end: text[last] === "\n" || last >= text.length ? last : after_char(text, last), linewise: false };
   let end = last;
