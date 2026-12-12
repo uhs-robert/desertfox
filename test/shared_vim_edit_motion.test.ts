@@ -215,3 +215,9 @@ test("the search keys widen a visual selection", () => {
   assert.equal(run("|abc def abc", "v*d"), "|bc");
   assert.equal(run("|abc def abc", "*vnd"), "|bc");
 });
+
+test("a BMP emoji is a word of its own, and a combining mark stays with its base", () => {
+  assert.equal(run("|❤ foo ❤", "*"), "❤ foo |❤");
+  assert.equal(run("|café cafe café", "*"), "café cafe |café");
+  assert.equal(run("|a❤b a❤b", "*"), "a❤b |a❤b");
+});

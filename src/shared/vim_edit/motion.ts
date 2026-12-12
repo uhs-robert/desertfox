@@ -205,11 +205,15 @@ function paragraph_edge(c: MotionContext, forward: boolean): Reach | undefined {
   return { target: start, kind: "exclusive" };
 }
 
-// Vim's class of a character for `*` and `\<` `\>`: 0 blank, 1 punctuation, 2 word, 3 emoji. Other scripts share the word class, as `w` does in this engine.
+// Vim's class of a character for `*` and `\<` `\>`: 0 blank, 1 punctuation, 2 word, 3 emoji. Other scripts share the word class, as `w` does in this engine. A combining mark has the class of the character it sits on.
 function search_class(text: string, at: number): number {
-  const char = at < 0 || at >= text.length ? " " : String.fromCodePoint(text.codePointAt(at)!);
+  let char = at < 0 || at >= text.length ? " " : String.fromCodePoint(text.codePointAt(at)!);
+  while (at > 0 && /\p{M}/u.test(char)) {
+    at = char_start(text, at - 1);
+    char = String.fromCodePoint(text.codePointAt(at)!);
+  }
   if (" \t\n\u00a0".includes(char)) return 0;
-  if (char.length > 1 && /\p{Extended_Pictographic}/u.test(char)) return 3;
+  if (char > "\u00ff" && /\p{Extended_Pictographic}/u.test(char)) return 3;
   return /[\p{L}\p{N}_]/u.test(char) ? 2 : 1;
 }
 
@@ -262,7 +266,8 @@ export function reach(spec: MotionSpec, c: MotionContext): Reach | undefined {
   switch (spec.key) {
     case "h": {
       const target = walk_chars(text, caret, count, false);
-      return target === caret ? undefined : { target, kind: "exclusive" };
+      // `yh` at the start of a row still yanks, an empty text, as vim does.
+      return target === caret && c.operator !== "y" ? undefined : { target, kind: "exclusive" };
     }
     case "l": {
       // Under an operator `l` may take the last character of the line, which a plain `l` never rests on.

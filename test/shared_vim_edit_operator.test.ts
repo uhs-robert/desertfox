@@ -244,3 +244,9 @@ test("a search that lands on the caret takes nothing, still empties a yank and s
   assert.equal(run("|abc def", "d*w."), "abc |def");
   assert.equal(press(field("|abc def"), "d*w.").results.at(-1)!.refused, undefined);
 });
+
+test("a yank of nothing empties the register where vim does, and a delete of nothing leaves it", () => {
+  const taken = (start: string, keys: string) => press(press(field(start), "yw"), keys).state.registers['"']!.text;
+  for (const [start, keys] of [["|abc def", "y0"], ["|abc def", "y^"], ["|abc def", "yh"], ["|abc def", "y*"], ["a\n|\nb", "y$"]] as const) assert.equal(taken(start, keys), "", `${start} ${keys}`);
+  for (const [start, keys] of [["|abc def", "dh"], ["|abc def", "d0"]] as const) assert.equal(taken(start, keys), start.includes("abc") ? "abc " : "", `${start} ${keys}`);
+});

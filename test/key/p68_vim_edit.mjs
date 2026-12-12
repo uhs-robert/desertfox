@@ -151,6 +151,20 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
     await wait_value("ta", "foo qux foo");
   });
 
+  await run_case("the last search survives an insert, so n after i and Escape still searches", async () => {
+    await vim_with("ve_search_insert", "foo bar foo");
+    await press_in_turn("ve_search_insert", "g", "g");
+    await poll_until("the caret at the start", async () => (await caret_of("ta")) === 0);
+    await press_keys("*");
+    await poll_until("the caret on the second foo", async () => (await caret_of("ta")) === 8);
+    await press_keys("i");
+    await wait_label("ve_search_insert", "INSERT");
+    await escape();
+    await wait_label("ve_search_insert", "VIM [N]");
+    await press_keys("n");
+    await poll_until("the caret on the search match after the insert", async () => (await caret_of("ta")) === 8);
+  });
+
   await run_case("u is one page undo, ctrl-r one page redo, each times its count", async () => {
     await vim_with("ve_undo", "alpha beta gamma");
     await press_keys("0", "d", "w");
