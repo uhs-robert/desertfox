@@ -5,7 +5,7 @@ import { repeated_find } from "../text_motion.ts";
 import type { CharFind } from "../text_motion.ts";
 import { select_object } from "../text_object.ts";
 import { join_rows, open_row, replace_chars, toggle_case } from "./edits.ts";
-import { after_char, char_start, clamp_caret, first_non_blank_in_row, row_end } from "./lines.ts";
+import { after_char, base_start, clamp_caret, first_non_blank_in_row, row_end } from "./lines.ts";
 import { MOTION_KEYS, reach } from "./motion.ts";
 import type { MotionSpec, Reach } from "./motion.ts";
 import { apply_operator, span_of_reach, whole_rows_for_delete } from "./operator.ts";
@@ -122,7 +122,7 @@ function object_step(state: VimState, parse: Parse, key: string, scope: "inner" 
   const text = key === "W" ? big_word_text(where.text) : where.text;
   const picked = select_object(text, cursor, { object: key === "s" ? "sentence" : "word", scope: scope === "inner" ? "inner" : "around" }, total_count(parse) ?? 1);
   if (!picked) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true, want: state.want });
-  if (visual) return finish(parse, { caret: char_start(where.text, picked.caret), anchor: char_start(where.text, picked.anchor) });
+  if (visual) return finish(parse, { caret: base_start(where.text, picked.caret), anchor: base_start(where.text, picked.anchor) });
   const span: Span = { start: Math.min(picked.anchor, picked.caret), end: Math.max(picked.anchor, picked.caret) + 1, linewise: false };
   return finish(parse, apply_operator(parse.operator!, span, span.start, operator_context(state, parse, where)));
 }

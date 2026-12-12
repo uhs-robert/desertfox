@@ -1,7 +1,7 @@
 // Where a motion takes the caret, over the field's logical lines (a line is the text between two line breaks, however the page wraps it).
 // Word, word end, character and find steps come from text_motion.ts. This file adds what a field needs on top: the count, the column that `j` and `k` keep, `$`, `gg` and `G`, and the way a motion behaves under an operator.
 
-import { after_base, char_class, char_start, find_char_hit, move_once } from "../text_motion.ts";
+import { after_base, char_class, base_start, find_char_hit, move_once } from "../text_motion.ts";
 import type { CharFind, TextMotion } from "../text_motion.ts";
 import { advance_in_row, after_char, first_non_blank_in_row, row_count, row_end, row_last, row_of, row_start, start_of_row } from "./lines.ts";
 import { slashes_before, starts_paragraph } from "./pair_object.ts";
@@ -31,7 +31,7 @@ const WORDS: Record<string, { motion: TextMotion; kind: MotionKind }> = {
 function walk_chars(text: string, from: number, count: number, forward: boolean): number {
   let at = from;
   for (let step = 0; step < count; step++) {
-    const next = forward ? advance_in_row(text, at, 1) : at > row_start(text, at) ? char_start(text, at - 1) : at;
+    const next = forward ? advance_in_row(text, at, 1) : at > row_start(text, at) ? base_start(text, at - 1) : at;
     if (next === at || (forward && next >= row_end(text, at))) break;
     at = next;
   }
@@ -101,7 +101,7 @@ function till_by_character(line: string, from: number, find: CharFind, count: nu
   let remaining = count;
   let match = forward ? line.indexOf(find.char, from + 1) : from > 0 ? line.lastIndexOf(find.char, from - 1) : -1;
   while (match >= 0) {
-    const stop = forward ? char_start(line, match - 1) : after_char(line, match);
+    const stop = forward ? base_start(line, match - 1) : after_char(line, match);
     if (!(again && stop === from) && --remaining === 0) return stop;
     match = forward ? line.indexOf(find.char, match + 1) : match > 0 ? line.lastIndexOf(find.char, match - 1) : -1;
   }
@@ -202,7 +202,7 @@ function paragraph_edge(c: MotionContext, forward: boolean): Reach | undefined {
     }
   }
   const start = start_of_row(c.text, row);
-  if (forward && row === rows.length - 1 && rows[row] !== "") return { target: char_start(c.text, row_end(c.text, start) - 1), kind: "inclusive" };
+  if (forward && row === rows.length - 1 && rows[row] !== "") return { target: base_start(c.text, row_end(c.text, start) - 1), kind: "inclusive" };
   return { target: start, kind: "exclusive" };
 }
 
@@ -221,7 +221,7 @@ function word_under(text: string, caret: number): (LastSearch & { start: number 
     if (at >= end) continue;
     const own = search_class(text, at);
     let start = at;
-    while (start > first && search_class(text, char_start(text, start - 1)) === own) start = char_start(text, start - 1);
+    while (start > first && search_class(text, base_start(text, start - 1)) === own) start = base_start(text, start - 1);
     let stop = at;
     while (stop < end && (whole ? search_class(text, stop) === own : search_class(text, stop) !== 0)) stop = after_char(text, stop);
     return { start, needle: text.slice(start, stop), whole, forward: true };
@@ -234,7 +234,7 @@ function search_starts(text: string, { needle, whole }: LastSearch): number[] {
   const own = search_class(needle, 0);
   const starts: number[] = [];
   for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
-    if (whole && (search_class(text, at > 0 ? char_start(text, at - 1) : -1) === own || search_class(text, at + needle.length) === own)) continue;
+    if (whole && (search_class(text, at > 0 ? base_start(text, at - 1) : -1) === own || search_class(text, at + needle.length) === own)) continue;
     starts.push(at);
     at += needle.length - 1;
   }

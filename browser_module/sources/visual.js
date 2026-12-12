@@ -636,7 +636,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
 
     // V to v the other way: the stored carets become a selection that takes both end characters.
     function selection_ends_of(page_text, anchor_caret, focus_caret) {
-      const ends = convert_ends(page_text, anchor_caret, focus_caret, (text, anchor, focus) => boundaries_of_cursor({ anchor: clamp_index(text, anchor), caret: clamp_index(text, focus) }));
+      const ends = convert_ends(page_text, anchor_caret, focus_caret, (text, anchor, focus) => boundaries_of_cursor(text, { anchor: clamp_index(text, anchor), caret: clamp_index(text, focus) }));
       return ends ?? [anchor_caret, focus_caret];
     }
 

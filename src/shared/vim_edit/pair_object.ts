@@ -2,7 +2,7 @@
 // Quotes follow vim's current_quote and brackets follow current_block, so the odd cases (a quote found ahead on the line, a closing brace on its own line) come out the same.
 // Positions are UTF-16 indexes. Every delimiter is ASCII, so no span starts or ends inside an emoji.
 
-import { after_char, char_start, row_end, row_of, row_start, start_of_row } from "./lines.ts";
+import { after_char, base_start, row_end, row_of, row_start, start_of_row } from "./lines.ts";
 
 export type PairSpec = { kind: "quote"; open: string } | { kind: "block"; open: string; close: string };
 
@@ -126,9 +126,9 @@ function quote_pick(text: string, caret: number, anchor: number | undefined, quo
   let new_caret: number;
   if (empty || before) {
     new_anchor = empty || (!selected && (inside || (line[anchor_col] !== quote && (anchor_col === 0 || line[anchor_col - 1] !== quote)))) ? from : anchor_col;
-    new_caret = char_start(text, base + stop - 1) - base;
+    new_caret = base_start(text, base + stop - 1) - base;
   } else {
-    new_anchor = inside || (!selected && line[anchor_col] !== quote && line[after_char(line, anchor_col)] !== quote) ? char_start(text, base + stop - 1) - base : anchor_col;
+    new_anchor = inside || (!selected && line[anchor_col] !== quote && line[after_char(line, anchor_col)] !== quote) ? base_start(text, base + stop - 1) - base : anchor_col;
     new_caret = from;
   }
   return { kind: "selection", anchor: base + new_anchor, caret: base + new_caret, through_break: false };
@@ -146,7 +146,7 @@ function inc(text: string, at: number): { at: number; step: number } {
 }
 
 function dec(text: string, at: number): { at: number; step: number } {
-  if (at > row_start(text, at)) return { at: char_start(text, at - 1), step: 0 };
+  if (at > row_start(text, at)) return { at: base_start(text, at - 1), step: 0 };
   return at > 0 ? { at: at - 1, step: 1 } : { at, step: -1 };
 }
 
