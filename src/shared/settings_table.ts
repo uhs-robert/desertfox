@@ -90,7 +90,7 @@ export const SETTINGS_TABLE = {
   editable_remove_unsized: { kind: "boolean", default: false, per_site: true },
   // Each frame resolves it against its own address. Set it only for sites whose editor handles Escape itself: in a field, insert mode then keeps Escape for the page and ends when the page drops the field.
   escape_to_page: { kind: "boolean", default: false, per_site: true },
-  // Each frame resolves it against its own address. On, Escape in a text box enters vim mode and a second Escape leaves the box. Off, Escape leaves the box and the field key enters vim mode.
+  // Each frame resolves it against its own address. On, Escape in a text box enters vim mode and a second Escape leaves the box, unless escape_to_page is on for the site. Off, Escape leaves the box and the field key enters vim mode.
   vim_on_escape: { kind: "boolean", default: false, per_site: true },
   // A CSS selector for the element that the scroll commands scroll on the site, for an app with an inner scroll area. It wins over the focus chain. A match that cannot scroll on the axis, a selector that does not parse and no match all leave the usual choice.
   scroll_selector: { kind: "custom", schema: { type: "string" }, default: "", per_site: true },
