@@ -195,6 +195,6 @@ test("a refused pair object keeps a selection that runs through a line break", (
 
 test("a long indent before a brace is read once per row", () => {
   const started = Date.now();
-  assert.equal(run(" ".repeat(20000) + "{|x}", "di{").length, 20003);
-  assert.ok(Date.now() - started < 2000);
+  assert.equal(run("|" + " ".repeat(60000) + "{x}", "di{").length, 60003);
+  assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
 });
