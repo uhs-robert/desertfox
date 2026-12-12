@@ -46,8 +46,8 @@ export function create_mode_state(initial: Mode = "normal", focused: () => unkno
   };
 
   const set_mode_ = (next: Mode) => {
-    // Insert from vim mode follows the field, as the mode it came from does.
-    manual_insert = next === "insert" && mode !== "vim";
+    // Insert from vim mode, or from the insert of its session, follows the field, as the mode it came from does.
+    manual_insert = next === "insert" && mode !== "vim" && !in_vim;
     if (next === "media") media_from_item ||= mode === "item" || (is_line(mode) && back_mode === "item");
     if (is_line(next) && !is_line(mode)) back_mode = mode === "media" || mode === "item" ? mode : "normal";
     follow_focus_to_(next);

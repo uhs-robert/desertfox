@@ -75,6 +75,9 @@ test("a vim bundle that does not load says so and names the module update", asyn
   const toasts = await toast_after_entry();
   assert.equal(toasts.length, 1);
   assert.match(toasts[0]!, /^DesertFox could not load vim\..*:browser_module\.update/);
+  assert.deepEqual(loads.requested, ["vim"], "the entry asked for the bundle");
+  assert.equal(page_mode.get_mode_(), "insert", "the box still types");
+  assert.equal(page_mode.in_vim_(), false);
 });
 
 test("with the setting on, mode.escape in a text box enters vim mode and keeps the focus", () => {
@@ -306,6 +309,16 @@ test("a field focused after the session field went away starts in plain insert, 
   }
 });
 
+test("mode.set insert in the insert of a session does not make the insert manual, so the field still ends it", () => {
+  enter_session(new FakeTextArea());
+  insert_in_session();
+  page_mode.set_mode_("insert");
+  assert.equal(page_mode.is_manual_insert_(), false);
+  page_mode.focus_left_editable_();
+  assert.equal(page_mode.in_vim_(), false);
+  assert.equal(page_mode.get_mode_(), "normal");
+});
+
 test("a repeat focus event of the session's own field keeps the session", () => {
   const box = new FakeTextArea();
   enter_session(box);
@@ -344,16 +357,6 @@ test("the display listens when a session ends with no change of mode, so the par
   page_mode.leave_vim_();
   assert.equal(displays, 1, "a second call changes nothing");
   page_mode.listen_display_(() => {});
-});
-
-test("a vim bundle that cannot load leaves the session, so the box still types", async () => {
-  loads.answer = false;
-  const box = new FakeTextArea();
-  focus(box);
-  vim_enter.run({}, false);
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.equal(page_mode.get_mode_(), "insert");
-  assert.equal(page_mode.in_vim_(), false);
 });
 
 test("a vim start that fails after the bundle loaded shows its own message and no module hint", async () => {
