@@ -131,8 +131,8 @@ export function create_session(deps: SessionDeps) {
       return { ok: false, message: "The field has no cursor to place" };
     }
     if (result.insert && replay) type_again(target, result.insert.count);
-    // The page can blur the box while the edit runs, and insert mode with no field would end only on Escape.
     else if (result.insert && deps.focused() === target) {
+      // The page can blur the box while the edit runs, and insert mode with no field would end only on Escape.
       // An insert that ends some other way than Escape must not leave the text of the one before it for `.`.
       typed = undefined;
       insert = { box: target, start: target.selectionStart ?? 0, length: target.value.length, count: result.insert.count, line: opens_line(), secret: deps.is_secret(target) };
