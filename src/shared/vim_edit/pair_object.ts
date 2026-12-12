@@ -175,7 +175,7 @@ function indent_checker(text: string): (at: number) => boolean {
   };
 }
 
-const slashes_before = (text: string, at: number): number => {
+export const slashes_before = (text: string, at: number): number => {
   let slashes = 0;
   while (at - slashes > 0 && text[at - slashes - 1] === "\\") slashes++;
   return slashes;

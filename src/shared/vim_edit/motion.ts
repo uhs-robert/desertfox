@@ -4,7 +4,7 @@
 import { char_class, find_char_hit, move_once } from "../text_motion.ts";
 import type { CharFind, TextMotion } from "../text_motion.ts";
 import { advance_in_row, after_char, char_start, first_non_blank_in_row, row_count, row_end, row_last, row_of, row_start, start_of_row } from "./lines.ts";
-import { starts_paragraph } from "./pair_object.ts";
+import { slashes_before, starts_paragraph } from "./pair_object.ts";
 import type { VimState, Operator } from "./types.ts";
 
 export type MotionKind = "exclusive" | "inclusive" | "linewise";
@@ -123,25 +123,20 @@ function find_on_row(c: MotionContext, find: CharFind, again: boolean): Reach | 
 
 const BRACKETS = "()[]{}";
 
-const backslashes_before = (text: string, at: number): number => {
-  let count = 0;
-  while (text[at - count - 1] === "\\") count++;
-  return count;
-};
-
 // Vim's findmatchlimit for the bracket at `from`: nesting, a bracket after an odd run of backslashes only matches another such bracket, brackets between quotes are skipped on a line with an even number of `"`, and so are `'x'` and `'\x'`.
 function matching_bracket(text: string, from: number): number | undefined {
   const index = BRACKETS.indexOf(text[from]!);
   const forward = index % 2 === 0;
   const found = BRACKETS[index ^ 1];
-  const escaped = backslashes_before(text, from) % 2;
+  const escaped = slashes_before(text, from) % 2;
   let depth = 0;
   let in_quote = false;
   let quotes_count: boolean | undefined;
   let at = from;
+  // The bounds of the row hold until the scan crosses a line break, so a long single row costs one pass.
+  let start = row_start(text, at);
+  let end = row_end(text, at);
   for (;;) {
-    let start = row_start(text, at);
-    let end = row_end(text, at);
     if (forward ? at >= end : at <= start) {
       if (forward ? end >= text.length : at === 0) return undefined;
       at += forward ? 1 : -1;
@@ -162,11 +157,11 @@ function matching_bracket(text: string, from: number): number | undefined {
     if (c === "") {
       if (at === start || text[at - 1] !== "\\") in_quote = false;
     } else if (c === '"') {
-      if (quotes_count && backslashes_before(text, at) % 2 === 0) in_quote = !in_quote;
+      if (quotes_count && slashes_before(text, at) % 2 === 0) in_quote = !in_quote;
     } else if (c === "'") {
       const skip = forward ? (unit(at + 1) === "\\" && unit(at + 2) && unit(at + 3) === "'" ? 3 : unit(at + 1) && unit(at + 2) === "'" ? 2 : 0) : at - start > 1 ? (unit(at - 2) === "'" ? 2 : unit(at - 2) === "\\" && at - start > 2 && unit(at - 3) === "'" ? 3 : 0) : 0;
       if (skip) at += forward ? skip : -skip;
-    } else if (!in_quote && (c === text[from] || c === found) && backslashes_before(text, at) % 2 === escaped) {
+    } else if (!in_quote && (c === text[from] || c === found) && slashes_before(text, at) % 2 === escaped) {
       if (c === found && depth === 0) return at;
       depth += c === found ? -1 : 1;
     }
@@ -181,9 +176,10 @@ function pair_match(c: MotionContext): Reach | undefined {
     const row = Math.max(0, Math.floor((count * row_count(text) + 99) / 100) - 1);
     return { target: first_non_blank_in_row(text, start_of_row(text, row)), kind: "linewise" };
   }
+  const end = row_end(text, caret);
   let from = caret;
-  while (from < row_end(text, caret) && !BRACKETS.includes(text[from]!)) from++;
-  const target = from < row_end(text, caret) ? matching_bracket(text, from) : undefined;
+  while (from < end && !BRACKETS.includes(text[from]!)) from++;
+  const target = from < end ? matching_bracket(text, from) : undefined;
   return target === undefined ? undefined : { target, kind: "inclusive" };
 }
 
