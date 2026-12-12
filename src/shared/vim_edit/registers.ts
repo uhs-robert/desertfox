@@ -35,6 +35,7 @@ export function write_register(registers: Registers, name: string | undefined, v
     for (let at = 9; at > 1; at--) {
       const older = next[String(at - 1)];
       if (older) next[String(at)] = older;
+      else delete next[String(at)];
     }
     store("1", value);
   } else {

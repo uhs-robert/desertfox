@@ -65,6 +65,7 @@ The keymap is data, not code. It maps a mode and a key sequence to an invocation
 ### Vim mode
 
 - Vim edit engine contract (`src/shared/vim_edit/`). An adapter follows these rules:
+  - The engine is pure. A call takes the text, the caret and the key state, and returns a new state with one net edit and the new caret. It never changes the state it got.
   - Every command is one edit that replaces `[start, end)` with a string. Apply it as one `insertText` or one range `delete`, because each call is one undo step in the page.
   - The engine never undoes. It answers `u` and `<C-r>` with a `request` of kind `undo` or `redo` and a count. The adapter runs them and then sets the caret itself.
   - Read the field before every key and pass its text. The engine clamps a caret that the page moved. Keep the result's `anchor` and `caret` between keys in visual mode.
