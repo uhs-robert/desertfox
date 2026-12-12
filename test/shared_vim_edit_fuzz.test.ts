@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { field, press, tokens } from "./support/vim_edit_run.ts";
 
 // A fixed pseudo-random run of keys over awkward texts. Whatever the keys, the engine must answer with a valid edit and a caret inside the text, and never throw.
-const KEYS = tokens('hjklwbeWBEgGfFtT;,0^$xXDCsSrYJ~pPoOiaIAdcyvVou.123"aq _<Escape><C-r>dwiwawisas😀😀');
-const TEXTS = ["", "a", "\n", "one two\nthree", "  indented\n\n  more text.  Two sentences. here\n", "a,b,c\n\n\nd", "x  \n  y  ", "a😀b😀😀\n😀", "😀"];
+const KEYS = tokens('hjklwbeWBEgGfFtT;,0^$xXDCsSrYJ~pPoOiaIAdcyvVou.123"aq _<Escape><C-r>dwiwawisas\u{1F600}\u{1F600}');
+const TEXTS = ["", "a", "\n", "one two\nthree", "  indented\n\n  more text.  Two sentences. here\n", "a,b,c\n\n\nd", "x  \n  y  ", "a\u{1F600}b\u{1F600}\u{1F600}\n\u{1F600}", "\u{1F600}"];
 
 function generator(seed: number) {
   let state = seed;
