@@ -3,7 +3,7 @@ import { ALT, CTRL } from "./harness.mjs";
 
 export const areas = ["keys", "bundles"];
 
-export async function run_cases({ open_page, press_keys, in_active_tab, wait_event, wait_takes_keys, poll_until, barrier, events, expect, sleep, run_case }) {
+export async function run_cases({ open_page, press_keys, in_active_tab, wait_event, wait_takes_keys, poll_until, barrier, which_key_delay_ms, events, expect, sleep, run_case }) {
   const label_of = (page_id) => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
   const wait_label = (page_id, label) => poll_until(`${label} on ${page_id}`, async () => label_of(page_id) === label);
   const value_of = (id) => in_active_tab(`document.getElementById(${JSON.stringify(id)})?.value ?? null`);
@@ -11,10 +11,11 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
   const wait_value = (id, expected) => poll_until(`${id} to hold ${JSON.stringify(expected)}`, async () => (await value_of(id)) === expected);
   const add_fields = (html) => in_active_tab(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(html)}); 0`);
   const focus_on = (id) => in_active_tab(`document.getElementById(${JSON.stringify(id)}).focus(); 0`);
-  // A two-key command, one key at a time. The barrier proves the first key reached the page, so the second finds the half-typed command.
+  // A two-key command, one key at a time. For an operator the barrier proves the first key reached the page, and its F8 keeps the half-typed command. A prefix of the keymap (`g`) is cancelled by F8, so the wait is the which-key delay, which the prefix starts.
   const press_in_turn = async (page_id, first, second) => {
     await press_keys(first);
-    await barrier(page_id);
+    if (first === "g") await sleep(which_key_delay_ms + 100);
+    else await barrier(page_id);
     await press_keys(second);
   };
   const escape = () => press_keys("-k", "Escape");
@@ -135,7 +136,7 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
   });
 
   await run_case("* and n search for the word from the keymap, and d with N takes the text up to the match against the direction", async () => {
-    await vim_with("ve_search", "foo bar foo baz foo");
+    await vim_with("ve_search", "foo bar foo qux foo");
     await press_in_turn("ve_search", "g", "g");
     await poll_until("the caret at the start", async () => (await caret_of("ta")) === 0);
     await press_keys("*");
@@ -147,7 +148,7 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
     await press_keys("n");
     await poll_until("the caret on the first foo", async () => (await caret_of("ta")) === 0);
     await press_in_turn("ve_search", "d", "N");
-    await wait_value("ta", "foo baz foo");
+    await wait_value("ta", "foo qux foo");
   });
 
   await run_case("u is one page undo, ctrl-r one page redo, each times its count", async () => {
