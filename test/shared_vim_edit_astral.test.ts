@@ -59,6 +59,13 @@ test("pair objects take an emoji inside whole and an emoji beside the delimiters
   assert.deepEqual([picked.anchor, picked.caret], [3, 5]);
 });
 
+test("paragraph objects take rows of emoji whole", () => {
+  assert.equal(run("\u{1F600}\n\u{1F600}|\u{1F600}\n\na", "dip"), "|\na");
+  const picked = press(field("\u{1F600}\n\u{1F600}|\u{1F600}\n\na"), "vip");
+  assert.deepEqual([picked.state.mode, picked.anchor, picked.caret], ["visual_line", 0, 3]);
+  assert.equal(run("a\n\n\u{1F600}|x", "dap"), "|a");
+});
+
 test("T and its repeats stop after a whole emoji", () => {
   assert.equal(run("a\u{1F600}b|c", "dT\u{1F600}"), "a\u{1F600}|c");
   assert.equal(run("a\u{1F600}b|c", "T\u{1F600}x"), "a\u{1F600}|c");
@@ -80,7 +87,7 @@ test("Escape from insert steps back over a whole emoji", () => {
 });
 
 test("no lone surrogate survives a set of commands over emoji text", () => {
-  for (const keys of ["x", "$x", "lx", "Xp", "2x", "dw", "de", "db", "D", "d$", "~", "5~", "rx", "3rx", "dl", "dh", "vd", "v$d", "vlld", "yl$p", "yllP", "J", "cwZ<Escape>", "ciwZ<Escape>", "daw", "diW", "daW", "di(", "da(", "ci\"X<Escape>", "va(d", "vi\"d", "dT\u{1F600}", "yT\u{1F600}P", "$T\u{1F600}x", "T\u{1F600};x", "t\u{1F600},x"]) {
+  for (const keys of ["x", "$x", "lx", "Xp", "2x", "dw", "de", "db", "D", "d$", "~", "5~", "rx", "3rx", "dl", "dh", "vd", "v$d", "vlld", "yl$p", "yllP", "J", "cwZ<Escape>", "ciwZ<Escape>", "daw", "diW", "daW", "di(", "da(", "ci\"X<Escape>", "va(d", "vi\"d", "dip", "dap", "vipd", "vapd", "dT\u{1F600}", "yT\u{1F600}P", "$T\u{1F600}x", "T\u{1F600};x", "t\u{1F600},x"]) {
     for (const start of ["|\u{1F600}a\u{1F600}b", "\u{1F600}|a\u{1F600}b", "\u{1F600}a|\u{1F600}b", "\u{1F600}a\u{1F600}|b", "|\u{1F600}\u{1F600}\u{1F600}", "a\u{1F600}\u{1F600}|"]) {
       const f = press(field(start), keys);
       assert.equal(lone_surrogate.test(f.text), false, `${keys} on ${start} gave ${JSON.stringify(f.text)}`);

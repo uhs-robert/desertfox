@@ -104,6 +104,12 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
     await wait_label("ve_pair", "VIM [N]");
   });
 
+  await run_case("dip takes the paragraph under the caret as whole rows in one native edit", async () => {
+    await vim_with("ve_para", "one\ntwo\n\nthree");
+    await press_keys("g", "g", "j", "d", "i", "p");
+    await wait_value("ta", "\nthree");
+  });
+
   await run_case("u is one page undo, ctrl-r one page redo, each times its count", async () => {
     await vim_with("ve_undo", "alpha beta gamma");
     await press_keys("0", "d", "w");

@@ -198,3 +198,62 @@ test("a long indent before a brace is read once per row", () => {
   assert.equal(run("|" + " ".repeat(60000) + "{x}", "di{").length, 60003);
   assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
 });
+
+const last_refused = (start: string, keys: string): boolean | undefined => {
+  const f = press(field(start), keys);
+  return f.results[f.results.length - 1]!.refused;
+};
+
+test("ip takes the paragraph or the blank run under the caret, as whole rows", () => {
+  assert.equal(run("a\n|b\n\nc", "dip"), "|\nc");
+  assert.equal(run("a\nb\n|\n\nc", "dip"), "a\nb\n|c");
+  assert.equal(run("a\n|b\n\nc", "yipP"), "|a\nb\na\nb\n\nc");
+  assert.equal(run("a\n|b\n\nc", "cipX<Escape>"), "|X\n\nc");
+  assert.equal(run("|a", "dip"), "|");
+  assert.equal(run("|", "dip"), "|");
+});
+
+test("a row of blanks counts as blank", () => {
+  assert.equal(run("a\n|b\n  \t\nc", "dip"), "  |\t\nc");
+  assert.equal(run("a\n\n |\t\nc", "dip"), "a\n|c");
+});
+
+test("ap takes the paragraph and the blank rows after it, else the blank rows before it", () => {
+  assert.equal(run("a\n|b\n\n\nc", "dap"), "|c");
+  assert.equal(run("x\n\na\n|b", "dap"), "|x");
+  assert.equal(run("a\n\n|\nb", "dap"), "|a");
+  assert.equal(run("a\n\n|\n\nb", "dap"), "|a");
+});
+
+test("a count takes more paragraphs and blank runs, and a count past the end is refused", () => {
+  assert.equal(run("|a\n\nb\n\nc", "d2ip"), "|b\n\nc");
+  assert.equal(run("|a\n\nb\n\nc", "d3ip"), "|\nc");
+  assert.equal(run("|a\n\nb\n\nc", "d2ap"), "|c");
+  assert.equal(run("|a\n\nb", "d3ip"), "|");
+  assert.equal(run("|a\n\nb", "d5ap"), "|a\n\nb");
+  assert.equal(last_refused("|a\n\nb", "d5ap"), true);
+});
+
+test("a form feed row or an nroff macro row starts a paragraph", () => {
+  assert.equal(run("a\n|b\n.PP\nc", "dip"), "|.PP\nc");
+  assert.equal(run("a\n.SH x\n|b", "dip"), "|a");
+  assert.equal(run("a\nb\n\f\n|c", "dip"), "a\n|b");
+  assert.equal(run("a\n|b\n.Px\nc", "dip"), "|");
+});
+test("ip in visual mode makes the selection linewise, and a second ip widens it by a paragraph", () => {
+  assert.deepEqual(ends("a\n|b\n\nc", "vip"), { mode: "visual_line", anchor: 0, caret: 2, text: "a\nb\n\nc" });
+  assert.deepEqual(ends("a\n|b\n\nc", "Vip"), { mode: "visual_line", anchor: 0, caret: 2, text: "a\nb\n\nc" });
+  assert.deepEqual(ends("|a\nb\n\nc\n\n\nd", "vipip"), { mode: "visual_line", anchor: 0, caret: 4, text: "a\nb\n\nc\n\n\nd" });
+  assert.deepEqual(ends("|a\n\nb\n\nc", "vapap"), { mode: "visual_line", anchor: 0, caret: 5, text: "a\n\nb\n\nc" });
+  assert.deepEqual(ends("|a\n\nb\n\nc", "v3ip"), { mode: "visual_line", anchor: 0, caret: 3, text: "a\n\nb\n\nc" });
+});
+
+test("ip widens a selection that began below the caret backward, and keeps a charwise mode", () => {
+  assert.deepEqual(ends("a\n\nb\n|c", "vkkip"), { mode: "visual", anchor: 5, caret: 0, text: "a\n\nb\nc" });
+  assert.deepEqual(ends("a\n\nb\n|c", "Vkkip"), { mode: "visual_line", anchor: 5, caret: 0, text: "a\n\nb\nc" });
+});
+
+test("a widening that runs out of text moves as far as it can and is refused", () => {
+  const f = press(field("|a\nb\n\nc"), "vip5ip");
+  assert.deepEqual([f.state.mode, f.caret, f.results[f.results.length - 1]!.refused], ["visual_line", 5, true]);
+});

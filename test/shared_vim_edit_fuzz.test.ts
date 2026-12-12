@@ -4,7 +4,7 @@ import { field, press, tokens } from "./support/vim_edit_run.ts";
 
 // A fixed pseudo-random run of keys over awkward texts. Whatever the keys, the engine must answer with a valid edit and a caret inside the text, and never throw.
 const KEYS = tokens('hjklwbeWBEgGfFtT;,0^$xXDCsSrYJ~pPoOiaIAdcyvVou.123"aq _<Escape><C-r>dwiwawisas"\'`()[]{}bBW\u{1F600}\u{1F600}><');
-const TEXTS = ["", "a", "\n", "one two\nthree", "  indented\n\n  more text.  Two sentences. here\n", "a,b,c\n\n\nd", "x  \n  y  ", "a\u{1F600}b\u{1F600}\u{1F600}\n\u{1F600}", "\u{1F600}", 'f("a)", [b\\)] {\n  c\n}\n"x" \'y\' `z`', "(\n)\n{\n\n}\n  }\n(", '"" "\\"" \\" a\n"'];
+const TEXTS = ["", "a", "\n", "one two\nthree", "  indented\n\n  more text.  Two sentences. here\n", "a,b,c\n\n\nd", "x  \n  y  ", "a\u{1F600}b\u{1F600}\u{1F600}\n\u{1F600}", "\u{1F600}", 'f("a)", [b\\)] {\n  c\n}\n"x" \'y\' `z`', "(\n)\n{\n\n}\n  }\n(", '"" "\\"" \\" a\n"', "a\nb\n\n \t\n\u{1F600}\n\n\nc\n.PP\n\f\nd"];
 
 function generator(seed: number) {
   let state = seed;

@@ -194,6 +194,16 @@ test("a pair object over several lines follows the exclusive span rule", () => {
   assert.equal(run("f(\n  a|,\n  b)", "da("), "|f");
 });
 
+test("a paragraph object takes whole rows into a linewise register", () => {
+  const f = press(field("a\n|b\n\nc"), "dip");
+  assert.deepEqual(f.state.registers['"'], { text: "a\nb", linewise: true });
+  assert.equal(run("|a\n\nb\n\nc", "d2apP"), "|a\n\nb\n\nc");
+  assert.equal(run("a\n|b\n\nc", "yap"), "|a\nb\n\nc");
+  assert.equal(run("a\n|b\n\nc", "dip."), "|c");
+  assert.equal(last_result("a|b", "yap").result.refused, undefined);
+  assert.equal(last_result("a|b", "d2ap").result.refused, true);
+});
+
 test("an unknown key cancels the pending operator", () => {
   assert.equal(run("|one two", "dQ"), "|one two");
   assert.equal(run("|one two", "dcw"), "one |two");
