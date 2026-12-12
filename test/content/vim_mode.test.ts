@@ -33,7 +33,8 @@ function make_flow(loading = { on: false }) {
       const id = leaf.steps[0]!.invocation.id;
       ran.push(id);
       if (id === "vim.enter" && page.field === "text") state.enter_vim_();
-      if (id === "vim.enter_insert") state.leave_vim_();
+      // The session adapter sets insert mode and stays in the session: only the field ends it.
+      if (id === "vim.enter_insert") state.set_mode_("insert");
       if (id === "mode.escape") (state.escape(), (page.field = null));
     },
     leave_insert_: () => (left.push("leave"), state.escape(), (page.field = null)),
@@ -88,8 +89,10 @@ test("i goes back to insert mode in the same field, and a click away then ends i
   assert.equal(state.get_mode_(), "insert");
   assert.equal(press("a"), "pass");
   assert.equal(state.is_manual_insert_(), false);
+  assert.equal(state.in_vim_(), true, "the session holds in its insert");
   blur_field();
   assert.equal(state.get_mode_(), "normal");
+  assert.equal(state.in_vim_(), false);
 });
 
 test("insert mode keeps its keys: unbound keys type, and <C-r> and <C-o> run their commands", () => {
