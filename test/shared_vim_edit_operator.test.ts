@@ -176,6 +176,11 @@ test("text objects after an operator", () => {
   assert.equal(run("one t|wo three", "ciwX<Escape>"), "one |X three");
   assert.equal(run("one two thr|ee", "daw"), "one tw|o");
   assert.equal(run("|a b c d", "d2aw"), "|c d");
+  assert.equal(run("a o|ne two", "d2aW"), "|a");
+  assert.equal(last_result("a o|ne two", "d2aW").f.state.registers['"']?.text, " one two");
+  assert.equal(run("  |b", "daw"), " | ");
+  assert.equal(run(" |b", "daw"), "| ");
+  assert.equal(run("x  |b c", "d2aw"), "|x");
   assert.equal(run("One. T|wo. Three.", "dis"), "One. | Three.");
   assert.equal(run("one t|wo", "dix"), "one t|wo");
   assert.equal(run("one t|wo three", "diW"), "one | three");

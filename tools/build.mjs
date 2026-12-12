@@ -13,7 +13,7 @@ const MAX_BYTES = {
   // Link hints, the grab target pass and the box of a screenshot pick. Loads on the first hint command, not on every page.
   "hints.js": 58.5 * 1024,
   // Caret and visual mode, and the page search.
-  "caret.js": 35 * 1024,
+  "caret.js": 35.5 * 1024,
   // The which-key panel. Loads on a pause in a prefix, or at once after the one-shot normal prefix.
   "whichkey.js": 10.5 * 1024,
   // The command line host in the page, which moves its frame to the bottom, the top or the center, and the remote end for a subframe. Loads on the first `:`.
@@ -45,7 +45,7 @@ const MAX_BYTES = {
   // Keyboard drag.
   "grab.js": 6.5 * 1024,
   // Vim mode: the editing engine, the direct adapter for a textarea and an input, and the block on typed characters. Loads when a box enters the mode.
-  "vim.js": 36.5 * 1024,
+  "vim.js": 37 * 1024,
   // The command line page: the registry validator, the completion sources and the key-capture matcher. Opened by the first `:`. Setting completion, the finder and the list operations are separate chunks.
   "cmdline_page.js": 60.5 * 1024,
   // The which-key panel inside the command line page: the shared panel code, the row builder and a small glue. Loads on the first `?` in list mode.
