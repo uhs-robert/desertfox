@@ -3,7 +3,13 @@
 import { advance_in_row, apply_edit, clamp_caret, row_count, row_end, row_of, row_start } from "./lines.ts";
 import type { Done } from "./types.ts";
 
-export const toggled_case = (text: string): string => Array.from(text, (char) => (char === char.toLowerCase() ? char.toUpperCase() : char.toLowerCase())).join("");
+// A swap that needs more than one code point (ŉ would become two) leaves the character alone, as vim does. ß has no one-point uppercase in JS, so it is mapped by hand.
+export const toggled_case = (text: string): string =>
+  Array.from(text, (char) => {
+    const lower = char.toLowerCase();
+    const swapped = char === lower ? (char === "ß" ? "ẞ" : char.toUpperCase()) : lower;
+    return Array.from(swapped).length === 1 ? swapped : char;
+  }).join("");
 
 // `~`: the count characters from the caret, to the end of the line. The caret moves past them.
 export function toggle_case(text: string, caret: number, count: number): Done {
