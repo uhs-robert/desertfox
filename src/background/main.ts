@@ -680,7 +680,7 @@ browser.tabs.onRemoved.addListener((tab_id) => void jump_leave.forget(tab_id).ca
 browser.windows.onRemoved.addListener((window_id) => void browser_jump_store.forget_window(window_id).catch(warn_and_go("browser_jump_store.forget_window")));
 browser.windows.onRemoved.addListener(() => void repeat_memory.clear_private_without_window().catch(warn_and_go("repeat_memory.clear_private_without_window")));
 void browser_register_store.drop_unnamed_from_disk().catch(warn_and_go("browser_register_store.drop_unnamed_from_disk"));
-void browser_register_store.kind_migrated();
+void browser_register_store.kind_migrated().catch(warn_and_go("browser_register_store.kind_migrated"));
 wire_private_cleanup([browser_register_store, browser_mark_store, browser_jump_store, browser_quickmark_store, browser_macro_recorder, browser_last_played, site_zoom], browser.windows);
 
 // The Worker fills its history at once. The listeners are top level, so a future event page gets the events on wake.

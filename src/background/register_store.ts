@@ -98,16 +98,17 @@ export function create_register_store(deps: RegisterStoreDeps) {
     if (rewritten.length > 0) await area.set(Object.fromEntries(rewritten));
   }
   let migration: Promise<void> | undefined;
-  // Once per background start, in the write queue, and every call waits for it, so no read sees old text and no write is rewritten after it lands. Each home runs on its own,
-  // so a refused one leaves the others migrated. A refusal drops the run, so the next call tries again: an append must not take old text it cannot read for an empty register.
+  // Once per background start, in the write queue, and every store call waits for it, so no read sees old text and no write is rewritten after it lands. Each home runs on its
+  // own, so a refused one leaves the others migrated. A refusal refuses every call that waited on that run, because an append would read the old text as empty and replace it.
+  // It also drops the run, so the next call tries again.
   const kind_migrated = (): Promise<void> =>
     (migration ??= in_turn(async () => {
       const homes: [RegisterArea, readonly string[]][] = [[deps.local(), LOCAL_REGISTER_KEYS], ...SESSION_REGISTER_HOMES.map((keys) => [deps.session(), keys] as [RegisterArea, readonly string[]])];
       const refused = (await Promise.allSettled(homes.map(([area, keys]) => store_kind_with_old_text(area, keys)))).find((result) => result.status === "rejected");
-      if (refused) throw refused.reason;
-    }).catch((error: unknown) => {
-      migration = undefined;
-      warn_and_go("register_store.kind_migrated")(error);
+      if (refused) {
+        migration = undefined;
+        throw new RuntimeRefusal(`The registers could not take their new shape, so they wait. Try again. (${refused.reason instanceof Error ? refused.reason.message : String(refused.reason)})`);
+      }
     }));
   const after_migration = <Args extends unknown[], Result>(job: (...args: Args) => Promise<Result>) => async (...args: Args): Promise<Result> => {
     await kind_migrated();

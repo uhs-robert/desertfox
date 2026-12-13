@@ -532,26 +532,37 @@ test("old text in the session area is gone after a restart, and a private window
   assert.deepEqual(await restarted.read("a", false), lines("line"));
 });
 
-test("a refused migration warns, leaves the other homes migrated and tries again, so an append keeps the old text once storage recovers", async () => {
+test("a refused migration refuses the calls that waited on it, leaves the other homes migrated and tries again on the next call", async () => {
   const browser = browser_with_old_text();
+  let refusals_left = 1;
+  const refusing = { ...browser.local.area, set: async (items: Record<string, unknown>) => (refusals_left-- > 0 ? Promise.reject(new Error("quota")) : browser.local.area.set(items)) } as unknown as RegisterArea;
+  const store = create_register_store({ ...browser.deps, local: () => refusing });
+  const waiting = [store.write("A", charwise("more"), NORMAL), store.read("b", false), store.yank("", charwise("new yank"), NORMAL)];
+  for (const call of waiting) await assert.rejects(call, /could not take their new shape.*quota/);
+  assert.equal(browser.local.values.get(`${REGISTER_STORAGE_PREFIX}a`), "line\n", "the refused append left the old text");
+  assert.deepEqual(browser.session.values.get(UNNAMED_REGISTER_STORAGE_KEY), lines("two\nlines"), "a local refusal still migrates the session area");
+  await store.write("A", charwise("more"), NORMAL);
+  assert.deepEqual(await store.read("a", false), lines("line\nmore"), "the next append joined the old text");
+  assert.deepEqual(await store.read("b", false), charwise("chars"));
+});
+
+test("a register message answers a refused migration as a failed write or an empty read, and a command sees the refusal", async () => {
+  const browser = browser_with_old_text();
+  let refuse = true;
+  const refusing = { ...browser.local.area, set: async (items: Record<string, unknown>) => (refuse ? Promise.reject(new Error("quota")) : browser.local.area.set(items)) } as unknown as RegisterArea;
+  const store = create_register_store({ ...browser.deps, local: () => refusing });
   const warnings: unknown[][] = [];
   const original_warn = console.warn;
   console.warn = (...args: unknown[]) => void warnings.push(args);
   try {
-    let refuse = true;
-    const refusing = { ...browser.local.area, set: async (items: Record<string, unknown>) => (refuse ? Promise.reject(new Error("quota")) : browser.local.area.set(items)) } as unknown as RegisterArea;
-    const store = create_register_store({ ...browser.deps, local: () => refusing });
-    assert.equal(await store.read("b", false), undefined, "old text the refusal left in its old shape reads as empty");
-    assert.ok(warnings.length >= 1);
-    assert.deepEqual(await store.read('"', false), lines("two\nlines"), "a local refusal still migrates the session area");
-    await store.yank("", charwise("new yank"), NORMAL);
-    await store.write("p", charwise("private write"), PRIVATE);
-    assert.deepEqual([await store.read('"', false), await store.read("p", true)], [charwise("new yank"), charwise("private write")], "writes to the session area land");
-    refuse = false;
-    await store.write("A", charwise("more"), NORMAL);
-    assert.deepEqual(await store.read("a", false), lines("line\nmore"), "the append joined the old text");
-    assert.deepEqual(await store.read("b", false), charwise("chars"));
+    const answer = await answer_register_request(store, { type: "register_yank", name: "A", text: "x" }, WEB, OWN_BASE);
+    assert.equal(answer?.ok, false);
+    assert.match((answer as { message: string }).message, /Try again/);
+    assert.equal(await answer_register_request(store, { type: "register_read", name: "a" }, WEB, OWN_BASE), undefined);
+    await assert.rejects(store.items(false), (error: Error) => error.constructor.name === "RuntimeRefusal");
   } finally {
     console.warn = original_warn;
   }
+  refuse = false;
+  assert.deepEqual(await store.read("a", false), lines("line"));
 });
