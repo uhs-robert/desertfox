@@ -1015,8 +1015,8 @@ test("a hint copy leaves the text in the unnamed register, and in the named one 
   await settle();
   named.type(named.labels()[1]!.toLowerCase());
   assert.deepEqual(await answer, { ok: true });
-  assert.deepEqual(page.yanked, [{ type: "register_yank", name: "", text: "https://example.com/one" }]);
-  assert.deepEqual(named.yanked, [{ type: "register_yank", name: "b", text: "two" }]);
+  assert.deepEqual(page.yanked, [{ type: "register_yank", name: "", text: "https://example.com/one", linewise: false }]);
+  assert.deepEqual(named.yanked, [{ type: "register_yank", name: "b", text: "two", linewise: false }]);
 });
 
 test("a hint copy into the black hole copies nothing and shows no message", async () => {

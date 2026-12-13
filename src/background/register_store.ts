@@ -9,6 +9,7 @@ import type { Outcome, RegisterItem, RegisterRead, RegisterRequest, RegisterWrit
 import { BLACK_HOLE_REGISTER, CLIPBOARD_REGISTER, register_kind, register_text, SEARCH_DIRECTION_REGISTER, SEARCH_QUERY_REGISTER, storage_name, text_with_guessed_kind, UNNAMED_REFUSES_ADDON_TEXT, UNNAMED_REGISTER } from "../shared/register_names.ts";
 import type { RegisterText } from "../shared/register_names.ts";
 import { create_write_queue } from "./store_turns.ts";
+import { appended } from "../shared/vim_edit/registers.ts";
 import { REGISTER_MEMORY_STORAGE_PREFIX, REGISTER_PRIVATE_STORAGE_PREFIX, REGISTER_STORAGE_PREFIX, UNNAMED_REGISTER_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import { refused_as, warn_and_go } from "../shared/swallow.ts";
 import { text_origin_of } from "./text_origin.ts";
@@ -37,11 +38,7 @@ const LISTED_ORDER = [UNNAMED_REGISTER, ..."abcdefghijklmnopqrstuvwxyz", SEARCH_
 // Every key a register value can sit under, by area. The unnamed register of a normal window has a key of its own, and only a private window keeps one under a prefix.
 const OVERLAID_NAMES = LISTED_ORDER.filter((name) => name !== UNNAMED_REGISTER);
 const LOCAL_REGISTER_KEYS = OVERLAID_NAMES.map((name) => REGISTER_STORAGE_PREFIX + name);
-const SESSION_REGISTER_KEYS = [UNNAMED_REGISTER_STORAGE_KEY, ...OVERLAID_NAMES.map((name) => REGISTER_MEMORY_STORAGE_PREFIX + name), ...LISTED_ORDER.map((name) => REGISTER_PRIVATE_STORAGE_PREFIX + name)];
-
-// Text joins as vim joins a register: whole lines on either side make the result whole lines, each part on lines of its own.
-const joined_text = (before: RegisterText, added: RegisterText): RegisterText =>
-  before.linewise || added.linewise ? { text: `${before.text}\n${added.text}`, linewise: true } : { text: before.text + added.text, linewise: false };
+const SESSION_REGISTER_HOMES = [[UNNAMED_REGISTER_STORAGE_KEY], OVERLAID_NAMES.map((name) => REGISTER_MEMORY_STORAGE_PREFIX + name), LISTED_ORDER.map((name) => REGISTER_PRIVATE_STORAGE_PREFIX + name)];
 
 const PREVIEW_CHARS = 40;
 
@@ -101,13 +98,17 @@ export function create_register_store(deps: RegisterStoreDeps) {
     if (rewritten.length > 0) await area.set(Object.fromEntries(rewritten));
   }
   let migration: Promise<void> | undefined;
-  // Once per background start, in the write queue, and every read waits for it, so no read sees old text and no write is rewritten after it lands. A failed run leaves the old
-  // text unread until the next start tries again.
+  // Once per background start, in the write queue, and every call waits for it, so no read sees old text and no write is rewritten after it lands. Each home runs on its own,
+  // so a refused one leaves the others migrated. A refusal drops the run, so the next call tries again: an append must not take old text it cannot read for an empty register.
   const kind_migrated = (): Promise<void> =>
     (migration ??= in_turn(async () => {
-      await store_kind_with_old_text(deps.local(), LOCAL_REGISTER_KEYS);
-      await store_kind_with_old_text(deps.session(), SESSION_REGISTER_KEYS);
-    }).catch(warn_and_go("register_store.kind_migrated")));
+      const homes: [RegisterArea, readonly string[]][] = [[deps.local(), LOCAL_REGISTER_KEYS], ...SESSION_REGISTER_HOMES.map((keys) => [deps.session(), keys] as [RegisterArea, readonly string[]])];
+      const refused = (await Promise.allSettled(homes.map(([area, keys]) => store_kind_with_old_text(area, keys)))).find((result) => result.status === "rejected");
+      if (refused) throw refused.reason;
+    }).catch((error: unknown) => {
+      migration = undefined;
+      warn_and_go("register_store.kind_migrated")(error);
+    }));
   const after_migration = <Args extends unknown[], Result>(job: (...args: Args) => Promise<Result>) => async (...args: Args): Promise<Result> => {
     await kind_migrated();
     return job(...args);
@@ -149,7 +150,7 @@ export function create_register_store(deps: RegisterStoreDeps) {
       const before = await read_stored(name, is_private);
       if (before !== undefined && Array.isArray(before) !== Array.isArray(value)) throw new RuntimeRefusal(`Register ${storage_name(name)} holds ${Array.isArray(before) ? "a macro" : "text"}, so ${Array.isArray(value) ? "steps" : "text"} cannot join it`);
       if (Array.isArray(before)) kept = [...before, ...(value as BoundInvocation[])];
-      else if (before !== undefined) kept = joined_text(before, value as RegisterText);
+      else kept = appended(before, value as RegisterText);
     }
     const register = storage_name(name);
     if (is_private) return deps.session().set({ [REGISTER_PRIVATE_STORAGE_PREFIX + register]: kept });

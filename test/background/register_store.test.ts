@@ -499,10 +499,10 @@ test("the migration runs once per start, and a rerun or a later start writes not
   const deps = { ...browser.deps, local: () => counted(browser.local.area), session: () => counted(browser.session.area) };
   const store = create_register_store(deps);
   await Promise.all([store.kind_migrated(), store.kind_migrated(), store.read("a", false)]);
-  assert.equal(sets, 2, "one write per area");
+  assert.equal(sets, 4, "one write per home that holds old text");
   const migrated = [Object.fromEntries(browser.local.values), Object.fromEntries(browser.session.values)];
   await create_register_store(deps).kind_migrated();
-  assert.equal(sets, 2);
+  assert.equal(sets, 4);
   assert.deepEqual([Object.fromEntries(browser.local.values), Object.fromEntries(browser.session.values)], migrated);
 });
 
@@ -532,17 +532,25 @@ test("old text in the session area is gone after a restart, and a private window
   assert.deepEqual(await restarted.read("a", false), lines("line"));
 });
 
-test("a migration the storage refuses only warns, and the store still reads and writes", async () => {
+test("a refused migration warns, leaves the other homes migrated and tries again, so an append keeps the old text once storage recovers", async () => {
   const browser = browser_with_old_text();
   const warnings: unknown[][] = [];
   const original_warn = console.warn;
   console.warn = (...args: unknown[]) => void warnings.push(args);
   try {
-    const refusing = { ...browser.local.area, set: async () => Promise.reject(new Error("quota")) } as unknown as RegisterArea;
+    let refuse = true;
+    const refusing = { ...browser.local.area, set: async (items: Record<string, unknown>) => (refuse ? Promise.reject(new Error("quota")) : browser.local.area.set(items)) } as unknown as RegisterArea;
     const store = create_register_store({ ...browser.deps, local: () => refusing });
-    assert.equal(await store.read("b", false), undefined, "old text that kept its old shape reads as empty");
-    assert.equal(warnings.length, 1);
-    assert.deepEqual(await store.read('"', false), undefined, "the session area waits for the next start too");
+    assert.equal(await store.read("b", false), undefined, "old text the refusal left in its old shape reads as empty");
+    assert.ok(warnings.length >= 1);
+    assert.deepEqual(await store.read('"', false), lines("two\nlines"), "a local refusal still migrates the session area");
+    await store.yank("", charwise("new yank"), NORMAL);
+    await store.write("p", charwise("private write"), PRIVATE);
+    assert.deepEqual([await store.read('"', false), await store.read("p", true)], [charwise("new yank"), charwise("private write")], "writes to the session area land");
+    refuse = false;
+    await store.write("A", charwise("more"), NORMAL);
+    assert.deepEqual(await store.read("a", false), lines("line\nmore"), "the append joined the old text");
+    assert.deepEqual(await store.read("b", false), charwise("chars"));
   } finally {
     console.warn = original_warn;
   }
