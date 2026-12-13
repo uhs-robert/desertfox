@@ -144,3 +144,18 @@ test("a visual J and a visual r repeat with . over the same amount of text", () 
   assert.equal(run("|a\nb\nc\nd\ne", "VjJj."), "a b\nc| d\ne");
   assert.equal(run("|abcd efgh", "vlrxw."), "xxcd |xxgh");
 });
+
+// Cases below were compared with `vim -es` 9.2.
+test("Vr, V~ and Vy put the caret on the row start unless the caret end is on a higher row", () => {
+  assert.equal(run("a|bc", "Vrx"), "|xxx");
+  assert.equal(run("a|bc", "V~"), "|ABC");
+  assert.equal(run("a|bc", "Vy"), "|abc");
+  assert.equal(run("abc\nde|f", "Vkrx"), "|xxx\nxxx");
+  assert.equal(run("abc\nde|f", "Vk~"), "AB|C\nDEF");
+  assert.equal(run("abc\nde|f", "Vky"), "ab|c\ndef");
+  assert.equal(run("ab|c\ndef", "Vj~"), "|ABC\nDEF");
+  assert.equal(run("ab|c\ndef", "Vjy"), "|abc\ndef");
+  assert.equal(run("abc\nd|ef", "Vkj~"), "abc\n|DEF");
+  assert.equal(run("abc\nd|ef", "Vkjy"), "abc\n|def");
+  assert.equal(run("  ab|c\n def", "Vj~"), "|  ABC\n DEF");
+});

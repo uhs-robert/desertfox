@@ -44,8 +44,8 @@ export function shape_selection(text: string, caret: number, shape: VisualShape)
   return { anchor: caret, caret: Math.min(advance_in_row(text, start, shape.width - 1), row_last(text, start)) };
 }
 
-// Where the caret lands after a visual yank or case change: the start of the selection.
-const selection_home = (mode: VimMode, { anchor, caret }: VisualEnds, span: Span) => (mode === "visual_line" ? Math.min(anchor, caret) : span.start);
+// Where the caret lands after a visual yank or case change: the start of the selection. Linewise, vim keeps the caret end only when it is on a higher row than the anchor.
+const selection_home = (text: string, mode: VimMode, { anchor, caret }: VisualEnds, span: Span) => (mode === "visual_line" && row_of(text, caret) < row_of(text, anchor) ? caret : span.start);
 
 // `char` is the character that `r` puts in place of every character of the selection.
 export type VisualContext = OperatorContext & { mode: VimMode; ends: VisualEnds; count: number; break_at: number | undefined; char?: string | undefined };
@@ -73,14 +73,14 @@ function edited(text: string, edit: { start: number; end: number; insert: string
 // A visual operator or `~` or a put: the selection becomes one edit, and the mode returns to normal.
 export function visual_operate(key: string, c: VisualContext): Done {
   const span = visual_span(c.text, c.mode, c.ends, c.break_at);
-  const home = selection_home(c.mode, c.ends, span);
+  const home = selection_home(c.text, c.mode, c.ends, span);
   const shape = visual_shape(c.text, c.mode, c.ends, c.break_at !== undefined && c.break_at === Math.max(c.ends.anchor, c.ends.caret));
   const done = ((): Done => {
     if (key === "d" || key === "c" || key === "y") return apply_operator(key, span, home, c);
     if (key === "J") return join_rows(c.text, span.start, shape.lines > 1 ? shape.lines : undefined);
     if (key === "r") {
       const insert = Array.from(c.text.slice(span.start, span.end), (char) => (char === "\n" ? char : c.char!)).join("");
-      return edited(c.text, { start: span.start, end: span.end, insert }, home);
+      return edited(c.text, { start: span.start, end: span.end, insert }, span.start);
     }
     if (key === "~") {
       const insert = toggled_case(c.text.slice(span.start, span.end));
