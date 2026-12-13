@@ -26,9 +26,13 @@ export const char_width = (text: string, index: number) => (text.codePointAt(ind
 const char_start = (text: string, index: number) => (index > 0 && text.codePointAt(index - 1)! > 0xffff ? index - 1 : index);
 const is_mark_at = (text: string, index: number) => text[index - 1] !== "\n" && /^\p{M}/u.test(text.slice(index, index + 2));
 // A combining mark or variation selector belongs to the character before it on its line, as in vim. This is where that whole character starts, and where it ends.
+// The last run of marks found is kept, so a loop that steps one mark at a time costs linear time instead of walking the run back on each step. It is trusted only for the same string and an index strictly inside the run.
+let marks_of: { text: string; start: number; end: number } | undefined;
 export const base_start = (text: string, index: number) => {
+  if (marks_of?.text === text && index > marks_of.start && index < marks_of.end) return marks_of.start;
   let start = char_start(text, index);
   while (start > 0 && is_mark_at(text, start)) start = char_start(text, start - 1);
+  if (start < index) marks_of = { text, start, end: after_base(text, start) };
   return start;
 };
 export const after_base = (text: string, index: number) => {

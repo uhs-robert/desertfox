@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { after_base, char_class, find_char, line_start_of, find_char_hit, find_char_matches, move_once } from "../src/shared/text_motion.ts";
+import { after_base, base_start, char_class, find_char, line_start_of, find_char_hit, find_char_matches, move_once } from "../src/shared/text_motion.ts";
 import type { TextMotion } from "../src/shared/text_motion.ts";
 import { selected_span, selected_text, swap_ends, with_caret } from "../src/content/caret/selection_state.ts";
 
@@ -280,4 +280,25 @@ test("after_base ends at a line break and takes no mark of the next line", () =>
   assert.equal(after_base("\ńx", 0), 1);
   assert.equal(after_base("áb", 0), 2);
   assert.equal(after_base("a\ń", 0), 1);
+});
+
+test("base_start never reuses a mark run from other text", () => {
+  const marks = "́".repeat(5);
+  const first = `ab${marks}c`;
+  assert.equal(base_start(first, 4), 1);
+  assert.equal(base_start(`xy${marks}c`, 4), 1);
+  assert.equal(base_start(`a b${marks}`, 4), 2);
+  assert.equal(base_start(`ab c${marks}`, 4), 3);
+  assert.equal(base_start(`a\n${marks}`, 3), 2);
+  assert.equal(base_start(first, 7), 7);
+  assert.equal(base_start(first, 5), 1);
+});
+
+test("w crosses a long run of marks in linear time", () => {
+  const text = `a b${"́".repeat(20000)} c`;
+  const started = performance.now();
+  assert.equal(move_once(text, 2, motion("word")), 20004);
+  assert.equal(move_once(text, 20004, motion("word", { direction: "back" })), 2);
+  // Linear takes a few ms and the quadratic scan took 17 s, so the wide limit does not flake.
+  assert.ok(performance.now() - started < 1000);
 });
