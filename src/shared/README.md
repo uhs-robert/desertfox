@@ -60,7 +60,7 @@ The detail of the long entries is in the "Shared files for ..." sections of thes
 - `load_commands.ts`: fetches `commands.json` for the help and status pages. Not for the content script.
 - `media_values.ts`: the value patterns of the `media` actions. Apart from `media.ts` so the `media` bundle does not carry these texts.
 - `quality.ts`: the messages between the background and the `quality` bundle.
-- `register_names.ts`: the register names and the one check every register user shares.
+- `register_names.ts`: the register names and the one check every register user shares, and `RegisterText`, the text of a register with its kind.
 - `score.ts`: the fuzzy scorer for every completion source. It scores like fzf version 1 and counts a dot as a word break. `rank_top` gives the first rows of `rank` with their scores.
 - `send_key_limit.ts`: the most key pairs one `page.send_key` call sends.
 - `setting_list.ts`: the settings page's view of every setting: typed value, top layer, kind and allowed values.

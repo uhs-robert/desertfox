@@ -310,10 +310,11 @@ export type JumpLeave = { type: "jump_leave"; url: string; x: number; y: number 
 export type JumpAnswer = MarkAnswer;
 
 // From the `caret` bundle: one register read or write. The background answers by the sender tab's privacy. A read answers the value, or nothing for an empty register and a refused name. A write answers an `Outcome`. A content script writes text only.
+// `linewise` marks text of whole lines (`RegisterText`). Without it the text is a run of characters.
 export type RegisterRead = { type: "register_read"; name: string };
-export type RegisterWrite = { type: "register_write"; name: string; text: string };
+export type RegisterWrite = { type: "register_write"; name: string; text: string; linewise?: boolean };
 // A yank: the text goes to the named register, if any (`""` names none), and to the unnamed one. A black hole name drops it.
-export type RegisterYank = { type: "register_yank"; name: string; text: string };
+export type RegisterYank = { type: "register_yank"; name: string; text: string; linewise?: boolean };
 export type RegisterRequest = RegisterRead | RegisterWrite | RegisterYank;
 
 // From the `editor` bundle: the focused field's text to edit outside the browser. `token` names this page's pending edit, `ext` is the command's own extension (else the background resolves the site's `editor_ext`). The answer is `EditorAnswer`.

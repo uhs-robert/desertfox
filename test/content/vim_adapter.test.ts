@@ -399,14 +399,11 @@ test("a password box takes edits and reads and writes no register", async () => 
   assert.deepEqual(s.reads, []);
 });
 
-test("a linewise yank is stored with a trailing line break and read back as lines", async () => {
+test("a linewise yank is written with its kind and read back as lines", async () => {
   const s = setup("one\ntwo", 0);
   await type(s, "y", "y");
   assert.deepEqual(s.written.at(-1)!.find((write) => write.name === '"')?.register, { text: "one", linewise: true });
-  const { from_stored } = await import("../../src/content/vim/registers.ts");
-  assert.deepEqual(from_stored("one\n"), { text: "one", linewise: true });
-  assert.deepEqual(from_stored("one"), { text: "one", linewise: false });
-  s.store.set('"', from_stored("one\n"));
+  s.store.set('"', { text: "one", linewise: true });
   await s.session.run(["p"], undefined, undefined);
   assert.equal(s.box.value, "one\none\ntwo");
 });

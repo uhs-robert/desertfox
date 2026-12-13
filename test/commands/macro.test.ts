@@ -11,6 +11,7 @@ import { apply_count } from "../../src/background/count.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import { NORMAL } from "../support/text_origins.ts";
+import { charwise } from "../../src/shared/register_names.ts";
 
 const CTX: CommandContext = { tab_id: 1, window_id: 1, frame_id: 0, mode: "normal" };
 
@@ -62,7 +63,7 @@ test("an empty recording clears the register, as q a q does in vim", async () =>
 
 test("appending to a text register refuses before the recording starts", async () => {
   const { handlers, store, recorder } = make();
-  await store.write("a", "text", NORMAL);
+  await store.write("a", charwise("text"), NORMAL);
   await assert.rejects(handlers.record(CTX, { reg: "A" }), /holds text/);
   assert.equal(await recorder.register_of(false), undefined);
 });

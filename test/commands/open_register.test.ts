@@ -44,7 +44,7 @@ async function open_with(args: Record<string, unknown>) {
 }
 
 test("with no register the clipboard is opened, and a register opens its text", async () => {
-  const opened = stub({ [`${REGISTER_STORAGE_PREFIX}a`]: "https://reg.example/a" });
+  const opened = stub({ [`${REGISTER_STORAGE_PREFIX}a`]: { text: "https://reg.example/a", linewise: false } });
   await open_with({ where: "here" });
   await open_with({ where: "here", register: "a" });
   await open_with({ where: "tab", register: "A" });
@@ -62,7 +62,7 @@ test("a register that is empty, or holds a macro, refuses", async () => {
 });
 
 test("`\"+p` reads the clipboard and a private window reads its own register", async () => {
-  const opened = stub({ [`${REGISTER_STORAGE_PREFIX}a`]: "https://normal.example/", [`${REGISTER_PRIVATE_STORAGE_PREFIX}a`]: "https://private.example/" }, true);
+  const opened = stub({ [`${REGISTER_STORAGE_PREFIX}a`]: { text: "https://normal.example/", linewise: false }, [`${REGISTER_PRIVATE_STORAGE_PREFIX}a`]: { text: "https://private.example/", linewise: false } }, true);
   await open_with({ where: "here", register: "+" });
   await open_with({ where: "here", register: "a" });
   assert.deepEqual(opened.map((entry) => (entry.options as { url: string }).url), ["https://clip.example/", "https://private.example/"]);

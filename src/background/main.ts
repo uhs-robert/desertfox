@@ -4,6 +4,7 @@ import type { Handlers } from "./message_table.ts";
 import { page_handlers } from "./page_messages.ts";
 import { content_handlers } from "./content_messages.ts";
 import { best_effort, ignore_refusal, refused_as, warn_and_go } from "../shared/swallow.ts";
+import { charwise } from "../shared/register_names.ts";
 import type { BackgroundToContent, DevtoolsHello, FocusedFrameMode, ToBackground } from "../shared/messages/index.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
 import { effective_settings } from "../shared/config.ts";
@@ -602,7 +603,7 @@ const external_editor = create_external_editor({
   session: browser.storage.session,
   client: native_host,
   send_done: send_editor_done,
-  save_text: browser_register_store.write,
+  save_text: (register, text, origin) => browser_register_store.write(register, charwise(text), origin),
   toast: (tab_id, frame_id, message) => show_toast_on_tab({ tab_id, frame_id }, "text.edit_external", message, "error"),
   tab_exists: (tab_id) => ignore_refusal(browser.tabs.get(tab_id)).then((tab) => tab !== undefined),
   private_window_open: has_private_window,
@@ -679,6 +680,7 @@ browser.tabs.onRemoved.addListener((tab_id) => void jump_leave.forget(tab_id).ca
 browser.windows.onRemoved.addListener((window_id) => void browser_jump_store.forget_window(window_id).catch(warn_and_go("browser_jump_store.forget_window")));
 browser.windows.onRemoved.addListener(() => void repeat_memory.clear_private_without_window().catch(warn_and_go("repeat_memory.clear_private_without_window")));
 void browser_register_store.drop_unnamed_from_disk().catch(warn_and_go("browser_register_store.drop_unnamed_from_disk"));
+void browser_register_store.kind_migrated();
 wire_private_cleanup([browser_register_store, browser_mark_store, browser_jump_store, browser_quickmark_store, browser_macro_recorder, browser_last_played, site_zoom], browser.windows);
 
 // The Worker fills its history at once. The listeners are top level, so a future event page gets the events on wake.

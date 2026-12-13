@@ -29,7 +29,8 @@ export function make_macro_handlers(deps: MacroCommandDeps) {
       if (deps.replay()?.is_playing()) throw new RuntimeRefusal("A macro is playing, so recording cannot start");
       const is_private = await deps.is_private(ctx);
       // An uppercase name appends, and steps cannot join text. Checked now so the refusal comes before a recording that could not be stored.
-      if (args.reg !== storage_name(args.reg) && typeof (await deps.store.read(args.reg, is_private)) === "string") throw new RuntimeRefusal(`Register ${storage_name(args.reg)} holds text, so a macro cannot join it`);
+      const appended_to = args.reg === storage_name(args.reg) ? undefined : await deps.store.read(args.reg, is_private);
+      if (appended_to !== undefined && !Array.isArray(appended_to)) throw new RuntimeRefusal(`Register ${storage_name(args.reg)} holds text, so a macro cannot join it`);
       await deps.recorder.start(args.reg, is_private);
     },
     stop: async (ctx: CommandContext) => {

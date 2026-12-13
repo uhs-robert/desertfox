@@ -1,19 +1,20 @@
-// The register store of the background, reached by message: a read never sees a value older than the last write, and a charwise register that ends in a line break keeps its kind.
+// The register store of the background, reached by message: a read never sees a value older than the last write, and every register keeps its kind, in any frame.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const sent: { type: string; text?: string }[] = [];
+type Stored = { text: string; linewise: boolean } | { id: string }[];
+const sent: { type: string; text?: string; linewise?: boolean }[] = [];
 const releases: (() => void)[] = [];
-const stored = new Map<string, string>();
+const stored = new Map<string, Stored>();
 Object.assign(globalThis, {
   browser: {
     runtime: {
-      sendMessage: (message: { type: string; name: string; text?: string }) => {
+      sendMessage: (message: { type: string; name: string; text?: string; linewise?: boolean }) => {
         sent.push(message);
         if (message.type === "register_read") return Promise.resolve(stored.get(message.name || '"'));
         // The write takes effect when the store answers, as the real one does.
-        return new Promise((resolve) => releases.push(() => (stored.set(message.name || '"', message.text!), resolve(undefined))));
+        return new Promise((resolve) => releases.push(() => (stored.set(message.name || '"', { text: message.text!, linewise: message.linewise === true }), resolve(undefined))));
       },
     },
   },
@@ -21,7 +22,7 @@ Object.assign(globalThis, {
 const { read_stored, write_stored } = await import("../../src/content/vim/registers.ts");
 
 test("a read right after a write waits for the write, so yyp puts the new text", async () => {
-  stored.set('"', "old");
+  stored.set('"', { text: "old", linewise: false });
   write_stored([{ name: '"', register: { text: "one", linewise: true } }]);
   const read = read_stored('"');
   await new Promise((resolve) => setTimeout(resolve));
@@ -31,13 +32,30 @@ test("a read right after a write waits for the write, so yyp puts the new text",
   assert.deepEqual(sent.map((message) => message.type), ["register_yank", "register_read"]);
 });
 
-test("a charwise register that ends in a line break reads back as charwise, and the stored text of lines as linewise", async () => {
-  write_stored([{ name: '"', register: { text: "ab\n", linewise: false } }]);
+test("a yank sends its kind with the text, so a charwise register that ends in a line break stays charwise", async () => {
+  sent.length = 0;
+  write_stored([{ name: '"', register: { text: "ab\n", linewise: false } }, { name: "a", register: { text: "ab\n", linewise: false } }]);
   releases.shift()!();
-  assert.deepEqual(await read_stored('"'), { text: "ab\n", linewise: false });
+  assert.deepEqual(sent, [{ type: "register_yank", name: "a", text: "ab\n", linewise: false }]);
+  assert.deepEqual(await read_stored("a"), { text: "ab\n", linewise: false });
   write_stored([{ name: '"', register: { text: "ab", linewise: true } }]);
   releases.shift()!();
   assert.deepEqual(await read_stored('"'), { text: "ab", linewise: true });
-  stored.set('"', "other\n");
-  assert.deepEqual(await read_stored('"'), { text: "other", linewise: true });
+});
+
+test("a frame that did not write the register reads the kind the store holds", async () => {
+  stored.set("b", { text: "ab\n", linewise: false });
+  stored.set("c", { text: "ab", linewise: true });
+  stored.set("e", { text: "", linewise: true });
+  assert.deepEqual(await read_stored("b"), { text: "ab\n", linewise: false });
+  assert.deepEqual(await read_stored("c"), { text: "ab", linewise: true });
+  assert.deepEqual(await read_stored("e"), { text: "", linewise: true }, "an empty line is text");
+});
+
+test("an empty register and a macro read as nothing", async () => {
+  stored.set("d", { text: "", linewise: false });
+  stored.set("m", [{ id: "tab.next" }]);
+  assert.equal(await read_stored("d"), undefined);
+  assert.equal(await read_stored("m"), undefined);
+  assert.equal(await read_stored("z"), undefined);
 });
