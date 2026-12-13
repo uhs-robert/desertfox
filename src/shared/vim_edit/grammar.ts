@@ -4,8 +4,9 @@
 import { repeated_find } from "../text_motion.ts";
 import type { CharFind } from "../text_motion.ts";
 import { select_object } from "../text_object.ts";
+import { current_word } from "./word_object.ts";
 import { join_rows, open_row, replace_chars, toggle_case } from "./edits.ts";
-import { after_char, base_start, clamp_caret, first_non_blank_in_row, row_end } from "./lines.ts";
+import { after_char, base_start, clamp_caret, first_non_blank_in_row, row_end, row_start } from "./lines.ts";
 import { MOTION_KEYS, reach } from "./motion.ts";
 import type { MotionSpec, Reach } from "./motion.ts";
 import { apply_operator, span_of_reach, whole_rows_for_delete } from "./operator.ts";
@@ -66,9 +67,14 @@ function motion_step(state: VimState, parse: Parse, spec: MotionSpec, where: Whe
   // A password box keeps no search, as it keeps no register.
   const searched = where.secret ? undefined : found.search;
   if (!parse.operator) return finish(parse, { ...move_caret(state, found, where, remembered), last_search: searched });
-  const reached = span_of_reach(where.text, where.caret, found);
+  return finish(parse, { ...operate_to(state, parse, where, where.caret, found), last_find: remembered, last_search: searched, counts_without_edit: found.search !== undefined && parse.operator === "d" });
+}
+
+// The operator over the text from `from` to where a motion or a word object reached.
+function operate_to(state: VimState, parse: Parse, where: Where, from: number, found: Reach): Done {
+  const reached = span_of_reach(where.text, from, found);
   const span = parse.operator === "d" ? whole_rows_for_delete(where.text, reached) : reached;
-  return finish(parse, { ...apply_operator(parse.operator, span, Math.min(where.caret, found.target), operator_context(state, parse, where)), last_find: remembered, last_search: searched, counts_without_edit: found.search !== undefined && parse.operator === "d" });
+  return apply_operator(parse.operator!, span, Math.min(from, found.target), operator_context(state, parse, where));
 }
 
 // `dd`, `cc`, `yy` and the aliases `S` and `Y`: the caret's row and the rows below it.
@@ -117,18 +123,27 @@ function object_step(state: VimState, parse: Parse, key: string, scope: "inner" 
   if (key === "p") return paragraph_step(state, parse, scope, where);
   if (key !== "w" && key !== "W" && key !== "s") return cancel(parse, where);
   const visual = state.mode !== "normal";
-  // An empty field or the empty last row has no character to build an object on.
-  const no_character = where.caret >= where.text.length || where.text[where.caret] === "\n";
-  // `ciw` on an empty row has nothing to change and still starts the insert, as in vim.
-  if (no_character && !visual && parse.operator === "c" && key !== "s" && scope === "inner") return finish(parse, { caret: where.caret, insert: true, repeatable: true });
-  // `yiw` on an empty row yanks nothing and still sets the register to an empty text, so `p` puts nothing.
-  if (no_character && !visual && parse.operator === "y" && key !== "s" && scope === "inner" && (total_count(parse) ?? 1) === 1) return finish(parse, apply_operator("y", { start: where.caret, end: where.caret, linewise: false }, where.caret, operator_context(state, parse, where)));
+  const count = total_count(parse) ?? 1;
+  // Words follow vim's walk under an operator and on a fresh selection. A grown selection still goes through `select_object` below.
+  if (key !== "s" && (!visual || where.anchor === where.caret)) {
+    const word = current_word(where.text, where.caret, count, scope === "around", key === "W", visual);
+    if (visual) {
+      // vim's cursor can stop on a row's end, past its last character. The selection keeps it as the last character plus the line break, as after `$`.
+      const on_row_end = word.end > row_start(where.text, word.end) && (word.end >= where.text.length || where.text[word.end] === "\n");
+      const caret = on_row_end ? base_start(where.text, word.end - 1) : word.end;
+      // vim turns `V` into `v` only when the walk succeeds, and keeps the selection a failed walk made.
+      return finish(parse, { mode: word.failed ? state.mode : "visual", caret, anchor: word.start, want: on_row_end ? { col: Infinity, caret } : undefined, refused: word.failed });
+    }
+    // A failed count changes nothing, but the caret goes where vim's walk stopped.
+    if (word.failed) return finish(parse, { caret: clamp_caret(where.text, word.end), refused: true, want: state.want });
+    return finish(parse, operate_to(state, parse, where, word.start, { target: word.end, kind: word.inclusive ? "inclusive" : "exclusive" }));
+  }
   if (where.caret >= where.text.length) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true, want: state.want });
   // The object code goes by UTF-16 units, so an emoji is named by its last unit going in and by its first coming out.
   const last_unit = (index: number) => after_char(where.text, index) - 1;
   const cursor = visual ? { anchor: last_unit(where.anchor), caret: last_unit(where.caret) } : { anchor: where.caret, caret: where.caret };
   const text = key === "W" ? big_word_text(where.text) : where.text;
-  const picked = select_object(text, cursor, { object: key === "s" ? "sentence" : "word", scope: scope === "inner" ? "inner" : "around" }, total_count(parse) ?? 1);
+  const picked = select_object(text, cursor, { object: key === "s" ? "sentence" : "word", scope: scope === "inner" ? "inner" : "around" }, count);
   if (!picked) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true, want: state.want });
   if (visual) return finish(parse, { caret: base_start(where.text, picked.caret), anchor: base_start(where.text, picked.anchor) });
   const span: Span = { start: Math.min(picked.anchor, picked.caret), end: Math.max(picked.anchor, picked.caret) + 1, linewise: false };

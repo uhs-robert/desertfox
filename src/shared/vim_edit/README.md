@@ -6,6 +6,8 @@ The contract of an adapter is in `docs/design/keys.md`, "Vim mode" (the engine c
 
 DesertBird copies this folder with its vendor script, so keep the imports few and inside `src/shared`.
 The motions and text objects come from `text_motion.ts` and `text_object.ts`. Never rewrite them here.
+The one exception is `word_object.ts`: words under an operator and on a fresh selection follow vim's own walk.
+Sentences and a grown selection still use `text_object.ts`.
 
 Start in `index.ts`: `initial_state`, `vim_key(state, key, view)` and `repeat_last(state, view, count)`.
 
@@ -14,6 +16,7 @@ Start in `index.ts`: `initial_state`, `vim_key(state, key, view)` and `repeat_la
 - `motion.ts`: where each motion takes the caret over logical lines, `w` and `cw` under an operator, `%`, `{` `}` and the word search `*` `#` `n` `N`.
 - `operator.ts`: `d`, `c` and `y` over a span, the span a motion gives, and the whole-row rule of `d`.
 - `edits.ts`: `r`, `~`, `J`, `o` and `O`.
+- `word_object.ts`: a port of vim's `current_word` over the whole text, for `aw`, `iw`, `aW` and `iW` under an operator and on a fresh selection.
 - `pair_object.ts`: the quote and bracket objects (`i"`, `a(`, `iB`), the paragraph objects (`ip`, `ap`) and the text that makes `iW` see a big word.
 - `put.ts`: `p` and `P`.
 - `visual.ts`: the visual selection span, the visual operators and the shape `.` replays.
