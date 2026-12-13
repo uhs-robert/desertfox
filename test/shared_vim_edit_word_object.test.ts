@@ -36,6 +36,7 @@ const VIM_RESULTS: [string, string, string, string][] = [
   ["|ab", "d2aw", "a|b", ""],
   ["|a b", "d3iw", "|", "a b"],
   ["one |two three\nfour", "d9aw", "one two three\nfou|r", ""],
+  ["xxxxxx|x\nxxxxxxxx\na b c", "jjd5awk", "xxxxxxx\nxxxx|xxxx\na b c", ""],
   ["ab\n|", "yiw", "a|b\n", "b\n"],
   ["ab\n|", "diw", "|a", "b\n"],
   ["ab\n|", "daw", "ab\n|", ""],

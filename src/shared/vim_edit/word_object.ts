@@ -9,6 +9,7 @@ export type WordReach = { start: number; end: number; inclusive?: boolean; faile
 // `visual`: a walk that ends before the start goes on backward, as vim's does in a selection.
 export function current_word(text: string, caret: number, count: number, include: boolean, big: boolean, visual: boolean): WordReach {
   let p = caret;
+  const last_break = text.lastIndexOf("\n");
   const at_nul = () => p >= text.length || text[p] === "\n";
   const at_col0 = () => p === 0 || text[p - 1] === "\n";
   const on_empty_row = () => at_col0() && at_nul();
@@ -32,7 +33,7 @@ export function current_word(text: string, caret: number, count: number, include
   // vim's fwd_word(1, bigword, eol = TRUE) with `inc`, and bckend_word(1, bigword, eol = TRUE) with `dec`. Both stop on the first row change.
   const to_next_word = (step: typeof inc) => {
     const own = cls();
-    const from_last_row = step === inc && text.indexOf("\n", p) < 0;
+    const from_last_row = step === inc && p > last_break;
     const moved = step();
     if (moved) return moved > 0 && !from_last_row;
     if (own) while (cls() === own) if (step()) return true;

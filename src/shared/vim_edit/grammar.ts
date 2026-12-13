@@ -135,7 +135,7 @@ function object_step(state: VimState, parse: Parse, key: string, scope: "inner" 
       return finish(parse, { mode: word.failed ? state.mode : "visual", caret, anchor: word.start, want: on_row_end ? { col: Infinity, caret } : undefined, refused: word.failed });
     }
     // A failed count changes nothing, but the caret goes where vim's walk stopped.
-    if (word.failed) return finish(parse, { caret: clamp_caret(where.text, word.end), refused: true, want: state.want });
+    if (word.failed) return finish(parse, { caret: clamp_caret(where.text, word.end), refused: true });
     return finish(parse, operate_to(state, parse, where, word.start, { target: word.end, kind: word.inclusive ? "inclusive" : "exclusive" }));
   }
   if (where.caret >= where.text.length) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true, want: state.want });
