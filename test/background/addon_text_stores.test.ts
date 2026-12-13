@@ -2,6 +2,7 @@
 // `local` stands for the disk. Nothing the page or its frames send may be in it, nor reach the native host without its rule for private text.
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
+import { charwise } from "../../src/shared/register_names.ts";
 
 const OWN = "moz-extension://own/";
 const make_area = () => {
@@ -88,7 +89,7 @@ const make_handlers = (cmdline_panel: unknown) => {
     session: session as never,
     client: { editor_start: async (body) => (host_calls.push({ ...body }), "job"), editor_collect: () => new Promise(() => undefined) },
     send_done: async () => true,
-    save_text: browser_register_store.write,
+    save_text: (register, text, origin) => browser_register_store.write(register, charwise(text), origin),
     toast: async () => undefined,
     tab_exists: async () => true,
     private_window_open: async () => true,
@@ -120,7 +121,11 @@ const record_macro = async (reg: string, work: () => Promise<unknown>) => {
 };
 const yank = (name: string, sender = on_vault, text = SECRET) => handlers.register_yank.run({ type: "register_yank", name, text }, sender as never);
 const write = (name: string, sender = on_vault, text = SECRET) => handlers.register_write.run({ type: "register_write", name, text }, sender as never);
-const read = (name: string, sender = on_vault) => handlers.register_read.run({ type: "register_read", name }, sender as never);
+// The text of a text register: these tests write runs of characters only, so the kind adds nothing.
+const read = async (name: string, sender = on_vault) => {
+  const value = await handlers.register_read.run({ type: "register_read", name }, sender as never);
+  return value === undefined || Array.isArray(value) ? value : value.text;
+};
 const disk = () => JSON.stringify([...local.values]);
 const line_on = async (frame_id: number, url: string) => cmdline.open(await cmdline.issue_ticket(7), 7, frame_id, 1, { url });
 const record = (text: string, sender: Sender) => handlers.record_cmdline.run({ type: "record_cmdline", text }, sender as never);

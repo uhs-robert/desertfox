@@ -3,6 +3,7 @@
 import type { BundleHostApi } from "../bundle_host.ts";
 import { RuntimeRefusal } from "../../shared/command.ts";
 import type { RegisterRead } from "../../shared/messages/content.ts";
+import { register_text } from "../../shared/register_names.ts";
 import { deepest_focused_element } from "../editable.ts";
 import { write_into_field } from "../lib/field_writer.ts";
 import { take_text_entry } from "../lib/entry.ts";
@@ -34,13 +35,15 @@ if (!page.desertfox_text_ready) {
     const name = args.name as string;
     const target = deepest_focused_element();
     const value = await browser.runtime.sendMessage({ type: "register_read", name } satisfies RegisterRead);
-    if (typeof value !== "string" || value === "") throw new RuntimeRefusal(value === undefined || value === "" ? `Register ${name} is empty` : `Register ${name} holds a macro, not text`);
+    if (Array.isArray(value)) throw new RuntimeRefusal(`Register ${name} holds a macro, not text`);
+    const text = value === undefined ? "" : register_text(value);
+    if (text === "") throw new RuntimeRefusal(`Register ${name} is empty`);
     // The read is async and keys are not held, so focus may have moved on to a field the user did not paste into.
     if (deepest_focused_element() !== target) throw new RuntimeRefusal("Focus moved while the register was read");
     // Escape in a contenteditable body leaves it focused, so the same-field check passes after insert mode ended.
     if (host.get_mode() !== "insert") throw new RuntimeRefusal("Insert mode ended while the register was read");
     // Outside `while_replaying`: the text joins the insert session that `.` repeats, as a paste from the keyboard would.
-    write_into_field(value, host.last_blurred_());
+    write_into_field(text, host.last_blurred_());
   });
   host.register_handler_("text.insert", (args) => recorder.while_replaying(() => write_into_field(args.text as string, host.last_blurred_())));
   // Escape and a click both blur the field. A tab that goes away flushes on the way out, as far as the message gets through.

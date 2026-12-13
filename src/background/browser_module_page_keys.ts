@@ -7,7 +7,7 @@ import { parse_page_headings, pick_heading } from "../shared/browser_module_head
 import type { CheckedArgs } from "../shared/command.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import type { HeadingItem, Outcome } from "../shared/messages/content.ts";
-import { REGISTER_KEY } from "../shared/register_names.ts";
+import { REGISTER_KEY, register_text } from "../shared/register_names.ts";
 import { NEEDS_MODULE } from "./browser_module_call.ts";
 import type { CallResult } from "./browser_module_call.ts";
 import type { RegisterStore } from "./register_store.ts";
@@ -59,7 +59,8 @@ export function create_register_read(deps: RegisterReadDeps) {
     const is_private = await deps.is_private(tab_id);
     if (is_private === undefined) throw new Error("the tab is gone");
     const value = await deps.store.read(name, is_private);
-    if (typeof value !== "string" || value === "") throw new Error("the register has no text");
-    return cleaned_register_text(value);
+    const text = value === undefined || Array.isArray(value) ? "" : register_text(value);
+    if (text === "") throw new Error("the register has no text");
+    return cleaned_register_text(text);
   };
 }

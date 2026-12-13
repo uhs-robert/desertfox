@@ -3,6 +3,7 @@ import type { CommandContext } from "../shared/command.ts";
 import { get_config } from "../background/config_main.ts";
 import { define } from "../shared/registry/builtin.ts";
 import { OPEN_REGISTER_PARAM } from "./register_param.ts";
+import { register_text } from "../shared/register_names.ts";
 import { CONTAINER_PARAM, current_page, open_in, own_pages_for, typed_url_target, WHERE_PARAM } from "./open_target.ts";
 import type { Where } from "./open_target.ts";
 import { BUILT_IN_PAGE, DEFAULT_SETTINGS, NEW_TAB_PAGE_FILE } from "../shared/config.ts";
@@ -159,9 +160,10 @@ export async function text_to_open(ctx: CommandContext, register: string): Promi
   if (register.trim() === "") return navigator.clipboard.readText();
   const name = register.trim();
   const value = await browser_register_store.read(name, await is_private_context(ctx));
-  if (value === undefined || value === "") throw new RuntimeRefusal(`Register ${name} is empty`);
-  if (typeof value !== "string") throw new RuntimeRefusal(`Register ${name} holds a macro, not text`);
-  return value;
+  if (Array.isArray(value)) throw new RuntimeRefusal(`Register ${name} holds a macro, not text`);
+  const text = value === undefined ? "" : register_text(value);
+  if (text === "") throw new RuntimeRefusal(`Register ${name} is empty`);
+  return text;
 }
 
 define("open.clipboard", {

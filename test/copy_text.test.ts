@@ -27,8 +27,21 @@ test("copy_yank copies to the clipboard, then asks the background to fill the re
   assert.deepEqual(await copy_yank(clipboard, "def", undefined), { ok: true });
   assert.deepEqual(written, ["abc", "def"]);
   assert.deepEqual(sent, [
-    { type: "register_yank", name: "a", text: "abc" },
-    { type: "register_yank", name: "", text: "def" },
+    { type: "register_yank", name: "a", text: "abc", linewise: false },
+    { type: "register_yank", name: "", text: "def", linewise: false },
+  ]);
+});
+
+test("a yank of whole lines keeps the clipboard text and stores lines without the last line break", async () => {
+  const written: string[] = [];
+  const sent = with_background({ ok: true });
+  const clipboard = { writeText: async (text: string) => void written.push(text) };
+  await yank_text(clipboard, "one\ntwo\n", "a", { is_same_session_: () => false, toast: () => {}, leave_visual_: () => {} }, true);
+  await yank_text(clipboard, "three", undefined, { is_same_session_: () => false, toast: () => {}, leave_visual_: () => {} }, true);
+  assert.deepEqual(written, ["one\ntwo\n", "three"]);
+  assert.deepEqual(sent, [
+    { type: "register_yank", name: "a", text: "one\ntwo", linewise: true },
+    { type: "register_yank", name: "", text: "three", linewise: true },
   ]);
 });
 

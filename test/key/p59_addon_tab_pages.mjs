@@ -104,8 +104,13 @@ export async function run_cases(context) {
   const stored_text = () =>
     context.in_background(`(async () => JSON.stringify(Object.entries(await browser.storage.local.get(null)).filter(([key]) => key.startsWith("desertfox_register_") || key === "desertfox_cmdline_history")))()`);
   // What a content script of the web page in the active tab reads.
-  const register_on_page = (name) => context.in_active_tab(`browser.runtime.sendMessage({ type: "register_read", name: ${JSON.stringify(name)} })`);
-  const set_register = (name, text) => context.in_background(`(async () => browser.storage.local.set({ ["desertfox_register_" + ${JSON.stringify(name)}]: ${JSON.stringify(text)} }))()`);
+  const register_value_on_page = (name) => context.in_active_tab(`browser.runtime.sendMessage({ type: "register_read", name: ${JSON.stringify(name)} })`);
+  // The text of a text register, as these cases write runs of characters only.
+  const register_on_page = async (name) => {
+    const value = await register_value_on_page(name);
+    return value?.text ?? value;
+  };
+  const set_register = (name, text) => context.in_background(`(async () => browser.storage.local.set({ ["desertfox_register_" + ${JSON.stringify(name)}]: ${JSON.stringify({ text, linewise: false })} }))()`);
 
   await setup("turn the module on and install the fixture add-on", async () => {
     const dir = config_copy();
@@ -195,11 +200,14 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
 
-  await run_case("a restart of DesertFox drops the text in memory, and the disk's own text is back", async () => {
+  await run_case("a restart of DesertFox drops the text in memory, the disk's own text is back, and old plain text takes its kind", async () => {
     await home("at_restart");
     await set_register("r", "kept r");
     await set_register('"', "old yank on disk");
-    await context.in_background(`(async () => browser.storage.session.set({ desertfox_memory_register_r: "entry" }))()`);
+    await context.in_background(`(async () => browser.storage.session.set({ desertfox_memory_register_r: { text: "entry", linewise: false } }))()`);
+    // Plain text as versions before the register kind stored it, for the start migration.
+    await context.in_background(`(async () => browser.storage.local.set({ desertfox_register_q: "old line\\n" }))()`);
+    on_teardown(() => context.in_background(`(async () => browser.storage.local.remove("desertfox_register_q"))()`));
     expect((await register_on_page("r")) === "entry", "the text in memory does not win");
     await context.in_background(`(async () => browser.storage.local.remove("desertfox_reinject_report"))()`);
     await run_line(":debug.restart");
@@ -208,5 +216,7 @@ export async function run_cases(context) {
     expect(!(await stored_text()).includes("old yank on disk"), "the start did not remove the old yank from the disk");
     const after = await register_on_page('"');
     expect(after == null, `the old yank is still read: ${JSON.stringify(after)}`);
+    const migrated = await register_value_on_page("q");
+    expect(migrated?.text === "old line" && migrated?.linewise === true, `old text ending in a line break did not become lines: ${JSON.stringify(migrated)}`);
   });
 }

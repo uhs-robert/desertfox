@@ -10,7 +10,7 @@ export function read_register(registers: Registers, name: string | undefined): R
 }
 
 // Appending to a register with an uppercase name. The result is linewise when either side is, and the parts then meet at a line break.
-function appended(old: Register | undefined, added: Register): Register {
+export function appended(old: Register | undefined, added: Register): Register {
   if (!old) return added;
   const linewise = old.linewise || added.linewise;
   return { text: old.text + (linewise ? "\n" : "") + added.text, linewise };

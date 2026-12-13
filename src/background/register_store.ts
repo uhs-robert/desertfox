@@ -6,14 +6,16 @@ import { RuntimeRefusal } from "../shared/command.ts";
 import type { CommandContext } from "../shared/command.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
 import type { Outcome, RegisterItem, RegisterRead, RegisterRequest, RegisterWrite, RegisterYank } from "../shared/messages/content.ts";
-import { BLACK_HOLE_REGISTER, CLIPBOARD_REGISTER, register_kind, SEARCH_DIRECTION_REGISTER, SEARCH_QUERY_REGISTER, storage_name, UNNAMED_REFUSES_ADDON_TEXT, UNNAMED_REGISTER } from "../shared/register_names.ts";
+import { BLACK_HOLE_REGISTER, CLIPBOARD_REGISTER, register_kind, register_text, SEARCH_DIRECTION_REGISTER, SEARCH_QUERY_REGISTER, storage_name, text_with_guessed_kind, UNNAMED_REFUSES_ADDON_TEXT, UNNAMED_REGISTER } from "../shared/register_names.ts";
+import type { RegisterText } from "../shared/register_names.ts";
 import { create_write_queue } from "./store_turns.ts";
+import { appended } from "../shared/vim_edit/registers.ts";
 import { REGISTER_MEMORY_STORAGE_PREFIX, REGISTER_PRIVATE_STORAGE_PREFIX, REGISTER_STORAGE_PREFIX, UNNAMED_REGISTER_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import { refused_as, warn_and_go } from "../shared/swallow.ts";
 import { text_origin_of } from "./text_origin.ts";
 import type { TextOrigin } from "./text_origin.ts";
 
-export type RegisterValue = string | BoundInvocation[];
+export type RegisterValue = RegisterText | BoundInvocation[];
 
 export type StoredMacro = { steps: BoundInvocation[]; from_addon: boolean };
 
@@ -25,18 +27,25 @@ export type RegisterStoreDeps = {
   clipboard: { read: () => Promise<string>; write: (text: string) => Promise<void> };
 };
 
+const is_register_text = (value: unknown): value is RegisterText =>
+  typeof (value as Partial<RegisterText> | null)?.text === "string" && typeof (value as Partial<RegisterText>).linewise === "boolean";
 const is_register_value = (value: unknown): value is RegisterValue =>
-  typeof value === "string" || (Array.isArray(value) && value.every((step) => typeof (step as { id?: unknown } | null)?.id === "string"));
+  Array.isArray(value) ? value.every((step) => typeof (step as { id?: unknown } | null)?.id === "string") : is_register_text(value);
 
 // Listed in this order, as vim lists them: the unnamed one, the named ones, then the search.
 const LISTED_ORDER = [UNNAMED_REGISTER, ..."abcdefghijklmnopqrstuvwxyz", SEARCH_QUERY_REGISTER, SEARCH_DIRECTION_REGISTER];
+
+// Every key a register value can sit under, by area. The unnamed register of a normal window has a key of its own, and only a private window keeps one under a prefix.
+const OVERLAID_NAMES = LISTED_ORDER.filter((name) => name !== UNNAMED_REGISTER);
+const LOCAL_REGISTER_KEYS = OVERLAID_NAMES.map((name) => REGISTER_STORAGE_PREFIX + name);
+const SESSION_REGISTER_HOMES = [[UNNAMED_REGISTER_STORAGE_KEY], OVERLAID_NAMES.map((name) => REGISTER_MEMORY_STORAGE_PREFIX + name), LISTED_ORDER.map((name) => REGISTER_PRIVATE_STORAGE_PREFIX + name)];
 
 const PREVIEW_CHARS = 40;
 
 // One line for a list row. A macro shows its step count, never its steps.
 export function describe_value(value: RegisterValue): string {
-  if (typeof value !== "string") return `${value.length} ${value.length === 1 ? "step" : "steps"}`;
-  const line = value.replace(/\s+/g, " ").trim();
+  if (Array.isArray(value)) return `${value.length} ${value.length === 1 ? "step" : "steps"}`;
+  const line = value.text.replace(/\s+/g, " ").trim();
   return line.length > PREVIEW_CHARS ? `${line.slice(0, PREVIEW_CHARS - 1)}…` : line;
 }
 
@@ -57,9 +66,9 @@ export function create_register_store(deps: RegisterStoreDeps) {
   const values_in_memory = (names: readonly string[]) => values_in(deps.session(), REGISTER_MEMORY_STORAGE_PREFIX, names);
 
   // The unnamed register of a normal window: one key in `storage.session`, with no disk layer to hide and no add-on text.
-  async function unnamed_value(): Promise<string | undefined> {
+  async function unnamed_value(): Promise<RegisterText | undefined> {
     const value: unknown = (await deps.session().get(UNNAMED_REGISTER_STORAGE_KEY))[UNNAMED_REGISTER_STORAGE_KEY];
-    return typeof value === "string" ? value : undefined;
+    return is_register_text(value) ? value : undefined;
   }
 
   // `hides_disk`: the value is in memory because it came from another add-on's page.
@@ -81,22 +90,47 @@ export function create_register_store(deps: RegisterStoreDeps) {
 
   const in_turn = create_write_queue();
 
+  // Versions before the register kind stored text alone, with a line break after a register of whole lines. Rewrites each such value in its own area, and leaves a value of any
+  // other shape to the readers, which skip it. Safe to repeat: a second run finds no plain text.
+  async function store_kind_with_old_text(area: RegisterArea, keys: readonly string[]): Promise<void> {
+    const stored = await area.get([...keys]);
+    const rewritten = Object.entries(stored).flatMap(([key, value]) => (typeof value === "string" ? [[key, text_with_guessed_kind(value)] as const] : []));
+    if (rewritten.length > 0) await area.set(Object.fromEntries(rewritten));
+  }
+  let migration: Promise<void> | undefined;
+  // Once per background start, in the write queue, and every store call waits for it, so no read sees old text and no write is rewritten after it lands. Each home runs on its
+  // own, so a refused one leaves the others migrated. A refusal refuses every call that waited on that run, because an append would read the old text as empty and replace it.
+  // It also drops the run, so the next call tries again.
+  const kind_migrated = (): Promise<void> =>
+    (migration ??= in_turn(async () => {
+      const homes: [RegisterArea, readonly string[]][] = [[deps.local(), LOCAL_REGISTER_KEYS], ...SESSION_REGISTER_HOMES.map((keys) => [deps.session(), keys] as [RegisterArea, readonly string[]])];
+      const refused = (await Promise.allSettled(homes.map(([area, keys]) => store_kind_with_old_text(area, keys)))).find((result) => result.status === "rejected");
+      if (refused) {
+        migration = undefined;
+        throw new RuntimeRefusal(`The registers could not take their new shape, so they wait. Try again. (${refused.reason instanceof Error ? refused.reason.message : String(refused.reason)})`);
+      }
+    }));
+  const after_migration = <Args extends unknown[], Result>(job: (...args: Args) => Promise<Result>) => async (...args: Args): Promise<Result> => {
+    await kind_migrated();
+    return job(...args);
+  };
+
   async function read(name: string, is_private: boolean): Promise<RegisterValue | undefined> {
     const kind = register_kind(name);
     if (kind === undefined) return refuse_unknown(name);
     if (kind === "black_hole") return undefined;
-    if (kind === "clipboard") return deps.clipboard.read();
+    if (kind === "clipboard") return text_with_guessed_kind(await deps.clipboard.read());
     return read_stored(name, is_private);
   }
 
   // What a play reads. `from_addon` goes with each step it runs, so a recorder keeps the step off the disk too.
   async function read_macro(name: string, is_private: boolean): Promise<StoredMacro | undefined> {
     const held = (await stored_values([name], is_private)).get(name);
-    return held && typeof held.value !== "string" ? { steps: held.value, from_addon: held.hides_disk } : undefined;
+    return held && Array.isArray(held.value) ? { steps: held.value, from_addon: held.hides_disk } : undefined;
   }
 
   // The named register first, so a refused one leaves the unnamed register as it was.
-  async function yank_now(name: string, text: string, origin: TextOrigin): Promise<void> {
+  async function yank_now(name: string, text: RegisterText, origin: TextOrigin): Promise<void> {
     if (name === BLACK_HOLE_REGISTER) return;
     // The content script wrote the clipboard already.
     if (name !== "" && name !== UNNAMED_REGISTER && name !== CLIPBOARD_REGISTER) await write_now(name, text, origin);
@@ -108,16 +142,16 @@ export function create_register_store(deps: RegisterStoreDeps) {
     if (kind === undefined) return refuse_unknown(name);
     if (kind === "black_hole") return;
     if (kind === "clipboard") {
-      if (typeof value !== "string") throw new RuntimeRefusal("The clipboard register holds text only");
-      return deps.clipboard.write(value);
+      if (Array.isArray(value)) throw new RuntimeRefusal("The clipboard register holds text only");
+      return deps.clipboard.write(register_text(value));
     }
     if (from_addon && kind === "unnamed") throw new RuntimeRefusal(UNNAMED_REFUSES_ADDON_TEXT);
     let kept = value;
     if (kind === "append") {
       const before = await read_stored(name, is_private);
-      if (before !== undefined && typeof before !== typeof value) throw new RuntimeRefusal(`Register ${storage_name(name)} holds ${typeof before === "string" ? "text" : "a macro"}, so ${typeof value === "string" ? "text" : "steps"} cannot join it`);
-      if (typeof before === "string") kept = before + (value as string);
-      else if (before !== undefined) kept = [...before, ...(value as BoundInvocation[])];
+      if (before !== undefined && Array.isArray(before) !== Array.isArray(value)) throw new RuntimeRefusal(`Register ${storage_name(name)} holds ${Array.isArray(before) ? "a macro" : "text"}, so ${Array.isArray(value) ? "steps" : "text"} cannot join it`);
+      if (Array.isArray(before)) kept = [...before, ...(value as BoundInvocation[])];
+      else kept = appended(before, value as RegisterText);
     }
     const register = storage_name(name);
     if (is_private) return deps.session().set({ [REGISTER_PRIVATE_STORAGE_PREFIX + register]: kept });
@@ -133,22 +167,24 @@ export function create_register_store(deps: RegisterStoreDeps) {
   async function items(is_private: boolean): Promise<RegisterItem[]> {
     const rows: RegisterItem[] = [...(await stored_values(LISTED_ORDER, is_private))].map(([name, { value }]) => ({ name, description: describe_value(value) }));
     const clipboard = await refused_as(deps.clipboard.read(), "");
-    return clipboard === "" ? rows : [...rows, { name: CLIPBOARD_REGISTER, description: describe_value(clipboard) }];
+    return clipboard === "" ? rows : [...rows, { name: CLIPBOARD_REGISTER, description: describe_value(text_with_guessed_kind(clipboard)) }];
   }
 
   // The letters that hold a macro, for which-key under the macro keys. A text register is not listed.
   async function macro_items(is_private: boolean): Promise<RegisterItem[]> {
     const stored = await stored_values([..."abcdefghijklmnopqrstuvwxyz"], is_private);
-    return [...stored].flatMap(([name, { value }]) => (typeof value === "string" ? [] : [{ name, description: describe_value(value) }]));
+    return [...stored].flatMap(([name, { value }]) => (Array.isArray(value) ? [{ name, description: describe_value(value) }] : []));
   }
 
   return {
-    read,
-    read_macro,
-    macro_items,
-    write: (name: string, value: RegisterValue, origin: TextOrigin) => in_turn(() => write_now(name, value, origin)),
-    yank: (name: string, text: string, origin: TextOrigin) => in_turn(() => yank_now(name, text, origin)),
-    items,
+    read: after_migration(read),
+    read_macro: after_migration(read_macro),
+    macro_items: after_migration(macro_items),
+    write: after_migration((name: string, value: RegisterValue, origin: TextOrigin) => in_turn(() => write_now(name, value, origin))),
+    yank: after_migration((name: string, text: RegisterText, origin: TextOrigin) => in_turn(() => yank_now(name, text, origin))),
+    items: after_migration(items),
+    // Called at each start, so a stored value takes the new shape even before anything reads it.
+    kind_migrated,
     // Removes the unnamed register's old value on disk, kept by versions that wrote it there. Safe to repeat, and it never touches the value in memory.
     drop_unnamed_from_disk: () => deps.local().remove(REGISTER_STORAGE_PREFIX + storage_name(UNNAMED_REGISTER)),
     // Drops every private register unless a private window is open. The window check runs in the queue, so a write from a window that just opened is never deleted.
@@ -183,7 +219,8 @@ export async function answer_register_request(store: RegisterStore, request: Reg
   if (!origin || typeof request.name !== "string") return undefined;
   if (request.type === "register_read") return store.read(request.name, origin.is_private).catch(warn_and_go("register_store.read"));
   if (typeof request.text !== "string") return { ok: false, message: "A register write needs text" };
-  const writing = request.type === "register_yank" ? store.yank(request.name, request.text, origin) : store.write(request.name, request.text, origin);
+  const text = { text: request.text, linewise: request.linewise === true };
+  const writing = request.type === "register_yank" ? store.yank(request.name, text, origin) : store.write(request.name, text, origin);
   return writing.then(
     () => ({ ok: true }),
     (error: unknown) => ({ ok: false, message: error instanceof Error ? error.message : String(error) }),

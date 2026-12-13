@@ -5,6 +5,7 @@ import type { CopyPageDeps } from "../../src/commands/copy.ts";
 import { is_other_addon_page } from "../../src/background/text_origin.ts";
 import { ADDON, NORMAL, PRIVATE } from "../support/text_origins.ts";
 import type { CommandContext } from "../../src/shared/command.ts";
+import { charwise } from "../../src/shared/register_names.ts";
 
 const CTX: CommandContext = { tab_id: 1, window_id: 1, frame_id: 0, mode: "normal" };
 
@@ -36,7 +37,7 @@ test("each format copies the tab's stripped address or title, fills the register
     const { run, log } = make();
     await run(CTX, { format: format as keyof typeof expected });
     assert.deepEqual(log.clipboard, [text], format);
-    assert.deepEqual(log.yanks, [["", text, NORMAL]], format);
+    assert.deepEqual(log.yanks, [["", charwise(text), NORMAL]], format);
     assert.deepEqual(log.toasts, [`Copied ${text}`], format);
   }
 });
@@ -44,7 +45,7 @@ test("each format copies the tab's stripped address or title, fills the register
 test("a named register gets the text, the black hole copies nothing, and a private tab keeps its registers apart", async () => {
   const named = make({ is_private: async () => true });
   await named.run(CTX, { format: "plain", register: "a" });
-  assert.deepEqual(named.log.yanks, [["a", "https://a.com/p?k=1", PRIVATE]]);
+  assert.deepEqual(named.log.yanks, [["a", charwise("https://a.com/p?k=1"), PRIVATE]]);
   const dropped = make();
   await dropped.run(CTX, { format: "plain", register: "_" });
   assert.deepEqual([dropped.log.clipboard, dropped.log.yanks, dropped.log.toasts], [[], [], []]);
@@ -65,9 +66,9 @@ test("the address and title of another add-on's page are yanked as that page's, 
   for (const url of ["moz-extension://vault/list.html?user=ann", "view-source:moz-extension://vault/list.html", "blob:moz-extension://vault/0b3c"]) {
     const { run, log } = make({ page: async () => ({ url, title: "ann's entry" }) });
     await run(CTX, { format: "title" });
-    assert.deepEqual([log.clipboard, log.yanks], [["ann's entry"], [["", "ann's entry", ADDON]]], url);
+    assert.deepEqual([log.clipboard, log.yanks], [["ann's entry"], [["", charwise("ann's entry"), ADDON]]], url);
   }
   const own = make({ page: async () => ({ url: "moz-extension://own/help.html", title: "Help" }) });
   await own.run(CTX, { format: "title" });
-  assert.deepEqual(own.log.yanks, [["", "Help", NORMAL]]);
+  assert.deepEqual(own.log.yanks, [["", charwise("Help"), NORMAL]]);
 });

@@ -2,7 +2,7 @@ import { COPY_FORMATS, RuntimeRefusal } from "../shared/command.ts";
 import type { CommandContext, CopyFormat, ParamDef } from "../shared/command.ts";
 import { define } from "../shared/registry/builtin.ts";
 import { YANK_REGISTER_PARAM } from "./register_param.ts";
-import { BLACK_HOLE_REGISTER } from "../shared/register_names.ts";
+import { BLACK_HOLE_REGISTER, charwise } from "../shared/register_names.ts";
 import { format_page_link } from "../shared/copy/page_link.ts";
 import { dedupe_links, format_link_list } from "../shared/copy/link_list.ts";
 import type { ListFormat as LinkFormat } from "../shared/copy/link_list.ts";
@@ -67,7 +67,7 @@ export function make_copy_page_handler(deps: CopyPageDeps) {
     const text = format_page_link(args.format, { url: strip_tracking(page.url, patterns), title: page.title ?? "", canonical_url_: undefined, short_url_: undefined });
     const copied = await refused_as(deps.write_clipboard(text).then(() => true), false);
     // A private window's registers stay apart from the normal ones, as for every yank.
-    await deps.store.yank(register, text, { is_private: await deps.is_private(ctx), from_addon: deps.is_other_addon_page(page.url) });
+    await deps.store.yank(register, charwise(text), { is_private: await deps.is_private(ctx), from_addon: deps.is_other_addon_page(page.url) });
     if (!copied) throw new RuntimeRefusal("Could not copy to the clipboard");
     await deps.toast(ctx, `Copied ${text}`, text.length);
   };
@@ -159,7 +159,7 @@ export function make_copy_page_links_handler(deps: CopyPageLinksDeps) {
     const text = format_link_list(links, args.format);
     const copied = await refused_as(deps.write_clipboard(text).then(() => true), false);
     // A private window's registers stay apart from the normal ones, as for every yank.
-    await deps.store.yank(register, text, { is_private: await deps.is_private(ctx), from_addon });
+    await deps.store.yank(register, charwise(text), { is_private: await deps.is_private(ctx), from_addon });
     if (!copied) throw new RuntimeRefusal("Could not copy to the clipboard");
     await deps.toast(ctx, `Copied ${links.length} ${links.length === 1 ? "link" : "links"}`);
   };

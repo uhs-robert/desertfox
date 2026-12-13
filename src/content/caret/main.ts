@@ -237,12 +237,18 @@ const handle_act = (args: Record<string, unknown>): Outcome | Promise<Outcome> |
   if (action === "search") return run_in_background("open.search", { query: text });
   if (action === "ask") return run_in_background("ai_chat.ask", { prompt: args.prompt, text });
   const run = open.generation_;
-  // Visual mode stays until the copy is done, so a refused copy leaves the selection to retry.
-  return yank_text(navigator.clipboard, text, args.register as string | undefined, {
-    is_same_session_: () => sessions.is_run_(run) && is_visual(open.mode),
-    toast: page.desertfox_host.show_toast_,
-    leave_visual_: () => page.desertfox_host.set_mode_("caret"),
-  });
+  // Visual mode stays until the copy is done, so a refused copy leaves the selection to retry. Line visual mode yanks whole lines, so a vim paste puts them as lines.
+  return yank_text(
+    navigator.clipboard,
+    text,
+    args.register as string | undefined,
+    {
+      is_same_session_: () => sessions.is_run_(run) && is_visual(open.mode),
+      toast: page.desertfox_host.show_toast_,
+      leave_visual_: () => page.desertfox_host.set_mode_("caret"),
+    },
+    open.mode === "visual_line",
+  );
 };
 
 // A refused object leaves the selection as it was. Line visual mode widens every selection to whole lines, so an object leaves it for character visual mode, as in vim.

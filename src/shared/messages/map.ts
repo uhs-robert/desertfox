@@ -6,6 +6,7 @@ import type { MediaRequest, MediaResult, MediaScan } from "../media.ts";
 import type { QualityProbe, QualityReport, QualityRequest } from "../quality.ts";
 import type { InspectAnswer } from "../inspect.ts";
 import type { BoundInvocation } from "../invocation.ts";
+import type { RegisterText } from "../register_names.ts";
 import type { FrameSiteValues, HINT_SITE_SETTINGS } from "../prefix_tree.ts";
 import type * as content from "./content.ts";
 import type * as page from "./page.ts";
@@ -47,7 +48,7 @@ export type ContentRequests = Checked<{
   inspect_pick: Entry<content.InspectPick, InspectAnswer>;
   read_hint_selectors: Entry<content.ReadHintSelectors, FrameSiteValues<(typeof HINT_SITE_SETTINGS)[number]>>;
   read_strip_patterns: Entry<content.ReadStripPatterns, readonly string[]>;
-  register_read: Entry<content.RegisterRead, string | BoundInvocation[] | undefined>;
+  register_read: Entry<content.RegisterRead, RegisterText | BoundInvocation[] | undefined>;
   register_write: Entry<content.RegisterWrite, content.Outcome | undefined>;
   register_yank: Entry<content.RegisterYank, content.Outcome | undefined>;
   mark_set: Entry<content.MarkSet, content.MarkAnswer>;

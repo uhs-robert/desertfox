@@ -2,6 +2,7 @@
 // The line (the cmdline bundle) reaches it through `begin`, `update` and `end`. The keys reach it through `step` and `clear`.
 
 import type { FindScan, Outcome, RegisterRead, RegisterWrite } from "../../shared/messages/content.ts";
+import { register_text } from "../../shared/register_names.ts";
 import type { BundleHostApi } from "../bundle_host.ts";
 import { collect_matches, compile_query, describe_match, describe_timeout, nearest_match, opposite, step_match } from "./find_match.ts";
 import type { Direction, Fallback, Matches, ScanRegex, Search, Slicing } from "./find_match.ts";
@@ -91,7 +92,7 @@ export const browser_find_deps = (page_text: PageText, selections: FindDeps["sel
   read_colors_: read_find_colors,
   get_register_: async (name) => {
     const value = await browser.runtime.sendMessage({ type: "register_read", name } satisfies RegisterRead);
-    return typeof value === "string" ? value : undefined;
+    return value === undefined || Array.isArray(value) ? undefined : register_text(value);
   },
   set_register_: async (name, text) => void (await browser.runtime.sendMessage({ type: "register_write", name, text } satisfies RegisterWrite)),
   slicing: (is_stale_) => ({ is_stale_, yield_to_page_: () => new Promise<void>((resume) => setTimeout(resume, 0)), now: () => performance.now(), slice_ms_: SLICE_MS }),
