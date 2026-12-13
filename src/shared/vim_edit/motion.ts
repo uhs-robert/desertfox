@@ -320,7 +320,7 @@ export function reach(spec: MotionSpec, c: MotionContext): Reach | undefined {
   if (!word) return undefined;
   if (c.operator === "c" && (spec.key === "w" || spec.key === "W") && caret < text.length && char_class(text, caret, word.motion.big) > 0) return change_word(c, word.motion.big);
   if (c.operator && (spec.key === "w" || spec.key === "W")) return word_under_operator(c, word.motion);
-  const target = (c.operator ? walk : walk_to_last_row)(text, caret, word.motion, count);
+  const target = (c.operator && word.motion.unit !== "word_end" ? walk : walk_to_last_row)(text, caret, word.motion, count);
   // An operator on the last character of the text still takes it: `de` there deletes the character.
   if (target === caret) return c.operator && word.motion.unit === "word_end" && word.motion.direction === "forward" ? { target, kind: word.kind } : undefined;
   return { target, kind: word.kind };

@@ -12,9 +12,12 @@
   var char_width = (text, index) => text.codePointAt(index) > 65535 ? 2 : 1;
   var char_start = (text, index) => index > 0 && text.codePointAt(index - 1) > 65535 ? index - 1 : index;
   var is_mark_at = (text, index) => text[index - 1] !== "\n" && new RegExp("^\\p{M}", "u").test(text.slice(index, index + 2));
+  var marks_of;
   var base_start = (text, index) => {
+    if (marks_of?.text === text && index > marks_of.start && index < marks_of.end) return marks_of.start;
     let start = char_start(text, index);
     while (start > 0 && is_mark_at(text, start)) start = char_start(text, start - 1);
+    if (start < index) marks_of = { text, start, end: after_base(text, start) };
     return start;
   };
   var after_base = (text, index) => {

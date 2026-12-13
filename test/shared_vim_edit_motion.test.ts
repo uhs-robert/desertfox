@@ -277,3 +277,22 @@ test("w W e E from the last word land on the empty last row when the text ends w
   assert.equal(run("|a\n\n", "w"), "a\n|\n");
   assert.equal(run("a\n\n|", "w"), "a\n\n|");
 });
+
+// Cases below were compared with `vim -es` 9.2.
+test("e and E under an operator reach the trailing empty row, so the line break goes too", () => {
+  assert.equal(run("a |b\n", "de"), "a| ");
+  assert.equal(run("a |b\n", "dE"), "a| ");
+  assert.equal(run("a |b\n", "ved"), "a| ");
+  assert.equal(run("a |b\n", "vEd"), "a| ");
+  assert.equal(run("a |b\n", "vex"), "a| ");
+  assert.equal(run("|a b\n", "d2e"), "|");
+  assert.equal(run("|a\n", "y2ep"), "a|a\n\n");
+});
+
+// Compared with `vim -es` 9.2: backward ge also goes through the last-row walk.
+test("ge and gE under an operator work from the trailing empty row and from the last word", () => {
+  assert.equal(run("a b\n|", "dge"), "a| ");
+  assert.equal(run("a b\n|", "dgE"), "a| ");
+  assert.equal(run("a |b\n", "dge"), "|\n");
+  assert.equal(run("a |b\n", "dgE"), "|\n");
+});
