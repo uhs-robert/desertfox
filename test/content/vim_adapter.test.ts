@@ -969,3 +969,29 @@ test("a read-only box leaves the Replace run as it was", async () => {
   assert.equal(s.box.value, "abc");
   assert.equal(s.parts.at(-1), "vim_replace");
 });
+
+test("a refused key inside a Replace run keeps the run one undo group", async () => {
+  const s = setup("abc", 0);
+  s.box.maxLength = 3;
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y", "z", "w", "<Backspace>", "<Escape>");
+  assert.equal(s.box.value, "xyc");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "abc");
+});
+
+test("Escape ends Replace when the box refuses its count expansion, and `.` repeats the run once", async () => {
+  const s = setup("abc", 2);
+  s.box.maxLength = 4;
+  await s.session.run(["R"], undefined, 3);
+  await type(s, "x", "<Escape>");
+  assert.equal(s.parts.at(-1), undefined, "Replace is off");
+  assert.equal(s.box.value, "abx");
+  assert.equal(s.box.selectionStart, 2, "the caret rests on the last typed character");
+  s.box.setSelectionRange(0, 0);
+  await s.session.run(["."], undefined, undefined);
+  assert.equal(s.box.value, "xbx", "the dropped expansion is not recorded");
+  await s.session.run(["u"], undefined, undefined);
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "abc");
+});
