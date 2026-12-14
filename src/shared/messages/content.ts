@@ -412,6 +412,9 @@ export type ReadStripPatterns = {
 // From `;M`: the frame that sent it holds the pinned video. See `src/background/tab_media.ts`.
 export type MediaPin = { type: "media_pin" };
 
+// Hides the browser's caret in the sender frame's focused email or number field while vim mode draws its own there (the `vim_virtual` bundle), and shows it again.
+export type FieldCaret = { type: "field_caret"; hidden: boolean };
+
 // The cross-frame hints of `hint --frames=all_frames`, one session per tab. See `src/background/hint_frames.ts`.
 // The keyboard frame starts it. The answer is a `HintFramesStartAnswer`, once every frame reported or the wait ran out.
 export type HintFramesStart = {

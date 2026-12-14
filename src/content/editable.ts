@@ -54,6 +54,7 @@ export const escape_enters_vim = (): boolean => vim_on_escape() && !rules.escape
 // The roots of editors that keep their own text model and type through a hidden textarea. An edit made there would reach the editor as typing, so vim mode stays out of them.
 const EDITOR_ROOTS = ".CodeMirror,.ace_editor,.monaco-editor";
 
-// Which focused elements vim mode can take: the ones with a caret API, so the mode can read and place the caret. Other types (email, number, dates) and contenteditable stay insert only. A disabled box takes no keys.
+// Which focused elements vim mode can take: the ones with a caret API, and email and number, where the `vim_virtual` bundle keeps the caret. Dates and contenteditable stay insert only. A disabled box takes no keys.
+// A number field that shows text which is no number (`1e`, `-`) reads an empty value, so the mode stays out until the text is a number again.
 export const takes_vim_mode = (element: Element | null): boolean =>
-  (element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && /^(?:text|search|url|tel|password)$/.test(element.type))) && !element.disabled && !element.closest(EDITOR_ROOTS);
+  (element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && /^(?:text|search|url|tel|password|email|number)$/.test(element.type))) && !element.disabled && !element.validity.badInput && !element.closest(EDITOR_ROOTS);

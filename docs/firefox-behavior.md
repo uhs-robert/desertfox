@@ -89,6 +89,16 @@ Measured in Firefox 162.0 on Linux, headless, with a fresh profile, as a page sc
 - A page that cancels `beforeinput` (a page-world listener, with the edit made from a content script) blocks the edit. `insertText` still returns true. `delete`, `forwardDelete` and `undo` return false. So the value after the call is the proof of an edit.
 - A page that rejects or rewrites the value in its `input` handler wins: the edit lands, then the page sets `.value`. `execCommand` returned true, and a later `undo` returns false because the page's write cleared the history. A handler that sets the same value keeps the undo.
 
+Email and number fields, measured in Firefox 162 in the key test session with real key presses, the writes from a content script (`tabs.executeScript`):
+
+- After a `.value` write with a different value, the field's own caret sits at the end of the text: Home, the write, then a typed key adds the key at the end. A write of the same value leaves the caret where it was.
+- `scrollLeft` reads and sets the inner scroll of the text in both types. A write of a long value scrolls the text to its end (`scrollLeft` 523 of a 643 px wide text in a 120 px field). A set value holds, and the next write keeps it while the field has the focus.
+- `clientWidth` of an input is the width its text has: the padding is left out, and a number field's spin buttons too (282 in a number field and 300 in an email field, both `width: 300px` with 2 px padding).
+- `change` on blur: a script write alone fires none. After the user typed during the focus, Firefox fires `change` on blur when the value differs from the value at focus, whoever wrote it last, and fires it before `blur` and `focusout`. Enter after typing fires `change` at once. A navigation after typing fires `change` too. A content script that cancels the trusted `beforeinput` of a key leaves the value and fires no `change`.
+- A number field shows the decimal separator of its `lang` (`1234,5` under `de` and `fr` for the value `1234.5`), with no grouping, and Latin digits under `ar`. `value` keeps the point.
+- The value a write leaves: a number keeps only a valid floating-point number (`.5`, `-.5`, `1e3`, `1E3`, `1e+3`, `007`, `00.5` stay, and `5.`, `+5`, ` 5`, `1,5`, `0x10`, `Infinity`, `1e400`, `-` and `1.5e` become empty). An email loses its line breaks and the blanks at its ends, and with `multiple` the blanks around each comma.
+- A number field that shows text which is no number (`1e`, `5.`) reads `value` empty and `validity.badInput` true.
+
 Not measured: Ctrl+Z from a physical keyboard through a real profile, other Firefox versions and focus effects of a Wayland session.
 
 ## Extension pages and `tabs.sendMessage` (0.1.1)

@@ -1,0 +1,99 @@
+// The `vim_virtual` bundle: vim mode in an email or a number input, the types with no caret API. It keeps a virtual caret per field (`box.ts`), draws it (`draw.ts`) and owns the typing in an insert of the session.
+// The `vim` bundle reads it through `window.desertfox_virtual`, and its `vim.start` loads this bundle first for such a field. Behavior is in `docs/design/keys.md`, section "Vim mode".
+
+import type { PageHostApi } from "../bundle_host.ts";
+import type { FieldCaret } from "../../shared/messages/content.ts";
+import { best_effort } from "../../shared/swallow.ts";
+import { create_virtual_boxes } from "./box.ts";
+import type { VirtualBox } from "./box.ts";
+import { create_caret_drawing } from "./draw.ts";
+
+declare const browser: MessagingBrowser;
+
+type VirtualWindow = { desertfox_host?: PageHostApi; desertfox_virtual?: { box_: (field: Element) => VirtualBox; exec_: (command: "insertText" | "delete" | "undo" | "redo", text?: string) => boolean | undefined } };
+const page = window as unknown as VirtualWindow;
+
+function start(host: PageHostApi): void {
+  // Firefox sanitizes a value as it is written. A detached input of the same type shows the result before the page sees any event.
+  const scratch = document.createElement("input");
+  const boxes = create_virtual_boxes({
+    sanitized: (field, text) => {
+      scratch.type = field.type;
+      scratch.multiple = (field as HTMLInputElement).multiple;
+      scratch.value = text;
+      return scratch.value;
+    },
+    moved: () => drawing.wake(),
+  });
+  const kept_field = (target: EventTarget | Element | null): HTMLInputElement | undefined => (target && boxes.kept_of(target as HTMLInputElement) ? (target as HTMLInputElement) : undefined);
+  const focused_kept = () => kept_field(host.focused_());
+  // A user sheet hides the browser's caret, which a script cannot place, in the focused field. A page reads no inline style or attribute of it.
+  let caret_hidden = false;
+  const hide_caret = (hidden: boolean): void => {
+    if (hidden !== caret_hidden) void best_effort(browser.runtime.sendMessage({ type: "field_caret", hidden: (caret_hidden = hidden) } satisfies FieldCaret));
+  };
+  const drawing = create_caret_drawing(() => {
+    const field = focused_kept();
+    hide_caret(!!field);
+    const box = field && boxes.kept_of(field)!.box;
+    return box && { field, start: box.selectionStart, end: box.selectionEnd, insert: host.get_mode() === "insert" };
+  });
+  const in_insert = (event: Event): HTMLInputElement | undefined => (event.isTrusted && host.get_mode() === "insert" ? kept_field(event.target) : undefined);
+
+  page.desertfox_virtual = {
+    box_: (field) => {
+      const box = boxes.box_of(field as HTMLInputElement);
+      drawing.wake();
+      return box;
+    },
+    // Undefined when the focus is in no kept field, so the `vim` bundle runs the page's own command.
+    exec_: (command, text) => {
+      const field = focused_kept();
+      return field && boxes.exec(field, command, text);
+    },
+  };
+  // The `vim` bundle calls it to load this bundle. Loading is all it does.
+  host.register_handler_("vim_virtual.ready", () => {});
+
+  // An insert of the session types at the kept caret: the browser's edit would land at the end of the text. The page sees only this bundle's `beforeinput` and `input`, not the cancelled one. A composition cannot be cancelled, so IME text still lands at the end.
+  window.addEventListener(
+    "beforeinput",
+    (event) => {
+      const field = in_insert(event);
+      const input = event as InputEvent;
+      if (!field || !event.cancelable) return;
+      const landed = boxes.typed(field, input.inputType, input.data ?? input.dataTransfer?.getData("text/plain") ?? "");
+      if (landed === undefined) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!landed) host.show_toast_("The field did not take the edit");
+    },
+    true,
+  );
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      const field = in_insert(event);
+      if (field && !event.ctrlKey && !event.altKey && !event.metaKey) boxes.move(field, event.key);
+    },
+    true,
+  );
+  window.addEventListener("input", (event) => {
+    const field = event.isTrusted && kept_field(event.target);
+    if (field) boxes.native_input(field);
+  }, true);
+  window.addEventListener("change", (event) => {
+    const field = event.isTrusted && kept_field(event.target);
+    if (field) boxes.told(field);
+  }, true);
+  window.addEventListener("focusout", (event) => {
+    const field = kept_field(event.target);
+    if (field) boxes.end(field);
+    drawing.wake();
+  }, true);
+  // A field that left the page sends no focusout, so the next focus clears the drawing and shows the caret again.
+  window.addEventListener("focusin", drawing.wake, true);
+}
+
+const host = page.desertfox_host;
+if (!page.desertfox_virtual && host) start(host);

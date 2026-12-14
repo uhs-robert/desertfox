@@ -12,7 +12,7 @@ import { message_of } from "./bundle_host.ts";
 import type { PageHostApi } from "./bundle_host.ts";
 import { keep_chain } from "../shared/swallow.ts";
 import { bundles } from "./bundles.ts";
-import { deepest_focused_element, is_editable_element, set_editable_rules, takes_vim_mode } from "./editable.ts";
+import { deepest_focused_element, escape_enters_vim, is_editable_element, set_editable_rules, takes_vim_mode } from "./editable.ts";
 import { scroll_by, set_scroll_selector } from "./handlers/scroll.ts";
 import { shadow_root_of } from "./shadow.ts";
 import { create_cancelled_keys, type HeldPress } from "./cancelled_keys.ts";
@@ -286,7 +286,10 @@ function watch_roots_around_focus(): void {
 
 function sync_mode_to_focus(): void {
   watch_roots_around_focus();
-  bundles.in_mode_order_(is_editable_element(deepest_focused_element()) ? page_mode.focus_entered_editable_ : page_mode.focus_left_editable_);
+  const focused = deepest_focused_element();
+  bundles.in_mode_order_(is_editable_element(focused) ? page_mode.focus_entered_editable_ : page_mode.focus_left_editable_);
+  // A field with no caret API needs `vim_virtual` for vim mode. Where Escape enters the mode, it loads on focus, so the first Escape need not wait for it.
+  if (escape_enters_vim() && takes_vim_mode(focused) && (focused as HTMLInputElement).selectionStart === null) bundles.preload_("vim_virtual");
 }
 
 // The field that held the focus at the last key, or null when the focused element took no typing.

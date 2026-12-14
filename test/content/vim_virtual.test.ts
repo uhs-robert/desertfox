@@ -1,0 +1,221 @@
+// The virtual caret of the `vim_virtual` bundle, with a fake input that has no caret API (`selectionStart` null), Firefox's sanitizing of email and number values as measured in docs/firefox-behavior.md, and a page that can cancel `beforeinput`. The vim session runs on the box as it does in the page.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { create_virtual_boxes } from "../../src/content/vim_virtual/box.ts";
+import type { VirtualField } from "../../src/content/vim_virtual/box.ts";
+import { create_session } from "../../src/content/vim/session.ts";
+import type { TextBox } from "../../src/content/vim/direct_adapter.ts";
+
+// Node has no InputEvent.
+class FakeInputEvent extends Event {
+  inputType: string;
+  data: string | null;
+  constructor(type: string, init: EventInit & { inputType?: string; data?: string | null }) {
+    super(type, init);
+    this.inputType = init.inputType ?? "";
+    this.data = init.data ?? null;
+  }
+}
+Object.assign(globalThis, { InputEvent: FakeInputEvent });
+
+const VALID_NUMBER = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/;
+// Firefox's rules: a number that is no valid floating-point number becomes "", an email loses its line breaks and the blanks at its ends.
+const sanitized = (field: VirtualField, text: string): string => (field.type === "number" ? (text === "" || VALID_NUMBER.test(text) ? text : "") : text.replace(/[\r\n]/g, "").trim());
+
+class FakeField implements VirtualField {
+  maxLength = -1;
+  readOnly = false;
+  autocomplete = "";
+  selectionStart = null;
+  isConnected = true;
+  // What the page saw, in order: `beforeinput insertText "x" @value`, `input ...` and `change`.
+  seen: string[] = [];
+  cancel_input = false;
+  type: string;
+  value: string;
+  constructor(type: string, value: string) {
+    this.type = type;
+    this.value = value;
+  }
+  dispatchEvent(event: Event): boolean {
+    const input = event as FakeInputEvent;
+    this.seen.push(event.type === "change" ? `change ${this.value}` : `${event.type} ${input.inputType} ${JSON.stringify(input.data)} ${this.value}`);
+    if (event.type === "beforeinput" && this.cancel_input) event.preventDefault();
+    return !event.defaultPrevented;
+  }
+}
+
+function setup(type: string, value: string) {
+  const field = new FakeField(type, value);
+  const boxes = create_virtual_boxes({ sanitized, moved: () => {} });
+  const modes: string[] = [];
+  const toasts: string[] = [];
+  const session = create_session({
+    focused: () => field as unknown as Element,
+    as_box: (element) => (element ? (boxes.box_of(element as unknown as VirtualField) as unknown as Element & TextBox) : undefined),
+    is_secret: () => false,
+    show_toast: (message) => toasts.push(message),
+    set_mode: (mode) => {
+      modes.push(mode);
+      session.exit(mode);
+    },
+    set_part: () => {},
+    hold_keys: () => {},
+    read_register: async () => undefined,
+    write_registers: () => {},
+    exec: (command, text) => boxes.exec(field, command, text),
+  });
+  session.start();
+  const keys = (...tokens: string[]) => tokens.map((token) => session.run([token], undefined, undefined));
+  return { field, boxes, box: boxes.box_of(field), session, keys, modes, toasts };
+}
+
+test("the kept caret stays where the keys put it, as the same box for the field", () => {
+  const { field, boxes, box, keys } = setup("email", "john.doe@example.com");
+  assert.equal(box.selectionStart, 20, "a fresh field has its caret at the end");
+  keys("0", "w");
+  assert.equal(box.selectionStart, 4);
+  assert.equal(boxes.box_of(field), box);
+  keys("l");
+  assert.equal(boxes.box_of(field).selectionStart, 5);
+});
+
+test("an edit writes the value once and the page sees beforeinput, then input", () => {
+  const { field, keys, box } = setup("email", "john.doe@example.com");
+  keys("0", "x");
+  assert.equal(field.value, "ohn.doe@example.com");
+  assert.deepEqual(field.seen, ['beforeinput deleteContentBackward "" john.doe@example.com', 'input deleteContentBackward "" ohn.doe@example.com']);
+  assert.equal(box.selectionStart, 0);
+});
+
+test("a cancelled beforeinput lands nothing and the session tells why", () => {
+  const { field, keys, toasts } = setup("email", "a@b.c");
+  field.cancel_input = true;
+  const [outcome] = keys("x");
+  assert.equal(field.value, "a@b.c");
+  assert.deepEqual(outcome, { ok: false, message: "The field did not take the edit" });
+  assert.deepEqual(field.seen, ['beforeinput deleteContentBackward "" a@b.c']);
+  assert.deepEqual(toasts, []);
+});
+
+test("u and <C-r> walk the kept history, the caret at the start of each change", () => {
+  const { field, keys, box } = setup("email", "john.doe@example.com");
+  keys("0", "x", "x");
+  assert.equal(field.value, "hn.doe@example.com");
+  keys("u");
+  assert.equal(field.value, "ohn.doe@example.com");
+  assert.equal(box.selectionStart, 0);
+  keys("u");
+  assert.equal(field.value, "john.doe@example.com");
+  assert.deepEqual(keys("u")[0], { ok: false, message: "Nothing to undo" });
+  keys("<C-r>");
+  assert.equal(field.value, "ohn.doe@example.com");
+  assert.deepEqual(field.seen.slice(-2), ['beforeinput historyRedo null john.doe@example.com', 'input historyRedo null ohn.doe@example.com']);
+});
+
+test("a value the page or the user changed drops the kept history, as a value write clears the page's", () => {
+  const { field, keys } = setup("email", "ab@c.d");
+  keys("0", "x");
+  field.value = "zz@c.d";
+  assert.deepEqual(keys("u")[0], { ok: false, message: "Nothing to undo" });
+  assert.equal(field.value, "zz@c.d");
+});
+
+test("a number edit whose result is no number refuses before the page sees anything, and x on the minus sign works", () => {
+  const { field, keys } = setup("number", "5.5");
+  const [outcome] = keys("$", "x");
+  assert.deepEqual(outcome, { ok: true });
+  const refused = keys("x");
+  assert.equal(field.value, "5.5");
+  assert.deepEqual(refused[0], { ok: false, message: "The field did not take the edit" });
+  assert.deepEqual(field.seen, []);
+  field.value = "-5";
+  keys("0", "x");
+  assert.equal(field.value, "5");
+});
+
+test("an email edit that sanitizing would change refuses before the page sees anything", () => {
+  const { field, keys } = setup("email", "a@b.c");
+  keys("0", "r", " ");
+  assert.equal(field.value, "a@b.c");
+  assert.deepEqual(field.seen, []);
+});
+
+test("typing in an insert lands at the kept caret: text, paste, deletes by character, word and line", () => {
+  const { field, boxes, box } = setup("email", "ab@c.d");
+  box.setSelectionRange(2, 2);
+  assert.equal(boxes.typed(field, "insertText", "x"), true);
+  assert.equal(field.value, "abx@c.d");
+  assert.equal(boxes.typed(field, "insertFromPaste", "yz\n"), true);
+  assert.equal(field.value, "abxyz@c.d");
+  assert.equal(boxes.typed(field, "deleteContentBackward", ""), true);
+  assert.equal(field.value, "abxy@c.d");
+  assert.equal(boxes.typed(field, "deleteContentForward", ""), true);
+  assert.equal(field.value, "abxyc.d");
+  assert.equal(boxes.typed(field, "deleteWordBackward", ""), true);
+  assert.equal(field.value, "c.d");
+  assert.equal(boxes.typed(field, "deleteWordForward", ""), true);
+  assert.equal(field.value, ".d");
+  boxes.move(field, "End");
+  assert.equal(boxes.typed(field, "deleteSoftLineBackward", ""), true);
+  assert.equal(field.value, "");
+  assert.equal(boxes.typed(field, "insertCompositionText", "x"), undefined, "a composition goes to the browser");
+  assert.equal(boxes.typed(field, "insertLineBreak", ""), undefined);
+});
+
+test("the caret keys of an insert move the kept caret, and a native edit puts it at the end", () => {
+  const { field, boxes, box } = setup("email", "ab@c.d");
+  boxes.move(field, "Home");
+  assert.equal(box.selectionStart, 0);
+  boxes.move(field, "ArrowLeft");
+  assert.equal(box.selectionStart, 0);
+  boxes.move(field, "ArrowRight");
+  boxes.move(field, "ArrowRight");
+  assert.equal(box.selectionStart, 2);
+  boxes.move(field, "End");
+  assert.equal(box.selectionStart, 6);
+  boxes.move(field, "Home");
+  field.value = "ab@c.de";
+  boxes.native_input(field);
+  assert.equal(box.selectionStart, 7);
+});
+
+test("typing that the field's limit or sanitizing refuses lands nothing", () => {
+  const { field, boxes, box } = setup("number", "12");
+  box.setSelectionRange(2, 2);
+  assert.equal(boxes.typed(field, "insertText", "."), false, "5. is no number yet");
+  assert.equal(field.value, "12");
+  field.maxLength = 2;
+  const email = setup("email", "ab");
+  email.field.maxLength = 2;
+  assert.equal(email.boxes.typed(email.field, "insertText", "c"), false);
+  assert.equal(email.field.value, "ab");
+});
+
+test("the end of the session fires one change when the value differs, none when it came back, and none after Firefox's own", () => {
+  const changed = setup("email", "ab@c.d");
+  changed.keys("0", "x");
+  changed.boxes.end(changed.field);
+  changed.boxes.end(changed.field);
+  assert.deepEqual(changed.field.seen.filter((seen) => seen.startsWith("change")), ["change b@c.d"]);
+
+  const undone = setup("email", "ab@c.d");
+  undone.keys("0", "x", "u");
+  undone.boxes.end(undone.field);
+  assert.deepEqual(undone.field.seen.filter((seen) => seen.startsWith("change")), []);
+
+  const told = setup("email", "ab@c.d");
+  told.keys("0", "x");
+  told.boxes.told(told.field);
+  told.boxes.end(told.field);
+  assert.deepEqual(told.field.seen.filter((seen) => seen.startsWith("change")), []);
+});
+
+test("a field whose state ended starts fresh, its caret at the end again", () => {
+  const { field, boxes, keys } = setup("email", "ab@c.d");
+  keys("0");
+  boxes.end(field);
+  assert.equal(boxes.kept_of(field), undefined);
+  assert.equal(boxes.box_of(field).selectionStart, 6);
+});

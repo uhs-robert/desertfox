@@ -17,6 +17,7 @@ class FakeElement {
 }
 class FakeBox extends FakeElement {
   disabled = false;
+  validity = { badInput: false };
   roots: string[] = [];
   closest(selector: string) {
     return this.roots.some((root) => selector.split(",").includes(root)) ? {} : null;
@@ -114,15 +115,15 @@ test("the setting is read at each run, so a change applies to the next Escape", 
 
 test("a field that cannot take the mode leaves on the first Escape", () => {
   set_editable_rules({ vim_on_escape: true });
-  for (const element of [new FakeInput("email"), new FakeInput("number"), Object.assign(new FakeTextArea(), { disabled: true })]) {
+  for (const element of [new FakeInput("date"), Object.assign(new FakeInput("number"), { validity: { badInput: true } }), Object.assign(new FakeTextArea(), { disabled: true })]) {
     focus(element);
     mode_escape.run({}, false);
     assert.equal(page_mode.get_mode_(), "normal");
   }
 });
 
-test("the box types text, search, url, tel and password qualify", () => {
-  for (const type of ["text", "search", "url", "tel", "password"]) {
+test("the box types text, search, url, tel and password qualify, and email and number through the virtual caret", () => {
+  for (const type of ["text", "search", "url", "tel", "password", "email", "number"]) {
     focus(new FakeInput(type));
     assert.deepEqual(vim_enter.run({}, false), undefined, type);
     assert.equal(page_mode.get_mode_(), "vim", type);
@@ -140,7 +141,7 @@ test("the hidden textarea of an editor with its own text model does not qualify"
 });
 
 test("vim.enter in a field that cannot take the mode refuses with a message and stays in insert mode", () => {
-  focus(new FakeInput("email"));
+  focus(new FakeInput("date"));
   const outcome = vim_enter.run({}, false) as { ok: boolean; message: string };
   assert.equal(outcome.ok, false);
   assert.match(outcome.message, /Field has no vim mode/);
@@ -353,7 +354,8 @@ test("a fresh field shows the insert of a session only where vim mode takes it a
   assert.equal(shown_mode(true), "vim_insert");
   assert.equal(page_mode.badge_mode_(), "insert", "the session itself has not started");
   assert.equal(shown_after_focus(new FakeInput("text")), "vim_insert");
-  assert.equal(shown_after_focus(new FakeInput("email")), "insert", "a field vim mode refuses");
+  assert.equal(shown_after_focus(new FakeInput("date")), "insert", "a field vim mode refuses");
+  assert.equal(shown_after_focus(Object.assign(new FakeInput("number"), { validity: { badInput: true } })), "insert", "a number field that shows no number");
   const editor = new FakeTextArea();
   editor.roots = [".CodeMirror"];
   assert.equal(shown_after_focus(editor), "insert", "the hidden textarea of an editor");
@@ -388,7 +390,7 @@ test("the part is sent again when a reply, or a field that stopped qualifying, m
   parts.mark_();
   parts.sync_();
   assert.equal(sends, 1, "reported, so nothing more");
-  box.type = "email";
+  box.type = "date";
   assert.equal(shown_mode(), "insert");
   parts.sync_();
   assert.equal(sends, 2, "a field that changed its type with no focus event");

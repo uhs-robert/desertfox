@@ -113,7 +113,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
 
   await run_case("setting on: a field that takes the mode enters it and a field that does not leaves on the first Escape", async () => {
     await open_vim_page("von_types");
-    await add_fields('<textarea id="ta"></textarea><input id="pw" type="password"><input id="se" type="search"><input id="em" type="email"><input id="nu" type="number">');
+    await add_fields('<textarea id="ta"></textarea><input id="pw" type="password"><input id="se" type="search"><input id="da" type="date"><input id="ti" type="time">');
     for (const id of ["ta", "pw", "se"]) {
       await focus_on(id);
       await wait_label("von_types", "VIM [I]");
@@ -123,7 +123,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
       await press_keys("i");
       await wait_label("von_types", "VIM [I]");
     }
-    for (const id of ["em", "nu"]) {
+    for (const id of ["da", "ti"]) {
       await focus_on(id);
       await wait_label("von_types", "INSERT");
       const mark = events.length;
@@ -133,16 +133,16 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     }
   });
 
-  await run_case("setting off: Alt+N in a textarea enters, and in an email or number field does nothing", async () => {
+  await run_case("setting off: Alt+N in a textarea enters, and in a date or time field does nothing", async () => {
     await open_vim_page("ve_types");
-    await add_fields('<textarea id="ta"></textarea><input id="em" type="email"><input id="nu" type="number">');
+    await add_fields('<textarea id="ta"></textarea><input id="da" type="date"><input id="ti" type="time">');
     await focus_on("ta");
     await wait_label("ve_types", "INSERT");
     await alt_n();
     await wait_label("ve_types", "VIM [N]");
     await press_keys("i");
     await wait_label("ve_types", "VIM [I]");
-    for (const id of ["em", "nu"]) {
+    for (const id of ["da", "ti"]) {
       await focus_on(id);
       await wait_label("ve_types", "INSERT");
       const mark = events.length;
@@ -252,16 +252,18 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     await open_vim_page("ve_retype");
     await alt_n();
     await wait_label("ve_retype", "VIM [N]");
-    await in_active_tab(`document.getElementById("field").type = "email"; 0`);
-    await press_keys("q");
+    await in_active_tab(`document.getElementById("field").type = "date"; 0`);
+    // A date field takes digits only. The first key ends the mode, so it must type as well.
+    await press_keys("0");
     await wait_label("ve_retype", "INSERT");
-    await poll_until("the typed text", async () => (await value_of("field")) === "q");
+    await press_keys("1", "0", "2", "2", "0", "2", "4");
+    await poll_until("the typed date", async () => (await value_of("field")) === "2024-01-02");
   });
 
   await run_case("Alt+N in a field that cannot take the mode shows a toast", async () => {
     await open_vim_page("ve_toast");
-    await add_fields('<input id="em" type="email">');
-    await focus_on("em");
+    await add_fields('<input id="da" type="date">');
+    await focus_on("da");
     await wait_label("ve_toast", "INSERT");
     const mark = events.length;
     await alt_n();
