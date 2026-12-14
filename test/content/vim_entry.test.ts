@@ -6,7 +6,7 @@ import { bundles } from "../../src/content/bundles.ts";
 import { set_editable_rules } from "../../src/content/editable.ts";
 import { vim_enter } from "../../src/content/handlers/vim.ts";
 import { mode_escape } from "../../src/content/handlers/mode.ts";
-import { page_mode, shown_mode } from "../../src/content/page_mode.ts";
+import { create_part_reports, page_mode, shown_mode } from "../../src/content/page_mode.ts";
 
 class FakeElement {
   blurred = false;
@@ -363,6 +363,35 @@ test("a fresh field shows the insert of a session only where vim mode takes it a
   page_mode.arm_once_();
   assert.equal(shown_mode(true), "normal", "the one-shot normal prefix still wins");
   page_mode.take_once_();
+});
+
+test("escape_to_page hands Escape to the page, so a fresh field keeps INSERT, and a real session keeps its part", () => {
+  set_editable_rules({ vim_on_escape: true, escape_to_page: true });
+  focus(new FakeTextArea());
+  assert.equal(shown_mode(), "insert");
+  assert.equal(page_mode.enter_vim_(), true);
+  page_mode.set_mode_("insert");
+  assert.equal(shown_mode(), "vim_insert");
+});
+
+test("the part is sent again when a reply, or a field that stopped qualifying, moves it", () => {
+  let sends = 0;
+  const parts = create_part_reports(() => sends++);
+  const box = new FakeInput("text");
+  focus(box);
+  parts.mark_();
+  parts.sync_();
+  assert.equal(sends, 0, "setting off, nothing moved");
+  set_editable_rules({ vim_on_escape: true });
+  parts.sync_();
+  assert.equal(sends, 1, "a keymap reply that turns the setting on");
+  parts.mark_();
+  parts.sync_();
+  assert.equal(sends, 1, "reported, so nothing more");
+  box.type = "email";
+  assert.equal(shown_mode(), "insert");
+  parts.sync_();
+  assert.equal(sends, 2, "a field that changed its type with no focus event");
 });
 
 test("the display listens when a session ends with no change of mode, so the part is reported again", () => {
