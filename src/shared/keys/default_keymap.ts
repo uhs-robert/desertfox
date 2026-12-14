@@ -94,6 +94,7 @@ const VIM_KEYS: ModeBindings = {
   J: { id: "vim.edit", args: { edit: "join" } },
   "~": { id: "vim.edit", args: { edit: "toggle_case" } },
   r: { id: "vim.replace" },
+  R: { id: "vim.replace_mode" },
   p: { id: "vim.put" },
   P: { id: "vim.put", args: { where: "before" } },
   v: { id: "vim.visual" },

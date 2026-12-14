@@ -90,6 +90,10 @@ export async function run_cases(context) {
     await poll_until("VIM [I] in the bar", left_is("VIM [I]"));
     await press_keys("-k", "Escape");
     await poll_until("VIM [N] again", left_is("VIM [N]"));
+    await press_keys("R");
+    await poll_until("VIM [R] in the bar", left_is("VIM [R]"));
+    await press_keys("-k", "Escape");
+    await poll_until("VIM [N] after Replace", left_is("VIM [N]"));
     await press_keys("-k", "Escape");
     await poll_until("NORMAL after leaving", left_is("NORMAL"));
   });

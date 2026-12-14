@@ -67,6 +67,7 @@ function commands(host: PageHostApi): void {
   host.register_handler_("vim.operator", run((args) => [OPERATOR_KEYS[args.operator as string]!]));
   host.register_handler_("vim.edit", run((args) => [EDIT_KEYS[args.edit as string]!]));
   host.register_handler_("vim.replace", run((args) => ["r", args.char as string]));
+  host.register_handler_("vim.replace_mode", run(() => ["R"]));
   host.register_handler_("vim.put", run((args) => [args.where === "before" ? "P" : "p"]));
   host.register_handler_("vim.visual", run((args) => [VISUAL_KEYS[args.kind as string]!]));
   host.register_handler_("vim.repeat", run(() => ["."]));

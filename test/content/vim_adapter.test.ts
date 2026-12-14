@@ -74,8 +74,9 @@ function make_exec(box: FakeBox, log: string[], on_call?: () => void): Exec {
     on_call?.();
     if (command === "undo" || command === "redo") {
       const [from, to] = command === "undo" ? [box.undo_stack, box.redo_stack] : [box.redo_stack, box.undo_stack];
+      if (box.page.cancel_input) return false;
       const target = from.pop();
-      if (!target || box.page.cancel_input) return false;
+      if (!target) return false;
       to.push(box.snapshot());
       box.inside_exec = true;
       box.restore(target);
@@ -732,4 +733,210 @@ test("an insert that ends without Escape leaves no text of the one before for ."
   s.box.setSelectionRange(0, 0);
   await s.session.run(["."], undefined, undefined);
   assert.equal(s.box.value.includes("foo"), false);
+});
+
+test("R lands one insertText per key and reports the replace part until Escape", async () => {
+  const s = setup("abcdef", 0);
+  await s.session.run(["R"], undefined, undefined);
+  assert.equal(s.parts.at(-1), "vim_replace");
+  await type(s, "x", "y", "z");
+  assert.equal(s.box.value, "xyzdef");
+  assert.deepEqual(s.log, ['insertText "x" @0-1', 'insertText "y" @1-2', 'insertText "z" @2-3']);
+  assert.equal(s.box.outside_writes, 0);
+  await type(s, "<Backspace>");
+  assert.equal(s.box.value, "xycdef");
+  await type(s, "<Escape>");
+  assert.equal(s.parts.at(-1), undefined);
+  assert.equal(s.box.selectionStart, 1);
+  assert.deepEqual(s.modes, [], "Replace is part of vim mode, so the mode never leaves it");
+});
+
+test("u undoes the whole Replace run, the count repeat included, and the redo puts it back", async () => {
+  const s = setup("abcdefgh", 0);
+  await s.session.run(["R"], undefined, 3);
+  await type(s, "x", "y", "<Escape>");
+  assert.equal(s.box.value, "xyxyxygh");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "abcdefgh");
+  await s.session.run(["<C-r>"], undefined, undefined);
+  assert.equal(s.box.value, "xyxyxygh");
+});
+
+test("u after a Replace run and a plain edit takes the edit first, then the run", async () => {
+  const s = setup("abcdef", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y", "<Escape>");
+  await s.session.run(["x"], undefined, undefined);
+  assert.equal(s.box.value, "xcdef");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "xycdef");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "abcdef");
+});
+
+test("an arrow ends the run: u takes back the text typed after it, then the text before it", async () => {
+  const s = setup("abcdef", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y", "<ArrowLeft>", "z", "<Escape>");
+  assert.equal(s.box.value, "xzcdef");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "xycdef");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "abcdef");
+});
+
+test("a field that changed under Replace (a paste) starts a new run, so Backspace only moves", async () => {
+  const s = setup("abcdef", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y");
+  s.box.value = "xyPASTEcdef";
+  s.box.setSelectionRange(7, 7);
+  await type(s, "<Backspace>");
+  assert.equal(s.box.value, "xyPASTEcdef");
+  assert.equal(s.box.selectionStart, 6);
+});
+
+test("Enter in a single-line input types nothing in Replace", async () => {
+  const s = setup("abc", 0);
+  s.box.localName = "input";
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "<Enter>", "y");
+  assert.equal(s.box.value.replace(/[xy]/g, "").length, 1, "the line break is dropped, so y replaces nothing it should not");
+  assert.equal(s.box.value.includes("\n"), false);
+});
+
+test("a Replace key that grows the text past the maxlength lands nothing and toasts, and an overwrite still fits", async () => {
+  const s = setup("ab", 0);
+  s.box.maxLength = 2;
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y");
+  assert.equal(s.box.value, "xy");
+  await type(s, "z");
+  assert.equal(s.box.value, "xy");
+  assert.deepEqual(s.toasts, ["The field is full"]);
+});
+
+test("a read-only box and a page that cancels the edit leave Replace with a message", async () => {
+  const locked = setup("abc", 0);
+  locked.box.readOnly = true;
+  await locked.session.run(["R"], undefined, undefined);
+  const outcome = (await locked.session.run(["x"], undefined, undefined)) as { ok: boolean; message: string };
+  assert.match(outcome.message, /read-only/);
+  assert.equal(locked.box.value, "abc");
+  const refused = setup("abc", 0, { page: { cancel_input: true } });
+  await refused.session.run(["R"], undefined, undefined);
+  await type(refused, "x");
+  assert.equal(refused.box.value, "abc");
+  assert.equal(refused.parts.at(-1), undefined, "the session left Replace");
+});
+
+// A native paste: the page's own edit, which the session does not make, with its step on the page's undo stack.
+const paste = (s: Setup, text: string) => {
+  s.box.undo_stack.push(s.box.snapshot());
+  typing(s.box, text);
+};
+
+test("u after a paste that followed a Replace run takes back the paste only", async () => {
+  const s = setup("abcdefgh", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y", "<Escape>");
+  paste(s, "PASTE");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "xycdefgh");
+});
+
+test("a paste inside Replace starts a new undo group, so u takes back the text typed after it", async () => {
+  const s = setup("abcdefgh", 0);
+  await s.session.run(["x"], undefined, undefined);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "1", "2");
+  paste(s, "PP");
+  await type(s, "3", "<Escape>");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "12PPdefgh");
+});
+
+test("a Replace run after a refused edit is a group of its own", async () => {
+  const s = setup("abcdefgh", 0);
+  await s.session.run(["x"], undefined, undefined);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "1", "2");
+  s.box.page.cancel_input = true;
+  await type(s, "3");
+  s.box.page.cancel_input = false;
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "4", "<Escape>");
+  const after_run = s.box.value;
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(after_run.includes("4"), true);
+  assert.match(s.box.value, /^12/, "the first run stays");
+  assert.equal(s.box.value.includes("4"), false, "the second run is undone");
+});
+
+test("p typed in Replace is a character and reads no register", async () => {
+  const s = setup("abc", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "p", "P");
+  assert.equal(s.box.value, "pPc");
+  assert.deepEqual(s.reads, []);
+});
+
+test("<C-h> after an operator goes to the page and keeps the operator", async () => {
+  const s = setup("abc", 0);
+  await type(s, "d");
+  assert.equal(s.session.on_token("<C-h>"), "pass");
+});
+
+test("a focus loss keeps the undo groups of a box that is not a password", async () => {
+  const s = setup("abcdefgh", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y", "z", "<Escape>");
+  s.session.drop_secret();
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "abcdefgh");
+});
+
+test("an insert that changed no text keeps the undo groups of the run before it", async () => {
+  const s = setup("abcdefgh", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y", "<Escape>");
+  await s.session.run(["i"], undefined, undefined);
+  escape_insert(s);
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "abcdefgh");
+});
+
+test("text typed in an insert after a run makes the next u take one step", async () => {
+  const s = setup("abcdefgh", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y", "<Escape>");
+  await s.session.run(["a"], undefined, undefined);
+  paste(s, "Q");
+  escape_insert(s);
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "xycdefgh");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "xbcdefgh", "the run lost its group, so u takes one step");
+});
+
+test("a blur that ends the mode keeps the undo groups, and the return to the mode still undoes the whole run", async () => {
+  const s = setup("abcdefgh", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y", "z", "<Escape>");
+  s.session.exit("normal");
+  s.session.start();
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "abcdefgh");
+});
+
+test("an undo that the page cancels leaves the group, so the next u still takes the whole run", async () => {
+  const s = setup("abcdefgh", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y", "<Escape>");
+  s.box.page.cancel_input = true;
+  const outcome = (await s.session.run(["u"], undefined, undefined)) as { ok: boolean };
+  assert.equal(outcome.ok, false);
+  s.box.page.cancel_input = false;
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "abcdefgh");
 });

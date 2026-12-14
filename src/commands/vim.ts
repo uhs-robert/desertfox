@@ -160,6 +160,14 @@ define("vim.replace", {
   ...IN_VIM,
 });
 
+define("vim.replace_mode", {
+  label: "Replace mode",
+  intent: "Type over the text from the cursor, as `R` does in vim. Backspace puts back what a character replaced, and the arrow keys move the cursor and stay in Replace. Escape ends it, and a count repeats the typed text then. Undo takes back the whole typed run.",
+  params: [COUNT_PARAM],
+  count: { param: "count" },
+  ...IN_VIM,
+});
+
 define("vim.put", {
   label: "Put the register",
   intent: "Put a register into the box. Whole lines go on new lines.",

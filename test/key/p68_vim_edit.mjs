@@ -184,6 +184,39 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
     await wait_value("ta", "alpha beta gamma");
   });
 
+  await run_case("R types over the text, Backspace puts it back, Escape counts, . types the net text and u undoes the whole run", async () => {
+    await vim_with("ve_replace", "abcdefghij");
+    await press_keys("0", "R", "x", "y", "z");
+    await wait_value("ta", "xyzdefghij");
+    await press_keys("-k", "BackSpace");
+    await wait_value("ta", "xycdefghij");
+    await escape();
+    await poll_until("the caret on the last typed character", async () => (await caret_of("ta")) === 1);
+    await wait_label("ve_replace", "VIM [N]");
+    await press_keys("l", ".");
+    await wait_value("ta", "xyxyefghij");
+    await press_keys("u");
+    await wait_value("ta", "xycdefghij");
+    await press_keys("u");
+    await wait_value("ta", "abcdefghij");
+    await press_keys("0", "2", "R", "q", "r");
+    await escape();
+    await wait_value("ta", "qrqrefghij");
+    await press_keys("u");
+    await wait_value("ta", "abcdefghij");
+  });
+
+  await run_case("an arrow inside R moves the caret and stays in R, and u takes one run at a time", async () => {
+    await vim_with("ve_replace_arrow", "abcdefghij");
+    await press_keys("0", "R", "x", "y", "-k", "Left", "z");
+    await wait_value("ta", "xzcdefghij");
+    await escape();
+    await press_keys("u");
+    await wait_value("ta", "xycdefghij");
+    await press_keys("u");
+    await wait_value("ta", "abcdefghij");
+  });
+
   await run_case("xx at one caret and then u undoes one delete: a delete over a selection does not merge with the one before", async () => {
     await vim_with("ve_merge", "abcdef");
     await press_keys("0", "x", "x");
