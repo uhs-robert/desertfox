@@ -20,7 +20,12 @@ const RESULTS: [string, string, string, string][] = [
   ["a/b|b/c", "yi/", "a/|bb/c", "bb"],
   ["a/b|b/c", "ya/", "a|/bb/c", "/bb"],
   ["https://exam|ple.com/x", "di/", "https://|/x", "example.com"],
-  ["https:|//example.com/x", "di/", "https:|//example.com/x", ""],
+  ["https:|//example.com/x", "di/", "https:/|/example.com/x", ""],
+  ["https:|//example.com/x", "ci/X<Escape>", "https:/|X/example.com/x", ""],
+  ["a/\u0301b|b/c", "di/", "a/\u0301|/c", "bb"],
+  ["a/\u0301b|b/c", "da/", "a|/c", "/\u0301bb"],
+  ["a/\u0301b|b/c", "vi/d", "a/\u0301|/c", "bb"],
+  ["a/\u0301|/b", "di/", "a/\u0301|/b", ""],
   ["https:|//example.com/x", "da/", "https:|/example.com/x", "/"],
   ["a/|\u{1F600}/b/c", "di/", "a/|/b/c", "\u{1F600}"],
   ["a/\u{1F600}/b|", "di/", "a/|/b", "\u{1F600}"],
@@ -58,18 +63,18 @@ test("the separator objects pick the pair as targets.vim does", () => {
 });
 
 test("a failed object changes nothing and is refused", () => {
-  for (const [start, keys] of [["a|/b", "di/"], ["a/|/b", "di/"], ["a/b|/c", "d2i/"], ["ab|c", "ya/"]] as const) {
+  for (const [start, keys] of [["a|/b", "di/"], ["a/|/b", "yi/"], ["a/|/b", "vi/"], ["a/b|/c", "d2i/"], ["ab|c", "ya/"]] as const) {
     const f = press(field(start), keys);
     assert.equal(f.text, start.replace("|", ""), `${start} ${keys}`);
     assert.equal(f.results.at(-1)!.refused, true, `${start} ${keys}`);
   }
 });
 
-test("i between adjacent separators is refused, and a takes the leading one", () => {
+test("i between adjacent separators takes no text, and a takes the leading one", () => {
   assert.equal(press(field("a/|/b"), "da/").text, "a/b");
 });
 
-test("a repeats the change in another field", () => {
+test("dot repeats the change in another field", () => {
   const first = press(field("a/b|b/c"), "di/");
   const second = press({ ...field("x/yyy|/z"), state: first.state }, ".");
   assert.equal(shown(second), "x/|/z");
@@ -79,6 +84,8 @@ test("a visual selection of a separator object turns V into v and recomputes a g
   const line = press(field("a/b|b/c\nd"), "Vi/");
   assert.equal(line.state.mode, "visual");
   assert.deepEqual([line.anchor, line.caret], [2, 3]);
-  const grown = press(field("a/b/c|/d/e"), "vlhi/");
+  const before = press(field("a/b/c|/d/e"), "vl");
+  assert.notEqual(before.anchor, before.caret);
+  const grown = press(before, "i/");
   assert.deepEqual([grown.anchor, grown.caret], [6, 6]);
 });

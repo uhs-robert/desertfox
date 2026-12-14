@@ -93,7 +93,12 @@ function pair_step(state: VimState, parse: Parse, key: string, scope: "inner" | 
   const picked = pair_pick(where.text, where.caret, visual ? where.anchor : undefined, PAIR_OBJECTS[key]!, scope === "around", total_count(parse) ?? 1);
   if (!picked) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true, want: state.want });
   if (picked.kind === "selection") return finish(parse, { mode: "visual", caret: picked.caret, anchor: picked.anchor, want: picked.through_break ? { col: Infinity, caret: picked.caret } : undefined });
-  const span = span_of_reach(where.text, picked.start, { target: picked.end, kind: "exclusive" });
+  return operate_on_pair(state, parse, where, picked.start, picked.end);
+}
+
+// The operator over the exclusive span [start, end) of an object. An empty span stays empty, so `ci(` on `()` inserts between them.
+function operate_on_pair(state: VimState, parse: Parse, where: Where, start: number, end: number): Step {
+  const span = span_of_reach(where.text, start, { target: end, kind: "exclusive" });
   // An empty pair still counts for `.`, and a yank of it empties the register, as in vim.
   if (span.start === span.end) {
     const yanked = parse.operator === "y" && !where.secret ? write_register(state.registers, parse.register, { text: "", linewise: false }, "yank") : undefined;
@@ -106,10 +111,11 @@ function pair_step(state: VimState, parse: Parse, key: string, scope: "inner" | 
 // `i/`, `a.` and the other separator objects, on the caret's row. A typed count refuses, and a grown selection is replaced by the object around the caret.
 function separator_step(state: VimState, parse: Parse, key: string, scope: "inner" | "around", where: Where): Step {
   const picked = total_count(parse) === undefined ? separator_pick(where.text, where.caret, key, scope === "around") : undefined;
-  if (!picked) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true, want: state.want });
+  // An empty `i` between adjacent separators takes `d` and `c` only, as targets.vim does. A yank and a selection refuse.
+  const refused = !picked || (picked.start === picked.end && (state.mode !== "normal" || parse.operator === "y"));
+  if (refused) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true, want: state.want });
   if (state.mode !== "normal") return finish(parse, { mode: "visual", caret: base_start(where.text, picked.end - 1), anchor: picked.start });
-  const span = span_of_reach(where.text, picked.start, { target: picked.end, kind: "exclusive" });
-  return finish(parse, apply_operator(parse.operator!, span, span.start, operator_context(state, parse, where)));
+  return operate_on_pair(state, parse, where, picked.start, picked.end);
 }
 
 // `ip` and `ap` take whole rows. In visual mode they switch to linewise selection, as in vim.
