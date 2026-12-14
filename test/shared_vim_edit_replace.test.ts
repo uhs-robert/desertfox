@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { field, press, run } from "./support/vim_edit_run.ts";
+import { field, press, run, shown } from "./support/vim_edit_run.ts";
 
 // Every expected text below is what vim 9.2 gives for the same keys (vim -Nu NONE -es, feedkeys). A `|` marks the caret.
 
@@ -121,8 +121,28 @@ test("a cell is a character with its combining marks, an emoji is one cell", () 
 });
 
 
-test("a Replace run in a password box leaves no text for .", () => {
-  const typed = press(field("|abcdef", true), "Rhunter<Escape>");
-  assert.equal(typed.state.last_change, undefined);
+test("a Replace run in a password box records no text, so . types nothing and changes nothing before it", () => {
+  const typed = press(field("|abcdefgh", true), "xRab<Escape>");
+  assert.equal(typed.state.last_change?.typed, "");
+  const before = typed.text;
+  assert.equal(press(typed, "l.").text, before);
   assert.equal(press(field("|abcdef"), "Rhunter<Escape>").state.last_change?.typed, "hunter");
+});
+
+test("a field that changed to another text of the same length starts a new run", () => {
+  const f = press(field("|abc"), "Rx");
+  f.text = "Qbc";
+  press(f, "<Backspace>");
+  assert.equal(f.text, "Qbc");
+});
+
+test("a click in the middle of a run keeps the run's text for .", () => {
+  const f = press(field("|abcdef"), "Rxy");
+  f.caret = 4;
+  assert.equal(shown(press(f, "<Escape>$.")), "xycdex|y");
+});
+
+test("a move down lands on a whole character, and the next key replaces all of it", () => {
+  assert.equal(run("a|b\n\u{1f600}z", "R<ArrowDown>Z<Escape>"), "ab\n|Zz");
+  assert.equal(run("a|b\n\u{1f600}z", "R<ArrowDown>Z<ArrowUp>Y<Escape>"), "a|Y\nZz");
 });

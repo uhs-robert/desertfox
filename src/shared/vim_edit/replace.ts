@@ -5,7 +5,7 @@ import { net_edit } from "./edits.ts";
 import { reach } from "./motion.ts";
 import type { Change, Edit, Replace, VimResult, VimState, VimView } from "./types.ts";
 
-export const new_run = (text: string, at: number, count = 1, insert = false): Replace => ({ cells: [], count, at, size: text.length, insert });
+export const new_run = (text: string, at: number, count = 1, insert = false): Replace => ({ cells: [], count, at, text, insert });
 
 // `typed` over the text from `caret`, `times` times, as one edit. A line break is inserted and replaces nothing, and so is every character of an insert. The caret rests on the last typed character, never before the start of its row.
 export function type_over(text: string, caret: number, typed: string, times: number, insert: boolean): { edit: Edit; caret: number } {
@@ -35,9 +35,10 @@ const net_text = (run: Replace): string => run.cells.map((cell) => cell[0]).join
 // One key in Replace mode. The text and caret the field shows are checked against what the last key left, and a field that changed (a paste, a click, a page script) starts a new run.
 export function replace_key(state: VimState, key: string, view: VimView, char: string | undefined): VimResult {
   const { text } = view;
-  const caret = Math.min(view.caret, text.length);
+  const caret = base_start(text, Math.min(view.caret, text.length));
   const last = state.replace!;
-  const run = caret === last.at && text.length === last.size ? last : new_run(text, caret, 1, true);
+  const stale = caret !== last.at || text !== last.text;
+  const run = stale ? new_run(text, caret, 1, true) : last;
   const cell = run.cells.at(-1);
   let edit: Edit | undefined;
   let to = caret;
@@ -51,25 +52,26 @@ export function replace_key(state: VimState, key: string, view: VimView, char: s
   } else if (key === "<Backspace>" || key === "<C-h>") {
     // A typed combining mark joins the character before it, and Backspace takes the whole character, as vim does.
     to = caret && base_start(text, caret - 1);
-    const restored = cell && caret ? cell[1] : undefined;
-    if (restored !== undefined) edit = { start: to, end: caret, insert: restored };
-    next = { ...run, cells: run.cells.slice(0, -1), at: to, size: text.length + (restored?.length ?? caret - to) - caret + to };
+    if (cell && caret) edit = { start: to, end: caret, insert: cell[1] };
+    next = { ...run, cells: run.cells.slice(0, -1) };
   } else if (char !== undefined) {
     const end = char === "\n" ? caret : advance_in_row(text, caret, 1);
     edit = { start: caret, end, insert: char };
     to = caret + char.length;
-    next = { ...run, cells: [...run.cells, [char, text.slice(caret, end)]], at: to, size: text.length + char.length - end + caret };
+    next = { ...run, cells: [...run.cells, [char, text.slice(caret, end)]] };
   } else {
     const vertical = key === "<ArrowUp>" ? "k" : key === "<ArrowDown>" ? "j" : "";
     const found = vertical && reach({ key: vertical }, { text, caret, count: 1, operator: undefined, want: state.want });
-    // `j` and `k` stop on the last character of a row, and here the caret may rest at its end.
+    // `j` and `k` stop on the last character of a row, and here the caret may rest at its end. A target inside an emoji moves to its start.
     const row_length = found ? row_end(text, found.target) - row_start(text, found.target) : 0;
-    to = found ? (found.want_col! >= row_length ? row_end(text, found.target) : found.target) : key === "<ArrowLeft>" ? (caret > row_start(text, caret) ? base_start(text, caret - 1) : caret) : key === "<ArrowRight>" ? advance_in_row(text, caret, 1) : caret;
+    to = found ? base_start(text, found.want_col! >= row_length ? row_end(text, found.target) : found.target) : key === "<ArrowLeft>" ? (caret > row_start(text, caret) ? base_start(text, caret - 1) : caret) : key === "<ArrowRight>" ? advance_in_row(text, caret, 1) : caret;
     want = found ? { col: found.want_col!, caret: to } : undefined;
     ends = to !== caret;
     if (ends) next = new_run(text, to, 1, true);
   }
-  // The run is `.`'s text until the next one starts, except in a password, which keeps no text for a later box. A move with nothing typed since the last one leaves the last change alone.
-  const last_change: Change | undefined = ends && !view.secret && (run.cells.length || !run.insert) ? { keys: ["R"], count: run.count, typed: net_text(run), insert: run.insert } : state.last_change;
+  if (next && !ends) next = { ...next, at: to, text: edit ? apply_edit(text, edit) : text };
+  // The run is `.`'s text once a key ends it, or the field changed under it. A password keeps no text for a later box, so its record types nothing.
+  const kept = (ends || stale) && (last.cells.length || !last.insert);
+  const last_change: Change | undefined = kept ? { keys: ["R"], count: last.count, typed: view.secret ? "" : net_text(last), insert: last.insert } : state.last_change;
   return { state: { ...state, mode: next ? "replace" : "normal", replace: next, want, last_change }, edit: net_edit(text, edit), caret: to, anchor: to, wrote: [], status: "", chain_end: ends || undefined };
 }

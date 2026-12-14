@@ -59,7 +59,8 @@ export function create_session(deps: SessionDeps) {
   let redo_groups: number[] = [];
   // The last group is a Replace run that still takes edits.
   let run_open = false;
-  // The text of the box after the last edit or undo the session counted. Text that differs was changed by something else: a paste, the page's own undo, a script.
+  // The box and its text after the last edit or undo the session counted. A text that differs was changed by something else (a paste, the page's own undo, a script), and the groups no longer fit it. A password box keeps no text here, so it keeps no groups.
+  let counted_box: Element | undefined;
   let counted_value: string | undefined;
 
   // A new command starts clean. The registers, the last find, the last search and the last change stay for the next one.
@@ -78,11 +79,22 @@ export function create_session(deps: SessionDeps) {
     counted_value = undefined;
   };
 
+  const counted = (target: Element & TextBox): void => {
+    counted_box = target;
+    counted_value = deps.is_secret(target) ? undefined : target.value;
+  };
+
+  const history_fits = (target: Element & TextBox): boolean => target === counted_box && target.value === counted_value;
+
   // Nothing typed in a password outlives the session, and no insert is left half-counted.
-  const forget = (): void => {
-    lose_history();
+  const drop_typed = (): void => {
     insert = undefined;
     if (typed?.secret) typed = undefined;
+  };
+
+  const forget = (): void => {
+    lose_history();
+    drop_typed();
   };
 
   const leave = (mode: "insert" | "normal"): void => {
@@ -115,7 +127,7 @@ export function create_session(deps: SessionDeps) {
 
   function walk(target: Element & TextBox, result: VimResult): Outcome {
     const { kind, count } = result.request!;
-    if (target.value !== counted_value) lose_history();
+    if (!history_fits(target)) lose_history();
     const [from, to] = kind === "undo" ? [groups, redo_groups] : [redo_groups, groups];
     let walked = 0;
     for (let left = count; left > 0; left--) {
@@ -125,7 +137,7 @@ export function create_session(deps: SessionDeps) {
       walked += steps;
       if (steps < wanted) break;
     }
-    counted_value = target.value;
+    counted(target);
     return walked > 0 ? DONE : { ok: false, message: `Nothing to ${kind}` };
   }
 
@@ -155,9 +167,9 @@ export function create_session(deps: SessionDeps) {
       const landing = land_edit(target, result.edit, exec);
       if (!landing.ok) return refuse(landing);
       if (target.value !== before) {
-        if (before !== counted_value) lose_history();
+        if (target !== counted_box || before !== counted_value) lose_history();
         count_step(result.chain_end);
-        counted_value = target.value;
+        counted(target);
       }
     }
     if (result.chain_end) run_open = false;
@@ -198,7 +210,7 @@ export function create_session(deps: SessionDeps) {
     const view = { ...read_box(target, deps.is_secret(target)), ...(state.mode === "normal" || state.mode === "replace" ? {} : ends) };
     const replay = token === "." && state.mode === "normal" && !state.parse.wait && !state.parse.operator;
     // The engine starts a new run when the box is not as it left it, and the new run is a group of its own.
-    if (state.replace && (view.caret !== state.replace.at || view.text.length !== state.replace.size)) run_open = false;
+    if (state.replace && (view.caret !== state.replace.at || view.text !== state.replace.text)) run_open = false;
     const result = vim_key(state, token, view);
     put(result.state);
     ends = { anchor: result.anchor, caret: result.caret };
@@ -236,7 +248,6 @@ export function create_session(deps: SessionDeps) {
     // The mode began or the box changed. The engine starts clean. `back` is the return from an insert: the caret steps left of where the insert ended, but not past the start of its row.
     start: (back?: boolean): void => {
       epoch++;
-      lose_history();
       box = deps.as_box(deps.focused());
       put(fresh());
       const began = insert;
@@ -258,7 +269,7 @@ export function create_session(deps: SessionDeps) {
       if (to !== "insert") forget();
     },
     // The focus left a box: the text typed in a password goes with it, even from an insert that never came back to the mode.
-    drop_secret: forget,
+    drop_secret: drop_typed,
     // A mouse button went up. A selection in the box is the user's, and the next key reads it as visual.
     mouse_up: (): void => {
       const target = deps.as_box(deps.focused());

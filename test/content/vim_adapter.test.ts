@@ -885,3 +885,35 @@ test("<C-h> after an operator goes to the page and keeps the operator", async ()
   await type(s, "d");
   assert.equal(s.session.on_token("<C-h>"), "pass");
 });
+
+test("a focus loss keeps the undo groups of a box that is not a password", async () => {
+  const s = setup("abcdefgh", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y", "z", "<Escape>");
+  s.session.drop_secret();
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "abcdefgh");
+});
+
+test("an insert that changed no text keeps the undo groups of the run before it", async () => {
+  const s = setup("abcdefgh", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y", "<Escape>");
+  await s.session.run(["i"], undefined, undefined);
+  escape_insert(s);
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "abcdefgh");
+});
+
+test("text typed in an insert after a run makes the next u take one step", async () => {
+  const s = setup("abcdefgh", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y", "<Escape>");
+  await s.session.run(["a"], undefined, undefined);
+  paste(s, "Q");
+  escape_insert(s);
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "xycdefgh");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "xbcdefgh", "the run lost its group, so u takes one step");
+});

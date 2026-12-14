@@ -21,8 +21,8 @@ export type Parse = { register?: string | undefined; count?: number | undefined;
 // What a visual change covered, so `.` can select the same amount of text from the caret.
 export type VisualShape = { linewise: boolean; lines: number; width: number; through_break: boolean };
 
-// The Replace session in progress. `cells` is the typed characters of the run since the last caret move, each with the text it replaced, so Backspace can put that back. `count` repeats the run at Escape. `at` and `size` are the caret and the text length the engine left, so a field that changed under it starts a new run. A run after a caret move is typed again by `.` as an insert, as in vim.
-export type Replace = { cells: [typed: string, original: string][]; count: number; at: number; size: number; insert: boolean };
+// The Replace session in progress. `cells` is the typed characters of the run since the last caret move, each with the text it replaced, so Backspace can put that back. `count` repeats the run at Escape. `at` and `text` are the caret and the text the engine left, so a field that changed under it starts a new run. A run after a caret move is typed again by `.` as an insert, as in vim.
+export type Replace = { cells: [typed: string, original: string][]; count: number; at: number; text: string; insert: boolean };
 
 // A finished change that `.` can run again. `count` is the whole count of the command, if one was typed.
 // `typed` is the net text of a Replace, which `.` types again over the text from the caret.
