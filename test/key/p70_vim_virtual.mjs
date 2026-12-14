@@ -182,36 +182,36 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
   });
 
   await run_case("the session ends with one change on blur, and with none for an edit undone", async () => {
-    await page_with("vv_change", "email", "ab@c.d");
+    await page_with("vv_session_change", "email", "ab@c.d");
     // Firefox sends its own change on blur after typing, so a fresh focus starts the case.
     await in_active_tab(`document.getElementById("box").blur(); 0`);
-    await wait_label("vv_change", "NORMAL");
+    await wait_label("vv_session_change", "NORMAL");
     await focus_box();
-    await wait_label("vv_change", "INSERT");
+    await wait_label("vv_session_change", "INSERT");
     let mark = events.length;
-    await wait_takes_keys("vv_change");
+    await wait_takes_keys("vv_session_change");
     await press_keys(...ALT("n"));
-    await wait_label("vv_change", "VIM [N]");
+    await wait_label("vv_session_change", "VIM [N]");
     await press_keys("0", "x");
     await wait_value("box", "b@c.d");
     await in_active_tab(`document.getElementById("box").blur(); 0`);
-    await wait_label("vv_change", "NORMAL");
-    await poll_until("the change of the blur", async () => of_page(mark, "vv_change", "page_change").length === 1);
-    expect(of_page(mark, "vv_change", "page_change")[0].trusted === false, "the change was trusted, so not the session's own");
+    await wait_label("vv_session_change", "NORMAL");
+    await poll_until("the change of the blur", async () => of_page(mark, "vv_session_change", "page_change").length === 1);
+    expect(of_page(mark, "vv_session_change", "page_change")[0].trusted === false, "the change was trusted, so not the session's own");
     mark = events.length;
     await focus_box();
-    await wait_label("vv_change", "INSERT");
+    await wait_label("vv_session_change", "INSERT");
     await press_keys(...ALT("n"));
-    await wait_label("vv_change", "VIM [N]");
+    await wait_label("vv_session_change", "VIM [N]");
     await press_keys("0", "x");
     await wait_value("box", "@c.d");
     await press_keys("u");
     await wait_value("box", "b@c.d");
     await in_active_tab(`document.getElementById("box").blur(); 0`);
-    await wait_label("vv_change", "NORMAL");
-    await barrier("vv_change");
+    await wait_label("vv_session_change", "NORMAL");
+    await barrier("vv_session_change");
     await sleep(200);
-    expect(of_page(mark, "vv_change", "page_change").length === 0, "a change fired for an edit that was undone");
+    expect(of_page(mark, "vv_session_change", "page_change").length === 0, "a change fired for an edit that was undone");
   });
 
   await run_case("typing before the session makes Firefox send its own change on blur, and the session sends none of its own", async () => {
