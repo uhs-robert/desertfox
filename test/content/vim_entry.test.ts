@@ -6,7 +6,7 @@ import { bundles } from "../../src/content/bundles.ts";
 import { set_editable_rules } from "../../src/content/editable.ts";
 import { vim_enter } from "../../src/content/handlers/vim.ts";
 import { mode_escape } from "../../src/content/handlers/mode.ts";
-import { page_mode } from "../../src/content/page_mode.ts";
+import { page_mode, shown_mode } from "../../src/content/page_mode.ts";
 
 class FakeElement {
   blurred = false;
@@ -341,6 +341,28 @@ test("the badge names the session insert, and the one-shot normal prefix shows n
   page_mode.take_once_();
   focus(new FakeTextArea());
   assert.equal(page_mode.badge_mode_(), "insert", "plain insert stays insert");
+});
+
+test("a fresh field shows the insert of a session only where vim mode takes it and Escape enters it", () => {
+  const shown_after_focus = (element: FakeElement, on = true) => {
+    set_editable_rules(on ? { vim_on_escape: true } : {});
+    focus(element);
+    return shown_mode();
+  };
+  assert.equal(shown_after_focus(new FakeTextArea()), "vim_insert");
+  assert.equal(shown_mode(true), "vim_insert");
+  assert.equal(page_mode.badge_mode_(), "insert", "the session itself has not started");
+  assert.equal(shown_after_focus(new FakeInput("text")), "vim_insert");
+  assert.equal(shown_after_focus(new FakeInput("email")), "insert", "a field vim mode refuses");
+  const editor = new FakeTextArea();
+  editor.roots = [".CodeMirror"];
+  assert.equal(shown_after_focus(editor), "insert", "the hidden textarea of an editor");
+  assert.equal(shown_after_focus(new FakeTextArea(), false), "insert", "the setting off");
+  set_editable_rules({ vim_on_escape: true });
+  assert.equal(shown_mode(), "vim_insert", "a reply that turns the setting on shows it at once");
+  page_mode.arm_once_();
+  assert.equal(shown_mode(true), "normal", "the one-shot normal prefix still wins");
+  page_mode.take_once_();
 });
 
 test("the display listens when a session ends with no change of mode, so the part is reported again", () => {

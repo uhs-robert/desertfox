@@ -23,7 +23,7 @@ import { badge_state } from "./badge_state.ts";
 import { DEFAULT_GRAB_STEP_PX } from "../shared/default_settings.ts";
 import { set_toast_durations, show_mode_label, show_toast } from "./ui_proxy.ts";
 import { holds_own_focus, wire_mode_reports } from "./mode_report.ts";
-import { page_mode } from "./page_mode.ts";
+import { page_mode, shown_mode } from "./page_mode.ts";
 import { fullscreen_step, takes_media_step } from "./mode_state.ts";
 import { site_mode } from "./site_mode.ts";
 import { run_content_steps, run_in_order } from "./run_content.ts";
@@ -57,7 +57,7 @@ function refresh_mode_indicator(): void {
   const pass_next_armed = !focused_frame_mode && page_mode.is_pass_next_armed_();
   // A subframe that holds the focus in normal mode shows FRAME, so the user sees the keys act there.
   const site_label = focused_frame_mode ? "FRAME" : site_mode.modes_?.[site_mode.name_ ?? ""]?.label;
-  show_mode_label(bar_on ? undefined : badge_state(focused_frame_mode ? focused_frame_badge ?? focused_frame_mode : page_mode.badge_mode_(true), pass_next_armed, mode_indicator, recording, site_label, visual_counts[focused_frame]));
+  show_mode_label(bar_on ? undefined : badge_state(focused_frame_mode ? focused_frame_badge ?? focused_frame_mode : shown_mode(true), pass_next_armed, mode_indicator, recording, site_label, visual_counts[focused_frame]));
   // Once is armed on the top frame only. A child frame's armed once shows no parentheses, as with pass-next.
   const once_armed = !focused_frame_mode && page_mode.is_once_armed_();
   bar_flags = { ...(pass_next_armed && { pass: true as const }), ...(once_armed && { once: true as const }), ...(site_label && { site: site_label }) };
@@ -464,7 +464,7 @@ function start(): void {
   let late_pending = false;
   // The vim part this frame last reported.
   let reported_badge: VimBadgeMode | undefined;
-  const own_badge = () => (/^vim_/.test(page_mode.badge_mode_()) ? (page_mode.badge_mode_() as VimBadgeMode) : undefined);
+  const own_badge = () => (/^vim_/.test(shown_mode()) ? (shown_mode() as VimBadgeMode) : undefined);
   const report_mode = () => {
     setTimeout(hand_focus_to_parent);
     reported_badge = own_badge();
@@ -526,7 +526,11 @@ function start(): void {
     if (page_mode.is_once_armed_()) follow_which_key(bundles, { mode: "normal", typed_: [] }, true, which_key_delay_ms, undefined, bar_on);
   });
 
-  const ask_keymap = create_keymap_asks(read_page_keymap, install_matcher);
+  const ask_keymap = create_keymap_asks(read_page_keymap, (reply) => {
+    install_matcher(reply);
+    // The reply carries `vim_on_escape`, which the badge part of a fresh field reads.
+    if (own_badge() !== reported_badge) report_mode();
+  });
 
   browser.runtime.onMessage.addListener((raw: unknown) => {
     const message = raw as BackgroundToContent;
