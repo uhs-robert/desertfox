@@ -10,7 +10,7 @@ import { create_caret_drawing } from "./draw.ts";
 
 declare const browser: MessagingBrowser;
 
-type VirtualWindow = { desertfox_host?: PageHostApi; desertfox_virtual?: { box_: (field: Element) => VirtualBox; exec_: (command: "insertText" | "delete" | "undo" | "redo", text?: string) => boolean | undefined } };
+type VirtualWindow = { desertfox_host?: PageHostApi; desertfox_virtual?: { box_: (field: Element) => VirtualBox | undefined; exec_: (command: "insertText" | "delete" | "undo" | "redo", text?: string) => boolean | undefined; end_: () => void } };
 const page = window as unknown as VirtualWindow;
 
 function start(host: PageHostApi): void {
@@ -25,26 +25,38 @@ function start(host: PageHostApi): void {
     },
     moved: () => drawing.wake(),
   });
-  const kept_field = (target: EventTarget | Element | null): HTMLInputElement | undefined => (target && boxes.kept_of(target as HTMLInputElement) ? (target as HTMLInputElement) : undefined);
+  const kept_field = (target: EventTarget | Element | null | undefined): HTMLInputElement | undefined => (target && boxes.kept_of(target as HTMLInputElement) ? (target as HTMLInputElement) : undefined);
   const focused_kept = () => kept_field(host.focused_());
+  // A window listener sees the shadow host as the target of an event in a field inside a shadow root. The path starts at the field itself.
+  const kept_target = (event: Event) => kept_field(event.composedPath()[0]);
   // A user sheet hides the browser's caret, which a script cannot place, in the focused field. A page reads no inline style or attribute of it.
   let caret_hidden = false;
   const hide_caret = (hidden: boolean): void => {
     if (hidden !== caret_hidden) void best_effort(browser.runtime.sendMessage({ type: "field_caret", hidden: (caret_hidden = hidden) } satisfies FieldCaret));
   };
   const drawing = create_caret_drawing(() => {
+    // While a number field shows partial text, the browser types there, so its own caret shows and none is drawn.
     const field = focused_kept();
+    if (field?.validity.badInput) return void hide_caret(false);
     hide_caret(!!field);
-    const box = field && boxes.kept_of(field)!.box;
+    const box = field && boxes.kept_of(field)!.box_;
     return box && { field, start: box.selectionStart, end: box.selectionEnd, insert: host.get_mode() === "insert" };
   });
-  const in_insert = (event: Event): HTMLInputElement | undefined => (event.isTrusted && host.get_mode() === "insert" ? kept_field(event.target) : undefined);
+  // A kept field lives only from the start of a vim session to its end, so a kept field in insert mode is in an insert of the session.
+  const in_insert = (event: Event): HTMLInputElement | undefined => (event.isTrusted && host.get_mode() === "insert" ? kept_target(event) : undefined);
 
   page.desertfox_virtual = {
+    // A field gets its state only in vim mode, so a click or a key in plain insert mode never starts one.
     box_: (field) => {
-      const box = boxes.box_of(field as HTMLInputElement);
+      const box = host.get_mode() === "vim" || boxes.kept_of(field as HTMLInputElement) ? boxes.box_of(field as HTMLInputElement) : undefined;
       drawing.wake();
       return box;
+    },
+    // The session ended with the field still focused, for any mode but its own insert.
+    end_: () => {
+      const field = focused_kept();
+      if (field) boxes.close(field);
+      drawing.wake();
     },
     // Undefined when the focus is in no kept field, so the `vim` bundle runs the page's own command.
     exec_: (command, text) => {
@@ -74,21 +86,19 @@ function start(host: PageHostApi): void {
     "keydown",
     (event) => {
       const field = in_insert(event);
-      if (field && !event.ctrlKey && !event.altKey && !event.metaKey) boxes.move(field, event.key);
+      if (field && !event.altKey && !event.metaKey) boxes.move(field, event.key, event.ctrlKey, event.shiftKey);
     },
     true,
   );
   window.addEventListener("input", (event) => {
-    const field = event.isTrusted && kept_field(event.target);
+    const field = event.isTrusted && kept_target(event);
     if (field) boxes.native_input(field);
   }, true);
   window.addEventListener("change", (event) => {
-    const field = event.isTrusted && kept_field(event.target);
-    if (field) boxes.told(field);
+    if (event.isTrusted) boxes.told(event.composedPath()[0] as HTMLInputElement);
   }, true);
   window.addEventListener("focusout", (event) => {
-    const field = kept_field(event.target);
-    if (field) boxes.end(field);
+    boxes.end(event.composedPath()[0] as HTMLInputElement);
     drawing.wake();
   }, true);
   // A field that left the page sends no focusout, so the next focus clears the drawing and shows the caret again.

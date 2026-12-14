@@ -3,8 +3,8 @@
 The `vim_virtual` bundle (`vim_virtual.js`): vim mode in an email or a number input, which has no caret API. Behavior is in `docs/design/keys.md`, section "Vim mode".
 The bundle keeps a virtual caret: a caret and a selection per field that the bundle keeps and draws, because Firefox lets a script neither read nor place its own there.
 
-- `main.ts`: sets `window.desertfox_virtual` for the `vim` bundle, owns the typing in an insert of the session and hides the browser's caret by the `field_caret` message.
-- `box.ts`: the kept caret and the box the `vim` bundle edits through. Each edit is one value write with `beforeinput` and `input`, and the history and the `change` at the end live here.
+- `main.ts`: sets `window.desertfox_virtual` for the `vim` bundle, routes the events of an insert of the session to `box.ts` and hides the browser's caret by `field_caret`.
+- `box.ts`: the kept caret and the box the `vim` bundle edits through: one value write per edit, the history, the typing of an insert and the `change` at the end.
 - `draw.ts`: draws the kept caret or selection over the field, measured with a hidden mirror of the field's text.
 
 Rules across files:

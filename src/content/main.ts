@@ -305,7 +305,7 @@ function follow_field_change(): void {
   const field = is_editable_element(focused) ? focused : null;
   if (field !== field_at_last_key) sync_mode_to_focus();
   // The page can change the box (disable it, change its type) with no focus event, and vim mode needs a box that takes it. Insert mode stays, as on a field that never qualified.
-  else if (!takes_vim_mode(focused)) page_mode.leave_vim_();
+  else if (!takes_vim_mode(focused, true)) page_mode.leave_vim_();
   field_at_last_key = field;
   // A field that changed what vim mode takes, or an Escape rule, moves the label with no mode change.
   const shown = shown_mode();

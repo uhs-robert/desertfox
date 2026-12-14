@@ -1,4 +1,4 @@
-// The drawn caret of a field with a virtual caret (`box.ts`): a block in vim mode, the span in visual mode and a bar in an insert of the session. The browser's own caret is hidden there, because it sits at the end of the text after every write.
+// The drawn caret of a field with a virtual caret (`box.ts`): a block in vim mode, the span in visual mode and a bar in an insert of the session, or the span that Shift selected there. The browser's own caret is hidden there, because it sits at the end of the text after every write.
 
 import { LAYERS } from "../../shared/layers.ts";
 
@@ -42,7 +42,7 @@ export function create_caret_drawing(read: () => CaretView | undefined) {
     const rect = field.getBoundingClientRect();
     const style = getComputedStyle(field);
     const text = shown_text(field);
-    const signature = () => [rect.left, rect.top, rect.width, rect.height, field.scrollLeft, text, view.start, view.end, insert, style.color, style.font].join();
+    const signature = () => [rect.left, rect.top, rect.width, rect.height, field.scrollLeft, field.clientWidth, text, view.start, view.end, insert, style.color, style.font, style.textAlign, style.paddingLeft, style.borderLeftWidth, style.letterSpacing, style.wordSpacing].join();
     if (signature() === drawn && host.isConnected) return;
     if (!host.isConnected) document.documentElement.append(host);
     mirror.style.cssText = `position: absolute; visibility: hidden; white-space: pre; ${TEXT_PROPERTIES.map((name) => `${name}: ${style.getPropertyValue(name)}`).join("; ")}`;
@@ -55,14 +55,15 @@ export function create_caret_drawing(read: () => CaretView | undefined) {
     const at = (index: number): number => offset + width_of(text.slice(0, index));
     const left = at(view.start);
     // Offsets from the start of the text box, before its scroll. A block covers the character under the caret, or a space's width past the end of the text.
-    const right = insert ? left + INSERT_BAR_PX : view.end > view.start ? at(view.end) : view.start < text.length ? at(view.start + 1) : left + width_of(" ");
+    const bar = insert && view.end === view.start;
+    const right = bar ? left + INSERT_BAR_PX : view.end > view.start ? at(view.end) : view.start < text.length ? at(view.start + 1) : left + width_of(" ");
     // The field scrolls the caret into view, as it does for its own caret. A write scrolls a long text to its end.
     if (left < field.scrollLeft) field.scrollLeft = left;
     else if (right > field.scrollLeft + text_box_width) field.scrollLeft = right - text_box_width;
     const height = mirror.getBoundingClientRect().height;
     const visible_left = Math.max(text_left, text_left + left - field.scrollLeft);
     const visible_right = Math.min(text_left + text_box_width, text_left + right - field.scrollLeft);
-    cell.style.cssText = `position: fixed; left: ${visible_left}px; top: ${rect.top + (rect.height - height) / 2}px; width: ${Math.max(0, visible_right - visible_left)}px; height: ${height}px; background: ${style.color}; opacity: ${insert ? 1 : 0.4};`;
+    cell.style.cssText = `position: fixed; left: ${visible_left}px; top: ${rect.top + (rect.height - height) / 2}px; width: ${Math.max(0, visible_right - visible_left)}px; height: ${height}px; background: ${style.color}; opacity: ${bar ? 1 : 0.4};`;
     drawn = signature();
   }
 

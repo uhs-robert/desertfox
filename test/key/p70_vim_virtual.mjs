@@ -2,10 +2,11 @@
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { ALT } from "./harness.mjs";
+import { evaluate_in_chrome } from "./rdp.mjs";
 
 export const areas = ["keys", "vim"];
 
-export async function run_cases({ config_copy, load_config_dir, setup, run_case, open_page, press_keys, in_active_tab, wait_event, wait_takes_keys, poll_until, barrier, events, expect, sleep, take_shot }) {
+export async function run_cases({ config_copy, load_config_dir, setup, run_case, open_page, press_keys, in_active_tab, wait_event, wait_takes_keys, poll_until, barrier, events, expect, sleep, take_shot, rdp }) {
   const label_of = (page_id) => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
   const wait_label = (page_id, label) => poll_until(`${label} on ${page_id}`, async () => label_of(page_id) === label);
   const value_of = (id) => in_active_tab(`document.getElementById(${JSON.stringify(id)})?.value ?? null`);
@@ -13,6 +14,13 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
   const focused_id = () => in_active_tab(`document.activeElement?.id ?? ""`);
   const escape = () => press_keys("-k", "Escape");
   const focus_box = () => in_active_tab(`document.getElementById("box").focus(); 0`);
+  // The label draws before the bundles are in, and keys pressed during the load replay as one batch. Only the bundle reports a visual part, so this proves the session is ready before a case sends a command of several keys.
+  const session_ready = async (page_id) => {
+    await press_keys("v");
+    await wait_label(page_id, "VIM [V]");
+    await escape();
+    await wait_label(page_id, "VIM [N]");
+  };
   const of_page = (mark, page_id, type) => events.slice(mark).filter((event) => event.type === type && event.page_id === page_id);
   const toast_after = (mark, page_id, what) => wait_event(mark, (event) => event.type === "toast" && event.page_id === page_id, what);
 
@@ -56,6 +64,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     const mark = events.length;
     await escape();
     await wait_label("vvon_email", "VIM [N]");
+    await session_ready("vvon_email");
     await press_keys("0", "d", "w");
     await wait_value("box", ".doe@example.com");
     await press_keys("x");
@@ -90,6 +99,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await page_with("vv_number", "number", "1234");
     await press_keys(...ALT("n"));
     await wait_label("vv_number", "VIM [N]");
+    await session_ready("vv_number");
     await press_keys("0", "x");
     await wait_value("box", "234");
     await in_active_tab(`document.getElementById("box").value = "-5"; 0`);
@@ -154,6 +164,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await in_active_tab(`document.body.dataset.cancel = "1"; 0`);
     await press_keys(...ALT("n"));
     await wait_label("vv_cancel", "VIM [N]");
+    await session_ready("vv_cancel");
     const mark = events.length;
     await press_keys("0", "x");
     await toast_after(mark, "vv_cancel", "the toast of the cancelled edit");
@@ -165,6 +176,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await page_with("vv_trim", "email", "a@b.c");
     await press_keys(...ALT("n"));
     await wait_label("vv_trim", "VIM [N]");
+    await session_ready("vv_trim");
     let mark = events.length;
     await press_keys("0", "r", "-k", "space");
     await toast_after(mark, "vv_trim", "the toast of the refused r");
@@ -192,6 +204,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await wait_takes_keys("vv_session_change");
     await press_keys(...ALT("n"));
     await wait_label("vv_session_change", "VIM [N]");
+    await session_ready("vv_session_change");
     await press_keys("0", "x");
     await wait_value("box", "b@c.d");
     await in_active_tab(`document.getElementById("box").blur(); 0`);
@@ -219,6 +232,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     const mark = events.length;
     await press_keys(...ALT("n"));
     await wait_label("vv_typed", "VIM [N]");
+    await session_ready("vv_typed");
     await press_keys("0", "x");
     await wait_value("box", "b@c.d");
     await in_active_tab(`document.getElementById("box").blur(); 0`);
@@ -239,12 +253,79 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     const mark = events.length;
     await press_keys(...ALT("n"));
     await wait_label("vv_leave", "VIM [N]");
+    await session_ready("vv_leave");
     await press_keys("0", "x");
     await wait_value("box", "b@c.d");
     await open_page("page", "vv_left", {});
     await sleep(300);
     const changes = of_page(mark, "vv_leave", "page_change");
     expect(changes.length === 1 && changes[0].value === "b@c.d", `changes ${JSON.stringify(changes)}`);
+  });
+
+  // A real mouse press, so the browser puts its own caret where the user clicked.
+  const click_at = async (x, y) => {
+    await evaluate_in_chrome(rdp, `(async () => {
+      const win = Services.wm.getMostRecentWindow("navigator:browser");
+      const browser = win.gBrowser.selectedBrowser;
+      const box = browser.getBoundingClientRect();
+      const at = [(win.mozInnerScreenX + box.left + ${x}) * win.devicePixelRatio, (win.mozInnerScreenY + box.top + ${y}) * win.devicePixelRatio];
+      for (const message of [win.windowUtils.NATIVE_MOUSE_MESSAGE_MOVE, win.windowUtils.NATIVE_MOUSE_MESSAGE_BUTTON_DOWN, win.windowUtils.NATIVE_MOUSE_MESSAGE_BUTTON_UP]) {
+        win.windowUtils.sendNativeMouseEvent(at[0], at[1], message, 0, 0, browser, null);
+        await new Promise((resolve) => win.setTimeout(resolve, 20));
+      }
+    })()`);
+  };
+
+  await run_case("setting on: with both bundles in, a click into another email field types in plain insert where the browser put its caret", async () => {
+    await page_with("vvon_click", "email", "ab@c.d");
+    await escape();
+    await wait_label("vvon_click", "VIM [N]");
+    await session_ready("vvon_click");
+    await escape();
+    await wait_label("vvon_click", "NORMAL");
+    await in_active_tab(`document.body.insertAdjacentHTML("beforeend", '<p><input id="other" type="email" value="mm@n.o" style="font: 20px monospace; width: 300px"></p>'); 0`);
+    const [x, y] = await in_active_tab(`(() => { const box = document.getElementById("other").getBoundingClientRect(); return [box.left + 4, box.top + box.height / 2]; })()`);
+    await click_at(x, y);
+    await poll_until("the click to focus the field", async () => (await focused_id()) === "other");
+    await wait_takes_keys("vvon_click");
+    const mark = events.length;
+    await press_keys("Z");
+    await wait_value("other", "Zmm@n.o");
+    const typed = of_page(mark, "vvon_click", "page_input");
+    expect(typed.length === 1 && typed[0].trusted === true, `the page saw ${JSON.stringify(typed)}`);
+  });
+
+  await run_case("number: an insert of the session types -3.5 in order into an empty field", async () => {
+    await page_with("vv_negative", "number", "");
+    await press_keys(...ALT("n"));
+    await wait_label("vv_negative", "VIM [N]");
+    await session_ready("vv_negative");
+    await press_keys("i");
+    await wait_label("vv_negative", "VIM [I]");
+    await press_keys("-k", "minus", "3", ".", "5");
+    await wait_value("box", "-3.5");
+    await escape();
+    await wait_label("vv_negative", "VIM [N]");
+    await press_keys("0", "x");
+    await wait_value("box", "3.5");
+  });
+
+  await run_case("a number field in an open shadow root: vim edits and an insert at the start land in the field", async () => {
+    await open_page("field", "vv_shadow", { new_tab: true });
+    await wait_label("vv_shadow", "INSERT");
+    await wait_takes_keys("vv_shadow");
+    const inner_value = () => in_active_tab(`document.getElementById("shadow_host").shadowRoot.getElementById("inner").value`);
+    await in_active_tab(`(() => { const host = document.createElement("div"); host.id = "shadow_host"; document.body.append(host); host.attachShadow({ mode: "open" }).innerHTML = '<input id="inner" type="number" value="1234">'; host.shadowRoot.getElementById("inner").focus(); return 0; })()`);
+    await wait_label("vv_shadow", "INSERT");
+    await press_keys(...ALT("n"));
+    await wait_label("vv_shadow", "VIM [N]");
+    await session_ready("vv_shadow");
+    await press_keys("0", "x");
+    await poll_until("the x in the shadow field", async () => (await inner_value()) === "234");
+    await press_keys("I");
+    await wait_label("vv_shadow", "VIM [I]");
+    await press_keys("9");
+    await poll_until("the 9 at the start", async () => (await inner_value()) === "9234");
   });
 
   // Set DESERTFOX_SHOT_DIR to save the drawn caret, in a left-aligned field and in a right-aligned number field, for a person to look at.

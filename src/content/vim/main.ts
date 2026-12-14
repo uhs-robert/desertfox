@@ -9,8 +9,8 @@ import { read_stored, write_stored } from "./registers.ts";
 import { create_session } from "./session.ts";
 import { block_typed_text } from "./typed_text.ts";
 
-// `desertfox_virtual` is the `vim_virtual` bundle, once loaded: the box with a virtual caret for a field with no caret API, and the edit command that lands on it. Its `exec_` answers undefined outside such a field.
-type VimWindow = { desertfox_host?: PageHostApi; desertfox_vim_ready?: true; desertfox_virtual?: { box_: (field: Element) => TextBox; exec_: (...args: Parameters<Exec>) => boolean | undefined } };
+// `desertfox_virtual` is the `vim_virtual` bundle, once loaded: the box with a virtual caret for a field with no caret API, the edit command that lands on it, and the end of its state with the session. Its `exec_` answers undefined outside such a field.
+type VimWindow = { desertfox_host?: PageHostApi; desertfox_vim_ready?: true; desertfox_virtual?: { box_: (field: Element) => TextBox | undefined; exec_: (...args: Parameters<Exec>) => boolean | undefined; end_: () => void } };
 const page = window as unknown as VimWindow;
 
 // The keys of each command. `vim.move` reads its unit, direction and `big` flag, and the rest read one enum value.
@@ -86,7 +86,7 @@ function commands(host: PageHostApi): void {
     host.hold_keys_until_(started.then(() => []), true);
     return started;
   });
-  host.register_sink_("vim", { on_token_: session.on_token, exit: session.exit });
+  host.register_sink_("vim", { on_token_: session.on_token, exit: (to) => (to === "insert" || page.desertfox_virtual?.end_(), session.exit(to)) });
   window.addEventListener("focusout", session.drop_secret, true);
   window.addEventListener("mouseup", session.mouse_up, true);
 }

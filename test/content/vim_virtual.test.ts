@@ -28,6 +28,7 @@ class FakeField implements VirtualField {
   readOnly = false;
   autocomplete = "";
   selectionStart = null;
+  validity = { badInput: false };
   isConnected = true;
   // What the page saw, in order: `beforeinput insertText "x" @value`, `input ...` and `change`.
   seen: string[] = [];
@@ -181,16 +182,82 @@ test("the caret keys of an insert move the kept caret, and a native edit puts it
   assert.equal(box.selectionStart, 7);
 });
 
-test("typing that the field's limit or sanitizing refuses lands nothing", () => {
+test("typing that the field's limit or sanitizing refuses mid-text lands nothing", () => {
   const { field, boxes, box } = setup("number", "12");
-  box.setSelectionRange(2, 2);
-  assert.equal(boxes.typed(field, "insertText", "."), false, "5. is no number yet");
+  box.setSelectionRange(1, 1);
+  assert.equal(boxes.typed(field, "insertText", "-"), false, "1-2 is no number");
   assert.equal(field.value, "12");
-  field.maxLength = 2;
   const email = setup("email", "ab");
   email.field.maxLength = 2;
   assert.equal(email.boxes.typed(email.field, "insertText", "c"), false);
   assert.equal(email.field.value, "ab");
+});
+
+test("partial number text at the end goes to the browser, with its caret put at the end first unless a write already put it there", () => {
+  const { field, boxes } = setup("number", "12");
+  // Every write of the value, which the fake keeps as a plain field.
+  const writes: string[] = [];
+  let text = field.value;
+  Object.defineProperty(field, "value", { get: () => text, set: (next: string) => void (writes.push(next), (text = next)) });
+  assert.equal(boxes.typed(field, "insertText", "."), undefined, "the browser types 12.");
+  assert.deepEqual(writes, ["", "12"], "a write in two steps puts the browser's caret at the end");
+  text = "";
+  field.validity.badInput = true;
+  assert.equal(boxes.typed(field, "insertText", "5"), undefined, "while the field shows 12. only the browser types");
+  assert.equal(boxes.typed(field, "deleteContentBackward", ""), undefined);
+  field.validity.badInput = false;
+  text = "12.5";
+  boxes.native_input(field);
+  writes.length = 0;
+  assert.equal(boxes.typed(field, "insertText", "e"), undefined);
+  assert.deepEqual(writes, [], "after the browser typed at the end, its caret is there");
+  const empty = setup("number", "");
+  assert.equal(empty.boxes.typed(empty.field, "insertText", "-"), undefined);
+  assert.equal(empty.field.value, "", "an empty field needs no write");
+});
+
+test("a delete by character takes a whole emoji, and the caret keys step over one", () => {
+  const { field, boxes, box } = setup("email", "a😀b@c.d");
+  box.setSelectionRange(3, 3);
+  boxes.move(field, "ArrowLeft");
+  assert.equal(box.selectionStart, 1);
+  boxes.move(field, "ArrowRight");
+  assert.equal(box.selectionStart, 3);
+  assert.equal(boxes.typed(field, "deleteContentBackward", ""), true);
+  assert.equal(field.value, "ab@c.d");
+  box.setSelectionRange(0, 0);
+  field.value = "😀@c.d";
+  assert.equal(boxes.typed(field, "deleteContentForward", ""), true);
+  assert.equal(field.value, "@c.d");
+});
+
+test("Shift extends the kept selection from its anchor and Ctrl moves by word", () => {
+  const { field, boxes, box } = setup("email", "john.doe@example.com");
+  box.setSelectionRange(8, 8);
+  boxes.move(field, "ArrowLeft", false, true);
+  boxes.move(field, "ArrowLeft", false, true);
+  assert.deepEqual([box.selectionStart, box.selectionEnd, box.selectionDirection], [6, 8, "backward"]);
+  boxes.move(field, "End", false, true);
+  assert.deepEqual([box.selectionStart, box.selectionEnd, box.selectionDirection], [8, 20, "forward"]);
+  boxes.move(field, "ArrowLeft");
+  assert.deepEqual([box.selectionStart, box.selectionEnd], [8, 8], "a plain key collapses to the start of the selection");
+  boxes.move(field, "ArrowLeft", true);
+  assert.equal(box.selectionStart, 5, "back to the start of doe");
+  boxes.move(field, "ArrowRight", true);
+  assert.equal(box.selectionStart, 8, "forward to the end of doe");
+  boxes.move(field, "ArrowLeft", true, true);
+  assert.deepEqual([box.selectionStart, box.selectionEnd], [5, 8]);
+  assert.equal(boxes.typed(field, "insertText", "x"), true);
+  assert.equal(field.value, "john.x@example.com");
+});
+
+test("a field the page turned into another type ends its state, with the change of its edits", () => {
+  const { field, boxes, keys } = setup("email", "ab@c.d");
+  keys("0", "x");
+  field.type = "text";
+  assert.equal(boxes.kept_of(field), undefined);
+  assert.equal(boxes.typed(field, "insertText", "z"), undefined, "the browser types in it again");
+  assert.deepEqual(field.seen.filter((seen) => seen.startsWith("change")), ["change b@c.d"]);
 });
 
 test("the end of the session fires one change when the value differs, none when it came back, and none after Firefox's own", () => {
