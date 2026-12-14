@@ -733,3 +733,98 @@ test("an insert that ends without Escape leaves no text of the one before for ."
   await s.session.run(["."], undefined, undefined);
   assert.equal(s.box.value.includes("foo"), false);
 });
+
+test("R lands one insertText per key and reports the replace part until Escape", async () => {
+  const s = setup("abcdef", 0);
+  await s.session.run(["R"], undefined, undefined);
+  assert.equal(s.parts.at(-1), "vim_replace");
+  await type(s, "x", "y", "z");
+  assert.equal(s.box.value, "xyzdef");
+  assert.deepEqual(s.log, ['insertText "x" @0-1', 'insertText "y" @1-2', 'insertText "z" @2-3']);
+  assert.equal(s.box.outside_writes, 0);
+  await type(s, "<Backspace>");
+  assert.equal(s.box.value, "xycdef");
+  await type(s, "<Escape>");
+  assert.equal(s.parts.at(-1), undefined);
+  assert.equal(s.box.selectionStart, 1);
+  assert.deepEqual(s.modes, [], "Replace is part of vim mode, so the mode never leaves it");
+});
+
+test("u undoes the whole Replace run, the count repeat included, and the redo puts it back", async () => {
+  const s = setup("abcdefgh", 0);
+  await s.session.run(["R"], undefined, 3);
+  await type(s, "x", "y", "<Escape>");
+  assert.equal(s.box.value, "xyxyxygh");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "abcdefgh");
+  await s.session.run(["<C-r>"], undefined, undefined);
+  assert.equal(s.box.value, "xyxyxygh");
+});
+
+test("u after a Replace run and a plain edit takes the edit first, then the run", async () => {
+  const s = setup("abcdef", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y", "<Escape>");
+  await s.session.run(["x"], undefined, undefined);
+  assert.equal(s.box.value, "xcdef");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "xycdef");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "abcdef");
+});
+
+test("an arrow ends the run: u takes back the text typed after it, then the text before it", async () => {
+  const s = setup("abcdef", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y", "<ArrowLeft>", "z", "<Escape>");
+  assert.equal(s.box.value, "xzcdef");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "xycdef");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "abcdef");
+});
+
+test("a field that changed under Replace (a paste) starts a new run, so Backspace only moves", async () => {
+  const s = setup("abcdef", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y");
+  s.box.value = "xyPASTEcdef";
+  s.box.setSelectionRange(7, 7);
+  await type(s, "<Backspace>");
+  assert.equal(s.box.value, "xyPASTEcdef");
+  assert.equal(s.box.selectionStart, 6);
+});
+
+test("Enter in a single-line input types nothing in Replace", async () => {
+  const s = setup("abc", 0);
+  s.box.localName = "input";
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "<Enter>", "y");
+  assert.equal(s.box.value.replace(/[xy]/g, "").length, 1, "the line break is dropped, so y replaces nothing it should not");
+  assert.equal(s.box.value.includes("\n"), false);
+});
+
+test("a Replace key that grows the text past the maxlength lands nothing and toasts, and an overwrite still fits", async () => {
+  const s = setup("ab", 0);
+  s.box.maxLength = 2;
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y");
+  assert.equal(s.box.value, "xy");
+  await type(s, "z");
+  assert.equal(s.box.value, "xy");
+  assert.deepEqual(s.toasts, ["The field is full"]);
+});
+
+test("a read-only box and a page that cancels the edit leave Replace with a message", async () => {
+  const locked = setup("abc", 0);
+  locked.box.readOnly = true;
+  await locked.session.run(["R"], undefined, undefined);
+  const outcome = (await locked.session.run(["x"], undefined, undefined)) as { ok: boolean; message: string };
+  assert.match(outcome.message, /read-only/);
+  assert.equal(locked.box.value, "abc");
+  const refused = setup("abc", 0, { page: { cancel_input: true } });
+  await refused.session.run(["R"], undefined, undefined);
+  await type(refused, "x");
+  assert.equal(refused.box.value, "abc");
+  assert.equal(refused.parts.at(-1), undefined, "the session left Replace");
+});

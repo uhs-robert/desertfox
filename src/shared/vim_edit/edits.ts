@@ -1,7 +1,10 @@
 // The commands that are no operator: `r`, `~`, `J`, `o` and `O`. Each answers with one net edit.
 
 import { advance_in_row, apply_edit, clamp_caret, row_count, row_end, row_of, row_start } from "./lines.ts";
-import type { Done } from "./types.ts";
+import type { Done, Edit } from "./types.ts";
+
+// The edit as the adapter applies it: none when it changes nothing.
+export const net_edit = (text: string, edit: Edit | undefined): Edit | undefined => (edit && text.slice(edit.start, edit.end) !== edit.insert ? edit : undefined);
 
 // A swap that needs more than one code point (ŉ would become two) leaves the character alone, as vim does. ß has no one-point uppercase in JS, so it is mapped by hand.
 export const toggled_case = (text: string): string =>

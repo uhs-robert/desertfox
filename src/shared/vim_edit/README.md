@@ -15,7 +15,8 @@ Start in `index.ts`: `initial_state`, `vim_key(state, key, view)` and `repeat_la
 - `grammar.ts`: the key parser. Counts, registers, `g` and find keys, operators, text objects, the single-key commands and `.`.
 - `motion.ts`: where each motion takes the caret over logical lines, `w` and `cw` under an operator, `%`, `{` `}` and the word search `*` `#` `n` `N`.
 - `operator.ts`: `d`, `c` and `y` over a span, the span a motion gives, and the whole-row rule of `d`.
-- `edits.ts`: `r`, `~`, `J`, `o` and `O`.
+- `edits.ts`: `r`, `~`, `J`, `o` and `O`, and `net_edit`.
+- `replace.ts`: Replace mode (`R`): one edit per key, Backspace restore, arrows, the count repeat at Escape and the net text that `.` types.
 - `word_object.ts`: a port of vim's `current_word` over the whole text, for `aw`, `iw`, `aW` and `iW` under an operator and on a fresh selection.
 - `pair_object.ts`: the quote and bracket objects (`i"`, `a(`, `iB`), the paragraph objects (`ip`, `ap`) and the text that makes `iW` see a big word.
 - `separator_object.ts`: the separator objects (`i/`, `a.`, `i_` for `/ . - _ , &`) on the caret's row, picked as the targets.vim plugin does.

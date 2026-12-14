@@ -53,7 +53,8 @@ function commands(host: PageHostApi): void {
     is_secret: is_secret_field,
     show_toast: (message) => host.show_toast_(message),
     set_mode: (mode) => host.set_mode_(mode),
-    set_part: host.vim_part_,
+    // The badge has no label for the replace part, so it stays on plain vim mode.
+    set_part: (part) => host.vim_part_(part === "vim_replace" ? undefined : part),
     hold_keys: (until) => host.hold_keys_until_(until.then(() => []), true),
     read_register: read_stored,
     write_registers: write_stored,
@@ -67,6 +68,7 @@ function commands(host: PageHostApi): void {
   host.register_handler_("vim.operator", run((args) => [OPERATOR_KEYS[args.operator as string]!]));
   host.register_handler_("vim.edit", run((args) => [EDIT_KEYS[args.edit as string]!]));
   host.register_handler_("vim.replace", run((args) => ["r", args.char as string]));
+  host.register_handler_("vim.replace_mode", run(() => ["R"]));
   host.register_handler_("vim.put", run((args) => [args.where === "before" ? "P" : "p"]));
   host.register_handler_("vim.visual", run((args) => [VISUAL_KEYS[args.kind as string]!]));
   host.register_handler_("vim.repeat", run(() => ["."]));

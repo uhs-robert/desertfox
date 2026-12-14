@@ -5,7 +5,7 @@ import { repeated_find } from "../text_motion.ts";
 import type { CharFind } from "../text_motion.ts";
 import { select_object } from "../text_object.ts";
 import { current_word } from "./word_object.ts";
-import { join_rows, open_row, replace_chars, toggle_case } from "./edits.ts";
+import { join_rows, net_edit, open_row, replace_chars, toggle_case } from "./edits.ts";
 import { after_char, base_start, clamp_caret, first_non_blank_in_row, row_end, row_start } from "./lines.ts";
 import { MOTION_KEYS, reach } from "./motion.ts";
 import type { MotionSpec, Reach } from "./motion.ts";
@@ -14,10 +14,11 @@ import type { OperatorContext, Span } from "./operator.ts";
 import { big_word_text, PAIR_OBJECTS, pair_pick, paragraph_pick } from "./pair_object.ts";
 import { SEPARATORS, separator_pick } from "./separator_object.ts";
 import { put_register } from "./put.ts";
+import { new_run, repeat_replace, replace_key } from "./replace.ts";
 import { is_register_name, read_register, write_register } from "./registers.ts";
 import { selection_through_break, shape_selection, visual_operate } from "./visual.ts";
 import type { VisualContext } from "./visual.ts";
-import type { Change, Done, Edit, VimResult, VimState, VimView, Operator, Parse } from "./types.ts";
+import type { Change, Done, VimResult, VimState, VimView, Operator, Parse } from "./types.ts";
 
 const MAX_COUNT = 99999;
 export const EMPTY_PARSE: Parse = { keys: [], typed: [] };
@@ -217,6 +218,8 @@ function normal_step(state: VimState, parse: Parse, key: string, where: Where): 
   switch (key) {
     case "r":
       return { pending: { ...keyed, wait: "r" } };
+    case "R":
+      return finish(keyed, { caret, mode: "replace", replace: new_run(text, caret, count) });
     case "J":
       return finish(keyed, join_rows(text, caret, total_count(keyed)));
     case "~":
@@ -283,10 +286,8 @@ function dispatch(state: VimState, key: string, where: Where): Step {
   return normal_step(state, parse, key, where);
 }
 
-// The edit as the adapter applies it: none when it changes nothing.
-const net_edit = (text: string, edit: Edit | undefined): Edit | undefined => (edit && text.slice(edit.start, edit.end) !== edit.insert ? edit : undefined);
-
 export function vim_key(state: VimState, key: string, view: VimView): VimResult {
+  if (state.mode === "replace") return replace_key(state, key, view, typed_char(key));
   if (key === "." && state.mode === "normal" && !state.parse.wait && !state.parse.operator) return repeat_last(state, view, state.parse.count);
   const caret = clamp_caret(view.text, view.caret);
   const where: Where = { text: view.text, caret, anchor: state.mode === "normal" ? caret : clamp_caret(view.text, view.anchor), secret: view.secret === true };
@@ -305,6 +306,7 @@ export function vim_key(state: VimState, key: string, view: VimView): VimResult 
     last_search: done.last_search ?? state.last_search,
     last_change: change ?? state.last_change,
     want: done.want,
+    replace: done.replace,
   };
   return {
     state: next,
@@ -326,6 +328,7 @@ export function repeat_last(state: VimState, view: VimView, count?: number): Vim
   const idle: VimState = { ...state, mode: "normal", parse: EMPTY_PARSE };
   const caret = clamp_caret(view.text, view.caret);
   if (!change) return { state: idle, caret, anchor: caret, refused: true, wrote: [], status: "" };
+  if (change.typed !== undefined) return repeat_replace(idle, change, view, caret, count);
   const ends = change.visual ? shape_selection(view.text, caret, change.visual) : { anchor: caret, caret };
   const replayed = count ?? change.count;
   const keys = [...(change.register ? ['"', change.register] : []), ...(replayed === undefined ? [] : String(replayed).split("")), ...change.keys];

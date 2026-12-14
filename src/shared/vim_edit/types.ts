@@ -7,7 +7,7 @@ export type Register = { text: string; linewise: boolean };
 export type Registers = Readonly<Record<string, Register>>;
 export type RegisterWrite = { name: string; register: Register };
 
-export type VimMode = "normal" | "visual" | "visual_line";
+export type VimMode = "normal" | "visual" | "visual_line" | "replace";
 export type Operator = "d" | "c" | "y";
 // What the engine still waits for after a key: a register name, the key after `g`, the character of `r`, `f`, `t`, `F` or `T`, or the letter of a text object.
 export type Wait = "register" | "g" | "r" | "f" | "t" | "F" | "T" | "inner" | "around";
@@ -21,8 +21,12 @@ export type Parse = { register?: string | undefined; count?: number | undefined;
 // What a visual change covered, so `.` can select the same amount of text from the caret.
 export type VisualShape = { linewise: boolean; lines: number; width: number; through_break: boolean };
 
+// The Replace session in progress. `cells` is the typed characters of the run since the last caret move, each with the text it replaced, so Backspace can put that back. `count` repeats the run at Escape. `at` and `size` are the caret and the text length the engine left, so a field that changed under it starts a new run. A run after a caret move is typed again by `.` as an insert, as in vim.
+export type Replace = { cells: [typed: string, original: string][]; count: number; at: number; size: number; insert: boolean };
+
 // A finished change that `.` can run again. `count` is the whole count of the command, if one was typed.
-export type Change = { register?: string | undefined; count?: number | undefined; keys: string[]; visual?: VisualShape | undefined };
+// `typed` is the net text of a Replace, which `.` types again over the text from the caret.
+export type Change = { register?: string | undefined; count?: number | undefined; keys: string[]; visual?: VisualShape | undefined; typed?: string | undefined; insert?: boolean | undefined };
 
 // The last word search of the field: the text to find, whether it must be a whole word, and the direction `n` goes.
 export type LastSearch = { needle: string; whole: boolean; forward: boolean };
@@ -36,6 +40,7 @@ export type VimState = {
   last_search?: LastSearch | undefined;
   // The column that `j` and `k` aim for, valid only while the caret is still where they left it.
   want?: { col: number; caret: number } | undefined;
+  replace?: Replace | undefined;
 };
 
 // What the adapter read from the field. `anchor` matters only in visual mode. A secret field (a password) never reads or writes a register.
@@ -51,6 +56,8 @@ export type VimResult = {
   // The command ends in insert mode. The typed text is repeated `count` times.
   insert?: { count: number } | undefined;
   request?: { kind: "undo" | "redo"; count: number } | undefined;
+  // The key ended a run of Replace edits (Escape or a caret move), so the edits of the run are one undo step.
+  chain_end?: boolean | undefined;
   // Escape with nothing pending: the vim mode ends.
   leave?: boolean | undefined;
   // The command could not run (a motion with nowhere to go).
@@ -82,4 +89,5 @@ export type Done = {
   // `.` repeats the command although it changed nothing, as `di(` on an empty pair.
   counts_without_edit?: boolean | undefined;
   visual?: VisualShape | undefined;
+  replace?: Replace | undefined;
 };

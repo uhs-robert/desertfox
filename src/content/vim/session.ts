@@ -15,8 +15,8 @@ export type SessionDeps = {
   is_secret: (box: Element) => boolean;
   show_toast: (message: string) => void;
   set_mode: (mode: "insert" | "normal") => void;
-  // The visual part of the session, for the badge and the status bar.
-  set_part: (part: "vim_visual" | "vim_visual_line" | undefined) => void;
+  // The visual or replace part of the session, for the badge and the status bar.
+  set_part: (part: "vim_visual" | "vim_visual_line" | "vim_replace" | undefined) => void;
   // Keys typed while a register is read wait for the answer, so they cannot overtake the command.
   hold_keys: (until: Promise<unknown>) => void;
   read_register: (name: string) => Promise<Register | undefined>;
@@ -32,8 +32,8 @@ const ENGINE_REGISTER = /^[a-zA-Z"_]$/;
 // Focus moves and function keys are no part of a half-typed command. They go on to the page.
 const PAGE_KEYS = /^<(?:S-)?(?:Tab|F\d+)>$/;
 // The chords that are keys of the engine, not of the page.
-const ENGINE_CHORDS = /^<C-[r[]>$/;
-const PARTS: Partial<Record<VimMode, "vim_visual" | "vim_visual_line">> = { visual: "vim_visual", visual_line: "vim_visual_line" };
+const ENGINE_CHORDS = /^<C-[rh[]>$/;
+const PARTS: Partial<Record<VimMode, "vim_visual" | "vim_visual_line" | "vim_replace">> = { visual: "vim_visual", visual_line: "vim_visual_line", replace: "vim_replace" };
 
 // The insert a command began: where it started and how long the text was, so the text typed in it is what grew between them. No content is kept, because the box may be a password.
 type Insert = { box: Element & TextBox; start: number; length: number; count: number; line: boolean; secret: boolean };
@@ -54,6 +54,11 @@ export function create_session(deps: SessionDeps) {
   let mouse_selected = false;
   // Counts every start and exit, so an answer from the store that comes late finds the session it was asked for gone.
   let epoch = 0;
+  // The undo steps of each recent group of edits, newest last. Each edit of the engine is one step, and a Replace run of many edits is one group, so `u` walks the whole run. The redo side holds the groups that `u` took off.
+  let groups: number[] = [];
+  let redo_groups: number[] = [];
+  // The last group is a Replace run that still takes edits.
+  let run_open = false;
 
   // A new command starts clean. The registers, the last find, the last search and the last change stay for the next one.
   const fresh = (): VimState => ({ ...initial_state(), registers: state.registers, last_find: state.last_find, last_search: state.last_search, last_change: state.last_change });
@@ -63,8 +68,16 @@ export function create_session(deps: SessionDeps) {
     deps.set_part(PARTS[next.mode]);
   };
 
+  // The groups only describe the edits this session made. Text typed or changed some other way leaves them out of step.
+  const lose_history = (): void => {
+    groups = [];
+    redo_groups = [];
+    run_open = false;
+  };
+
   // Nothing typed in a password outlives the session, and no insert is left half-counted.
   const forget = (): void => {
+    lose_history();
     insert = undefined;
     if (typed?.secret) typed = undefined;
   };
@@ -98,7 +111,16 @@ export function create_session(deps: SessionDeps) {
 
   function walk(target: Element & TextBox, result: VimResult): Outcome {
     const { kind, count } = result.request!;
-    return walk_history(target, kind, count, exec) > 0 ? DONE : { ok: false, message: `Nothing to ${kind}` };
+    const [from, to] = kind === "undo" ? [groups, redo_groups] : [redo_groups, groups];
+    let walked = 0;
+    for (let left = count; left > 0; left--) {
+      const wanted = from.pop() ?? 1;
+      const steps = walk_history(target, kind, wanted, exec);
+      if (steps > 0) to.push(steps);
+      walked += steps;
+      if (steps < wanted) break;
+    }
+    return walked > 0 ? DONE : { ok: false, message: `Nothing to ${kind}` };
   }
 
   const opens_line = (): boolean => /^[oO]$/.test(state.last_change?.keys.at(-1) ?? "");
@@ -111,20 +133,32 @@ export function create_session(deps: SessionDeps) {
     step_left(target);
   }
 
+  // An edit that landed is one undo step. The edits of one Replace run, up to the key that ends it, are one group.
+  function count_step(ends_run: boolean | undefined): void {
+    redo_groups = [];
+    const in_run = state.mode === "replace" || ends_run;
+    if (in_run && run_open) groups[groups.length - 1]!++;
+    else groups.push(1);
+    run_open = !!in_run;
+  }
+
   function apply(target: Element & TextBox, result: VimResult, caret_before: number, replay: boolean): Outcome {
     if (result.status !== "") return DONE;
     if (result.edit) {
+      const before = target.value;
       const landing = land_edit(target, result.edit, exec);
       if (!landing.ok) return refuse(landing);
+      if (target.value !== before) count_step(result.chain_end);
     }
+    if (result.chain_end) run_open = false;
     deps.write_registers(result.wrote);
     try {
       // A single-line box drops the line breaks of an edit, so the caret the engine computed moves left by the breaks before it.
       const caret = result.edit && target.localName === "input" ? result.caret - (result.edit.insert.slice(0, Math.max(0, result.caret - result.edit.start)).match(/[\r\n]/g)?.length ?? 0) : result.caret;
-      if (state.mode !== "normal") {
+      if (state.mode === "visual" || state.mode === "visual_line") {
         const span = visual_span(target.value, state.mode, ends, selection_through_break(state, ends));
         target.setSelectionRange(span.start, span.end, ends.caret < ends.anchor ? "backward" : "forward");
-      } else if (result.edit || result.caret !== caret_before || target.selectionEnd !== target.selectionStart) place_caret(target, caret, result.insert ? "insert" : "normal");
+      } else if (result.edit || result.caret !== caret_before || target.selectionEnd !== target.selectionStart) place_caret(target, caret, result.insert || state.mode === "replace" ? "insert" : "normal");
     } catch {
       // The page changed the type of the box to one with no caret API.
       leave("insert");
@@ -151,7 +185,7 @@ export function create_session(deps: SessionDeps) {
       put({ ...state, mode: "visual" });
     }
     mouse_selected = false;
-    const view = { ...read_box(target, deps.is_secret(target)), ...(state.mode === "normal" ? {} : ends) };
+    const view = { ...read_box(target, deps.is_secret(target)), ...(state.mode === "normal" || state.mode === "replace" ? {} : ends) };
     const replay = token === "." && state.mode === "normal" && !state.parse.wait && !state.parse.operator;
     const result = vim_key(state, token, view);
     put(result.state);
@@ -190,6 +224,7 @@ export function create_session(deps: SessionDeps) {
     // The mode began or the box changed. The engine starts clean. `back` is the return from an insert: the caret steps left of where the insert ended, but not past the start of its row.
     start: (back?: boolean): void => {
       epoch++;
+      lose_history();
       box = deps.as_box(deps.focused());
       put(fresh());
       const began = insert;
