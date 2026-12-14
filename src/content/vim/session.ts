@@ -118,10 +118,18 @@ export function create_session(deps: SessionDeps) {
     return found;
   }
 
-  function refuse(landing: Extract<Landing, { ok: false }>): Outcome {
+  function refuse(landing: Extract<Landing, { ok: false }>, target: Element & TextBox, result: VimResult, before_key: VimState): Outcome {
     // A page that cancels or rewrites the edit owns the box, and nothing is tried again. The session stays in vim mode with no half-typed command, so the keys that follow do not type into that page, and the toast says what happened.
+    // A full or read-only box takes nothing of the key, so a Replace run goes on as it was before it. Escape still ends Replace: its count expansion is dropped, and `.` repeats the run once.
+    const goes_on = landing.why !== "refused" && before_key.mode === "replace" && result.state.mode === "replace";
     if (landing.why === "refused") put(fresh());
-    run_open = false;
+    else if (goes_on) put(before_key);
+    else if (before_key.mode === "replace") {
+      const change = result.state.last_change;
+      put({ ...result.state, last_change: change && change !== before_key.last_change ? { ...change, count: 1 } : change });
+      step_left(target);
+    }
+    if (!goes_on) run_open = false;
     return { ok: false, message: landing.message };
   }
 
@@ -160,12 +168,12 @@ export function create_session(deps: SessionDeps) {
     run_open = !!in_run;
   }
 
-  function apply(target: Element & TextBox, result: VimResult, caret_before: number, replay: boolean): Outcome {
+  function apply(target: Element & TextBox, result: VimResult, caret_before: number, replay: boolean, before_key: VimState): Outcome {
     if (result.status !== "") return DONE;
     if (result.edit) {
       const before = target.value;
       const landing = land_edit(target, result.edit, exec);
-      if (!landing.ok) return refuse(landing);
+      if (!landing.ok) return refuse(landing, target, result, before_key);
       if (target.value !== before) {
         if (target !== counted_box || before !== counted_value) lose_history();
         count_step(result.chain_end);
@@ -211,10 +219,11 @@ export function create_session(deps: SessionDeps) {
     const replay = token === "." && state.mode === "normal" && !state.parse.wait && !state.parse.operator;
     // The engine starts a new run when the box is not as it left it, and the new run is a group of its own.
     if (state.replace && (view.caret !== state.replace.at || view.text !== state.replace.text)) run_open = false;
+    const before_key = state;
     const result = vim_key(state, token, view);
     put(result.state);
     ends = { anchor: result.anchor, caret: result.caret };
-    return result.request ? walk(target, result) : apply(target, result, view.caret, replay);
+    return result.request ? walk(target, result) : apply(target, result, view.caret, replay, before_key);
   }
 
   function feed_all(tokens: readonly string[]): Outcome {
