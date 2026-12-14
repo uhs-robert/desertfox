@@ -306,7 +306,10 @@ function follow_field_change(): void {
   field_at_last_key = field;
   // A field that changed what vim mode takes, or an Escape rule, moves the label with no mode change.
   const shown = shown_mode();
-  if (shown !== shown_at_last_key) (shown_at_last_key = shown), sync_badge();
+  if (shown !== shown_at_last_key) {
+    shown_at_last_key = shown;
+    sync_badge();
+  }
 }
 
 // `blur_on_load`: the time the window of about 1 s ends, opened at the first install and each time the tab is shown again.
