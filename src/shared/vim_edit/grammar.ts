@@ -12,6 +12,7 @@ import type { MotionSpec, Reach } from "./motion.ts";
 import { apply_operator, span_of_reach, whole_rows_for_delete } from "./operator.ts";
 import type { OperatorContext, Span } from "./operator.ts";
 import { big_word_text, PAIR_OBJECTS, pair_pick, paragraph_pick } from "./pair_object.ts";
+import { SEPARATORS, separator_pick } from "./separator_object.ts";
 import { put_register } from "./put.ts";
 import { is_register_name, read_register, write_register } from "./registers.ts";
 import { selection_through_break, shape_selection, visual_operate } from "./visual.ts";
@@ -102,6 +103,15 @@ function pair_step(state: VimState, parse: Parse, key: string, scope: "inner" | 
   return finish(parse, apply_operator(parse.operator!, span, span.start, operator_context(state, parse, where)));
 }
 
+// `i/`, `a.` and the other separator objects, on the caret's row. A typed count refuses, and a grown selection is replaced by the object around the caret.
+function separator_step(state: VimState, parse: Parse, key: string, scope: "inner" | "around", where: Where): Step {
+  const picked = total_count(parse) === undefined ? separator_pick(where.text, where.caret, key, scope === "around") : undefined;
+  if (!picked) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true, want: state.want });
+  if (state.mode !== "normal") return finish(parse, { mode: "visual", caret: base_start(where.text, picked.end - 1), anchor: picked.start });
+  const span = span_of_reach(where.text, picked.start, { target: picked.end, kind: "exclusive" });
+  return finish(parse, apply_operator(parse.operator!, span, span.start, operator_context(state, parse, where)));
+}
+
 // `ip` and `ap` take whole rows. In visual mode they switch to linewise selection, as in vim.
 function paragraph_step(state: VimState, parse: Parse, scope: "inner" | "around", where: Where): Step {
   const visual = state.mode !== "normal";
@@ -121,6 +131,7 @@ function insert_column(text: string, caret: number): number {
 function object_step(state: VimState, parse: Parse, key: string, scope: "inner" | "around", where: Where): Step {
   if (key in PAIR_OBJECTS) return pair_step(state, parse, key, scope, where);
   if (key === "p") return paragraph_step(state, parse, scope, where);
+  if (key.length === 1 && SEPARATORS.includes(key)) return separator_step(state, parse, key, scope, where);
   if (key !== "w" && key !== "W" && key !== "s") return cancel(parse, where);
   const visual = state.mode !== "normal";
   const count = total_count(parse) ?? 1;

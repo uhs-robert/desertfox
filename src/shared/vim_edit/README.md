@@ -18,6 +18,7 @@ Start in `index.ts`: `initial_state`, `vim_key(state, key, view)` and `repeat_la
 - `edits.ts`: `r`, `~`, `J`, `o` and `O`.
 - `word_object.ts`: a port of vim's `current_word` over the whole text, for `aw`, `iw`, `aW` and `iW` under an operator and on a fresh selection.
 - `pair_object.ts`: the quote and bracket objects (`i"`, `a(`, `iB`), the paragraph objects (`ip`, `ap`) and the text that makes `iW` see a big word.
+- `separator_object.ts`: the separator objects (`i/`, `a.`, `i_` for `/ . - _ , &`) on the caret's row, picked as the targets.vim plugin does.
 - `put.ts`: `p` and `P`.
 - `visual.ts`: the visual selection span, the visual operators and the shape `.` replays.
 - `registers.ts`: the register file and its write rules.
