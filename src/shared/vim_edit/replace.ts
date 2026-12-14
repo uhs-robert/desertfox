@@ -27,7 +27,8 @@ export function type_over(text: string, caret: number, typed: string, times: num
 // `.` after a Replace: the net typed text goes over the text from the caret, as one edit.
 export function repeat_replace(state: VimState, change: Change, view: VimView, caret: number, count: number | undefined): VimResult {
   const typed = type_over(view.text, caret, change.typed!, count ?? change.count ?? 1, change.insert === true);
-  return { state, edit: net_edit(view.text, typed.edit), caret: typed.caret, anchor: typed.caret, wrote: [], status: "" };
+  // A count on `.` is the count of the change from then on.
+  return { state: count === undefined ? state : { ...state, last_change: { ...change, count } }, edit: net_edit(view.text, typed.edit), caret: typed.caret, anchor: typed.caret, wrote: [], status: "" };
 }
 
 const net_text = (run: Replace): string => run.cells.map((cell) => cell[0]).join("");

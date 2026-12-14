@@ -131,9 +131,9 @@ export function create_session(deps: SessionDeps) {
     const [from, to] = kind === "undo" ? [groups, redo_groups] : [redo_groups, groups];
     let walked = 0;
     for (let left = count; left > 0; left--) {
-      const wanted = from.pop() ?? 1;
+      const wanted = from.at(-1) ?? 1;
       const steps = walk_history(target, kind, wanted, exec);
-      if (steps > 0) to.push(steps);
+      if (steps > 0) (from.pop(), to.push(steps));
       walked += steps;
       if (steps < wanted) break;
     }
@@ -252,7 +252,7 @@ export function create_session(deps: SessionDeps) {
       put(fresh());
       const began = insert;
       insert = undefined;
-      if (!back || !box) return forget();
+      if (!back || !box) return drop_typed();
       // The text typed since the insert began, if the caret is still where that text ends. A count repeats it, on new lines after `o` and `O`.
       if (began?.box === box) {
         const end = box.value.length - (began.length - began.start);
@@ -266,7 +266,7 @@ export function create_session(deps: SessionDeps) {
       epoch++;
       put(fresh());
       box = undefined;
-      if (to !== "insert") forget();
+      if (to !== "insert") drop_typed();
     },
     // The focus left a box: the text typed in a password goes with it, even from an insert that never came back to the mode.
     drop_secret: drop_typed,

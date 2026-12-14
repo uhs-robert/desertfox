@@ -74,8 +74,9 @@ function make_exec(box: FakeBox, log: string[], on_call?: () => void): Exec {
     on_call?.();
     if (command === "undo" || command === "redo") {
       const [from, to] = command === "undo" ? [box.undo_stack, box.redo_stack] : [box.redo_stack, box.undo_stack];
+      if (box.page.cancel_input) return false;
       const target = from.pop();
-      if (!target || box.page.cancel_input) return false;
+      if (!target) return false;
       to.push(box.snapshot());
       box.inside_exec = true;
       box.restore(target);
@@ -916,4 +917,26 @@ test("text typed in an insert after a run makes the next u take one step", async
   assert.equal(s.box.value, "xycdefgh");
   await s.session.run(["u"], undefined, undefined);
   assert.equal(s.box.value, "xbcdefgh", "the run lost its group, so u takes one step");
+});
+
+test("a blur that ends the mode keeps the undo groups, and the return to the mode still undoes the whole run", async () => {
+  const s = setup("abcdefgh", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y", "z", "<Escape>");
+  s.session.exit("normal");
+  s.session.start();
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "abcdefgh");
+});
+
+test("an undo that the page cancels leaves the group, so the next u still takes the whole run", async () => {
+  const s = setup("abcdefgh", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y", "<Escape>");
+  s.box.page.cancel_input = true;
+  const outcome = (await s.session.run(["u"], undefined, undefined)) as { ok: boolean };
+  assert.equal(outcome.ok, false);
+  s.box.page.cancel_input = false;
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "abcdefgh");
 });

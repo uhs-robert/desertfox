@@ -146,3 +146,9 @@ test("a move down lands on a whole character, and the next key replaces all of i
   assert.equal(run("a|b\n\u{1f600}z", "R<ArrowDown>Z<Escape>"), "ab\n|Zz");
   assert.equal(run("a|b\n\u{1f600}z", "R<ArrowDown>Z<ArrowUp>Y<Escape>"), "a|Y\nZz");
 });
+
+test("a count on . becomes the count of the change, so the next . repeats it", () => {
+  assert.equal(run("|abcdefghijklmnop", "Rxy<Escape>l3.l."), "xyxyxyxyxyxyx|yop");
+  assert.equal(run("|abcdefghijklmnop", "2Rxy<Escape>l3.l."), "xyxyxyxyxyxyxyx|y");
+  assert.equal(run("|abcdefghijklmnop", "Rxy<Escape>l3.l2.l."), "xyxyxyxyxyxyxyx|y");
+});

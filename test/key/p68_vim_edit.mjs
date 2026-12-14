@@ -192,7 +192,7 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
     await wait_value("ta", "xycdefghij");
     await escape();
     await poll_until("the caret on the last typed character", async () => (await caret_of("ta")) === 1);
-    expect(label_of("ve_replace") === "VIM [N]", `the label after Escape: ${label_of("ve_replace")}`);
+    await wait_label("ve_replace", "VIM [N]");
     await press_keys("l", ".");
     await wait_value("ta", "xyxyefghij");
     await press_keys("u");
