@@ -10,6 +10,8 @@ export const areas = ["keys", "vim"];
 export async function run_cases({ config_copy, load_config_dir, setup, on_teardown, run_case, open_page, press_keys, in_background, in_active_tab, wait_event, wait_takes_keys, poll_until, events, expect, sleep, rdp }) {
   const label_of = (page_id) => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
   const wait_label = (page_id, label) => poll_until(`${label} on ${page_id}`, async () => label_of(page_id) === label);
+  // The two cases that move the setting on a live page: a fresh field there reads VIM [I] or INSERT by the value in force, and the case proves the change by other labels.
+  const wait_fresh = (page_id) => poll_until(`INSERT or VIM [I] on ${page_id}`, async () => ["INSERT", "VIM [I]"].includes(label_of(page_id)));
   const labels_since = (mark, page_id) => events.slice(mark).filter((event) => event.type === "indicator" && event.page_id === page_id).map((event) => event.label);
   const page_sees = (mark, page_id, key) => wait_event(mark, (event) => event.type === "keydown" && event.key === key && event.page_id === page_id, `${page_id} to see ${key}`);
   const focused_id = () => in_active_tab(`document.activeElement?.id ?? ""`);
@@ -32,7 +34,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
   // A page whose field has the focus in insert mode.
   const open_vim_page = async (id) => {
     await open_page("field", id, { new_tab: true });
-    await wait_label(id, "INSERT");
+    await (id.startsWith("von_") ? wait_label(id, "VIM [I]") : id.startsWith("ve_chg_") ? wait_fresh(id) : wait_label(id, "INSERT"));
     await wait_takes_keys(id);
   };
 
@@ -114,7 +116,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     await add_fields('<textarea id="ta"></textarea><input id="pw" type="password"><input id="se" type="search"><input id="em" type="email"><input id="nu" type="number">');
     for (const id of ["ta", "pw", "se"]) {
       await focus_on(id);
-      await wait_label("von_types", "INSERT");
+      await wait_label("von_types", "VIM [I]");
       await escape();
       await wait_label("von_types", "VIM [N]");
       expect((await focused_id()) === id, `${id} lost the focus`);
@@ -357,7 +359,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     await wait_label("ve_chg_on", "NORMAL");
     // A frame that ignored the update would still be in the session above, so the proof is a plain insert that the new value turns into vim mode.
     await focus_on("field");
-    await wait_label("ve_chg_on", "INSERT");
+    await wait_fresh("ve_chg_on");
     await escape();
     await wait_label("ve_chg_on", "VIM [N]");
     await wait_setting_applied("ve_chg_on", "false");
@@ -375,7 +377,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     await escape();
     await wait_label("ve_chg_off", "NORMAL");
     await focus_on("field");
-    await wait_label("ve_chg_off", "INSERT");
+    await wait_fresh("ve_chg_off");
     const mark = events.length;
     await escape();
     await wait_label("ve_chg_off", "NORMAL");
