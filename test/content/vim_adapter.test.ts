@@ -828,3 +828,60 @@ test("a read-only box and a page that cancels the edit leave Replace with a mess
   assert.equal(refused.box.value, "abc");
   assert.equal(refused.parts.at(-1), undefined, "the session left Replace");
 });
+
+// A native paste: the page's own edit, which the session does not make, with its step on the page's undo stack.
+const paste = (s: Setup, text: string) => {
+  s.box.undo_stack.push(s.box.snapshot());
+  typing(s.box, text);
+};
+
+test("u after a paste that followed a Replace run takes back the paste only", async () => {
+  const s = setup("abcdefgh", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y", "<Escape>");
+  paste(s, "PASTE");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "xycdefgh");
+});
+
+test("a paste inside Replace starts a new undo group, so u takes back the text typed after it", async () => {
+  const s = setup("abcdefgh", 0);
+  await s.session.run(["x"], undefined, undefined);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "1", "2");
+  paste(s, "PP");
+  await type(s, "3", "<Escape>");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "12PPdefgh");
+});
+
+test("a Replace run after a refused edit is a group of its own", async () => {
+  const s = setup("abcdefgh", 0);
+  await s.session.run(["x"], undefined, undefined);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "1", "2");
+  s.box.page.cancel_input = true;
+  await type(s, "3");
+  s.box.page.cancel_input = false;
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "4", "<Escape>");
+  const after_run = s.box.value;
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(after_run.includes("4"), true);
+  assert.match(s.box.value, /^12/, "the first run stays");
+  assert.equal(s.box.value.includes("4"), false, "the second run is undone");
+});
+
+test("p typed in Replace is a character and reads no register", async () => {
+  const s = setup("abc", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "p", "P");
+  assert.equal(s.box.value, "pPc");
+  assert.deepEqual(s.reads, []);
+});
+
+test("<C-h> after an operator goes to the page and keeps the operator", async () => {
+  const s = setup("abc", 0);
+  await type(s, "d");
+  assert.equal(s.session.on_token("<C-h>"), "pass");
+});

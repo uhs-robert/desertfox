@@ -120,3 +120,9 @@ test("a cell is a character with its combining marks, an emoji is one cell", () 
   assert.equal(run("|abcd", "Rx\u0301y<Backspace><Backspace><Backspace><Backspace>Z<Escape>"), "|Zcd");
 });
 
+
+test("a Replace run in a password box leaves no text for .", () => {
+  const typed = press(field("|abcdef", true), "Rhunter<Escape>");
+  assert.equal(typed.state.last_change, undefined);
+  assert.equal(press(field("|abcdef"), "Rhunter<Escape>").state.last_change?.typed, "hunter");
+});

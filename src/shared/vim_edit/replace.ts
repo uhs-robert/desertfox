@@ -69,7 +69,7 @@ export function replace_key(state: VimState, key: string, view: VimView, char: s
     ends = to !== caret;
     if (ends) next = new_run(text, to, 1, true);
   }
-  // The run is `.`'s text until the next one starts. A move with nothing typed since the last one leaves the last change alone.
-  const last_change: Change | undefined = ends && (run.cells.length || !run.insert) ? { keys: ["R"], count: run.count, typed: net_text(run), insert: run.insert } : state.last_change;
+  // The run is `.`'s text until the next one starts, except in a password, which keeps no text for a later box. A move with nothing typed since the last one leaves the last change alone.
+  const last_change: Change | undefined = ends && !view.secret && (run.cells.length || !run.insert) ? { keys: ["R"], count: run.count, typed: net_text(run), insert: run.insert } : state.last_change;
   return { state: { ...state, mode: next ? "replace" : "normal", replace: next, want, last_change }, edit: net_edit(text, edit), caret: to, anchor: to, wrote: [], status: "", chain_end: ends || undefined };
 }

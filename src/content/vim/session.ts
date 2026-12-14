@@ -32,7 +32,7 @@ const ENGINE_REGISTER = /^[a-zA-Z"_]$/;
 // Focus moves and function keys are no part of a half-typed command. They go on to the page.
 const PAGE_KEYS = /^<(?:S-)?(?:Tab|F\d+)>$/;
 // The chords that are keys of the engine, not of the page.
-const ENGINE_CHORDS = /^<C-[rh[]>$/;
+const ENGINE_CHORDS = /^<C-[r[]>$/;
 const PARTS: Partial<Record<VimMode, "vim_visual" | "vim_visual_line" | "vim_replace">> = { visual: "vim_visual", visual_line: "vim_visual_line", replace: "vim_replace" };
 
 // The insert a command began: where it started and how long the text was, so the text typed in it is what grew between them. No content is kept, because the box may be a password.
@@ -59,6 +59,8 @@ export function create_session(deps: SessionDeps) {
   let redo_groups: number[] = [];
   // The last group is a Replace run that still takes edits.
   let run_open = false;
+  // The text of the box after the last edit or undo the session counted. Text that differs was changed by something else: a paste, the page's own undo, a script.
+  let counted_value: string | undefined;
 
   // A new command starts clean. The registers, the last find, the last search and the last change stay for the next one.
   const fresh = (): VimState => ({ ...initial_state(), registers: state.registers, last_find: state.last_find, last_search: state.last_search, last_change: state.last_change });
@@ -73,6 +75,7 @@ export function create_session(deps: SessionDeps) {
     groups = [];
     redo_groups = [];
     run_open = false;
+    counted_value = undefined;
   };
 
   // Nothing typed in a password outlives the session, and no insert is left half-counted.
@@ -106,11 +109,13 @@ export function create_session(deps: SessionDeps) {
   function refuse(landing: Extract<Landing, { ok: false }>): Outcome {
     // A page that cancels or rewrites the edit owns the box, and nothing is tried again. The session stays in vim mode with no half-typed command, so the keys that follow do not type into that page, and the toast says what happened.
     if (landing.why === "refused") put(fresh());
+    run_open = false;
     return { ok: false, message: landing.message };
   }
 
   function walk(target: Element & TextBox, result: VimResult): Outcome {
     const { kind, count } = result.request!;
+    if (target.value !== counted_value) lose_history();
     const [from, to] = kind === "undo" ? [groups, redo_groups] : [redo_groups, groups];
     let walked = 0;
     for (let left = count; left > 0; left--) {
@@ -120,6 +125,7 @@ export function create_session(deps: SessionDeps) {
       walked += steps;
       if (steps < wanted) break;
     }
+    counted_value = target.value;
     return walked > 0 ? DONE : { ok: false, message: `Nothing to ${kind}` };
   }
 
@@ -148,7 +154,11 @@ export function create_session(deps: SessionDeps) {
       const before = target.value;
       const landing = land_edit(target, result.edit, exec);
       if (!landing.ok) return refuse(landing);
-      if (target.value !== before) count_step(result.chain_end);
+      if (target.value !== before) {
+        if (before !== counted_value) lose_history();
+        count_step(result.chain_end);
+        counted_value = target.value;
+      }
     }
     if (result.chain_end) run_open = false;
     deps.write_registers(result.wrote);
@@ -187,6 +197,8 @@ export function create_session(deps: SessionDeps) {
     mouse_selected = false;
     const view = { ...read_box(target, deps.is_secret(target)), ...(state.mode === "normal" || state.mode === "replace" ? {} : ends) };
     const replay = token === "." && state.mode === "normal" && !state.parse.wait && !state.parse.operator;
+    // The engine starts a new run when the box is not as it left it, and the new run is a group of its own.
+    if (state.replace && (view.caret !== state.replace.at || view.text.length !== state.replace.size)) run_open = false;
     const result = vim_key(state, token, view);
     put(result.state);
     ends = { anchor: result.anchor, caret: result.caret };
@@ -263,9 +275,9 @@ export function create_session(deps: SessionDeps) {
     on_token: (token: string): "handled" | "pass" => {
       // A box that is gone ended the mode, and the key goes with it: the keymap would read it in the mode it left for.
       if (!current_box()) return "handled";
-      if ((state.parse.typed.length === 0 && state.mode === "normal") || PAGE_KEYS.test(token) || (is_chord(token) && !ENGINE_CHORDS.test(token))) return "pass";
+      if ((state.parse.typed.length === 0 && state.mode === "normal") || PAGE_KEYS.test(token) || (is_chord(token) && !ENGINE_CHORDS.test(token) && !(token === "<C-h>" && state.mode === "replace"))) return "pass";
       // Visual mode reads every key itself. A put there reads its register first.
-      const reads = state.mode !== "normal" && !state.parse.wait && /^[pP]$/.test(token) ? (state.parse.register ?? '"').toLowerCase() : undefined;
+      const reads = (state.mode === "visual" || state.mode === "visual_line") && !state.parse.wait && /^[pP]$/.test(token) ? (state.parse.register ?? '"').toLowerCase() : undefined;
       void Promise.resolve(read_then([token], reads)).then((outcome) => outcome.ok || deps.show_toast(outcome.message));
       return "handled";
     },
