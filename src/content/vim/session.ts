@@ -54,6 +54,8 @@ export function create_session(deps: SessionDeps) {
   let mouse_selected = false;
   // Counts every start and exit, so an answer from the store that comes late finds the session it was asked for gone.
   let epoch = 0;
+  // The engine state before the key being applied, for the key that a full or read-only box refuses.
+  let before_key = state;
   // The undo steps of each recent group of edits, newest last. Each edit of the engine is one step, and a Replace run of many edits is one group, so `u` walks the whole run. The redo side holds the groups that `u` took off.
   let groups: number[] = [];
   let redo_groups: number[] = [];
@@ -120,7 +122,9 @@ export function create_session(deps: SessionDeps) {
 
   function refuse(landing: Extract<Landing, { ok: false }>): Outcome {
     // A page that cancels or rewrites the edit owns the box, and nothing is tried again. The session stays in vim mode with no half-typed command, so the keys that follow do not type into that page, and the toast says what happened.
+    // A full or read-only box takes nothing of the key, so a Replace run goes on as it was before it.
     if (landing.why === "refused") put(fresh());
+    else if (before_key.mode === "replace") put(before_key);
     run_open = false;
     return { ok: false, message: landing.message };
   }
@@ -211,6 +215,7 @@ export function create_session(deps: SessionDeps) {
     const replay = token === "." && state.mode === "normal" && !state.parse.wait && !state.parse.operator;
     // The engine starts a new run when the box is not as it left it, and the new run is a group of its own.
     if (state.replace && (view.caret !== state.replace.at || view.text !== state.replace.text)) run_open = false;
+    before_key = state;
     const result = vim_key(state, token, view);
     put(result.state);
     ends = { anchor: result.anchor, caret: result.caret };

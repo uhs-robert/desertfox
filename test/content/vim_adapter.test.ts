@@ -940,3 +940,32 @@ test("an undo that the page cancels leaves the group, so the next u still takes 
   await s.session.run(["u"], undefined, undefined);
   assert.equal(s.box.value, "abcdefgh");
 });
+
+test("a Replace key that the maxlength refuses leaves the run as it was: Backspace restores and . repeats only what landed", async () => {
+  const s = setup("abc", 2);
+  s.box.maxLength = 4;
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y", "z");
+  assert.equal(s.box.value, "abxy");
+  assert.equal(s.parts.at(-1), "vim_replace", "Replace stays on");
+  await type(s, "<Backspace>", "<Backspace>");
+  assert.equal(s.box.value, "abc");
+  await type(s, "x", "y", "z", "<Escape>");
+  assert.equal(s.box.value, "abxy");
+  s.box.setSelectionRange(0, 0);
+  await s.session.run(["."], undefined, undefined);
+  assert.equal(s.box.value, "xyxy", "the refused z is not typed again");
+});
+
+test("a read-only box leaves the Replace run as it was", async () => {
+  const s = setup("abc", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x");
+  s.box.readOnly = true;
+  await type(s, "y");
+  s.box.readOnly = false;
+  assert.equal(s.box.value, "xbc");
+  await type(s, "<Backspace>");
+  assert.equal(s.box.value, "abc");
+  assert.equal(s.parts.at(-1), "vim_replace");
+});
