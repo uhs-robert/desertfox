@@ -306,6 +306,14 @@ test("a counted ge or gE under an operator refuses when a later step starts at t
   assert.equal(run("a b |c", "y3gep"), "|a b c");
   assert.equal(run("a\n|b", "d9ge"), "|a\nb");
   assert.equal(run("|a b", "d2gE"), "|a b");
+  assert.equal(run("a . |b", "d3gE"), "|a . b");
+  assert.equal(run("a.b |c", "d4ge"), "|a.b c");
+  assert.equal(run("\n|a", "d2ge"), "|\na");
+  const changed = press(field("a b |c"), "c3ge");
+  assert.equal(changed.inserting, false);
+  assert.equal(changed.state.mode, "normal");
+  // A refusal resets the preferred column, as in vim.
+  assert.equal(run("a\nabc|def", "kd2gej"), "a\n|abcdef");
 });
 
 test("a ge step that runs into the text start still succeeds and ends the walk", () => {
@@ -313,6 +321,9 @@ test("a ge step that runs into the text start still succeeds and ends the walk",
   assert.equal(run("ab |cd", "d3ge"), "|d");
   assert.equal(run(" |a", "d2ge"), "|");
   assert.equal(run("a b |c", "d2ge"), "|");
+  assert.equal(run("a . |b", "d2gE"), "|");
+  assert.equal(run("a.b |c", "d3ge"), "|");
+  assert.equal(run("a.b |c", "d3gE"), "|");
   assert.equal(run("x\n\n\n|b", "d3ge"), "|");
 });
 

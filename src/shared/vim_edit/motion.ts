@@ -51,10 +51,11 @@ function walk(text: string, from: number, motion: TextMotion, count: number): nu
 
 // Under an operator, a `ge` step that starts on the first character fails and refuses the whole command, with the caret on the partial target. A step that runs into the start while scanning succeeds and ends the walk. A break prepended to the text shows that: only then does the step stop on that empty row.
 function walk_back_end(text: string, from: number, motion: TextMotion, count: number): Reach {
+  const broken = "\n" + text;
   let at = from;
   for (let step = 0; step < count; step++) {
     if (at === 0) return { target: at, kind: "inclusive", refused: true };
-    const hit_start = move_once("\n" + text, at + 1, motion) === 0;
+    const hit_start = move_once(broken, at + 1, motion) === 0;
     at = move_once(text, at, motion);
     if (hit_start) break;
   }
