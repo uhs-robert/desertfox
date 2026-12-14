@@ -49,13 +49,18 @@ const find_keys = (args: Args): string[] => [(args.direction === "back" ? "FT" :
 
 // A handler for one command: the keys the args stand for go to the session with the register and count the key layer filled in.
 function commands(host: PageHostApi): void {
+  // True from the session's own step into its insert until the mode's exit. A session that ends falls back to plain insert mode through the same exit.
+  let own_insert = false;
   const session = create_session({
     focused: host.focused_,
     // A field with no caret API (its `selectionStart` is null) works through the box of `vim_virtual`, and has none until that bundle is in.
     as_box: (element) => (takes_vim_mode(element) && element!.isConnected ? ((element as HTMLInputElement).selectionStart === null ? (page.desertfox_virtual?.box_(element!) as (Element & TextBox) | undefined) : (element as Element & TextBox)) : undefined),
     is_secret: is_secret_field,
     show_toast: (message) => host.show_toast_(message),
-    set_mode: (mode) => host.set_mode_(mode),
+    set_mode: (mode) => {
+      own_insert = mode === "insert";
+      host.set_mode_(mode);
+    },
     set_part: host.vim_part_,
     hold_keys: (until) => host.hold_keys_until_(until.then(() => []), true),
     read_register: read_stored,
@@ -79,14 +84,26 @@ function commands(host: PageHostApi): void {
   host.register_handler_("vim.redo", run(() => ["<C-r>"]));
   // The mode began here, or began again. A mode left before the bundle was in has nothing to start.
   host.register_handler_("vim.start", (args) => {
-    const begin = () => void (host.get_mode() === "vim" && session.start(args.back === 1));
+    const begin = () => {
+      if (host.get_mode() !== "vim") return;
+      // A field with no caret API that `vim_virtual` gives no box stays in insert mode: one in a closed shadow root, whose events that bundle never hears.
+      if ((host.focused_() as HTMLInputElement | null)?.selectionStart === null && !page.desertfox_virtual?.box_(host.focused_()!)) return { ok: false, message: "Field has no vim mode" };
+      session.start(args.back === 1);
+    };
     if (page.desertfox_virtual || (host.focused_() as HTMLInputElement | null)?.selectionStart !== null) return begin();
     // A field with no caret API needs `vim_virtual` first. Keys wait until the session has started on it, and a load that fails ends the mode as a failed `vim` load does.
     const started = host.run_command_("vim_virtual.ready", "vim_virtual", {}).then((outcome) => (outcome.ok ? begin() : outcome));
     host.hold_keys_until_(started.then(() => []), true);
     return started;
   });
-  host.register_sink_("vim", { on_token_: session.on_token, exit: (to) => (to === "insert" || page.desertfox_virtual?.end_(), session.exit(to)) });
+  host.register_sink_("vim", {
+    on_token_: session.on_token,
+    exit: (to) => {
+      if (!own_insert) page.desertfox_virtual?.end_();
+      own_insert = false;
+      session.exit(to);
+    },
+  });
   window.addEventListener("focusout", session.drop_secret, true);
   window.addEventListener("mouseup", session.mouse_up, true);
 }

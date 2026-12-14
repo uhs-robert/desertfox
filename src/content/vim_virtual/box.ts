@@ -31,16 +31,16 @@ export type Kept = { box_: VirtualBox; start_: number; end_: number; backward_: 
 
 export type VirtualDeps = {
   // The value the field would hold after a write of `text`: Firefox's own sanitizing, read from a detached input of the same type.
-  sanitized: (field: VirtualField, text: string) => string;
+  sanitized_: (field: VirtualField, text: string) => string;
   // A kept caret or the text moved, so the drawn caret follows.
-  moved: () => void;
+  moved_: () => void;
 };
 
 const SINGLE_LINE = /[\r\n]/g;
 const VIRTUAL_TYPES = /^(?:email|number)$/;
 
 // The caret one character back or forward, a whole code point, so an emoji is never split.
-const character_step = (text: string, at: number, back: boolean): number => {
+export const character_step = (text: string, at: number, back: boolean): number => {
   const step = (text.codePointAt(back ? at - 2 : at) ?? 0) > 0xffff ? 2 : 1;
   return Math.max(0, Math.min(text.length, back ? at - step : at + step));
 };
@@ -119,13 +119,13 @@ export function create_virtual_boxes(deps: VirtualDeps) {
     state.start_ = Math.min(start, length);
     state.end_ = Math.min(Math.max(end, start), length);
     state.backward_ = backward;
-    deps.moved();
+    deps.moved_();
   }
 
   // One write of the value, as the page sees an edit: a cancelable `beforeinput`, the write, then `input`. A result that Firefox would sanitize (a number that is not one, an email with blanks at an end) is refused before the page sees anything, since its `input` event would carry a value that never landed.
   // A `false` leaves the field as it was, and the adapter's check of the value tells the session why.
   function write(field: VirtualField, state: Kept, next: string, input_type: string, data: string | null, caret: number, history?: "undo" | "redo"): boolean {
-    if (deps.sanitized(field, next) !== next) return false;
+    if (deps.sanitized_(field, next) !== next) return false;
     const init = { inputType: input_type, data, bubbles: true, composed: true };
     if (!field.dispatchEvent(new InputEvent("beforeinput", { ...init, cancelable: true }))) return false;
     const before = field.value;
@@ -139,7 +139,7 @@ export function create_virtual_boxes(deps: VirtualDeps) {
     state.browser_types_ = false;
     state.start_ = state.end_ = Math.min(caret, next.length);
     field.dispatchEvent(new InputEvent("input", init));
-    deps.moved();
+    deps.moved_();
     return true;
   }
 
@@ -152,12 +152,13 @@ export function create_virtual_boxes(deps: VirtualDeps) {
     return false;
   }
 
-  // A field whose value changed some other way (the page, a native edit) starts its history again, as a value write clears the page's.
+  // A field whose value changed some other way (the page, a native edit) starts its history again, as a value write clears the page's. A shorter value pulls the kept selection back inside it.
   const fresh_history = (field: VirtualField, state: Kept): Kept => {
     if (field.value !== state.written_) {
       state.undo_ = [];
       state.redo_ = [];
       state.written_ = field.value;
+      select(state, field, state.start_, state.end_, state.backward_);
     }
     return state;
   };
@@ -178,10 +179,10 @@ export function create_virtual_boxes(deps: VirtualDeps) {
 
   return {
     // The box of a field, the same object for each call while the field keeps its state.
-    box_of: (field: VirtualField): VirtualBox => (kept_of(field) ?? create(field)).box_,
-    kept_of,
+    box_of_: (field: VirtualField): VirtualBox => (kept_of(field) ?? create(field)).box_,
+    kept_of_: kept_of,
     // Vim mode's `execCommand` for a kept field: one edit over the kept selection, or one step of undo or redo. True when it landed.
-    exec(field: VirtualField, command: "insertText" | "delete" | "undo" | "redo", text = ""): boolean {
+    exec_(field: VirtualField, command: "insertText" | "delete" | "undo" | "redo", text = ""): boolean {
       const state = fresh_history(field, kept.get(field) ?? create(field));
       if (command === "undo" || command === "redo") return walk(field, state, command);
       const value = field.value;
@@ -189,19 +190,20 @@ export function create_virtual_boxes(deps: VirtualDeps) {
       return write(field, state, value.slice(0, state.start_) + insert + value.slice(state.end_), insert ? "insertText" : "deleteContentBackward", insert, state.start_ + insert.length);
     },
     // A typed edit in an insert of the session, from a trusted `beforeinput`: the same write, at the kept caret. Undefined for an input type this file leaves to the browser (a line break, a composition, a cut, the page's undo).
-    typed(field: VirtualField, input_type: string, data: string): boolean | undefined {
+    typed_(field: VirtualField, input_type: string, data: string): boolean | undefined {
       const state = kept_of(field);
       // A number field that shows partial text (`-`, `3.`) reads an empty value, so only the browser can go on typing there.
       if (!state || field.validity.badInput || !/^(?:insert(?:Text|ReplacementText|FromPaste|FromDrop|FromYank)|delete(?:Content|Word|SoftLine|HardLine)(?:Backward|Forward))$/.test(input_type)) return undefined;
       fresh_history(field, state);
       const value = field.value;
       let [start, end] = [state.start_, state.end_];
-      const insert = input_type.startsWith("delete") ? "" : data.replace(SINGLE_LINE, "");
-      if (insert === "" && start === end) [start, end] = delete_span(value, start, input_type);
+      const deletes = input_type.startsWith("delete");
+      const insert = deletes ? "" : data.replace(SINGLE_LINE, "");
+      if (deletes && start === end) [start, end] = delete_span(value, start, input_type);
       const next = value.slice(0, start) + insert + value.slice(end);
       if (next === value) return true;
       // Typing a number goes through partial text (`-3.5` through `-` and `-3.`), which no write can hold. At the end of the text the browser types it, at its own caret, which a value write of the same text in two steps puts there.
-      if (start === value.length && field.type === "number" && (state.browser_types_ || (insert && deps.sanitized(field, next) !== next))) {
+      if (start === value.length && field.type === "number" && (state.browser_types_ || (insert && deps.sanitized_(field, next) !== next))) {
         if (!state.browser_caret_at_end_) (field.value = ""), (field.value = value);
         state.browser_types_ = true;
         return undefined;
@@ -210,35 +212,42 @@ export function create_virtual_boxes(deps: VirtualDeps) {
       if (field.maxLength >= 0 && next.length > field.maxLength && next.length > value.length) return false;
       return write(field, state, next, input_type, insert || null, start + insert.length);
     },
-    // A caret key in an insert of the session moves the kept caret, since the browser's own moves only its hidden one. Ctrl moves by word and Shift extends the selection from its anchor.
-    move(field: VirtualField, key: string, by_word = false, extend = false): void {
+    // A caret key in an insert of the session moves the kept caret, since the browser's own moves only its hidden one. Ctrl moves by word and Shift extends the selection from its anchor. Ctrl+A selects the whole text, as it does natively.
+    move_(field: VirtualField, key: string, by_word = false, extend = false): void {
       const state = kept_of(field);
       if (!state) return;
       const text = field.value;
       const [anchor, caret] = state.backward_ ? [state.end_, state.start_] : [state.start_, state.end_];
       const collapsed = state.start_ === state.end_;
       const step = (back: boolean) => (by_word ? word_step : character_step)(text, caret, back);
-      const to = { ArrowLeft: extend || collapsed ? step(true) : state.start_, ArrowRight: extend || collapsed ? step(false) : state.end_, Home: 0, End: text.length }[key];
+      const all = by_word && key === "a";
+      const to = all ? 0 : { ArrowLeft: extend || collapsed ? step(true) : state.start_, ArrowRight: extend || collapsed ? step(false) : state.end_, Home: 0, End: text.length }[key];
       if (to === undefined) return;
       state.browser_caret_at_end_ = state.browser_types_ = false;
-      if (extend) select(state, field, Math.min(anchor, to), Math.max(anchor, to), to < anchor);
+      if (all) select(state, field, 0, text.length);
+      else if (extend) select(state, field, Math.min(anchor, to), Math.max(anchor, to), to < anchor);
       else select(state, field, to, to);
     },
-    // The browser edited the field itself (an IME composition, a cut): its own caret sits at the end of that edit, which a script cannot read, so the kept caret goes to the end.
-    native_input(field: VirtualField): void {
+    // The browser edited the field itself (an IME composition, a cut): its own caret sits at the end of that edit, which a script cannot read, so the kept caret goes to the end. Only typing that this file handed to the browser surely left that caret at the end of the text.
+    native_input_(field: VirtualField): void {
       const state = kept_of(field);
       if (!state) return;
-      state.browser_caret_at_end_ = true;
+      state.browser_caret_at_end_ = state.browser_types_;
       select(state, field, field.value.length, field.value.length);
     },
     // Firefox sent its own `change`, so the page has heard of the value it holds now.
-    told(field: VirtualField): void {
+    told_(field: VirtualField): void {
       const state = kept.get(field);
       if (state) state.told_ = field.value;
     },
-    end,
+    end_: end,
+    // A click moves the browser's own caret, which a script cannot read.
+    clicked_(field: VirtualField): void {
+      const state = kept_of(field);
+      if (state) state.browser_caret_at_end_ = state.browser_types_ = false;
+    },
     // The vim session ended with the focus still in the field. Its `change` waits for the blur, when Firefox sends its own if the user typed.
-    close(field: VirtualField): void {
+    close_(field: VirtualField): void {
       const state = kept.get(field);
       if (state) state.in_session_ = false;
     },

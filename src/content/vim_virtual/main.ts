@@ -17,15 +17,15 @@ function start(host: PageHostApi): void {
   // Firefox sanitizes a value as it is written. A detached input of the same type shows the result before the page sees any event.
   const scratch = document.createElement("input");
   const boxes = create_virtual_boxes({
-    sanitized: (field, text) => {
+    sanitized_: (field, text) => {
       scratch.type = field.type;
       scratch.multiple = (field as HTMLInputElement).multiple;
       scratch.value = text;
       return scratch.value;
     },
-    moved: () => drawing.wake(),
+    moved_: () => drawing.wake(),
   });
-  const kept_field = (target: EventTarget | Element | null | undefined): HTMLInputElement | undefined => (target && boxes.kept_of(target as HTMLInputElement) ? (target as HTMLInputElement) : undefined);
+  const kept_field = (target: EventTarget | Element | null | undefined): HTMLInputElement | undefined => (target && boxes.kept_of_(target as HTMLInputElement) ? (target as HTMLInputElement) : undefined);
   const focused_kept = () => kept_field(host.focused_());
   // A window listener sees the shadow host as the target of an event in a field inside a shadow root. The path starts at the field itself.
   const kept_target = (event: Event) => kept_field(event.composedPath()[0]);
@@ -35,33 +35,33 @@ function start(host: PageHostApi): void {
     if (hidden !== caret_hidden) void best_effort(browser.runtime.sendMessage({ type: "field_caret", hidden: (caret_hidden = hidden) } satisfies FieldCaret));
   };
   const drawing = create_caret_drawing(() => {
-    // While a number field shows partial text, the browser types there, so its own caret shows and none is drawn.
+    // While a number field shows partial text, the browser types there, so its own caret shows and none is drawn. `value` can read the text without its partial end (`-3` for `-3.`), so the typing the browser took counts too.
     const field = focused_kept();
-    if (field?.validity.badInput) return void hide_caret(false);
+    const state = field && boxes.kept_of_(field)!;
+    if (field?.validity.badInput || state?.browser_types_) return void hide_caret(false);
     hide_caret(!!field);
-    const box = field && boxes.kept_of(field)!.box_;
-    return box && { field, start: box.selectionStart, end: box.selectionEnd, insert: host.get_mode() === "insert" };
+    return state && { field, start: state.box_.selectionStart, end: state.box_.selectionEnd, insert: host.get_mode() === "insert" };
   });
   // A kept field lives only from the start of a vim session to its end, so a kept field in insert mode is in an insert of the session.
   const in_insert = (event: Event): HTMLInputElement | undefined => (event.isTrusted && host.get_mode() === "insert" ? kept_target(event) : undefined);
 
   page.desertfox_virtual = {
-    // A field gets its state only in vim mode, so a click or a key in plain insert mode never starts one.
+    // A field gets its state only in vim mode, so a click or a key in plain insert mode never starts one. A field in a closed shadow root gets none: its events show only the shadow host.
     box_: (field) => {
-      const box = host.get_mode() === "vim" || boxes.kept_of(field as HTMLInputElement) ? boxes.box_of(field as HTMLInputElement) : undefined;
+      const box = (host.get_mode() === "vim" || boxes.kept_of_(field as HTMLInputElement)) && (field.getRootNode() as ShadowRoot).mode !== "closed" ? boxes.box_of_(field as HTMLInputElement) : undefined;
       drawing.wake();
       return box;
     },
     // The session ended with the field still focused, for any mode but its own insert.
     end_: () => {
       const field = focused_kept();
-      if (field) boxes.close(field);
+      if (field) boxes.close_(field);
       drawing.wake();
     },
     // Undefined when the focus is in no kept field, so the `vim` bundle runs the page's own command.
     exec_: (command, text) => {
       const field = focused_kept();
-      return field && boxes.exec(field, command, text);
+      return field && boxes.exec_(field, command, text);
     },
   };
   // The `vim` bundle calls it to load this bundle. Loading is all it does.
@@ -74,7 +74,7 @@ function start(host: PageHostApi): void {
       const field = in_insert(event);
       const input = event as InputEvent;
       if (!field || !event.cancelable) return;
-      const landed = boxes.typed(field, input.inputType, input.data ?? input.dataTransfer?.getData("text/plain") ?? "");
+      const landed = boxes.typed_(field, input.inputType, input.data ?? input.dataTransfer?.getData("text/plain") ?? "");
       if (landed === undefined) return;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -86,19 +86,19 @@ function start(host: PageHostApi): void {
     "keydown",
     (event) => {
       const field = in_insert(event);
-      if (field && !event.altKey && !event.metaKey) boxes.move(field, event.key, event.ctrlKey, event.shiftKey);
+      if (field && !event.altKey && !event.metaKey) boxes.move_(field, event.key, event.ctrlKey, event.shiftKey);
     },
     true,
   );
   window.addEventListener("input", (event) => {
     const field = event.isTrusted && kept_target(event);
-    if (field) boxes.native_input(field);
+    if (field) boxes.native_input_(field);
   }, true);
-  window.addEventListener("change", (event) => {
-    if (event.isTrusted) boxes.told(event.composedPath()[0] as HTMLInputElement);
-  }, true);
+  // Firefox's own `change` and one the page sent both tell the page the value.
+  window.addEventListener("change", (event) => boxes.told_(event.composedPath()[0] as HTMLInputElement), true);
+  window.addEventListener("mousedown", (event) => boxes.clicked_(event.composedPath()[0] as HTMLInputElement), true);
   window.addEventListener("focusout", (event) => {
-    boxes.end(event.composedPath()[0] as HTMLInputElement);
+    boxes.end_(event.composedPath()[0] as HTMLInputElement);
     drawing.wake();
   }, true);
   // A field that left the page sends no focusout, so the next focus clears the drawing and shows the caret again.

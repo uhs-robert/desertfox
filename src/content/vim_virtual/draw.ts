@@ -1,6 +1,7 @@
 // The drawn caret of a field with a virtual caret (`box.ts`): a block in vim mode, the span in visual mode and a bar in an insert of the session, or the span that Shift selected there. The browser's own caret is hidden there, because it sits at the end of the text after every write.
 
 import { LAYERS } from "../../shared/layers.ts";
+import { character_step } from "./box.ts";
 
 // What to draw: the field, the kept selection and whether the field is in an insert. None while no kept field has the focus.
 export type CaretView = { field: HTMLInputElement; start: number; end: number; insert: boolean };
@@ -56,7 +57,7 @@ export function create_caret_drawing(read: () => CaretView | undefined) {
     const left = at(view.start);
     // Offsets from the start of the text box, before its scroll. A block covers the character under the caret, or a space's width past the end of the text.
     const bar = insert && view.end === view.start;
-    const right = bar ? left + INSERT_BAR_PX : view.end > view.start ? at(view.end) : view.start < text.length ? at(view.start + 1) : left + width_of(" ");
+    const right = bar ? left + INSERT_BAR_PX : view.end > view.start ? at(view.end) : view.start < text.length ? at(character_step(text, view.start, false)) : left + width_of(" ");
     // The field scrolls the caret into view, as it does for its own caret. A write scrolls a long text to its end.
     if (left < field.scrollLeft) field.scrollLeft = left;
     else if (right > field.scrollLeft + text_box_width) field.scrollLeft = right - text_box_width;
