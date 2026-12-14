@@ -2,7 +2,7 @@
 // the background, and the modes. Runs in every frame. A subframe starts on its first focus.
 
 import type { BackgroundToContent, CompiledKeymap, ContentToBackground, Mode, ModeIndicator, PageKeymap, ReadKeymap, RunResponse } from "../shared/index.ts";
-import type { VimBadgeMode } from "../shared/command.ts";
+import type { BadgeMode, VimBadgeMode } from "../shared/command.ts";
 import { DEFAULT_MODE_INDICATOR, is_freed } from "../shared/index.ts";
 import { KEY_TEST_BUILD } from "../shared/key_test_build.ts";
 import { create_matcher, event_to_token, physical_token } from "../shared/keys/index.ts";
@@ -23,7 +23,7 @@ import { badge_state } from "./badge_state.ts";
 import { DEFAULT_GRAB_STEP_PX } from "../shared/default_settings.ts";
 import { set_toast_durations, show_mode_label, show_toast } from "./ui_proxy.ts";
 import { holds_own_focus, wire_mode_reports } from "./mode_report.ts";
-import { page_mode } from "./page_mode.ts";
+import { create_part_reports, page_mode, shown_mode } from "./page_mode.ts";
 import { fullscreen_step, takes_media_step } from "./mode_state.ts";
 import { site_mode } from "./site_mode.ts";
 import { run_content_steps, run_in_order } from "./run_content.ts";
@@ -57,7 +57,7 @@ function refresh_mode_indicator(): void {
   const pass_next_armed = !focused_frame_mode && page_mode.is_pass_next_armed_();
   // A subframe that holds the focus in normal mode shows FRAME, so the user sees the keys act there.
   const site_label = focused_frame_mode ? "FRAME" : site_mode.modes_?.[site_mode.name_ ?? ""]?.label;
-  show_mode_label(bar_on ? undefined : badge_state(focused_frame_mode ? focused_frame_badge ?? focused_frame_mode : page_mode.badge_mode_(true), pass_next_armed, mode_indicator, recording, site_label, visual_counts[focused_frame]));
+  show_mode_label(bar_on ? undefined : badge_state(focused_frame_mode ? focused_frame_badge ?? focused_frame_mode : shown_mode(true), pass_next_armed, mode_indicator, recording, site_label, visual_counts[focused_frame]));
   // Once is armed on the top frame only. A child frame's armed once shows no parentheses, as with pass-next.
   const once_armed = !focused_frame_mode && page_mode.is_once_armed_();
   bar_flags = { ...(pass_next_armed && { pass: true as const }), ...(once_armed && { once: true as const }), ...(site_label && { site: site_label }) };
@@ -291,6 +291,9 @@ function sync_mode_to_focus(): void {
 
 // The field that held the focus at the last key, or null when the focused element took no typing.
 let field_at_last_key: Element | null | undefined;
+let shown_at_last_key: BadgeMode | undefined;
+// Set by `start`: draws the badge again and reports the vim part if it moved.
+let sync_badge = () => {};
 
 // A page can start or end typing in the focused element with no focus event (see `is_editable_element`), so each key looks again.
 // The mode follows only a change, as it does for a focus event. A frame whose body is the editor keeps that body focused after Escape, and a key that forced the mode to match the focus would undo the Escape.
@@ -301,6 +304,12 @@ function follow_field_change(): void {
   // The page can change the box (disable it, change its type) with no focus event, and vim mode needs a box that takes it. Insert mode stays, as on a field that never qualified.
   else if (!takes_vim_mode(focused)) page_mode.leave_vim_();
   field_at_last_key = field;
+  // A field that changed what vim mode takes, or an Escape rule, moves the label with no mode change.
+  const shown = shown_mode();
+  if (shown !== shown_at_last_key) {
+    shown_at_last_key = shown;
+    sync_badge();
+  }
 }
 
 // `blur_on_load`: the time the window of about 1 s ends, opened at the first install and each time the tab is shown again.
@@ -462,12 +471,11 @@ function start(): void {
   // One late report covers the several that one focus event starts, because the background reads a second claim as the frame taking the focus back from its park. The claim is the one made when the report was asked for or the one at send time: the focus can slip away in that task, and the document can get it only in that task.
   let late_claim = false;
   let late_pending = false;
-  // The vim part this frame last reported.
-  let reported_badge: VimBadgeMode | undefined;
-  const own_badge = () => (/^vim_/.test(page_mode.badge_mode_()) ? (page_mode.badge_mode_() as VimBadgeMode) : undefined);
+  const parts = create_part_reports(() => report_mode());
+  sync_badge = () => (refresh_mode_indicator(), parts.sync_());
   const report_mode = () => {
     setTimeout(hand_focus_to_parent);
-    reported_badge = own_badge();
+    const reported_badge = parts.mark_();
     const send = (focus: boolean) => void send_to_background({ type: "mode_changed", mode: page_mode.get_mode_(), ...(reported_badge && { badge: reported_badge }), focus, step: media_by_step, activated: activated(), in_field: is_editable_element(deepest_focused_element()) });
     if (window === window.top || activated()) return send(holds_own_focus(document));
     late_claim = holds_own_focus(document);
@@ -520,13 +528,17 @@ function start(): void {
   page_mode.listen_display_(() => {
     refresh_mode_indicator();
     // The session ends or starts with no mode change (its field is disabled), and the background still shows the old part.
-    if (own_badge() !== reported_badge) report_mode();
+    parts.sync_();
     // The which-key panel lists the normal keys as soon as the one-shot normal prefix is armed.
     // Past `follow_prefix`, which drops a prefix with no keys (a bare count): the root with no keys lists the first keys.
     if (page_mode.is_once_armed_()) follow_which_key(bundles, { mode: "normal", typed_: [] }, true, which_key_delay_ms, undefined, bar_on);
   });
 
-  const ask_keymap = create_keymap_asks(read_page_keymap, install_matcher);
+  const ask_keymap = create_keymap_asks(read_page_keymap, (reply) => {
+    install_matcher(reply);
+    // The reply carries `vim_on_escape`, which the badge part of a fresh field reads.
+    parts.sync_();
+  });
 
   browser.runtime.onMessage.addListener((raw: unknown) => {
     const message = raw as BackgroundToContent;

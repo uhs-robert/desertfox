@@ -66,6 +66,7 @@ function move_caret(state: VimState, found: Reach, where: Where, remembered?: Ch
 function motion_step(state: VimState, parse: Parse, spec: MotionSpec, where: Where, remembered?: CharFind): Step {
   const found = reach(spec, { text: where.text, caret: where.caret, count: total_count(parse), operator: parse.operator, want: state.want, last_search: state.last_search });
   if (!found) return finish(parse, { caret: where.caret, anchor: where.anchor, refused: true, want: state.want });
+  if (found.refused) return finish(parse, { caret: clamp_caret(where.text, found.target), anchor: where.anchor, refused: true });
   // A password box keeps no search, as it keeps no register.
   const searched = where.secret ? undefined : found.search;
   if (!parse.operator) return finish(parse, { ...move_caret(state, found, where, remembered), last_search: searched });

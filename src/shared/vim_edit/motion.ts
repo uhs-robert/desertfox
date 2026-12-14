@@ -11,7 +11,7 @@ export type MotionKind = "exclusive" | "inclusive" | "linewise";
 export type MotionSpec = { key: string } | { find: CharFind; again: boolean };
 export type MotionContext = { text: string; caret: number; count: number | undefined; operator: Operator | undefined; want: VimState["want"]; last_search?: LastSearch | undefined };
 // `whole` marks a range that already follows an operator's special case, so the exclusive-to-linewise rule skips it. `search` is the search that the motion set.
-export type Reach = { target: number; kind: MotionKind; want_col?: number; whole?: boolean; search?: LastSearch };
+export type Reach = { target: number; kind: MotionKind; want_col?: number; whole?: boolean; search?: LastSearch; refused?: boolean };
 
 export const MOTION_KEYS: ReadonlySet<string> = new Set(["h", "l", "j", "k", "w", "b", "e", "W", "B", "E", "0", "^", "$", "G", "ge", "gE", "gg", "%", "{", "}", "*", "#", "n", "N"]);
 
@@ -47,6 +47,19 @@ function walk(text: string, from: number, motion: TextMotion, count: number): nu
     at = moved;
   }
   return at;
+}
+
+// Under an operator, a `ge` step that starts on the first character fails and refuses the whole command, with the caret on the partial target. A step that runs into the start while scanning succeeds and ends the walk. A break prepended to the text shows that: only then does the step stop on that empty row.
+function walk_back_end(text: string, from: number, motion: TextMotion, count: number): Reach {
+  const broken = "\n" + text;
+  let at = from;
+  for (let step = 0; step < count; step++) {
+    if (at === 0) return { target: at, kind: "inclusive", refused: true };
+    const hit_start = move_once(broken, at + 1, motion) === 0;
+    at = move_once(text, at, motion);
+    if (hit_start) break;
+  }
+  return { target: at, kind: "inclusive" };
 }
 
 // A forward word step that finds no further word in a text that ends with a line break goes on to the empty last row, as vim does. `text_motion` stops on the last character instead, because a caret field has no index at `text.length`.
@@ -320,6 +333,7 @@ export function reach(spec: MotionSpec, c: MotionContext): Reach | undefined {
   if (!word) return undefined;
   if (c.operator === "c" && (spec.key === "w" || spec.key === "W") && caret < text.length && char_class(text, caret, word.motion.big) > 0) return change_word(c, word.motion.big);
   if (c.operator && (spec.key === "w" || spec.key === "W")) return word_under_operator(c, word.motion);
+  if (c.operator && word.motion.unit === "word_end" && word.motion.direction === "back" && count > 1) return walk_back_end(text, caret, word.motion, count);
   const target = (c.operator && word.motion.unit !== "word_end" ? walk : walk_to_last_row)(text, caret, word.motion, count);
   // An operator on the last character of the text still takes it: `de` there deletes the character.
   if (target === caret) return c.operator && word.motion.unit === "word_end" && word.motion.direction === "forward" ? { target, kind: word.kind } : undefined;
