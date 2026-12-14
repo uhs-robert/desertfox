@@ -10,6 +10,8 @@ export const areas = ["keys", "vim"];
 export async function run_cases({ config_copy, load_config_dir, setup, on_teardown, run_case, open_page, press_keys, in_background, in_active_tab, wait_event, wait_takes_keys, poll_until, events, expect, sleep, rdp }) {
   const label_of = (page_id) => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
   const wait_label = (page_id, label) => poll_until(`${label} on ${page_id}`, async () => label_of(page_id) === label);
+  // A fresh field reads VIM [I] where Escape enters vim mode and INSERT elsewhere.
+  const wait_fresh = (page_id) => poll_until(`INSERT or VIM [I] on ${page_id}`, async () => ["INSERT", "VIM [I]"].includes(label_of(page_id)));
   const labels_since = (mark, page_id) => events.slice(mark).filter((event) => event.type === "indicator" && event.page_id === page_id).map((event) => event.label);
   const page_sees = (mark, page_id, key) => wait_event(mark, (event) => event.type === "keydown" && event.key === key && event.page_id === page_id, `${page_id} to see ${key}`);
   const focused_id = () => in_active_tab(`document.activeElement?.id ?? ""`);
@@ -32,7 +34,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
   // A page whose field has the focus in insert mode.
   const open_vim_page = async (id) => {
     await open_page("field", id, { new_tab: true });
-    await wait_label(id, "INSERT");
+    await (id.startsWith("von_") ? wait_label(id, "VIM [I]") : wait_fresh(id));
     await wait_takes_keys(id);
   };
 
@@ -42,7 +44,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     await wait_label("ve_off", "NORMAL");
     expect((await focused_id()) !== "field", "Escape kept the focus in the field");
     await focus_on("field");
-    await wait_label("ve_off", "INSERT");
+    await wait_fresh("ve_off");
     await alt_n();
     await wait_label("ve_off", "VIM [N]");
     expect((await focused_id()) === "field", "the field lost the focus");
@@ -104,7 +106,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     await press_keys("i");
     await wait_label("ve_gone", "VIM [I]");
     await in_active_tab(`document.getElementById("field").remove(); document.getElementById("second").focus(); 0`);
-    await wait_label("ve_gone", "INSERT");
+    await wait_fresh("ve_gone");
     await escape();
     await wait_label("ve_gone", "NORMAL");
   });
@@ -114,7 +116,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     await add_fields('<textarea id="ta"></textarea><input id="pw" type="password"><input id="se" type="search"><input id="em" type="email"><input id="nu" type="number">');
     for (const id of ["ta", "pw", "se"]) {
       await focus_on(id);
-      await wait_label("von_types", "INSERT");
+      await wait_fresh("von_types");
       await escape();
       await wait_label("von_types", "VIM [N]");
       expect((await focused_id()) === id, `${id} lost the focus`);
@@ -135,7 +137,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     await open_vim_page("ve_types");
     await add_fields('<textarea id="ta"></textarea><input id="em" type="email"><input id="nu" type="number">');
     await focus_on("ta");
-    await wait_label("ve_types", "INSERT");
+    await wait_fresh("ve_types");
     await alt_n();
     await wait_label("ve_types", "VIM [N]");
     await press_keys("i");
@@ -169,7 +171,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     await wait_label("ve_tab", "VIM [N]");
     await press_keys("-k", "Tab");
     await poll_until("the focus to move", async () => (await focused_id()) !== "field");
-    await wait_label("ve_tab", "INSERT");
+    await wait_fresh("ve_tab");
     expect((await focused_id()) === "other", `focus on "${await focused_id()}"`);
   });
 
@@ -241,7 +243,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     // Firefox takes the focus from a disabled box, so the focus path ends the mode.
     await wait_label("ve_disable", "NORMAL");
     await in_active_tab(`document.getElementById("field").disabled = false; document.getElementById("field").focus(); 0`);
-    await wait_label("ve_disable", "INSERT");
+    await wait_fresh("ve_disable");
     await press_keys("q");
     await poll_until("the typed text", async () => (await value_of("field")) === "q");
   });
@@ -252,7 +254,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     await wait_label("ve_retype", "VIM [N]");
     await in_active_tab(`document.getElementById("field").type = "email"; 0`);
     await press_keys("q");
-    await wait_label("ve_retype", "INSERT");
+    await wait_fresh("ve_retype");
     await poll_until("the typed text", async () => (await value_of("field")) === "q");
   });
 
@@ -260,7 +262,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     await open_vim_page("ve_toast");
     await add_fields('<input id="em" type="email">');
     await focus_on("em");
-    await wait_label("ve_toast", "INSERT");
+    await wait_fresh("ve_toast");
     const mark = events.length;
     await alt_n();
     await wait_event(mark, (event) => event.type === "toast" && event.page_id === "ve_toast", "the toast of the refused Alt+N");
@@ -305,7 +307,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     await alt_n();
     await wait_label("ve_move", "VIM [N]");
     await focus_on("second");
-    await wait_label("ve_move", "INSERT");
+    await wait_fresh("ve_move");
     const mark = events.length;
     await press_keys("q");
     await page_sees(mark, "ve_move", "q");
@@ -329,7 +331,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     await in_active_tab(`document.getElementById("same").remove(); 0`);
     await wait_label("ve_frame", "NORMAL");
     await press_keys("i");
-    await wait_label("ve_frame", "INSERT");
+    await wait_fresh("ve_frame");
     await escape();
     await wait_label("ve_frame", "NORMAL");
   });
@@ -357,7 +359,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     await wait_label("ve_chg_on", "NORMAL");
     // A frame that ignored the update would still be in the session above, so the proof is a plain insert that the new value turns into vim mode.
     await focus_on("field");
-    await wait_label("ve_chg_on", "INSERT");
+    await wait_fresh("ve_chg_on");
     await escape();
     await wait_label("ve_chg_on", "VIM [N]");
     await wait_setting_applied("ve_chg_on", "false");
@@ -375,7 +377,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     await escape();
     await wait_label("ve_chg_off", "NORMAL");
     await focus_on("field");
-    await wait_label("ve_chg_off", "INSERT");
+    await wait_fresh("ve_chg_off");
     const mark = events.length;
     await escape();
     await wait_label("ve_chg_off", "NORMAL");
