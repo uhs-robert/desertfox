@@ -11,8 +11,8 @@ export type ParamType = "int" | "float" | "string" | "bool" | "enum" | "key";
 export const MODES = ["normal", "insert", "ignore", "hint", "cmdline", "caret", "visual", "visual_line", "media", "grab", "item", "item_visual", "tab_visual", "vim", "list", "list_tab", "list_mark", "list_quickmark", "list_session", "list_workspace", "list_bookmark", "list_history", "list_group", "list_window", "sidebar", "popup", "devtools"] as const;
 export type Mode = (typeof MODES)[number];
 
-// The parts of a vim session that no runtime mode names. Inside the session, insert mode reads `vim_insert`, and the two visual kinds. The badge and the browser module's status bar draw them, and the page reports them beside its mode.
-export const VIM_BADGE_MODES = ["vim_insert", "vim_visual", "vim_visual_line"] as const;
+// The parts of a vim session that no runtime mode names. Inside the session, insert mode reads `vim_insert`, then the two visual kinds and Replace mode. The badge and the browser module's status bar draw them, and the page reports them beside its mode.
+export const VIM_BADGE_MODES = ["vim_insert", "vim_visual", "vim_visual_line", "vim_replace"] as const;
 export type VimBadgeMode = (typeof VIM_BADGE_MODES)[number];
 export type BadgeMode = Mode | VimBadgeMode;
 

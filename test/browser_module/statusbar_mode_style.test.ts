@@ -120,3 +120,13 @@ test("the check follows a theme change and the badge style, and a role without i
   fixture.run_frames();
   assert.equal(ink(fixture, "ignore"), undefined, "the badge style needs no fallback");
 });
+
+test("the vim parts draw their labels, and Replace draws VIM [R] in the insert role", () => {
+  for (const [mode, label, role] of [["vim", "VIM [N]", "normal"], ["vim_insert", "VIM [I]", "insert"], ["vim_visual", "VIM [V]", "visual"], ["vim_replace", "VIM [R]", "insert"]] as const) {
+    const fixture = started();
+    fixture.firefox.write_state(state_with(mode));
+    fixture.run_frames();
+    assert.deepEqual(fixture.widgets("left"), [label]);
+    assert.equal(fixture.bar()!.find((node) => node.getAttribute("data-role") !== null)?.getAttribute("data-role"), role);
+  }
+});

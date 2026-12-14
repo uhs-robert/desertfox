@@ -53,8 +53,7 @@ function commands(host: PageHostApi): void {
     is_secret: is_secret_field,
     show_toast: (message) => host.show_toast_(message),
     set_mode: (mode) => host.set_mode_(mode),
-    // The badge has no label for the replace part, so it stays on plain vim mode.
-    set_part: (part) => host.vim_part_(part === "vim_replace" ? undefined : part),
+    set_part: host.vim_part_,
     hold_keys: (until) => host.hold_keys_until_(until.then(() => []), true),
     read_register: read_stored,
     write_registers: write_stored,
