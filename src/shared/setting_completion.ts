@@ -309,6 +309,23 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     ]
   },
   {
+    "name": "timeout",
+    "settable": true,
+    "is_toggle": true,
+    "expectation": "true or false",
+    "values": [
+      "true",
+      "false"
+    ]
+  },
+  {
+    "name": "timeoutlen",
+    "settable": true,
+    "is_toggle": false,
+    "expectation": "a whole number of milliseconds, from 0 to 10000",
+    "values": []
+  },
+  {
     "name": "mode_indicator",
     "settable": true,
     "is_toggle": false,

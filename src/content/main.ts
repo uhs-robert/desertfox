@@ -141,6 +141,7 @@ const key_flow = create_key_flow({
   is_loading_: bundles.is_loading_,
   loading_sink_bundles_: bundles.loading_sink_bundles_,
   sink_of_: bundles.sink_of_,
+  type_text_: (text) => void document.execCommand("insertText", false, text),
 });
 
 bundles.connect({
@@ -386,6 +387,7 @@ function install_matcher(reply: PageKeymap | undefined): void {
   bar_on = keymap?.bar === true;
   which_key_delay_ms = keymap?.which_key_delay_ms;
   key_flow.set_layout_fallback_(keymap?.layout_fallback !== false);
+  key_flow.set_timeoutlen_(keymap?.timeoutlen);
   set_toast_durations(keymap);
   grab_step_px = keymap?.grab_step_px ?? DEFAULT_GRAB_STEP_PX;
   which_key_skip = keymap?.which_key_skip;

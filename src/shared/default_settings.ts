@@ -31,6 +31,8 @@ export const DEFAULT_STRIP_TRACKING: Settings["strip_tracking"] = true;
 export const DEFAULT_MEDIA_QUALITY: Settings["media_quality"] = "auto";
 export const DEFAULT_EDITOR_EXT: Settings["editor_ext"] = "";
 export const DEFAULT_LAYOUT_FALLBACK: Settings["layout_fallback"] = true;
+export const DEFAULT_TIMEOUT: Settings["timeout"] = true;
+export const DEFAULT_TIMEOUTLEN: Settings["timeoutlen"] = 1000;
 export const DEFAULT_MODE_INDICATOR: Settings["mode_indicator"] = "always";
 export const DEFAULT_UI_STYLE: Settings["ui_style"] = "reticle";
 export const DEFAULT_THEME: Settings["theme"] = "oasis_moonlight";
@@ -112,6 +114,8 @@ export const DEFAULT_SETTINGS: Settings = {
   media_quality: DEFAULT_MEDIA_QUALITY,
   editor_ext: DEFAULT_EDITOR_EXT,
   layout_fallback: DEFAULT_LAYOUT_FALLBACK,
+  timeout: DEFAULT_TIMEOUT,
+  timeoutlen: DEFAULT_TIMEOUTLEN,
   mode_indicator: DEFAULT_MODE_INDICATOR,
   ui_style: DEFAULT_UI_STYLE,
   theme: DEFAULT_THEME,
