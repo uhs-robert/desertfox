@@ -311,7 +311,7 @@
   var SNAPSHOT_PART_NAMES = Object.keys(SNAPSHOT_PARTS);
 
   // src/shared/prefix_tree.ts
-  var COMPILED_KEYMAP_VERSION = 19;
+  var COMPILED_KEYMAP_VERSION = 20;
   var ANY_KEY = "";
 
   // src/shared/register_names.ts
