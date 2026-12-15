@@ -314,7 +314,7 @@ bound: 787 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 1
 | `gn` | `quickmark.open --tab` | Open quickmark | yes |
 | `f` | `hint` | Click element |  |
 | `F` | `hint --background` | Click element in background tab |  |
-| `v` | `mode caret` | Start caret mode | yes |
+| `v` | `mode --selection caret` | Start caret mode | yes |
 | `V` | `mode visual` | Start visual mode | yes |
 | `;v` | `hint --caret --prose` | Start caret mode at text |  |
 | `;V` | `hint --visual --prose` | Start visual mode at text |  |
@@ -358,7 +358,7 @@ bound: 787 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 1
 | `n` | `find.next` | Next match | yes |
 | `N` | `find.prev` | Previous match | yes |
 | `g?` | `help` | Help | yes |
-| `gV` | `mode caret` | Set mode | yes |
+| `gV` | `mode --selection caret` | Start caret mode | yes |
 
 Which-key group names:
 

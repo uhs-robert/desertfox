@@ -251,6 +251,15 @@ export async function run_cases({ run_case, expect, open_page, press_keys, poll_
     });
   }
 
+  await run_case("the command :mode caret over a drag still starts caret mode at the release end", async () => {
+    await open_page("caret_bug_find", "line_caret", { new_tab: true });
+    await drag_and_wait("line_caret", 4, 10, "needle");
+    const mark = events.length;
+    await run_line(":mode caret");
+    await wait_for_last_selection("line_caret", mark, (last) => last.text === "e", ':mode caret to put the caret on "e", where the mouse was released');
+    await escape_to_normal("line_caret");
+  });
+
   await run_case("a drag made in caret mode is taken whole by v", async () => {
     const page_id = "drag_in_caret";
     await open_page("caret_bug_find", page_id, { new_tab: true });

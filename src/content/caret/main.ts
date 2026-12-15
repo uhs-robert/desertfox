@@ -28,8 +28,9 @@ import { indexes_in_range, pad_range } from "./visible_range.ts";
 
 declare const browser: MessagingBrowser;
 
+// `desertfox_keep_selection` is set by the `v` and `gV` keys just before they enter caret mode.
 // `desertfox_pick_target` is the element a hint picked. The hints bundle sets it just before it enters the mode.
-type CaretWindow = { desertfox_host: BundleHostApi; desertfox_caret_ready?: true; desertfox_pick_target?: Element };
+type CaretWindow = { desertfox_host: BundleHostApi; desertfox_caret_ready?: true; desertfox_pick_target?: Element; desertfox_keep_selection?: boolean };
 const page = window as unknown as CaretWindow;
 const page_text = create_page_text();
 const mirror = create_selection_mirror();
@@ -149,19 +150,20 @@ function move_to_find(open: Session, find: CharFind, count: number, again: boole
   paint(open);
 }
 
-// Whether a fresh caret start would find a drag of the page and no search match, which the user means to keep.
-function drag_waits_for_visual(): boolean {
-  if (sessions.open_() || page.desertfox_pick_target !== undefined) return false;
+// A drag the user means to keep: the page holds one and no search match stands.
+const drag_stands_without_match = (): boolean => {
   const model = page_text.read(undefined);
-  return find.position(model) === undefined && selections_of(model).some((selection) => page_selection_cursor(model, selection) !== undefined);
-}
+  return find.position(model) === undefined && selections_of(model).some((selection) => page_selection_cursor(model, selection));
+};
 
 const sink_for = (mode: CaretMode) => ({
   // Showing the caret on entry is what makes entering the mode draw it at once.
   enter: () => {
     find_mode.end();
-    // `v` over a drag selects the dragged text, because caret mode would clear it.
-    if (mode === "caret" && drag_waits_for_visual()) {
+    const keep_selection = page.desertfox_keep_selection;
+    page.desertfox_keep_selection = false;
+    // `v` over a drag selects the dragged text, because caret mode would clear it. Other ways into caret mode start a caret.
+    if (mode === "caret" && keep_selection && drag_stands_without_match()) {
       page.desertfox_host.set_mode_("visual");
       return;
     }

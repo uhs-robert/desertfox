@@ -87,7 +87,7 @@ test("a user binding of mode ignore still enters ignore mode on a dropped defaul
     const node = keys.reduce<TreeNode | undefined>((at, key) => (at && "children" in at ? at.children[key] : undefined), tree);
     return node && "steps" in node ? node.steps.map((step) => `${step.invocation.id} ${JSON.stringify(step.invocation.args)}`) : undefined;
   };
-  for (const keys of [["<S-Insert>"], ["<AC-Escape>"], [",", "i"]]) assert.deepEqual(leaf_ids(keys), ['mode.set {"mode":"ignore"}'], keys.join(""));
+  for (const keys of [["<S-Insert>"], ["<AC-Escape>"], [",", "i"]]) assert.deepEqual(leaf_ids(keys), ['mode.set {"mode":"ignore","keep":""}'], keys.join(""));
   const unbound = compile_config({ config: { ...empty_config(), keymap: { normal: Object.fromEntries(user_keys.map((key) => [key, null])) } as KeymapConfig }, default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: { search_engines: ["site"], containers: [] } });
   assert.deepEqual(unbound.warnings, []);
 });
@@ -133,7 +133,7 @@ test("visual item mode takes the other item keys, each after a step back to item
   assert.equal(compiled.modes.item_visual?.children["f"], undefined, "the stored tree holds the own keys only");
   const resolved = resolve_mode_parents(compiled.modes, compiled.mode_parents);
   const visual = resolved.item_visual!;
-  const leave = { invocation: { id: "mode.set", args: { mode: "item" } }, runs_in: "content", count_rule: "ignore", leave: true };
+  const leave = { invocation: { id: "mode.set", args: { mode: "item", keep: "" } }, runs_in: "content", count_rule: "ignore", leave: true };
   const leaf_at = (keys: string[]) => keys.reduce<TreeNode | undefined>((node, key) => (node?.kind === "branch" ? node.children[key] : undefined), visual) as TreeLeaf;
   const item_leaf = (keys: string[]) => keys.reduce<TreeNode | undefined>((node, key) => (node?.kind === "branch" ? node.children[key] : undefined), resolved.item) as TreeLeaf;
   for (const keys of [["f"], ["<Tab>"], ["J"], [":"], ["g", "t"], [";", "y", "l"], ["I"]]) {
@@ -146,7 +146,7 @@ test("visual item mode takes the other item keys, each after a step back to item
   assert.deepEqual(leaf_at(["I"]).steps.map((step) => step.invocation.id), ["mode.set", "hint.run", "page.item"]);
   // The own keys win, also inside a group both modes share.
   assert.equal(leaf_at(["g", "g"]).steps[0]!.invocation.args?.["extend"], true);
-  assert.deepEqual(leaf_at(["V"]).steps.map((step) => step.invocation), [{ id: "mode.set", args: { mode: "item" } }]);
+  assert.deepEqual(leaf_at(["V"]).steps.map((step) => step.invocation), [{ id: "mode.set", args: { mode: "item", keep: "" } }]);
   assert.equal(leaf_at(["V"]).steps[0]!.leave, undefined, "V is an own key, not a taken one");
   assert.ok(leaf_at([";", "B", "l"]), "the modifier variants of the hint group come too");
   for (const keys of [["z", "a"], ["z", "o"]]) {
@@ -181,9 +181,9 @@ test("the keys of the new modes compile and resolve to their commands", () => {
     for (const token of tokens) node = node?.children?.[token] as typeof node;
     return node?.steps?.map((step) => `${step.invocation.id} ${JSON.stringify(step.invocation.args ?? {})}`).join(",");
   };
-  assert.equal(leaf_id("normal", "g", "V"), 'mode.set {"mode":"caret"}');
-  assert.equal(leaf_id("normal", "v"), 'mode.set {"mode":"caret"}');
-  assert.equal(leaf_id("normal", "V"), 'mode.set {"mode":"visual"}');
+  assert.equal(leaf_id("normal", "g", "V"), 'mode.set {"mode":"caret","keep":"selection"}');
+  assert.equal(leaf_id("normal", "v"), 'mode.set {"mode":"caret","keep":"selection"}');
+  assert.equal(leaf_id("normal", "V"), 'mode.set {"mode":"visual","keep":""}');
   assert.equal(leaf_id("normal", ";", "v"), 'hint.run {"action":"caret","filter":"prose","text":"","frames":"same_origin","rapid":false,"register":""}');
   assert.equal(leaf_id("normal", ";", "b"), 'hint.run {"filter":"buttons","action":"here","text":"","frames":"same_origin","rapid":false,"register":""}');
   assert.equal(leaf_id("normal", ";", "V"), 'hint.run {"action":"visual","filter":"prose","text":"","frames":"same_origin","rapid":false,"register":""}');
@@ -199,11 +199,11 @@ test("the keys of the new modes compile and resolve to their commands", () => {
   assert.equal(leaf_id("normal", "[", "'"), 'mark.step {"direction":"prev","steps":1}');
   assert.equal(leaf_id("normal", ";", ";"), 'cmdline.open {"text":"hint "}');
   assert.equal(leaf_id("normal", ";", "u"), 'cmdline.open {"text":"hint --custom "}');
-  assert.equal(leaf_id("caret", "v"), 'mode.set {"mode":"visual"}');
-  assert.equal(leaf_id("caret", "V"), 'mode.set {"mode":"visual_line"}');
-  assert.equal(leaf_id("visual", "V"), 'mode.set {"mode":"visual_line"}');
-  assert.equal(leaf_id("visual_line", "v"), 'mode.set {"mode":"visual"}');
-  assert.equal(leaf_id("visual_line", "V"), 'mode.set {"mode":"caret"}');
+  assert.equal(leaf_id("caret", "v"), 'mode.set {"mode":"visual","keep":""}');
+  assert.equal(leaf_id("caret", "V"), 'mode.set {"mode":"visual_line","keep":""}');
+  assert.equal(leaf_id("visual", "V"), 'mode.set {"mode":"visual_line","keep":""}');
+  assert.equal(leaf_id("visual_line", "v"), 'mode.set {"mode":"visual","keep":""}');
+  assert.equal(leaf_id("visual_line", "V"), 'mode.set {"mode":"caret","keep":""}');
   assert.equal(leaf_id("visual_line", "y"), 'visual.act {"action":"yank","register":"","prompt":""}');
   assert.equal(leaf_id("visual_line", "o"), 'visual.act {"action":"swap","register":"","prompt":""}');
   assert.equal(leaf_id("visual_line", "/"), leaf_id("visual", "/"));

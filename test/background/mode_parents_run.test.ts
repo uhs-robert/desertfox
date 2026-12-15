@@ -30,14 +30,14 @@ test("a taken background key goes to the router whole, and the router runs the l
   const order: string[] = [];
   const { deps } = make_fake(
     {
-      "mode.set": { label: "Set mode", intent: "x", params: [{ name: "mode", type: "enum", values: ["item", "item_visual"] }], runs_in: "content" },
+      "mode.set": { label: "Set mode", intent: "x", params: [{ name: "mode", type: "enum", values: ["item", "item_visual"] }, { name: "keep", type: "enum", values: ["selection"], optional: true }], runs_in: "content" },
       "tab.next": { label: "Next tab", intent: "x", runs_in: "background", count: "repeat", run: () => void order.push("tab.next") },
     },
     { send_to_tab: async (tab_id, message, frame_id) => void order.push(`${tab_id}/${frame_id} ${JSON.stringify(message)}`) },
   );
   const response = await create_router(deps).run({ invocations: request.invocations, mode: request.mode, sender_tab_id: 1, frame_id: 4 });
   assert.deepEqual(response, { ok: true });
-  assert.deepEqual(order, [`1/4 ${JSON.stringify({ type: "run_in_content", invocations: [{ id: "mode.set", args: { mode: "item" } }] })}`, "tab.next", "tab.next"]);
+  assert.deepEqual(order, [`1/4 ${JSON.stringify({ type: "run_in_content", invocations: [{ id: "mode.set", args: { mode: "item", keep: "" } }] })}`, "tab.next", "tab.next"]);
 });
 
 test("a taken content key runs in the page, the leave step first", async () => {

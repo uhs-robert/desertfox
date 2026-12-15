@@ -1018,3 +1018,13 @@ test("a selection the mouse makes inside visual mode replaces the visual range",
   assert.equal(s.box.selectionStart, 6);
   assert.equal(s.box.selectionEnd, 12);
 });
+
+test("a mouse press that leaves the drawn visual range alone adopts nothing, so line visual keeps its columns", async () => {
+  const s = setup("hello world\nagain here", 3);
+  await s.session.run(["V"], undefined, undefined);
+  const [start, end] = [s.box.selectionStart, s.box.selectionEnd];
+  s.session.mouse_up();
+  await s.session.run(["j"], undefined, undefined);
+  assert.equal(s.box.selectionStart, start);
+  assert.ok((s.box.selectionEnd ?? 0) > (end ?? 0));
+});

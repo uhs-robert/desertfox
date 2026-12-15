@@ -322,7 +322,7 @@ test("the default keymap reads as the wording draft says", () => {
     ["normal", ["p", "w"], "Open clipboard in new window"],
     ["normal", ["p", "r"], "Print"],
     ["normal", ["p", "s"], "Save as PDF"],
-    ["normal", ["g", "V"], "Set mode to caret"],
+    ["normal", ["g", "V"], "Start caret mode"],
     ["normal", ["v"], "Start caret mode"],
     ["normal", ["V"], "Start visual mode"],
     ["normal", [";", "v"], "Start caret mode at text"],

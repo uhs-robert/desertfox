@@ -15,6 +15,7 @@ define("mode.set", {
       values: SETTABLE_MODES,
       value_labels: Object.fromEntries(SETTABLE_MODES.map((mode) => [mode, `to ${mode_in_words(mode)}`])),
     },
+    { name: "keep", type: "enum", values: ["selection"], optional: true, description: { selection: "Over a page selection, start visual mode on it." } },
   ],
   bridge: true,
   runs_in: "content",

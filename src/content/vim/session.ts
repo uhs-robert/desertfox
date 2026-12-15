@@ -52,6 +52,8 @@ export function create_session(deps: SessionDeps) {
   let typed: Typed | undefined;
   // The mouse just made a selection in the box. Only such a selection starts visual mode: a page undo, a refused edit, a focus by Tab or a page's `select()` leave one too, and none of those is the user's choice.
   let mouse_selected = false;
+  // The range the session last drew in a visual mode, so a mouse press that leaves it alone is no new selection.
+  let drawn: { start: number; end: number } | undefined;
   // Counts every start and exit, so an answer from the store that comes late finds the session it was asked for gone.
   let epoch = 0;
   // The undo steps of each recent group of edits, newest last. Each edit of the engine is one step, and a Replace run of many edits is one group, so `u` walks the whole run. The redo side holds the groups that `u` took off.
@@ -168,6 +170,11 @@ export function create_session(deps: SessionDeps) {
     run_open = !!in_run;
   }
 
+  function draw_visual(target: TextBox): void {
+    drawn = visual_span(target.value, state.mode as "visual" | "visual_line", ends, selection_through_break(state, ends));
+    target.setSelectionRange(drawn.start, drawn.end, ends.caret < ends.anchor ? "backward" : "forward");
+  }
+
   function apply(target: Element & TextBox, result: VimResult, caret_before: number, replay: boolean, before_key: VimState): Outcome {
     if (result.status !== "") return DONE;
     if (result.edit) {
@@ -186,8 +193,7 @@ export function create_session(deps: SessionDeps) {
       // A single-line box drops the line breaks of an edit, so the caret the engine computed moves left by the breaks before it.
       const caret = result.edit && target.localName === "input" ? result.caret - (result.edit.insert.slice(0, Math.max(0, result.caret - result.edit.start)).match(/[\r\n]/g)?.length ?? 0) : result.caret;
       if (state.mode === "visual" || state.mode === "visual_line") {
-        const span = visual_span(target.value, state.mode, ends, selection_through_break(state, ends));
-        target.setSelectionRange(span.start, span.end, ends.caret < ends.anchor ? "backward" : "forward");
+        draw_visual(target);
       } else if (result.edit || result.caret !== caret_before || target.selectionEnd !== target.selectionStart) place_caret(target, caret, result.insert || state.mode === "replace" ? "insert" : "normal");
     } catch {
       // The page changed the type of the box to one with no caret API.
@@ -210,7 +216,7 @@ export function create_session(deps: SessionDeps) {
     if (!target) return NO_BOX;
     // A selection made with the mouse is a visual selection, as in Vim, and it replaces the range of a visual mode already on.
     const from_normal = state.mode === "normal";
-    const mouse_took = mouse_selected && (from_normal || state.mode === "visual" || state.mode === "visual_line") && target.selectionEnd !== target.selectionStart;
+    const mouse_took = mouse_selected && (from_normal || state.mode.startsWith("visual")) && target.selectionEnd !== target.selectionStart;
     if (mouse_took) {
       const [first, last] = [target.selectionStart!, target.selectionEnd! - 1];
       ends = target.selectionDirection === "backward" ? { anchor: last, caret: first } : { anchor: first, caret: last };
@@ -219,8 +225,7 @@ export function create_session(deps: SessionDeps) {
     mouse_selected = false;
     // Vim's `v` would end the visual mode the mouse just started. The key that asks for visual mode keeps the selection instead.
     if (mouse_took && from_normal && token === "v") {
-      const span = visual_span(target.value, "visual", ends, selection_through_break(state, ends));
-      target.setSelectionRange(span.start, span.end, ends.caret < ends.anchor ? "backward" : "forward");
+      draw_visual(target);
       return DONE;
     }
     const view = { ...read_box(target, deps.is_secret(target)), ...(state.mode === "normal" || state.mode === "replace" ? {} : ends) };
@@ -290,7 +295,7 @@ export function create_session(deps: SessionDeps) {
     // A mouse button went up. A selection in the box is the user's, and the next key reads it as visual.
     mouse_up: (): void => {
       const target = deps.as_box(deps.focused());
-      mouse_selected = !!target && target.selectionEnd !== target.selectionStart;
+      mouse_selected = !!target && target.selectionEnd !== target.selectionStart && !(state.mode.startsWith("visual") && target.selectionStart === drawn?.start && target.selectionEnd === drawn.end);
     },
     // One command of the keymap: a register, a count and the keys of the command, in the order the engine reads them.
     // A put, or any command with a named register, reads the store first and so answers a promise. The keys after it wait.
