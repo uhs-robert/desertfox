@@ -258,7 +258,7 @@ export function create_key_flow(deps: KeyFlowDeps) {
     }
     if (result.kind_ === "no_match" && result.ended_) return "cancel";
     if (result.kind_ === "pending") {
-      // Only insert sequences time out. The normal keymap stands in for vim's own commands, which wait, and a which-key group stays open there. A hold stays open in insert mode too.
+      // Only insert sequences time out. The normal keymap stands in for vim's own commands, which wait, and a which-key group stays open there.
       if (mode === "insert" && timeoutlen !== undefined && !holding)
         timer = setTimeout(() => {
           type_held();

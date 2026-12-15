@@ -159,7 +159,7 @@ test("in normal mode a key a group does not bind still runs as a first key", () 
 
 const INSERT_KEYMAP: KeymapConfig = {
   normal: { zi: { id: "zoom.in" } },
-  insert: { zq: { id: "insert.zq" }, abc: { id: "insert.abc" }, "y<Space>q": { id: "insert.space" }, "<C-x>s": { id: "insert.chord" }, "jg": { id: "insert.group_j" }, "jh": { id: "insert.group_h" }, jab: { id: "insert.jab" }, jcd: { id: "insert.jcd" } },
+  insert: { zq: { id: "insert.zq" }, abc: { id: "insert.abc" }, "y<Space>q": { id: "insert.space" }, "<C-x>s": { id: "insert.chord" }, "jg": { id: "insert.group_j" } },
   browser: { "<A-j>": { id: "tab.next" } },
 };
 
@@ -468,4 +468,3 @@ test("a page that moves the focus while the held key types restarts the breaking
   assert.deepEqual(typed_text, ["z"]);
   assert.deepEqual(ran, ["insert.abc"]);
 });
-
