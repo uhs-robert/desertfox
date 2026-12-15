@@ -83,6 +83,8 @@ type BundleCalls = {
   "vim.start": { bundle: "vim"; args: { back?: 1 | undefined } };
   // Loads `vim_virtual` for a field with no caret API, before the session starts there.
   "vim_virtual.ready": { bundle: "vim_virtual"; args: Record<string, never> };
+  // Loads `vim_rich` for a contenteditable box, before the session starts there.
+  "vim_rich.ready": { bundle: "vim_rich"; args: Record<string, never> };
 
   "page.send_key": { bundle: "site_actions"; args: SendKeyArgs };
   "page.clipboard": { bundle: "site_actions"; args: ClipboardArgs };

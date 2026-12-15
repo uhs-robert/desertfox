@@ -51,15 +51,17 @@ export const vim_on_escape = (): boolean => !!rules.vim_on_escape;
 // Whether Escape in a fresh field goes on to vim mode: `escape_to_page` hands the key to the page first.
 export const escape_enters_vim = (): boolean => vim_on_escape() && !rules.escape_to_page;
 
-// The roots of editors that keep their own text model and type through a hidden textarea. An edit made there would reach the editor as typing, so vim mode stays out of them.
-const EDITOR_ROOTS = ".CodeMirror,.ace_editor,.monaco-editor";
+// The roots of editors that keep their own text model and type through a hidden textarea, and CodeMirror 6, whose contenteditable edits through the editor's own model. An edit made there would reach the editor as typing, so vim mode stays out of them.
+const EDITOR_ROOTS = ".CodeMirror,.cm-editor,.ace_editor,.monaco-editor";
 
-// Which focused elements vim mode can take: the ones with a caret API, and email and number, where the `vim_virtual` bundle keeps the caret. Dates and contenteditable stay insert only. A disabled box takes no keys.
+// The element that takes the focus and the typing of a contenteditable box, not a child inside it.
+const is_rich_host = (element: Element | null): boolean => (element as HTMLElement | null)?.isContentEditable === true && !element!.parentElement?.isContentEditable;
+
+// Which focused elements vim mode can take: the ones with a caret API, email and number, where the `vim_virtual` bundle keeps the caret, and the host of a contenteditable box, which the `vim_rich` bundle reads. Dates stay insert only. A disabled box takes no keys.
 // A number field that shows text which is no number (`1e`, `-`) reads an empty value, so the mode does not start there. A session keeps it (`in_session`), because typing a number in its insert passes through such text (`-3.5` through `-`).
 // An email or number field (no caret API) in a closed shadow root or with right-to-left text stays insert only: the bundle hears none of the closed root's events, and its drawing measures left to right.
 export const takes_vim_mode = (element: Element | null, in_session?: boolean): boolean =>
-  (element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && /^(?:text|search|url|tel|password|email|number)$/.test(element.type))) &&
-  !element.disabled &&
-  (in_session || !element.validity.badInput) &&
-  !element.closest(EDITOR_ROOTS) &&
-  !(element.selectionStart === null && ((element.getRootNode() as ShadowRoot).mode === "closed" || getComputedStyle(element).direction === "rtl"));
+  (is_rich_host(element) ||
+    ((element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && /^(?:text|search|url|tel|password|email|number)$/.test(element.type))) && !element.disabled && (in_session || !element.validity.badInput))) &&
+  !element!.closest(EDITOR_ROOTS) &&
+  !((element as HTMLInputElement).selectionStart === null && ((element!.getRootNode() as ShadowRoot).mode === "closed" || getComputedStyle(element!).direction === "rtl"));

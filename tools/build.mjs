@@ -9,7 +9,7 @@ import { CMDLINE_STYLE } from "../src/cmdline/style.ts";
 // Minified size limits. content.js loads on every page, so its limit is the tightest. The rest load on first use. Raise one only as AGENTS.md, "Content script size", says, and name the feature in the commit.
 const MAX_BYTES = {
   // Key listener, prefix tree, modes and scrolling. Runs on every page and frame (admission rule in AGENTS.md, "Content script size").
-  "content.js": 26.5 * 1024,
+  "content.js": 27 * 1024,
   // Link hints, the grab target pass and the box of a screenshot pick. Loads on the first hint command, not on every page.
   "hints.js": 58.5 * 1024,
   // Caret and visual mode, and the page search.
@@ -48,6 +48,8 @@ const MAX_BYTES = {
   "vim.js": 43 * 1024,
   // Vim mode in an email or a number input: the virtual caret, its drawing and the typing of an insert there. Loads on focus of such a field where Escape enters vim mode, else on entry.
   "vim_virtual.js": 8.5 * 1024,
+  // Vim mode in a contenteditable box: the flat text of the host, the selection in flat indexes and the edit commands. Loads on entry to the mode in such a box.
+  "vim_rich.js": 4.25 * 1024,
   // The command line page: the registry validator, the completion sources and the key-capture matcher. Opened by the first `:`. Setting completion, the finder and the list operations are separate chunks.
   "cmdline_page.js": 60.5 * 1024,
   // The which-key panel inside the command line page: the shared panel code, the row builder and a small glue. Loads on the first `?` in list mode.
