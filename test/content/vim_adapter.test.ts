@@ -37,9 +37,10 @@ class FakeBox implements TextBox {
     if (!this.inside_exec) this.outside_writes++;
     this.text = next;
   }
-  setSelectionRange(start: number, end: number): void {
+  setSelectionRange(start: number, end: number, direction?: string): void {
     this.selectionStart = Math.min(start, this.text.length);
     this.selectionEnd = Math.min(end, this.text.length);
+    if (direction) this.selectionDirection = direction;
   }
   snapshot(): Snapshot {
     return { value: this.text, start: this.selectionStart!, end: this.selectionEnd! };
@@ -1039,4 +1040,25 @@ test("a mouse drag over exactly the drawn range the other way round is a new sel
   await s.session.run(["l"], undefined, undefined);
   assert.equal(s.box.selectionStart, start + 1, "the caret is on the start now, so l moves it in");
   assert.equal(s.box.selectionEnd, end);
+});
+
+test("v keeps the direction of a backward one-character mouse selection", async () => {
+  const s = setup("hello world", 0);
+  s.box.setSelectionRange(2, 3);
+  s.box.selectionDirection = "backward";
+  s.session.mouse_up();
+  await s.session.run(["v"], undefined, undefined);
+  assert.equal(s.box.selectionStart, 2);
+  assert.equal(s.box.selectionEnd, 3);
+  assert.equal(s.box.selectionDirection, "backward");
+});
+
+test("a mouse selection drops the motion goal of the key before it, so v does not reach through a line break", async () => {
+  const s = setup("abc\ndef", 0);
+  await s.session.run(["$"], undefined, undefined);
+  s.box.setSelectionRange(0, 3);
+  s.session.mouse_up();
+  await s.session.run(["v"], undefined, undefined);
+  assert.equal(s.box.selectionStart, 0);
+  assert.equal(s.box.selectionEnd, 3);
 });

@@ -53,7 +53,7 @@ export function create_session(deps: SessionDeps) {
   // The mouse just made a selection in the box. Only such a selection starts visual mode: a page undo, a refused edit, a focus by Tab or a page's `select()` leave one too, and none of those is the user's choice.
   let mouse_selected = false;
   // The range the session last drew in a visual mode, so a mouse press that leaves it alone is no new selection.
-  let drawn: { start: number; end: number; backward: boolean } | undefined;
+  let drawn: string | undefined;
   // Counts every start and exit, so an answer from the store that comes late finds the session it was asked for gone.
   let epoch = 0;
   // The undo steps of each recent group of edits, newest last. Each edit of the engine is one step, and a Replace run of many edits is one group, so `u` walks the whole run. The redo side holds the groups that `u` took off.
@@ -170,10 +170,13 @@ export function create_session(deps: SessionDeps) {
     run_open = !!in_run;
   }
 
-  function draw_visual(target: TextBox): void {
+  const range_of = (target: TextBox): string => `${target.selectionStart} ${target.selectionEnd} ${target.selectionDirection}`;
+
+  // A one-character range has equal ends, so the direction of a mouse selection comes in as `backward`.
+  function draw_visual(target: TextBox, backward = ends.caret < ends.anchor): void {
     const span = visual_span(target.value, state.mode as "visual" | "visual_line", ends, selection_through_break(state, ends));
-    drawn = { ...span, backward: ends.caret < ends.anchor };
-    target.setSelectionRange(span.start, span.end, drawn.backward ? "backward" : "forward");
+    target.setSelectionRange(span.start, span.end, backward ? "backward" : "forward");
+    drawn = range_of(target);
   }
 
   function apply(target: Element & TextBox, result: VimResult, caret_before: number, replay: boolean, before_key: VimState): Outcome {
@@ -218,15 +221,17 @@ export function create_session(deps: SessionDeps) {
     // A selection made with the mouse is a visual selection, as in Vim, and it replaces the range of a visual mode already on.
     const from_normal = state.mode === "normal";
     const mouse_took = mouse_selected && (from_normal || state.mode.startsWith("visual")) && target.selectionEnd !== target.selectionStart;
+    const backward = target.selectionDirection === "backward";
     if (mouse_took) {
       const [first, last] = [target.selectionStart!, target.selectionEnd! - 1];
-      ends = target.selectionDirection === "backward" ? { anchor: last, caret: first } : { anchor: first, caret: last };
-      if (from_normal) put({ ...state, mode: "visual" });
+      ends = backward ? { anchor: last, caret: first } : { anchor: first, caret: last };
+      // The motion goal belongs to the text the mouse just left.
+      put({ ...state, mode: from_normal ? "visual" : state.mode, want: undefined });
     }
     mouse_selected = false;
     // Vim's `v` would end the visual mode the mouse just started. The key that asks for visual mode keeps the selection instead.
     if (mouse_took && from_normal && token === "v") {
-      draw_visual(target);
+      draw_visual(target, backward);
       return DONE;
     }
     const view = { ...read_box(target, deps.is_secret(target)), ...(state.mode === "normal" || state.mode === "replace" ? {} : ends) };
@@ -296,7 +301,7 @@ export function create_session(deps: SessionDeps) {
     // A mouse button went up. A selection in the box is the user's, and the next key reads it as visual.
     mouse_up: (): void => {
       const target = deps.as_box(deps.focused());
-      mouse_selected = !!target && target.selectionEnd !== target.selectionStart && !(state.mode.startsWith("visual") && target.selectionStart === drawn?.start && target.selectionEnd === drawn.end && (target.selectionDirection === "backward") === drawn.backward);
+      mouse_selected = !!target && target.selectionEnd !== target.selectionStart && !(state.mode.startsWith("visual") && range_of(target) === drawn);
     },
     // One command of the keymap: a register, a count and the keys of the command, in the order the engine reads them.
     // A put, or any command with a named register, reads the store first and so answers a promise. The keys after it wait.
