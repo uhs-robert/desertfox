@@ -14,6 +14,8 @@ declare const browser: MessagingBrowser;
 // A caret mode answers once caret.js has set it.
 export const mode_set: ContentHandler = {
   run: (args) => {
+    // The caret bundle reads this on entry, which may come after it loads. Every `mode.set` writes it, so a key that never reached the bundle leaves nothing behind.
+    Object.assign(window, { desertfox_keep_selection: args.keep === "selection" });
     const set = bundles.set_mode_(args.mode as Mode);
     // Normal mode set over a focused field never blurs it, so a hidden input frame hands off here. A caret mode that waits on caret.js still reads as normal, and must keep the focus.
     if (args.mode === "normal") hand_focus_to_parent(false);

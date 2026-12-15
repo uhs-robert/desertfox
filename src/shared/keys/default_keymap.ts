@@ -511,7 +511,7 @@ const BASE_SECTIONS: KeymapConfig = {
     gn: { id: "quickmark.open", args: { where: "tab" } },
     f: { id: "hint.run", args: { action: "here" }, label: "Click element" },
     F: { id: "hint.run", args: { action: "background" }, label: "Click element in background tab" },
-    v: { id: "mode.set", args: { mode: "caret" }, label: "Start caret mode" },
+    v: { id: "mode.set", args: { mode: "caret", keep: "selection" }, label: "Start caret mode" },
     V: { id: "mode.set", args: { mode: "visual" }, label: "Start visual mode" },
     ";v": { id: "hint.run", args: { action: "caret", filter: "prose" }, label: "Start caret mode at text" },
     ";V": { id: "hint.run", args: { action: "visual", filter: "prose" }, label: "Start visual mode at text" },
@@ -558,7 +558,7 @@ const BASE_SECTIONS: KeymapConfig = {
     n: { id: "find.next" },
     N: { id: "find.prev" },
     "g?": { id: "help.open" },
-    gV: { id: "mode.set", args: { mode: "caret" } },
+    gV: { id: "mode.set", args: { mode: "caret", keep: "selection" }, label: "Start caret mode" },
   },
   hint: {
     "<A-?>": { id: "help.whichkey", label: "Show the keys" },

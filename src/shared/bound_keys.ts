@@ -77,7 +77,7 @@ export const BINDINGS = {
   find_back: { mode: "normal", id: "find.open", args: { direction: "backward" } },
   next: { mode: "normal", id: "find.next", args: {}, test: () => true },
   previous: { mode: "normal", id: "find.prev", args: {}, test: () => true },
-  caret: { mode: "normal", id: "mode.set", args: { mode: "caret" } },
+  caret: { mode: "normal", id: "mode.set", args: { mode: "caret" }, test: (args) => args.mode === "caret" },
   caret_at_text: { mode: "normal", id: "hint.run", args: { action: "caret", filter: "prose" } },
   visual_at_text: { mode: "normal", id: "hint.run", args: { action: "visual", filter: "prose" } },
   // Looked up in caret mode, because the sentence follows entering caret mode and `v` there starts visual mode.

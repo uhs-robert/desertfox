@@ -75,7 +75,7 @@ test("the leave step and the filter come from the compile", () => {
   const { compiled } = compile();
   const link = compiled.mode_parents?.item_visual;
   assert.equal(link?.parent, "item");
-  assert.deepEqual(link?.leave, { invocation: { id: "mode.set", args: { mode: "item" } }, runs_in: "content", count_rule: "ignore", leave: true });
+  assert.deepEqual(link?.leave, { invocation: { id: "mode.set", args: { mode: "item", keep: "" } }, runs_in: "content", count_rule: "ignore", leave: true });
   // The keys run in item mode after the leave step, so the filter reads item.
   assert.ok(link?.runs.includes("tab.next"));
   assert.ok(!link?.runs.includes("tab.close"), "tab.close lists no item mode");
