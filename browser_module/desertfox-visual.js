@@ -1179,7 +1179,6 @@
       }
       function enter(context, mode) {
         const { window: win, browser, tab, target } = context;
-        const keep_selection = mode === "caret" && context.args?.keep === 1;
         if (!win || !browser || !tab || !core2.may_act(win) || win.gBrowser?.selectedTab !== tab) return;
         const top_doc = page_document(browser);
         if (!top_doc) return;
@@ -1190,7 +1189,8 @@
         const { doc, element } = given ? { doc: given.ownerDocument, element: void 0 } : focus_of(top_doc);
         if (!given && core2.is_field(element)) return;
         leave(win, { quiet: true });
-        if (keep_selection && !given) {
+        const asked_to_keep_selection = mode === "caret" && context.args?.keep === 1;
+        if (asked_to_keep_selection && !given) {
           const selection = doc.defaultView.getSelection();
           if (selection.rangeCount > 0 && !selection.isCollapsed) mode = "visual";
         }

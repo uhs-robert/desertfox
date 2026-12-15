@@ -958,7 +958,6 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
 
     function enter(context, mode) {
       const { window: win, browser, tab, target } = context;
-      const keep_selection = mode === "caret" && context.args?.keep === 1;
       if (!win || !browser || !tab || !core.may_act(win) || win.gBrowser?.selectedTab !== tab) return;
       const top_doc = page_document(browser);
       if (!top_doc) return;
@@ -971,7 +970,8 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       if (!given && core.is_field(element)) return;
       leave(win, { quiet: true });
       // v and gV over a drag: start visual mode on it, as a web page does. A collapsed selection (a click) stays caret.
-      if (keep_selection && !given) {
+      const asked_to_keep_selection = mode === "caret" && context.args?.keep === 1;
+      if (asked_to_keep_selection && !given) {
         const selection = doc.defaultView.getSelection();
         if (selection.rangeCount > 0 && !selection.isCollapsed) mode = "visual";
       }
