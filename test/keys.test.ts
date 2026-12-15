@@ -125,6 +125,12 @@ test("the compiler carries a set grab_step_px into the keymap", () => {
   assert.equal(compile({ normal: {} }, { grab_step_px: 12 }).compiled.grab_step_px, 12);
 });
 
+test("the compiler turns on a 1000 ms insert timeout by default, as vim does, and leaves it out with timeout off", () => {
+  assert.equal(compile({ normal: {} }).compiled.timeoutlen, 1000);
+  assert.equal(compile({ normal: {} }, { timeoutlen: 250 }).compiled.timeoutlen, 250);
+  assert.equal("timeoutlen" in compile({ normal: {} }, { timeout: false, timeoutlen: 250 }).compiled, false);
+});
+
 test("compiler builds the tree with steps, runs_in and label", () => {
   const { compiled, warnings } = compile({
     normal: { gg: { id: "scroll.to" }, "gx$": [{ id: "tab.a" }, { id: "scroll.b" }] },

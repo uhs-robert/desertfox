@@ -59,6 +59,8 @@ export type KeyFlowDeps = {
   sink_of_: (mode: Mode) => Sink | undefined;
   // Called with the prefix after each key that leaves a sequence half-typed, and with nothing when the sequence ends or resets. `at_once` skips the pause before the panel.
   on_prefix_: (prefix: PendingPrefix | undefined, at_once?: boolean) => void;
+  // Types text into the focused field as the user's own input. Absent types nothing.
+  type_text_?: (text: string) => void;
 };
 
 // Stands in the held keys for a key the page got while a sequence waited. It ends that sequence on replay, as the key would have. No binding uses it, so reading ahead through it ends the sequence too.
@@ -116,7 +118,21 @@ export function create_key_flow(deps: KeyFlowDeps) {
     deps.on_prefix_(prefix, at_once);
   };
 
+  // Vim's `timeoutlen`: the keys of a half-typed insert sequence type once this many ms pass with no next key. Absent means they wait (vim's `notimeout`).
+  let timeoutlen: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop_timer = () => {
+    clearTimeout(timer);
+    timer = undefined;
+  };
+  // An insert sequence that ends without a match types its keys, as in vim, so `jk` bound in insert still lets `ja` type `ja`. A named key or a chord has no text to type.
+  // Empty text is skipped, because inserting it deletes a selection.
+  const type_held = () => {
+    const text = keys.map((key) => (key === "<Space>" ? " " : key[0] === "<" && key.length > 1 ? "" : key)).join("");
+    if (text && deps.get_mode_() === "insert" && sequence_in_progress && deps.in_editable_field_()) deps.type_text_?.(text);
+  };
   const reset_sequence_ = () => {
+    stop_timer();
     deps.take_once_();
     matcher?.reset();
     typed = [];
@@ -135,6 +151,7 @@ export function create_key_flow(deps: KeyFlowDeps) {
   const run_browser_chord = (token: string): boolean => {
     const node = browser_chord_in(deps.get_mode_(), token);
     if (node?.kind !== "leaf") return false;
+    type_held();
     if (deps.take_once_() && node.any_mode) reset_sequence_();
     else {
       reset_sequence_();
@@ -192,6 +209,7 @@ export function create_key_flow(deps: KeyFlowDeps) {
     if (mode === "insert" && token !== "<Escape>" && !deps.in_editable_field_()) return "pass";
     // The page ends its own edit on this Escape. The mode follows the field when the page drops it.
     if (mode === "insert" && token === "<Escape>" && deps.escape_to_page_() && deps.in_editable_field_()) {
+      type_held();
       reset_sequence_();
       return "pass";
     }
@@ -206,7 +224,12 @@ export function create_key_flow(deps: KeyFlowDeps) {
     }
     // The auto-repeat of the Space that opened the hold must not end it: only a distinct press does.
     if (repeat && holding && token === "<Space>") return "cancel";
+    stop_timer();
     let result = active.feed(mode, token);
+    // A key that breaks the sequence makes the matcher start over, so its result holds that key alone, or nothing. A Space that opens a hold keeps the keys before it, and one that ends a hold is spent.
+    const broke = was_in_progress && (result.kind_ === "no_match" ? !result.ended_ : result.keys?.length === 1 && !result.held_);
+    // Before the breaking key reaches the field, so the text keeps the typed order.
+    if (broke) type_held();
     // A find key waits for its target, unless a find is live: then the same press repeats it.
     if (result.kind_ === "pending" && result.node.children[LIVE_KEY] && deps.sink_of_(mode)?.live_?.()) result = active.feed(mode, LIVE_KEY);
     holding = result.kind_ !== "no_match" && !!result.held_;
@@ -226,7 +249,15 @@ export function create_key_flow(deps: KeyFlowDeps) {
       return passed ? "pass" : "cancel";
     }
     if (result.kind_ === "no_match" && result.ended_) return "cancel";
-    if (result.kind_ === "pending") return "cancel";
+    if (result.kind_ === "pending") {
+      // Only insert sequences time out. The normal keymap stands in for vim's own commands, which wait, and a which-key group stays open there. A hold stays open in insert mode too.
+      if (mode === "insert" && timeoutlen !== undefined && !holding)
+        timer = setTimeout(() => {
+          type_held();
+          reset_sequence_();
+        }, timeoutlen);
+      return "cancel";
+    }
     // The page sees this Escape too, so it can close its own dialog.
     if ((mode === "insert" || mode === "vim") && token === "<Escape>") deps.leave_insert_();
     return !active.passes_(mode, token) && cancels_unbound_key(mode, token, deps.in_editable_field_()) ? "cancel" : "pass";
@@ -272,10 +303,11 @@ export function create_key_flow(deps: KeyFlowDeps) {
     reset_sequence_,
     // The caller leaves the press record of a dropped repeat alone: the queued press of the same key still owns it.
     drops_repeat_: drops_repeat,
-    // The window lost the focus to another frame or the browser. A hold and the one-shot normal prefix end there.
-    end_hold_: () => (holding || deps.take_once_()) && reset_sequence_(),
+    // The window lost the focus to another frame or the browser. A hold, a timed insert sequence and the one-shot normal prefix end there.
+    end_hold_: () => (holding || timer || deps.take_once_()) && reset_sequence_(),
     layout_token_: layout_token,
     set_layout_fallback_: (on: boolean) => void (layout_fallback = on),
+    set_timeoutlen_: (ms?: number) => void (timeoutlen = ms),
     // The first call also replays the held keys. Later calls swap the keymap.
     set_matcher_: (next: Matcher, next_browser_chords?: TreeBranch) => {
       matcher = next;

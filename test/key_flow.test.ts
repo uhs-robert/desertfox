@@ -1,4 +1,5 @@
 // The hold in the key flow: Space in a group keeps it open. These cases drive its lifecycle: leaving by Escape, a key outside, a second Space, Backspace, a mode change and a lost focus.
+// Then a half-typed insert sequence: the keys a break or the timeout ends type as text, as in vim, and every way out that leaves the field drops them.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { create_key_flow } from "../src/content/key_flow.ts";
@@ -154,4 +155,245 @@ test("in normal mode a key a group does not bind still runs as a first key", () 
   const { ran, type } = make_hold_flow();
   type("z", "J");
   assert.deepEqual(ran, ["tab.next"]);
+});
+
+const INSERT_KEYMAP: KeymapConfig = {
+  normal: { zi: { id: "zoom.in" } },
+  insert: { zq: { id: "insert.zq" }, abc: { id: "insert.abc" }, "y<Space>q": { id: "insert.space" }, "<C-x>s": { id: "insert.chord" }, "jg": { id: "insert.group_j" }, "jh": { id: "insert.group_h" } },
+  browser: { "<A-j>": { id: "tab.next" } },
+};
+
+function make_insert_flow(settings: { timeout?: boolean; timeoutlen?: number } = {}, escape_to_page = false) {
+  const state = create_mode_state();
+  const ran: string[] = [];
+  const typed_text: string[] = [];
+  const panels: (PendingPrefix | undefined)[] = [];
+  // Each entry is a typed text or the decision of a key, in the order they reach the field.
+  const order: string[] = [];
+  const flags = { in_field: true };
+  const flow = create_key_flow({
+    in_editable_field_: () => flags.in_field,
+    user_input_seen_: () => true,
+    blur_window_open_: () => false,
+    escape_to_page_: () => escape_to_page,
+    get_mode_: state.key_mode_,
+    take_pass_next_: state.take_pass_next_,
+    take_once_: state.take_once_,
+    run_leaf_: (leaf) => void ran.push(String(leaf.steps[0]?.invocation.id)),
+    leave_insert_: () => state.escape(),
+    is_loading_: () => false,
+    loading_sink_bundles_: () => [],
+    sink_of_: () => undefined,
+    on_prefix_: (prefix) => void panels.push(prefix),
+    type_text_: (text) => void (typed_text.push(text), order.push(`text ${text}`)),
+  });
+  state.listen(() => flow.reset_sequence_());
+  const { compiled } = compile_keymap(merge_keymaps(INSERT_KEYMAP, {}), settings, () => ({ ok: true }) as never, undefined, default_layer_of(INSERT_KEYMAP, {}));
+  flow.set_matcher_(create_matcher(compiled), compiled.modes.browser);
+  flow.set_timeoutlen_(compiled.timeoutlen);
+  state.set_mode_("insert");
+  const type = (...tokens: string[]) =>
+    tokens.map((token) => {
+      const decision = flow.handle_token_(token);
+      order.push(`${token} ${decision}`);
+      return decision;
+    });
+  return { state, ran, typed_text, panels, order, flags, flow, type };
+}
+
+test("a key that breaks an insert sequence types the held key first, then reaches the field", () => {
+  const { typed_text, order, ran, panels, type } = make_insert_flow();
+  assert.deepEqual(type("x", "z", "w"), ["pass", "cancel", "pass"]);
+  assert.deepEqual(typed_text, ["z"]);
+  assert.deepEqual(order, ["x pass", "z cancel", "text z", "w pass"]);
+  assert.deepEqual(ran, []);
+  assert.equal(panels.at(-1), undefined);
+});
+
+test("zzq types one z and then matches, as vim's jjk does", () => {
+  const { typed_text, ran, type } = make_insert_flow();
+  assert.deepEqual(type("z", "z", "q"), ["cancel", "cancel", "cancel"]);
+  assert.deepEqual(typed_text, ["z"]);
+  assert.deepEqual(ran, ["insert.zq"]);
+});
+
+test("a completed insert sequence types nothing, also after the timeout", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { typed_text, ran, type } = make_insert_flow();
+  type("z");
+  context.mock.timers.tick(999);
+  type("q");
+  context.mock.timers.tick(5000);
+  assert.deepEqual(typed_text, []);
+  assert.deepEqual(ran, ["insert.zq"]);
+});
+
+test("a break deep in a sequence types every held key, and a break that leaves a new prefix restarts the wait", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { typed_text, type, panels } = make_insert_flow();
+  type("a", "b", "z");
+  assert.deepEqual(typed_text, ["ab"]);
+  assert.deepEqual(panels.at(-1), { mode: "insert", typed_: ["z"] });
+  context.mock.timers.tick(1000);
+  assert.deepEqual(typed_text, ["ab", "z"], "the second prefix types once, after its own wait");
+  context.mock.timers.tick(5000);
+  assert.deepEqual(typed_text, ["ab", "z"]);
+});
+
+test("Space types as a space, and a chord in the held keys types nothing", () => {
+  const { typed_text, type } = make_insert_flow();
+  type("y", "<Space>", "w");
+  assert.deepEqual(typed_text, ["y "]);
+  type("<C-x>", "w");
+  assert.deepEqual(typed_text, ["y "], "no empty insert, which would delete a selection");
+});
+
+test("Escape after a held key types it and then leaves insert mode, as vim's j<Esc> does", () => {
+  const { typed_text, order, state, type } = make_insert_flow();
+  type("z", "<Escape>");
+  assert.deepEqual(typed_text, ["z"]);
+  assert.deepEqual(order, ["z cancel", "text z", "<Escape> pass"]);
+  assert.equal(state.get_mode_(), "normal");
+});
+
+test("an Escape the site gives the page types the held key first", () => {
+  const { typed_text, order, type } = make_insert_flow({}, true);
+  type("z", "<Escape>");
+  assert.deepEqual(typed_text, ["z"]);
+  assert.deepEqual(order, ["z cancel", "text z", "<Escape> pass"]);
+});
+
+test("a browser chord after a held key types the key and runs the chord", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { typed_text, order, ran, type } = make_insert_flow();
+  type("z", "<A-j>");
+  assert.deepEqual(ran, ["tab.next"]);
+  assert.deepEqual(order, ["z cancel", "text z", "<A-j> cancel"]);
+  context.mock.timers.tick(5000);
+  assert.deepEqual(typed_text, ["z"]);
+});
+
+test("Backspace on a held key types nothing, as vim's j<BS> does", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { typed_text, panels, type } = make_insert_flow();
+  type("z", "<Backspace>");
+  context.mock.timers.tick(5000);
+  assert.deepEqual(typed_text, []);
+  assert.equal(panels.at(-1), undefined);
+});
+
+test("Backspace in a longer sequence keeps the shorter prefix and its own wait", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { typed_text, type } = make_insert_flow();
+  type("a", "b");
+  context.mock.timers.tick(900);
+  type("<Backspace>");
+  context.mock.timers.tick(999);
+  assert.deepEqual(typed_text, []);
+  context.mock.timers.tick(1);
+  assert.deepEqual(typed_text, ["a"]);
+});
+
+test("a lone held key types once the timeout passes, and the next key starts fresh", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { typed_text, panels, ran, type } = make_insert_flow();
+  type("z");
+  context.mock.timers.tick(999);
+  assert.deepEqual(typed_text, []);
+  context.mock.timers.tick(1);
+  assert.deepEqual(typed_text, ["z"]);
+  assert.equal(panels.at(-1), undefined);
+  assert.deepEqual(type("q"), ["pass"]);
+  assert.deepEqual(ran, []);
+});
+
+test("each key of the sequence restarts the timeout, as vim restarts timeoutlen", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { typed_text, ran, type } = make_insert_flow();
+  type("a");
+  context.mock.timers.tick(600);
+  type("b");
+  context.mock.timers.tick(600);
+  assert.deepEqual(typed_text, []);
+  context.mock.timers.tick(400);
+  assert.deepEqual(typed_text, ["ab"]);
+  type("c");
+  assert.deepEqual(ran, [], "c after the timeout is a fresh key");
+});
+
+test("a custom timeoutlen sets the wait", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { typed_text, type } = make_insert_flow({ timeoutlen: 200 });
+  type("z");
+  context.mock.timers.tick(199);
+  assert.deepEqual(typed_text, []);
+  context.mock.timers.tick(1);
+  assert.deepEqual(typed_text, ["z"]);
+});
+
+test("with timeout off a held key waits for the next key, as vim's notimeout does", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { typed_text, ran, type } = make_insert_flow({ timeout: false });
+  type("z");
+  context.mock.timers.tick(10_000);
+  assert.deepEqual(typed_text, []);
+  type("q");
+  assert.deepEqual(ran, ["insert.zq"]);
+  type("z", "w");
+  assert.deepEqual(typed_text, ["z"], "a break still types the held key");
+});
+
+test("a mode change while the timeout runs drops the held key", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { typed_text, state, panels, type } = make_insert_flow();
+  type("z");
+  state.set_mode_("normal");
+  context.mock.timers.tick(5000);
+  assert.deepEqual(typed_text, []);
+  assert.equal(panels.at(-1), undefined);
+});
+
+test("a lost window focus while the timeout runs drops the held key", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { typed_text, flow, ran, type } = make_insert_flow();
+  type("z");
+  flow.end_hold_();
+  context.mock.timers.tick(5000);
+  assert.deepEqual(typed_text, []);
+  type("q");
+  assert.deepEqual(ran, [], "the sequence is gone");
+});
+
+test("a field that lost the focus when the timeout fires gets nothing", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { typed_text, flags, panels, type } = make_insert_flow();
+  type("z");
+  flags.in_field = false;
+  context.mock.timers.tick(1000);
+  assert.deepEqual(typed_text, []);
+  assert.equal(panels.at(-1), undefined);
+});
+
+test("normal mode sequences never time out", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { typed_text, ran, state, flags, panels, type } = make_insert_flow();
+  state.set_mode_("normal");
+  flags.in_field = false;
+  type("z");
+  context.mock.timers.tick(10_000);
+  assert.deepEqual(panels.at(-1), { mode: "normal", typed_: ["z"] });
+  type("i");
+  assert.deepEqual(ran, ["zoom.in"]);
+  assert.deepEqual(typed_text, []);
+});
+
+test("a hold opened in insert mode stays open past the timeout", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { typed_text, ran, panels, type } = make_insert_flow();
+  type("j", "<Space>");
+  context.mock.timers.tick(10_000);
+  assert.deepEqual(typed_text, []);
+  assert.deepEqual(panels.at(-1), { mode: "insert", typed_: ["j"], held_: true });
+  type("g");
+  assert.deepEqual(ran, ["insert.group_j"]);
 });

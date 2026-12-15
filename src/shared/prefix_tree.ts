@@ -122,6 +122,8 @@ export type CompiledKeymap = {
   which_key_border?: WhichKeyBorder;
   // Set to false only when `layout_fallback` is off. Absent means on.
   layout_fallback?: false;
+  // How long a held insert sequence waits before its keys type. Absent when the `timeout` setting is off.
+  timeoutlen?: number;
 };
 
 // What the background sends a page: the keymap without `site_rules`, its normal tree already trimmed when the page's rule lists keys.

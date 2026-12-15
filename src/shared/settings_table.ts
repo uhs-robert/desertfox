@@ -118,6 +118,9 @@ export const SETTINGS_TABLE = {
   // The file extension of the scratch file `text.edit_external` opens, so the editor picks a filetype. The empty default means the file has no extension.
   editor_ext: { kind: "custom", schema: { type: "string", pattern: "^[A-Za-z0-9]{0,10}$" }, default: "", per_site: true },
   layout_fallback: { kind: "boolean", default: true },
+  // vim's `timeout` and `timeoutlen`: a key held for an insert mode sequence types after `timeoutlen` ms with no next key. With `timeout` off it waits for the next key.
+  timeout: { kind: "boolean", default: true },
+  timeoutlen: { kind: "number", whole: true, min: 0, max: 10000, unit: "milliseconds", default: 1000 },
   mode_indicator: { kind: "enum", values: ["always", "not_normal", "off"], default: "always" },
   ui_style: { kind: "enum", values: UI_STYLE_NAMES, default: DEFAULT_UI_STYLE },
   // The theme names are examples, not an enum: a theme file in the config directory takes any name. `desktop` follows the theme the desktop pushed over the bridge.
