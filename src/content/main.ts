@@ -237,6 +237,7 @@ const on_focusin = (event: Event) => follow_focus(true, event);
 // A focus move inside one shadow root never reaches the window listener of the bundle, so this one ends the text session too. The flush is a no-op once the session is closed, so a second focusout for the same move does nothing.
 const on_focusout = (event: Event) => {
   flush_typed_text();
+  key_flow.field_left_();
   follow_focus(false, event);
 };
 

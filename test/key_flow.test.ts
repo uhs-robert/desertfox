@@ -397,3 +397,63 @@ test("a hold opened in insert mode stays open past the timeout", (context) => {
   type("g");
   assert.deepEqual(ran, ["insert.group_j"]);
 });
+
+test("a key that ends an insert hold types nothing, because the hold ran a leaf of its group", () => {
+  for (const last of ["x", "<Escape>"]) {
+    const { typed_text, ran, type } = make_insert_flow();
+    type("j", "<Space>", "g", last);
+    assert.deepEqual(ran, ["insert.group_j"]);
+    assert.deepEqual(typed_text, [], `j typed again after ${last}`);
+  }
+});
+
+test("on a non-Latin layout the held key types the letter the user typed, not its Latin stand-in", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { typed_text, ran, flow } = make_insert_flow();
+  // A Russian layout: о sits on the J key, ы on the S key, я on the Z key and й on the Q key.
+  flow.handle_token_("о", false, undefined, "j");
+  flow.handle_token_("ы", false, undefined, "s");
+  assert.deepEqual(typed_text, ["о"]);
+  flow.handle_token_("я", false, undefined, "z");
+  context.mock.timers.tick(1000);
+  assert.deepEqual(typed_text, ["о", "я"]);
+  flow.handle_token_("я", false, undefined, "z");
+  flow.handle_token_("й", false, undefined, "q");
+  assert.deepEqual(ran, ["insert.zq"], "the Latin stand-in still matches");
+});
+
+test("Backspace keeps the typed letters of the shorter prefix", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { typed_text, flow } = make_insert_flow();
+  // ф sits on the A key and и on the B key.
+  flow.handle_token_("ф", false, undefined, "a");
+  flow.handle_token_("и", false, undefined, "b");
+  flow.handle_token_("<Backspace>");
+  context.mock.timers.tick(1000);
+  assert.deepEqual(typed_text, ["ф"]);
+});
+
+test("a lost window focus drops a held insert key with timeout off too", () => {
+  const { typed_text, ran, flow, type } = make_insert_flow({ timeout: false });
+  type("z");
+  flow.end_hold_();
+  assert.deepEqual(type("q"), ["pass"]);
+  assert.deepEqual(ran, []);
+  assert.deepEqual(typed_text, []);
+});
+
+test("the field of a held insert key losing the focus drops the key, while a normal mode prefix stays", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { typed_text, ran, state, flags, flow, type } = make_insert_flow();
+  type("z");
+  flow.field_left_();
+  context.mock.timers.tick(5000);
+  assert.deepEqual(typed_text, []);
+  assert.deepEqual(type("q"), ["pass"]);
+  state.set_mode_("normal");
+  flags.in_field = false;
+  type("z");
+  flow.field_left_();
+  type("i");
+  assert.deepEqual(ran, ["zoom.in"]);
+});

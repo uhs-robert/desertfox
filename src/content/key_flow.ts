@@ -121,16 +121,17 @@ export function create_key_flow(deps: KeyFlowDeps) {
   // Vim's `timeoutlen`: the keys of a half-typed insert sequence type once this many ms pass with no next key. Absent means they wait (vim's `notimeout`).
   let timeoutlen: number | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const stop_timer = () => {
-    clearTimeout(timer);
-    timer = undefined;
-  };
+  const stop_timer = () => clearTimeout(timer);
+  // The token as typed, before the layout fallback swapped in its Latin letter. `held_typed` keeps one per key of the sequence, so a held `о` types `о` and not `j`.
+  let typed_now = "";
+  let held_typed: string[] = [];
   // An insert sequence that ends without a match types its keys, as in vim, so `jk` bound in insert still lets `ja` type `ja`. A named key or a chord has no text to type.
-  // Empty text is skipped, because inserting it deletes a selection.
+  // Empty text is skipped, because inserting it deletes a selection. A hold has run a leaf of its group already, so its keys are spent.
   const type_held = () => {
-    const text = keys.map((key) => (key === "<Space>" ? " " : key[0] === "<" && key.length > 1 ? "" : key)).join("");
-    if (text && deps.get_mode_() === "insert" && sequence_in_progress && deps.in_editable_field_()) deps.type_text_?.(text);
+    const text = held_typed.map((key) => (key === "<Space>" ? " " : key[0] === "<" && key.length > 1 ? "" : key)).join("");
+    if (text && !holding && insert_waits() && deps.in_editable_field_()) deps.type_text_?.(text);
   };
+  const insert_waits = () => sequence_in_progress && deps.get_mode_() === "insert";
   const reset_sequence_ = () => {
     stop_timer();
     deps.take_once_();
@@ -217,8 +218,10 @@ export function create_key_flow(deps: KeyFlowDeps) {
     // Backspace drops the last key of a half-typed sequence. The matcher cannot step back, so the shorter prefix is typed again.
     if (was_in_progress && token === "<Backspace>") {
       const kept = at_hold ? keys : keys.slice(0, -1);
+      const kept_typed = held_typed.slice(0, kept.length);
       reset_sequence_();
       for (const key of kept) step(active, key, false);
+      held_typed = kept_typed;
       show_prefix(shown_prefix, true);
       return "cancel";
     }
@@ -234,7 +237,10 @@ export function create_key_flow(deps: KeyFlowDeps) {
     if (result.kind_ === "pending" && result.node.children[LIVE_KEY] && deps.sink_of_(mode)?.live_?.()) result = active.feed(mode, LIVE_KEY);
     holding = result.kind_ !== "no_match" && !!result.held_;
     sequence_in_progress = result.kind_ === "pending" || holding;
-    if (result.kind_ === "pending") ({ typed_: typed, keys, register_keys_: register } = result);
+    if (result.kind_ === "pending") {
+      ({ typed_: typed, keys, register_keys_: register } = result);
+      held_typed = [...held_typed, typed_now].slice(-keys.length);
+    }
     else if (result.kind_ === "match" && holding) keys = result.keys!;
     at_hold = holding && (result.kind_ === "match" || typed.length === (result as { held_: string[] }).held_.length);
     awaiting_argument = result.kind_ === "pending" && (register === '"' || !!result.node.children[ANY_KEY]);
@@ -285,6 +291,7 @@ export function create_key_flow(deps: KeyFlowDeps) {
   const replay = () => {
     while (matcher && held_keys.length > 0 && !deps.is_loading_()) {
       const { token_: token, on_replay_pass_, repeat, physical_ } = held_keys.shift()!;
+      typed_now = token;
       if (token === SEQUENCE_BREAK) reset_sequence_();
       else if (decide(matcher, layout_token(token, physical_, []), repeat === true, physical_) === "pass") on_replay_pass_?.();
     }
@@ -298,13 +305,16 @@ export function create_key_flow(deps: KeyFlowDeps) {
       }
       if (drops_repeat(repeat, token)) return "cancel";
       if (!matcher || deps.is_loading_(true)) return hold(token, on_replay_pass_, repeat, physical);
+      typed_now = token;
       return decide(matcher, layout_token(token, physical), repeat, physical);
     },
     reset_sequence_,
     // The caller leaves the press record of a dropped repeat alone: the queued press of the same key still owns it.
     drops_repeat_: drops_repeat,
-    // The window lost the focus to another frame or the browser. A hold, a timed insert sequence and the one-shot normal prefix end there.
-    end_hold_: () => (holding || timer || deps.take_once_()) && reset_sequence_(),
+    // The window lost the focus to another frame or the browser. A hold, an insert sequence and the one-shot normal prefix end there.
+    end_hold_: () => (holding || insert_waits() || deps.take_once_()) && reset_sequence_(),
+    // The field of an insert sequence lost the focus. Its held keys belong to that field, and manual insert mode keeps the mode, so no mode change drops them.
+    field_left_: () => insert_waits() && reset_sequence_(),
     layout_token_: layout_token,
     set_layout_fallback_: (on: boolean) => void (layout_fallback = on),
     set_timeoutlen_: (ms?: number) => void (timeoutlen = ms),
