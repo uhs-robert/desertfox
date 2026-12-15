@@ -350,12 +350,12 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
   // The block of vim mode: the field's red text color at 0.4 opacity over the white field.
   const is_block_pink = ([r, g, b]) => r > 230 && Math.abs(g - 153) < 30 && Math.abs(b - 153) < 30;
 
-  // Waits until the left half of the first character, a band across the middle of the line, shows the block (or shows none).
+  // Waits until the left half of the first character, a band across the middle of the line, shows the block (or shows none). The field's own red text paints a few of the same pixels, so "none" allows under a fifth of the band.
   const block_on_first_character = (field, shown) =>
     poll_until(shown ? "the block on the first character" : "no block on the first character", async () => {
       const cell = pixels_of(await painted({ x: field.x + 1, y: field.y + field.height / 2 - 5, width: 5, height: 10 }));
       const pink = cell.filter(is_block_pink).length;
-      return shown ? pink >= cell.length * 0.4 : pink === 0;
+      return shown ? pink >= cell.length * 0.4 : pink < cell.length * 0.2;
     });
 
   await run_case("an email field in a modal dialog shows the drawn block above the dialog, and a page rule on ::backdrop dims nothing more", async () => {
