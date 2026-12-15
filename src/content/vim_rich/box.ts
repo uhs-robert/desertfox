@@ -12,6 +12,8 @@ export type RichBox = {
   readonly readOnly: boolean;
   readonly localName: string;
   setSelectionRange: (start: number, end: number, direction?: string) => void;
+  // True when the last `setSelectionRange` found no DOM point, so the selection is not where the edit was meant to land.
+  readonly stale_: boolean;
 };
 
 export type RichCommand = "insertText" | "delete" | "undo" | "redo";
@@ -21,6 +23,7 @@ export function create_rich_box(host: HTMLElement): RichBox {
   // A mutation record read here, not in the observer's callback, so a text read right after an edit sees the edit.
   const observer = new MutationObserver(() => (model = undefined));
   observer.observe(host, { subtree: true, childList: true, characterData: true });
+  let stale = false;
   const current = (): RichText => {
     if (observer.takeRecords().length > 0) model = undefined;
     return (model ??= build_rich_text(host));
@@ -54,11 +57,15 @@ export function create_rich_box(host: HTMLElement): RichBox {
       return host.getAttribute("aria-readonly") === "true";
     },
     localName: "div",
+    get stale_() {
+      return stale;
+    },
     setSelectionRange: (start, end, direction) => {
       const first = current().edge_at_(start);
       const last = current().edge_at_(end);
-      // A range that cannot be placed must not leave the selection where it was: the edit after it would land there.
-      if (!first || !last) throw new RangeError("no DOM point for the range");
+      // A range that cannot be placed leaves the selection where it was, so the edit after it must not run.
+      stale = !first || !last;
+      if (!first || !last) return;
       const [from, to] = direction === "backward" ? [last, first] : [first, last];
       getSelection()?.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
     },
@@ -72,8 +79,8 @@ function history_key(command: "undo" | "redo"): KeyboardEventInit {
   return { key: command === "undo" || redo_with_shift ? "z" : "y", code: command === "undo" || redo_with_shift ? "KeyZ" : "KeyY", shiftKey: redo_with_shift, metaKey: mac, ctrlKey: !mac };
 }
 
-// The roots of editors that keep their own history. The browser's undo would run their DOM back, and they record that as one more edit.
-const OWN_HISTORY = ".ProseMirror,[data-lexical-editor],[data-slate-editor],.ql-editor,.DraftEditor-root";
+// The roots of editors that keep their own history and bind it to a key. A short list, not every editor: an editor that takes its history from the browser's own undo (Slate) is left off, and so is one with no marker here. The browser's undo would run their DOM back, and they record that as one more edit.
+const OWN_HISTORY = ".ProseMirror,[data-lexical-editor],.ql-editor,.DraftEditor-root";
 
 // The page's own undo or redo keeps a framework's history right, because the framework hears its key. So the key goes first. The browser's undo runs only on a bare host: an editor with its own history answers a key with nothing to undo by not taking it, and the browser's undo would then rewrite its DOM. An answer is true when the text changed.
 function walk_history(host: HTMLElement, box: RichBox, command: "undo" | "redo"): boolean {
@@ -87,6 +94,8 @@ function walk_history(host: HTMLElement, box: RichBox, command: "undo" | "redo")
 // One engine edit is one `delete`, or an `insertText` for each line of the text with an `insertParagraph` between them. A "\n" inside `insertText` would make a `<br>` on a bare host and nothing on a framework's.
 export function run_command(host: HTMLElement, box: RichBox, command: RichCommand, text = ""): boolean {
   if (command === "undo" || command === "redo") return walk_history(host, box, command);
+  // The adapter reads the unchanged text as an edit the field did not take.
+  if (box.stale_) return false;
   if (command === "delete") return document.execCommand("delete");
   let landed = true;
   text.split("\n").forEach((line, at) => {

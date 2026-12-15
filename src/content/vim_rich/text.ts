@@ -129,7 +129,10 @@ export function build_rich_text(host: HTMLElement): RichText {
       if (run) return point_before(run, index - run.from);
     }
     const empty = runs.find((run) => run.length === 0 && run.from === index);
-    return empty ? empty.point : text === "" ? { node: host, offset: 0 } : undefined;
+    if (empty) return empty.point;
+    // The empty line between two "\n" of preformatted text has no node of its own: the point is before the "\n" that ends it.
+    const inside = run_with(index);
+    return inside ? point_before(inside, index - inside.from) : text === "" ? { node: host, offset: 0 } : undefined;
   };
 
   // A DOM point between nodes stands before the first run at or after it. At the end of a block that is the next line's start, which belongs one character earlier, at the end of this line.

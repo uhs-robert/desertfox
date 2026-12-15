@@ -11,12 +11,13 @@ import { block_typed_text } from "./typed_text.ts";
 
 // `desertfox_virtual` is the `vim_virtual` bundle, once loaded: the box with a virtual caret for a field with no caret API, the edit command that lands on it, and the end of its state with the session. Its `exec_` answers undefined outside such a field.
 // `desertfox_rich` is the `vim_rich` bundle, once loaded: the same for a contenteditable box, which has no `selectionStart` at all.
-type BoxHook = { box_: (field: Element) => TextBox | undefined; exec_: (...args: Parameters<Exec>) => boolean | undefined };
-type VimWindow = { desertfox_host?: PageHostApi; desertfox_vim_ready?: true; desertfox_virtual?: BoxHook & { end_: () => void }; desertfox_rich?: BoxHook };
+type BoxHook = { box_: (field: Element) => TextBox | undefined };
+type EditHook = BoxHook & { exec_: (...args: Parameters<Exec>) => boolean | undefined };
+type VimWindow = { desertfox_host?: PageHostApi; desertfox_vim_ready?: true; desertfox_virtual?: EditHook & { end_: () => void }; desertfox_rich?: EditHook };
 const page = window as unknown as VimWindow;
 
 // A field the direct adapter reads is its own box. For the other kinds the box comes from the bundle that holds it: `vim_virtual` where `selectionStart` is null, `vim_rich` where the field has none. Undefined until that bundle is in.
-const NATIVE: BoxHook = { box_: (field) => field as Element & TextBox, exec_: () => undefined };
+const NATIVE = { box_: (field: Element) => field as Element & TextBox } as BoxHook;
 const hook_of = (field: Element): BoxHook | undefined => {
   const at = (field as HTMLInputElement).selectionStart;
   return at === null ? page.desertfox_virtual : at === undefined ? page.desertfox_rich : NATIVE;
@@ -99,7 +100,8 @@ function commands(host: PageHostApi): void {
     if (!field || hook_of(field) || !takes_vim_mode(field)) return begin();
     // A field with no caret API needs `vim_virtual` first, and a contenteditable box needs `vim_rich`. Keys wait until the session has started on it, and a load that fails ends the mode as a failed `vim` load does.
     // A failed load goes back to insert mode before the held keys replay, so they type in the field.
-    const started = ((field as HTMLInputElement).selectionStart === null ? host.run_command_("vim_virtual.ready", "vim_virtual", {}) : host.run_command_("vim_rich.ready", "vim_rich", {})).then((outcome) => (outcome.ok ? begin() : (host.set_mode_("insert"), outcome)));
+    const bundle = (field as HTMLInputElement).selectionStart === null ? "vim_virtual" : "vim_rich";
+    const started = host.run_command_(`${bundle}.ready`, bundle, {}).then((outcome) => (outcome.ok ? begin() : (host.set_mode_("insert"), outcome)));
     host.hold_keys_until_(started.then(() => []), true);
     return started;
   });

@@ -7,7 +7,9 @@ type Stored = { text: string; linewise: boolean } | { id: string }[];
 const sent: { type: string; text?: string; linewise?: boolean }[] = [];
 const releases: (() => void)[] = [];
 const stored = new Map<string, Stored>();
+const page = { activeElement: null as { isContentEditable: boolean } | null };
 Object.assign(globalThis, {
+  document: page,
   browser: {
     runtime: {
       sendMessage: (message: { type: string; name: string; text?: string; linewise?: boolean }) => {
@@ -58,4 +60,17 @@ test("an empty register and a macro read as nothing", async () => {
   assert.equal(await read_stored("d"), undefined);
   assert.equal(await read_stored("m"), undefined);
   assert.equal(await read_stored("z"), undefined);
+});
+
+test("the placeholder of an inline in a contenteditable box is not yanked, and a real U+FFFC in a text field is", () => {
+  const yank = (text: string) => {
+    sent.length = 0;
+    write_stored([{ name: '"', register: { text, linewise: false } }]);
+    releases.shift()!();
+    return sent[0]!.text;
+  };
+  page.activeElement = { isContentEditable: true };
+  assert.equal(yank("a\ufffcb"), "ab");
+  page.activeElement = { isContentEditable: false };
+  assert.equal(yank("a\ufffcb"), "a\ufffcb");
 });
