@@ -46,9 +46,9 @@ function start(host: PageHostApi): void {
   const in_insert = (event: Event): HTMLInputElement | undefined => (event.isTrusted && host.get_mode() === "insert" ? kept_target(event) : undefined);
 
   page.desertfox_virtual = {
-    // A field gets its state only in vim mode, so a click or a key in plain insert mode never starts one. A field in a closed shadow root gets none: its events show only the shadow host.
+    // A field gets its state only in vim mode, so a click or a key in plain insert mode never starts one.
     box_: (field) => {
-      const box = (host.get_mode() === "vim" || boxes.kept_of_(field as HTMLInputElement)) && (field.getRootNode() as ShadowRoot).mode !== "closed" ? boxes.box_of_(field as HTMLInputElement) : undefined;
+      const box = host.get_mode() === "vim" || boxes.kept_of_(field as HTMLInputElement) ? boxes.box_of_(field as HTMLInputElement) : undefined;
       drawing.wake();
       return box;
     },

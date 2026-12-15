@@ -26,15 +26,23 @@ class FakeBox extends FakeElement {
 class FakeTextArea extends FakeBox {}
 class FakeInput extends FakeBox {
   type: string;
+  // Email and number have no caret API. `root` and `direction` stand for the shadow root that holds the field and its computed text direction.
+  selectionStart: number | null;
+  root: { mode?: string } = {};
+  direction = "ltr";
   constructor(type = "text") {
     super();
     this.type = type;
+    this.selectionStart = /^(?:email|number)$/.test(type) ? null : 0;
+  }
+  getRootNode() {
+    return this.root;
   }
 }
 const body = new FakeElement();
 const page_state: { activeElement: unknown; body: unknown } = { activeElement: body, body };
 const runtime = { in_panel: undefined, in_sidebar: undefined, sendMessage: async () => undefined };
-Object.assign(globalThis, { document: page_state, HTMLElement: FakeElement, HTMLTextAreaElement: FakeTextArea, HTMLInputElement: FakeInput, window: { frameElement: null }, browser: { runtime } });
+Object.assign(globalThis, { getComputedStyle: (element: FakeInput) => ({ direction: element.direction }), document: page_state, HTMLElement: FakeElement, HTMLTextAreaElement: FakeTextArea, HTMLInputElement: FakeInput, window: { frameElement: null }, browser: { runtime } });
 
 const focus = (element: FakeElement) => {
   page_state.activeElement = element;
@@ -128,6 +136,23 @@ test("the box types text, search, url, tel and password qualify, and email and n
     assert.deepEqual(vim_enter.run({}, false), undefined, type);
     assert.equal(page_mode.get_mode_(), "vim", type);
   }
+});
+
+test("an email or number field in a closed shadow root or with right-to-left text stays insert only, and the badge says so", () => {
+  set_editable_rules({ vim_on_escape: true });
+  for (const type of ["email", "number"]) {
+    for (const field of [Object.assign(new FakeInput(type), { root: { mode: "closed" } }), Object.assign(new FakeInput(type), { direction: "rtl" })]) {
+      focus(field);
+      assert.equal(shown_mode(), "insert", type);
+      assert.equal((vim_enter.run({}, false) as { ok: boolean }).ok, false, type);
+      assert.equal(page_mode.get_mode_(), "insert", type);
+    }
+    focus(Object.assign(new FakeInput(type), { root: { mode: "open" } }));
+    assert.deepEqual(vim_enter.run({}, false), undefined, `${type} in an open root`);
+  }
+  const rtl_text = Object.assign(new FakeInput("text"), { direction: "rtl" });
+  focus(rtl_text);
+  assert.deepEqual(vim_enter.run({}, false), undefined, "a field with a caret API draws nothing, so its direction does not matter");
 });
 
 test("the hidden textarea of an editor with its own text model does not qualify", () => {

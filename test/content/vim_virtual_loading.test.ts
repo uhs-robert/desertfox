@@ -21,6 +21,7 @@ class FakeInput {
   selectionStart = null;
   validity = { badInput: false };
   closest = () => null;
+  getRootNode = () => ({});
   dispatchEvent = () => true;
 }
 class FakeInputEvent extends Event {
@@ -33,7 +34,7 @@ class FakeInputEvent extends Event {
   }
 }
 
-Object.assign(globalThis, { HTMLInputElement: FakeInput, HTMLTextAreaElement: class {}, InputEvent: FakeInputEvent, browser: { runtime: { id: "x", sendMessage: async () => undefined } } });
+Object.assign(globalThis, { getComputedStyle: () => ({ direction: "ltr" }), HTMLInputElement: FakeInput, HTMLTextAreaElement: class {}, InputEvent: FakeInputEvent, browser: { runtime: { id: "x", sendMessage: async () => undefined } } });
 
 let pages = 0;
 
@@ -42,8 +43,8 @@ function fresh_page() {
   const state = create_mode_state();
   const host = create_bundle_host();
   const answers = new Map<BundleName, (loaded: boolean) => void>();
-  // `ends` counts the calls that end the field's kept state. `closed_root` stands for a field in a closed shadow root, which `vim_virtual` gives no box.
-  const frame = { field: new FakeInput() as FakeInput | null, replay: undefined as (() => void) | undefined, ends: 0, closed_root: false };
+  // `ends` counts the calls that end the field's kept state.
+  const frame = { field: new FakeInput() as FakeInput | null, replay: undefined as (() => void) | undefined, ends: 0 };
   host.connect({
     request_bundle_: (name) => new Promise<boolean>((resolve) => answers.set(name, resolve)),
     // The key flow replays the held keys here, once nothing holds them.
@@ -68,7 +69,7 @@ function fresh_page() {
   const virtual_arrives = () => {
     const boxes = create_virtual_boxes({ sanitized_: (_field, text) => text, moved_: () => {} });
     page.desertfox_virtual = {
-      box_: (element: Element) => (frame.closed_root ? undefined : boxes.box_of_(element as unknown as VirtualField)),
+      box_: (element: Element) => boxes.box_of_(element as unknown as VirtualField),
       end_: () => frame.ends++,
       exec_: (command: "insertText" | "delete" | "undo" | "redo", text?: string) => frame.field && boxes.exec_(frame.field as unknown as VirtualField, command, text),
     };
@@ -159,14 +160,4 @@ test("the kept state stays through the session's own insert and ends when the se
   page.state.leave_vim_();
   assert.equal(page.state.get_mode_(), "insert");
   assert.equal(page.frame.ends, 1, "plain insert mode types natively, with no kept caret");
-});
-
-test("a field that vim_virtual gives no box refuses the start, so the mode falls back to insert", async () => {
-  const page = fresh_page();
-  page.frame.closed_root = true;
-  const started = page.enter();
-  await page.vim_arrives();
-  await settle();
-  page.virtual_arrives();
-  assert.deepEqual(await started, { ok: false, message: "Field has no vim mode" });
 });

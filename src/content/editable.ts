@@ -56,5 +56,10 @@ const EDITOR_ROOTS = ".CodeMirror,.ace_editor,.monaco-editor";
 
 // Which focused elements vim mode can take: the ones with a caret API, and email and number, where the `vim_virtual` bundle keeps the caret. Dates and contenteditable stay insert only. A disabled box takes no keys.
 // A number field that shows text which is no number (`1e`, `-`) reads an empty value, so the mode does not start there. A session keeps it (`in_session`), because typing a number in its insert passes through such text (`-3.5` through `-`).
+// An email or number field (no caret API) in a closed shadow root or with right-to-left text stays insert only: the bundle hears none of the closed root's events, and its drawing measures left to right.
 export const takes_vim_mode = (element: Element | null, in_session?: boolean): boolean =>
-  (element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && /^(?:text|search|url|tel|password|email|number)$/.test(element.type))) && !element.disabled && (in_session || !element.validity.badInput) && !element.closest(EDITOR_ROOTS);
+  (element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && /^(?:text|search|url|tel|password|email|number)$/.test(element.type))) &&
+  !element.disabled &&
+  (in_session || !element.validity.badInput) &&
+  !element.closest(EDITOR_ROOTS) &&
+  !(element.selectionStart === null && ((element.getRootNode() as ShadowRoot).mode === "closed" || getComputedStyle(element).direction === "rtl"));

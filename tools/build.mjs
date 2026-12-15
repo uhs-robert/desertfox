@@ -47,7 +47,7 @@ const MAX_BYTES = {
   // Vim mode: the editing engine, the direct adapter for a textarea and an input, and the block on typed characters. Loads when a box enters the mode.
   "vim.js": 43 * 1024,
   // Vim mode in an email or a number input: the virtual caret, its drawing and the typing of an insert there. Loads on focus of such a field where Escape enters vim mode, else on entry.
-  "vim_virtual.js": 7 * 1024,
+  "vim_virtual.js": 7.5 * 1024,
   // The command line page: the registry validator, the completion sources and the key-capture matcher. Opened by the first `:`. Setting completion, the finder and the list operations are separate chunks.
   "cmdline_page.js": 60.5 * 1024,
   // The which-key panel inside the command line page: the shared panel code, the row builder and a small glue. Loads on the first `?` in list mode.

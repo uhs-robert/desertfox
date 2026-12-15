@@ -61,6 +61,8 @@ export function create_caret_drawing(read: () => CaretView | undefined) {
     // The field scrolls the caret into view, as it does for its own caret. A write scrolls a long text to its end.
     if (left < field.scrollLeft) field.scrollLeft = left;
     else if (right > field.scrollLeft + text_box_width) field.scrollLeft = right - text_box_width;
+    // The line height, from text that is never empty: the mirror holds "" for a caret at the start.
+    mirror.textContent = "0";
     const height = mirror.getBoundingClientRect().height;
     const visible_left = Math.max(text_left, text_left + left - field.scrollLeft);
     const visible_right = Math.min(text_left + text_box_width, text_left + right - field.scrollLeft);

@@ -26,8 +26,8 @@ export type VirtualBox = {
   setSelectionRange: (start: number, end: number, direction?: string) => void;
 };
 
-// One field's kept state. `written_` is the value after this file's last write: a value that differs was changed by something else, so the undo stacks no longer fit it. `told_` is the value the page last got a `change` event for. `browser_caret_at_end_` is true while the browser's own caret is surely at the end of the text: after a write, or after the browser typed there itself. `browser_types_` is true once this insert handed a key to the browser, which then keeps the typing at the end: the text it shows (`-3.`) can differ from `value` (`-3`) with no `badInput`. `in_session_` goes false when the vim session ends with the focus still in the field, which keeps the state only for its `change` on blur.
-export type Kept = { box_: VirtualBox; start_: number; end_: number; backward_: boolean; undo_: string[]; redo_: string[]; written_: string; told_: string; browser_caret_at_end_: boolean; browser_types_: boolean; in_session_: boolean };
+// One field's kept state. `written_` is the value after this file's last write: a value that differs was changed by something else, so the undo stacks no longer fit it. `told_` is the value the page last got a `change` event for. `browser_caret_at_end_` is true while the browser's own caret is surely at the end of the text: after a write, or after the browser typed there itself. `browser_types_` is true once this insert handed a key to the browser, which then keeps the typing at the end: the text it shows (`-3.`) can differ from `value` (`-3`) with no `badInput`. `in_session_` goes false when the vim session ends with the focus still in the field, which keeps the state only for its `change` on blur. `typing_` is true while the typed edits of this insert share one undo entry, as Vim undoes one insert in one step.
+export type Kept = { box_: VirtualBox; start_: number; end_: number; backward_: boolean; undo_: string[]; redo_: string[]; written_: string; told_: string; browser_caret_at_end_: boolean; browser_types_: boolean; in_session_: boolean; typing_: boolean };
 
 export type VirtualDeps = {
   // The value the field would hold after a write of `text`: Firefox's own sanitizing, read from a detached input of the same type.
@@ -81,6 +81,7 @@ export function create_virtual_boxes(deps: VirtualDeps) {
       browser_caret_at_end_: field.value === "",
       browser_types_: false,
       in_session_: true,
+      typing_: false,
       box_: {
         get value() {
           return field.value;
@@ -130,7 +131,7 @@ export function create_virtual_boxes(deps: VirtualDeps) {
     if (!field.dispatchEvent(new InputEvent("beforeinput", { ...init, cancelable: true }))) return false;
     const before = field.value;
     if (!history) {
-      state.undo_.push(before);
+      if (!state.typing_) state.undo_.push(before);
       state.redo_ = [];
     } else (history === "undo" ? state.redo_ : state.undo_).push(before);
     field.value = next;
@@ -178,8 +179,12 @@ export function create_virtual_boxes(deps: VirtualDeps) {
   }
 
   return {
-    // The box of a field, the same object for each call while the field keeps its state.
-    box_of_: (field: VirtualField): VirtualBox => (kept_of(field) ?? create(field)).box_,
+    // The box of a field, the same object for each call while the field keeps its state. The session asks for it at each key of vim mode, so the insert before it has ended: its typing is one undo entry, and the browser types no more.
+    box_of_: (field: VirtualField): VirtualBox => {
+      const state = kept_of(field) ?? create(field);
+      state.typing_ = state.browser_types_ = false;
+      return state.box_;
+    },
     kept_of_: kept_of,
     // Vim mode's `execCommand` for a kept field: one edit over the kept selection, or one step of undo or redo. True when it landed.
     exec_(field: VirtualField, command: "insertText" | "delete" | "undo" | "redo", text = ""): boolean {
@@ -197,20 +202,22 @@ export function create_virtual_boxes(deps: VirtualDeps) {
       fresh_history(field, state);
       const value = field.value;
       let [start, end] = [state.start_, state.end_];
+      const at_end = start === value.length;
       const deletes = input_type.startsWith("delete");
       const insert = deletes ? "" : data.replace(SINGLE_LINE, "");
       if (deletes && start === end) [start, end] = delete_span(value, start, input_type);
       const next = value.slice(0, start) + insert + value.slice(end);
       if (next === value) return true;
-      // Typing a number goes through partial text (`-3.5` through `-` and `-3.`), which no write can hold. At the end of the text the browser types it, at its own caret, which a value write of the same text in two steps puts there.
-      if (start === value.length && field.type === "number" && (state.browser_types_ || (insert && deps.sanitized_(field, next) !== next))) {
+      // Typing a number goes through partial text (`-3.5` through `-` and `-3.`), and a delete can leave some (`1.5` to `1.`), which no write can hold. At the end of the text the browser types it, at its own caret, which a value write of the same text in two steps puts there. Its edits join the insert's undo entry.
+      if (at_end && field.type === "number" && (state.browser_types_ || deps.sanitized_(field, next) !== next)) {
         if (!state.browser_caret_at_end_) (field.value = ""), (field.value = value);
-        state.browser_types_ = true;
+        if (!state.typing_) state.undo_.push(value), (state.redo_ = []);
+        state.browser_types_ = state.typing_ = true;
         return undefined;
       }
       // The field's limit counts as it does for typing: a write past it lands nothing.
       if (field.maxLength >= 0 && next.length > field.maxLength && next.length > value.length) return false;
-      return write(field, state, next, input_type, insert || null, start + insert.length);
+      return write(field, state, next, input_type, insert || null, start + insert.length) && (state.typing_ = true);
     },
     // A caret key in an insert of the session moves the kept caret, since the browser's own moves only its hidden one. Ctrl moves by word and Shift extends the selection from its anchor. Ctrl+A selects the whole text, as it does natively.
     move_(field: VirtualField, key: string, by_word = false, extend = false): void {
@@ -223,7 +230,8 @@ export function create_virtual_boxes(deps: VirtualDeps) {
       const all = by_word && key === "a";
       const to = all ? 0 : { ArrowLeft: extend || collapsed ? step(true) : state.start_, ArrowRight: extend || collapsed ? step(false) : state.end_, Home: 0, End: text.length }[key];
       if (to === undefined) return;
-      state.browser_caret_at_end_ = state.browser_types_ = false;
+      // A caret key ends the undo entry of the typing before it, as in Vim.
+      state.browser_caret_at_end_ = state.browser_types_ = state.typing_ = false;
       if (all) select(state, field, 0, text.length);
       else if (extend) select(state, field, Math.min(anchor, to), Math.max(anchor, to), to < anchor);
       else select(state, field, to, to);
@@ -233,6 +241,8 @@ export function create_virtual_boxes(deps: VirtualDeps) {
       const state = kept_of(field);
       if (!state) return;
       state.browser_caret_at_end_ = state.browser_types_;
+      // The browser's typing in the insert's undo entry keeps the history.
+      if (state.typing_) state.written_ = field.value;
       select(state, field, field.value.length, field.value.length);
     },
     // Firefox sent its own `change`, so the page has heard of the value it holds now.
@@ -244,7 +254,7 @@ export function create_virtual_boxes(deps: VirtualDeps) {
     // A click moves the browser's own caret, which a script cannot read.
     clicked_(field: VirtualField): void {
       const state = kept_of(field);
-      if (state) state.browser_caret_at_end_ = state.browser_types_ = false;
+      if (state) state.browser_caret_at_end_ = state.browser_types_ = state.typing_ = false;
     },
     // The vim session ended with the focus still in the field. Its `change` waits for the blur, when Firefox sends its own if the user typed.
     close_(field: VirtualField): void {

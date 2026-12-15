@@ -84,12 +84,7 @@ function commands(host: PageHostApi): void {
   host.register_handler_("vim.redo", run(() => ["<C-r>"]));
   // The mode began here, or began again. A mode left before the bundle was in has nothing to start.
   host.register_handler_("vim.start", (args) => {
-    const begin = () => {
-      if (host.get_mode() !== "vim") return;
-      // A field with no caret API that `vim_virtual` gives no box stays in insert mode: one in a closed shadow root, whose events that bundle never hears.
-      if ((host.focused_() as HTMLInputElement | null)?.selectionStart === null && !page.desertfox_virtual?.box_(host.focused_()!)) return { ok: false, message: "Field has no vim mode" };
-      session.start(args.back === 1);
-    };
+    const begin = () => void (host.get_mode() === "vim" && session.start(args.back === 1));
     if (page.desertfox_virtual || (host.focused_() as HTMLInputElement | null)?.selectionStart !== null) return begin();
     // A field with no caret API needs `vim_virtual` first. Keys wait until the session has started on it, and a load that fails ends the mode as a failed `vim` load does.
     const started = host.run_command_("vim_virtual.ready", "vim_virtual", {}).then((outcome) => (outcome.ok ? begin() : outcome));

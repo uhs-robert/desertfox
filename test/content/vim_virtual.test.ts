@@ -332,3 +332,65 @@ test("a value the page shortened pulls the kept caret back inside it before an e
   assert.equal(boxes.typed_(field, "deleteContentBackward", ""), true);
   assert.equal(field.value, "ab@", "Backspace takes the last character, not one past the end");
 });
+
+test("the typing of one insert is one undo step, the keys the browser typed at the end of a number too", () => {
+  const { field, boxes, session, keys, modes } = setup("email", "ab@c.d");
+  keys("A");
+  assert.equal(modes.at(-1), "insert");
+  for (const key of ["x", "y", "z"]) boxes.typed_(field, "insertText", key);
+  assert.equal(field.value, "ab@c.dxyz");
+  session.start(true);
+  keys("u");
+  assert.equal(field.value, "ab@c.d", "u takes back the whole insert");
+  keys("<C-r>");
+  assert.equal(field.value, "ab@c.dxyz");
+  const number = setup("number", "1");
+  number.keys("A");
+  assert.equal(number.boxes.typed_(number.field, "insertText", "."), undefined, "the browser types 1.");
+  number.field.value = "1";
+  number.boxes.native_input_(number.field);
+  assert.equal(number.boxes.typed_(number.field, "insertText", "5"), undefined);
+  number.field.value = "1.5";
+  number.boxes.native_input_(number.field);
+  assert.equal(number.boxes.typed_(number.field, "insertText", "0"), undefined, "the browser goes on typing at the end");
+  number.field.value = "1.50";
+  number.boxes.native_input_(number.field);
+  number.session.start(true);
+  number.keys("u");
+  assert.equal(number.field.value, "1");
+  number.keys("<C-r>");
+  assert.equal(number.field.value, "1.50");
+});
+
+test("a caret key in an insert starts a new undo step, as in Vim", () => {
+  const { field, boxes, session, keys } = setup("email", "ab@c.d");
+  keys("A");
+  boxes.typed_(field, "insertText", "x");
+  boxes.move_(field, "Home");
+  boxes.typed_(field, "insertText", "y");
+  session.start(true);
+  keys("u");
+  assert.equal(field.value, "ab@c.dx");
+});
+
+test("the end of an insert where the browser typed draws the kept caret again", () => {
+  const { field, boxes, session, keys } = setup("number", "");
+  keys("i");
+  assert.equal(boxes.typed_(field, "insertText", "-"), undefined);
+  assert.equal(boxes.kept_of_(field)!.browser_types_, true, "the drawing hides while the browser types");
+  field.value = "-3";
+  boxes.native_input_(field);
+  session.start(true);
+  assert.equal(boxes.kept_of_(field)!.browser_types_, false);
+});
+
+test("a delete at the end that leaves partial number text goes to the browser", () => {
+  for (const [value, input_type] of [["1.5", "deleteContentBackward"], ["-3", "deleteContentBackward"], ["1e5", "deleteContentBackward"]] as const) {
+    const { field, boxes } = setup("number", value);
+    assert.equal(boxes.typed_(field, input_type, ""), undefined, value);
+    assert.equal(field.value, value, "the browser deletes, not a write");
+  }
+  const { field, boxes } = setup("number", "12");
+  assert.equal(boxes.typed_(field, "deleteContentBackward", ""), true);
+  assert.equal(field.value, "1", "a delete that leaves a number writes");
+});
