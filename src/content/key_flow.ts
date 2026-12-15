@@ -239,7 +239,8 @@ export function create_key_flow(deps: KeyFlowDeps) {
     sequence_in_progress = result.kind_ === "pending" || holding;
     if (result.kind_ === "pending") {
       ({ typed_: typed, keys, register_keys_: register } = result);
-      held_typed = [...held_typed, typed_now].slice(-keys.length);
+      // A hold Space stays out of `keys`, so it stays out of `held_typed` too.
+      if (keys.at(-1) === token) held_typed = [...held_typed, typed_now].slice(-keys.length);
     }
     else if (result.kind_ === "match" && holding) keys = result.keys!;
     at_hold = holding && (result.kind_ === "match" || typed.length === (result as { held_: string[] }).held_.length);
