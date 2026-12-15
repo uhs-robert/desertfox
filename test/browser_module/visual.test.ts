@@ -124,7 +124,8 @@ function page({ throws = false, stuck = [] as string[], text_body = undefined as
 // `old_visual_file` loads the visual file as it was before its record named the tab's <browser>.
 function world({ saved = undefined as string | undefined, caret = undefined as boolean | undefined, private_window = false, text_body = undefined as FakeElement | undefined, old_visual_file = false, before_keep = false } = {}) {
   const visual_source = before_keep ? source_of(FILE).replace('args: { keep: { type: "optional_int" } }', "args: {}").replace("context.args?.keep === 1", "false") : old_visual_file ? source_of(FILE).replace(", { holds_keys_of: browser })", ")") : source_of(FILE);
-  if (before_keep) assert.ok(!visual_source.includes("keep: { type"), "the visual file no longer declares keep as this test expects");
+  if (before_keep) assert.ok(!visual_source.includes("keep: { type") && !visual_source.includes("context.args?.keep"), "the visual file no longer declares and reads keep as this test expects");
+  if (before_keep) assert.ok(source_of(FILE).includes("context.args?.keep === 1"), "the visual file no longer reads keep as this test expects");
   if (old_visual_file) assert.notEqual(visual_source, source_of(FILE), "the visual file no longer passes holds_keys_of as this test expects");
   const firefox = create_firefox({ extra_files: { [FILE]: visual_source } });
   if (caret !== undefined) firefox.set_named_pref(CARET, caret);
