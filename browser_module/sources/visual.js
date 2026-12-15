@@ -1,5 +1,5 @@
 // DesertFox browser module, the visual feature: caret and visual mode on a parent-process about: page (about:preferences, about:support, about:addons). See docs/design/browser_module.md, "Caret and visual mode on about: pages".
-// It uses Firefox's own caret browsing and selection, and the status bar shows CARET, VISUAL or V-LINE. It runs the native commands `mode.caret` and `mode.visual {line?}` that a key leaf of the tree names, and that a later hint pick can call with a `target` element in the run context.
+// It uses Firefox's own caret browsing and selection, and the status bar shows CARET, VISUAL or V-LINE. It runs the native commands `mode.caret {keep?}` and `mode.visual {line?}` that a key leaf of the tree names, and that a later hint pick can call with a `target` element in the run context.
 // Inside a mode the user's keys move Firefox's caret, or the focus end of the selection in visual mode, through the core's mode key claim. They come from the state's `caret_keys` tables, and a fixed table of Vim keys stands in for a mode the extension sends none for. Firefox's own arrow keys work too. `y` in a visual mode copies the selection and goes on in caret mode. Escape takes a visual mode back to caret mode and ends caret mode, and a text field taking the focus ends the mode.
 // The caret-browsing pref is the user's. It is saved before the first mode takes it and given back on every way out: Escape from caret mode, a tab switch, a page that goes away, a closing window, the window losing the focus, the user changing the setting, the module turning off, and an error here. The saved value also sits in a private pref, so the next start gives it back after a crash.
 // In a window it asks the core to load it into the core sandbox, where it defines the commands once per process.
@@ -958,6 +958,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
 
     function enter(context, mode) {
       const { window: win, browser, tab, target } = context;
+      const keep_selection = mode === "caret" && context.args?.keep === 1;
       if (!win || !browser || !tab || !core.may_act(win) || win.gBrowser?.selectedTab !== tab) return;
       const top_doc = page_document(browser);
       if (!top_doc) return;
@@ -969,6 +970,11 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
       // A key typed into a field is the field's.
       if (!given && core.is_field(element)) return;
       leave(win, { quiet: true });
+      // v and gV over a drag: start visual mode on it, as a web page does. A collapsed selection (a click) stays caret.
+      if (keep_selection && !given) {
+        const selection = doc.defaultView.getSelection();
+        if (selection.rangeCount > 0 && !selection.isCollapsed) mode = "visual";
+      }
       const record = { win, browser, tab, mode, doc, top_doc, undo: [], typed: { count: 0, prefix: undefined, pending: undefined } };
       modes.set(win, record);
       // Another feature's mode of the window (the media mode) ends here, and a later one ends this.
@@ -1055,7 +1061,7 @@ import { boundaries_of_cursor, caret_of_boundary, cursor_of_boundaries, text_win
         return { ok: true };
       },
     });
-    core.define_command("mode.caret", { args: {}, run: (context) => run_mode(context, "caret") });
+    core.define_command("mode.caret", { args: { keep: { type: "optional_int" } }, run: (context) => run_mode(context, "caret") });
     core.define_command("mode.visual", { args: { line: { type: "optional_int" } }, run: (context) => run_mode(context, context.args.line === 1 ? "visual_line" : "visual") });
 
     // A new DesertFox, the setting off, the consent setting or the toolbar switch off, and the module shutting down end the modes. None of them sends a key.

@@ -122,8 +122,9 @@ function page({ throws = false, stuck = [] as string[], text_body = undefined as
 }
 
 // `old_visual_file` loads the visual file as it was before its record named the tab's <browser>.
-function world({ saved = undefined as string | undefined, caret = undefined as boolean | undefined, private_window = false, text_body = undefined as FakeElement | undefined, old_visual_file = false } = {}) {
-  const visual_source = old_visual_file ? source_of(FILE).replace(", { holds_keys_of: browser })", ")") : source_of(FILE);
+function world({ saved = undefined as string | undefined, caret = undefined as boolean | undefined, private_window = false, text_body = undefined as FakeElement | undefined, old_visual_file = false, before_keep = false } = {}) {
+  const visual_source = before_keep ? source_of(FILE).replace('args: { keep: { type: "optional_int" } }', "args: {}").replace("context.args?.keep === 1", "false") : old_visual_file ? source_of(FILE).replace(", { holds_keys_of: browser })", ")") : source_of(FILE);
+  if (before_keep) assert.ok(!visual_source.includes("keep: { type"), "the visual file no longer declares keep as this test expects");
   if (old_visual_file) assert.notEqual(visual_source, source_of(FILE), "the visual file no longer passes holds_keys_of as this test expects");
   const firefox = create_firefox({ extra_files: { [FILE]: visual_source } });
   if (caret !== undefined) firefox.set_named_pref(CARET, caret);
@@ -292,6 +293,39 @@ test("visual mode with a caret that extends over nothing starts on the text at a
   w.run("mode.visual");
   assert.deepEqual(w.shown.selection.calls, ["stuck", "collapse", "extend forward character"]);
   assert.deepEqual(w.reported(), ["visual"]);
+});
+
+test("mode.caret with keep starts visual mode over a drag and keeps it, and a click, a target or no keep give caret mode", () => {
+  const drag = { rangeCount: 1, isCollapsed: false, focusNode: { nodeType: 3 } };
+  const kept = world();
+  Object.assign(kept.shown.selection, drag);
+  assert.equal(kept.run("mode.caret", { keep: 1 }), true);
+  assert.deepEqual(kept.reported(), ["visual"]);
+  assert.deepEqual(kept.calls(), [], "the selection is not touched");
+  const plain = world();
+  Object.assign(plain.shown.selection, drag);
+  plain.run("mode.caret", {});
+  assert.deepEqual(plain.reported(), ["caret"], "no keep, as :mode caret");
+  const click = world();
+  Object.assign(click.shown.selection, { rangeCount: 1, focusNode: { nodeType: 3 } });
+  click.run("mode.caret", { keep: 1 });
+  assert.deepEqual(click.reported(), ["caret"]);
+  const hinted = world();
+  Object.assign(hinted.shown.selection, drag);
+  hinted.run("mode.caret", { keep: 1 }, { target: hinted.shown.element });
+  assert.deepEqual(hinted.reported(), ["caret"], "a hint pick stays caret");
+});
+
+test("a module from before keep ignores the arg and starts caret mode over a drag", () => {
+  const w = world({ before_keep: true });
+  Object.assign(w.shown.selection, { rangeCount: 1, isCollapsed: false, focusNode: { nodeType: 3 } });
+  assert.equal(w.run("mode.caret", { keep: 1 }), true);
+  assert.deepEqual(w.reported(), ["caret"]);
+});
+
+test("the module says the caret_keep feature in its hello", () => {
+  const checked = validate_module_hello(world().firefox.hello());
+  assert.ok(checked.ok && has_hello_feature(checked.value, "caret_keep"));
 });
 
 test("caret mode with a caret on an element at entry starts on the text at a point of the view, and a caret on text stays", () => {

@@ -965,7 +965,7 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   const hello = checked_hello({ level: 1 });
   assert.equal(hello.off, undefined);
   const said = every_feature.filter((feature) => has_hello_feature(hello, feature));
-  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "pdf_zoom" && feature !== "bar_vim" && feature !== "bar_vim_replace" && feature !== "which_key_ui_style_terminal" && feature !== "which_key_ui_style_modern" && feature !== "context_menu" && feature !== "hint_context_menu"));
+  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "pdf_zoom" && feature !== "bar_vim" && feature !== "bar_vim_replace" && feature !== "which_key_ui_style_terminal" && feature !== "which_key_ui_style_modern" && feature !== "context_menu" && feature !== "hint_context_menu" && feature !== "caret_keep"));
   assert.equal(has_hello_feature(checked_hello({ level: 2 }), "strip_range_rows"), false, "level 3 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 4 }), "which_key_ui_style"), false, "level 5 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 5 }), "strip_drop"), false, "level 6 is its minimum");
@@ -1217,4 +1217,13 @@ test("ai_chat.ask takes a listed prompt and plain text of at most 8192 character
   // Four-byte characters and a line break on every second character are the largest message the kind allows.
   const widest = validate_message({ v: V, id: "m1", kind: "ai_chat.ask", args: { prompt: "summarize", text: "\u{1f600}".repeat(MAX_CHAT_TEXT_CHARS) } }, EXTENSION_TO_MODULE_KINDS);
   assert.equal(widest.ok, true, "a text of four-byte characters went over the size cap");
+});
+
+test("mode.caret takes an optional keep, and only a module of the caret_keep level says the feature", () => {
+  assert.ok(check_module_args("mode.caret", {}).ok);
+  assert.deepEqual(check_module_args("mode.caret", { keep: 1 }), { ok: true, value: { keep: 1 } });
+  assert.equal(check_module_args("mode.caret", { keep: "selection" }).ok, false);
+  assert.equal(has_hello_feature(hello_of({ level: 15 }), "caret_keep"), false);
+  assert.equal(has_hello_feature(hello_of({ level: 16 }), "caret_keep"), true);
+  assert.equal(has_hello_feature(hello_of({ level: 16, off: ["visual"] }), "caret_keep"), false);
 });
