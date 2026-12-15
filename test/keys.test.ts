@@ -451,6 +451,16 @@ test("matcher: normal mode keeps the retry of a key a group does not bind", () =
   assert.equal(leaf_id(matcher.feed("tab_visual", "d")), "tab.close", "no prefix is typed, so a first key runs");
 });
 
+test("matcher: insert mode opens no hold, so Space after a pending key breaks the sequence", () => {
+  const matcher = matcher_for({ insert: { jk: { id: "mode.escape" }, "j<Space>x": { id: "insert.js" } } });
+  matcher.feed("insert", "j");
+  assert.equal(matcher.feed("insert", "<Space>").kind_, "pending", "a bound Space child still extends the sequence");
+  assert.equal(leaf_id(matcher.feed("insert", "x")), "insert.js");
+  const plain = matcher_for({ insert: { jk: { id: "mode.escape" } } });
+  plain.feed("insert", "j");
+  assert.deepEqual(plain.feed("insert", "<Space>"), { kind_: "no_match" });
+});
+
 test("matcher: a user Space child wins over the hold", () => {
   const matcher = matcher_for(HOLD_KEYMAP);
   matcher.feed("normal", "z");

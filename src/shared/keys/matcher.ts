@@ -72,8 +72,8 @@ export function create_matcher(keymap: CompiledKeymap, frees?: (token: string) =
 
     // A branch with an `ANY_KEY` child waits for one printable key, and a space counts. Any other token breaks the sequence, as a stray key would.
     const typed_char = token === "<Space>" ? " " : token;
-    // A branch that binds Space or takes any key as its argument keeps Space for itself. While a hold is on, a second Space ends it, at any depth of the group.
-    if (token === "<Space>" && typed.length > 0 && !count_digits && !register_keys_ && !node.children[token] && !node.children[ANY_KEY]) {
+    // A branch that binds Space or takes any key as its argument keeps Space for itself. While a hold is on, a second Space ends it, at any depth of the group. Insert mode opens no hold: Space after a pending key is text there, as in vim.
+    if (token === "<Space>" && mode !== "insert" && typed.length > 0 && !count_digits && !register_keys_ && !node.children[token] && !node.children[ANY_KEY]) {
       if (held) return reset(), { kind_: "no_match", ended_: true };
       // The hold Space stays out of `keys`, so Backspace types the group again without reopening the hold.
       held = { node, typed, keys: (keys = keys.slice(0, -1)) };

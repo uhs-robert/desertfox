@@ -75,6 +75,12 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     });
   });
 
+  await run_case("Space after a held z types both, with no hold", async () => {
+    await open();
+    await press_keys("z", "-k", "space");
+    await wait_value("z ");
+  });
+
   await run_case("a lone held z waits, then types once timeoutlen passes", async () => {
     await open();
     await press_keys("x");

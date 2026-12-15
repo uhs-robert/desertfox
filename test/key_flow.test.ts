@@ -159,7 +159,7 @@ test("in normal mode a key a group does not bind still runs as a first key", () 
 
 const INSERT_KEYMAP: KeymapConfig = {
   normal: { zi: { id: "zoom.in" } },
-  insert: { zq: { id: "insert.zq" }, abc: { id: "insert.abc" }, "y<Space>q": { id: "insert.space" }, "<C-x>s": { id: "insert.chord" }, "jg": { id: "insert.group_j" }, "jh": { id: "insert.group_h" }, jab: { id: "insert.jab" }, jcd: { id: "insert.jcd" } },
+  insert: { zq: { id: "insert.zq" }, abc: { id: "insert.abc" }, "y<Space>q": { id: "insert.space" }, "<C-x>s": { id: "insert.chord" }, "jg": { id: "insert.group_j" } },
   browser: { "<A-j>": { id: "tab.next" } },
 };
 
@@ -388,24 +388,15 @@ test("normal mode sequences never time out", (context) => {
   assert.deepEqual(typed_text, []);
 });
 
-test("a hold opened in insert mode stays open past the timeout", (context) => {
+test("Space after a held insert key types both, and shows no hold panel", (context) => {
   context.mock.timers.enable({ apis: ["setTimeout"] });
   const { typed_text, ran, panels, type } = make_insert_flow();
-  type("j", "<Space>");
+  assert.deepEqual(type("j", "<Space>"), ["cancel", "pass"]);
+  assert.deepEqual(typed_text, ["j"]);
+  assert.deepEqual(ran, []);
+  assert.equal(panels.some((panel) => panel?.held_), false);
   context.mock.timers.tick(10_000);
-  assert.deepEqual(typed_text, []);
-  assert.deepEqual(panels.at(-1), { mode: "insert", typed_: ["j"], held_: true });
-  type("g");
-  assert.deepEqual(ran, ["insert.group_j"]);
-});
-
-test("a key that ends an insert hold types nothing, because the hold ran a leaf of its group", () => {
-  for (const last of ["x", "<Escape>"]) {
-    const { typed_text, ran, type } = make_insert_flow();
-    type("j", "<Space>", "g", last);
-    assert.deepEqual(ran, ["insert.group_j"]);
-    assert.deepEqual(typed_text, [], `j typed again after ${last}`);
-  }
+  assert.deepEqual(typed_text, ["j"]);
 });
 
 test("on a non-Latin layout the held key types the letter the user typed, not its Latin stand-in", (context) => {
@@ -459,12 +450,6 @@ test("the field of a held insert key losing the focus drops the key, while a nor
   assert.deepEqual(ran, ["zoom.in"]);
 });
 
-test("Backspace that ends an insert hold keeps the group's typed key, so the next key types it", () => {
-  const { typed_text, type } = make_insert_flow();
-  type("j", "<Space>", "<Backspace>", "x");
-  assert.deepEqual(typed_text, ["j"]);
-});
-
 test("a letter outside the BMP held through the layout fallback types as itself", () => {
   const deseret = event_to_token({ key: "\u{10428}", code: "KeyJ", ctrlKey: false, altKey: false, shiftKey: false, metaKey: false });
   assert.equal(deseret, "\u{10428}", "one code point is a plain key, not a named one");
@@ -482,11 +467,4 @@ test("a page that moves the focus while the held key types restarts the breaking
   type("b", "c");
   assert.deepEqual(typed_text, ["z"]);
   assert.deepEqual(ran, ["insert.abc"]);
-});
-
-test("a two-key leaf run in an insert hold keeps the typed keys in line for Backspace", () => {
-  const { typed_text, ran, type } = make_insert_flow();
-  type("j", "<Space>", "a", "b", "c", "<Backspace>", "x");
-  assert.deepEqual(ran, ["insert.jab"]);
-  assert.deepEqual(typed_text, ["j"]);
 });
