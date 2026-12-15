@@ -358,7 +358,7 @@
         return { kind_: "pending", node: root, typed_: typed, ...progress() };
       }
       const typed_char = token === "<Space>" ? " " : token;
-      if (token === "<Space>" && typed.length > 0 && !count_digits && !register_keys_ && !node.children[token] && !node.children[ANY_KEY]) {
+      if (token === "<Space>" && mode !== "insert" && typed.length > 0 && !count_digits && !register_keys_ && !node.children[token] && !node.children[ANY_KEY]) {
         if (held) return reset(), { kind_: "no_match", ended_: true };
         held = { node, typed, keys: keys = keys.slice(0, -1) };
         return { kind_: "pending", node, typed_: typed, keys, held_: typed };
