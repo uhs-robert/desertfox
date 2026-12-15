@@ -22,6 +22,8 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await wait_label(page_id, "VIM [N]");
   };
   const of_page = (mark, page_id, type) => events.slice(mark).filter((event) => event.type === type && event.page_id === page_id);
+  // The page reports its `input` events by an async fetch, so a value in the field can come before its report. A check of the reported events waits for the last one.
+  const wait_input_report = (mark, page_id, value) => wait_event(mark, (event) => event.type === "page_input" && event.page_id === page_id && event.value === value, `${page_id} to report the input of ${JSON.stringify(value)}`);
   const toast_after = (mark, page_id, what) => wait_event(mark, (event) => event.type === "toast" && event.page_id === page_id, what);
 
   // The page's own listeners, in the page's world: each `beforeinput`, `input` and `change` it sees goes to the report, and a `data-cancel` on the body makes it cancel every `beforeinput`.
@@ -77,8 +79,10 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await wait_value("box", ".doe@example.coZm");
     await escape();
     await wait_label("vvon_email", "VIM [N]");
+    const last_mark = events.length;
     await press_keys("x");
     await wait_value("box", ".doe@example.com");
+    await wait_input_report(last_mark, "vvon_email", ".doe@example.com");
     expect((await in_active_tab(`document.getElementById("box").getAttribute("type")`)) === "email", "the type attribute changed");
     const inputs = of_page(mark, "vvon_email", "page_input");
     const kinds = inputs.map((event) => `${event.input_type}:${event.value}`);
@@ -190,6 +194,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await toast_after(mark, "vv_trim", "the toast of the refused space");
     await press_keys("x");
     await wait_value("box", "xa@b.c");
+    await wait_input_report(mark, "vv_trim", "xa@b.c");
     expect(of_page(mark, "vv_trim", "page_input").map((event) => event.value).join() === "xa@b.c", "the page saw the refused space");
   });
 
@@ -291,6 +296,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     const mark = events.length;
     await press_keys("Z");
     await wait_value("other", "Zmm@n.o");
+    await wait_input_report(mark, "vvon_click", "Zmm@n.o");
     const typed = of_page(mark, "vvon_click", "page_input");
     expect(typed.length === 1 && typed[0].trusted === true, `the page saw ${JSON.stringify(typed)}`);
   });
