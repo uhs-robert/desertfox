@@ -81,6 +81,15 @@ test("a break between text ends a line and a trailing break does not", () => {
   assert.equal(host_of([el("p", [br()])]).model.text, "");
 });
 
+test("an empty line between two breaks has a point at its own break", () => {
+  const second = br();
+  const paragraph = el("p", [txt("a"), br(), second, txt("b")]);
+  const { model } = host_of([paragraph]);
+  assert.equal(model.text, "a\n\nb");
+  assert.deepEqual(point(model, 2), { node: paragraph, offset: 2 });
+  assert.equal(model.index_of_(paragraph as unknown as Node, 2), 2);
+});
+
 test("an atomic inline is one placeholder character with a point on each side", () => {
   const image = el("img");
   const first = txt("a");

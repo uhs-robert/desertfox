@@ -1,6 +1,6 @@
 // The /rich page: a contenteditable box for the vim_rich pieces. The id names the host, each as a word of the id:
 //   plain:  a bare editing host of paragraphs, as the browser edits it with its own undo.
-//   model:  a small stand-in for a framework editor such as ProseMirror. It keeps the text as a list of paragraphs, rebuilds all its DOM from that list after each input, puts the caret back, and keeps its own history on Ctrl+Z and Ctrl+Y, grouping inputs within half a second. The browser's undo does nothing in it.
+//   model:  a small stand-in for a framework editor such as ProseMirror, with its class. It keeps the text as a list of paragraphs, rebuilds all its DOM from that list after each input, puts the caret back, and keeps its own history on Ctrl+Z and Ctrl+Y, grouping inputs within half a second. The browser's undo does nothing in it.
 //   wrapped: the host sits in a `.cm-editor` element, which vim mode leaves alone.
 // The page publishes its state on the body, where the test reads it from outside the page's world: `data-doc` is the paragraphs as JSON (the model's own list for the stand-in), `data-undo-keys` counts the Ctrl+Z and Ctrl+Y keydowns the page saw and `data-native-undo` the beforeinput events of the browser's own history.
 
@@ -21,7 +21,7 @@ export function rich_page(id) {
     window.rich_set(["one two", "three four", "five"]);
     box.focus();
   </script>`;
-  const host = `<div id="box" contenteditable="true" style="white-space:pre-wrap;border:1px solid;min-height:3em;width:400px"></div>`;
+  const host = `<div id="box" ${model ? 'class="ProseMirror" ' : ""}contenteditable="true" style="white-space:pre-wrap;border:1px solid;min-height:3em;width:400px"></div>`;
   return { body: words.includes("wrapped") ? `<div class="cm-editor">${host}</div>${script}` : `${host}${script}` };
 }
 
@@ -62,10 +62,12 @@ const STAND_IN = `
   });
   box.addEventListener("keydown", (event) => {
     if (!event.ctrlKey || (event.key !== "z" && event.key !== "y")) return;
-    event.preventDefault();
     count("undoKeys");
-    if (event.key === "z" && undo_stack.length) restore(undo_stack, redo_stack);
-    else if (event.key === "y" && redo_stack.length) restore(redo_stack, undo_stack);
+    // A framework takes the key only when it has a step to walk, as ProseMirror's undo command does.
+    const [from, to] = event.key === "z" ? [undo_stack, redo_stack] : [redo_stack, undo_stack];
+    if (from.length === 0) return;
+    event.preventDefault();
+    restore(from, to);
   });
   window.rich_lines = () => doc.slice();
   const set_model = (lines) => {

@@ -57,7 +57,7 @@ export function build_rich_text(host: HTMLElement): RichText {
       const char = data[offset]!;
       const blank = !pre && COLLAPSIBLE.test(char);
       if (blank && blank_before) continue;
-      piece += blank ? " " : char === " " ? " " : char;
+      piece += blank ? " " : char === "\u00a0" ? " " : char;
       offsets.push(offset);
       blank_before = blank;
     }
@@ -72,11 +72,10 @@ export function build_rich_text(host: HTMLElement): RichText {
 
   const add_break = (br: Element, block: Element): void => {
     open_line(block);
-    const empty_line = text === "" || text.endsWith("\n");
-    if (is_trailing(br, block)) {
-      if (empty_line) runs.push({ from: text.length, length: 0, node: br, point: { node: br.parentNode!, offset: child_index(br) } });
-      return;
-    }
+    const trailing = is_trailing(br, block);
+    // An empty line has no character to point at, so a break is its point: the placeholder break of an empty block, or the break that ends the line.
+    if (text === "" || text.endsWith("\n")) runs.push({ from: text.length, length: 0, node: br, point: { node: br.parentNode!, offset: child_index(br) } });
+    if (trailing) return;
     text += "\n";
     after_space = true;
   };

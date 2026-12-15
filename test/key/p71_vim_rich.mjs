@@ -113,6 +113,15 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     expect(counts[0] === "2" && counts[1] === "0", `the page saw ${counts[0]} undo keys and ${counts[1]} native undos`);
   });
 
+  await run_case("model: u with nothing to undo runs no browser undo, which would rewrite the page's history", async () => {
+    await enter("rich_model_empty_history");
+    await press_keys("u");
+    await poll_until("the undo key", async () => (await in_active_tab(`document.body.dataset.undoKeys`)) === "1");
+    await sleep(200);
+    const state = JSON.parse(await in_active_tab(`JSON.stringify([document.body.dataset.doc, document.body.dataset.nativeUndo])`));
+    expect(state[0] === JSON.stringify(START) && state[1] === "0", `doc ${state[0]}, native undos ${state[1]}`);
+  });
+
   await run_case("a host inside .cm-editor leaves vim mode alone", async () => {
     const page_id = "rich_plain_wrapped";
     await open_page("rich", page_id, { new_tab: true });

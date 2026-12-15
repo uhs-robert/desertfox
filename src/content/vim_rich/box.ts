@@ -57,21 +57,30 @@ export function create_rich_box(host: HTMLElement): RichBox {
     setSelectionRange: (start, end, direction) => {
       const first = current().edge_at_(start);
       const last = current().edge_at_(end);
-      if (!first || !last) return;
+      // A range that cannot be placed must not leave the selection where it was: the edit after it would land there.
+      if (!first || !last) throw new RangeError("no DOM point for the range");
       const [from, to] = direction === "backward" ? [last, first] : [first, last];
       getSelection()?.setBaseAndExtent(from.node, from.offset, to.node, to.offset);
     },
   };
 }
 
-const KEY_OF = { undo: { key: "z", code: "KeyZ" }, redo: { key: "y", code: "KeyY" } };
+// The shortcut a framework binds, as ProseMirror does: Mod-z and Mod-y, and Shift-Mod-z for redo on a Mac.
+function history_key(command: "undo" | "redo"): KeyboardEventInit {
+  const mac = /Mac/.test(navigator.platform);
+  const redo_with_shift = mac && command === "redo";
+  return { key: command === "undo" || redo_with_shift ? "z" : "y", code: command === "undo" || redo_with_shift ? "KeyZ" : "KeyY", shiftKey: redo_with_shift, metaKey: mac, ctrlKey: !mac };
+}
 
-// The page's own undo or redo keeps a framework's history right, because the framework hears its key. The browser's undo runs the DOM back and the framework records that as one more edit. So the key goes first, and the browser's undo runs only when no handler took the key. An answer is true when the text changed.
+// The roots of editors that keep their own history. The browser's undo would run their DOM back, and they record that as one more edit.
+const OWN_HISTORY = ".ProseMirror,[data-lexical-editor],[data-slate-editor],.ql-editor,.DraftEditor-root";
+
+// The page's own undo or redo keeps a framework's history right, because the framework hears its key. So the key goes first. The browser's undo runs only on a bare host: an editor with its own history answers a key with nothing to undo by not taking it, and the browser's undo would then rewrite its DOM. An answer is true when the text changed.
 function walk_history(host: HTMLElement, box: RichBox, command: "undo" | "redo"): boolean {
   const before = box.value;
-  const key = new KeyboardEvent("keydown", { ...KEY_OF[command], ctrlKey: true, bubbles: true, cancelable: true, composed: true });
+  const key = new KeyboardEvent("keydown", { ...history_key(command), bubbles: true, cancelable: true, composed: true });
   host.dispatchEvent(key);
-  if (!key.defaultPrevented) document.execCommand(command);
+  if (!key.defaultPrevented && !host.closest(OWN_HISTORY)) document.execCommand(command);
   return box.value !== before;
 }
 

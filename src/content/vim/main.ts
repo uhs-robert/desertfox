@@ -96,7 +96,7 @@ function commands(host: PageHostApi): void {
   host.register_handler_("vim.start", (args) => {
     const begin = () => void (host.get_mode() === "vim" && session.start(args.back === 1));
     const field = host.focused_();
-    if (!field || hook_of(field)) return begin();
+    if (!field || hook_of(field) || !takes_vim_mode(field)) return begin();
     // A field with no caret API needs `vim_virtual` first, and a contenteditable box needs `vim_rich`. Keys wait until the session has started on it, and a load that fails ends the mode as a failed `vim` load does.
     // A failed load goes back to insert mode before the held keys replay, so they type in the field.
     const started = ((field as HTMLInputElement).selectionStart === null ? host.run_command_("vim_virtual.ready", "vim_virtual", {}) : host.run_command_("vim_rich.ready", "vim_rich", {})).then((outcome) => (outcome.ok ? begin() : (host.set_mode_("insert"), outcome)));
