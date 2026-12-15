@@ -334,6 +334,83 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await poll_until("the 9 at the start", async () => (await inner_value()) === "9234");
   });
 
+  // The page's pixels in a box of its viewport, as Firefox paints them with the top layer: [r, g, b, a] per pixel, row by row.
+  const painted = (box) =>
+    evaluate_in_chrome(rdp, `(async () => {
+      const window = Services.wm.getMostRecentWindow("navigator:browser");
+      const bitmap = await window.gBrowser.selectedBrowser.browsingContext.currentWindowGlobal.drawSnapshot(new window.DOMRect(${box.x}, ${box.y}, ${box.width}, ${box.height}), 1, "white");
+      const canvas = window.document.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
+      canvas.width = ${box.width};
+      canvas.height = ${box.height};
+      const context = canvas.getContext("2d");
+      context.drawImage(bitmap, 0, 0);
+      return Array.from(context.getImageData(0, 0, ${box.width}, ${box.height}).data);
+    })()`);
+  const pixels_of = (data) => Array.from({ length: data.length / 4 }, (_, index) => data.slice(index * 4, index * 4 + 3));
+  // The block of vim mode: the field's red text color at 0.4 opacity over the white field.
+  const is_block_pink = ([r, g, b]) => r > 230 && Math.abs(g - 153) < 30 && Math.abs(b - 153) < 30;
+
+  await run_case("an email field in a modal dialog shows the drawn block above the dialog, and a page rule on ::backdrop dims nothing more", async () => {
+    await page_with("vv_dialog", "email", "");
+    await in_active_tab(`(() => {
+      document.getElementById("box").remove();
+      const style = document.createElement("style");
+      style.textContent = "::backdrop { background: rgb(0 0 0 / 0.5); } dialog { padding: 20px; border: 0; background: white; } #box { font: 20px monospace; color: rgb(255, 0, 0); background: white; border: 0; padding: 0; width: 300px; height: 30px; outline: none; }";
+      document.head.append(style);
+      document.body.insertAdjacentHTML("beforeend", '<dialog id="dialog"><input id="box" type="email"></dialog>');
+      document.getElementById("dialog").showModal();
+      document.getElementById("box").focus();
+      return 0;
+    })()`);
+    await press_keys("a", "b", "@", "c", "d");
+    await wait_value("box", "ab@cd");
+    await press_keys(...ALT("n"));
+    await wait_label("vv_dialog", "VIM [N]");
+    await press_keys("0");
+    await sleep(300);
+    const field = await in_active_tab(`(() => { const box = document.getElementById("box").getBoundingClientRect(); return { x: Math.round(box.left), y: Math.round(box.top), height: Math.round(box.height) }; })()`);
+    // The left half of the block on the first character, a band across the middle of the line.
+    const cell = pixels_of(await painted({ x: field.x + 1, y: field.y + field.height / 2 - 5, width: 5, height: 10 }));
+    const pink = cell.filter(is_block_pink).length;
+    expect(pink >= cell.length * 0.4, `only ${pink} of ${cell.length} pixels of the first character show the block`);
+    // The dialog's padding, left of the field, stays white: a backdrop of the caret's host would dim it with the page's rule.
+    const [padding] = pixels_of(await painted({ x: field.x - 10, y: field.y + 5, width: 1, height: 1 }));
+    expect(padding.every((channel) => channel > 240), `the dialog's padding is ${padding}`);
+  });
+
+  await run_case("in a frame with no mode badge, an email field in a modal dialog shows the drawn block above the dialog, and a page rule on ::backdrop dims nothing more", async () => {
+    await page_with("vv_dialog_frame", "email", "");
+    await in_active_tab(`(() => {
+      document.getElementById("box").remove();
+      const frame = document.createElement("iframe");
+      frame.id = "frame";
+      frame.style.cssText = "width: 600px; height: 300px; border: 0";
+      document.body.prepend(frame);
+      const doc = frame.contentDocument;
+      const style = doc.createElement("style");
+      style.textContent = "::backdrop { background: rgb(0 0 0 / 0.5); } dialog { padding: 20px; border: 0; background: white; } #box { font: 20px monospace; color: rgb(255, 0, 0); background: white; border: 0; padding: 0; width: 300px; height: 30px; outline: none; }";
+      doc.head.append(style);
+      doc.body.insertAdjacentHTML("beforeend", '<dialog id="dialog"><input id="box" type="email"></dialog>');
+      doc.getElementById("dialog").showModal();
+      doc.getElementById("box").focus();
+      return 0;
+    })()`);
+    await press_keys("a", "b", "@", "c", "d");
+    await poll_until("the frame's field to hold ab@cd", async () => (await in_active_tab(`document.getElementById("frame").contentDocument.getElementById("box").value`)) === "ab@cd");
+    await press_keys(...ALT("n"));
+    await sleep(500);
+    await press_keys("0");
+    await sleep(300);
+    const field = await in_active_tab(`(() => { const frame = document.getElementById("frame").getBoundingClientRect(); const inner = document.getElementById("frame").contentDocument.getElementById("box").getBoundingClientRect(); const box = { left: frame.left + inner.left, top: frame.top + inner.top, height: inner.height }; return { x: Math.round(box.left), y: Math.round(box.top), height: Math.round(box.height) }; })()`);
+    // The left half of the block on the first character, a band across the middle of the line.
+    const cell = pixels_of(await painted({ x: field.x + 1, y: field.y + field.height / 2 - 5, width: 5, height: 10 }));
+    const pink = cell.filter(is_block_pink).length;
+    expect(pink >= cell.length * 0.4, `only ${pink} of ${cell.length} pixels of the first character show the block`);
+    // The dialog's padding, left of the field, stays white: a backdrop of the caret's host would dim it with the page's rule.
+    const [padding] = pixels_of(await painted({ x: field.x - 10, y: field.y + 5, width: 1, height: 1 }));
+    expect(padding.every((channel) => channel > 240), `the dialog's padding is ${padding}`);
+  });
+
   // Set DESERTFOX_SHOT_DIR to save the drawn caret, in a left-aligned field and in a right-aligned number field, for a person to look at.
   const shot_dir = process.env.DESERTFOX_SHOT_DIR;
   if (shot_dir) {

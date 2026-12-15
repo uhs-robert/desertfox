@@ -102,7 +102,8 @@ function start(host: PageHostApi): void {
     drawing.wake();
   }, true);
   // A field that left the page sends no focusout, so the next focus clears the drawing and shows the caret again.
-  window.addEventListener("focusin", drawing.wake, true);
+  window.addEventListener("focusin", drawing.show_again, true);
+  document.addEventListener("fullscreenchange", drawing.show_again, true);
 }
 
 const host = page.desertfox_host;

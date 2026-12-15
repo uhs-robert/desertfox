@@ -5,6 +5,7 @@ import { LAYER_ATTRIBUTE, RESTACKED_EVENT } from "../shared/layers.ts";
 import { FIRST_READ_DEADLINE_MS, PANEL_HOST_TOKEN_RESET, theme_css, THEME_STORAGE_KEY, USER_CSS_STORAGE_KEY } from "../shared/theme/apply.ts";
 import { watch_stored } from "../shared/storage_watch.ts";
 import { load_style_fonts } from "./panel_fonts.ts";
+import { ensure_backdrop_reset } from "./backdrop_reset.ts";
 import type { StoredTheme } from "../shared/theme/apply.ts";
 
 // Each surface holds, after its built-in structure, the ui style sheet (the look), a theme sheet and then a user CSS sheet, so user CSS wins and the theme's tokens beat any default the look sets. Every surface of the
@@ -99,25 +100,6 @@ export function create_surface(class_name: string, style: string, layer: number)
   if (waiting_for_reads) host.style.visibility = "hidden";
   root.append(style_element, sheets.look, sheets.theme, sheets.user, text);
   return { host, text };
-}
-
-// A popover in the top layer gets a ::backdrop, and a page rule on ::backdrop (a blur, a dim) styles it too. A `:host::backdrop`
-// rule in the shadow style does not reach it, so one document-level rule resets the backdrops of our hosts only. It is a style
-// element on the root element, one per document, shared by every bundle and kept by `ensure_backdrop_reset` at every mount. Rejected: an adopted stylesheet, which Firefox
-// does not let a content script add to a page document and which a page replaces with one assignment; and a user-origin sheet,
-// which needs the scripting permission. A style element outside <head> survives a page that rewrites <head>, and a removed
-// one comes back at the next mount.
-export const BACKDROP_RESET_CSS = `[popover][${LAYER_ATTRIBUTE}]::backdrop { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; filter: none !important; background: transparent !important; opacity: 1 !important; }`;
-// Not the layer attribute: the restack in `mount_surface` selects every child that carries that one.
-const BACKDROP_RESET_ATTRIBUTE = "data-desertfox-backdrop-reset";
-
-// Found by its attribute, not by module state: each lazy bundle holds its own copy of this file, and all share one element.
-function ensure_backdrop_reset(): void {
-  if (document.documentElement.querySelector(`:scope > [${BACKDROP_RESET_ATTRIBUTE}]`)) return;
-  const style_element = document.createElement("style");
-  style_element.setAttribute(BACKDROP_RESET_ATTRIBUTE, "");
-  style_element.textContent = BACKDROP_RESET_CSS;
-  document.documentElement.append(style_element);
 }
 
 // Mounts a surface in the top layer, above any modal dialog or popover. Top-layer order follows show order and ignores
