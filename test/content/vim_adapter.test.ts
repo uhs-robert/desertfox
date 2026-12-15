@@ -1028,3 +1028,15 @@ test("a mouse press that leaves the drawn visual range alone adopts nothing, so 
   assert.equal(s.box.selectionStart, start);
   assert.ok((s.box.selectionEnd ?? 0) > (end ?? 0));
 });
+
+test("a mouse drag over exactly the drawn range the other way round is a new selection", async () => {
+  const s = setup("hello world again", 0);
+  await s.session.run(["v", "l", "l"], undefined, undefined);
+  const [start, end] = [s.box.selectionStart!, s.box.selectionEnd!];
+  s.box.setSelectionRange(start, end);
+  s.box.selectionDirection = "backward";
+  s.session.mouse_up();
+  await s.session.run(["l"], undefined, undefined);
+  assert.equal(s.box.selectionStart, start + 1, "the caret is on the start now, so l moves it in");
+  assert.equal(s.box.selectionEnd, end);
+});
