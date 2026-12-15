@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { create_key_flow } from "../src/content/key_flow.ts";
 import type { PendingPrefix } from "../src/content/key_flow.ts";
 import { create_mode_state } from "../src/content/mode_state.ts";
-import { compile_keymap, create_matcher } from "../src/shared/keys/index.ts";
+import { compile_keymap, create_matcher, event_to_token } from "../src/shared/keys/index.ts";
 import { merge_keymaps, default_layer_of } from "../src/background/keymap_merge.ts";
 import type { KeymapConfig } from "../src/shared/index.ts";
 
@@ -159,7 +159,7 @@ test("in normal mode a key a group does not bind still runs as a first key", () 
 
 const INSERT_KEYMAP: KeymapConfig = {
   normal: { zi: { id: "zoom.in" } },
-  insert: { zq: { id: "insert.zq" }, abc: { id: "insert.abc" }, "y<Space>q": { id: "insert.space" }, "<C-x>s": { id: "insert.chord" }, "jg": { id: "insert.group_j" }, "jh": { id: "insert.group_h" } },
+  insert: { zq: { id: "insert.zq" }, abc: { id: "insert.abc" }, "y<Space>q": { id: "insert.space" }, "<C-x>s": { id: "insert.chord" }, "jg": { id: "insert.group_j" }, "jh": { id: "insert.group_h" }, jab: { id: "insert.jab" }, jcd: { id: "insert.jcd" } },
   browser: { "<A-j>": { id: "tab.next" } },
 };
 
@@ -170,7 +170,8 @@ function make_insert_flow(settings: { timeout?: boolean; timeoutlen?: number } =
   const panels: (PendingPrefix | undefined)[] = [];
   // Each entry is a typed text or the decision of a key, in the order they reach the field.
   const order: string[] = [];
-  const flags = { in_field: true };
+  // `on_type` runs inside the typing, as a page's input handler does.
+  const flags: { in_field: boolean; on_type?: (() => void) | undefined } = { in_field: true };
   const flow = create_key_flow({
     in_editable_field_: () => flags.in_field,
     user_input_seen_: () => true,
@@ -185,7 +186,7 @@ function make_insert_flow(settings: { timeout?: boolean; timeoutlen?: number } =
     loading_sink_bundles_: () => [],
     sink_of_: () => undefined,
     on_prefix_: (prefix) => void panels.push(prefix),
-    type_text_: (text) => void (typed_text.push(text), order.push(`text ${text}`)),
+    type_text_: (text) => void (typed_text.push(text), order.push(`text ${text}`), flags.on_type?.()),
   });
   state.listen(() => flow.reset_sequence_());
   const { compiled } = compile_keymap(merge_keymaps(INSERT_KEYMAP, {}), settings, () => ({ ok: true }) as never, undefined, default_layer_of(INSERT_KEYMAP, {}));
@@ -461,5 +462,31 @@ test("the field of a held insert key losing the focus drops the key, while a nor
 test("Backspace that ends an insert hold keeps the group's typed key, so the next key types it", () => {
   const { typed_text, type } = make_insert_flow();
   type("j", "<Space>", "<Backspace>", "x");
+  assert.deepEqual(typed_text, ["j"]);
+});
+
+test("a letter outside the BMP held through the layout fallback types as itself", () => {
+  const deseret = event_to_token({ key: "\u{10428}", code: "KeyJ", ctrlKey: false, altKey: false, shiftKey: false, metaKey: false });
+  assert.equal(deseret, "\u{10428}", "one code point is a plain key, not a named one");
+  const { typed_text, flow } = make_insert_flow();
+  flow.handle_token_(deseret!, false, undefined, "j");
+  flow.handle_token_("w");
+  assert.deepEqual(typed_text, ["\u{10428}"]);
+});
+
+test("a page that moves the focus while the held key types restarts the breaking key in the new field", () => {
+  const { typed_text, ran, flags, flow, type } = make_insert_flow();
+  flags.on_type = () => flow.field_left_();
+  type("z", "a");
+  flags.on_type = undefined;
+  type("b", "c");
+  assert.deepEqual(typed_text, ["z"]);
+  assert.deepEqual(ran, ["insert.abc"]);
+});
+
+test("a two-key leaf run in an insert hold keeps the typed keys in line for Backspace", () => {
+  const { typed_text, ran, type } = make_insert_flow();
+  type("j", "<Space>", "a", "b", "c", "<Backspace>", "x");
+  assert.deepEqual(ran, ["insert.jab"]);
   assert.deepEqual(typed_text, ["j"]);
 });

@@ -232,7 +232,8 @@ export function create_key_flow(deps: KeyFlowDeps) {
     // A key that breaks the sequence makes the matcher start over, so its result holds that key alone, or nothing. A Space that opens a hold keeps the keys before it, and one that ends a hold is spent.
     const broke = was_in_progress && (result.kind_ === "no_match" ? !result.ended_ : result.keys?.length === 1 && !result.held_);
     // Before the breaking key reaches the field, so the text keeps the typed order.
-    if (broke) type_held();
+    // A page that moves the focus on the typed text resets the sequence inside `type_held`. The key then starts fresh in the new field, on the reset matcher.
+    if (broke && (type_held(), !sequence_in_progress)) result = active.feed(mode, token);
     // A find key waits for its target, unless a find is live: then the same press repeats it.
     if (result.kind_ === "pending" && result.node.children[LIVE_KEY] && deps.sink_of_(mode)?.live_?.()) result = active.feed(mode, LIVE_KEY);
     holding = result.kind_ !== "no_match" && !!result.held_;
@@ -240,7 +241,7 @@ export function create_key_flow(deps: KeyFlowDeps) {
     if (result.kind_ === "pending") {
       ({ typed_: typed, keys, register_keys_: register } = result);
       // A hold Space stays out of `keys`, so it stays out of `held_typed` too.
-      if (keys.at(-1) === token) held_typed = [...held_typed, typed_now].slice(-keys.length);
+      if (keys.at(-1) === token) held_typed = [...held_typed.slice(0, keys.length - 1), typed_now];
     }
     else if (result.kind_ === "match" && holding) keys = result.keys!;
     at_hold = holding && (result.kind_ === "match" || typed.length === (result as { held_: string[] }).held_.length);
