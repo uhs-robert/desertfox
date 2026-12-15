@@ -149,10 +149,22 @@ function move_to_find(open: Session, find: CharFind, count: number, again: boole
   paint(open);
 }
 
+// Whether a fresh caret start would find a drag of the page and no search match, which the user means to keep.
+function drag_waits_for_visual(): boolean {
+  if (sessions.open_() || page.desertfox_pick_target !== undefined) return false;
+  const model = page_text.read(undefined);
+  return find.position(model) === undefined && selections_of(model).some((selection) => page_selection_cursor(model, selection) !== undefined);
+}
+
 const sink_for = (mode: CaretMode) => ({
   // Showing the caret on entry is what makes entering the mode draw it at once.
   enter: () => {
     find_mode.end();
+    // `v` over a drag selects the dragged text, because caret mode would clear it.
+    if (mode === "caret" && drag_waits_for_visual()) {
+      page.desertfox_host.set_mode_("visual");
+      return;
+    }
     const failed = sessions.enter_(mode);
     if (failed) page.desertfox_host.show_toast_(failed);
   },

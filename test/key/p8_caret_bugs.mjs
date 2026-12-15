@@ -62,18 +62,26 @@ export async function run_cases({ run_case, expect, open_page, press_keys, poll_
 
   // Something else selects the match, as a find does: `window.find`, because "/" is page search in normal mode and leaves the page selection alone.
   const select_needle = () => evaluate_in_background(rdp, extension_id, `(async () => { const [tab] = await browser.tabs.query({ active: true, currentWindow: true }); return browser.tabs.executeScript(tab.id, { code: 'window.find("needle")' }); })()`);
-  await run_case("V after a find selected the match puts the caret on its last letter", async () => {
+  // A selection some other find made is a plain page selection, so `v` keeps it as the drag case does.
+  await run_case("v after another find selected the match enters visual mode on it", async () => {
     await open_page("caret_bug_find", "find_a", { new_tab: true });
     const mark_find = events.length;
     await select_needle();
     await wait_event(mark_find, (event) => is_selection_of("find_a")(event) && event.text === "needle", "the find to select needle");
-    const mark = events.length;
-    await press_keys("gV");
-    await wait_for_last_selection("find_a", mark, (last) => last.text === "e", 'V to put the caret on "e", the last letter of needle');
-    const mark_w = events.length;
-    await press_keys("w");
-    await wait_event(mark_w, (event) => event.type === "selection" && event.page_id === "find_a" && event.text === "s", "w to the word after the match");
+    await press_and_wait_for_badge("find_a", "v", "VISUAL");
+    await barrier("find_a");
+    const text = last_selection_text("find_a");
+    expect(text === "needle", `the selection is ${JSON.stringify(text)}, expected "needle"`);
     await escape_to_normal("find_a");
+  });
+
+  await run_case("v after a search with / puts the caret on the first letter of the match", async () => {
+    await open_page("caret_bug_find", "find_s", { new_tab: true });
+    const mark_search = events.length;
+    await search_with_line("needle");
+    await press_keys("v");
+    await wait_for_last_selection("find_s", mark_search, (last) => last.text === "n", 'v to put the caret on "n" of the match');
+    await escape_to_normal("find_s");
   });
 
   // In caret mode "/" opens the DesertFox search line, and the match it finds moves the page selection under the session.
@@ -228,14 +236,17 @@ export async function run_cases({ run_case, expect, open_page, press_keys, poll_
       await wait_for_last_selection(page_id, mark, (last) => last.text === expected, `l to leave the selection as ${JSON.stringify(expected)}`);
       await escape_to_normal(page_id);
     });
-    await run_case(`v after a ${name} drag puts the caret where the mouse was released`, async () => {
+    await run_case(`v after a ${name} drag enters visual mode with the dragged text`, async () => {
       const page_id = `drag_c_${name}`;
       await open_page("caret_bug_find", page_id, { new_tab: true });
       await drag_and_wait(page_id, from, to, "needle");
-      const expected = name === "forward" ? "e" : "n";
+      await press_and_wait_for_badge(page_id, "v", "VISUAL");
+      await barrier(page_id);
+      const text = last_selection_text(page_id);
+      expect(text === "needle", `the selection is ${JSON.stringify(text)}, expected "needle"`);
       const mark = events.length;
-      await press_keys("v");
-      await wait_for_last_selection(page_id, mark, (last) => last.text === expected, `v to put the caret on ${JSON.stringify(expected)}, where the mouse was released`);
+      await press_keys("l");
+      await wait_for_last_selection(page_id, mark, (last) => last.text === "needle ", 'l to move the release end out, leaving "needle "');
       await escape_to_normal(page_id);
     });
   }

@@ -995,3 +995,26 @@ test("Escape ends Replace when the box refuses its count expansion, and `.` repe
   await s.session.run(["u"], undefined, undefined);
   assert.equal(s.box.value, "abc");
 });
+
+test("v after a selection the mouse made keeps the selection in visual mode", async () => {
+  for (const [from, to, direction] of [[2, 7, "forward"], [2, 7, "backward"]] as const) {
+    const s = setup("hello world again", 0);
+    s.box.setSelectionRange(from, to);
+    s.box.selectionDirection = direction;
+    s.session.mouse_up();
+    await s.session.run(["v"], undefined, undefined);
+    assert.equal(s.box.selectionStart, from, direction);
+    assert.equal(s.box.selectionEnd, to, direction);
+    assert.equal(s.parts.at(-1), "vim_visual", direction);
+  }
+});
+
+test("a selection the mouse makes inside visual mode replaces the visual range", async () => {
+  const s = setup("hello world again", 0);
+  await s.session.run(["v", "l", "l"], undefined, undefined);
+  s.box.setSelectionRange(6, 11);
+  s.session.mouse_up();
+  await s.session.run(["l"], undefined, undefined);
+  assert.equal(s.box.selectionStart, 6);
+  assert.equal(s.box.selectionEnd, 12);
+});

@@ -208,13 +208,21 @@ export function create_session(deps: SessionDeps) {
   function feed(token: string): Outcome {
     const target = current_box();
     if (!target) return NO_BOX;
-    // A selection made with the mouse in normal mode is a visual selection, as in Vim.
-    if (mouse_selected && state.mode === "normal" && target.selectionEnd !== target.selectionStart) {
+    // A selection made with the mouse is a visual selection, as in Vim, and it replaces the range of a visual mode already on.
+    const from_normal = state.mode === "normal";
+    const mouse_took = mouse_selected && (from_normal || state.mode === "visual" || state.mode === "visual_line") && target.selectionEnd !== target.selectionStart;
+    if (mouse_took) {
       const [first, last] = [target.selectionStart!, target.selectionEnd! - 1];
       ends = target.selectionDirection === "backward" ? { anchor: last, caret: first } : { anchor: first, caret: last };
-      put({ ...state, mode: "visual" });
+      if (from_normal) put({ ...state, mode: "visual" });
     }
     mouse_selected = false;
+    // Vim's `v` would end the visual mode the mouse just started. The key that asks for visual mode keeps the selection instead.
+    if (mouse_took && from_normal && token === "v") {
+      const span = visual_span(target.value, "visual", ends, selection_through_break(state, ends));
+      target.setSelectionRange(span.start, span.end, ends.caret < ends.anchor ? "backward" : "forward");
+      return DONE;
+    }
     const view = { ...read_box(target, deps.is_secret(target)), ...(state.mode === "normal" || state.mode === "replace" ? {} : ends) };
     const replay = token === "." && state.mode === "normal" && !state.parse.wait && !state.parse.operator;
     // The engine starts a new run when the box is not as it left it, and the new run is a group of its own.
