@@ -45,7 +45,7 @@
   var MODIFIER_KEY_NAMES = /* @__PURE__ */ new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "OS", "CapsLock", "Dead", "Unidentified", "Process"]);
   var is_letter = (char) => char.toLowerCase() !== char.toUpperCase();
   function format_token(mods, name) {
-    return mods === "" && name.length > 1 ? `<${name}>` : mods === "" ? name : `<${mods}-${name}>`;
+    return mods === "" && [...name].length > 1 ? `<${name}>` : mods === "" ? name : `<${mods}-${name}>`;
   }
   function event_to_token(event) {
     let key = event.key;
