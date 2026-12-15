@@ -1,7 +1,7 @@
 // The drawn caret of a field with a virtual caret (`box.ts`): a block in vim mode, the span in visual mode and a bar in an insert of the session, or the span that Shift selected there. The browser's own caret is hidden there, because it sits at the end of the text after every write.
 
 import { LAYER_ATTRIBUTE, LAYERS } from "../../shared/layers.ts";
-import { ensure_backdrop_reset } from "../backdrop_reset.ts";
+import { show_on_top } from "../top_layer.ts";
 import { character_step } from "./box.ts";
 
 // What to draw: the field, the kept selection and whether the field is in an insert. None while no kept field has the focus.
@@ -42,17 +42,20 @@ export function create_caret_drawing(read: () => CaretView | undefined) {
     return mirror.getBoundingClientRect().width;
   };
 
-  function draw(view: CaretView): void {
+  function draw(view: CaretView): boolean {
     const { field, insert } = view;
     const rect = field.getBoundingClientRect();
     const style = getComputedStyle(field);
     const text = shown_text(field);
     const signature = () => [rect.left, rect.top, rect.width, rect.height, field.scrollLeft, field.clientWidth, text, view.start, view.end, insert, style.color, style.font, style.textAlign, style.paddingLeft, style.borderLeftWidth, style.letterSpacing, style.wordSpacing].join();
-    if (signature() === drawn && host.matches(":popover-open")) return;
+    if (signature() === drawn && host.matches(":popover-open")) return true;
     if (!host.matches(":popover-open")) {
-      ensure_backdrop_reset();
-      document.documentElement.append(host);
-      host.showPopover();
+      // A page that stripped the popover attribute or cancels beforetoggle makes the show throw. Draw nothing then, and stop following until the next wake.
+      try {
+        show_on_top(host);
+      } catch {
+        return false;
+      }
     }
     mirror.style.cssText = `position: absolute; visibility: hidden; white-space: pre; ${TEXT_PROPERTIES.map((name) => `${name}: ${style.getPropertyValue(name)}`).join("; ")}`;
     const text_left = rect.left + px(style.borderLeftWidth) + px(style.paddingLeft);
@@ -76,6 +79,7 @@ export function create_caret_drawing(read: () => CaretView | undefined) {
     const visible_right = Math.min(text_left + text_box_width, text_left + right - field.scrollLeft);
     cell.style.cssText = `position: fixed; left: ${visible_left}px; top: ${rect.top + (rect.height - height) / 2}px; width: ${Math.max(0, visible_right - visible_left)}px; height: ${height}px; background: ${style.color}; opacity: ${bar ? 1 : 0.4};`;
     drawn = signature();
+    return true;
   }
 
   function tick(): void {
@@ -83,11 +87,12 @@ export function create_caret_drawing(read: () => CaretView | undefined) {
     const view = read();
     if (!view) {
       if (host.matches(":popover-open")) host.hidePopover();
+      // The host's inline `all: initial` beats the UA rule that hides a closed popover, so the cell hides itself.
+      cell.style.cssText = "display: none";
       drawn = "";
       return;
     }
-    draw(view);
-    frame = requestAnimationFrame(tick);
+    if (draw(view)) frame = requestAnimationFrame(tick);
   }
 
   function wake(): void {

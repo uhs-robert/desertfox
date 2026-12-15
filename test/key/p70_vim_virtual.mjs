@@ -350,6 +350,14 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
   // The block of vim mode: the field's red text color at 0.4 opacity over the white field.
   const is_block_pink = ([r, g, b]) => r > 230 && Math.abs(g - 153) < 30 && Math.abs(b - 153) < 30;
 
+  // Waits until the left half of the first character, a band across the middle of the line, shows the block (or shows none).
+  const block_on_first_character = (field, shown) =>
+    poll_until(shown ? "the block on the first character" : "no block on the first character", async () => {
+      const cell = pixels_of(await painted({ x: field.x + 1, y: field.y + field.height / 2 - 5, width: 5, height: 10 }));
+      const pink = cell.filter(is_block_pink).length;
+      return shown ? pink >= cell.length * 0.4 : pink === 0;
+    });
+
   await run_case("an email field in a modal dialog shows the drawn block above the dialog, and a page rule on ::backdrop dims nothing more", async () => {
     await page_with("vv_dialog", "email", "");
     await in_active_tab(`(() => {
@@ -367,15 +375,14 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await press_keys(...ALT("n"));
     await wait_label("vv_dialog", "VIM [N]");
     await press_keys("0");
-    await sleep(300);
     const field = await in_active_tab(`(() => { const box = document.getElementById("box").getBoundingClientRect(); return { x: Math.round(box.left), y: Math.round(box.top), height: Math.round(box.height) }; })()`);
-    // The left half of the block on the first character, a band across the middle of the line.
-    const cell = pixels_of(await painted({ x: field.x + 1, y: field.y + field.height / 2 - 5, width: 5, height: 10 }));
-    const pink = cell.filter(is_block_pink).length;
-    expect(pink >= cell.length * 0.4, `only ${pink} of ${cell.length} pixels of the first character show the block`);
+    await block_on_first_character(field, true);
     // The dialog's padding, left of the field, stays white: a backdrop of the caret's host would dim it with the page's rule.
     const [padding] = pixels_of(await painted({ x: field.x - 10, y: field.y + 5, width: 1, height: 1 }));
     expect(padding.every((channel) => channel > 240), `the dialog's padding is ${padding}`);
+    // Leaving the field hides the drawn block: the host's own `all: initial` would keep a closed popover painting.
+    await in_active_tab(`(() => { document.getElementById("box").blur(); return 0; })()`);
+    await block_on_first_character(field, false);
   });
 
   await run_case("in a frame with no mode badge, an email field in a modal dialog shows the drawn block above the dialog, and a page rule on ::backdrop dims nothing more", async () => {
@@ -398,14 +405,9 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await press_keys("a", "b", "@", "c", "d");
     await poll_until("the frame's field to hold ab@cd", async () => (await in_active_tab(`document.getElementById("frame").contentDocument.getElementById("box").value`)) === "ab@cd");
     await press_keys(...ALT("n"));
-    await sleep(500);
-    await press_keys("0");
-    await sleep(300);
     const field = await in_active_tab(`(() => { const frame = document.getElementById("frame").getBoundingClientRect(); const inner = document.getElementById("frame").contentDocument.getElementById("box").getBoundingClientRect(); const box = { left: frame.left + inner.left, top: frame.top + inner.top, height: inner.height }; return { x: Math.round(box.left), y: Math.round(box.top), height: Math.round(box.height) }; })()`);
-    // The left half of the block on the first character, a band across the middle of the line.
-    const cell = pixels_of(await painted({ x: field.x + 1, y: field.y + field.height / 2 - 5, width: 5, height: 10 }));
-    const pink = cell.filter(is_block_pink).length;
-    expect(pink >= cell.length * 0.4, `only ${pink} of ${cell.length} pixels of the first character show the block`);
+    await press_keys("0");
+    await block_on_first_character(field, true);
     // The dialog's padding, left of the field, stays white: a backdrop of the caret's host would dim it with the page's rule.
     const [padding] = pixels_of(await painted({ x: field.x - 10, y: field.y + 5, width: 1, height: 1 }));
     expect(padding.every((channel) => channel > 240), `the dialog's padding is ${padding}`);

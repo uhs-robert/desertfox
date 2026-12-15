@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { create_caret_drawing } from "../../src/content/vim_virtual/draw.ts";
+import { LAYERS } from "../../src/shared/layers.ts";
 import type { CaretView } from "../../src/content/vim_virtual/draw.ts";
 
 function install_fake_page() {
@@ -20,18 +21,34 @@ function install_fake_page() {
     hidePopover: () => ((open = false), calls.push("hide")),
     popover: "",
   });
-  const root = {
-    append: () => calls.push("append"),
-    querySelector: () => ((root as { found?: boolean }).found ? {} : null),
-    found: false,
+  // An open mode badge host above the caret layer, found by layer attribute like the real page does.
+  const badge = {
+    parentElement: null as unknown,
+    getAttribute: () => String(LAYERS.mode_badge),
+    matches: () => badge_open,
+    hidePopover: () => ((badge_open = false), calls.push("hide badge")),
+    showPopover: () => ((badge_open = true), calls.push("show badge")),
+    dispatchEvent: () => calls.push("restacked badge"),
   };
+  let badge_open = true;
+  const root = {
+    append: (node: { parentElement?: unknown }) => {
+      node.parentElement = root;
+      calls.push("append");
+    },
+    querySelector: () => null,
+    querySelectorAll: () => [caret_host, badge],
+  };
+  let caret_host: unknown;
   const frames: (() => void)[] = [];
   Object.assign(globalThis, {
     document: {
       documentElement: root,
       createElement: (tag: string) => {
         if (tag === "style") return { ...element(), setAttribute: () => calls.push("reset style") };
-        return element();
+        const created = { ...element(), parentElement: null, getAttribute: () => String(LAYERS.hints), dispatchEvent: () => undefined };
+        caret_host ??= created;
+        return created;
       },
     },
     getComputedStyle: () => ({ getPropertyValue: () => "", color: "red", textAlign: "left", paddingLeft: "0px", borderLeftWidth: "0px" }),
@@ -48,12 +65,12 @@ test("the caret host is a manual popover that shows with a view, shows again on 
   let view: CaretView | undefined = { field: field as unknown as HTMLInputElement, start: 0, end: 0, insert: false };
   const drawing = create_caret_drawing(() => view);
   drawing.wake();
-  assert.deepEqual(calls.filter((call) => /show|hide|reset/.test(call)), ["reset style", "show"], "the first draw resets the backdrop and shows the popover");
+  assert.deepEqual(calls.filter((call) => /show|hide|reset/.test(call)), ["reset style", "show", "hide badge", "show badge"], "the first draw resets the backdrop and shows the popover below the open badge");
   calls.length = 0;
   drawing.wake();
   assert.deepEqual(calls.filter((call) => /show|hide/.test(call)), [], "a redraw does not show it again");
   drawing.show_again();
-  assert.deepEqual(calls.filter((call) => /show|hide/.test(call)), ["hide", "show"], "show_again moves the host to the top of the top layer");
+  assert.deepEqual(calls.filter((call) => /show|hide/.test(call)), ["hide", "show", "hide badge", "show badge"], "show_again lands on the top layer below the open badge");
   calls.length = 0;
   view = undefined;
   drawing.wake();
