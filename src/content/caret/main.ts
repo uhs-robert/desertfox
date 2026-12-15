@@ -163,7 +163,7 @@ const sink_for = (mode: CaretMode) => ({
     const keep_selection = page.desertfox_keep_selection;
     page.desertfox_keep_selection = false;
     // `v` over a drag selects the dragged text, because caret mode would clear it. Other ways into caret mode start a caret.
-    if (mode === "caret" && keep_selection && drag_stands_without_match()) {
+    if (mode === "caret" && keep_selection && page.desertfox_pick_target === undefined && drag_stands_without_match()) {
       page.desertfox_host.set_mode_("visual");
       return;
     }
