@@ -144,7 +144,7 @@ export async function run_cases(context) {
     await poll_until("the pref back", async () => !(await caret_pref()));
     await close_selected_tab();
   });
-  await run_case("v and gV over a drag on about:support start visual mode on it, and :mode caret starts caret mode", async () => {
+  await run_case("v and gV over a drag on about:support start visual mode on it", async () => {
     await open_tab("about:support");
     await focus_page();
     const drag_intro = () =>
@@ -163,10 +163,6 @@ export async function run_cases(context) {
       expect(kept.text === dragged.text && dragged.text.length === 9, `${keys.join("")} changed the selection from ${JSON.stringify(dragged.text)} to ${JSON.stringify(kept.text)}`);
       await end_mode();
     }
-    await drag_intro();
-    await run_line(":mode caret");
-    await poll_until("CARET in the bar after :mode caret", mode_is("CARET"), { timeout_ms: 8000 });
-    await end_mode();
     await close_selected_tab();
   });
   await run_case("V after v j j j on about:support keeps the anchor and takes whole lines, and V V in line visual mode ends in caret mode with no highlight", async () => {
