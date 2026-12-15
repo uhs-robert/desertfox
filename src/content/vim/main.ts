@@ -55,7 +55,8 @@ function commands(host: PageHostApi): void {
     focused: host.focused_,
     // A field with no caret API (its `selectionStart` is null) works through the box of `vim_virtual`, and has none until that bundle is in.
     as_box: (element) => (takes_vim_mode(element) && element!.isConnected ? ((element as HTMLInputElement).selectionStart === null ? (page.desertfox_virtual?.box_(element!) as (Element & TextBox) | undefined) : (element as Element & TextBox)) : undefined),
-    is_secret: is_secret_field,
+    // The focused field, not the box: `vim_virtual` makes a new box for each session, and a field seen as secret stays secret.
+    is_secret: () => is_secret_field(host.focused_()),
     show_toast: (message) => host.show_toast_(message),
     set_mode: (mode) => {
       own_insert = mode === "insert";
@@ -87,7 +88,8 @@ function commands(host: PageHostApi): void {
     const begin = () => void (host.get_mode() === "vim" && session.start(args.back === 1));
     if (page.desertfox_virtual || (host.focused_() as HTMLInputElement | null)?.selectionStart !== null) return begin();
     // A field with no caret API needs `vim_virtual` first. Keys wait until the session has started on it, and a load that fails ends the mode as a failed `vim` load does.
-    const started = host.run_command_("vim_virtual.ready", "vim_virtual", {}).then((outcome) => (outcome.ok ? begin() : outcome));
+    // A failed load goes back to insert mode before the held keys replay, so they type in the field.
+    const started = host.run_command_("vim_virtual.ready", "vim_virtual", {}).then((outcome) => (outcome.ok ? begin() : (host.set_mode_("insert"), outcome)));
     host.hold_keys_until_(started.then(() => []), true);
     return started;
   });

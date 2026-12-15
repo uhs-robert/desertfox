@@ -34,7 +34,9 @@ class FakeInputEvent extends Event {
   }
 }
 
-Object.assign(globalThis, { getComputedStyle: () => ({ direction: "ltr" }), HTMLInputElement: FakeInput, HTMLTextAreaElement: class {}, InputEvent: FakeInputEvent, browser: { runtime: { id: "x", sendMessage: async () => undefined } } });
+// Every message the page sends the background, such as a yank to the register store.
+const sent: { type: string }[] = [];
+Object.assign(globalThis, { getComputedStyle: () => ({ direction: "ltr" }), HTMLInputElement: FakeInput, HTMLTextAreaElement: class {}, InputEvent: FakeInputEvent, browser: { runtime: { id: "x", sendMessage: async (message: { type: string }) => void sent.push(message) } } });
 
 let pages = 0;
 
@@ -70,7 +72,10 @@ function fresh_page() {
     const boxes = create_virtual_boxes({ sanitized_: (_field, text) => text, moved_: () => {} });
     page.desertfox_virtual = {
       box_: (element: Element) => boxes.box_of_(element as unknown as VirtualField),
-      end_: () => frame.ends++,
+      end_: () => {
+        frame.ends++;
+        if (frame.field) boxes.close_(frame.field as unknown as VirtualField);
+      },
       exec_: (command: "insertText" | "delete" | "undo" | "redo", text?: string) => frame.field && boxes.exec_(frame.field as unknown as VirtualField, command, text),
     };
     host.api.register_handler_("vim_virtual.ready", () => {});
@@ -128,12 +133,15 @@ test("a load of vim_virtual that fails answers failed and holds no key, and the 
   const started = page.enter();
   await page.vim_arrives();
   await settle();
+  let replayed_in: string | undefined;
+  page.frame.replay = () => (replayed_in = page.state.get_mode_());
   page.answers.get("vim_virtual")!(false);
   const outcome = await started;
   assert.equal(outcome.ok, false);
   assert.match((outcome as { message: string }).message, /could not load vim_virtual/);
   await settle();
   assert.equal(page.host.is_loading_(), false);
+  assert.equal(replayed_in, "insert", "the held key types in the field, not in a vim mode with no box");
   const again = page.enter();
   await settle();
   assert.equal(page.host.is_loading_(), true);
@@ -160,4 +168,23 @@ test("the kept state stays through the session's own insert and ends when the se
   page.state.leave_vim_();
   assert.equal(page.state.get_mode_(), "insert");
   assert.equal(page.frame.ends, 1, "plain insert mode types natively, with no kept caret");
+});
+
+test("a field seen as secret stays secret in the next session, though each session has a new box", async () => {
+  const page = fresh_page();
+  page.frame.field!.autocomplete = "one-time-code";
+  const yank_line = () => page.host.run_command_("vim.edit", "vim", { edit: "yank_line" }, "");
+  const started = page.enter();
+  await page.vim_arrives();
+  await settle();
+  page.virtual_arrives();
+  assert.deepEqual(await started, { ok: true });
+  sent.length = 0;
+  await yank_line();
+  page.state.set_mode_("insert");
+  page.frame.field!.autocomplete = "";
+  assert.deepEqual(await page.enter(), { ok: true });
+  await yank_line();
+  await settle();
+  assert.deepEqual(sent.filter((message) => message.type === "register_yank"), [], "no yank of the field's text reaches the register store");
 });

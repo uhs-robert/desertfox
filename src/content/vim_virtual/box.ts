@@ -149,6 +149,8 @@ export function create_virtual_boxes(deps: VirtualDeps) {
 
   // Undo and redo walk the kept stacks, because a value write clears the page's own. The caret goes to the start of the change, as the direct adapter leaves it after the page's undo.
   function walk(field: VirtualField, state: Kept, kind: "undo" | "redo"): boolean {
+    // Vim refuses to undo in a buffer it cannot change (E21), and the entry stays for later.
+    if (field.readOnly) return false;
     const to = (kind === "undo" ? state.undo_ : state.redo_).pop();
     if (to === undefined) return false;
     if (write(field, state, to, kind === "undo" ? "historyUndo" : "historyRedo", null, first_difference(field.value, to), kind)) return true;
@@ -162,15 +164,19 @@ export function create_virtual_boxes(deps: VirtualDeps) {
       state.undo_ = [];
       state.redo_ = [];
       state.written_ = field.value;
+      // The typing after the page's change starts its own undo entry, so `u` goes back to the page's value.
+      state.typing_ = false;
       select(state, field, state.start_, state.end_, state.backward_);
     }
     return state;
   };
 
   // The state of a field that is still virtual. One that the page turned into another type, with no focus move, ends its state here.
+  // One whose text turned right-to-left (`dir=auto` and RTL typing) has left vim mode (`takes_vim_mode`), even in an insert that no mode change ends. Its state closes and keeps only the `change` for blur, so the browser types and shows its caret.
   function kept_of(field: VirtualField): Kept | undefined {
     const state = kept.get(field);
     if (state && !VIRTUAL_TYPES.test(field.type)) end(field);
+    else if (state && getComputedStyle(field as unknown as Element).direction === "rtl") state.in_session_ = false;
     return state?.in_session_ ? kept.get(field) : undefined;
   }
 

@@ -17,7 +17,7 @@ class FakeInputEvent extends Event {
     this.data = init.data ?? null;
   }
 }
-Object.assign(globalThis, { InputEvent: FakeInputEvent });
+Object.assign(globalThis, { InputEvent: FakeInputEvent, getComputedStyle: (field: { direction?: string }) => ({ direction: field.direction ?? "ltr" }) });
 
 const VALID_NUMBER = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/;
 // Firefox's rules: a number that is no valid floating-point number becomes "", an email loses its line breaks and the blanks at its ends.
@@ -398,4 +398,39 @@ test("a delete at the end that leaves partial number text goes to the browser", 
   const { field, boxes } = setup("number", "12");
   assert.equal(boxes.typed_(field, "deleteContentBackward", ""), true);
   assert.equal(field.value, "1", "a delete that leaves a number writes");
+});
+
+test("u and <C-r> refuse in a field the page made read-only, and the history waits", () => {
+  const { field, keys } = setup("email", "ab@c.d");
+  keys("x");
+  assert.equal(field.value, "ab@c.");
+  field.readOnly = true;
+  assert.deepEqual(keys("u")[0], { ok: false, message: "Nothing to undo" });
+  assert.equal(field.value, "ab@c.");
+  field.readOnly = false;
+  keys("u");
+  assert.equal(field.value, "ab@c.d");
+});
+
+test("typing after the page changed the value mid-insert is its own undo step, back to the page's value", () => {
+  const { field, boxes, session, keys } = setup("email", "ab@c.d");
+  keys("A");
+  boxes.typed_(field, "insertText", "x");
+  field.value = "zz@c.d";
+  boxes.typed_(field, "insertText", "y");
+  assert.equal(field.value, "zz@c.dy");
+  session.start(true);
+  keys("u");
+  assert.equal(field.value, "zz@c.d");
+});
+
+test("a field whose text turned right-to-left in an insert leaves its typing and drawing to the browser, and still gets its change on blur", () => {
+  const { field, boxes, keys } = setup("email", "ab@c.d");
+  keys("A");
+  boxes.typed_(field, "insertText", "x");
+  Object.assign(field, { direction: "rtl" });
+  assert.equal(boxes.kept_of_(field), undefined, "the drawing and the listeners find no kept field");
+  assert.equal(boxes.typed_(field, "insertText", "y"), undefined, "the browser types");
+  boxes.end_(field);
+  assert.equal(field.seen.at(-1), "change ab@c.dx");
 });
