@@ -5,7 +5,7 @@ The bundle keeps a virtual caret: a caret and a selection per field that the bun
 
 - `main.ts`: sets `window.desertfox_virtual` for the `vim` bundle, routes the events of an insert of the session to `box.ts` and hides the browser's caret by `field_caret`.
 - `box.ts`: the kept caret and the box the `vim` bundle edits through: one value write per edit, the history, the typing of an insert and the `change` at the end.
-- `draw.ts`: draws the kept caret or selection over the field, measured with a hidden mirror of the field's text.
+- `draw.ts`: draws the kept caret or selection in a popover host, over any modal dialog, measured with a hidden mirror of the text.
 
 Rules across files:
 

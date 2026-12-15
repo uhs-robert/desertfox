@@ -1,6 +1,7 @@
 // The drawn caret of a field with a virtual caret (`box.ts`): a block in vim mode, the span in visual mode and a bar in an insert of the session, or the span that Shift selected there. The browser's own caret is hidden there, because it sits at the end of the text after every write.
 
-import { LAYERS } from "../../shared/layers.ts";
+import { LAYER_ATTRIBUTE, LAYERS } from "../../shared/layers.ts";
+import { ensure_backdrop_reset } from "../backdrop_reset.ts";
 import { character_step } from "./box.ts";
 
 // What to draw: the field, the kept selection and whether the field is in an insert. None while no kept field has the focus.
@@ -25,6 +26,9 @@ function shown_text(field: HTMLInputElement): string {
 // `read` gives the view to draw now. The drawing follows each frame while a kept field has the focus, so scrolling, a resize and a page's layout shift move the caret with the text.
 export function create_caret_drawing(read: () => CaretView | undefined) {
   const host = document.createElement("div");
+  // A manual popover, shown again for each field, so it paints above the modal dialog, popover or fullscreen element that holds the field.
+  host.popover = "manual";
+  host.setAttribute(LAYER_ATTRIBUTE, String(LAYERS.hints));
   host.style.cssText = `all: initial; position: fixed; left: 0; top: 0; z-index: ${LAYERS.hints}; pointer-events: none;`;
   const root = host.attachShadow({ mode: "closed" });
   const cell = document.createElement("div");
@@ -44,8 +48,12 @@ export function create_caret_drawing(read: () => CaretView | undefined) {
     const style = getComputedStyle(field);
     const text = shown_text(field);
     const signature = () => [rect.left, rect.top, rect.width, rect.height, field.scrollLeft, field.clientWidth, text, view.start, view.end, insert, style.color, style.font, style.textAlign, style.paddingLeft, style.borderLeftWidth, style.letterSpacing, style.wordSpacing].join();
-    if (signature() === drawn && host.isConnected) return;
-    if (!host.isConnected) document.documentElement.append(host);
+    if (signature() === drawn && host.matches(":popover-open")) return;
+    if (!host.matches(":popover-open")) {
+      ensure_backdrop_reset();
+      document.documentElement.append(host);
+      host.showPopover();
+    }
     mirror.style.cssText = `position: absolute; visibility: hidden; white-space: pre; ${TEXT_PROPERTIES.map((name) => `${name}: ${style.getPropertyValue(name)}`).join("; ")}`;
     const text_left = rect.left + px(style.borderLeftWidth) + px(style.paddingLeft);
     // An input's `clientWidth` is the width its text has: the padding and a number field's spin buttons are left out.
@@ -74,7 +82,7 @@ export function create_caret_drawing(read: () => CaretView | undefined) {
     frame = undefined;
     const view = read();
     if (!view) {
-      cell.style.cssText = "display: none";
+      if (host.matches(":popover-open")) host.hidePopover();
       drawn = "";
       return;
     }
@@ -82,11 +90,18 @@ export function create_caret_drawing(read: () => CaretView | undefined) {
     frame = requestAnimationFrame(tick);
   }
 
+  function wake(): void {
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    tick();
+  }
+
   return {
     // Something moved, or the focus changed: draw now and follow while a kept field holds the focus.
-    wake(): void {
-      if (frame !== undefined) cancelAnimationFrame(frame);
-      tick();
+    wake,
+    // A top-layer element may have opened since the host was shown, and the top layer follows show order: hide and draw again to land on top.
+    show_again(): void {
+      if (host.matches(":popover-open")) host.hidePopover();
+      wake();
     },
   };
 }
