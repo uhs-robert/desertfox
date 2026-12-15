@@ -1,0 +1,141 @@
+// Vim mode in contenteditable boxes: the `vim_rich` bundle reads the host as flat text and edits it with the page's own editing commands. Real key presses, Alt+N as the entry. The /rich fixture (rich_pages.mjs) has a bare host and a small stand-in for a framework editor that rebuilds its DOM from its own model and keeps its own history.
+import { ALT, CTRL } from "./harness.mjs";
+
+export const areas = ["keys", "vim"];
+
+const START = ["one two", "three four", "five"];
+
+export async function run_cases({ open_page, press_keys, in_active_tab, poll_until, wait_takes_keys, wait_event, events, expect, sleep, run_case }) {
+  const label_of = (page_id) => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
+  const wait_label = (page_id, label) => poll_until(`${label} on ${page_id}`, async () => label_of(page_id) === label);
+  const lines_of = () => in_active_tab(`document.body.dataset.doc`);
+  const wait_lines = (expected) => poll_until(`lines ${JSON.stringify(expected)}`, async () => (await lines_of()) === JSON.stringify(expected));
+  const escape = () => press_keys("-k", "Escape");
+
+  // A page with the host focused and holding START, entered into vim mode and ready for a command of several keys: only the bundle reports a visual part, so `v` proves the session is up.
+  async function enter(page_id) {
+    await open_page("rich", page_id, { new_tab: true });
+    await wait_label(page_id, "INSERT");
+    await wait_takes_keys(page_id);
+    await in_active_tab(`document.getElementById("box").focus(); 0`);
+    await press_keys(...ALT("n"));
+    await wait_label(page_id, "VIM [N]");
+    await press_keys("v");
+    await wait_label(page_id, "VIM [V]");
+    await escape();
+    await wait_label(page_id, "VIM [N]");
+  }
+
+  // The same keys on a bare host and on the framework stand-in, which proves the edits reach a host that owns its DOM.
+  for (const kind of ["plain", "model"]) {
+    await run_case(`${kind}: a word, a character and a line delete, and the caret stays right after each rebuild`, async () => {
+      await enter(`rich_${kind}_delete`);
+      await press_keys("0", "d", "w");
+      await wait_lines(["two", "three four", "five"]);
+      await press_keys("x");
+      await wait_lines(["wo", "three four", "five"]);
+      await press_keys("x");
+      await wait_lines(["o", "three four", "five"]);
+      await press_keys("j", "d", "d");
+      await wait_lines(["o", "five"]);
+      await press_keys("p");
+      await wait_lines(["o", "five", "three four"]);
+    });
+
+    await run_case(`${kind}: o opens a line, typing in its insert lands there, and u takes the typing back`, async () => {
+      const page_id = `rich_${kind}_open`;
+      await enter(page_id);
+      await press_keys("o");
+      await wait_label(page_id, "VIM [I]");
+      await press_keys("n", "e", "w");
+      await wait_lines(["one two", "new", "three four", "five"]);
+      await escape();
+      await wait_label(page_id, "VIM [N]");
+      await press_keys("u");
+      await wait_lines(START);
+    });
+
+    await run_case(`${kind}: J joins lines, u and Ctrl+R walk the history`, async () => {
+      await enter(`rich_${kind}_join`);
+      await press_keys("J");
+      await wait_lines(["one two three four", "five"]);
+      await press_keys("u");
+      await wait_lines(START);
+      await press_keys(...CTRL("r"));
+      await wait_lines(["one two three four", "five"]);
+      await press_keys("u");
+      await wait_lines(START);
+    });
+
+    await run_case(`${kind}: a typed letter in normal mode lands nothing, and cw changes a word`, async () => {
+      const page_id = `rich_${kind}_change`;
+      await enter(page_id);
+      await press_keys("Z");
+      await sleep(200);
+      expect((await lines_of()) === JSON.stringify(START), `a key typed: ${await lines_of()}`);
+      await press_keys("0", "c", "w");
+      await wait_label(page_id, "VIM [I]");
+      await press_keys("x", "y");
+      await wait_lines(["xy two", "three four", "five"]);
+      await escape();
+      await wait_label(page_id, "VIM [N]");
+    });
+  }
+
+  // The last cases of a kind: a line yanked and put, a linewise visual delete over several lines, and an empty line that j and k walk over.
+  for (const kind of ["plain", "model"]) {
+    await run_case(`${kind}: yy and P put a line above, and V j d deletes two lines`, async () => {
+      await enter(`rich_${kind}_lines`);
+      await press_keys("j", "y", "y", "k", "P");
+      await wait_lines(["three four", ...START]);
+      await press_keys("V", "j", "d");
+      await wait_lines(["three four", "five"]);
+    });
+
+    await run_case(`${kind}: an empty line from O is walked over by j and k`, async () => {
+      const page_id = `rich_${kind}_empty`;
+      await enter(page_id);
+      await press_keys("O");
+      await wait_label(page_id, "VIM [I]");
+      await escape();
+      await wait_label(page_id, "VIM [N]");
+      await wait_lines(["", ...START]);
+      await press_keys("j", "0", "x");
+      await wait_lines(["", "ne two", ...START.slice(1)]);
+      await press_keys("k", "k", "j", "x");
+      await wait_lines(["", "e two", "three four", "five"]);
+    });
+  }
+
+  await run_case("model: u and Ctrl+R go through the page's own history keys, never the browser's undo", async () => {
+    await enter("rich_model_history");
+    await press_keys("0", "x");
+    await wait_lines(["ne two", "three four", "five"]);
+    await press_keys("u");
+    await wait_lines(START);
+    await press_keys(...CTRL("r"));
+    await wait_lines(["ne two", "three four", "five"]);
+    const counts = JSON.parse(await in_active_tab(`JSON.stringify([document.body.dataset.undoKeys, document.body.dataset.nativeUndo])`));
+    expect(counts[0] === "2" && counts[1] === "0", `the page saw ${counts[0]} undo keys and ${counts[1]} native undos`);
+  });
+
+  await run_case("model: u with nothing to undo runs no browser undo, which would rewrite the page's history", async () => {
+    await enter("rich_model_empty_history");
+    await press_keys("u");
+    await poll_until("the undo key", async () => (await in_active_tab(`document.body.dataset.undoKeys`)) === "1");
+    await sleep(200);
+    const state = JSON.parse(await in_active_tab(`JSON.stringify([document.body.dataset.doc, document.body.dataset.nativeUndo])`));
+    expect(state[0] === JSON.stringify(START) && state[1] === "0", `doc ${state[0]}, native undos ${state[1]}`);
+  });
+
+  await run_case("a host inside .cm-editor leaves vim mode alone", async () => {
+    const page_id = "rich_plain_wrapped";
+    await open_page("rich", page_id, { new_tab: true });
+    await wait_label(page_id, "INSERT");
+    await wait_takes_keys(page_id);
+    const mark = events.length;
+    await press_keys(...ALT("n"));
+    await wait_event(mark, (event) => event.type === "toast" && event.page_id === page_id, "the toast of the refused entry");
+    expect(label_of(page_id) === "INSERT", `badge ${label_of(page_id)}`);
+  });
+}

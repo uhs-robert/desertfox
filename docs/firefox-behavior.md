@@ -101,6 +101,17 @@ Email and number fields, measured in Firefox 162 in the key test session with re
 
 Not measured: Ctrl+Z from a physical keyboard through a real profile, other Firefox versions and focus effects of a Wayland session.
 
+## Edits and undo in contenteditable boxes (vim-contenteditable)
+
+Measured in Firefox with a fresh profile, headless, as a page script, on real ProseMirror (paragraphs, hard breaks, the history plugin with Mod-z and Mod-y, Shift-Enter for a hard break) and on a small editor that rebuilds all its DOM from its own model after each input. Each edit selected a range with `Selection.setBaseAndExtent` and then ran one `execCommand`.
+
+- `insertText` over a selection and `delete` land in ProseMirror at once: the model has the edit when the call returns, with one trusted `input` event. The caret ends after the inserted text, or at the start of a cut. A `delete` across three paragraphs joins them.
+- A caret in an empty ProseMirror paragraph is an element point (`P@0`), because the paragraph holds only a `<br class="ProseMirror-trailingBreak">`. ProseMirror can move the DOM selection itself after a transaction, so a reader asks the selection again at each use.
+- `insertParagraph` splits the block (over a non-empty selection it replaces the selection) and fires `input` with `insertParagraph`, but no `keydown`. `insertText` with a line feed makes a hard break (`<br>`) in ProseMirror and nothing useful in the small editor. So a line feed in an edit goes as an `insertParagraph`.
+- `execCommand("undo")` changes the text, but ProseMirror records the browser's undo as one more edit: its undo depth rises on each native undo and its redo stack stays empty, so its own undo afterwards walks over those steps. A synthetic Ctrl+Z `keydown` (dispatched with `dispatchEvent`, untrusted) is handled by ProseMirror's keymap: the event is `defaultPrevented`, its undo depth falls and its redo stack fills. The small editor ignores the browser's undo and obeys the key. A bare editing host handles no such key, so the event stays unprevented and the browser's undo applies.
+
+Not measured: chatgpt.com's own box, and mention chips or images inside a box.
+
 ## Extension pages and `tabs.sendMessage` (0.1.1)
 
 Question: does `tabs.sendMessage` reach a page of the extension itself, so the help page can run `content.js` as a plain script tag? Manifest `content_scripts` never match `moz-extension://` pages.

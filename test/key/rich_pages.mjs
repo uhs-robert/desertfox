@@ -1,0 +1,81 @@
+// The /rich page: a contenteditable box for the vim_rich pieces. The id names the host, each as a word of the id:
+//   plain:  a bare editing host of paragraphs, as the browser edits it with its own undo.
+//   model:  a small stand-in for a framework editor such as ProseMirror, with its class. It keeps the text as a list of paragraphs, rebuilds all its DOM from that list after each input, puts the caret back, and keeps its own history on Ctrl+Z and Ctrl+Y, grouping inputs within five seconds. The browser's undo does nothing in it.
+//   wrapped: the host sits in a `.cm-editor` element, which vim mode leaves alone.
+// The page publishes its state on the body, where the test reads it from outside the page's world: `data-doc` is the paragraphs as JSON (the model's own list for the stand-in), `data-undo-keys` counts the Ctrl+Z and Ctrl+Y keydowns the page saw and `data-native-undo` the beforeinput events of the browser's own history.
+
+export function rich_page(id) {
+  const words = id.split("_");
+  const model = words.includes("model");
+  const script = `<script>
+    const box = document.getElementById("box");
+    document.body.dataset.undoKeys = "0";
+    document.body.dataset.nativeUndo = "0";
+    const count = (name) => (document.body.dataset[name] = String(Number(document.body.dataset[name]) + 1));
+    addEventListener("beforeinput", (event) => event.inputType.startsWith("history") && count("nativeUndo"), true);
+    const publish = () => (document.body.dataset.doc = JSON.stringify(window.rich_lines()));
+    ${model ? STAND_IN : 'window.rich_lines = () => [...box.children].map((paragraph) => paragraph.textContent); new MutationObserver(publish).observe(box, { subtree: true, childList: true, characterData: true });'}
+    window.rich_set = (lines) => {
+      ${model ? "set_model(lines)" : 'box.replaceChildren(...lines.map((line) => { const paragraph = document.createElement("p"); if (line) paragraph.textContent = line; else paragraph.append(document.createElement("br")); return paragraph; }))'};
+    };
+    window.rich_set(["one two", "three four", "five"]);
+    box.focus();
+  </script>`;
+  const host = `<div id="box" ${model ? 'class="ProseMirror" ' : ""}contenteditable="true" style="white-space:pre-wrap;border:1px solid;min-height:3em;width:400px"></div>`;
+  return { body: words.includes("wrapped") ? `<div class="cm-editor">${host}</div>${script}` : `${host}${script}` };
+}
+
+const STAND_IN = `
+  let doc = [""];
+  let undo_stack = [];
+  let redo_stack = [];
+  const render = () => box.replaceChildren(...doc.map((line) => { const paragraph = document.createElement("p"); if (line) paragraph.textContent = line; else paragraph.append(document.createElement("br")); return paragraph; }));
+  const read = () => [...box.children].map((paragraph) => paragraph.textContent.replace(/\\u00a0/g, " "));
+  const caret = () => {
+    const selection = getSelection();
+    const node = selection.anchorNode;
+    const paragraph = node === box ? box.children[selection.anchorOffset] : (node.nodeType === 3 ? node.parentNode : node).closest("p");
+    return [[...box.children].indexOf(paragraph), node === box ? 0 : selection.anchorOffset];
+  };
+  const place = (line, offset) => {
+    const paragraph = box.children[Math.max(0, Math.min(line, doc.length - 1))];
+    getSelection().collapse(paragraph.firstChild?.nodeType === 3 ? paragraph.firstChild : paragraph, paragraph.firstChild?.nodeType === 3 ? Math.min(offset, doc[line].length) : 0);
+  };
+  const restore = (from, to) => {
+    to.push(JSON.stringify(doc));
+    doc = JSON.parse(from.pop());
+    render();
+    place(0, 0);
+    publish();
+  };
+  // Inputs within five seconds share one history entry, as a framework groups typing.
+  let last_input_ms = 0;
+  box.addEventListener("input", () => {
+    if (Date.now() - last_input_ms > 5000) undo_stack.push(JSON.stringify(doc));
+    last_input_ms = Date.now();
+    redo_stack = [];
+    const [line, offset] = caret();
+    doc = read();
+    render();
+    place(line, offset);
+    publish();
+  });
+  box.addEventListener("keydown", (event) => {
+    if (!event.ctrlKey || (event.key !== "z" && event.key !== "y")) return;
+    count("undoKeys");
+    // A framework takes the key only when it has a step to walk, as ProseMirror's undo command does.
+    const [from, to] = event.key === "z" ? [undo_stack, redo_stack] : [redo_stack, undo_stack];
+    if (from.length === 0) return;
+    event.preventDefault();
+    restore(from, to);
+  });
+  window.rich_lines = () => doc.slice();
+  const set_model = (lines) => {
+    doc = lines.slice();
+    undo_stack = [];
+    redo_stack = [];
+    last_input_ms = 0;
+    render();
+    publish();
+  };
+`;

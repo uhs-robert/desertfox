@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { DRAG_PAGES } from "./drag_pages.mjs";
 import { hybrid_frame_page, hybrid_frames_page } from "./hybrid_pages.mjs";
 import { popup_frame_page, popup_frames_page } from "./popup_pages.mjs";
+import { rich_page } from "./rich_pages.mjs";
 
 const REPORTER = `
 const page_id = new URLSearchParams(location.search).get("id") ?? "none";
@@ -280,6 +281,7 @@ export function start_server() {
     if (url.pathname === "/field") {
       return response.end(page(`field ${id}`, '<input id="field" autofocus>', "<script>addEventListener('load', () => document.getElementById('field').focus())</script>"));
     }
+    if (url.pathname === "/rich") return response.end(page(`rich ${id}`, rich_page(id).body));
     if (url.pathname === "/switch_field") {
       // A field the page focuses as it loads and each time its tab is shown, as a chat page focuses its prompt. F2 focuses it too, as a page shortcut would.
       // The show listener sits on the document after DesertFox's, so it runs second. With `_early` in the id it is a window capture listener, which runs first. `_delay` focuses 300 ms after the show and `_late` 1500 ms after.
