@@ -65,6 +65,9 @@ const first_difference = (before: string, after: string): number => {
   return at;
 };
 
+// The browser's own caret shows, and none is drawn, while a number field shows partial text, or while the browser types at the end in an insert: `value` can read the text without its partial end (`-3` for `-3.`). Vim mode draws its block over the kept caret.
+export const browser_caret_shows = (field: VirtualField, state: Kept, insert: boolean): boolean => field.validity.badInput || (insert && state.browser_types_);
+
 export function create_virtual_boxes(deps: VirtualDeps) {
   const kept = new WeakMap<VirtualField, Kept>();
 
@@ -179,10 +182,10 @@ export function create_virtual_boxes(deps: VirtualDeps) {
   }
 
   return {
-    // The box of a field, the same object for each call while the field keeps its state. The session asks for it at each key of vim mode, so the insert before it has ended: its typing is one undo entry, and the browser types no more.
+    // The box of a field, the same object for each call while the field keeps its state. The session asks for it at each key of vim mode, so the insert before it has ended and its typing is one undo entry. `browser_types_` stays: the field can still show partial text (`-3.`), which only the browser can go on typing in the next insert.
     box_of_: (field: VirtualField): VirtualBox => {
       const state = kept_of(field) ?? create(field);
-      state.typing_ = state.browser_types_ = false;
+      state.typing_ = false;
       return state.box_;
     },
     kept_of_: kept_of,

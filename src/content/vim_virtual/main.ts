@@ -4,7 +4,7 @@
 import type { PageHostApi } from "../bundle_host.ts";
 import type { FieldCaret } from "../../shared/messages/content.ts";
 import { best_effort } from "../../shared/swallow.ts";
-import { create_virtual_boxes } from "./box.ts";
+import { browser_caret_shows, create_virtual_boxes } from "./box.ts";
 import type { VirtualBox } from "./box.ts";
 import { create_caret_drawing } from "./draw.ts";
 
@@ -35,12 +35,12 @@ function start(host: PageHostApi): void {
     if (hidden !== caret_hidden) void best_effort(browser.runtime.sendMessage({ type: "field_caret", hidden: (caret_hidden = hidden) } satisfies FieldCaret));
   };
   const drawing = create_caret_drawing(() => {
-    // While a number field shows partial text, the browser types there, so its own caret shows and none is drawn. `value` can read the text without its partial end (`-3` for `-3.`), so the typing the browser took counts too.
     const field = focused_kept();
     const state = field && boxes.kept_of_(field)!;
-    if (field?.validity.badInput || state?.browser_types_) return void hide_caret(false);
+    const insert = host.get_mode() === "insert";
+    if (state && browser_caret_shows(field, state, insert)) return void hide_caret(false);
     hide_caret(!!field);
-    return state && { field, start: state.box_.selectionStart, end: state.box_.selectionEnd, insert: host.get_mode() === "insert" };
+    return state && { field, start: state.box_.selectionStart, end: state.box_.selectionEnd, insert };
   });
   // A kept field lives only from the start of a vim session to its end, so a kept field in insert mode is in an insert of the session.
   const in_insert = (event: Event): HTMLInputElement | undefined => (event.isTrusted && host.get_mode() === "insert" ? kept_target(event) : undefined);

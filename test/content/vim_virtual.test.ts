@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { create_virtual_boxes } from "../../src/content/vim_virtual/box.ts";
+import { browser_caret_shows, create_virtual_boxes } from "../../src/content/vim_virtual/box.ts";
 import type { VirtualField } from "../../src/content/vim_virtual/box.ts";
 import { create_session } from "../../src/content/vim/session.ts";
 import type { TextBox } from "../../src/content/vim/direct_adapter.ts";
@@ -373,15 +373,20 @@ test("a caret key in an insert starts a new undo step, as in Vim", () => {
   assert.equal(field.value, "ab@c.dx");
 });
 
-test("the end of an insert where the browser typed draws the kept caret again", () => {
-  const { field, boxes, session, keys } = setup("number", "");
-  keys("i");
-  assert.equal(boxes.typed_(field, "insertText", "-"), undefined);
-  assert.equal(boxes.kept_of_(field)!.browser_types_, true, "the drawing hides while the browser types");
-  field.value = "-3";
+test("partial number text the browser typed stays the browser's after Escape, and vim mode draws its block meanwhile", () => {
+  const { field, boxes, session, keys } = setup("number", "-3");
+  keys("A");
+  // Firefox shows `-3.` and `value` reads `-3`, with no badInput.
+  assert.equal(boxes.typed_(field, "insertText", "."), undefined, "the browser types -3.");
   boxes.native_input_(field);
+  assert.equal(browser_caret_shows(field, boxes.kept_of_(field)!, true), true, "the drawing hides while the browser types");
   session.start(true);
-  assert.equal(boxes.kept_of_(field)!.browser_types_, false);
+  assert.equal(browser_caret_shows(field, boxes.kept_of_(field)!, false), false, "VIM [N] draws its block");
+  keys("A");
+  const seen = field.seen.length;
+  assert.equal(boxes.typed_(field, "insertText", "5"), undefined, "the browser types the 5 after its -3., which gives -3.5");
+  assert.equal(field.value, "-3", "no write of -35");
+  assert.equal(field.seen.length, seen);
 });
 
 test("a delete at the end that leaves partial number text goes to the browser", () => {
