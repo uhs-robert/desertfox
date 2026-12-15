@@ -71,7 +71,7 @@ test("the default tree keeps the background keys and leaves the page's keys to t
   assert.deepEqual(node_at(DEFAULT_TREE, ["<S-Escape>"]), { native: "mode.set", args: { mode: "ignore" } });
   for (const keys of [["<S-Insert>"], ["<AC-Escape>"], ["<AC-`>"], [",", "i"]]) assert.equal(node_at(DEFAULT_TREE, keys), undefined, keys.join(""));
   assert.deepEqual(node_at(DEFAULT_TREE, ["<C-v>"]), { native: "mode.pass_next", args: {} });
-  assert.deepEqual(node_at(DEFAULT_TREE, ["v"]), { native: "mode.caret", args: {} });
+  assert.deepEqual(node_at(DEFAULT_TREE, ["v"]), { native: "mode.caret", args: { keep: 1 } });
   // Hints and the page's own Escape need DesertFox's page code.
   for (const keys of [["f"], [";", "l"], ["<Esc>"], ["<Escape>"]]) assert.equal(node_at(DEFAULT_TREE, keys), undefined, keys.join(""));
   // The bare command line key stays, so the background opens the line as a panel. A line with typed text stays only when its command runs with no page (`tM`) or through the module (`sh`, `A`), not for `;;`.
@@ -398,7 +398,7 @@ test("a hint key on one of Firefox's own pages maps to the page action of its bi
 });
 
 test("the mode keys of the keymap become the module's own commands: v and gV caret, V visual, never item mode", () => {
-  const caret = { native: "mode.caret", args: {} };
+  const caret = { native: "mode.caret", args: { keep: 1 } };
   assert.deepEqual(node_at(DEFAULT_TREE, ["v"]), caret);
   assert.deepEqual(node_at(DEFAULT_TREE, ["g", "V"]), caret);
   assert.deepEqual(node_at(DEFAULT_TREE, ["V"]), { native: "mode.visual", args: { line: 0 } });
@@ -406,6 +406,8 @@ test("the mode keys of the keymap become the module's own commands: v and gV car
   const line = compiled({ normal: { W: { id: "mode.set", args: { mode: "visual_line" } }, X: { id: "mode.set", args: { mode: "item" } }, Q: { id: "mode.set", args: { mode: "insert" } } } } as KeymapConfig);
   const tree = scope_tree_of(line, allowed, real_check);
   assert.deepEqual(node_at(tree, ["W"]), { native: "mode.visual", args: { line: 1 } });
+  const plain_caret = compiled({ normal: { C: { id: "mode.set", args: { mode: "caret" } } } } as KeymapConfig);
+  assert.deepEqual(node_at(scope_tree_of(plain_caret, allowed, real_check), ["C"]), { native: "mode.caret", args: {} }, "a caret leaf with no keep sends none");
   assert.equal(node_at(tree, ["X"]), undefined);
   assert.deepEqual(node_at(tree, ["Q"]), { native: "mode.set", args: { mode: "insert" } }, "insert mode is the module's older leaf");
   assert.equal(validate_scope_tree(DEFAULT_TREE).ok, true);

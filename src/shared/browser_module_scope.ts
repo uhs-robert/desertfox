@@ -96,7 +96,9 @@ export function native_leaf(leaf: TreeLeaf, check_args: CheckCommandArgs, allowe
     const mode = check_args(MODE_COMMAND_ID, invocation.args)?.["mode"];
     const entry = typeof mode === "string" && Object.hasOwn(MODE_ENTRIES, mode) ? MODE_ENTRIES[mode] : undefined;
     // Ignore and insert mode are the module's own `mode.set` command, below.
-    if (entry) return { ...entry, args: { ...entry.args }, ...(count_rule !== "ignore" && { count_rule }) };
+    // `keep: 1` tells a module that has the `caret_keep` feature to start visual mode over a selection. An older module ignores the arg and starts caret mode.
+    const keeps_selection = entry?.native === "mode.caret" && check_args(MODE_COMMAND_ID, invocation.args)?.["keep"] === "selection";
+    if (entry) return { ...entry, args: { ...entry.args, ...(keeps_selection && { keep: 1 }) }, ...(count_rule !== "ignore" && { count_rule }) };
   }
   if (!is_module_command_id(invocation.id) || !allowed(invocation.id)) return undefined;
   const captured = capture === undefined ? undefined : CAPTURE_NATIVES[invocation.id];

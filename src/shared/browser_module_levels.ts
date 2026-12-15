@@ -17,6 +17,7 @@ export const MODULE_LEVELS: readonly string[] = [
   "The module zooms the PDF viewer without the private FullZoom methods that Firefox 163 hides, so a module of an older level no longer zooms a PDF there.",
   "The status bar draws the parts of a vim session in a text box (VIM [N], VIM [I], VIM [V], VIM [VL]), and the locked pages feature loads the vim bundle of the extension. A module of an older level draws the session as normal or insert mode, and refuses the bundle on the PDF viewer and Reader View.",
   "The status bar draws Replace mode of a vim session (VIM [R]). A module of an older level draws it as VIM [I].",
+  "Caret mode started by v or gV over a selection on a parent-process about: page starts visual mode on that selection. A module of an older level starts caret mode and drops the selection.",
 ];
 // The computed constants here are marked pure, so a bundle that imports the protocol but reads no level, such as locked_shim.js under its size guard, drops this file.
 export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
@@ -31,6 +32,7 @@ export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
 // `visual_mode`: the module runs caret and visual mode on a parent-process about: page (`mode.caret`, `mode.visual`), so it may get the `mode.set` leaves for them and sends `visual.report`.
 // `hint_links`: a page session takes the `filter` and `rapid` of `page_hints.collect`, the `window` action and a session that stays after a pick, and `page_links.read` answers the scope `picked:<session>`.
 // `rapid_toggle`: a page session of a `background` or `yank` action takes `rapid` (0 or 1) on `chrome_hints.pick`, which says whether this pick leaves the session open, and on `chrome_hints.draw`, which says whether the key line shows "Space: rapid" or "Space: stop rapid". The session is then open for a Space toggle. A `tab` action is out: its pick selects the new tab, and that ends a page session.
+// `caret_keep`: `mode.caret` takes `keep` 1, which starts visual mode on a selection that stands (a drag), the way v and gV do on a web page. Nothing gates on it: a module without it ignores the arg and starts caret mode.
 // `caret_keys`: caret and visual mode on a parent-process about: page take their keys from the state's `caret_keys` tables, so the extension writes them.
 // `hint_inspect`: with `hint_frames`, a page session takes the `inspect` action on the `frames` filter, and a pick opens the DevTools inspector on the picked frame element. The module refuses when DevTools is off or locked out for a page of the system.
 // `hint_frames`: a page session takes the `frames` filter (the page's `iframe` and `<browser>` elements) with `focus`, `hover` and `yank`, and the module runs `frame.exit`. A frame pick moves the focus into the frame, sends a pointer move to the frame element only, or copies the frame's web address.
@@ -79,7 +81,7 @@ export const MODULE_FEATURES = {
   "popup-walk": { popup_keymap: 1 },
   sidebar: { strip_marks: 1, strip_tab_keys: 1, strip_find: 1, strip_range_rows: 3, strip_drop: 6 },
   statusbar: { bar: 1, bar_message: 1, bar_vim: 14, bar_vim_replace: 15 },
-  visual: { visual_mode: 1, caret_keys: 1 },
+  visual: { visual_mode: 1, caret_keys: 1, caret_keep: 16 },
   whichkey: { which_key_root: 1, which_key_256: 1, which_key_ui_style: 5, which_key_ui_style_terminal: 10, which_key_ui_style_modern: 11 },
   zoom: { pdf_zoom: 13 },
 } as const satisfies Record<string, Record<string, number>>;

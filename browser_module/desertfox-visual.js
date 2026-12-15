@@ -1179,6 +1179,7 @@
       }
       function enter(context, mode) {
         const { window: win, browser, tab, target } = context;
+        const keep_selection = mode === "caret" && context.args?.keep === 1;
         if (!win || !browser || !tab || !core2.may_act(win) || win.gBrowser?.selectedTab !== tab) return;
         const top_doc = page_document(browser);
         if (!top_doc) return;
@@ -1189,6 +1190,10 @@
         const { doc, element } = given ? { doc: given.ownerDocument, element: void 0 } : focus_of(top_doc);
         if (!given && core2.is_field(element)) return;
         leave(win, { quiet: true });
+        if (keep_selection && !given) {
+          const selection = doc.defaultView.getSelection();
+          if (selection.rangeCount > 0 && !selection.isCollapsed) mode = "visual";
+        }
         const record = { win, browser, tab, mode, doc, top_doc, undo: [], typed: { count: 0, prefix: void 0, pending: void 0 } };
         modes.set(win, record);
         core2.enter_mode?.(win, MODE_OWNER, () => leave(win), { holds_keys_of: browser });
@@ -1267,7 +1272,7 @@
           return { ok: true };
         }
       });
-      core2.define_command("mode.caret", { args: {}, run: (context) => run_mode(context, "caret") });
+      core2.define_command("mode.caret", { args: { keep: { type: "optional_int" } }, run: (context) => run_mode(context, "caret") });
       core2.define_command("mode.visual", { args: { line: { type: "optional_int" } }, run: (context) => run_mode(context, context.args.line === 1 ? "visual_line" : "visual") });
       core2.on_hello(() => {
         user_tables = /* @__PURE__ */ new Map();
