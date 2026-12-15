@@ -421,6 +421,8 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     })()`);
     await press_keys("a", "b", "@", "c", "d");
     await poll_until("the frame's field to hold ab@cd", async () => (await in_active_tab(`document.getElementById("frame").contentDocument.getElementById("box").value`)) === "ab@cd");
+    // The frame's content script sets this attribute when it starts, and Alt+N sent before that reaches no one.
+    await poll_until("the frame's content script to start", async () => await in_active_tab(`document.getElementById("frame").contentDocument.documentElement.hasAttribute("data-desertfox-tree-read-ms")`));
     await press_keys(...ALT("n"));
     await wait_label("vv_dialog_frame", "VIM [N]");
     const field = await in_active_tab(`(() => { const frame = document.getElementById("frame").getBoundingClientRect(); const inner = document.getElementById("frame").contentDocument.getElementById("box").getBoundingClientRect(); const box = { left: frame.left + inner.left, top: frame.top + inner.top, height: inner.height }; return { x: Math.round(box.left), y: Math.round(box.top), height: Math.round(box.height) }; })()`);

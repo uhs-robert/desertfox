@@ -9,6 +9,7 @@ import type { CaretView } from "../../src/content/vim_virtual/draw.ts";
 function install_fake_page() {
   const calls: string[] = [];
   let open = false;
+  const refusals = { show: false };
   const box = { left: 0, top: 0, width: 100, height: 20 };
   const element = () => ({
     style: {} as Record<string, string>,
@@ -17,7 +18,7 @@ function install_fake_page() {
     setAttribute: (name: string) => calls.push(`attribute ${name}`),
     getBoundingClientRect: () => ({ ...box }),
     matches: () => open,
-    showPopover: () => ((open = true), calls.push("show")),
+    showPopover: () => (refusals.show ? undefined : ((open = true), calls.push("show"))),
     hidePopover: () => ((open = false), calls.push("hide")),
     popover: "",
   });
@@ -40,6 +41,7 @@ function install_fake_page() {
     querySelectorAll: () => [caret_host, badge],
   };
   let caret_host: unknown;
+  const created_elements: { style: Record<string, string> }[] = [];
   const frames: (() => void)[] = [];
   Object.assign(globalThis, {
     document: {
@@ -48,6 +50,7 @@ function install_fake_page() {
         if (tag === "style") return { ...element(), setAttribute: () => calls.push("reset style") };
         const created = { ...element(), parentElement: null, getAttribute: () => String(LAYERS.hints), dispatchEvent: () => undefined };
         caret_host ??= created;
+        created_elements.push(created);
         return created;
       },
     },
@@ -55,7 +58,7 @@ function install_fake_page() {
     requestAnimationFrame: (callback: () => void) => frames.push(callback),
     cancelAnimationFrame: () => undefined,
   });
-  return { calls, frames };
+  return { calls, frames, refusals, cell: () => created_elements[1]! };
 }
 
 const field = { type: "email", value: "ab", getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 20 }), scrollLeft: 0, clientWidth: 100, closest: () => null };
@@ -75,4 +78,15 @@ test("the caret host is a manual popover that shows with a view, shows again on 
   view = undefined;
   drawing.wake();
   assert.deepEqual(calls.filter((call) => /show|hide/.test(call)), ["hide"], "no view hides the popover");
+});
+
+test("a show that the page cancels hides the cell, so no caret stays at old coordinates", () => {
+  const { refusals, cell } = install_fake_page();
+  const drawing = create_caret_drawing(() => ({ field: field as unknown as HTMLInputElement, start: 0, end: 0, insert: false }));
+  drawing.wake();
+  assert.notEqual(cell().style.cssText, "display: none", "the first draw shows the cell");
+  drawing.show_again();
+  refusals.show = true;
+  drawing.show_again();
+  assert.equal(cell().style.cssText, "display: none", "the refused show hides the cell");
 });

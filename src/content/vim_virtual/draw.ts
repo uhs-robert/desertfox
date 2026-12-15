@@ -86,14 +86,14 @@ export function create_caret_drawing(read: () => CaretView | undefined) {
   function tick(): void {
     frame = undefined;
     const view = read();
-    if (!view) {
-      if (host.matches(":popover-open")) host.hidePopover();
-      // The host's inline `all: initial` beats the UA rule that hides a closed popover, so the cell hides itself.
-      cell.style.cssText = "display: none";
-      drawn = "";
+    if (view && draw(view)) {
+      frame = requestAnimationFrame(tick);
       return;
     }
-    if (draw(view)) frame = requestAnimationFrame(tick);
+    if (host.matches(":popover-open")) host.hidePopover();
+    // The host's inline `all: initial` beats the UA rule that hides a closed popover, so the cell hides itself.
+    cell.style.cssText = "display: none";
+    drawn = "";
   }
 
   function wake(): void {
