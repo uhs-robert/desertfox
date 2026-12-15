@@ -32,6 +32,8 @@ export type BundleHostApi = {
   set_mode_: (mode: Mode) => void;
   // No `_` suffix: the key test reads `desertfox_host.get_mode()` through the debugger.
   get_mode: () => Mode;
+  // Raised by the `v` and `gV` bindings before they enter caret mode, and read once by the caret sink on entry. Every `mode.set` writes it.
+  keep_selection_?: string;
   // Leaves hint or command line mode for the mode it was opened from, and any other mode for normal.
   escape_: () => void;
   // Runs a handler of another bundle, loading that bundle first if needed. The id need not be a registry command: a bundle may offer handlers only its sibling calls. The args are bundle-internal and unchecked by the validator, and may hold functions.
