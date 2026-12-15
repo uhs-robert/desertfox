@@ -1,6 +1,7 @@
 import type { Mode } from "../../shared/index.ts";
 import type { LeaveTabInsert, RunRequest } from "../../shared/messages/content.ts";
 import { bundles } from "../bundles.ts";
+import type { BundleHostApi } from "../bundle_host.ts";
 import { page_mode } from "../page_mode.ts";
 import { vim_on_escape } from "../editable.ts";
 import { site_mode } from "../site_mode.ts";
@@ -14,8 +15,7 @@ declare const browser: MessagingBrowser;
 // A caret mode answers once caret.js has set it.
 export const mode_set: ContentHandler = {
   run: (args) => {
-    // The caret bundle reads this on entry, which may come after it loads. Every `mode.set` writes it, so a key that never reached the bundle leaves nothing behind.
-    Object.assign(window, { desertfox_keep_selection: args.keep === "selection" });
+    (bundles.api as BundleHostApi).keep_selection_ = args.keep as string;
     const set = bundles.set_mode_(args.mode as Mode);
     // Normal mode set over a focused field never blurs it, so a hidden input frame hands off here. A caret mode that waits on caret.js still reads as normal, and must keep the focus.
     if (args.mode === "normal") hand_focus_to_parent(false);

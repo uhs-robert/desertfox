@@ -12,10 +12,10 @@ bundles.connect({ request_bundle_: () => new Promise<boolean>(() => {}), on_idle
 
 test("the v and gV argument raises the keep flag, and any other mode.set lowers it again", () => {
   void mode_set.run({ mode: "caret", keep: "selection" } as never, false);
-  assert.equal(fake_window.desertfox_keep_selection, true);
+  assert.equal((bundles.api as { keep_selection_?: string }).keep_selection_, "selection");
   void mode_set.run({ mode: "caret" } as never, false);
-  assert.equal(fake_window.desertfox_keep_selection, false, ":mode caret after a v whose bundle never entered leaves no flag");
+  assert.ok(!(bundles.api as { keep_selection_?: string }).keep_selection_, ":mode caret after a v whose bundle never entered leaves no flag");
   void mode_set.run({ mode: "caret", keep: "selection" } as never, false);
   void mode_set.run({ mode: "visual" } as never, false);
-  assert.equal(fake_window.desertfox_keep_selection, false);
+  assert.ok(!(bundles.api as { keep_selection_?: string }).keep_selection_);
 });

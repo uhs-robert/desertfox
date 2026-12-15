@@ -28,9 +28,8 @@ import { indexes_in_range, pad_range } from "./visible_range.ts";
 
 declare const browser: MessagingBrowser;
 
-// `desertfox_keep_selection` is set by the `v` and `gV` keys just before they enter caret mode.
 // `desertfox_pick_target` is the element a hint picked. The hints bundle sets it just before it enters the mode.
-type CaretWindow = { desertfox_host: BundleHostApi; desertfox_caret_ready?: true; desertfox_pick_target?: Element; desertfox_keep_selection?: boolean };
+type CaretWindow = { desertfox_host: BundleHostApi; desertfox_caret_ready?: true; desertfox_pick_target?: Element };
 const page = window as unknown as CaretWindow;
 const page_text = create_page_text();
 const mirror = create_selection_mirror();
@@ -160,8 +159,8 @@ const sink_for = (mode: CaretMode) => ({
   // Showing the caret on entry is what makes entering the mode draw it at once.
   enter: () => {
     find_mode.end();
-    const keep_selection = page.desertfox_keep_selection;
-    page.desertfox_keep_selection = false;
+    const keep_selection = page.desertfox_host.keep_selection_;
+    page.desertfox_host.keep_selection_ = "";
     // `v` over a drag selects the dragged text, because caret mode would clear it. Other ways into caret mode start a caret.
     if (mode === "caret" && keep_selection && page.desertfox_pick_target === undefined && drag_stands_without_match()) {
       page.desertfox_host.set_mode_("visual");
