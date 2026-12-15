@@ -380,7 +380,24 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     // The dialog's padding, left of the field, stays white: a backdrop of the caret's host would dim it with the page's rule.
     const [padding] = pixels_of(await painted({ x: field.x - 10, y: field.y + 5, width: 1, height: 1 }));
     expect(padding.every((channel) => channel > 240), `the dialog's padding is ${padding}`);
-    // Leaving the field hides the drawn block: the host's own `all: initial` would keep a closed popover painting.
+  });
+
+  // Outside a dialog a closed host paints in the page, so this is where a block left behind after blur shows.
+  await run_case("an email field outside a dialog shows no drawn block once it loses the focus", async () => {
+    await page_with("vv_blur", "email", "");
+    await in_active_tab(`(() => {
+      const box = document.getElementById("box");
+      box.style.cssText = "font: 20px monospace; color: rgb(255, 0, 0); background: white; border: 0; padding: 0; width: 300px; height: 30px; outline: none";
+      box.focus();
+      return 0;
+    })()`);
+    await press_keys("a", "b", "@", "c", "d");
+    await wait_value("box", "ab@cd");
+    await press_keys(...ALT("n"));
+    await wait_label("vv_blur", "VIM [N]");
+    await press_keys("0");
+    const field = await in_active_tab(`(() => { const box = document.getElementById("box").getBoundingClientRect(); return { x: Math.round(box.left), y: Math.round(box.top), height: Math.round(box.height) }; })()`);
+    await block_on_first_character(field, true);
     await in_active_tab(`(() => { document.getElementById("box").blur(); return 0; })()`);
     await block_on_first_character(field, false);
   });
@@ -405,6 +422,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await press_keys("a", "b", "@", "c", "d");
     await poll_until("the frame's field to hold ab@cd", async () => (await in_active_tab(`document.getElementById("frame").contentDocument.getElementById("box").value`)) === "ab@cd");
     await press_keys(...ALT("n"));
+    await wait_label("vv_dialog_frame", "VIM [N]");
     const field = await in_active_tab(`(() => { const frame = document.getElementById("frame").getBoundingClientRect(); const inner = document.getElementById("frame").contentDocument.getElementById("box").getBoundingClientRect(); const box = { left: frame.left + inner.left, top: frame.top + inner.top, height: inner.height }; return { x: Math.round(box.left), y: Math.round(box.top), height: Math.round(box.height) }; })()`);
     await press_keys("0");
     await block_on_first_character(field, true);

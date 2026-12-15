@@ -50,12 +50,13 @@ export function create_caret_drawing(read: () => CaretView | undefined) {
     const signature = () => [rect.left, rect.top, rect.width, rect.height, field.scrollLeft, field.clientWidth, text, view.start, view.end, insert, style.color, style.font, style.textAlign, style.paddingLeft, style.borderLeftWidth, style.letterSpacing, style.wordSpacing].join();
     if (signature() === drawn && host.matches(":popover-open")) return true;
     if (!host.matches(":popover-open")) {
-      // A page that stripped the popover attribute or cancels beforetoggle makes the show throw. Draw nothing then, and stop following until the next wake.
+      // A page that stripped the popover attribute makes the show throw, and one that cancels beforetoggle leaves the host closed. Draw nothing then, and stop following until the next wake.
       try {
         show_on_top(host);
       } catch {
         return false;
       }
+      if (!host.matches(":popover-open")) return false;
     }
     mirror.style.cssText = `position: absolute; visibility: hidden; white-space: pre; ${TEXT_PROPERTIES.map((name) => `${name}: ${style.getPropertyValue(name)}`).join("; ")}`;
     const text_left = rect.left + px(style.borderLeftWidth) + px(style.paddingLeft);
@@ -103,7 +104,7 @@ export function create_caret_drawing(read: () => CaretView | undefined) {
   return {
     // Something moved, or the focus changed: draw now and follow while a kept field holds the focus.
     wake,
-    // A top-layer element may have opened since the host was shown, and the top layer follows show order: hide and draw again to land on top.
+    // A top-layer element can open after the host was shown, and the top layer follows show order: hide and draw again to land on top.
     show_again(): void {
       if (host.matches(":popover-open")) host.hidePopover();
       wake();
