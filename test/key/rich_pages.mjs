@@ -1,6 +1,6 @@
 // The /rich page: a contenteditable box for the vim_rich pieces. The id names the host, each as a word of the id:
 //   plain:  a bare editing host of paragraphs, as the browser edits it with its own undo.
-//   model:  a small stand-in for a framework editor such as ProseMirror, with its class. It keeps the text as a list of paragraphs, rebuilds all its DOM from that list after each input, puts the caret back, and keeps its own history on Ctrl+Z and Ctrl+Y, grouping inputs within half a second. The browser's undo does nothing in it.
+//   model:  a small stand-in for a framework editor such as ProseMirror, with its class. It keeps the text as a list of paragraphs, rebuilds all its DOM from that list after each input, puts the caret back, and keeps its own history on Ctrl+Z and Ctrl+Y, grouping inputs within five seconds. The browser's undo does nothing in it.
 //   wrapped: the host sits in a `.cm-editor` element, which vim mode leaves alone.
 // The page publishes its state on the body, where the test reads it from outside the page's world: `data-doc` is the paragraphs as JSON (the model's own list for the stand-in), `data-undo-keys` counts the Ctrl+Z and Ctrl+Y keydowns the page saw and `data-native-undo` the beforeinput events of the browser's own history.
 
@@ -48,10 +48,10 @@ const STAND_IN = `
     place(0, 0);
     publish();
   };
-  // Inputs within half a second share one history entry, as a framework groups typing.
+  // Inputs within five seconds share one history entry, as a framework groups typing.
   let last_input_ms = 0;
   box.addEventListener("input", () => {
-    if (Date.now() - last_input_ms > 500) undo_stack.push(JSON.stringify(doc));
+    if (Date.now() - last_input_ms > 5000) undo_stack.push(JSON.stringify(doc));
     last_input_ms = Date.now();
     redo_stack = [];
     const [line, offset] = caret();

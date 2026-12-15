@@ -26,7 +26,7 @@ const child_index = (node: Node): number => Array.prototype.indexOf.call(node.pa
 // The `<br>` closes the line it sits on only when text or another break follows it in its block. Last in its block it is the placeholder that gives an empty block its height.
 function is_trailing(br: Node, block: Element): boolean {
   for (let node: Node | null = br; node && node !== block; node = node.parentNode) {
-    for (let next = node.nextSibling; next; next = next.nextSibling) if (next.nodeType === 1 || (next as Text).data?.length) return false;
+    for (let next = node.nextSibling; next; next = next.nextSibling) if (next.nodeType === 1 ? getComputedStyle(next as Element).display !== "none" : (next as Text).data?.length) return false;
   }
   return true;
 }
@@ -132,7 +132,10 @@ export function build_rich_text(host: HTMLElement): RichText {
     if (empty) return empty.point;
     // The empty line between two "\n" of preformatted text has no node of its own: the point is before the "\n" that ends it.
     const inside = run_with(index);
-    return inside ? point_before(inside, index - inside.from) : text === "" ? { node: host, offset: 0 } : undefined;
+    if (inside) return point_before(inside, index - inside.from);
+    // The end of text that ends in a "\n" has no run of its own: it is the end of the last one.
+    const last = runs.findLast((run) => run.length > 0);
+    return text === "" ? { node: host, offset: 0 } : last && index === text.length ? point_after(last, last.length - 1) : undefined;
   };
 
   // A DOM point between nodes stands before the first run at or after it. At the end of a block that is the next line's start, which belongs one character earlier, at the end of this line.

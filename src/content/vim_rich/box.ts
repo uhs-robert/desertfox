@@ -97,10 +97,10 @@ export function run_command(host: HTMLElement, box: RichBox, command: RichComman
   // The adapter reads the unchanged text as an edit the field did not take.
   if (box.stale_) return false;
   if (command === "delete") return document.execCommand("delete");
-  let landed = true;
-  text.split("\n").forEach((line, at) => {
-    if (at > 0) landed = document.execCommand("insertParagraph") && landed;
-    if (line !== "") landed = document.execCommand("insertText", false, line) && landed;
-  });
-  return landed;
+  const lines = text.split("\n");
+  for (let at = 0; at < lines.length; at++) {
+    if (at > 0 && !document.execCommand("insertParagraph")) return false;
+    if (lines[at] !== "" && !document.execCommand("insertText", false, lines[at])) return false;
+  }
+  return true;
 }

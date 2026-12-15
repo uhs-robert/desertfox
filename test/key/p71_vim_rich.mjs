@@ -32,7 +32,9 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
       await enter(`rich_${kind}_delete`);
       await press_keys("0", "d", "w");
       await wait_lines(["two", "three four", "five"]);
-      await press_keys("x", "x");
+      await press_keys("x");
+      await wait_lines(["wo", "three four", "five"]);
+      await press_keys("x");
       await wait_lines(["o", "three four", "five"]);
       await press_keys("j", "d", "d");
       await wait_lines(["o", "five"]);
@@ -71,7 +73,9 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
       await press_keys("Z");
       await sleep(200);
       expect((await lines_of()) === JSON.stringify(START), `a key typed: ${await lines_of()}`);
-      await press_keys("0", "c", "w", "x", "y");
+      await press_keys("0", "c", "w");
+      await wait_label(page_id, "VIM [I]");
+      await press_keys("x", "y");
       await wait_lines(["xy two", "three four", "five"]);
       await escape();
       await wait_label(page_id, "VIM [N]");
@@ -96,7 +100,9 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
       await escape();
       await wait_label(page_id, "VIM [N]");
       await wait_lines(["", ...START]);
-      await press_keys("j", "0", "x", "k", "k", "j", "x");
+      await press_keys("j", "0", "x");
+      await wait_lines(["", "ne two", ...START.slice(1)]);
+      await press_keys("k", "k", "j", "x");
       await wait_lines(["", "e two", "three four", "five"]);
     });
   }

@@ -147,3 +147,15 @@ test("an empty host has the point at its start", () => {
   assert.deepEqual(point(model, 0), { node: host, offset: 0 });
   assert.equal(model.index_of_(host as unknown as Node, 0), 0);
 });
+
+test("a break before a hidden element is still the trailing break", () => {
+  const { model } = host_of([el("p", [txt("a"), br(), el("span", [], { display: "none" })])]);
+  assert.equal(model.text, "a");
+});
+
+test("the end of preformatted text that ends in a line feed has a point", () => {
+  const data = txt("a\n");
+  const { model } = host_of([el("p", [data], { white_space: "pre-wrap" })], "pre-wrap");
+  assert.equal(model.text, "a\n");
+  assert.deepEqual(point(model, 2), { node: data, offset: 2 });
+});
