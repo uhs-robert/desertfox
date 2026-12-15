@@ -457,3 +457,9 @@ test("the field of a held insert key losing the focus drops the key, while a nor
   type("i");
   assert.deepEqual(ran, ["zoom.in"]);
 });
+
+test("Backspace that ends an insert hold keeps the group's typed key, so the next key types it", () => {
+  const { typed_text, type } = make_insert_flow();
+  type("j", "<Space>", "<Backspace>", "x");
+  assert.deepEqual(typed_text, ["j"]);
+});
