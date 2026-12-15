@@ -1,11 +1,11 @@
 // A closed shadow root on the page for one small surface. A surface style must not declare --desertfox-bg-core, -fg-core,
 // -font or -radius: a declaration shadows a value the page or host sets. Write each default as a var() fallback.
 
-import { LAYER_ATTRIBUTE, RESTACKED_EVENT } from "../shared/layers.ts";
+import { LAYER_ATTRIBUTE } from "../shared/layers.ts";
 import { FIRST_READ_DEADLINE_MS, PANEL_HOST_TOKEN_RESET, theme_css, THEME_STORAGE_KEY, USER_CSS_STORAGE_KEY } from "../shared/theme/apply.ts";
 import { watch_stored } from "../shared/storage_watch.ts";
 import { load_style_fonts } from "./panel_fonts.ts";
-import { ensure_backdrop_reset } from "./backdrop_reset.ts";
+import { show_on_top } from "./top_layer.ts";
 import type { StoredTheme } from "../shared/theme/apply.ts";
 
 // Each surface holds, after its built-in structure, the ui style sheet (the look), a theme sheet and then a user CSS sheet, so user CSS wins and the theme's tokens beat any default the look sets. Every surface of the
@@ -102,11 +102,7 @@ export function create_surface(class_name: string, style: string, layer: number)
   return { host, text };
 }
 
-// Mounts a surface in the top layer, above any modal dialog or popover. Top-layer order follows show order and ignores
-// z-index, so the mounted host and every open host of a higher layer are shown again, lowest first: the order of LAYERS
-// holds whichever surface mounts last. Hosts of other bundles are found by their layer attribute. A host already on the page
-// is not appended again: moving an iframe host reloads its frame. Hiding takes the focus out of a host, so each host shown
-// again, except the mounted one, hears `RESTACKED_EVENT` and may take its focus back.
+// Mounts a surface in the top layer, above any modal dialog or popover (see `show_on_top`).
 export function mount_surface(host: HTMLElement): void {
   const sheets = sheets_of_host.get(host);
   if (sheets && !surfaces.has(sheets)) {
@@ -115,15 +111,5 @@ export function mount_surface(host: HTMLElement): void {
     sheets.user.textContent = user_css;
     if (!waiting_for_reads) reveal(host);
   }
-  ensure_backdrop_reset();
-  if (host.parentElement !== document.documentElement) document.documentElement.append(host);
-  const layer_of = (element: Element) => Number(element.getAttribute(LAYER_ATTRIBUTE));
-  const restack = Array.from(document.documentElement.querySelectorAll<HTMLElement>(`:scope > [${LAYER_ATTRIBUTE}]`))
-    .filter((other) => other === host || (layer_of(other) > layer_of(host) && other.matches(":popover-open")))
-    .sort((low, high) => layer_of(low) - layer_of(high));
-  for (const surface_host of restack) {
-    if (surface_host.matches(":popover-open")) surface_host.hidePopover();
-    surface_host.showPopover();
-  }
-  for (const surface_host of restack) if (surface_host !== host) surface_host.dispatchEvent(new Event(RESTACKED_EVENT));
+  show_on_top(host);
 }
