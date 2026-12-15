@@ -3,7 +3,7 @@ import { frame_of } from "./message_table.ts";
 import type { ContentRequests, MessagingBrowser } from "../shared/messages/map.ts";
 import type { FocusedFrameMode, FocusPage } from "../shared/messages/tab.ts";
 import type { ModeChanged } from "../shared/messages/content.ts";
-import { best_effort, warn_and_go } from "../shared/swallow.ts";
+import { best_effort, ignore_refusal, warn_and_go } from "../shared/swallow.ts";
 import { effective_settings } from "../shared/config.ts";
 import { relay_plan } from "../shared/relay.ts";
 import { registry } from "../shared/registry/builtin.ts";
@@ -95,6 +95,25 @@ export type ContentDeps = {
   context_menu_pick: ContextMenuPickDeps;
   cmdline_panel: Pick<CmdlinePanel, "opened" | "asker_of" | "closed" | "open_for_surface" | "line_step">;
 };
+
+// The caret of a field where vim mode draws its own (`field_caret`). Only the focused field has it, so a field the mode left keeps its caret even before the sheet is removed.
+const HIDDEN_FIELD_CARET_CSS = "input:is([type=email i], [type=number i]):focus { caret-color: transparent !important; }";
+// The caret state each frame asked for last, while a sheet call for it runs. An insert and a remove in flight together can land in either order, so the calls of a frame run one at a time and the last one applies the newest state.
+const wanted_field_caret = new Map<string, boolean>();
+
+async function set_field_caret(tab_id: number, frame_id: number, hidden: boolean): Promise<void> {
+  const frame = `${tab_id}/${frame_id}`;
+  const running = wanted_field_caret.has(frame);
+  wanted_field_caret.set(frame, hidden);
+  if (running) return;
+  // The frame asks only on a change, so the first call of a run always applies.
+  let applied: boolean | undefined;
+  while (wanted_field_caret.get(frame) !== applied) {
+    applied = wanted_field_caret.get(frame)!;
+    await ignore_refusal(browser.tabs[applied ? "insertCSS" : "removeCSS"](tab_id, { code: HIDDEN_FIELD_CARET_CSS, cssOrigin: "user", frameId: frame_id }));
+  }
+  wanted_field_caret.delete(frame);
+}
 
 // The messages content scripts, bundles and the command line page send, one entry per type. A handler that checks its own sender or request (`inspect_pick`, `find_scan`) is `any`: the other guards can only answer nothing.
 export const content_handlers = (deps: ContentDeps) => {
@@ -374,6 +393,8 @@ export const content_handlers = (deps: ContentDeps) => {
     hint_frames_end: { from: "frame", run: (request, { tab_id, frame_id }) => hint_frames.end(tab_id, frame_id, request.session_id) },
     hint_frames_unhover: { from: "frame", run: (request, { tab_id }) => hint_frames.unhover(tab_id, request.session_id) },
     media_pin: { from: "frame", run: (_request, { tab_id, frame_id }) => tab_media.pin(tab_id, frame_id) },
+    // A user sheet with `!important` beats the page's own rules, and the page sees no change in its DOM.
+    field_caret: { from: "frame", run: (request, { tab_id, frame_id }) => set_field_caret(tab_id, frame_id, request.hidden) },
     quality_report: {
       from: "any",
       run: (request, sender) => {

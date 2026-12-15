@@ -1585,6 +1585,7 @@ export const LOCKED_PAGE_ROUTES = {
   hint_frames_end: "background",
   hint_frames_unhover: "background",
   media_pin: "refused",
+  field_caret: "refused",
   quality_report: "refused",
   quality_probe: "refused",
   record_timing: "background",

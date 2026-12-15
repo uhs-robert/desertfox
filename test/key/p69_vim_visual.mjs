@@ -225,7 +225,7 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_tak
     await vim_with("vv_report", "abc", '<input id="ta" type="text">');
     await press_keys("i");
     await wait_label("vv_report", "VIM [I]");
-    await in_active_tab(`document.getElementById("ta").type = "email"; 0`);
+    await in_active_tab(`document.getElementById("ta").type = "date"; 0`);
     await press_keys("q");
     await wait_label("vv_report", "INSERT");
   });

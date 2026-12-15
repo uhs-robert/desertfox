@@ -84,6 +84,7 @@ export const SURFACE_ROUTES = {
   hint_frames_end: "silent",
   hint_frames_unhover: "silent",
   media_pin: "refuse",
+  field_caret: "refuse",
   quality_report: "refuse",
   quality_probe: "refuse",
   record_timing: "silent",

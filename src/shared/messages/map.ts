@@ -65,6 +65,7 @@ export type ContentRequests = Checked<{
   hint_frames_end: Entry<content.HintFramesEnd, Void>;
   hint_frames_unhover: Entry<content.HintFramesUnhover, Void>;
   media_pin: Entry<content.MediaPin, Void>;
+  field_caret: Entry<content.FieldCaret, Void>;
   quality_report: Entry<QualityReport, string | undefined>;
   quality_probe: Entry<QualityProbe, boolean>;
   record_timing: Entry<content.RecordTiming, Void>;

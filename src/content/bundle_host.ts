@@ -161,6 +161,8 @@ export function create_bundle_host() {
     connect: (next: BundleHostDeps) => {
       deps = next;
     },
+    // Loads a bundle ahead of its first call. Keys do not wait for it, and a failed load is forgotten, so the call that needs the bundle tries again and reports the failure.
+    preload_: (name: BundleName): void => after_load(name, () => {}, false),
     // A new key in a hint pick skips the captured-key holds, because a macro replay holds keys while its pick waits for its labels. Held keys still wait, so none drains into the pick.
     is_loading_: (taking?: boolean) => waiting > (taking && current_mode == "hint" ? ending_on_hide.size : 0),
     // The bundles loading now that register a sink, so their mode may take keys once the load is done.

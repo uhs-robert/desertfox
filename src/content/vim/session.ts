@@ -10,7 +10,7 @@ import type { Exec, Landing, TextBox } from "./direct_adapter.ts";
 export type SessionDeps = {
   // The focused element, looked at again for every key because the page can move the focus or remove the box between two keys.
   focused: () => Element | null;
-  // The box the mode can work on: a textarea or an input of a type with a caret API, still in the page.
+  // The box the mode can work on, still in the page: a textarea or an input of a type with a caret API, or the box with a virtual caret of an input with none. The same box for each call on one field.
   as_box: (element: Element | null) => (Element & TextBox) | undefined;
   is_secret: (box: Element) => boolean;
   show_toast: (message: string) => void;
@@ -195,7 +195,7 @@ export function create_session(deps: SessionDeps) {
       return { ok: false, message: "The field has no cursor to place" };
     }
     if (result.insert && replay) type_again(target, result.insert.count);
-    else if (result.insert && deps.focused() === target) {
+    else if (result.insert && deps.as_box(deps.focused()) === target) {
       // The page can blur the box while the edit runs, and insert mode with no field would end only on Escape.
       // An insert that ends some other way than Escape must not leave the text of the one before it for `.`.
       typed = undefined;

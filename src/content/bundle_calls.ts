@@ -81,6 +81,8 @@ type BundleCalls = {
 
   // The mode just began in this frame. The bundle loads on this call, and the keys wait for it.
   "vim.start": { bundle: "vim"; args: { back?: 1 | undefined } };
+  // Loads `vim_virtual` for a field with no caret API, before the session starts there.
+  "vim_virtual.ready": { bundle: "vim_virtual"; args: Record<string, never> };
 
   "page.send_key": { bundle: "site_actions"; args: SendKeyArgs };
   "page.clipboard": { bundle: "site_actions"; args: ClipboardArgs };

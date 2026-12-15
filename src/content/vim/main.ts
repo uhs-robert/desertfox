@@ -3,12 +3,14 @@
 import type { PageHostApi } from "../bundle_host.ts";
 import { takes_vim_mode } from "../editable.ts";
 import { is_secret_field } from "../lib/secret_field.ts";
-import type { TextBox } from "./direct_adapter.ts";
+import { real_exec } from "./direct_adapter.ts";
+import type { Exec, TextBox } from "./direct_adapter.ts";
 import { read_stored, write_stored } from "./registers.ts";
 import { create_session } from "./session.ts";
 import { block_typed_text } from "./typed_text.ts";
 
-type VimWindow = { desertfox_host?: PageHostApi; desertfox_vim_ready?: true };
+// `desertfox_virtual` is the `vim_virtual` bundle, once loaded: the box with a virtual caret for a field with no caret API, the edit command that lands on it, and the end of its state with the session. Its `exec_` answers undefined outside such a field.
+type VimWindow = { desertfox_host?: PageHostApi; desertfox_vim_ready?: true; desertfox_virtual?: { box_: (field: Element) => TextBox | undefined; exec_: (...args: Parameters<Exec>) => boolean | undefined; end_: () => void } };
 const page = window as unknown as VimWindow;
 
 // The keys of each command. `vim.move` reads its unit, direction and `big` flag, and the rest read one enum value.
@@ -47,16 +49,24 @@ const find_keys = (args: Args): string[] => [(args.direction === "back" ? "FT" :
 
 // A handler for one command: the keys the args stand for go to the session with the register and count the key layer filled in.
 function commands(host: PageHostApi): void {
+  // True from the session's own step into its insert until the mode's exit. A session that ends falls back to plain insert mode through the same exit.
+  let own_insert = false;
   const session = create_session({
     focused: host.focused_,
-    as_box: (element) => (takes_vim_mode(element) && element!.isConnected ? (element as Element & TextBox) : undefined),
-    is_secret: is_secret_field,
+    // A field with no caret API (its `selectionStart` is null) works through the box of `vim_virtual`, and has none until that bundle is in.
+    as_box: (element) => (takes_vim_mode(element) && element!.isConnected ? ((element as HTMLInputElement).selectionStart === null ? (page.desertfox_virtual?.box_(element!) as (Element & TextBox) | undefined) : (element as Element & TextBox)) : undefined),
+    // The focused field, not the box: `vim_virtual` makes a new box for each session, and a field seen as secret stays secret.
+    is_secret: () => is_secret_field(host.focused_()),
     show_toast: (message) => host.show_toast_(message),
-    set_mode: (mode) => host.set_mode_(mode),
+    set_mode: (mode) => {
+      own_insert = mode === "insert";
+      host.set_mode_(mode);
+    },
     set_part: host.vim_part_,
     hold_keys: (until) => host.hold_keys_until_(until.then(() => []), true),
     read_register: read_stored,
     write_registers: write_stored,
+    exec: (command, text) => page.desertfox_virtual?.exec_(command, text) ?? real_exec(command, text),
   });
   // The key layer fills `register` and `count`. An empty register is none.
   const run = (keys: (args: Args) => string[]) => (args: Args) => session.run(keys(args), (args.register as string | undefined) || undefined, args.count as number | undefined);
@@ -75,9 +85,22 @@ function commands(host: PageHostApi): void {
   host.register_handler_("vim.redo", run(() => ["<C-r>"]));
   // The mode began here, or began again. A mode left before the bundle was in has nothing to start.
   host.register_handler_("vim.start", (args) => {
-    if (host.get_mode() === "vim") session.start(args.back === 1);
+    const begin = () => void (host.get_mode() === "vim" && session.start(args.back === 1));
+    if (page.desertfox_virtual || (host.focused_() as HTMLInputElement | null)?.selectionStart !== null) return begin();
+    // A field with no caret API needs `vim_virtual` first. Keys wait until the session has started on it, and a load that fails ends the mode as a failed `vim` load does.
+    // A failed load goes back to insert mode before the held keys replay, so they type in the field.
+    const started = host.run_command_("vim_virtual.ready", "vim_virtual", {}).then((outcome) => (outcome.ok ? begin() : (host.set_mode_("insert"), outcome)));
+    host.hold_keys_until_(started.then(() => []), true);
+    return started;
   });
-  host.register_sink_("vim", { on_token_: session.on_token, exit: session.exit });
+  host.register_sink_("vim", {
+    on_token_: session.on_token,
+    exit: (to) => {
+      if (!own_insert) page.desertfox_virtual?.end_();
+      own_insert = false;
+      session.exit(to);
+    },
+  });
   window.addEventListener("focusout", session.drop_secret, true);
   window.addEventListener("mouseup", session.mouse_up, true);
 }
