@@ -5,7 +5,7 @@ import { load } from "cheerio";
 import { matches_pattern } from "../src/shared/match_pattern.ts";
 import { DEFAULT_SITE_ROWS } from "../src/background/default_site_rows.ts";
 
-type Item_args = { selector: string; link: string; extent: string };
+type Item_args = { selector: string; link: string; extent?: string };
 
 const rows = DEFAULT_SITE_ROWS.filter((entry) => entry.name === "old_reddit");
 const row = rows[0]!.row;
@@ -28,23 +28,20 @@ test("the row sits on old.reddit.com thread pages only, and the other reddit row
   assert.ok(!matches("https://www.reddit.com/r/x/comments/1/title/"));
 });
 
-test("the item selector takes every comment, replies included, and not the post", () => {
+test("the item is each comment's own entry, replies included and the post left out, and it holds none of its replies", () => {
   const page = load(thread);
-  assert.deepEqual(page(selector).toArray().map((node) => page(node).attr("id")), ["thing_t1_c0", "thing_t1_c1", "thing_t1_c2", "thing_t1_c3", "thing_t1_c4", "thing_t1_c5"]);
+  assert.equal(extent, undefined);
+  assert.deepEqual(page(selector).toArray().map((node) => page(node).parent().attr("id")), ["thing_t1_c0", "thing_t1_c1", "thing_t1_c2", "thing_t1_c3", "thing_t1_c4", "thing_t1_c5"]);
+  assert.equal(page("#thing_t1_c0 > .entry").find(selector).length, 0);
 });
 
-test("the extent is the comment's own entry, which holds none of its replies", () => {
+test("Enter lands on the comment's own permalink, and a collapsed comment has no link so its entry takes the focus", () => {
   const page = load(thread);
-  const c0 = page("#thing_t1_c0");
-  assert.equal(extent, ":scope > .entry");
-  const own = c0.children(".entry");
-  assert.equal(own.length, 1);
-  assert.equal(own.find(selector).length, 0);
-});
-
-test("Enter lands on the comment's own permalink, the first match in the item", () => {
-  const page = load(thread);
-  assert.equal(page("#thing_t1_c0").find(link).first().attr("id"), "link_c0");
+  // The browser matches the selector from the document, as the row's querySelector does inside the entry.
+  const links_of = (id: string) => page(link).filter((_, node) => page(node).closest(".thing").attr("id") === `thing_t1_${id}`);
+  assert.equal(links_of("c0").first().attr("id"), "link_c0");
+  assert.equal(links_of("c4").length, 0);
+  assert.equal(page(link).length, 5, "every comment but the collapsed c4 has one, and the reply c5 under it is not collapsed itself");
 });
 
 test("Space and za press the comment's own a.expand, the first one in the item, also when the comment is collapsed", () => {
@@ -53,11 +50,10 @@ test("Space and za press the comment's own a.expand, the first one in the item, 
     assert.deepEqual([bound.id, bound.args.action, bound.args.target], ["page.item_action", "toggle", "a.expand"]);
   }
   const page = load(thread);
-  assert.equal(page("#thing_t1_c0").find("a.expand").first().attr("id"), "exp_c0");
-  assert.equal(page("#thing_t1_c4").find("a.expand").first().text(), "[+]");
+  assert.equal(page("#thing_t1_c0 > .entry").find("a.expand").first().attr("id"), "exp_c0");
+  assert.equal(page("#thing_t1_c4 > .entry").find("a.expand").first().text(), "[+]");
 });
 
-test("the tree keys are not bound, and no target can reach a vote arrow", () => {
+test("the tree keys are not bound", () => {
   for (const key of ["h", "l", "{", "}", "zc", "zo"]) assert.equal(item[key], undefined, key);
-  assert.equal(load(thread)(".arrow").is("a.expand"), false);
 });

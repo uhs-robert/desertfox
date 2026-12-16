@@ -34,6 +34,28 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await poll_until("the unfold click", async () => (await clicks()) === "exp0,exp0,");
   });
 
+  await run_case("j goes from a parent comment to its first reply, then to the next comment", async () => {
+    await open_thread("walk");
+    await press_keys("j");
+    await expect_focus("link1");
+    await press_keys("j");
+    await expect_focus("link2");
+    await press_keys("k");
+    await expect_focus("link1");
+  });
+
+  await run_case("j onto a comment that starts collapsed, which has no shown link, and Space unfolds that comment", async () => {
+    await open_thread("collapsed");
+    await press_keys("jj");
+    await expect_focus("link2");
+    await press_keys("j");
+    await expect_focus("e3");
+    await press_keys("-k", "space");
+    await poll_until("the unfold click on the collapsed comment", async () => (await clicks()) === "exp3,");
+    await press_keys("j");
+    await expect_focus("link4");
+  });
+
   await run_case("za folds the comment, and j skips the replies it hid", async () => {
     await open_thread("za");
     await press_keys("za");
