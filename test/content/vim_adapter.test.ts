@@ -1321,6 +1321,36 @@ test("a step that changes no text in the middle of a walk is taken back with the
   assert.equal(s.box.undo_stack.length, 2, "the markup entry is applied again");
 });
 
+// An editor that takes the undo and redo keys also at the end of its history, as Quill does, and changes nothing there.
+const quill_session = (s: Setup) => {
+  const exec = make_exec(s.box, s.log);
+  const session = create_session({ ...s.deps, exec: (command, text) => exec(command, text) || command === "undo" || command === "redo" });
+  session.start();
+  return session;
+};
+
+test("in an editor that takes the key at the end of its history, the walk back stops at the group's end and redoes no newer command", async () => {
+  const s = setup("abcd", 0);
+  const session = quill_session(s);
+  paste(s, "1");
+  await session.run(["x"], undefined, undefined);
+  merge_last_two(s);
+  await session.run(["x"], undefined, undefined);
+  assert.equal(s.box.value, "1cd");
+  await session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "1bcd");
+  const outcome = (await session.run(["u"], undefined, undefined)) as { ok: boolean };
+  assert.equal(outcome.ok, true);
+  assert.equal(s.box.value, "abcd", "back at the group's end, then one step");
+});
+
+test("u with nothing to undo in an editor that takes the key anyway says so", async () => {
+  const s = setup("abc", 0);
+  const outcome = (await quill_session(s).run(["u"], undefined, undefined)) as { ok: boolean; message: string };
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.message, /Nothing to undo/);
+});
+
 test("an entry with no text in it as the first step of a walk is a done u, and the group stays", async () => {
   const s = setup("abc", 0);
   await type(s, "x");

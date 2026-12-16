@@ -53,16 +53,16 @@ export function land_edit(box: TextBox, edit: Edit, exec: Exec = real_exec): Lan
   return { ok: false, why: "refused", message: after === before ? "The field did not take the edit" : "The field changed the edit" };
 }
 
-// The page's own undo or redo, `goal` times, or until the text is `goal`, and how many steps the page took. The walk to a text stops after a step that changes no text and after `cap` steps, so an editor that never shows that text is not walked to the start of its history. A step that changed no text (a bold) still counts, so a walk back takes it back too. The caller places the caret, since the focus can leave the box during the walk.
+// The page's own undo or redo, `goal` times, or until the text is `goal`, and how many steps the page took. The walk to a text stops after a step that changes no text and after `cap` steps, so an editor that never shows that text is not walked to the start of its history. A step that changed no text (a bold) still counts, so a walk back takes it back too. A walk back passes `idle_ends` false, so it goes on over such a step and stops only at its text or its cap. The caller places the caret, since the focus can leave the box during the walk.
 export function walk_history(box: TextBox, kind: "undo" | "redo", goal: number, exec?: Exec): number;
-export function walk_history(box: TextBox, kind: "undo" | "redo", goal: string, exec: Exec, cap: number): number;
-export function walk_history(box: TextBox, kind: "undo" | "redo", goal: number | string, exec: Exec = real_exec, cap = goal as number): number {
+export function walk_history(box: TextBox, kind: "undo" | "redo", goal: string, exec: Exec, cap: number, idle_ends?: boolean): number;
+export function walk_history(box: TextBox, kind: "undo" | "redo", goal: number | string, exec: Exec = real_exec, cap = goal as number, idle_ends = typeof goal === "string"): number {
   let steps = 0;
   while (steps < cap && box.value !== goal) {
     const was = box.value;
     if (!as_own_edit(() => exec(kind))) break;
     steps++;
-    if (typeof goal === "string" && box.value === was) break;
+    if (idle_ends && box.value === was) break;
   }
   return steps;
 }
