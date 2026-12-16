@@ -378,3 +378,11 @@ test("a row with a target skips the media step", () => {
   assert.equal(toggle_media_in(media_item([{ name: "a", shown: true }], log), ".star"), false);
   assert.deepEqual(log, []);
 });
+
+test("an item that is itself a custom-player host finds the video in its own shadow root", () => {
+  const log: string[] = [];
+  const inner = { localName: "video", checkVisibility: () => true, getClientRects: () => [{}], paused: true, ended: false, play: () => (log.push("play inner"), Promise.resolve()), pause: () => {}, openOrClosedShadowRoot: null };
+  const item = { querySelectorAll: () => [], openOrClosedShadowRoot: { querySelectorAll: () => [inner] }, shadowRoot: null };
+  assert.equal(toggle_media_in(item as unknown as Element), true);
+  assert.deepEqual(log, ["play inner"]);
+});
