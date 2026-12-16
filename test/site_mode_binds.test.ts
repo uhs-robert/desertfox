@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { list_keys } from "../src/background/list_keys.ts";
+import { INHERITED_KEYS_NOTE, list_keys } from "../src/background/list_keys.ts";
 import { page_keymap_for } from "../src/background/page_keymap.ts";
 import { compile_config } from "../src/background/compile.ts";
 import { empty_config } from "../src/shared/config/config_load.ts";
@@ -183,4 +183,22 @@ test("a bad keymap.normal bind is named by its column at build and by both colum
   assert.ok(warnings.some((text) => /^site_rules: keymap "normal" skipped bind "": /.test(text)), warnings.join("\n"));
   assert.ok(warnings.some((text) => /^site_rules: bind or keymap "normal" skipped bind "x" of /.test(text)), warnings.join("\n"));
   assert.ok(warnings.some((text) => /^site_rules: bind or keymap "normal" skipped bind "y" of /.test(text)), warnings.join("\n"));
+});
+
+test("the item mode help lists its own keys and the site's item keys, not the normal keys it inherits, and ends with a note", async () => {
+  const { compiled } = compile([{ site: SITE, keymap: { item: { x: FIND } } }]);
+  const storage = { get: async () => ({ [COMPILED_KEYMAP_STORAGE_KEY]: compiled }) } as never;
+  const find_command = (id: string) => registry.get(id);
+  const help = await list_keys(storage, find_command, { mode: "item", prefix: [] }, { addresses: [PAGE] });
+  const keys = help.rows.map((row) => row.keys);
+  assert.ok(keys.includes("x"), "the site's item key");
+  assert.ok(keys.includes("j"), "item mode own key");
+  assert.ok(!keys.includes("gt"), "no inherited normal key");
+  assert.equal(help.note, INHERITED_KEYS_NOTE);
+  const normal_keys = (await list_keys(storage, find_command, { mode: "normal", prefix: [] }, { addresses: [PAGE] })).rows.length;
+  assert.ok(help.rows.length < normal_keys, "fewer rows than the normal panel");
+  assert.equal((await list_keys(storage, find_command, { mode: "normal", prefix: [] }, { addresses: [PAGE] })).note, undefined);
+  // A typed prefix keeps the inherited groups, so a pause in item mode still lists them.
+  const after_g = await list_keys(storage, find_command, { mode: "item", prefix: ["g"] }, { addresses: [PAGE] });
+  assert.ok(after_g.rows.length > 0 && after_g.note === undefined);
 });

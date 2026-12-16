@@ -23,6 +23,7 @@
 .label { overflow: hidden; text-overflow: ellipsis; }
 .footer { margin-top: 6px; padding-top: 6px; text-align: center; }
 .repeat { margin-top: 4px; white-space: nowrap; }
+.note { margin-top: 4px; }
 .footer span { margin: 0 4px 0 14px; }`;
 
   // src/shared/whichkey/layout.ts
@@ -44,7 +45,7 @@
   }
 
   // src/shared/whichkey/render.ts
-  function render_panel(doc, { rows, border, repeat }, footer_keys, viewport_height_px) {
+  function render_panel(doc, { rows, border, repeat, note }, footer_keys, viewport_height_px) {
     const element = (tag, class_name, text = "") => Object.assign(doc.createElement(tag), { className: class_name, textContent: text });
     const columns = choose_columns(rows.length, viewport_height_px);
     const list = element("div", "rows");
@@ -65,6 +66,7 @@
       line.append(element("span", "", "."), repeat);
       footer.append(line);
     }
+    if (note !== void 0) footer.append(element("div", "note", note));
     const frame = element("div", `frame ${border}`);
     const body = element("div", "body");
     body.append(list, footer);
