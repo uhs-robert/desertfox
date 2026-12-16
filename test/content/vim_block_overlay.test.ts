@@ -12,8 +12,10 @@ test("a rectangle is cut to the clip and dropped when nothing is left", () => {
   assert.equal(clip_rect({ left: 10, top: 30, right: 50, bottom: 40 }, clip), undefined);
 });
 
-function install_fake_page(options: { mirror_height: number; field_width?: number }) {
+function install_fake_page(options: { mirror_height: number; field_width?: number; field_height?: number; transform?: string }) {
   const cells: Record<string, string>[] = [];
+  const frames: (() => void)[] = [];
+  const node_state = { mirror_height: options.mirror_height };
   let open = false;
   const node = (): Record<string, unknown> => ({
     style: {} as Record<string, string>,
@@ -21,7 +23,9 @@ function install_fake_page(options: { mirror_height: number; field_width?: numbe
     firstChild: { nodeType: 3 },
     scrollTop: 0,
     scrollLeft: 0,
-    scrollHeight: options.mirror_height,
+    get scrollHeight() {
+      return node_state.mirror_height;
+    },
     parentElement: null,
     attachShadow: () => ({ append: () => undefined }),
     setAttribute: () => undefined,
@@ -41,12 +45,12 @@ function install_fake_page(options: { mirror_height: number; field_width?: numbe
       createElement: () => (host === undefined ? (host = node()) : node()),
       createRange: () => ({ setStart: () => undefined, setEnd: () => undefined, getClientRects: () => [{ left: 5, top: 12, right: 30, bottom: 24 }, { left: 30, top: 40, right: 45, bottom: 52 }] }),
     },
-    getComputedStyle: () => ({ getPropertyValue: () => "", borderLeftWidth: "1px", borderTopWidth: "1px" }),
-    requestAnimationFrame: () => 1,
+    getComputedStyle: () => ({ getPropertyValue: () => "", transform: options.transform ?? "none", rotate: "none", scale: "none", borderLeftWidth: "1px", borderTopWidth: "1px" }),
+    requestAnimationFrame: (callback: () => void) => frames.push(callback),
     cancelAnimationFrame: () => undefined,
   });
-  const field = { value: "ab\ncd", isConnected: true, scrollHeight: 20, scrollTop: 0, scrollLeft: 0, clientWidth: 38, clientHeight: 18, offsetWidth: options.field_width ?? 40, getBoundingClientRect: () => ({ left: 10, top: 10, width: 40, height: 20 }) };
-  return { cells, field: field as unknown as HTMLTextAreaElement, is_open: () => open };
+  const field = { value: "ab\ncd", isConnected: true, scrollHeight: 20, scrollTop: 0, scrollLeft: 0, clientWidth: 38, clientHeight: 18, offsetWidth: options.field_width ?? 40, offsetHeight: options.field_height ?? 20, getBoundingClientRect: () => ({ left: 10, top: 10, width: 40, height: 20 }) };
+  return { cells, frames, node_state, field: field as unknown as HTMLTextAreaElement, is_open: () => open };
 }
 
 test("each row part draws its clipped rectangles over the box, and clear hides them", () => {
@@ -69,4 +73,25 @@ test("a mirror that wraps to another height and a scaled box draw nothing", () =
   const scaled = install_fake_page({ mirror_height: 20, field_width: 80 });
   create_block_overlay().show_(scaled.field, [[0, 1]]);
   assert.equal(scaled.is_open(), false);
+});
+
+test("a box turned or stretched in one direction draws nothing", () => {
+  const rotated = install_fake_page({ mirror_height: 20, transform: "matrix(-1, 0, 0, -1, 0, 0)" });
+  create_block_overlay().show_(rotated.field, [[0, 1]]);
+  assert.equal(rotated.is_open(), false);
+  const stretched = install_fake_page({ mirror_height: 20, field_height: 40 });
+  create_block_overlay().show_(stretched.field, [[0, 1]]);
+  assert.equal(stretched.is_open(), false);
+});
+
+test("a frame that cannot draw hides the tint and the next frame draws again", () => {
+  const page = install_fake_page({ mirror_height: 60 });
+  const overlay = create_block_overlay();
+  overlay.show_(page.field, [[0, 1]]);
+  assert.equal(page.cells.length, 0);
+  assert.equal(page.frames.length, 1, "the follow loop is still armed");
+  page.node_state.mirror_height = 20;
+  page.frames.shift()!();
+  assert.equal(page.cells.length, 1);
+  assert.equal(page.is_open(), true);
 });

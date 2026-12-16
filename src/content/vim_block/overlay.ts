@@ -15,8 +15,9 @@ export function clip_rect(rect: Rect, clip: Rect): Rect | undefined {
 // Every property that moves a glyph or a line break. A property missing here makes the mirror wrap or measure differently.
 const MIRROR_PROPERTIES = ["font-family", "font-size", "font-weight", "font-style", "font-stretch", "font-variant", "font-kerning", "font-feature-settings", "font-variation-settings", "letter-spacing", "word-spacing", "text-transform", "text-indent", "line-height", "tab-size", "white-space", "overflow-wrap", "word-break", "hyphens", "direction", "text-align", "padding-top", "padding-right", "padding-bottom", "padding-left"];
 
-// The box is not scaled or turned when its drawn width is its layout width.
-const unscaled = (field: HTMLTextAreaElement, rect: DOMRect): boolean => Math.abs(rect.width - field.offsetWidth) < 1.5;
+// The box is not scaled or turned when it has no transform and its drawn size is its layout size, in both directions.
+const unscaled = (field: HTMLTextAreaElement, rect: DOMRect, style: CSSStyleDeclaration): boolean =>
+  [style.transform, style.rotate, style.scale].every((value) => !value || value === "none") && Math.abs(rect.width - field.offsetWidth) < 1.5 && Math.abs(rect.height - field.offsetHeight) < 1.5;
 
 export function create_block_overlay() {
   const host = document.createElement("div");
@@ -37,7 +38,7 @@ export function create_block_overlay() {
     const style = getComputedStyle(field);
     const signature = [rect.left, rect.top, rect.width, rect.height, field.scrollTop, field.scrollLeft, field.clientWidth, field.clientHeight, field.value, parts.join(), MIRROR_PROPERTIES.map((name) => style.getPropertyValue(name)).join()].join("|");
     if (signature === drawn && host.matches(":popover-open")) return true;
-    if (!unscaled(field, rect)) return false;
+    if (!unscaled(field, rect, style)) return false;
     if (!host.matches(":popover-open")) {
       // A page that stripped the popover attribute makes the show throw.
       try {
@@ -45,6 +46,8 @@ export function create_block_overlay() {
       } catch {
         return false;
       }
+      // A page can cancel the toggle, which leaves the host closed.
+      if (!host.matches(":popover-open")) return false;
     }
     const border_left = Number.parseFloat(style.borderLeftWidth) || 0;
     const border_top = Number.parseFloat(style.borderTopWidth) || 0;
@@ -80,11 +83,10 @@ export function create_block_overlay() {
 
   function tick(): void {
     frame = undefined;
-    if (current?.field.isConnected && paint(current.field, current.parts)) {
-      frame = requestAnimationFrame(tick);
-      return;
-    }
-    hide();
+    if (!current?.field.isConnected) return hide();
+    // A frame that cannot draw (a resize mid-wrap) hides the tint and tries again on the next.
+    if (!paint(current.field, current.parts)) hide();
+    frame = requestAnimationFrame(tick);
   }
 
   function hide(): void {

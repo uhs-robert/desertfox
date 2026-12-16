@@ -18,9 +18,8 @@ function start(host: PageHostApi): void {
       const { first_row, parts } = block_parts(box.value, ends);
       const caret_part = parts[row_of(box.value, ends.caret) - first_row];
       box.setSelectionRange(caret_part?.[0] ?? ends.caret, caret_part?.[1] ?? ends.caret);
-      const field = host.focused_();
       const others = parts.filter((part, row) => part && first_row + row !== row_of(box.value, ends.caret)) as [number, number][];
-      if (field instanceof HTMLTextAreaElement && parts.length > 1) overlay.show_(field, others);
+      if (box instanceof HTMLTextAreaElement && parts.length > 1) overlay.show_(box, others);
       else overlay.clear_();
     },
     clear_: overlay.clear_,
