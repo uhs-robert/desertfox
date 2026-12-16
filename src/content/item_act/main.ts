@@ -4,7 +4,7 @@ import { RuntimeRefusal } from "../../shared/command.ts";
 import type { PageHostApi } from "../bundle_host.ts";
 import { click_like_a_hint } from "../lib/actions.ts";
 import { checkbox_in } from "./checkbox.ts";
-import { fold_control_in } from "./fold.ts";
+import { toggle_control_in } from "./fold.ts";
 import { focusables_in, next_focus } from "./focus.ts";
 
 declare const browser: MessagingBrowser;
@@ -62,7 +62,7 @@ if (!item_act.desertfox_item_act_ready && host) {
     }
     const current = await current_item();
     const toggle = args.action === "toggle";
-    const clicked = toggle ? (checkbox_in(current.item, args.target as string) ?? fold_control_in(current.item)) : (document.activeElement === tabbed && current.item.contains(tabbed) ? tabbed : current.link);
+    const clicked = toggle ? toggle_control_in(current.item, args.target as string) : (document.activeElement === tabbed && current.item.contains(tabbed) ? tabbed : current.link);
     if (!clicked) throw new RuntimeRefusal(toggle ? "Nothing to toggle in this item" : "This item has no link");
     click_like_a_hint(clicked as HTMLElement);
   });

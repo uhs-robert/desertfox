@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkbox_in } from "../src/content/item_act/checkbox.ts";
-import { fold_control_in } from "../src/content/item_act/fold.ts";
+import { fold_control_in, toggle_control_in } from "../src/content/item_act/fold.ts";
 
 // An item of fake elements. A selector matches the elements whose `kind` it names, and `shown` stands for the visibility rule.
 type Fake = { name: string; kind: string; shown: boolean };
@@ -58,6 +58,21 @@ test("an item with no checkbox and no fold control has nothing to toggle", () =>
 test("the reddit shape: the item is the summary of its details, and it is the fold control", () => {
   const item = item_of([], shown_box("comment summary", "details > summary"));
   assert.equal(name_of(fold_control_in(item)), "comment summary");
+});
+
+test("a target that matches nothing refuses and does not fold, while no target falls back to the fold control", () => {
+  const item = item_of([shown_box("summary", "details > summary")]);
+  assert.equal(toggle_control_in(item, ".missing"), undefined);
+  assert.equal(name_of(toggle_control_in(item)), "summary");
+  assert.equal(name_of(toggle_control_in(item_of([shown_box("native", 'type="checkbox"'), shown_box("summary", "details > summary")]))), "native");
+});
+
+test("the aria-expanded fallback skips menu buttons and text fields", () => {
+  // A skipped control fails the selector's `:not(...)` part, which the fake reads off the selector text.
+  const control = (name: string, skipped: boolean) => ({ name, matches: (selector: string) => !(skipped && selector.includes(":not(")), checkVisibility: () => true, getClientRects: () => [{}] });
+  const item_with = (...controls: ReturnType<typeof control>[]) => ({ matches: () => false, querySelectorAll: (selector: string) => (selector.startsWith("[aria-expanded]") ? controls : []) }) as unknown as Element;
+  assert.equal(name_of(fold_control_in(item_with(control("menu", true), control("combo", true), control("fold", false)))), "fold");
+  assert.equal(fold_control_in(item_with(control("menu", true))), undefined);
 });
 
 test("the item_act bundle registers page.item_action and page.item_focus, and registers once", async () => {
