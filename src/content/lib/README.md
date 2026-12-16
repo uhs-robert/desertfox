@@ -10,6 +10,7 @@ Code that more than one bundle, or `content.js` and a bundle, needs. The import 
 - `context_menu.ts`: the right click that a hint pick and a visual selection share: the pick message, the answer rule and the synthetic events. The `hints` and `caret` bundles read it.
 - `actions.ts`: what a picked element gets (`click_like_a_hint`, focus, open, copy, download and the rest). The `hints`, `item_act`, `tree` and `next_page` bundles read it.
 - `candidates.ts`: the query and filters that find the elements to label. The `hints` bundle and the `]]` link finder read them.
+- `media_in.ts`: `media_in`, the video and audio elements under a node, closed shadow roots too. The `media` and `item_act` bundles read it.
 - `visible.ts`: keeps what a person can click, reading the page through `PageProbe`.
 - `drop_targets.ts`: `drop_targets_of`, the elements a drop can likely land on, for the `hints` and `grab` bundles.
 - `selector_of.ts`: the shortest unique CSS selector of an element.
