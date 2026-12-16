@@ -6,7 +6,7 @@ import { addons_setting_on, create_browser_module_rpc, pages_setting_on } from "
 import { dispatch } from "../../src/background/message_table.ts";
 import type { Handlers } from "../../src/background/message_table.ts";
 import type { ToBackground } from "../../src/shared/messages/map.ts";
-import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_PROTOCOL_VERSION as V, decode_keymap_value, json_bytes, MAX_KIND_BYTES, MAX_MESSAGES, MAX_STATE_TABS, MESSAGE_MIN_GAP_MS, SNAPSHOT_PART_NAMES, SNAPSHOT_PARTS, validate_snapshot } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_PROTOCOL_VERSION as V, decode_keymap_value, json_bytes, MAX_KEYMAP_DECODED_BYTES, MAX_KIND_BYTES, MAX_MESSAGES, MAX_STATE_TABS, MESSAGE_MIN_GAP_MS, SNAPSHOT_PART_NAMES, SNAPSHOT_PARTS, validate_snapshot } from "../../src/shared/browser_module_protocol.ts";
 import type { SnapshotPart } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY, CONFIG_STATUS_STORAGE_KEY, WARNINGS_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { THEME_STORAGE_KEY } from "../../src/shared/theme/apply.ts";
@@ -578,6 +578,25 @@ test("a part dropped over its cap gets one line under its own session key, which
   config.on = false;
   await rpc.sync();
   assert.deepEqual(lines(), [], "with page code off, no part is missed");
+});
+
+test("a keymap past the decoded limit is dropped with the warning while the other parts stay, and a normal keymap clears the warning", async (t) => {
+  const warn = t.mock.method(console, "warn", () => undefined);
+  const { rpc, config, data } = setup();
+  const lines = () => data.get(BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY) as string[];
+  // Compresses to a few KB, so only the decoded limit refuses it.
+  config.parts.keymap = { format_version: 1, modes: {}, pad: "k".repeat(MAX_KEYMAP_DECODED_BYTES) };
+  await rpc.sync();
+  assert.equal(data.has(SNAPSHOT_PARTS.keymap.key), false, "the keymap part is gone rather than stale");
+  for (const part of SNAPSHOT_PART_NAMES.filter((name) => name !== "keymap")) assert.ok(data.has(SNAPSHOT_PARTS[part].key), `${part} is still written`);
+  assert.equal(lines().length, 1);
+  assert.match(lines()[0]!, new RegExp(`^locked pages: the keymap is \\d+ bytes decoded, over its limit of ${MAX_KEYMAP_DECODED_BYTES}, so DesertFox keys stop on .*Reader View`));
+  await rpc.sync();
+  assert.equal(warn.mock.callCount(), 1, "the console warns once");
+  config.parts.keymap = { format_version: 1, modes: {} };
+  await rpc.sync();
+  assert.deepEqual(lines(), [], "the line goes once the keymap fits");
+  assert.deepEqual(await keymap_in(data), config.parts.keymap);
 });
 
 test("a push names the document whose call locked the tab, and once chrome says it is gone no push goes out", async () => {

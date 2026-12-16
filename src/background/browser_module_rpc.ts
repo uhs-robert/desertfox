@@ -4,7 +4,7 @@
 // Every call is foreign input from chrome storage: the base channel (`browser_module.ts`) checks the envelope and the size, this file checks the message and builds the sender itself.
 
 import type { ModuleArgs, ModuleReply, ModuleStatus, PageAnswer, Snapshot, SnapshotPart } from "../shared/browser_module_protocol.ts";
-import { BROWSER_MODULE_PROTOCOL_VERSION, encode_keymap_value, json_bytes, locked_route_of, MAX_ERROR_CHARS, MAX_STATE_TABS, snapshot_cap, SNAPSHOT_PART_NAMES, SNAPSHOT_PARTS, validate_snapshot } from "../shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, encode_keymap_value, json_bytes, locked_route_of, MAX_ERROR_CHARS, MAX_KEYMAP_DECODED_BYTES, MAX_STATE_TABS, snapshot_cap, SNAPSHOT_PART_NAMES, SNAPSHOT_PARTS, validate_snapshot } from "../shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY, CONFIG_STATUS_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY } from "../shared/prefix_tree.ts";
 import { touches_settings } from "../shared/storage_watch.ts";
@@ -425,6 +425,7 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
     const effect = part === "keymap" || part === "config" ? `DesertFox keys stop on ${LOCKED_SURFACES}` : `${LOCKED_SURFACES} go without it`;
     return `locked pages: the ${part} snapshot is ${size} bytes, over its cap of ${cap}, so ${effect}`;
   };
+  const keymap_too_big_line = (decoded_bytes: number): string => `locked pages: the keymap is ${decoded_bytes} bytes decoded, over its limit of ${MAX_KEYMAP_DECODED_BYTES}, so DesertFox keys stop on ${LOCKED_SURFACES}`;
   // Written only when the lines change, so an open help page redraws only then. The first write of a background life also clears the lines a previous one left.
   let written_lines: string | undefined;
   const write_over_cap_lines = async (): Promise<void> => {
@@ -453,12 +454,14 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
     }
     for (const part of parts) {
       const read = await deps.read_part[part]();
-      const value = part === "keymap" && read !== undefined ? await encode_keymap_value(read) : read;
+      const decoded_bytes = part === "keymap" && read !== undefined ? json_bytes(read) : undefined;
+      const too_big_line = decoded_bytes !== undefined && decoded_bytes > MAX_KEYMAP_DECODED_BYTES ? keymap_too_big_line(decoded_bytes) : undefined;
+      const value = part === "keymap" && read !== undefined && too_big_line === undefined ? await encode_keymap_value(read) : read;
       const snapshot: Snapshot = { v: BROWSER_MODULE_PROTOCOL_VERSION, ...(value !== undefined && { value }), ...(part === "config" && surface_kinds_on.length > 0 && { surfaces: surface_kinds_on }) };
-      const line = over_cap_line(part, snapshot);
+      const line = too_big_line ?? over_cap_line(part, snapshot);
       if (line === undefined) over_cap_lines.delete(part);
       else over_cap_lines.set(part, line);
-      if (validate_snapshot(part, snapshot).ok) await deps.session.set({ [SNAPSHOT_PARTS[part].key]: snapshot });
+      if (too_big_line === undefined && validate_snapshot(part, snapshot).ok) await deps.session.set({ [SNAPSHOT_PARTS[part].key]: snapshot });
       else {
         if (line !== undefined && !warned_over_cap.has(part)) {
           warned_over_cap.add(part);
