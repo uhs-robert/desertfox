@@ -145,3 +145,9 @@ test("a gzip bomb far past the limit is refused, and its encoded text still fits
   assert.ok(json_bytes({ v: BROWSER_MODULE_PROTOCOL_VERSION, value: bomb })! < MAX_SNAPSHOT_BYTES, "the cap on the text alone lets it through");
   await assert.rejects(decode_keymap_value(bomb), /past its limit/);
 });
+
+test("a gzip trailer that claims more than the limit is refused before the stream runs", async () => {
+  const bytes = Uint8Array.from(atob(await encode_keymap_value({ format_version: 1, modes: {} })), (char) => char.charCodeAt(0));
+  new DataView(bytes.buffer).setUint32(bytes.length - 4, MAX_KEYMAP_DECODED_BYTES + 1, true);
+  await assert.rejects(decode_keymap_value(btoa(String.fromCharCode(...bytes))), /past its limit/);
+});

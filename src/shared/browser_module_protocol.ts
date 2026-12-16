@@ -29,7 +29,7 @@ export const BROWSER_MODULE_PROTOCOL_VERSION = 1;
 // The three keys sit in `config/storage_keys.ts` with the others: the state (the extension writes it while the setting is on, the module reads it), the hello (the module writes it, the extension reads it) and the status (what became of the last hello, for the settings page). The module also writes the from-module message list, below. These two are all that the module sends.
 export { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY } from "./config/storage_keys.ts";
 
-// The most plain JSON a keymap may inflate to (4 MiB, a plain literal so the module bundle drops it). The cap on the encoded text alone lets a gzip bomb fill a locked page's memory, so the reader stops here and the writer drops a keymap over it.
+// The most plain JSON a keymap may inflate to (4 MiB, written as a plain literal: the module bundle step of tools/build_browser_module.ts keeps an unused `4 * 1024 * 1024` in desertfox-commands.js and drops the literal). The cap on the encoded text alone lets a gzip bomb fill a locked page's memory, so the reader stops here and the writer drops a keymap over it.
 export const MAX_KEYMAP_DECODED_BYTES = 4_194_304;
 export const MAX_KEY_ROWS = 32;
 // The rows of the strip's range table (`tab_range_keys`). It holds every action key and a row per container key, so it outgrew MAX_KEY_ROWS. A module reads this many when its hello says `strip_range_rows`.
@@ -1653,11 +1653,12 @@ export async function encode_keymap_value(keymap: unknown): Promise<string> {
   return btoa(binary);
 }
 
-
 // Rejects on text that is not base64 of gzipped JSON, or that inflates past MAX_KEYMAP_DECODED_BYTES. An object that fails the keymap row's check gives undefined.
 // The stream is the page window's own from end to end: a chunk made in the shim's sandbox cannot be written into it, so no hand-fed slices as in `inflate` of zip.ts. Blob and Response join the chunks, so the sandbox needs no new global.
 export async function decode_keymap_value(text: string): Promise<unknown> {
   const gzipped = Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+  // The trailer's ISIZE (the length mod 2^32, little-endian) stops honest oversized output before any inflating. A trailer that lies meets the count below.
+  if (gzipped.length >= 4 && new DataView(gzipped.buffer).getUint32(gzipped.length - 4, true) > MAX_KEYMAP_DECODED_BYTES) throw new RangeError("past its limit");
   const reader = new Blob([gzipped]).stream().pipeThrough(new DecompressionStream("gzip")).getReader();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   try {
