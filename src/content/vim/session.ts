@@ -168,7 +168,8 @@ export function create_session(deps: SessionDeps) {
     if (target.value === goal) return steps ? group : undefined;
     // A first step that changed no text undid an entry with no text in it, such as a bold. That is the whole `u`, and the next one walks on.
     if (target.value === start) return steps ? 0 : undefined;
-    walk_history(target, kind === "undo" ? "redo" : "undo", steps, exec);
+    // An editor that takes the key at the end of its history (Quill) counts a step there, so the walk back stops at its text, not after all the steps.
+    walk_history(target, kind === "undo" ? "redo" : "undo", start, exec, steps, false);
     if (target.value !== start) return start;
     lose_history();
     return walk_history(target, kind, 1, exec) || undefined;
@@ -184,10 +185,12 @@ export function create_session(deps: SessionDeps) {
     strayed = false;
     for (let left = count; left > 0; left--) {
       const wanted = from.at(-1) ?? 1;
+      const [known, was] = [from.length > 0, target.value];
       took = walk_group(target, kind, wanted);
       if (strayed || typeof took === "string") break;
       if (took) (from.pop(), to.push(took));
-      walked ||= took !== undefined;
+      // With no group, a step that changed no text is the key an editor takes at the end of its history.
+      walked ||= took !== undefined && (known || target.value !== was);
       if (took !== wanted) break;
     }
     walking = undefined;
