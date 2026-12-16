@@ -328,6 +328,18 @@ test("a hidden native checkbox with no shown label is not clicked", () => {
 test("a site target replaces the hidden-label search", () => {
   const hidden = { name: "switch", kind: 'type="checkbox"', shown: false, label: true };
   assert.equal(checkbox_in(item_of([hidden]), ".missing"), undefined);
+  assert.equal(name_of(checkbox_in(item_of([hidden, shown_box("star", ".star")]), ".star")), "star");
+  assert.equal(toggle_control_in(item_of([hidden]), ".star"), undefined);
+});
+
+test("a hidden checkbox with a shown label comes before a fold control", () => {
+  const hidden = { name: "switch", kind: 'type="checkbox"', shown: false, label: true };
+  assert.equal(name_of(toggle_control_in(item_of([hidden, shown_box("summary", "details > summary")]))), "switch label");
+});
+
+test("a hidden checkbox with a shown label comes before the media step", () => {
+  const hidden = { name: "switch", kind: 'type="checkbox"', shown: false, label: true };
+  assert.equal(name_of(toggle_control_in(item_of([hidden, shown_box("video", "video")]))), "switch label");
 });
 
 // A fake media element. `play_result` is what play() returns, so a test can make it reject.
