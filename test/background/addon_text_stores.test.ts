@@ -387,6 +387,7 @@ test("sweep: every message type with the panel's text in each field leaves nothi
     const tab = { id: 7, windowId: 1, url: WEB, incognito };
     const rpc = create_browser_module_rpc({
       session: session as never,
+      local: { get: async () => ({}), set: async () => undefined } as never,
       is_on: async () => true,
       addons_on: async () => true,
       own_base: OWN,
