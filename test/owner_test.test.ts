@@ -268,7 +268,9 @@ test("seed adds the browser module pref only when asked", () => {
   const base = readFileSync(join(import.meta.dirname, "key", "user.js"), "utf8");
   const line = 'user_pref("desertfox.browser_module.enabled", true);';
   assert.ok(!seed_user_js(base).includes("browser_module"));
-  assert.ok(seed_user_js(base, true).includes(line));
+  const lines = seed_user_js(base, true).split("\n").filter((entry) => entry !== "");
+  assert.equal(lines.filter((entry) => entry === line).length, 1);
+  assert.equal(lines.at(-1), line);
 });
 
 test("hints: accept a valid set, reject unknown names, bad values and non-set lines", () => {
