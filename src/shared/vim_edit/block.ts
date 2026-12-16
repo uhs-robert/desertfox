@@ -90,7 +90,7 @@ function operate(key: string, c: VisualContext): Done {
   }
   if (key === "r" || key in CASE_KEYS) {
     const edit = rewrite(c.text, rows, key in CASE_KEYS ? (part) => case_of(part, CASE_KEYS[key]!) : (part) => part.replace(/[^]\p{M}*/gu, () => c.char!));
-    return { ...done, edit, caret: clamp_caret(apply_edit(c.text, edit), home) };
+    return { ...done, counts_without_edit: key in CASE_KEYS, edit, caret: clamp_caret(apply_edit(c.text, edit), home) };
   }
   const taken = rows.map(({ part }) => (part ? c.text.slice(...part) : "")).join("\n");
   const wrote = c.secret || (key !== "y" && !/[^\n]/.test(taken)) ? { registers: c.registers, wrote: [] } : write_register(c.registers, c.register, { text: taken, linewise: false }, key === "y" ? "yank" : "delete");

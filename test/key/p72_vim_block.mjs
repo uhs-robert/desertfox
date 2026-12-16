@@ -9,6 +9,8 @@ export async function run_cases(context) {
   const wait_label = (page_id, label) => poll_until(`${label} on ${page_id}`, async () => label_of(page_id) === label);
   const value_of = (id) => in_active_tab(`document.getElementById(${JSON.stringify(id)})?.value ?? null`);
   const wait_value = (id, expected) => poll_until(`${id} to hold ${JSON.stringify(expected)}`, async () => (await value_of(id)) === expected);
+  const selection_of = (id) => in_active_tab(`((el) => el.selectionStart + "-" + el.selectionEnd)(document.getElementById(${JSON.stringify(id)}))`);
+  const wait_selection = (id, expected) => poll_until(`${id} selection ${expected}`, async () => (await selection_of(id)) === expected);
   const escape = () => press_keys("-k", "Escape");
   const shot_dir = process.env.DESERTFOX_SHOT_DIR;
 
@@ -93,19 +95,24 @@ export async function run_cases(context) {
     await press_keys("l", ...CTRL("v"));
     await wait_label("vb_case", "VIM [VB]");
     await press_keys("j", "j", "l");
+    await wait_selection("ta", "11-13");
     await press_keys("U");
     await wait_label("vb_case", "VIM [N]");
     await wait_value("ta", "aBCdef\naB\naBCdefgh");
     await press_keys("g", "g", "l", ...CTRL("v"));
     await wait_label("vb_case", "VIM [VB]");
     await press_keys("j", "j", "l");
+    await wait_selection("ta", "11-13");
     await press_keys("u");
     await wait_label("vb_case", "VIM [N]");
     await wait_value("ta", "abcdef\nab\nabcdefgh");
     await vim_with("vb_case_o", ["ab", "abcdef", "uvwxyz"]);
     await press_keys(...CTRL("v"));
     await wait_label("vb_case_o", "VIM [VB]");
-    await press_keys("j", "l", "l", "l", "O");
+    await press_keys("j", "l", "l", "l");
+    await wait_selection("ta", "3-7");
+    await press_keys("O");
+    await wait_selection("ta", "3-6");
     await press_keys("U");
     await wait_label("vb_case_o", "VIM [N]");
     await wait_value("ta", "AB\nABCdef\nuvwxyz");

@@ -182,3 +182,8 @@ test(". repeats u and U over the same amount of text", () => {
   assert.equal(run("|abcdef", "vlUll."), "AB|CDef");
   assert.equal(run("|ab\ncd\nef\ngh", "VUjj."), "AB\ncd\n|EF\ngh");
 });
+
+test(". repeats a visual u, U or ~ that changed nothing, not the change before it", () => {
+  assert.equal(run("|xab\nab", "xvlu."), "|ab\nab");
+  assert.equal(run("|xab\nab", "xVu."), "|ab\nab");
+});
