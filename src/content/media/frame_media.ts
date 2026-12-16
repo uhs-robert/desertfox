@@ -1,7 +1,6 @@
 // What the `media` bundle does in one frame: find the media elements, describe them for the background's choice, and change the chosen ones.
 
 import type { SitePlayer } from "../quality/youtube.ts";
-import { shadow_root_of } from "../shadow.ts";
 import { FRAME_RULE, SEEK_RULE, SPEED_RULE, VOLUME_RULE } from "../../shared/media.ts";
 import type { LevelRule, MediaRequest, MediaResult, MediaScan, MediaState, MediaTarget } from "../../shared/media.ts";
 
@@ -66,16 +65,6 @@ const is_audible = (player: Player): boolean => is_playing(player) && !player.mu
 // Below the background's answer timeout. A play() still pending by then counts as started, since a buffering source resolves it only once playback runs, and a refusal comes at once.
 const PLAY_GRACE_MS = 300;
 const within_grace = (pending: Promise<unknown> | void): Promise<unknown> | void => pending && Promise.race([pending, new Promise((resolve) => setTimeout(resolve, PLAY_GRACE_MS))]);
-
-// Firefox gives content scripts closed shadow roots, so a custom player's video is found too.
-export function media_in(root: ParentNode, found: Element[] = []): Element[] {
-  for (const element of Array.from(root.querySelectorAll("*"))) {
-    if (element.localName === "video" || element.localName === "audio") found.push(element);
-    const shadow = shadow_root_of(element);
-    if (shadow) media_in(shadow, found);
-  }
-  return found;
-}
 
 // The part of the box inside the viewport. A hidden element counts 0.
 export function visible_area(element: Element, width: number, height: number): number {

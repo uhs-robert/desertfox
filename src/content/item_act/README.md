@@ -8,6 +8,7 @@ Behavior is in `docs/design/bundles.md`, section "Item action files for the item
 - `focus.ts`: the focus ring behind `page.item_focus`.
 - `checkbox.ts`: `checkbox_in`, which finds the checkbox of an item: a shown native checkbox, else a shown role=checkbox or role=switch without `aria-pressed`.
   Last comes a hidden native checkbox that has a shown label, which Space clicks through that label.
+- `media.ts`: `toggle_media_in`, the play or pause step of Space.
 - `fold.ts`: `fold_control_in` and `toggle_control_in`, the control Space clicks (the label of a hidden checkbox).
 - `first_shown.ts`: the shared search for the first shown match in an item.
 

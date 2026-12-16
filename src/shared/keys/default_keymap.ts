@@ -679,7 +679,7 @@ const ITEM_KEYS: ModeBindings = {
   za: aria_tree("toggle", "Fold or unfold the tree item"),
   zc: aria_tree("fold", "Fold the tree item, or the parent of a leaf"),
   zo: aria_tree("unfold", "Unfold the tree item"),
-  "<Space>": { id: "page.item_action", args: { action: "toggle" }, label: "Toggle the item's checkbox or fold" },
+  "<Space>": { id: "page.item_action", args: { action: "toggle" }, label: "Toggle the item's checkbox, fold or media" },
   "<Enter>": { id: "page.item_action", args: { action: "open" }, label: "Open the item's link, or click the focused element in it" },
   "<C-Enter>": { id: "page.item_action", args: { action: "open_background" }, label: "Open the item's link in a background tab" },
   "<Tab>": { id: "page.item_focus", args: { direction: "next" }, label: "Focus the next element in the item" },
