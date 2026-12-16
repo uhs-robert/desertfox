@@ -94,11 +94,12 @@ const press = (host: HTMLElement, init: KeyboardEventInit): boolean => {
 };
 
 // The page's own undo or redo keeps a framework's history right, because the framework hears its key. So the key goes first. The browser's undo runs only on a bare host: an editor with its own history answers a key with nothing to undo by not taking it, and the browser's undo would then rewrite its DOM. An answer is true when the text changed.
-// Quill binds redo to Ctrl+Shift+Z and adds Ctrl+Y only on Windows, so a Ctrl+Y that changed nothing is followed by Ctrl+Shift+Z.
+// Quill binds redo to Ctrl+Shift+Z and adds Ctrl+Y only on Windows, so a Ctrl+Y that changed nothing is followed by Ctrl+Shift+Z, also when a handler took it.
 function walk_history(host: HTMLElement, box: RichBox, command: "undo" | "redo"): boolean {
   const before = box.value;
   const init = history_key(command);
-  const taken = press(host, init) || (init.key === "y" && box.value === before && press(host, { ...init, key: "z", code: "KeyZ", shiftKey: true }));
+  let taken = press(host, init);
+  if (init.key === "y" && box.value === before) taken = press(host, { ...init, key: "z", code: "KeyZ", shiftKey: true }) || taken;
   if (!taken && !host.closest(OWN_HISTORY)) document.execCommand(command);
   return box.value !== before;
 }
