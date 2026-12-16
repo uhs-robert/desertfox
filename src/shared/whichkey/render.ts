@@ -6,7 +6,7 @@ import { choose_columns, fit_title } from "./layout.ts";
 export type PanelFooter = readonly (readonly [key: string, word: string])[];
 
 // Rows fill left to right, then down. `parts` go into the surface in order. The chip gets its text from `fit_chip` once it is in a document, because only a rendered chip can say whether it overflows.
-export function render_panel(doc: Document, { rows, border, repeat }: Pick<WhichKeyPanel, "rows" | "border" | "repeat">, footer_keys: PanelFooter, viewport_height_px: number) {
+export function render_panel(doc: Document, { rows, border, repeat, note }: Pick<WhichKeyPanel, "rows" | "border" | "repeat" | "note">, footer_keys: PanelFooter, viewport_height_px: number) {
   const element = (tag: string, class_name: string, text = "") => Object.assign(doc.createElement(tag), { className: class_name, textContent: text });
   const columns = choose_columns(rows.length, viewport_height_px);
   const list = element("div", "rows");
@@ -27,6 +27,7 @@ export function render_panel(doc: Document, { rows, border, repeat }: Pick<Which
     line.append(element("span", "", "."), repeat);
     footer.append(line);
   }
+  if (note !== undefined) footer.append(element("div", "note", note));
   const frame = element("div", `frame ${border}`);
   const body = element("div", "body");
   body.append(list, footer);

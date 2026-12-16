@@ -27,4 +27,5 @@ export const STYLE = `
 .label { overflow: hidden; text-overflow: ellipsis; }
 .footer { margin-top: 6px; padding-top: 6px; text-align: center; }
 .repeat { margin-top: 4px; white-space: nowrap; }
+.note { margin-top: 4px; }
 .footer span { margin: 0 4px 0 14px; }`;
