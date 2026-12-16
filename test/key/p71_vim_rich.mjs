@@ -199,6 +199,15 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     });
   }
 
+  // A line feed in the text of a `break-spaces` host is a line break on screen, so it is a row for j and k.
+  await run_case("rich_plain_nl_jk: j and k move between rows that line feeds make in a break-spaces host", async () => {
+    await enter("rich_plain_nl_jk");
+    await press_keys("0", "l", "j", "x");
+    await wait_lines(["one two", "tree four", "five"]);
+    await press_keys("k", "x");
+    await wait_lines(["oe two", "tree four", "five"]);
+  });
+
   await run_case("plain: a block over rows with a bold run and a chip changes the plain text and keeps both", async () => {
     const page_id = "rich_plain_marks_block";
     await enter(page_id);

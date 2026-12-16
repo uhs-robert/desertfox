@@ -21,6 +21,9 @@ const ATOMIC_TAGS = new Set(["img", "svg", "canvas", "video", "audio", "iframe",
 // A blank that the page collapses. A no-break space is a character of its own.
 const COLLAPSIBLE = /[ \t\n\r\f]/;
 
+// Blanks and line feeds stay in `pre*` and in `break-spaces`, which ProseMirror's own sheet sets. `pre-line` is left collapsing.
+const keeps_blanks = (style: CSSStyleDeclaration): boolean => /^(pre|break)/.test(style.whiteSpace);
+
 const child_index = (node: Node): number => Array.prototype.indexOf.call(node.parentNode!.childNodes, node);
 
 // The `<br>` closes the line it sits on only when text or another break follows it in its block. Last in its block it is the placeholder that gives an empty block its height.
@@ -97,12 +100,12 @@ export function build_rich_text(host: HTMLElement): RichText {
       return;
     }
     const inner_block = style.display.startsWith("inline") || style.display === "contents" ? block : element;
-    const inner_pre = style.whiteSpace.startsWith("pre");
+    const inner_pre = keeps_blanks(style);
     for (const child of Array.from(element.childNodes)) visit(child, inner_block, inner_pre);
   };
 
   const host_style = getComputedStyle(host);
-  for (const child of Array.from(host.childNodes)) visit(child, host, host_style.whiteSpace.startsWith("pre"));
+  for (const child of Array.from(host.childNodes)) visit(child, host, keeps_blanks(host_style));
 
   // The run that holds character `index`, or undefined at a "\n" the walk added between runs.
   const run_with = (index: number): Run | undefined => {

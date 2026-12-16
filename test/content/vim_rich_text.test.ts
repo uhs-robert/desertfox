@@ -159,3 +159,8 @@ test("the end of preformatted text that ends in a line feed has a point", () => 
   assert.equal(model.text, "a\n");
   assert.deepEqual(point(model, 2), { node: data, offset: 2 });
 });
+
+test("break-spaces, which ProseMirror's own sheet sets, keeps spaces and line feeds like pre-wrap", () => {
+  const { model } = host_of([el("p", [txt("a  b\nc")], { white_space: "break-spaces" })], "break-spaces");
+  assert.equal(model.text, "a  b\nc");
+});

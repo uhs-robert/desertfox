@@ -8,6 +8,7 @@
 //   collapse: the host collapses blanks (`white-space: normal`) in place of `pre-wrap`, so spaces that `A` pads a short row with do not show in the text.
 //   pm:       (stand-in) the empty line is `<p><br class="ProseMirror-trailingBreak"></p>`, and on each `selectionchange` the stand-in reads the DOM selection and writes it back the way ProseMirror does: both ends as text positions (a text node and an offset), with the focus end last.
 //   scroll:   the host is short and scrolls, over twelve rows.
+//   nl:       (bare host) the rows are one paragraph's text joined by line feeds, in a host with `white-space: break-spaces`, the value ProseMirror's own style sheet gives its host. Such a host shows each line feed as a line break.
 // The page publishes its state on the body, where the test reads it from outside the page's world: `data-doc` is the paragraphs as JSON (the model's own list for the stand-in), `data-undo-keys` counts the Ctrl+Z and Ctrl+Y keydowns the page saw and `data-native-undo` the beforeinput events of the browser's own history.
 
 export function rich_page(id) {
@@ -19,6 +20,7 @@ export function rich_page(id) {
     const box = document.getElementById("box");
     const SPLIT = ${words.includes("split")};
     const PM = ${words.includes("pm")};
+    const NL = ${words.includes("nl")};
     document.body.dataset.undoKeys = "0";
     document.body.dataset.nativeUndo = "0";
     const count = (name) => (document.body.dataset[name] = String(Number(document.body.dataset[name]) + 1));
@@ -27,14 +29,14 @@ export function rich_page(id) {
       document.body.dataset.doc = JSON.stringify(window.rich_lines());
       document.body.dataset.marks = JSON.stringify([[...box.querySelectorAll("b")].map((bold) => bold.textContent), box.querySelectorAll("[data-chip]").length]);
     };
-    ${model ? STAND_IN : 'window.rich_lines = () => [...box.children].map((paragraph) => paragraph.textContent); new MutationObserver(publish).observe(box, { subtree: true, childList: true, characterData: true });'}
+    ${model ? STAND_IN : 'window.rich_lines = () => (NL ? box.firstElementChild.textContent.split("\\n") : [...box.children].map((paragraph) => paragraph.textContent)); new MutationObserver(publish).observe(box, { subtree: true, childList: true, characterData: true });'}
     window.rich_set = (lines) => {
-      ${marks ? 'box.innerHTML = \'<p>one <b>two</b></p><p>three <span contenteditable="false" data-chip>X</span>four</p><p>five</p>\'' : model ? "set_model(lines)" : 'box.replaceChildren(...lines.map((line) => { const paragraph = document.createElement("p"); if (line) paragraph.textContent = line; else paragraph.append(Object.assign(document.createElement("br"), { className: PM ? "ProseMirror-trailingBreak" : "" })); return paragraph; }))'};
+      ${marks ? 'box.innerHTML = \'<p>one <b>two</b></p><p>three <span contenteditable="false" data-chip>X</span>four</p><p>five</p>\'' : model ? "set_model(lines)" : 'if (NL) return box.replaceChildren(Object.assign(document.createElement("p"), { textContent: lines.join("\\n") })); box.replaceChildren(...lines.map((line) => { const paragraph = document.createElement("p"); if (line) paragraph.textContent = line; else paragraph.append(Object.assign(document.createElement("br"), { className: PM ? "ProseMirror-trailingBreak" : "" })); return paragraph; }))'};
     };
     window.rich_set(${JSON.stringify(rows)});
     box.focus();
   </script>`;
-  const host = `<div id="box" ${model ? 'class="ProseMirror" ' : ""}contenteditable="true" style="white-space:${words.includes("collapse") ? "normal" : "pre-wrap"};border:1px solid;min-height:3em;width:400px${words.includes("scroll") ? ";height:4.5em;overflow:auto" : ""}"></div>`;
+  const host = `<div id="box" ${model ? 'class="ProseMirror" ' : ""}contenteditable="true" style="white-space:${words.includes("collapse") ? "normal" : words.includes("nl") ? "break-spaces" : "pre-wrap"};border:1px solid;min-height:3em;width:400px${words.includes("scroll") ? ";height:4.5em;overflow:auto" : ""}"></div>`;
   return { body: words.includes("wrapped") ? `<div class="cm-editor">${host}</div>${script}` : `${host}${script}` };
 }
 
