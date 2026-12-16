@@ -7,7 +7,7 @@ import type { OperatorContext, Span } from "./operator.ts";
 import { put_text } from "./put.ts";
 import { read_register, write_register } from "./registers.ts";
 import { case_of, CASE_KEYS, join_rows } from "./edits.ts";
-import type { BlockFill, Done, Edit, Indent, VimMode, VimState, VisualShape } from "./types.ts";
+import type { BlockFill, Done, Edit, Indent, Register, VimMode, VimState, VisualShape } from "./types.ts";
 
 export type VisualEnds = { anchor: number; caret: number };
 // The ends `.` selects again. A block carries the column it aimed for, so a last row shorter than the block keeps its width.
@@ -52,25 +52,29 @@ const selection_home = (text: string, mode: VimMode, { anchor, caret }: VisualEn
 // `char` is the character that `r` puts in place of every character of the selection.
 export type VisualContext = OperatorContext & { mode: VimMode; ends: VisualEnds; count: number; break_at: number | undefined; char?: string | undefined; want: VimState["want"]; block?: BlockOps | undefined; indent?: Indent | undefined };
 
-// The block operations of the `vim_block` bundle, which the engine reaches only through the view. `operate_` runs a key in block mode, `shape_` selects a recorded block again from the caret for `.`, and `fill_` is the edit that copies the typed text into the other rows. `draw_` and `clear_` show the block in the box.
+// The block operations of the `vim_block` bundle, which the engine reaches only through the view. `operate_` runs a key in block mode, `shape_` selects a recorded block again from the caret for `.`, `fill_` is the edit that copies the typed text into the other rows, and `put_` puts a block register. `draw_` and `clear_` show the block in the box.
 export type BlockOps = {
   operate_: (key: string, c: VisualContext) => Done;
   shape_: (text: string, caret: number, shape: VisualShape) => ReplayEnds;
   fill_: (text: string, fill: BlockFill, typed: string) => Edit | undefined;
+  put_: (text: string, caret: number, register: Register, count: number, before: boolean, removed?: Edit) => Done;
   draw_: (box: { value: string; setSelectionRange: (start: number, end: number) => void }, ends: VisualEnds & { want: VimState["want"] }) => void;
   clear_: () => void;
 };
 
 function replace_selection(key: "p" | "P", span: Span, c: VisualContext): Done {
-  const register = c.secret ? undefined : read_register(c.registers, c.register);
-  if (!register) return { caret: c.ends.caret, refused: true };
+  const stored = c.secret ? undefined : read_register(c.registers, c.register);
+  if (!stored) return { caret: c.ends.caret, refused: true };
+  const taken = { text: c.text.slice(span.start, span.end), linewise: span.linewise };
+  const written = key === "p" ? write_register(c.registers, undefined, taken, "delete") : { registers: c.registers, wrote: [] };
+  // A block register goes in as a block over characters, and as its rows over whole lines.
+  if (stored.block !== undefined && !span.linewise && c.block) return { ...c.block.put_(c.text, span.start, stored, c.count, true, { start: span.start, end: span.end, insert: "" }), ...written };
+  const register = stored.block !== undefined && span.linewise ? { text: stored.text, linewise: true } : stored;
   const body = put_text(register, c.count);
   // Whole rows into a characterwise selection split the line around it.
   const insert = register.linewise && !span.linewise ? `\n${body}\n` : body;
   const edit = { start: span.start, end: span.end, insert };
   const after = apply_edit(c.text, edit);
-  const taken = { text: c.text.slice(span.start, span.end), linewise: span.linewise };
-  const written = key === "p" ? write_register(c.registers, undefined, taken, "delete") : { registers: c.registers, wrote: [] };
   const whole_rows = register.linewise || span.linewise;
   const caret = whole_rows ? first_non_blank_in_row(after, span.start + (register.linewise && !span.linewise ? 1 : 0)) : insert.includes("\n") ? span.start : span.start + insert.length - 1;
   return { edit, caret: clamp_caret(after, caret), ...written, repeatable: true };

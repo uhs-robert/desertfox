@@ -4,8 +4,8 @@
 import { DEFAULT_EXPANDTAB, DEFAULT_SHIFTWIDTH } from "../default_settings.ts";
 import { case_of, CASE_KEYS } from "./edits.ts";
 import { after_char, apply_edit, base_start, clamp_caret, first_non_blank_in_row, row_count, row_end, row_last, row_of, start_of_row } from "./lines.ts";
-import { write_register } from "./registers.ts";
-import type { BlockFill, Done, Edit, VimState, VisualShape } from "./types.ts";
+import { read_register, write_register } from "./registers.ts";
+import type { BlockFill, Done, Edit, Register, VimState, VisualShape } from "./types.ts";
 import type { BlockOps, ReplayEnds, VisualContext, VisualEnds } from "./visual.ts";
 
 // The ends of the block and the engine's `want`, which says where `j`, `k` and `$` aimed.
@@ -116,6 +116,49 @@ function shift_rows(text: string, b: Block, left: number | undefined, right: boo
   return { start: first, end: start - 1, insert: lines.join("\n") };
 }
 
+// A block register goes in as a block, as vim puts one: at the column after the caret's character (at it for `P`), in the rows from the caret's row down. A row shorter than that column is padded with spaces to it, a row past the end of the text is added, and every copy of a row is padded to the register's width, except the last one of a row that ends there. `removed` is a change made first (the selection that `p` replaces), and the caret index is then in the text after it. One edit covers the rows from the first to the last that the put touches.
+function put_block(text: string, caret: number, register: Register, count: number, before: boolean, removed?: Edit): Done {
+  const base = removed ? apply_edit(text, removed) : text;
+  const first = start_of_row(base, row_of(base, caret));
+  const col = (before || caret >= row_end(base, first) ? caret : after_char(base, caret)) - first;
+  const lines = base.split("\n");
+  const top = row_of(base, first);
+  const rows = register.text.split("\n");
+  // What follows the last row the put or the removal touches stays as it is.
+  const end = Math.max(removed?.end ?? 0, text.length - base.length + row_end(base, start_of_row(base, Math.min(top + rows.length, lines.length) - 1)));
+  rows.forEach((row, at) => {
+    const line = lines[top + at] ?? "";
+    const pad = " ".repeat(Math.max(0, register.block! - row.length));
+    const cut = /[\udc00-\udfff]/.test(line[col] ?? "") ? col - 1 : col;
+    lines[top + at] = line.slice(0, cut).padEnd(col) + Array.from({ length: count }, (_, copy) => row + (copy < count - 1 || line.length > col ? pad : "")).join("") + line.slice(cut);
+  });
+  const after = lines.join("\n");
+  return { edit: { start: first, end, insert: after.slice(first, after.length - text.length + end) }, caret: clamp_caret(after, first + col), repeatable: true };
+}
+
+// `p` and `P` over a block, which `p` stores as a block register of its width. Lines go below the block (above it for `P`). One line of characters goes into every row, and more lines of characters go in once at the top left. A block register goes in as a block.
+function replace_block(key: "p" | "P", c: VisualContext, b: Block, rows: Row[], done: Omit<Done, "caret">): Done {
+  const register = c.secret ? undefined : read_register(c.registers, c.register);
+  const refused = { caret: c.ends.caret, anchor: c.ends.anchor, refused: true, want: c.want };
+  if (!register) return refused;
+  const removed = rewrite(c.text, rows, () => "");
+  const first = start_of_row(c.text, b.first_row);
+  const home = Math.min(first + b.left, row_end(apply_edit(c.text, removed), first));
+  if (register.block !== undefined || (!register.linewise && !register.text.includes("\n"))) {
+    const block = register.block === undefined ? { text: Array(rows.length).fill(register.text).join("\n"), linewise: false, block: register.text.length } : register;
+    const put = put_block(c.text, home, block, c.count, true, removed);
+    // Characters put in each row leave the caret on the last one in the first row, as a put of characters does.
+    return { ...done, ...put, caret: register.block === undefined ? put.caret + register.text.length * c.count - 1 : put.caret };
+  }
+  const body = Array(c.count).fill(register.text).join(register.linewise ? "\n" : "");
+  const below = register.linewise && key === "p";
+  const at = below ? removed.start + removed.insert.length : register.linewise ? removed.start : home;
+  const insert = !register.linewise ? body : below ? `\n${body}` : `${body}\n`;
+  const edit = { ...removed, insert: apply_edit(removed.insert, { start: at - removed.start, end: at - removed.start, insert }) };
+  const after = apply_edit(c.text, edit);
+  return { ...done, edit, caret: clamp_caret(after, register.linewise ? first_non_blank_in_row(after, below ? at + 1 : at) : at) };
+}
+
 // One block key: `d x c s y r ~ u U I A` act on the covered part of every row, and `O` moves to the other corner of the same rows. Any other key refuses.
 function operate(key: string, c: VisualContext): Done {
   const b = block_of(c.text, { ...c.ends, want: c.want });
@@ -130,7 +173,7 @@ function operate(key: string, c: VisualContext): Done {
     const anchor = same_row_at(c.ends.anchor, caret_col);
     return { caret, anchor, mode: "visual_block", want: { col: anchor_col, caret, anchor: { col: caret_col, caret: anchor } } };
   }
-  if (!/^[dcsyrI~uUA<>]$/.test(key)) return { caret: c.ends.caret, anchor: c.ends.anchor, refused: true, want: c.want };
+  if (!/^[dcsyrI~uUA<>pP]$/.test(key)) return { caret: c.ends.caret, anchor: c.ends.anchor, refused: true, want: c.want };
   const rows = rows_of(c.text, b);
   const home = start_of_row(c.text, b.first_row) + b.left;
   const done = { mode: "normal" as const, visual: shape_of(b, b.last_row - b.first_row + 1), repeatable: true };
@@ -158,7 +201,10 @@ function operate(key: string, c: VisualContext): Done {
     return { ...done, counts_without_edit: key in CASE_KEYS, edit, caret: clamp_caret(apply_edit(c.text, edit), home) };
   }
   const taken = rows.map(({ part }) => (part ? c.text.slice(...part) : "")).join("\n");
-  const wrote = c.secret || (key !== "y" && !/[^\n]/.test(taken)) ? { registers: c.registers, wrote: [] } : write_register(c.registers, c.register, { text: taken, linewise: false }, key === "y" ? "yank" : "delete");
+  // A `$` block is as wide as its longest row.
+  const width = b.to_end ? Math.max(1, ...rows.map(({ part }) => (part ? part[1] - part[0] : 0))) : b.right - b.left + 1;
+  const wrote = c.secret || (key !== "y" && !/[^\n]/.test(taken)) ? { registers: c.registers, wrote: [] } : write_register(c.registers, key === "p" ? undefined : c.register, { text: taken, linewise: false, block: width }, key === "y" ? "yank" : "delete");
+  if (key === "p" || key === "P") return replace_block(key, c, b, rows, { ...done, ...(key === "p" && wrote) });
   if (key === "y") return { ...done, ...wrote, repeatable: false, caret: clamp_caret(c.text, home) };
   const edit = rewrite(c.text, rows, () => "");
   if (key === "d") return { ...done, ...wrote, edit, caret: clamp_caret(apply_edit(c.text, edit), home) };
@@ -194,7 +240,7 @@ function fill_(text: string, fill: BlockFill, typed: string): Edit | undefined {
   return text.slice(first, end) === insert ? undefined : { start: first, end, insert };
 }
 
-export const BLOCK_OPS: Pick<BlockOps, "operate_" | "shape_" | "fill_"> = { operate_: operate, shape_, fill_ };
+export const BLOCK_OPS: Pick<BlockOps, "operate_" | "shape_" | "fill_" | "put_"> = { operate_: operate, shape_, fill_, put_: put_block };
 
 // The part of each row of the block, from the first row down, for drawing. A row the block does not reach has none.
 export function block_parts(text: string, ends: BlockEnds): { first_row: number; parts: ([from: number, to: number] | undefined)[] } {

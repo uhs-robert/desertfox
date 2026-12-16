@@ -30,7 +30,7 @@ export const UNNAMED_REFUSES_ADDON_TEXT = "The unnamed register keeps no text fr
 // The register a name reads and writes: `A` appends to `a`, so both are `a`.
 export const storage_name = (name: string): string => name.toLowerCase();
 
-// The text a register holds and its kind, kept together as vim keeps them: the vim engine's own `Register`. `linewise` is a register of whole lines, and `text` then leaves out the line break after the last line.
+// The text a register holds and its kind, kept together as vim keeps them: the vim engine's own `Register`. `linewise` is a register of whole lines, and `text` then leaves out the line break after the last line. `block` is the width of a block register, whose rows `text` joins with line breaks. Only vim mode in a text box reads it. The clipboard and every other reader see the text alone.
 export type RegisterText = Register;
 export const charwise = (text: string): RegisterText => ({ text, linewise: false });
 // The text as a paste outside the vim engine types it, and as the clipboard holds it: whole lines end in a line break.

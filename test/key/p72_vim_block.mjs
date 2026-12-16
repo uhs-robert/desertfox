@@ -190,6 +190,46 @@ export async function run_cases(context) {
     await wait_value("ta", "    abcdef\n    ab\n    abcdefgh");
   });
 
+  await run_case("a block yank goes back in with p and P as a block, padded to its width, and the rows past the end are added", async () => {
+    await vim_with("vb_put", ["abcd", "efgh", "ijkl"]);
+    await press_keys(...CTRL("v"));
+    await wait_label("vb_put", "VIM [VB]");
+    await step("j");
+    await step("l");
+    await wait_selection("ta", "6-7");
+    await press_keys("y");
+    await wait_label("vb_put", "VIM [N]");
+    await step("G");
+    await step("$");
+    await press_keys("p");
+    await wait_value("ta", "abcd\nefgh\nijklab\n    ef");
+    await step("g", "g");
+    await press_keys("P");
+    await wait_value("ta", "ababcd\nefefgh\nijklab\n    ef");
+  });
+
+  await run_case("p over a block takes its place and stores the replaced block as a block", async () => {
+    await vim_with("vb_replace", ["abcd", "efgh", "ijkl", "mnop"]);
+    await press_keys(...CTRL("v"));
+    await wait_label("vb_replace", "VIM [VB]");
+    await step("j");
+    await step("l");
+    await press_keys("y");
+    await wait_label("vb_replace", "VIM [N]");
+    await step("j");
+    await step("j");
+    await press_keys(...CTRL("v"));
+    await wait_label("vb_replace", "VIM [VB]");
+    await step("j");
+    await step("l");
+    await press_keys("p");
+    await wait_label("vb_replace", "VIM [N]");
+    await wait_value("ta", "abcd\nefgh\nabkl\nefop");
+    await step("g", "g");
+    await press_keys("P");
+    await wait_value("ta", "ijabcd\nmnefgh\nabkl\nefop");
+  });
+
   await run_case("a block in a contenteditable box starts, shows VIM [VB] and leaves on Escape", async () => {
     const page_id = "vb_rich";
     await open_page("rich", page_id, { new_tab: true });

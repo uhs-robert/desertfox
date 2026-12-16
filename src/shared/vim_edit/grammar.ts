@@ -232,7 +232,7 @@ function normal_step(state: VimState, parse: Parse, key: string, where: Where): 
     case "p":
     case "P": {
       const reg = register();
-      return finish(keyed, reg ? put_register(text, caret, reg, count, key === "P") : { caret, refused: true });
+      return finish(keyed, !reg ? { caret, refused: true } : reg.block !== undefined && where.block ? where.block.put_(text, caret, reg, count, key === "P") : put_register(text, caret, reg, count, key === "P"));
     }
     case "o":
     case "O":

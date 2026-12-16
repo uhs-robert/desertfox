@@ -427,6 +427,37 @@ test("a register keeps its kind, so a run of characters that ends in a line brea
   assert.deepEqual(await store.read("c", false), charwise("x"), "only a true flag marks whole lines");
 });
 
+test("a block width goes through a yank and a read, an append keeps it, and the clipboard sees the text alone", async () => {
+  const { store, clipboard } = make_browser();
+  await answer_register_request(store, { type: "register_yank", name: "a", text: "ab\nef", linewise: false, block: 2 }, WEB, OWN_BASE);
+  const block = { text: "ab\nef", linewise: false, block: 2 };
+  assert.deepEqual(await answer_register_request(store, { type: "register_read", name: "a" }, WEB, OWN_BASE), block);
+  assert.deepEqual(await store.read('"', false), block, "the unnamed register takes it too");
+  await answer_register_request(store, { type: "register_yank", name: "A", text: "x", linewise: false, block: 1 }, WEB, OWN_BASE);
+  assert.deepEqual(await store.read("a", false), { text: "ab\nef\nx", linewise: false, block: 2 });
+  await store.write("A", lines("w"), NORMAL);
+  assert.deepEqual(await store.read("a", false), lines("ab\nef\nx\nw"), "whole lines make it plain lines");
+  await answer_register_request(store, { type: "register_yank", name: "+", text: "ab\nef", linewise: false, block: 2 }, WEB, OWN_BASE);
+  assert.equal(clipboard.text, "", "the content script writes the clipboard, the store only the unnamed register");
+  await store.write("+", block, NORMAL);
+  assert.equal(clipboard.text, "ab\nef");
+  assert.deepEqual(await store.read("+", false), charwise("ab\nef"));
+});
+
+test("a block width that is no width, or on whole lines, is dropped, and a stored value without one still reads", async () => {
+  const { store, local } = make_browser();
+  for (const block of [0, -1, 1.5, "2", Number.NaN] as never[]) {
+    await answer_register_request(store, { type: "register_yank", name: "a", text: "ab", linewise: false, block }, WEB, OWN_BASE);
+    assert.deepEqual(await store.read("a", false), charwise("ab"));
+  }
+  await answer_register_request(store, { type: "register_yank", name: "a", text: "ab", linewise: true, block: 2 }, WEB, OWN_BASE);
+  assert.deepEqual(await store.read("a", false), lines("ab"));
+  local.values.set(`${REGISTER_STORAGE_PREFIX}b`, { text: "old", linewise: false });
+  assert.deepEqual(await store.read("b", false), charwise("old"));
+  local.values.set(`${REGISTER_STORAGE_PREFIX}c`, { text: "bad", linewise: false, block: "wide" });
+  assert.equal(await store.read("c", false), undefined);
+});
+
 test("an append joins text as vim does: whole lines on either side make whole lines", async () => {
   const cases: [RegisterText, RegisterText, RegisterText][] = [
     [charwise("a"), charwise("b"), charwise("ab")],

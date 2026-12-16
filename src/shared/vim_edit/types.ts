@@ -3,8 +3,8 @@
 import type { CharFind } from "../text_motion.ts";
 import type { BlockOps } from "./visual.ts";
 
-// A register holds text, and whether it was taken by whole lines. Linewise text has no trailing line break.
-export type Register = { text: string; linewise: boolean };
+// A register holds text, and whether it was taken by whole lines. Linewise text has no trailing line break. `block` marks a block (Ctrl-V) yank or delete: the text holds its rows, and the number is the block's width, which a put pads every row to.
+export type Register = { text: string; linewise: boolean; block?: number | undefined };
 export type Registers = Readonly<Record<string, Register>>;
 export type RegisterWrite = { name: string; register: Register };
 

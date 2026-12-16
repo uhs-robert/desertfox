@@ -27,8 +27,12 @@ export type RegisterStoreDeps = {
   clipboard: { read: () => Promise<string>; write: (text: string) => Promise<void> };
 };
 
+// A value from before block registers has no `block`. A `block` that is no width leaves the value to the readers, which skip it.
+const is_block_width = (block: unknown): boolean => Number.isSafeInteger(block) && (block as number) > 0;
 const is_register_text = (value: unknown): value is RegisterText =>
-  typeof (value as Partial<RegisterText> | null)?.text === "string" && typeof (value as Partial<RegisterText>).linewise === "boolean";
+  typeof (value as Partial<RegisterText> | null)?.text === "string" &&
+  typeof (value as Partial<RegisterText>).linewise === "boolean" &&
+  ((value as Partial<RegisterText>).block === undefined || is_block_width((value as Partial<RegisterText>).block));
 const is_register_value = (value: unknown): value is RegisterValue =>
   Array.isArray(value) ? value.every((step) => typeof (step as { id?: unknown } | null)?.id === "string") : is_register_text(value);
 
@@ -219,7 +223,8 @@ export async function answer_register_request(store: RegisterStore, request: Reg
   if (!origin || typeof request.name !== "string") return undefined;
   if (request.type === "register_read") return store.read(request.name, origin.is_private).catch(warn_and_go("register_store.read"));
   if (typeof request.text !== "string") return { ok: false, message: "A register write needs text" };
-  const text = { text: request.text, linewise: request.linewise === true };
+  const block = request.type === "register_yank" && request.linewise !== true && is_block_width(request.block) ? { block: request.block } : {};
+  const text = { text: request.text, linewise: request.linewise === true, ...block };
   const writing = request.type === "register_yank" ? store.yank(request.name, text, origin) : store.write(request.name, text, origin);
   return writing.then(
     () => ({ ok: true }),

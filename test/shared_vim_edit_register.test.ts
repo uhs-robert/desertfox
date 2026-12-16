@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { field, press, run, shown } from "./support/vim_edit_run.ts";
+import { field, press, run, shown, SHIFT_VIEW } from "./support/vim_edit_run.ts";
 
 test("x and dw fill the unnamed register, p and P put it back", () => {
   assert.equal(run("|abc", "xp"), "b|ac");
@@ -102,4 +102,40 @@ test("a put with an empty register is refused", () => {
 
 test("a numbered shift empties register 9 when register 8 holds nothing", () => {
   assert.equal(run("|a\nb\nc", '"9dd' + "dd" + '"9p'), "|c");
+});
+
+test("a block yank or delete keeps its width in the register, a `$` block the width of its longest row", () => {
+  const f = field("|abcdef\nab\nabcdefgh");
+  f.view = SHIFT_VIEW;
+  press(f, "l<C-v>jj$y");
+  assert.deepEqual(f.state.registers['"'], { text: "bcdef\nb\nbcdefgh", linewise: false, block: 7 });
+  assert.deepEqual(f.state.registers["0"], { text: "bcdef\nb\nbcdefgh", linewise: false, block: 7 });
+  press(f, "gg<C-v>jld");
+  assert.deepEqual(f.state.registers['"'], { text: "ab\nab", linewise: false, block: 2 });
+  assert.equal(press(field("|abc"), "yl").state.registers['"']?.block, undefined);
+});
+
+test("an append keeps a block register's width, and whole lines or characters turn it into theirs", () => {
+  const f = field("|abcd\nefgh\nijkl");
+  f.view = SHIFT_VIEW;
+  press(f, '<C-v>jl"ay<C-v>jjlll"Ay');
+  assert.deepEqual(f.state.registers.a, { text: "ab\nef\nabcd\nefgh\nijkl", linewise: false, block: 2 });
+  press(f, 'jj"Ayy');
+  assert.deepEqual(f.state.registers.a, { text: "ab\nef\nabcd\nefgh\nijkl\nijkl", linewise: true });
+  const chars = field("|abcd\nefgh");
+  chars.view = SHIFT_VIEW;
+  press(chars, '"ayl<C-v>jl"Ay');
+  assert.deepEqual(chars.state.registers.a, { text: "aab\nef", linewise: false });
+  press(chars, '<C-v>jl"by"Byl');
+  assert.deepEqual(chars.state.registers.b, { text: "ab\nef\na", linewise: false, block: 2 });
+});
+
+test("a block register put without the block operations goes in as its text", () => {
+  const f = field("|abcd\nefgh");
+  f.view = SHIFT_VIEW;
+  press(f, "<C-v>jly");
+  const bare = { ...field("|xy"), state: f.state };
+  press(bare, "p");
+  assert.equal(shown(bare), "x|ab\nefy");
+  assert.equal(press({ ...field("|xy", true), state: f.state }, "p").text, "xy");
 });
