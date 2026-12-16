@@ -15,9 +15,12 @@ export function clip_rect(rect: Rect, clip: Rect): Rect | undefined {
 // Every property that moves a glyph or a line break. A property missing here makes the mirror wrap or measure differently.
 const MIRROR_PROPERTIES = ["font-family", "font-size", "font-weight", "font-style", "font-stretch", "font-variant", "font-kerning", "font-feature-settings", "font-variation-settings", "letter-spacing", "word-spacing", "text-transform", "text-indent", "line-height", "tab-size", "white-space", "overflow-wrap", "word-break", "hyphens", "direction", "text-align", "padding-top", "padding-right", "padding-bottom", "padding-left"];
 
-// The box is not scaled or turned when it has no transform and its drawn size is its layout size, in both directions.
+// A computed transform that only moves the box (`translateZ(0)`, a translate) keeps the glyphs where the mirror puts them. One that scales, turns or skews does not.
+const MOVES_ONLY = /^(none|matrix\(1, 0, 0, 1,|matrix3d\(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,)/;
+
+// The box is not scaled or turned when it has no such transform and its drawn size is its layout size, in both directions.
 const unscaled = (field: HTMLTextAreaElement, rect: DOMRect, style: CSSStyleDeclaration): boolean =>
-  [style.transform, style.rotate, style.scale].every((value) => !value || value === "none") && Math.abs(rect.width - field.offsetWidth) < 1.5 && Math.abs(rect.height - field.offsetHeight) < 1.5;
+  MOVES_ONLY.test(style.transform) && [style.rotate, style.scale].every((value) => !value || value === "none") && Math.abs(rect.width - field.offsetWidth) < 1.5 && Math.abs(rect.height - field.offsetHeight) < 1.5;
 
 export function create_block_overlay() {
   const host = document.createElement("div");
@@ -31,6 +34,8 @@ export function create_block_overlay() {
   root.append(mirror, tint);
   let frame: number | undefined;
   let drawn = "";
+  // The signature of the last wrap mismatch: the mirror is not rebuilt until the box changes.
+  let failed = "";
   let current: { field: HTMLTextAreaElement; parts: [number, number][] } | undefined;
 
   function paint(field: HTMLTextAreaElement, parts: [number, number][]): boolean {
@@ -38,7 +43,7 @@ export function create_block_overlay() {
     const style = getComputedStyle(field);
     const signature = [rect.left, rect.top, rect.width, rect.height, field.scrollTop, field.scrollLeft, field.clientWidth, field.clientHeight, field.value, parts.join(), MIRROR_PROPERTIES.map((name) => style.getPropertyValue(name)).join()].join("|");
     if (signature === drawn && host.matches(":popover-open")) return true;
-    if (!unscaled(field, rect, style)) return false;
+    if (signature === failed || !unscaled(field, rect, style)) return false;
     if (!host.matches(":popover-open")) {
       // A page that stripped the popover attribute makes the show throw.
       try {
@@ -56,7 +61,7 @@ export function create_block_overlay() {
     mirror.scrollTop = field.scrollTop;
     mirror.scrollLeft = field.scrollLeft;
     // Another height means another wrap, and the rectangles would land on the wrong text.
-    if (Math.abs(mirror.scrollHeight - field.scrollHeight) > 1) return false;
+    if (Math.abs(mirror.scrollHeight - field.scrollHeight) > 1) return (failed = signature), false;
     const clip = mirror.getBoundingClientRect();
     const text = mirror.firstChild;
     const range = document.createRange();

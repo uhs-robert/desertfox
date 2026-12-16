@@ -12,13 +12,28 @@ test("a rectangle is cut to the clip and dropped when nothing is left", () => {
   assert.equal(clip_rect({ left: 10, top: 30, right: 50, bottom: 40 }, clip), undefined);
 });
 
+let mirror_writes = 0;
+// A style whose cssText write is counted, so a test sees how often the mirror is rebuilt.
+const counted_style = (): Record<string, string> => {
+  let text = "";
+  return {
+    get cssText() {
+      return text;
+    },
+    set cssText(next: string) {
+      mirror_writes++;
+      text = next;
+    },
+  } as Record<string, string>;
+};
+
 function install_fake_page(options: { mirror_height: number; field_width?: number; field_height?: number; transform?: string }) {
   const cells: Record<string, string>[] = [];
   const frames: (() => void)[] = [];
   const node_state = { mirror_height: options.mirror_height };
   let open = false;
   const node = (): Record<string, unknown> => ({
-    style: {} as Record<string, string>,
+    style: counted_style(),
     textContent: "",
     firstChild: { nodeType: 3 },
     scrollTop: 0,
@@ -91,7 +106,25 @@ test("a frame that cannot draw hides the tint and the next frame draws again", (
   assert.equal(page.cells.length, 0);
   assert.equal(page.frames.length, 1, "the follow loop is still armed");
   page.node_state.mirror_height = 20;
+  page.field.value = "ab\ncde";
   page.frames.shift()!();
   assert.equal(page.cells.length, 1);
   assert.equal(page.is_open(), true);
+});
+
+test("a translate or an identity transform still draws, and a box that cannot draw is not rebuilt until it changes", () => {
+  for (const transform of ["matrix(1, 0, 0, 1, 0, 8)", "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)"]) {
+    const page = install_fake_page({ mirror_height: 20, transform });
+    create_block_overlay().show_(page.field, [[0, 1]]);
+    assert.equal(page.is_open(), true, transform);
+  }
+  const page = install_fake_page({ mirror_height: 60 });
+  create_block_overlay().show_(page.field, [[0, 1]]);
+  const writes = mirror_writes;
+  page.frames.shift()!();
+  page.frames.shift()!();
+  assert.equal(mirror_writes, writes, "the same failed signature builds no mirror");
+  page.field.value = "ab\ncde";
+  page.frames.shift()!();
+  assert.ok(mirror_writes > writes, "a changed box tries again");
 });
