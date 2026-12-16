@@ -82,6 +82,14 @@ test("a target that matches nothing refuses and does not fold, while no target f
   assert.equal(name_of(toggle_control_in(item_of([shown_box("native", 'type="checkbox"'), shown_box("summary", "details > summary")]))), "native");
 });
 
+test("the fold fallback leaves out a pressed toggle button", () => {
+  // The fake applies the `:not([aria-pressed])` part of the selector to a flag, as the browser does to the attribute.
+  const control = (name: string, pressed: boolean) => ({ name, matches: (selector: string) => !(selector.includes("[aria-pressed]") && pressed), checkVisibility: () => true, getClientRects: () => [{}] });
+  const controls = [control("like", true), control("fold", false)];
+  const item = { matches: () => false, querySelectorAll: (selector: string) => (selector.startsWith("[aria-expanded]") ? controls : []) } as unknown as Element;
+  assert.equal(name_of(fold_control_in(item)), "fold");
+});
+
 test("the aria-expanded fallback skips menu buttons and text fields", () => {
   // A skipped control fails the selector's `:not(...)` part, which the fake reads off the selector text.
   const control = (name: string, skipped: boolean) => ({ name, matches: (selector: string) => !(skipped && selector.includes(":not(")), checkVisibility: () => true, getClientRects: () => [{}] });
