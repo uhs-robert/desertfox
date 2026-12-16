@@ -364,8 +364,10 @@ test("p over a block with an unset or empty register takes the block out and put
 });
 
 test("a block put never splits a combining mark from its base, and a huge $ block still yanks", () => {
-  // The cut moves left to the base character, so the accent stays on its e.
-  assert.equal(run("|AB\nCD\nxy\ne\u0301z", "<C-v>jyjjp").split("\n").at(-1), " Ce\u0301z");
+  // As vim 9.2 puts it: a mark counts as no width, so the block goes after the mark, and an emoji keeps its place.
+  assert.equal(run("|AB\nCD\nxy\ne\u0301z", "<C-v>jyjjp").split("\n").at(-1), "e\u0301Cz");
+  assert.equal(run("|AB\nCD\nxy\ne\u0301z", "<C-v>jyjjP").split("\n").at(-1), "Ce\u0301z");
+  assert.equal(run("|AB\nCD\nxy\n\u{1F600}z", "<C-v>jyjjp").split("\n").at(-1), " C\u{1F600}z");
   const rows = Array(200000).fill("ab").join("\n");
   assert.equal(play(`|${rows}`, "<C-v>G$y").register?.block, 2);
 });
