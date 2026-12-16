@@ -1378,6 +1378,23 @@ test("a password insert that the focus leaves keeps no text, though the field no
   assert.equal(s.box.value, " two", "no text kept, so u is one page step");
 });
 
+test("a key asks whether the field is a password once, so a page that moves focus mid-edit keeps no text", async () => {
+  const s = setup("one two", 0);
+  // The page moves focus during the edit, so only the first answer of each key says password.
+  let asked = 0;
+  const session = create_session({ ...s.deps, is_secret: () => asked++ === 0 });
+  session.start();
+  for (const key of ["c", "w"]) {
+    asked = 0;
+    if (session.on_token(key) === "pass") await session.run([key], undefined, undefined);
+  }
+  typed_step(s, "foo");
+  session.start(true);
+  asked = 0;
+  await session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, " two", "no text kept, so u is one page step");
+});
+
 test("an entry with no text in it as the first step of a walk is a done u, and the group stays", async () => {
   const s = setup("abc", 0);
   await type(s, "x");
