@@ -14,6 +14,9 @@ export type RichBox = {
   setSelectionRange: (start: number, end: number, direction?: string) => void;
   // True when the last `setSelectionRange` found no DOM point, so the selection is not where the edit was meant to land.
   readonly stale_: boolean;
+  readonly host_: HTMLElement;
+  // The DOM point of a flat index, for drawing a part of the text. Undefined when it has none.
+  edge_at_: (index: number) => { node: Node; offset: number } | undefined;
 };
 
 export type RichCommand = "insertText" | "delete" | "undo" | "redo";
@@ -60,6 +63,8 @@ export function create_rich_box(host: HTMLElement): RichBox {
     get stale_() {
       return stale;
     },
+    host_: host,
+    edge_at_: (index) => current().edge_at_(index),
     setSelectionRange: (start, end, direction) => {
       const first = current().edge_at_(start);
       const last = current().edge_at_(end);
@@ -93,25 +98,22 @@ function walk_history(host: HTMLElement, box: RichBox, command: "undo" | "redo")
 
 // An edit over several rows that keeps the row count, such as a block edit or a visual `~`, lands one row at a time. One `insertText` over the span would rewrite every row between the ends, and an inline mark or a chip in the unchanged text would not survive. Each row loses only what changed, last row first, so the indexes of the rows above stay valid. Undo takes one step per row.
 function land_by_row(box: RichBox, text: string): boolean | undefined {
-  const start = box.selectionStart;
-  const old_rows = box.value.slice(start, box.selectionEnd).split("\n");
-  const new_rows = text.split("\n");
-  if (old_rows.length < 2 || old_rows.length !== new_rows.length) return undefined;
-  const row_starts = old_rows.map((_, at) => start + old_rows.slice(0, at).reduce((sum, row) => sum + row.length + 1, 0));
-  for (let at = old_rows.length - 1; at >= 0; at--) {
-    const [was, now] = [old_rows[at]!, new_rows[at]!];
-    const shortest = Math.min(was.length, now.length);
+  let end = box.selectionEnd;
+  const was_rows = box.value.slice(box.selectionStart, end).split("\n");
+  const now_rows = text.split("\n");
+  if (was_rows.length < 2 || was_rows.length !== now_rows.length) return undefined;
+  for (let row = was_rows.length - 1; row >= 0; row--) {
+    const [was, now] = [was_rows[row]!, now_rows[row]!];
+    const start = end - was.length;
+    end = start - 1;
     let head = 0;
-    while (head < shortest && was[head] === now[head]) head++;
-    // A split surrogate pair would insert half a character.
-    if (/[\ud800-\udbff]/.test(was[head - 1] ?? "")) head--;
+    while (head < was.length && was[head] === now[head]) head++;
     let tail = 0;
-    while (tail < shortest - head && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
-    if (/[\udc00-\udfff]/.test(was[was.length - tail] ?? "")) tail--;
-    if (was.length === head + tail && now.length === head + tail) continue;
-    box.setSelectionRange(row_starts[at]! + head, row_starts[at]! + was.length - tail);
+    while (tail < Math.min(was.length, now.length) - head && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+    if (was === now) continue;
+    box.setSelectionRange(start + head, start + was.length - tail);
     const insert = now.slice(head, now.length - tail);
-    if (box.stale_ || !(insert === "" ? document.execCommand("delete") : document.execCommand("insertText", false, insert))) return false;
+    if (box.stale_ || !document.execCommand(insert ? "insertText" : "delete", false, insert)) return false;
   }
   return true;
 }
