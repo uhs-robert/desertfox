@@ -68,7 +68,7 @@ export function create_block_overlay() {
     const range = document.createRange();
     const rects: Rect[] = [];
     for (const [from, to] of parts) {
-      if (!text || from >= to) continue;
+      if (!text || from >= to || to > field.value.length) continue;
       range.setStart(text, from);
       range.setEnd(text, to);
       for (const piece of Array.from(range.getClientRects())) {

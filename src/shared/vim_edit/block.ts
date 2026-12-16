@@ -79,7 +79,7 @@ function operate(key: string, c: VisualContext): Done {
     const row_finish = row_end(c.text, row_start);
     const fill: BlockFill = { first_row: b.first_row, last_row: b.last_row, col: key === "I" ? b.left : b.right, append: key === "A", to_end: b.to_end, home };
     // `A` pads a first row that ends before the block and then types after it. `$A` types at the end of every row.
-    const at = key === "I" ? Math.min(home, row_finish) : b.to_end ? row_finish : after_right(c.text, row_start, row_finish, b.right);
+    const at = key === "I" ? Math.min(base_start(c.text, home), row_finish) : b.to_end ? row_finish : after_right(c.text, row_start, row_finish, b.right);
     const pad = key === "A" && !b.to_end ? " ".repeat(Math.max(0, row_start + b.right + 1 - row_finish)) : "";
     const edit = pad ? { start: row_finish, end: row_finish, insert: pad } : undefined;
     return { ...done, edit, caret: pad ? row_finish + pad.length : at, insert: true, insert_count: c.count, fill, visual: done.visual };

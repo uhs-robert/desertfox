@@ -119,6 +119,10 @@ test("O keeps every row of the block when the other column is past the end of a 
   assert.equal(run("|ab\nabcdef\nuvwxyz", "<C-v>jlllOd"), "|\ncdef\nuvwxyz");
 });
 
+test("I does not split an emoji at the block column of the first row", () => {
+  assert.equal(run("a\u{1F600}x\nab|c", "<C-v>klI=Z<Escape>"), "aZ|\u{1F600}x\nabZc");
+});
+
 test("r replaces a base character and its combining mark once", () => {
   assert.equal(run("|a\u0301b", "<C-v>rQ"), "|Qb");
 });
