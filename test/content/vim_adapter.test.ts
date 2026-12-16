@@ -6,6 +6,7 @@ import { land_edit, walk_history } from "../../src/content/vim/direct_adapter.ts
 import type { Exec, TextBox } from "../../src/content/vim/direct_adapter.ts";
 import { create_session } from "../../src/content/vim/session.ts";
 import type { SessionDeps } from "../../src/content/vim/session.ts";
+import { BLOCK_OPS } from "../../src/shared/vim_edit/block.ts";
 import type { Register, RegisterWrite } from "../../src/shared/vim_edit/index.ts";
 
 type Snapshot = { value: string; start: number; end: number };
@@ -104,9 +105,9 @@ function make_exec(box: FakeBox, log: string[], on_call?: () => void): Exec {
   };
 }
 
-type Setup = { parts: (string | undefined)[]; box: FakeBox; deps: SessionDeps; log: string[]; modes: string[]; toasts: string[]; written: RegisterWrite[][]; reads: string[]; holds: Promise<unknown>[]; store: Map<string, Register>; focus: { element: FakeBox | null }; session: ReturnType<typeof create_session> };
+type Setup = { parts: (string | undefined)[]; box: FakeBox; deps: SessionDeps; log: string[]; modes: string[]; toasts: string[]; written: RegisterWrite[][]; reads: string[]; draws: string[]; holds: Promise<unknown>[]; store: Map<string, Register>; focus: { element: FakeBox | null }; session: ReturnType<typeof create_session> };
 
-function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean } = {}): Setup {
+function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean; block?: boolean } = {}): Setup {
   const box = box_with(text, caret, options.page);
   const log: string[] = [];
   const modes: string[] = [];
@@ -115,6 +116,7 @@ function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean
   const reads: string[] = [];
   const holds: Promise<unknown>[] = [];
   const parts: (string | undefined)[] = [];
+  const draws: string[] = [];
   const store = new Map<string, Register>();
   const focus = { element: box as FakeBox | null };
   const deps: SessionDeps = {
@@ -127,6 +129,8 @@ function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean
       session.exit(mode);
     },
     set_part: (part) => parts.push(part),
+    block: () => (options.block ? { ...BLOCK_OPS, draw_: (_box, ends) => draws.push(`${ends.anchor} ${ends.caret}`), clear_: () => {} } : undefined),
+    load_block: () => undefined,
     hold_keys: (until) => holds.push(until),
     read_register: async (name) => (reads.push(name), store.get(name)),
     write_registers: (wrote) => written.push([...wrote]),
@@ -134,7 +138,7 @@ function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean
   };
   const session = create_session(deps);
   session.start();
-  return { parts, box, deps, log, modes, toasts, written, reads, holds, store, focus, session };
+  return { draws, parts, box, deps, log, modes, toasts, written, reads, holds, store, focus, session };
 }
 
 // Types keys as the key layer hands them over: the first key through a command, the rest through the sink.
@@ -336,7 +340,7 @@ test("an Escape with an operator pending clears it and is spent, and with nothin
 test("a chord, Tab and a function key pass while a command is half-typed, and the command stays", async () => {
   const s = setup("one two", 0);
   await type(s, "d");
-  for (const key of ["<C-v>", "<Tab>", "<S-Tab>", "<F5>"]) assert.equal(s.session.on_token(key), "pass", key);
+  for (const key of ["<C-q>", "<Tab>", "<S-Tab>", "<F5>"]) assert.equal(s.session.on_token(key), "pass", key);
   assert.equal(s.session.on_token("w"), "handled");
   assert.equal(s.box.value, "two");
 });
@@ -1061,4 +1065,53 @@ test("a mouse selection drops the motion goal of the key before it, so v does no
   await s.session.run(["v"], undefined, undefined);
   assert.equal(s.box.selectionStart, 0);
   assert.equal(s.box.selectionEnd, 3);
+});
+
+test("a block I types in the first row, and the escape copies it into the other rows and rests the caret at the block's left column", async () => {
+  const s = setup("abcdef\nab\nabcdefgh", 3, { block: true });
+  await type(s, "<C-v>", "j", "j", "I");
+  assert.ok(s.parts.includes("vim_visual_block"));
+  typing(s.box, "XY");
+  escape_insert(s);
+  assert.equal(s.box.value, "abcXYdef\nab\nabcXYdefgh");
+  assert.equal(s.box.selectionStart, 3);
+  assert.equal(s.box.outside_writes, 0, "the copy is a landed edit, so the page's undo stays");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "abcXYdef\nab\nabcdefgh", "the copy is its own undo step, after the typing");
+});
+
+test("a block insert copies nothing after a line break, and the key is refused without block operations", async () => {
+  const typed_break = setup("abc\nabc", 1, { block: true });
+  await type(typed_break, "<C-v>", "j", "I");
+  typing(typed_break.box, "X\nY");
+  escape_insert(typed_break);
+  assert.equal(typed_break.box.value, "aX\nYbc\nabc");
+  const none = setup("abc\nabc", 1);
+  await type(none, "<C-v>");
+  assert.equal(none.parts.at(-1), undefined, "no block operations: the key is refused and the mode stays");
+});
+
+test("the block is drawn through the block operations with the ends and the caret's want, and . repeats a block A", async () => {
+  const s = setup("abcd\nabcd\nabcd", 1, { block: true });
+  await type(s, "<C-v>", "j", "l");
+  assert.equal(s.draws.at(-1), "1 7");
+  await type(s, "A");
+  typing(s.box, "Z");
+  escape_insert(s);
+  assert.equal(s.box.value, "abcZd\nabcZd\nabcd");
+  await type(s, "j");
+  await s.session.run(["."], undefined, undefined);
+  assert.equal(s.box.value, "abcZd\nabcZZd\nabcZd", "the block A again from the caret, over the next two rows");
+});
+
+test("the first block key loads the bundle and holds the keys, and a failed load leaves the mode", async () => {
+  const loads: ((outcome: { ok: boolean; message?: string }) => void)[] = [];
+  const s = setup("abc\nabc", 0, { block: true });
+  s.deps.load_block = () => new Promise((resolve) => loads.push(resolve as never)) as never;
+  const kept = s.session.run(["<C-v>"], undefined, undefined) as Promise<{ ok: boolean }>;
+  assert.equal(s.holds.length, 1);
+  assert.equal(s.parts.at(-1), undefined);
+  loads[0]!({ ok: false, message: "could not load" });
+  assert.equal((await kept).ok, false);
+  assert.equal(s.parts.at(-1), undefined, "the mode stays as it was");
 });

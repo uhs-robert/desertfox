@@ -1,0 +1,173 @@
+// Block visual mode over a string. Every expected text is what vim 9.2 gives for the same keys (vim -Nu NONE -es, feedkeys), except the rows marked as deviations. A `|` marks the caret before its character. Text after `=` is typed in insert mode.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { BLOCK_OPS } from "../src/shared/vim_edit/block.ts";
+import { clamp_caret, initial_state, vim_key } from "../src/shared/vim_edit/index.ts";
+import type { BlockOps, Edit, VimResult } from "../src/shared/vim_edit/index.ts";
+
+const block: BlockOps = { ...BLOCK_OPS, draw_: () => {}, clear_: () => {} };
+const land = (text: string, edit: Edit | undefined): string => (edit ? text.slice(0, edit.start) + edit.insert + text.slice(edit.end) : text);
+
+// Keys are single characters or `<Name>` tokens. After an insert command the characters are typed until `<Escape>`, which copies them into the other rows and rests the caret as the session does.
+function play(start: string, keys: string, with_block: BlockOps | null = block) {
+  let text = start.replace("|", "");
+  let caret = Math.max(0, start.indexOf("|"));
+  let anchor = caret;
+  let state = initial_state();
+  let inserting: NonNullable<VimResult["insert"]> | undefined;
+  let typed = "";
+  let last_typed = "";
+  let refused = false;
+  const type_in = (insert: NonNullable<VimResult["insert"]>, what: string): void => {
+    text = text.slice(0, caret) + what.repeat(insert.count) + text.slice(caret);
+    caret += what.length * insert.count;
+    const copies = insert.fill && what && !what.includes("\n");
+    const edit = copies ? block.fill_(text, insert.fill!, what.repeat(insert.count)) : undefined;
+    text = land(text, edit);
+    if (copies && insert.fill?.home !== undefined) caret = clamp_caret(text, insert.fill.home);
+    else if (caret > 0 && text[caret - 1] !== "\n") caret--;
+    anchor = caret;
+  };
+  for (const key of keys.match(/<[^>]+>|=[^<]*|./gsu)!) {
+    if (inserting && key === "<Escape>") {
+      last_typed = typed;
+      type_in(inserting, typed);
+      inserting = undefined;
+      typed = "";
+    } else if (inserting) typed += key === "<Enter>" ? "\n" : key.slice(1);
+    else {
+      const replay = key === "." && state.mode === "normal";
+      const result = vim_key(state, key, { text, caret, anchor, block: with_block ?? undefined });
+      state = result.state;
+      text = land(text, result.edit);
+      caret = result.caret;
+      anchor = result.anchor;
+      refused ||= result.refused === true;
+      if (replay && result.insert) type_in(result.insert, last_typed);
+      else if (result.insert) inserting = result.insert;
+    }
+  }
+  return { shown: text.slice(0, caret) + "|" + text.slice(caret), state, refused, register: state.registers['"'] };
+}
+const run = (start: string, keys: string): string => play(start, keys).shown;
+
+test("I types at the left column of every row, skips a row that ends before it and keeps a row that ends at it", () => {
+  assert.equal(run("|abcdef\nab\nabcdefgh", "lll<C-v>jjI=X<Escape>"), "abc|Xdef\nab\nabcXdefgh");
+  assert.equal(run("|abcdef\nab\nabcdefgh", "ll<C-v>jjI=X<Escape>"), "ab|Xcdef\nabX\nabXcdefgh");
+  assert.equal(run("a|bc\nabc\nabc", "<C-v>jjI=XY<Escape>"), "a|XYbc\naXYbc\naXYbc");
+  assert.equal(run("|abc\n\nabc", "<C-v>jjI=X<Escape>"), "|Xabc\nX\nXabc");
+  assert.equal(run("abc\nabcdef\nab|cdef\nabcd", "<C-v>kkI=X<Escape>"), "ab|Xc\nabXcdef\nabXcdef\nabcd");
+  assert.equal(run("abcdefgh\nab\nabc|def", "<C-v>kkI=X<Escape>"), "abc|Xdefgh\nab\nabcXdef");
+});
+
+test("A types after the right column, pads a short row with spaces and pads a short first row", () => {
+  assert.equal(run("|abcdef\nab\nabcdefgh", "lll<C-v>jjA=X<Escape>"), "abc|dXef\nab  X\nabcdXefgh");
+  assert.equal(run("ab\nabcdef\nabc|defgh\nabcd", "<C-v>kkA=X<Escape>"), "ab|  X\nabcdXef\nabcdXefgh\nabcd");
+  assert.equal(run("|abc\n\nabc", "<C-v>jjA=X<Escape>"), "|aXbc\n X\naXbc");
+  assert.equal(run("ab\nabcdef\nabc|defgh\nabcd", "<C-v>kkA<Escape>"), "ab | \nabcdef\nabcdefgh\nabcd");
+  assert.equal(run("|abcde\nabcde", "ll<C-v>jlA=XY<Escape>"), "ab|cdXYe\nabcdXYe");
+});
+
+test("A after $ types at the end of every row", () => {
+  assert.equal(run("a|bcdef\nab\nabcdefgh", "<C-v>jj$A=X<Escape>"), "a|bcdefX\nabX\nabcdefghX");
+  assert.equal(run("|abc\n\nabc", "<C-v>jj$A=X<Escape>"), "|abcX\nX\nabcX");
+  assert.equal(run("|abcdef\nab\nabcdefgh", "lll<C-v>jj$A=XY<Escape>"), "abc|defXY\nabXY\nabcdefghXY");
+});
+
+test("a count repeats the typed text in every row, and a typed line break copies nothing", () => {
+  assert.equal(run("a|bc\nabc\nabc", "<C-v>jj2I=XY<Escape>"), "a|XYXYbc\naXYXYbc\naXYXYbc");
+  assert.equal(run("a|bc\nabc", "<C-v>jI=X<Enter>=Y<Escape>"), "aX\n|Ybc\nabc");
+});
+
+test("d takes the covered part of each row, and a row too short has none", () => {
+  assert.equal(run("|abcdef\nab\nabcdefgh", "lll<C-v>jjd"), "abc|ef\nab\nabcefgh");
+  assert.equal(run("abc|def\nab\nabc", "<C-v>jd"), "ab|ef\nab\nabc");
+  assert.equal(run("abc|def\nab\nabc", "<C-v>jjd"), "abc|ef\nab\nabc");
+  assert.equal(run("|abcdef\nab\nabcdefgh", "lll<C-v>jjlld"), "ab|c\nab\nabcgh");
+  assert.equal(run("|abcdef\nab\nabcdefgh", "lll<C-v>jjhhd"), "a|ef\na\naefgh");
+  assert.equal(run("a|bcdef\nabcdef", "<C-v>j$d"), "|a\na");
+  assert.equal(run("|abcdef\n\nabc", "ll<C-v>jjd"), "ab|def\n\nab");
+});
+
+test("c deletes the block and types in every row, with the caret on the last typed character", () => {
+  assert.equal(run("|abcdef\nab\nabcdefgh", "lll<C-v>jjc=XY<Escape>"), "abcX|Yef\nab\nabcXYefgh");
+  assert.equal(run("ab|cdef\nabcdef", "<C-v>j2c=Z<Escape>"), "ab|Zdef\nabZdef");
+  assert.equal(run("ab\nabcdef\nabc|defgh\nabcd", "<C-v>kkc=X<Escape>"), "ab|X\nabXef\nabXefgh\nabcd");
+});
+
+test("r and ~ act on the covered part of each row", () => {
+  assert.equal(run("ab\nabcdef\nabc|defgh\nabcd", "<C-v>kkrZ"), "a|b\nabZZef\nabZZefgh\nabcd");
+  assert.equal(run("|abcdef\nab\nabcdefgh", "lll<C-v>jj~"), "abc|Def\nab\nabcDefgh");
+  assert.equal(run("a|bcd\nabcd", "<C-v>jlrQ"), "a|QQd\naQQd");
+  assert.equal(run("ab\nabcdef\nabc|defgh\nabcd", "<C-v>kk~"), "a|b\nabCDef\nabCDefgh\nabcd");
+});
+
+test("$ keeps the block at the end of every row, and a move after it ends that", () => {
+  assert.equal(run("a|bcdef\nab\nabcdefgh", "<C-v>jj$d"), "|a\na\na");
+  assert.equal(run("a|bcd\nabcd", "<C-v>j$hd"), "|a\na");
+  assert.equal(run("abcd\nab|cd\nabcdef", "<C-v>j$ohd"), "abcd\n|a\na");
+});
+
+test("o moves to the opposite corner and O to the other column of the same rows", () => {
+  assert.equal(run("a|bcdef\nabcdef\nabcdef", "<C-v>jlOd"), "a|def\nadef\nabcdef");
+  assert.equal(run("a|bcdef\nabcdef", "<C-v>jlod"), "a|def\nadef");
+  assert.equal(run("a|bcdef\nabcdef", "<C-v>jlOA=X<Escape>"), "a|bcXdef\nabcXdef");
+});
+
+test(". repeats a block change over the same rows and width from the caret", () => {
+  assert.equal(run("|abcdef\nabcdef\nabcdef\nabcdef", "<C-v>jlxjj."), "cdef\ncdef\n|cdef\ncdef");
+  assert.equal(run("a|bc\nabc\nabc", "<C-v>jjI=X<Escape>j."), "aXbc\na|XXbc\naXXbc");
+  assert.equal(run("a|bcde\nabcde\nab", "l<C-v>jlI=XY<Escape>j."), "abXYcde\nab|XYXYcde\nabXY");
+  assert.equal(run("|abcd\nabcd\nabcd", "<C-v>j$A=Z<Escape>jj."), "abcdZ\nabcdZ\n|abcdZ");
+  assert.equal(run("a|bcd\nabcd\n\nabcd", "<C-v>jlrQjj."), "aQQd\naQQd\n|\nQQcd");
+  assert.equal(run("a|bcd\nabcd\nab\nabcd", "<C-v>jlrQjj."), "aQQd\naQQd\na|Q\naQQd");
+  assert.equal(run("a|bc\nabc\nabc", "<C-v>jjc=X<Escape>l."), "aX|X\naXX\naXX");
+});
+
+test("a block of one row acts as v with a different I and A", () => {
+  assert.equal(run("a|bcd", "<C-v>lI=X<Escape>"), "a|Xbcd");
+  assert.equal(run("a|bcd", "<C-v>lA=X<Escape>"), "a|bcXd");
+  assert.equal(run("a|bcd", "<C-v>ld"), "a|d");
+});
+
+test("x and d store the block as charwise text with the rows joined by line breaks", () => {
+  assert.deepEqual(play("|abcdef\nab\nabcdefgh", "lll<C-v>jjd").register, { text: "d\n\nd", linewise: false });
+  assert.deepEqual(play("|abcdef\nabcdef", "l<C-v>jlx").register, { text: "bc\nbc", linewise: false });
+});
+
+test("y stores the block and rests the caret at its top left", () => {
+  const yanked = play("abc|def\nabcdef", "<C-v>jly");
+  assert.equal(yanked.shown, "abc|def\nabcdef");
+  assert.deepEqual(yanked.state.registers["0"], { text: "de\nde", linewise: false });
+  assert.equal(run("a|bcdef\nabcdef", "<C-v>jhy"), "|abcdef\nabcdef");
+});
+
+test("<C-v> is refused without block operations, and the keys block mode has no use for are refused", () => {
+  assert.equal(play("|abc", "<C-v>", null).state.mode, "normal");
+  const refused = play("|abc\nabc", "<C-v>jp");
+  assert.equal(refused.refused, true);
+  assert.equal(refused.state.mode, "visual_block");
+  assert.equal(play("|abc\nabc", "<C-v>j<C-v>").state.mode, "normal");
+  assert.equal(play("|abc\nabc", "<C-v>j<Escape>").state.mode, "normal");
+  assert.equal(play("|abc\nabc", "vj<C-v>").state.mode, "visual_block");
+});
+
+// Whatever the keys, a block edit leaves valid text: no half of an emoji and a caret inside the text.
+test("random block keys keep the text and the caret valid", () => {
+  let seed = 11;
+  const next = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+  const texts = ["a\u{1F600}b\u{1F600}\u{1F600}\n\u{1F600}x\nab", "abc\n\n\u{1F600}\n  d e", "x", "\n\nabcdef\nab"];
+  const keys = ["j", "k", "l", "h", "$", "0", "o", "O", "d", "c", "y", "r", "~", "I", "A", "x", "s", ".", "<Escape>", "<C-v>", "v", "=\u{1F600}", "=z", "Q"];
+  for (let run = 0; run < 800; run++) {
+    const text = texts[Math.floor(next() * texts.length)]!;
+    const script = Array.from({ length: 12 }, () => keys[Math.floor(next() * keys.length)]!).join("");
+    const result = play(`|${text}`, `<C-v>${script.replace(/(=[^<]*)(?!.*<Escape>)/g, "")}`);
+    assert.equal(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(result.shown), false, JSON.stringify(result.shown));
+  }
+});
+
+test("a column inside an emoji starts at the emoji, so no row keeps half of one", () => {
+  assert.equal(run("a|b\n\u{1F600}x", "<C-v>jld"), "|a\n");
+  assert.equal(run("ab|c\n\u{1F600}x", "<C-v>jI=Z<Escape>"), "ab|Zc\nZ\u{1F600}x".replace("Z\u{1F600}x", "\u{1F600}Zx"));
+});

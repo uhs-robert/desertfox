@@ -62,6 +62,8 @@ function setup(type: string, value: string) {
       session.exit(mode);
     },
     set_part: () => {},
+    block: () => undefined,
+    load_block: () => undefined,
     hold_keys: () => {},
     read_register: async () => undefined,
     write_registers: () => {},

@@ -5,6 +5,7 @@ import { takes_vim_mode } from "../editable.ts";
 import { is_secret_field } from "../lib/secret_field.ts";
 import { real_exec } from "./direct_adapter.ts";
 import type { Exec, TextBox } from "./direct_adapter.ts";
+import type { BlockOps } from "../../shared/vim_edit/index.ts";
 import { read_stored, write_stored } from "./registers.ts";
 import { create_session } from "./session.ts";
 import { block_typed_text } from "./typed_text.ts";
@@ -13,7 +14,7 @@ import { block_typed_text } from "./typed_text.ts";
 // `desertfox_rich` is the `vim_rich` bundle, once loaded: the same for a contenteditable box, which has no `selectionStart` at all.
 type BoxHook = { box_: (field: Element) => TextBox | undefined };
 type EditHook = BoxHook & { exec_: (...args: Parameters<Exec>) => boolean | undefined };
-type VimWindow = { desertfox_host?: PageHostApi; desertfox_vim_ready?: true; desertfox_virtual?: EditHook & { end_: () => void }; desertfox_rich?: EditHook };
+type VimWindow = { desertfox_host?: PageHostApi; desertfox_vim_ready?: true; desertfox_virtual?: EditHook & { end_: () => void }; desertfox_rich?: EditHook; desertfox_block?: BlockOps };
 const page = window as unknown as VimWindow;
 
 // A field the direct adapter reads is its own box. For the other kinds the box comes from the bundle that holds it: `vim_virtual` where `selectionStart` is null, `vim_rich` where the field has none. Undefined until that bundle is in.
@@ -40,7 +41,7 @@ const MOVES: Record<string, readonly [forward: string, back?: string]> = {
   paragraph: ["}", "{"],
 };
 const INSERT_KEYS: Record<string, string> = { here: "i", after: "a", line_start: "I", line_end: "A", below: "o", above: "O" };
-const VISUAL_KEYS: Record<string, string> = { char: "v", line: "V" };
+const VISUAL_KEYS: Record<string, string> = { char: "v", line: "V", block: "<C-v>" };
 const OPERATOR_KEYS: Record<string, string> = { delete: "d", change: "c", yank: "y" };
 const EDIT_KEYS: Record<string, string> = { delete_char: "x", delete_char_back: "X", delete_to_end: "D", change_to_end: "C", change_char: "s", change_line: "S", yank_line: "Y", join: "J", toggle_case: "~" };
 
@@ -59,6 +60,8 @@ const find_keys = (args: Args): string[] => [(args.direction === "back" ? "FT" :
 
 // A handler for one command: the keys the args stand for go to the session with the register and count the key layer filled in.
 function commands(host: PageHostApi): void {
+  // A contenteditable box has no block mode.
+  const in_rich_box = (): boolean => !!host.focused_() && hook_of(host.focused_()!) === page.desertfox_rich;
   // True from the session's own step into its insert until the mode's exit. A session that ends falls back to plain insert mode through the same exit.
   let own_insert = false;
   const session = create_session({
@@ -72,7 +75,12 @@ function commands(host: PageHostApi): void {
       own_insert = mode === "insert";
       host.set_mode_(mode);
     },
-    set_part: host.vim_part_,
+    set_part: (part) => {
+      host.vim_part_(part);
+      if (part !== "vim_visual_block") page.desertfox_block?.clear_();
+    },
+    block: () => (in_rich_box() ? undefined : page.desertfox_block),
+    load_block: () => (page.desertfox_block || in_rich_box() ? undefined : host.run_command_("vim_block.ready", "vim_block", {})),
     hold_keys: (until) => host.hold_keys_until_(until.then(() => []), true),
     read_register: read_stored,
     write_registers: write_stored,
@@ -89,7 +97,8 @@ function commands(host: PageHostApi): void {
   host.register_handler_("vim.replace", run((args) => ["r", args.char as string]));
   host.register_handler_("vim.replace_mode", run(() => ["R"]));
   host.register_handler_("vim.put", run((args) => [args.where === "before" ? "P" : "p"]));
-  host.register_handler_("vim.visual", run((args) => [VISUAL_KEYS[args.kind as string]!]));
+  const visual = run((args) => [VISUAL_KEYS[args.kind as string]!]);
+  host.register_handler_("vim.visual", (args) => (args.kind === "block" && in_rich_box() ? (host.show_toast_("Block selection needs a plain text box"), { ok: true as const, cancelled: true }) : visual(args)));
   host.register_handler_("vim.repeat", run(() => ["."]));
   host.register_handler_("vim.undo", run(() => ["u"]));
   host.register_handler_("vim.redo", run(() => ["<C-r>"]));

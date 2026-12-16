@@ -76,7 +76,7 @@ test("a chord that no key binds still goes to the page while the bundle loads", 
   page.state.set_mode_("insert");
   page.state.enter_vim_();
   void page.host.run_command_("vim.start", "vim", {}, "");
-  assert.equal(page.flow.handle_token_("<C-v>"), "pass");
+  assert.equal(page.flow.handle_token_("<C-q>"), "pass");
 });
 
 test("a bundle that does not load answers failed, so the entry can fall back to insert mode", async () => {

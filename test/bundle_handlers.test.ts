@@ -25,6 +25,7 @@ const INTERNAL_IDS: Record<BundleName, string[]> = {
   next_page: [],
   vim_virtual: ["vim_virtual.ready"],
   vim_rich: ["vim_rich.ready"],
+  vim_block: ["vim_block.ready"],
 };
 
 const root = new URL("../", import.meta.url);
