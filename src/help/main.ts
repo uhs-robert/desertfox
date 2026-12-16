@@ -3,7 +3,7 @@ import { COMPILED_KEYMAP_STORAGE_KEY, current_keymap } from "../shared/prefix_tr
 import type { CompiledKeymap } from "../shared/prefix_tree.ts";
 import { build_config_status, load_effective_config } from "../shared/config/config_load.ts";
 import { default_engine_names } from "../shared/config.ts";
-import { BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY, WARNINGS_STORAGE_KEY } from "../shared/config/storage_keys.ts";
+import { BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY, read_warnings } from "../shared/config/storage_keys.ts";
 import { takes_window_keys } from "../shared/browser_module_protocol.ts";
 import type { ModuleStatus } from "../shared/browser_module_protocol.ts";
 import { shown_keymap } from "../shared/window_table.ts";
@@ -158,15 +158,15 @@ let window_keys_taken = false;
 // Reads everything the pages show. The settings change the Home rows and the engines, so every draw reads them again.
 async function load_inputs(): Promise<Inputs> {
   const commands_file = await load_commands_file();
-  const stored = await browser.storage.local.get([COMPILED_KEYMAP_STORAGE_KEY, WARNINGS_STORAGE_KEY]);
-  const dropped_parts = (await browser.storage.session.get(BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY))[BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY] as string[] | undefined;
+  const stored = await browser.storage.local.get(COMPILED_KEYMAP_STORAGE_KEY);
+  const warnings = await read_warnings(browser.storage);
   const { config, source, edits, config_settings } = await load_effective_config();
   window_keys_taken = takes_window_keys(await read_module_status());
   const keymap = current_keymap(stored[COMPILED_KEYMAP_STORAGE_KEY] as CompiledKeymap | undefined);
   const model = build_help_model(
     commands_file.commands,
     keymap && shown_keymap(keymap, window_keys_taken),
-    [...((stored[WARNINGS_STORAGE_KEY] as string[] | undefined) ?? []), ...(dropped_parts ?? [])],
+    warnings,
     { search_engines: Object.keys(config.search_engines) },
     config.search_engines,
     // The same shape the background stores, built from the fresh load so a config.reload shows at once.
@@ -183,8 +183,14 @@ async function load_inputs(): Promise<Inputs> {
 const KEEPS_STATE_PAGES: PageId[] = ["settings", "practice"];
 let shown_page: PageId | undefined;
 
+// Counts draws. The storage listeners below start draws outside `follow_settings`, so two can overlap, and only the newest renders. The first draw is never passed: those listeners wait for `current`.
+let draw_generation = 0;
+
 async function draw(first: boolean): Promise<void> {
-  current = await load_inputs();
+  const generation = ++draw_generation;
+  const inputs = await load_inputs();
+  if (generation !== draw_generation) return;
+  current = inputs;
   if (first) {
     show_route(current.model_, current.guide, current.engines, "first");
     mark_lock_on_once(document.body, LOCK_ON_BOXES);
