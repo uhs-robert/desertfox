@@ -175,7 +175,7 @@ export function create_session(deps: SessionDeps) {
     return walk_history(target, kind, 1, exec) || undefined;
   }
 
-  function walk(target: Element & TextBox, result: VimResult): Outcome {
+  function walk(target: Element & TextBox, result: VimResult, secret: boolean): Outcome {
     const { kind, count } = result.request!;
     if (!history_fits(target)) lose_history();
     const [from, to] = kind === "undo" ? [groups, redo_groups] : [redo_groups, groups];
@@ -201,7 +201,7 @@ export function create_session(deps: SessionDeps) {
     }
     // Firefox selects the text it restores, so the caret goes to the start of the change.
     if (walked) place_caret(target, target.selectionStart ?? 0);
-    counted(target);
+    counted(target, secret);
     return walked ? DONE : { ok: false, message: `Nothing to ${kind}` };
   }
 
@@ -272,7 +272,7 @@ export function create_session(deps: SessionDeps) {
     drawn = range_of(target);
   }
 
-  function apply(target: Element & TextBox, result: VimResult, caret_before: number, replay: boolean, before_key: VimState): Outcome {
+  function apply(target: Element & TextBox, result: VimResult, caret_before: number, replay: boolean, before_key: VimState, secret: boolean): Outcome {
     if (result.status !== "") return DONE;
     const before = target.value;
     const in_run = state.mode === "replace" || result.chain_end;
@@ -283,7 +283,7 @@ export function create_session(deps: SessionDeps) {
       if (in_run && target.value !== before) {
         if (target !== counted_box || before !== counted_value) lose_history();
         count_step();
-        counted(target);
+        counted(target, secret);
       }
     }
     if (result.chain_end) run_open = false;
@@ -305,9 +305,9 @@ export function create_session(deps: SessionDeps) {
       // An insert that ends some other way than Escape must not leave the text of the one before it for `.`.
       // The group stays open until the insert ends, so the typed text and the block copy join it.
       typed = undefined;
-      insert = { box: target, start: target.selectionStart ?? 0, length: target.value.length, count: result.insert.count, line: opens_line(), secret: deps.is_secret(target), fill: result.insert.fill, before: deps.is_secret(target) ? undefined : before, inputs: 0 };
+      insert = { box: target, start: target.selectionStart ?? 0, length: target.value.length, count: result.insert.count, line: opens_line(), secret, fill: result.insert.fill, before: secret ? undefined : before, inputs: 0 };
       deps.set_mode("insert");
-    } else if (!in_run) record(target, before);
+    } else if (!in_run) record(target, before, secret);
     return refused ? refuse(refused, target, result, before_key) : DONE;
   }
 
@@ -330,7 +330,9 @@ export function create_session(deps: SessionDeps) {
       draw_visual(target, backward);
       return DONE;
     }
-    const view = { ...read_box(target, deps.is_secret(target)), block: deps.block(), indent: deps.indent(), ...(state.mode === "normal" || state.mode === "replace" ? {} : ends) };
+    // Read once: a page that moves the focus mid-edit must not let the checks of one key disagree.
+    const secret = deps.is_secret(target);
+    const view = { ...read_box(target, secret), block: deps.block(), indent: deps.indent(), ...(state.mode === "normal" || state.mode === "replace" ? {} : ends) };
     const replay = token === "." && state.mode === "normal" && !state.parse.wait && !state.parse.operator;
     // The engine starts a new run when the box is not as it left it, and the new run is a group of its own.
     if (state.replace && (view.caret !== state.replace.at || view.text !== state.replace.text)) run_open = false;
@@ -338,7 +340,7 @@ export function create_session(deps: SessionDeps) {
     const result = vim_key(state, token, view);
     put(result.state);
     ends = { anchor: result.anchor, caret: result.caret };
-    return result.request ? walk(target, result) : apply(target, result, view.caret, replay, before_key);
+    return result.request ? walk(target, result, secret) : apply(target, result, view.caret, replay, before_key, secret);
   }
 
   function feed_all(tokens: readonly string[]): Outcome {
