@@ -110,8 +110,6 @@ type Pages = { from_addon: boolean };
 const done: Outcome = { ok: true };
 const cancelled: Outcome = { ok: true, cancelled: true };
 const refuse = (message: string): Outcome => ({ ok: false, message });
-// Background commands that need a page but have a stand-in for a page without a content script.
-const STARTS_WITHOUT_PAGE: ReadonlySet<string> = new Set(["mode.insert"]);
 const NO_PAGE = "a page DesertFox runs on";
 const LOST = "The window of this panel is gone";
 // A page that does not answer the offset read must not hold the command: it runs and records nothing.
@@ -232,7 +230,7 @@ export function create_router(deps: RouterDeps): Router {
     const missing_need = await first_unmet_need(command, context.tab_id, context.frame_id);
     if (missing_need) {
       // The stand-in acts on the tab for a command that has no page to run in (about: pages).
-      const served = missing_need === NO_PAGE && STARTS_WITHOUT_PAGE.has(command.id) && context.tab_id !== undefined ? await refused_as(deps.run_without_page?.(command.id, {}, context.tab_id, request.from_panel === true) ?? Promise.resolve(undefined), undefined) : undefined;
+      const served = missing_need === NO_PAGE && command.id === "mode.insert" && context.tab_id !== undefined ? await stand_in(command.id, {}, context.tab_id, request) : undefined;
       return served ?? refuse(needs_message(command, missing_need, request));
     }
 
@@ -316,6 +314,8 @@ export function create_router(deps: RouterDeps): Router {
     return undefined;
   }
 
+  const stand_in = (command_id: string, args: CheckedArgs, tab_id: number, request: RouteRequest) => refused_as(deps.run_without_page?.(command_id, args, tab_id, request.from_panel === true) ?? Promise.resolve(undefined), undefined);
+
   async function run_in_content(command: CommandDef, args: CheckedArgs, times: number, context: CommandContext, request: RouteRequest): Promise<Outcome> {
     const { tab_id, frame_id } = context;
     if (tab_id === undefined) return refuse(`${command.label} needs a tab`);
@@ -325,7 +325,7 @@ export function create_router(deps: RouterDeps): Router {
     } catch {
       if (await refused_as(request.lost_reply_is_done?.() ?? Promise.resolve(false), false)) return done;
       // The stand-in acts on the tab.
-      const served = times === 1 && !is_surface_frame(frame_id) ? await refused_as(deps.run_without_page?.(command.id, args, tab_id, request.from_panel === true) ?? Promise.resolve(undefined), undefined) : undefined;
+      const served = times === 1 && !is_surface_frame(frame_id) ? await stand_in(command.id, args, tab_id, request) : undefined;
       if (served !== undefined) return served;
       return refuse(needs_message(command, NO_PAGE, request));
     }

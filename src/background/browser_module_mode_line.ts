@@ -1,4 +1,4 @@
-// The typed `:mode` and `:insert` lines on a locked page: the extension's end of `mode.start` (browser_module/sources/commands.js).
+// The typed `:mode` and `mode.insert` lines on a locked page: the extension's end of `mode.start` (browser_module/sources/commands.js).
 // A key press matches `mode.set` in the module itself. A typed line has no key, so the router runs `mode.set` in the page, finds none and asks here. The extension sends the request only from here, and only for a run the command line panel's own page sent. A page has no way to send it.
 
 import type { ModuleArgs, ModuleHello, StartMode } from "../shared/browser_module_protocol.ts";
