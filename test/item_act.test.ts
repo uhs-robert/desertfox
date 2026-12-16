@@ -343,3 +343,15 @@ test("a video inside a closed shadow root is found", () => {
   assert.equal(toggle_media_in({ querySelectorAll: () => [host] } as unknown as Element), true);
   assert.deepEqual(log, ["play inner"]);
 });
+
+test("with several players, a playing one is paused even when a paused one comes first", () => {
+  const log: string[] = [];
+  assert.equal(toggle_media_in(media_item([{ name: "first", shown: true }, { name: "second", shown: true, paused: false }, { name: "third", shown: true, paused: false }], log)), true);
+  assert.deepEqual(log, ["pause second"]);
+});
+
+test("a row with a target skips the media step", () => {
+  const log: string[] = [];
+  assert.equal(toggle_media_in(media_item([{ name: "a", shown: true }], log), ".star"), false);
+  assert.deepEqual(log, []);
+});
