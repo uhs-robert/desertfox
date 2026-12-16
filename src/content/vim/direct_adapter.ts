@@ -54,6 +54,8 @@ export function land_edit(box: TextBox, edit: Edit, exec: Exec = real_exec): Lan
 }
 
 // The page's own undo or redo, `goal` times, or until the text is `goal`, and how many steps ran. The walk to a text stops at a step that changes nothing and after `cap` steps, so an editor that never shows that text is not walked to the start of its history. Firefox selects the text it restores, so the caret goes to the start of the change.
+export function walk_history(box: TextBox, kind: "undo" | "redo", goal: number, exec?: Exec): number;
+export function walk_history(box: TextBox, kind: "undo" | "redo", goal: string, exec: Exec, cap: number): number;
 export function walk_history(box: TextBox, kind: "undo" | "redo", goal: number | string, exec: Exec = real_exec, cap = goal as number): number {
   let steps = 0;
   while (steps < cap && box.value !== goal) {

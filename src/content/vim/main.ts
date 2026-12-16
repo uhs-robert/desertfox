@@ -133,6 +133,7 @@ function commands(host: PageHostApi): void {
   window.addEventListener("focusout", session.drop_secret, true);
   window.addEventListener("mouseup", session.mouse_up, true);
   window.addEventListener("keydown", session.caret_key, true);
+  window.addEventListener("input", session.count_input, true);
 }
 
 // A second run would register again for nothing. With no host, content.js has not started here, and the load it asks for later registers.
