@@ -328,6 +328,8 @@ test("a hidden native checkbox with no shown label is not clicked", () => {
 test("a site target replaces the hidden-label search", () => {
   const hidden = { name: "switch", kind: 'type="checkbox"', shown: false, label: true };
   assert.equal(checkbox_in(item_of([hidden]), ".missing"), undefined);
+});
+
 // A fake media element. `play_result` is what play() returns, so a test can make it reject.
 const media_item = (players: { name: string; shown: boolean; paused?: boolean; ended?: boolean; play_result?: Promise<void>; shadow?: unknown[] }[], log: string[]) =>
   ({
