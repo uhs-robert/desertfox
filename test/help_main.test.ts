@@ -131,12 +131,11 @@ test("the Settings route mounts the boxes in table order and takes a fresh CSS h
   }
 });
 
-// Two warning changes start two draws. The older one's read can finish last, and then it must not paint its old warnings over the newer ones.
-test("of two overlapping redraws only the newer one renders the warnings", async () => {
+// A warnings change during the first draw's read comes too early to start a draw, so one redraw follows the first. Later, two changes start two draws. The older one's read can finish last, and then it must not paint its old warnings over the newer ones.
+test("a warnings change during the first draw redraws after it, and of two overlapping redraws only the newer one renders", async () => {
   const shown: string[] = [];
   const session_listeners: ((changes: Record<string, unknown>, area: string) => void)[] = [];
   const reads: { resolve: (value: Record<string, unknown>) => void }[] = [];
-  let hold_reads = false;
   const g = globalThis as Record<string, unknown>;
   const names = ["location", "fetch", "ResizeObserver", "CSS", "HTMLElement", "browser", "window", "document"];
   const saved = new Map(names.map((name) => [name, Object.getOwnPropertyDescriptor(g, name)]));
@@ -150,8 +149,8 @@ test("of two overlapping redraws only the newer one renders the warnings", async
     runtime: { getURL: (path: string) => path, sendMessage: async () => ({ ok: false, message: "fake" }), onMessage: { addListener() {} } },
     storage: {
       local: { get: async () => ({}) },
-      // The first draw's read answers at once. Each later read waits for the test.
-      session: { get: (key: string) => (key !== SNAPSHOT_WARNINGS_KEY || !hold_reads ? Promise.resolve({}) : new Promise((resolve) => reads.push({ resolve }))) },
+      // Each read of the snapshot warnings waits for the test.
+      session: { get: (key: string) => (key !== SNAPSHOT_WARNINGS_KEY ? Promise.resolve({}) : new Promise((resolve) => reads.push({ resolve }))) },
       onChanged: { addListener: (listener: (changes: Record<string, unknown>, area: string) => void) => session_listeners.push(listener), removeListener() {} },
     },
   });
@@ -164,18 +163,24 @@ test("of two overlapping redraws only the newer one renders the warnings", async
     const second_page: string = "../src/help/main.ts?overlapping_redraws";
     await import(second_page);
     await settled();
-    hold_reads = true;
+    assert.equal(reads.length, 1, "the first draw reads the warnings");
     const change = { [SNAPSHOT_WARNINGS_KEY]: {} };
     for (const listener of session_listeners) listener(change, "session");
+    reads[0]!.resolve({ [SNAPSHOT_WARNINGS_KEY]: ["first line"] });
+    await settled();
+    assert.equal(reads.length, 2, "the change during the first draw starts one redraw after it");
+    reads[1]!.resolve({ [SNAPSHOT_WARNINGS_KEY]: ["refreshed line"] });
     await settled();
     for (const listener of session_listeners) listener(change, "session");
     await settled();
-    assert.equal(reads.length, 2, "each change reads the warnings");
-    reads[1]!.resolve({ [SNAPSHOT_WARNINGS_KEY]: ["newer line"] });
+    for (const listener of session_listeners) listener(change, "session");
     await settled();
-    reads[0]!.resolve({ [SNAPSHOT_WARNINGS_KEY]: ["older line"] });
+    assert.equal(reads.length, 4, "each change reads the warnings");
+    reads[3]!.resolve({ [SNAPSHOT_WARNINGS_KEY]: ["newer line"] });
     await settled();
-    assert.deepEqual(shown.filter((line) => line.endsWith(" line")), ["newer line"]);
+    reads[2]!.resolve({ [SNAPSHOT_WARNINGS_KEY]: ["older line"] });
+    await settled();
+    assert.deepEqual(shown.filter((line) => line.endsWith(" line")), ["first line", "refreshed line", "newer line"]);
     // The theme module's page hold is shared with the first test's page, so its deadline timer may still be set. It touches the document when it fires.
     await new Promise((resolve) => setTimeout(resolve, FIRST_READ_DEADLINE_MS + 100));
   } finally {

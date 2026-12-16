@@ -185,6 +185,8 @@ let shown_page: PageId | undefined;
 
 // Counts draws. The storage listeners below start draws outside `follow_settings`, so two can overlap, and only the newest renders. The first draw is never passed: those listeners wait for `current`.
 let draw_generation = 0;
+// A warnings change that came before the first draw set `current`. The first draw may have read the warnings before it, and the writer sends no repeat, so one redraw follows the first.
+let redraw_after_first = false;
 
 async function draw(first: boolean): Promise<void> {
   const generation = ++draw_generation;
@@ -194,6 +196,10 @@ async function draw(first: boolean): Promise<void> {
   if (first) {
     show_route(current.model_, current.guide, current.engines, "first");
     mark_lock_on_once(document.body, LOCK_ON_BOXES);
+    if (redraw_after_first) {
+      redraw_after_first = false;
+      void draw(false).catch(warn_and_go("help.snapshot_warnings"));
+    }
   }
   else if (!KEEPS_STATE_PAGES.includes(parse_route(location.hash).page)) show_route(current.model_, current.guide, current.engines, "refresh");
   else update_config_source(current.model_);
@@ -219,7 +225,10 @@ follow_settings(draw);
 // A module that comes or goes changes which keys run. The status is written again on each hello, so only a change of that draws.
 // A snapshot part dropped over its cap, or fitting again, changes the warnings with no settings change.
 browser.storage.onChanged.addListener((changes, area) => {
-  if (area === "session" && BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY in changes && current) return void draw(false).catch(warn_and_go("help.snapshot_warnings"));
+  if (area === "session" && BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY in changes) {
+    if (!current) return void (redraw_after_first = true);
+    return void draw(false).catch(warn_and_go("help.snapshot_warnings"));
+  }
   const change = area === "session" ? changes[BROWSER_MODULE_STATUS_STORAGE_KEY] : undefined;
   if (change && current && takes_window_keys(change.newValue as ModuleStatus | undefined) !== window_keys_taken) void draw(false).catch(warn_and_go("help.window_keys"));
 });

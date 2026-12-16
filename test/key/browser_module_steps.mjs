@@ -271,8 +271,8 @@ const large_keymap_toml = () => {
 export async function with_large_keymap({ config_copy, load_config_dir, config_dir, in_background, poll_until, expect }, body) {
   const dir = config_copy();
   writeFileSync(join(dir, "keymap.d", "90-large.toml"), large_keymap_toml());
-  await load_config_dir(dir);
   try {
+    await load_config_dir(dir);
     // The snapshot's plain size, read back through the same decode the page code runs.
     const sizes = () =>
       in_background(`(async () => {
