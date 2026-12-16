@@ -351,7 +351,10 @@ export function start_server() {
       // A `_boxes` id gives the first four cards a native checkbox, a role=checkbox div, a plain span that a site row would name (`.star`) and nothing. Each click on one is recorded in the `toggled` data attribute of the root element.
       // A `_switch` id swaps them for a role=switch that carries aria-pressed (a like button, never pressed) and a plain role=switch.
       const switches = ['<button role="switch" aria-pressed="false" aria-checked="false" id="box0">like</button>', '<button role="switch" aria-checked="false" id="box1">notify</button>'];
-      const boxes = id.includes("_switch") ? switches : ['<input type="checkbox" id="box0">', '<div role="checkbox" aria-checked="false" id="box1" tabindex="0">box</div>', '<span class="star" id="box2">star</span>', ""];
+      // A `_mixed` id gives the first three cards an unchecked native checkbox, an unchecked role=switch and a checked role=switch. A switch flips its own aria-checked when clicked.
+      const flip = `onclick="this.setAttribute('aria-checked', String(this.getAttribute('aria-checked') !== 'true'))"`;
+      const mixed = ['<input type="checkbox" id="box0">', `<button role="switch" aria-checked="false" id="box1" ${flip}>a</button>`, `<button role="switch" aria-checked="true" id="box2" ${flip}>b</button>`];
+      const boxes = id.includes("_mixed") ? mixed : id.includes("_switch") ? switches : ['<input type="checkbox" id="box0">', '<div role="checkbox" aria-checked="false" id="box1" tabindex="0">box</div>', '<span class="star" id="box2">star</span>', ""];
       // A `_tfield` id puts a text field in the sixth card.
       // A `_fold` id gives card 0 a details with a summary and card 1 an aria-expanded button that flips its own state when clicked.
       const folds = ['<details id="fold0"><summary>more</summary>hidden text</details>', `<button id="exp1" aria-expanded="false" onclick="this.setAttribute('aria-expanded', String(this.getAttribute('aria-expanded') !== 'true'))">more</button>`];
