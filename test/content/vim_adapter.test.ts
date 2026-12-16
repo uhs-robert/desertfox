@@ -1179,7 +1179,7 @@ test("Backspace past the start of the insert keeps the command one group", async
   assert.equal(s.box.value, "ab cd");
 });
 
-test("an undo step that changes nothing ends the walk", async () => {
+test("an undo step that changes nothing ends the walk, and takes no step after it", async () => {
   const s = setup("abc", 0);
   const exec = s.deps.exec!;
   let undos = 0;
@@ -1188,8 +1188,53 @@ test("an undo step that changes nothing ends the walk", async () => {
   session.start();
   await session.run(["x"], undefined, undefined);
   await session.run(["u"], undefined, undefined);
-  assert.equal(undos, 2, "one step of the walk, then the single step");
+  assert.equal(undos, 1, "one step of the walk and nothing more");
   assert.equal(s.box.value, "bc");
+});
+
+test("an entry with no text in it (a bold) after a command takes one u, and the next u takes the command", async () => {
+  const s = setup("abc", 0);
+  await type(s, "x");
+  // The page's own entry that changes only the markup: its undo leaves the text as it is.
+  s.box.undo_stack.push(s.box.snapshot());
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "bc", "the command stays");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "abc");
+});
+
+test("typing with pauses makes an entry per burst, and the walk takes them all as one u", async () => {
+  const s = setup("one two", 0);
+  await type(s, "c", "w");
+  for (const burst of ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]) {
+    s.session.count_input();
+    typed_step(s, burst);
+  }
+  escape_insert(s);
+  assert.equal(s.box.value, "abcdefghijkl two");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "one two");
+});
+
+test("Ctrl+A or Cmd+A in the insert splits it as a caret key does", async () => {
+  for (const shortcut of [{ ctrlKey: true }, { metaKey: true }]) {
+    const s = setup("ab", 2);
+    await s.session.run(["a"], undefined, undefined);
+    typed_step(s, "x");
+    s.session.caret_key({ key: "a", ...shortcut } as unknown as KeyboardEvent);
+    s.box.setSelectionRange(3, 3);
+    typed_step(s, "y");
+    escape_insert(s);
+    await s.session.run(["u"], undefined, undefined);
+    assert.equal(s.box.value, "abx");
+  }
+});
+
+test("a walk to a text needs its cap", () => {
+  const box = box_with("ab", 0);
+  // @ts-expect-error A text goal with no cap would walk no step at all.
+  walk_history(box, "undo", "a", make_exec(box, []));
+  assert.ok(true);
 });
 
 test("a page whose redo fails after the walk went too far leaves the box where the walk stopped and says so", async () => {
@@ -1200,7 +1245,7 @@ test("a page whose redo fails after the walk went too far leaves the box where t
   merge_last_two(s);
   const outcome = (await s.session.run(["u"], undefined, undefined)) as { ok: boolean; message: string };
   assert.equal(outcome.ok, false);
-  assert.match(outcome.message, /could not come back/);
+  assert.match(outcome.message, /could not return/);
   assert.equal(s.box.value, "abcd");
   s.log.length = 0;
   await s.session.run(["u"], undefined, undefined);
