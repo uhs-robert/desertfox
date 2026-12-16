@@ -168,6 +168,7 @@ test("u and U lower or raise the selection, leave the mode and rest the caret at
   assert.equal(run("|Abc DeF\nxyZ ß\nQq", "jVkU"), "|ABC DEF\nXYZ ẞ\nQq");
   assert.equal(run("Abc |DeF\nxyZ ß", "vlu"), "Abc |deF\nxyZ ß");
   assert.equal(run("|Abc DeF", "vl3U"), "|ABc DeF");
+  assert.equal(run("abcd\ne|fgh", "VklU"), "AB|CD\nEFGH");
   assert.equal(run("|ŉa", "vlU"), "|ŉA");
 });
 

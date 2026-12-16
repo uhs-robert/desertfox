@@ -90,13 +90,24 @@ export async function run_cases(context) {
 
   await run_case("U and u change the case of the covered part of each row and O keeps the block's width on a short row", async () => {
     await vim_with("vb_case", ["abcdef", "ab", "abcdefgh"]);
-    await press_keys("l", ...CTRL("v"), "j", "j", "l", "U");
+    await press_keys("l", ...CTRL("v"));
+    await wait_label("vb_case", "VIM [VB]");
+    await press_keys("j", "j", "l");
+    await press_keys("U");
     await wait_label("vb_case", "VIM [N]");
     await wait_value("ta", "aBCdef\naB\naBCdefgh");
-    await press_keys("g", "g", "l", ...CTRL("v"), "j", "j", "l", "u");
+    await press_keys("g", "g", "l", ...CTRL("v"));
+    await wait_label("vb_case", "VIM [VB]");
+    await press_keys("j", "j", "l");
+    await press_keys("u");
+    await wait_label("vb_case", "VIM [N]");
     await wait_value("ta", "abcdef\nab\nabcdefgh");
     await vim_with("vb_case_o", ["ab", "abcdef", "uvwxyz"]);
-    await press_keys(...CTRL("v"), "j", "l", "l", "l", "O", "U");
+    await press_keys(...CTRL("v"));
+    await wait_label("vb_case_o", "VIM [VB]");
+    await press_keys("j", "l", "l", "l", "O");
+    await press_keys("U");
+    await wait_label("vb_case_o", "VIM [N]");
     await wait_value("ta", "AB\nABCdef\nuvwxyz");
   });
 
