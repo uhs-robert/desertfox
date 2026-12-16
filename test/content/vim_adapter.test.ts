@@ -105,9 +105,9 @@ function make_exec(box: FakeBox, log: string[], on_call?: () => void): Exec {
   };
 }
 
-type Setup = { parts: (string | undefined)[]; box: FakeBox; deps: SessionDeps; log: string[]; modes: string[]; toasts: string[]; written: RegisterWrite[][]; reads: string[]; draws: string[]; holds: Promise<unknown>[]; store: Map<string, Register>; focus: { element: FakeBox | null }; session: ReturnType<typeof create_session> };
+type Setup = { parts: (string | undefined)[]; box: FakeBox; deps: SessionDeps; log: string[]; modes: string[]; toasts: string[]; written: RegisterWrite[][]; reads: string[]; draws: string[]; drops: string[]; holds: Promise<unknown>[]; store: Map<string, Register>; focus: { element: FakeBox | null }; session: ReturnType<typeof create_session> };
 
-function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean; block?: boolean } = {}): Setup {
+function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean; block?: boolean; rich?: boolean } = {}): Setup {
   const box = box_with(text, caret, options.page);
   const log: string[] = [];
   const modes: string[] = [];
@@ -117,6 +117,7 @@ function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean
   const holds: Promise<unknown>[] = [];
   const parts: (string | undefined)[] = [];
   const draws: string[] = [];
+  const drops: string[] = [];
   const store = new Map<string, Register>();
   const focus = { element: box as FakeBox | null };
   const deps: SessionDeps = {
@@ -132,13 +133,15 @@ function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean
     block: () => (options.block ? { ...BLOCK_OPS, draw_: (_box, ends) => draws.push(`${ends.anchor} ${ends.caret}`), clear_: () => {} } : undefined),
     load_block: () => undefined,
     hold_keys: (until) => holds.push(until),
+    drop_held: () => void drops.push("dropped"),
+    refuse_block: () => !!options.rich && (toasts.push("Block selection needs a plain text box"), true),
     read_register: async (name) => (reads.push(name), store.get(name)),
     write_registers: (wrote) => written.push([...wrote]),
     exec: (command, text) => make_exec(focus.element ?? box, log)(command, text),
   };
   const session = create_session(deps);
   session.start();
-  return { draws, parts, box, deps, log, modes, toasts, written, reads, holds, store, focus, session };
+  return { draws, drops, parts, box, deps, log, modes, toasts, written, reads, holds, store, focus, session };
 }
 
 // Types keys as the key layer hands them over: the first key through a command, the rest through the sink.
@@ -1114,4 +1117,45 @@ test("the first block key loads the bundle and holds the keys, and a failed load
   loads[0]!({ ok: false, message: "could not load" });
   assert.equal((await kept).ok, false);
   assert.equal(s.parts.at(-1), undefined, "the mode stays as it was");
+});
+
+test("a block load that finishes after the focus moved replays nothing, and one that fails drops the held keys", async () => {
+  const loads: ((outcome: { ok: boolean; message?: string }) => void)[] = [];
+  const s = setup("abc\nabc", 0, { block: true });
+  s.deps.load_block = () => new Promise((resolve) => loads.push(resolve as never)) as never;
+  const stale = s.session.run(["<C-v>"], undefined, undefined) as Promise<{ ok: boolean; cancelled?: boolean }>;
+  s.focus.element = null;
+  loads[0]!({ ok: true });
+  assert.equal((await stale).cancelled, true);
+  assert.equal(s.parts.at(-1), undefined, "no block mode started");
+  s.focus.element = s.box;
+  s.session.start();
+  const failing = s.session.run(["<C-v>"], undefined, undefined) as Promise<{ ok: boolean }>;
+  loads[1]!({ ok: false, message: "could not load" });
+  assert.equal((await failing).ok, false);
+  assert.deepEqual(s.drops, ["dropped"]);
+});
+
+test("a block insert the page refuses to copy into the other rows shows a toast and keeps the caret", async () => {
+  const s = setup("abc\nabc", 1, { block: true });
+  await type(s, "<C-v>", "j", "I");
+  typing(s.box, "X");
+  s.box.page.cancel_input = true;
+  escape_insert(s);
+  assert.equal(s.toasts.length, 1);
+  assert.match(s.toasts[0]!, /did not take the edit/);
+  assert.equal(s.box.value, "aXbc\nabc");
+});
+
+test("Ctrl-V passes in Replace mode and while a command is half-typed, and a visual Ctrl-V in a rich box is refused with a toast", async () => {
+  const replacing = setup("abc", 0, { block: true });
+  await replacing.session.run(["R"], undefined, undefined);
+  assert.equal(replacing.session.on_token("<C-v>"), "pass");
+  const half = setup("abc", 0, { block: true });
+  await type(half, "d");
+  assert.equal(half.session.on_token("<C-v>"), "pass");
+  const rich = setup("abc", 0, { rich: true });
+  await type(rich, "v");
+  assert.equal(rich.session.on_token("<C-v>"), "handled");
+  assert.deepEqual(rich.toasts, ["Block selection needs a plain text box"]);
 });

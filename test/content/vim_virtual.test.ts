@@ -65,6 +65,8 @@ function setup(type: string, value: string) {
     block: () => undefined,
     load_block: () => undefined,
     hold_keys: () => {},
+    drop_held: () => {},
+    refuse_block: () => false,
     read_register: async () => undefined,
     write_registers: () => {},
     exec: (command, text) => boxes.exec_(field, command, text),

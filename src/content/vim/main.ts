@@ -60,8 +60,9 @@ const find_keys = (args: Args): string[] => [(args.direction === "back" ? "FT" :
 
 // A handler for one command: the keys the args stand for go to the session with the register and count the key layer filled in.
 function commands(host: PageHostApi): void {
-  // A contenteditable box has no block mode.
   const in_rich_box = (): boolean => !!host.focused_() && hook_of(host.focused_()!) === page.desertfox_rich;
+  // A contenteditable box has no block mode: the key shows this and changes nothing.
+  const refuse_block = (): boolean => in_rich_box() && (host.show_toast_("Block selection needs a plain text box"), true);
   // True from the session's own step into its insert until the mode's exit. A session that ends falls back to plain insert mode through the same exit.
   let own_insert = false;
   const session = create_session({
@@ -82,6 +83,8 @@ function commands(host: PageHostApi): void {
     block: () => (in_rich_box() ? undefined : page.desertfox_block),
     load_block: () => (page.desertfox_block || in_rich_box() ? undefined : host.run_command_("vim_block.ready", "vim_block", {})),
     hold_keys: (until) => host.hold_keys_until_(until.then(() => []), true),
+    drop_held: host.drop_held_,
+    refuse_block,
     read_register: read_stored,
     write_registers: write_stored,
     exec: (command, text) => page.desertfox_rich?.exec_(command, text) ?? page.desertfox_virtual?.exec_(command, text) ?? real_exec(command, text),
@@ -98,7 +101,7 @@ function commands(host: PageHostApi): void {
   host.register_handler_("vim.replace_mode", run(() => ["R"]));
   host.register_handler_("vim.put", run((args) => [args.where === "before" ? "P" : "p"]));
   const visual = run((args) => [VISUAL_KEYS[args.kind as string]!]);
-  host.register_handler_("vim.visual", (args) => (args.kind === "block" && in_rich_box() ? (host.show_toast_("Block selection needs a plain text box"), { ok: true as const, cancelled: true }) : visual(args)));
+  host.register_handler_("vim.visual", (args) => (args.kind === "block" && refuse_block() ? { ok: true as const, cancelled: true } : visual(args)));
   host.register_handler_("vim.repeat", run(() => ["."]));
   host.register_handler_("vim.undo", run(() => ["u"]));
   host.register_handler_("vim.redo", run(() => ["<C-r>"]));
