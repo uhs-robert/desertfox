@@ -59,8 +59,12 @@ export function create_session(deps: SessionDeps) {
   const page_exec = deps.exec ?? real_exec;
   // The page's undo entries the edits of the current command can make, counted high: a rich box lands a text one command per row, or a line and a line break for each line.
   let landed = 0;
+  // The box an undo or redo walks. A step that moved the focus to another editor ends the walk, so no step lands there.
+  let walking: Element | undefined;
+  let strayed = false;
   const exec: Exec = (command, text) => {
     if (command !== "undo" && command !== "redo") landed += 2 * (text ?? "").split("\n").length;
+    else if (walking && deps.as_box(deps.focused()) !== walking) return !(strayed = true);
     return page_exec(command, text);
   };
   let state: VimState = initial_state();
@@ -156,14 +160,14 @@ export function create_session(deps: SessionDeps) {
 
   // The page's undo or redo up to the group's text at the other end. An editor can merge the group's first edit into the typing before it (ProseMirror does within 500 ms), and then no step lands on that text. The walk then goes back as many steps as it took and takes one step of the page's history instead, so it never leaves older text undone past that step.
   // That step can take an older group's edit with it, so the groups no longer fit the page's history and are dropped.
-  // Answers the group the walk took, the text it could not get back to, or undefined when the text did not change.
+  // Answers the group the walk took, the text it could not get back to, 0 for a step that changed no text, or undefined when the page took no step.
   function walk_group(target: Element & TextBox, kind: "undo" | "redo", group: Group): Group | string | undefined {
     if (typeof group === "number") return walk_history(target, kind, group, exec) || undefined;
     const [goal, start] = kind === "undo" ? [group.before, group.after] : [group.after, group.before];
     const steps = walk_history(target, kind, goal, exec, group.cap);
     if (target.value === goal) return steps ? group : undefined;
     // A first step that changed no text undid an entry with no text in it, such as a bold. That is the whole `u`, and the next one walks on.
-    if (target.value === start) return;
+    if (target.value === start) return steps ? 0 : undefined;
     walk_history(target, kind === "undo" ? "redo" : "undo", steps, exec);
     if (target.value !== start) return start;
     lose_history();
@@ -175,19 +179,33 @@ export function create_session(deps: SessionDeps) {
     if (!history_fits(target)) lose_history();
     const [from, to] = kind === "undo" ? [groups, redo_groups] : [redo_groups, groups];
     let walked = false;
+    let took: Group | string | undefined;
+    walking = target;
+    strayed = false;
     for (let left = count; left > 0; left--) {
       const wanted = from.at(-1) ?? 1;
-      const took = walk_group(target, kind, wanted);
-      if (typeof took === "string") {
-        lose_history();
-        return { ok: false, message: `The ${kind} went past the change and could not return` };
-      }
-      if (took !== undefined) (from.pop(), to.push(took));
+      took = walk_group(target, kind, wanted);
+      if (strayed || typeof took === "string") break;
+      if (took) (from.pop(), to.push(took));
       walked ||= took !== undefined;
       if (took !== wanted) break;
     }
+    walking = undefined;
+    if (strayed || typeof took === "string") {
+      lose_history();
+      return { ok: false, message: strayed ? `The focus left the field during the ${kind}` : `The ${kind} went past the change and could not return` };
+    }
+    // Firefox selects the text it restores, so the caret goes to the start of the change.
+    if (walked) place_caret(target, target.selectionStart ?? 0);
     counted(target);
     return walked ? DONE : { ok: false, message: `Nothing to ${kind}` };
+  }
+
+  // The end of an insert closes its command's group, with an undo entry allowed for each input event of the insert.
+  function close_insert(began: Insert): void {
+    landed += began.inputs;
+    if (began.moved) lose_history();
+    else record(began.box, began.before);
   }
 
   const opens_line = (): boolean => /^[oO]$/.test(state.last_change?.keys.at(-1) ?? "");
@@ -377,9 +395,7 @@ export function create_session(deps: SessionDeps) {
         typed = { text: end >= began.start && box.selectionStart === end ? box.value.slice(began.start, end) : "", secret: began.secret };
         const grown = typed.text && began.count > 1 ? land_edit(box, { start: end, end, insert: repeated(typed.text, began.line, began.count - 1) }, exec) : undefined;
         const copied = grown && !grown.ok ? grown : copy_to_rows(box, began.fill, typed.text.repeat(began.count));
-        landed += began.inputs;
-        if (began.moved) lose_history();
-        else record(box, began.before);
+        close_insert(began);
         if (typeof copied === "object") deps.show_toast(copied.message);
         else if (copied) return;
       }
@@ -392,9 +408,11 @@ export function create_session(deps: SessionDeps) {
       box = undefined;
       if (to !== "insert") drop_typed();
     },
-    // The focus left a box: the text typed in a password goes with it, even from an insert that never came back to the mode.
-    drop_secret: drop_typed,
-    // A caret key in an insert of the session.
+    // The focus left the box. An insert of the session ends there as Escape ends it, so its command stays one group. The text typed in a password goes with it, even from an insert that never came back to the mode.
+    focus_left: (): void => {
+      if (insert) close_insert(insert);
+      drop_typed();
+    },
     // A caret key or a selection shortcut (Ctrl+A, Cmd+A) in an insert of the session.
     caret_key: (event: KeyboardEvent): void => {
       if (insert && (/^(?:Arrow|Home|End|Page)/.test(event.key) || ((event.ctrlKey || event.metaKey) && event.key === "a"))) insert.moved = true;

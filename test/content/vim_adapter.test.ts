@@ -279,16 +279,13 @@ test("u with nothing to undo tells so and stops at the first refusal of the page
   assert.equal(s.log.length, 1);
 });
 
-test("walk_history places the caret at the start of the restored text", () => {
-  const box = box_with("hello world", 0);
-  const log: string[] = [];
-  const exec = make_exec(box, log);
-  box.setSelectionRange(6, 11);
-  land_edit(box, { start: 6, end: 11, insert: "" }, exec);
-  assert.equal(box.value, "hello ");
-  assert.equal(walk_history(box, "undo", 1, exec), 1);
-  assert.equal(box.value, "hello world");
-  assert.deepEqual([box.selectionStart, box.selectionEnd], [6, 6]);
+test("u places the caret at the start of the restored text", async () => {
+  const s = setup("hello world", 6);
+  await type(s, "d", "w");
+  assert.equal(s.box.value, "hello ");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "hello world");
+  assert.deepEqual([s.box.selectionStart, s.box.selectionEnd], [6, 6]);
 });
 
 test("the page changes the value between d and w: the motion reads the new text", async () => {
@@ -678,7 +675,7 @@ test("the typed text of a change goes to another field, but never into or out of
   escape_insert(secret);
   await secret.session.run(["."], undefined, undefined);
   assert.equal(secret.box.value.includes("PW"), true, "a password repeats within its session");
-  secret.session.drop_secret();
+  secret.session.focus_left();
   const again = box_with("zz yy", 0);
   secret.focus.element = again;
   await secret.session.run(["."], undefined, undefined);
@@ -899,7 +896,7 @@ test("a focus loss keeps the undo groups of a box that is not a password", async
   const s = setup("abcdefgh", 0);
   await s.session.run(["R"], undefined, undefined);
   await type(s, "x", "y", "z", "<Escape>");
-  s.session.drop_secret();
+  s.session.focus_left();
   await s.session.run(["u"], undefined, undefined);
   assert.equal(s.box.value, "abcdefgh");
 });
@@ -1266,15 +1263,72 @@ test("a page script that rewrote the box during the insert: u never undoes past 
   assert.equal(s.box.value, "X defZ");
 });
 
-test("a focus that leaves during the insert closes no group, so the next u is one page step", async () => {
+test("a focus that leaves during the insert (Tab, a click) closes its group as Escape does", async () => {
   const s = setup("one two", 0);
   await type(s, "c", "w");
+  s.session.count_input();
   typed_step(s, "foo");
-  s.session.drop_secret();
+  s.session.focus_left();
   s.session.exit("normal");
   s.session.start();
   await s.session.run(["u"], undefined, undefined);
-  assert.equal(s.box.value, " two");
+  assert.equal(s.box.value, "one two");
+});
+
+// The box of the walk, and another editor the page moves the focus to after the walk's first step.
+const focus_moves_on_undo = (s: Setup) => {
+  const other = box_with("other", 0);
+  other.undo_stack.push({ value: "older", start: 0, end: 0 });
+  const exec = make_exec(s.box, s.log);
+  const session = create_session({
+    ...s.deps,
+    exec: (command, text) => {
+      const answer = (s.focus.element ?? s.box) === s.box ? exec(command, text) : make_exec(other, s.log)(command, text);
+      if (command === "undo") s.focus.element = other;
+      return answer;
+    },
+  });
+  session.start();
+  return { other, session };
+};
+
+test("a focus that moves to another editor during the walk stops it there and touches that editor not at all", async () => {
+  const s = setup("abcd", 0);
+  paste(s, "1");
+  paste(s, "2");
+  const { other, session } = focus_moves_on_undo(s);
+  await session.run(["x"], undefined, undefined);
+  merge_last_two(s);
+  const outcome = (await session.run(["u"], undefined, undefined)) as { ok: boolean; message: string };
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.message, /focus left/);
+  assert.equal(other.value, "other", "no undo, redo or caret in the other editor");
+  assert.equal(other.undo_stack.length, 1);
+  assert.equal(s.box.value, "1abcd", "the walk stopped after its first step");
+});
+
+test("a step that changes no text in the middle of a walk is taken back with the rest", async () => {
+  const s = setup("abcd", 0);
+  paste(s, "1");
+  // An older entry that changes only the markup.
+  s.box.undo_stack.push(s.box.snapshot());
+  paste(s, "2");
+  await type(s, "x");
+  merge_last_two(s);
+  const outcome = (await s.session.run(["u"], undefined, undefined)) as { ok: boolean };
+  assert.equal(outcome.ok, true, "the walk came back to the group's end");
+  assert.equal(s.box.value, "1abcd", "then one step");
+  assert.equal(s.box.undo_stack.length, 2, "the markup entry is applied again");
+});
+
+test("an entry with no text in it as the first step of a walk is a done u, and the group stays", async () => {
+  const s = setup("abc", 0);
+  await type(s, "x");
+  s.box.undo_stack.push(s.box.snapshot());
+  const outcome = (await s.session.run(["u"], undefined, undefined)) as { ok: boolean };
+  assert.equal(outcome.ok, true);
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "abc");
 });
 
 test("a walk that went past the group over a text with fewer rows comes all the way back before its single step", async () => {

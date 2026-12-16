@@ -93,15 +93,15 @@ const press = (host: HTMLElement, init: KeyboardEventInit): boolean => {
   return key.defaultPrevented;
 };
 
-// The page's own undo or redo keeps a framework's history right, because the framework hears its key. So the key goes first. The browser's undo runs only on a bare host: an editor with its own history answers a key with nothing to undo by not taking it, and the browser's undo would then rewrite its DOM. An answer is true when the text changed.
+// The page's own undo or redo keeps a framework's history right, because the framework hears its key. So the key goes first. The browser's undo runs only on a bare host: an editor with its own history answers a key with nothing to undo by not taking it, and the browser's undo would then rewrite its DOM. An answer is true when the page took a step, also one that changed no text, such as a bold.
+// On a Mac the redo key is Cmd+Shift+Z, which Quill binds too.
 // Quill binds redo to Ctrl+Shift+Z and adds Ctrl+Y only on Windows, so a Ctrl+Y that changed nothing is followed by Ctrl+Shift+Z, also when a handler took it.
 function walk_history(host: HTMLElement, box: RichBox, command: "undo" | "redo"): boolean {
   const before = box.value;
   const init = history_key(command);
   let taken = press(host, init);
   if (init.key === "y" && box.value === before) taken = press(host, { ...init, key: "z", code: "KeyZ", shiftKey: true }) || taken;
-  if (!taken && !host.closest(OWN_HISTORY)) document.execCommand(command);
-  return box.value !== before;
+  return taken || (!host.closest(OWN_HISTORY) && document.execCommand(command));
 }
 
 // An edit that keeps the row count, such as a block edit, a visual `~`, `u` or `U`, or a one-row change, lands one row at a time. One `insertText` over the span would rewrite every row between the ends, and an inline mark or a chip in the unchanged text would not survive. Each row loses only what changed, last row first, so the indexes of the rows above stay valid. The page's undo takes one step per row, and the `vim` bundle walks them as one group.
