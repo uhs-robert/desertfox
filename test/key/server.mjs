@@ -354,7 +354,9 @@ export function start_server() {
       // A `_mixed` id gives the first three cards an unchecked native checkbox, an unchecked role=switch and a checked role=switch. A switch flips its own aria-checked when clicked.
       const flip = `onclick="this.setAttribute('aria-checked', String(this.getAttribute('aria-checked') !== 'true'))"`;
       const mixed = ['<input type="checkbox" id="box0">', `<button role="switch" aria-checked="false" id="box1" ${flip}>a</button>`, `<button role="switch" aria-checked="true" id="box2" ${flip}>b</button>`];
-      const boxes = id.includes("_mixed") ? mixed : id.includes("_switch") ? switches : ['<input type="checkbox" id="box0">', '<div role="checkbox" aria-checked="false" id="box1" tabindex="0">box</div>', '<span class="star" id="box2">star</span>', ""];
+      // A `_hidden` id gives the first three cards an opacity:0 checkbox inside a label, a checked one with a `label[for]` and one with no label.
+      const hidden = ['<label><input type="checkbox" id="box0" style="opacity:0;position:absolute">first</label>', '<input type="checkbox" id="box1" checked style="opacity:0;position:absolute"><label for="box1">second</label>', '<input type="checkbox" id="box2" style="opacity:0;position:absolute">'];
+      const boxes = id.includes("_hidden") ? hidden : id.includes("_mixed") ? mixed : id.includes("_switch") ? switches : ['<input type="checkbox" id="box0">', '<div role="checkbox" aria-checked="false" id="box1" tabindex="0">box</div>', '<span class="star" id="box2">star</span>', ""];
       // A `_tfield` id puts a text field in the sixth card.
       // A `_fold` id gives card 0 a details with a summary and card 1 an aria-expanded button that flips its own state when clicked.
       const folds = ['<details id="fold0"><summary>more</summary>hidden text</details>', `<button id="exp1" aria-expanded="false" onclick="this.setAttribute('aria-expanded', String(this.getAttribute('aria-expanded') !== 'true'))">more</button>`];
