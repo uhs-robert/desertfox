@@ -104,7 +104,7 @@ export function create_session(deps: SessionDeps) {
     counted_value = undefined;
   };
 
-  const counted = (target: Element & TextBox, secret = deps.is_secret(target)): void => {
+  const counted = (target: Element & TextBox, secret: boolean): void => {
     counted_box = target;
     counted_value = secret ? undefined : target.value;
   };
@@ -215,8 +215,7 @@ export function create_session(deps: SessionDeps) {
   const opens_line = (): boolean => /^[oO]$/.test(state.last_change?.keys.at(-1) ?? "");
 
   // `.` after a change that ended in an insert types the last typed text again, then leaves the caret on its last character, as Vim does. A text from a password goes only into a password.
-  function type_again(target: Element & TextBox, count: number, fill: BlockFill | undefined): Failed | undefined {
-    const secret = deps.is_secret(target);
+  function type_again(target: Element & TextBox, count: number, fill: BlockFill | undefined, secret: boolean): Failed | undefined {
     const at = target.selectionStart ?? 0;
     if (typed?.text && typed.secret === secret) {
       const first = land_edit(target, { start: at, end: at, insert: typed.text + repeated(typed.text, opens_line(), count - 1) }, exec);
@@ -250,7 +249,7 @@ export function create_session(deps: SessionDeps) {
 
   // A command that changed the text is one group from the text at its key. Its walk may take the entries of its edits, one or more for the typed text, and a few more. A text there that the session did not leave was changed some other way, and the older groups no longer fit. A password keeps no text, so its group is a count.
   // `secret` is the box's state when the command began: a focus that already left a password must not let its text in.
-  function record(target: Element & TextBox, before: string | undefined, secret = deps.is_secret(target)): void {
+  function record(target: Element & TextBox, before: string | undefined, secret: boolean): void {
     const after = target.value;
     if (after === before) return;
     if (target !== counted_box || before !== counted_value) lose_history();
@@ -299,7 +298,7 @@ export function create_session(deps: SessionDeps) {
       leave("insert");
       return { ok: false, message: "The field has no cursor to place" };
     }
-    const refused = result.insert && replay ? type_again(target, result.insert.count, result.insert.fill) : undefined;
+    const refused = result.insert && replay ? type_again(target, result.insert.count, result.insert.fill, secret) : undefined;
     if (result.insert && !replay && deps.as_box(deps.focused()) === target) {
       // The page can blur the box while the edit runs, and insert mode with no field would end only on Escape.
       // An insert that ends some other way than Escape must not leave the text of the one before it for `.`.
@@ -369,7 +368,7 @@ export function create_session(deps: SessionDeps) {
     const answered = deps.read_register(reads).then((stored) => {
       if (moved()) return NO_BOX;
       set_register(reads, stored);
-      const loading = stored?.block === undefined ? undefined : deps.load_block();
+      const loading = stored?.block === undefined || !/^[pP]$/.test(tokens.at(-1)!) ? undefined : deps.load_block();
       return loading ? loading.then((outcome) => (!outcome.ok ? (deps.drop_held(), outcome) : moved() ? (deps.drop_held(), NO_BOX) : feed_all(tokens))) : feed_all(tokens);
     });
     deps.hold_keys(answered);
