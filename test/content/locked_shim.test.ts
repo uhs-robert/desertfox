@@ -3,7 +3,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { build } from "esbuild";
 import { release_options } from "../support/metafile.ts";
-import { BROWSER_MODULE_PROTOCOL_VERSION as V, encode_keymap_value, MAX_KIND_BYTES } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION as V, encode_keymap_value, MAX_KEYMAP_DECODED_BYTES, MAX_KIND_BYTES } from "../../src/shared/browser_module_protocol.ts";
 import type { SnapshotPart } from "../../src/shared/browser_module_protocol.ts";
 import { CONFIG_STATUS_STORAGE_KEY } from "../../src/shared/storage_watch.ts";
 import { THEME_STORAGE_KEY } from "../../src/shared/theme/apply.ts";
@@ -220,6 +220,14 @@ test("a state that fails, is missing or is malformed, or a row the resolver cann
     assert.equal(browser.runtime.id, undefined, "the page code sees the extension gone");
     await assert.rejects(browser.runtime.sendMessage({ type: "register_read", name: "a" }), /invalidated/);
   }
+});
+
+test("a keymap snapshot that inflates past the decoded limit leaves the page code stopped", async () => {
+  const bomb = snap(await encode_keymap_value({ format_version: 1, modes: {}, pad: "a".repeat(MAX_KEYMAP_DECODED_BYTES) }));
+  const { browser, state } = load({ keymap: bomb });
+  state.answer = state_of({ address: "https://example.test/" });
+  assert.equal(await ask(browser), undefined);
+  assert.equal(browser.runtime.id, undefined, "the page code sees the extension gone");
 });
 
 test("recording, the insert join and the bar flag pass through; other joins and junk do not", async () => {
