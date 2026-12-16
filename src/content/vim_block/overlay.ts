@@ -42,8 +42,9 @@ export function create_block_overlay() {
     const rect = field.getBoundingClientRect();
     const style = getComputedStyle(field);
     const signature = [rect.left, rect.top, rect.width, rect.height, field.scrollTop, field.scrollLeft, field.clientWidth, field.clientHeight, field.value, parts.join(), MIRROR_PROPERTIES.map((name) => style.getPropertyValue(name)).join()].join("|");
+    if (!unscaled(field, rect, style)) return false;
     if (signature === drawn && host.matches(":popover-open")) return true;
-    if (signature === failed || !unscaled(field, rect, style)) return false;
+    if (signature === failed) return false;
     if (!host.matches(":popover-open")) {
       // A page that stripped the popover attribute makes the show throw.
       try {
@@ -88,7 +89,7 @@ export function create_block_overlay() {
 
   function tick(): void {
     frame = undefined;
-    if (!current?.field.isConnected) return hide();
+    if (!current?.field.isConnected) return clear();
     // A frame that cannot draw (a resize mid-wrap) hides the tint and tries again on the next.
     if (!paint(current.field, current.parts)) hide();
     frame = requestAnimationFrame(tick);
@@ -100,6 +101,15 @@ export function create_block_overlay() {
     drawn = "";
   }
 
+  // Ends the drawing and forgets the box's text, which a password box must not outlive the session.
+  function clear(): void {
+    current = undefined;
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    hide();
+    mirror.textContent = "";
+    failed = "";
+  }
+
   return {
     // Draw these parts of the box's text now, and follow the box each frame until `clear_`.
     show_(field: HTMLTextAreaElement, parts: [number, number][]): void {
@@ -107,11 +117,6 @@ export function create_block_overlay() {
       if (frame !== undefined) cancelAnimationFrame(frame);
       tick();
     },
-    clear_(): void {
-      current = undefined;
-      if (frame !== undefined) cancelAnimationFrame(frame);
-      frame = undefined;
-      hide();
-    },
+    clear_: clear,
   };
 }

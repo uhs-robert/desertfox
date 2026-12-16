@@ -16,9 +16,10 @@ function start(host: PageHostApi): void {
     // The native selection shows the caret's row of the block, and the overlay shows the other rows. A box with no layout to mirror (an input, or a box of one row) shows the caret's row only.
     draw_: (box, ends) => {
       const { first_row, parts } = block_parts(box.value, ends);
-      const caret_part = parts[row_of(box.value, ends.caret) - first_row];
+      const caret_row = row_of(box.value, ends.caret);
+      const caret_part = parts[caret_row - first_row];
       box.setSelectionRange(caret_part?.[0] ?? ends.caret, caret_part?.[1] ?? ends.caret);
-      const others = parts.filter((part, row) => part && first_row + row !== row_of(box.value, ends.caret)) as [number, number][];
+      const others = parts.filter((part, row) => part && first_row + row !== caret_row) as [number, number][];
       if (box instanceof HTMLTextAreaElement && parts.length > 1) overlay.show_(box, others);
       else overlay.clear_();
     },

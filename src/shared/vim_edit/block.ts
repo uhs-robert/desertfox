@@ -63,7 +63,11 @@ function rewrite(text: string, rows: Row[], change: (part: string) => string): E
 function operate(key: string, c: VisualContext): Done {
   const b = block_of(c.text, { ...c.ends, want: c.want });
   if (key === "O") {
-    const same_row_at = (index: number, other: number): number => clamp_caret(c.text, start_of_row(c.text, row_of(c.text, index)) + column(c.text, other, c.want));
+    // A column past the end of a short row stops at that row's end, so the block keeps its rows.
+    const same_row_at = (index: number, other: number): number => {
+      const start = start_of_row(c.text, row_of(c.text, index));
+      return Math.min(start + column(c.text, other, c.want), row_last(c.text, start));
+    };
     return { caret: same_row_at(c.ends.caret, c.ends.anchor), anchor: same_row_at(c.ends.anchor, c.ends.caret), mode: "visual_block" };
   }
   if (!/^[dcsyrI~A]$/.test(key)) return { caret: c.ends.caret, anchor: c.ends.anchor, refused: true, want: c.want };
@@ -81,7 +85,7 @@ function operate(key: string, c: VisualContext): Done {
     return { ...done, edit, caret: pad ? row_finish + pad.length : at, insert: true, insert_count: c.count, fill, visual: done.visual };
   }
   if (key === "r" || key === "~") {
-    const edit = rewrite(c.text, rows, key === "~" ? toggled_case : (part) => Array.from(part, () => c.char!).join(""));
+    const edit = rewrite(c.text, rows, key === "~" ? toggled_case : (part) => part.replace(/[^]\p{M}*/gu, () => c.char!));
     return { ...done, edit, caret: clamp_caret(apply_edit(c.text, edit), home) };
   }
   const taken = rows.map(({ part }) => (part ? c.text.slice(...part) : "")).join("\n");
