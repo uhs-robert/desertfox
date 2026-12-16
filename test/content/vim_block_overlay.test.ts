@@ -64,18 +64,7 @@ function install_fake_page(options: { mirror_height: number; field_width?: numbe
     requestAnimationFrame: (callback: () => void) => frames.push(callback),
     cancelAnimationFrame: () => undefined,
   });
-  const field = {
-    value: "ab\ncd",
-    isConnected: true,
-    scrollHeight: 20,
-    scrollTop: 0,
-    scrollLeft: 0,
-    clientWidth: 38,
-    clientHeight: 18,
-    offsetWidth: options.field_width ?? 40,
-    offsetHeight: options.field_height ?? 20,
-    getBoundingClientRect: () => ({ left: 10, top: 10, width: 40, height: 20 }),
-  };
+  const field = { value: "ab\ncd", isConnected: true, scrollHeight: 20, scrollTop: 0, scrollLeft: 0, clientWidth: 38, clientHeight: 18, offsetWidth: options.field_width ?? 40, offsetHeight: options.field_height ?? 20, getBoundingClientRect: () => ({ left: 10, top: 10, width: 40, height: 20 }) };
   return { cells, frames, node_state, field: field as unknown as HTMLTextAreaElement, is_open: () => open };
 }
 
@@ -168,6 +157,7 @@ test("a rich box draws each part's range rectangles clipped to its host, so a sc
   assert.equal(page.is_open(), true);
   assert.equal(page.cells.length, 1);
   assert.match(page.cells[0]!.cssText!, /left: 10px; top: 12px; width: 20px; height: 12px/);
+  assert.doesNotMatch(page.cells[0]!.cssText!, /opacity/, "the tint is one layer, so overlapping rectangles do not darken");
 });
 
 test("a rich box is redrawn each frame and the loop ends when the host is gone", () => {

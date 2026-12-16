@@ -35,6 +35,8 @@ export function create_block_overlay() {
   const root = host.attachShadow({ mode: "closed" });
   const mirror = document.createElement("div");
   const tint = document.createElement("div");
+  // The opacity sits on the layer, so rectangles that overlap (a bold run or a chip inside a part) paint one tint and not a darker one.
+  tint.style.cssText = "opacity: 0.4;";
   root.append(mirror, tint);
   let frame: number | undefined;
   let drawn = "";
@@ -60,7 +62,7 @@ export function create_block_overlay() {
     tint.replaceChildren(
       ...rects.map((at) => {
         const cell = document.createElement("div");
-        cell.style.cssText = `position: fixed; left: ${at.left}px; top: ${at.top}px; width: ${at.right - at.left}px; height: ${at.bottom - at.top}px; background: Highlight; opacity: 0.4;`;
+        cell.style.cssText = `position: fixed; left: ${at.left}px; top: ${at.top}px; width: ${at.right - at.left}px; height: ${at.bottom - at.top}px; background: Highlight;`;
         return cell;
       }),
     );
