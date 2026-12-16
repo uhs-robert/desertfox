@@ -7,6 +7,7 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
   const expect_badge = (label) => poll_until(`the ${label} badge`, async () => (await badge()) === label);
   const focused = () => in_active_tab("document.activeElement?.id ?? ''");
   const expect_focus = (wanted) => poll_until(`focus on ${wanted}`, async () => (await focused()) === wanted);
+  const toast_text = () => in_active_tab(`[...document.documentElement.children].find((child) => child.style.zIndex === "2147483645")?.openOrClosedShadowRoot?.querySelector(".desertfox-toast")?.textContent ?? ""`);
   const toggled = () => in_active_tab("document.documentElement.dataset.toggled ?? ''");
   const open_boxes = async (id) => {
     await open_page("item_list", `${id}_boxes`, { new_tab: true });
@@ -28,7 +29,8 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
   await run_case("Space clicks a role=switch and leaves a role=switch that carries aria-pressed alone", async () => {
     await open_boxes("ia_switch_boxes");
     await press_keys("-k", "space");
-    await poll_until("the notice for the pressed switch", async () => (await toggled()) === "");
+    await poll_until("the refusal notice for the pressed switch", async () => (await toast_text()).includes("Nothing to toggle"));
+    expect((await toggled()) === "", "the pressed switch was clicked");
     await press_keys("j");
     await expect_focus("c1");
     await press_keys("-k", "space");
