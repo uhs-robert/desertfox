@@ -823,6 +823,19 @@ test("a content command that finds no page runs through the module's stand-in wh
   assert.equal((await create_router(repeated.deps).run({ invocations: [{ id: "scroll.lines", count: 3 }], mode: "normal", sender_tab_id: 1 })).ok, false, "a counted command is not served, so it never repeats through the module");
 });
 
+test("a typed mode.set with no page reaches the stand-in with its mode and the panel flag, and the router's own refusal shows where the stand-in leaves it", async () => {
+  const commands = { "mode.set": { label: "Set mode", intent: "x", params: [{ name: "mode", type: "enum", values: ["caret", "item"], default: "caret" }], runs_in: "content" } } as const;
+  const gone = { send_to_tab: async () => { throw new Error("no content script"); } };
+  const asked: [string, unknown, number, boolean][] = [];
+  const stand_in = async (id: string, args: Record<string, unknown>, tab_id: number, from_panel: boolean) => (asked.push([id, args["mode"], tab_id, from_panel]), args["mode"] === "item" ? undefined : { ok: true as const });
+  const fake = make_fake(commands, { ...gone, run_without_page: stand_in });
+  const typed = (mode: string) => create_router(fake.deps).run({ invocations: [{ id: "mode.set", args: { mode } }], mode: "normal", sender_tab_id: 4, from_panel: true });
+  assert.equal((await typed("caret")).ok, true);
+  const refusal = await typed("item");
+  assert.deepEqual(refusal.ok === false && refusal.refusal.message, "Set mode needs a page DesertFox runs on");
+  assert.deepEqual(asked, [["mode.set", "caret", 4, true], ["mode.set", "item", 4, true]]);
+});
+
 test("a content step with no page to run on names its step only during a replay", async () => {
   const cases: [string, number | undefined, string][] = [
     ["a typed key", undefined, "Scroll needs a page DesertFox runs on"],

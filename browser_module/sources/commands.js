@@ -13,6 +13,7 @@
 // It lends the same matcher for the keymap modes (`share_keymap_modes`), so a surface such as the popup walk matches the state's rows of its mode as a page matches the tree.
 
 import { is_key_token, MACRO_MODES, MAX_COUNT, MAX_SEQUENCE_KEYS, MODE_REPLAY_NOT_HERE, replay_of, validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
+import { START_MODE_ENTRIES } from "../../src/shared/browser_module_mode_entries.ts";
 import { MARK_ADD_KEY, MARK_JUMP_KEY } from "../../src/shared/mark_names.ts";
 import { matcher_keymap_of, rows_matcher_keymap_of } from "../../src/shared/browser_module_scope.ts";
 import { create_matcher } from "../../src/shared/keys/matcher.ts";
@@ -802,6 +803,47 @@ function define(core) {
   core.define_command("mode.insert", { args: {}, run: ({ window, browser }) => enter_mode(window, browser, inserted) });
   core.define_command("mode.pass_next", { args: {}, run: ({ window, browser }) => enter_mode(window, browser, pass_armed) });
   core.define_command("mode.set", { args: { mode: { type: "enum", values: ["ignore", "insert"] } }, run: ({ window, browser, args }) => enter_mode(window, browser, args.mode === "insert" ? inserted : ignored) });
+  // The start of a typed `:mode` line (`mode.start`), which has no key press to run the mode's command from. The extension sends this request only from the run of a line its command line panel ended, as it does `page_hints.start_line`.
+  // The module checks what a key press shows instead: the tab is the selected one of the window in front. The line's panel closes as the line ends and holds the focus until it does, so the start waits for the panel to go, then puts the focus on the page, which caret mode reads.
+  const LINE_PANEL_ID = "desertfox-cmdline-panel";
+  const LINE_PANEL_WAIT_MS = 1000;
+  function line_panel_closed(win) {
+    return new Promise((resolve) => {
+      const panel = win.document.getElementById(LINE_PANEL_ID);
+      if (!panel || panel.state === "closed") return resolve();
+      const done = () => {
+        panel.removeEventListener("popuphidden", done);
+        win.clearTimeout(timer);
+        resolve();
+      };
+      const timer = win.setTimeout(done, LINE_PANEL_WAIT_MS);
+      panel.addEventListener("popuphidden", done);
+    });
+  }
+  core.register_kind("mode.start", async ({ tab_id, mode }) => {
+    // The request check lets only a mode of START_MODES through, so the entry exists.
+    const entry = START_MODE_ENTRIES[mode];
+    const asked = shown_tab(tab_id);
+    if (!asked.ok) return asked;
+    const { win, tab } = asked;
+    await line_panel_closed(win);
+    const shown = shown_tab(tab_id);
+    if (!shown.ok || shown.win !== win || Services.focus.activeWindow !== win) return { ok: false, error: "The tab is no longer selected" };
+    const browser = tab.linkedBrowser;
+    const visual = entry.native !== "mode.set";
+    // Caret and visual mode run on a parent-process about: page only, and their command stays silent anywhere else.
+    const page = browser.currentURI?.scheme === "about" ? browser.contentWindow?.document : undefined;
+    if (visual && !page) return { ok: false, error: "Caret and visual mode do not run on this page" };
+    browser.focus();
+    // The panel gave the focus back to the field it opened from (the search box of about:preferences and about:config), and a mode refuses to start in a field.
+    if (visual) {
+      const field = core.deep_active(page);
+      if (core.is_field(field)) field.blur();
+    }
+    if (core.run_command(entry.native, entry.args, { window: win, browser, tab, repeat: false, instant: true }) === false) return { ok: false, error: "That mode does not start here" };
+    // The command stays silent when it cannot start (no text to start on, a field that kept the focus).
+    return visual && core.mode_owner(win) === undefined ? { ok: false, error: "The mode did not start on this page" } : { ok: true };
+  });
   // The extension asks for it after a one-shot key that opens the command line in a page with DesertFox's page code, where the line opens without the module. Only the window in front, and only the text a line key's hold kept.
   // The line then opens in the page, so the one-shot walk that held the keys lets the window go (`on_line_taken`).
   core.register_kind("held_keys.take", () => {

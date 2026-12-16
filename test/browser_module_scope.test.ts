@@ -8,6 +8,8 @@ import { page_keymap_of } from "../src/shared/site/page_keymap_resolve.ts";
 import { site_columns_for } from "../src/shared/site/site_columns.ts";
 import { BROWSER_MODULE_PROTOCOL_VERSION, check_module_args, MAX_ADDRESS_TREES, MAX_COUNT, MAX_SEQUENCE_KEYS, MAX_TREE_BYTES, MODULE_TO_EXTENSION_KINDS, validate_message, validate_module_state, validate_scope_tree } from "../src/shared/browser_module_protocol.ts";
 import type { ScopeNode, ScopeTree } from "../src/shared/browser_module_protocol.ts";
+import { MODE_ENTRIES, START_MODE_ENTRIES } from "../src/shared/browser_module_mode_entries.ts";
+import { START_MODES } from "../src/shared/browser_module_protocol.ts";
 import { address_entry_of, address_trees_of_keymap, counted_steps, HINT_LINE_WORD, hint_features_of, keymap_for_page, line_text_of, locked_page_command_ids, matcher_keymap_of, native_allowed_by, native_leaf_of, page_hint_action_of, page_hint_choice_of, resolve_run, runs_on_locked_pages, scope_tree_of } from "../src/shared/browser_module_scope.ts";
 import type { ModulePart } from "../src/shared/browser_module_levels.ts";
 import { MODULE_FEATURES } from "../src/shared/browser_module_levels.ts";
@@ -411,6 +413,15 @@ test("the mode keys of the keymap become the module's own commands: v and gV car
   assert.equal(node_at(tree, ["X"]), undefined);
   assert.deepEqual(node_at(tree, ["Q"]), { native: "mode.set", args: { mode: "insert" } }, "insert mode is the module's older leaf");
   assert.equal(validate_scope_tree(DEFAULT_TREE).ok, true);
+});
+
+test("the mode table maps caret and the visual modes for keys, and adds insert and ignore for a typed line", () => {
+  assert.deepEqual(MODE_ENTRIES, { caret: { native: "mode.caret", args: {} }, visual: { native: "mode.visual", args: { line: 0 } }, visual_line: { native: "mode.visual", args: { line: 1 } } });
+  assert.deepEqual(START_MODE_ENTRIES, { ...MODE_ENTRIES, insert: { native: "mode.set", args: { mode: "insert" } }, ignore: { native: "mode.set", args: { mode: "ignore" } } });
+  assert.deepEqual(Object.keys(START_MODE_ENTRIES), [...START_MODES], "every mode of the request has an entry");
+  // The keep mapping stays on the key side: only a caret leaf with `keep` sends it, and the table has none.
+  assert.deepEqual(node_at(DEFAULT_TREE, ["v"]), { native: "mode.caret", args: { keep: 1 } });
+  assert.equal(Object.values(START_MODE_ENTRIES).some((entry) => "keep" in entry.args), false);
 });
 
 test("a check that refuses mode.set leaves the mode keys out, so a module without the feature sees none", () => {

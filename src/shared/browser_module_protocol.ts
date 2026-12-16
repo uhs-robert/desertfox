@@ -55,7 +55,7 @@ export const MESSAGE_MIN_GAP_MS = 50;
 // `optional_int` is a whole number or absent, so a kind row can grow an arg an older sender leaves out. `optional_text` is text or absent, for the same reason.
 // `firefox_page` is a name from MODULE_FIREFOX_PAGES. `optional_open_where` is absent, "tab" or "here".
 // `module_notice` is an id from MODULE_NOTICES. `notice_count` is absent or a whole number from 0 to MAX_NOTICE_COUNT. `notice_counts` is absent or a list of at most MAX_NOTICE_COUNTS such numbers.
-type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "sidebar_panel" | "addon_id" | "chat_prompt" | "chat_text" | "direction" | "focus_direction" | "resize_axis" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction" | "zoom_step" | "zoom_times";
+type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "sidebar_panel" | "addon_id" | "chat_prompt" | "chat_text" | "direction" | "focus_direction" | "resize_axis" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "start_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction" | "zoom_step" | "zoom_times";
 
 // The page keys of `desertfox-page-keys.js`: the values of the direction and position args, as the registry's params list them.
 export const FIELD_DIRECTIONS = ["next", "prev"] as const;
@@ -402,6 +402,9 @@ const MAX_MEDIA_NOTICE_CHARS = 128;
 export const MODE_KEY_COMMAND_IDS = ["mode.insert", "mode.pass_next", "mode.set"] as const;
 // The values `mode.set` takes on a locked page. The other modes need DesertFox's page code.
 export const MODULE_MODES = ["ignore", "insert"] as const;
+// The values `mode.start` takes: a typed `:mode` line on a locked page. Every mode the module enters itself, which is the `mode.set` values of `MODULE_MODES` and the visual ones.
+export const START_MODES = ["caret", "visual", "visual_line", "insert", "ignore"] as const;
+export type StartMode = (typeof START_MODES)[number];
 // The commands the module takes in a text field, from the keymap's `insert` mode (the state's `insert_keys`). `mode.escape` leaves insert mode and drops the focus from the field, and `page.send_key` is the row that sends the page a plain Escape. `help.whichkey` shows the which-key root list. `register.paste` is `<C-r>`: the module takes the next key as the register name and asks the extension for its text (`register.read`).
 export const INSERT_KEY_COMMAND_IDS = ["mode.escape", "page.send_key", "help.whichkey", "register.paste"] as const;
 export type InsertKeyCommandId = (typeof INSERT_KEY_COMMAND_IDS)[number];
@@ -679,6 +682,7 @@ function arg_problem(kind: ArgKind, value: unknown): string | undefined {
   if (kind === "mark_jump_key") return typeof value === "string" && MARK_JUMP_KEY.test(value) ? undefined : "must be one letter or a previous-position key";
   if (kind === "jump_direction") return JUMP_DIRECTIONS.some((each) => each === value) ? undefined : `must be one of ${JUMP_DIRECTIONS.join(", ")}`;
   if (kind === "position_op") return POSITION_OPS.some((each) => each === value) ? undefined : `must be one of ${POSITION_OPS.join(", ")}`;
+  if (kind === "start_mode") return START_MODES.some((mode) => mode === value) ? undefined : `must be one of ${START_MODES.join(", ")}`;
   if (kind === "module_mode") return MODULE_MODES.some((mode) => mode === value) ? undefined : `must be one of ${MODULE_MODES.join(", ")}`;
   if (kind === "firefox_page") return MODULE_FIREFOX_PAGES.some((page) => page === value) ? undefined : "must be a page from the list";
   if (kind === "visual_mode") return VISUAL_REPORT_MODES.some((mode) => mode === value) ? undefined : `must be one of ${VISUAL_REPORT_MODES.join(", ")}`;
@@ -1404,6 +1408,8 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   "page_hints.collect": { args: { session: "int", start: "int", action: "page_hint_action", colors: "text", filter: "page_hint_filter", rapid: "optional_int" }, reply: true, max_bytes: 1024 },
   // Asks for the start token of a typed `hint` line (only to a module with `cmdline_hints`). The module mints it, once and while fresh, only when the tab is the selected one of the window in front and its page is one the hints label. The reply value is the token as a number in text, which `page_hints.collect` takes as its `start`.
   "page_hints.start_line": { args: { tab_id: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  // Starts a mode on the tab where the user typed a `:mode` line (only to a module with `mode_start`). The module waits for the line's panel to close, focuses the page, then runs the command a key of that mode runs, only while the tab is the selected one of the window in front. The reply says whether the mode started.
+  "mode.start": { args: { tab_id: "int", mode: "start_mode" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // The DevTools key table, pushed after each matched hello, since the module keeps it in memory only. A module without DevTools code refuses the kind, and one that never got it claims no key in DevTools.
   // A day to be read, not the default 2 s: the push sets a table rather than pressing a key, so a late one does no harm, and a dropped one leaves DevTools keys off until the next hello.
   "devtools.keys": { args: { keys: "devtools_keys" }, reply: false, max_bytes: 1024, max_age_ms: 86_400_000 },

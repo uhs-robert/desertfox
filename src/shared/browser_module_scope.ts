@@ -5,6 +5,7 @@ import type { CommandDef } from "./command.ts";
 import type { BoundInvocation } from "./invocation.ts";
 import type { AddressTree, MacroMode, ModuleHello, NativeLeaf, PageHintAction, PageHintFilter, ScopeNode, ScopeTree, TabRangeKeyKind } from "./browser_module_protocol.ts";
 import { CAPTURE_NATIVES, check_module_args, GRAB_SOURCE_FILTERS, has_hello_feature, is_key_token, is_module_command_id, MAX_ADDRESS_TREES, MAX_ADDRESS_TREE_SITES, MAX_COUNT, MAX_SEQUENCE_KEYS, MODE_KEY_COMMAND_IDS, module_runs_visual_hints, validate_scope_tree } from "./browser_module_protocol.ts";
+import { MODE_ENTRIES } from "./browser_module_mode_entries.ts";
 import { about_pattern_of, matches_about_pattern } from "./match_pattern.ts";
 import { normal_tree_for, unguarded_columns_for } from "./site/site_columns.ts";
 import { keymap_while_recording, with_stop_for_record } from "./macro_stop_key.ts";
@@ -65,13 +66,8 @@ export const line_text_of = (leaf: TreeLeaf, allowed: ReadonlySet<string>): stri
   return word === HINT_LINE_WORD && (text as string).trim() !== word ? undefined : (text as string);
 };
 
-// The mode command and the modes the module enters itself, as native commands. Item and insert mode stay out: they need DesertFox's page code.
+// The mode command. A leaf for caret or visual mode becomes a module command through MODE_ENTRIES. Item mode stays out: it needs DesertFox's page code.
 export const MODE_COMMAND_ID = "mode.set";
-const MODE_ENTRIES: Readonly<Record<string, Pick<NativeLeaf, "native" | "args">>> = {
-  caret: { native: "mode.caret", args: {} },
-  visual: { native: "mode.visual", args: { line: 0 } },
-  visual_line: { native: "mode.visual", args: { line: 1 } },
-};
 // Whether the module runs a native command, given whether its hello says `mode_keys`. A command added after the first module version waits for that feature, so an older module never gets a tree with a command it does not define (it refuses the whole tree for one). With no hello yet only the first commands are on.
 export type NativeAllowed = (id: string) => boolean;
 export const native_allowed_by = (takes_mode_keys: boolean): NativeAllowed => (id) => takes_mode_keys || !(MODE_KEY_COMMAND_IDS as readonly string[]).includes(id);
