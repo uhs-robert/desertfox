@@ -121,6 +121,12 @@ test("O keeps every row of the block when the other column is past the end of a 
   assert.equal(run("|ab\nabcdef\nuvwxyz", "<C-v>jlllOU"), "|AB\nABCdef\nuvwxyz");
 });
 
+test("a move after O keeps the width the other end rests on past a short row", () => {
+  assert.equal(run("|ab\nabcdef\nuvwxyz\nabcdef", "<C-v>jlllOld"), "|a\nadef\nuvwxyz\nabcdef");
+  assert.equal(run("|ab\nabcdef\nuvwxyz\nabcdef", "<C-v>jlllOjd"), "|\ndef\nxyz\nabcdef");
+  assert.equal(run("|ab\nabcdef\nuvwxyz\nabcdef", "<C-v>jlllOjkd"), "|\ndef\nuvwxyz\nabcdef");
+});
+
 test("u and U change the case of the covered part of every row and put the caret at the top left", () => {
   assert.equal(run("a|bcdef\nab\nabcdefgh\nxyz", "<C-v>jjlU"), "a|BCdef\naB\naBCdefgh\nxyz");
   assert.equal(run("A|BCDEF\nAB\nABCDEFGH\nXYZ", "<C-v>jjlu"), "A|bcDEF\nAb\nAbcDEFGH\nXYZ");
@@ -137,6 +143,11 @@ test("u and U write no register and leave the one that is there", () => {
   const played = play("a|bcd\nabcd", "<C-v>jlyU");
   assert.deepEqual(played.register, { text: "bc\nbc", linewise: false });
   assert.equal(play("a|bcd\nabcd", "<C-v>jlyjl<C-v>jlU").register?.text, "bc\nbc");
+});
+
+test(". repeats a u, U or ~ that changed nothing, not the change before it", () => {
+  assert.equal(run("|xab\nab", "x<C-v>ju."), "|ab\nab");
+  assert.equal(run("|xab\nab", "x<C-v>j~."), "|ab\nab");
 });
 
 test(". repeats u and U over the same rows and width from the caret", () => {

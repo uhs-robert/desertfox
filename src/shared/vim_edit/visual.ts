@@ -96,7 +96,7 @@ export function visual_operate(key: string, c: VisualContext): Done {
     }
     if (key in CASE_KEYS) {
       const insert = case_of(c.text.slice(span.start, span.end), CASE_KEYS[key]!);
-      return edited(c.text, { start: span.start, end: span.end, insert }, home);
+      return { ...edited(c.text, { start: span.start, end: span.end, insert }, home), counts_without_edit: true };
     }
     return replace_selection(key as "p" | "P", span, c);
   })();

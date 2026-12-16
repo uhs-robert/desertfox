@@ -59,7 +59,10 @@ function operator_context(state: VimState, parse: Parse, where: Where): Operator
 // A motion on its own moves the caret. In visual mode the anchor stays.
 function move_caret(state: VimState, found: Reach, where: Where, remembered?: CharFind): Done {
   const caret = clamp_caret(where.text, found.target);
-  const want = found.want_col === undefined ? undefined : { col: found.want_col, caret };
+  // A block keeps the column its other end rests on past a short row, while that end stays where it is.
+  const anchor = state.want?.anchor?.caret === where.anchor ? state.want.anchor : undefined;
+  const col = found.want_col ?? (anchor ? caret - row_start(where.text, caret) : undefined);
+  const want = col === undefined ? undefined : { col, caret, ...(anchor && { anchor }) };
   return { caret, anchor: state.mode === "normal" ? caret : where.anchor, want, last_find: remembered };
 }
 
