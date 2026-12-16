@@ -167,15 +167,16 @@ export function create_session(deps: SessionDeps) {
     const secret = deps.is_secret(target);
     const at = target.selectionStart ?? 0;
     if (typed?.text && typed.secret === secret) {
-      land_edit(target, { start: at, end: at, insert: typed.text + repeated(typed.text, opens_line(), count - 1) }, exec);
+      const first = land_edit(target, { start: at, end: at, insert: typed.text + repeated(typed.text, opens_line(), count - 1) }, exec);
+      if (!first.ok) return first;
       const copied = copy_to_rows(target, fill, typed.text.repeat(count));
       if (copied === true) return;
-      if (copied) return copied;
+      if (copied) return (step_left(target), copied);
     }
     step_left(target);
   }
 
-  // A block `I`, `A` or `c` copies the typed text into the other rows of the block. Text with a line break or a Backspace past the start copies nothing, as in vim. After a block `I` or `A` the caret rests at the block's left column of the first row, not at the typed text. True when it went there. A copy the page refuses comes back as the landing, and the caret stays.
+  // A block `I`, `A` or `c` copies the typed text into the other rows of the block. Text with a line break or a Backspace past the start copies nothing, as in vim. After a block `I` or `A` the caret rests at the block's left column of the first row, not at the typed text. True when it went there. A copy the page refuses comes back as the landing, with the caret where the typing ended.
   function copy_to_rows(target: Element & TextBox, fill: BlockFill | undefined, text: string): boolean | Failed {
     if (!fill || !text || text.includes("\n")) return false;
     const at = target.selectionStart ?? 0;
@@ -313,7 +314,7 @@ export function create_session(deps: SessionDeps) {
     const target = deps.as_box(deps.focused());
     const loaded = loading.then((outcome) => {
       if (!outcome.ok) return (deps.drop_held(), outcome);
-      return asked !== epoch || deps.as_box(deps.focused()) !== target ? NO_BOX : read_then(tokens, reads);
+      return asked !== epoch || deps.as_box(deps.focused()) !== target ? (deps.drop_held(), NO_BOX) : read_then(tokens, reads);
     });
     deps.hold_keys(loaded);
     return loaded;

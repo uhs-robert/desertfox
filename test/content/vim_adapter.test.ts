@@ -1133,7 +1133,7 @@ test("a block load that finishes after the focus moved replays nothing, and one 
   const failing = s.session.run(["<C-v>"], undefined, undefined) as Promise<{ ok: boolean }>;
   loads[1]!({ ok: false, message: "could not load" });
   assert.equal((await failing).ok, false);
-  assert.deepEqual(s.drops, ["dropped"]);
+  assert.deepEqual(s.drops, ["dropped", "dropped"]);
 });
 
 test("a block insert the page refuses to copy into the other rows shows a toast and steps the caret left", async () => {
