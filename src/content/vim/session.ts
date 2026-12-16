@@ -181,8 +181,8 @@ export function create_session(deps: SessionDeps) {
     const at = target.selectionStart ?? 0;
     const edit = deps.block()?.fill_(target.value, fill, text);
     const landing = edit && land_edit(target, edit, exec);
-    if (landing && !landing.ok) return landing;
     if (landing) target.setSelectionRange(at, at);
+    if (landing && !landing.ok) return landing;
     if (fill.home === undefined) return false;
     place_caret(target, fill.home);
     return true;
@@ -334,8 +334,8 @@ export function create_session(deps: SessionDeps) {
         typed = { text: end >= began.start && box.selectionStart === end ? box.value.slice(began.start, end) : "", secret: began.secret };
         if (typed.text && began.count > 1) land_edit(box, { start: end, end, insert: repeated(typed.text, began.line, began.count - 1) }, exec);
         const copied = copy_to_rows(box, began.fill, typed.text.repeat(began.count));
-        if (typeof copied === "object") return void deps.show_toast(copied.message);
-        if (copied) return;
+        if (typeof copied === "object") deps.show_toast(copied.message);
+        else if (copied) return;
       }
       step_left(box);
     },
@@ -364,7 +364,7 @@ export function create_session(deps: SessionDeps) {
     on_token: (token: string): "handled" | "pass" => {
       // A box that is gone ended the mode, and the key goes with it: the keymap would read it in the mode it left for.
       if (!current_box()) return "handled";
-      if ((state.parse.typed.length === 0 && state.mode === "normal") || PAGE_KEYS.test(token) || (is_chord(token) && !(ENGINE_CHORDS.test(token) && !(token === "<C-v>" && (state.mode === "replace" || state.parse.wait || state.parse.operator))) && !(token === "<C-h>" && state.mode === "replace"))) return "pass";
+      if ((state.parse.typed.length === 0 && state.mode === "normal") || PAGE_KEYS.test(token) || (is_chord(token) && !ENGINE_CHORDS.test(token) && !(token === "<C-h>" && state.mode === "replace"))) return "pass";
       if (token === "<C-v>" && state.mode.startsWith("visual") && deps.refuse_block()) return "handled";
       // Visual mode reads every key itself. A put there reads its register first.
       const reads = state.mode.startsWith("visual") && !state.parse.wait && /^[pP]$/.test(token) ? (state.parse.register ?? '"').toLowerCase() : undefined;

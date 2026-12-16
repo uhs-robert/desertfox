@@ -1136,7 +1136,7 @@ test("a block load that finishes after the focus moved replays nothing, and one 
   assert.deepEqual(s.drops, ["dropped"]);
 });
 
-test("a block insert the page refuses to copy into the other rows shows a toast and keeps the caret", async () => {
+test("a block insert the page refuses to copy into the other rows shows a toast and steps the caret left", async () => {
   const s = setup("abc\nabc", 1, { block: true });
   await type(s, "<C-v>", "j", "I");
   typing(s.box, "X");
@@ -1145,17 +1145,23 @@ test("a block insert the page refuses to copy into the other rows shows a toast 
   assert.equal(s.toasts.length, 1);
   assert.match(s.toasts[0]!, /did not take the edit/);
   assert.equal(s.box.value, "aXbc\nabc");
+  assert.equal(s.box.selectionStart, 1, "the caret steps left of the typed text");
 });
 
-test("Ctrl-V passes in Replace mode and while a command is half-typed, and a visual Ctrl-V in a rich box is refused with a toast", async () => {
-  const replacing = setup("abc", 0, { block: true });
-  await replacing.session.run(["R"], undefined, undefined);
-  assert.equal(replacing.session.on_token("<C-v>"), "pass");
-  const half = setup("abc", 0, { block: true });
-  await type(half, "d");
-  assert.equal(half.session.on_token("<C-v>"), "pass");
+test("a visual Ctrl-V in a rich box is refused with a toast", async () => {
   const rich = setup("abc", 0, { rich: true });
   await type(rich, "v");
   assert.equal(rich.session.on_token("<C-v>"), "handled");
   assert.deepEqual(rich.toasts, ["Block selection needs a plain text box"]);
+});
+
+test("a block load that finishes after the session restarted replays nothing", async () => {
+  const loads: ((outcome: { ok: boolean }) => void)[] = [];
+  const s = setup("abc\nabc", 0, { block: true });
+  s.deps.load_block = () => new Promise((resolve) => loads.push(resolve as never)) as never;
+  const stale = s.session.run(["<C-v>"], undefined, undefined) as Promise<{ cancelled?: boolean }>;
+  s.session.start();
+  loads[0]!({ ok: true });
+  assert.equal((await stale).cancelled, true);
+  assert.equal(s.parts.at(-1), undefined, "no block mode started");
 });
