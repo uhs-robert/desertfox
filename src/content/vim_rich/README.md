@@ -4,7 +4,7 @@ The `vim_rich` bundle (`vim_rich.js`): vim mode in a contenteditable box, such a
 The measured Firefox behavior is in `docs/firefox-behavior.md`, "Edits and undo in contenteditable boxes".
 
 - `main.ts`: sets `window.desertfox_rich` for the `vim` bundle and answers `vim_rich.ready`, the call that loads this bundle.
-- `box.ts`: the box the `vim` bundle edits through: the flat text, the selection in flat indexes and the edit commands. An edit over rows lands row by row.
+- `box.ts`: the box the `vim` bundle edits through: flat text, selection and edit commands (`execCommand`, a Ctrl+Z or Ctrl+Y `keydown` for undo). Edits over rows land row by row.
 - `text.ts`: the flat text of one editing host and the map between a flat boundary and a DOM point. It is not the caret bundle's `text_model.ts`, which drops editable text and merges empty lines.
 
 Rules across files:
