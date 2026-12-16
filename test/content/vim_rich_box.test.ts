@@ -155,3 +155,46 @@ test("edge_at_ gives the DOM point of a flat index, and none past the text", () 
   assert.deepEqual(box.edge_at_(2), { node: text, offset: 2 });
   assert.equal(box.edge_at_(9), undefined);
 });
+
+// A keydown as the page sees it: the init fields and the page's `preventDefault`.
+class FakeKey {
+  defaultPrevented = false;
+  constructor(_type: string, init: KeyboardEventInit) {
+    Object.assign(this, init);
+  }
+  preventDefault(): void {
+    this.defaultPrevented = true;
+  }
+}
+
+// An editor with its own history that takes only the keys in `binds`, as Quill on Linux binds redo only to Ctrl+Shift+Z.
+function editor_host(binds: string[], keys: string[]) {
+  const text = { value: "before" };
+  const host = {
+    closest: () => ({}),
+    dispatchEvent: (key: FakeKey & KeyboardEventInit) => {
+      const name = `${key.ctrlKey ? "C-" : ""}${key.shiftKey ? "S-" : ""}${key.key}`;
+      keys.push(name);
+      if (binds.includes(name)) (key.preventDefault(), (text.value = "after"));
+      return true;
+    },
+  } as unknown as HTMLElement;
+  const box = { get value() { return text.value; } } as unknown as ReturnType<typeof create_rich_box>;
+  return { host, box };
+}
+
+test("a redo that Ctrl+Y does not take goes to Ctrl+Shift+Z, and one Ctrl+Y takes sends nothing more", () => {
+  Object.assign(globalThis, { KeyboardEvent: FakeKey });
+  const quill_keys: string[] = [];
+  const quill = editor_host(["C-S-z"], quill_keys);
+  assert.equal(run_command(quill.host, quill.box, "redo"), true);
+  assert.deepEqual(quill_keys, ["C-y", "C-S-z"]);
+  const prose_keys: string[] = [];
+  const prose = editor_host(["C-y"], prose_keys);
+  assert.equal(run_command(prose.host, prose.box, "redo"), true);
+  assert.deepEqual(prose_keys, ["C-y"]);
+  const undo_keys: string[] = [];
+  const none = editor_host([], undo_keys);
+  assert.equal(run_command(none.host, none.box, "undo"), false);
+  assert.deepEqual(undo_keys, ["C-z"], "an undo has no second key");
+});
