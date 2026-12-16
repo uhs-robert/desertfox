@@ -115,6 +115,14 @@ test("o moves to the opposite corner and O to the other column of the same rows"
   assert.equal(run("a|bcdef\nabcdef", "<C-v>jlOA=X<Escape>"), "a|bcXdef\nabcXdef");
 });
 
+test("O keeps every row of the block when the other column is past the end of a short row", () => {
+  assert.equal(run("|ab\nabcdef\nuvwxyz", "<C-v>jlllOd"), "|\ncdef\nuvwxyz");
+});
+
+test("r replaces a base character and its combining mark once", () => {
+  assert.equal(run("|a\u0301b", "<C-v>rQ"), "|Qb");
+});
+
 test(". repeats a block change over the same rows and width from the caret", () => {
   assert.equal(run("|abcdef\nabcdef\nabcdef\nabcdef", "<C-v>jlxjj."), "cdef\ncdef\n|cdef\ncdef");
   assert.equal(run("a|bc\nabc\nabc", "<C-v>jjI=X<Escape>j."), "aXbc\na|XXbc\naXXbc");

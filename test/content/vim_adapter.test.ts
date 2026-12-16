@@ -1119,7 +1119,7 @@ test("the first block key loads the bundle and holds the keys, and a failed load
   assert.equal(s.parts.at(-1), undefined, "the mode stays as it was");
 });
 
-test("a block load that finishes after the focus moved replays nothing, and one that fails drops the held keys", async () => {
+test("a block load that finishes after the focus moved replays nothing and drops the held keys, as one that fails does", async () => {
   const loads: ((outcome: { ok: boolean; message?: string }) => void)[] = [];
   const s = setup("abc\nabc", 0, { block: true });
   s.deps.load_block = () => new Promise((resolve) => loads.push(resolve as never)) as never;
@@ -1128,12 +1128,13 @@ test("a block load that finishes after the focus moved replays nothing, and one 
   loads[0]!({ ok: true });
   assert.equal((await stale).cancelled, true);
   assert.equal(s.parts.at(-1), undefined, "no block mode started");
+  assert.equal(s.drops.length, 1, "the stale load drops the held keys");
   s.focus.element = s.box;
   s.session.start();
   const failing = s.session.run(["<C-v>"], undefined, undefined) as Promise<{ ok: boolean }>;
   loads[1]!({ ok: false, message: "could not load" });
   assert.equal((await failing).ok, false);
-  assert.deepEqual(s.drops, ["dropped", "dropped"]);
+  assert.equal(s.drops.length, 2, "the failed load drops them as well");
 });
 
 test("a block insert the page refuses to copy into the other rows shows a toast and steps the caret left", async () => {
@@ -1146,6 +1147,34 @@ test("a block insert the page refuses to copy into the other rows shows a toast 
   assert.match(s.toasts[0]!, /did not take the edit/);
   assert.equal(s.box.value, "aXbc\nabc");
   assert.equal(s.box.selectionStart, 1, "the caret steps left of the typed text");
+});
+
+test("a dot replay whose first insert the page refuses reports it and copies nothing", async () => {
+  const s = setup("abc\nabc", 1, { block: true });
+  await type(s, "<C-v>", "j", "I");
+  typing(s.box, "X");
+  escape_insert(s);
+  assert.equal(s.box.value, "aXbc\naXbc");
+  // The page refuses the first insert only, so a copy that ran anyway would land.
+  let refusals = 1;
+  Object.defineProperty(s.box.page, "cancel_input", { get: () => refusals-- > 0 });
+  const outcome = await s.session.run(["."], undefined, undefined);
+  assert.equal(outcome.ok, false);
+  assert.equal(s.box.value, "aXbc\naXbc", "the row copy did not run");
+});
+
+test("a dot replay whose row copy the page refuses steps the caret left", async () => {
+  const s = setup("abc\nabc", 1, { block: true });
+  await type(s, "<C-v>", "j", "I");
+  typing(s.box, "X");
+  escape_insert(s);
+  s.box.page.on_input = (box) => {
+    box.page.cancel_input = true;
+  };
+  const outcome = await s.session.run(["."], undefined, undefined);
+  assert.equal(outcome.ok, false);
+  assert.equal(s.box.value, "aXXbc\naXbc", "the typing landed and the copy did not");
+  assert.equal(s.box.selectionStart, 1, "one left of the end of the typed text");
 });
 
 test("a visual Ctrl-V in a rich box is refused with a toast", async () => {
