@@ -18,6 +18,7 @@ export const MODULE_LEVELS: readonly string[] = [
   "The status bar draws the parts of a vim session in a text box (VIM [N], VIM [I], VIM [V], VIM [VL]), and the locked pages feature loads the vim bundle of the extension. A module of an older level draws the session as normal or insert mode, and refuses the bundle on the PDF viewer and Reader View.",
   "The status bar draws Replace mode of a vim session (VIM [R]). A module of an older level draws it as VIM [I].",
   "Caret mode started by v or gV over a selection on a parent-process about: page starts visual mode on that selection. A module of an older level starts caret mode and drops the selection.",
+  "The status bar draws block visual mode of a vim session (VIM [VB]). A module of an older level draws it as VIM [V].",
 ];
 // The computed constants here are marked pure, so a bundle that imports the protocol but reads no level, such as locked_shim.js under its size guard, drops this file.
 export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
@@ -68,6 +69,7 @@ export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
 // `pdf_zoom`: the module answers `zoom.apply` with its own check for the PDF viewer and its own message to pdf.js. An older module calls `FullZoom._isPDFViewer` and `FullZoom.sendMessageToPDFViewer`, which Firefox 163 made private, so it does nothing on a PDF there. The extension sends the request either way.
 // `bar_vim`: the bar knows the modes `vim`, `vim_insert`, `vim_visual` and `vim_visual_line` that a vim session reports, and draws VIM [N], VIM [I], VIM [V] and VIM [VL]. The extension names them in the state only for a module with it. For an older module the state says insert mode in place of any of them, because its bar skips a mode it does not know and would keep the old one.
 // `bar_vim_replace`: the bar knows the mode `vim_replace` and draws VIM [R]. For a module with `bar_vim` and no `bar_vim_replace`, the state says `vim_insert` for Replace mode, because its bar skips a mode it does not know and would keep the last.
+// `bar_vim_block`: the bar knows the mode `vim_visual_block` and draws VIM [VB]. For a module with `bar_vim` and no `bar_vim_block`, the state says `vim_visual` for block visual mode, because its bar skips a mode it does not know and would keep the last.
 export const MODULE_FEATURES = {
   "chrome-hints": { page_hints: 1, cmdline_hints: 1, hint_mode_keys: 1, hint_links: 1, hint_filters: 1, hint_states: 1, hint_texts: 1, hint_frames: 1, hint_inspect: 1, hint_media: 1, rapid_toggle: 1, hint_reload: 1, visual_hints: 1, hint_context_menu: 12 },
   commands: { mode_keys: 1, macro_replay: 1, macro_mode_keys: 1, macro_replay_stop: 1 },
@@ -80,7 +82,7 @@ export const MODULE_FEATURES = {
   panes: { pane_moves: 1, pane_focus_down: 1, addon_panels: 7, chat_ask: 8 },
   "popup-walk": { popup_keymap: 1 },
   sidebar: { strip_marks: 1, strip_tab_keys: 1, strip_find: 1, strip_range_rows: 3, strip_drop: 6 },
-  statusbar: { bar: 1, bar_message: 1, bar_vim: 14, bar_vim_replace: 15 },
+  statusbar: { bar: 1, bar_message: 1, bar_vim: 14, bar_vim_replace: 15, bar_vim_block: 17 },
   visual: { visual_mode: 1, caret_keys: 1, caret_keep: 16 },
   whichkey: { which_key_root: 1, which_key_256: 1, which_key_ui_style: 5, which_key_ui_style_terminal: 10, which_key_ui_style_modern: 11 },
   zoom: { pdf_zoom: 13 },

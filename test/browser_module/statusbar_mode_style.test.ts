@@ -122,7 +122,7 @@ test("the check follows a theme change and the badge style, and a role without i
 });
 
 test("the vim parts draw their labels, and Replace draws VIM [R] in the insert role", () => {
-  for (const [mode, label, role] of [["vim", "VIM [N]", "normal"], ["vim_insert", "VIM [I]", "insert"], ["vim_visual", "VIM [V]", "visual"], ["vim_replace", "VIM [R]", "insert"]] as const) {
+  for (const [mode, label, role] of [["vim", "VIM [N]", "normal"], ["vim_insert", "VIM [I]", "insert"], ["vim_visual", "VIM [V]", "visual"], ["vim_replace", "VIM [R]", "insert"], ["vim_visual_block", "VIM [VB]", "visual"]] as const) {
     const fixture = started();
     fixture.firefox.write_state(state_with(mode));
     fixture.run_frames();
