@@ -370,7 +370,9 @@ test("each snapshot part has its own check and cap, under the 512 KB ceiling", (
     assert.deepEqual(validate_snapshot(part, { v: V, value: good[part], later: 1 }), { ok: true, value: { v: V, value: good[part] } }, part);
     assert.deepEqual(validate_snapshot(part, { v: V }), { ok: true, value: { v: V } }, "every field but v is optional");
     for (const junk of [undefined, null, "x", [], { v: V + 1, value: good[part] }, { value: good[part] }, { v: V, value: 5 }]) assert.equal(validate_snapshot(part, junk).ok, false, `${part} ${JSON.stringify(junk)}`);
-    if (part === "keymap") for (const value of ["{}", { modes: {} }, { format_version: "1", modes: {} }, { format_version: 1, modes: [] }, { format_version: 1, modes: {}, site_rules: {} }]) assert.equal(validate_snapshot(part, { v: V, value }).ok, false, JSON.stringify(value));
+    // Only the keymap holds text: its encoded form, checked again once decoded.
+    assert.equal(validate_snapshot(part, { v: V, value: "{}" }).ok, part === "keymap", `${part} text`);
+    if (part === "keymap") for (const value of [{ modes: {} }, { format_version: "1", modes: {} }, { format_version: 1, modes: [] }, { format_version: 1, modes: {}, site_rules: {} }]) assert.equal(validate_snapshot(part, { v: V, value }).ok, false, JSON.stringify(value));
     assert.equal(validate_snapshot(part, { v: V, value: good[part], pad: "p".repeat(SNAPSHOT_PARTS[part].max_bytes) }).ok, false, `${part} over its cap`);
   }
   assert.equal(validate_snapshot("theme", { v: V, value: { dark: {} } }).ok, false);

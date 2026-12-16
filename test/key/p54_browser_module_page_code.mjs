@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { make_article, make_linked_pdf, module_steps } from "./browser_module_steps.mjs";
+import { make_article, make_linked_pdf, module_steps, with_large_keymap } from "./browser_module_steps.mjs";
 
 export const areas = ["hints", "caret", "bundles", "ui", "module"];
 
@@ -131,6 +131,21 @@ export async function run_cases(context) {
       await close_selected_tab();
     });
   }
+
+  // The extension sends the keymap gzipped. As plain JSON this one is over the 512 KB cap, which once dropped it and stopped the page code everywhere.
+  await run_case("with a keymap over the snapshot cap as plain JSON, f shows labels on the PDF viewer and Reader View", async () => {
+    await home("pc_large_keymap");
+    await with_large_keymap(context, async () => {
+      for (const name of ["the PDF viewer", "Reader View"]) {
+        await open_locked(name);
+        await press_keys("f");
+        await poll_until(`hint labels on ${name}`, async () => (await hint_labels()).length > 0, { timeout_ms: 5000 });
+        await press_keys("-k", "Escape");
+        await poll_until("the labels to go", async () => (await hint_labels()).length === 0, { timeout_ms: 3000 });
+        await close_selected_tab();
+      }
+    });
+  });
 
   await run_case("v v w y on the PDF viewer copies the page's text", async () => {
     await home("pc_yank_pdf");

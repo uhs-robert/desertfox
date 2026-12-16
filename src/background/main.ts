@@ -391,6 +391,7 @@ void toolbar.sync_look();
 const stored_value = async (key: string): Promise<unknown> => (await browser.storage.local.get(key))[key];
 const browser_module_rpc = create_browser_module_rpc({
   session: browser.storage.session,
+  local: browser.storage.local,
   is_on: () => pages_setting_on(browser.storage.local),
   addons_on: () => addons_setting_on(browser.storage.local),
   own_base: browser.runtime.getURL(""),

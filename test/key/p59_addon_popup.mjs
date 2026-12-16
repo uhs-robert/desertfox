@@ -2,7 +2,7 @@
 // The popup's own keys: scroll, a hint pick and gg run in the popup, and neither the popup's page nor the tab sees them. Escape ends a mode and the next one closes the popup.
 import { join } from "node:path";
 import { evaluate_in_background, evaluate_in_browsing_context, install_temporary_addon } from "./rdp.mjs";
-import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
+import { module_steps, NO_EFFECT_MS, with_large_keymap } from "./browser_module_steps.mjs";
 
 export const areas = ["hints", "caret", "find", "bundles", "ui", "module", "cmdline", "tabs", "scroll"];
 
@@ -145,6 +145,21 @@ export async function run_cases(context) {
     await mode_is("normal");
     expect((await popup_state()) === "open", "the pick closed the popup");
     expect((await page_keys()) === "", `the popup's page saw ${await page_keys()}`);
+  });
+
+  // The extension sends the keymap gzipped. As plain JSON this one is over the 512 KB cap, which once dropped it and left the popup with no DesertFox keys.
+  await popup_case("with a keymap over the snapshot cap as plain JSON, j scrolls the popup", async () => {
+    await home("pp_large_keymap");
+    await with_large_keymap(context, async () => {
+      try {
+        await open_popup();
+        await press_keys("j");
+        await poll_until("j to scroll the popup", async () => (await popup_scroll()) > 0, { timeout_ms: 3000 });
+      } finally {
+        // The config goes back through a key on the tab, which the open popup would take.
+        await close_popup();
+      }
+    });
   });
 
   await popup_case("Escape in the popup: the first ends a hint, insert, caret or visual mode and the next closes the popup; with no mode on, in ignore mode and on a half-typed key the first closes it", async () => {

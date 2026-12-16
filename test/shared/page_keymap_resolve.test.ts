@@ -6,7 +6,7 @@ import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { keymap_snapshot_of, page_keymap_for } from "../../src/background/page_keymap.ts";
 import type { JoinMode } from "../../src/background/page_keymap.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
-import { BROWSER_MODULE_PROTOCOL_VERSION, json_bytes, MAX_SNAPSHOT_BYTES, validate_snapshot } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, decode_keymap_value, encode_keymap_value, json_bytes, MAX_SNAPSHOT_BYTES, validate_snapshot } from "../../src/shared/browser_module_protocol.ts";
 import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, current_keymap } from "../../src/shared/prefix_tree.ts";
 import type { CompiledKeymap } from "../../src/shared/prefix_tree.ts";
@@ -104,11 +104,20 @@ test("no keymap gives no answer", () => {
   assert.equal(page_keymap_of(undefined, ["https://example.test/"]), undefined);
 });
 
-// The snapshot holds the stored keymap with its site rules as an object, and the validator measures the whole snapshot as JSON text. With the shipped rows it is about 484 KB of the 512 KB cap. A user config that adds rules can pass the cap, and the part is then removed (`write_parts`), so the shim stops the page code.
-test("the keymap snapshot with the shipped site rows fits the snapshot cap", () => {
+// The cap is the runtime's: `write_parts` drops a keymap over it, and the page code then stops on every locked page. The snapshot travels gzipped, so the shipped keymap takes a small part of it.
+// A user's keymap.toml and keymap.d add about 40 KB as plain JSON (the owner's added 37.6 KB). The room for them is counted at that plain size, as if gzip saved nothing on them.
+const USER_RULES_ALLOWANCE_BYTES = 40 * 1024;
+
+test("the encoded keymap snapshot with the shipped site rows leaves room under the cap for a user's own rules", async () => {
   const shipped = compiled_with({ site_rules: [] });
-  const bytes = json_bytes({ v: BROWSER_MODULE_PROTOCOL_VERSION, value: keymap_snapshot_of(shipped) })!;
-  console.log(`keymap snapshot bytes: ${bytes} of ${MAX_SNAPSHOT_BYTES}, ${MAX_SNAPSHOT_BYTES - bytes} left for user rules`);
-  assert.equal(validate_snapshot("keymap", { v: BROWSER_MODULE_PROTOCOL_VERSION, value: JSON.parse(JSON.stringify(keymap_snapshot_of(shipped))) }).ok, true);
-  assert.ok(bytes < 490 * 1024);
+  const snapshot = { v: BROWSER_MODULE_PROTOCOL_VERSION, value: await encode_keymap_value(keymap_snapshot_of(shipped)) };
+  const bytes = json_bytes(snapshot)!;
+  console.log(`keymap snapshot: ${json_bytes({ v: BROWSER_MODULE_PROTOCOL_VERSION, value: keymap_snapshot_of(shipped) })} bytes as plain JSON, ${bytes} encoded, of ${MAX_SNAPSHOT_BYTES}`);
+  assert.equal(validate_snapshot("keymap", snapshot).ok, true);
+  assert.ok(bytes + USER_RULES_ALLOWANCE_BYTES <= MAX_SNAPSHOT_BYTES, `${bytes} encoded bytes leave less than ${USER_RULES_ALLOWANCE_BYTES} for user rules`);
+});
+
+test("the encoded keymap snapshot decodes to the keymap it was made from", async () => {
+  const value = JSON.parse(JSON.stringify(keymap_snapshot_of(compiled_with({ site_rules: SITE_RULES }))));
+  assert.deepEqual(await decode_keymap_value(await encode_keymap_value(value)), value);
 });
