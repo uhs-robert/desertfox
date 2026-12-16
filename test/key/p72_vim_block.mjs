@@ -4,7 +4,7 @@ import { ALT, CTRL } from "./harness.mjs";
 export const areas = ["keys", "bundles", "vim"];
 
 export async function run_cases(context) {
-  const { open_page, press_keys, in_active_tab, wait_takes_keys, poll_until, events, sleep, run_case, take_shot } = context;
+  const { open_page, press_keys, in_active_tab, wait_takes_keys, poll_until, events, expect, sleep, run_case, take_shot } = context;
   const label_of = (page_id) => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
   const wait_label = (page_id, label) => poll_until(`${label} on ${page_id}`, async () => label_of(page_id) === label);
   const value_of = (id) => in_active_tab(`document.getElementById(${JSON.stringify(id)})?.value ?? null`);
@@ -94,6 +94,35 @@ export async function run_cases(context) {
     await wait_value("ta", "Zdef\nZdef\ncdef\ncdef");
     await press_keys("l", ...CTRL("v"), "j", "~");
     await wait_value("ta", "ZDef\nZDef\ncdef\ncdef");
+  });
+
+  await run_case("u after a block I, A or c takes the command back in one step, and Ctrl-R puts it back", async () => {
+    const rows = ["abcdef", "ab", "abcdefgh"];
+    for (const [key, first, after] of [
+      ["I", "XYabcdef\nab\nabcdefgh", "XYabcdef\nXYab\nXYabcdefgh"],
+      ["A", "aXYbcdef\nab\nabcdefgh", "aXYbcdef\naXYb\naXYbcdefgh"],
+      ["c", "XYbcdef\nb\nbcdefgh", "XYbcdef\nXYb\nXYbcdefgh"],
+    ]) {
+      const id = `vb_undo_${key}`;
+      await vim_with(id, rows);
+      await press_keys(...CTRL("v"));
+      await wait_label(id, "VIM [VB]");
+      await step("j");
+      await step("j");
+      await press_keys(key);
+      await wait_label(id, "VIM [I]");
+      await press_keys("X", "Y");
+      await wait_value("ta", first);
+      await escape();
+      await wait_label(id, "VIM [N]");
+      await wait_value("ta", after);
+      await press_keys("u");
+      await wait_value("ta", rows.join("\n"));
+      await sleep(200);
+      expect((await value_of("ta")) === rows.join("\n"), `${key}: u took more than the command: ${JSON.stringify(await value_of("ta"))}`);
+      await press_keys(...CTRL("r"));
+      await wait_value("ta", after);
+    }
   });
 
   await run_case("U and u change the case of the covered part of each row and O keeps the block's width on a short row", async () => {

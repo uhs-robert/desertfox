@@ -12,7 +12,7 @@ import type { Register, RegisterWrite } from "../../src/shared/vim_edit/index.ts
 type Snapshot = { value: string; start: number; end: number };
 
 // What the page does to an edit, set per test.
-type Page = { cancel_input?: boolean; on_input?: (box: FakeBox) => void };
+type Page = { cancel_input?: boolean; no_redo?: boolean; on_input?: (box: FakeBox) => void };
 
 class FakeBox implements TextBox {
   localName = "textarea";
@@ -76,7 +76,7 @@ function make_exec(box: FakeBox, log: string[], on_call?: () => void): Exec {
     on_call?.();
     if (command === "undo" || command === "redo") {
       const [from, to] = command === "undo" ? [box.undo_stack, box.redo_stack] : [box.redo_stack, box.undo_stack];
-      if (box.page.cancel_input) return false;
+      if (box.page.cancel_input || (command === "redo" && box.page.no_redo)) return false;
       const target = from.pop();
       if (!target) return false;
       to.push(box.snapshot());
@@ -914,7 +914,7 @@ test("an insert that changed no text keeps the undo groups of the run before it"
   assert.equal(s.box.value, "abcdefgh");
 });
 
-test("text typed in an insert after a run makes the next u take one step", async () => {
+test("text typed in an insert after a run is a group of its own, and the run keeps its group", async () => {
   const s = setup("abcdefgh", 0);
   await s.session.run(["R"], undefined, undefined);
   await type(s, "x", "y", "<Escape>");
@@ -924,7 +924,22 @@ test("text typed in an insert after a run makes the next u take one step", async
   await s.session.run(["u"], undefined, undefined);
   assert.equal(s.box.value, "xycdefgh");
   await s.session.run(["u"], undefined, undefined);
-  assert.equal(s.box.value, "xbcdefgh", "the run lost its group, so u takes one step");
+  assert.equal(s.box.value, "abcdefgh");
+});
+
+test("text typed in an insert where the caret moved splits it, so u takes one step as in Vim", async () => {
+  const s = setup("abcdefgh", 0);
+  await s.session.run(["R"], undefined, undefined);
+  await type(s, "x", "y", "<Escape>");
+  await s.session.run(["a"], undefined, undefined);
+  paste(s, "Q");
+  s.box.setSelectionRange(0, 0);
+  paste(s, "W");
+  escape_insert(s);
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "xyQcdefgh");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "xycdefgh", "the run lost its group, so u takes one step");
 });
 
 test("a blur that ends the mode keeps the undo groups, and the return to the mode still undoes the whole run", async () => {
@@ -986,6 +1001,184 @@ test("a refused key inside a Replace run keeps the run one undo group", async ()
   assert.equal(s.box.value, "xyc");
   await s.session.run(["u"], undefined, undefined);
   assert.equal(s.box.value, "abc");
+});
+
+// Native typing in the insert of a session, with its own step on the page's undo stack, as Firefox merges typing into one step.
+const typed_step = paste;
+
+test("cw foo<Esc> is one u, and <C-r> puts it back in one step", async () => {
+  const s = setup("one two", 0);
+  await type(s, "c", "w");
+  typed_step(s, "foo");
+  escape_insert(s);
+  assert.equal(s.box.value, "foo two");
+  assert.equal(s.box.undo_stack.length, 2, "the delete and the typing are two steps of the page");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "one two");
+  await s.session.run(["<C-r>"], undefined, undefined);
+  assert.equal(s.box.value, "foo two");
+});
+
+test("o, s, S, A and . after cw are each one u", async () => {
+  for (const keys of [["o"], ["s"], ["S"], ["A"], ["I"], ["O"]]) {
+    const s = setup("ab cd\nef", 1);
+    await s.session.run(keys, undefined, undefined);
+    typed_step(s, "XY");
+    escape_insert(s);
+    await s.session.run(["u"], undefined, undefined);
+    assert.equal(s.box.value, "ab cd\nef", keys.join(""));
+  }
+  const s = setup("ab cd ef", 0);
+  await type(s, "c", "w");
+  typed_step(s, "X");
+  escape_insert(s);
+  await type(s, "w");
+  await s.session.run(["."], undefined, undefined);
+  assert.equal(s.box.value, "X X ef");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "X cd ef", "the replay is one group");
+});
+
+test("a count before i is one u with the repeat it types", async () => {
+  const s = setup("ab", 0);
+  await s.session.run(["i"], undefined, 3);
+  typed_step(s, "x");
+  escape_insert(s);
+  assert.equal(s.box.value, "xxxab");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "ab");
+});
+
+test("block c, I and A are each one u, the copy into the other rows included", async () => {
+  for (const [keys, typed, after] of [
+    [["c"], "XY", "aXYc\naXYc\nabc"],
+    [["I"], "XY", "aXYbc\naXYbc\nabc"],
+    [["A"], "XY", "abXYc\nabXYc\nabc"],
+  ] as const) {
+    const s = setup("abc\nabc\nabc", 1, { block: true });
+    await type(s, "<C-v>", "j", ...keys);
+    typed_step(s, typed);
+    escape_insert(s);
+    assert.equal(s.box.value, after, keys[0]);
+    await s.session.run(["u"], undefined, undefined);
+    assert.equal(s.box.value, "abc\nabc\nabc", keys[0]);
+    await s.session.run(["<C-r>"], undefined, undefined);
+    assert.equal(s.box.value, after, `${keys[0]} redo`);
+  }
+});
+
+test("redo after a partial undo puts back the groups in order", async () => {
+  const s = setup("one two three", 0);
+  await type(s, "c", "w");
+  typed_step(s, "A");
+  escape_insert(s);
+  await type(s, "w", "c", "w");
+  typed_step(s, "B");
+  escape_insert(s);
+  await type(s, "w", "x");
+  assert.equal(s.box.value, "A B hree");
+  await s.session.run(["u"], undefined, 2);
+  assert.equal(s.box.value, "A two three");
+  await s.session.run(["<C-r>"], undefined, undefined);
+  assert.equal(s.box.value, "A B three");
+  await s.session.run(["u"], undefined, undefined);
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "one two three");
+  await s.session.run(["<C-r>"], undefined, 3);
+  assert.equal(s.box.value, "A B hree");
+});
+
+test("a password keeps no text for its groups, so u after cw takes one page step", async () => {
+  const s = setup("one two", 0, { secret: true });
+  await type(s, "c", "w");
+  typed_step(s, "foo");
+  escape_insert(s);
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, " two");
+});
+
+// An editor that merged the group's first edit into the typing before it, as ProseMirror does within 500 ms: the step of the edit is gone, so no undo lands on the text before the group.
+const merge_last_two = (s: Setup) => void s.box.undo_stack.splice(-1, 1);
+
+test("an editor that merged the edit into older typing: u walks back to the group's end and takes one step, so older text stays", async () => {
+  const s = setup("abcd", 0);
+  paste(s, "1");
+  paste(s, "2");
+  await type(s, "x");
+  assert.equal(s.box.value, "12bcd");
+  merge_last_two(s);
+  s.log.length = 0;
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "1abcd", "the older 1 stays");
+  assert.deepEqual(s.log.map((entry) => entry.split(" ")[0]), ["undo", "undo", "undo", "redo", "redo", "undo"]);
+  await s.session.run(["<C-r>"], undefined, undefined);
+  assert.equal(s.box.value, "12bcd");
+});
+
+test("the walk to the group's text stops at the row count plus 8 steps, and then comes back", async () => {
+  const s = setup("a", 0);
+  for (let at = 0; at < 20; at++) paste(s, "z");
+  await type(s, "x");
+  merge_last_two(s);
+  s.log.length = 0;
+  await s.session.run(["u"], undefined, undefined);
+  const kinds = s.log.map((entry) => entry.split(" ")[0]);
+  assert.equal(kinds.filter((kind) => kind === "undo").length, 9 + 1, "9 steps of the walk, then the single step");
+  assert.equal(kinds.filter((kind) => kind === "redo").length, 9);
+  assert.equal(s.box.value, "z".repeat(19) + "a");
+});
+
+test("an undo step that changes nothing ends the walk", async () => {
+  const s = setup("abc", 0);
+  const exec = s.deps.exec!;
+  let undos = 0;
+  // The page answers every undo and changes nothing, as an editor that takes the key with nothing to walk.
+  const session = create_session({ ...s.deps, exec: (command, text) => (command === "undo" ? (undos++, true) : exec(command, text)) });
+  session.start();
+  await session.run(["x"], undefined, undefined);
+  await session.run(["u"], undefined, undefined);
+  assert.equal(undos, 2, "one step of the walk, then the single step");
+  assert.equal(s.box.value, "bc");
+});
+
+test("a page whose redo fails after the walk went too far leaves the box where the walk stopped and says so", async () => {
+  const s = setup("abcd", 0, { page: { no_redo: true } });
+  paste(s, "1");
+  paste(s, "2");
+  await type(s, "x");
+  merge_last_two(s);
+  const outcome = (await s.session.run(["u"], undefined, undefined)) as { ok: boolean; message: string };
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.message, /could not come back/);
+  assert.equal(s.box.value, "abcd");
+  s.log.length = 0;
+  await s.session.run(["u"], undefined, undefined);
+  assert.deepEqual(s.log.map((entry) => entry.split(" ")[0]), ["undo"], "the groups are gone, so the next u is one page step");
+});
+
+test("a page script that rewrote the box during the insert: u never undoes past the group", async () => {
+  const s = setup("abc def", 0);
+  paste(s, "1");
+  await type(s, "c", "w");
+  typed_step(s, "X");
+  // The script writes the value, which clears the page's undo stack in Firefox.
+  s.box.undo_stack.length = 0;
+  (s.box as unknown as { text: string }).text = "X defZ";
+  escape_insert(s);
+  const outcome = (await s.session.run(["u"], undefined, undefined)) as { ok: boolean };
+  assert.equal(outcome.ok, false);
+  assert.equal(s.box.value, "X defZ");
+});
+
+test("a focus that leaves during the insert closes no group, so the next u is one page step", async () => {
+  const s = setup("one two", 0);
+  await type(s, "c", "w");
+  typed_step(s, "foo");
+  s.session.drop_secret();
+  s.session.exit("normal");
+  s.session.start();
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, " two");
 });
 
 test("Escape ends Replace when the box refuses its count expansion, and `.` repeats the run once", async () => {
@@ -1074,13 +1267,13 @@ test("a block I types in the first row, and the escape copies it into the other 
   const s = setup("abcdef\nab\nabcdefgh", 3, { block: true });
   await type(s, "<C-v>", "j", "j", "I");
   assert.ok(s.parts.includes("vim_visual_block"));
-  typing(s.box, "XY");
+  paste(s, "XY");
   escape_insert(s);
   assert.equal(s.box.value, "abcXYdef\nab\nabcXYdefgh");
   assert.equal(s.box.selectionStart, 3);
   assert.equal(s.box.outside_writes, 0, "the copy is a landed edit, so the page's undo stays");
   await s.session.run(["u"], undefined, undefined);
-  assert.equal(s.box.value, "abcXYdef\nab\nabcdefgh", "the copy is its own undo step, after the typing");
+  assert.equal(s.box.value, "abcdef\nab\nabcdefgh", "the typing and the copy are one undo step");
 });
 
 test("a block insert copies nothing after a line break, and the key is refused without block operations", async () => {
