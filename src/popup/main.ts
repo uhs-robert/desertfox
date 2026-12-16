@@ -1,5 +1,4 @@
 import { load_effective_config } from "../shared/config/config_load.ts";
-import { WARNINGS_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import { site_pattern, site_state } from "../shared/site/site_state.ts";
 import type { SiteState } from "../shared/site/site_state.ts";
 import { effective_settings } from "../shared/config.ts";
@@ -7,7 +6,7 @@ import type { ChangeSetting, ToolbarAnswer, ToolbarRequest } from "../shared/mes
 import { HELP_PAGE_FILE, plan_help_tab } from "../shared/page/help_route.ts";
 import { follow_theme } from "../shared/theme/apply.ts";
 import { UI_STYLE_NAMES } from "../shared/ui_style_names.ts";
-import { BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY, DISABLED_STORAGE_KEY, HOST_CONNECTED_STORAGE_KEY } from "../shared/config/storage_keys.ts";
+import { DISABLED_STORAGE_KEY, HOST_CONNECTED_STORAGE_KEY, read_warnings } from "../shared/config/storage_keys.ts";
 import { build_rows, create_host_flag, create_notice, disabled_after_click, host_dot, release_url, site_card, theme_options, COMMANDS_HASH, HOME_HASH, SETTINGS_HASH, SUPPORT_URL, SITE_RULES_HASH, WARNINGS_HASH, site_keys_hash } from "./model.ts";
 import type { HostDot, PopupRow } from "./model.ts";
 
@@ -209,10 +208,10 @@ function card_element(rows: PopupRow[], inputs: { site: SiteState; disabled: boo
 
 async function draw(): Promise<void> {
   const mine = ++draw_generation;
-  const [tab, stored, dropped_parts, host, loaded] = await Promise.all([
+  const [tab, stored, warnings, host, loaded] = await Promise.all([
     active_tab(),
-    browser.storage.local.get([DISABLED_STORAGE_KEY, WARNINGS_STORAGE_KEY]),
-    browser.storage.session.get(BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY),
+    browser.storage.local.get(DISABLED_STORAGE_KEY),
+    read_warnings(browser.storage),
     browser.permissions.contains({ permissions: ["nativeMessaging"] }),
     load_effective_config(),
   ]);
@@ -223,7 +222,7 @@ async function draw(): Promise<void> {
   const inputs = {
     disabled: stored[DISABLED_STORAGE_KEY] === true,
     site: read_site(tab?.url, loaded),
-    warning_count: ((stored[WARNINGS_STORAGE_KEY] as string[] | undefined) ?? []).length + ((dropped_parts[BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY] as string[] | undefined) ?? []).length,
+    warning_count: warnings.length,
     version: browser.runtime.getManifest().version,
     has_native_host: host,
     theme: settings.theme,

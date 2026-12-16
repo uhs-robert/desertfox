@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY as SNAPSHOT_WARNINGS_KEY } from "../src/shared/config/storage_keys.ts";
+import { FIRST_READ_DEADLINE_MS } from "../src/shared/theme/apply.ts";
+
 // Drives the real `main.ts` on a permissive fake page, to pin how the Settings boxes mount: their order, the storage listeners they take, and the user CSS holds the import and files boxes take and release around each render.
 
 const BOX_CLASSES = ["settings", "site-keys", "keys", "engines", "aliases", "quickmarks", "themes", "host-start", "transfer", "files"].map((name) => `.desertfox-${name}`);
@@ -120,6 +123,61 @@ test("the Settings route mounts the boxes in table order and takes a fresh CSS h
     for (const listener of window_listeners["hashchange"] ?? []) listener();
     await settled();
     assert.deepEqual(box_part(log, RETURN_TO_SETTINGS), RETURN_TO_SETTINGS);
+  } finally {
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(g, name, descriptor);
+      else delete g[name];
+    }
+  }
+});
+
+// Two warning changes start two draws. The older one's read can finish last, and then it must not paint its old warnings over the newer ones.
+test("of two overlapping redraws only the newer one renders the warnings", async () => {
+  const shown: string[] = [];
+  const session_listeners: ((changes: Record<string, unknown>, area: string) => void)[] = [];
+  const reads: { resolve: (value: Record<string, unknown>) => void }[] = [];
+  let hold_reads = false;
+  const g = globalThis as Record<string, unknown>;
+  const names = ["location", "fetch", "ResizeObserver", "CSS", "HTMLElement", "browser", "window", "document"];
+  const saved = new Map(names.map((name) => [name, Object.getOwnPropertyDescriptor(g, name)]));
+  const set_global = (name: string, value: unknown) => Object.defineProperty(g, name, { value, configurable: true, writable: true });
+  set_global("location", { hash: "" });
+  set_global("fetch", async (url: string) => ({ json: async () => (url === "commands.json" ? { commands: [], version: 1 } : []) }));
+  set_global("ResizeObserver", class { observe() {} disconnect() {} });
+  set_global("HTMLElement", class {});
+  set_global("CSS", { escape: (text: string) => text });
+  set_global("browser", {
+    runtime: { getURL: (path: string) => path, sendMessage: async () => ({ ok: false, message: "fake" }), onMessage: { addListener() {} } },
+    storage: {
+      local: { get: async () => ({}) },
+      // The first draw's read answers at once. Each later read waits for the test.
+      session: { get: (key: string) => (key !== SNAPSHOT_WARNINGS_KEY || !hold_reads ? Promise.resolve({}) : new Promise((resolve) => reads.push({ resolve }))) },
+      onChanged: { addListener: (listener: (changes: Record<string, unknown>, area: string) => void) => session_listeners.push(listener), removeListener() {} },
+    },
+  });
+  set_global("window", { scrollY: 0, addEventListener() {}, removeEventListener() {}, scrollTo() {} });
+  // A list item whose children are all text is a warning line, so its text is logged as rendered.
+  const create = (tag: string) => (tag === "li" ? permissive({ append: (...children: unknown[]) => void (children.every((child) => typeof child === "string") && shown.push(children.join(""))) }) : permissive());
+  set_global("document", { head: permissive(), body: permissive(), documentElement: permissive({ scrollHeight: 0 }), activeElement: null, createElement: create, createElementNS: () => permissive(), createTextNode: () => permissive(), createDocumentFragment: () => permissive(), getElementById: () => null, querySelectorAll: () => [], querySelector: () => null, addEventListener() {} });
+  try {
+    // A query makes a second copy of the page module, apart from the one the first test ran. A string held in a variable keeps the type checker from resolving it.
+    const second_page: string = "../src/help/main.ts?overlapping_redraws";
+    await import(second_page);
+    await settled();
+    hold_reads = true;
+    const change = { [SNAPSHOT_WARNINGS_KEY]: {} };
+    for (const listener of session_listeners) listener(change, "session");
+    await settled();
+    for (const listener of session_listeners) listener(change, "session");
+    await settled();
+    assert.equal(reads.length, 2, "each change reads the warnings");
+    reads[1]!.resolve({ [SNAPSHOT_WARNINGS_KEY]: ["newer line"] });
+    await settled();
+    reads[0]!.resolve({ [SNAPSHOT_WARNINGS_KEY]: ["older line"] });
+    await settled();
+    assert.deepEqual(shown.filter((line) => line.endsWith(" line")), ["newer line"]);
+    // The theme module's page hold is shared with the first test's page, so its deadline timer may still be set. It touches the document when it fires.
+    await new Promise((resolve) => setTimeout(resolve, FIRST_READ_DEADLINE_MS + 100));
   } finally {
     for (const [name, descriptor] of saved) {
       if (descriptor) Object.defineProperty(g, name, descriptor);
