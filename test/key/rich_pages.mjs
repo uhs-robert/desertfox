@@ -6,6 +6,7 @@
 //   marks:    (bare host) the rows hold a `<b>` run and a `<span contenteditable="false" data-chip>` chip, and `data-marks` publishes the bold runs and the chip count as JSON.
 //   split:    (stand-in) the history groups only inputs in the same paragraph, as ProseMirror groups only adjacent edits, so an edit that lands row by row is one history entry per row.
 //   collapse: the host collapses blanks (`white-space: normal`) in place of `pre-wrap`, so spaces that `A` pads a short row with do not show in the text.
+//   pm:       (stand-in) the empty line is `<p><br class="ProseMirror-trailingBreak"></p>`, and on each `selectionchange` the stand-in reads the DOM selection and writes it back the way ProseMirror does: both ends as text positions (a text node and an offset), with the focus end last.
 //   scroll:   the host is short and scrolls, over twelve rows.
 // The page publishes its state on the body, where the test reads it from outside the page's world: `data-doc` is the paragraphs as JSON (the model's own list for the stand-in), `data-undo-keys` counts the Ctrl+Z and Ctrl+Y keydowns the page saw and `data-native-undo` the beforeinput events of the browser's own history.
 
@@ -17,6 +18,7 @@ export function rich_page(id) {
   const script = `<script>
     const box = document.getElementById("box");
     const SPLIT = ${words.includes("split")};
+    const PM = ${words.includes("pm")};
     document.body.dataset.undoKeys = "0";
     document.body.dataset.nativeUndo = "0";
     const count = (name) => (document.body.dataset[name] = String(Number(document.body.dataset[name]) + 1));
@@ -27,7 +29,7 @@ export function rich_page(id) {
     };
     ${model ? STAND_IN : 'window.rich_lines = () => [...box.children].map((paragraph) => paragraph.textContent); new MutationObserver(publish).observe(box, { subtree: true, childList: true, characterData: true });'}
     window.rich_set = (lines) => {
-      ${marks ? 'box.innerHTML = \'<p>one <b>two</b></p><p>three <span contenteditable="false" data-chip>X</span>four</p><p>five</p>\'' : model ? "set_model(lines)" : 'box.replaceChildren(...lines.map((line) => { const paragraph = document.createElement("p"); if (line) paragraph.textContent = line; else paragraph.append(document.createElement("br")); return paragraph; }))'};
+      ${marks ? 'box.innerHTML = \'<p>one <b>two</b></p><p>three <span contenteditable="false" data-chip>X</span>four</p><p>five</p>\'' : model ? "set_model(lines)" : 'box.replaceChildren(...lines.map((line) => { const paragraph = document.createElement("p"); if (line) paragraph.textContent = line; else paragraph.append(Object.assign(document.createElement("br"), { className: PM ? "ProseMirror-trailingBreak" : "" })); return paragraph; }))'};
     };
     window.rich_set(${JSON.stringify(rows)});
     box.focus();
@@ -40,7 +42,7 @@ const STAND_IN = `
   let doc = [""];
   let undo_stack = [];
   let redo_stack = [];
-  const render = () => box.replaceChildren(...doc.map((line) => { const paragraph = document.createElement("p"); if (line) paragraph.textContent = line; else paragraph.append(document.createElement("br")); return paragraph; }));
+  const render = () => box.replaceChildren(...doc.map((line) => { const paragraph = document.createElement("p"); if (line) paragraph.textContent = line; else paragraph.append(Object.assign(document.createElement("br"), { className: PM ? "ProseMirror-trailingBreak" : "" })); return paragraph; }));
   const read = () => [...box.children].map((paragraph) => paragraph.textContent.replace(/\\u00a0/g, " "));
   const caret = () => {
     const selection = getSelection();
@@ -81,6 +83,21 @@ const STAND_IN = `
     if (from.length === 0) return;
     event.preventDefault();
     restore(from, to);
+  });
+  // ProseMirror reads the DOM selection into its state and writes the state back as text positions.
+  const point_of = (node, offset) => {
+    if (node === box) node = box.children[Math.min(offset, box.children.length - 1)], offset = 0;
+    const paragraph = (node.nodeType === 3 ? node.parentNode : node).closest("p");
+    const text = paragraph.firstChild?.nodeType === 3 ? paragraph.firstChild : null;
+    if (!text) return [paragraph, 0];
+    return node.nodeType === 3 ? [node, offset] : [text, Math.min(offset ? text.length : 0, text.length)];
+  };
+  document.addEventListener("selectionchange", () => {
+    const selection = getSelection();
+    if (!PM || !selection.anchorNode || !box.contains(selection.anchorNode) || !box.contains(selection.focusNode)) return;
+    const [anchor_node, anchor_offset] = point_of(selection.anchorNode, selection.anchorOffset);
+    const [focus_node, focus_offset] = point_of(selection.focusNode, selection.focusOffset);
+    if (anchor_node !== selection.anchorNode || anchor_offset !== selection.anchorOffset || focus_node !== selection.focusNode || focus_offset !== selection.focusOffset) selection.setBaseAndExtent(anchor_node, anchor_offset, focus_node, focus_offset);
   });
   window.rich_lines = () => doc.slice();
   const set_model = (lines) => {

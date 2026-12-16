@@ -99,8 +99,9 @@ export async function run_cases(context) {
     // The drawn rows are a popover layer of the bundle, shown beside the badge's: a block over two rows opens one more, and leaving the mode closes it.
     const open_layers = () => in_active_tab(`document.querySelectorAll("[popover]:popover-open").length`);
     const before = await open_layers();
-    await press_keys(...CTRL("v"), "j");
+    await press_keys(...CTRL("v"));
     await wait_label(page_id, "VIM [VB]");
+    await press_keys("j");
     await poll_until("the drawn block layer", async () => (await open_layers()) === before + 1);
     await escape();
     await wait_label(page_id, "VIM [N]");
@@ -133,11 +134,14 @@ export async function run_cases(context) {
       await in_active_tab(`document.getElementById("box").focus(); 0`);
       await press_keys(...ALT("n"));
       await wait_label("rich_plain_scroll_shots", "VIM [N]");
-      await press_keys("g", "g", "0", "l", "l", ...CTRL("v"), "j", "j", "l");
+      await press_keys("g", "g", "0", "l", "l", ...CTRL("v"));
       await wait_label("rich_plain_scroll_shots", "VIM [VB]");
+      await press_keys("j", "j", "l");
+      await poll_until("the drawn block layer", async () => (await in_active_tab(`document.querySelectorAll("[popover]:popover-open").length`)) >= 2);
       await sleep(300);
       await take_shot(`${shot_dir}/block-rich.png`);
       await press_keys("j", "j", "j", "j");
+      await sleep(200);
       // The page scrolls its host: the drawn rows follow it and the rows scrolled out are clipped.
       await in_active_tab(`document.getElementById("box").scrollTop = 120; 0`);
       await sleep(300);
