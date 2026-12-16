@@ -2,7 +2,7 @@
 // A hint pick, a yank on the PDF viewer, what a page script can see, a late load event, a navigation away and back, a PDF tab moved to another window, page code coming back with the setting and going with it on Back, and about:addons, which never gets page code.
 // DESERTFOX_SHOT_DIR also takes shots of the hints on both pages in a light and a dark theme.
 import { createServer } from "node:http";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -145,6 +145,40 @@ export async function run_cases(context) {
         await close_selected_tab();
       }
     });
+  });
+
+  // 2000 site rules take the config snapshot past its 64 KB cap, so the extension drops that part, which stops the page code as a dropped keymap does.
+  await run_case("a snapshot part dropped over its cap shows on an open help page, and a config publish keeps it", async () => {
+    await home("pc_dropped_part");
+    const help_lines = () => context.in_background(`(() => { const view = ${context.extension_view("home.html")}; return view ? [...view.document.querySelectorAll(".desertfox-help-warnings li")].map((item) => item.textContent) : null; })()`);
+    const shows_drop = async () => ((await help_lines()) ?? []).some((line) => /^locked pages: the config snapshot is \d+ bytes, over its cap of 65536/.test(line));
+    // The page draws once it is shown. Then the web tab takes the front again, because the config reload is a key press there.
+    const web_tab = await context.in_background(`browser.tabs.query({ active: true, currentWindow: true }).then(([tab]) => tab.id)`);
+    await context.in_background(`browser.tabs.create({ url: browser.runtime.getURL("home.html") }).then(() => true)`);
+    await poll_until("the help page to draw", async () => (await context.in_background(`(() => ${context.extension_view("home.html")}?.document.body.textContent.includes("Start here") ?? false)()`)) === true, { timeout_ms: 8000 });
+    await context.in_background(`browser.tabs.update(${web_tab}, { active: true }).then(() => true)`);
+    await focus_page();
+    expect(!(await shows_drop()), "the help page shows a drop before any");
+    const dir = context.config_copy();
+    appendFileSync(join(dir, "settings.toml"), Array.from({ length: 2000 }, (_, index) => `\n[[site_rules]]\nsite = "https://r${index}.test/*"\npass = "j"\n`).join(""));
+    try {
+      await context.load_config_dir(dir);
+      await poll_until("the open help page to show the dropped config part", shows_drop, { timeout_ms: 10000 }).catch(async (error) => {
+        throw new Error(`${error.message}: the drop lines are ${JSON.stringify(await session_value("desertfox_browser_module_snapshot_warnings"))}, the page shows ${JSON.stringify(await help_lines())}}`, { cause: error });
+      });
+      await run_line(":set which_key_delay_ms 101");
+      const delay_setting = () => context.in_background(`browser.storage.local.get("desertfox_config_status").then((stored) => stored.desertfox_config_status?.settings?.which_key_delay_ms ?? null)`);
+      await poll_until("the publish to reach the config", async () => (await delay_setting()) === 101, { timeout_ms: 8000 }).catch(async (error) => {
+        throw new Error(`${error.message}: the setting is ${await delay_setting()}`, { cause: error });
+      });
+      await sleep(500);
+      expect(await shows_drop(), `after a publish the help page shows ${JSON.stringify(await help_lines())}`);
+    } finally {
+      await run_line(":unset which_key_delay_ms");
+      await context.load_config_dir(context.config_dir);
+      await context.close_tabs_with("home.html");
+    }
+    await poll_until("the line to go once the part fits", async () => (await session_value("desertfox_browser_module_snapshot_warnings"))?.length === 0, { timeout_ms: 10000 });
   });
 
   await run_case("v v w y on the PDF viewer copies the page's text", async () => {

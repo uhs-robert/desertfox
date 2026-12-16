@@ -2,7 +2,7 @@ import { BLANK_ISSUE_URL, issue_report, issue_url } from "../background/issue_re
 import type { IssueFacts } from "../background/issue_report.ts";
 import { show_toast_on_tab } from "../background/browser_deps.ts";
 import { get_config } from "../background/config_main.ts";
-import { FILES_SOURCE_STORAGE_KEY, WARNINGS_STORAGE_KEY } from "../shared/config/storage_keys.ts";
+import { BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY, FILES_SOURCE_STORAGE_KEY, WARNINGS_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import type { CommandContext } from "../shared/command.ts";
 import { host_channel } from "../shared/native_host.ts";
 import { define } from "../shared/registry/builtin.ts";
@@ -31,11 +31,12 @@ export function make_issue_handler(deps: IssueDeps) {
 // The swap writes the warnings, then the folder label. Waiting for its commit keeps the two from different configs.
 async function gather_facts(): Promise<IssueFacts> {
   await get_config();
-  const [info, platform, self, stored] = await Promise.all([
+  const [info, platform, self, stored, dropped_parts] = await Promise.all([
     browser.runtime.getBrowserInfo(),
     browser.runtime.getPlatformInfo(),
     browser.management.getSelf(),
     browser.storage.local.get([WARNINGS_STORAGE_KEY, FILES_SOURCE_STORAGE_KEY]),
+    browser.storage.session.get(BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY),
   ]);
   const version = browser.runtime.getManifest().version;
   const source = stored[FILES_SOURCE_STORAGE_KEY] as { dir_label?: unknown } | undefined;
@@ -44,7 +45,7 @@ async function gather_facts(): Promise<IssueFacts> {
     channel: host_channel(self.installType, version),
     firefox: `${info.version}`,
     os: `${platform.os} ${platform.arch}`,
-    warnings: (stored[WARNINGS_STORAGE_KEY] as string[] | undefined) ?? [],
+    warnings: [...((stored[WARNINGS_STORAGE_KEY] as string[] | undefined) ?? []), ...((dropped_parts[BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY] as string[] | undefined) ?? [])],
     config_dir: typeof source?.dir_label === "string" ? source.dir_label : "",
   };
 }

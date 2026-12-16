@@ -5,7 +5,7 @@
 
 import type { ModuleArgs, ModuleReply, ModuleStatus, PageAnswer, Snapshot, SnapshotPart } from "../shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_PROTOCOL_VERSION, encode_keymap_value, json_bytes, locked_route_of, MAX_ERROR_CHARS, MAX_STATE_TABS, snapshot_cap, SNAPSHOT_PART_NAMES, SNAPSHOT_PARTS, validate_snapshot } from "../shared/browser_module_protocol.ts";
-import { BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY, CONFIG_STATUS_STORAGE_KEY, WARNINGS_STORAGE_KEY } from "../shared/config/storage_keys.ts";
+import { BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY, CONFIG_STATUS_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY } from "../shared/prefix_tree.ts";
 import { touches_settings } from "../shared/storage_watch.ts";
 import { THEME_STORAGE_KEY } from "../shared/theme/apply.ts";
@@ -43,8 +43,6 @@ async function status_settings(storage: Pick<typeof browser.storage.local, "get"
 
 export type BrowserModuleRpcDeps = {
   session: SessionStorage;
-  // Holds the help page's warnings list, which names a part dropped over its cap.
-  local: Pick<typeof browser.storage.local, "get" | "set">;
   is_on: () => Promise<boolean>;
   // Whether page code may run on the tab pages of other add-ons, which `is_on` alone does not say.
   addons_on: () => Promise<boolean>;
@@ -82,8 +80,6 @@ function page_message_of(text: string): Record<string, unknown> | undefined {
 
 // Every page that loses DesertFox's page code when the keymap or config part is dropped.
 const LOCKED_SURFACES = "add-on popups, add-on tabs and sidebars, the PDF viewer, Reader View, view-source, the JSON viewer and blob pages";
-// Starts each help page line about a dropped part, so a later write finds the line to replace.
-const OVER_CAP_PREFIX = "locked pages: the ";
 
 // The pages the module may run DesertFox's page code in: Reader View, view-source: of a web or file page, a blob: that a web page made, and the PDF viewer and the JSON viewer, whose tabs show the document's own address. Never another about: page, whose principal is the system principal, and never an extension page or its source: `runs_on` adds the pages of other add-ons, which have a setting of their own.
 export const runs_page_code = (address: string): boolean => address.startsWith("about:reader?") || /^(?:view-source:|blob:)?(?:https?|file):/.test(address);
@@ -427,14 +423,15 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
     const cap = snapshot_cap(part);
     if (size === undefined || size <= cap) return undefined;
     const effect = part === "keymap" || part === "config" ? `DesertFox keys stop on ${LOCKED_SURFACES}` : `${LOCKED_SURFACES} go without it`;
-    return `${OVER_CAP_PREFIX}${part} snapshot is ${size} bytes, over its cap of ${cap}, so ${effect}`;
+    return `locked pages: the ${part} snapshot is ${size} bytes, over its cap of ${cap}, so ${effect}`;
   };
-  // The config store rewrites the whole list at each publish, so a change to it puts the lines back.
+  // Written only when the lines change, so an open help page redraws only then. The first write of a background life also clears the lines a previous one left.
+  let written_lines: string | undefined;
   const write_over_cap_lines = async (): Promise<void> => {
-    const stored: unknown = (await deps.local.get(WARNINGS_STORAGE_KEY))[WARNINGS_STORAGE_KEY];
-    const warnings = Array.isArray(stored) ? stored.filter((line): line is string => typeof line === "string") : [];
-    const wanted = [...warnings.filter((line) => !line.startsWith(OVER_CAP_PREFIX)), ...over_cap_lines.values()];
-    if (wanted.length !== warnings.length || wanted.some((line, index) => line !== warnings[index])) await deps.local.set({ [WARNINGS_STORAGE_KEY]: wanted });
+    const lines = [...over_cap_lines.values()];
+    if (JSON.stringify(lines) === written_lines) return;
+    await deps.session.set({ [BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY]: lines });
+    written_lines = JSON.stringify(lines);
   };
 
   // A part that fails its own check (over its cap) is removed, so the page reads nothing rather than an old copy.
@@ -491,7 +488,6 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
       if (touches_settings(changes, area)) void sync_parts(SNAPSHOT_PART_NAMES);
       else if (COMPILED_KEYMAP_STORAGE_KEY in changes) void sync_parts(["keymap", "which_key"]);
       if (THEME_STORAGE_KEY in changes) void sync_parts(["theme"]);
-      if (WARNINGS_STORAGE_KEY in changes && over_cap_lines.size > 0) void in_turn(write_over_cap_lines);
     },
     // A new address for the tab. Only a real change rejects the pushes on their way: the module answers a gone page's own pushes, and the lock ends on `page_gone`.
     tab_url_changed(tab_id: number, url: string): void {
