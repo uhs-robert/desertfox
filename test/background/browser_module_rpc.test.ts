@@ -1207,3 +1207,29 @@ test("the end of a panel's page code, of its window and of the settings tells th
   assert.deepEqual(ended.at(-1), undefined);
   assert.equal(ended.length, 3);
 });
+
+test("settled queues behind the write a publish started, so the line it reads is the new one, and writes nothing more when the lines are unchanged", async (t) => {
+  t.mock.method(console, "warn", () => undefined);
+  const { rpc, config, data } = setup();
+  const lines = () => data.get(BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY) as string[] | undefined;
+  await rpc.sync();
+  config.parts.keymap = { format_version: 1, modes: {}, pad: incompressible(SNAPSHOT_PARTS.keymap.max_bytes) };
+  // The publish's storage event starts the write off the reload's own chain.
+  rpc.storage_changed({ [COMPILED_KEYMAP_STORAGE_KEY]: {} }, "local");
+  assert.deepEqual(lines(), [], "a read straight after the publish still sees the old lines");
+  await rpc.settled();
+  assert.equal(lines()!.length, 1, "after settled the new line is there");
+  const line_writes = t.mock.method(data, "set");
+  await rpc.settled();
+  assert.equal(line_writes.mock.calls.filter((call) => call.arguments[0] === BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY).length, 0, "unchanged lines are not written again");
+});
+
+test("settled with page code off clears the lines at once and reads no part", async () => {
+  const { rpc, config, data } = setup({ on: false });
+  let reads = 0;
+  config.parts = new Proxy(config.parts, { get: (target, name) => (reads++, Reflect.get(target, name)) });
+  data.set(BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY, ["left over"]);
+  await rpc.settled();
+  assert.deepEqual(data.get(BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY), []);
+  assert.equal(reads, 0);
+});

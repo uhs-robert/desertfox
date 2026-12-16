@@ -1,6 +1,7 @@
 // The pure part of a config import: the user's zip or folder to the raw files to apply, and the preview the settings page shows first.
 // No snippet runs here. A snippet file is only read as text, and its header parsed, until the user accepts it by its exact code.
 
+import { count_warnings_after_reload } from "./reload_warnings.ts";
 import { parse, stringify, TomlError } from "smol-toml";
 import type { CommandMeta } from "../shared/command.ts";
 import { build_config } from "../shared/config_build/build_config.ts";
@@ -258,7 +259,8 @@ export async function answer_config_import(request: PreviewConfigImport | Commit
   try {
     if (request.type === "preview_config_import") return await deps.preview(request.source);
     const result = await deps.commit(request.source, request.accepted);
-    const { warnings, replaces_config, snippets } = result;
+    const { replaces_config, snippets } = result;
+    const warnings = await count_warnings_after_reload(result.warnings);
     const parts = [...(replaces_config ? ["the config files"] : []), ...(snippets > 0 ? [`${snippets} snippet(s)`] : [])];
     const warned = warnings === 0 ? "" : `, with ${warnings} warning(s) on the Help page`;
     return { ok: true, message: `Imported ${parts.join(" and ")}${warned}${folder_note(result)}` };

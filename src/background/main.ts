@@ -81,7 +81,7 @@ import { check_args } from "../shared/registry/check_args.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, current_keymap } from "../shared/prefix_tree.ts";
 import { shown_keymap } from "../shared/window_table.ts";
 import { ask_chapters } from "./chapter_list.ts";
-import { bundle_loader, has_content_script, reach_bar_toasts, reach_locked_tabs, send_editor_done, send_to_tab, show_toast_on_tab, step_routes } from "./browser_deps.ts";
+import { bundle_loader, has_content_script, reach_bar_toasts, reach_locked_tabs, reach_snapshot_settled, send_editor_done, send_to_tab, show_toast_on_tab, step_routes } from "./browser_deps.ts";
 import { addons_setting_on, create_browser_module_rpc, pages_setting_on } from "./browser_module_rpc.ts";
 import { surface_frame_of } from "./surfaces.ts";
 import { create_module_run, create_tab_range_run } from "./browser_module_run.ts";
@@ -411,6 +411,7 @@ const browser_module_rpc = create_browser_module_rpc({
   surfaces_ended: (surfaces) => void browser_module.forget_surfaces(surfaces).catch(warn_and_go("browser_module.forget_surfaces")),
 });
 reach_locked_tabs(browser_module_rpc);
+reach_snapshot_settled(browser_module_rpc.settled);
 browser.storage.onChanged.addListener((changes, area) => browser_module_rpc.storage_changed(changes, area));
 // A locked tab's lock ends on the module's `page_gone`, not on a load event: Firefox reports a second load for a PDF that stays.
 browser.tabs.onUpdated.addListener((tab_id, change) => {
