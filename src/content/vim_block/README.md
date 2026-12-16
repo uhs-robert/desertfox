@@ -1,9 +1,9 @@
 # vim_block
 
-The `vim_block` bundle (`vim_block.js`): block visual mode (Ctrl-V) of vim mode in a textarea or an input. Behavior is in `docs/design/keys.md`, section "Vim mode".
+The `vim_block` bundle (`vim_block.js`): block visual mode (Ctrl-V) of vim mode in a textarea, an input or a contenteditable box. Behavior is in `docs/design/keys.md`, section "Vim mode".
 
 - `main.ts`: sets `window.desertfox_block` (the block operations and the drawing) for the `vim` bundle and answers `vim_block.ready`, the call that loads this bundle.
-- `overlay.ts`: draws the rows of the block that the native selection cannot show, as tinted rectangles over a textarea, measured with a hidden mirror of its text.
+- `overlay.ts`: draws the block rows that the native selection cannot show, as tinted rectangles. A textarea uses a mirror of its text, a contenteditable box uses DOM ranges.
 
 Rules across files:
 

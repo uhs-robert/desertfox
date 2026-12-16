@@ -14,6 +14,9 @@ export type RichBox = {
   setSelectionRange: (start: number, end: number, direction?: string) => void;
   // True when the last `setSelectionRange` found no DOM point, so the selection is not where the edit was meant to land.
   readonly stale_: boolean;
+  readonly host_: HTMLElement;
+  // The DOM point of a flat index, for drawing a part of the text. Undefined when it has none.
+  edge_at_: (index: number) => { node: Node; offset: number } | undefined;
 };
 
 export type RichCommand = "insertText" | "delete" | "undo" | "redo";
@@ -60,6 +63,8 @@ export function create_rich_box(host: HTMLElement): RichBox {
     get stale_() {
       return stale;
     },
+    host_: host,
+    edge_at_: (index) => current().edge_at_(index),
     setSelectionRange: (start, end, direction) => {
       const first = current().edge_at_(start);
       const last = current().edge_at_(end);
@@ -91,12 +96,39 @@ function walk_history(host: HTMLElement, box: RichBox, command: "undo" | "redo")
   return box.value !== before;
 }
 
+// An edit over several rows that keeps the row count, such as a block edit or a visual `~`, lands one row at a time. One `insertText` over the span would rewrite every row between the ends, and an inline mark or a chip in the unchanged text would not survive. Each row loses only what changed, last row first, so the indexes of the rows above stay valid. Undo takes one step per row.
+function land_by_row(box: RichBox, text: string): boolean | undefined {
+  let end = box.selectionEnd;
+  const was_rows = box.value.slice(box.selectionStart, end).split("\n");
+  const now_rows = text.split("\n");
+  if (was_rows.length < 2 || was_rows.length !== now_rows.length) return undefined;
+  for (let row = was_rows.length - 1; row >= 0; row--) {
+    const [was, now] = [was_rows[row]!, now_rows[row]!];
+    const start = end - was.length;
+    end = start - 1;
+    let head = 0;
+    while (head < was.length && was[head] === now[head]) head++;
+    // A cut inside a surrogate pair would insert half a character.
+    if (/[\ud800-\udbff]/.test(was[head - 1] ?? "")) head--;
+    let tail = 0;
+    while (tail < Math.min(was.length, now.length) - head && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+    if (/[\udc00-\udfff]/.test(was[was.length - tail] ?? "")) tail--;
+    if (was === now) continue;
+    box.setSelectionRange(start + head, start + was.length - tail);
+    const insert = now.slice(head, now.length - tail);
+    if (box.stale_ || !document.execCommand(insert ? "insertText" : "delete", false, insert)) return false;
+  }
+  return true;
+}
+
 // One engine edit is one `delete`, or an `insertText` for each line of the text with an `insertParagraph` between them. A "\n" inside `insertText` would make a `<br>` on a bare host and nothing on a framework's.
 export function run_command(host: HTMLElement, box: RichBox, command: RichCommand, text = ""): boolean {
   if (command === "undo" || command === "redo") return walk_history(host, box, command);
   // The adapter reads the unchanged text as an edit the field did not take.
   if (box.stale_) return false;
   if (command === "delete") return document.execCommand("delete");
+  const by_row = land_by_row(box, text);
+  if (by_row !== undefined) return by_row;
   const lines = text.split("\n");
   for (let at = 0; at < lines.length; at++) {
     if (at > 0 && !document.execCommand("insertParagraph")) return false;

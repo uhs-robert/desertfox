@@ -1,10 +1,10 @@
-// Vim block visual mode (Ctrl-V) in a textarea: the VIM [VB] label, I, A, $A, d, c, r and `.` over several rows, the first Ctrl-V that loads the bundle, and a contenteditable box that refuses it. Real key presses, Alt+N as the entry. Set DESERTFOX_SHOT_DIR to also save screenshots of the drawn block.
+// Vim block visual mode (Ctrl-V) in a textarea: the VIM [VB] label, I, A, $A, d, c, r and `.` over several rows, the first Ctrl-V that loads the bundle, and a contenteditable box that takes it. Real key presses, Alt+N as the entry. Set DESERTFOX_SHOT_DIR to also save screenshots of the drawn block.
 import { ALT, CTRL } from "./harness.mjs";
 
 export const areas = ["keys", "bundles", "vim"];
 
 export async function run_cases(context) {
-  const { open_page, press_keys, in_active_tab, wait_takes_keys, poll_until, wait_event, events, expect, sleep, run_case, take_shot } = context;
+  const { open_page, press_keys, in_active_tab, wait_takes_keys, poll_until, events, sleep, run_case, take_shot } = context;
   const label_of = (page_id) => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
   const wait_label = (page_id, label) => poll_until(`${label} on ${page_id}`, async () => label_of(page_id) === label);
   const value_of = (id) => in_active_tab(`document.getElementById(${JSON.stringify(id)})?.value ?? null`);
@@ -88,7 +88,7 @@ export async function run_cases(context) {
     await wait_value("ta", "ZDef\nZDef\ncdef\ncdef");
   });
 
-  await run_case("a block in a contenteditable box is refused with a toast and Ctrl-V does not paste", async () => {
+  await run_case("a block in a contenteditable box starts, shows VIM [VB] and leaves on Escape", async () => {
     const page_id = "vb_rich";
     await open_page("rich", page_id, { new_tab: true });
     await wait_label(page_id, "INSERT");
@@ -96,10 +96,16 @@ export async function run_cases(context) {
     await in_active_tab(`document.getElementById("box").focus(); 0`);
     await press_keys(...ALT("n"));
     await wait_label(page_id, "VIM [N]");
-    const mark = events.length;
+    // The drawn rows are a popover layer of the bundle, shown beside the badge's: a block over two rows opens one more, and leaving the mode closes it.
+    const open_layers = () => in_active_tab(`document.querySelectorAll("[popover]:popover-open").length`);
+    const before = await open_layers();
     await press_keys(...CTRL("v"));
-    await wait_event(mark, (event) => event.type === "toast" && event.page_id === page_id, "the toast of the refused block");
-    expect(label_of(page_id) === "VIM [N]", `badge ${label_of(page_id)}`);
+    await wait_label(page_id, "VIM [VB]");
+    await press_keys("j");
+    await poll_until("the drawn block layer", async () => (await open_layers()) === before + 1);
+    await escape();
+    await wait_label(page_id, "VIM [N]");
+    await poll_until("the drawn block layer closed", async () => (await open_layers()) === before);
   });
 
   if (shot_dir) {
@@ -119,6 +125,29 @@ export async function run_cases(context) {
       await wait_label("vb_shots", "VIM [N]");
       await sleep(200);
       await take_shot(`${shot_dir}/block-gone.png`);
+    });
+
+    await run_case("screenshots of the drawn block in a contenteditable box: whole and scrolled", async () => {
+      await open_page("rich", "rich_plain_scroll_shots", { new_tab: true });
+      await wait_label("rich_plain_scroll_shots", "INSERT");
+      await wait_takes_keys("rich_plain_scroll_shots");
+      await in_active_tab(`document.getElementById("box").focus(); 0`);
+      await press_keys(...ALT("n"));
+      await wait_label("rich_plain_scroll_shots", "VIM [N]");
+      await press_keys("g", "g", "0", "l", "l", ...CTRL("v"));
+      await wait_label("rich_plain_scroll_shots", "VIM [VB]");
+      await press_keys("j", "j", "l");
+      await poll_until("the drawn block layer", async () => (await in_active_tab(`document.querySelectorAll("[popover]:popover-open").length`)) >= 2);
+      await sleep(300);
+      await take_shot(`${shot_dir}/block-rich.png`);
+      await press_keys("j", "j", "j", "j");
+      await sleep(200);
+      // The page scrolls its host: the drawn rows follow it and the rows scrolled out are clipped.
+      await in_active_tab(`document.getElementById("box").scrollTop = 120; 0`);
+      await sleep(300);
+      await take_shot(`${shot_dir}/block-rich-scrolled.png`);
+      await escape();
+      await wait_label("rich_plain_scroll_shots", "VIM [N]");
     });
   }
 }

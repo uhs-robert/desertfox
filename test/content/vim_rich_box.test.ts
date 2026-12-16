@@ -56,3 +56,95 @@ test("a multiline insert stops at the first command the page refuses", () => {
   refuse.length = 0;
   assert.deepEqual(commands, ["insertText"]);
 });
+
+// A box whose selection the test sets, and a log of each selection and command in order.
+function span_box(value: string, start: number, end: number, log: string[]) {
+  return { value, selectionStart: start, selectionEnd: end, stale_: false, setSelectionRange: (from: number, to: number) => log.push(`select ${from}-${to}`) } as unknown as ReturnType<typeof create_rich_box>;
+}
+
+// `refuse_at` is the 1-based command the page refuses, none by default.
+function run_logged(box: ReturnType<typeof create_rich_box>, text: string, log: string[], refuse_at = 0): boolean {
+  const document_ = (globalThis as unknown as { document: { execCommand: (...args: unknown[]) => boolean } }).document;
+  const original = document_.execCommand;
+  let ran = 0;
+  document_.execCommand = (name, _ui, data) => (log.push(data === undefined ? `${name}` : `${name} ${JSON.stringify(data)}`), ++ran !== refuse_at);
+  try {
+    return run_command({} as HTMLElement, box, "insertText", text);
+  } finally {
+    document_.execCommand = original;
+  }
+}
+
+test("an edit over rows that keeps the row count lands one command per changed row, last row first, with only the changed text", () => {
+  const log: string[] = [];
+  // Block over columns 1-2 of three rows: "abcd", "efgh", "ijkl".
+  const box = span_box("abcd\nefgh\nijkl", 0, 14, log);
+  assert.equal(run_logged(box, "ad\neh\nil", log), true);
+  assert.deepEqual(log, ["select 11-13", 'delete ""', "select 6-8", 'delete ""', "select 1-3", 'delete ""']);
+});
+
+test("a row that does not change gets no command, and a pure insertion selects nothing to replace", () => {
+  const log: string[] = [];
+  const box = span_box("ab\ncd\nef", 0, 8, log);
+  assert.equal(run_logged(box, "ab\ncXd\nef", log), true);
+  assert.deepEqual(log, ["select 4-4", 'insertText "X"']);
+});
+
+test("an edit that changes the row count keeps the one spanning insert", () => {
+  const log: string[] = [];
+  const box = span_box("ab\ncd", 0, 5, log);
+  assert.equal(run_logged(box, "x\ny\nz", log), true);
+  assert.deepEqual(log, ['insertText "x"', "insertParagraph", 'insertText "y"', "insertParagraph", 'insertText "z"']);
+});
+
+test("a row the page refuses stops the walk: the rows below stay edited and the rows above are not touched", () => {
+  const log: string[] = [];
+  const box = span_box("abcd\nefgh\nijkl", 0, 14, log);
+  assert.equal(run_logged(box, "ad\neh\nil", log, 2), false);
+  assert.deepEqual(log, ["select 11-13", 'delete ""', "select 6-8", 'delete ""']);
+});
+
+test("a stale selection on a later row stops the walk before its command", () => {
+  const log: string[] = [];
+  const box = span_box("abcd\nefgh", 0, 9, log);
+  box.setSelectionRange = (from: number, to: number) => (log.push(`select ${from}-${to}`), Object.assign(box, { stale_: log.length > 2 }), undefined);
+  assert.equal(run_logged(box, "ad\neh", log), false);
+  assert.deepEqual(log, ["select 6-8", 'delete ""', "select 1-3"]);
+});
+
+test("a row cut never lands inside a surrogate pair: one emoji over another that shares its high surrogate replaces the whole pair", () => {
+  const log: string[] = [];
+  const box = span_box("a\u{1f600}b\nc", 0, 6, log);
+  assert.equal(run_logged(box, "a\u{1f601}b\nc", log), true);
+  assert.deepEqual(log, ["select 1-3", 'insertText "\u{1f601}"']);
+});
+
+test("a tail that would start inside a pair is cut at the pair", () => {
+  const log: string[] = [];
+  // The two emoji share their low surrogate (U+DE00 here), so the common tail would start in the middle of the pair.
+  const box = span_box("a\u{1f600}\nc", 0, 5, log);
+  assert.equal(run_logged(box, "a\u{1f200}\nc", log), true);
+  assert.deepEqual(log, ["select 1-3", 'insertText "\u{1f200}"']);
+});
+
+test("rows with bold ab then italic cd, and a chip then efg: deleting column 1 selects only that character in each row", () => {
+  const log: string[] = [];
+  // The flat text of the two rows. The chip is one placeholder character, and a mark boundary is no character.
+  const box = span_box("abcd\n\uFFFCefg", 0, 9, log);
+  assert.equal(run_logged(box, "acd\n\uFFFCfg", log), true);
+  assert.deepEqual(log, ["select 6-7", 'delete ""', "select 1-2", 'delete ""'], "no range holds the chip, or the edge of the bold and italic runs");
+});
+
+test("an edit that only prefixes each row (the same row count) inserts at each row start and touches nothing else", () => {
+  const log: string[] = [];
+  const box = span_box("ab\ncd", 0, 5, log);
+  assert.equal(run_logged(box, "  ab\n  cd", log), true);
+  assert.deepEqual(log, ["select 3-3", 'insertText "  "', "select 0-0", 'insertText "  "']);
+});
+
+test("edge_at_ gives the DOM point of a flat index, and none past the text", () => {
+  const { host, text } = host_with("abcd");
+  const box = create_rich_box(host);
+  assert.deepEqual(box.edge_at_(2), { node: text, offset: 2 });
+  assert.equal(box.edge_at_(9), undefined);
+});

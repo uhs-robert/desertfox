@@ -128,3 +128,48 @@ test("a translate or an identity transform still draws, and a box that cannot dr
   page.frames.shift()!();
   assert.ok(mirror_writes > writes, "a changed box tries again");
 });
+
+// A contenteditable box: the rectangles of each part's DOM range, clipped to the host. The fake page's range gives two rectangles, one inside the host (10,10 to 50,30) and one below it.
+function rich_source(connected = { value: true }) {
+  const asked: number[] = [];
+  const source = {
+    host_: {
+      get isConnected() {
+        return connected.value;
+      },
+      getBoundingClientRect: () => ({ left: 10, top: 10, right: 50, bottom: 30, width: 40, height: 20 }),
+    },
+    edge_at_: (index: number) => (asked.push(index), index > 8 ? undefined : { node: {}, offset: index }),
+  };
+  return { asked, source: source as unknown as Parameters<ReturnType<typeof create_block_overlay>["show_"]>[0], connected };
+}
+
+test("a rich box draws each part's range rectangles clipped to its host, so a scrolled-out rectangle draws nothing", () => {
+  const page = install_fake_page({ mirror_height: 20 });
+  const overlay = create_block_overlay();
+  const rich = rich_source();
+  overlay.show_(rich.source, [
+    [0, 2],
+    [6, 6],
+    [9, 12],
+  ]);
+  assert.deepEqual(rich.asked, [0, 2, 9, 12], "an empty part asks for no point");
+  assert.equal(page.is_open(), true);
+  assert.equal(page.cells.length, 1);
+  assert.match(page.cells[0]!.cssText!, /left: 10px; top: 12px; width: 20px; height: 12px/);
+  assert.doesNotMatch(page.cells[0]!.cssText!, /opacity/, "the tint is one layer, so overlapping rectangles do not darken");
+});
+
+test("a rich box is redrawn each frame and the loop ends when the host is gone", () => {
+  const page = install_fake_page({ mirror_height: 20 });
+  const overlay = create_block_overlay();
+  const rich = rich_source();
+  overlay.show_(rich.source, [[0, 2]]);
+  assert.equal(page.frames.length, 1);
+  page.frames.shift()!();
+  assert.equal(page.frames.length, 1, "still following");
+  rich.connected.value = false;
+  page.frames.shift()!();
+  assert.equal(page.frames.length, 0);
+  assert.equal(page.is_open(), false);
+});

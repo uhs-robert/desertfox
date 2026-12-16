@@ -107,6 +107,135 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     });
   }
 
+  // Block visual mode (Ctrl-V) in a rich box. The stand-in of the "model" kind has the word "split", so its history makes one entry for each paragraph an edit touches: the undo counts are real, and the rows of one block edit are not merged into one.
+  // Ctrl-V first, then the motions that size the block once the mode shows, then the keys of the command.
+  const block = async (page_id, motions, ...command) => {
+    await press_keys(...CTRL("v"));
+    await wait_label(page_id, "VIM [VB]");
+    await press_keys(...motions);
+    await press_keys(...command);
+  };
+  const undo_counts = async () => JSON.parse(await in_active_tab(`JSON.stringify([document.body.dataset.undoKeys, document.body.dataset.nativeUndo])`));
+  for (const kind of ["plain", "model"]) {
+    await run_case(`${kind}: Ctrl-V j d deletes the column in both rows, one native edit for each row, and u takes back the last row edited`, async () => {
+      const page_id = `rich_${kind}_split_blockd`;
+      await enter(page_id);
+      await press_keys("0", "l");
+      await block(page_id, ["j"], "d");
+      await wait_lines(["oe two", "tree four", "five"]);
+      await wait_label(page_id, "VIM [N]");
+      await press_keys("u");
+      // The first row was the last edit, so it is the one that comes back. The other row stays changed: one u undoes one native entry.
+      await wait_lines(["one two", "tree four", "five"]);
+      const counts = await undo_counts();
+      expect(counts[0] === (kind === "model" ? "1" : "0") && counts[1] === (kind === "model" ? "0" : "1"), `after one u: ${await lines_of()}, ${counts[0]} undo keys and ${counts[1]} native undos`);
+    });
+
+    await run_case(`${kind}: I types in the first row, Escape copies it into the others and the caret rests at the left column`, async () => {
+      const page_id = `rich_${kind}_split_blocki`;
+      await enter(page_id);
+      await press_keys("0", "l");
+      await block(page_id, ["j"], "I");
+      await wait_label(page_id, "VIM [I]");
+      await press_keys("X");
+      await wait_lines(["oXne two", "three four", "five"]);
+      await escape();
+      await wait_label(page_id, "VIM [N]");
+      await wait_lines(["oXne two", "tXhree four", "five"]);
+      await press_keys("x");
+      await wait_lines(["one two", "tXhree four", "five"]);
+    });
+
+    await run_case(`${kind}: A pads the short row with spaces and $A types at the end of every row`, async () => {
+      const page_id = `rich_${kind}_split_blocka`;
+      await enter(page_id);
+      await press_keys("j", "0", "w");
+      await block(page_id, ["j"], "A");
+      await wait_label(page_id, "VIM [I]");
+      await press_keys("Y");
+      await wait_lines(["one two", "three fYour", "five"]);
+      await escape();
+      await wait_label(page_id, "VIM [N]");
+      await wait_lines(["one two", "three fYour", "five   Y"]);
+      await press_keys("g", "g", "0");
+      await block(page_id, ["j", "$"], "A");
+      await wait_label(page_id, "VIM [I]");
+      await press_keys("Z");
+      await wait_lines(["one twoZ", "three fYour", "five   Y"]);
+      await escape();
+      await wait_label(page_id, "VIM [N]");
+      await wait_lines(["one twoZ", "three fYourZ", "five   Y"]);
+    });
+
+    await run_case(`${kind}: a block c, r and . change the column in every row`, async () => {
+      const page_id = `rich_${kind}_split_blockc`;
+      await enter(page_id);
+      await press_keys("0");
+      await block(page_id, ["j", "l"], "c");
+      await wait_label(page_id, "VIM [I]");
+      await press_keys("a", "b");
+      await wait_lines(["abe two", "ree four", "five"]);
+      await escape();
+      await wait_label(page_id, "VIM [N]");
+      await wait_lines(["abe two", "abree four", "five"]);
+      await press_keys("0");
+      await block(page_id, ["j", "l"], "r", "Z");
+      await wait_lines(["ZZe two", "ZZree four", "five"]);
+      await press_keys("0");
+      await block(page_id, ["j"], "d");
+      await wait_lines(["Ze two", "Zree four", "five"]);
+      await press_keys(".");
+      await wait_lines(["e two", "ree four", "five"]);
+    });
+  }
+
+  // ProseMirror writes the selection back after each selectionchange, so the stand-in of the "pm" word does too.
+  for (const id of ["rich_model_pm_blockjk", "rich_plain_pm_blockjk"]) {
+    await run_case(`${id}: j and k move the block's caret row, so the block grows and shrinks over rows`, async () => {
+      await enter(id);
+      await press_keys("0", "l");
+      await block(id, ["j", "j", "k"], "d");
+      await wait_lines(["oe two", "tree four", "five"]);
+    });
+  }
+
+  // A line feed in the text of a `break-spaces` host is a line break on screen, so it is a row for j and k.
+  await run_case("rich_plain_nl_jk: j and k move between rows that line feeds make in a break-spaces host", async () => {
+    await enter("rich_plain_nl_jk");
+    await press_keys("0", "l", "j", "x");
+    await wait_lines(["one two", "tree four", "five"]);
+    await press_keys("k", "x");
+    await wait_lines(["oe two", "tree four", "five"]);
+  });
+
+  await run_case("plain: a block over rows with a bold run and a chip changes the plain text and keeps both", async () => {
+    const page_id = "rich_plain_marks_block";
+    await enter(page_id);
+    expect((await in_active_tab(`document.body.dataset.marks`)) === JSON.stringify([["two"], 1]), "the fixture has a bold run and a chip");
+    await press_keys("0", "l");
+    await block(page_id, ["j"], "d");
+    await wait_lines(["oe two", "tree Xfour", "five"]);
+    await press_keys("0");
+    await block(page_id, ["j"], "r", "Q");
+    await wait_lines(["Qe two", "Qree Xfour", "five"]);
+    const marks = await in_active_tab(`document.body.dataset.marks`);
+    expect(marks === JSON.stringify([["two"], 1]), `the bold runs and the chip count are ${marks}`);
+  });
+
+  await run_case("model: A padding that the host collapses keeps the refusal that the field changed the edit", async () => {
+    const page_id = "rich_model_split_collapse_block";
+    await enter(page_id);
+    await press_keys("j", "0", "w");
+    await block(page_id, ["j"], "A");
+    await wait_label(page_id, "VIM [I]");
+    const mark = events.length;
+    await press_keys("Y");
+    await wait_lines(["one two", "three fYour", "five"]);
+    await escape();
+    await wait_event(mark, (event) => event.type === "toast" && event.page_id === page_id, "the toast of the refused padding");
+    expect(label_of(page_id) === "VIM [N]", `badge ${label_of(page_id)}`);
+  });
+
   await run_case("model: u and Ctrl+R go through the page's own history keys, never the browser's undo", async () => {
     await enter("rich_model_history");
     await press_keys("0", "x");
