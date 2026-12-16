@@ -202,7 +202,7 @@ function visual_step(state: VimState, parse: Parse, key: string, where: Where): 
   if (key === "<C-v>") return where.block ? finish(parse, same("visual_block")) : cancel(parse, where);
   if (key === "o") return finish(parse, { caret: where.anchor, anchor: where.caret, want: state.want });
   if (key === "r") return { pending: { ...parse, keys: [...parse.keys, key], wait: "r" } };
-  const action = { d: "d", x: "d", c: "c", s: "c", y: "y", "~": "~", p: "p", P: "P", J: "J", ...(state.mode === "visual_block" && { I: "I", A: "A", O: "O" }) }[key];
+  const action = { d: "d", x: "d", c: "c", s: "c", y: "y", "~": "~", u: "u", U: "U", p: "p", P: "P", J: "J", ...(state.mode === "visual_block" && { I: "I", A: "A", O: "O" }) }[key];
   if (!action) return undefined;
   return finish({ ...parse, keys: [...parse.keys, key] }, visual_operate(action, visual_context(state, parse, where)));
 }

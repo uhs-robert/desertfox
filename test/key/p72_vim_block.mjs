@@ -88,6 +88,18 @@ export async function run_cases(context) {
     await wait_value("ta", "ZDef\nZDef\ncdef\ncdef");
   });
 
+  await run_case("U and u change the case of the covered part of each row and O keeps the block's width on a short row", async () => {
+    await vim_with("vb_case", ["abcdef", "ab", "abcdefgh"]);
+    await press_keys("l", ...CTRL("v"), "j", "j", "l", "U");
+    await wait_label("vb_case", "VIM [N]");
+    await wait_value("ta", "aBCdef\naB\naBCdefgh");
+    await press_keys("g", "g", "l", ...CTRL("v"), "j", "j", "l", "u");
+    await wait_value("ta", "abcdef\nab\nabcdefgh");
+    await vim_with("vb_case_o", ["ab", "abcdef", "uvwxyz"]);
+    await press_keys(...CTRL("v"), "j", "l", "l", "l", "O", "U");
+    await wait_value("ta", "AB\nABCdef\nuvwxyz");
+  });
+
   await run_case("a block in a contenteditable box starts, shows VIM [VB] and leaves on Escape", async () => {
     const page_id = "vb_rich";
     await open_page("rich", page_id, { new_tab: true });

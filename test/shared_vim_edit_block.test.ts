@@ -116,7 +116,31 @@ test("o moves to the opposite corner and O to the other column of the same rows"
 });
 
 test("O keeps every row of the block when the other column is past the end of a short row", () => {
-  assert.equal(run("|ab\nabcdef\nuvwxyz", "<C-v>jlllOd"), "|\ncdef\nuvwxyz");
+  assert.equal(run("|ab\nabcdef\nuvwxyz", "<C-v>jlllOd"), "|\ndef\nuvwxyz");
+  assert.equal(run("|ab\nabcdef\nuvwxyz", "<C-v>jlllOOd"), "|\ndef\nuvwxyz");
+  assert.equal(run("|ab\nabcdef\nuvwxyz", "<C-v>jlllOU"), "|AB\nABCdef\nuvwxyz");
+});
+
+test("u and U change the case of the covered part of every row and put the caret at the top left", () => {
+  assert.equal(run("a|bcdef\nab\nabcdefgh\nxyz", "<C-v>jjlU"), "a|BCdef\naB\naBCdefgh\nxyz");
+  assert.equal(run("A|BCDEF\nAB\nABCDEFGH\nXYZ", "<C-v>jjlu"), "A|bcDEF\nAb\nAbcDEFGH\nXYZ");
+  assert.equal(run("a|bcdef\nab\nabcdefgh\nxyz", "<C-v>jj$U"), "a|BCDEF\naB\naBCDEFGH\nxyz");
+  assert.equal(run("abcdef\nab\nabcdefgh", "jl<C-v>jlU"), "abcdef\na|B\naBCdefgh");
+  assert.equal(run("|abc\nde\nfghi", "<C-v>jjllOU"), "|ABC\nDE\nFGHi");
+  assert.equal(run("|abc\nde\nfghi", "<C-v>jjllU"), "|ABC\nDE\nFGHi");
+  assert.equal(run("a|bcdef\nabcdef", "<C-v>jl3U"), "a|BCdef\naBCdef");
+  assert.equal(run("a|bcdef\nabcdef", "<C-v>jlu"), "a|bcdef\nabcdef");
+  assert.equal(run("|\u00dfa\n\u00dfa", "<C-v>jU"), "|\u1e9ea\n\u1e9ea");
+});
+
+test("u and U write no register and leave the one that is there", () => {
+  const played = play("a|bcd\nabcd", "<C-v>jlyU");
+  assert.deepEqual(played.register, { text: "bc\nbc", linewise: false });
+  assert.equal(play("a|bcd\nabcd", "<C-v>jlyjl<C-v>jlU").register?.text, "bc\nbc");
+});
+
+test(". repeats u and U over the same rows and width from the caret", () => {
+  assert.equal(run("|abcd\nabcd\nabcd\nabcd", "<C-v>jlUjj."), "ABcd\nABcd\n|ABcd\nABcd");
 });
 
 test("I does not split an emoji at the block column of the first row", () => {
@@ -170,7 +194,7 @@ test("random block keys keep the text and the caret valid", () => {
   let seed = 11;
   const next = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
   const texts = ["a\u{1F600}b\u{1F600}\u{1F600}\n\u{1F600}x\nab", "abc\n\n\u{1F600}\n  d e", "x", "\n\nabcdef\nab"];
-  const keys = ["j", "k", "l", "h", "$", "0", "o", "O", "d", "c", "y", "r", "~", "I", "A", "x", "s", ".", "<Escape>", "<C-v>", "v", "=\u{1F600}", "=z", "Q"];
+  const keys = ["j", "k", "l", "h", "$", "0", "o", "O", "d", "c", "y", "r", "~", "u", "U", "I", "A", "x", "s", ".", "<Escape>", "<C-v>", "v", "=\u{1F600}", "=z", "Q"];
   for (let run = 0; run < 800; run++) {
     const text = texts[Math.floor(next() * texts.length)]!;
     const script = Array.from({ length: 12 }, () => keys[Math.floor(next() * keys.length)]!).join("");

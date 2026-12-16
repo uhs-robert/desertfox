@@ -6,19 +6,25 @@ import type { Done, Edit } from "./types.ts";
 // The edit as the adapter applies it: none when it changes nothing.
 export const net_edit = (text: string, edit: Edit | undefined): Edit | undefined => (edit && text.slice(edit.start, edit.end) !== edit.insert ? edit : undefined);
 
-// A swap that needs more than one code point (ŉ would become two) leaves the character alone, as vim does. ß has no one-point uppercase in JS, so it is mapped by hand.
-export const toggled_case = (text: string): string =>
+// `toggle` swaps each letter's case, `upper` and `lower` set it. A change that needs more than one code point (ŉ would become two) leaves the character alone, as vim does. ß has no one-point uppercase in JS, so it is mapped by hand for `U` and `~`.
+export type CaseKind = "upper" | "lower" | "toggle";
+
+export const case_of = (text: string, kind: CaseKind): string =>
   Array.from(text, (char) => {
     const lower = char.toLowerCase();
-    const swapped = char === lower ? (char === "ß" ? "ẞ" : char.toUpperCase()) : lower;
-    return Array.from(swapped).length === 1 ? swapped : char;
+    const upper = char === "ß" ? "ẞ" : char.toUpperCase();
+    const changed = kind === "upper" ? upper : kind === "lower" || char !== lower ? lower : upper;
+    return Array.from(changed).length === 1 ? changed : char;
   }).join("");
+
+// The visual keys that change case: `~` swaps it, `u` lowers it and `U` raises it.
+export const CASE_KEYS: Readonly<Record<string, CaseKind>> = { "~": "toggle", u: "lower", U: "upper" };
 
 // `~`: the count characters from the caret, to the end of the line. The caret moves past them.
 export function toggle_case(text: string, caret: number, count: number): Done {
   const end = advance_in_row(text, caret, count);
   if (end <= caret) return { caret, refused: true };
-  const insert = toggled_case(text.slice(caret, end));
+  const insert = case_of(text.slice(caret, end), "toggle");
   const edit = { start: caret, end, insert };
   return { edit, caret: clamp_caret(apply_edit(text, edit), caret + insert.length), repeatable: true };
 }

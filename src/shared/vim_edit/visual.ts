@@ -6,7 +6,7 @@ import { apply_operator, rows_span } from "./operator.ts";
 import type { OperatorContext, Span } from "./operator.ts";
 import { put_text } from "./put.ts";
 import { read_register, write_register } from "./registers.ts";
-import { join_rows, toggled_case } from "./edits.ts";
+import { case_of, CASE_KEYS, join_rows } from "./edits.ts";
 import type { BlockFill, Done, Edit, VimMode, VimState, VisualShape } from "./types.ts";
 
 export type VisualEnds = { anchor: number; caret: number };
@@ -94,8 +94,8 @@ export function visual_operate(key: string, c: VisualContext): Done {
       const insert = Array.from(c.text.slice(span.start, span.end), (char) => (char === "\n" ? char : c.char!)).join("");
       return edited(c.text, { start: span.start, end: span.end, insert }, span.start);
     }
-    if (key === "~") {
-      const insert = toggled_case(c.text.slice(span.start, span.end));
+    if (key in CASE_KEYS) {
+      const insert = case_of(c.text.slice(span.start, span.end), CASE_KEYS[key]!);
       return edited(c.text, { start: span.start, end: span.end, insert }, home);
     }
     return replace_selection(key as "p" | "P", span, c);

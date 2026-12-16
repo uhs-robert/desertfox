@@ -8,3 +8,8 @@ test("~ makes a capital sharp s from ss and leaves a letter whose swap is not on
   assert.equal(run("|ŉa", "~"), "ŉ|a");
   assert.equal(run("|ŉß", "V~"), "|ŉẞ");
 });
+
+test("u and U in a selection leave a letter whose change is not one character, and U makes ẞ from ß", () => {
+  assert.equal(run("|ßŉa", "vllU"), "|ẞŉA");
+  assert.equal(run("|ßŉA", "vllu"), "|ßŉa");
+});

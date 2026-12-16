@@ -1,7 +1,7 @@
 // Block visual mode over a string: the rows from the anchor's to the caret's and the columns between them. The `vim_block` bundle holds this file, and `vim.js` reaches it only through `VimView.block`.
 // A column is a UTF-16 offset from the start of its row, so a tab or a wide character counts as one, as the engine's `j` and `k` do.
 
-import { toggled_case } from "./edits.ts";
+import { case_of, CASE_KEYS } from "./edits.ts";
 import { after_char, apply_edit, base_start, clamp_caret, row_count, row_end, row_last, row_of, start_of_row } from "./lines.ts";
 import { write_register } from "./registers.ts";
 import type { BlockFill, Done, Edit, VimState, VisualShape } from "./types.ts";
@@ -13,10 +13,11 @@ export type BlockEnds = VisualEnds & { want: VimState["want"] };
 type Block = { first_row: number; last_row: number; left: number; right: number; to_end: boolean };
 
 // The column of an end. After `j`, `k` or `$` onto a shorter row vim keeps the caret one past the row's last character, where the engine rests on the last character, so a `want` that reaches past the row says so.
-function column(text: string, index: number, want: VimState["want"]): number {
+function column(text: string, index: number, wants: VimState["want"]): number {
   const start = start_of_row(text, row_of(text, index));
   const length = row_end(text, index) - start;
-  return want?.caret === index && want.col >= length ? (want.exact ? want.col : length) : index - start;
+  const want = [wants, wants?.anchor].find((one) => one?.caret === index);
+  return want && want.col >= length ? (wants?.exact ? want.col : length) : index - start;
 }
 
 // `$` makes the block reach the end of every row, until a key moves the caret elsewhere (`o` ends it, as in vim).
@@ -63,14 +64,17 @@ function rewrite(text: string, rows: Row[], change: (part: string) => string): E
 function operate(key: string, c: VisualContext): Done {
   const b = block_of(c.text, { ...c.ends, want: c.want });
   if (key === "O") {
-    // A column past the end of a short row stops at that row's end, so the block keeps its rows.
-    const same_row_at = (index: number, other: number): number => {
+    // A column past the end of a short row stops on that row's last character, so the block keeps its rows. The two `want`s keep the columns the ends aimed for, so the block keeps its width as in vim.
+    const same_row_at = (index: number, col: number): number => {
       const start = start_of_row(c.text, row_of(c.text, index));
-      return Math.min(start + column(c.text, other, c.want), row_last(c.text, start));
+      return Math.min(start + col, row_last(c.text, start));
     };
-    return { caret: same_row_at(c.ends.caret, c.ends.anchor), anchor: same_row_at(c.ends.anchor, c.ends.caret), mode: "visual_block" };
+    const [caret_col, anchor_col] = [column(c.text, c.ends.caret, c.want), column(c.text, c.ends.anchor, c.want)];
+    const caret = same_row_at(c.ends.caret, anchor_col);
+    const anchor = same_row_at(c.ends.anchor, caret_col);
+    return { caret, anchor, mode: "visual_block", want: { col: anchor_col, caret, anchor: { col: caret_col, caret: anchor } } };
   }
-  if (!/^[dcsyrI~A]$/.test(key)) return { caret: c.ends.caret, anchor: c.ends.anchor, refused: true, want: c.want };
+  if (!/^[dcsyrI~uUA]$/.test(key)) return { caret: c.ends.caret, anchor: c.ends.anchor, refused: true, want: c.want };
   const rows = rows_of(c.text, b);
   const home = start_of_row(c.text, b.first_row) + b.left;
   const done = { mode: "normal" as const, visual: shape_of(b, b.last_row - b.first_row + 1), repeatable: true };
@@ -84,8 +88,8 @@ function operate(key: string, c: VisualContext): Done {
     const edit = pad ? { start: row_finish, end: row_finish, insert: pad } : undefined;
     return { ...done, edit, caret: pad ? row_finish + pad.length : at, insert: true, insert_count: c.count, fill, visual: done.visual };
   }
-  if (key === "r" || key === "~") {
-    const edit = rewrite(c.text, rows, key === "~" ? toggled_case : (part) => part.replace(/[^]\p{M}*/gu, () => c.char!));
+  if (key === "r" || key in CASE_KEYS) {
+    const edit = rewrite(c.text, rows, key in CASE_KEYS ? (part) => case_of(part, CASE_KEYS[key]!) : (part) => part.replace(/[^]\p{M}*/gu, () => c.char!));
     return { ...done, edit, caret: clamp_caret(apply_edit(c.text, edit), home) };
   }
   const taken = rows.map(({ part }) => (part ? c.text.slice(...part) : "")).join("\n");

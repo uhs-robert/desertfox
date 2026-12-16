@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { field, press, run } from "./support/vim_edit_run.ts";
 import { vim_key, initial_state } from "../src/shared/vim_edit/index.ts";
+import { BLOCK_OPS } from "../src/shared/vim_edit/block.ts";
 
 test(". repeats an edit with its operator, motion and count", () => {
   assert.equal(run("|abcd", "x."), "|cd");
@@ -74,4 +75,18 @@ test(". after d* searches again from the caret, and . after dn uses the current 
 test("n after a repeat uses the search of the last * or #", () => {
   assert.equal(run("|ab cd ab cd", "*x.n"), "|ab cd  cd");
   assert.equal(run("|ab cd ab cd", "*xn"), "|ab cd b cd");
+});
+
+test(". repeats a block u over the same rows and width from the caret", () => {
+  const block = { ...BLOCK_OPS, draw_: () => {}, clear_: () => {} };
+  let text = "ab\nab\nab\nab";
+  let state = initial_state();
+  let at = { caret: 0, anchor: 0 };
+  for (const key of ["<C-v>", "j", "U", "j", "j", "."]) {
+    const result = vim_key(state, key, { text, ...at, block });
+    state = result.state;
+    if (result.edit) text = text.slice(0, result.edit.start) + result.edit.insert + text.slice(result.edit.end);
+    at = { caret: result.caret, anchor: result.anchor };
+  }
+  assert.equal(text, "Ab\nAb\nAb\nAb");
 });

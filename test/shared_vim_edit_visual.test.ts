@@ -159,3 +159,25 @@ test("Vr, V~ and Vy put the caret on the row start unless the caret end is on a 
   assert.equal(run("abc\nd|ef", "Vkjy"), "abc\n|def");
   assert.equal(run("  ab|c\n def", "Vj~"), "|  ABC\n DEF");
 });
+
+// Cases below were compared with `vim -es` 9.2.
+test("u and U lower or raise the selection, leave the mode and rest the caret at its start", () => {
+  assert.equal(run("|Abc DeF\nxyZ ß\nQq", "vlllU"), "|ABC DeF\nxyZ ß\nQq");
+  assert.equal(run("|Abc DeF\nxyZ ß\nQq", "vjlU"), "|ABC DEF\nXYZ ß\nQq");
+  assert.equal(run("|Abc DeF\nxyZ ß\nQq", "Vu"), "|abc def\nxyZ ß\nQq");
+  assert.equal(run("|Abc DeF\nxyZ ß\nQq", "jVkU"), "|ABC DEF\nXYZ ẞ\nQq");
+  assert.equal(run("Abc |DeF\nxyZ ß", "vlu"), "Abc |deF\nxyZ ß");
+  assert.equal(run("|Abc DeF", "vl3U"), "|ABc DeF");
+  assert.equal(run("|ŉa", "vlU"), "|ŉA");
+});
+
+test("u and U write no register", () => {
+  const f = press(field("|Abc"), "vly");
+  press(f, "vlU");
+  assert.equal(f.state.registers['"']?.text, "Ab");
+});
+
+test(". repeats u and U over the same amount of text", () => {
+  assert.equal(run("|abcdef", "vlUll."), "AB|CDef");
+  assert.equal(run("|ab\ncd\nef\ngh", "VUjj."), "AB\ncd\n|EF\ngh");
+});

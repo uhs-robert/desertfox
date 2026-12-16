@@ -44,7 +44,8 @@ export type VimState = {
   last_search?: LastSearch | undefined;
   // The column that `j` and `k` aim for, valid only while the caret is still where they left it.
   // `exact` marks a block that `.` selected again: its column holds past the end of a short row.
-  want?: { col: number; caret: number; exact?: true } | undefined;
+  // `anchor` is the same for the other end of a block, which `O` leaves on a short row.
+  want?: { col: number; caret: number; exact?: true; anchor?: { col: number; caret: number } } | undefined;
   replace?: Replace | undefined;
 };
 
