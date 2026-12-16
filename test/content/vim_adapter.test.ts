@@ -1177,6 +1177,18 @@ test("a dot replay whose row copy the page refuses steps the caret left", async 
   assert.equal(s.box.selectionStart, 1, "one left of the end of the typed text");
 });
 
+test("a count expansion the page refuses shows a toast and copies nothing into the other rows", async () => {
+  const s = setup("abc\nabc", 1, { block: true });
+  await type(s, "<C-v>", "j", "2", "I");
+  typing(s.box, "X");
+  // The page refuses the count expansion only, so a copy that ran anyway would land.
+  let refusals = 1;
+  Object.defineProperty(s.box.page, "cancel_input", { get: () => refusals-- > 0 });
+  escape_insert(s);
+  assert.equal(s.toasts.length, 1);
+  assert.equal(s.box.value, "aXbc\nabc", "no text reached the other rows");
+});
+
 test("a visual Ctrl-V in a rich box is refused with a toast", async () => {
   const rich = setup("abc", 0, { rich: true });
   await type(rich, "v");

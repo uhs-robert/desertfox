@@ -333,8 +333,8 @@ export function create_session(deps: SessionDeps) {
       if (began?.box === box) {
         const end = box.value.length - (began.length - began.start);
         typed = { text: end >= began.start && box.selectionStart === end ? box.value.slice(began.start, end) : "", secret: began.secret };
-        if (typed.text && began.count > 1) land_edit(box, { start: end, end, insert: repeated(typed.text, began.line, began.count - 1) }, exec);
-        const copied = copy_to_rows(box, began.fill, typed.text.repeat(began.count));
+        const grown = typed.text && began.count > 1 ? land_edit(box, { start: end, end, insert: repeated(typed.text, began.line, began.count - 1) }, exec) : undefined;
+        const copied = grown && !grown.ok ? grown : copy_to_rows(box, began.fill, typed.text.repeat(began.count));
         if (typeof copied === "object") deps.show_toast(copied.message);
         else if (copied) return;
       }
