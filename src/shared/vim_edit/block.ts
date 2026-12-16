@@ -132,7 +132,7 @@ function put_block(text: string, caret: number, register: Register, count: numbe
     // A column on combining marks goes after them, as vim counts them as no width. One inside an emoji goes before it.
     const marks = line.slice(col).search(/\P{M}|$/u);
     const cut = marks ? col + marks : base_start(line, col);
-    lines[top + at] = line.slice(0, cut).padEnd(col) + Array.from({ length: count }, (_, copy) => row + (copy < count - 1 || line.length > col ? pad : "")).join("") + line.slice(cut);
+    lines[top + at] = line.slice(0, cut).padEnd(col) + Array.from({ length: count }, (_, copy) => row + (copy < count - 1 || line.length > cut ? pad : "")).join("") + line.slice(cut);
   });
   const after = lines.join("\n");
   return { edit: { start: first, end, insert: after.slice(first, after.length - text.length + end) }, caret: clamp_caret(after, first + col), repeatable: true };
