@@ -1,6 +1,7 @@
 // Block visual mode over a string: the rows from the anchor's to the caret's and the columns between them. The `vim_block` bundle holds this file, and `vim.js` reaches it only through `VimView.block`.
 // A column is a UTF-16 offset from the start of its row, so a tab or a wide character counts as one, as the engine's `j` and `k` do.
 
+import { DEFAULT_EXPANDTAB, DEFAULT_SHIFTWIDTH } from "../default_settings.ts";
 import { case_of, CASE_KEYS } from "./edits.ts";
 import { after_char, apply_edit, base_start, clamp_caret, first_non_blank_in_row, row_count, row_end, row_last, row_of, start_of_row } from "./lines.ts";
 import { write_register } from "./registers.ts";
@@ -134,9 +135,13 @@ function operate(key: string, c: VisualContext): Done {
   const home = start_of_row(c.text, b.first_row) + b.left;
   const done = { mode: "normal" as const, visual: shape_of(b, b.last_row - b.first_row + 1), repeatable: true };
   if (key === "<" || key === ">") {
+    const { width, expand } = c.indent ?? { width: DEFAULT_SHIFTWIDTH, expand: DEFAULT_EXPANDTAB };
     const block = c.mode === "visual_block";
-    const edit = shift_rows(c.text, b, block ? b.left : undefined, key === ">", c.indent!.width * c.count, c.indent!.expand);
-    return { ...done, counts_without_edit: true, edit, caret: block ? clamp_caret(apply_edit(c.text, edit), home) : first_non_blank_in_row(apply_edit(c.text, edit), start_of_row(c.text, b.first_row)) };
+    const edit = shift_rows(c.text, b, block ? b.left : undefined, key === ">", width * c.count, expand);
+    const after = apply_edit(c.text, edit);
+    const row = start_of_row(c.text, b.first_row);
+    // A shift that shortens the first row (tabs for spaces) can leave the left column past its end, and vim then rests on the row start.
+    return { ...done, counts_without_edit: true, edit, caret: block ? clamp_caret(after, home > row_end(after, row) ? row : home) : first_non_blank_in_row(after, row) };
   }
   if (key === "I" || key === "A") {
     const row_start = start_of_row(c.text, b.first_row);

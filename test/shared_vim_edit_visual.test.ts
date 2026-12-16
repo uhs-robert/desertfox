@@ -213,6 +213,12 @@ test("> and < shift whole rows in V and v, skip an empty row, and rest the caret
   assert.equal(run_shifted("a|bc\ndef\nghi", "vj$>"), "    |abc\n    def\nghi");
 });
 
+test("> and < take the default shift when the view carries no indent", () => {
+  const f = field("|a\nb");
+  f.view = { block: SHIFT_VIEW.block } as typeof SHIFT_VIEW;
+  assert.equal(shown(press(f, "Vj>")), "    |a\n    b");
+});
+
 test("> and < do nothing without the block operations", () => {
   assert.equal(run("|ab\ncd", "Vj>"), "ab\n|cd");
   assert.equal(press(field("|ab\ncd"), "Vj>").state.mode, "visual_line");

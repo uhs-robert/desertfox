@@ -12,6 +12,12 @@ export async function run_cases(context) {
   const selection_of = (id) => in_active_tab(`((el) => el.selectionStart + "-" + el.selectionEnd)(document.getElementById(${JSON.stringify(id)}))`);
   const wait_selection = (id, expected) => poll_until(`${id} selection ${expected}`, async () => (await selection_of(id)) === expected);
   const escape = () => press_keys("-k", "Escape");
+  // One motion, then a wait until the box's selection has moved, so the next key never races it.
+  const step = async (...keys) => {
+    const before = await selection_of("ta");
+    await press_keys(...keys);
+    await poll_until(`the selection to move from ${before}`, async () => (await selection_of("ta")) !== before);
+  };
   const shot_dir = process.env.DESERTFOX_SHOT_DIR;
 
   // A textarea that holds `rows`, typed in insert mode, with the caret at the start of the text, in vim mode.
@@ -120,23 +126,38 @@ export async function run_cases(context) {
 
   await run_case("block > and < shift the covered part of each row by the indent, and . repeats", async () => {
     await vim_with("vb_shift", ["abcdef", "ab", "abcdefgh"]);
-    await press_keys("l", "l", ...CTRL("v"));
+    await step("l");
+    await step("l");
+    await press_keys(...CTRL("v"));
     await wait_label("vb_shift", "VIM [VB]");
-    await press_keys("j", "j");
+    await step("j");
+    await step("j");
     await wait_selection("ta", "12-13");
     await press_keys(">");
     await wait_label("vb_shift", "VIM [N]");
     await wait_value("ta", "ab    cdef\nab    \nab    cdefgh");
-    await press_keys("g", "g", "l", "l", ...CTRL("v"));
+    await step("g", "g");
+    await step("l");
+    await step("l");
+    await press_keys(...CTRL("v"));
     await wait_label("vb_shift", "VIM [VB]");
-    await press_keys("j", "j");
+    await step("j");
+    await step("j");
     await wait_selection("ta", "20-21");
     await press_keys("<");
     await wait_label("vb_shift", "VIM [N]");
     await wait_value("ta", "abcdef\nab\nabcdefgh");
-    await press_keys("g", "g", ...CTRL("v"), "j", ">");
+    await step("g", "g");
+    await press_keys(...CTRL("v"));
+    await wait_label("vb_shift", "VIM [VB]");
+    await step("j");
+    await wait_selection("ta", "7-8");
+    await press_keys(">");
+    await wait_label("vb_shift", "VIM [N]");
     await wait_value("ta", "    abcdef\n    ab\nabcdefgh");
-    await press_keys("j", "j", ".");
+    await step("j");
+    await step("j");
+    await press_keys(".");
     await wait_value("ta", "    abcdef\n    ab\n    abcdefgh");
   });
 
