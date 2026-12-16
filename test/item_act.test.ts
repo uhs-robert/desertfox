@@ -29,6 +29,21 @@ test("with no native checkbox the first shown role checkbox is taken", () => {
   assert.equal(name_of(checkbox_in(item)), "aria");
 });
 
+test("a role=switch is a checkbox when no checkbox shows, and a native checkbox still comes first", () => {
+  assert.equal(name_of(checkbox_in(item_of([shown_box("switch", 'role="switch"')]))), "switch");
+  assert.equal(name_of(checkbox_in(item_of([shown_box("switch", 'role="switch"'), shown_box("native", 'type="checkbox"')]))), "native");
+});
+
+test("the role step leaves out controls with aria-pressed, and a target still replaces the search", () => {
+  const selectors: string[] = [];
+  const item = { matches: () => false, querySelectorAll: (selector: string) => (selectors.push(selector), []) } as unknown as Element;
+  checkbox_in(item);
+  assert.ok(selectors.some((selector) => selector.includes("role=\"switch\"") && selector.includes(":not([aria-pressed])")));
+  selectors.length = 0;
+  checkbox_in(item, ".star");
+  assert.deepEqual(selectors, [".star"]);
+});
+
 test("a hidden native checkbox is skipped, and an item with none shown has no checkbox", () => {
   const item = item_of([{ name: "hidden", kind: 'type="checkbox"', shown: false }]);
   assert.equal(checkbox_in(item), undefined);
