@@ -2554,3 +2554,35 @@ test("mode.start sets insert and ignore mode on any tab, and item or normal mode
   }
   assert.deepEqual(w.reported(), []);
 });
+
+test("mode.start checks the tab and the window again after the panel closes", async () => {
+  for (const [name, change] of [
+    ["a tab switch", (w: ReturnType<typeof world>) => w.window.select(w.b.tab)],
+    ["a window change", (w: ReturnType<typeof world>) => void ((w.firefox.Services.focus as { activeWindow: unknown }).activeWindow = {})],
+  ] as const) {
+    const w = world({ with_commands: true });
+    const listeners = new Map<string, () => void>();
+    const panel = { state: "open", addEventListener: (event: string, run: () => void) => listeners.set(event, run), removeEventListener() {} };
+    (w.key_window as { document: { getElementById: (id: string) => unknown } }).document.getElementById = () => panel;
+    const answer = start_mode(w, "caret");
+    for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve));
+    change(w);
+    panel.state = "closed";
+    listeners.get("popuphidden")?.();
+    const reply = await answer();
+    assert.deepEqual([reply?.ok, reply?.error, w.reported()], [false, "The tab is no longer selected", []], name);
+  }
+});
+
+test("mode.start leaves the search field the panel gave the focus back to, and fails when no mode starts", async () => {
+  const w = world({ with_commands: true });
+  let blurred = false;
+  w.shown.document.activeElement = { localName: "input", type: "search", ownerDocument: w.shown.document, blur: () => ((blurred = true), void (w.shown.document.activeElement = null)) };
+  const reply = await start_mode(w, "caret")();
+  assert.deepEqual([reply?.ok, blurred, w.reported()], [true, true, ["caret"]]);
+  // A field that keeps the focus, or a page with no text, starts no mode, and the line says so.
+  const stuck = world({ with_commands: true });
+  stuck.shown.document.activeElement = { localName: "input", type: "search", ownerDocument: stuck.shown.document, blur() {} };
+  const refused = await start_mode(stuck, "visual")();
+  assert.deepEqual([refused?.ok, refused?.error, stuck.reported()], [false, "The mode did not start on this page", []]);
+});

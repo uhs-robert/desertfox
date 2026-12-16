@@ -2,6 +2,7 @@
 // A key press matches `mode.set` in the module itself. A typed line has no key, so the router runs `mode.set` in the page, finds none and asks here. The extension sends the request only from here, and only for a run the command line panel's own page sent. A page has no way to send it.
 
 import type { ModuleArgs, ModuleHello, StartMode } from "../shared/browser_module_protocol.ts";
+import { MODULE_FEATURES } from "../shared/browser_module_levels.ts";
 import { has_hello_feature, START_MODES } from "../shared/browser_module_protocol.ts";
 import type { CheckedArgs } from "../shared/command.ts";
 import type { Outcome } from "../shared/messages/content.ts";
@@ -23,10 +24,11 @@ export function create_mode_without_page(deps: ModeLineDeps) {
     if (command_id !== MODE_COMMAND_ID || !from_panel || !START_MODES.some((each) => each === mode)) return undefined;
     const hello = await deps.read_hello();
     if (hello === undefined) return undefined;
-    if (!has_hello_feature(hello, "mode_start")) return { ok: false, message: NEEDS_NEWER_MODULE };
-    // The part that holds the mode's command is off, as for a key.
-    const part_feature = VISUAL_MODES.includes(mode as StartMode) ? "visual_mode" : "mode_keys";
-    if (!has_hello_feature(hello, part_feature)) return undefined;
+    // A level below the feature's is an older module. A current module with the commands part off keeps the router's refusal.
+    if ((hello.level ?? 0) < MODULE_FEATURES.commands.mode_start) return { ok: false, message: NEEDS_NEWER_MODULE };
+    if (!has_hello_feature(hello, "mode_start")) return undefined;
+    // The visual part holds the command of caret and visual mode, as for a key.
+    if (VISUAL_MODES.includes(mode as StartMode) && !has_hello_feature(hello, "visual_mode")) return undefined;
     const started = await deps.call("mode.start", { tab_id, mode: mode as StartMode });
     if (!started.ok && started.error === NEEDS_MODULE) return undefined;
     return started.ok ? { ok: true } : { ok: false, message: started.error };

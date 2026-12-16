@@ -821,19 +821,28 @@ function define(core) {
     });
   }
   core.register_kind("mode.start", async ({ tab_id, mode }) => {
-    const entry = Object.hasOwn(START_MODE_ENTRIES, mode) ? START_MODE_ENTRIES[mode] : undefined;
+    // The request check lets only a mode of START_MODES through, so the entry exists.
+    const entry = START_MODE_ENTRIES[mode];
     const asked = shown_tab(tab_id);
-    if (!entry || !asked.ok) return entry ? asked : { ok: false, error: "That mode does not start here" };
+    if (!asked.ok) return asked;
     const { win, tab } = asked;
     await line_panel_closed(win);
     const shown = shown_tab(tab_id);
-    if (!shown.ok || shown.win !== win || Services.focus.activeWindow !== win) return { ok: false, error: "The tab that asked is no longer selected" };
+    if (!shown.ok || shown.win !== win || Services.focus.activeWindow !== win) return { ok: false, error: "The tab is no longer selected" };
     const browser = tab.linkedBrowser;
+    const visual = entry.native !== "mode.set";
     // Caret and visual mode run on a parent-process about: page only, and their command stays silent anywhere else.
-    if (entry.native !== "mode.set" && !(browser.currentURI?.scheme === "about" && browser.contentWindow?.document)) return { ok: false, error: "Caret and visual mode do not run on this page" };
+    const page = browser.currentURI?.scheme === "about" ? browser.contentWindow?.document : undefined;
+    if (visual && !page) return { ok: false, error: "Caret and visual mode do not run on this page" };
     browser.focus();
-    const ran = core.run_command(entry.native, entry.args, { window: win, browser, tab, repeat: false, instant: true });
-    return ran === false ? { ok: false, error: "That mode does not start here" } : { ok: true };
+    // The panel gave the focus back to the field it opened from (the search box of about:preferences and about:config), and a mode refuses to start in a field.
+    if (visual) {
+      const field = core.deep_active(page);
+      if (core.is_field(field)) field.blur();
+    }
+    if (core.run_command(entry.native, entry.args, { window: win, browser, tab, repeat: false, instant: true }) === false) return { ok: false, error: "That mode does not start here" };
+    // The command stays silent when it cannot start (no text to start on, a field that kept the focus).
+    return visual && core.mode_owner(win) === undefined ? { ok: false, error: "The mode did not start on this page" } : { ok: true };
   });
   // The extension asks for it after a one-shot key that opens the command line in a page with DesertFox's page code, where the line opens without the module. Only the window in front, and only the text a line key's hold kept.
   // The line then opens in the page, so the one-shot walk that held the keys lets the window go (`on_line_taken`).
