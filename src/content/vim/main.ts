@@ -130,7 +130,7 @@ function commands(host: PageHostApi): void {
       session.exit(to);
     },
   });
-  window.addEventListener("focusout", session.drop_secret, true);
+  window.addEventListener("focusout", session.focus_left, true);
   window.addEventListener("mouseup", session.mouse_up, true);
   window.addEventListener("keydown", session.caret_key, true);
   window.addEventListener("input", session.count_input, true);

@@ -167,6 +167,9 @@ class FakeKey {
   }
 }
 
+// The Ctrl key tests run as on Linux, whatever the host: on a Mac the redo key is Cmd+Shift+Z.
+Object.defineProperty(globalThis, "navigator", { value: { platform: "Linux x86_64" }, configurable: true });
+
 // An editor with its own history that takes only the keys in `binds`, as Quill on Linux binds redo only to Ctrl+Shift+Z. It swallows the keys in `swallows` and does nothing with them.
 function editor_host(binds: string[], keys: string[], swallows: string[] = []) {
   const text = { value: "before" };
@@ -206,4 +209,14 @@ test("a Ctrl+Y that a handler takes but that changes nothing still goes on to Ct
   const editor = editor_host(["C-S-z"], keys, ["C-y"]);
   assert.equal(run_command(editor.host, editor.box, "redo"), true);
   assert.deepEqual(keys, ["C-y", "C-S-z"]);
+});
+
+test("an undo the editor takes that changes no text (a bold) is a step it took, and a key nobody takes is none", () => {
+  Object.assign(globalThis, { KeyboardEvent: FakeKey });
+  const keys: string[] = [];
+  const bold = editor_host([], keys, ["C-z"]);
+  assert.equal(run_command(bold.host, bold.box, "undo"), true);
+  assert.equal(bold.box.value, "before");
+  const none = editor_host([], keys);
+  assert.equal(run_command(none.host, none.box, "undo"), false);
 });
