@@ -217,5 +217,14 @@ export const BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY = "desertfox_browser_mod
 export const BROWSER_MODULE_SNAPSHOT_THEME_STORAGE_KEY = "desertfox_browser_module_snapshot_theme";
 export const BROWSER_MODULE_SNAPSHOT_WHICH_KEY_STORAGE_KEY = "desertfox_browser_module_snapshot_which_key";
 export const BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY = "desertfox_browser_module_locked_tabs";
+// In `storage.session`: one warning line per snapshot part dropped over its cap. Only `background/browser_module_rpc.ts` writes it. The help page, the toolbar popup and the issue report show it after the config warnings (WARNINGS_STORAGE_KEY), whose list the config store replaces whole at each publish.
+export const BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY = "desertfox_browser_module_snapshot_warnings";
+
+type StorageRead = Pick<typeof browser.storage.local, "get">;
+// Every warning the user sees: the config's own list, then the lines for snapshot parts dropped over their cap.
+export async function read_warnings(storage: { local: StorageRead; session: StorageRead }): Promise<string[]> {
+  const [local, session] = await Promise.all([storage.local.get(WARNINGS_STORAGE_KEY), storage.session.get(BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY)]);
+  return [...((local[WARNINGS_STORAGE_KEY] as string[] | undefined) ?? []), ...((session[BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY] as string[] | undefined) ?? [])];
+}
 // The sidebar panels and popups of other add-ons where the in-page DesertFox runs (`background/surfaces.ts`): surface id to `{ kind?, document_id?, window_id?, left }`, and no address or text. Dropped when a setting or the module goes off and when the window closes.
 export const BROWSER_MODULE_SURFACES_STORAGE_KEY = "desertfox_browser_module_surfaces";

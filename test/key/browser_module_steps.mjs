@@ -1,5 +1,7 @@
 // Shared steps of the browser module pieces (p54_*). The module runs in chrome, and most of its pages run no content script, so these steps read Firefox from chrome code.
 // Every run's Firefox is the private copy with the module in chrome.d (firefox_copy.mjs). The pieces turn the module on for their own cases and leave it off.
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { evaluate_in_browsing_context, evaluate_in_chrome } from "./rdp.mjs";
 
 export const MODULE_PREF = "desertfox.browser_module.enabled";
@@ -254,6 +256,44 @@ export function panel_steps({ rdp, poll_until, press_keys }, { chrome }) {
     await line_holds(before + text);
   }
   return { state, in_panel, line_text, line_holds, type_in_line, wait_open };
+}
+
+// MAX_SNAPSHOT_BYTES in src/shared/browser_module_protocol.ts, which the test cannot import.
+const SNAPSHOT_CAP = 512 * 1024;
+// 300 bindings under the prefix \q take the test config's keymap snapshot from about 500 KB to about 550 KB as plain JSON, past the cap, as a user's own keys did. Encoded, the snapshot stays far under it.
+const large_keymap_toml = () => {
+  const letters = "abcdefghijklmnopqrstuvwxyz";
+  const keys = [...letters].flatMap((first) => [...letters].map((second) => first + second)).slice(0, 300);
+  return `[normal]\n${keys.map((key, index) => `"\\\\q${key}" = "scroll.pixels --dy=${index + 1}"`).join("\n")}\n`;
+};
+
+// Runs `body` with a copy of the test config whose keymap snapshot is over the cap as plain JSON, and puts the test config back after.
+export async function with_large_keymap({ config_copy, load_config_dir, config_dir, in_background, poll_until, expect }, body) {
+  const dir = config_copy();
+  writeFileSync(join(dir, "keymap.d", "90-large.toml"), large_keymap_toml());
+  try {
+    await load_config_dir(dir);
+    // The snapshot's plain size, read back through the same decode the page code runs.
+    const sizes = () =>
+      in_background(`(async () => {
+        const key = "desertfox_browser_module_snapshot_keymap";
+        const snapshot = (await browser.storage.session.get(key))[key];
+        if (typeof snapshot?.value !== "string") return null;
+        const bytes = Uint8Array.from(atob(snapshot.value), (char) => char.charCodeAt(0));
+        const text = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+        const size = (value) => new TextEncoder().encode(JSON.stringify(value)).length;
+        return { encoded: size(snapshot), plain: size({ v: snapshot.v, value: JSON.parse(text) }) };
+      })()`);
+    let seen;
+    await poll_until("the large keymap to reach the keymap snapshot", async () => (seen = await sizes())?.plain > SNAPSHOT_CAP, { timeout_ms: 10000 }).catch((error) => {
+      throw new Error(`${error.message}: the snapshot is ${JSON.stringify(seen)}`, { cause: error });
+    });
+    console.log(`large keymap snapshot: ${seen.plain} bytes as plain JSON, ${seen.encoded} encoded, cap ${SNAPSHOT_CAP}`);
+    expect(seen.encoded < SNAPSHOT_CAP, `the encoded snapshot is ${seen.encoded} bytes`);
+    await body();
+  } finally {
+    await load_config_dir(config_dir);
+  }
 }
 
 // A PDF of `pages` pages of text lines, so the viewer's page box scrolls.

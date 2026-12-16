@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { mock, test } from "node:test";
 import { create_browser_module } from "../../src/background/browser_module.ts";
 import { addons_setting_on, create_browser_module_rpc, pages_setting_on } from "../../src/background/browser_module_rpc.ts";
 import { dispatch } from "../../src/background/message_table.ts";
 import type { Handlers } from "../../src/background/message_table.ts";
 import type { ToBackground } from "../../src/shared/messages/map.ts";
-import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_PROTOCOL_VERSION as V, MAX_KIND_BYTES, MAX_MESSAGES, MAX_STATE_TABS, MESSAGE_MIN_GAP_MS, SNAPSHOT_PART_NAMES, SNAPSHOT_PARTS, validate_snapshot } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_PROTOCOL_VERSION as V, decode_keymap_value, json_bytes, MAX_KIND_BYTES, MAX_MESSAGES, MAX_STATE_TABS, MESSAGE_MIN_GAP_MS, SNAPSHOT_PART_NAMES, SNAPSHOT_PARTS, validate_snapshot } from "../../src/shared/browser_module_protocol.ts";
 import type { SnapshotPart } from "../../src/shared/browser_module_protocol.ts";
-import { BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY, CONFIG_STATUS_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
+import { BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY, CONFIG_STATUS_STORAGE_KEY, WARNINGS_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { THEME_STORAGE_KEY } from "../../src/shared/theme/apply.ts";
+import { COMPILED_KEYMAP_STORAGE_KEY } from "../../src/shared/prefix_tree.ts";
 
 type Sender = browser.runtime.MessageSender;
 type Seen = { message: Record<string, unknown>; sender: Sender };
@@ -496,17 +498,23 @@ test("a removal and a mark that run at once keep each other's tab", async () => 
   assert.deepEqual(data.get(BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY), { "8": { url: "about:reader?url=x", document_id: 1 } });
 });
 
+// Random text, which gzip barely shrinks, so a keymap that holds it stays over its cap once encoded.
+const incompressible = (bytes: number): string => randomBytes(bytes).toString("base64");
+// The keymap as a reader gets it back from its snapshot.
+const keymap_in = async (data: Map<string, unknown>): Promise<unknown> => decode_keymap_value((data.get(SNAPSHOT_PARTS.keymap.key) as { value: string }).value);
+
 test("each snapshot part is written whole, rewritten on its own change, and removed when it fails its cap", async () => {
   const { rpc, data, config, settle } = setup();
   await rpc.sync();
-  for (const part of SNAPSHOT_PART_NAMES) assert.deepEqual(data.get(SNAPSHOT_PARTS[part].key), { v: V, value: config.parts[part], ...(part === "config" && { surfaces: ["sidebar", "popup"] }) }, part);
+  for (const part of SNAPSHOT_PART_NAMES.filter((name) => name !== "keymap")) assert.deepEqual(data.get(SNAPSHOT_PARTS[part].key), { v: V, value: config.parts[part], ...(part === "config" && { surfaces: ["sidebar", "popup"] }) }, part);
+  assert.deepEqual(await keymap_in(data), config.parts.keymap, "the keymap comes back from its encoded text");
   config.parts.theme = { dark: { a: 1 }, light: {} };
   config.parts.keymap = { format_version: 1, modes: { a: 1 } };
   rpc.storage_changed({ [THEME_STORAGE_KEY]: {} }, "local");
   await settle();
   assert.deepEqual((data.get(SNAPSHOT_PARTS.theme.key) as { value: unknown }).value, { dark: { a: 1 }, light: {} });
-  assert.deepEqual((data.get(SNAPSHOT_PARTS.keymap.key) as { value: unknown }).value, { format_version: 1, modes: {} }, "a theme change leaves the keymap");
-  config.parts.keymap = { format_version: 1, modes: {}, pad: "k".repeat(SNAPSHOT_PARTS.keymap.max_bytes) };
+  assert.deepEqual(await keymap_in(data), { format_version: 1, modes: {} }, "a theme change leaves the keymap");
+  config.parts.keymap = { format_version: 1, modes: {}, pad: incompressible(SNAPSHOT_PARTS.keymap.max_bytes) };
   config.parts.config = undefined;
   await rpc.sync();
   assert.equal(data.has(SNAPSHOT_PARTS.keymap.key), false, "over its cap, the part is gone rather than stale");
@@ -516,23 +524,60 @@ test("each snapshot part is written whole, rewritten on its own change, and remo
   assert.equal(data.has(SNAPSHOT_PARTS.theme.key), false);
 });
 
+test("the cap measures the encoded keymap, so a keymap over the cap as plain JSON is written when its text fits", async () => {
+  const { rpc, data, config } = setup();
+  config.parts.keymap = { format_version: 1, modes: {}, pad: "k".repeat(SNAPSHOT_PARTS.keymap.max_bytes) };
+  await rpc.sync();
+  const written = data.get(SNAPSHOT_PARTS.keymap.key) as { v: number; value: string };
+  assert.equal(typeof written.value, "string");
+  assert.ok(json_bytes(written)! < SNAPSHOT_PARTS.keymap.max_bytes);
+  assert.ok(json_bytes({ v: V, value: config.parts.keymap })! > SNAPSHOT_PARTS.keymap.max_bytes, "the plain JSON would not fit");
+  assert.deepEqual(await keymap_in(data), config.parts.keymap);
+});
+
 test("a part dropped over its cap warns once per part with its size and cap, and a part of the wrong shape does not warn", async (t) => {
   const warn = t.mock.method(console, "warn", () => undefined);
   const { rpc, config } = setup();
-  config.parts.keymap = { format_version: 1, modes: {}, pad: "k".repeat(SNAPSHOT_PARTS.keymap.max_bytes) };
+  config.parts.keymap = { format_version: 1, modes: {}, pad: incompressible(SNAPSHOT_PARTS.keymap.max_bytes) };
   await rpc.sync();
   await rpc.sync();
   assert.equal(warn.mock.callCount(), 1, "the same part warns once");
   const text = String(warn.mock.calls[0]!.arguments[0]);
-  assert.match(text, /the keymap snapshot .* is \d+ bytes, over its cap of 524288/);
+  assert.match(text, /the keymap snapshot is \d+ bytes, over its cap of 524288/);
   config.parts.theme = { dark: {}, light: {}, pad: "t".repeat(SNAPSHOT_PARTS.theme.max_bytes) };
   await rpc.sync();
   assert.equal(warn.mock.callCount(), 2, "another part warns on its own");
   assert.match(String(warn.mock.calls[1]!.arguments[0]), /the theme snapshot .* go without it$/);
-  assert.match(text, /page code stops/, "a keymap drop stops the page code");
+  assert.match(text, /DesertFox keys stop on add-on popups, add-on tabs and sidebars, the PDF viewer, Reader View, view-source, the JSON viewer and blob pages$/, "a keymap drop names every page that loses its keys");
   config.parts.which_key = "not a panel";
   await rpc.sync();
   assert.equal(warn.mock.callCount(), 2);
+});
+
+test("a part dropped over its cap gets one line under its own session key, which a config publish leaves alone and a good write or the setting off clears", async (t) => {
+  t.mock.method(console, "warn", () => undefined);
+  const { rpc, config, data, settle } = setup();
+  const lines = () => data.get(BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY) as string[] | undefined;
+  await rpc.sync();
+  assert.deepEqual(lines(), [], "the first write clears what an earlier background left");
+  config.parts.keymap = { format_version: 1, modes: {}, pad: incompressible(SNAPSHOT_PARTS.keymap.max_bytes) };
+  await rpc.sync();
+  assert.equal(lines()!.length, 1);
+  assert.match(lines()![0]!, /^locked pages: the keymap snapshot is \d+ bytes, over its cap of 524288, so DesertFox keys stop on add-on popups, .*Reader View/);
+  // A publish replaces the config's own warnings list and writes the keymap again, still over its cap.
+  rpc.storage_changed({ [WARNINGS_STORAGE_KEY]: {}, [COMPILED_KEYMAP_STORAGE_KEY]: {}, [CONFIG_STATUS_STORAGE_KEY]: {} }, "local");
+  await settle();
+  await rpc.sync();
+  assert.equal(lines()!.length, 1, "the line stays through a publish");
+  config.parts.keymap = { format_version: 1, modes: {} };
+  await rpc.sync();
+  assert.deepEqual(lines(), [], "the line goes once the part writes again");
+  config.parts.keymap = { format_version: 1, modes: {}, pad: incompressible(SNAPSHOT_PARTS.keymap.max_bytes) };
+  await rpc.sync();
+  assert.equal(lines()!.length, 1);
+  config.on = false;
+  await rpc.sync();
+  assert.deepEqual(lines(), [], "with page code off, no part is missed");
 });
 
 test("a push names the document whose call locked the tab, and once chrome says it is gone no push goes out", async () => {

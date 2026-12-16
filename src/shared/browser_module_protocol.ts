@@ -1634,6 +1634,25 @@ export function validate_snapshot(part: SnapshotPart, value: unknown): Checked<S
   if (size > snapshot_cap(part)) return bad(`the ${part} snapshot is too large`);
   if (value.v !== BROWSER_MODULE_PROTOCOL_VERSION) return bad("a snapshot has another protocol version");
   if (value.value === undefined) return { ok: true, value: { v: value.v } };
+  // The encoded keymap text. Its row's `value_ok` checks the object once `decode_keymap_value` unpacks it. A plain object is the form an extension before the encoding wrote.
+  if (part === "keymap" && typeof value.value === "string") return { ok: true, value: { v: value.v, value: value.value } };
   if (!row.value_ok(value.value)) return bad(`the ${part} snapshot holds the wrong shape`);
   return { ok: true, value: { v: value.v, value: value.value } };
+}
+
+// The keymap part holds base64 text of its gzipped JSON, so the cap measures that text. As plain JSON the shipped site rows alone come near the cap, and a user's own rules pass it. Gzip cuts the keymap to about a twentieth.
+// The rule is kept apart from the keymap row on purpose: the browser module bundles `SNAPSHOT_PARTS`, and a change to the row changes the module file. The module reads only `v` and forwards the value.
+export async function encode_keymap_value(keymap: unknown): Promise<string> {
+  const gzipped = new Uint8Array(await new Response(new Blob([JSON.stringify(keymap)]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
+  let binary = "";
+  // In slices: one spread of a long array into a call can overflow the stack.
+  for (let start = 0; start < gzipped.length; start += 0x8000) binary += String.fromCharCode(...gzipped.subarray(start, start + 0x8000));
+  return btoa(binary);
+}
+
+// Rejects on text that is not base64 of gzipped JSON. An object that fails the keymap row's check gives undefined.
+export async function decode_keymap_value(text: string): Promise<unknown> {
+  const gzipped = Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+  const keymap: unknown = JSON.parse(await new Response(new Blob([gzipped]).stream().pipeThrough(new DecompressionStream("gzip"))).text());
+  return SNAPSHOT_PARTS.keymap.value_ok(keymap) ? keymap : undefined;
 }

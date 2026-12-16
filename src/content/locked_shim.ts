@@ -10,7 +10,8 @@ import { current_keymap } from "../shared/prefix_tree.ts";
 import type { CompiledKeymap, TreeLeaf } from "../shared/prefix_tree.ts";
 import { page_keymap_of } from "../shared/site/page_keymap_resolve.ts";
 import { site_rules_matching } from "../shared/site/site_columns.ts";
-import { json_bytes, locked_route_of, MESSAGE_ENVELOPE_BYTES, PAGE_TEXT_BYTES, validate_snapshot } from "../shared/browser_module_protocol.ts";
+import { refused_as } from "../shared/swallow.ts";
+import { decode_keymap_value, json_bytes, locked_route_of, MESSAGE_ENVELOPE_BYTES, PAGE_TEXT_BYTES, validate_snapshot } from "../shared/browser_module_protocol.ts";
 import { CONFIG_STATUS_STORAGE_KEY } from "../shared/storage_watch.ts";
 import { THEME_STORAGE_KEY } from "../shared/theme/apply.ts";
 
@@ -60,9 +61,10 @@ function locked_browser(transport: Transport) {
     return checked.ok ? checked.value.value : undefined;
   };
 
-  // The keymap snapshot is the stored keymap object, with its site rules. It is chrome-readable storage, so `validate_snapshot` checked its outline and `current_keymap` checks its version before the resolver reads it.
-  const snapshot_keymap = (): CompiledKeymap | undefined => {
-    const value = snapshot_value("keymap");
+  // The keymap snapshot is the stored keymap object, with its site rules, as encoded text. It is chrome-readable storage, so the decode checks its outline and `current_keymap` checks its version before the resolver reads it. Text that does not decode counts as no keymap.
+  const snapshot_keymap = async (): Promise<CompiledKeymap | undefined> => {
+    const stored = snapshot_value("keymap");
+    const value = typeof stored === "string" ? await refused_as(decode_keymap_value(stored), undefined) : stored;
     return is_record(value) && is_record(value.modes) ? current_keymap(value as unknown as CompiledKeymap) : undefined;
   };
 
@@ -73,8 +75,9 @@ function locked_browser(transport: Transport) {
 
   // The page's keymap as the background would answer `read_keymap`: the snapshot resolved for the tab's own address. The page's `url` is not read, because the page is not trusted with its address.
   async function read_keymap(message: unknown): Promise<string | undefined> {
-    const keymap = snapshot_keymap();
+    // Taken before the decode, so a snapshot that lands while it runs leaves the flag below alone.
     const read_on = keymap_seen;
+    const keymap = await snapshot_keymap();
     // No usable keymap (over its cap, never written, another version): the page code would run with no keys at all, so it stops and the module's own keys stay in use, as when the extension unloads.
     if (keymap === undefined) return refuse();
     // The same stop for a state that fails or is malformed, or a row the resolver cannot read: an empty tree would leave the page with no keys.
