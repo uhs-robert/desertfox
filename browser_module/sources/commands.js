@@ -298,7 +298,139 @@ function define(core) {
     return true;
   }
 
+  // ---- Insert mode sequences in a text field, such as `jk` bound to `mode.escape` (the state's `insert_keys` rows with `keys`). The module cannot take a key back from a page, so it holds the first keys of a sequence itself and types them when the sequence breaks or the wait ends, as the page code does (docs/design/keys.md, "Insert mode sequences").
+  // The module keeps no matcher walk for this: the insert table is a handful of paths, and holds, counts and which-key panels of the normal walk must not apply in a field.
+  const HELD_ARM_MESSAGE = "desertfox-browser-module:held-arm";
+  const HELD_TYPE_MESSAGE = "desertfox-browser-module:held-type";
+  // Per window, the keys held now: { win, browser, inner, field, tokens, texts, timer, stop }. `texts` holds what each key types, "" for a named key or a chord.
+  const insert_holds = new Map();
+
+  // The text a key types: the character the user typed, so a non-Latin letter that matched as `j` types as itself.
+  const typed_text_of = (event) => (event.ctrlKey || event.altKey || event.metaKey || [...event.key].length !== 1 ? "" : event.key);
+
+  // Ends the hold without typing and returns it.
+  function drop_held(win) {
+    const hold = insert_holds.get(win);
+    if (!hold) return undefined;
+    insert_holds.delete(win);
+    hold.stop();
+    return hold;
+  }
+
+  const in_process_document = (browser) => (browser.isRemoteBrowser ? null : browser.contentDocument);
+
+  // Types what a dropped hold kept, into the field the first key was held in and nowhere else. A page in this process takes the text at once: the key that broke the sequence reaches the page right after, and a message to its frame script would land after that key. A page of another process gets the message, which its frame script checks against the field it armed.
+  // `then` is the printable key that broke the sequence on a page of another process. It rides in the same message and goes into whichever field has the focus, even when the held text is refused there.
+  function type_held(hold, then = "") {
+    const text = hold.texts.join("");
+    const { win, browser } = hold;
+    if ((text === "" && then === "") || win.closed || win.gBrowser.selectedBrowser !== browser || browser.innerWindowID !== hold.inner || !core.may_act(win)) return;
+    try {
+      const doc = in_process_document(browser);
+      if (!doc) return void browser.messageManager.sendAsyncMessage(HELD_TYPE_MESSAGE, { inner: hold.inner, text, ...(then !== "" && { then }) });
+      const field = core.deep_active(doc);
+      if (field && field === hold.field && !field.readOnly && !field.disabled) doc.execCommand("insertText", false, text.replace(/[\p{Cc}\p{Cf}]/gu, ""));
+    } catch (_) {
+      // A page that went away has no field to type into.
+    }
+  }
+
+  function flush_held(win) {
+    const hold = drop_held(win);
+    if (hold) type_held(hold);
+  }
+
+  function hold_keys(context, token, ms) {
+    const { window: win, browser, event } = context;
+    let hold = insert_holds.get(win);
+    if (!hold) {
+      const end = () => drop_held(win);
+      hold = { win, browser, inner: browser.innerWindowID, field: event.originalTarget, tokens: [], texts: [], timer: undefined };
+      hold.stop = () => {
+        win.clearTimeout(hold.timer);
+        win.gBrowser.tabContainer.removeEventListener("TabSelect", end);
+        win.removeEventListener("deactivate", end);
+      };
+      win.gBrowser.tabContainer.addEventListener("TabSelect", end);
+      win.addEventListener("deactivate", end);
+      insert_holds.set(win, hold);
+      try {
+        browser.messageManager.sendAsyncMessage(HELD_ARM_MESSAGE, { inner: hold.inner });
+      } catch (_) {
+        // A page that went away has no field to remember.
+      }
+    }
+    if (token !== undefined) {
+      hold.tokens.push(token);
+      hold.texts.push(typed_text_of(event));
+    }
+    win.clearTimeout(hold.timer);
+    if (ms !== undefined && hold.tokens.length > 0) {
+      const mine = hold;
+      hold.timer = win.setTimeout(() => insert_holds.get(win) === mine && flush_held(win), ms);
+    }
+  }
+
+  const is_path_start = (seqs, path) => seqs.some((row) => row.keys.length > path.length && path.every((key, index) => row.keys[index] === key));
+  const sequence_ending = (seqs, path) => seqs.find((row) => row.keys.length === path.length && row.keys.every((key, index) => key === path[index]));
+
+  // A key in a field, against the sequences. Undefined when the key is no part of one, so the other rows decide. True when a held or finished sequence spent the key. A key that breaks a sequence types the held keys first and then goes on as a key of its own: false for the page, or whatever its row does.
+  function insert_sequence_key(context, token) {
+    const { window: win, browser } = context;
+    const seqs = context.insert_seqs;
+    let hold = insert_holds.get(win);
+    // The tab, the document or the field changed since the first key was held, so the held keys belong to a place the user has left. A key's target is the field itself on a page in this process and the tab's browser on a page of another process, where the frame script checks the field when it types.
+    if (hold && (hold.browser !== browser || hold.inner !== browser.innerWindowID || hold.field !== context.event.originalTarget)) {
+      drop_held(win);
+      hold = undefined;
+    }
+    if (!seqs?.length) {
+      drop_held(win);
+      return undefined;
+    }
+    if (hold && token === "<Backspace>") {
+      hold.tokens.pop();
+      hold.texts.pop();
+      if (hold.tokens.length === 0) drop_held(win);
+      else hold_keys(context, undefined, context.insert_timeout_ms);
+      return true;
+    }
+    const path = [...(hold?.tokens ?? []), token];
+    const ended = sequence_ending(seqs, path);
+    if (ended) {
+      const kept = drop_held(win);
+      if (run_insert_id(context, ended.id)) return true;
+      // The command could not run here (a field that keeps its focus), so the keys are text.
+      if (kept) type_held(kept);
+      return false;
+    }
+    if (is_path_start(seqs, path)) {
+      hold_keys(context, token, context.insert_timeout_ms);
+      return true;
+    }
+    if (!hold) return undefined;
+    const broken = drop_held(win);
+    const text = typed_text_of(context.event);
+    // A page of another process reads a printable key before the message lands, so the key goes in the message, behind the held text, and never to the page.
+    if (text !== "" && !in_process_document(browser) && !is_path_start(seqs, [token]) && insert_row_of(context, token) === undefined) {
+      type_held(broken, text);
+      return true;
+    }
+    type_held(broken);
+    if (is_path_start(seqs, [token])) {
+      hold_keys(context, token, context.insert_timeout_ms);
+      return true;
+    }
+    return undefined;
+  }
+
   function reset_walk(win) {
+    reset_normal_walk(win);
+    drop_held(win);
+  }
+
+  // The normal-mode walk and a line key's hold only. A key in a field goes on from here with the keys of an insert sequence still held.
+  function reset_normal_walk(win) {
     walks.delete(win);
     end_hold(win);
   }
@@ -306,19 +438,25 @@ function define(core) {
   // A key in insert mode, with or without a field. A leave key ends the mode and drops the focus from a field, and the key is consumed, as in a web page. Every other key goes to the page.
   function insert_key(context, token) {
     const row = insert_row_of(context, token);
-    if (row === "mode.escape") {
-      set_flag(inserted, context.browser, false);
-      if (context.in_field) core.blur_field(context);
-      reset_walk(context.window);
-      return true;
-    }
     // As on a web page, an Escape no row binds still leaves insert mode, and the page gets the key.
     if (row === undefined && token === "<Escape>") {
       set_flag(inserted, context.browser, false);
       return false;
     }
-    if (row === "help.whichkey") return show_which_key(context);
-    return row === "page.send_key" && core.send_escape(context);
+    return row !== undefined && run_insert_id(context, row);
+  }
+
+  // What the insert table's command does, for a key of one token or the last key of a sequence. True when the key is spent.
+  function run_insert_id(context, id) {
+    if (id === "mode.escape") {
+      if (!is_inserted(context.browser)) return core.blur_field(context);
+      set_flag(inserted, context.browser, false);
+      if (context.in_field) core.blur_field(context);
+      reset_walk(context.window);
+      return true;
+    }
+    if (id === "help.whichkey") return show_which_key(context);
+    return id === "page.send_key" && core.send_escape(context);
   }
 
   // The tab's mode for the first key of a walk whose caller asks for it (`modes`), as `take_key` reads it on a page: true when the mode took the key, false when the key passes to Firefox, undefined in normal mode.
@@ -364,6 +502,7 @@ function define(core) {
     if (token === "<Escape>" && stop_replay(win, browser, event)) return true;
     // A key outside a field ends the wait: the user left the field.
     paste_armed.delete(browser);
+    drop_held(win);
     const held = line_hold_key(win, browser, event);
     if (held !== undefined) return held;
     // <C-v>: the next key goes to the page, and a count or half-typed sequence before it is dropped. The one-shot chord too, as on a web page.
@@ -746,14 +885,21 @@ function define(core) {
     }
     const once = once_key(context, token);
     if (once !== undefined) return once;
-    reset_walk(win);
+    reset_normal_walk(win);
     if (is_ignored(browser)) {
+      drop_held(win);
       // As on a web page, the ignore leave key ends the mode in a field too.
       if (token !== IGNORE_TOGGLE_KEY) return false;
       set_flag(ignored, browser, false);
       return true;
     }
-    if (is_paste_armed(browser)) return paste_register(context, token);
+    // The register name after <C-r> is not a sequence key, as on a web page. No hold exists here, since <C-r> broke any before it.
+    if (is_paste_armed(browser)) {
+      drop_held(win);
+      return paste_register(context, token);
+    }
+    const sequenced = insert_sequence_key(context, token);
+    if (sequenced !== undefined) return sequenced;
     if (insert_row_of(context, token) === "register.paste") {
       paste_armed.set(browser, browser.innerWindowID);
       // The frame script keeps the field that has the focus now, so the text lands there or nowhere.
@@ -766,9 +912,7 @@ function define(core) {
     }
     if (is_inserted(browser)) return insert_key(context, token);
     const row = insert_row_of(context, token);
-    if (row === "mode.escape") return core.blur_field(context);
-    if (row === "help.whichkey") return show_which_key(context);
-    return row === "page.send_key" && core.send_escape(context);
+    return row !== undefined && run_insert_id(context, row);
   }
 
   function pending_in(win) {
@@ -1029,15 +1173,20 @@ function define(core) {
   // A new DesertFox may bind other chords, and a stale arm must not eat its keys.
   core.on_hello?.(end_every_once);
   core.on_shut_down(end_every_once);
+  core.on_shut_down(() => {
+    for (const win of [...insert_holds.keys()]) drop_held(win);
+  });
   core.take_keys({
     key: take_key,
     reset: (win) => {
       if (win) end_once(win);
       else end_every_once();
       if (win) {
+        drop_held(win);
         walks.delete(win);
         paste_armed.delete(win.gBrowser?.selectedBrowser);
       } else {
+        for (const held_win of [...insert_holds.keys()]) drop_held(held_win);
         walks = new WeakMap();
         paste_armed = new WeakMap();
         mode_walks = new WeakMap();

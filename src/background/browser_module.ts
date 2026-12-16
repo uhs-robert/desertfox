@@ -68,6 +68,8 @@ import {
   MAX_NORMAL_ONCE_KEYS,
   MAX_FOCUS_KEYS,
   insert_keys_of,
+  INSERT_SEQUENCE_COMMAND_IDS,
+  MAX_INSERT_SEQUENCE_KEYS,
   INSERT_KEY_COMMAND_IDS,
   MAX_INSERT_KEY_ROWS,
   MODE_KEY_COMMAND_IDS,
@@ -167,27 +169,36 @@ const is_register_paste_branch = (node: TreeNode): boolean => {
   return step.invocation.id === "register.paste" && step.capture === "name" && step.register === undefined && step.invocation.prompt === undefined;
 };
 
-// The keymap's insert mode, as the keys the module takes in a text field: one-token keys whose leaf runs one command of the protocol's fixed list. Other rows (such as the external editor) stay with the page code. Undefined when there is no current keymap, so the module keeps its plain Escape.
-export function insert_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs): InsertKeyRow[] | undefined {
+const insert_path_of = (row: InsertKeyRow): string => ("keys" in row ? row.keys.join(" ") : row.key);
+
+// The keymap's insert mode, as the keys the module takes in a text field: keys whose leaf runs one command of the protocol's fixed list. Other rows (such as the external editor) stay with the page code. A sequence such as `jk` is a row with `keys` and goes out only with `sequences` (a module with the `insert_seq` feature), and only when it ends in a leaf of INSERT_SEQUENCE_COMMAND_IDS. Undefined when there is no current keymap, so the module keeps its plain Escape.
+export function insert_rows_of(keymap: CompiledKeymap | undefined, check_args: CheckCommandArgs, sequences = false): InsertKeyRow[] | undefined {
   const current = current_keymap(keymap);
   if (current === undefined) return undefined;
   // The compiler drops an insert mode whose keys were all unbound. The empty table says so, and the module then blurs no field and ends no insert mode on its own Escape.
   const insert_tree = (current.modes as Record<string, TreeNode | undefined>)["insert"];
   if (insert_tree?.kind !== "branch") return [];
   const rows: InsertKeyRow[] = [];
-  for (const [key, node] of Object.entries(insert_tree.children)) {
+  const walk = (node: TreeNode, keys: string[]): void => {
     if (is_register_paste_branch(node)) {
-      rows.push({ key, id: "register.paste" });
-      continue;
+      if (keys.length === 1) rows.push({ key: keys[0]!, id: "register.paste" });
+      return;
     }
-    if (node.kind !== "leaf" || node.steps.length !== 1 || node.when_focus !== undefined || node.when_present !== undefined || node.otherwise !== undefined || node.otherwise_page !== undefined) continue;
+    if (node.kind === "branch") {
+      if (sequences && keys.length < MAX_INSERT_SEQUENCE_KEYS) for (const [key, child] of Object.entries(node.children)) if (key !== "") walk(child, [...keys, key]);
+      return;
+    }
+    if (node.steps.length !== 1 || node.when_focus !== undefined || node.when_present !== undefined || node.otherwise !== undefined || node.otherwise_page !== undefined) return;
     const { invocation, capture, register } = node.steps[0]!;
-    if (capture !== undefined || register !== undefined || invocation.prompt !== undefined || !(INSERT_KEY_COMMAND_IDS as readonly string[]).includes(invocation.id)) continue;
+    if (capture !== undefined || register !== undefined || invocation.prompt !== undefined || !(INSERT_KEY_COMMAND_IDS as readonly string[]).includes(invocation.id)) return;
     const args = check_args(invocation.id, invocation.args);
-    if (args === undefined || (invocation.id === "page.send_key" && !sends_plain_escape(args))) continue;
-    rows.push({ key, id: invocation.id as InsertKeyCommandId });
-  }
-  return insert_keys_of(rows.sort((a, b) => (a.key < b.key ? -1 : 1)).slice(0, MAX_INSERT_KEY_ROWS)) ?? [];
+    if (args === undefined || (invocation.id === "page.send_key" && !sends_plain_escape(args))) return;
+    const id = invocation.id as InsertKeyCommandId;
+    if (keys.length === 1) rows.push({ key: keys[0]!, id });
+    else if ((INSERT_SEQUENCE_COMMAND_IDS as readonly string[]).includes(id)) rows.push({ keys, id });
+  };
+  for (const [key, node] of Object.entries(insert_tree.children)) walk(node, [key]);
+  return insert_keys_of(rows.sort((a, b) => (insert_path_of(a) < insert_path_of(b) ? -1 : 1)).slice(0, MAX_INSERT_KEY_ROWS)) ?? [];
 }
 
 // The key that closed the focused tab in an older module's sidebar.
@@ -816,6 +827,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   let hello_replace = false;
   // Whether that hello says the bar draws block visual mode.
   let hello_block = false;
+  // Whether that hello says the module holds the keys of an insert mode sequence in a text field.
+  let hello_insert_seq = false;
   // Whether that hello says the module defines the mode commands, so the tree may carry them.
   let hello_mode_keys = false;
   // The hello features that change which page hint keys the module runs: `hb`, `hf`, `hx`, `ht`, `hint_frames`, the visual picks, `hint_media`, `hint_inspect`, `hint_grab`, `hint_media_mode`, `hint_grab_move`, `item_mode` and `hint_context_menu`.
@@ -1065,6 +1078,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     hello_strip_marks = checked_hello.ok && has_hello_feature(checked_hello.value, "strip_marks");
     const had_strip_tab_keys = hello_strip_tab_keys;
     hello_strip_tab_keys = checked_hello.ok && has_hello_feature(checked_hello.value, "strip_tab_keys");
+    const had_insert_seq = hello_insert_seq;
+    hello_insert_seq = checked_hello.ok && has_hello_feature(checked_hello.value, "insert_seq");
     const had_strip_drop = hello_strip_drop;
     hello_strip_drop = checked_hello.ok && has_hello_feature(checked_hello.value, "strip_drop");
     const had_media_info = hello_media_info;
@@ -1093,7 +1108,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     hello_cmdline_hints = checked_hello.ok && has_hello_feature(checked_hello.value, "cmdline_hints");
     hello_replay_stop = checked_hello.ok && has_hello_feature(checked_hello.value, "macro_replay_stop");
     const bar_changed = set_bar_seen(!!(await deps.read_bar_config?.()) && hello_bar);
-    if (bar_changed || root_list_changed || JSON.stringify(hello_devtools_table) !== JSON.stringify(had_devtools_table) || hello_mode_keys !== had_mode_keys || JSON.stringify(hello_hints) !== had_hint_features || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_strip_tab_keys !== had_strip_tab_keys || hello_strip_drop !== had_strip_drop || hello_which_key_256 !== had_which_key_256 || hello_media_which_key !== had_media_which_key || hello_media_info !== had_media_info || hello_item_keys_2 !== had_item_keys_2 || hello_keymap_modes.join(" ") !== had_keymap_modes || hello_caret_keys !== had_caret_keys || caret_rows_changed || which_key_limits_changed || hello_tab_range_rows !== had_tab_range_rows || hello_ui_styles.join(" ") !== had_ui_styles || hello_cmdline_hints !== had_cmdline_hints || visual_changed) await sync_now();
+    if (bar_changed || root_list_changed || JSON.stringify(hello_devtools_table) !== JSON.stringify(had_devtools_table) || hello_mode_keys !== had_mode_keys || JSON.stringify(hello_hints) !== had_hint_features || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_strip_tab_keys !== had_strip_tab_keys || hello_strip_drop !== had_strip_drop || hello_which_key_256 !== had_which_key_256 || hello_media_which_key !== had_media_which_key || hello_media_info !== had_media_info || hello_item_keys_2 !== had_item_keys_2 || hello_keymap_modes.join(" ") !== had_keymap_modes || hello_caret_keys !== had_caret_keys || caret_rows_changed || which_key_limits_changed || hello_tab_range_rows !== had_tab_range_rows || hello_ui_styles.join(" ") !== had_ui_styles || hello_cmdline_hints !== had_cmdline_hints || visual_changed || hello_insert_seq !== had_insert_seq) await sync_now();
   };
 
   const read_messages = async (): Promise<void> => {
@@ -1119,6 +1134,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       hello_strip_marks = false;
       hello_strip_tab_keys = false;
       hello_strip_drop = false;
+      hello_insert_seq = false;
       hello_which_key_256 = false;
       hello_media_which_key = false;
       hello_media_info = false;
@@ -1205,10 +1221,12 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const focus_keys = fits ? focus_keys_of_keymap(keymap, fits) : [];
     const pane_groups = pane_groups_of_keymap(keymap);
     const sidebar_groups = sidebar_groups_of_keymap(keymap, sidebar_keys);
-    const insert_keys = insert_rows_of(keymap, deps.check_args);
+    const insert_keys = insert_rows_of(keymap, deps.check_args, hello_insert_seq);
+    // A module reads the wait only beside sequence rows, which only a module with `insert_seq` gets.
+    const insert_timeout_ms = insert_keys?.some((row) => "keys" in row) && keymap?.timeoutlen !== undefined ? keymap.timeoutlen : undefined;
     const hint_mode_keys = hint_mode_keys_of_keymap(keymap);
     const { media_keys } = locked;
-    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(sidebar_groups.length > 0 && { sidebar_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(ui_style && hello_ui_styles.includes(ui_style) && { ui_style }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: recorded(fits) }), ...(address_trees.length > 0 && { address_trees: address_trees.map((entry) => ({ ...entry, tree: recorded(entry.tree) })) }), page_hints: true, hint_reload: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(hello_hints.grab_moves && keymap?.grab_step_px !== undefined && { grab_step_px: keymap.grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(window_keys.length > 0 && { window_keys }), ...replay_part(published_replay), ...(surfaces && { surfaces }) });
+    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(sidebar_groups.length > 0 && { sidebar_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(ui_style && hello_ui_styles.includes(ui_style) && { ui_style }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: recorded(fits) }), ...(address_trees.length > 0 && { address_trees: address_trees.map((entry) => ({ ...entry, tree: recorded(entry.tree) })) }), page_hints: true, hint_reload: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), ...(insert_timeout_ms !== undefined && { insert_timeout_ms }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(hello_hints.grab_moves && keymap?.grab_step_px !== undefined && { grab_step_px: keymap.grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(window_keys.length > 0 && { window_keys }), ...replay_part(published_replay), ...(surfaces && { surfaces }) });
     request_hello_read();
     request_messages_read();
   };

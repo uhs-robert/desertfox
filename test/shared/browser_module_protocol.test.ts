@@ -967,7 +967,7 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   const hello = checked_hello({ level: 1 });
   assert.equal(hello.off, undefined);
   const said = every_feature.filter((feature) => has_hello_feature(hello, feature));
-  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "pdf_zoom" && feature !== "bar_vim" && feature !== "bar_vim_replace" && feature !== "bar_vim_block" && feature !== "which_key_ui_style_terminal" && feature !== "which_key_ui_style_modern" && feature !== "context_menu" && feature !== "hint_context_menu" && feature !== "caret_keep" && feature !== "mode_start"));
+  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "pdf_zoom" && feature !== "bar_vim" && feature !== "bar_vim_replace" && feature !== "bar_vim_block" && feature !== "which_key_ui_style_terminal" && feature !== "which_key_ui_style_modern" && feature !== "context_menu" && feature !== "hint_context_menu" && feature !== "caret_keep" && feature !== "mode_start" && feature !== "insert_seq"));
   assert.equal(has_hello_feature(checked_hello({ level: 2 }), "strip_range_rows"), false, "level 3 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 4 }), "which_key_ui_style"), false, "level 5 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 5 }), "strip_drop"), false, "level 6 is its minimum");
@@ -1244,4 +1244,38 @@ test("mode.caret takes an optional keep, and only a module of the caret_keep lev
   assert.equal(has_hello_feature(hello_of({ level: 15 }), "caret_keep"), false);
   assert.equal(has_hello_feature(hello_of({ level: 16 }), "caret_keep"), true);
   assert.equal(has_hello_feature(hello_of({ level: 16, off: ["visual"] }), "caret_keep"), false);
+});
+
+test("an insert row may carry `keys`, 2 to 4 tokens of a sequence, and a one-token `keys` reads as `key`", () => {
+  assert.deepEqual(insert_keys_of([{ keys: ["j", "k"], id: "mode.escape" }, { keys: ["<A-x>"], id: "help.whichkey" }, { key: "<Escape>", id: "mode.escape" }]), [{ keys: ["j", "k"], id: "mode.escape" }, { key: "<A-x>", id: "help.whichkey" }, { key: "<Escape>", id: "mode.escape" }]);
+  assert.equal(insert_keys_of([{ keys: ["a", "b", "c", "d"], id: "mode.escape" }])?.length, 1);
+  assert.deepEqual(insert_keys_of([{ keys: ["j", "k"], id: "register.paste" }]), [], "a paste row has no sequence form, and is skipped");
+});
+
+test("a bad sequence row drops the whole insert table: too long, an empty list, a bad token, both shapes, an equal path or one that begins another", () => {
+  const good = { key: "<Escape>", id: "mode.escape" };
+  for (const bad of [{ keys: ["a", "b", "c", "d", "e"], id: "mode.escape" }, { keys: [], id: "mode.escape" }, { keys: ["j", "a b"], id: "mode.escape" }, { keys: ["j", 5], id: "mode.escape" }, { keys: "jk", id: "mode.escape" }, { key: "j", keys: ["j", "k"], id: "mode.escape" }]) {
+    assert.equal(insert_keys_of([good, bad]), undefined, JSON.stringify(bad));
+  }
+  assert.equal(insert_keys_of([{ keys: ["j", "k"], id: "mode.escape" }, { keys: ["j", "k"], id: "help.whichkey" }]), undefined, "an equal path");
+  assert.equal(insert_keys_of([{ key: "j", id: "mode.escape" }, { keys: ["j", "k"], id: "mode.escape" }]), undefined, "j begins jk");
+  assert.equal(insert_keys_of([{ keys: ["j", "k", "l"], id: "mode.escape" }, { keys: ["j", "k"], id: "mode.escape" }]), undefined, "jk begins jkl");
+});
+
+test("insert_timeout_ms is a whole number of milliseconds up to the timeoutlen cap, and absent when timeout is off or the number is bad", () => {
+  const base = { v: V, enabled: true, keys: [], tabs: {} };
+  const read = (patch: Record<string, unknown>) => {
+    const checked = validate_module_state({ ...base, ...patch });
+    return checked.ok ? checked.value.insert_timeout_ms : "refused";
+  };
+  assert.equal(read({ insert_timeout_ms: 1000 }), 1000);
+  assert.equal(read({ insert_timeout_ms: 0 }), 0);
+  assert.equal(read({}), undefined, "timeout off leaves the field out");
+  for (const bad of [-1, 10001, 1.5, "1000", null]) assert.equal(read({ insert_timeout_ms: bad }), undefined, String(bad));
+});
+
+test("only a module of level 19 with its commands part says insert_seq", () => {
+  assert.equal(has_hello_feature(hello_of({ level: 18 }), "insert_seq"), false);
+  assert.equal(has_hello_feature(hello_of({ level: 19 }), "insert_seq"), true);
+  assert.equal(has_hello_feature(hello_of({ level: 19, off: ["commands"] }), "insert_seq"), false);
 });

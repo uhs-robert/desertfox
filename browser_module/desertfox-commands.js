@@ -645,24 +645,136 @@
       if (!sent.ok) core2.log_once(`a register was not asked for: ${sent.problem}`);
       return true;
     }
+    const HELD_ARM_MESSAGE = "desertfox-browser-module:held-arm";
+    const HELD_TYPE_MESSAGE = "desertfox-browser-module:held-type";
+    const insert_holds = /* @__PURE__ */ new Map();
+    const typed_text_of = (event) => event.ctrlKey || event.altKey || event.metaKey || [...event.key].length !== 1 ? "" : event.key;
+    function drop_held(win) {
+      const hold = insert_holds.get(win);
+      if (!hold) return void 0;
+      insert_holds.delete(win);
+      hold.stop();
+      return hold;
+    }
+    const in_process_document = (browser2) => browser2.isRemoteBrowser ? null : browser2.contentDocument;
+    function type_held(hold, then = "") {
+      const text = hold.texts.join("");
+      const { win, browser: browser2 } = hold;
+      if (text === "" && then === "" || win.closed || win.gBrowser.selectedBrowser !== browser2 || browser2.innerWindowID !== hold.inner || !core2.may_act(win)) return;
+      try {
+        const doc = in_process_document(browser2);
+        if (!doc) return void browser2.messageManager.sendAsyncMessage(HELD_TYPE_MESSAGE, { inner: hold.inner, text, ...then !== "" && { then } });
+        const field = core2.deep_active(doc);
+        if (field && field === hold.field && !field.readOnly && !field.disabled) doc.execCommand("insertText", false, text.replace(/[\p{Cc}\p{Cf}]/gu, ""));
+      } catch (_) {
+      }
+    }
+    function flush_held(win) {
+      const hold = drop_held(win);
+      if (hold) type_held(hold);
+    }
+    function hold_keys(context, token, ms) {
+      const { window: win, browser: browser2, event } = context;
+      let hold = insert_holds.get(win);
+      if (!hold) {
+        const end = () => drop_held(win);
+        hold = { win, browser: browser2, inner: browser2.innerWindowID, field: event.originalTarget, tokens: [], texts: [], timer: void 0 };
+        hold.stop = () => {
+          win.clearTimeout(hold.timer);
+          win.gBrowser.tabContainer.removeEventListener("TabSelect", end);
+          win.removeEventListener("deactivate", end);
+        };
+        win.gBrowser.tabContainer.addEventListener("TabSelect", end);
+        win.addEventListener("deactivate", end);
+        insert_holds.set(win, hold);
+        try {
+          browser2.messageManager.sendAsyncMessage(HELD_ARM_MESSAGE, { inner: hold.inner });
+        } catch (_) {
+        }
+      }
+      if (token !== void 0) {
+        hold.tokens.push(token);
+        hold.texts.push(typed_text_of(event));
+      }
+      win.clearTimeout(hold.timer);
+      if (ms !== void 0 && hold.tokens.length > 0) {
+        const mine = hold;
+        hold.timer = win.setTimeout(() => insert_holds.get(win) === mine && flush_held(win), ms);
+      }
+    }
+    const is_path_start = (seqs, path) => seqs.some((row) => row.keys.length > path.length && path.every((key, index) => row.keys[index] === key));
+    const sequence_ending = (seqs, path) => seqs.find((row) => row.keys.length === path.length && row.keys.every((key, index) => key === path[index]));
+    function insert_sequence_key(context, token) {
+      const { window: win, browser: browser2 } = context;
+      const seqs = context.insert_seqs;
+      let hold = insert_holds.get(win);
+      if (hold && (hold.browser !== browser2 || hold.inner !== browser2.innerWindowID || hold.field !== context.event.originalTarget)) {
+        drop_held(win);
+        hold = void 0;
+      }
+      if (!seqs?.length) {
+        drop_held(win);
+        return void 0;
+      }
+      if (hold && token === "<Backspace>") {
+        hold.tokens.pop();
+        hold.texts.pop();
+        if (hold.tokens.length === 0) drop_held(win);
+        else hold_keys(context, void 0, context.insert_timeout_ms);
+        return true;
+      }
+      const path = [...hold?.tokens ?? [], token];
+      const ended = sequence_ending(seqs, path);
+      if (ended) {
+        const kept = drop_held(win);
+        if (run_insert_id(context, ended.id)) return true;
+        if (kept) type_held(kept);
+        return false;
+      }
+      if (is_path_start(seqs, path)) {
+        hold_keys(context, token, context.insert_timeout_ms);
+        return true;
+      }
+      if (!hold) return void 0;
+      const broken = drop_held(win);
+      const text = typed_text_of(context.event);
+      if (text !== "" && !in_process_document(browser2) && !is_path_start(seqs, [token]) && insert_row_of(context, token) === void 0) {
+        type_held(broken, text);
+        return true;
+      }
+      type_held(broken);
+      if (is_path_start(seqs, [token])) {
+        hold_keys(context, token, context.insert_timeout_ms);
+        return true;
+      }
+      return void 0;
+    }
     function reset_walk(win) {
+      reset_normal_walk(win);
+      drop_held(win);
+    }
+    function reset_normal_walk(win) {
       walks.delete(win);
       end_hold(win);
     }
     function insert_key(context, token) {
       const row = insert_row_of(context, token);
-      if (row === "mode.escape") {
+      if (row === void 0 && token === "<Escape>") {
+        set_flag(inserted, context.browser, false);
+        return false;
+      }
+      return row !== void 0 && run_insert_id(context, row);
+    }
+    function run_insert_id(context, id) {
+      if (id === "mode.escape") {
+        if (!is_inserted(context.browser)) return core2.blur_field(context);
         set_flag(inserted, context.browser, false);
         if (context.in_field) core2.blur_field(context);
         reset_walk(context.window);
         return true;
       }
-      if (row === void 0 && token === "<Escape>") {
-        set_flag(inserted, context.browser, false);
-        return false;
-      }
-      if (row === "help.whichkey") return show_which_key(context);
-      return row === "page.send_key" && core2.send_escape(context);
+      if (id === "help.whichkey") return show_which_key(context);
+      return id === "page.send_key" && core2.send_escape(context);
     }
     function mode_key(context, token) {
       const { browser: browser2 } = context;
@@ -699,6 +811,7 @@
       if (token === null) return void 0;
       if (token === "<Escape>" && stop_replay(win, browser2, event)) return true;
       paste_armed.delete(browser2);
+      drop_held(win);
       const held = line_hold_key(win, browser2, event);
       if (held !== void 0) return held;
       if (is_pass_armed(browser2)) {
@@ -1008,13 +1121,19 @@
       }
       const once = once_key(context, token);
       if (once !== void 0) return once;
-      reset_walk(win);
+      reset_normal_walk(win);
       if (is_ignored(browser2)) {
+        drop_held(win);
         if (token !== IGNORE_TOGGLE_KEY) return false;
         set_flag(ignored, browser2, false);
         return true;
       }
-      if (is_paste_armed(browser2)) return paste_register(context, token);
+      if (is_paste_armed(browser2)) {
+        drop_held(win);
+        return paste_register(context, token);
+      }
+      const sequenced = insert_sequence_key(context, token);
+      if (sequenced !== void 0) return sequenced;
       if (insert_row_of(context, token) === "register.paste") {
         paste_armed.set(browser2, browser2.innerWindowID);
         try {
@@ -1025,9 +1144,7 @@
       }
       if (is_inserted(browser2)) return insert_key(context, token);
       const row = insert_row_of(context, token);
-      if (row === "mode.escape") return core2.blur_field(context);
-      if (row === "help.whichkey") return show_which_key(context);
-      return row === "page.send_key" && core2.send_escape(context);
+      return row !== void 0 && run_insert_id(context, row);
     }
     function pending_in(win) {
       const walk = walks.get(win);
@@ -1244,15 +1361,20 @@
     };
     core2.on_hello?.(end_every_once);
     core2.on_shut_down(end_every_once);
+    core2.on_shut_down(() => {
+      for (const win of [...insert_holds.keys()]) drop_held(win);
+    });
     core2.take_keys({
       key: take_key,
       reset: (win) => {
         if (win) end_once(win);
         else end_every_once();
         if (win) {
+          drop_held(win);
           walks.delete(win);
           paste_armed.delete(win.gBrowser?.selectedBrowser);
         } else {
+          for (const held_win of [...insert_holds.keys()]) drop_held(held_win);
           walks = /* @__PURE__ */ new WeakMap();
           paste_armed = /* @__PURE__ */ new WeakMap();
           mode_walks = /* @__PURE__ */ new WeakMap();

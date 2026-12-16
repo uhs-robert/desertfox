@@ -127,5 +127,38 @@ test("with no usable keymap there is no table, so the module keeps its plain Esc
 test("the state carries the table beside the tree", async () => {
   const { module, state } = setup();
   await module.sync();
-  assert.deepEqual(state().insert_keys?.map((row) => row.key), ["<A-?>", "<A-Escape>", "<C-r>", "<Escape>"]);
+  assert.deepEqual(state().insert_keys?.map((row) => ("key" in row ? row.key : row.keys.join(" "))), ["<A-?>", "<A-Escape>", "<C-r>", "<Escape>"]);
+});
+
+const with_insert = (insert: Record<string, string>, settings: Record<string, unknown> = {}) => {
+  const base = empty_config();
+  return compiled({ ...base, keymap: { insert: Object.fromEntries(Object.entries(insert).map(([keys, id]) => [keys, { id }])) } as never, settings: { ...base.settings, ...settings } });
+};
+
+test("[insert] jk = mode.escape exports a two-token row to a module that has insert_seq, and no row to one that has not", () => {
+  const keymap = with_insert({ jk: "mode.escape" });
+  const rows = insert_rows_of(keymap, real_check, true);
+  assert.deepEqual(rows?.filter((row) => "keys" in row), [{ keys: ["j", "k"], id: "mode.escape" }]);
+  assert.ok(rows?.some((row) => "key" in row && row.key === "<Escape>"), "the one-token rows stay");
+  assert.deepEqual(insert_rows_of(keymap, real_check)?.filter((row) => "keys" in row), [], "an older module drops a table with such a row");
+});
+
+test("a sequence that ends in a command the module cannot run in a field exports no row, as a one-token row of it does not", () => {
+  const rows = insert_rows_of(with_insert({ jk: "mode.escape", jl: "tab.next", jq: "mode.set" }), real_check, true);
+  assert.deepEqual(rows?.filter((row) => "keys" in row), [{ keys: ["j", "k"], id: "mode.escape" }]);
+});
+
+test("a sequence of more keys than the module holds, and one that ends in a register paste, export no row", () => {
+  const rows = insert_rows_of(with_insert({ abcde: "mode.escape", "x<C-r>": "register.paste" }), real_check, true);
+  assert.deepEqual(rows?.filter((row) => "keys" in row), []);
+});
+
+test("the state carries the sequence rows and the wait only after a hello that says insert_seq, and no wait when timeout is off", async () => {
+  for (const [settings, wait] of [[{}, 1000], [{ timeoutlen: 250 }, 250], [{ timeout: false }, undefined]] as const) {
+    const { module, state, say_hello } = setup(with_insert({ jk: "mode.escape" }, settings));
+    await module.sync();
+    assert.deepEqual([state().insert_keys?.some((row) => "keys" in row), state().insert_timeout_ms], [false, undefined], "no hello yet");
+    await say_hello(hello_of());
+    assert.deepEqual([state().insert_keys?.some((row) => "keys" in row), state().insert_timeout_ms], [true, wait], JSON.stringify(settings));
+  }
 });
