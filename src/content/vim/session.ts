@@ -43,8 +43,10 @@ const PAGE_KEYS = /^<(?:S-)?(?:Tab|F\d+)>$/;
 const ENGINE_CHORDS = /^<C-[rv[]>$/;
 const PARTS: Partial<Record<VimMode, "vim_visual" | "vim_visual_line" | "vim_visual_block" | "vim_replace">> = { visual: "vim_visual", visual_line: "vim_visual_line", visual_block: "vim_visual_block", replace: "vim_replace" };
 
-// The insert a command began: where it started and how long the text was, so the text typed in it is what grew between them. No content is kept, because the box may be a password.
-type Insert = { box: Element & TextBox; start: number; length: number; count: number; line: boolean; secret: boolean; fill: BlockFill | undefined };
+// The insert a command began: where it started and how long the text was, so the text typed in it is what grew between them. `before` is the text at the command's key, the start of its undo group, and a password keeps none.
+type Insert = { box: Element & TextBox; start: number; length: number; count: number; line: boolean; secret: boolean; fill: BlockFill | undefined; before: string | undefined };
+// One undo group: a count of the page's undo steps (a Replace run, or any edit in a password), or the text before and after the group's edits, which `u` and `<C-r>` walk to however many steps the page took for them.
+type Group = number | { before: string; after: string };
 // The text typed in the last insert of the session, which `.` types again. It belongs to a password only while the session lasts.
 type Typed = { text: string; secret: boolean };
 type Failed = Extract<Landing, { ok: false }>;
@@ -65,9 +67,9 @@ export function create_session(deps: SessionDeps) {
   let drawn: string | undefined;
   // Counts every start and exit, so an answer from the store that comes late finds the session it was asked for gone.
   let epoch = 0;
-  // The undo steps of each recent group of edits, newest last. Each edit of the engine is one step, and a Replace run of many edits is one group, so `u` walks the whole run. The redo side holds the groups that `u` took off.
-  let groups: number[] = [];
-  let redo_groups: number[] = [];
+  // The recent groups of edits, newest last. A command is one group with all it lands, the text typed in its insert and the block copy included, and a Replace run of many edits is one group, so `u` walks it whole. The redo side holds the groups that `u` took off.
+  let groups: Group[] = [];
+  let redo_groups: Group[] = [];
   // The last group is a Replace run that still takes edits.
   let run_open = false;
   // The box and its text after the last edit or undo the session counted. A text that differs was changed by something else (a paste, the page's own undo, a script), and the groups no longer fit it. A password box keeps no text here, so it keeps no groups.
@@ -144,20 +146,35 @@ export function create_session(deps: SessionDeps) {
     return { ok: false, message: landing.message };
   }
 
+  // The page's undo or redo up to the group's text at the other end. An editor can merge the group's first edit into the typing before it (ProseMirror does within 500 ms), and then no step lands on that text. The walk then goes back to where it began and takes one step of the page's history instead, so it never leaves older text undone past that step.
+  // Answers the group the walk took, the text it could not get back to, or undefined when nothing moved.
+  function walk_group(target: Element & TextBox, kind: "undo" | "redo", group: Group): Group | string | undefined {
+    if (typeof group === "number") return walk_history(target, kind, group, exec) || undefined;
+    const [goal, start] = kind === "undo" ? [group.before, group.after] : [group.after, group.before];
+    const steps = walk_history(target, kind, goal, exec);
+    if (target.value === goal) return steps ? group : undefined;
+    walk_history(target, kind === "undo" ? "redo" : "undo", start, exec);
+    return target.value === start ? walk_history(target, kind, 1, exec) || undefined : start;
+  }
+
   function walk(target: Element & TextBox, result: VimResult): Outcome {
     const { kind, count } = result.request!;
     if (!history_fits(target)) lose_history();
     const [from, to] = kind === "undo" ? [groups, redo_groups] : [redo_groups, groups];
-    let walked = 0;
+    let walked = false;
     for (let left = count; left > 0; left--) {
       const wanted = from.at(-1) ?? 1;
-      const steps = walk_history(target, kind, wanted, exec);
-      if (steps > 0) (from.pop(), to.push(steps));
-      walked += steps;
-      if (steps < wanted) break;
+      const took = walk_group(target, kind, wanted);
+      if (typeof took === "string") {
+        lose_history();
+        return { ok: false, message: `The page's ${kind} went past the change and could not come back` };
+      }
+      if (took !== undefined) (from.pop(), to.push(took));
+      walked ||= took !== undefined;
+      if (took !== wanted) break;
     }
     counted(target);
-    return walked > 0 ? DONE : { ok: false, message: `Nothing to ${kind}` };
+    return walked ? DONE : { ok: false, message: `Nothing to ${kind}` };
   }
 
   const opens_line = (): boolean => /^[oO]$/.test(state.last_change?.keys.at(-1) ?? "");
@@ -189,13 +206,22 @@ export function create_session(deps: SessionDeps) {
     return true;
   }
 
-  // An edit that landed is one undo step. The edits of one Replace run, up to the key that ends it, are one group.
-  function count_step(ends_run: boolean | undefined): void {
+  // An edit of a Replace run is one undo step, and the edits of one run, up to the key that ends it, are one group.
+  function count_step(): void {
     redo_groups = [];
-    const in_run = state.mode === "replace" || ends_run;
-    if (in_run && run_open) groups[groups.length - 1]!++;
-    else groups.push(1);
-    run_open = !!in_run;
+    groups.push(run_open ? (groups.pop() as number) + 1 : 1);
+    run_open = true;
+  }
+
+  // A command that changed the text is one group from the text at its key. A text there that the session did not leave was changed some other way, and the older groups no longer fit. A password keeps no text, so its group is a count.
+  function record(target: Element & TextBox, before: string | undefined): void {
+    const after = target.value;
+    if (after === before) return;
+    if (target !== counted_box || before !== counted_value) lose_history();
+    redo_groups = [];
+    run_open = false;
+    groups = [...groups.slice(-19), before === undefined || deps.is_secret(target) ? 1 : { before, after }];
+    counted(target);
   }
 
   const range_of = (target: TextBox): string => `${target.selectionStart} ${target.selectionEnd} ${target.selectionDirection}`;
@@ -212,13 +238,14 @@ export function create_session(deps: SessionDeps) {
 
   function apply(target: Element & TextBox, result: VimResult, caret_before: number, replay: boolean, before_key: VimState): Outcome {
     if (result.status !== "") return DONE;
+    const before = target.value;
+    const in_run = state.mode === "replace" || result.chain_end;
     if (result.edit) {
-      const before = target.value;
       const landing = land_edit(target, result.edit, exec);
       if (!landing.ok) return refuse(landing, target, result, before_key);
-      if (target.value !== before) {
+      if (in_run && target.value !== before) {
         if (target !== counted_box || before !== counted_value) lose_history();
-        count_step(result.chain_end);
+        count_step();
         counted(target);
       }
     }
@@ -236,16 +263,15 @@ export function create_session(deps: SessionDeps) {
       return { ok: false, message: "The field has no cursor to place" };
     }
     const refused = result.insert && replay ? type_again(target, result.insert.count, result.insert.fill) : undefined;
-    if (refused) return refuse(refused, target, result, before_key);
-    if (result.insert && replay) return DONE;
-    if (result.insert && deps.as_box(deps.focused()) === target) {
+    if (result.insert && !replay && deps.as_box(deps.focused()) === target) {
       // The page can blur the box while the edit runs, and insert mode with no field would end only on Escape.
       // An insert that ends some other way than Escape must not leave the text of the one before it for `.`.
+      // The group stays open until the insert ends, so the typed text and the block copy join it.
       typed = undefined;
-      insert = { box: target, start: target.selectionStart ?? 0, length: target.value.length, count: result.insert.count, line: opens_line(), secret: deps.is_secret(target), fill: result.insert.fill };
+      insert = { box: target, start: target.selectionStart ?? 0, length: target.value.length, count: result.insert.count, line: opens_line(), secret: deps.is_secret(target), fill: result.insert.fill, before: deps.is_secret(target) ? undefined : before };
       deps.set_mode("insert");
-    }
-    return DONE;
+    } else if (!in_run) record(target, before);
+    return refused ? refuse(refused, target, result, before_key) : DONE;
   }
 
   function feed(token: string): Outcome {
@@ -331,11 +357,15 @@ export function create_session(deps: SessionDeps) {
       insert = undefined;
       if (!back || !box) return drop_typed();
       // The text typed since the insert began, if the caret is still where that text ends. A count repeats it, on new lines after `o` and `O`.
+      // A caret that moved in the insert split it into several undo steps, as in Vim, so the command is no group then.
       if (began?.box === box) {
         const end = box.value.length - (began.length - began.start);
-        typed = { text: end >= began.start && box.selectionStart === end ? box.value.slice(began.start, end) : "", secret: began.secret };
+        const whole = end >= began.start && box.selectionStart === end;
+        typed = { text: whole ? box.value.slice(began.start, end) : "", secret: began.secret };
         const grown = typed.text && began.count > 1 ? land_edit(box, { start: end, end, insert: repeated(typed.text, began.line, began.count - 1) }, exec) : undefined;
         const copied = grown && !grown.ok ? grown : copy_to_rows(box, began.fill, typed.text.repeat(began.count));
+        if (whole) record(box, began.before);
+        else lose_history();
         if (typeof copied === "object") deps.show_toast(copied.message);
         else if (copied) return;
       }

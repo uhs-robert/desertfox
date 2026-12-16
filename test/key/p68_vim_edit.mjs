@@ -184,6 +184,29 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_eve
     await wait_value("ta", "alpha beta gamma");
   });
 
+  await run_case("cw with its typing, A and o are each one u, and ctrl-r puts each back", async () => {
+    await vim_with("ve_undo_insert", "one two three");
+    const insert_then_undo = async (keys, typed, after, before) => {
+      await press_keys(...keys);
+      await wait_label("ve_undo_insert", "VIM [I]");
+      await press_keys(...typed);
+      await wait_value("ta", after);
+      await escape();
+      await wait_label("ve_undo_insert", "VIM [N]");
+      await press_keys("u");
+      await wait_value("ta", before);
+      await sleep(200);
+      expect((await value_of("ta")) === before, `u took more than the command: ${JSON.stringify(await value_of("ta"))}`);
+      await press_keys(...CTRL("r"));
+      await wait_value("ta", after);
+    };
+    await press_keys("0");
+    await poll_until("the caret at the start", async () => (await caret_of("ta")) === 0);
+    await insert_then_undo(["c", "w"], "foo", "foo two three", "one two three");
+    await insert_then_undo(["A"], "!", "foo two three!", "foo two three");
+    await insert_then_undo(["o"], "xy", "foo two three!\nxy", "foo two three!");
+  });
+
   await run_case("R types over the text, Backspace puts it back, Escape counts, . types the net text and u undoes the whole run", async () => {
     await vim_with("ve_replace", "abcdefghij");
     await press_keys("0", "R", "x", "y", "z");

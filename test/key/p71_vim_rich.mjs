@@ -118,7 +118,7 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
   };
   const undo_counts = async () => JSON.parse(await in_active_tab(`JSON.stringify([document.body.dataset.undoKeys, document.body.dataset.nativeUndo])`));
   for (const kind of ["plain", "model"]) {
-    await run_case(`${kind}: Ctrl-V j d deletes the column in both rows, one native edit for each row, and u takes back the last row edited`, async () => {
+    await run_case(`${kind}: Ctrl-V j d deletes the column in both rows, one native edit for each row, and one u takes both back`, async () => {
       const page_id = `rich_${kind}_split_blockd`;
       await enter(page_id);
       await press_keys("0", "l");
@@ -126,10 +126,31 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
       await wait_lines(["oe two", "tree four", "five"]);
       await wait_label(page_id, "VIM [N]");
       await press_keys("u");
-      // The first row was the last edit, so it is the one that comes back. The other row stays changed: one u undoes one native entry.
-      await wait_lines(["one two", "tree four", "five"]);
+      // Each row is its own native entry, so the one u walks two of them.
+      await wait_lines(START);
       const counts = await undo_counts();
-      expect(counts[0] === (kind === "model" ? "1" : "0") && counts[1] === (kind === "model" ? "0" : "1"), `after one u: ${await lines_of()}, ${counts[0]} undo keys and ${counts[1]} native undos`);
+      expect(counts[0] === (kind === "model" ? "2" : "0") && counts[1] === (kind === "model" ? "0" : "2"), `after one u: ${await lines_of()}, ${counts[0]} undo keys and ${counts[1]} native undos`);
+    });
+
+    await run_case(`${kind}: u after a block c takes the delete, the typing and the copy back in one, and Ctrl+R puts them back`, async () => {
+      const page_id = `rich_${kind}_split_blockundo`;
+      const after = ["oXe two", "tXree four", "five"];
+      await enter(page_id);
+      await press_keys("0", "l");
+      await block(page_id, ["j"], "c");
+      await wait_label(page_id, "VIM [I]");
+      await wait_lines(["oe two", "tree four", "five"]);
+      await press_keys("X");
+      await wait_lines(["oXe two", "tree four", "five"]);
+      await escape();
+      await wait_label(page_id, "VIM [N]");
+      await wait_lines(after);
+      await press_keys("u");
+      await wait_lines(START);
+      await sleep(200);
+      expect((await lines_of()) === JSON.stringify(START), `u went past the command: ${await lines_of()}`);
+      await press_keys(...CTRL("r"));
+      await wait_lines(after);
     });
 
     await run_case(`${kind}: I types in the first row, Escape copies it into the others and the caret rests at the left column`, async () => {
@@ -282,6 +303,32 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     await wait_lines(["ne two", "three four", "five"]);
     const counts = JSON.parse(await in_active_tab(`JSON.stringify([document.body.dataset.undoKeys, document.body.dataset.nativeUndo])`));
     expect(counts[0] === "2" && counts[1] === "0", `the page saw ${counts[0]} undo keys and ${counts[1]} native undos`);
+  });
+
+  // The split stand-in merges an edit into the entry of the typing before it in the same paragraph, as ProseMirror merges an adjacent edit within 500 ms. No entry then ends at the text before the `x`, so the walk goes back to where it began and takes one entry, and the older row 3 text stays.
+  await run_case("model: an x merged into the typing before it leaves older text when u walks back", async () => {
+    const page_id = "rich_model_split_merged";
+    await enter(page_id);
+    await press_keys("G", "A");
+    await wait_label(page_id, "VIM [I]");
+    await press_keys("!");
+    await wait_lines(["one two", "three four", "five!"]);
+    await escape();
+    await wait_label(page_id, "VIM [N]");
+    await press_keys("g", "g", "A");
+    await wait_label(page_id, "VIM [I]");
+    await press_keys("?");
+    await wait_lines(["one two?", "three four", "five!"]);
+    await escape();
+    await wait_label(page_id, "VIM [N]");
+    await press_keys("0", "x");
+    await wait_lines(["ne two?", "three four", "five!"]);
+    await press_keys("u");
+    await wait_lines(["one two", "three four", "five!"]);
+    await sleep(200);
+    expect((await lines_of()) === JSON.stringify(["one two", "three four", "five!"]), `u left ${await lines_of()}`);
+    await press_keys(...CTRL("r"));
+    await wait_lines(["ne two?", "three four", "five!"]);
   });
 
   await run_case("model: u with nothing to undo runs no browser undo, which would rewrite the page's history", async () => {
