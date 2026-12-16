@@ -110,6 +110,8 @@ type Pages = { from_addon: boolean };
 const done: Outcome = { ok: true };
 const cancelled: Outcome = { ok: true, cancelled: true };
 const refuse = (message: string): Outcome => ({ ok: false, message });
+// Background commands that need a page but have a stand-in for a page without a content script.
+const STARTS_WITHOUT_PAGE: ReadonlySet<string> = new Set(["mode.insert"]);
 const NO_PAGE = "a page DesertFox runs on";
 const LOST = "The window of this panel is gone";
 // A page that does not answer the offset read must not hold the command: it runs and records nothing.
@@ -228,7 +230,11 @@ export function create_router(deps: RouterDeps): Router {
     if (!command) return refuse(`unknown command "${invocation.id}"`);
 
     const missing_need = await first_unmet_need(command, context.tab_id, context.frame_id);
-    if (missing_need) return refuse(needs_message(command, missing_need, request));
+    if (missing_need) {
+      // The stand-in acts on the tab for a command that has no page to run in (about: pages).
+      const served = missing_need === NO_PAGE && STARTS_WITHOUT_PAGE.has(command.id) && context.tab_id !== undefined ? await refused_as(deps.run_without_page?.(command.id, {}, context.tab_id, request.from_panel === true) ?? Promise.resolve(undefined), undefined) : undefined;
+      return served ?? refuse(needs_message(command, missing_need, request));
+    }
 
     const open = (args: Record<string, unknown>, param: string, prefill?: ContextSource) => {
       prompted.add(invocation);

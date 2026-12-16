@@ -167,14 +167,15 @@ export async function run_cases(context) {
     await close_selected_tab();
   });
   // The module's own command line panel opens over about: pages, so the harness's page line helper does not see it.
-  const type_mode_line = async (mode) => {
+  const type_line = async (text) => {
     await press_keys(":");
     await panel.wait_open(":");
-    await press_keys(`mode ${mode}`);
-    await panel.line_holds(`mode ${mode}`);
+    await press_keys(text);
+    await panel.line_holds(text);
     await press_keys("-k", "Return");
     await poll_until("Enter to close the panel", async () => (await panel.state()).state === "none", { timeout_ms: 5000 });
   };
+  const type_mode_line = (mode) => type_line(`mode ${mode}`);
   await run_case("a typed :mode caret, :mode visual and :mode visual_line on about:support start that mode, and a typed :mode item stays refused", async () => {
     await open_tab("about:support");
     await focus_page();
@@ -188,6 +189,15 @@ export async function run_cases(context) {
     // The refusal shows in the bar's message slot, and no mode starts.
     await sleep(500);
     expect((await bar_mode()) === "NORMAL" && !(await caret_pref()), ":mode item started a mode on about:support");
+    await close_selected_tab();
+  });
+  await run_case("a typed :mode.insert on about:support starts insert mode and Escape ends it", async () => {
+    await open_tab("about:support");
+    await focus_page();
+    await type_line("mode.insert");
+    await poll_until("INSERT in the bar after :mode.insert", mode_is("INSERT"), { timeout_ms: 8000 });
+    await press_keys("-k", "Escape");
+    await poll_until("the mode to end", mode_is("NORMAL"), { timeout_ms: 5000 });
     await close_selected_tab();
   });
   await run_case("V after v j j j on about:support keeps the anchor and takes whole lines, and V V in line visual mode ends in caret mode with no highlight", async () => {
