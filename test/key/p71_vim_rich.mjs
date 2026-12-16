@@ -245,6 +245,19 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     expect(marks === JSON.stringify([["two"], 1]), `the bold runs and the chip count are ${marks}`);
   });
 
+  await run_case("plain: V > on one row that holds a chip shifts the row and keeps the chip", async () => {
+    const page_id = "rich_plain_marks_shift";
+    await enter(page_id);
+    await press_keys("0", "j");
+    await press_keys("V");
+    await wait_label(page_id, "VIM [VL]");
+    await press_keys(">");
+    await wait_label(page_id, "VIM [N]");
+    await wait_lines(["one two", "    three Xfour", "five"]);
+    const marks = await in_active_tab(`document.body.dataset.marks`);
+    expect(marks === JSON.stringify([["two"], 1]), `the bold runs and the chip count are ${marks}`);
+  });
+
   await run_case("model: A padding that the host collapses keeps the refusal that the field changed the edit", async () => {
     const page_id = "rich_model_split_collapse_block";
     await enter(page_id);

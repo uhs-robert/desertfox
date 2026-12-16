@@ -101,7 +101,7 @@ function land_by_row(box: RichBox, text: string): boolean | undefined {
   let end = box.selectionEnd;
   const was_rows = box.value.slice(box.selectionStart, end).split("\n");
   const now_rows = text.split("\n");
-  if (was_rows.length < 2 || was_rows.length !== now_rows.length) return undefined;
+  if (was_rows.length !== now_rows.length) return undefined;
   for (let row = was_rows.length - 1; row >= 0; row--) {
     const [was, now] = [was_rows[row]!, now_rows[row]!];
     const start = end - was.length;

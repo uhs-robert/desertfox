@@ -135,6 +135,13 @@ test("rows with bold ab then italic cd, and a chip then efg: deleting column 1 s
   assert.deepEqual(log, ["select 6-7", 'delete ""', "select 1-2", 'delete ""'], "no range holds the chip, or the edge of the bold and italic runs");
 });
 
+test("a shift of one row that holds a chip inserts only the new blanks and leaves the chip alone", () => {
+  const log: string[] = [];
+  const box = span_box("  \uFFFCefg", 0, 6, log);
+  assert.equal(run_logged(box, "      \uFFFCefg", log), true);
+  assert.deepEqual(log, ["select 2-2", 'insertText "    "']);
+});
+
 test("an edit that only prefixes each row (the same row count) inserts at each row start and touches nothing else", () => {
   const log: string[] = [];
   const box = span_box("ab\ncd", 0, 5, log);
