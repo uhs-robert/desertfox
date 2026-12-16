@@ -123,6 +123,8 @@ export const area_rules = [
   { globs: ["src/content/vim/**"], areas: ["keys", "bundles", "vim"] },
   // The `vim_virtual` bundle: the virtual caret of vim mode in an email or a number input.
   { globs: ["src/content/vim_virtual/**"], areas: ["keys", "bundles", "vim"] },
+  // The `vim_block` bundle: block visual mode (Ctrl-V) of vim mode.
+  { globs: ["src/content/vim_block/**"], areas: ["keys", "bundles", "vim"] },
   // The `vim_rich` bundle: vim mode in a contenteditable box.
   { globs: ["src/content/vim_rich/**"], areas: ["keys", "bundles", "vim"] },
   // The web caret bundle and the browser module's visual feature both run the shared motions.
