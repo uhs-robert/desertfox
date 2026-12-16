@@ -167,14 +167,15 @@ class FakeKey {
   }
 }
 
-// An editor with its own history that takes only the keys in `binds`, as Quill on Linux binds redo only to Ctrl+Shift+Z.
-function editor_host(binds: string[], keys: string[]) {
+// An editor with its own history that takes only the keys in `binds`, as Quill on Linux binds redo only to Ctrl+Shift+Z. It swallows the keys in `swallows` and does nothing with them.
+function editor_host(binds: string[], keys: string[], swallows: string[] = []) {
   const text = { value: "before" };
   const host = {
     closest: () => ({}),
     dispatchEvent: (key: FakeKey & KeyboardEventInit) => {
       const name = `${key.ctrlKey ? "C-" : ""}${key.shiftKey ? "S-" : ""}${key.key}`;
       keys.push(name);
+      if (swallows.includes(name)) key.preventDefault();
       if (binds.includes(name)) (key.preventDefault(), (text.value = "after"));
       return true;
     },
@@ -197,4 +198,12 @@ test("a redo that Ctrl+Y does not take goes to Ctrl+Shift+Z, and one Ctrl+Y take
   const none = editor_host([], undo_keys);
   assert.equal(run_command(none.host, none.box, "undo"), false);
   assert.deepEqual(undo_keys, ["C-z"], "an undo has no second key");
+});
+
+test("a Ctrl+Y that a handler takes but that changes nothing still goes on to Ctrl+Shift+Z", () => {
+  Object.assign(globalThis, { KeyboardEvent: FakeKey });
+  const keys: string[] = [];
+  const editor = editor_host(["C-S-z"], keys, ["C-y"]);
+  assert.equal(run_command(editor.host, editor.box, "redo"), true);
+  assert.deepEqual(keys, ["C-y", "C-S-z"]);
 });
