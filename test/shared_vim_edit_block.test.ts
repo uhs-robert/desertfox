@@ -369,7 +369,7 @@ test("a block put never splits a combining mark from its base, and a huge $ bloc
   assert.equal(run("|AB\nCD\nxy\ne\u0301z", "<C-v>jyjjP").split("\n").at(-1), "Ce\u0301z");
   assert.equal(run("|AB\nCD\nxy\n\u{1F600}z", "<C-v>jyjjp").split("\n").at(-1), " C\u{1F600}z");
   // A short block row is not padded when nothing follows it, even after the marks.
-  assert.equal(run("|AB\nC\nxy\ne\u0301", "<C-v>ljyjjp"), "AB\nC\nxABy\n|e\u0301C".replace("|",""));
+  assert.equal(run("|AB\nC\nxy\ne\u0301", "<C-v>ljyjjp"), "AB\nC\nx|ABy\ne\u0301C");
   const rows = Array(200000).fill("ab").join("\n");
   assert.equal(play(`|${rows}`, "<C-v>G$y").register?.block, 2);
 });
