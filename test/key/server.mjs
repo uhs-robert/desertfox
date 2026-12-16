@@ -436,6 +436,25 @@ export function start_server() {
       </script>`;
       return response.end(page(`reddit_thread ${id}`, `<shreddit-comment-tree><section>${tree}</section></shreddit-comment-tree>${tall_filler}`, script));
     }
+    if (url.pathname === "/old_reddit") {
+      // A stand-in for an old.reddit.com thread (markup after reddit-archive/reddit): `div.thing.comment` holds `div.entry` with a tagline `a.expand`, and the replies sit in a sibling `div.child`. The comments o0 (with the reply o1) and o2 hold a vote arrow that counts its clicks. A click on `a.expand` flips `collapsed` and hides the child, as the site's togglecomment does.
+      const comment = (index, children = "") => `<div class="thing comment noncollapsed" id="o${index}" style="display:block"><div class="midcol"><div class="arrow up" id="up${index}" style="width:10px;height:10px"></div></div><div class="entry"><p class="tagline"><a href="javascript:void(0)" class="expand" id="exp${index}">[-]</a> user${index}</p><div class="usertext" style="height:30px">body o${index}</div><ul class="buttons"><li><a class="bylink" id="link${index}" href="#o${index}">permalink</a></li></ul></div><div class="child"><div class="sitetable">${children}</div></div></div>`;
+      const script = `<script>
+        document.documentElement.dataset.clicks = "";
+        document.addEventListener("click", (event) => {
+          const arrow = event.target.closest?.(".arrow");
+          if (arrow) document.documentElement.dataset.clicks += arrow.id + ",";
+          const head = event.target.closest?.("a.expand");
+          if (!head) return;
+          const thing = head.closest(".thing");
+          const folded = thing.classList.toggle("collapsed");
+          thing.classList.toggle("noncollapsed", !folded);
+          thing.querySelector(":scope > .child").style.display = folded ? "none" : "block";
+          document.documentElement.dataset.clicks += head.id + ",";
+        });
+      </script>`;
+      return response.end(page(`old_reddit ${id}`, `<div class="thing link"><a class="title" id="post" href="#post">post</a></div>${comment(0, comment(1))}${comment(2)}${tall_filler}`, script));
+    }
     if (url.pathname === "/aria_tree") {
       // A stand-in for an ARIA tree widget, as GitHub's file tree and Microsoft Learn's contents build one: nested `role=treeitem` with `aria-level` and `aria-expanded`, the children in a `role=group`, and a `role=none` wrapper between a group and its treeitem. The treeitems are t0 to t6: t0 holds t1 (which holds t2) and t3, t4 holds t5 and starts folded, t6 stands alone. The tree folds on ArrowLeft and ArrowRight and reads `keyCode` alone, as Learn does. Each key is recorded in the `keys` data attribute of the root element as its key code and the treeitem it reached. An id with `_ad` makes the tree itself focusable and moves its focus by `aria-activedescendant`, an id with `_lazy` shows a branch's children only 600 ms after it opens, and an id with `_nolevel` leaves out the `aria-level` attributes.
       const item = (index, level, children = "", open) => `<div role="treeitem" id="t${index}" ${id.includes("_nolevel") ? "" : `aria-level="${level}" `}tabindex="-1"${open === undefined ? "" : ` aria-expanded="${open}"`}><div class="label" style="height:36px">item t${index}</div>${children && `<div role="group" style="${open ? "" : "display:none"}">${children}</div>`}</div>`;
