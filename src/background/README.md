@@ -31,6 +31,7 @@ The detail of the long entries moved to the "Background files" section of the `d
 - `config_file_writes.ts`: the host write pipeline: the per-path record, the batch write loop, the gate on the batch's end state, replay of a refused write and the question for a refused file.
 - `config_setting_writes.ts`: the setting, site, theme and engine writes (`set_in_settings_file`, `commit_folder_files`, `change_engine_file`). Each plans a change and the pipeline sends it.
 - `config_start.ts`: `reload_config`, the start read with its three migrations, and `choose_host_start`.
+- `reload_warnings.ts`: `count_warnings_after_reload`, the warning count of every reload message, after the browser module snapshot write.
 - `config_main.ts`: `create_config_service` wires the services, store, swap, write modules and start, and the file exports the production instances.
 - `services.ts`: `create_services` builds `snippets`, `host_update`, `native_host` and the autoconfig mirror. It takes `get_config` late, which breaks the import cycle with the config store.
 - `keymap_merge.ts`: merges the default keymap under the user keymap by key spelling. Open it for how two keymaps combine.

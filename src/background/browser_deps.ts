@@ -43,6 +43,13 @@ export const reach_locked_tabs = (route: LockedTabs): void => {
   locked_tabs = route;
 };
 
+// Resolves when the browser module snapshot write that a config change started is done (`settled` of `browser_module_rpc.ts`). Unset while the module is not wired.
+let snapshot_settled: (() => Promise<void>) | undefined;
+export const reach_snapshot_settled = (settled: (() => Promise<void>) | undefined): void => {
+  snapshot_settled = settled;
+};
+export const wait_for_snapshot = (): Promise<void> => snapshot_settled?.() ?? Promise.resolve();
+
 // The status bar's message slot, which the browser module owns. Unset while the module is not wired.
 type BarToasts = { show_toast: (tab_id: number, is_private: boolean, allow_private: boolean, text: string, kind: ToastKind) => Promise<boolean> };
 let bar_toasts: BarToasts | undefined;

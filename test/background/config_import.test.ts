@@ -11,7 +11,7 @@ import { COMPILED_KEYMAP_STORAGE_KEY } from "../../src/shared/prefix_tree.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import type { ConfigImportPreview, ImportSource } from "../../src/shared/messages/page.ts";
 import { write_zip } from "../../src/shared/zip.ts";
-import { FILES_CONFIG_STORAGE_KEY, FILES_SOURCE_STORAGE_KEY, HOST_START_PENDING_STORAGE_KEY, SAVED_SETTINGS_STORAGE_KEY, SETTINGS_FILE_UNSYNCED_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
+import { WARNINGS_STORAGE_KEY, FILES_CONFIG_STORAGE_KEY, FILES_SOURCE_STORAGE_KEY, HOST_START_PENDING_STORAGE_KEY, SAVED_SETTINGS_STORAGE_KEY, SETTINGS_FILE_UNSYNCED_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { batches_sent, install_fake_browser, until, type Files } from "./config_fake_browser.ts";
 import { fresh_config_service, type ConfigService } from "./fresh_config_service.ts";
 
@@ -224,12 +224,17 @@ test("a :set queued behind an import lands on the imported config", async () => 
 });
 
 test("the answer names what the import changed, and a preview failure is an answer too", async () => {
-  const deps = (result: ImportResult) => ({
-    preview: async () => {
-      throw new ConfigRefusal("Config not imported, the current one stays. Bad zip.");
-    },
-    commit: async () => result,
-  });
+  // The count is read from storage, where the commit's publish left its warnings.
+  const { local } = install_fake_browser({ files: {} });
+  const deps = (result: ImportResult) => {
+    local[WARNINGS_STORAGE_KEY] = Array<string>(result.warnings).fill("a warning");
+    return {
+      preview: async () => {
+        throw new ConfigRefusal("Config not imported, the current one stays. Bad zip.");
+      },
+      commit: async () => result,
+    };
+  };
   const commit = { type: "commit_config_import", source: folder_of({}), accepted: {} } as const;
   assert.deepEqual(await answer_config_import(commit, deps({ warnings: 0, replaces_config: true, snippets: 2, folder_writes: [] })), { ok: true, message: "Imported the config files and 2 snippet(s)" });
   const folder_writes = [{ path: "settings.toml", outcome: { kind: "written" } }, { path: "themes/a.toml", outcome: { kind: "written" } }, { path: "keymap.d/zz-desertfox.toml", outcome: { kind: "waiting", host_outdated: true } }] as const;

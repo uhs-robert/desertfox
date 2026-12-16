@@ -1,5 +1,6 @@
 import { show_toast_on_tab } from "../background/browser_deps.ts";
 import { ConfigRefusal, KEPT_CURRENT } from "../background/config_reload.ts";
+import { count_warnings_after_reload } from "../background/reload_warnings.ts";
 import { mark_reload_pending } from "../background/reload.ts";
 import { reload_config } from "../background/config_main.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
@@ -22,8 +23,9 @@ define("config.reload", {
       const reason = error instanceof Error ? error.message : String(error);
       throw new RuntimeRefusal(`${KEPT_CURRENT.reload.replace(/\.$/, "")}: ${reason}. Run config.reload again, and debug.restart if it keeps failing.`);
     }
-    const warned = reloaded.warnings === 0 ? "" : `, with ${reloaded.warnings} warning(s) on the Help page`;
-    await show_toast_on_tab(ctx, "config", `Config reloaded from ${reloaded.config_dir}${warned}`, reloaded.warnings === 0 ? "success" : "warning");
+    const warnings = await count_warnings_after_reload(reloaded.warnings);
+    const warned = warnings === 0 ? "" : `, with ${warnings} warning(s) on the Help page`;
+    await show_toast_on_tab(ctx, "config", `Config reloaded from ${reloaded.config_dir}${warned}`, warnings === 0 ? "success" : "warning");
   },
 });
 

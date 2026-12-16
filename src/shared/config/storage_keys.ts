@@ -217,7 +217,7 @@ export const BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY = "desertfox_browser_mod
 export const BROWSER_MODULE_SNAPSHOT_THEME_STORAGE_KEY = "desertfox_browser_module_snapshot_theme";
 export const BROWSER_MODULE_SNAPSHOT_WHICH_KEY_STORAGE_KEY = "desertfox_browser_module_snapshot_which_key";
 export const BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY = "desertfox_browser_module_locked_tabs";
-// In `storage.session`: one warning line per snapshot part dropped over its cap. Only `background/browser_module_rpc.ts` writes it. The help page, the toolbar popup and the issue report show it after the config warnings (WARNINGS_STORAGE_KEY), whose list the config store replaces whole at each publish.
+// In `storage.session`: one warning line per snapshot part dropped over its cap. Only `background/browser_module_rpc.ts` writes it. The help page, the toolbar popup, the issue report and the reload messages (`background/reload_warnings.ts`) show it after the config warnings (WARNINGS_STORAGE_KEY), whose list the config store replaces whole at each publish.
 export const BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY = "desertfox_browser_module_snapshot_warnings";
 
 type StorageRead = Pick<typeof browser.storage.local, "get">;

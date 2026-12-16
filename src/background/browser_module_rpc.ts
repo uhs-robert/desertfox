@@ -485,6 +485,8 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
     window_removed,
     // Run at each background start. A setting change runs it too, through `storage_changed`.
     sync: () => sync_parts(SNAPSHOT_PART_NAMES),
+    // Resolves once the keymap and which-key snapshots are written for the stored config, so the snapshot warning lines are current. It queues behind a write that a publish already started, and its own write is a no-op for the lines when they are unchanged. With page code off the write only clears.
+    settled: () => sync_parts(["keymap", "which_key"]),
     storage_changed(changes: Record<string, unknown>, area: string): void {
       if (area !== "local") return;
       // A settings change can turn the setting on or off, so it rewrites every part.
