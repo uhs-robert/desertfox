@@ -17,7 +17,7 @@ By default a window runs the worktree's own `host/desertfox-host` against a scra
 
 - `--installed-host` runs the installed host and the real config, as the window did before.
 - `--empty-config` starts the scratch config empty, for clean-install tests. It has no meaning with `--installed-host`.
-- `--module` turns on the browser module in the window: it seeds `desertfox.browser_module.enabled` as true in the profile, so the module installed in `/usr/lib/firefox/chrome.d` loads at start. Without the flag the pref stays unset and the module is off. It does not install the module.
+- `--module` loads the installed browser module in the window. The skill `.claude/skills/owner-test/SKILL.md` says what it needs.
 - Each window gets a private `HOME` with its own native-messaging manifest. The XDG base folders stay the real ones, so GTK theme and fonts carry over. Other native hosts do not run in the window, and neither does the desktop bridge, so the `desertfox` command line does not reach it. Use `--installed-host` to test the bridge.
 
 ## How it works
