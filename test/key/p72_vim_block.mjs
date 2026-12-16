@@ -1,10 +1,10 @@
-// Vim block visual mode (Ctrl-V) in a textarea: the VIM [VB] label, I, A, $A, d, c, r and `.` over several rows, the first Ctrl-V that loads the bundle, and a contenteditable box that refuses it. Real key presses, Alt+N as the entry. Set DESERTFOX_SHOT_DIR to also save screenshots of the drawn block.
+// Vim block visual mode (Ctrl-V) in a textarea: the VIM [VB] label, I, A, $A, d, c, r and `.` over several rows, the first Ctrl-V that loads the bundle, and a contenteditable box that takes it. Real key presses, Alt+N as the entry. Set DESERTFOX_SHOT_DIR to also save screenshots of the drawn block.
 import { ALT, CTRL } from "./harness.mjs";
 
 export const areas = ["keys", "bundles", "vim"];
 
 export async function run_cases(context) {
-  const { open_page, press_keys, in_active_tab, wait_takes_keys, poll_until, wait_event, events, expect, sleep, run_case, take_shot } = context;
+  const { open_page, press_keys, in_active_tab, wait_takes_keys, poll_until, events, sleep, run_case, take_shot } = context;
   const label_of = (page_id) => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
   const wait_label = (page_id, label) => poll_until(`${label} on ${page_id}`, async () => label_of(page_id) === label);
   const value_of = (id) => in_active_tab(`document.getElementById(${JSON.stringify(id)})?.value ?? null`);
@@ -88,7 +88,7 @@ export async function run_cases(context) {
     await wait_value("ta", "ZDef\nZDef\ncdef\ncdef");
   });
 
-  await run_case("a block in a contenteditable box is refused with a toast and Ctrl-V does not paste", async () => {
+  await run_case("a block in a contenteditable box starts, shows VIM [VB] and leaves on Escape", async () => {
     const page_id = "vb_rich";
     await open_page("rich", page_id, { new_tab: true });
     await wait_label(page_id, "INSERT");
@@ -96,10 +96,10 @@ export async function run_cases(context) {
     await in_active_tab(`document.getElementById("box").focus(); 0`);
     await press_keys(...ALT("n"));
     await wait_label(page_id, "VIM [N]");
-    const mark = events.length;
-    await press_keys(...CTRL("v"));
-    await wait_event(mark, (event) => event.type === "toast" && event.page_id === page_id, "the toast of the refused block");
-    expect(label_of(page_id) === "VIM [N]", `badge ${label_of(page_id)}`);
+    await press_keys(...CTRL("v"), "j");
+    await wait_label(page_id, "VIM [VB]");
+    await escape();
+    await wait_label(page_id, "VIM [N]");
   });
 
   if (shot_dir) {

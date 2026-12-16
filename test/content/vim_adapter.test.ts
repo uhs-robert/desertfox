@@ -107,7 +107,7 @@ function make_exec(box: FakeBox, log: string[], on_call?: () => void): Exec {
 
 type Setup = { parts: (string | undefined)[]; box: FakeBox; deps: SessionDeps; log: string[]; modes: string[]; toasts: string[]; written: RegisterWrite[][]; reads: string[]; draws: string[]; drops: string[]; holds: Promise<unknown>[]; store: Map<string, Register>; focus: { element: FakeBox | null }; session: ReturnType<typeof create_session> };
 
-function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean; block?: boolean; rich?: boolean } = {}): Setup {
+function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean; block?: boolean } = {}): Setup {
   const box = box_with(text, caret, options.page);
   const log: string[] = [];
   const modes: string[] = [];
@@ -134,7 +134,6 @@ function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean
     load_block: () => undefined,
     hold_keys: (until) => holds.push(until),
     drop_held: () => void drops.push("dropped"),
-    refuse_block: () => !!options.rich && (toasts.push("Block selection needs a plain text box"), true),
     read_register: async (name) => (reads.push(name), store.get(name)),
     write_registers: (wrote) => written.push([...wrote]),
     exec: (command, text) => make_exec(focus.element ?? box, log)(command, text),
@@ -1189,11 +1188,12 @@ test("a count expansion the page refuses shows a toast and copies nothing into t
   assert.equal(s.box.value, "aXbc\nabc", "no text reached the other rows");
 });
 
-test("a visual Ctrl-V in a rich box is refused with a toast", async () => {
-  const rich = setup("abc", 0, { rich: true });
-  await type(rich, "v");
-  assert.equal(rich.session.on_token("<C-v>"), "handled");
-  assert.deepEqual(rich.toasts, ["Block selection needs a plain text box"]);
+test("a visual Ctrl-V starts block mode and refuses nothing", async () => {
+  const s = setup("abc\nabc", 0, { block: true });
+  await type(s, "v");
+  await type(s, "<C-v>");
+  assert.equal(s.parts.at(-1), "vim_visual_block");
+  assert.deepEqual(s.toasts, []);
 });
 
 test("a block load that finishes after the session restarted replays nothing", async () => {

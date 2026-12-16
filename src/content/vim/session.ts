@@ -17,7 +17,7 @@ export type SessionDeps = {
   set_mode: (mode: "insert" | "normal") => void;
   // The visual or replace part of the session, for the badge and the status bar.
   set_part: (part: "vim_visual" | "vim_visual_line" | "vim_visual_block" | "vim_replace" | undefined) => void;
-  // The block operations for the focused box, once the `vim_block` bundle is in. None for a box that takes no block mode, and none until the bundle is loaded.
+  // The block operations for the focused box, once the `vim_block` bundle is in. None until the bundle is loaded.
   block: () => BlockOps | undefined;
   // Loads the `vim_block` bundle, which the first block key needs. Undefined once it is in.
   load_block: () => Promise<Outcome> | undefined;
@@ -25,8 +25,6 @@ export type SessionDeps = {
   hold_keys: (until: Promise<unknown>) => void;
   // Drops the keys held so far, for a load that failed: they were meant for a mode that did not start.
   drop_held: () => void;
-  // True, after a toast, when the box takes no block mode, so the key that asks for it is refused.
-  refuse_block: () => boolean;
   read_register: (name: string) => Promise<Register | undefined>;
   write_registers: (wrote: readonly RegisterWrite[]) => void;
   exec?: Exec;
@@ -366,7 +364,6 @@ export function create_session(deps: SessionDeps) {
       // A box that is gone ended the mode, and the key goes with it: the keymap would read it in the mode it left for.
       if (!current_box()) return "handled";
       if ((state.parse.typed.length === 0 && state.mode === "normal") || PAGE_KEYS.test(token) || (is_chord(token) && !ENGINE_CHORDS.test(token) && !(token === "<C-h>" && state.mode === "replace"))) return "pass";
-      if (token === "<C-v>" && state.mode.startsWith("visual") && deps.refuse_block()) return "handled";
       // Visual mode reads every key itself. A put there reads its register first.
       const reads = state.mode.startsWith("visual") && !state.parse.wait && /^[pP]$/.test(token) ? (state.parse.register ?? '"').toLowerCase() : undefined;
       void Promise.resolve(load_then([token], reads)).then((outcome) => outcome.ok || deps.show_toast(outcome.message));
