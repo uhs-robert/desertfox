@@ -1,4 +1,4 @@
-// The typed `:mode` line on a locked page: the extension's end of `mode.start` (browser_module/sources/commands.js).
+// The typed `:mode` and `:insert` lines on a locked page: the extension's end of `mode.start` (browser_module/sources/commands.js).
 // A key press matches `mode.set` in the module itself. A typed line has no key, so the router runs `mode.set` in the page, finds none and asks here. The extension sends the request only from here, and only for a run the command line panel's own page sent. A page has no way to send it.
 
 import type { ModuleArgs, ModuleHello, StartMode } from "../shared/browser_module_protocol.ts";
@@ -10,6 +10,7 @@ import { NEEDS_MODULE, NEEDS_NEWER_MODULE } from "./browser_module_call.ts";
 import type { CallResult } from "./browser_module_call.ts";
 
 const MODE_COMMAND_ID = "mode.set";
+const INSERT_COMMAND_ID = "mode.insert";
 const VISUAL_MODES: readonly StartMode[] = ["caret", "visual", "visual_line"];
 
 export type ModeLineDeps = {
@@ -20,8 +21,8 @@ export type ModeLineDeps = {
 // The router asks after the send to the page failed. Undefined hands the command back to the router's own refusal: another command, a run the panel's page did not send, `item` and `normal` (no module command starts them), or no module at all.
 export function create_mode_without_page(deps: ModeLineDeps) {
   return async (command_id: string, args: CheckedArgs, tab_id: number, from_panel: boolean): Promise<Outcome | undefined> => {
-    const mode = args["mode"];
-    if (command_id !== MODE_COMMAND_ID || !from_panel || !START_MODES.some((each) => each === mode)) return undefined;
+    const mode = command_id === INSERT_COMMAND_ID ? "insert" : args["mode"];
+    if ((command_id !== MODE_COMMAND_ID && command_id !== INSERT_COMMAND_ID) || !from_panel || !START_MODES.some((each) => each === mode)) return undefined;
     const hello = await deps.read_hello();
     if (hello === undefined) return undefined;
     // A level below the feature's is an older module. A current module with the commands part off keeps the router's refusal.

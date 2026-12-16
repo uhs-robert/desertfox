@@ -44,6 +44,8 @@ define("mode.insert", {
   intent: "Give every key to the page in all frames. No field is needed. Escape leaves it. A frame under an all-off site rule stays in ignore mode.",
   bridge: true,
   runs_in: "background",
+  // A tab with no content script has no hold to read. The router's stand-in starts the module's insert mode for a panel run and refuses the rest.
+  needs: ["content"],
   repeatable: false,
   modes: ["normal", "caret", "visual", "visual_line", "item"],
   run: (ctx) => enter_tab_insert?.(require_tab_id(ctx)),

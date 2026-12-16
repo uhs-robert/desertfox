@@ -24,6 +24,16 @@ test("a typed mode line over the panel asks the module to start that mode on the
   }
 });
 
+test("a typed insert line over the panel starts insert mode, and a key run or an older module does not", async () => {
+  const { run, calls } = stubs();
+  assert.deepEqual(await run("mode.insert", {}, 7, true), { ok: true });
+  assert.deepEqual(calls, [{ kind: "mode.start", args: { tab_id: 7, mode: "insert" } }]);
+  assert.equal(await run("mode.insert", {}, 7, false), undefined);
+  const older = stubs({ hello: hello_of({ level: 16 }) });
+  assert.deepEqual(await older.run("mode.insert", {}, 7, true), { ok: false, message: NEEDS_NEWER_MODULE });
+  assert.deepEqual(older.calls, []);
+});
+
 test("a run the panel's page did not send, another command, item and normal mode are left to the router, and the module hears nothing", async () => {
   const { run, calls } = stubs();
   assert.equal(await run("mode.set", { mode: "caret" }, 7, false), undefined, "a key or a page cannot send it");
