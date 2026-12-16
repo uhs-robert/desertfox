@@ -448,7 +448,7 @@ Of normal mode, only `f`, `:`, `A`, `;M`, `;m` and `;ym` also work here: each ru
 | `za` | `tree --toggle --aria` | Fold or unfold the tree item |
 | `zc` | `tree --fold --aria` | Fold the tree item, or the parent of a leaf |
 | `zo` | `tree --unfold --aria` | Unfold the tree item |
-| `<Space>` | `item_action --toggle` | Toggle the item's checkbox |
+| `<Space>` | `item_action --toggle` | Toggle the item's checkbox or fold |
 | `<Enter>` | `item_action --open` | Open the item's link, or click the focused element in it |
 | `<C-Enter>` | `item_action --open-background` | Open the item's link in a background tab |
 | `<Tab>` | `item_focus next` | Focus the next element in the item |

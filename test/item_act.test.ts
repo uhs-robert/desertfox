@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkbox_in } from "../src/content/item_act/checkbox.ts";
+import { fold_control_in } from "../src/content/item_act/fold.ts";
 
 // An item of fake elements. A selector matches the elements whose `kind` it names, and `shown` stands for the visibility rule.
 type Fake = { name: string; kind: string; shown: boolean };
@@ -37,6 +38,26 @@ test("a target selector replaces the search", () => {
   const item = item_of([shown_box("native", 'type="checkbox"'), shown_box("star", ".star")]);
   assert.equal(name_of(checkbox_in(item, ".star")), "star");
   assert.equal(checkbox_in(item, ".missing"), undefined);
+});
+
+test("with no checkbox, the first shown summary of a details is the fold control, before an aria-expanded control", () => {
+  const item = item_of([shown_box("aria", "[aria-expanded]"), { name: "hidden summary", kind: "details > summary", shown: false }, shown_box("summary", "details > summary")]);
+  assert.equal(checkbox_in(item), undefined);
+  assert.equal(name_of(fold_control_in(item)), "summary");
+});
+
+test("with no summary the first shown aria-expanded control is the fold control", () => {
+  const item = item_of([{ name: "hidden", kind: "[aria-expanded]", shown: false }, shown_box("aria", "[aria-expanded]")]);
+  assert.equal(name_of(fold_control_in(item)), "aria");
+});
+
+test("an item with no checkbox and no fold control has nothing to toggle", () => {
+  assert.equal(fold_control_in(item_of([shown_box("link", ".link")])), undefined);
+});
+
+test("the reddit shape: the item is the summary of its details, and it is the fold control", () => {
+  const item = item_of([], shown_box("comment summary", "details > summary"));
+  assert.equal(name_of(fold_control_in(item)), "comment summary");
 });
 
 test("the item_act bundle registers page.item_action and page.item_focus, and registers once", async () => {
