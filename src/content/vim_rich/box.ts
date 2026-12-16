@@ -108,8 +108,11 @@ function land_by_row(box: RichBox, text: string): boolean | undefined {
     end = start - 1;
     let head = 0;
     while (head < was.length && was[head] === now[head]) head++;
+    // A cut inside a surrogate pair would insert half a character.
+    if (/[\ud800-\udbff]/.test(was[head - 1] ?? "")) head--;
     let tail = 0;
     while (tail < Math.min(was.length, now.length) - head && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+    if (/[\udc00-\udfff]/.test(was[was.length - tail] ?? "")) tail--;
     if (was === now) continue;
     box.setSelectionRange(start + head, start + was.length - tail);
     const insert = now.slice(head, now.length - tail);
