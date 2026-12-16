@@ -18,7 +18,6 @@ export const MODULE_LEVELS: readonly string[] = [
   "The status bar draws the parts of a vim session in a text box (VIM [N], VIM [I], VIM [V], VIM [VL]), and the locked pages feature loads the vim bundle of the extension. A module of an older level draws the session as normal or insert mode, and refuses the bundle on the PDF viewer and Reader View.",
   "The status bar draws Replace mode of a vim session (VIM [R]). A module of an older level draws it as VIM [I].",
   "Caret mode started by v or gV over a selection on a parent-process about: page starts visual mode on that selection. A module of an older level starts caret mode and drops the selection.",
-  "Reserved for the vim block visual level (#1495). Take this line when that branch merges.",
   "A typed :mode caret, visual, visual_line, insert or ignore line runs on an about: page, through the mode.start request.",
 ];
 // The computed constants here are marked pure, so a bundle that imports the protocol but reads no level, such as locked_shim.js under its size guard, drops this file.
@@ -73,7 +72,7 @@ export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
 // `bar_vim_replace`: the bar knows the mode `vim_replace` and draws VIM [R]. For a module with `bar_vim` and no `bar_vim_replace`, the state says `vim_insert` for Replace mode, because its bar skips a mode it does not know and would keep the last.
 export const MODULE_FEATURES = {
   "chrome-hints": { page_hints: 1, cmdline_hints: 1, hint_mode_keys: 1, hint_links: 1, hint_filters: 1, hint_states: 1, hint_texts: 1, hint_frames: 1, hint_inspect: 1, hint_media: 1, rapid_toggle: 1, hint_reload: 1, visual_hints: 1, hint_context_menu: 12 },
-  commands: { mode_keys: 1, macro_replay: 1, macro_mode_keys: 1, macro_replay_stop: 1, mode_start: 18 },
+  commands: { mode_keys: 1, macro_replay: 1, macro_mode_keys: 1, macro_replay_stop: 1, mode_start: 17 },
   "context-menu": { context_menu: 12 },
   devtools: { devtools_tools: 1, devtools_cmdline: 1, devtools_search: 1, devtools_hints: 1, devtools_visual: 1 },
   "firefox-pages": { firefox_pages: 1, firefox_page_cache: 9 },

@@ -33,7 +33,7 @@ test("a run the panel's page did not send, another command, item and normal mode
 });
 
 test("an older module gets the update note, and no module at all leaves the router's own refusal", async () => {
-  for (const level of [1, 16, 17]) {
+  for (const level of [1, 16]) {
     const { run, calls } = stubs({ hello: hello_of({ level }) });
     assert.deepEqual(await run("mode.set", { mode: "caret" }, 7, true), { ok: false, message: NEEDS_NEWER_MODULE }, `level ${level}`);
     assert.deepEqual(calls, [], "an older module is never sent the kind");

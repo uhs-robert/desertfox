@@ -1140,9 +1140,9 @@ test("mode.start names a tab and one mode the module enters itself, and only the
   assert.equal(ask({ tab_id: 3, mode: "caret", extra: 1 }), true, "an unknown field is ignored");
   assert.equal(validate_message({ v: V, id: "s2", kind: "mode.start", args: { tab_id: 3, mode: "caret" }, sent_at: 1 }, MODULE_TO_EXTENSION_KINDS).ok, false, "a page or the module cannot send it");
   assert.equal(EXTENSION_TO_MODULE_KINDS["mode.start"]!.reply, true);
-  assert.equal(has_hello_feature(hello_of({ level: 17 }), "mode_start"), false);
-  assert.equal(has_hello_feature(hello_of({ level: 18 }), "mode_start"), true);
-  assert.equal(has_hello_feature(hello_of({ level: 18, off: ["commands"] }), "mode_start"), false);
+  assert.equal(has_hello_feature(hello_of({ level: 16 }), "mode_start"), false);
+  assert.equal(has_hello_feature(hello_of({ level: 17 }), "mode_start"), true);
+  assert.equal(has_hello_feature(hello_of({ level: 17, off: ["commands"] }), "mode_start"), false);
 });
 
 test("page_hints.start_line names a tab and nothing else, and only the extension may send it", () => {
