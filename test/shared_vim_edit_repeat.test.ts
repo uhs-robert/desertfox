@@ -30,8 +30,8 @@ test("a change that starts an insert is repeated up to the insert, the typed tex
   const result = f.results[f.results.length - 1]!;
   assert.equal(result.edit?.insert, "");
   assert.equal(f.text, "X ");
-  assert.deepEqual(result.insert, { count: 1 });
-  for (const keys of ["i", "a", "o", "O", "I", "A"]) assert.deepEqual(press(press(field("|ab"), keys + "<Escape>"), ".").results.pop()!.insert, { count: 1 }, keys);
+  assert.deepEqual(result.insert, { count: 1, fill: undefined });
+  for (const keys of ["i", "a", "o", "O", "I", "A"]) assert.deepEqual(press(press(field("|ab"), keys + "<Escape>"), ".").results.pop()!.insert, { count: 1, fill: undefined }, keys);
 });
 
 test("motions, yanks and undo are not repeated", () => {

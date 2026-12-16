@@ -1,0 +1,134 @@
+// Block visual mode over a string: the rows from the anchor's to the caret's and the columns between them. The `vim_block` bundle holds this file, and `vim.js` reaches it only through `VimView.block`.
+// A column is a UTF-16 offset from the start of its row, so a tab or a wide character counts as one, as the engine's `j` and `k` do.
+
+import { toggled_case } from "./edits.ts";
+import { after_char, apply_edit, base_start, clamp_caret, row_count, row_end, row_last, row_of, start_of_row } from "./lines.ts";
+import { write_register } from "./registers.ts";
+import type { BlockFill, Done, Edit, VimState, VisualShape } from "./types.ts";
+import type { BlockOps, ReplayEnds, VisualContext, VisualEnds } from "./visual.ts";
+
+// The ends of the block and the engine's `want`, which says where `j`, `k` and `$` aimed.
+export type BlockEnds = VisualEnds & { want: VimState["want"] };
+
+type Block = { first_row: number; last_row: number; left: number; right: number; to_end: boolean };
+
+// The column of an end. After `j`, `k` or `$` onto a shorter row vim keeps the caret one past the row's last character, where the engine rests on the last character, so a `want` that reaches past the row says so.
+function column(text: string, index: number, want: VimState["want"]): number {
+  const start = start_of_row(text, row_of(text, index));
+  const length = row_end(text, index) - start;
+  return want?.caret === index && want.col >= length ? (want.exact ? want.col : length) : index - start;
+}
+
+// `$` makes the block reach the end of every row, until a key moves the caret elsewhere (`o` ends it, as in vim).
+const reaches_end = ({ caret, want }: BlockEnds): boolean => want?.col === Infinity && want.caret === caret;
+
+function block_of(text: string, ends: BlockEnds): Block {
+  const { anchor, caret, want } = ends;
+  const to_end = reaches_end(ends);
+  // An anchor on the caret's own character is the caret, so it shows no `want` of its own.
+  const columns = [column(text, anchor, anchor === caret ? undefined : want), column(text, caret, want)];
+  const rows = [row_of(text, anchor), row_of(text, caret)];
+  return { first_row: Math.min(...rows), last_row: Math.max(...rows), left: Math.min(...columns), right: to_end ? Infinity : Math.max(...columns), to_end };
+}
+
+// A row of the block: its span in the text and the part of it the block covers, if the row reaches the block.
+type Row = { start: number; end: number; part: [from: number, to: number] | undefined };
+
+// The end of the columns up to and including `right` in a row, as an index. A row that ends sooner ends there.
+const after_right = (text: string, start: number, end: number, right: number): number => (start + right < end ? after_char(text, base_start(text, start + right)) : end);
+
+// A row that ends before the block starts has no part. A row that ends exactly there has an empty part.
+function rows_of(text: string, b: Block): Row[] {
+  const rows: Row[] = [];
+  let start = start_of_row(text, b.first_row);
+  for (let row = b.first_row; row <= b.last_row; row++) {
+    const end = row_end(text, start);
+    // A column inside an emoji starts at the emoji.
+    const from = base_start(text, Math.min(start + b.left, end));
+    rows.push({ start, end, part: start + b.left > end ? undefined : [from, Math.max(from, after_right(text, start, end, b.right))] });
+    start = end + 1;
+  }
+  return rows;
+}
+
+const shape_of = (b: Block, rows: number): VisualShape => ({ linewise: false, lines: rows, width: b.to_end ? 1 : b.right - b.left + 1, through_break: b.to_end, block: true });
+
+// One edit over all the rows, with every covered part replaced by what `change` makes of it.
+function rewrite(text: string, rows: Row[], change: (part: string) => string): Edit {
+  const insert = rows.map(({ start, end, part }) => (part ? text.slice(start, part[0]) + change(text.slice(...part)) + text.slice(part[1], end) : text.slice(start, end))).join("\n");
+  return { start: rows[0]!.start, end: rows.at(-1)!.end, insert };
+}
+
+// One block key: `d x c s y r ~ I A` act on the covered part of every row, and `O` moves to the other corner of the same rows. Any other key refuses.
+function operate(key: string, c: VisualContext): Done {
+  const b = block_of(c.text, { ...c.ends, want: c.want });
+  if (key === "O") {
+    // A column past the end of a short row stops at that row's end, so the block keeps its rows.
+    const same_row_at = (index: number, other: number): number => {
+      const start = start_of_row(c.text, row_of(c.text, index));
+      return Math.min(start + column(c.text, other, c.want), row_last(c.text, start));
+    };
+    return { caret: same_row_at(c.ends.caret, c.ends.anchor), anchor: same_row_at(c.ends.anchor, c.ends.caret), mode: "visual_block" };
+  }
+  if (!/^[dcsyrI~A]$/.test(key)) return { caret: c.ends.caret, anchor: c.ends.anchor, refused: true, want: c.want };
+  const rows = rows_of(c.text, b);
+  const home = start_of_row(c.text, b.first_row) + b.left;
+  const done = { mode: "normal" as const, visual: shape_of(b, b.last_row - b.first_row + 1), repeatable: true };
+  if (key === "I" || key === "A") {
+    const row_start = start_of_row(c.text, b.first_row);
+    const row_finish = row_end(c.text, row_start);
+    const fill: BlockFill = { first_row: b.first_row, last_row: b.last_row, col: key === "I" ? b.left : b.right, append: key === "A", to_end: b.to_end, home };
+    // `A` pads a first row that ends before the block and then types after it. `$A` types at the end of every row.
+    const at = key === "I" ? Math.min(base_start(c.text, home), row_finish) : b.to_end ? row_finish : after_right(c.text, row_start, row_finish, b.right);
+    const pad = key === "A" && !b.to_end ? " ".repeat(Math.max(0, row_start + b.right + 1 - row_finish)) : "";
+    const edit = pad ? { start: row_finish, end: row_finish, insert: pad } : undefined;
+    return { ...done, edit, caret: pad ? row_finish + pad.length : at, insert: true, insert_count: c.count, fill, visual: done.visual };
+  }
+  if (key === "r" || key === "~") {
+    const edit = rewrite(c.text, rows, key === "~" ? toggled_case : (part) => part.replace(/[^]\p{M}*/gu, () => c.char!));
+    return { ...done, edit, caret: clamp_caret(apply_edit(c.text, edit), home) };
+  }
+  const taken = rows.map(({ part }) => (part ? c.text.slice(...part) : "")).join("\n");
+  const wrote = c.secret || (key !== "y" && !/[^\n]/.test(taken)) ? { registers: c.registers, wrote: [] } : write_register(c.registers, c.register, { text: taken, linewise: false }, key === "y" ? "yank" : "delete");
+  if (key === "y") return { ...done, ...wrote, repeatable: false, caret: clamp_caret(c.text, home) };
+  const edit = rewrite(c.text, rows, () => "");
+  if (key === "d") return { ...done, ...wrote, edit, caret: clamp_caret(apply_edit(c.text, edit), home) };
+  const fill: BlockFill = { first_row: b.first_row, last_row: b.last_row, col: b.left, append: false, to_end: false, home: undefined };
+  return { ...done, ...wrote, edit, caret: Math.min(home, row_end(apply_edit(c.text, edit), start_of_row(c.text, b.first_row))), insert: true, fill };
+}
+
+// `.` selects the recorded block again from the caret: the same rows and width, `$` kept.
+function shape_(text: string, caret: number, shape: VisualShape): ReplayEnds {
+  const last = start_of_row(text, Math.min(row_of(text, caret) + shape.lines - 1, row_count(text) - 1));
+  const across = shape.through_break ? Infinity : caret - start_of_row(text, row_of(text, caret)) + shape.width - 1;
+  const target = Math.min(last + across, row_last(text, last));
+  return { anchor: caret, caret: target, want: { col: across, caret: target, exact: true } };
+}
+
+// The edit that copies the text typed in the first row into the other rows: `I` and `c` type at the left column, and `A` after the right column, or at the end of every row after `$`. A row too short for `I` and `c` has nothing. `A` pads it with spaces.
+function fill_(text: string, fill: BlockFill, typed: string): Edit | undefined {
+  const last = Math.min(fill.last_row, row_count(text) - 1);
+  if (fill.first_row >= last) return undefined;
+  const first = start_of_row(text, fill.first_row + 1);
+  let insert = "";
+  let at = first;
+  let end = first;
+  for (let row = fill.first_row + 1; row <= last; row++) {
+    const finish = row_end(text, at);
+    const target = !fill.append ? (at + fill.col > finish ? undefined : base_start(text, at + fill.col)) : fill.to_end ? finish : after_right(text, at, finish, fill.col);
+    const padding = fill.append && !fill.to_end ? " ".repeat(Math.max(0, at + fill.col + 1 - finish)) : "";
+    insert += target === undefined ? text.slice(at, finish) : text.slice(at, target) + padding + typed + text.slice(target, finish);
+    if (row < last) insert += "\n";
+    end = finish;
+    at = finish + 1;
+  }
+  return text.slice(first, end) === insert ? undefined : { start: first, end, insert };
+}
+
+export const BLOCK_OPS: Pick<BlockOps, "operate_" | "shape_" | "fill_"> = { operate_: operate, shape_, fill_ };
+
+// The part of each row of the block, from the first row down, for drawing. A row the block does not reach has none.
+export function block_parts(text: string, ends: BlockEnds): { first_row: number; parts: ([from: number, to: number] | undefined)[] } {
+  const b = block_of(text, ends);
+  return { first_row: b.first_row, parts: rows_of(text, b).map(({ part }) => part) };
+}

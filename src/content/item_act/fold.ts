@@ -1,9 +1,9 @@
-// The fold control of an item, which Space clicks when the item has no checkbox: the first shown `summary` of a `details` (a click opens or closes it), else the first shown element with `aria-expanded`. The second skips menu buttons and text fields, because a click on those opens a popup or focuses a field instead of folding a section.
+// The fold control of an item, which Space clicks when the item has no checkbox: the first shown `summary` of a `details` (a click opens or closes it), else the first shown element with `aria-expanded`. The second skips menu buttons, pressed toggle buttons and text fields, because a click on those opens a popup or focuses a field instead of folding a section.
 
 import { checkbox_in } from "./checkbox.ts";
 import { first_shown } from "./first_shown.ts";
 
-const FOLD = "[aria-expanded]:not([aria-haspopup],[role=combobox],input,textarea,[contenteditable])";
+const FOLD = "[aria-expanded]:not([aria-haspopup],[aria-pressed],[role=combobox],input,textarea,[contenteditable])";
 
 export const fold_control_in = (item: Element): Element | undefined => first_shown(item, "details > summary") ?? first_shown(item, FOLD);
 

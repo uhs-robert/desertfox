@@ -48,6 +48,7 @@ test("the vim session names its part in the badge, and plain insert stays INSERT
   assert.equal(mode_label("vim_insert", false, "always", undefined), "VIM [I]");
   assert.equal(mode_label("vim_visual", false, "always", undefined), "VIM [V]");
   assert.equal(mode_label("vim_visual_line", false, "always", undefined), "VIM [VL]");
+  assert.equal(mode_label("vim_visual_block", false, "always", undefined), "VIM [VB]");
   assert.equal(mode_label("vim_replace", false, "always", undefined), "VIM [R]");
   assert.equal(mode_label("vim_insert", false, "not_normal", undefined), "VIM [I]");
   assert.equal(mode_label("insert", false, "always", undefined), "INSERT");

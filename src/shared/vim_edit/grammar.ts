@@ -17,14 +17,14 @@ import { put_register } from "./put.ts";
 import { new_run, repeat_replace, replace_key } from "./replace.ts";
 import { is_register_name, read_register, write_register } from "./registers.ts";
 import { selection_through_break, shape_selection, visual_operate } from "./visual.ts";
-import type { VisualContext } from "./visual.ts";
+import type { BlockOps, ReplayEnds, VisualContext } from "./visual.ts";
 import type { Change, Done, VimResult, VimState, VimView, Operator, Parse } from "./types.ts";
 
 const MAX_COUNT = 99999;
 export const EMPTY_PARSE: Parse = { keys: [], typed: [] };
 export const initial_state = (): VimState => ({ mode: "normal", registers: {}, parse: EMPTY_PARSE });
 
-type Where = { text: string; caret: number; anchor: number; secret: boolean };
+type Where = { text: string; caret: number; anchor: number; secret: boolean; block: BlockOps | undefined };
 // A command that still waits for keys, or the finished command with the parse that led to it.
 type Step = { pending: Parse } | { done: Done; parse: Parse };
 
@@ -192,16 +192,17 @@ function escape_step(state: VimState, parse: Parse, where: Where): Step {
 
 function visual_context(state: VimState, parse: Parse, where: Where): VisualContext {
   const ends = { anchor: where.anchor, caret: where.caret };
-  return { ...operator_context(state, parse, where), mode: state.mode, ends, count: total_count(parse) ?? 1, break_at: selection_through_break(state, ends) };
+  return { ...operator_context(state, parse, where), mode: state.mode, ends, want: state.want, block: where.block, count: total_count(parse) ?? 1, break_at: selection_through_break(state, ends) };
 }
 
 function visual_step(state: VimState, parse: Parse, key: string, where: Where): Step | undefined {
-  const same = (mode: "visual" | "visual_line"): Done => (state.mode === mode ? { mode: "normal", caret: where.caret, anchor: where.caret } : { mode, caret: where.caret, anchor: where.anchor });
+  const same = (mode: "visual" | "visual_line" | "visual_block"): Done => (state.mode === mode ? { mode: "normal", caret: where.caret, anchor: where.caret } : { mode, caret: where.caret, anchor: where.anchor });
   if (key === "v") return finish(parse, same("visual"));
   if (key === "V") return finish(parse, same("visual_line"));
+  if (key === "<C-v>") return where.block ? finish(parse, same("visual_block")) : cancel(parse, where);
   if (key === "o") return finish(parse, { caret: where.anchor, anchor: where.caret, want: state.want });
   if (key === "r") return { pending: { ...parse, keys: [...parse.keys, key], wait: "r" } };
-  const action = { d: "d", x: "d", c: "c", s: "c", y: "y", "~": "~", p: "p", P: "P", J: "J" }[key];
+  const action = { d: "d", x: "d", c: "c", s: "c", y: "y", "~": "~", p: "p", P: "P", J: "J", ...(state.mode === "visual_block" && { I: "I", A: "A", O: "O" }) }[key];
   if (!action) return undefined;
   return finish({ ...parse, keys: [...parse.keys, key] }, visual_operate(action, visual_context(state, parse, where)));
 }
@@ -249,6 +250,8 @@ function normal_step(state: VimState, parse: Parse, key: string, where: Where): 
       return finish(parse, { mode: "visual", caret, anchor: caret });
     case "V":
       return finish(parse, { mode: "visual_line", caret, anchor: caret });
+    case "<C-v>":
+      return where.block ? finish(parse, { mode: "visual_block", caret, anchor: caret }) : cancel(parse, where);
     default:
       return cancel(EMPTY_PARSE, where);
   }
@@ -291,7 +294,7 @@ export function vim_key(state: VimState, key: string, view: VimView): VimResult 
   if (state.mode === "replace") return replace_key(state, key, view, typed_char(key));
   if (key === "." && state.mode === "normal" && !state.parse.wait && !state.parse.operator) return repeat_last(state, view, state.parse.count);
   const caret = clamp_caret(view.text, view.caret);
-  const where: Where = { text: view.text, caret, anchor: state.mode === "normal" ? caret : clamp_caret(view.text, view.anchor), secret: view.secret === true };
+  const where: Where = { text: view.text, caret, anchor: state.mode === "normal" ? caret : clamp_caret(view.text, view.anchor), secret: view.secret === true, block: view.block };
   const typed_state: VimState = { ...state, parse: { ...state.parse, typed: [...state.parse.typed, key] } };
   const step = dispatch(typed_state, key, where);
   if ("pending" in step) return { state: { ...state, parse: step.pending }, caret: where.caret, anchor: where.anchor, wrote: [], status: step.pending.typed.join("") };
@@ -314,7 +317,7 @@ export function vim_key(state: VimState, key: string, view: VimView): VimResult 
     edit,
     caret: done.caret,
     anchor: mode === "normal" || done.insert ? done.caret : (done.anchor ?? done.caret),
-    insert: done.insert ? { count: done.insert_count ?? 1 } : undefined,
+    insert: done.insert ? { count: done.insert_count ?? 1, fill: done.fill } : undefined,
     request: done.request,
     leave: done.leave,
     refused: done.refused,
@@ -330,14 +333,15 @@ export function repeat_last(state: VimState, view: VimView, count?: number): Vim
   const caret = clamp_caret(view.text, view.caret);
   if (!change) return { state: idle, caret, anchor: caret, refused: true, wrote: [], status: "" };
   if (change.typed !== undefined) return repeat_replace(idle, change, view, caret, count);
-  const ends = change.visual ? shape_selection(view.text, caret, change.visual) : { anchor: caret, caret };
+  if (change.visual?.block && !view.block) return { state: idle, caret, anchor: caret, refused: true, wrote: [], status: "" };
+  const ends: ReplayEnds = change.visual ? (change.visual.block ? view.block!.shape_ : shape_selection)(view.text, caret, change.visual) : { anchor: caret, caret };
   const replayed = count ?? change.count;
   const keys = [...(change.register ? ['"', change.register] : []), ...(replayed === undefined ? [] : String(replayed).split("")), ...change.keys];
-  let current: VimState = change.visual ? { ...idle, mode: change.visual.linewise ? "visual_line" : "visual" } : idle;
-  if (change.visual?.through_break) current = { ...current, want: { col: Infinity, caret: ends.caret } };
+  let current: VimState = change.visual ? { ...idle, mode: change.visual.block ? "visual_block" : change.visual.linewise ? "visual_line" : "visual" } : idle;
+  current = { ...current, want: ends.want ?? (change.visual?.through_break ? { col: Infinity, caret: ends.caret } : undefined) };
   let result: VimResult | undefined;
   for (const key of keys) {
-    result = vim_key(current, key, { text: view.text, caret: ends.caret, anchor: ends.anchor, secret: view.secret });
+    result = vim_key(current, key, { text: view.text, caret: ends.caret, anchor: ends.anchor, secret: view.secret, block: view.block });
     current = result.state;
   }
   return result!;

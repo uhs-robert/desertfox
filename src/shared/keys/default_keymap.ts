@@ -99,6 +99,7 @@ const VIM_KEYS: ModeBindings = {
   P: { id: "vim.put", args: { where: "before" } },
   v: { id: "vim.visual" },
   V: { id: "vim.visual", args: { kind: "line" } },
+  "<C-v>": { id: "vim.visual", args: { kind: "block" } },
   ".": { id: "vim.repeat" },
   u: { id: "vim.undo" },
   "<C-r>": { id: "vim.redo" },

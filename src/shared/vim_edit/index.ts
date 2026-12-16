@@ -4,4 +4,5 @@
 export { vim_key, initial_state, repeat_last } from "./grammar.ts";
 export { clamp_caret } from "./lines.ts";
 export { selection_through_break, visual_span } from "./visual.ts";
-export type { Change, Edit, VimMode, VimResult, VimState, VimView, Register, RegisterWrite, Registers } from "./types.ts";
+export type { BlockOps, VisualContext, VisualEnds } from "./visual.ts";
+export type { BlockFill, Change, Done, Edit, VimMode, VimResult, VimState, VimView, Register, RegisterWrite, Registers } from "./types.ts";

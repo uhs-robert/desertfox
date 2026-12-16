@@ -264,6 +264,15 @@ test("seed drops the two page prefs and the notification line, keeps the rest", 
   assert.ok(!seed_user_js('user_pref("browser.startup.page", 0);').includes("startup.page\", 0"));
 });
 
+test("seed adds the browser module pref only when asked", () => {
+  const base = readFileSync(join(import.meta.dirname, "key", "user.js"), "utf8");
+  const line = 'user_pref("desertfox.browser_module.enabled", true);';
+  assert.ok(!seed_user_js(base).includes("browser_module"));
+  const lines = seed_user_js(base, true).split("\n").filter((entry) => entry !== "");
+  assert.equal(lines.filter((entry) => entry === line).length, 1);
+  assert.equal(lines.at(-1), line);
+});
+
 test("hints: accept a valid set, reject unknown names, bad values and non-set lines", () => {
   assert.equal(check_hint(":set newtab_weather true").ok, true);
   assert.equal(check_hint(":set which_key_border round").ok, true);

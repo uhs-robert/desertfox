@@ -1,4 +1,4 @@
-// Item mode keys on a list of cards: Space toggles the checkbox of the current item (a native one and a role=checkbox div), else folds it (a details summary, an aria-expanded button), and the f hint pass gives the current item's targets the first labels.
+// Item mode keys on a list of cards: Space toggles the checkbox of the current item (a native one and a role=checkbox div, a role=switch), else folds it (a details summary, an aria-expanded button), and the f hint pass gives the current item's targets the first labels.
 
 export const areas = ["keys", "config", "bundles", "hints"];
 
@@ -7,6 +7,7 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
   const expect_badge = (label) => poll_until(`the ${label} badge`, async () => (await badge()) === label);
   const focused = () => in_active_tab("document.activeElement?.id ?? ''");
   const expect_focus = (wanted) => poll_until(`focus on ${wanted}`, async () => (await focused()) === wanted);
+  const toast_text = () => in_active_tab(`[...document.documentElement.children].find((child) => child.style.zIndex === "2147483645")?.openOrClosedShadowRoot?.querySelector(".desertfox-toast")?.textContent ?? ""`);
   const toggled = () => in_active_tab("document.documentElement.dataset.toggled ?? ''");
   const open_boxes = async (id) => {
     await open_page("item_list", `${id}_boxes`, { new_tab: true });
@@ -23,6 +24,28 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await expect_focus("c1");
     await press_keys("-k", "space");
     await poll_until("the role box clicked", async () => (await toggled()) === "box0,box1");
+  });
+
+  await run_case("Space clicks a role=switch and leaves a role=switch that carries aria-pressed alone", async () => {
+    await open_boxes("ia_switch_boxes");
+    await press_keys("-k", "space");
+    await poll_until("the refusal notice for the pressed switch", async () => (await toast_text()).includes("Nothing to toggle"));
+    expect((await toggled()) === "", "the pressed switch was clicked");
+    await press_keys("j");
+    await expect_focus("c1");
+    await press_keys("-k", "space");
+    await poll_until("the switch clicked", async () => (await toggled()) === "box1");
+  });
+
+  await run_case("Space in visual mode sets a native checkbox and role=switches to the opposite of the anchor, and leaves the one already there", async () => {
+    await open_boxes("ia_mixed_boxes");
+    await press_keys("v", "j", "j");
+    await expect_badge("VISUAL 3");
+    await press_keys("-k", "space");
+    const states = () => in_active_tab(`JSON.stringify([document.getElementById("box0").checked, document.getElementById("box1").getAttribute("aria-checked"), document.getElementById("box2").getAttribute("aria-checked")])`);
+    await poll_until("every box checked", async () => (await states()) === '[true,"true","true"]');
+    await poll_until("two changed", async () => (await toast_text()).includes("2 changed"));
+    expect((await toggled()) === "box1,box0" || (await toggled()) === "box0,box1", `the checked switch was clicked: ${await toggled()}`);
   });
 
   await run_case("Space with no checkbox opens a details of the current item and flips an aria-expanded button of the next", async () => {

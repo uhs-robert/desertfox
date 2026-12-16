@@ -1,7 +1,7 @@
 // The status bar the browser module draws under the page area: it shows the mode, the half-typed keys and the scroll place of a locked page, it takes the corner badge's place, its ignore text reads against the real bar background, and the focus edge marks real sidebars, split views and TextFox borders.
 // Set DESERTFOX_SHOT_DIR to also save screenshots of the bar.
 import { createServer } from "node:http";
-import { ALT } from "./harness.mjs";
+import { ALT, CTRL } from "./harness.mjs";
 import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["ui", "keys"];
@@ -94,6 +94,10 @@ export async function run_cases(context) {
     await poll_until("VIM [R] in the bar", left_is("VIM [R]"));
     await press_keys("-k", "Escape");
     await poll_until("VIM [N] after Replace", left_is("VIM [N]"));
+    await press_keys(...CTRL("v"));
+    await poll_until("VIM [VB] in the bar", left_is("VIM [VB]"));
+    await press_keys("-k", "Escape");
+    await poll_until("VIM [N] after block visual", left_is("VIM [N]"));
     await press_keys("-k", "Escape");
     await poll_until("NORMAL after leaving", left_is("NORMAL"));
   });

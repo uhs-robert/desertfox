@@ -165,8 +165,8 @@ test("o O open lines, and i a I A place the caret", () => {
 });
 
 test("insert commands report their count, an operator change does not", () => {
-  assert.deepEqual(last_result("|a", "3i").result.insert, { count: 3 });
-  assert.deepEqual(last_result("|a", "3cw").result.insert, { count: 1 });
+  assert.deepEqual(last_result("|a", "3i").result.insert, { count: 3, fill: undefined });
+  assert.deepEqual(last_result("|a", "3cw").result.insert, { count: 1, fill: undefined });
   assert.equal(last_result("|a", "l").result.insert, undefined);
 });
 

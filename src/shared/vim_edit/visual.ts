@@ -7,9 +7,11 @@ import type { OperatorContext, Span } from "./operator.ts";
 import { put_text } from "./put.ts";
 import { read_register, write_register } from "./registers.ts";
 import { join_rows, toggled_case } from "./edits.ts";
-import type { Done, VimMode, VimState, VisualShape } from "./types.ts";
+import type { BlockFill, Done, Edit, VimMode, VimState, VisualShape } from "./types.ts";
 
 export type VisualEnds = { anchor: number; caret: number };
+// The ends `.` selects again. A block carries the column it aimed for, so a last row shorter than the block keeps its width.
+export type ReplayEnds = VisualEnds & { want?: VimState["want"] };
 
 // The text the selection covers. A selection that ends on an empty row takes that row's break. `break_at` is the end that carries the line break after `$` (see `selection_through_break`): at the later end the span takes the break, at the earlier end it starts on the break.
 export function visual_span(text: string, mode: VimMode, { anchor, caret }: VisualEnds, break_at?: number): Span {
@@ -48,7 +50,16 @@ export function shape_selection(text: string, caret: number, shape: VisualShape)
 const selection_home = (text: string, mode: VimMode, { anchor, caret }: VisualEnds, span: Span) => (mode === "visual_line" && row_of(text, caret) < row_of(text, anchor) ? caret : span.start);
 
 // `char` is the character that `r` puts in place of every character of the selection.
-export type VisualContext = OperatorContext & { mode: VimMode; ends: VisualEnds; count: number; break_at: number | undefined; char?: string | undefined };
+export type VisualContext = OperatorContext & { mode: VimMode; ends: VisualEnds; count: number; break_at: number | undefined; char?: string | undefined; want: VimState["want"]; block?: BlockOps | undefined };
+
+// The block operations of the `vim_block` bundle, which the engine reaches only through the view. `operate_` runs a key in block mode, `shape_` selects a recorded block again from the caret for `.`, and `fill_` is the edit that copies the typed text into the other rows. `draw_` and `clear_` show the block in the box.
+export type BlockOps = {
+  operate_: (key: string, c: VisualContext) => Done;
+  shape_: (text: string, caret: number, shape: VisualShape) => ReplayEnds;
+  fill_: (text: string, fill: BlockFill, typed: string) => Edit | undefined;
+  draw_: (box: { value: string; setSelectionRange: (start: number, end: number) => void }, ends: VisualEnds & { want: VimState["want"] }) => void;
+  clear_: () => void;
+};
 
 function replace_selection(key: "p" | "P", span: Span, c: VisualContext): Done {
   const register = c.secret ? undefined : read_register(c.registers, c.register);
@@ -72,6 +83,7 @@ function edited(text: string, edit: { start: number; end: number; insert: string
 
 // A visual operator or `~` or a put: the selection becomes one edit, and the mode returns to normal.
 export function visual_operate(key: string, c: VisualContext): Done {
+  if (c.mode === "visual_block") return c.block!.operate_(key, c);
   const span = visual_span(c.text, c.mode, c.ends, c.break_at);
   const home = selection_home(c.text, c.mode, c.ends, span);
   const shape = visual_shape(c.text, c.mode, c.ends, c.break_at !== undefined && c.break_at === Math.max(c.ends.anchor, c.ends.caret));

@@ -349,7 +349,12 @@ export function start_server() {
       // Ten cards with a title link each, which the item finder takes for a list. The list is in the markup, so a page that starts in item mode finds it when it loads. A `_frame` id adds a same-origin frame with a list of its own, and a `_field` id a text field.
       const prefix = url.pathname === "/item_list" ? "c" : "f";
       // A `_boxes` id gives the first four cards a native checkbox, a role=checkbox div, a plain span that a site row would name (`.star`) and nothing. Each click on one is recorded in the `toggled` data attribute of the root element.
-      const boxes = ['<input type="checkbox" id="box0">', '<div role="checkbox" aria-checked="false" id="box1" tabindex="0">box</div>', '<span class="star" id="box2">star</span>', ""];
+      // A `_switch` id swaps them for a role=switch that carries aria-pressed (a like button, never pressed) and a plain role=switch.
+      const switches = ['<button role="switch" aria-pressed="false" aria-checked="false" id="box0">like</button>', '<button role="switch" aria-checked="false" id="box1">notify</button>'];
+      // A `_mixed` id gives the first three cards an unchecked native checkbox, an unchecked role=switch and a checked role=switch. A switch flips its own aria-checked when clicked.
+      const flip = `onclick="this.setAttribute('aria-checked', String(this.getAttribute('aria-checked') !== 'true'))"`;
+      const mixed = ['<input type="checkbox" id="box0">', `<button role="switch" aria-checked="false" id="box1" ${flip}>a</button>`, `<button role="switch" aria-checked="true" id="box2" ${flip}>b</button>`];
+      const boxes = id.includes("_mixed") ? mixed : id.includes("_switch") ? switches : ['<input type="checkbox" id="box0">', '<div role="checkbox" aria-checked="false" id="box1" tabindex="0">box</div>', '<span class="star" id="box2">star</span>', ""];
       // A `_tfield` id puts a text field in the sixth card.
       // A `_fold` id gives card 0 a details with a summary and card 1 an aria-expanded button that flips its own state when clicked.
       const folds = ['<details id="fold0"><summary>more</summary>hidden text</details>', `<button id="exp1" aria-expanded="false" onclick="this.setAttribute('aria-expanded', String(this.getAttribute('aria-expanded') !== 'true'))">more</button>`];
@@ -433,6 +438,26 @@ export function start_server() {
         });
       </script>`;
       return response.end(page(`reddit_thread ${id}`, `<shreddit-comment-tree><section>${tree}</section></shreddit-comment-tree>${tall_filler}`, script));
+    }
+    if (url.pathname === "/old_reddit") {
+      // A stand-in for an old.reddit.com thread (markup and the collapse CSS after reddit-archive/reddit): `div.thing.comment` holds `div.entry` with a tagline `a.expand`, and the replies sit in a sibling `div.child`. A collapsed comment hides its text, buttons (the permalink sits there) and child, as the site's CSS does. o0 holds the reply o1, o2 stands alone and o3 starts collapsed. Each vote arrow counts its clicks, and a click on `a.expand` flips `collapsed` as the site's togglecomment does.
+      const comment = (index, children = "", collapsed = false) => `<div class="thing comment ${collapsed ? "collapsed" : "noncollapsed"}" id="o${index}" style="display:block"><div class="midcol"><div class="arrow up" id="up${index}" style="width:10px;height:10px"></div></div><div class="entry" id="e${index}"><p class="tagline"><a href="javascript:void(0)" class="expand" id="exp${index}">[${collapsed ? "+" : "-"}]</a> user${index}</p><div class="usertext" style="height:30px">body o${index}</div><ul class="buttons"><li><a class="bylink" id="link${index}" href="#o${index}">permalink</a></li></ul></div><div class="child"><div class="sitetable">${children}</div></div></div>`;
+      const style = "<style>.collapsed .usertext, .collapsed .buttons, .collapsed .child { display: none }</style>";
+      const script = `<script>
+        document.documentElement.dataset.clicks = "";
+        document.addEventListener("click", (event) => {
+          const arrow = event.target.closest?.(".arrow");
+          if (arrow) document.documentElement.dataset.clicks += arrow.id + ",";
+          const head = event.target.closest?.("a.expand");
+          if (!head) return;
+          const thing = head.closest(".thing");
+          const folded = thing.classList.toggle("collapsed");
+          thing.classList.toggle("noncollapsed", !folded);
+          head.textContent = folded ? "[+]" : "[-]";
+          document.documentElement.dataset.clicks += head.id + ",";
+        });
+      </script>`;
+      return response.end(page(`old_reddit ${id}`, `${style}<div class="thing link"><a class="title" id="post" href="#post">post</a></div>${comment(0, comment(1))}${comment(2)}${comment(3, comment(4), true)}${tall_filler}`, script));
     }
     if (url.pathname === "/aria_tree") {
       // A stand-in for an ARIA tree widget, as GitHub's file tree and Microsoft Learn's contents build one: nested `role=treeitem` with `aria-level` and `aria-expanded`, the children in a `role=group`, and a `role=none` wrapper between a group and its treeitem. The treeitems are t0 to t6: t0 holds t1 (which holds t2) and t3, t4 holds t5 and starts folded, t6 stands alone. The tree folds on ArrowLeft and ArrowRight and reads `keyCode` alone, as Learn does. Each key is recorded in the `keys` data attribute of the root element as its key code and the treeitem it reached. An id with `_ad` makes the tree itself focusable and moves its focus by `aria-activedescendant`, an id with `_lazy` shows a branch's children only 600 ms after it opens, and an id with `_nolevel` leaves out the `aria-level` attributes.

@@ -3,7 +3,7 @@
 import type { ModeIndicator } from "../index.ts";
 import type { BadgeMode } from "../command.ts";
 
-const MODE_LABELS: Partial<Record<BadgeMode, string>> = { normal: "NORMAL", insert: "INSERT", vim: "VIM [N]", vim_insert: "VIM [I]", vim_visual: "VIM [V]", vim_visual_line: "VIM [VL]", vim_replace: "VIM [R]", ignore: "IGNORE", caret: "CARET", visual: "VISUAL", visual_line: "V-LINE", media: "MEDIA", grab: "GRAB", item: "ITEM", item_visual: "VISUAL" };
+const MODE_LABELS: Partial<Record<BadgeMode, string>> = { normal: "NORMAL", insert: "INSERT", vim: "VIM [N]", vim_insert: "VIM [I]", vim_visual: "VIM [V]", vim_visual_line: "VIM [VL]", vim_visual_block: "VIM [VB]", vim_replace: "VIM [R]", ignore: "IGNORE", caret: "CARET", visual: "VISUAL", visual_line: "V-LINE", media: "MEDIA", grab: "GRAB", item: "ITEM", item_visual: "VISUAL" };
 
 export type BadgeState = { mode: BadgeMode; pass_next: boolean; setting: ModeIndicator; recording: string | undefined; site_label?: string | undefined; count?: number | undefined };
 
