@@ -99,6 +99,22 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_tak
     await wait_value("ta", "one two\nthree");
   });
 
+  await run_case("visual > and < shift whole rows in V and v, and a count multiplies the shift", async () => {
+    await vim_with("vv_shift", "one\n\n  two");
+    await press_keys("g", "g", "V");
+    await wait_label("vv_shift", "VIM [VL]");
+    await press_keys("j", "j");
+    await poll_until("the selection of all rows", async () => (await selection_of("ta")) === "0-10");
+    await press_keys(">");
+    await wait_label("vv_shift", "VIM [N]");
+    await wait_value("ta", "    one\n\n      two");
+    await press_keys("g", "g", "0", "v", "j", "j");
+    await poll_until("the character selection over all rows", async () => (await selection_of("ta")) === "0-10");
+    await press_keys("2", "<");
+    await wait_label("vv_shift", "VIM [N]");
+    await wait_value("ta", "one\n\ntwo");
+  });
+
   await run_case("visual J joins the rows and visual r replaces each character", async () => {
     await vim_with("vv_jr", "ab\ncd\nef");
     await press_keys("g", "g", "V", "j", "J");

@@ -118,6 +118,28 @@ export async function run_cases(context) {
     await wait_value("ta", "AB\nABCdef\nuvwxyz");
   });
 
+  await run_case("block > and < shift the covered part of each row by the indent, and . repeats", async () => {
+    await vim_with("vb_shift", ["abcdef", "ab", "abcdefgh"]);
+    await press_keys("l", "l", ...CTRL("v"));
+    await wait_label("vb_shift", "VIM [VB]");
+    await press_keys("j", "j");
+    await wait_selection("ta", "12-13");
+    await press_keys(">");
+    await wait_label("vb_shift", "VIM [N]");
+    await wait_value("ta", "ab    cdef\nab    \nab    cdefgh");
+    await press_keys("g", "g", "l", "l", ...CTRL("v"));
+    await wait_label("vb_shift", "VIM [VB]");
+    await press_keys("j", "j");
+    await wait_selection("ta", "20-21");
+    await press_keys("<");
+    await wait_label("vb_shift", "VIM [N]");
+    await wait_value("ta", "abcdef\nab\nabcdefgh");
+    await press_keys("g", "g", ...CTRL("v"), "j", ">");
+    await wait_value("ta", "    abcdef\n    ab\nabcdefgh");
+    await press_keys("j", "j", ".");
+    await wait_value("ta", "    abcdef\n    ab\n    abcdefgh");
+  });
+
   await run_case("a block in a contenteditable box starts, shows VIM [VB] and leaves on Escape", async () => {
     const page_id = "vb_rich";
     await open_page("rich", page_id, { new_tab: true });

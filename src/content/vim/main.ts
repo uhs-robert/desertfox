@@ -5,7 +5,9 @@ import { takes_vim_mode } from "../editable.ts";
 import { is_secret_field } from "../lib/secret_field.ts";
 import { real_exec } from "./direct_adapter.ts";
 import type { Exec, TextBox } from "./direct_adapter.ts";
-import type { BlockOps } from "../../shared/vim_edit/index.ts";
+import { DEFAULT_EXPANDTAB, DEFAULT_SHIFTWIDTH } from "../../shared/default_settings.ts";
+import { CONFIG_STATUS_STORAGE_KEY, watch_stored } from "../../shared/storage_watch.ts";
+import type { BlockOps, Indent } from "../../shared/vim_edit/index.ts";
 import { read_stored, write_stored } from "./registers.ts";
 import { create_session } from "./session.ts";
 import { block_typed_text } from "./typed_text.ts";
@@ -58,6 +60,13 @@ export const search_keys = (args: Args): string[] => [(args.last === true ? "nN"
 
 const find_keys = (args: Args): string[] => [(args.direction === "back" ? "FT" : "ft")[args.till === true ? 1 : 0]!, args.char as string];
 
+// The settings now in force, kept as they change so a key reads them with no wait.
+let indent: Indent = { width: DEFAULT_SHIFTWIDTH, expand: DEFAULT_EXPANDTAB };
+const follow_indent = (): void =>
+  watch_stored<{ settings?: { shiftwidth?: number; expandtab?: boolean } }>(CONFIG_STATUS_STORAGE_KEY, (status) => {
+    indent = { width: status?.settings?.shiftwidth ?? DEFAULT_SHIFTWIDTH, expand: status?.settings?.expandtab ?? DEFAULT_EXPANDTAB };
+  });
+
 // A handler for one command: the keys the args stand for go to the session with the register and count the key layer filled in.
 function commands(host: PageHostApi): void {
   // True from the session's own step into its insert until the mode's exit. A session that ends falls back to plain insert mode through the same exit.
@@ -78,6 +87,7 @@ function commands(host: PageHostApi): void {
       if (part !== "vim_visual_block") page.desertfox_block?.clear_();
     },
     block: () => page.desertfox_block,
+    indent: () => indent,
     load_block: () => (page.desertfox_block ? undefined : host.run_command_("vim_block.ready", "vim_block", {})),
     hold_keys: (until) => host.hold_keys_until_(until.then(() => []), true),
     drop_held: host.drop_held_,
@@ -129,5 +139,6 @@ const host = page.desertfox_host;
 if (!page.desertfox_vim_ready && host) {
   page.desertfox_vim_ready = true;
   block_typed_text(host);
+  follow_indent();
   commands(host);
 }

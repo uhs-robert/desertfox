@@ -167,6 +167,17 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
       await wait_lines(["one twoZ", "three fYourZ", "five   Y"]);
     });
 
+    await run_case(`${kind}: a block > and < shift the column in every row, and a row too short stays`, async () => {
+      const page_id = `rich_${kind}_split_blockshift`;
+      await enter(page_id);
+      await press_keys("0");
+      await block(page_id, ["j", "l"], ">");
+      await wait_lines(["    one two", "    three four", "five"]);
+      await wait_label(page_id, "VIM [N]");
+      await block(page_id, ["j", "l"], "<");
+      await wait_lines(["one two", "three four", "five"]);
+    });
+
     await run_case(`${kind}: a block c, r and . change the column in every row`, async () => {
       const page_id = `rich_${kind}_split_blockc`;
       await enter(page_id);

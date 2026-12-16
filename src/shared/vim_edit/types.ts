@@ -49,8 +49,11 @@ export type VimState = {
   replace?: Replace | undefined;
 };
 
+// The indent unit of `<` and `>`: the columns of one shift, and whether the indent is spaces only (else tabs of 8 columns first).
+export type Indent = { width: number; expand: boolean };
+
 // What the adapter read from the field. `anchor` matters only in visual mode. A secret field (a password) never reads or writes a register.
-export type VimView = { text: string; caret: number; anchor: number; secret?: boolean | undefined; block?: BlockOps | undefined };
+export type VimView = { text: string; caret: number; anchor: number; secret?: boolean | undefined; block?: BlockOps | undefined; indent?: Indent | undefined };
 
 export type VimResult = {
   state: VimState;

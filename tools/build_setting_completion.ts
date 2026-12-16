@@ -14,6 +14,9 @@ if (write === process.argv.includes("--check")) {
   process.exit(2);
 }
 
+const TOGGLE_LIST = JSON.stringify(["true", "false"]);
+const TOGGLE_MARK = "@toggle_values@";
+
 const rows = SETTING_NAMES.map((name) => {
   const spec = SETTING_SPECS[name];
   return { name, settable: spec.settable, is_toggle: spec.is_toggle, ...(spec.is_list ? { is_list: true as const } : {}), expectation: spec.expectation, values: spec.listed_values?.() ?? [] };
@@ -34,7 +37,10 @@ export type SettingCompletion = {
   values: readonly string[];
 };
 
-export const SETTING_COMPLETION: readonly SettingCompletion[] = ${JSON.stringify(rows, null, 2)};
+// One list for every on/off setting: the page bundle carries it once, not once per row.
+const TOGGLE_VALUES: readonly string[] = ["true", "false"];
+
+export const SETTING_COMPLETION: readonly SettingCompletion[] = ${JSON.stringify(rows, (key, value) => (key === "values" && JSON.stringify(value) === TOGGLE_LIST ? TOGGLE_MARK : value), 2).replaceAll(`"${TOGGLE_MARK}"`, "TOGGLE_VALUES")};
 
 const NAMES: ReadonlySet<string> = new Set(SETTING_COMPLETION.map((setting) => setting.name));
 

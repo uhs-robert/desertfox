@@ -1,7 +1,7 @@
 // Vim mode in one frame: the engine's state, the box it works on and the path from a key to a landed edit. The engine in `src/shared/vim_edit/` knows no DOM, and the direct adapter knows no keys. This file joins them.
 
 import { vim_key, initial_state, selection_through_break, visual_span } from "../../shared/vim_edit/index.ts";
-import type { BlockFill, BlockOps, VimMode, VimResult, VimState, Register, RegisterWrite } from "../../shared/vim_edit/index.ts";
+import type { BlockFill, BlockOps, Indent, VimMode, VimResult, VimState, Register, RegisterWrite } from "../../shared/vim_edit/index.ts";
 import { is_chord } from "../../shared/keys/token.ts";
 import type { Outcome } from "../../shared/messages/content.ts";
 import { land_edit, place_caret, read_box, real_exec, step_left, walk_history } from "./direct_adapter.ts";
@@ -19,6 +19,8 @@ export type SessionDeps = {
   set_part: (part: "vim_visual" | "vim_visual_line" | "vim_visual_block" | "vim_replace" | undefined) => void;
   // The block operations for the focused box, once the `vim_block` bundle is in. None until the bundle is loaded.
   block: () => BlockOps | undefined;
+  // The columns and the blank kind of `<` and `>`, from the settings now in force.
+  indent: () => Indent;
   // Loads the `vim_block` bundle, which the first block key needs. Undefined once it is in.
   load_block: () => Promise<Outcome> | undefined;
   // Keys typed while a register is read wait for the answer, so they cannot overtake the command.
@@ -265,7 +267,7 @@ export function create_session(deps: SessionDeps) {
       draw_visual(target, backward);
       return DONE;
     }
-    const view = { ...read_box(target, deps.is_secret(target)), block: deps.block(), ...(state.mode === "normal" || state.mode === "replace" ? {} : ends) };
+    const view = { ...read_box(target, deps.is_secret(target)), block: deps.block(), indent: deps.indent(), ...(state.mode === "normal" || state.mode === "replace" ? {} : ends) };
     const replay = token === "." && state.mode === "normal" && !state.parse.wait && !state.parse.operator;
     // The engine starts a new run when the box is not as it left it, and the new run is a group of its own.
     if (state.replace && (view.caret !== state.replace.at || view.text !== state.replace.text)) run_open = false;
@@ -303,9 +305,10 @@ export function create_session(deps: SessionDeps) {
     return answered;
   }
 
-  // The first block key loads its bundle, and the keys after it wait for it. A failed load leaves the mode as it was.
+  // The first block key loads its bundle, and the keys after it wait for it. `<` and `>` in a visual mode need it too, for the rows they shift. A failed load leaves the mode as it was.
   function load_then(tokens: readonly string[], reads: string | undefined): Outcome | Promise<Outcome> {
-    const loading = tokens.includes("<C-v>") ? deps.load_block() : undefined;
+    const shifts = state.mode.startsWith("visual") && !state.parse.wait && tokens.some((token) => token === "<" || token === ">");
+    const loading = tokens.includes("<C-v>") || shifts ? deps.load_block() : undefined;
     if (!loading) return read_then(tokens, reads);
     // The answer finds the session ended or another box focused, as for a register, and replays nothing then.
     const asked = epoch;

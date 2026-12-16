@@ -1,12 +1,13 @@
 import { clamp_caret } from "../../src/shared/vim_edit/index.ts";
 import { vim_key, initial_state } from "../../src/shared/vim_edit/index.ts";
-import type { VimResult, VimState } from "../../src/shared/vim_edit/index.ts";
+import { BLOCK_OPS } from "../../src/shared/vim_edit/block.ts";
+import type { BlockOps, Indent, VimResult, VimState } from "../../src/shared/vim_edit/index.ts";
 
 // A field under test. `start` marks the caret with `|` before the character it rests on. Keys are single characters or `<Name>` tokens.
-export type Field = { text: string; caret: number; anchor: number; state: VimState; results: VimResult[]; inserting: boolean; leave: boolean };
+export type Field = { text: string; caret: number; anchor: number; state: VimState; results: VimResult[]; inserting: boolean; leave: boolean; view?: { block: BlockOps; indent: Indent } };
 
 export function tokens(keys: string): string[] {
-  return keys.match(/<[^>]+>|./gsu) ?? [];
+  return keys.match(/<(?:C-.|[A-Z][A-Za-z0-9]*)>|./gsu) ?? [];
 }
 
 export function field(start: string, secret = false): Field & { secret: boolean } {
@@ -47,11 +48,14 @@ export function press<T extends Field & { secret?: boolean }>(f: T, keys: string
       }
       continue;
     }
-    const view = { text: f.text, caret: f.caret, anchor: f.anchor, secret: f.secret === true };
+    const view = { text: f.text, caret: f.caret, anchor: f.anchor, secret: f.secret === true, ...f.view };
     land(f, vim_key(f.state, key, view));
   }
   return f;
 }
+
+// The block operations and indent unit that `<` and `>` need in `v` and `V`, as the session passes them.
+export const SHIFT_VIEW: { block: BlockOps; indent: Indent } = { block: { ...BLOCK_OPS, draw_: () => {}, clear_: () => {} }, indent: { width: 4, expand: true } };
 
 // The text with `|` before the caret's character.
 export const shown = (f: Field): string => f.text.slice(0, f.caret) + "|" + f.text.slice(f.caret);
