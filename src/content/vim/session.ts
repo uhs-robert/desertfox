@@ -47,7 +47,8 @@ const PARTS: Partial<Record<VimMode, "vim_visual" | "vim_visual_line" | "vim_vis
 // `moved` is set by a caret key or a click during the insert, which split its typing into several steps of the page's undo, as in Vim.
 type Insert = { box: Element & TextBox; start: number; length: number; count: number; line: boolean; secret: boolean; fill: BlockFill | undefined; before: string | undefined; moved?: boolean };
 // One undo group: a count of the page's undo steps (a Replace run, or any edit in a password), or the text before and after the group's edits, which `u` and `<C-r>` walk to however many steps the page took for them.
-type Group = number | { before: string; after: string };
+// `cap` bounds the steps of a walk: it is sized from the edits the group landed, not from the box, so a long text costs no long walk.
+type Group = number | { before: string; after: string; cap: number };
 // The text typed in the last insert of the session, which `.` types again. It belongs to a password only while the session lasts.
 type Typed = { text: string; secret: boolean };
 type Failed = Extract<Landing, { ok: false }>;
@@ -55,7 +56,13 @@ type Failed = Extract<Landing, { ok: false }>;
 const repeated = (text: string, line: boolean, times: number): string => ((line ? "\n" : "") + text).repeat(times);
 
 export function create_session(deps: SessionDeps) {
-  const exec = deps.exec ?? real_exec;
+  const page_exec = deps.exec ?? real_exec;
+  // The page's undo entries the edits of the current command can make, counted high: a rich box lands a text one command per row, or a line and a line break for each line.
+  let landed = 0;
+  const exec: Exec = (command, text) => {
+    if (command !== "undo" && command !== "redo") landed += 2 * (text ?? "").split("\n").length;
+    return page_exec(command, text);
+  };
   let state: VimState = initial_state();
   let box: (Element & TextBox) | undefined;
   // The selection of visual mode: the engine keeps the ends, the box only draws them.
@@ -153,7 +160,7 @@ export function create_session(deps: SessionDeps) {
   function walk_group(target: Element & TextBox, kind: "undo" | "redo", group: Group): Group | string | undefined {
     if (typeof group === "number") return walk_history(target, kind, group, exec) || undefined;
     const [goal, start] = kind === "undo" ? [group.before, group.after] : [group.after, group.before];
-    const steps = walk_history(target, kind, goal, exec);
+    const steps = walk_history(target, kind, goal, exec, group.cap);
     if (target.value === goal) return steps ? group : undefined;
     walk_history(target, kind === "undo" ? "redo" : "undo", steps, exec);
     if (target.value !== start) return start;
@@ -217,14 +224,14 @@ export function create_session(deps: SessionDeps) {
     run_open = true;
   }
 
-  // A command that changed the text is one group from the text at its key. A text there that the session did not leave was changed some other way, and the older groups no longer fit. A password keeps no text, so its group is a count.
+  // A command that changed the text is one group from the text at its key. Its walk may take the entries of its edits, one or more for the typed text, and a few more. A text there that the session did not leave was changed some other way, and the older groups no longer fit. A password keeps no text, so its group is a count.
   function record(target: Element & TextBox, before: string | undefined): void {
     const after = target.value;
     if (after === before) return;
     if (target !== counted_box || before !== counted_value) lose_history();
     redo_groups = [];
     run_open = false;
-    groups = [...groups.slice(-19), before === undefined || deps.is_secret(target) ? 1 : { before, after }];
+    groups = [...groups.slice(-19), before === undefined || deps.is_secret(target) ? 1 : { before, after, cap: landed + 9 }];
     counted(target);
   }
 
@@ -244,6 +251,7 @@ export function create_session(deps: SessionDeps) {
     if (result.status !== "") return DONE;
     const before = target.value;
     const in_run = state.mode === "replace" || result.chain_end;
+    landed = 0;
     if (result.edit) {
       const landing = land_edit(target, result.edit, exec);
       if (!landing.ok) return refuse(landing, target, result, before_key);
@@ -364,12 +372,11 @@ export function create_session(deps: SessionDeps) {
       // A caret that moved in the insert split it into several undo steps, as in Vim, so the command is no group then.
       if (began?.box === box) {
         const end = box.value.length - (began.length - began.start);
-        const whole = !began.moved && end >= began.start && box.selectionStart === end;
-        typed = { text: whole ? box.value.slice(began.start, end) : "", secret: began.secret };
+        typed = { text: end >= began.start && box.selectionStart === end ? box.value.slice(began.start, end) : "", secret: began.secret };
         const grown = typed.text && began.count > 1 ? land_edit(box, { start: end, end, insert: repeated(typed.text, began.line, began.count - 1) }, exec) : undefined;
         const copied = grown && !grown.ok ? grown : copy_to_rows(box, began.fill, typed.text.repeat(began.count));
-        if (whole) record(box, began.before);
-        else lose_history();
+        if (began.moved) lose_history();
+        else record(box, began.before);
         if (typeof copied === "object") deps.show_toast(copied.message);
         else if (copied) return;
       }

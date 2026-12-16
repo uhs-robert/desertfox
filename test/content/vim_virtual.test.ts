@@ -370,6 +370,8 @@ test("a caret key in an insert starts a new undo step, as in Vim", () => {
   const { field, boxes, session, keys } = setup("email", "ab@c.d");
   keys("A");
   boxes.typed_(field, "insertText", "x");
+  // The key reaches the window too, where vim mode marks the insert split.
+  session.caret_key({ key: "Home" } as KeyboardEvent);
   boxes.move_(field, "Home");
   boxes.typed_(field, "insertText", "y");
   session.start(true);
