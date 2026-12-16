@@ -96,7 +96,7 @@ function walk_history(host: HTMLElement, box: RichBox, command: "undo" | "redo")
   return box.value !== before;
 }
 
-// An edit over several rows that keeps the row count, such as a block edit or a visual `~`, lands one row at a time. One `insertText` over the span would rewrite every row between the ends, and an inline mark or a chip in the unchanged text would not survive. Each row loses only what changed, last row first, so the indexes of the rows above stay valid. Undo takes one step per row.
+// An edit over several rows that keeps the row count, such as a block edit or a visual `~`, `u` or `U`, lands one row at a time. One `insertText` over the span would rewrite every row between the ends, and an inline mark or a chip in the unchanged text would not survive. Each row loses only what changed, last row first, so the indexes of the rows above stay valid. Undo takes one step per row.
 function land_by_row(box: RichBox, text: string): boolean | undefined {
   let end = box.selectionEnd;
   const was_rows = box.value.slice(box.selectionStart, end).split("\n");

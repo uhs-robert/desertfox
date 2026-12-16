@@ -15,13 +15,13 @@ Start in `index.ts`: `initial_state`, `vim_key(state, key, view)` and `repeat_la
 - `grammar.ts`: the key parser. Counts, registers, `g` and find keys, operators, text objects, the single-key commands and `.`.
 - `motion.ts`: where each motion takes the caret over logical lines, `w` and `cw` under an operator, `%`, `{` `}` and the word search `*` `#` `n` `N`.
 - `operator.ts`: `d`, `c` and `y` over a span, the span a motion gives, and the whole-row rule of `d`.
-- `edits.ts`: `r`, `~`, `J`, `o` and `O`, and `net_edit`.
+- `edits.ts`: `r`, `~`, `J`, `o` and `O`, `case_of` with the keys that change case (`~`, `u`, `U`), and `net_edit`.
 - `replace.ts`: Replace mode (`R`). Open it for its keys, its run state and the text that `.` types; the behavior is in `docs/design/keys.md`.
 - `word_object.ts`: a port of vim's `current_word` over the whole text, for `aw`, `iw`, `aW` and `iW` under an operator and on a fresh selection.
 - `pair_object.ts`: the quote and bracket objects (`i"`, `a(`, `iB`), the paragraph objects (`ip`, `ap`) and the text that makes `iW` see a big word.
 - `separator_object.ts`: the separator objects (`i/`, `a.`, `i_` for `/ . - _ , &`) on the caret's row, picked as the targets.vim plugin does.
 - `put.ts`: `p` and `P`.
 - `visual.ts`: the visual selection span, the visual operators and the shape `.` replays.
-- `block.ts`: block visual mode (Ctrl-V): the block rows and columns, `d c y r ~ I A O` over them and the insert copy. The `vim_block` bundle holds it, reached through `VimView.block`.
+- `block.ts`: block visual mode (Ctrl-V): the block rows and columns, `d c y r ~ u U I A O` over them and the insert copy. The `vim_block` bundle holds it, reached through `VimView.block`.
 - `registers.ts`: the register file and its write rules.
 - `lines.ts`: rows of the text, caret clamping and the text edit helper.

@@ -76,12 +76,26 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_tak
 
   await run_case("visual U and u change the case of the selection and V does it for whole rows", async () => {
     await vim_with("vv_case", "one two\nthree");
-    await press_keys("g", "g", "0", "v", "e", "U");
+    await press_keys("g", "g", "0", "v");
+    await wait_label("vv_case", "VIM [V]");
+    await press_keys("e");
+    await poll_until("the selection of the word", async () => (await selection_of("ta")) === "0-3");
+    await press_keys("U");
     await wait_label("vv_case", "VIM [N]");
     await wait_value("ta", "ONE two\nthree");
-    await press_keys("g", "g", "V", "j", "U");
+    await press_keys("g", "g", "V");
+    await wait_label("vv_case", "VIM [VL]");
+    await press_keys("j");
+    await poll_until("the selection of both rows", async () => (await selection_of("ta")) === "0-13");
+    await press_keys("U");
+    await wait_label("vv_case", "VIM [N]");
     await wait_value("ta", "ONE TWO\nTHREE");
-    await press_keys("g", "g", "V", "j", "u");
+    await press_keys("g", "g", "V");
+    await wait_label("vv_case", "VIM [VL]");
+    await press_keys("j");
+    await poll_until("the selection of both rows again", async () => (await selection_of("ta")) === "0-13");
+    await press_keys("u");
+    await wait_label("vv_case", "VIM [N]");
     await wait_value("ta", "one two\nthree");
   });
 
