@@ -196,7 +196,7 @@ export async function run_cases(context) {
     await wait_label("vb_put", "VIM [VB]");
     await step("j");
     await step("l");
-    await wait_selection("ta", "6-7");
+    await wait_selection("ta", "5-7");
     await press_keys("y");
     await wait_label("vb_put", "VIM [N]");
     await step("G");
