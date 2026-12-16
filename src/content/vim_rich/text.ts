@@ -21,7 +21,7 @@ const ATOMIC_TAGS = new Set(["img", "svg", "canvas", "video", "audio", "iframe",
 // A blank that the page collapses. A no-break space is a character of its own.
 const COLLAPSIBLE = /[ \t\n\r\f]/;
 
-// Blanks and line feeds stay in `pre*` and in `break-spaces`, which ProseMirror's own sheet sets. `pre-line` is left collapsing.
+// Blanks and line feeds stay in `pre*` and in `break-spaces`, which ProseMirror's own sheet sets.
 const keeps_blanks = (style: CSSStyleDeclaration): boolean => /^(pre|break)/.test(style.whiteSpace);
 
 const child_index = (node: Node): number => Array.prototype.indexOf.call(node.parentNode!.childNodes, node);
