@@ -57,6 +57,9 @@ test("a tab record gives its mode and live mark, and only tab mode keys name a t
   const steps = [session("vim"), session("insert", "vim_insert"), session("vim"), { top_mode: "normal", live: true } as const].map((record) => tab_state_of(record, true).mode);
   assert.deepEqual(steps, ["vim", "vim_insert", "vim", "normal"]);
   assert.equal(tab_state_of(session("insert"), true).mode, "insert", "plain insert stays insert");
+  const block = { top_mode: "insert", top_badge: "vim_visual_block", live: true } as const;
+  assert.equal(tab_state_of(block, true, true, true).mode, "vim_visual_block", "a module with bar_vim_block draws block visual");
+  assert.equal(tab_state_of(block, true, true).mode, "vim_visual", "a module without it draws VIM [V]");
   // A module without `bar_vim` skips a mode it does not know and keeps the old one, so it gets insert for the whole session.
   assert.deepEqual([session("vim"), session("insert", "vim_insert")].map((record) => tab_state_of(record).mode), ["insert", "insert"]);
   const replace = { top_mode: "insert", top_badge: "vim_replace", live: true } as const;

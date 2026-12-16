@@ -1,0 +1,124 @@
+// Vim block visual mode (Ctrl-V) in a textarea: the VIM [VB] label, I, A, $A, d, c, r and `.` over several rows, the first Ctrl-V that loads the bundle, and a contenteditable box that refuses it. Real key presses, Alt+N as the entry. Set DESERTFOX_SHOT_DIR to also save screenshots of the drawn block.
+import { ALT, CTRL } from "./harness.mjs";
+
+export const areas = ["keys", "bundles", "vim"];
+
+export async function run_cases(context) {
+  const { open_page, press_keys, in_active_tab, wait_takes_keys, poll_until, wait_event, events, expect, sleep, run_case, take_shot } = context;
+  const label_of = (page_id) => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
+  const wait_label = (page_id, label) => poll_until(`${label} on ${page_id}`, async () => label_of(page_id) === label);
+  const value_of = (id) => in_active_tab(`document.getElementById(${JSON.stringify(id)})?.value ?? null`);
+  const wait_value = (id, expected) => poll_until(`${id} to hold ${JSON.stringify(expected)}`, async () => (await value_of(id)) === expected);
+  const escape = () => press_keys("-k", "Escape");
+  const shot_dir = process.env.DESERTFOX_SHOT_DIR;
+
+  // A textarea that holds `rows`, typed in insert mode, with the caret at the start of the text, in vim mode.
+  const vim_with = async (id, rows, field = '<textarea id="ta" rows="6" cols="30"></textarea>') => {
+    await open_page("field", id, { new_tab: true });
+    await wait_label(id, "INSERT");
+    await wait_takes_keys(id);
+    await in_active_tab(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(field)}); document.getElementById("ta").focus(); 0`);
+    await wait_label(id, "INSERT");
+    for (const [index, row] of rows.entries()) {
+      if (index > 0) await press_keys("-k", "Return");
+      await press_keys(...row);
+    }
+    await wait_value("ta", rows.join("\n"));
+    await press_keys(...ALT("n"));
+    await wait_label(id, "VIM [N]");
+    await press_keys("g", "g", "0");
+  };
+
+  await run_case("Ctrl-V shows VIM [VB], and Ctrl-V or Escape leaves it", async () => {
+    await vim_with("vb_label", ["abcdef", "ab", "abcdefgh"]);
+    await press_keys(...CTRL("v"));
+    await wait_label("vb_label", "VIM [VB]");
+    await press_keys(...CTRL("v"));
+    await wait_label("vb_label", "VIM [N]");
+    await press_keys(...CTRL("v"), "j");
+    await wait_label("vb_label", "VIM [VB]");
+    await escape();
+    await wait_label("vb_label", "VIM [N]");
+  });
+
+  await run_case("I types in every row at the left column and skips a short row", async () => {
+    await vim_with("vb_insert", ["abcdef", "ab", "abcdefgh"]);
+    await press_keys("l", "l", "l", ...CTRL("v"), "j", "j", "I");
+    await wait_label("vb_insert", "VIM [I]");
+    await press_keys("X", "Y");
+    await wait_value("ta", "abcXYdef\nab\nabcdefgh");
+    await escape();
+    await wait_label("vb_insert", "VIM [N]");
+    await wait_value("ta", "abcXYdef\nab\nabcXYdefgh");
+  });
+
+  await run_case("A pads a short row, $A types at every row's end, and a block c types in every row", async () => {
+    await vim_with("vb_append", ["abcdef", "ab", "abcdefgh"]);
+    await press_keys("l", "l", "l", ...CTRL("v"), "j", "j", "A");
+    await wait_label("vb_append", "VIM [I]");
+    await press_keys("X");
+    await wait_value("ta", "abcdXef\nab\nabcdefgh");
+    await escape();
+    await wait_label("vb_append", "VIM [N]");
+    await wait_value("ta", "abcdXef\nab  X\nabcdXefgh");
+    await press_keys("g", "g", "0", ...CTRL("v"), "j", "j", "$", "A");
+    await wait_label("vb_append", "VIM [I]");
+    await press_keys("Z");
+    await wait_value("ta", "abcdXefZ\nab  X\nabcdXefgh");
+    await escape();
+    await wait_label("vb_append", "VIM [N]");
+    await wait_value("ta", "abcdXefZ\nab  XZ\nabcdXefghZ");
+    await press_keys("g", "g", "0", ...CTRL("v"), "j", "j", "l", "c");
+    await wait_label("vb_append", "VIM [I]");
+    await press_keys("Q");
+    await wait_value("ta", "QcdXefZ\n  XZ\ncdXefghZ");
+    await escape();
+    await wait_value("ta", "QcdXefZ\nQ  XZ\nQcdXefghZ");
+  });
+
+  await run_case("d, r and ~ act on the covered part of each row, and . repeats the block from the caret", async () => {
+    await vim_with("vb_ops", ["abcdef", "abcdef", "abcdef", "abcdef"]);
+    await press_keys(...CTRL("v"), "j", "l", "d");
+    await wait_value("ta", "cdef\ncdef\nabcdef\nabcdef");
+    await press_keys("j", "j", ".");
+    await wait_value("ta", "cdef\ncdef\ncdef\ncdef");
+    await press_keys("g", "g", ...CTRL("v"), "j", "r", "Z");
+    await wait_value("ta", "Zdef\nZdef\ncdef\ncdef");
+    await press_keys("l", ...CTRL("v"), "j", "~");
+    await wait_value("ta", "ZDef\nZDef\ncdef\ncdef");
+  });
+
+  await run_case("a block in a contenteditable box is refused with a toast and Ctrl-V does not paste", async () => {
+    const page_id = "vb_rich";
+    await open_page("rich", page_id, { new_tab: true });
+    await wait_label(page_id, "INSERT");
+    await wait_takes_keys(page_id);
+    await in_active_tab(`document.getElementById("box").focus(); 0`);
+    await press_keys(...ALT("n"));
+    await wait_label(page_id, "VIM [N]");
+    const mark = events.length;
+    await press_keys(...CTRL("v"));
+    await wait_event(mark, (event) => event.type === "toast" && event.page_id === page_id, "the toast of the refused block");
+    expect(label_of(page_id) === "VIM [N]", `badge ${label_of(page_id)}`);
+  });
+
+  if (shot_dir) {
+    await run_case("screenshots of the drawn block: plain, scrolled and with a wrapped row", async () => {
+      await vim_with("vb_shots", ["abcdef", "ab", "abcdefgh", "abcdefghijklmnopqrstuvwxyzabcdefghijkl", "abcdef", "abcdef"], '<textarea id="ta" rows="4" cols="20" style="font: 16px monospace; padding: 6px; overflow: auto"></textarea>');
+      await press_keys("l", "l", ...CTRL("v"), "j", "j", "j", "l");
+      await wait_label("vb_shots", "VIM [VB]");
+      await sleep(300);
+      await take_shot(`${shot_dir}/block-plain.png`);
+      await press_keys("j", "j");
+      await sleep(300);
+      await take_shot(`${shot_dir}/block-scrolled.png`);
+      await in_active_tab(`document.getElementById("ta").style.width = "120px"; 0`);
+      await sleep(300);
+      await take_shot(`${shot_dir}/block-narrow.png`);
+      await escape();
+      await wait_label("vb_shots", "VIM [N]");
+      await sleep(200);
+      await take_shot(`${shot_dir}/block-gone.png`);
+    });
+  }
+}

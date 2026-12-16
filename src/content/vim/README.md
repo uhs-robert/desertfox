@@ -10,6 +10,7 @@ The key grammar is the engine in `src/shared/vim_edit/`.
 - `typed_text.ts`: the block on typed characters, and `as_own_edit`, which lets the mode's own edit past it.
 
 An email or a number input has no caret API. For one, `main.ts` takes the box and the edit command from the `vim_virtual` bundle (`window.desertfox_virtual`), and `vim.start` loads that bundle first.
+Block visual mode (Ctrl-V) works the same way through the `vim_block` bundle (`window.desertfox_block`), loaded as `docs/design/bundles.md` says.
 A contenteditable box has no `selectionStart` at all. It works the same way through the `vim_rich` bundle (`window.desertfox_rich`).
 
 Rules across files:

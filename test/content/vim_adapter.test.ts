@@ -6,6 +6,7 @@ import { land_edit, walk_history } from "../../src/content/vim/direct_adapter.ts
 import type { Exec, TextBox } from "../../src/content/vim/direct_adapter.ts";
 import { create_session } from "../../src/content/vim/session.ts";
 import type { SessionDeps } from "../../src/content/vim/session.ts";
+import { BLOCK_OPS } from "../../src/shared/vim_edit/block.ts";
 import type { Register, RegisterWrite } from "../../src/shared/vim_edit/index.ts";
 
 type Snapshot = { value: string; start: number; end: number };
@@ -104,9 +105,9 @@ function make_exec(box: FakeBox, log: string[], on_call?: () => void): Exec {
   };
 }
 
-type Setup = { parts: (string | undefined)[]; box: FakeBox; deps: SessionDeps; log: string[]; modes: string[]; toasts: string[]; written: RegisterWrite[][]; reads: string[]; holds: Promise<unknown>[]; store: Map<string, Register>; focus: { element: FakeBox | null }; session: ReturnType<typeof create_session> };
+type Setup = { parts: (string | undefined)[]; box: FakeBox; deps: SessionDeps; log: string[]; modes: string[]; toasts: string[]; written: RegisterWrite[][]; reads: string[]; draws: string[]; drops: string[]; holds: Promise<unknown>[]; store: Map<string, Register>; focus: { element: FakeBox | null }; session: ReturnType<typeof create_session> };
 
-function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean } = {}): Setup {
+function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean; block?: boolean; rich?: boolean } = {}): Setup {
   const box = box_with(text, caret, options.page);
   const log: string[] = [];
   const modes: string[] = [];
@@ -115,6 +116,8 @@ function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean
   const reads: string[] = [];
   const holds: Promise<unknown>[] = [];
   const parts: (string | undefined)[] = [];
+  const draws: string[] = [];
+  const drops: string[] = [];
   const store = new Map<string, Register>();
   const focus = { element: box as FakeBox | null };
   const deps: SessionDeps = {
@@ -127,14 +130,18 @@ function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean
       session.exit(mode);
     },
     set_part: (part) => parts.push(part),
+    block: () => (options.block ? { ...BLOCK_OPS, draw_: (_box, ends) => draws.push(`${ends.anchor} ${ends.caret}`), clear_: () => {} } : undefined),
+    load_block: () => undefined,
     hold_keys: (until) => holds.push(until),
+    drop_held: () => void drops.push("dropped"),
+    refuse_block: () => !!options.rich && (toasts.push("Block selection needs a plain text box"), true),
     read_register: async (name) => (reads.push(name), store.get(name)),
     write_registers: (wrote) => written.push([...wrote]),
     exec: (command, text) => make_exec(focus.element ?? box, log)(command, text),
   };
   const session = create_session(deps);
   session.start();
-  return { parts, box, deps, log, modes, toasts, written, reads, holds, store, focus, session };
+  return { draws, drops, parts, box, deps, log, modes, toasts, written, reads, holds, store, focus, session };
 }
 
 // Types keys as the key layer hands them over: the first key through a command, the rest through the sink.
@@ -336,7 +343,7 @@ test("an Escape with an operator pending clears it and is spent, and with nothin
 test("a chord, Tab and a function key pass while a command is half-typed, and the command stays", async () => {
   const s = setup("one two", 0);
   await type(s, "d");
-  for (const key of ["<C-v>", "<Tab>", "<S-Tab>", "<F5>"]) assert.equal(s.session.on_token(key), "pass", key);
+  for (const key of ["<C-q>", "<Tab>", "<S-Tab>", "<F5>"]) assert.equal(s.session.on_token(key), "pass", key);
   assert.equal(s.session.on_token("w"), "handled");
   assert.equal(s.box.value, "two");
 });
@@ -1061,4 +1068,141 @@ test("a mouse selection drops the motion goal of the key before it, so v does no
   await s.session.run(["v"], undefined, undefined);
   assert.equal(s.box.selectionStart, 0);
   assert.equal(s.box.selectionEnd, 3);
+});
+
+test("a block I types in the first row, and the escape copies it into the other rows and rests the caret at the block's left column", async () => {
+  const s = setup("abcdef\nab\nabcdefgh", 3, { block: true });
+  await type(s, "<C-v>", "j", "j", "I");
+  assert.ok(s.parts.includes("vim_visual_block"));
+  typing(s.box, "XY");
+  escape_insert(s);
+  assert.equal(s.box.value, "abcXYdef\nab\nabcXYdefgh");
+  assert.equal(s.box.selectionStart, 3);
+  assert.equal(s.box.outside_writes, 0, "the copy is a landed edit, so the page's undo stays");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "abcXYdef\nab\nabcdefgh", "the copy is its own undo step, after the typing");
+});
+
+test("a block insert copies nothing after a line break, and the key is refused without block operations", async () => {
+  const typed_break = setup("abc\nabc", 1, { block: true });
+  await type(typed_break, "<C-v>", "j", "I");
+  typing(typed_break.box, "X\nY");
+  escape_insert(typed_break);
+  assert.equal(typed_break.box.value, "aX\nYbc\nabc");
+  const none = setup("abc\nabc", 1);
+  await type(none, "<C-v>");
+  assert.equal(none.parts.at(-1), undefined, "no block operations: the key is refused and the mode stays");
+});
+
+test("the block is drawn through the block operations with the ends and the caret's want, and . repeats a block A", async () => {
+  const s = setup("abcd\nabcd\nabcd", 1, { block: true });
+  await type(s, "<C-v>", "j", "l");
+  assert.equal(s.draws.at(-1), "1 7");
+  await type(s, "A");
+  typing(s.box, "Z");
+  escape_insert(s);
+  assert.equal(s.box.value, "abcZd\nabcZd\nabcd");
+  await type(s, "j");
+  await s.session.run(["."], undefined, undefined);
+  assert.equal(s.box.value, "abcZd\nabcZZd\nabcZd", "the block A again from the caret, over the next two rows");
+});
+
+test("the first block key loads the bundle and holds the keys, and a failed load leaves the mode", async () => {
+  const loads: ((outcome: { ok: boolean; message?: string }) => void)[] = [];
+  const s = setup("abc\nabc", 0, { block: true });
+  s.deps.load_block = () => new Promise((resolve) => loads.push(resolve as never)) as never;
+  const kept = s.session.run(["<C-v>"], undefined, undefined) as Promise<{ ok: boolean }>;
+  assert.equal(s.holds.length, 1);
+  assert.equal(s.parts.at(-1), undefined);
+  loads[0]!({ ok: false, message: "could not load" });
+  assert.equal((await kept).ok, false);
+  assert.equal(s.parts.at(-1), undefined, "the mode stays as it was");
+});
+
+test("a block load that finishes after the focus moved replays nothing and drops the held keys, as one that fails does", async () => {
+  const loads: ((outcome: { ok: boolean; message?: string }) => void)[] = [];
+  const s = setup("abc\nabc", 0, { block: true });
+  s.deps.load_block = () => new Promise((resolve) => loads.push(resolve as never)) as never;
+  const stale = s.session.run(["<C-v>"], undefined, undefined) as Promise<{ ok: boolean; cancelled?: boolean }>;
+  s.focus.element = null;
+  loads[0]!({ ok: true });
+  assert.equal((await stale).cancelled, true);
+  assert.equal(s.parts.at(-1), undefined, "no block mode started");
+  assert.equal(s.drops.length, 1, "the stale load drops the held keys");
+  s.focus.element = s.box;
+  s.session.start();
+  const failing = s.session.run(["<C-v>"], undefined, undefined) as Promise<{ ok: boolean }>;
+  loads[1]!({ ok: false, message: "could not load" });
+  assert.equal((await failing).ok, false);
+  assert.equal(s.drops.length, 2, "the failed load drops them as well");
+});
+
+test("a block insert the page refuses to copy into the other rows shows a toast and steps the caret left", async () => {
+  const s = setup("abc\nabc", 1, { block: true });
+  await type(s, "<C-v>", "j", "I");
+  typing(s.box, "X");
+  s.box.page.cancel_input = true;
+  escape_insert(s);
+  assert.equal(s.toasts.length, 1);
+  assert.match(s.toasts[0]!, /did not take the edit/);
+  assert.equal(s.box.value, "aXbc\nabc");
+  assert.equal(s.box.selectionStart, 1, "the caret steps left of the typed text");
+});
+
+test("a dot replay whose first insert the page refuses reports it and copies nothing", async () => {
+  const s = setup("abc\nabc", 1, { block: true });
+  await type(s, "<C-v>", "j", "I");
+  typing(s.box, "X");
+  escape_insert(s);
+  assert.equal(s.box.value, "aXbc\naXbc");
+  // The page refuses the first insert only, so a copy that ran anyway would land.
+  let refusals = 1;
+  Object.defineProperty(s.box.page, "cancel_input", { get: () => refusals-- > 0 });
+  const outcome = await s.session.run(["."], undefined, undefined);
+  assert.equal(outcome.ok, false);
+  assert.equal(s.box.value, "aXbc\naXbc", "the row copy did not run");
+});
+
+test("a dot replay whose row copy the page refuses steps the caret left", async () => {
+  const s = setup("abc\nabc", 1, { block: true });
+  await type(s, "<C-v>", "j", "I");
+  typing(s.box, "X");
+  escape_insert(s);
+  s.box.page.on_input = (box) => {
+    box.page.cancel_input = true;
+  };
+  const outcome = await s.session.run(["."], undefined, undefined);
+  assert.equal(outcome.ok, false);
+  assert.equal(s.box.value, "aXXbc\naXbc", "the typing landed and the copy did not");
+  assert.equal(s.box.selectionStart, 1, "one left of the end of the typed text");
+});
+
+test("a count expansion the page refuses shows a toast and copies nothing into the other rows", async () => {
+  const s = setup("abc\nabc", 1, { block: true });
+  await type(s, "<C-v>", "j", "2", "I");
+  typing(s.box, "X");
+  // The page refuses the count expansion only, so a copy that ran anyway would land.
+  let refusals = 1;
+  Object.defineProperty(s.box.page, "cancel_input", { get: () => refusals-- > 0 });
+  escape_insert(s);
+  assert.equal(s.toasts.length, 1);
+  assert.equal(s.box.value, "aXbc\nabc", "no text reached the other rows");
+});
+
+test("a visual Ctrl-V in a rich box is refused with a toast", async () => {
+  const rich = setup("abc", 0, { rich: true });
+  await type(rich, "v");
+  assert.equal(rich.session.on_token("<C-v>"), "handled");
+  assert.deepEqual(rich.toasts, ["Block selection needs a plain text box"]);
+});
+
+test("a block load that finishes after the session restarted replays nothing", async () => {
+  const loads: ((outcome: { ok: boolean }) => void)[] = [];
+  const s = setup("abc\nabc", 0, { block: true });
+  s.deps.load_block = () => new Promise((resolve) => loads.push(resolve as never)) as never;
+  const stale = s.session.run(["<C-v>"], undefined, undefined) as Promise<{ cancelled?: boolean }>;
+  s.session.start();
+  loads[0]!({ ok: true });
+  assert.equal((await stale).cancelled, true);
+  assert.equal(s.parts.at(-1), undefined, "no block mode started");
 });

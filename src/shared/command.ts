@@ -12,7 +12,7 @@ export const MODES = ["normal", "insert", "ignore", "hint", "cmdline", "caret", 
 export type Mode = (typeof MODES)[number];
 
 // The parts of a vim session that no runtime mode names. Inside the session, insert mode reads `vim_insert`, then the two visual kinds and Replace mode. The badge and the browser module's status bar draw them, and the page reports them beside its mode.
-export const VIM_BADGE_MODES = ["vim_insert", "vim_visual", "vim_visual_line", "vim_replace"] as const;
+export const VIM_BADGE_MODES = ["vim_insert", "vim_visual", "vim_visual_line", "vim_visual_block", "vim_replace"] as const;
 export type VimBadgeMode = (typeof VIM_BADGE_MODES)[number];
 export type BadgeMode = Mode | VimBadgeMode;
 
