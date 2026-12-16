@@ -1941,3 +1941,183 @@ test("with the mode claims loaded, the one-shot chord in insert mode still runs 
   assert.equal(world.press("J").prevented, true);
   assert.deepEqual(world.window.tab_moves, [1]);
 });
+
+// Insert mode sequences in a field: `jk` leaves, and the first key is held back from the field until the sequence ends.
+const SEQUENCE_TABLE = { insert_keys: [{ keys: ["j", "k"], id: "mode.escape" }, { keys: ["z", "q", "w"], id: "help.whichkey" }, { key: "<Escape>", id: "mode.escape" }], insert_timeout_ms: 1000 };
+const held_types = (firefox: ReturnType<typeof started>["firefox"]) => firefox.sent_to_frames.filter(({ name }) => name.endsWith(":held-type")).map(({ data }) => plain(data));
+const held_arms = (firefox: ReturnType<typeof started>["firefox"]) => firefox.sent_to_frames.filter(({ name }) => name.endsWith(":held-arm")).map(({ data }) => plain(data));
+const sequence_world = (table: Record<string, unknown> = SEQUENCE_TABLE) => {
+  const world = started({ written: state(table) });
+  return { world, page: page_with_field(world.first.browser) };
+};
+
+test("j then k in a field runs mode.escape: neither key reaches the field, the field blurs and nothing is typed", () => {
+  const { world, page } = sequence_world();
+  const j = world.press("j", page.target);
+  assert.deepEqual([j.prevented, j.stopped, page.field.blurs, held_arms(world.firefox)], [true, true, 0, [{ inner: 10 }]], "j is held and the frame script is told which field it belongs to");
+  const k = world.press("k", page.target);
+  assert.deepEqual([k.prevented, page.field.blurs, held_types(world.firefox)], [true, 1, []]);
+  world.window.run_timers();
+  assert.deepEqual(held_types(world.firefox), [], "the wait ended with the sequence");
+});
+
+test("j then a types ja in one message, with the a as `then` so a refused j cannot lose it, so a page of another process cannot read the a first", () => {
+  const { world, page } = sequence_world();
+  world.press("j", page.target);
+  const a = world.press("a", page.target);
+  assert.deepEqual([a.prevented, held_types(world.firefox)], [true, [{ inner: 10, text: "j", then: "a" }]]);
+  world.window.run_timers();
+  assert.equal(held_types(world.firefox).length, 1, "the key that broke the sequence ended its timer");
+});
+
+test("j then Tab types j and leaves the Tab to the page, which is the key a message could not order", () => {
+  const { world, page } = sequence_world();
+  world.press("j", page.target);
+  const tab = world.press("Tab", page.target);
+  assert.deepEqual([tab.prevented, held_types(world.firefox)], [false, [{ inner: 10, text: "j" }]]);
+});
+
+test("<C-r> then j reads register j and holds nothing: the register name is no sequence key", () => {
+  const { world, page } = sequence_world({ ...SEQUENCE_TABLE, insert_keys: [...SEQUENCE_TABLE.insert_keys, { key: "<C-r>", id: "register.paste" }] });
+  world.press("r", { ...page.target, ctrlKey: true });
+  assert.equal(world.press("j", page.target).prevented, true);
+  assert.deepEqual([register_reads(world.firefox).map((read) => (read.args as { name: string }).name), held_arms(world.firefox)], [["j"], []]);
+});
+
+test("j, j, k types the first j and then leaves", () => {
+  const { world, page } = sequence_world();
+  world.press("j", page.target);
+  const second = world.press("j", page.target);
+  assert.deepEqual([second.prevented, held_types(world.firefox)], [true, [{ inner: 10, text: "j" }]], "the second j breaks the first and is held itself");
+  world.press("k", page.target);
+  assert.deepEqual([page.field.blurs, held_types(world.firefox).length], [1, 1]);
+});
+
+test("a held key types after the timeout, once, and the timeout restarts with each key of a longer sequence", () => {
+  const { world, page } = sequence_world();
+  world.press("z", page.target);
+  world.press("q", page.target);
+  world.window.run_timers();
+  assert.deepEqual(held_types(world.firefox), [{ inner: 10, text: "zq" }]);
+  world.window.run_timers();
+  assert.equal(held_types(world.firefox).length, 1, "typed once");
+  const w = world.press("w", page.target);
+  assert.equal(w.prevented, false, "w alone is no sequence");
+});
+
+test("with timeout off the held key waits for the next key and no timer runs", () => {
+  const { world, page } = sequence_world({ insert_keys: SEQUENCE_TABLE.insert_keys });
+  const before = world.window.timer_count();
+  world.press("j", page.target);
+  assert.equal(world.window.timer_count(), before);
+  world.window.run_timers();
+  assert.deepEqual(held_types(world.firefox), []);
+  world.press("k", page.target);
+  assert.equal(page.field.blurs, 1);
+});
+
+test("Backspace drops the last held key: z q Backspace j types z, and Backspace of the only held key leaves nothing held", () => {
+  const { world, page } = sequence_world();
+  world.press("z", page.target);
+  world.press("q", page.target);
+  assert.equal(world.press("Backspace", page.target).prevented, true);
+  world.press("j", page.target);
+  assert.deepEqual(held_types(world.firefox), [{ inner: 10, text: "z" }], "z, then j broke it: only z was left");
+  const alone = sequence_world();
+  alone.world.press("j", alone.page.target);
+  assert.equal(alone.world.press("Backspace", alone.page.target).prevented, true);
+  alone.world.window.run_timers();
+  const k = alone.world.press("k", alone.page.target);
+  assert.deepEqual([k.prevented, alone.page.field.blurs, held_types(alone.world.firefox)], [false, 0, []], "nothing is held after it");
+});
+
+test("space breaks a sequence and types its held keys, and a named key or a chord in it types nothing", () => {
+  const { world, page } = sequence_world();
+  world.press("j", page.target);
+  const space = world.press(" ", page.target);
+  assert.deepEqual([space.prevented, held_types(world.firefox)], [true, [{ inner: 10, text: "j", then: " " }]]);
+  const named = sequence_world({ insert_keys: [{ keys: ["<F5>", "k"], id: "mode.escape" }], insert_timeout_ms: 1000 });
+  named.world.press("F5", named.page.target);
+  named.world.window.run_timers();
+  assert.deepEqual(held_types(named.world.firefox), [], "a held function key has no text");
+});
+
+test("Escape while keys are held types them first and then leaves", () => {
+  const { world, page } = sequence_world();
+  world.press("j", page.target);
+  const escape = world.press("Escape", page.target);
+  assert.deepEqual([escape.prevented, page.field.blurs, held_types(world.firefox)], [true, 1, [{ inner: 10, text: "j" }]]);
+});
+
+// A field that loses the focus without a key has no event the module sees. The frame script types only into the field it armed (page_keys.test.ts), so the timer is harmless there.
+test("a held key is dropped, never typed, when the tab changes, the window loses the focus, the page loads or a mode starts", async () => {
+  const cases: [string, (each: ReturnType<typeof sequence_world>) => unknown][] = [
+    ["a tab switch", ({ world }) => world.window.fire_tab_select()],
+    ["leaving the window", ({ world }) => world.window.fire("deactivate")],
+    ["a page load", ({ world }) => void (world.first.browser.innerWindowID = 11)],
+    ["a mode change", ({ world }) => (world.core as unknown as { run_command(id: string, args: unknown, context: unknown): unknown }).run_command("mode.set", { mode: "ignore" }, { window: vm.runInContext("this", (world.window.win as { context: vm.Context }).context), browser: world.first.browser, tab: world.first.tab, repeat: false, instant: true })],
+  ];
+  for (const [what, change] of cases) {
+    const each = sequence_world();
+    assert.equal(each.world.press("j", each.page.target).prevented, true, `${what}: j is held`);
+    await change(each); if (what === "a mode change") assert.equal(mode_of(each.world.first.browser), "ignore");
+    each.world.window.run_timers();
+    assert.deepEqual(held_types(each.world.firefox), [], `${what}: the timer types nothing`);
+  }
+});
+
+test("after the focus moved, the next k is no sequence: it neither leaves nor drags the old j along", () => {
+  const { world, page } = sequence_world();
+  assert.equal(world.press("j", page.target).prevented, true, "j is held");
+  const other = in_process_field(world.first.browser);
+  const k = world.press("k", other.target);
+  assert.deepEqual([k.prevented, other.field.blurs, page.field.blurs, held_types(world.firefox)], [false, 0, 0, []]);
+});
+
+test("a key outside a field ends the hold, and the held key is not typed there", () => {
+  const { world, page } = sequence_world();
+  assert.equal(world.press("j", page.target).prevented, true, "j is held");
+  page.page_document.activeElement = undefined;
+  world.press("x", { target: world.first.browser, originalTarget: world.first.browser });
+  world.window.run_timers();
+  assert.deepEqual(held_types(world.firefox), []);
+});
+
+test("a held key is not typed into another tab's page after a switch and back: the hold died with the switch", () => {
+  const { world, page } = sequence_world();
+  assert.equal(world.press("j", page.target).prevented, true, "j is held");
+  world.on_tab(world.second);
+  world.window.fire_tab_select();
+  world.on_tab(world.first);
+  world.window.fire_tab_select();
+  world.window.run_timers();
+  const k = world.press("k", page.target);
+  assert.deepEqual([k.prevented, page.field.blurs, held_types(world.firefox)], [false, 0, []]);
+});
+
+test("in manual insert mode, a sequence leaves insert mode and the field, and a sequence key outside a field is the page's", () => {
+  const world = started({ written: state(SEQUENCE_TABLE) });
+  world.press("i");
+  assert.equal(mode_of(world.first.browser), "insert");
+  const page = page_with_field(world.first.browser);
+  world.press("j", page.target);
+  world.press("k", page.target);
+  assert.deepEqual([mode_of(world.first.browser), page.field.blurs], [null, 1]);
+  world.press("i");
+  const outside = world.press("j", { target: world.first.browser, originalTarget: world.first.browser });
+  assert.equal(outside.prevented, false, "with no field only the leave keys act");
+});
+
+test("sequences are off with no sequence rows: j is the field's own key, as before", () => {
+  const { world, page } = sequence_world({ insert_keys: [{ key: "<Escape>", id: "mode.escape" }] });
+  assert.deepEqual([world.press("j", page.target).prevented, world.press("k", page.target).prevented, held_arms(world.firefox)], [false, false, []]);
+});
+
+test("a sequence whose command cannot run here types its keys: the leave of a field that keeps its focus", () => {
+  const { world, page } = sequence_world();
+  world.press("j", page.target);
+  // A field in a subdialog keeps its Escape, so the blur refuses.
+  (page.page_document.defaultView as { browsingContext: { parent: unknown } }).browsingContext.parent = {};
+  const k = world.press("k", page.target);
+  assert.deepEqual([k.prevented, held_types(world.firefox)], [false, [{ inner: 10, text: "j" }]]);
+});

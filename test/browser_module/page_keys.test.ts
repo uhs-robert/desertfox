@@ -350,6 +350,21 @@ test("a pasted text goes into the field that was armed through the editing comma
   assert.equal(world.executed.length, 2);
 });
 
+test("the key that broke a sequence is typed where the focus is, even when the held keys are refused", () => {
+  const first = control("input", 10, { type: "text" });
+  const second = control("input", 20, { type: "text" });
+  const world = frame_world((page) => page.add(first, second));
+  first.focus();
+  world.deliver("held-arm", { inner: 7 });
+  second.focus();
+  world.deliver("held-type", { inner: 7, text: "j", then: "a" });
+  assert.deepEqual(world.executed, ["insertText:a"], "the held j is refused in the other field, the a is not");
+  first.focus();
+  world.deliver("held-arm", { inner: 7 });
+  world.deliver("held-type", { inner: 7, text: "j", then: "a" });
+  assert.deepEqual(world.executed.slice(1), ["insertText:j", "insertText:a"]);
+});
+
 test("a paste goes nowhere when the focus moved to another field after the arm", () => {
   const first = control("input", 10, { type: "text" });
   const second = control("input", 20, { type: "password" });
@@ -359,6 +374,28 @@ test("a paste goes nowhere when the focus moved to another field after the arm",
   second.focus();
   world.deliver("paste", { inner: 7, text: "secret" });
   assert.deepEqual(world.executed, []);
+});
+
+test("held keys of an insert sequence type into the field armed when the first key was held, as the user's own text, and one arm serves one run only for that field", () => {
+  const first = control("input", 10, { type: "text" });
+  const second = control("input", 20, { type: "text" });
+  const world = frame_world((page) => page.add(first, second));
+  world.deliver("held-type", { inner: 7, text: "j" });
+  assert.deepEqual(world.executed, [], "nothing was armed");
+  first.focus();
+  world.deliver("held-arm", { inner: 7 });
+  world.deliver("held-type", { inner: 7, text: "j\u0000 " });
+  assert.deepEqual(world.executed, ["insertText:j "]);
+  world.deliver("held-type", { inner: 7, text: "again" });
+  assert.equal(world.executed.length, 1, "one arm serves one run");
+  world.deliver("held-arm", { inner: 7 });
+  world.deliver("held-type", { inner: 8, text: "stale" });
+  second.focus();
+  world.deliver("held-type", { inner: 7, text: "wrong field" });
+  assert.equal(world.executed.length, 1, "another document and another field get nothing");
+  world.page.active = world.page.body;
+  world.deliver("held-type", { inner: 7, text: "no field" });
+  assert.equal(world.executed.length, 1);
 });
 
 // The parent's two kinds over a tab the module may act in.

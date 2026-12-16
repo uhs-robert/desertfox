@@ -41,6 +41,7 @@
 //                              key gets every key the module may take on a page, after the guards, while no text field has the focus: context = { window, browser, tab, event, tree, row_runs, in_field, insert_keys }, `tree` the state's raw tree or undefined,
 //                              `row_runs` whether a single-key row would run the key, `in_field` false here, `insert_keys` the state's insert table as a Map of key token to command id, or undefined. It returns true when it took the key (the core then stops it), false to leave it to the page, undefined to let the rows decide.
 //                              field_key gets the same context, with `in_field` true, for a key typed while a text field has the focus (the one predicate is in_field below). It is the one place that decides which keys a field does not give the page. It returns true to take the key and anything else to leave it to the page, and the rows never run in a field.
+//                              `insert_seqs` is the state's insert sequences as a list of { keys, id } (empty without any) and `insert_timeout_ms` the wait of `timeout`, or undefined.
 //                              The core does not reset the taker for a key in a field: field_key does that itself. A taker with no field_key keeps the old rule: the core resets it, passes every key in a field, and blurs the field on a plain Escape itself.
 //                              reset(win) drops what the taker holds half typed in `win`, or in every window with no `win`: the core calls it for a key a guard refused and when the module or the toolbar switch goes off.
 //   run_command(id, args, context)  In the sandbox: run a command a feature defined, with its args checked as for a row. Returns false when no feature defines it or the args do not fit, the promise its run returned when it returned one ({ ok, error? } when it settles), else true.
@@ -193,6 +194,9 @@
     const MAX_SIDEBAR_GROUPS = 4;
     const MAX_SEQUENCE_KEYS = 8;
     const MAX_INSERT_KEY_ROWS = 8;
+    const MAX_INSERT_SEQUENCE_KEYS = 4;
+    const MAX_INSERT_TIMEOUT_MS = 10000;
+    const INSERT_SEQUENCE_COMMAND_IDS = ["mode.escape", "page.send_key", "help.whichkey"];
     const INSERT_KEY_COMMAND_IDS = ["mode.escape", "page.send_key", "help.whichkey", "register.paste"];
     const MAX_CHROME_HINT_BINDINGS = 4;
     const MAX_CHROME_HINT_KEY_TOKENS = 4;
@@ -320,7 +324,7 @@
     };
     const MODULE_VERSION = "1.0.0";
     // The hello's `level`, MODULE_LEVEL in src/shared/browser_module_levels.ts. test/browser_module/core.test.ts keeps them equal.
-    const MODULE_LEVEL = 18;
+    const MODULE_LEVEL = 19;
     // The kill switch. The module takes keys only while it is true, so a broken extension or module can be turned off from about:config.
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     const REPORT_MESSAGE = "desertfox-browser-module:report";
@@ -411,7 +415,7 @@
         if (!/^\d{1,10}$/.test(id) || !is_record(tab) || typeof tab.mode !== "string" || typeof tab.live !== "boolean") return undefined;
         tabs.set(id, { mode: tab.mode, live: tab.live });
       }
-      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, hint_reload: value.hint_reload === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), pane_groups: read_key_list(value.pane_groups, MAX_PANE_GROUPS, 1), sidebar_groups: read_key_list(value.sidebar_groups, MAX_SIDEBAR_GROUPS, 1), insert_keys: read_insert_keys(value.insert_keys), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind } : undefined), MAX_TAB_RANGE_ROWS), keymap_modes: read_keymap_modes(value.keymap_modes), window_keys: read_window_keys(value.window_keys) };
+      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, hint_reload: value.hint_reload === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), pane_groups: read_key_list(value.pane_groups, MAX_PANE_GROUPS, 1), sidebar_groups: read_key_list(value.sidebar_groups, MAX_SIDEBAR_GROUPS, 1), ...insert_fields(value), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind } : undefined), MAX_TAB_RANGE_ROWS), keymap_modes: read_keymap_modes(value.keymap_modes), window_keys: read_window_keys(value.window_keys) };
     }
 
     // keymap_modes_of: per mode, rows of 1 to MAX_SEQUENCE_KEYS key tokens with an op of that mode's own list, frozen, so a feature that gets them cannot change the state. A row with an op this version does not know is skipped. A bad table leaves that mode out, and its surface keeps the fixed keys. A name not on the list is ignored.
@@ -469,17 +473,31 @@
       return value.every(fits) ? [...value] : [];
     }
 
-    // read_insert_keys: a bad table is undefined, and the plain Escape stays. A row with a command this version does not know is skipped, so a newer extension can add rows. The result maps a key token to its command.
+    // read_insert_keys: a bad table is undefined, and the plain Escape stays. A row with a command this version does not know is skipped, so a newer extension can add rows. `keys` maps a one-token key to its command, and `seqs` lists the sequences (rows with `keys` of 2 to 4 tokens) as { keys, id }. No path may equal or begin another.
     function read_insert_keys(value) {
       if (!Array.isArray(value) || value.length > MAX_INSERT_KEY_ROWS) return undefined;
-      const rows = new Map();
-      const seen = new Set();
+      const keys = new Map();
+      const seqs = [];
+      const paths = [];
       for (const row of value) {
-        if (!is_record(row) || typeof row.key !== "string" || !KEY_TOKEN.test(row.key) || typeof row.id !== "string" || seen.has(row.key)) return undefined;
-        seen.add(row.key);
-        if (INSERT_KEY_COMMAND_IDS.includes(row.id)) rows.set(row.key, row.id);
+        if (!is_record(row) || typeof row.id !== "string" || (row.keys !== undefined && row.key !== undefined)) return undefined;
+        const tokens = row.keys === undefined ? [row.key] : row.keys;
+        if (!Array.isArray(tokens) || tokens.length < 1 || tokens.length > MAX_INSERT_SEQUENCE_KEYS || !tokens.every((token) => typeof token === "string" && KEY_TOKEN.test(token))) return undefined;
+        const path = tokens.join(" ");
+        if (paths.some((other) => other === path || other.startsWith(`${path} `) || path.startsWith(`${other} `))) return undefined;
+        paths.push(path);
+        if (!INSERT_KEY_COMMAND_IDS.includes(row.id)) continue;
+        if (tokens.length === 1) keys.set(tokens[0], row.id);
+        else if (INSERT_SEQUENCE_COMMAND_IDS.includes(row.id)) seqs.push({ keys: [...tokens], id: row.id });
       }
-      return rows;
+      return { keys, seqs };
+    }
+
+    // The insert table as the state keeps it: `insert_keys` (undefined for a bad table), the sequences, and the wait of `timeout` (undefined when off).
+    function insert_fields(value) {
+      const insert = read_insert_keys(value.insert_keys);
+      const wait = value.insert_timeout_ms;
+      return { insert_keys: insert?.keys, insert_seqs: insert?.seqs ?? [], insert_timeout_ms: Number.isInteger(wait) && wait >= 0 && wait <= MAX_INSERT_TIMEOUT_MS ? wait : undefined };
     }
 
     // chrome_hint_keys_of: a bad list leaves chrome focus without the hint start and the rest of the state alone.
@@ -1047,7 +1065,7 @@
         key_taker.reset(win);
         return false;
       }
-      const context = { window: win, browser: page.browser, tab, event, tree, row_runs, in_field: field, insert_keys: state.insert_keys };
+      const context = { window: win, browser: page.browser, tab, event, tree, row_runs, in_field: field, insert_keys: state.insert_keys, insert_seqs: state.insert_seqs, insert_timeout_ms: state.insert_timeout_ms };
       const taken = field ? key_taker.field_key(context) : key_taker.key(context);
       if (taken === true) {
         event.preventDefault();

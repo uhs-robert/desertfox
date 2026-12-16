@@ -412,7 +412,13 @@ export type StartMode = (typeof START_MODES)[number];
 export const INSERT_KEY_COMMAND_IDS = ["mode.escape", "page.send_key", "help.whichkey", "register.paste"] as const;
 export type InsertKeyCommandId = (typeof INSERT_KEY_COMMAND_IDS)[number];
 export const MAX_INSERT_KEY_ROWS = 8;
-export type InsertKeyRow = { key: string; id: InsertKeyCommandId };
+// A sequence such as `jk` has `keys` of 2 to MAX_INSERT_SEQUENCE_KEYS tokens and ends in a leave, send or which-key command. A one-token row keeps `key`, the shape every module reads. Only a module with the `insert_seq` feature reads `keys`.
+export const MAX_INSERT_SEQUENCE_KEYS = 4;
+export type InsertKeyRow = { key: string; id: InsertKeyCommandId } | { keys: string[]; id: InsertKeyCommandId };
+// A paste row takes the register name as its next key, so it has no sequence form.
+export const INSERT_SEQUENCE_COMMAND_IDS = ["mode.escape", "page.send_key", "help.whichkey"] as const;
+// The longest wait the state's `insert_timeout_ms` may name, the cap of the `timeoutlen` setting.
+export const MAX_INSERT_TIMEOUT_MS = 10000;
 
 // The commands of Firefox's own sidebar. The module runs them only with the focus in the vertical tab strip or in the history, bookmarks or open tabs panel. None takes args.
 export const SIDEBAR_COMMAND_IDS = ["sidebar.down", "sidebar.up", "sidebar.first", "sidebar.last", "sidebar.open", "sidebar.expand", "sidebar.collapse", "sidebar.close_item", "sidebar.filter", "sidebar.leave", "sidebar.visual", "sidebar.find_next", "sidebar.find_prev", "sidebar.select", "sidebar.move_down", "sidebar.move_up", "sidebar.duplicate", "sidebar.inert", "sidebar.drop"] as const;
@@ -528,7 +534,7 @@ export type BarConfig = { left: BarWidget[]; right: BarWidget[]; border: (typeof
 // `which_key` holds the which-key panels of the tree, drawn by the module where no DesertFox page code runs.
 // `hint_reload` says the extension takes a second read of a hint session's targets. Without it the module never reads a session again.
 // `hint_mode_keys` says the extension runs a module session's keys through the hint mode picker (`/`, Tab, Shift-Tab, Enter), and holds the rows of HintModeKeyRow. An older module ignores it, and a module that finds none keeps to labels.
-export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: Record<string, TabState>; bar_theme?: BarTheme; ui_style?: UiStyleName; bar?: BarConfig; blur_on_load?: boolean; tree?: ScopeTree; address_trees?: AddressTree[]; sidebar_keys?: SidebarKeyRow[]; chrome_hint_keys?: string[][]; page_hints?: true; hint_reload?: true; which_key?: WhichKeyTable; normal_once_keys?: string[]; focus_keys?: string[]; pane_groups?: string[]; sidebar_groups?: string[]; insert_keys?: InsertKeyRow[]; hint_mode_keys?: HintModeKeyRow[]; tab_range_keys?: TabRangeKeyRow[]; caret_keys?: CaretKeys; media_keys?: MediaKeys; grab_step_px?: number; grab_keys?: GrabKeyRow[]; item_keys?: ItemKeys; keymap_modes?: KeymapModes; replay?: ReplayField; window_keys?: WindowKeyRow[]; surfaces?: Record<string, SurfaceState> };
+export type ModuleState = { v: number; enabled: boolean; keys: KeyRow[]; tabs: Record<string, TabState>; bar_theme?: BarTheme; ui_style?: UiStyleName; bar?: BarConfig; blur_on_load?: boolean; tree?: ScopeTree; address_trees?: AddressTree[]; sidebar_keys?: SidebarKeyRow[]; chrome_hint_keys?: string[][]; page_hints?: true; hint_reload?: true; which_key?: WhichKeyTable; normal_once_keys?: string[]; focus_keys?: string[]; pane_groups?: string[]; sidebar_groups?: string[]; insert_keys?: InsertKeyRow[]; insert_timeout_ms?: number; hint_mode_keys?: HintModeKeyRow[]; tab_range_keys?: TabRangeKeyRow[]; caret_keys?: CaretKeys; media_keys?: MediaKeys; grab_step_px?: number; grab_keys?: GrabKeyRow[]; item_keys?: ItemKeys; keymap_modes?: KeymapModes; replay?: ReplayField; window_keys?: WindowKeyRow[]; surfaces?: Record<string, SurfaceState> };
 // `surfaces`: the entries of SurfaceState. An older module ignores the field, so a panel then shows no mode and no list of keys.
 // `window_keys`: the chords the module takes in the whole browser window, ahead of every other key, from the keymap's `window` table. An older module ignores the field, so its chords keep what they ran before, and the hello's `p` says which module takes them.
 // `replay`: the tabs a running macro replay reached, for a module with the `macro_replay_stop` feature. There the module holds the keys the tree binds and sends Escape as `macro.replay_stop`, as a page holds them (`replay_hold`). `finished` says the replay ran every step, so the held keys run. The field gone, or there without the tab, drops them. An older module ignores the field.
@@ -996,18 +1002,28 @@ export function grab_keys_of(value: unknown): GrabKeyRow[] | undefined {
 
 const is_insert_key_command_id = (id: unknown): id is InsertKeyCommandId => (INSERT_KEY_COMMAND_IDS as readonly unknown[]).includes(id);
 
-// The insert table, or undefined when any part of it is bad: then the module takes the plain Escape it always took. A row with a command this version does not know is skipped, so a newer extension can add rows. A key may appear once.
+// The insert table, or undefined when any part of it is bad: then the module takes the plain Escape it always took. A row with a command this version does not know is skipped, so a newer extension can add rows. A key may appear once, and no sequence may begin another, so a held key never has two meanings.
 export function insert_keys_of(value: unknown): InsertKeyRow[] | undefined {
   if (!Array.isArray(value) || value.length > MAX_INSERT_KEY_ROWS) return undefined;
   const rows: InsertKeyRow[] = [];
-  const seen = new Set<string>();
+  const paths: string[] = [];
   for (const row of value) {
-    if (!is_record(row) || !is_key_token(row.key) || typeof row.id !== "string" || seen.has(row.key)) return undefined;
-    seen.add(row.key);
-    if (is_insert_key_command_id(row.id)) rows.push({ key: row.key, id: row.id });
+    if (!is_record(row) || typeof row.id !== "string") return undefined;
+    const tokens = row.keys === undefined ? [row.key] : row.keys;
+    if (row.keys !== undefined && row.key !== undefined) return undefined;
+    if (!Array.isArray(tokens) || tokens.length < 1 || tokens.length > MAX_INSERT_SEQUENCE_KEYS || !tokens.every(is_key_token)) return undefined;
+    const path = tokens.join(" ");
+    if (paths.some((other) => other === path || other.startsWith(`${path} `) || path.startsWith(`${other} `))) return undefined;
+    paths.push(path);
+    if (!is_insert_key_command_id(row.id)) continue;
+    if (tokens.length === 1) rows.push({ key: tokens[0] as string, id: row.id });
+    else if ((INSERT_SEQUENCE_COMMAND_IDS as readonly string[]).includes(row.id)) rows.push({ keys: [...(tokens as string[])], id: row.id });
   }
   return rows;
 }
+
+// The wait of `timeout`, in ms. Undefined when it is off or bad, and the held keys then wait for the next key.
+export const insert_timeout_ms_of = (value: unknown): number | undefined => (Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_INSERT_TIMEOUT_MS ? (value as number) : undefined);
 
 // The key token lists of the `hint.browser` bindings, or undefined when any is bad: then no chrome focus starts hints, and the rest of the state stays. No list may begin another, as in the sidebar table.
 export function chrome_hint_keys_of(value: unknown): string[][] | undefined {
@@ -1182,6 +1198,7 @@ export function validate_module_state(value: unknown): Checked<ModuleState> {
   const pane_groups = pane_groups_of(value.pane_groups);
   const sidebar_groups = sidebar_groups_of(value.sidebar_groups);
   const insert_keys = insert_keys_of(value.insert_keys);
+  const insert_timeout_ms = insert_timeout_ms_of(value.insert_timeout_ms);
   const hint_mode_keys = hint_mode_keys_of(value.hint_mode_keys);
   const tab_range_keys = tab_range_keys_of(value.tab_range_keys);
   const caret_keys = caret_keys_of(value.caret_keys);
@@ -1193,7 +1210,7 @@ export function validate_module_state(value: unknown): Checked<ModuleState> {
   const replay = replay_of(value.replay);
   const window_keys = window_keys_of(value.window_keys);
   const surfaces = surfaces_of(value.surfaces);
-  return { ok: true, value: { v: value.v, enabled: value.enabled, keys, tabs, ...(bar_theme && { bar_theme }), ...(ui_style && { ui_style }), ...(bar && { bar }), ...(value.blur_on_load === undefined ? {} : { blur_on_load: value.blur_on_load }), ...(tree && { tree: tree.value }), ...(address_trees && { address_trees }), ...(sidebar_keys && { sidebar_keys }), ...(chrome_hint_keys && { chrome_hint_keys }), ...(value.page_hints === true && { page_hints: true as const }), ...(value.hint_reload === true && { hint_reload: true as const }), ...(which_key && { which_key }), ...(normal_once_keys && { normal_once_keys }), ...(focus_keys && { focus_keys }), ...(pane_groups && { pane_groups }), ...(sidebar_groups && { sidebar_groups }), ...(insert_keys && { insert_keys }), ...(hint_mode_keys && { hint_mode_keys }), ...(tab_range_keys && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(grab_step_px !== undefined && { grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(replay && { replay }), ...(window_keys && { window_keys }), ...(surfaces && { surfaces }) } };
+  return { ok: true, value: { v: value.v, enabled: value.enabled, keys, tabs, ...(bar_theme && { bar_theme }), ...(ui_style && { ui_style }), ...(bar && { bar }), ...(value.blur_on_load === undefined ? {} : { blur_on_load: value.blur_on_load }), ...(tree && { tree: tree.value }), ...(address_trees && { address_trees }), ...(sidebar_keys && { sidebar_keys }), ...(chrome_hint_keys && { chrome_hint_keys }), ...(value.page_hints === true && { page_hints: true as const }), ...(value.hint_reload === true && { hint_reload: true as const }), ...(which_key && { which_key }), ...(normal_once_keys && { normal_once_keys }), ...(focus_keys && { focus_keys }), ...(pane_groups && { pane_groups }), ...(sidebar_groups && { sidebar_groups }), ...(insert_keys && { insert_keys }), ...(insert_timeout_ms !== undefined && { insert_timeout_ms }), ...(hint_mode_keys && { hint_mode_keys }), ...(tab_range_keys && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(grab_step_px !== undefined && { grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(replay && { replay }), ...(window_keys && { window_keys }), ...(surfaces && { surfaces }) } };
 }
 
 // The panels' entries, or undefined for a field of the wrong shape or past the cap. A bad entry is left out, as a bad bar field is.

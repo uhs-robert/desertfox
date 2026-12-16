@@ -20,6 +20,7 @@ export const MODULE_LEVELS: readonly string[] = [
   "Caret mode started by v or gV over a selection on a parent-process about: page starts visual mode on that selection. A module of an older level starts caret mode and drops the selection.",
   "A typed :mode caret, visual, visual_line, insert or ignore line runs on an about: page, through the mode.start request.",
   "The status bar draws block visual mode of a vim session (VIM [VB]). A module of an older level draws it as VIM [V].",
+  "An insert mode sequence such as jk, bound to a leave, send-Escape or which-key command, runs in a text field on a locked page. The state's insert table may hold sequence rows and the wait of `timeout`.",
 ];
 // The computed constants here are marked pure, so a bundle that imports the protocol but reads no level, such as locked_shim.js under its size guard, drops this file.
 export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
@@ -35,6 +36,7 @@ export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
 // `hint_links`: a page session takes the `filter` and `rapid` of `page_hints.collect`, the `window` action and a session that stays after a pick, and `page_links.read` answers the scope `picked:<session>`.
 // `rapid_toggle`: a page session of a `background` or `yank` action takes `rapid` (0 or 1) on `chrome_hints.pick`, which says whether this pick leaves the session open, and on `chrome_hints.draw`, which says whether the key line shows "Space: rapid" or "Space: stop rapid". The session is then open for a Space toggle. A `tab` action is out: its pick selects the new tab, and that ends a page session.
 // `mode_start`: the module answers `mode.start`, so a typed `:mode` line for caret, visual, visual line, insert or ignore mode starts that mode on a locked page.
+// `insert_seq`: the state's `insert_keys` may hold rows with `keys`, a sequence of 2 to 4 tokens, and `insert_timeout_ms`. The module holds the first keys of a sequence back from a text field, and types them when the sequence breaks or the wait ends. The extension sends sequence rows only to a module with it, because an older module drops the whole table over a row without `key`.
 // `caret_keep`: `mode.caret` takes `keep` 1, which starts visual mode on a selection that stands (a drag), the way v and gV do on a web page. Nothing gates on it: a module without it ignores the arg and starts caret mode.
 // `caret_keys`: caret and visual mode on a parent-process about: page take their keys from the state's `caret_keys` tables, so the extension writes them.
 // `hint_inspect`: with `hint_frames`, a page session takes the `inspect` action on the `frames` filter, and a pick opens the DevTools inspector on the picked frame element. The module refuses when DevTools is off or locked out for a page of the system.
@@ -74,7 +76,7 @@ export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
 // `bar_vim_block`: the bar knows the mode `vim_visual_block` and draws VIM [VB]. For a module with `bar_vim` and no `bar_vim_block`, the state says `vim_visual` for block visual mode, because its bar skips a mode it does not know and would keep the last.
 export const MODULE_FEATURES = {
   "chrome-hints": { page_hints: 1, cmdline_hints: 1, hint_mode_keys: 1, hint_links: 1, hint_filters: 1, hint_states: 1, hint_texts: 1, hint_frames: 1, hint_inspect: 1, hint_media: 1, rapid_toggle: 1, hint_reload: 1, visual_hints: 1, hint_context_menu: 12 },
-  commands: { mode_keys: 1, macro_replay: 1, macro_mode_keys: 1, macro_replay_stop: 1, mode_start: 17 },
+  commands: { mode_keys: 1, macro_replay: 1, macro_mode_keys: 1, macro_replay_stop: 1, mode_start: 17, insert_seq: 19 },
   "context-menu": { context_menu: 12 },
   devtools: { devtools_tools: 1, devtools_cmdline: 1, devtools_search: 1, devtools_hints: 1, devtools_visual: 1 },
   "firefox-pages": { firefox_pages: 1, firefox_page_cache: 9 },
