@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { INHERITED_KEYS_NOTE, list_keys } from "../src/background/list_keys.ts";
+import { render_panel } from "../src/shared/whichkey/render.ts";
 import { page_keymap_for } from "../src/background/page_keymap.ts";
 import { compile_config } from "../src/background/compile.ts";
 import { empty_config } from "../src/shared/config/config_load.ts";
@@ -189,16 +190,35 @@ test("the item mode help lists its own keys and the site's item keys, not the no
   const { compiled } = compile([{ site: SITE, keymap: { item: { x: FIND } } }]);
   const storage = { get: async () => ({ [COMPILED_KEYMAP_STORAGE_KEY]: compiled }) } as never;
   const find_command = (id: string) => registry.get(id);
-  const help = await list_keys(storage, find_command, { mode: "item", prefix: [] }, { addresses: [PAGE] });
-  const keys = help.rows.map((row) => row.keys);
-  assert.ok(keys.includes("x"), "the site's item key");
-  assert.ok(keys.includes("j"), "item mode own key");
-  assert.ok(!keys.includes("gt"), "no inherited normal key");
+  const panel = (mode: "item" | "item_visual" | "media" | "normal", prefix: string[] = []) => list_keys(storage, find_command, { mode, prefix }, { addresses: [PAGE] });
+  const keys_of = (listed: Awaited<ReturnType<typeof panel>>) => listed.rows.map((row) => row.keys);
+  const help = await panel("item");
+  const normal = await panel("normal");
+  assert.ok(keys_of(help).includes("x"), "the site's item key");
+  assert.equal(help.rows.find((row) => row.keys === "j")?.command, "Next item, or scroll down", "an item key that shadows a normal key shows the item meaning");
+  assert.ok(!keys_of(help).includes("gt") && !keys_of(help).includes("t"), "no inherited normal key");
   assert.equal(help.note, INHERITED_KEYS_NOTE);
-  const normal_keys = (await list_keys(storage, find_command, { mode: "normal", prefix: [] }, { addresses: [PAGE] })).rows.length;
-  assert.ok(help.rows.length < normal_keys, "fewer rows than the normal panel");
-  assert.equal((await list_keys(storage, find_command, { mode: "normal", prefix: [] }, { addresses: [PAGE] })).note, undefined);
+  assert.ok(help.rows.length < normal.rows.length, "fewer rows than the normal panel");
+  assert.equal(normal.note, undefined);
   // A typed prefix keeps the inherited groups, so a pause in item mode still lists them.
-  const after_g = await list_keys(storage, find_command, { mode: "item", prefix: ["g"] }, { addresses: [PAGE] });
-  assert.ok(after_g.rows.length > 0 && after_g.note === undefined);
+  const after_g = await panel("item", ["g"]);
+  assert.ok(keys_of(after_g).includes("t"), "g then t reaches the inherited tab key");
+  assert.equal(after_g.note, undefined);
+  // The other child modes keep listing what they take from their parents.
+  const visual = await panel("item_visual");
+  assert.ok(keys_of(visual).length > keys_of(help).length && visual.note === undefined, "item_visual keeps the inherited keys");
+  assert.equal((await panel("media")).note, undefined);
+});
+
+test("the panel draws its note as the last line of the footer", () => {
+  type Fake = { className: string; textContent: string; children: Fake[]; style: Record<string, string>; append: (...items: (Fake | string)[]) => void };
+  const fake_document = {
+    createElement: (): Fake => {
+      const element: Fake = { className: "", textContent: "", children: [], style: {}, append: (...items) => void element.children.push(...items.filter((item): item is Fake => typeof item !== "string")) };
+      return element;
+    },
+  } as unknown as Document;
+  const { frame } = render_panel(fake_document, { rows: [], border: "square", note: "A note" }, [["ESC", "close"]], 800);
+  const footer = (frame as unknown as Fake).children[0]!.children[1]!;
+  assert.deepEqual(footer.children.map((child) => [child.className, child.textContent]), [["", "ESC"], ["note", "A note"]]);
 });
