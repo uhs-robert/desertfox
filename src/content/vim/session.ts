@@ -104,9 +104,9 @@ export function create_session(deps: SessionDeps) {
     counted_value = undefined;
   };
 
-  const counted = (target: Element & TextBox): void => {
+  const counted = (target: Element & TextBox, secret = deps.is_secret(target)): void => {
     counted_box = target;
-    counted_value = deps.is_secret(target) ? undefined : target.value;
+    counted_value = secret ? undefined : target.value;
   };
 
   const history_fits = (target: Element & TextBox): boolean => target === counted_box && target.value === counted_value;
@@ -188,9 +188,10 @@ export function create_session(deps: SessionDeps) {
       const [known, was] = [from.length > 0, target.value];
       took = walk_group(target, kind, wanted);
       if (strayed || typeof took === "string") break;
+      // With no group, a step that changed no text is the key an editor takes at the end of its history (Quill): nothing was walked, and the count ends.
+      if (!known && target.value === was) break;
       if (took) (from.pop(), to.push(took));
-      // With no group, a step that changed no text is the key an editor takes at the end of its history.
-      walked ||= took !== undefined && (known || target.value !== was);
+      walked ||= took !== undefined;
       if (took !== wanted) break;
     }
     walking = undefined;
@@ -208,7 +209,7 @@ export function create_session(deps: SessionDeps) {
   function close_insert(began: Insert): void {
     landed += began.inputs;
     if (began.moved) lose_history();
-    else record(began.box, began.before);
+    else record(began.box, began.before, began.secret);
   }
 
   const opens_line = (): boolean => /^[oO]$/.test(state.last_change?.keys.at(-1) ?? "");
@@ -248,14 +249,15 @@ export function create_session(deps: SessionDeps) {
   }
 
   // A command that changed the text is one group from the text at its key. Its walk may take the entries of its edits, one or more for the typed text, and a few more. A text there that the session did not leave was changed some other way, and the older groups no longer fit. A password keeps no text, so its group is a count.
-  function record(target: Element & TextBox, before: string | undefined): void {
+  // `secret` is the box's state when the command began: a focus that already left a password must not let its text in.
+  function record(target: Element & TextBox, before: string | undefined, secret = deps.is_secret(target)): void {
     const after = target.value;
     if (after === before) return;
     if (target !== counted_box || before !== counted_value) lose_history();
     redo_groups = [];
     run_open = false;
-    groups = [...groups.slice(-19), before === undefined || deps.is_secret(target) ? 1 : { before, after, cap: landed + 9 }];
-    counted(target);
+    groups = [...groups.slice(-19), before === undefined || secret ? 1 : { before, after, cap: landed + 9 }];
+    counted(target, secret);
   }
 
   const range_of = (target: TextBox): string => `${target.selectionStart} ${target.selectionEnd} ${target.selectionDirection}`;
