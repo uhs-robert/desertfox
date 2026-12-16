@@ -44,7 +44,8 @@ const ENGINE_CHORDS = /^<C-[rv[]>$/;
 const PARTS: Partial<Record<VimMode, "vim_visual" | "vim_visual_line" | "vim_visual_block" | "vim_replace">> = { visual: "vim_visual", visual_line: "vim_visual_line", visual_block: "vim_visual_block", replace: "vim_replace" };
 
 // The insert a command began: where it started and how long the text was, so the text typed in it is what grew between them. `before` is the text at the command's key, the start of its undo group, and a password keeps none.
-type Insert = { box: Element & TextBox; start: number; length: number; count: number; line: boolean; secret: boolean; fill: BlockFill | undefined; before: string | undefined };
+// `moved` is set by a caret key or a click during the insert, which split its typing into several steps of the page's undo, as in Vim.
+type Insert = { box: Element & TextBox; start: number; length: number; count: number; line: boolean; secret: boolean; fill: BlockFill | undefined; before: string | undefined; moved?: boolean };
 // One undo group: a count of the page's undo steps (a Replace run, or any edit in a password), or the text before and after the group's edits, which `u` and `<C-r>` walk to however many steps the page took for them.
 type Group = number | { before: string; after: string };
 // The text typed in the last insert of the session, which `.` types again. It belongs to a password only while the session lasts.
@@ -146,15 +147,18 @@ export function create_session(deps: SessionDeps) {
     return { ok: false, message: landing.message };
   }
 
-  // The page's undo or redo up to the group's text at the other end. An editor can merge the group's first edit into the typing before it (ProseMirror does within 500 ms), and then no step lands on that text. The walk then goes back to where it began and takes one step of the page's history instead, so it never leaves older text undone past that step.
+  // The page's undo or redo up to the group's text at the other end. An editor can merge the group's first edit into the typing before it (ProseMirror does within 500 ms), and then no step lands on that text. The walk then goes back as many steps as it took and takes one step of the page's history instead, so it never leaves older text undone past that step.
+  // That step can take an older group's edit with it, so the groups no longer fit the page's history and are dropped.
   // Answers the group the walk took, the text it could not get back to, or undefined when nothing moved.
   function walk_group(target: Element & TextBox, kind: "undo" | "redo", group: Group): Group | string | undefined {
     if (typeof group === "number") return walk_history(target, kind, group, exec) || undefined;
     const [goal, start] = kind === "undo" ? [group.before, group.after] : [group.after, group.before];
     const steps = walk_history(target, kind, goal, exec);
     if (target.value === goal) return steps ? group : undefined;
-    walk_history(target, kind === "undo" ? "redo" : "undo", start, exec);
-    return target.value === start ? walk_history(target, kind, 1, exec) || undefined : start;
+    walk_history(target, kind === "undo" ? "redo" : "undo", steps, exec);
+    if (target.value !== start) return start;
+    lose_history();
+    return walk_history(target, kind, 1, exec) || undefined;
   }
 
   function walk(target: Element & TextBox, result: VimResult): Outcome {
@@ -360,7 +364,7 @@ export function create_session(deps: SessionDeps) {
       // A caret that moved in the insert split it into several undo steps, as in Vim, so the command is no group then.
       if (began?.box === box) {
         const end = box.value.length - (began.length - began.start);
-        const whole = end >= began.start && box.selectionStart === end;
+        const whole = !began.moved && end >= began.start && box.selectionStart === end;
         typed = { text: whole ? box.value.slice(began.start, end) : "", secret: began.secret };
         const grown = typed.text && began.count > 1 ? land_edit(box, { start: end, end, insert: repeated(typed.text, began.line, began.count - 1) }, exec) : undefined;
         const copied = grown && !grown.ok ? grown : copy_to_rows(box, began.fill, typed.text.repeat(began.count));
@@ -380,8 +384,13 @@ export function create_session(deps: SessionDeps) {
     },
     // The focus left a box: the text typed in a password goes with it, even from an insert that never came back to the mode.
     drop_secret: drop_typed,
-    // A mouse button went up. A selection in the box is the user's, and the next key reads it as visual.
+    // A caret key in an insert of the session.
+    caret_key: (event: KeyboardEvent): void => {
+      if (insert && /^(?:Arrow|Home|End|Page)/.test(event.key)) insert.moved = true;
+    },
+    // A mouse button went up. A selection in the box is the user's, and the next key reads it as visual. In an insert, the click moved the caret.
     mouse_up: (): void => {
+      if (insert) insert.moved = true;
       const target = deps.as_box(deps.focused());
       mouse_selected = !!target && target.selectionEnd !== target.selectionStart && !(state.mode.startsWith("visual") && range_of(target) === drawn);
     },

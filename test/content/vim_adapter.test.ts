@@ -1181,6 +1181,72 @@ test("a focus that leaves during the insert closes no group, so the next u is on
   assert.equal(s.box.value, " two");
 });
 
+test("a walk that went past the group over a text with fewer rows comes all the way back before its single step", async () => {
+  const s = setup("a", 1);
+  // Each older edit adds a row, so the text the walk ends on has far fewer rows than the one it began on.
+  for (let at = 0; at < 20; at++) paste(s, "\nz");
+  s.box.setSelectionRange(0, 0);
+  await type(s, "x");
+  merge_last_two(s);
+  const after = s.box.value;
+  const outcome = (await s.session.run(["u"], undefined, undefined)) as { ok: boolean };
+  assert.equal(outcome.ok, true);
+  assert.equal(s.box.value, "a" + "\nz".repeat(19), "only the merged entry is undone");
+  await s.session.run(["<C-r>"], undefined, undefined);
+  assert.equal(s.box.value, after);
+});
+
+test("after a walk that fell back to one step, each later u is one page step", async () => {
+  const s = setup("abcdef", 0);
+  await type(s, "x");
+  await type(s, "x");
+  await type(s, "x");
+  assert.equal(s.box.value, "def");
+  merge_last_two(s);
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "bcdef");
+  const outcome = (await s.session.run(["u"], undefined, undefined)) as { ok: boolean };
+  assert.equal(outcome.ok, true);
+  assert.equal(s.box.value, "abcdef");
+});
+
+test("a caret key or a click in the insert splits it even when the caret comes back to the end", async () => {
+  for (const move of ["key", "click"]) {
+    const s = setup("ab", 2);
+    await s.session.run(["a"], undefined, undefined);
+    typed_step(s, "x");
+    if (move === "key") s.session.caret_key({ key: "ArrowLeft" } as KeyboardEvent);
+    else s.session.mouse_up();
+    typed_step(s, "y");
+    escape_insert(s);
+    assert.equal(s.box.value, "abxy");
+    await s.session.run(["u"], undefined, undefined);
+    assert.equal(s.box.value, "abx", move);
+  }
+  const typed = setup("ab", 2);
+  await typed.session.run(["a"], undefined, undefined);
+  typed.session.caret_key({ key: "q" } as KeyboardEvent);
+  typed_step(typed, "x");
+  escape_insert(typed);
+  await typed.session.run(["u"], undefined, undefined);
+  assert.equal(typed.box.value, "ab", "a typed key moves no caret");
+});
+
+test("the session keeps the last 20 groups, and a u past them takes one page step", async () => {
+  const s = setup("", 0);
+  for (let at = 0; at < 25; at++) {
+    await s.session.run(["a"], undefined, undefined);
+    typed_step(s, "a");
+    typed_step(s, "b");
+    escape_insert(s);
+  }
+  assert.equal(s.box.value, "ab".repeat(25));
+  await s.session.run(["u"], undefined, 20);
+  assert.equal(s.box.value, "ab".repeat(5));
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "ab".repeat(4) + "a", "no group left, so one page step");
+});
+
 test("Escape ends Replace when the box refuses its count expansion, and `.` repeats the run once", async () => {
   const s = setup("abc", 2);
   s.box.maxLength = 4;
