@@ -1,4 +1,4 @@
-// Item mode keys on a list of cards: Space toggles the checkbox of the current item (a native one and a role=checkbox div), else folds it (a details summary, an aria-expanded button), and the f hint pass gives the current item's targets the first labels.
+// Item mode keys on a list of cards: Space toggles the checkbox of the current item (a native one and a role=checkbox div, a role=switch), else folds it (a details summary, an aria-expanded button), and the f hint pass gives the current item's targets the first labels.
 
 export const areas = ["keys", "config", "bundles", "hints"];
 
@@ -23,6 +23,16 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await expect_focus("c1");
     await press_keys("-k", "space");
     await poll_until("the role box clicked", async () => (await toggled()) === "box0,box1");
+  });
+
+  await run_case("Space clicks a role=switch and leaves a role=switch that carries aria-pressed alone", async () => {
+    await open_boxes("ia_switch_boxes");
+    await press_keys("-k", "space");
+    await poll_until("the notice for the pressed switch", async () => (await toggled()) === "");
+    await press_keys("j");
+    await expect_focus("c1");
+    await press_keys("-k", "space");
+    await poll_until("the switch clicked", async () => (await toggled()) === "box1");
   });
 
   await run_case("Space with no checkbox opens a details of the current item and flips an aria-expanded button of the next", async () => {

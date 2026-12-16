@@ -349,7 +349,9 @@ export function start_server() {
       // Ten cards with a title link each, which the item finder takes for a list. The list is in the markup, so a page that starts in item mode finds it when it loads. A `_frame` id adds a same-origin frame with a list of its own, and a `_field` id a text field.
       const prefix = url.pathname === "/item_list" ? "c" : "f";
       // A `_boxes` id gives the first four cards a native checkbox, a role=checkbox div, a plain span that a site row would name (`.star`) and nothing. Each click on one is recorded in the `toggled` data attribute of the root element.
-      const boxes = ['<input type="checkbox" id="box0">', '<div role="checkbox" aria-checked="false" id="box1" tabindex="0">box</div>', '<span class="star" id="box2">star</span>', ""];
+      // A `_switch` id swaps them for a role=switch that carries aria-pressed (a like button, never pressed) and a plain role=switch.
+      const switches = ['<button role="switch" aria-pressed="false" aria-checked="false" id="box0">like</button>', '<button role="switch" aria-checked="false" id="box1">notify</button>'];
+      const boxes = id.includes("_switch") ? switches : ['<input type="checkbox" id="box0">', '<div role="checkbox" aria-checked="false" id="box1" tabindex="0">box</div>', '<span class="star" id="box2">star</span>', ""];
       // A `_tfield` id puts a text field in the sixth card.
       // A `_fold` id gives card 0 a details with a summary and card 1 an aria-expanded button that flips its own state when clicked.
       const folds = ['<details id="fold0"><summary>more</summary>hidden text</details>', `<button id="exp1" aria-expanded="false" onclick="this.setAttribute('aria-expanded', String(this.getAttribute('aria-expanded') !== 'true'))">more</button>`];
