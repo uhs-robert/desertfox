@@ -1,4 +1,4 @@
-// usage: node tools/owner_test/cli.ts <open|reload|status|close> [worktree] [':set name value']... [--installed-host] [--empty-config]
+// usage: node tools/owner_test/cli.ts <open|reload|status|close> [worktree] [':set name value']... [--installed-host] [--empty-config] [--module]
 // Opens a real Firefox window with a worktree's build for the maintainer's hands-on test. See README.md.
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -119,7 +119,7 @@ async function open(worktree: string, paths: WindowPaths, hints: string[], choic
   if (existsSync(paths.state_file) && !(await close(paths))) fail("the old window of this worktree is not closed, so no new one is opened over its profile. Fix that first, then run again.");
   check_free_space(paths.cache_root);
   mkdirSync(paths.profile_dir, { recursive: true, mode: 0o700 });
-  writeFileSync(join(paths.profile_dir, "user.js"), seed_user_js(readFileSync(join(worktree, "test", "key", "user.js"), "utf8")));
+  writeFileSync(join(paths.profile_dir, "user.js"), seed_user_js(readFileSync(join(worktree, "test", "key", "user.js"), "utf8"), choice.browser_module));
   rmSync(paths.log_file, { force: true });
   const state: WindowState = {
     worktree, profile: paths.profile_dir, host_home: choice.installed_host ? null : paths.home_dir, scratch_config: choice.installed_host ? null : paths.config_dir,
@@ -209,15 +209,15 @@ async function print_host(state: WindowState): Promise<void> {
 
 function parse_cli_args() {
   try {
-    return parseArgs({ allowPositionals: true, options: { "installed-host": { type: "boolean" }, "empty-config": { type: "boolean" } } });
+    return parseArgs({ allowPositionals: true, options: { "installed-host": { type: "boolean" }, "empty-config": { type: "boolean" }, module: { type: "boolean" } } });
   } catch (error) {
-    console.error(`owner-test: ${(error as Error).message}\nusage: owner-test [worktree] [':set name value']... [--installed-host] [--empty-config]`);
+    console.error(`owner-test: ${(error as Error).message}\nusage: owner-test [worktree] [':set name value']... [--installed-host] [--empty-config] [--module]`);
     return process.exit(1);
   }
 }
 
 const { positionals, values: flags } = parse_cli_args();
-const host_choice: HostChoice = { installed_host: flags["installed-host"] === true, empty_config: flags["empty-config"] === true };
+const host_choice: HostChoice = { installed_host: flags["installed-host"] === true, empty_config: flags["empty-config"] === true, browser_module: flags.module === true };
 const [action = "open", worktree_arg = ".", ...raw_hints] = positionals;
 const hints = raw_hints.filter((hint) => hint.trim() !== "");
 const roots = default_roots(process.env, homedir());

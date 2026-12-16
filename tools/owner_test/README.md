@@ -3,7 +3,7 @@
 Opens a real Firefox window on the maintainer's desktop with one worktree's build, so the maintainer can test by hand. Each worktree has its own window, profile and state, keyed by the worktree path. Two worktrees never touch each other's window.
 
 ```
-just owner-test [worktree] [':set name value']... [--installed-host] [--empty-config]   # build, then open (replaces this worktree's own window)
+just owner-test [worktree] [':set name value']... [--installed-host] [--empty-config] [--module]   # build, then open (replaces this worktree's own window)
 just owner-test-reload [worktree]                   # rebuild and reload in place
 just owner-test-status [worktree]                   # build, host path and config folder the window uses
 just owner-test-close [worktree]                    # stop the window and delete its profile, private HOME and scratch config
@@ -17,6 +17,7 @@ By default a window runs the worktree's own `host/desertfox-host` against a scra
 
 - `--installed-host` runs the installed host and the real config, as the window did before.
 - `--empty-config` starts the scratch config empty, for clean-install tests. It has no meaning with `--installed-host`.
+- `--module` turns on the browser module in the window: it seeds `desertfox.browser_module.enabled` as true in the profile, so the module installed in `/usr/lib/firefox/chrome.d` loads at start. Without the flag the pref stays unset and the module is off. It does not install the module.
 - Each window gets a private `HOME` with its own native-messaging manifest. The XDG base folders stay the real ones, so GTK theme and fonts carry over. Other native hosts do not run in the window, and neither does the desktop bridge, so the `desertfox` command line does not reach it. Use `--installed-host` to test the bridge.
 
 ## How it works
