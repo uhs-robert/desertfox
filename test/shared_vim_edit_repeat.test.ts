@@ -104,3 +104,21 @@ test(". repeats a block u over the same rows and width from the caret", () => {
   }
   assert.equal(text, "Ab\nAb\nAb\nAb");
 });
+
+test(". repeats a block put at the new caret, with the same register", () => {
+  const block = { ...BLOCK_OPS, draw_: () => {}, clear_: () => {} };
+  const play = (keys: string[]): string => {
+    let text = "abcd\nefgh\nijkl\nmnop\nqrst\nuvwx";
+    let state = initial_state();
+    let at = { caret: 0, anchor: 0 };
+    for (const key of keys) {
+      const result = vim_key(state, key, { text, ...at, block });
+      state = result.state;
+      if (result.edit) text = text.slice(0, result.edit.start) + result.edit.insert + text.slice(result.edit.end);
+      at = { caret: result.caret, anchor: result.anchor };
+    }
+    return text;
+  };
+  // The same text as vim 9.2 gives.
+  assert.equal(play(["<C-v>", "j", "l", "y", "j", "j", "p", "."]), "abcd\nefgh\niaabbjkl\nmeeffnop\nqrst\nuvwx");
+});

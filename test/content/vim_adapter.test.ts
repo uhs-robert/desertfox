@@ -1650,6 +1650,32 @@ test("a block load that finishes after the focus moved replays nothing and drops
   assert.equal(s.drops.length, 2, "the failed load drops them as well");
 });
 
+test("a put loads the block bundle only when the register it reads is a block, and a failed load leaves the text", async () => {
+  const s = setup("xy\nzw", 0, { block: true });
+  const ops = s.deps.block();
+  let loaded = false;
+  let loads = 0;
+  s.deps.block = () => (loaded ? ops : undefined);
+  s.deps.load_block = () => (loads++, loaded ? undefined : Promise.resolve((loaded = true, { ok: true })));
+  s.store.set('"', { text: "ab", linewise: false });
+  await s.session.run(["p"], undefined, undefined);
+  assert.equal(s.box.value, "xaby\nzw");
+  assert.equal(loads, 0, "characters need no bundle");
+  s.store.set('"', { text: "ab\ncd", linewise: false, block: 2 });
+  s.box.setSelectionRange(0, 0);
+  await s.session.run(["P"], undefined, undefined);
+  assert.equal(s.box.value, "abxaby\ncdzw");
+  assert.equal(loads, 1);
+  assert.equal(s.drops.length, 0);
+  loaded = false;
+  s.deps.load_block = () => Promise.resolve({ ok: false, message: "could not load" });
+  s.box.setSelectionRange(0, 0);
+  const failed = (await s.session.run(["p"], undefined, undefined)) as { ok: boolean };
+  assert.equal(failed.ok, false);
+  assert.equal(s.box.value, "abxaby\ncdzw", "nothing was put");
+  assert.equal(s.drops.length, 1, "the held keys are dropped");
+});
+
 test("a block insert the page refuses to copy into the other rows shows a toast and steps the caret left", async () => {
   const s = setup("abc\nabc", 1, { block: true });
   await type(s, "<C-v>", "j", "I");

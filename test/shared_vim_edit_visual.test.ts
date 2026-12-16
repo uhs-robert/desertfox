@@ -248,3 +248,15 @@ test(". repeats > and < over the same rows from the caret", () => {
   assert.equal(run_shifted("|a\nb\nc\nd", "Vj>jj."), "    a\n    b\n    |c\n    d");
   assert.equal(run_shifted("|a\nb\nc\nd", "vj2>jj."), "        a\n        b\n        |c\n        d");
 });
+
+test("p over v and V with a block register: rows into whole lines, a block at the selection's column, and the replaced text into the unnamed register", () => {
+  assert.equal(run_shifted("|abcd\nefgh\nijkl\nmnop\nqrst", "<C-v>jlyjjVp"), "abcd\nefgh\n|ab\nef\nmnop\nqrst");
+  assert.equal(run_shifted("|abcd\nefgh\nijkl\nmnop\nqrst", "<C-v>jlyjjV2p"), "abcd\nefgh\n|ab\nef\nab\nef\nmnop\nqrst");
+  assert.equal(run_shifted("|abcd\nefgh\nijkl\nmnop\nqrst", "<C-v>jlyjjvllp"), "abcd\nefgh\n|abl\nefmnop\nqrst");
+  const f = field("|abcd\nefgh\nijkl\nmnop");
+  f.view = SHIFT_VIEW;
+  press(f, "<C-v>jlyjjvllp");
+  assert.deepEqual(f.state.registers['"'], { text: "ijk", linewise: false });
+  press(f, "ggVp");
+  assert.deepEqual(f.state.registers['"'], { text: "abcd", linewise: true });
+});

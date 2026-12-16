@@ -359,13 +359,19 @@ export function create_session(deps: SessionDeps) {
     state = { ...state, registers };
   };
 
-  // Feeds the keys, after the register they read is fetched from the store.
+  // Feeds the keys, after the register they read is fetched from the store. A block register needs the `vim_block` bundle to go in as a block, so it loads first, with the keys held as for `<C-v>`.
   function read_then(tokens: readonly string[], reads: string | undefined): Outcome | Promise<Outcome> {
     const target = deps.as_box(deps.focused());
     if (!target || reads === undefined || reads === "_" || deps.is_secret(target)) return feed_all(tokens);
     const asked = epoch;
     // An answer that finds the session ended, or another box focused, edits nothing.
-    const answered = deps.read_register(reads).then((stored) => (asked !== epoch || deps.as_box(deps.focused()) !== target ? NO_BOX : (set_register(reads, stored), feed_all(tokens))));
+    const moved = (): boolean => asked !== epoch || deps.as_box(deps.focused()) !== target;
+    const answered = deps.read_register(reads).then((stored) => {
+      if (moved()) return NO_BOX;
+      set_register(reads, stored);
+      const loading = stored?.block === undefined ? undefined : deps.load_block();
+      return loading ? loading.then((outcome) => (!outcome.ok ? (deps.drop_held(), outcome) : moved() ? (deps.drop_held(), NO_BOX) : feed_all(tokens))) : feed_all(tokens);
+    });
     deps.hold_keys(answered);
     return answered;
   }

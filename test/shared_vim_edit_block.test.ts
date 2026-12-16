@@ -143,7 +143,7 @@ test("u and U change the case of the covered part of every row and put the caret
 
 test("u and U write no register and leave the one that is there", () => {
   const played = play("a|bcd\nabcd", "<C-v>jlyU");
-  assert.deepEqual(played.register, { text: "bc\nbc", linewise: false });
+  assert.deepEqual(played.register, { text: "bc\nbc", linewise: false, block: 2 });
   assert.equal(play("a|bcd\nabcd", "<C-v>jlyjl<C-v>jlU").register?.text, "bc\nbc");
 });
 
@@ -180,7 +180,7 @@ test("> and < take the left column of the block whichever end the caret is on, a
 test("> and < leave the mode, write no register and leave the one that is there", () => {
   const played = play("a|bcd\nabcd", "<C-v>jlyl<C-v>j>");
   assert.equal(played.state.mode, "normal");
-  assert.deepEqual(played.register, { text: "bc\nbc", linewise: false });
+  assert.deepEqual(played.register, { text: "bc\nbc", linewise: false, block: 2 });
   assert.equal(play("|abc\nabc", "<C-v>j<").state.mode, "normal");
 });
 
@@ -250,15 +250,16 @@ test("a block of one row acts as v with a different I and A", () => {
   assert.equal(run("a|bcd", "<C-v>ld"), "a|d");
 });
 
-test("x and d store the block as charwise text with the rows joined by line breaks", () => {
-  assert.deepEqual(play("|abcdef\nab\nabcdefgh", "lll<C-v>jjd").register, { text: "d\n\nd", linewise: false });
-  assert.deepEqual(play("|abcdef\nabcdef", "l<C-v>jlx").register, { text: "bc\nbc", linewise: false });
+test("x and d store the block as block text, with the rows joined by line breaks and the width of the block", () => {
+  assert.deepEqual(play("|abcdef\nab\nabcdefgh", "lll<C-v>jjd").register, { text: "d\n\nd", linewise: false, block: 1 });
+  assert.deepEqual(play("|abcdef\nabcdef", "l<C-v>jlx").register, { text: "bc\nbc", linewise: false, block: 2 });
+  assert.deepEqual(play("|abcdef\nab\nabcdefgh", "l<C-v>jj$d").register, { text: "bcdef\nb\nbcdefgh", linewise: false, block: 7 });
 });
 
 test("y stores the block and rests the caret at its top left", () => {
   const yanked = play("abc|def\nabcdef", "<C-v>jly");
   assert.equal(yanked.shown, "abc|def\nabcdef");
-  assert.deepEqual(yanked.state.registers["0"], { text: "de\nde", linewise: false });
+  assert.deepEqual(yanked.state.registers["0"], { text: "de\nde", linewise: false, block: 2 });
   assert.equal(run("a|bcdef\nabcdef", "<C-v>jhy"), "|abcdef\nabcdef");
 });
 
@@ -272,12 +273,73 @@ test("<C-v> is refused without block operations, and the keys block mode has no 
   assert.equal(play("|abc\nabc", "vj<C-v>").state.mode, "visual_block");
 });
 
+test("p puts a block register after the caret's character, P at it, with the caret at the top left of the block", () => {
+  assert.equal(run("|abcd\nefgh\nijkl", "<C-v>jlyG$p"), "abcd\nefgh\nijkl|ab\n    ef");
+  assert.equal(run("|abcd\nefgh\nijkl", "<C-v>jlyGP"), "abcd\nefgh\n|abijkl\nef");
+  assert.equal(run("|abcd\nefgh\nij\nx", "<C-v>jlyjjlp"), "abcd\nefgh\nij|ab\nx ef");
+  assert.equal(run("|abcd\nefgh\nijkl", "<C-v>jjlyG$p"), "abcd\nefgh\nijkl|ab\n    ef\n    ij");
+  assert.equal(run("|abcd\n\nijkl\n", "<C-v>jjlyjP"), "abcd\n|ab\n  ijkl\nij");
+  assert.equal(run("|abcd\nefgh\nijkl\nm", "l<C-v>jjlyjjjP"), "abcd\nefgh\nijkl\n|bcm\nfg\njk");
+});
+
+test("a block put pads the rows to the block's width, pads a short row to the column and adds rows past the end", () => {
+  assert.equal(run("|abcd\nefgh\nijkl\nm", "<C-v>jlyG2p"), "abcd\nefgh\nijkl\nm|abab\n efef");
+  assert.equal(run("|abcd\nef\nijkl\nm", "<C-v>jjly$gg3P"), "|ababababcd\nefefefef\nijijijijkl\nm");
+  assert.equal(run("|abcdef\nef\nijklmn\nm", "<C-v>jj$yG$p"), "abcdef\nef\nijklmn\nm|abcdef\n ef\n ijklmn");
+  assert.equal(run("|abcdef\nef\nijklmn", "l<C-v>jj$yG$p"), "abcdef\nef\nijklmn|bcdef\n      f\n      jklmn");
+  assert.equal(run("|abcdef\nef\nijklmn", "l<C-v>jj$yGp"), "abcdef\nef\ni|bcdefjklmn\n f\n jklmn");
+  assert.equal(run("|abcdef\nef\nijklmn", "<C-v>jj$ygg$3p"), "abcdef|abcdefabcdefabcdef\nef    ef    ef    ef\nijklmnijklmnijklmnijklmn");
+  assert.equal(run("|abcd\nefgh", "<C-v>jlylllp"), "abcd|ab\nefghef");
+});
+
+test("p over a block takes its place for each register kind", () => {
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop", "<C-v>jlyjj<C-v>jlp"), "abcd\nefgh\n|abkl\nefop");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop", "<C-v>jlyjj<C-v>jlP"), "abcd\nefgh\n|abkl\nefop");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop", "<C-v>jlyjj<C-v>jl2p"), "abcd\nefgh\n|ababkl\nefefop");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop\nqrst", "<C-v>jjlyG<C-v>kp"), "abcd\nefgh\nijkl\n|abnop\nefrst\nij");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop\nqrst", "<C-v>jlyG<C-v>kkp"), "abcd\nefgh\n|abjkl\nefnop\nrst");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop", "ylyljj<C-v>jlp"), "abcd\nefgh\n|akl\naop");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop\nqrst", "yljj<C-v>jjlp"), "abcd\nefgh\n|akl\naop\nast");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop\nqrst", "vlyjj<C-v>jj2p"), "abcd\nefgh\naba|bjkl\nababnop\nababrst");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop", "vjyjj<C-v>jlp"), "abcd\nefgh\n|abcd\nekl\nop");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop", "yyjj<C-v>jlp"), "abcd\nefgh\nkl\nop\n|abcd");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop", "yyjj<C-v>jlP"), "abcd\nefgh\n|abcd\nkl\nop");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop\nqrst", "yl2jl<C-v>jjp"), "abcd\nefgh\ni|akl\nmaop\nqast");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop\nqrst", "<C-v>jlyjj$<C-v>jjp"), "abcd\nefgh\nijk|ab\nmnoef\nqrs");
+});
+
+test("the block that p replaced is a block register, so a later put gives it back as a block", () => {
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop", "<C-v>jlyjj<C-v>jlpgg$p"), "abcd|ij\nefghmn\nabkl\nefop");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop", "<C-v>jlyjj<C-v>jlpggp"), "a|ijbcd\nemnfgh\nabkl\nefop");
+  assert.equal(run("|abcdef\nab\nabcdef", "ll<C-v>jj$dp"), "ab|cdef\nab\nabcdef");
+  assert.equal(run("|abcdef\nab\nabcdef", "ll<C-v>jj$dgg$p"), "ab|cdef\nab\nabcdef");
+  assert.equal(run("|abcdef\nab\nabcdef", "ll<C-v>jj$dggP"), "|cdefab\n    ab\ncdefab");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop", "<C-v>jldjjp"), "cd\ngh\ni|abjkl\nmefnop");
+});
+
+test("a block register put in v and V", () => {
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop\nqrst", "<C-v>jlyjjvllp"), "abcd\nefgh\n|abl\nefmnop\nqrst");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop\nqrst", "<C-v>jlyjjvlllp"), "abcd\nefgh\n|ab\nefmnop\nqrst");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop\nqrst", "<C-v>jlyjjvj2p"), "abcd\nefgh\n|ababnop\nefefqrst");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop\nqrst", "<C-v>jlyjjVp"), "abcd\nefgh\n|ab\nef\nmnop\nqrst");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop\nqrst", "<C-v>jlyjjV2p"), "abcd\nefgh\n|ab\nef\nab\nef\nmnop\nqrst");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop\nqrst", "<C-v>jlyjjvlP"), "abcd\nefgh\n|abkl\nefmnop\nqrst");
+  assert.equal(run("|abcd\nefgh\nijkl", "<C-v>jlyG$vp"), "abcd\nefgh\nijk|ab\n   ef");
+});
+
+test("a named block register, the dot repeat and a block yank kept by append", () => {
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop\nqrst\nuvwx", "<C-v>jl\"ayjj<C-v>jl\"ap\"ap"), "abcd\nefgh\na|abbkl\neeffop\nqrst\nuvwx");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop\nqrst\nuvwx", "<C-v>jl\"ayjj<C-v>jl\"aP\"ap"), "abcd\nefgh\na|abbkl\neeffop\nqrst\nuvwx");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop\nqrst\nuvwx", "<C-v>jlyjjp."), "abcd\nefgh\nia|abbjkl\nmeeffnop\nqrst\nuvwx");
+  assert.equal(run("|abcd\nefgh\nijkl\nmnop\nqrst\nuvwx", "<C-v>jlyjjjP."), "abcd\nefgh\nijkl\n|ababmnop\nefefqrst\nuvwx");
+});
+
 // Whatever the keys, a block edit leaves valid text: no half of an emoji and a caret inside the text.
 test("random block keys keep the text and the caret valid", () => {
   let seed = 11;
   const next = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
   const texts = ["a\u{1F600}b\u{1F600}\u{1F600}\n\u{1F600}x\nab", "abc\n\n\u{1F600}\n  d e", "x", "\n\nabcdef\nab"];
-  const keys = ["j", "k", "l", "h", "$", "0", "o", "O", "d", "c", "y", "r", "~", "u", "U", "<", ">", "I", "A", "x", "s", ".", "<Escape>", "<C-v>", "v", "=\u{1F600}", "=z", "Q"];
+  const keys = ["j", "k", "l", "h", "$", "0", "o", "O", "d", "c", "y", "p", "P", "r", "~", "u", "U", "<", ">", "I", "A", "x", "s", ".", "<Escape>", "<C-v>", "v", "=\u{1F600}", "=z", "Q"];
   for (let run = 0; run < 800; run++) {
     const text = texts[Math.floor(next() * texts.length)]!;
     const script = Array.from({ length: 12 }, () => keys[Math.floor(next() * keys.length)]!).join("");

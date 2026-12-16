@@ -3,8 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-type Stored = { text: string; linewise: boolean } | { id: string }[];
-const sent: { type: string; text?: string; linewise?: boolean }[] = [];
+type Stored = { text: string; linewise: boolean; block?: number } | { id: string }[];
+const sent: { type: string; text?: string; linewise?: boolean; block?: number }[] = [];
 const releases: (() => void)[] = [];
 const stored = new Map<string, Stored>();
 const page = { activeElement: null as { isContentEditable: boolean } | null };
@@ -12,11 +12,11 @@ Object.assign(globalThis, {
   document: page,
   browser: {
     runtime: {
-      sendMessage: (message: { type: string; name: string; text?: string; linewise?: boolean }) => {
+      sendMessage: (message: { type: string; name: string; text?: string; linewise?: boolean; block?: number }) => {
         sent.push(message);
         if (message.type === "register_read") return Promise.resolve(stored.get(message.name || '"'));
         // The write takes effect when the store answers, as the real one does.
-        return new Promise((resolve) => releases.push(() => (stored.set(message.name || '"', { text: message.text!, linewise: message.linewise === true }), resolve(undefined))));
+        return new Promise((resolve) => releases.push(() => (stored.set(message.name || '"', { text: message.text!, linewise: message.linewise === true, ...(message.block !== undefined && { block: message.block }) }), resolve(undefined))));
       },
     },
   },
@@ -73,4 +73,16 @@ test("the placeholder of an inline in a contenteditable box is not yanked, and a
   assert.equal(yank("a\ufffcb"), "ab");
   page.activeElement = { isContentEditable: false };
   assert.equal(yank("a\ufffcb"), "a\ufffcb");
+});
+
+test("a block yank sends its width, and a read gives it back to any frame", async () => {
+  sent.length = 0;
+  write_stored([{ name: '"', register: { text: "ab\ncd", linewise: false, block: 2 } }, { name: "a", register: { text: "ab\ncd", linewise: false, block: 2 } }]);
+  releases.shift()!();
+  assert.deepEqual(sent, [{ type: "register_yank", name: "a", text: "ab\ncd", linewise: false, block: 2 }]);
+  assert.deepEqual(await read_stored("a"), { text: "ab\ncd", linewise: false, block: 2 });
+  sent.length = 0;
+  write_stored([{ name: '"', register: { text: "x", linewise: false } }]);
+  releases.shift()!();
+  assert.equal("block" in sent[0]!, false, "a plain yank sends no width");
 });

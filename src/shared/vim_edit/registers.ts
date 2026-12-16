@@ -9,11 +9,12 @@ export function read_register(registers: Registers, name: string | undefined): R
   return registers[name === undefined ? '"' : name.toLowerCase()];
 }
 
-// Appending to a register with an uppercase name. The result is linewise when either side is, and the parts then meet at a line break.
+// Appending to a register with an uppercase name. The result is linewise when either side is, and the parts then meet at a line break. Rows join a block register as new rows, and it keeps its width, unless whole lines join it.
 export function appended(old: Register | undefined, added: Register): Register {
   if (!old) return added;
   const linewise = old.linewise || added.linewise;
-  return { text: old.text + (linewise ? "\n" : "") + added.text, linewise };
+  const block = linewise ? undefined : old.block;
+  return { text: old.text + (linewise || block !== undefined ? "\n" : "") + added.text, linewise, ...(block !== undefined && { block }) };
 }
 
 // A yank fills `0`. A delete that spans lines shifts `1` to `9`, a smaller one fills `-`. A named register takes the text instead of those. The unnamed register always points at the last write, except for `_`.
