@@ -363,6 +363,13 @@ test("p over a block with an unset or empty register takes the block out and put
   }
 });
 
+test("a block put never splits a combining mark from its base, and a huge $ block still yanks", () => {
+  // The cut moves left to the base character, so the accent stays on its e.
+  assert.equal(run("|AB\nCD\nxy\ne\u0301z", "<C-v>jyjjp").split("\n").at(-1), " Ce\u0301z");
+  const rows = Array(200000).fill("ab").join("\n");
+  assert.equal(play(`|${rows}`, "<C-v>G$y").register?.block, 2);
+});
+
 // Whatever the keys, a block edit leaves valid text: no half of an emoji and a caret inside the text.
 test("random block keys keep the text and the caret valid", () => {
   let seed = 11;

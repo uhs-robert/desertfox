@@ -129,7 +129,7 @@ function put_block(text: string, caret: number, register: Register, count: numbe
   rows.forEach((row, at) => {
     const line = lines[top + at] ?? "";
     const pad = " ".repeat(Math.max(0, register.block! - row.length));
-    const cut = /[\udc00-\udfff]/.test(line[col] ?? "") ? col - 1 : col;
+    const cut = base_start(line, col);
     lines[top + at] = line.slice(0, cut).padEnd(col) + Array.from({ length: count }, (_, copy) => row + (copy < count - 1 || line.length > col ? pad : "")).join("") + line.slice(cut);
   });
   const after = lines.join("\n");
@@ -205,7 +205,7 @@ function operate(key: string, c: VisualContext): Done {
     return { ...done, counts_without_edit: key in CASE_KEYS, edit, caret: clamp_caret(apply_edit(c.text, edit), home) };
   }
   // A `$` block is as wide as its longest row.
-  const width = b.to_end ? Math.max(1, ...rows.map(({ part }) => (part ? part[1] - part[0] : 0))) : b.right - b.left + 1;
+  const width = b.to_end ? rows.reduce((longest, { part }) => Math.max(longest, part ? part[1] - part[0] : 0), 1) : b.right - b.left + 1;
   // A row that ends before the block holds spaces, one more than the width after `$`, as vim stores it.
   const taken = rows.map(({ part }) => (part ? c.text.slice(...part) : " ".repeat(width + +b.to_end))).join("\n");
   const wrote = c.secret || key === "P" || (key !== "y" && !rows.some(({ part }) => part && part[1] > part[0])) ? { registers: c.registers, wrote: [] } : write_register(c.registers, key === "p" ? undefined : c.register, { text: taken, linewise: false, block: width }, key === "y" ? "yank" : "delete");
