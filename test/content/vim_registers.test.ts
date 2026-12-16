@@ -75,6 +75,15 @@ test("the placeholder of an inline in a contenteditable box is not yanked, and a
   assert.equal(yank("a\ufffcb"), "a\ufffcb");
 });
 
+test("a block yank in a contenteditable box keeps the column of a chip as a space", () => {
+  page.activeElement = { isContentEditable: true };
+  sent.length = 0;
+  write_stored([{ name: '"', register: { text: "\ufffcb\nxy", linewise: false, block: 2 } }]);
+  releases.shift()!();
+  assert.equal(sent[0]!.text, " b\nxy");
+  page.activeElement = { isContentEditable: false };
+});
+
 test("a block yank sends its width, and a read gives it back to any frame", async () => {
   sent.length = 0;
   write_stored([{ name: '"', register: { text: "ab\ncd", linewise: false, block: 2 } }, { name: "a", register: { text: "ab\ncd", linewise: false, block: 2 } }]);
