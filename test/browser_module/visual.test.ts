@@ -4,7 +4,7 @@ import vm from "node:vm";
 import { CHAT_NO_TEXT_REFUSAL, cleaned_chat_text } from "../../src/commands/ai_chat.ts";
 import { BROWSER_MODULE_PROTOCOL_VERSION, CARET_KEY_MODES, CHAT_REFUSAL_TEXTS, MAX_CHAT_TEXT_CHARS, CARET_KEY_OPS, FIND_CHAR_OPS, VISUAL_ONLY_OPS, has_hello_feature, MAX_HELLO_KEY_ROWS, NOTICE_MIN_GAP_MS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
-import { create_firefox, key_event, source_of } from "./fake_firefox.ts";
+import { COMMANDS_FILE, create_firefox, key_event, source_of } from "./fake_firefox.ts";
 import { el, text_document } from "./text_dom.ts";
 import type { FakeElement } from "./text_dom.ts";
 
@@ -122,12 +122,12 @@ function page({ throws = false, stuck = [] as string[], text_body = undefined as
 }
 
 // `old_visual_file` loads the visual file as it was before its record named the tab's <browser>.
-function world({ saved = undefined as string | undefined, caret = undefined as boolean | undefined, private_window = false, text_body = undefined as FakeElement | undefined, old_visual_file = false, before_keep = false } = {}) {
+function world({ saved = undefined as string | undefined, caret = undefined as boolean | undefined, private_window = false, text_body = undefined as FakeElement | undefined, old_visual_file = false, before_keep = false, with_commands = false } = {}) {
   const visual_source = before_keep ? source_of(FILE).replace('args: { keep: { type: "optional_int" } }', "args: {}").replace("context.args?.keep === 1", "false") : old_visual_file ? source_of(FILE).replace(", { holds_keys_of: browser })", ")") : source_of(FILE);
   if (before_keep) assert.ok(!visual_source.includes("keep: { type") && !visual_source.includes("context.args?.keep"), "the visual file no longer declares and reads keep as this test expects");
   if (before_keep) assert.ok(source_of(FILE).includes("context.args?.keep === 1"), "the visual file no longer reads keep as this test expects");
   if (old_visual_file) assert.notEqual(visual_source, source_of(FILE), "the visual file no longer passes holds_keys_of as this test expects");
-  const firefox = create_firefox({ extra_files: { [FILE]: visual_source } });
+  const firefox = create_firefox({ extra_files: { [FILE]: visual_source, ...(with_commands && { [COMMANDS_FILE]: source_of(COMMANDS_FILE) }) } });
   if (caret !== undefined) firefox.set_named_pref(CARET, caret);
   if (saved !== undefined) firefox.set_named_pref(SAVED, saved);
   firefox.start_extension();
@@ -143,6 +143,9 @@ function world({ saved = undefined as string | undefined, caret = undefined as b
   shown.shown_in(a.browser);
   // The window as the core sees it from its own key listener, which is the one a key's command gets.
   const key_window = vm.runInContext("this", (window.win as { context: vm.Context }).context);
+  // The fake window holds no command line panel. A test that wants one sets `getElementById` itself.
+  if (with_commands) (key_window as { document: { getElementById?: (id: string) => unknown } }).document.getElementById = () => null;
+  if (with_commands) Object.assign(a.browser, { focus() {} });
   const run = (id: string, args: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => core.run_command(id, args, { window: key_window, browser: a.browser, tab: a.tab, ...extra });
   const reported = () => ((firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as { kind?: string; args?: { mode: string } }[]).filter((message) => message.kind === "visual.report").map((message) => message.args!.mode);
   // A key typed in the page. The press says whether the module took it.
@@ -2466,4 +2469,88 @@ test("m puts the point inside the part of the selection that shows, even when th
   const edge = menu_world([rect_at(799.5, 10, 10.5), rect_at(-30, 40, 20)]);
   edge.type("m");
   assert.deepEqual(JSON.parse(JSON.stringify(edge.sent)).map((args: unknown[]) => args.slice(0, 3)), [["contextmenu", 799.75, 20]]);
+});
+
+// ---- The start of a typed `:mode` line (`mode.start`).
+
+// The request the extension sends for a typed line, for the first tab by default.
+function start_mode(w: ReturnType<typeof world>, mode: string, { id = "m1", tab_id = w.firefox.tab_id_of(w.a.tab) } = {}) {
+  (w.firefox.Services.focus as { activeWindow: unknown }).activeWindow = w.window.win;
+  w.firefox.extension_writes("desertfox_browser_module_from_extension", [{ v: BROWSER_MODULE_PROTOCOL_VERSION, id, kind: "mode.start", args: { tab_id, mode }, sent_at: Date.now() }]);
+  return async () => {
+    for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve));
+    return plain_reply(w, id);
+  };
+}
+const plain_reply = (w: ReturnType<typeof world>, id: string) => (((w.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as { reply_to?: string; ok?: boolean; error?: string }[]).find((message) => message.reply_to === id));
+
+test("mode.start enters caret, visual and line visual mode on the selected about: page, as the keys do", async () => {
+  for (const [mode, reported] of [["caret", "caret"], ["visual", "visual"], ["visual_line", "visual_line"]] as const) {
+    const w = world({ with_commands: true });
+    const reply = await start_mode(w, mode)();
+    assert.equal(reply?.ok, true, `${mode} ${reply?.error}`);
+    assert.deepEqual(w.reported(), [reported], mode);
+    assert.deepEqual(w.firefox.errors, [], mode);
+  }
+});
+
+test("mode.start waits for the command line panel to close before it focuses the page and enters the mode", async () => {
+  const w = world({ with_commands: true });
+  const listeners = new Map<string, () => void>();
+  const panel = { state: "open", addEventListener: (name: string, run: () => void) => listeners.set(name, run), removeEventListener: (name: string) => listeners.delete(name) };
+  (w.key_window as { document: { getElementById: (id: string) => unknown } }).document.getElementById = (id) => (id === "desertfox-cmdline-panel" ? panel : null);
+  const focused: string[] = [];
+  (w.a.browser as { focus?: () => void }).focus = () => focused.push(w.reported().join(","));
+  const answer = start_mode(w, "caret");
+  for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual([w.reported(), focused, plain_reply(w, "m1")], [[], [], undefined], "nothing happens while the panel is open");
+  panel.state = "closed";
+  listeners.get("popuphidden")?.();
+  const reply = await answer();
+  assert.equal(reply?.ok, true);
+  assert.deepEqual([focused, w.reported()], [[""], ["caret"]], "the focus came first, then the mode");
+});
+
+test("mode.start gives up on a panel that never closes after its short wait", async () => {
+  const w = world({ with_commands: true });
+  const panel = { state: "open", addEventListener() {}, removeEventListener() {} };
+  const win = w.key_window as { document: { getElementById: (id: string) => unknown }; setTimeout: (run: () => void) => number };
+  win.document.getElementById = () => panel;
+  let waited = 0;
+  win.setTimeout = (run) => ((waited += 1), setImmediate(run), 0);
+  const reply = await start_mode(w, "visual")();
+  assert.equal(waited, 1);
+  assert.equal(reply?.ok, true);
+});
+
+test("mode.start refuses a tab that left the front, and a page that is not a parent-process about: page for caret and visual mode", async () => {
+  const away = world({ with_commands: true });
+  away.window.select(away.b.tab);
+  const left = await start_mode(away, "caret")();
+  assert.deepEqual([left?.ok, left?.error, away.reported()], [false, "The tab is no longer selected", []]);
+  const behind = world({ with_commands: true });
+  const answer = start_mode(behind, "caret", { id: "m2" });
+  (behind.firefox.Services.focus as { activeWindow: unknown }).activeWindow = {};
+  assert.equal((await answer())?.ok, false);
+  assert.deepEqual(behind.reported(), []);
+  const web = world({ with_commands: true });
+  Object.assign(web.a.browser, { currentURI: { scheme: "https" } });
+  const refused = await start_mode(web, "visual")();
+  assert.deepEqual([refused?.ok, refused?.error, web.reported()], [false, "Caret and visual mode do not run on this page", []]);
+});
+
+test("mode.start sets insert and ignore mode on any tab, and item or normal mode is a refused request", async () => {
+  for (const mode of ["insert", "ignore"]) {
+    const w = world({ with_commands: true });
+    Object.assign(w.a.browser, { currentURI: { scheme: "https" } });
+    const reply = await start_mode(w, mode)();
+    assert.equal(reply?.ok, true, mode);
+    assert.equal(w.a.browser.getAttribute("desertfox-module-mode"), mode, mode);
+  }
+  const w = world({ with_commands: true });
+  for (const [id, mode] of [["m1", "item"], ["m3", "normal"]] as const) {
+    const reply = await start_mode(w, mode, { id })();
+    assert.deepEqual([reply?.ok, reply?.error], [false, "mode.start mode has the wrong shape"], mode);
+  }
+  assert.deepEqual(w.reported(), []);
 });

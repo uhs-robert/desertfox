@@ -167,6 +167,7 @@
   var MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "enter", "mute", "loop", "captions", "frame", "info"];
   var MODULE_MEDIA_VALUES = ["up", "down", "reset", "end", "percent", "next", "previous"];
   var MODULE_MODES = ["ignore", "insert"];
+  var START_MODES = ["caret", "visual", "visual_line", "insert", "ignore"];
   var MEDIA_KEY_ACTIONS = [...MODULE_MEDIA_ACTIONS.filter((action) => action !== "enter"), "leave", "quality", "which_key"];
   var MAX_REPLAY_TABS = 32;
   function replay_of(value) {
@@ -206,6 +207,7 @@
     if (kind === "mark_jump_key") return typeof value === "string" && MARK_JUMP_KEY.test(value) ? void 0 : "must be one letter or a previous-position key";
     if (kind === "jump_direction") return JUMP_DIRECTIONS.some((each) => each === value) ? void 0 : `must be one of ${JUMP_DIRECTIONS.join(", ")}`;
     if (kind === "position_op") return POSITION_OPS.some((each) => each === value) ? void 0 : `must be one of ${POSITION_OPS.join(", ")}`;
+    if (kind === "start_mode") return START_MODES.some((mode) => mode === value) ? void 0 : `must be one of ${START_MODES.join(", ")}`;
     if (kind === "module_mode") return MODULE_MODES.some((mode) => mode === value) ? void 0 : `must be one of ${MODULE_MODES.join(", ")}`;
     if (kind === "firefox_page") return MODULE_FIREFOX_PAGES.some((page) => page === value) ? void 0 : "must be a page from the list";
     if (kind === "visual_mode") return VISUAL_REPORT_MODES.some((mode) => mode === value) ? void 0 : `must be one of ${VISUAL_REPORT_MODES.join(", ")}`;
@@ -309,6 +311,18 @@
     which_key: { key: BROWSER_MODULE_SNAPSHOT_WHICH_KEY_STORAGE_KEY, max_bytes: 128 * 1024, value_ok: (value) => is_record(value) && Array.isArray(value.title) && Array.isArray(value.rows) }
   };
   var SNAPSHOT_PART_NAMES = Object.keys(SNAPSHOT_PARTS);
+
+  // src/shared/browser_module_mode_entries.ts
+  var MODE_ENTRIES = {
+    caret: { native: "mode.caret", args: {} },
+    visual: { native: "mode.visual", args: { line: 0 } },
+    visual_line: { native: "mode.visual", args: { line: 1 } }
+  };
+  var START_MODE_ENTRIES = {
+    ...MODE_ENTRIES,
+    insert: { native: "mode.set", args: { mode: "insert" } },
+    ignore: { native: "mode.set", args: { mode: "ignore" } }
+  };
 
   // src/shared/prefix_tree.ts
   var COMPILED_KEYMAP_VERSION = 20;
@@ -1039,6 +1053,35 @@
     core2.define_command("mode.insert", { args: {}, run: ({ window: window2, browser: browser2 }) => enter_mode(window2, browser2, inserted) });
     core2.define_command("mode.pass_next", { args: {}, run: ({ window: window2, browser: browser2 }) => enter_mode(window2, browser2, pass_armed) });
     core2.define_command("mode.set", { args: { mode: { type: "enum", values: ["ignore", "insert"] } }, run: ({ window: window2, browser: browser2, args }) => enter_mode(window2, browser2, args.mode === "insert" ? inserted : ignored) });
+    const LINE_PANEL_ID = "desertfox-cmdline-panel";
+    const LINE_PANEL_WAIT_MS = 1e3;
+    function line_panel_closed(win) {
+      return new Promise((resolve) => {
+        const panel = win.document.getElementById(LINE_PANEL_ID);
+        if (!panel || panel.state === "closed") return resolve();
+        const done = () => {
+          panel.removeEventListener("popuphidden", done);
+          win.clearTimeout(timer);
+          resolve();
+        };
+        const timer = win.setTimeout(done, LINE_PANEL_WAIT_MS);
+        panel.addEventListener("popuphidden", done);
+      });
+    }
+    core2.register_kind("mode.start", async ({ tab_id, mode }) => {
+      const entry = Object.hasOwn(START_MODE_ENTRIES, mode) ? START_MODE_ENTRIES[mode] : void 0;
+      const asked = shown_tab(tab_id);
+      if (!entry || !asked.ok) return entry ? asked : { ok: false, error: "That mode does not start here" };
+      const { win, tab } = asked;
+      await line_panel_closed(win);
+      const shown = shown_tab(tab_id);
+      if (!shown.ok || shown.win !== win || Services.focus.activeWindow !== win) return { ok: false, error: "The tab that asked is no longer selected" };
+      const browser2 = tab.linkedBrowser;
+      if (entry.native !== "mode.set" && !(browser2.currentURI?.scheme === "about" && browser2.contentWindow?.document)) return { ok: false, error: "Caret and visual mode do not run on this page" };
+      browser2.focus();
+      const ran = core2.run_command(entry.native, entry.args, { window: win, browser: browser2, tab, repeat: false, instant: true });
+      return ran === false ? { ok: false, error: "That mode does not start here" } : { ok: true };
+    });
     core2.register_kind("held_keys.take", () => {
       const win = focused_window();
       if (!win) return { ok: true, value: "" };

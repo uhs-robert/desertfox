@@ -72,6 +72,7 @@ import { create_register_read, create_run_without_page, read_module_headings } f
 import { create_workspaces_read } from "./browser_module_workspaces.ts";
 import { read_addon_panels } from "./browser_module_addon_panels.ts";
 import { create_line_hints } from "./browser_module_line_hints.ts";
+import { create_mode_without_page } from "./browser_module_mode_line.ts";
 import { create_page_position } from "./browser_module_positions.ts";
 import { NORMAL_ONCE_COMMAND_ID } from "../shared/browser_module_protocol.ts";
 import { chrome_hints } from "../commands/hint_browser.ts";
@@ -186,7 +187,8 @@ const module_notice = create_module_notice({
 });
 const run_headings_without_page = create_run_without_page((kind, args) => browser_module_call.call(kind, args));
 const run_line_hints = create_line_hints({ read_hello: read_module_hello, call: (kind, args) => browser_module_call.call(kind, args), start: (start, chosen) => chrome_hints.start_line(start, chosen) });
-const router_deps = { ...make_router_deps(get_config, repeat_memory, (tab_id, text, from_addon) => cmdline_panel.open(tab_id, text, "normal", from_addon)), record_step, run_without_page: async (command_id: string, args: CheckedArgs, tab_id: number, from_panel: boolean) => (await run_headings_without_page(command_id, args, tab_id)) ?? run_line_hints(command_id, args, tab_id, from_panel) };
+const run_mode_line = create_mode_without_page({ read_hello: read_module_hello, call: (kind, args) => browser_module_call.call(kind, args) });
+const router_deps = { ...make_router_deps(get_config, repeat_memory, (tab_id, text, from_addon) => cmdline_panel.open(tab_id, text, "normal", from_addon)), record_step, run_without_page: async (command_id: string, args: CheckedArgs, tab_id: number, from_panel: boolean) => (await run_headings_without_page(command_id, args, tab_id)) ?? (await run_line_hints(command_id, args, tab_id, from_panel)) ?? run_mode_line(command_id, args, tab_id, from_panel) };
 const router = create_router(router_deps);
 const watch_tab = (tab_id: number) =>
   watch_page_ready({ get_tab: (id) => ignore_refusal(browser.tabs.get(id)), on_updated: browser.tabs.onUpdated, on_removed: browser.tabs.onRemoved, has_content_script, set_timer: (callback, ms) => setTimeout(callback, ms), clear_timer: (timer) => clearTimeout(timer as number) }, tab_id);

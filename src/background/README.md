@@ -121,6 +121,7 @@ The detail of the long entries moved to the "Background files" section of the `d
 - `browser_module_page_keys.ts`: the page keys on a locked page: the heading list and pick that `sh` runs through the module (`heading.go` with no page), and the `register.read` reply for `<C-r>`.
 - `browser_module_close.ts`: the module's `tab_close.ask`: `d` in the sidebar on the last shown or last unpinned tab, run through `before_close`, answered before the remove ends.
 - `browser_module_line_hints.ts`: the typed `hint` line on a locked page (`;;`): asks the module for a start token and starts the page session.
+- `browser_module_mode_line.ts`: the typed `:mode` line on a locked page: asks the module to start caret, visual, visual line, insert or ignore mode on the line's tab (`mode.start`).
 - `window_keys.ts`: settles the keymap's `window` table at the compile and builds the module's `window_keys` rows. Open it for the remap rules.
 - `browser_module_keymap_modes.ts`: the rows of the keymap modes the module matches on its own surfaces (`keymap_modes`), one op map per mode.
 - `browser_module_item_keys.ts`: item mode's key tables on a locked page (`item_keys`): the rows of the keymap's `item` and `item_visual` modes.
