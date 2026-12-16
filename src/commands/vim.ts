@@ -178,7 +178,7 @@ define("vim.put", {
 
 define("vim.visual", {
   label: "Select text",
-  intent: "Select text in the box, as `v`, `V` and Ctrl-V do in vim. Motions then widen the selection, and delete, change, yank, put and the case toggle act on it. The same key or Escape ends the selection.",
+  intent: "Select text in the box, as `v`, `V` and Ctrl-V do in vim. Motions then widen the selection, and delete, change, yank, put and the case toggle act on it. A block takes no put. The same key or Escape ends the selection.",
   params: [{ name: "kind", type: "enum", values: ["char", "line", "block"], default: "char", value_labels: { line: "whole lines", block: "a block of columns" }, description: { line: "Select whole lines.", block: "Select a block of columns across rows." } }],
   ...IN_VIM,
 });
