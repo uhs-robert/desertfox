@@ -63,6 +63,7 @@ function setup(type: string, value: string) {
     },
     set_part: () => {},
     block: () => undefined,
+    indent: () => ({ width: 4, expand: true }),
     load_block: () => undefined,
     hold_keys: () => {},
     drop_held: () => {},

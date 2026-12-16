@@ -46,6 +46,8 @@ const EXPECTATIONS: Record<string, string> = {
   layout_fallback: "true or false",
   timeout: "true or false",
   timeoutlen: "a whole number of milliseconds, from 0 to 10000",
+  shiftwidth: "a whole number of columns, from 1 to 16",
+  expandtab: "true or false",
   mode_indicator: '"always", "not_normal" or "off"',
   ui_style: '"reticle", "neovim", "terminal" or "modern"',
   theme: "a theme name",
@@ -116,6 +118,7 @@ test("every setting keeps its listed values", () => {
     which_key_border: ["style", "square", "round", "chamfer"],
     layout_fallback: ["true", "false"],
     timeout: ["true", "false"],
+    expandtab: ["true", "false"],
     mode_indicator: ["always", "not_normal", "off"],
     ui_style: ["reticle", "neovim", "terminal", "modern"],
     light_intensity: ["1", "2", "3", "4", "5"],
@@ -168,7 +171,7 @@ test("the list, unsettable and toggle sets stay the same", () => {
   assert.deepEqual(SETTING_NAMES.filter((name) => !SETTING_SPECS[name].settable), ["search_prefixes", "container_prefixes"]);
   // A toggle flips the value in force, so an absent one flips from its default.
   const toggles = Object.fromEntries(SETTING_NAMES.filter((name) => SETTING_SPECS[name].is_toggle).map((name) => [name, DEFAULT_SETTINGS[name]]));
-  assert.deepEqual(toggles, { hint_key_line: true, which_key_repeat: true, blur_on_load: false, editable_remove_unsized: false, escape_to_page: false, vim_on_escape: false, strip_tracking: true, layout_fallback: true, timeout: true, bridge: false, bridge_share_tabs: false, host_auto_update: false, browser_bar: true, browser_focus_edge: true, browser_module: false, browser_module_pages: true, browser_module_addons: true, completion_all_windows: false, item_hover: true, ctrl_find: true, newtab_date: true, newtab_bookmarks: false, newtab_recent_tabs: false, newtab_closed_tabs: false, newtab_top_sites: false, newtab_command_hint: true, newtab_weather: true, newtab_ip_info: false });
+  assert.deepEqual(toggles, { hint_key_line: true, which_key_repeat: true, blur_on_load: false, editable_remove_unsized: false, escape_to_page: false, vim_on_escape: false, strip_tracking: true, layout_fallback: true, timeout: true, expandtab: true, bridge: false, bridge_share_tabs: false, host_auto_update: false, browser_bar: true, browser_focus_edge: true, browser_module: false, browser_module_pages: true, browser_module_addons: true, completion_all_windows: false, item_hover: true, ctrl_find: true, newtab_date: true, newtab_bookmarks: false, newtab_recent_tabs: false, newtab_closed_tabs: false, newtab_top_sites: false, newtab_command_hint: true, newtab_weather: true, newtab_ip_info: false });
 });
 
 const ACCEPTS: Record<string, unknown[]> = {
@@ -203,6 +206,8 @@ const ACCEPTS: Record<string, unknown[]> = {
   layout_fallback: [true, false],
   timeout: [true, false],
   timeoutlen: [0, 1000, 10000],
+  shiftwidth: [1, 4, 8, 16],
+  expandtab: [true, false],
   mode_indicator: ["always", "not_normal", "off"],
   ui_style: ["reticle", "neovim", "terminal", "modern"],
   theme: ["oasis_moonlight", "no_such_theme"],
@@ -294,6 +299,8 @@ const REFUSES: Record<string, unknown[]> = {
   layout_fallback: ["true", 1],
   timeout: ["true", 1],
   timeoutlen: [-1, 10001, 1000.5, "1000"],
+  shiftwidth: [0, 17, 2.5, "4"],
+  expandtab: ["true", 1],
   mode_indicator: ["normal", true],
   ui_style: ["", "quickshell", 1, true],
   theme: ["", 1],
@@ -429,6 +436,8 @@ test("the defaults stay the same", () => {
     layout_fallback: true,
     timeout: true,
     timeoutlen: 1000,
+    shiftwidth: 4,
+    expandtab: true,
     mode_indicator: "always",
     ui_style: "reticle",
     theme: "oasis_moonlight",
@@ -520,7 +529,7 @@ test("the editor schema matches its output before #85, apart from the listed cha
   // Removed: no setting can turn the first-install Quick Start page off.
   delete properties.open_quick_start_on_install;
   // Settings added since the fixture was taken.
-  for (const name of ["vim_on_escape", "cmdline_position", "ui_style", "item_navigator", "item_hover", "ctrl_find", "item_select", "statusbar_widgets", "browser_bar", "browser_bar_left", "browser_bar_right", "browser_bar_border", "browser_bar_mode_style", "browser_focus_edge", "next_patterns", "prev_patterns", "bridge", "bridge_share_tabs", "host_auto_update", "browser_module", "browser_module_pages", "browser_module_addons", "hint_key_line", "which_key_repeat", "zoom", "blur_on_load", "editable_add", "editable_remove", "editable_remove_unsized", "escape_to_page", "scroll_selector", "focus_on_load", "hint_add", "hint_remove", "default_site_rows_off", "media_quality", "strip_tracking_params", "strip_tracking", "editor_ext", "layout_fallback", "timeout", "timeoutlen", "which_key_skip", "toast_ms", "toast_error_ms", "grab_step_px", "newtab_closed_tabs", "newtab_closed_tabs_max", "newtab_top_sites", "newtab_top_sites_max", "newtab_command_hint", "newtab_weather", "newtab_weather_city", "newtab_weather_units", "newtab_ip_info", "font_family", "font_family_mono", "font_scale", "workspace_unload_minutes"]) properties[name] = JSON.parse(JSON.stringify((settings_schema(all_commands).properties as Record<string, unknown>)[name]));
+  for (const name of ["shiftwidth", "expandtab", "vim_on_escape", "cmdline_position", "ui_style", "item_navigator", "item_hover", "ctrl_find", "item_select", "statusbar_widgets", "browser_bar", "browser_bar_left", "browser_bar_right", "browser_bar_border", "browser_bar_mode_style", "browser_focus_edge", "next_patterns", "prev_patterns", "bridge", "bridge_share_tabs", "host_auto_update", "browser_module", "browser_module_pages", "browser_module_addons", "hint_key_line", "which_key_repeat", "zoom", "blur_on_load", "editable_add", "editable_remove", "editable_remove_unsized", "escape_to_page", "scroll_selector", "focus_on_load", "hint_add", "hint_remove", "default_site_rows_off", "media_quality", "strip_tracking_params", "strip_tracking", "editor_ext", "layout_fallback", "timeout", "timeoutlen", "which_key_skip", "toast_ms", "toast_error_ms", "grab_step_px", "newtab_closed_tabs", "newtab_closed_tabs_max", "newtab_top_sites", "newtab_top_sites_max", "newtab_command_hint", "newtab_weather", "newtab_weather_city", "newtab_weather_units", "newtab_ip_info", "font_family", "font_family_mono", "font_scale", "workspace_unload_minutes"]) properties[name] = JSON.parse(JSON.stringify((settings_schema(all_commands).properties as Record<string, unknown>)[name]));
   // #620 rewrote every description for a first-time reader.
   const described_now = settings_schema(all_commands).properties as Record<string, { description: string }>;
   for (const [name, property] of Object.entries(properties as Record<string, { description?: string | undefined }>)) property.description = described_now[name]?.description;

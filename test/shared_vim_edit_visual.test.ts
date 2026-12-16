@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { field, press, run } from "./support/vim_edit_run.ts";
+import { field, press, run, shown, SHIFT_VIEW } from "./support/vim_edit_run.ts";
 
 const ends = (start: string, keys: string) => {
   const f = press(field(start), keys);
@@ -186,4 +186,59 @@ test(". repeats u and U over the same amount of text", () => {
 test(". repeats a visual u, U or ~ that changed nothing, not the change before it", () => {
   assert.equal(run("|xab\nab", "xvlu."), "|ab\nab");
   assert.equal(run("|xab\nab", "xVu."), "|ab\nab");
+});
+
+// `<` and `>` need the block operations and the indent unit, which the session passes. Cases below were compared with `vim -es` 9.2 run with `sw=4 et`, or `sw=N noet`.
+const run_at = (width: number, expand: boolean, start: string, keys: string): string => {
+  const f = field(start);
+  f.view = { ...SHIFT_VIEW, indent: { width, expand } };
+  return shown(press(f, keys));
+};
+const run_shifted = (start: string, keys: string): string => run_at(4, true, start, keys);
+
+test("> and < shift whole rows in V and v, skip an empty row, and rest the caret on the first non-blank of the first row", () => {
+  assert.equal(run_shifted("|  a\n\n b\n   \n\t\tc", "V4j>"), "      |a\n\n     b\n       \n                    c");
+  assert.equal(run_shifted("|  a\n\n b\n   \n\t\tc", "V4j<"), "|a\n\nb\n\n            c");
+  assert.equal(run_shifted("|  a\n\n b\n   \n\t\tc", "V4j2<"), "|a\n\nb\n\n        c");
+  assert.equal(run_shifted("  a\n|\n b", "Vj>"), "  a\n|\n     b");
+  assert.equal(run_shifted("|a\nb", "V>"), "    |a\nb");
+  assert.equal(run_shifted("|\t\tbcd", "V<"), "            |bcd");
+  assert.equal(run_shifted("|\n\n", "Vj>"), "|\n\n");
+  assert.equal(run_shifted("|   \n\n", "Vj>"), "      | \n\n");
+  assert.equal(run_shifted("|   \n   ", "Vj<"), "|\n");
+  assert.equal(run_shifted("  |a\n  b", "vj>"), "      |a\n      b");
+  assert.equal(run_shifted("|   a\n  b", "jlvk<"), "|a\nb");
+  assert.equal(run_shifted("|abcdef", "vll>"), "    |abcdef");
+  assert.equal(run_shifted("a|bc\ndef\nghi", "vjl>"), "    |abc\n    def\nghi");
+  assert.equal(run_shifted("a|bc\ndef\nghi", "vj$>"), "    |abc\n    def\nghi");
+});
+
+test("> and < do nothing without the block operations", () => {
+  assert.equal(run("|ab\ncd", "Vj>"), "ab\n|cd");
+  assert.equal(press(field("|ab\ncd"), "Vj>").state.mode, "visual_line");
+});
+
+test("a count multiplies the shift of > and <, and the shift width and expandtab set the indent", () => {
+  assert.equal(run_shifted("|  a\n b\nc", "Vj3>"), "              |a\n             b\nc");
+  assert.equal(run_at(2, true, "|a\nb", "Vj>"), "  |a\n  b");
+  assert.equal(run_at(4, false, "|  a\n\n b\n   \n\t\tc", "V4j>"), "      |a\n\n     b\n       \n\t\t    c");
+  assert.equal(run_at(4, false, "|  a\n\n b\n   \n\t\tc", "V4j<"), "|a\n\nb\n\n\t    c");
+  assert.equal(run_at(4, false, "|  \t  a\nb", "Vj>"), "\t      |a\n    b");
+  assert.equal(run_at(4, false, "|     a\nb", "Vj3>"), "\t\t |a\n\t    b");
+  assert.equal(run_at(4, false, "|          a", "V2<"), "  |a");
+  assert.equal(run_at(8, false, "|a\nb", "Vj>"), "\t|a\n\tb");
+});
+
+test("> and < leave the mode and write no register", () => {
+  const f = field("|ab\ncd");
+  f.view = SHIFT_VIEW;
+  press(f, "yyVj>");
+  assert.equal(f.state.mode, "normal");
+  assert.equal(f.state.registers['"']?.text, "ab");
+});
+
+test(". repeats > and < over the same rows from the caret", () => {
+  assert.equal(run_shifted("|a\nb\nc\nd", "Vj>j."), "    a\n        |b\n    c\nd");
+  assert.equal(run_shifted("|a\nb\nc\nd", "Vj>jj."), "    a\n    b\n    |c\n    d");
+  assert.equal(run_shifted("|a\nb\nc\nd", "vj2>jj."), "        a\n        b\n        |c\n        d");
 });

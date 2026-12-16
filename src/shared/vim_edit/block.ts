@@ -2,7 +2,7 @@
 // A column is a UTF-16 offset from the start of its row, so a tab or a wide character counts as one, as the engine's `j` and `k` do.
 
 import { case_of, CASE_KEYS } from "./edits.ts";
-import { after_char, apply_edit, base_start, clamp_caret, row_count, row_end, row_last, row_of, start_of_row } from "./lines.ts";
+import { after_char, apply_edit, base_start, clamp_caret, first_non_blank_in_row, row_count, row_end, row_last, row_of, start_of_row } from "./lines.ts";
 import { write_register } from "./registers.ts";
 import type { BlockFill, Done, Edit, VimState, VisualShape } from "./types.ts";
 import type { BlockOps, ReplayEnds, VisualContext, VisualEnds } from "./visual.ts";
@@ -60,7 +60,62 @@ function rewrite(text: string, rows: Row[], change: (part: string) => string): E
   return { start: rows[0]!.start, end: rows.at(-1)!.end, insert };
 }
 
-// One block key: `d x c s y r ~ I A` act on the covered part of every row, and `O` moves to the other corner of the same rows. Any other key refuses.
+// Tab stops sit every 8 columns, as in vim's default `tabstop`. A character other than a tab is one column wide, as in the rest of the engine.
+const TAB_STOP = 8;
+const is_blank = (char: string | undefined): boolean => char === " " || char === "\t";
+
+const width_to = (line: string, end: number): number => Array.from(line.slice(0, end)).reduce((width, char) => width + (char === "\t" ? TAB_STOP - (width % TAB_STOP) : 1), 0);
+
+// The blanks that fill columns [from, to): spaces, or without `expand` a tab for each tab stop passed, then spaces.
+function blanks(from: number, to: number, expand: boolean): string {
+  const tabs = expand ? 0 : Math.floor(to / TAB_STOP) - Math.floor(from / TAB_STOP);
+  return "\t".repeat(tabs) + " ".repeat(tabs ? to % TAB_STOP : to - from);
+}
+
+// The index of the first character at or after `from` that is no blank.
+function blank_end(line: string, from: number): number {
+  let at = from;
+  while (is_blank(line[at])) at++;
+  return at;
+}
+
+// One row of `>` or `<`, shifting the blanks that start at the index `left`. `>` rebuilds the blanks just before `left` too, as vim does, so a tab there turns to spaces. A block `<` keeps the characters before its goal column and turns only a tab that passes it into spaces. On a whole row (`v` and `V`) `<` rebuilds the indent.
+function shift_in_row(line: string, left: number, columns: number, right: boolean, expand: boolean, whole: boolean): string {
+  const after = blank_end(line, left);
+  const at = width_to(line, after);
+  if (right) {
+    let before = left;
+    while (before > 0 && is_blank(line[before - 1])) before--;
+    return line.slice(0, before) + blanks(width_to(line, before), at + columns, expand) + line.slice(after);
+  }
+  const goal = at - Math.min(at - width_to(line, left), columns);
+  if (whole) return blanks(0, goal, expand) + line.slice(after);
+  let kept = left;
+  let reached = width_to(line, left);
+  while (kept < after) {
+    const next = reached + (line[kept] === "\t" ? TAB_STOP - (reached % TAB_STOP) : 1);
+    if (next > goal) break;
+    [kept, reached] = [kept + 1, next];
+  }
+  return line.slice(0, kept) + " ".repeat(goal - reached) + line.slice(after);
+}
+
+// `<` and `>` over the rows of the block, or over whole rows (`left` undefined) in `v` and `V`. An empty row stays, and a block leaves a row that ends before its left column.
+function shift_rows(text: string, b: Block, left: number | undefined, right: boolean, columns: number, expand: boolean): Edit {
+  const first = start_of_row(text, b.first_row);
+  let start = first;
+  const lines: string[] = [];
+  for (let row = b.first_row; row <= b.last_row; row++) {
+    const end = row_end(text, start);
+    const line = text.slice(start, end);
+    const skip = !line || (left ?? 0) > line.length;
+    lines.push(skip ? line : shift_in_row(line, left === undefined ? 0 : base_start(text, start + left) - start, columns, right, expand, left === undefined));
+    start = end + 1;
+  }
+  return { start: first, end: start - 1, insert: lines.join("\n") };
+}
+
+// One block key: `d x c s y r ~ u U I A` act on the covered part of every row, and `O` moves to the other corner of the same rows. Any other key refuses.
 function operate(key: string, c: VisualContext): Done {
   const b = block_of(c.text, { ...c.ends, want: c.want });
   if (key === "O") {
@@ -74,10 +129,15 @@ function operate(key: string, c: VisualContext): Done {
     const anchor = same_row_at(c.ends.anchor, caret_col);
     return { caret, anchor, mode: "visual_block", want: { col: anchor_col, caret, anchor: { col: caret_col, caret: anchor } } };
   }
-  if (!/^[dcsyrI~uUA]$/.test(key)) return { caret: c.ends.caret, anchor: c.ends.anchor, refused: true, want: c.want };
+  if (!/^[dcsyrI~uUA<>]$/.test(key)) return { caret: c.ends.caret, anchor: c.ends.anchor, refused: true, want: c.want };
   const rows = rows_of(c.text, b);
   const home = start_of_row(c.text, b.first_row) + b.left;
   const done = { mode: "normal" as const, visual: shape_of(b, b.last_row - b.first_row + 1), repeatable: true };
+  if (key === "<" || key === ">") {
+    const block = c.mode === "visual_block";
+    const edit = shift_rows(c.text, b, block ? b.left : undefined, key === ">", c.indent!.width * c.count, c.indent!.expand);
+    return { ...done, counts_without_edit: true, edit, caret: block ? clamp_caret(apply_edit(c.text, edit), home) : first_non_blank_in_row(apply_edit(c.text, edit), start_of_row(c.text, b.first_row)) };
+  }
   if (key === "I" || key === "A") {
     const row_start = start_of_row(c.text, b.first_row);
     const row_finish = row_end(c.text, row_start);

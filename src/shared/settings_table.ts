@@ -121,6 +121,9 @@ export const SETTINGS_TABLE = {
   // vim's `timeout` and `timeoutlen`: a key held for an insert mode sequence types after `timeoutlen` ms with no next key. With `timeout` off it waits for the next key.
   timeout: { kind: "boolean", default: true },
   timeoutlen: { kind: "number", whole: true, min: 0, max: 10000, unit: "milliseconds", default: 1000 },
+  // vim's `shiftwidth` and `expandtab`, for `<` and `>` in the visual modes of vim mode. Off, the indent is built from tabs of 8 columns and then spaces.
+  shiftwidth: { kind: "number", whole: true, min: 1, max: 16, unit: "columns", default: 4 },
+  expandtab: { kind: "boolean", default: true },
   mode_indicator: { kind: "enum", values: ["always", "not_normal", "off"], default: "always" },
   ui_style: { kind: "enum", values: UI_STYLE_NAMES, default: DEFAULT_UI_STYLE },
   // The theme names are examples, not an enum: a theme file in the config directory takes any name. `desktop` follows the theme the desktop pushed over the bridge.

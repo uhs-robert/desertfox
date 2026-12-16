@@ -131,6 +131,7 @@ function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean
     },
     set_part: (part) => parts.push(part),
     block: () => (options.block ? { ...BLOCK_OPS, draw_: (_box, ends) => draws.push(`${ends.anchor} ${ends.caret}`), clear_: () => {} } : undefined),
+    indent: () => ({ width: 4, expand: true }),
     load_block: () => undefined,
     hold_keys: (until) => holds.push(until),
     drop_held: () => void drops.push("dropped"),
@@ -1116,6 +1117,36 @@ test("the first block key loads the bundle and holds the keys, and a failed load
   loads[0]!({ ok: false, message: "could not load" });
   assert.equal((await kept).ok, false);
   assert.equal(s.parts.at(-1), undefined, "the mode stays as it was");
+});
+
+test("< and > in a visual mode load the block bundle and shift the rows with the indent setting, and r then < loads nothing", async () => {
+  const s = setup("a\n b", 0, { block: true });
+  let loads = 0;
+  s.deps.load_block = () => (loads++, undefined);
+  await type(s, "V", "j", ">");
+  assert.equal(s.box.value, "    a\n     b");
+  assert.equal(loads, 1);
+  s.deps.indent = () => ({ width: 2, expand: false });
+  await type(s, "V", "<");
+  assert.equal(s.box.value, "  a\n     b");
+  await type(s, "V", "r", "<");
+  assert.equal(s.box.value, "<<<\n     b");
+  assert.equal(loads, 2, "only the two shifts asked for the bundle");
+});
+
+test("a shift that waits for the bundle holds the keys, and a failed load leaves the mode", async () => {
+  const loads: ((outcome: { ok: boolean; message?: string }) => void)[] = [];
+  const s = setup("a\nb", 0, { block: true });
+  await type(s, "V");
+  s.deps.load_block = () => new Promise((resolve) => loads.push(resolve as never)) as never;
+  const kept = s.session.on_token(">");
+  assert.equal(kept, "handled");
+  assert.equal(s.holds.length, 1);
+  loads[0]!({ ok: false, message: "could not load" });
+  await s.holds[0];
+  assert.equal(s.box.value, "a\nb");
+  assert.equal(s.parts.at(-1), "vim_visual_line", "the mode stays as it was");
+  assert.equal(s.drops.length, 1);
 });
 
 test("a block load that finishes after the focus moved replays nothing and drops the held keys, as one that fails does", async () => {

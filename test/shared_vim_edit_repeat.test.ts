@@ -77,6 +77,20 @@ test("n after a repeat uses the search of the last * or #", () => {
   assert.equal(run("|ab cd ab cd", "*xn"), "|ab cd b cd");
 });
 
+test(". repeats a block > over the same rows and width from the caret", () => {
+  const block = { ...BLOCK_OPS, draw_: () => {}, clear_: () => {} };
+  let text = "ab\nab\nab\nab";
+  let state = initial_state();
+  let at = { caret: 1, anchor: 1 };
+  for (const key of ["<C-v>", "j", ">", "j", "j", "."]) {
+    const result = vim_key(state, key, { text, ...at, block, indent: { width: 2, expand: true } });
+    state = result.state;
+    if (result.edit) text = text.slice(0, result.edit.start) + result.edit.insert + text.slice(result.edit.end);
+    at = { caret: result.caret, anchor: result.anchor };
+  }
+  assert.equal(text, "a  b\na  b\na  b\na  b");
+});
+
 test(". repeats a block u over the same rows and width from the caret", () => {
   const block = { ...BLOCK_OPS, draw_: () => {}, clear_: () => {} };
   let text = "ab\nab\nab\nab";

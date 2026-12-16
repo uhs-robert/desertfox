@@ -4,13 +4,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BLOCK_OPS } from "../src/shared/vim_edit/block.ts";
 import { clamp_caret, initial_state, vim_key } from "../src/shared/vim_edit/index.ts";
-import type { BlockOps, Edit, VimResult } from "../src/shared/vim_edit/index.ts";
+import type { BlockOps, Edit, Indent, VimResult } from "../src/shared/vim_edit/index.ts";
 
 const block: BlockOps = { ...BLOCK_OPS, draw_: () => {}, clear_: () => {} };
 const land = (text: string, edit: Edit | undefined): string => (edit ? text.slice(0, edit.start) + edit.insert + text.slice(edit.end) : text);
 
 // Keys are single characters or `<Name>` tokens. After an insert command the characters are typed until `<Escape>`, which copies them into the other rows and rests the caret as the session does.
-function play(start: string, keys: string, with_block: BlockOps | null = block) {
+function play(start: string, keys: string, with_block: BlockOps | null = block, indent: Indent = { width: 4, expand: true }) {
   let text = start.replace("|", "");
   let caret = Math.max(0, start.indexOf("|"));
   let anchor = caret;
@@ -29,7 +29,7 @@ function play(start: string, keys: string, with_block: BlockOps | null = block) 
     else if (caret > 0 && text[caret - 1] !== "\n") caret--;
     anchor = caret;
   };
-  for (const key of keys.match(/<[^>]+>|=[^<]*|./gsu)!) {
+  for (const key of keys.match(/<(?:C-.|[A-Z][A-Za-z0-9]*)>|=[^<]*|./gsu)!) {
     if (inserting && key === "<Escape>") {
       last_typed = typed;
       type_in(inserting, typed);
@@ -38,7 +38,7 @@ function play(start: string, keys: string, with_block: BlockOps | null = block) 
     } else if (inserting) typed += key === "<Enter>" ? "\n" : key.slice(1);
     else {
       const replay = key === "." && state.mode === "normal";
-      const result = vim_key(state, key, { text, caret, anchor, block: with_block ?? undefined });
+      const result = vim_key(state, key, { text, caret, anchor, block: with_block ?? undefined, indent });
       state = result.state;
       text = land(text, result.edit);
       caret = result.caret;
@@ -51,6 +51,8 @@ function play(start: string, keys: string, with_block: BlockOps | null = block) 
   return { shown: text.slice(0, caret) + "|" + text.slice(caret), state, refused, register: state.registers['"'] };
 }
 const run = (start: string, keys: string): string => play(start, keys).shown;
+// The same with the settings `shiftwidth` and `expandtab`.
+const run_at = (width: number, expand: boolean, start: string, keys: string): string => play(start, keys, block, { width, expand }).shown;
 
 test("I types at the left column of every row, skips a row that ends before it and keeps a row that ends at it", () => {
   assert.equal(run("|abcdef\nab\nabcdefgh", "lll<C-v>jjI=X<Escape>"), "abc|Xdef\nab\nabcXdefgh");
@@ -154,6 +156,74 @@ test(". repeats u and U over the same rows and width from the caret", () => {
   assert.equal(run("|abcd\nabcd\nabcd\nabcd", "<C-v>jlUjj."), "ABcd\nABcd\n|ABcd\nABcd");
 });
 
+test("> adds the indent at the left column of every row, skips an empty row and a row that ends before it, and pads a row that ends at it", () => {
+  assert.equal(run("|abcdef\nabc\nab", "<C-v>jjl>"), "|    abcdef\n    abc\n    ab");
+  assert.equal(run("|abcdef\nabcdef", "l<C-v>j>"), "a|    bcdef\na    bcdef");
+  assert.equal(run("a|bcdef\nabc\nab\n   \n \nxyzxyz", "<C-v>jjjjjl>"), "a|    bcdef\na    bc\na    b\n       \n     \nx    yzxyz");
+  assert.equal(run("abc|def\nab\n\nxyzxyz", "<C-v>jjjl>"), "abc|    def\nab\n\nxyz    xyz");
+  assert.equal(run("abc|def\nabc\nab\n   \n \nxyzxyz", "<C-v>jjjjjl>"), "abc|    def\nabc    \nab\n       \n \nxyz    xyz");
+  assert.equal(run("abcd|ef\nab\nabcdef", "<C-v>jj>"), "abcd|    ef\nab\nabcd    ef");
+  assert.equal(run("|\n\nabc", "<C-v>jj>"), "|\n\n    abc");
+  assert.equal(run("|a\n\nabc", "<C-v>jj>"), "|    a\n\n    abc");
+});
+
+test("> and < take the left column of the block whichever end the caret is on, and a count multiplies the shift", () => {
+  assert.equal(run("ab|cdef\nabcdef\nabcd", "<C-v>jjO>"), "ab|    cdef\nab    cdef\nab    cd");
+  assert.equal(run("|ab\nabcdef\nabcdef", "jllll<C-v>jh>"), "ab\nabc|    def\nabc    def");
+  assert.equal(run("|abcdef\nabcdef", "ll<C-v>jk>"), "ab|    cdef\nabcdef");
+  assert.equal(run("a|bcdef\nabc\nab", "<C-v>jj2>"), "a|        bcdef\na        bc\na        b");
+  assert.equal(run("a|bcdef\nabc\nab", "<C-v>jj$3>"), "a|            bcdef\na            bc\na            b");
+  assert.equal(run("a|bcdef\nabc\nab", "<C-v>jj$>"), "a|    bcdef\na    bc\na    b");
+  assert.equal(run_at(2, true, "|abc\nabc", "<C-v>j>"), "|  abc\n  abc");
+});
+
+test("> and < leave the mode, write no register and leave the one that is there", () => {
+  const played = play("a|bcd\nabcd", "<C-v>jlyl<C-v>j>");
+  assert.equal(played.state.mode, "normal");
+  assert.deepEqual(played.register, { text: "bc\nbc", linewise: false });
+  assert.equal(play("|abc\nabc", "<C-v>j<").state.mode, "normal");
+});
+
+test("< removes up to the shift of blanks that start at the left column, and nothing when the left column is no blank", () => {
+  assert.equal(run("a|b  cd\nab  cd", "<C-v>j<"), "a|b  cd\nab  cd");
+  assert.equal(run("a|    bcd\na    bcd", "<C-v>j<"), "a|bcd\nabcd");
+  assert.equal(run("a|  bcd\na  bcd", "<C-v>j<"), "a|bcd\nabcd");
+  assert.equal(run("a|  bcd\na  bcd", "<C-v>j3<"), "a|bcd\nabcd");
+  assert.equal(run("a|      bcd\na      bcd", "<C-v>j2<"), "a|bcd\nabcd");
+  assert.equal(run("|\t  bcd\n\t  bcd", "ll<C-v>j<"), "\t |bcd\n\t bcd");
+});
+
+test("a tab counts for the columns to its next stop of 8, and < turns a tab it cuts into spaces", () => {
+  assert.equal(run("|a\tbcd\na\tbcd", "l<C-v>j<"), "a|   bcd\na   bcd");
+  assert.equal(run("|\t\tbcd\n\t\tbcd", "<C-v>j<"), "|\t    bcd\n\t    bcd");
+  assert.equal(run_at(4, false, "|x  \ty", "ll<C-v><"), "x |  y");
+  assert.equal(run_at(4, false, "|x       y", "lll<C-v><"), "x  | y");
+  assert.equal(run_at(4, false, "|\t\tbcd", "<C-v><"), "|\t    bcd");
+  assert.equal(run_at(4, false, "|          x", "<C-v>2<"), "|  x");
+  assert.equal(run_at(4, false, "|\t  bcd", "ll<C-v><"), "\t |bcd");
+});
+
+test("> rebuilds the blanks around the left column, with spaces for expandtab and tabs then spaces without it", () => {
+  assert.equal(run("|\tbcd\n\tbcd", "l<C-v>j>"), " |           bcd\n            bcd");
+  assert.equal(run("|\t  bcd", "ll<C-v>>"), "  |            bcd");
+  assert.equal(run_at(4, false, "|abcd\nabcd", "l<C-v>j>"), "a|    bcd\na    bcd");
+  assert.equal(run_at(4, false, "|abcd\nabcd", "l<C-v>j2>"), "a|\t bcd\na\t bcd");
+  assert.equal(run_at(4, false, "|abcd\nabcd", "l<C-v>j3>"), "a|\t     bcd\na\t     bcd");
+  assert.equal(run_at(8, false, "|abcd\nabcd", "l<C-v>j>"), "a|\t bcd\na\t bcd");
+  assert.equal(run_at(4, false, "|abcdefghij", "llllll<C-v>>"), "abcdef|\t  ghij");
+  assert.equal(run_at(4, false, "|\tabcd", "l<C-v>>"), "\t|    abcd");
+  assert.equal(run_at(4, false, "|\t  bcd", "ll<C-v>>"), "\t |     bcd");
+  assert.equal(run_at(4, false, "|x  \ty", "ll<C-v>>"), "x\t|    y");
+  assert.equal(run_at(4, false, "|       x  y", "lllll<C-v>3>"), "\t\t   |x  y");
+});
+
+test(". repeats > and < over the same rows and width from the caret, with the count of the first run", () => {
+  assert.equal(run("|abc\nabc\nabc\nabc", "l<C-v>j>jj."), "a    bc\na    bc\na|    bc\na    bc");
+  assert.equal(run("|abc\nabc\nabc\nabc", "l<C-v>j2>jj."), "a        bc\na        bc\na|        bc\na        bc");
+  assert.equal(run("|abc\nabc\nabc\nabc", "l<C-v>j>j<C-v>j<"), "a    bc\na|bc\nabc\nabc");
+  assert.equal(run("|x\nx", "<C-v>j<j."), "x\n|x");
+});
+
 test("I does not split an emoji at the block column of the first row", () => {
   assert.equal(run("a\u{1F600}x\nab|c", "<C-v>klI=Z<Escape>"), "aZ|\u{1F600}x\nabZc");
 });
@@ -205,7 +275,7 @@ test("random block keys keep the text and the caret valid", () => {
   let seed = 11;
   const next = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
   const texts = ["a\u{1F600}b\u{1F600}\u{1F600}\n\u{1F600}x\nab", "abc\n\n\u{1F600}\n  d e", "x", "\n\nabcdef\nab"];
-  const keys = ["j", "k", "l", "h", "$", "0", "o", "O", "d", "c", "y", "r", "~", "u", "U", "I", "A", "x", "s", ".", "<Escape>", "<C-v>", "v", "=\u{1F600}", "=z", "Q"];
+  const keys = ["j", "k", "l", "h", "$", "0", "o", "O", "d", "c", "y", "r", "~", "u", "U", "<", ">", "I", "A", "x", "s", ".", "<Escape>", "<C-v>", "v", "=\u{1F600}", "=z", "Q"];
   for (let run = 0; run < 800; run++) {
     const text = texts[Math.floor(next() * texts.length)]!;
     const script = Array.from({ length: 12 }, () => keys[Math.floor(next() * keys.length)]!).join("");
