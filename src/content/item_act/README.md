@@ -7,6 +7,7 @@ Behavior is in `docs/design/bundles.md`, section "Item action files for the item
 - `main.ts`: registers `page.item_action` (`toggle`, `open`, `toggle_range`, `open_range`, `open_background`) and `page.item_focus`.
 - `focus.ts`: the focus ring behind `page.item_focus`.
 - `checkbox.ts`: `checkbox_in`, which finds the checkbox of an item.
+- `media.ts`: `toggle_media_in`, the play or pause step of Space.
 - `fold.ts`: `fold_control_in` and `toggle_control_in`, the control Space clicks.
 - `first_shown.ts`: the shared search for the first shown match in an item.
 

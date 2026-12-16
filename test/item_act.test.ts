@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkbox_in } from "../src/content/item_act/checkbox.ts";
+import { toggle_media_in } from "../src/content/item_act/media.ts";
 import { fold_control_in, toggle_control_in } from "../src/content/item_act/fold.ts";
 
 // An item of fake elements. A selector matches the elements whose `kind` it names, and `shown` stands for the visibility rule.
@@ -287,4 +288,58 @@ test("a row link with no href (a role=button element) counts as no link", async 
   assert.deepEqual(buttons.sent, []);
   const mixed = await run_open("open_background", "item_visual", { addresses: ["", "https://b/"], from: 0, to: 1 });
   assert.deepEqual(mixed.sent, [{ url: "https://b/", where: "background" }]);
+});
+
+// A fake media element. `play_result` is what play() returns, so a test can make it reject.
+const media_item = (players: { name: string; shown: boolean; paused?: boolean; ended?: boolean; play_result?: Promise<void>; shadow?: unknown[] }[], log: string[]) =>
+  ({
+    querySelectorAll: () =>
+      players.map((player) => ({
+        localName: "video",
+        openOrClosedShadowRoot: null,
+        checkVisibility: () => player.shown,
+        getClientRects: () => (player.shown ? [{}] : []),
+        paused: player.paused ?? true,
+        ended: player.ended ?? false,
+        play: () => (log.push(`play ${player.name}`), player.play_result ?? Promise.resolve()),
+        pause: () => void log.push(`pause ${player.name}`),
+      })),
+  }) as unknown as Element;
+
+test("Space on an item with media and nothing to click plays a paused video and pauses a playing one", () => {
+  const log: string[] = [];
+  assert.equal(toggle_media_in(media_item([{ name: "a", shown: true }], log)), true);
+  assert.equal(toggle_media_in(media_item([{ name: "b", shown: true, paused: false }], log)), true);
+  assert.equal(toggle_media_in(media_item([{ name: "c", shown: true, ended: true, paused: false }], log)), true);
+  assert.deepEqual(log, ["play a", "pause b", "play c"]);
+});
+
+test("the media step is last: a checkbox or a fold control comes first, and the toggle control leaves media alone", () => {
+  const item = item_of([shown_box("native", 'type="checkbox"'), shown_box("summary", "details > summary")]);
+  assert.equal(name_of(toggle_control_in(item)), "native");
+  assert.equal(toggle_control_in(item_of([shown_box("video", "video")])), undefined);
+});
+
+test("with several players the first shown one is taken, and an item with none shown has no media step", () => {
+  const log: string[] = [];
+  assert.equal(toggle_media_in(media_item([{ name: "hidden", shown: false }, { name: "first", shown: true }, { name: "second", shown: true }], log)), true);
+  assert.deepEqual(log, ["play first"]);
+  assert.equal(toggle_media_in(media_item([{ name: "hidden", shown: false }], log)), false);
+  assert.equal(toggle_media_in(media_item([], log)), false);
+});
+
+test("a play() the browser refuses is dropped and raises nothing", async () => {
+  const log: string[] = [];
+  const rejected = Promise.reject(new Error("NotAllowedError"));
+  assert.equal(toggle_media_in(media_item([{ name: "a", shown: true, play_result: rejected }], log)), true);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(log, ["play a"]);
+});
+
+test("a video inside a closed shadow root is found", () => {
+  const log: string[] = [];
+  const inner = { localName: "video", checkVisibility: () => true, getClientRects: () => [{}], paused: true, ended: false, play: () => (log.push("play inner"), Promise.resolve()), pause: () => {}, openOrClosedShadowRoot: null };
+  const host = { localName: "x-player", openOrClosedShadowRoot: { querySelectorAll: () => [inner] }, shadowRoot: null };
+  assert.equal(toggle_media_in({ querySelectorAll: () => [host] } as unknown as Element), true);
+  assert.deepEqual(log, ["play inner"]);
 });

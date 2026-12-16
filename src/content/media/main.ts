@@ -4,7 +4,8 @@ import { youtube_player } from "../quality/youtube.ts";
 import type { YouTubePage } from "../quality/youtube.ts";
 import type { MediaRequest } from "../../shared/media.ts";
 import { enter_fullscreen, leave_fullscreen } from "../fullscreen.ts";
-import { apply_in_frame, media_in, scan_frame, visible_area } from "./frame_media.ts";
+import { media_in } from "../lib/media_in.ts";
+import { apply_in_frame, scan_frame, visible_area } from "./frame_media.ts";
 import type { FrameView, Player } from "./frame_media.ts";
 
 type MediaWindow = { desertfox_media_ready?: true; desertfox_pin?: WeakRef<Element>; wrappedJSObject: YouTubePage };

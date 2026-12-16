@@ -41,6 +41,22 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     await poll_until("the button expanded", async () => (await state()) === '[false,"true"]');
   });
 
+  await run_case("Space plays and pauses a video of the item, and a fold comes first", async () => {
+    await open_page("item_list", "ia_media", { new_tab: true });
+    await press_keys("I");
+    await expect_badge("ITEM");
+    await expect_focus("c0");
+    const paused = (id) => in_active_tab(`String(document.getElementById("${id}").paused)`);
+    await press_keys("-k", "space");
+    await poll_until("the video playing", async () => (await paused("vid0")) === "false");
+    await press_keys("-k", "space");
+    await poll_until("the video paused", async () => (await paused("vid0")) === "true");
+    await press_keys("j");
+    await expect_focus("c1");
+    await press_keys("-k", "space");
+    await poll_until("the fold opened and the video left alone", async () => (await in_active_tab(`String(document.getElementById("mfold1").open)`)) === "true" && (await paused("vid1")) === "true");
+  });
+
   await run_case("f labels the page, and the current item's targets take the first labels", async () => {
     await open_boxes("ia_scope");
     await press_keys("jj");

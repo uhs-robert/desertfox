@@ -1,10 +1,11 @@
-// The `item_act` bundle: `page.item_action`, which acts on the current item of item mode (Space toggles its checkbox, else folds its section, Enter opens its link or clicks the element focused inside it) and `page.item_focus` (Tab and Shift-Tab step the focus through the item). Loaded on the first press.
+// The `item_act` bundle: `page.item_action`, which acts on the current item of item mode (Space toggles its checkbox, else folds its section, else plays or pauses its video or audio, Enter opens its link or clicks the element focused inside it) and `page.item_focus` (Tab and Shift-Tab step the focus through the item). Loaded on the first press.
 
 import { RuntimeRefusal } from "../../shared/command.ts";
 import type { PageHostApi } from "../bundle_host.ts";
 import { click_like_a_hint } from "../lib/actions.ts";
 import { checkbox_in } from "./checkbox.ts";
 import { toggle_control_in } from "./fold.ts";
+import { toggle_media_in } from "./media.ts";
 import { focusables_in, next_focus } from "./focus.ts";
 
 declare const browser: MessagingBrowser;
@@ -63,6 +64,8 @@ if (!item_act.desertfox_item_act_ready && host) {
     const current = await current_item();
     const toggle = args.action === "toggle";
     const clicked = toggle ? toggle_control_in(current.item, args.target as string) : (document.activeElement === tabbed && current.item.contains(tabbed) ? tabbed : current.link);
+    // Media is the last step, and a site row's `target` never reaches it.
+    if (!clicked && toggle && !args.target && toggle_media_in(current.item)) return;
     if (!clicked) throw new RuntimeRefusal(toggle ? "Nothing to toggle in this item" : "This item has no link");
     click_like_a_hint(clicked as HTMLElement);
   });
