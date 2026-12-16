@@ -1351,6 +1351,33 @@ test("u with nothing to undo in an editor that takes the key anyway says so", as
   assert.match(outcome.message, /Nothing to undo/);
 });
 
+test("a count of u with nothing to undo in an editor that takes the key anyway sends one key", async () => {
+  const s = setup("abc", 0);
+  const session = quill_session(s);
+  await session.run(["u"], undefined, 5);
+  assert.equal(s.log.filter((entry) => entry.startsWith("undo")).length, 1);
+  await session.run(["<C-r>"], undefined, undefined);
+  assert.equal(s.log.filter((entry) => entry.startsWith("redo")).length, 1, "no group was pushed for the redo to walk");
+});
+
+test("a password insert that the focus leaves keeps no text, though the field no longer reads as secret", async () => {
+  const s = setup("one two", 0);
+  // The check reads the focused field, so once the focus has left it says the password is no secret.
+  let asked_after_focus_left = 0;
+  const session = create_session({ ...s.deps, is_secret: () => (s.focus.element === s.box ? true : (asked_after_focus_left++, false)) });
+  session.start();
+  for (const key of ["c", "w"]) if (session.on_token(key) === "pass") await session.run([key], undefined, undefined);
+  typed_step(s, "foo");
+  s.focus.element = box_with("other", 0);
+  session.focus_left();
+  assert.equal(asked_after_focus_left, 0, "the group goes by the secret state of the insert's start");
+  s.focus.element = s.box;
+  session.exit("normal");
+  session.start();
+  await session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, " two", "no text kept, so u is one page step");
+});
+
 test("an entry with no text in it as the first step of a walk is a done u, and the group stays", async () => {
   const s = setup("abc", 0);
   await type(s, "x");
