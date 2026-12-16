@@ -8,8 +8,9 @@ import type { Handlers } from "../../src/background/message_table.ts";
 import type { ToBackground } from "../../src/shared/messages/map.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_PROTOCOL_VERSION as V, decode_keymap_value, json_bytes, MAX_KIND_BYTES, MAX_MESSAGES, MAX_STATE_TABS, MESSAGE_MIN_GAP_MS, SNAPSHOT_PART_NAMES, SNAPSHOT_PARTS, validate_snapshot } from "../../src/shared/browser_module_protocol.ts";
 import type { SnapshotPart } from "../../src/shared/browser_module_protocol.ts";
-import { BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY, CONFIG_STATUS_STORAGE_KEY, WARNINGS_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
+import { BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY, CONFIG_STATUS_STORAGE_KEY, WARNINGS_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { THEME_STORAGE_KEY } from "../../src/shared/theme/apply.ts";
+import { COMPILED_KEYMAP_STORAGE_KEY } from "../../src/shared/prefix_tree.ts";
 
 type Sender = browser.runtime.MessageSender;
 type Seen = { message: Record<string, unknown>; sender: Sender };
@@ -31,12 +32,6 @@ function setup(options: { on?: boolean; tabs?: browser.tabs.Tab[]; parts?: Parti
       Object.entries(items).forEach(([key, value]) => data.set(key, structuredClone(value)));
     },
     remove: async (keys: string | string[]) => void [keys].flat().forEach((key) => data.delete(key)),
-  };
-  // The extension's storage.local, which holds the help page's warnings list.
-  const local_data = new Map<string, unknown>();
-  const local = {
-    get: async (key: string) => (local_data.has(key) ? { [key]: structuredClone(local_data.get(key)) } : {}),
-    set: async (items: Record<string, unknown>) => Object.entries(items).forEach(([key, value]) => local_data.set(key, structuredClone(value))),
   };
   const seen: Seen[] = [];
   const forgotten: number[] = [];
@@ -61,7 +56,6 @@ function setup(options: { on?: boolean; tabs?: browser.tabs.Tab[]; parts?: Parti
   const ended: (number[] | undefined)[] = [];
   const rpc = create_browser_module_rpc({
     session: session as never,
-    local: local as never,
     is_on: async () => config.on,
     addons_on: async () => config.on && config.addons_on,
     own_base: OWN_BASE,
@@ -106,7 +100,7 @@ function setup(options: { on?: boolean; tabs?: browser.tabs.Tab[]; parts?: Parti
   const pushes = () => outbox().filter((message) => message.kind === "page_push") as { id: string; args: { tab_id: number; message: string } }[];
   // The module's reply to a push, written into chrome's list.
   const answer_push = (id: string, reply: Record<string, unknown>) => from_module([{ v: V, reply_to: id, ok: true, ...reply }]);
-  return { data, local_data, config, rpc, forgotten, module, seen, answers, from_module, settle, outbox, page_replies, base_replies, pushes, answer_push, written: () => written, ended };
+  return { data, config, rpc, forgotten, module, seen, answers, from_module, settle, outbox, page_replies, base_replies, pushes, answer_push, written: () => written, ended };
 }
 
 let ids = 0;
@@ -560,32 +554,30 @@ test("a part dropped over its cap warns once per part with its size and cap, and
   assert.equal(warn.mock.callCount(), 2);
 });
 
-test("a part dropped over its cap adds one line to the help page warnings, which a publish keeps and a good write or the setting off removes", async (t) => {
+test("a part dropped over its cap gets one line under its own session key, which a config publish leaves alone and a good write or the setting off clears", async (t) => {
   t.mock.method(console, "warn", () => undefined);
-  const { rpc, config, local_data, settle } = setup();
-  const warnings = () => local_data.get(WARNINGS_STORAGE_KEY) as string[] | undefined;
-  local_data.set(WARNINGS_STORAGE_KEY, ["keymap: a user warning"]);
+  const { rpc, config, data, settle } = setup();
+  const lines = () => data.get(BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY) as string[] | undefined;
+  await rpc.sync();
+  assert.deepEqual(lines(), [], "the first write clears what an earlier background left");
   config.parts.keymap = { format_version: 1, modes: {}, pad: incompressible(SNAPSHOT_PARTS.keymap.max_bytes) };
   await rpc.sync();
-  await rpc.sync();
-  assert.equal(warnings()!.length, 2, "the line is written once, beside the config's own warnings");
-  assert.equal(warnings()![0], "keymap: a user warning");
-  assert.match(warnings()![1]!, /^locked pages: the keymap snapshot is \d+ bytes, over its cap of 524288, so DesertFox keys stop on add-on popups, .*Reader View/);
-  // A publish writes the whole list again, without the line.
-  local_data.set(WARNINGS_STORAGE_KEY, ["keymap: another warning"]);
-  rpc.storage_changed({ [WARNINGS_STORAGE_KEY]: {} }, "local");
+  assert.equal(lines()!.length, 1);
+  assert.match(lines()![0]!, /^locked pages: the keymap snapshot is \d+ bytes, over its cap of 524288, so DesertFox keys stop on add-on popups, .*Reader View/);
+  // A publish replaces the config's own warnings list and writes the keymap again, still over its cap.
+  rpc.storage_changed({ [WARNINGS_STORAGE_KEY]: {}, [COMPILED_KEYMAP_STORAGE_KEY]: {}, [CONFIG_STATUS_STORAGE_KEY]: {} }, "local");
   await settle();
-  assert.equal(warnings()!.length, 2, "the line comes back after a publish");
-  assert.match(warnings()![1]!, /^locked pages: the keymap snapshot/);
+  await rpc.sync();
+  assert.equal(lines()!.length, 1, "the line stays through a publish");
   config.parts.keymap = { format_version: 1, modes: {} };
   await rpc.sync();
-  assert.deepEqual(warnings(), ["keymap: another warning"], "the line goes once the part writes again");
+  assert.deepEqual(lines(), [], "the line goes once the part writes again");
   config.parts.keymap = { format_version: 1, modes: {}, pad: incompressible(SNAPSHOT_PARTS.keymap.max_bytes) };
   await rpc.sync();
-  assert.equal(warnings()!.length, 2);
+  assert.equal(lines()!.length, 1);
   config.on = false;
   await rpc.sync();
-  assert.deepEqual(warnings(), ["keymap: another warning"], "with page code off, no part is missed");
+  assert.deepEqual(lines(), [], "with page code off, no part is missed");
 });
 
 test("a push names the document whose call locked the tab, and once chrome says it is gone no push goes out", async () => {

@@ -107,6 +107,8 @@ test("no keymap gives no answer", () => {
 // The cap is the runtime's: `write_parts` drops a keymap over it, and the page code then stops on every locked page. The snapshot travels gzipped, so the shipped keymap takes a small part of it.
 // A user's keymap.toml and keymap.d add about 40 KB as plain JSON (the owner's added 37.6 KB). The room for them is counted at that plain size, as if gzip saved nothing on them.
 const USER_RULES_ALLOWANCE_BYTES = 40 * 1024;
+// About four times the 32 KB the shipped keymap takes encoded today.
+const ENCODED_SHIPPED_BUDGET_BYTES = 128 * 1024;
 
 test("the encoded keymap snapshot with the shipped site rows leaves room under the cap for a user's own rules", async () => {
   const shipped = compiled_with({ site_rules: [] });
@@ -115,6 +117,8 @@ test("the encoded keymap snapshot with the shipped site rows leaves room under t
   console.log(`keymap snapshot: ${json_bytes({ v: BROWSER_MODULE_PROTOCOL_VERSION, value: keymap_snapshot_of(shipped) })} bytes as plain JSON, ${bytes} encoded, of ${MAX_SNAPSHOT_BYTES}`);
   assert.equal(validate_snapshot("keymap", snapshot).ok, true);
   assert.ok(bytes + USER_RULES_ALLOWANCE_BYTES <= MAX_SNAPSHOT_BYTES, `${bytes} encoded bytes leave less than ${USER_RULES_ALLOWANCE_BYTES} for user rules`);
+  // The cap leaves room for years of growth. Past this, something in the keymap compresses badly and needs a look before the room goes.
+  assert.ok(bytes < ENCODED_SHIPPED_BUDGET_BYTES, `the shipped keymap is ${bytes} bytes encoded, over the ${ENCODED_SHIPPED_BUDGET_BYTES} byte budget`);
 });
 
 test("the encoded keymap snapshot decodes to the keymap it was made from", async () => {

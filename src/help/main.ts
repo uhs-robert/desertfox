@@ -3,7 +3,7 @@ import { COMPILED_KEYMAP_STORAGE_KEY, current_keymap } from "../shared/prefix_tr
 import type { CompiledKeymap } from "../shared/prefix_tree.ts";
 import { build_config_status, load_effective_config } from "../shared/config/config_load.ts";
 import { default_engine_names } from "../shared/config.ts";
-import { BROWSER_MODULE_STATUS_STORAGE_KEY, WARNINGS_STORAGE_KEY } from "../shared/config/storage_keys.ts";
+import { BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY, WARNINGS_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import { takes_window_keys } from "../shared/browser_module_protocol.ts";
 import type { ModuleStatus } from "../shared/browser_module_protocol.ts";
 import { shown_keymap } from "../shared/window_table.ts";
@@ -159,13 +159,14 @@ let window_keys_taken = false;
 async function load_inputs(): Promise<Inputs> {
   const commands_file = await load_commands_file();
   const stored = await browser.storage.local.get([COMPILED_KEYMAP_STORAGE_KEY, WARNINGS_STORAGE_KEY]);
+  const dropped_parts = (await browser.storage.session.get(BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY))[BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY] as string[] | undefined;
   const { config, source, edits, config_settings } = await load_effective_config();
   window_keys_taken = takes_window_keys(await read_module_status());
   const keymap = current_keymap(stored[COMPILED_KEYMAP_STORAGE_KEY] as CompiledKeymap | undefined);
   const model = build_help_model(
     commands_file.commands,
     keymap && shown_keymap(keymap, window_keys_taken),
-    (stored[WARNINGS_STORAGE_KEY] as string[] | undefined) ?? [],
+    [...((stored[WARNINGS_STORAGE_KEY] as string[] | undefined) ?? []), ...(dropped_parts ?? [])],
     { search_engines: Object.keys(config.search_engines) },
     config.search_engines,
     // The same shape the background stores, built from the fresh load so a config.reload shows at once.
@@ -210,7 +211,9 @@ const open_user_css_hold = create_user_css_gate(follow_user_css());
 const boxes = create_settings_boxes({ send: (message) => browser.runtime.sendMessage(message), on_changed: browser.storage.onChanged as never, key_capture, command_names, files_session, host_start_session, open_hold: open_user_css_hold });
 follow_settings(draw);
 // A module that comes or goes changes which keys run. The status is written again on each hello, so only a change of that draws.
+// A snapshot part dropped over its cap, or fitting again, changes the warnings with no settings change.
 browser.storage.onChanged.addListener((changes, area) => {
+  if (area === "session" && BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY in changes && current) return void draw(false).catch(warn_and_go("help.snapshot_warnings"));
   const change = area === "session" ? changes[BROWSER_MODULE_STATUS_STORAGE_KEY] : undefined;
   if (change && current && takes_window_keys(change.newValue as ModuleStatus | undefined) !== window_keys_taken) void draw(false).catch(warn_and_go("help.window_keys"));
 });
