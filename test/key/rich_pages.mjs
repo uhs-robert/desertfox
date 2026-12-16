@@ -2,26 +2,37 @@
 //   plain:  a bare editing host of paragraphs, as the browser edits it with its own undo.
 //   model:  a small stand-in for a framework editor such as ProseMirror, with its class. It keeps the text as a list of paragraphs, rebuilds all its DOM from that list after each input, puts the caret back, and keeps its own history on Ctrl+Z and Ctrl+Y, grouping inputs within five seconds. The browser's undo does nothing in it.
 //   wrapped: the host sits in a `.cm-editor` element, which vim mode leaves alone.
+// More words change either kind:
+//   marks:    (bare host) the rows hold a `<b>` run and a `<span contenteditable="false" data-chip>` chip, and `data-marks` publishes the bold runs and the chip count as JSON.
+//   split:    (stand-in) the history groups only inputs in the same paragraph, as ProseMirror groups only adjacent edits, so an edit that lands row by row is one history entry per row.
+//   collapse: the host collapses blanks (`white-space: normal`) in place of `pre-wrap`, so spaces that `A` pads a short row with do not show in the text.
+//   scroll:   the host is short and scrolls, over twelve rows.
 // The page publishes its state on the body, where the test reads it from outside the page's world: `data-doc` is the paragraphs as JSON (the model's own list for the stand-in), `data-undo-keys` counts the Ctrl+Z and Ctrl+Y keydowns the page saw and `data-native-undo` the beforeinput events of the browser's own history.
 
 export function rich_page(id) {
   const words = id.split("_");
   const model = words.includes("model");
+  const marks = words.includes("marks") && !model;
+  const rows = words.includes("scroll") ? Array.from({ length: 12 }, (_, at) => `row ${String(at + 1).padStart(2, "0")} abcdef`) : ["one two", "three four", "five"];
   const script = `<script>
     const box = document.getElementById("box");
+    const SPLIT = ${words.includes("split")};
     document.body.dataset.undoKeys = "0";
     document.body.dataset.nativeUndo = "0";
     const count = (name) => (document.body.dataset[name] = String(Number(document.body.dataset[name]) + 1));
     addEventListener("beforeinput", (event) => event.inputType.startsWith("history") && count("nativeUndo"), true);
-    const publish = () => (document.body.dataset.doc = JSON.stringify(window.rich_lines()));
+    const publish = () => {
+      document.body.dataset.doc = JSON.stringify(window.rich_lines());
+      document.body.dataset.marks = JSON.stringify([[...box.querySelectorAll("b")].map((bold) => bold.textContent), box.querySelectorAll("[data-chip]").length]);
+    };
     ${model ? STAND_IN : 'window.rich_lines = () => [...box.children].map((paragraph) => paragraph.textContent); new MutationObserver(publish).observe(box, { subtree: true, childList: true, characterData: true });'}
     window.rich_set = (lines) => {
-      ${model ? "set_model(lines)" : 'box.replaceChildren(...lines.map((line) => { const paragraph = document.createElement("p"); if (line) paragraph.textContent = line; else paragraph.append(document.createElement("br")); return paragraph; }))'};
+      ${marks ? 'box.innerHTML = \'<p>one <b>two</b></p><p>three <span contenteditable="false" data-chip>X</span>four</p><p>five</p>\'' : model ? "set_model(lines)" : 'box.replaceChildren(...lines.map((line) => { const paragraph = document.createElement("p"); if (line) paragraph.textContent = line; else paragraph.append(document.createElement("br")); return paragraph; }))'};
     };
-    window.rich_set(["one two", "three four", "five"]);
+    window.rich_set(${JSON.stringify(rows)});
     box.focus();
   </script>`;
-  const host = `<div id="box" ${model ? 'class="ProseMirror" ' : ""}contenteditable="true" style="white-space:pre-wrap;border:1px solid;min-height:3em;width:400px"></div>`;
+  const host = `<div id="box" ${model ? 'class="ProseMirror" ' : ""}contenteditable="true" style="white-space:${words.includes("collapse") ? "normal" : "pre-wrap"};border:1px solid;min-height:3em;width:400px${words.includes("scroll") ? ";height:4.5em;overflow:auto" : ""}"></div>`;
   return { body: words.includes("wrapped") ? `<div class="cm-editor">${host}</div>${script}` : `${host}${script}` };
 }
 
@@ -48,13 +59,15 @@ const STAND_IN = `
     place(0, 0);
     publish();
   };
-  // Inputs within five seconds share one history entry, as a framework groups typing.
+  // Inputs within five seconds share one history entry, as a framework groups typing. With the word "split" an input in another paragraph than the last one starts an entry.
   let last_input_ms = 0;
+  let last_line = -1;
   box.addEventListener("input", () => {
-    if (Date.now() - last_input_ms > 5000) undo_stack.push(JSON.stringify(doc));
-    last_input_ms = Date.now();
-    redo_stack = [];
     const [line, offset] = caret();
+    if (Date.now() - last_input_ms > 5000 || (SPLIT && line !== last_line)) undo_stack.push(JSON.stringify(doc));
+    last_input_ms = Date.now();
+    last_line = line;
+    redo_stack = [];
     doc = read();
     render();
     place(line, offset);
@@ -75,6 +88,7 @@ const STAND_IN = `
     undo_stack = [];
     redo_stack = [];
     last_input_ms = 0;
+    last_line = -1;
     render();
     publish();
   };

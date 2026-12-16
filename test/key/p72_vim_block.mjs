@@ -96,10 +96,15 @@ export async function run_cases(context) {
     await in_active_tab(`document.getElementById("box").focus(); 0`);
     await press_keys(...ALT("n"));
     await wait_label(page_id, "VIM [N]");
+    // The drawn rows are a popover layer of the bundle, shown beside the badge's: a block over two rows opens one more, and leaving the mode closes it.
+    const open_layers = () => in_active_tab(`document.querySelectorAll("[popover]:popover-open").length`);
+    const before = await open_layers();
     await press_keys(...CTRL("v"), "j");
     await wait_label(page_id, "VIM [VB]");
+    await poll_until("the drawn block layer", async () => (await open_layers()) === before + 1);
     await escape();
     await wait_label(page_id, "VIM [N]");
+    await poll_until("the drawn block layer closed", async () => (await open_layers()) === before);
   });
 
   if (shot_dir) {
@@ -119,6 +124,26 @@ export async function run_cases(context) {
       await wait_label("vb_shots", "VIM [N]");
       await sleep(200);
       await take_shot(`${shot_dir}/block-gone.png`);
+    });
+
+    await run_case("screenshots of the drawn block in a contenteditable box: whole and scrolled", async () => {
+      await open_page("rich", "rich_plain_scroll_shots", { new_tab: true });
+      await wait_label("rich_plain_scroll_shots", "INSERT");
+      await wait_takes_keys("rich_plain_scroll_shots");
+      await in_active_tab(`document.getElementById("box").focus(); 0`);
+      await press_keys(...ALT("n"));
+      await wait_label("rich_plain_scroll_shots", "VIM [N]");
+      await press_keys("g", "g", "0", "l", "l", ...CTRL("v"), "j", "j", "l");
+      await wait_label("rich_plain_scroll_shots", "VIM [VB]");
+      await sleep(300);
+      await take_shot(`${shot_dir}/block-rich.png`);
+      await press_keys("j", "j", "j", "j");
+      // The page scrolls its host: the drawn rows follow it and the rows scrolled out are clipped.
+      await in_active_tab(`document.getElementById("box").scrollTop = 120; 0`);
+      await sleep(300);
+      await take_shot(`${shot_dir}/block-rich-scrolled.png`);
+      await escape();
+      await wait_label("rich_plain_scroll_shots", "VIM [N]");
     });
   }
 }
