@@ -226,6 +226,7 @@
     const FIREFOX_PAGE_WHERE = ["tab", "here"];
     const POSITION_OPS = ["mark.set", "mark.jump", "mark.next", "mark.prev", "jump.push", "jump.older", "jump.newer"];
     const VISUAL_REPORT_MODES = ["normal", "caret", "visual", "visual_line", "item", "item_visual"];
+    const START_MODES = ["caret", "visual", "visual_line", "insert", "ignore"];
     const MACRO_MODES = ["caret", "visual", "visual_line", "item", "item_visual", "media"];
     const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused", "pane_none_left", "pane_none_right", "pane_none_up", "pane_none_down", "pane_stayed", "page_no_next", "page_no_previous", "chat_too_long", "chat_refused"];
     const ZOOM_STEPS = ["in", "out", "reset"];
@@ -266,6 +267,7 @@
       "chrome_hints.reload": { args: { session: "int", read: "int" }, reply: true, max_bytes: 256 },
       "page_hints.collect": { args: { session: "int", start: "int", action: "page_hint_action", colors: "text", filter: "page_hint_filter", rapid: "optional_int" }, reply: true, max_bytes: 1024 },
       "page_hints.start_line": { args: { tab_id: "int" }, reply: true, max_bytes: 256 },
+      "mode.start": { args: { tab_id: "int", mode: "start_mode" }, reply: true, max_bytes: 256 },
       "devtools.keys": { args: { keys: "devtools_keys" }, reply: false, max_bytes: 1024, max_age_ms: 86400000 },
       "devtools_hints.collect": { args: { session: "int", ask: "int", colors: "text" }, reply: true, max_bytes: 1024 },
       "devtools_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int", rapid: "optional_int", read: "optional_int", reload: "optional_int" }, reply: false, max_bytes: 4096 },
@@ -318,7 +320,7 @@
     };
     const MODULE_VERSION = "1.0.0";
     // The hello's `level`, MODULE_LEVEL in src/shared/browser_module_levels.ts. test/browser_module/core.test.ts keeps them equal.
-    const MODULE_LEVEL = 16;
+    const MODULE_LEVEL = 18;
     // The kill switch. The module takes keys only while it is true, so a broken extension or module can be turned off from about:config.
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     const REPORT_MESSAGE = "desertfox-browser-module:report";
@@ -1394,6 +1396,7 @@
       if (kind === "firefox_page") return MODULE_FIREFOX_PAGES.includes(value);
       if (kind === "position_op") return POSITION_OPS.includes(value);
       if (kind === "visual_mode") return VISUAL_REPORT_MODES.includes(value);
+      if (kind === "start_mode") return START_MODES.includes(value);
       if (kind === "macro_mode") return MACRO_MODES.includes(value);
       if (kind === "media_action") return MODULE_MEDIA_ACTIONS.includes(value);
       if (kind === "media_value") return value === undefined || MODULE_MEDIA_VALUES.includes(value);

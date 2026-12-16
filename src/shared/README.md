@@ -80,6 +80,7 @@ The detail of the long entries is in the "Shared files for ..." sections of thes
 - `browser_module_addon_panels.ts`: the check of the `sidebar_panel.list` reply, the add-on sidebar panels the command line offers.
 - `browser_module_headings.ts`: the check of the `page_headings.read` reply, and `pick_heading`, the one rule that picks a heading from typed text, shared with the page code.
 - `browser_module_scope.ts`: which keys work on locked pages: the derived command set, the pruned tree for the module and the check of a `run` request.
+- `browser_module_mode_entries.ts`: the module command each mode starts, read by the keys, the `mode.start` request and the typed `:mode` stand-in.
 - `macro_stop_key.ts`: the stop key a recording swaps in for the record key, shared by the page keymap and the module tree and run check.
 - `firefox_pages.ts`: the page list of `:firefox`: names, addresses, which pages the browser module takes, and the match of typed text to a page.
 - `find_line.ts`: what the find line of a locked page and the extension share: the text cap, the panel mode per direction and the text cleaning.
