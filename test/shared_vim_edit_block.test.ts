@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { BLOCK_OPS } from "../src/shared/vim_edit/block.ts";
 import { clamp_caret, initial_state, vim_key } from "../src/shared/vim_edit/index.ts";
 import type { BlockOps, Edit, Indent, VimResult } from "../src/shared/vim_edit/index.ts";
+import { field, press, shown, SHIFT_VIEW } from "./support/vim_edit_run.ts";
 
 const block: BlockOps = { ...BLOCK_OPS, draw_: () => {}, clear_: () => {} };
 const land = (text: string, edit: Edit | undefined): string => (edit ? text.slice(0, edit.start) + edit.insert + text.slice(edit.end) : text);
@@ -251,7 +252,7 @@ test("a block of one row acts as v with a different I and A", () => {
 });
 
 test("x and d store the block as block text, with the rows joined by line breaks and the width of the block", () => {
-  assert.deepEqual(play("|abcdef\nab\nabcdefgh", "lll<C-v>jjd").register, { text: "d\n\nd", linewise: false, block: 1 });
+  assert.deepEqual(play("|abcdef\nab\nabcdefgh", "lll<C-v>jjd").register, { text: "d\n \nd", linewise: false, block: 1 });
   assert.deepEqual(play("|abcdef\nabcdef", "l<C-v>jlx").register, { text: "bc\nbc", linewise: false, block: 2 });
   assert.deepEqual(play("|abcdef\nab\nabcdefgh", "l<C-v>jj$d").register, { text: "bcdef\nb\nbcdefgh", linewise: false, block: 7 });
 });
@@ -265,7 +266,7 @@ test("y stores the block and rests the caret at its top left", () => {
 
 test("<C-v> is refused without block operations, and the keys block mode has no use for are refused", () => {
   assert.equal(play("|abc", "<C-v>", null).state.mode, "normal");
-  const refused = play("|abc\nabc", "<C-v>jp");
+  const refused = play("|abc\nabc", "<C-v>jJ");
   assert.equal(refused.refused, true);
   assert.equal(refused.state.mode, "visual_block");
   assert.equal(play("|abc\nabc", "<C-v>j<C-v>").state.mode, "normal");
@@ -332,6 +333,34 @@ test("a named block register, the dot repeat and a block yank kept by append", (
   assert.equal(run("|abcd\nefgh\nijkl\nmnop\nqrst\nuvwx", "<C-v>jl\"ayjj<C-v>jl\"aP\"ap"), "abcd\nefgh\na|abbkl\neeffop\nqrst\nuvwx");
   assert.equal(run("|abcd\nefgh\nijkl\nmnop\nqrst\nuvwx", "<C-v>jlyjjp."), "abcd\nefgh\nia|abbjkl\nmeeffnop\nqrst\nuvwx");
   assert.equal(run("|abcd\nefgh\nijkl\nmnop\nqrst\nuvwx", "<C-v>jlyjjjP."), "abcd\nefgh\nijkl\n|ababmnop\nefefqrst\nuvwx");
+});
+
+test("p over a block puts lines below when the first row keeps nothing at the block's left column, as vim does", () => {
+  assert.equal(run("|abc\nabc\nx", "yyll<C-v>jP"), "ab\n|abc\nab\nx");
+  assert.equal(run("|abc\nabcd\nx", "yyll<C-v>jP"), "ab\n|abc\nabd\nx");
+  assert.equal(run("|abc\nx", "yy$<C-v>P"), "ab\n|abc\nx");
+  assert.equal(run("|abc\nabc\nx", "yyll<C-v>jp"), "ab\nab\n|abc\nx");
+  assert.equal(run("|abc\nabc\nx", "yy<C-v>jP"), "|abc\nbc\nbc\nx");
+  assert.equal(run("|abc\nabc\nx", "yyl<C-v>jlP"), "a\n|abc\na\nx");
+  assert.equal(run("|abc\nabc\nx", "yy<C-v>jlP"), "|abc\nc\nc\nx");
+});
+
+test("a row that ends before the block is yanked as spaces of the block's width, and puts back as them", () => {
+  assert.equal(run("|abcd\na\nabcd", "ll<C-v>jjlyG$p"), "abcd\na\nabcd|cd\n      \n    cd");
+  assert.equal(run("|abcd\nab\nabcd", "lll<C-v>jjdgg$p"), "abc|d\nab  \nabcd");
+  assert.equal(run("|ab\n\nab", "l<C-v>jjyG2P"), "ab\n\n|bbab\n  \nbb");
+});
+
+test("p over a block with an unset or empty register takes the block out and puts nothing, as vim does", () => {
+  for (const register of [undefined, { text: "", linewise: false }]) {
+    for (const key of ["p", "P"]) {
+      const f = field("|abc\nabc");
+      f.view = SHIFT_VIEW;
+      if (register) f.state = { ...f.state, registers: { '"': register } };
+      press(f, `<C-v>j${key}`);
+      assert.equal(shown(f), "|bc\nbc");
+    }
+  }
 });
 
 // Whatever the keys, a block edit leaves valid text: no half of an emoji and a caret inside the text.

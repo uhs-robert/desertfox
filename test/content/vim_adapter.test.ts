@@ -1676,6 +1676,38 @@ test("a put loads the block bundle only when the register it reads is a block, a
   assert.equal(s.drops.length, 1, "the held keys are dropped");
 });
 
+test("a block p over a selection is one undo step, and a yank loads no bundle for a block register", async () => {
+  const s = setup("abcd\nefgh\nijkl", 0, { block: true });
+  await type(s, "<C-v>", "j", "l", "y");
+  s.store.set('"', { text: "ab\nef", linewise: false, block: 2 });
+  await type(s, "j", "j", "<C-v>", "k", "l");
+  await s.session.run(["p"], undefined, undefined);
+  assert.equal(s.box.value, "abcd\nabgh\nefkl");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "abcd\nefgh\nijkl", "one u takes the whole put back");
+  let loads = 0;
+  s.deps.load_block = () => (loads++, undefined);
+  s.store.set("a", { text: "ab\nef", linewise: false, block: 2 });
+  await s.session.run(["y", "y"], "A", undefined);
+  assert.equal(loads, 0);
+  await s.session.run(["p"], "a", undefined);
+  assert.equal(loads, 1, "a put of it loads the bundle");
+});
+
+test("a focus that moves while the block bundle loads after a register read replays nothing and drops the held keys", async () => {
+  const loads: ((outcome: { ok: boolean }) => void)[] = [];
+  const s = setup("xy\nzw", 0, { block: true });
+  s.deps.load_block = () => new Promise((resolve) => loads.push(resolve as never)) as never;
+  s.store.set('"', { text: "ab\ncd", linewise: false, block: 2 });
+  const pending = s.session.run(["p"], undefined, undefined) as Promise<{ ok: boolean; cancelled?: boolean }>;
+  await new Promise((resolve) => setTimeout(resolve));
+  s.focus.element = null;
+  loads[0]!({ ok: true });
+  assert.equal((await pending).cancelled, true);
+  assert.equal(s.drops.length, 1);
+  assert.equal(s.box.value, "xy\nzw");
+});
+
 test("a block insert the page refuses to copy into the other rows shows a toast and steps the caret left", async () => {
   const s = setup("abc\nabc", 1, { block: true });
   await type(s, "<C-v>", "j", "I");

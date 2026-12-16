@@ -139,11 +139,12 @@ function put_block(text: string, caret: number, register: Register, count: numbe
 // `p` and `P` over a block, which `p` stores as a block register of its width. Lines go below the block (above it for `P`). One line of characters goes into every row, and more lines of characters go in once at the top left. A block register goes in as a block.
 function replace_block(key: "p" | "P", c: VisualContext, b: Block, rows: Row[], done: Omit<Done, "caret">): Done {
   const register = c.secret ? undefined : read_register(c.registers, c.register);
-  const refused = { caret: c.ends.caret, anchor: c.ends.anchor, refused: true, want: c.want };
-  if (!register) return refused;
   const removed = rewrite(c.text, rows, () => "");
   const first = start_of_row(c.text, b.first_row);
-  const home = Math.min(first + b.left, row_end(apply_edit(c.text, removed), first));
+  const base = apply_edit(c.text, removed);
+  const home = Math.min(first + b.left, row_end(base, first));
+  // With no text to put, vim still takes the block out.
+  if (!register || (!register.linewise && !register.text)) return { ...done, edit: removed, caret: clamp_caret(base, home) };
   if (register.block !== undefined || (!register.linewise && !register.text.includes("\n"))) {
     const block = register.block === undefined ? { text: Array(rows.length).fill(register.text).join("\n"), linewise: false, block: register.text.length } : register;
     const put = put_block(c.text, home, block, c.count, true, removed);
@@ -151,8 +152,11 @@ function replace_block(key: "p" | "P", c: VisualContext, b: Block, rows: Row[], 
     return { ...done, ...put, caret: register.block === undefined ? put.caret + register.text.length * c.count - 1 : put.caret };
   }
   const body = Array(c.count).fill(register.text).join(register.linewise ? "\n" : "");
-  const below = register.linewise && key === "p";
-  const at = below ? removed.start + removed.insert.length : register.linewise ? removed.start : home;
+  // Lines of `p` go below the block and lines of `P` above it. When a first row keeps characters left of the block and nothing at it, vim puts them below that row instead.
+  const length = row_end(base, first) - first;
+  const after_first = register.linewise && key === "P" && length > 0 && length <= b.left;
+  const below = key === "p" || after_first;
+  const at = !register.linewise ? home : key === "p" ? removed.start + removed.insert.length : after_first ? row_end(base, first) : removed.start;
   const insert = !register.linewise ? body : below ? `\n${body}` : `${body}\n`;
   const edit = { ...removed, insert: apply_edit(removed.insert, { start: at - removed.start, end: at - removed.start, insert }) };
   const after = apply_edit(c.text, edit);
@@ -200,10 +204,11 @@ function operate(key: string, c: VisualContext): Done {
     const edit = rewrite(c.text, rows, key in CASE_KEYS ? (part) => case_of(part, CASE_KEYS[key]!) : (part) => part.replace(/[^]\p{M}*/gu, () => c.char!));
     return { ...done, counts_without_edit: key in CASE_KEYS, edit, caret: clamp_caret(apply_edit(c.text, edit), home) };
   }
-  const taken = rows.map(({ part }) => (part ? c.text.slice(...part) : "")).join("\n");
   // A `$` block is as wide as its longest row.
   const width = b.to_end ? Math.max(1, ...rows.map(({ part }) => (part ? part[1] - part[0] : 0))) : b.right - b.left + 1;
-  const wrote = c.secret || (key !== "y" && !/[^\n]/.test(taken)) ? { registers: c.registers, wrote: [] } : write_register(c.registers, key === "p" ? undefined : c.register, { text: taken, linewise: false, block: width }, key === "y" ? "yank" : "delete");
+  // A row that ends before the block holds spaces, one more than the width after `$`, as vim stores it.
+  const taken = rows.map(({ part }) => (part ? c.text.slice(...part) : " ".repeat(width + +b.to_end))).join("\n");
+  const wrote = c.secret || key === "P" || (key !== "y" && !rows.some(({ part }) => part && part[1] > part[0])) ? { registers: c.registers, wrote: [] } : write_register(c.registers, key === "p" ? undefined : c.register, { text: taken, linewise: false, block: width }, key === "y" ? "yank" : "delete");
   if (key === "p" || key === "P") return replace_block(key, c, b, rows, { ...done, ...(key === "p" && wrote) });
   if (key === "y") return { ...done, ...wrote, repeatable: false, caret: clamp_caret(c.text, home) };
   const edit = rewrite(c.text, rows, () => "");
