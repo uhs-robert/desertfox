@@ -1069,18 +1069,24 @@
       });
     }
     core2.register_kind("mode.start", async ({ tab_id, mode }) => {
-      const entry = Object.hasOwn(START_MODE_ENTRIES, mode) ? START_MODE_ENTRIES[mode] : void 0;
+      const entry = START_MODE_ENTRIES[mode];
       const asked = shown_tab(tab_id);
-      if (!entry || !asked.ok) return entry ? asked : { ok: false, error: "That mode does not start here" };
+      if (!asked.ok) return asked;
       const { win, tab } = asked;
       await line_panel_closed(win);
       const shown = shown_tab(tab_id);
-      if (!shown.ok || shown.win !== win || Services.focus.activeWindow !== win) return { ok: false, error: "The tab that asked is no longer selected" };
+      if (!shown.ok || shown.win !== win || Services.focus.activeWindow !== win) return { ok: false, error: "The tab is no longer selected" };
       const browser2 = tab.linkedBrowser;
-      if (entry.native !== "mode.set" && !(browser2.currentURI?.scheme === "about" && browser2.contentWindow?.document)) return { ok: false, error: "Caret and visual mode do not run on this page" };
+      const visual = entry.native !== "mode.set";
+      const page = browser2.currentURI?.scheme === "about" ? browser2.contentWindow?.document : void 0;
+      if (visual && !page) return { ok: false, error: "Caret and visual mode do not run on this page" };
       browser2.focus();
-      const ran = core2.run_command(entry.native, entry.args, { window: win, browser: browser2, tab, repeat: false, instant: true });
-      return ran === false ? { ok: false, error: "That mode does not start here" } : { ok: true };
+      if (visual) {
+        const field = core2.deep_active(page);
+        if (core2.is_field(field)) field.blur();
+      }
+      if (core2.run_command(entry.native, entry.args, { window: win, browser: browser2, tab, repeat: false, instant: true }) === false) return { ok: false, error: "That mode does not start here" };
+      return visual && core2.mode_owner(win) === void 0 ? { ok: false, error: "The mode did not start on this page" } : { ok: true };
     });
     core2.register_kind("held_keys.take", () => {
       const win = focused_window();

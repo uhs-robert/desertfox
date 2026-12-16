@@ -49,7 +49,8 @@ test("the visual part being off leaves the router's refusal for caret and visual
   assert.deepEqual(no_visual.calls, []);
   assert.deepEqual(await no_visual.run("mode.set", { mode: "insert" }, 7, true), { ok: true });
   const no_commands = stubs({ hello: hello_of({ off: ["commands"] }) });
-  assert.deepEqual(await no_commands.run("mode.set", { mode: "insert" }, 7, true), { ok: false, message: NEEDS_NEWER_MODULE }, "without the commands part the module cannot start a mode");
+  assert.equal(await no_commands.run("mode.set", { mode: "insert" }, 7, true), undefined, "a current module with the commands part off is no older module");
+  assert.deepEqual(no_commands.calls, []);
 });
 
 test("the module's refusal shows its reason, and a lost module leaves the router's refusal", async () => {
