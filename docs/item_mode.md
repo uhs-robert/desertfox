@@ -35,7 +35,7 @@ A count repeats a move, as in normal mode. The first press moves to an item that
 | Key | What it does |
 | --- | --- |
 | `Enter` | Open the item's link, or click the element that `Tab` focused |
-| `Space` | Click the item's checkbox or switch (a native checkbox, role=checkbox or role=switch; a role control or a fold control with aria-pressed is never clicked, a native checkbox is), else open or close its first fold (a `details` summary, then an `aria-expanded` control that is not a menu button, a pressed toggle or a field), else pause the first shown video or audio that is playing, or play the first shown one. A site row's `target` skips the media step |
+| `Space` | Click the item's checkbox or switch (a native checkbox, role=checkbox or role=switch; a role control or a fold control with aria-pressed is never clicked, a native checkbox is; a native checkbox that is not shown, such as an opacity:0 switch input, is clicked through its shown label, and with no shown label it is left alone), else open or close its first fold (a `details` summary, then an `aria-expanded` control that is not a menu button, a pressed toggle or a field), else pause the first shown video or audio that is playing, or play the first shown one. A site row's `target` skips the media step |
 | `Tab` `Shift-Tab` | Focus the next or previous element inside the item |
 
 YouTube's hover preview plays in one shared player outside the items, so Space does not reach it.

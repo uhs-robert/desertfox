@@ -48,6 +48,35 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
     expect((await toggled()) === "box1,box0" || (await toggled()) === "box0,box1", `the checked switch was clicked: ${await toggled()}`);
   });
 
+  await run_case("Space clicks the label of a hidden checkbox, refuses one with no label, and the visual range skips a hidden box already set", async () => {
+    await open_boxes("ia_hidden");
+    await press_keys("-k", "space");
+    await poll_until("the hidden box flipped through its label", async () => (await toggled()) === "box0");
+    await press_keys("j");
+    await expect_focus("c1");
+    await press_keys("j");
+    await expect_focus("c2");
+    await press_keys("-k", "space");
+    await poll_until("the refusal notice for the label-less box", async () => (await toast_text()).includes("Nothing to toggle"));
+    expect((await toggled()) === "box0", `the label-less box was clicked: ${await toggled()}`);
+    await open_boxes("ia_hidden");
+    await press_keys("v");
+    await expect_badge("VISUAL 1");
+    await press_keys("j");
+    await expect_badge("VISUAL 2");
+    await press_keys("-k", "space");
+    await poll_until("one changed", async () => (await toast_text()).includes("1 changed"));
+    expect((await toggled()) === "box0", `the checked box was clicked: ${await toggled()}`);
+  });
+
+  await run_case("Space clicks the label[for] of a hidden checkbox that sits beside its label", async () => {
+    await open_boxes("ia_hidden");
+    await press_keys("j");
+    await expect_focus("c1");
+    await press_keys("-k", "space");
+    await poll_until("the label[for] box flipped", async () => (await toggled()) === "box1");
+  });
+
   await run_case("Space with no checkbox opens a details of the current item and flips an aria-expanded button of the next", async () => {
     await open_page("item_list", "ia_fold", { new_tab: true });
     await press_keys("I");

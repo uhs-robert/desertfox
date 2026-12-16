@@ -5,7 +5,7 @@ import { toggle_media_in } from "../src/content/item_act/media.ts";
 import { fold_control_in, toggle_control_in } from "../src/content/item_act/fold.ts";
 
 // An item of fake elements. A selector matches the elements whose `kind` it names, and `shown` stands for the visibility rule.
-type Fake = { name: string; kind: string; shown: boolean };
+type Fake = { name: string; kind: string; shown: boolean; label?: boolean };
 const shown_box = (name: string, kind: string): Fake => ({ name, kind, shown: true });
 const item_of = (elements: Fake[], own?: Fake) =>
   ({
@@ -16,7 +16,7 @@ const item_of = (elements: Fake[], own?: Fake) =>
     querySelectorAll: (selector: string) =>
       elements
         .filter((element) => selector.includes(element.kind))
-        .map((element) => ({ matches: () => true, name: element.name, checkVisibility: () => element.shown, getClientRects: () => (element.shown ? [{}] : []) })),
+        .map((element) => ({ matches: () => true, name: element.name, checkVisibility: () => element.shown, getClientRects: () => (element.shown ? [{}] : []), labels: element.label === undefined ? [] : [{ name: `${element.name} label`, checkVisibility: () => element.label, getClientRects: () => (element.label ? [{}] : []) }] })),
   }) as unknown as Element;
 const name_of = (element: Element | undefined) => (element as unknown as { name: string } | undefined)?.name;
 
@@ -311,6 +311,35 @@ test("a row link with no href (a role=button element) counts as no link", async 
   assert.deepEqual(buttons.sent, []);
   const mixed = await run_open("open_background", "item_visual", { addresses: ["", "https://b/"], from: 0, to: 1 });
   assert.deepEqual(mixed.sent, [{ url: "https://b/", where: "background" }]);
+});
+
+test("a hidden native checkbox with a shown label is taken last, and Space clicks the label", () => {
+  const hidden = { name: "switch", kind: 'type="checkbox"', shown: false, label: true };
+  assert.equal(name_of(checkbox_in(item_of([hidden]))), "switch");
+  assert.equal(name_of(toggle_control_in(item_of([hidden]))), "switch label");
+  assert.equal(name_of(checkbox_in(item_of([hidden, shown_box("aria", 'role="switch"')]))), "aria");
+});
+
+test("a hidden native checkbox with no shown label is not clicked", () => {
+  assert.equal(checkbox_in(item_of([{ name: "bare", kind: 'type="checkbox"', shown: false }])), undefined);
+  assert.equal(toggle_control_in(item_of([{ name: "dim", kind: 'type="checkbox"', shown: false, label: false }])), undefined);
+});
+
+test("a site target replaces the hidden-label search", () => {
+  const hidden = { name: "switch", kind: 'type="checkbox"', shown: false, label: true };
+  assert.equal(checkbox_in(item_of([hidden]), ".missing"), undefined);
+  assert.equal(name_of(checkbox_in(item_of([hidden, shown_box("star", ".star")]), ".star")), "star");
+  assert.equal(toggle_control_in(item_of([hidden]), ".star"), undefined);
+});
+
+test("a hidden checkbox with a shown label comes before a fold control", () => {
+  const hidden = { name: "switch", kind: 'type="checkbox"', shown: false, label: true };
+  assert.equal(name_of(toggle_control_in(item_of([hidden, shown_box("summary", "details > summary")]))), "switch label");
+});
+
+test("a hidden checkbox with a shown label comes before the media step", () => {
+  const hidden = { name: "switch", kind: 'type="checkbox"', shown: false, label: true };
+  assert.equal(name_of(toggle_control_in(item_of([hidden, shown_box("video", "video")]))), "switch label");
 });
 
 // A fake media element. `play_result` is what play() returns, so a test can make it reject.
