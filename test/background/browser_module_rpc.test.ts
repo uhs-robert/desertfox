@@ -1233,3 +1233,16 @@ test("settled with page code off clears the lines at once and reads no part", as
   assert.deepEqual(data.get(BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY), []);
   assert.equal(reads, 0);
 });
+
+test("settled also writes the config and theme parts, so a reload that pushes one over its cap counts its line", async (t) => {
+  t.mock.method(console, "warn", () => undefined);
+  const { rpc, config, data } = setup();
+  await rpc.sync();
+  config.parts.config = { pad: incompressible(SNAPSHOT_PARTS.config.max_bytes) };
+  config.parts.theme = { pad: incompressible(SNAPSHOT_PARTS.theme.max_bytes) };
+  await rpc.settled();
+  const lines = data.get(BROWSER_MODULE_SNAPSHOT_WARNINGS_STORAGE_KEY) as string[];
+  assert.equal(lines.length, 2);
+  assert.match(lines.join("\n"), /the config snapshot is/);
+  assert.match(lines.join("\n"), /the theme snapshot is/);
+});
