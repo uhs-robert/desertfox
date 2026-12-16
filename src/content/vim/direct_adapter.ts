@@ -53,10 +53,9 @@ export function land_edit(box: TextBox, edit: Edit, exec: Exec = real_exec): Lan
   return { ok: false, why: "refused", message: after === before ? "The field did not take the edit" : "The field changed the edit" };
 }
 
-// The page's own undo or redo, `goal` times, or until the text is `goal`, and how many steps ran. The walk to a text stops at a step that changes nothing and after the row count plus 8 steps, so an editor that never shows that text is not walked to the start of its history. Firefox selects the text it restores, so the caret goes to the start of the change.
-export function walk_history(box: TextBox, kind: "undo" | "redo", goal: number | string, exec: Exec = real_exec): number {
+// The page's own undo or redo, `goal` times, or until the text is `goal`, and how many steps ran. The walk to a text stops at a step that changes nothing and after `cap` steps, so an editor that never shows that text is not walked to the start of its history. Firefox selects the text it restores, so the caret goes to the start of the change.
+export function walk_history(box: TextBox, kind: "undo" | "redo", goal: number | string, exec: Exec = real_exec, cap = goal as number): number {
   let steps = 0;
-  const cap = typeof goal === "number" ? goal : box.value.split("\n").length + 8;
   while (steps < cap && box.value !== goal) {
     const was = box.value;
     if (!as_own_edit(() => exec(kind)) || (typeof goal === "string" && box.value === was)) break;

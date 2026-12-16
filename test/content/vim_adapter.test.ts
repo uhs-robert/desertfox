@@ -933,6 +933,7 @@ test("text typed in an insert where the caret moved splits it, so u takes one st
   await type(s, "x", "y", "<Escape>");
   await s.session.run(["a"], undefined, undefined);
   paste(s, "Q");
+  s.session.caret_key({ key: "Home" } as KeyboardEvent);
   s.box.setSelectionRange(0, 0);
   paste(s, "W");
   escape_insert(s);
@@ -1115,17 +1116,67 @@ test("an editor that merged the edit into older typing: u walks back to the grou
   assert.equal(s.box.value, "12bcd");
 });
 
-test("the walk to the group's text stops at the row count plus 8 steps, and then comes back", async () => {
+test("a merged x in a box with a long history walks at most the steps its group can take, and then comes back", async () => {
   const s = setup("a", 0);
-  for (let at = 0; at < 20; at++) paste(s, "z");
+  for (let at = 0; at < 200; at++) paste(s, "z\n");
   await type(s, "x");
   merge_last_two(s);
   s.log.length = 0;
   await s.session.run(["u"], undefined, undefined);
   const kinds = s.log.map((entry) => entry.split(" ")[0]);
-  assert.equal(kinds.filter((kind) => kind === "undo").length, 9 + 1, "9 steps of the walk, then the single step");
-  assert.equal(kinds.filter((kind) => kind === "redo").length, 9);
-  assert.equal(s.box.value, "z".repeat(19) + "a");
+  // The delete may make 2 entries, the typed text 1, and 8 more: 11 steps of the walk, then the single step.
+  assert.equal(kinds.filter((kind) => kind === "undo").length, 11 + 1);
+  assert.equal(kinds.filter((kind) => kind === "redo").length, 11);
+  assert.equal(s.box.value, "z\n".repeat(199) + "a");
+});
+
+// The page's editing command as a rich box lands it: a text over rows with the same row count is one command, so one undo entry, per changed row, last row first.
+const rowwise = (s: Setup): Exec => {
+  const exec = make_exec(s.box, s.log);
+  return (command, text) => {
+    const start = s.box.selectionStart!;
+    let end = s.box.selectionEnd!;
+    const was = s.box.value.slice(start, end).split("\n");
+    const now = (text ?? "").split("\n");
+    if ((command !== "insertText" && command !== "delete") || was.length === 1 || was.length !== now.length) return exec(command, text);
+    for (let row = was.length - 1; row >= 0; row--) {
+      const from = end - was[row]!.length;
+      s.box.setSelectionRange(from, end);
+      if (was[row] !== now[row]) exec(now[row] ? "insertText" : "delete", now[row]);
+      end = from - 1;
+    }
+    return true;
+  };
+};
+
+test("a block c over 9 rows in a box that makes one undo entry per row is one u", async () => {
+  const rows = Array.from({ length: 9 }, () => "abc");
+  const s = setup(rows.join("\n"), 1, { block: true });
+  const session = create_session({ ...s.deps, exec: rowwise(s) });
+  session.start();
+  for (const key of ["<C-v>", "j", "j", "j", "j", "j", "j", "j", "j", "c"]) if (session.on_token(key) === "pass") await session.run([key], undefined, undefined);
+  paste(s, "XY");
+  session.start(true);
+  assert.equal(s.box.value, Array.from({ length: 9 }, () => "aXYc").join("\n"));
+  assert.equal(s.box.undo_stack.length, 18, "9 row deletes, the typing and 8 row copies");
+  await session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, rows.join("\n"));
+});
+
+test("Backspace past the start of the insert keeps the command one group", async () => {
+  const s = setup("ab cd", 3);
+  await type(s, "c", "w");
+  assert.equal(s.box.value, "ab ");
+  // Two native Backspaces, each its own step of the page's undo.
+  for (let at = 0; at < 2; at++) {
+    s.box.undo_stack.push(s.box.snapshot());
+    (s.box as unknown as { text: string }).text = s.box.value.slice(0, -1);
+    s.box.setSelectionRange(s.box.value.length, s.box.value.length);
+  }
+  escape_insert(s);
+  assert.equal(s.box.value, "a");
+  await s.session.run(["u"], undefined, undefined);
+  assert.equal(s.box.value, "ab cd");
 });
 
 test("an undo step that changes nothing ends the walk", async () => {
