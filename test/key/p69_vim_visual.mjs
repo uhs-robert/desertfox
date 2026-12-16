@@ -101,15 +101,29 @@ export async function run_cases({ open_page, press_keys, in_active_tab, wait_tak
 
   await run_case("visual > and < shift whole rows in V and v, and a count multiplies the shift", async () => {
     await vim_with("vv_shift", "one\n\n  two");
-    await press_keys("g", "g", "V");
+    await press_keys("g", "g");
+    await poll_until("the caret at the start", async () => (await selection_of("ta")) === "0-0");
+    await press_keys("V");
     await wait_label("vv_shift", "VIM [VL]");
-    await press_keys("j", "j");
-    await poll_until("the selection of all rows", async () => (await selection_of("ta")) === "0-10");
+    await press_keys("j");
+    await poll_until("the selection of two rows", async () => (await selection_of("ta")) !== "0-3");
+    const two_rows = await selection_of("ta");
+    await press_keys("j");
+    await poll_until("the selection of all rows", async () => (await selection_of("ta")) !== two_rows);
+    expect((await selection_of("ta")) === "0-10", `all rows selected: ${await selection_of("ta")}`);
     await press_keys(">");
     await wait_label("vv_shift", "VIM [N]");
     await wait_value("ta", "    one\n\n      two");
-    await press_keys("g", "g", "0", "v", "j", "j");
-    await poll_until("the character selection over all rows", async () => (await selection_of("ta")) === "0-10");
+    await press_keys("g", "g", "0");
+    await poll_until("the caret at the start", async () => (await selection_of("ta")) === "0-0");
+    await press_keys("v");
+    await wait_label("vv_shift", "VIM [V]");
+    await press_keys("j");
+    await poll_until("the selection of two rows", async () => (await selection_of("ta")) !== "0-1");
+    const first_j = await selection_of("ta");
+    await press_keys("j");
+    await poll_until("the character selection over all rows", async () => (await selection_of("ta")) !== first_j);
+    expect((await selection_of("ta")) === "0-10", `all rows selected: ${await selection_of("ta")}`);
     await press_keys("2", "<");
     await wait_label("vv_shift", "VIM [N]");
     await wait_value("ta", "one\n\ntwo");

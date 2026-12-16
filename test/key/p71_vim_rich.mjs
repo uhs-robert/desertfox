@@ -11,6 +11,7 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
   const lines_of = () => in_active_tab(`document.body.dataset.doc`);
   const wait_lines = (expected) => poll_until(`lines ${JSON.stringify(expected)}`, async () => (await lines_of()) === JSON.stringify(expected));
   const escape = () => press_keys("-k", "Escape");
+  const caret_of = () => in_active_tab(`((s) => [...document.querySelectorAll("#box > *")].indexOf(s.focusNode?.parentElement?.closest("#box > *") ?? s.focusNode) + ":" + s.focusOffset)(getSelection())`);
 
   // A page with the host focused and holding START, entered into vim mode and ready for a command of several keys: only the bundle reports a visual part, so `v` proves the session is up.
   async function enter(page_id) {
@@ -171,10 +172,21 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
       const page_id = `rich_${kind}_split_blockshift`;
       await enter(page_id);
       await press_keys("0");
-      await block(page_id, ["j", "l"], ">");
+      const step = async (key) => {
+        const before = await caret_of();
+        await press_keys(key);
+        await poll_until(`the caret to move from ${before}`, async () => (await caret_of()) !== before);
+      };
+      await press_keys(...CTRL("v"));
+      await wait_label(page_id, "VIM [VB]");
+      await step("j");
+      await press_keys(">");
       await wait_lines(["    one two", "    three four", "five"]);
       await wait_label(page_id, "VIM [N]");
-      await block(page_id, ["j", "l"], "<");
+      await press_keys(...CTRL("v"));
+      await wait_label(page_id, "VIM [VB]");
+      await step("j");
+      await press_keys("<");
       await wait_lines(["one two", "three four", "five"]);
     });
 

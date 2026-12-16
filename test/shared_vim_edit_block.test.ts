@@ -213,6 +213,8 @@ test("> rebuilds the blanks around the left column, with spaces for expandtab an
   assert.equal(run_at(4, false, "|abcdefghij", "llllll<C-v>>"), "abcdef|\t  ghij");
   assert.equal(run_at(4, false, "|\tabcd", "l<C-v>>"), "\t|    abcd");
   assert.equal(run_at(4, false, "|\t  bcd", "ll<C-v>>"), "\t |     bcd");
+  assert.equal(run_at(4, false, "        |a\n        b", "<C-v>j>"), "|\t    a\n\t    b");
+  assert.equal(run_at(4, false, "        |abc\n        b", "<C-v>j>"), "\t    ab|c\n\t    b");
   assert.equal(run_at(4, false, "|x  \ty", "ll<C-v>>"), "x\t|    y");
   assert.equal(run_at(4, false, "|       x  y", "lllll<C-v>3>"), "\t\t   |x  y");
 });
