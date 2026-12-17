@@ -199,24 +199,27 @@ export async function run_cases(context) {
     const first = await document_id();
     const surface = (await chat_where()).browser_id;
     await set_provider(`${origin}/chat/two`);
-    await wait_chat_at("/chat/two");
-    const second = await document_id();
-    expect(!(await find(first)).ok, "the old provider's document is still found");
-    const found = await find(second);
-    expect(found.ok && JSON.parse(found.value).surface === surface, `the new provider's page: ${JSON.stringify(found)}, surface ${surface}`);
-    await focus_email();
-    expect((await caret(second, 1)).ok, "the hide was refused");
-    await caret_is(HIDDEN_CARET, "the caret to hide");
-    await hide_chat();
-    await poll_until("the chatbot browser to go", async () => (await chat_where()) === null, { timeout_ms: 5000 });
-    const closed = await find(second);
-    expect(!closed.ok && closed.error === "This is not the AI chatbot's page", `a closed chatbot: ${JSON.stringify(closed)}`);
-    await show_chat("/chat/two");
-    const reopened = await find(await document_id());
-    expect(reopened.ok && JSON.parse(reopened.value).surface !== surface, `the reopened chatbot: ${JSON.stringify(reopened)}, surface before ${surface}`);
-    await focus_email();
-    expect((await caret_color()) !== HIDDEN_CARET, "the reopened chatbot holds the old sheet");
-    await set_provider(`${origin}/chat/one`);
+    try {
+      await wait_chat_at("/chat/two");
+      const second = await document_id();
+      expect(!(await find(first)).ok, "the old provider's document is still found");
+      const found = await find(second);
+      expect(found.ok && JSON.parse(found.value).surface === surface, `the new provider's page: ${JSON.stringify(found)}, surface ${surface}`);
+      await focus_email();
+      expect((await caret(second, 1)).ok, "the hide was refused");
+      await caret_is(HIDDEN_CARET, "the caret to hide");
+      await hide_chat();
+      await poll_until("the chatbot browser to go", async () => (await chat_where()) === null, { timeout_ms: 5000 });
+      const closed = await find(second);
+      expect(!closed.ok && closed.error === "This is not the AI chatbot's page", `a closed chatbot: ${JSON.stringify(closed)}`);
+      await show_chat("/chat/two");
+      const reopened = await find(await document_id());
+      expect(reopened.ok && JSON.parse(reopened.value).surface !== surface, `the reopened chatbot: ${JSON.stringify(reopened)}, surface before ${surface}`);
+      await focus_email();
+      expect((await caret_color()) !== HIDDEN_CARET, "the reopened chatbot holds the old sheet");
+    } finally {
+      await set_provider(`${origin}/chat/one`);
+    }
   });
 
   await chat_case("the sheet goes when the module pref goes off and when page code goes off, and with page code off nothing is found or loaded", async () => {
@@ -227,21 +230,27 @@ export async function run_cases(context) {
     const shown = await caret_color();
     expect((await caret(id, 1)).ok, "the hide was refused");
     await caret_is(HIDDEN_CARET, "the caret to hide");
-    await steps.set_pref(false);
-    await caret_is(shown, "the caret back once the pref went off");
-    await steps.set_pref(true);
+    try {
+      await steps.set_pref(false);
+      await caret_is(shown, "the caret back once the pref went off");
+    } finally {
+      await steps.set_pref(true);
+    }
     await poll_until("the module back on", async () => (await session_value("desertfox_browser_module_status"))?.result === "matched", { timeout_ms: 8000 });
     await focus_email();
     expect((await caret(id, 1)).ok, "the hide after the pref came back was refused");
     await caret_is(HIDDEN_CARET, "the caret to hide again");
     const snapshot = await session_value(CONFIG_SNAPSHOT_KEY);
     on_teardown(() => set_session_value(CONFIG_SNAPSHOT_KEY, snapshot));
-    await set_session_value(CONFIG_SNAPSHOT_KEY, { ...snapshot, value: { ...snapshot.value, settings: { ...snapshot.value.settings, browser_module_pages: false } } });
-    await caret_is(shown, "the caret back once page code went off");
-    const refused = await find(id);
-    expect(!refused.ok && refused.error === "DesertFox's page code is off here", `find with page code off: ${JSON.stringify(refused)}`);
-    expect((await caret(id, 0)).ok, "a show with page code off was refused");
-    await set_session_value(CONFIG_SNAPSHOT_KEY, snapshot);
+    try {
+      await set_session_value(CONFIG_SNAPSHOT_KEY, { ...snapshot, value: { ...snapshot.value, settings: { ...snapshot.value.settings, browser_module_pages: false } } });
+      await caret_is(shown, "the caret back once page code went off");
+      const refused = await find(id);
+      expect(!refused.ok && refused.error === "DesertFox's page code is off here", `find with page code off: ${JSON.stringify(refused)}`);
+      expect((await caret(id, 0)).ok, "a show with page code off was refused");
+    } finally {
+      await set_session_value(CONFIG_SNAPSHOT_KEY, snapshot);
+    }
   });
 
   await run_case("in a private window without private access the chatbot page is refused", async () => {

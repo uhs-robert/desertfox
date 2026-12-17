@@ -355,6 +355,13 @@ test("the caret of an email or number field goes to the module as yes or no, nev
   assert.deepEqual(older.state.calls, []);
 });
 
+test("a refused shim gives the hidden field caret back, as no later call reaches the module", async () => {
+  const { browser, state } = load();
+  await browser.runtime.sendMessage({ type: "field_caret", hidden: true });
+  await assert.rejects(browser.runtime.sendMessage({ type: "read_keymap", join: true, url: "" }).then((answer) => (answer === undefined ? Promise.reject(new Error("refused")) : answer)), /refused/);
+  assert.deepEqual(state.field_caret, [true, false]);
+});
+
 test("a panel's root which-key always comes from the background, as the snapshot lists every key", async () => {
   for (const [state, expected] of [[{ address: PANEL, own: ADDON_PANEL_KEYS }, 1], [{ address: PANEL }, 0]] as const) {
     const shim = load_place(state);
