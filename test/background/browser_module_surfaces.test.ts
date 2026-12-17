@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
-import { create_browser_module } from "../../src/background/browser_module.ts";
+import { create_browser_module, shown_mode_of } from "../../src/background/browser_module.ts";
 import type { SurfaceReport } from "../../src/background/browser_module.ts";
 import { content_handlers } from "../../src/background/content_messages.ts";
 import { surface_frame_of } from "../../src/background/surfaces.ts";
@@ -120,6 +120,8 @@ test("a panel's mode and bar report reach its own entry by the id its frame name
   assert.equal(await handlers.mode_changed.run({ type: "mode_changed", mode: "insert", focus: true } as never, panel as never), undefined);
   assert.equal(await handlers.bar_state.run({ type: "bar_state", pending: ["g"] } as never, panel as never), undefined);
   assert.equal(await handlers.relay.run({ type: "relay", to: "top", id: "help.whichkey", args: {} } as never, panel as never), undefined);
+  await handlers.mode_changed.run({ type: "mode_changed", mode: "insert", badge: "vim_visual_line", focus: true } as never, panel as never);
+  assert.deepEqual(reports.splice(3), [[42, { mode: "insert", badge: "vim_visual_line" }]], "the vim part goes on, as a tab's report does");
   assert.deepEqual(reports, [[42, { mode: "insert" }], [42, { bar: { type: "bar_state", pending: ["g"] } }], [42, { list: true }]]);
   assert.deepEqual(reached, []);
 });
@@ -148,4 +150,28 @@ test("the state's surfaces are checked as foreign input: a table past the cap go
   assert.equal(checked(Object.fromEntries(Array.from({ length: MAX_STATE_SURFACES + 1 }, (_, index) => [String(index + 1), { mode: "normal" }]))), undefined);
   assert.equal(checked(["x"]), undefined);
   assert.equal(validate_module_state({ ...base, surfaces: "bad" }).ok, true, "a bad field never fails the state");
+});
+
+test("a panel's vim part shows as the labels of a tab: VIM [N], [I], [V], [VL], [VB] and [R], and an older module gets the nearest mode it knows", async () => {
+  const vim_session = [["vim", undefined], ["insert", "vim_insert"], ["vim", undefined], ["visual", "vim_visual"], ["visual_line", "vim_visual_line"], ["insert", "vim_visual_block"], ["insert", "vim_replace"]] as const;
+  const labels = (with_vim: boolean, with_replace: boolean, with_block: boolean) => vim_session.map(([mode, badge]) => shown_mode_of(mode, badge, with_vim, with_replace, with_block));
+  assert.deepEqual(labels(true, true, true), ["vim", "vim_insert", "vim", "vim_visual", "vim_visual_line", "vim_visual_block", "vim_replace"]);
+  assert.deepEqual(labels(true, true, false), ["vim", "vim_insert", "vim", "vim_visual", "vim_visual_line", "vim_visual", "vim_replace"], "no block label");
+  assert.deepEqual(labels(true, false, false), ["vim", "vim_insert", "vim", "vim_visual", "vim_visual_line", "vim_visual", "vim_insert"], "no replace label");
+  assert.deepEqual(labels(false, false, false), ["insert", "insert", "insert", "visual", "visual_line", "insert", "insert"], "a module with no vim labels keeps insert mode through the session");
+  const { module, surfaces, state } = setup();
+  await module.sync();
+  await module.surface_report(7, { mode: "insert", badge: "vim_insert" });
+  assert.deepEqual(surfaces(), { 7: { mode: "insert" } }, "this module said no hello, so the session is insert mode");
+  await module.surface_report(7, { mode: "vim", badge: "evil" as never });
+  assert.deepEqual(surfaces(), { 7: { mode: "insert" } }, "a badge that is no vim part is no entry");
+  await module.surface_report(7, { bar: { pending: ["d"] } });
+  assert.deepEqual(surfaces(), { 7: { mode: "insert", pending: ["d"] } });
+  assert.equal(validate_module_state(state()).ok, true);
+});
+
+test("the state names a vim label in a panel's entry, and a name that is no mode is still dropped", () => {
+  const base = { v: 1, enabled: true, keys: [], tabs: {} };
+  const checked = (surfaces: unknown) => (validate_module_state({ ...base, surfaces }) as { ok: true; value: ModuleState }).value.surfaces;
+  assert.deepEqual(checked({ 7: { mode: "vim_visual_block" }, 8: { mode: "vim_replace", pending: ["d"] }, 9: { mode: "vim_nothing" } }), { 7: { mode: "vim_visual_block" }, 8: { mode: "vim_replace", pending: ["d"] } });
 });

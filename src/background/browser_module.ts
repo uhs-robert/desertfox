@@ -5,7 +5,7 @@
 import { resolve_mode_parents } from "../shared/keys/mode_parents.ts";
 import { ANY_KEY, COMPILED_KEYMAP_STORAGE_KEY, current_keymap, LIVE_KEY } from "../shared/prefix_tree.ts";
 import type { CompiledKeymap, TreeBranch, TreeLeaf, TreeNode } from "../shared/prefix_tree.ts";
-import type { CommandMeta, Mode } from "../shared/command.ts";
+import type { BadgeMode, CommandMeta, Mode, VimBadgeMode } from "../shared/command.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import { panel_after_prefix, workspace_slots_of } from "./list_keys.ts";
 import { ADDON_PANEL_KEYS, ADDON_POPUP_KEYS, only_own_keys, only_panel_list_keys } from "../shared/key_sets.ts";
@@ -687,12 +687,12 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   return checked;
 }
 
-// The mode the bar shows. A module with `bar_vim` gets the vim part of the session (`vim_insert`), `vim_replace` only with `bar_vim_replace`, else `vim_insert`, and `vim_visual_block` only with `bar_vim_block`, else `vim_visual`. An older one skips a mode it does not know and keeps the last, so it gets insert mode for the whole session.
-export const tab_state_of = (record: TabModeRecord, with_vim = false, with_replace = false, with_block = false): TabState => {
-  const mode = mode_of_record(record);
-  const shown = with_vim ? badge_of_record(record) ?? mode : mode === "vim" ? "insert" : mode;
-  return { mode: shown === "vim_replace" && !with_replace ? "vim_insert" : shown === "vim_visual_block" && !with_block ? "vim_visual" : shown, live: record.live === true };
+// The mode the bar shows, for a tab and for a panel or popup alike. A module with `bar_vim` gets the vim part of the session (`vim_insert`), `vim_replace` only with `bar_vim_replace`, else `vim_insert`, and `vim_visual_block` only with `bar_vim_block`, else `vim_visual`. An older one skips a mode it does not know and keeps the last, so it gets insert mode for the whole session.
+export const shown_mode_of = (mode: Mode, badge: VimBadgeMode | undefined, with_vim: boolean, with_replace: boolean, with_block: boolean): BadgeMode => {
+  const shown = with_vim ? badge ?? mode : mode === "vim" ? "insert" : mode;
+  return shown === "vim_replace" && !with_replace ? "vim_insert" : shown === "vim_visual_block" && !with_block ? "vim_visual" : shown;
 };
+export const tab_state_of = (record: TabModeRecord, with_vim = false, with_replace = false, with_block = false): TabState => ({ mode: shown_mode_of(mode_of_record(record), badge_of_record(record), with_vim, with_replace, with_block), live: record.live === true });
 
 // The tab id of a tab mode key, or undefined for the manual insert hold key that shares the prefix.
 export const tab_id_of_key = (key: string): string | undefined => (key.startsWith(TAB_MODE_STORAGE_PREFIX) && /^\d{1,10}$/.test(key.slice(TAB_MODE_STORAGE_PREFIX.length)) ? key.slice(TAB_MODE_STORAGE_PREFIX.length) : undefined);
@@ -759,7 +759,7 @@ export type BrowserModuleDeps = {
   later: (run: () => void, ms: number) => void;
 };
 
-export type SurfaceReport = { mode: Mode } | { bar: Record<string, unknown> } | { list: true };
+export type SurfaceReport = { mode: Mode; badge?: VimBadgeMode } | { bar: Record<string, unknown> } | { list: true };
 
 export function create_browser_module(deps: BrowserModuleDeps) {
   let queue: Promise<unknown> = Promise.resolve();
@@ -1335,7 +1335,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const id = String(surface);
     const before = state.surfaces?.[id];
     const { pending, count, pass, once } = "bar" in report ? bar_fields_of(report.bar) : (before ?? {});
-    const entry = surfaces_of({ [id]: { mode: "mode" in report ? report.mode : (before?.mode ?? "normal"), pending, count, pass, once, list: "list" in report ? (before?.list ?? 0) + 1 : before?.list } })?.[id];
+    const entry = surfaces_of({ [id]: { mode: "mode" in report ? shown_mode_of(report.mode, report.badge, hello_vim, hello_replace, hello_block) : (before?.mode ?? "normal"), pending, count, pass, once, list: "list" in report ? (before?.list ?? 0) + 1 : before?.list } })?.[id];
     if (entry === undefined || JSON.stringify(entry) === JSON.stringify(before)) return;
     // Browser ids count up, so at the cap the lowest is the oldest panel.
     const others = Object.keys(state.surfaces ?? {}).filter((other) => other !== id).sort((a, b) => Number(a) - Number(b)).slice(-(MAX_STATE_SURFACES - 1));

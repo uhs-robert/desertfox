@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { answer_register_request, create_register_store, describe_value } from "../../src/background/register_store.ts";
 import { wire_private_cleanup } from "../../src/background/store_turns.ts";
 import type { RegisterArea } from "../../src/background/register_store.ts";
-import { REGISTER_MEMORY_STORAGE_PREFIX, REGISTER_PRIVATE_STORAGE_PREFIX, REGISTER_STORAGE_PREFIX, UNNAMED_REGISTER_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
+import { ADDON_UNNAMED_REGISTERS_PRIVATE_STORAGE_KEY, ADDON_UNNAMED_REGISTERS_STORAGE_KEY, REGISTER_MEMORY_STORAGE_PREFIX, REGISTER_PRIVATE_STORAGE_PREFIX, REGISTER_STORAGE_PREFIX, UNNAMED_REGISTER_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import type { BoundInvocation } from "../../src/shared/invocation.ts";
 import { charwise } from "../../src/shared/register_names.ts";
 import type { RegisterText } from "../../src/shared/register_names.ts";
@@ -596,4 +596,126 @@ test("a register message answers a refused migration as a failed write or an emp
   }
   refuse = false;
   assert.deepEqual(await store.read("a", false), lines("line"));
+});
+
+// The unnamed register of one add-on: its own panels, popups and tab pages read and fill it, and nothing else does.
+const VAULT = { ...ADDON, addon: "moz-extension://vault" };
+const NOTES = { ...ADDON, addon: "moz-extension://notes" };
+const VAULT_PRIVATE = { ...VAULT, is_private: true };
+const VAULT_SENDER = { url: "moz-extension://vault/popup.html", frameId: -44, tab: { url: WEB.url, incognito: false } };
+const NOTES_SENDER = { url: "moz-extension://notes/", frameId: -45, tab: { url: WEB.url, incognito: false } };
+
+test("a yank in an add-on fills only its own unnamed register: another add-on, a web page and the clipboard see nothing, and nothing goes to disk", async () => {
+  const browser = make_browser();
+  await browser.store.yank('"', charwise("web"), NORMAL);
+  await browser.store.yank('"', charwise("secret"), VAULT);
+  assert.deepEqual(await answer_register_request(browser.store, { type: "register_read", name: '"' }, VAULT_SENDER, OWN_BASE), charwise("secret"));
+  assert.deepEqual(await answer_register_request(browser.store, { type: "register_read", name: '"' }, NOTES_SENDER, OWN_BASE), charwise("web"), "another add-on gets the shared register");
+  assert.deepEqual(await answer_register_request(browser.store, { type: "register_read", name: '"' }, WEB, OWN_BASE), charwise("web"));
+  assert.deepEqual(await browser.store.read('"', false), charwise("web"));
+  assert.deepEqual((await browser.store.items(false)).find((row) => row.name === '"')?.description, "web");
+  assert.equal(JSON.stringify([...browser.local.values]).includes("secret"), false, "not on disk");
+  assert.equal(browser.clipboard.text, "");
+  await browser.store.yank('"', charwise("notes text"), NOTES);
+  assert.deepEqual([await browser.store.read('"', false, "moz-extension://vault"), await browser.store.read('"', false, "moz-extension://notes")], [charwise("secret"), charwise("notes text")], "two add-ons stay apart");
+});
+
+test("the newest yank wins in an add-on: a yank anywhere else empties every add-on's own text, and a later add-on yank is read first", async () => {
+  const browser = make_browser();
+  await browser.store.yank('"', charwise("v1"), VAULT);
+  await browser.store.yank('"', charwise("n1"), NOTES);
+  await browser.store.yank('"', charwise("web"), NORMAL);
+  assert.deepEqual(browser.session.values.get(ADDON_UNNAMED_REGISTERS_STORAGE_KEY), {});
+  for (const addon of ["moz-extension://vault", "moz-extension://notes"]) assert.deepEqual(await browser.store.read('"', false, addon), charwise("web"), addon);
+  await browser.store.yank('"', charwise("v2"), VAULT);
+  assert.deepEqual([await browser.store.read('"', false, "moz-extension://vault"), await browser.store.read('"', false)], [charwise("v2"), charwise("web")]);
+  await browser.store.write('"', charwise("written"), NORMAL);
+  assert.deepEqual(await browser.store.read('"', false, "moz-extension://vault"), charwise("written"), "a plain write is a yank elsewhere too");
+  await browser.store.yank('"', charwise("v3"), VAULT);
+  await browser.store.yank("a", charwise("named web"), NORMAL);
+  assert.deepEqual(await browser.store.read('"', false, "moz-extension://vault"), charwise("named web"), "a named yank on a web page also sets the unnamed register");
+  await browser.store.yank("b", charwise("named addon"), VAULT);
+  assert.deepEqual(await browser.store.read("b", false), charwise("named addon"), "a named register still works as before");
+});
+
+test("a delete or yank of an add-on with a name keeps the name apart: `\"ayy` fills a and the add-on's own unnamed register", async () => {
+  const browser = make_browser();
+  await browser.store.yank("a", charwise("both"), VAULT);
+  assert.deepEqual([await browser.store.read("a", false), await browser.store.read('"', false, "moz-extension://vault"), await browser.store.read('"', false)], [charwise("both"), charwise("both"), undefined]);
+  await browser.store.yank("_", charwise("hole"), VAULT);
+  assert.deepEqual(await browser.store.read('"', false, "moz-extension://vault"), charwise("both"), "the black hole changes nothing");
+});
+
+test("private and normal windows never mix their add-on registers, and the private ones go with the last private window", async () => {
+  const browser = make_browser();
+  await browser.store.yank('"', charwise("normal text"), VAULT);
+  await browser.store.yank('"', charwise("private text"), VAULT_PRIVATE);
+  assert.deepEqual([await browser.store.read('"', false, "moz-extension://vault"), await browser.store.read('"', true, "moz-extension://vault")], [charwise("normal text"), charwise("private text")]);
+  await browser.store.yank('"', charwise("private web"), PRIVATE);
+  assert.deepEqual([await browser.store.read('"', false, "moz-extension://vault"), await browser.store.read('"', true, "moz-extension://vault")], [charwise("normal text"), charwise("private web")], "a private web yank empties only the private map");
+  await browser.store.yank('"', charwise("private text 2"), VAULT_PRIVATE);
+  await browser.store.yank('"', charwise("normal web"), NORMAL);
+  assert.deepEqual(await browser.store.read('"', true, "moz-extension://vault"), charwise("private text 2"), "a normal web yank leaves the private map alone");
+  assert.equal(JSON.stringify([...browser.local.values]).includes("private"), false);
+  await browser.store.clear_private_without_window(async () => true);
+  assert.deepEqual(await browser.store.read('"', true, "moz-extension://vault"), charwise("private text 2"), "a private window is still open");
+  await browser.store.clear_private_without_window(async () => false);
+  assert.equal(browser.session.values.has(ADDON_UNNAMED_REGISTERS_PRIVATE_STORAGE_KEY), false);
+  assert.deepEqual([await browser.store.read('"', true, "moz-extension://vault"), await browser.store.read('"', false, "moz-extension://vault")], [undefined, charwise("normal web")]);
+});
+
+test("a private surface message reads and fills the private map by its tab, through the register message", async () => {
+  const { store } = make_browser();
+  const sender = { ...VAULT_SENDER, tab: { url: WEB.url, incognito: true } };
+  await answer_register_request(store, { type: "register_yank", name: '"', text: "private yank" }, sender, OWN_BASE);
+  assert.deepEqual(await answer_register_request(store, { type: "register_read", name: '"' }, sender, OWN_BASE), charwise("private yank"));
+  assert.equal(await answer_register_request(store, { type: "register_read", name: '"' }, VAULT_SENDER, OWN_BASE), undefined, "the normal window of the same add-on");
+});
+
+test("a write of an add-on's page that names no add-on, or of steps, is refused as before, and a bad stored map reads as empty", async () => {
+  const browser = make_browser();
+  await assert.rejects(browser.store.write('"', charwise("x"), ADDON), /unnamed register keeps no text/);
+  await assert.rejects(browser.store.write('"', [step("a")], VAULT), /unnamed register keeps no text/);
+  browser.session.values.set(ADDON_UNNAMED_REGISTERS_STORAGE_KEY, ["bad"]);
+  await browser.store.yank('"', charwise("web"), NORMAL);
+  browser.session.values.set(ADDON_UNNAMED_REGISTERS_STORAGE_KEY, { "moz-extension://vault": { text: 5 }, __proto__: null, "moz-extension://toString": "x" });
+  assert.deepEqual(await browser.store.read('"', false, "moz-extension://vault"), charwise("web"));
+  assert.deepEqual(await browser.store.read('"', false, "toString"), charwise("web"));
+  browser.session.values.set(ADDON_UNNAMED_REGISTERS_STORAGE_KEY, "bad");
+  await browser.store.yank('"', charwise("fresh"), VAULT);
+  assert.deepEqual(await browser.store.read('"', false, "moz-extension://vault"), charwise("fresh"));
+});
+
+test("yanks of two add-ons and a web page sent together all land, and the last one sent is what each reads", async () => {
+  const browser = make_browser();
+  const last_web = browser.store.yank('"', charwise("web"), NORMAL);
+  await Promise.all([browser.store.yank('"', charwise("v"), VAULT), browser.store.yank('"', charwise("n"), NOTES), last_web]);
+  assert.deepEqual([await browser.store.read('"', false, "moz-extension://vault"), await browser.store.read('"', false, "moz-extension://notes")], [charwise("v"), charwise("n")]);
+  const [during] = await Promise.all([browser.store.read('"', false, "moz-extension://vault"), browser.store.yank('"', charwise("web 2"), NORMAL)]);
+  assert.ok([charwise("v"), charwise("web 2")].some((value) => JSON.stringify(value) === JSON.stringify(during)), "a read gives the old or the new yank, never a mix or nothing");
+  assert.deepEqual(await browser.store.read('"', false, "moz-extension://vault"), charwise("web 2"));
+});
+
+test("at the cap of add-ons the one that yanked longest ago loses its register, and a yank again moves an add-on to the newest", async () => {
+  const browser = make_browser();
+  for (let index = 0; index < 33; index++) await browser.store.yank('"', charwise(`t${index}`), { ...ADDON, addon: `moz-extension://a${index}` });
+  assert.equal(await browser.store.read('"', false, "moz-extension://a0"), undefined);
+  assert.deepEqual(await browser.store.read('"', false, "moz-extension://a1"), charwise("t1"));
+  await browser.store.yank('"', charwise("again"), { ...ADDON, addon: "moz-extension://a1" });
+  await browser.store.yank('"', charwise("new"), { ...ADDON, addon: "moz-extension://a33" });
+  assert.deepEqual([await browser.store.read('"', false, "moz-extension://a1"), await browser.store.read('"', false, "moz-extension://a2")], [charwise("again"), undefined]);
+});
+
+test("a storage write that fails leaves the add-on's old text and the next yank still works", async () => {
+  const browser = make_browser();
+  await browser.store.yank('"', charwise("old"), VAULT);
+  const set = browser.session.area.set;
+  browser.session.area.set = async () => {
+    throw new Error("quota");
+  };
+  await assert.rejects(browser.store.yank('"', charwise("lost"), VAULT), /quota/);
+  browser.session.area.set = set;
+  assert.deepEqual(await browser.store.read('"', false, "moz-extension://vault"), charwise("old"));
+  await browser.store.yank('"', charwise("new"), VAULT);
+  assert.deepEqual(await browser.store.read('"', false, "moz-extension://vault"), charwise("new"));
 });

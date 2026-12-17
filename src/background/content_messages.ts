@@ -207,7 +207,7 @@ export const content_handlers = (deps: ContentDeps) => {
       run: (request, sender) => {
         // A panel's mode is no mode of its context tab: it goes to the panel's own entry, and the panel hears nothing back.
         const surface = surface_of_frame(sender.frameId ?? 0);
-        if (surface !== undefined) return void deps.browser_module.surface_report(surface, { mode: request.mode });
+        if (surface !== undefined) return void deps.browser_module.surface_report(surface, { mode: request.mode, ...(request.badge !== undefined && { badge: request.badge }) });
         const frame = frame_of(sender);
         return frame && tab_mode_changed(request, frame);
       },
