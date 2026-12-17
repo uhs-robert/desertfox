@@ -68,7 +68,10 @@ function fresh_page(text = "abc def") {
   const enter = () => {
     state.set_mode_("insert");
     state.enter_vim_();
-    return host.run_command_("vim.start", "vim", {}, "");
+    const answer = host.run_command_("vim.start", "vim", {}, "");
+    // The entry handler (`handlers/vim.ts`): a failed start ends the session.
+    void answer.then((outcome) => outcome.ok || state.leave_vim_());
+    return answer;
   };
   const delete_char = () => host.run_command_("vim.edit", "vim", { edit: "delete_char" }, "");
   const undo = () => host.run_command_("vim.undo", "vim", {}, "");
@@ -140,10 +143,13 @@ for (const [name, refuse] of refusals) {
     const started = page.enter();
     await page.vim_arrives();
     await settle();
+    let replayed: { mode: string; in_vim: boolean } | undefined;
+    page.frame.replay = () => (replayed = { mode: page.state.get_mode_(), in_vim: page.state.in_vim_() });
     await page.editor_arrives();
     assert.deepEqual(await started, REFUSED);
-    await settle();
+    await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(page.host.is_loading_(), false, "the held keys are let go");
+    assert.deepEqual(replayed, { mode: "insert", in_vim: false }, "a key typed during the load replays in plain insert, with no vim session left");
     assert.equal(page.answers.has("ui"), false, "no toast bundle was asked for");
     assert.equal(page.editor.done.length, 0);
   });

@@ -1,11 +1,13 @@
 // Vim mode in a code editor that keeps its own text: the `vim_editor` bundle reads the editor through its own model and lands each edit there. Real key presses, Alt+N as the entry. The /editor fixture (editor_pages.mjs) is a stand-in for CodeMirror 5 with its own text, selection and history. An editor that cannot take the mode (its own vim on, read-only, too large) leaves the field in plain insert with no message.
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
 import { ALT, CTRL } from "./harness.mjs";
 
 export const areas = ["keys", "vim"];
 
 const START = ["one two", "three four", "five"];
 
-export async function run_cases({ open_page, press_keys, in_active_tab, poll_until, wait_takes_keys, wait_event, events, expect, sleep, run_case }) {
+export async function run_cases({ config_copy, load_config_dir, setup, open_page, press_keys, in_active_tab, poll_until, wait_takes_keys, wait_event, events, expect, sleep, run_case }) {
   const label_of = (page_id) => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
   const labels_since = (mark, page_id) => events.slice(mark).filter((event) => event.type === "indicator" && event.page_id === page_id).map((event) => event.label);
   const wait_label = (page_id, label) => poll_until(`${label} on ${page_id}`, async () => label_of(page_id) === label);
@@ -15,6 +17,14 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
   const escape = () => press_keys("-k", "Escape");
   const toasts_since = (mark, page_id) => events.slice(mark).filter((event) => event.type === "toast" && event.page_id === page_id);
   const focus_input = (page_id) => in_active_tab(`(${page_id.includes("shadow")} ? document.getElementById("shadow_host").shadowRoot : document).getElementById("input").focus(); 0`);
+
+  // The setting vim_on_escape is on for the pages whose id starts with von_ (a site row) and off elsewhere.
+  await setup("load a config with vim_on_escape on for the von_ pages", async () => {
+    const dir = config_copy();
+    appendFileSync(join(dir, "settings.toml"), '\n[[site_rules]]\nsite = "*://127.0.0.1/*?id=von_*"\nvim_on_escape = true\n');
+    await load_config_dir(dir);
+  });
+  const focused_id = () => in_active_tab(`(document.activeElement?.id ?? "")`);
 
   // A page with the editor's hidden textarea focused, before any entry.
   async function open_editor(page_id) {
@@ -113,6 +123,42 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
       }
     });
   }
+
+  // A key held while the bundle loads replays as a synthetic event once the load ends. In plain insert it loses its default action, so it types nothing, but it also runs no vim command. In vim mode `x`, `d` and `d` would take a character and a line.
+  await run_case("cm5 with own vim: keys typed right after Alt+N, before the bundle is in, run no vim command, and the field types after", async () => {
+    const page_id = "editor_cm5_vim_held";
+    await open_editor(page_id);
+    await press_keys(...ALT("n"));
+    await press_keys("x", "d", "d");
+    await wait_label(page_id, "INSERT");
+    await sleep(500);
+    expect((await lines_of()) === JSON.stringify(START), `a vim command ran: ${await lines_of()}`);
+    await press_keys("Z");
+    await wait_lines(["Zone two", "three four", "five"]);
+    expect(label_of(page_id) === "INSERT", `badge ${label_of(page_id)}`);
+  });
+
+  // With the setting on, Escape enters the mode and is spent. A refusing editor then gets the plain Escape, so the field is left as with the setting off, each time.
+  await run_case("setting on: Escape in a CodeMirror 5 editor that refuses leaves the field, each time, and one that accepts keeps it in vim mode", async () => {
+    for (const id of ["von_cm5_readonly", "von_cm5_vim"]) {
+      await open_page("editor", id, { new_tab: true });
+      await wait_label(id, "VIM [I]");
+      await wait_takes_keys(id);
+      for (let round = 0; round < 2; round++) {
+        await focus_input(id);
+        await wait_label(id, "VIM [I]");
+        await escape();
+        await wait_label(id, "NORMAL");
+        expect((await focused_id()) !== "input", `${id}: the field kept the focus in round ${round}`);
+      }
+    }
+    await open_page("editor", "von_cm5", { new_tab: true });
+    await wait_label("von_cm5", "VIM [I]");
+    await wait_takes_keys("von_cm5");
+    await escape();
+    await wait_label("von_cm5", "VIM [N]");
+    expect((await focused_id()) === "input", "an editor that takes the mode lost the focus");
+  });
 
   await run_case("cm6: the .cm-editor box stays out of vim mode, and Alt+N says so", async () => {
     const page_id = "editor_cm6";
