@@ -116,7 +116,9 @@ export function create_bundle_host() {
       }
       if (hold) waiting--;
       if (sink_bundle) waiting_on_sink_bundle.set(name, waiting_on_sink_bundle.get(name)! - 1);
-      deps.on_idle_();
+      // A failed load answers its callers first: the held keys replay a turn later, once they have left the mode that waited on it.
+      if (loaded) deps.on_idle_();
+      else setTimeout(deps.on_idle_);
     });
   }
 
