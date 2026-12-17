@@ -545,11 +545,11 @@ export function rows_within_limit<Row extends { more?: boolean }>(rows: readonly
 
 const EMPTY_BRANCH: TreeBranch = { kind: "branch", children: {} };
 
-// What `which_key_table_of_keymap` takes besides the hint features: `max_panels` is the panel count the module reads, and `media_which_key` is the hello feature of the same name.
-export type WhichKeyTableOptions = { mode_rows?: ModeTableRows; max_panels?: number; media_which_key?: boolean; limits?: WhichKeyLimits };
+// What `which_key_table_of_keymap` takes besides the hint features: `max_panels` is the panel count the module reads, and `media_root` says the module has the hello feature `media_which_key_root`.
+export type WhichKeyTableOptions = { mode_rows?: ModeTableRows; max_panels?: number; media_root?: boolean; limits?: WhichKeyLimits };
 
 // The which-key table for the module (`WhichKeyTable`): one panel per branch path of the scope tree, from the rows the page's panel shows, and with `mode_rows` the panel sets of `modes`. `limits` is how much of it the module reads. Over the panel limit the deepest panels are left out first. Over the byte limit the mode lists past the names every module reads go first, then the deepest panels, then the other mode lists. Undefined when which-key is off or the table still fails.
-export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree, find_command: (id: string) => (CommandMeta & CommandPlace) | undefined, features: HintFeatures, { mode_rows, max_panels = LEGACY_MAX_WHICH_KEY_PANELS, media_which_key = false, limits = module_which_key_limits(undefined) }: WhichKeyTableOptions = {}): WhichKeyTable | undefined {
+export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tree: ScopeTree, find_command: (id: string) => (CommandMeta & CommandPlace) | undefined, features: HintFeatures, { mode_rows, max_panels = LEGACY_MAX_WHICH_KEY_PANELS, media_root = false, limits = module_which_key_limits(undefined) }: WhichKeyTableOptions = {}): WhichKeyTable | undefined {
   const normal = current_keymap(keymap)?.modes.normal;
   const delay_ms = Math.min(Math.round(keymap?.which_key_delay_ms ?? 0), MAX_WHICH_KEY_DELAY_MS);
   if (!normal || !(delay_ms >= 0)) return undefined;
@@ -609,7 +609,7 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   };
   const current = current_keymap(keymap);
   const resolved_modes = current && resolve_mode_parents(current.modes, current.mode_parents);
-  const root_branches: Record<Exclude<WhichKeyRootMode, "devtools">, TreeBranch | undefined> = {
+  const root_branches: Record<Exclude<WhichKeyRootMode, "devtools" | "media">, TreeBranch | undefined> = {
     ...mode_branches,
     item: item_rows("item"),
     item_visual: item_rows("item_visual"),
@@ -618,19 +618,20 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
     visual: caret_rows("visual"),
     visual_line: caret_rows("visual_line"),
   };
-  for (const [mode, branch] of Object.entries(root_branches) as [Exclude<WhichKeyRootMode, "devtools">, TreeBranch | undefined][]) {
+  for (const [mode, branch] of Object.entries(root_branches) as [Exclude<WhichKeyRootMode, "devtools" | "media">, TreeBranch | undefined][]) {
     const mode_root = branch && table_panel_of(panel_after_prefix(branch, [], find_command, border));
     if (mode_root) mode_lists[mode] = { panels: {}, root: mode_root };
   }
   const devtools_rows = (mode_rows?.devtools_table ?? []).flatMap(({ key, action }) => (action === "tool.prefix" ? DEVTOOLS_TOOL_SECOND_KEYS.map(({ keys, label }) => ({ keys: `${key} ${keys}`, command: label })) : [{ keys: key, command: DEVTOOLS_ACTION_LABELS[action] }]));
   if (devtools_rows.length > 0) mode_lists.devtools = { panels: {}, root: { title: ["keys"], rows: devtools_rows } };
-  // The media mode's groups on a locked page, from the same pass list the module gets (`media_keys.pass`), so a path the module does not run is never listed. No root: its list is the table's `media` panel.
+  // The media mode's list is its own keys with the parent's resolved in, as the web page's panel shows them.
   const media_tree = resolved_modes?.media;
+  const media_branch = media_root ? media_tree : undefined;
+  const media = media_branch?.kind === "branch" ? table_panel_of(panel_after_prefix(media_branch, [], find_command, border)) : undefined;
+  // The media mode's groups on a locked page, from the same pass list the module gets (`media_keys.pass`), so a path the module does not run is never listed. The root list goes out here too, as `keymap:media`, for a module with `media_which_key_root`.
   const media_pass_paths = (mode_rows?.media_pass ?? []).map((path) => ({ keys: path.split(" "), tree: media_tree }));
-  if (delay_ms > 0 && media_pass_paths.length > 0) {
-    const media_panels = panel_set_of("media", branch_of_rows(media_pass_paths, [media_tree]));
-    if (Object.keys(media_panels).length > 0) mode_lists.media = { panels: media_panels };
-  }
+  const media_panels = delay_ms > 0 && media_pass_paths.length > 0 ? panel_set_of("media", branch_of_rows(media_pass_paths, [media_tree])) : {};
+  if (media || Object.keys(media_panels).length > 0) mode_lists.media = { panels: media_panels, ...(media && { root: media }) };
   // A delay of 0 turns the prefix panels off. The root lists stay, as on a page, where the command ignores the delay.
   if (delay_ms > 0) {
     add_panels(panels, shown, shown, []);
@@ -652,10 +653,7 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   // The hint mode key list is the `hint` tree whole: the scope tree cuts the normal keys only, and a session lists all its keys.
   const hint_branch = current_keymap(keymap)?.modes.hint;
   const hint = hint_branch?.kind === "branch" ? table_panel_of(panel_after_prefix(hint_branch, [], find_command, border)) : undefined;
-  // The media mode's list is its own keys with the parent's resolved in, as the web page's panel shows them.
-  const media_branch = media_which_key ? resolved_modes?.media : undefined;
-  const media = media_branch?.kind === "branch" ? table_panel_of(panel_after_prefix(media_branch, [], find_command, border)) : undefined;
-  const table = { delay_ms, ...(skip && skip.length > 0 && { skip }), border, panels, ...(root && { root }), ...(hint && { hint }), ...(media && { media }) };
+  const table = { delay_ms, ...(skip && skip.length > 0 && { skip }), border, panels, ...(root && { root }), ...(hint && { hint }) };
   // The mode sets stay while the trim below fits the table. They go only in the fallback for a table that fails for another reason.
   const list_modes = WHICH_KEY_LIST_MODES.filter((name) => mode_lists[name] !== undefined).slice(0, limits.modes);
   const keymap_modes: NonNullable<WhichKeyTable["keymap_modes"]> = Object.fromEntries(list_modes.map((name) => [name, mode_lists[name]]));
@@ -843,8 +841,10 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   let hello_strip_drop = false;
   // The same for `which_key_256`: without it the module drops a table of more than 64 panels whole, so the table is trimmed to that.
   let hello_which_key_256 = false;
-  // The same for `media_which_key`: `?` in the media mode and its key list.
+  // The same for `media_which_key`: `?` in the media mode.
   let hello_media_which_key = false;
+  // The same for `media_which_key_root`: the media mode's key list, the root of `keymap_modes.media`.
+  let hello_media_which_key_root = false;
   // The same for `media_info`: `i` in the media mode.
   let hello_media_info = false;
   // The keymap modes whose feature that hello says (KEYMAP_MODE_FEATURES), so each gets its rows and panels. A mode with no feature needs no hello.
@@ -1086,6 +1086,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     hello_media_info = checked_hello.ok && has_hello_feature(checked_hello.value, "media_info");
     const had_media_which_key = hello_media_which_key;
     hello_media_which_key = checked_hello.ok && has_hello_feature(checked_hello.value, "media_which_key");
+    const had_media_which_key_root = hello_media_which_key_root;
+    hello_media_which_key_root = checked_hello.ok && has_hello_feature(checked_hello.value, "media_which_key_root");
     const had_keymap_modes = hello_keymap_modes.join(" ");
     hello_keymap_modes = checked_hello.ok ? KEYMAP_MODE_NAMES.filter((name) => says_keymap_mode(checked_hello.value, name)) : [];
     const had_item_keys_2 = hello_item_keys_2;
@@ -1108,7 +1110,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     hello_cmdline_hints = checked_hello.ok && has_hello_feature(checked_hello.value, "cmdline_hints");
     hello_replay_stop = checked_hello.ok && has_hello_feature(checked_hello.value, "macro_replay_stop");
     const bar_changed = set_bar_seen(!!(await deps.read_bar_config?.()) && hello_bar);
-    if (bar_changed || root_list_changed || JSON.stringify(hello_devtools_table) !== JSON.stringify(had_devtools_table) || hello_mode_keys !== had_mode_keys || JSON.stringify(hello_hints) !== had_hint_features || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_strip_tab_keys !== had_strip_tab_keys || hello_strip_drop !== had_strip_drop || hello_which_key_256 !== had_which_key_256 || hello_media_which_key !== had_media_which_key || hello_media_info !== had_media_info || hello_item_keys_2 !== had_item_keys_2 || hello_keymap_modes.join(" ") !== had_keymap_modes || hello_caret_keys !== had_caret_keys || caret_rows_changed || which_key_limits_changed || hello_tab_range_rows !== had_tab_range_rows || hello_ui_styles.join(" ") !== had_ui_styles || hello_cmdline_hints !== had_cmdline_hints || visual_changed || hello_insert_seq !== had_insert_seq) await sync_now();
+    if (bar_changed || root_list_changed || JSON.stringify(hello_devtools_table) !== JSON.stringify(had_devtools_table) || hello_mode_keys !== had_mode_keys || JSON.stringify(hello_hints) !== had_hint_features || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_strip_tab_keys !== had_strip_tab_keys || hello_strip_drop !== had_strip_drop || hello_which_key_256 !== had_which_key_256 || hello_media_which_key !== had_media_which_key || hello_media_which_key_root !== had_media_which_key_root || hello_media_info !== had_media_info || hello_item_keys_2 !== had_item_keys_2 || hello_keymap_modes.join(" ") !== had_keymap_modes || hello_caret_keys !== had_caret_keys || caret_rows_changed || which_key_limits_changed || hello_tab_range_rows !== had_tab_range_rows || hello_ui_styles.join(" ") !== had_ui_styles || hello_cmdline_hints !== had_cmdline_hints || visual_changed || hello_insert_seq !== had_insert_seq) await sync_now();
   };
 
   const read_messages = async (): Promise<void> => {
@@ -1137,6 +1139,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       hello_insert_seq = false;
       hello_which_key_256 = false;
       hello_media_which_key = false;
+      hello_media_which_key_root = false;
       hello_media_info = false;
       hello_keymap_modes = [];
       hello_item_keys_2 = false;
@@ -1192,7 +1195,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       const fits = scope && validate_scope_tree(scope).ok ? scope : undefined;
       // The one table of the media mode: the panel groups and the state's `media_keys` list the same pass paths.
       const media_keys = hello_hints.media_modes ? media_rows_of(keymap, fits, deps.check_args, hello_media_which_key, hello_media_info) : undefined;
-      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hints, { mode_rows: { sidebar_keys, chrome_hint_keys, page_hint_keys: sidebar_page_hint_keys_of(keymap, fits, { links: hello_hints.links, filters: hello_hints.filters, states: hello_hints.states, texts: hello_hints.texts }), tab_range_keys, surface_keys: ADDON_PANEL_KEYS, addon_popup_keys: ADDON_POPUP_KEYS, devtools_keys: DEVTOOLS_TOOL_SECOND_KEYS, devtools_table: hello_devtools_table, ...(item_keys && { item_keys }), ...(grab_keys && { grab_keys }), ...(caret_keys && { caret_keys }), ...(keymap_modes && { keymap_modes }), ...(media_keys && { media_pass: media_keys.pass }) }, max_panels: hello_which_key_256 ? MAX_WHICH_KEY_PANELS : LEGACY_MAX_WHICH_KEY_PANELS, media_which_key: hello_media_which_key, limits: hello_which_key_limits }) : undefined, check_args, media_keys };
+      return { fits, which_key: fits && deps.find_command ? which_key_table_of_keymap(keymap, fits, deps.find_command, hello_hints, { mode_rows: { sidebar_keys, chrome_hint_keys, page_hint_keys: sidebar_page_hint_keys_of(keymap, fits, { links: hello_hints.links, filters: hello_hints.filters, states: hello_hints.states, texts: hello_hints.texts }), tab_range_keys, surface_keys: ADDON_PANEL_KEYS, addon_popup_keys: ADDON_POPUP_KEYS, devtools_keys: DEVTOOLS_TOOL_SECOND_KEYS, devtools_table: hello_devtools_table, ...(item_keys && { item_keys }), ...(grab_keys && { grab_keys }), ...(caret_keys && { caret_keys }), ...(keymap_modes && { keymap_modes }), ...(media_keys && { media_pass: media_keys.pass }) }, max_panels: hello_which_key_256 ? MAX_WHICH_KEY_PANELS : LEGACY_MAX_WHICH_KEY_PANELS, media_root: hello_media_which_key_root, limits: hello_which_key_limits }) : undefined, check_args, media_keys };
     };
     // Without the `v` hello feature only caret and visual mode are refused. Ignore and insert mode are the module's older `mode.set` leaves.
     // An older module refuses the whole tree for one `media.act` action it does not know, so the media mode's actions wait for `hint_media_mode`, and `info` for `media_info`.

@@ -51,7 +51,7 @@
 //                              Setting keys resets the taker's walk in `win`, so the newer keys win. module_pending gives them as { keys, source, held? } while the taker holds no keys there and the selected tab is the one they were set on. A key the taker sees in the window drops them. Returns false for a source or keys it refuses.
 //                              A listener that throws is logged and the key goes on.
 //   watch_root_list(fn)        Anywhere: fn(win, shown, which) when `win` should show the which-key root list (`shown` true) or hide it (false), and returns true when it drew the list (show_root_list returns whether any watcher did). A key that ran `help.whichkey` shows it. The core defines that command itself for the which-key feature to answer. Returns the call that stops it.
-//   show_root_list(win, which) In the sandbox: show the root list in `win` (with `which` "hint", the hint mode key list, "media" the media mode key list, `keymap:<mode>` that keymap mode's root list), as the key does, for a feature that opens it outside the key walk (a hint session, a one-shot prefix). The next keydown in `win` closes it.
+//   show_root_list(win, which) In the sandbox: show the root list in `win` (with `which` "hint", the hint mode key list, `keymap:<mode>` that keymap mode's root list), as the key does, for a feature that opens it outside the key walk (a hint session, a one-shot prefix). The next keydown in `win` closes it.
 //   hide_root_list(win)        In the sandbox: hide it again, for a caller that closes it before a key does.
 //   key_walk(win, { group?, on_reply?, on_line_taken?, hint_leaves?, once?, return_focus_to?, run_native?, forward?, hint_start?, hint_paths?, modes?, root_list?, covers_page? })  In the sandbox: one key sequence of the selected tab's tree (its site rules' tree first), for a feature that holds the window's keys itself. It shows the which-key root list until the first key, unless `group` is set or `root_list` is false. Undefined when the module may not act, DesertFox is off there or the taker has no walk.
 //                              Returns the taker's { feed(event), end() } (see `once_walk` in browser_module/sources/commands.js). `group` is a prefix the walk starts inside, `on_reply` hears the reply to a forwarded leaf, `on_line_taken` hears the extension take a line key's held text.
@@ -324,7 +324,7 @@
     };
     const MODULE_VERSION = "1.0.0";
     // The hello's `level`, MODULE_LEVEL in src/shared/browser_module_levels.ts. test/browser_module/core.test.ts keeps them equal.
-    const MODULE_LEVEL = 20;
+    const MODULE_LEVEL = 21;
     // The kill switch. The module takes keys only while it is true, so a broken extension or module can be turned off from about:config.
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     const REPORT_MESSAGE = "desertfox-browser-module:report";

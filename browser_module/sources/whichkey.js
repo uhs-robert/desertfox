@@ -160,11 +160,9 @@ function start(win, core, undo) {
       keymap_roots.delete("devtools");
       if (keymap_roots.has(DEVTOOLS_ROWS_LIST)) keymap_roots.set("devtools", keymap_roots.get(DEVTOOLS_ROWS_LIST));
     }
-    const media = value.media === undefined ? undefined : read_panel(value.media);
-    if (value.media !== undefined && !media) return undefined;
     // The first keys of the tree's panels that hold a workspace row, so only a sequence that can reach one asks.
     const slot_starts = new Set([...panels].flatMap(([path, panel]) => (panel.rows.some((row) => row.slot !== undefined) ? [path.split(" ")[0]] : [])));
-    return { delay_ms, skip: skip === undefined ? [] : [...skip], border, panels, modes, root, hint, keymap_panels, keymap_roots, media, slot_starts };
+    return { delay_ms, skip: skip === undefined ? [] : [...skip], border, panels, modes, root, hint, keymap_panels, keymap_roots, slot_starts };
   }
 
   // The state is read when a sequence starts, not watched. The extension's bucket keeps the holder it wrote until the next write, so the same holder means the same table.
@@ -378,7 +376,7 @@ function start(win, core, undo) {
     stop_root_close?.();
     stop_root_close = undefined;
   };
-  // `which` names the panel: "hint" is the hint mode key list, "media" the media mode key list, `keymap:<mode>` that keymap mode's root list, anything else the root list.
+  // `which` names the panel: "hint" is the hint mode key list, `keymap:<mode>` that keymap mode's root list, anything else the root list.
   const show_root = (target, shown_now, which) => {
     if (target !== win) return;
     if (!shown_now) {
@@ -387,7 +385,7 @@ function start(win, core, undo) {
       return end_sequence();
     }
     const shown = table_and_theme();
-    const panel = keymap_mode_of(which) !== undefined ? shown?.table?.keymap_roots.get(keymap_mode_of(which)) : which === "media" ? shown?.table?.media : which === "hint" ? shown?.table?.hint : shown?.table?.root;
+    const panel = keymap_mode_of(which) !== undefined ? shown?.table?.keymap_roots.get(keymap_mode_of(which)) : which === "hint" ? shown?.table?.hint : shown?.table?.root;
     if (!panel) return;
     end_sequence();
     close_root();

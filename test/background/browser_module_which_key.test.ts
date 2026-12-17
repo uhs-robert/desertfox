@@ -91,17 +91,21 @@ test("the table's hint panel lists the hint mode keys whole, as content hint mod
   assert.deepEqual(which_key_table_of(table), table);
 });
 
-const media_table_of = (media_which_key: boolean) => which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, { links: true }, { media_which_key });
+const media_table_of = (media_root: boolean) => which_key_table_of_keymap(DEFAULT_KEYMAP_COMPILED, DEFAULT_TREE, find_command, { links: true }, { media_root });
 
-test("the table's media panel lists the media mode keys with its parent's keys resolved in, and only a module with media_which_key gets it", () => {
+test("the media root lists the media mode keys with its parent's keys resolved in, goes only to a module with media_which_key_root, and leaves no table.media", () => {
   const table = media_table_of(true)!;
   const page = panel_after_prefix(resolve_mode_parents(DEFAULT_KEYMAP_COMPILED.modes, DEFAULT_KEYMAP_COMPILED.mode_parents).media, [], find_command);
-  assert.ok(table.media);
-  assert.deepEqual(table.media.rows.map((row) => [row.keys, row.command]), page.rows.map((row) => [row.keys, row.command.slice(0, MAX_WHICH_KEY_LABEL_CHARS)]));
-  assert.ok(table.media.rows.length > 10);
+  const root = table.keymap_modes?.media?.root;
+  assert.ok(root);
+  assert.deepEqual(root.rows.map((row) => [row.keys, row.command]), page.rows.map((row) => [row.keys, row.command.slice(0, MAX_WHICH_KEY_LABEL_CHARS)]));
+  assert.ok(root.rows.length > 10);
   assert.ok(JSON.stringify(table).length < MAX_WHICH_KEY_BYTES);
   assert.deepEqual(which_key_table_of(table), table);
-  assert.equal(media_table_of(false)!.media, undefined);
+  assert.equal("media" in table, false, "no table.media any more");
+  const without = media_table_of(false)!;
+  assert.equal(without.keymap_modes?.media?.root, undefined);
+  assert.equal(without.keymap_modes?.media, undefined);
 });
 
 test("each row is a key the module runs or a hint key it starts under its path, so no caret or other key a locked page cannot run is listed", () => {
@@ -167,7 +171,7 @@ const full_table = (keymap = DEFAULT_KEYMAP_COMPILED, limits = ALL_LIMITS) => {
   const keymap_modes = keymap_mode_rows_of(keymap, real_check, KEYMAP_MODE_NAMES)!;
   const tree = scope_tree_of(keymap, LOCKED, real_check);
   const mode_rows = { ...all_mode_rows_of(keymap), sidebar_keys: sidebar_rows_of(keymap, real_check, true, true), keymap_modes, media_pass: media_rows_of(keymap, tree, real_check, true, true)!.pass, surface_keys: ADDON_PANEL_KEYS, addon_popup_keys: ADDON_POPUP_KEYS };
-  return which_key_table_of_keymap(keymap, tree, find_command, { links: true, filters: true, states: true, texts: true, frames: true, visuals: true, media: true, inspects: true, grabs: true, media_modes: true, grab_moves: true, items: true }, { mode_rows, max_panels: MAX_WHICH_KEY_PANELS, media_which_key: true, limits })!;
+  return which_key_table_of_keymap(keymap, tree, find_command, { links: true, filters: true, states: true, texts: true, frames: true, visuals: true, media: true, inspects: true, grabs: true, media_modes: true, grab_moves: true, items: true }, { mode_rows, max_panels: MAX_WHICH_KEY_PANELS, media_root: true, limits })!;
 };
 
 test("each mode of the module with keys of its own has a root list of those keys, with which-key off too", () => {
@@ -220,7 +224,7 @@ test("a new hello with the devtools part off rebuilds the DevTools list", async 
 
 test("the default table stays small beside its cap", () => {
   const with_modes = full_table();
-  assert.ok(with_modes.media && with_modes.keymap_modes?.popup && with_modes.keymap_modes.sidebar && with_modes.keymap_modes.visual_line, "the lists are not measured");
+  assert.ok(with_modes.keymap_modes?.media?.root && with_modes.keymap_modes.popup && with_modes.keymap_modes.sidebar && with_modes.keymap_modes.visual_line, "the lists are not measured");
   assert.ok(with_modes.modes?.sidebar && with_modes.modes.range && with_modes.modes.devtools, "the sets are not measured");
   assert.deepEqual(Object.keys(with_modes.keymap_modes!).sort(), [...WHICH_KEY_LIST_MODES].sort(), "every name, within the limit of a module with `m`");
   assert.ok(with_modes.keymap_modes.surface?.root && with_modes.keymap_modes.addon_popup?.root, "the panels' and the popups' lists are not measured");
@@ -699,7 +703,7 @@ test("the root list holds 80 rows for a module without r and 96 with it, and the
   const default_rows = full_table().root!.rows;
   const keymap = with_first_keys(40, 2);
   for (const [limits, kept] of [[undefined, MAX_WHICH_KEY_ROWS], [{ modes: 8, root_rows: 80 }, MAX_WHICH_KEY_ROWS], [ALL_LIMITS, MAX_WHICH_KEY_ROOT_ROWS]] as const) {
-    const rows = which_key_table_of_keymap(keymap, scope_tree_of(keymap, LOCKED, real_check), find_command, { links: true, filters: true, states: true, texts: true, frames: true, visuals: true, media: true, inspects: true, grabs: true, media_modes: true, grab_moves: true, items: true }, { max_panels: MAX_WHICH_KEY_PANELS, media_which_key: true, ...(limits && { limits }) })!.root!.rows;
+    const rows = which_key_table_of_keymap(keymap, scope_tree_of(keymap, LOCKED, real_check), find_command, { links: true, filters: true, states: true, texts: true, frames: true, visuals: true, media: true, inspects: true, grabs: true, media_modes: true, grab_moves: true, items: true }, { max_panels: MAX_WHICH_KEY_PANELS, media_root: true, ...(limits && { limits }) })!.root!.rows;
     assert.equal(rows.length, kept);
     const groups = rows.filter((row) => row.more).map((row) => row.keys);
     for (const { keys } of default_rows.filter((row) => row.more)) assert.ok(groups.includes(keys), keys);

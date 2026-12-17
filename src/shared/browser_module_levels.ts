@@ -22,6 +22,7 @@ export const MODULE_LEVELS: readonly string[] = [
   "The status bar draws block visual mode of a vim session (VIM [VB]). A module of an older level draws it as VIM [V].",
   "An insert mode sequence such as jk, bound to a leave, send-Escape or which-key command, runs in a text field on a locked page. The state's insert table may hold sequence rows and the wait of `timeout`.",
   "The command line panel over a locked page or DevTools opens at the top, the center or the bottom, as the style and the cmdline_position setting say, as the line of a web page does.",
+  "The media mode's key list is the root list of `which_key.keymap_modes.media`. A module of an older level draws no media key list, and `?` goes to the page.",
 ];
 // The computed constants here are marked pure, so a bundle that imports the protocol but reads no level, such as locked_shim.js under its size guard, drops this file.
 export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
@@ -45,7 +46,8 @@ export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
 // `visual_hints`: a page session takes the `caret` and `visual` actions, each with the `prose` filter, on a parent-process about: page. A pick starts caret or visual mode on the picked element (`mode.caret`, `mode.visual`), so the extension sends them only to a module that also says `visual_mode`.
 // `hint_media`: a page session takes the `media` filter (the page's `video` and `audio` elements) with `follow`, which plays or pauses the picked element, and `yank`, which copies its web address.
 // `hint_media_mode`: the module runs the media mode on a locked page: `media.act` with `enter` and the actions of the mode, the state's `media_keys` table, and the `media_mode` page hint action on the `media` filter (`;M`).
-// `media_which_key`: the media mode takes the `which_key` row action and draws `WhichKeyTable.media`. Only a module with `hint_media_mode` says it.
+// `media_which_key`: the media mode takes the `which_key` row action. Only a module with `hint_media_mode` says it.
+// `media_which_key_root`: the media mode's key list is the root of `which_key.keymap_modes.media`. The extension sends no other copy, so a module without it draws no list and `?` goes to the page.
 // `media_info`: the media mode takes the `info` action, and `notice.show` and the answer of `media.apply` carry the list `ns` for the notice `media_info`. Only a module with `hint_media_mode` says it.
 // `hint_grab`: a page session takes the `grab` action, first with the `draggable` filter, whose pick holds the source and answers with the token of the target pass, then with the `drop` filter, whose pick waits for the user's Enter and drags the source onto the target.
 // `hint_grab_move`: a page session takes the `grab_move` action, and `grab` and `grab_move` take every filter of GRAB_SOURCE_FILTERS for the source. A `grab_move` pick holds the source in the module's grab mode, which takes h j k l, [ and ], drops on Enter and cancels on Escape, and moves by the state's `grab_step_px`.
@@ -84,7 +86,7 @@ export const MODULE_FEATURES = {
   "firefox-pages": { firefox_pages: 1, firefox_page_cache: 9 },
   grab: { hint_grab: 1, hint_grab_move: 1 },
   item: { item_mode: 1, item_keys_2: 1, item_ranges: 1 },
-  media: { hint_media_mode: 1, media_which_key: 1, media_info: 1 },
+  media: { hint_media_mode: 1, media_which_key: 1, media_info: 1, media_which_key_root: 21 },
   panes: { pane_moves: 1, pane_focus_down: 1, addon_panels: 7, chat_ask: 8 },
   "popup-walk": { popup_keymap: 1 },
   sidebar: { strip_marks: 1, strip_tab_keys: 1, strip_find: 1, strip_range_rows: 3, strip_drop: 6 },
