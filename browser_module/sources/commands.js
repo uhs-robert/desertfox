@@ -715,7 +715,7 @@ function define(core) {
       if (result.kind_ !== "match") return result.ended_ === true ? { kind: "ended" } : { kind: "none", keys: binding_tokens.join(" ") };
       const context = { window: win, browser, tab: win.gBrowser.getTabForBrowser(browser), event };
       const keys = path.join(" ");
-      const forward = result.leaf.scope === "forward";
+      const forward = result.leaf.scope === "forward" || forwards_count(result.leaf.scope, result, walk);
       const refocus = forward && !walk.line_keys.has(keys) && !core.focus_keys(win).includes(keys);
       const returns = return_focus_to !== undefined && (refocus || !forward);
       if (returns) watch_presses();

@@ -977,7 +977,7 @@
         if (result.kind_ !== "match") return result.ended_ === true ? { kind: "ended" } : { kind: "none", keys: binding_tokens.join(" ") };
         const context = { window: win, browser: browser2, tab: win.gBrowser.getTabForBrowser(browser2), event };
         const keys = path.join(" ");
-        const forward2 = result.leaf.scope === "forward";
+        const forward2 = result.leaf.scope === "forward" || forwards_count(result.leaf.scope, result, walk);
         const refocus = forward2 && !walk.line_keys.has(keys) && !core2.focus_keys(win).includes(keys);
         const returns = return_focus_to !== void 0 && (refocus || !forward2);
         if (returns) watch_presses();
