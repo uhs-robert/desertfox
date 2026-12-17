@@ -1408,7 +1408,8 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   // `tab_id` names the tab that asked. The module refuses when that tab is no longer the selected tab of the focused window, so the text never lands in a window the user switched to. An older extension leaves it out.
   "address_bar.open": { args: { text: "text", tab_id: "optional_int" }, reply: true, max_bytes: ADDRESS_BAR_BYTES },
   // The command line on a locked page: the module opens DesertFox's own `cmdline.html` in a panel over the tab, at a fixed address with the extension's principal. It refuses when `tab_id` is no longer the selected tab of its window, so a late request never opens over another page.
-  "cmdline_panel.open": { args: { tab_id: "int", strip: "optional_int" }, reply: true, max_bytes: PANEL_CALL_BYTES },
+  // `place` is `bottom`, `top` or `center` (PLACEMENTS), sent only to a module whose hello says `cmdline_place`: an older module refuses an arg it does not know. The module reads it as foreign input, and anything else means the bottom.
+  "cmdline_panel.open": { args: { tab_id: "int", strip: "optional_int", place: "optional_text" }, reply: true, max_bytes: PANEL_CALL_BYTES },
   // Starts a session in the window, which must be in front. `colors` is JSON text of the theme's dark and light hex colors, or "". The reply refuses when there is nothing to hint.
   "chrome_hints.collect": { args: { session: "int", window_id: "int", colors: "text" }, reply: true, max_bytes: 1024 },
   // Starts a session where the user typed the binding, for a `chrome_hints.want`. The module takes its own `start` token once, while fresh, and only in the window that made it, so this names no window.

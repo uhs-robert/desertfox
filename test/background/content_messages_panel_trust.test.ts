@@ -28,6 +28,8 @@ function make(is_opener = false) {
     page_url: `${ORIGIN}cmdline.html`,
     is_other_addon_page: () => false,
     get_tab: async () => ({ tab_id: PANEL_TAB, window_id: 1, incognito: false, url: "about:preferences" }),
+    read_place: async () => "bottom",
+    module_takes_place: async () => false,
     call: async () => ({ ok: true, value: JSON.stringify({ key: KEY, typed: "" }) }),
     open_line: async () => ({}) as never,
     push: async () => undefined,

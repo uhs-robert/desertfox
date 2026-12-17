@@ -1,7 +1,7 @@
 // The `vim` bundle: vim mode inside a textarea or an input. The key grammar is the engine in `src/shared/vim_edit/`, the edits land through `direct_adapter.ts`, and `session.ts` joins them. Behavior is in `docs/design/keys.md`, section "Vim mode".
 
 import type { PageHostApi } from "../bundle_host.ts";
-import { takes_vim_mode } from "../editable.ts";
+import { editor_root_of, takes_vim_mode } from "../editable.ts";
 import { is_secret_field } from "../lib/secret_field.ts";
 import { real_exec } from "./direct_adapter.ts";
 import type { Exec, TextBox } from "./direct_adapter.ts";
@@ -14,16 +14,22 @@ import { block_typed_text } from "./typed_text.ts";
 
 // `desertfox_virtual` is the `vim_virtual` bundle, once loaded: the box with a virtual caret for a field with no caret API, the edit command that lands on it, and the end of its state with the session. Its `exec_` answers undefined outside such a field.
 // `desertfox_rich` is the `vim_rich` bundle, once loaded: the same for a contenteditable box, which has no `selectionStart` at all.
+// `desertfox_editor` is the `vim_editor` bundle, once loaded: the same for a code editor, whose hidden textarea is no box of the text.
 type BoxHook = { box_: (field: Element) => TextBox | undefined };
 type EditHook = BoxHook & { exec_: (...args: Parameters<Exec>) => boolean | undefined };
-type VimWindow = { desertfox_host?: PageHostApi; desertfox_vim_ready?: true; desertfox_virtual?: EditHook & { end_: () => void }; desertfox_rich?: EditHook; desertfox_block?: BlockOps };
+type VimWindow = { desertfox_host?: PageHostApi; desertfox_vim_ready?: true; desertfox_virtual?: EditHook & { end_: () => void }; desertfox_rich?: EditHook; desertfox_editor?: EditHook; desertfox_block?: BlockOps };
 const page = window as unknown as VimWindow;
 
 // A field the direct adapter reads is its own box. For the other kinds the box comes from the bundle that holds it: `vim_virtual` where `selectionStart` is null, `vim_rich` where the field has none. Undefined until that bundle is in.
 const NATIVE = { box_: (field: Element) => field as Element & TextBox } as BoxHook;
-const hook_of = (field: Element): BoxHook | undefined => {
+// The kind of bundle that holds a field's box, none for a native one.
+const kind_of = (field: Element) => {
   const at = (field as HTMLInputElement).selectionStart;
-  return at === null ? page.desertfox_virtual : at === undefined ? page.desertfox_rich : NATIVE;
+  return editor_root_of(field) ? "editor" : at === null ? "virtual" : at === undefined && "rich";
+};
+const hook_of = (field: Element): BoxHook | undefined => {
+  const kind = kind_of(field);
+  return kind ? page[`desertfox_${kind}`] : NATIVE;
 };
 
 // The keys of each command. `vim.move` reads its unit, direction and `big` flag, and the rest read one enum value.
@@ -71,10 +77,11 @@ const follow_indent = (): void =>
 function commands(host: PageHostApi): void {
   // True from the session's own step into its insert until the mode's exit. A session that ends falls back to plain insert mode through the same exit.
   let own_insert = false;
+  const as_box = (element: Element | null) => (takes_vim_mode(element) && element!.isConnected ? (hook_of(element!)?.box_(element!) as (Element & TextBox) | undefined) : undefined);
   const session = create_session({
     focused: host.focused_,
     // A field with no caret API (its `selectionStart` is null) works through the box of `vim_virtual`, and has none until that bundle is in.
-    as_box: (element) => (takes_vim_mode(element) && element!.isConnected ? (hook_of(element!)?.box_(element!) as (Element & TextBox) | undefined) : undefined),
+    as_box,
     // The focused field, not the box: `vim_virtual` makes a new box for each session, and a field seen as secret stays secret.
     is_secret: () => is_secret_field(host.focused_()),
     show_toast: (message) => host.show_toast_(message),
@@ -93,7 +100,7 @@ function commands(host: PageHostApi): void {
     drop_held: host.drop_held_,
     read_register: read_stored,
     write_registers: write_stored,
-    exec: (command, text) => page.desertfox_rich?.exec_(command, text) ?? page.desertfox_virtual?.exec_(command, text) ?? real_exec(command, text),
+    exec: (command, text) => page.desertfox_editor?.exec_(command, text) ?? page.desertfox_rich?.exec_(command, text) ?? page.desertfox_virtual?.exec_(command, text) ?? real_exec(command, text),
   });
   // The key layer fills `register` and `count`. An empty register is none.
   const run = (keys: (args: Args) => string[]) => (args: Args) => session.run(keys(args), (args.register as string | undefined) || undefined, args.count as number | undefined);
@@ -112,14 +119,16 @@ function commands(host: PageHostApi): void {
   host.register_handler_("vim.redo", run(() => ["<C-r>"]));
   // The mode began here, or began again. A mode left before the bundle was in has nothing to start.
   host.register_handler_("vim.start", (args) => {
-    const begin = () => void (host.get_mode() === "vim" && session.start(args.back === 1));
     const field = host.focused_();
+    // A field with no box (an editor with no instance, read-only, its own vim on or too large, or a field that left) answers a failure with no message: the entry handler ends the mode there and shows nothing, so the field types as plain insert.
+    const begin = () => (host.get_mode() !== "vim" ? undefined : as_box(field) ? void session.start(args.back === 1) : { ok: false as const, message: "" });
     if (!field || hook_of(field) || !takes_vim_mode(field)) return begin();
     // A field with no caret API needs `vim_virtual` first, and a contenteditable box needs `vim_rich`. Keys wait until the session has started on it, and a load that fails ends the mode as a failed `vim` load does.
-    // A failed load goes back to insert mode before the held keys replay, so they type in the field.
-    const bundle = (field as HTMLInputElement).selectionStart === null ? "vim_virtual" : "vim_rich";
+    // A failed load goes back to insert mode before the held keys replay, so they run no vim command. They type nothing, because a replayed key is a synthetic event that loses its default action.
+    const bundle = `vim_${kind_of(field) as "rich"}` as const;
     const started = host.run_command_(`${bundle}.ready`, bundle, {}).then((outcome) => (outcome.ok ? begin() : (host.set_mode_("insert"), outcome)));
-    host.hold_keys_until_(started.then(() => []), true);
+    // After a failed start the keys wait one more turn of the event loop: the entry handler ends the session when the answer reaches it, and a key that replayed before that would run in vim mode.
+    host.hold_keys_until_(started.then((result) => (result && !result.ok ? new Promise<never[]>((resolve) => setTimeout(() => resolve([]))) : [])), true);
     return started;
   });
   host.register_sink_("vim", {

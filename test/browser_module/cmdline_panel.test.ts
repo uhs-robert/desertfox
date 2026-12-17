@@ -54,6 +54,8 @@ function panel_world({ private_window = false, private_access = false, enabled =
   const content = { style: { setProperty: (name: string, value: string, priority: string) => void content_styles.set(name, { value, priority }) } };
   // The element each panel was opened or moved against.
   const anchors: unknown[] = [];
+  // The offsets the panel opened at and each move, as [x, y].
+  const offsets: number[][] = [];
   firefox.module_exports = {
     ExtensionParent: {
       GlobalManager: { getExtension: (id: string) => (id === extension.id ? extension : undefined) },
@@ -84,8 +86,9 @@ function panel_world({ private_window = false, private_access = false, enabled =
         Object.assign(element, {
           // Firefox's panel draws its frame on this part of its shadow tree.
           shadowRoot: { querySelector: (selector: string) => (content_part && selector === '[part="content"]' ? content : null) },
-          openPopup: (anchor: unknown) => {
+          openPopup: (anchor: unknown, options: { x: number; y: number }) => {
             anchors.push(anchor);
+            offsets.push([options.x, options.y]);
             element.state = "open";
             element.fire("popupshown");
           },
@@ -93,7 +96,7 @@ function panel_world({ private_window = false, private_access = false, enabled =
             element.state = "closed";
             element.fire("popuphidden");
           },
-          moveToAnchor: (anchor: unknown, _position: string, _x: number, y: number) => (anchors.push(anchor), log.push(`move to ${y}`)),
+          moveToAnchor: (anchor: unknown, _position: string, x: number, y: number) => (anchors.push(anchor), offsets.push([x, y]), log.push(`move to ${y}`)),
         });
       } else {
         const resize_listeners: ((message: { data: unknown }) => void)[] = [];
@@ -128,7 +131,7 @@ function panel_world({ private_window = false, private_access = false, enabled =
   }
   const panel = () => created.find((element) => element.localName === "panel");
   const browser = () => created.find((element) => element.localName === "browser") as (ReturnType<typeof fake_element> & { resized(height: unknown): void }) | undefined;
-  return { content_styles, firefox, extension, window, tab_a, tab_b, anchors, popups, ask, log, loaded, messages, emitted, panel, browser, tab_container, select_b: () => void (selected = tab_b), created, opener, other_browser: tab_b.linkedBrowser, location_change, progress_listeners };
+  return { content_styles, firefox, extension, window, tab_a, tab_b, anchors, offsets, popups, ask, log, loaded, messages, emitted, panel, browser, tab_container, select_b: () => void (selected = tab_b), created, opener, other_browser: tab_b.linkedBrowser, location_change, progress_listeners };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -406,4 +409,81 @@ test("from a DevTools window a tab switch, a closed DevTools window or the modul
     assert.equal(world.created.length, 0, change);
     assert.equal(world.log.at(-1), change === "DevTools window closed" ? "focus browser window" : "focus DevTools window", change);
   }
+});
+
+// ---- The place: the box of the panel inside its anchor (800 by 600 over a page, 800 by 700 over a docked toolbox's container).
+const widths = (world: ReturnType<typeof panel_world>) => world.browser()!.style.width;
+
+test("the bottom is the default place, and a place the module does not know means the bottom", async () => {
+  for (const place of [undefined, "bottom", "middle", "TOP", "", "top ", "constructor"]) {
+    const world = panel_world();
+    assert.deepEqual(await world.ask(place === undefined ? { tab_id: 7 } : { tab_id: 7, place }), OPENED, String(place));
+    assert.deepEqual(world.offsets, [[0, 560]], String(place));
+    assert.equal(widths(world), "800px");
+  }
+  // The core refuses a value that is no text before the kind sees it.
+  for (const place of [3, null, ["top"], { place: "top" }]) assert.equal((await panel_world().ask({ tab_id: 7, place })).ok, false, JSON.stringify(place));
+});
+
+async function loaded_world(place: string, win_box?: { width: number; height: number }) {
+  const world = panel_world();
+  if (win_box) (world.opener as { getBoundingClientRect: () => unknown }).getBoundingClientRect = () => win_box;
+  await world.ask({ tab_id: 7, place });
+  world.browser()!.fire("XULFrameLoaderCreated");
+  await settle();
+  return world;
+}
+
+test("a top line is flush to the top of the page, full width, and grows downward", async () => {
+  const world = await loaded_world("top");
+  assert.deepEqual(world.offsets, [[0, 0]]);
+  assert.equal(widths(world), "800px");
+  world.browser()!.resized(200);
+  assert.deepEqual(world.offsets.at(-1), [0, 0]);
+  assert.equal(world.browser()!.style.height, "200px");
+  world.browser()!.resized(5000);
+  assert.equal(world.browser()!.style.height, "600px", "no taller than the page");
+});
+
+test("a center line is a card of min(720px, 92% of the width) at 20% of the height, and grows downward within the room below", async () => {
+  const world = await loaded_world("center");
+  assert.deepEqual(world.offsets, [[40, 120]]);
+  assert.equal(widths(world), "720px");
+  world.browser()!.resized(200);
+  assert.deepEqual(world.offsets.at(-1), [40, 120]);
+  world.browser()!.resized(5000);
+  assert.equal(world.browser()!.style.height, "480px", "the room below the offset");
+  const narrow = panel_world();
+  (narrow.opener as { getBoundingClientRect: () => unknown }).getBoundingClientRect = () => ({ width: 500, height: 600 });
+  await narrow.ask({ tab_id: 7, place: "center" });
+  assert.deepEqual(narrow.offsets, [[20, 120]]);
+  assert.equal(widths(narrow), "460px");
+});
+
+test("a short window clamps the center card to the room below its offset", async () => {
+  const world = await loaded_world("center", { width: 800, height: 60 });
+  world.browser()!.resized(200);
+  assert.equal(world.browser()!.style.height, "48px");
+});
+
+test("over a docked toolbox the top and center lines place against the browser container", async () => {
+  for (const [place, expected] of [["top", [0, 0]], ["center", [40, 140]]] as const) {
+    const world = devtools_world();
+    world.container.docked = true;
+    world.win.document.commandDispatcher = { focusedElement: { ownerDocument: { documentURI: "chrome://devtools/content/webconsole/index.html" } } };
+    assert.deepEqual(await world.ask({ tab_id: 7, place }), OPENED);
+    assert.equal(world.anchors[0], world.container, place);
+    assert.deepEqual(world.offsets, [expected], place);
+  }
+});
+
+test("the center card sizes match the in-page host and the shared constants", async () => {
+  const { CENTER_CARD } = await import("../../src/shared/ui_style_placement.ts");
+  const module_source = source_of(PANEL_FILE);
+  assert.ok(module_source.includes(`CARD_TOP_FRACTION = ${CENTER_CARD.top_vh / 100}`));
+  assert.ok(module_source.includes(`CARD_WIDTH_PX = ${CENTER_CARD.width_px}`));
+  assert.ok(module_source.includes(`CARD_WIDTH_FRACTION = ${CENTER_CARD.width_vw / 100}`));
+  const { readFileSync } = await import("node:fs");
+  const host_source = readFileSync(new URL("../../src/cmdline/host.ts", import.meta.url), "utf8");
+  assert.ok(host_source.includes(`top:${CENTER_CARD.top_vh}vh;margin:0 auto;width:min(${CENTER_CARD.width_px}px,${CENTER_CARD.width_vw}vw)`));
 });

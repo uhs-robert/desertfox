@@ -6,7 +6,9 @@ import { cleaned_find_text, find_direction_of, find_mode_of, STRIP_FIND_MODE } f
 import { CMDLINE_PANEL_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import type { CmdlineOpened, Outcome, PanelCmdlineOpened } from "../shared/messages/content.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
-import { keep_chain, warn_and_go } from "../shared/swallow.ts";
+import { keep_chain, refused_as, warn_and_go } from "../shared/swallow.ts";
+import { is_placement } from "../shared/ui_style_placement.ts";
+import type { Placement } from "../shared/ui_style_placement.ts";
 import type { CallResult } from "./browser_module_call.ts";
 import type { Asker } from "./complete_items.ts";
 import { cleaned_line } from "./selection_ask.ts";
@@ -18,7 +20,7 @@ export const PANEL_FRAME_ID = -1;
 export type SurfaceLine = { frame: number; line: string };
 
 // `url` is the panel page's own address, with the key the module made for it, so only that page is admitted. `from_addon` says `text` came from a page of another add-on: the caller says so, or the tab showed one when the panel was asked for. `opened` is set once the page took its data.
-type PanelRecord = { tab_id: number; window_id: number; incognito: boolean; mode: string; text: string; url: string; opened: boolean; from_addon?: true; surface_line?: SurfaceLine };
+type PanelRecord = { tab_id: number; window_id: number; incognito: boolean; mode: string; text: string; url: string; opened: boolean; place?: Placement; from_addon?: true; surface_line?: SurfaceLine };
 
 export type PanelTab = { tab_id: number; window_id: number; incognito: boolean; url?: string | undefined; index?: number | undefined; cookieStoreId?: string | undefined };
 
@@ -32,6 +34,10 @@ export type CmdlinePanelDeps = {
   get_tab: (tab_id: number) => Promise<PanelTab | undefined>;
   is_other_addon_page: (address: string | undefined) => boolean;
   call: (kind: string, args: ModuleArgs) => Promise<CallResult>;
+  // Where the style and the `cmdline_position` setting put a line now.
+  read_place: () => Promise<Placement>;
+  // Whether the module's hello says `cmdline_place`. A module that does not refuses a `place` arg, so the line would fall to the address bar.
+  module_takes_place: () => Promise<boolean>;
   // The command line service's data for a line of this tab, after a ticket it issues and redeems itself.
   open_line: (tab: PanelTab, frame_id: number, mode: string) => Promise<CmdlineOpened | undefined>;
   // Runs a handler of the `cmdline` bundle in the frame of a surface.
@@ -64,7 +70,7 @@ function panel_reply_of(value: string | undefined): { key: string; typed: string
 const is_surface_line = (line: unknown): line is SurfaceLine => Number.isInteger((line as SurfaceLine | null)?.frame) && typeof (line as SurfaceLine).line === "string";
 const is_record = (value: unknown): value is PanelRecord => {
   const record = value as Partial<PanelRecord> | null | undefined;
-  return typeof record === "object" && record !== null && Number.isInteger(record.tab_id) && Number.isInteger(record.window_id) && typeof record.incognito === "boolean" && typeof record.mode === "string" && typeof record.text === "string" && typeof record.url === "string" && typeof record.opened === "boolean" && (record.surface_line === undefined || is_surface_line(record.surface_line));
+  return typeof record === "object" && record !== null && Number.isInteger(record.tab_id) && Number.isInteger(record.window_id) && typeof record.incognito === "boolean" && typeof record.mode === "string" && typeof record.text === "string" && typeof record.url === "string" && typeof record.opened === "boolean" && (record.place === undefined || is_placement(record.place)) && (record.surface_line === undefined || is_surface_line(record.surface_line));
 };
 
 // A frame of a tab, by its sender.
@@ -103,11 +109,14 @@ export function create_cmdline_panel(deps: CmdlinePanelDeps) {
     in_turn(async () => {
       const tab = await deps.get_tab(tab_id);
       if (!tab) return false;
+      // A find line stays at the bottom, as on a web page. So does every line for a module that cannot place it, and the page draws the same place the module used.
+      const wanted: Placement = find_direction_of(mode) ? "bottom" : await refused_as(deps.read_place(), "bottom");
+      const place = wanted !== "bottom" && (await refused_as(deps.module_takes_place(), false)) ? wanted : "bottom";
       // A line of the strip asks the module to give the focus back to the strip, not to the page.
-      const answer = await deps.call("cmdline_panel.open", from_strip ? { tab_id, strip: 1 } : { tab_id });
+      const answer = await deps.call("cmdline_panel.open", { tab_id, ...(from_strip && { strip: 1 }), ...(place !== "bottom" && { place }) });
       const reply = answer.ok ? panel_reply_of(answer.value) : undefined;
       if (!reply) return false;
-      await write({ tab_id, window_id: tab.window_id, incognito: tab.incognito, mode, text: text + reply.typed, url: `${deps.page_url}?panel=${reply.key}`, opened: false, ...((from_addon || deps.is_other_addon_page(tab.url)) && { from_addon: true as const }), ...(surface_line && { surface_line }) });
+      await write({ tab_id, window_id: tab.window_id, incognito: tab.incognito, mode, text: text + reply.typed, url: `${deps.page_url}?panel=${reply.key}`, opened: false, place, ...((from_addon || deps.is_other_addon_page(tab.url)) && { from_addon: true as const }), ...(surface_line && { surface_line }) });
       return true;
     });
 
@@ -172,7 +181,7 @@ export function create_cmdline_panel(deps: CmdlinePanelDeps) {
       const tab = await deps.get_tab(record.tab_id);
       if (!tab || tab.window_id !== record.window_id) return undefined;
       const opened = await deps.open_line(tab, PANEL_FRAME_ID, record.mode);
-      return opened && { ...opened, text: record.text, mode: record.mode, ...(record.surface_line && { surface: true as const }) };
+      return opened && { ...opened, text: record.text, mode: record.mode, place: record.place ?? "bottom", ...(record.surface_line && { surface: true as const }) };
     },
     // Who asks: a frame of a tab, or the panel page for the tab it was opened over. Undefined for anyone else.
     asker_of: async (sender: PanelSender): Promise<(Asker & { from_addon?: true }) | undefined> => {
