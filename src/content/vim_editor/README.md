@@ -15,5 +15,6 @@ Rules across files:
 
 - Import nothing from the `vim` bundle: `vim/main.ts` reads this bundle through the window property, and the shapes on both sides match by their types.
 - Never write the editor's hidden textarea. Each edit goes through the editor's own model, so its history and its page code stay in step.
-- Pass every position or range that the content script builds through `into_page` in `page_value.ts`, and no page object through any other route. A callback made here never goes into a page function, so a search over a page list runs on a copy of it.
+- Pass every position or range that the content script builds through `into_page` in `page_value.ts`, and no page object through any other route.
+- Never pass a callback made here into a page function. Search a page list through a copy of it.
 - The own-vim check is not here. It runs in `content.js` (`has_own_vim` in `editable.ts`) before this bundle loads.
