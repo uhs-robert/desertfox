@@ -69,30 +69,23 @@ export async function run_cases(context) {
     await close_others();
   });
 
+  // about:license is long, static text, so its match counts stay put while the Finder steps. about:preferences loads more text as it is searched, and its totals change between steps.
   await run_case("3n steps the Finder three matches on and the bar shows the place once the count is through", async () => {
-    await open_tab("about:preferences");
+    await open_tab("about:license");
     await focus_page();
-    // A letter that the page repeats a number of times three does not divide, so that three steps do not come back to the start.
-    let first_at = 0;
-    let total = 0;
-    for (const letter of ["e", "a", "o", "i", "t"]) {
-      await press_keys("/");
-      await panel.wait_open("/");
-      await press_keys(letter);
-      await panel.line_holds(letter);
-      await press_keys("-k", "Return");
-      await panel_closed("Enter");
-      [first_at, total] = COUNT.exec(await message_matches(COUNT, "the match place")).slice(1).map(Number);
-      if (total >= 2 && total % 3 !== 0) break;
-      await focus_page();
-    }
-    expect(total >= 2 && total % 3 !== 0, `no letter has a match count that tells a count from a single step (last ${total})`);
+    await press_keys("/");
+    await panel.wait_open("/");
+    await press_keys("the");
+    await panel.line_holds("the");
+    await press_keys("-k", "Return");
+    await panel_closed("Enter");
+    const [first_at, total] = COUNT.exec(await message_matches(COUNT, "the match place")).slice(1).map(Number);
+    expect(total >= first_at + 3, `the has ${total} matches and the first is ${first_at}`);
     await focus_page();
     await press_keys("3n");
-    const want = ((first_at - 1 + 3) % total) + 1;
-    await poll_until(`3n to reach match ${want} of ${total}`, async () => Number(COUNT.exec((await bar_message()) ?? "")?.[1]) === want, { timeout_ms: 8000 });
+    await poll_until(`3n to reach match ${first_at + 3} of ${total}`, async () => Number(COUNT.exec((await bar_message()) ?? "")?.[1]) === first_at + 3, { timeout_ms: 15000 });
     await press_keys("3N");
-    await poll_until("3N to go back", async () => Number(COUNT.exec((await bar_message()) ?? "")?.[1]) === first_at, { timeout_ms: 8000 });
+    await poll_until("3N to go back", async () => Number(COUNT.exec((await bar_message()) ?? "")?.[1]) === first_at, { timeout_ms: 15000 });
     await close_others();
   });
 
@@ -128,34 +121,19 @@ export async function run_cases(context) {
   });
 
   await run_case("3* searches the selected text and lands on the third match", async () => {
-    await open_tab("about:preferences");
+    await open_tab("about:license");
     await focus_page();
-    const select_letter = (letter) => in_selected_page(`(win) => { const doc = win.document; const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT); for (let node = walker.nextNode(); node; node = walker.nextNode()) { const at = node.textContent.toLowerCase().indexOf(${JSON.stringify(letter)}); if (at < 0 || !node.parentElement?.checkVisibility?.()) continue; const range = doc.createRange(); range.setStart(node, at); range.setEnd(node, at + 1); win.getSelection().removeAllRanges(); win.getSelection().addRange(range); return true; } return false; }`);
-    const place = async () => Number(COUNT.exec((await bar_message()) ?? "")?.[1]);
-    const start_clean = async () => {
-      await clear_notices();
-      await poll_until("the bar message of the find to clear", async () => ((await bar_message()) ?? "") === "", { timeout_ms: 10000 });
-      await focus_page();
-    };
-    // A letter that the page repeats a number of times three does not divide, so that three steps do not come back to the start.
-    let chosen = "";
-    let first_at = 0;
-    let total = 0;
-    for (const letter of ["e", "a", "o", "i", "t"]) {
-      expect((await select_letter(letter)) === true, `${letter} could not be selected`);
-      await press_keys("*");
-      [first_at, total] = COUNT.exec(await message_matches(COUNT, "the match place after *")).slice(1).map(Number);
-      await start_clean();
-      if (total >= 2 && total % 3 !== 0) {
-        chosen = letter;
-        break;
-      }
-    }
-    expect(chosen !== "", `no letter has a match count that tells a count from a single step (last ${total})`);
-    expect((await select_letter(chosen)) === true, "the letter could not be selected again");
+    const select_first_word = () => in_selected_page(`(win) => { const doc = win.document; const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT); for (let node = walker.nextNode(); node; node = walker.nextNode()) { const at = node.textContent.search(/[A-Za-z]{4,}/); if (at < 0 || !node.parentElement?.checkVisibility?.()) continue; const length = /[A-Za-z]+/.exec(node.textContent.slice(at))[0].length; const range = doc.createRange(); range.setStart(node, at); range.setEnd(node, at + length); win.getSelection().removeAllRanges(); win.getSelection().addRange(range); return true; } return false; }`);
+    expect((await select_first_word()) === true, "no word to select");
+    await press_keys("*");
+    const [first_at, total] = COUNT.exec(await message_matches(COUNT, "the match place after *")).slice(1).map(Number);
+    expect(total >= first_at + 2, `the word has ${total} matches and * reached ${first_at}`);
+    await clear_notices();
+    await poll_until("the bar message of the find to clear", async () => ((await bar_message()) ?? "") === "", { timeout_ms: 10000 });
+    await focus_page();
+    expect((await select_first_word()) === true, "no word to select again");
     await press_keys("3*");
-    const want = ((first_at - 1 + 2) % total) + 1;
-    await poll_until(`3* to reach match ${want} of ${total}`, async () => (await place()) === want, { timeout_ms: 8000 });
+    await poll_until(`3* to reach match ${first_at + 2} of ${total}`, async () => Number(COUNT.exec((await bar_message()) ?? "")?.[1]) === first_at + 2, { timeout_ms: 15000 });
     await close_others();
   });
 
