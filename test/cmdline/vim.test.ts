@@ -213,7 +213,7 @@ test("with the setting on, the line shows VIM [I], Escape keeps the list and sho
 test("vim keys edit the line, the list follows, and the insert of the session goes back to VIM [N]", async (t) => {
   const line = await open_line(t);
   line.press(..."one jixx", "Escape");
-  assert.equal(caret(line), 7, "the cursor stands on the last character");
+  assert.equal(caret(line), 8, "the cursor stays where the typing left it");
   line.press("b", "c", "w");
   assert.deepEqual([line.input.value, line.label()], ["one ", "VIM [I]"]);
   line.press(..."two", "Escape");
@@ -224,6 +224,16 @@ test("vim keys edit the line, the list follows, and the insert of the session go
   assert.equal(line.input.value, "jixx");
   line.press("$", "x", "x", "r", "r");
   assert.deepEqual([line.input.value, line.rows()], ["jr", 1], "jira alone matches the edited word");
+});
+
+test("the first Escape leaves the cursor where it is, and Escape from an insert begun in VIM [N] steps left", async (t) => {
+  const line = await open_line(t);
+  line.press(..."abcd");
+  line.input.setSelectionRange(2, 2);
+  line.press("Escape", "x");
+  assert.deepEqual([line.input.value, caret(line)], ["abd", 2], "x deletes the character after the cursor, as in a page field");
+  line.press("i", "X", "Escape");
+  assert.deepEqual([line.input.value, caret(line)], ["abXd", 2]);
 });
 
 test("Alt+N enters the mode with the setting off, and Escape from its insert returns to it", async (t) => {
@@ -333,6 +343,23 @@ test("Escape and Enter typed while the chunk loads keep their place", async (t) 
   await until(() => running.from_page.some(({ kind }) => kind === "submit"), "Enter to run the edited line");
 });
 
+test("a chunk that fails before any key says so at once, and the line shows no mode and closes its list on Escape", async (t) => {
+  const line = await open_line(t, { chunk: "fails" });
+  await settle();
+  assert.deepEqual([line.note(), line.label()], [UNAVAILABLE, ""]);
+  line.press("j", "Escape");
+  assert.deepEqual([line.rows(), line.is_closed()], [0, false], "Escape closes the list as without vim mode");
+});
+
+test("a chunk that fails runs no Enter that waited for it, and its note stays", async (t) => {
+  const line = await open_line(t, { chunk: "waits" });
+  line.press(..."jirax", "Escape", "x", "Enter");
+  line.fail();
+  await until(() => line.input.value === "jiraxx", "the held letter to type");
+  await settle();
+  assert.deepEqual([line.from_page.some(({ kind }) => kind === "submit"), line.note(), line.label()], [false, UNAVAILABLE, ""]);
+});
+
 test("a chunk that fails says so, types the keys that waited, and Escape closes the line again", async (t) => {
   const line = await open_line(t, { chunk: "waits" });
   line.press("j", "Escape", "o", "k");
@@ -356,14 +383,24 @@ test("a chunk that never lands gives the keys back after the hold limit, and Esc
   await until(line.is_closed, "Escape to close the line");
 });
 
-test("a line that ends while the chunk loads hands every waiting key back", async (t) => {
-  const line = await open_line(t, { chunk: "waits" });
-  line.press("j", "Escape", "Tab", "x", "Enter");
+const drained = async (line: Line) => {
   line.post({ kind: "drain" });
   await until(() => line.from_page.some(({ kind }) => kind === "drained"), "the late keys");
-  assert.deepEqual(line.from_page.find(({ kind }) => kind === "drained")!.tokens, ["<Tab>", "x", "<Enter>"]);
+  return line.from_page.find(({ kind }) => kind === "drained")!.tokens;
+};
+
+test("a line that ends while the chunk loads drops the keys meant for vim mode, so none reaches the page", async (t) => {
+  const line = await open_line(t, { chunk: "waits" });
+  line.press("j", "Escape", "Tab", "x", "Enter");
+  assert.deepEqual(await drained(line), []);
   await line.land();
   assert.deepEqual([line.input.value, line.label()], ["j", "VIM [I]"], "the late chunk starts nothing");
+});
+
+test("a line that ends while a put reads its register drops the keys after it", async (t) => {
+  const line = await open_line(t, { registers: { '"': { text: "XY", linewise: false } }, slow_registers: true });
+  line.press(..."ab", "Escape", "p", "x", "x");
+  assert.deepEqual(await drained(line), []);
 });
 
 test("keys after a put wait for its register, and Escape among them keeps its place", async (t) => {
@@ -425,6 +462,44 @@ test("Escape in list mode goes back to VIM [N], where x edits the text and runs 
   line.press("x");
   await settle();
   assert.deepEqual([line.input.value, line.runs().length], [before.slice(0, -1), 0]);
+});
+
+test("Tab from typing starts list mode with the label LIST, Escape goes to VIM [N] and i to typing", async (t) => {
+  const line = await open_line(t, { chunk: "waits" });
+  line.press(..."tab a");
+  await until(line.has_tab_port, "the tab port");
+  line.deliver_tabs("Alpha", "Alpine");
+  line.press("Tab");
+  assert.equal(line.label(), "LIST", "before the chunk is in");
+  await line.land();
+  assert.equal(line.label(), "LIST");
+  line.press("Escape");
+  assert.deepEqual([line.label(), line.body_classes.has("desertfox-cmdline-list")], ["VIM [N]", false]);
+  line.press("Tab", "i");
+  assert.equal(line.label(), "VIM [I]");
+});
+
+test("Escape in list mode clears the marks before it goes to VIM [N]", async (t) => {
+  const line = await tab_list(t);
+  await settle();
+  line.press(" ", "Escape");
+  assert.deepEqual([line.label(), line.body_classes.has("desertfox-cmdline-list")], ["LIST", true]);
+  line.press("Escape");
+  assert.equal(line.label(), "VIM [N]");
+});
+
+test("text typed after i in list mode is one insert: Escape steps left, . types it again and u takes it back", async (t) => {
+  const line = await tab_list(t);
+  await settle();
+  const before = line.input.value;
+  line.press("i", "z", "y", "Escape");
+  assert.deepEqual([line.input.value, caret(line), line.label()], [`${before}zy`, before.length + 1, "VIM [N]"]);
+  line.press(".");
+  assert.equal(line.input.value, `${before}zyzy`);
+  line.press("u");
+  assert.equal(line.input.value, `${before}zy`);
+  line.press("u");
+  assert.equal(line.input.value, before);
 });
 
 test("i in list mode types again, and Escape then returns to VIM [N] with the setting off too", async (t) => {
