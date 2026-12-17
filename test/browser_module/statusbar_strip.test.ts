@@ -1,12 +1,12 @@
-// The strip look of the status bar: joined colored sections with powerline arrows, in place of the flat bar.
+// The strip look of the status bar: joined colored sections with powerline arrows (CSS shapes), in place of the flat bar.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BAR_COLORS, BAR_CONFIG, create_bar_fixture } from "./statusbar_window.ts";
 
 const STRIP_CONFIG = { ...BAR_CONFIG, look: "strip" };
 const STRIP_COLORS = { bg_mantle: "#141c24", selection: "#1e2a38", fg_muted: "#9aa4b0", fg_core: "#d7dde5" };
-const RIGHT_ARROW = "\ue0b0";
-const LEFT_ARROW = "\ue0b2";
+const RIGHT_ARROW = "right";
+const LEFT_ARROW = "left";
 const state_with = (mode: string, bar: Record<string, unknown>, extra: Record<string, unknown> = {}, tab: Record<string, unknown> = {}) => ({ v: 1, enabled: true, keys: [], tabs: { "1": { mode, live: true, ...tab } }, bar, ...extra });
 
 function started() {
@@ -17,7 +17,7 @@ function started() {
 }
 const side_nodes = (fixture: ReturnType<typeof started>, side: "left" | "right") => fixture.bar()!.find((node) => node.className === `dfx-side dfx-${side}`)!.children;
 const describe_side = (fixture: ReturnType<typeof started>, side: "left" | "right") =>
-  side_nodes(fixture, side).map((node) => (node.className === "dfx-sep" ? `${node.textContent}:${node.getAttribute("data-from")}>${node.getAttribute("data-to")}` : `${node.getAttribute("data-tone")}[${node.children.map((child) => child.textContent).join("|")}]`));
+  side_nodes(fixture, side).map((node) => (node.className === "dfx-sep" ? `${node.getAttribute("data-dir")}:${node.getAttribute("data-from")}>${node.getAttribute("data-to")}` : `${node.getAttribute("data-tone")}[${node.children.map((child) => child.textContent).join("|")}]`));
 const css_of = (fixture: ReturnType<typeof started>) => decodeURIComponent([...fixture.sheets][0]!.replace("data:text/css;charset=utf-8,", ""));
 
 test("the flat bar stays the default and the look rides on the bar config", () => {
@@ -74,7 +74,9 @@ test("the strip's sheet takes the section colors from the theme roles and keeps 
   const css = css_of(started());
   assert.match(css, /\[data-look="strip"\]\[data-corner\] \{[^}]*margin: 0; padding: 0;[^}]*border: 0;[^}]*clip-path: none;/);
   assert.match(css, /\.dfx-seg\[data-tone="inner"\] \{ background: var\(--desertfox-selection\)/);
-  assert.match(css, /\.dfx-sep\[data-to="bar"\] \{ background: var\(--desertfox-bg-mantle\)/);
+  assert.match(css, /\.dfx-sep\[data-to="bar"\] \{ --dfx-to: var\(--desertfox-bg-mantle\)/);
+  assert.match(css, /\.dfx-sep \{[^}]*align-self: stretch;[^}]*background: var\(--dfx-to\)/);
+  assert.doesNotMatch(css, /Nerd Font/, "the arrows need no font");
   assert.match(css, /\[data-look="strip"\]\[data-mode-role="command"\] \{ --dfx-accent: var\(--desertfox-mode-command, var\(--desertfox-mode-normal\)\)/);
 });
 

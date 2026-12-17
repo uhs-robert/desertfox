@@ -40,8 +40,17 @@ export async function run_cases(context) {
     chrome(`(async () => {
       const bar = ${W}.document.getElementById("desertfox-statusbar");
       if (!bar || !bar.hasAttribute("data-on")) return null;
-      const side = (name) => [...bar.querySelector(".dfx-" + name).children].map((node) => node.textContent);
-      return { left: side("left"), right: side("right"), look: bar.getAttribute("data-look"), height: ${W}.document.documentElement.style.getPropertyValue("--desertfox-statusbar-height") };
+      const points_right = (node) => node.parentElement.classList.contains("dfx-left");
+      const label = (node) => (node.classList.contains("dfx-sep") ? (points_right(node) ? "arrow-right" : "arrow-left") : node.textContent);
+      const side = (name) => [...bar.querySelector(".dfx-" + name).children].map(label);
+      // The box height of each arrow beside the box height of the section that it joins, in device-independent pixels.
+      const arrows = [...bar.querySelectorAll(".dfx-sep")].map((node) => {
+        const section = points_right(node) ? node.previousElementSibling : node.nextElementSibling;
+        // The height that the arrow draws: the line box of a glyph arrow, or the triangle's own box.
+        const drawn = node.textContent !== "" ? (() => { const range = ${W}.document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect().height; })() : parseFloat(${W}.getComputedStyle(node, "::before").height);
+        return { drawn, arrow: node.getBoundingClientRect().height, section: section.getBoundingClientRect().height, bar: bar.getBoundingClientRect().height, width: node.getBoundingClientRect().width, glyph: node.textContent };
+      });
+      return { left: side("left"), right: side("right"), arrows, look: bar.getAttribute("data-look"), height: ${W}.document.documentElement.style.getPropertyValue("--desertfox-statusbar-height") };
     })()`);
   const left_is = (first) => async () => (await bar_now())?.left[0] === first;
   // The corner badge lives in the page. The key-test build marks its host.
@@ -89,8 +98,15 @@ export async function run_cases(context) {
     });
     await poll_until("the strip look", async () => (await bar_now())?.look === "strip", { timeout_ms: 8000 });
     const strip = await bar_now();
-    expect(strip.left[0] === "NORMAL" && strip.left[1] === "\ue0b0", `the strip's left side is ${JSON.stringify(strip.left)}`);
-    expect(strip.right[0] === "\ue0b2" && /^\[\d+\/\d+\]$/.test(strip.right.at(-1)), `the strip's right side is ${JSON.stringify(strip.right)}`);
+    expect(strip.arrows.length >= 2, `the strip draws ${strip.arrows.length} arrows`);
+    for (const arrow of strip.arrows) {
+      expect(Math.abs(arrow.arrow - arrow.section) < 0.01 && arrow.arrow >= 24, `an arrow is ${arrow.arrow}px high beside a section of ${arrow.section}px in a bar of ${arrow.bar}px`);
+      expect(Math.abs(arrow.drawn - arrow.section) < 0.01, `an arrow draws ${arrow.drawn}px high in a section of ${arrow.section}px`);
+      expect(Math.abs(arrow.section - arrow.bar) < 0.01, `a section is ${arrow.section}px high in a bar of ${arrow.bar}px`);
+      expect(arrow.glyph === "", `an arrow draws text: ${JSON.stringify(arrow.glyph)}`);
+    }
+    expect(strip.left[0] === "NORMAL" && strip.left[1] === "arrow-right", `the strip's left side is ${JSON.stringify(strip.left)}`);
+    expect(strip.right[0] === "arrow-left" && /^\[\d+\/\d+\]$/.test(strip.right.at(-1)), `the strip's right side is ${JSON.stringify(strip.right)}`);
     await shot("strip-normal");
     await focus_page();
     await press_keys("i");
@@ -100,7 +116,7 @@ export async function run_cases(context) {
     await poll_until("NORMAL again", left_is("NORMAL"));
     await press_keys("g");
     await poll_until("the pending g in its own section", async () => (await bar_now())?.left.includes("g"));
-    expect((await bar_now()).left.at(-1) === "\ue0b0", "the inner section ends in an arrow into the bar");
+    expect((await bar_now()).left.at(-1) === "arrow-right", "the inner section ends in an arrow into the bar");
     await shot("strip-pending");
     await press_keys("-k", "Escape");
     await poll_until("the pending keys to clear", async () => !(await bar_now())?.left.includes("g"));

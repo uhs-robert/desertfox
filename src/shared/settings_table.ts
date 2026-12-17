@@ -177,7 +177,7 @@ export const SETTINGS_TABLE = {
   browser_bar_border: { kind: "enum", values: BROWSER_BAR_BORDERS, default: "none" },
   // `text` draws the mode of the browser bar as colored text (-- NORMAL --). `badge` draws it on a colored box. The mode badge on the page keeps its look either way.
   browser_bar_mode_style: { kind: "enum", values: BROWSER_BAR_MODE_STYLES, default: "text" },
-  // `bar` is the flat bar. `strip` draws joined colored sections with powerline separators, after NeoVim lualine, and needs a Nerd Font or Powerline font for the separators. It ignores `browser_bar_border` and `browser_bar_mode_style`.
+  // `bar` is the flat bar. `strip` draws joined colored sections with powerline separators, after NeoVim lualine, with arrows drawn in CSS. It ignores `browser_bar_border` and `browser_bar_mode_style`.
   browser_bar_look: { kind: "enum", values: BROWSER_BAR_LOOKS, default: "bar" },
   // The module draws a colored edge on the region that has the keyboard focus (the sidebar, docked DevTools, the focused pane of a split), so the focus place shows without a label.
   browser_focus_edge: { kind: "boolean", default: true },
