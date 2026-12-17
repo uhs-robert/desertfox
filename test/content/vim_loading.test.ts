@@ -145,12 +145,15 @@ test("keys the command line hands back type nothing and have no replay to the pa
 test("keys held before the keymap is read type nothing when a field takes the focus later", () => {
   const typed: string[] = [];
   const page = make_page(typed);
-  const early = create_key_flow({ get_mode_: page.state.get_mode_, take_pass_next_: page.state.take_pass_next_, take_once_: page.state.take_once_, run_leaf_: () => {}, leave_insert_: () => {}, in_editable_field_: () => false, focused_: () => "field_a", user_input_seen_: () => true, blur_window_open_: () => false, escape_to_page_: () => false, is_loading_: () => false, loading_sink_bundles_: () => [], sink_of_: () => undefined, on_prefix_: () => {}, type_text_: (text) => void typed.push(text) });
+  let in_field = false;
+  const early = create_key_flow({ get_mode_: page.state.get_mode_, take_pass_next_: page.state.take_pass_next_, take_once_: page.state.take_once_, run_leaf_: () => {}, leave_insert_: () => {}, in_editable_field_: () => in_field, focused_: () => (in_field ? "field_a" : null), user_input_seen_: () => true, blur_window_open_: () => false, escape_to_page_: () => false, is_loading_: () => false, loading_sink_bundles_: () => [], sink_of_: () => undefined, on_prefix_: () => {}, type_text_: (text) => void typed.push(text) });
   const passed: string[] = [];
   page.state.set_mode_("insert");
   assert.equal(early.handle_token_("j", false, () => passed.push("j")), "cancel");
+  in_field = true;
   early.set_matcher_(create_matcher(compiled));
   assert.deepEqual(typed, []);
+  assert.deepEqual(passed, ["j"], "the old synthetic replay stays");
 });
 
 test("a successful load that leaves vim mode for insert types the held keys after it", async () => {
