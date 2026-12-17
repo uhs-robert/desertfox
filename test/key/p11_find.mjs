@@ -411,6 +411,64 @@ export async function run_cases({ rdp, extension_id, run_case, expect, expect_ab
     await escape_to_normal(page_id);
   });
 
+  // A count goes straight to the match that many single steps reach: one toast, and none for the matches on the way. The recorder watches the toast's closed root from the extension's world.
+  const RECORD_TOASTS = `(() => {
+    const host = [...document.documentElement.children].find((child) => child.style.zIndex === "2147483645");
+    const root = host.openOrClosedShadowRoot;
+    window.__find_toasts = [];
+    new MutationObserver(() => { const text = root.querySelector(".desertfox-toast")?.textContent ?? ""; if (text && window.__find_toasts.at(-1) !== text) window.__find_toasts.push(text); }).observe(root, { subtree: true, childList: true, characterData: true });
+    return true;
+  })()`;
+  const READ_RECORDED_TOASTS = `window.__find_toasts`;
+
+  await run_case("3n and 3N go straight to the match three steps on, wrapping at the ends, with one toast", async () => {
+    const page_id = "find_count_nN";
+    await open_page("find_words", page_id, { new_tab: true });
+    await press_keys("/find_words");
+    await wait_cmdline((line) => line.open && line.value === "find_words", "the search line to hold find_words");
+    await press_enter_and_wait_for_close();
+    await press_keys("n");
+    await wait_toast(/^2 of 4$/, "n to the second match");
+    await in_active_tab(RECORD_TOASTS);
+    await press_keys("3n");
+    await poll_until("the toast of 3n", async () => (await in_active_tab(READ_RECORDED_TOASTS)).length > 0, { timeout_ms: 5000 });
+    await barrier(page_id);
+    expect(JSON.stringify(await in_active_tab(READ_RECORDED_TOASTS)) === JSON.stringify(["1 of 4, wrapped"]), `3n toasted ${JSON.stringify(await in_active_tab(READ_RECORDED_TOASTS))}`);
+    await wait_highlights((read) => current_of(read).startsWith("find_words find_count"), "the title match current after 3n");
+    await in_active_tab(`window.__find_toasts.length = 0; true`);
+    await press_keys("3N");
+    await poll_until("the toast of 3N", async () => (await in_active_tab(READ_RECORDED_TOASTS)).length > 0, { timeout_ms: 5000 });
+    await barrier(page_id);
+    expect(JSON.stringify(await in_active_tab(READ_RECORDED_TOASTS)) === JSON.stringify(["2 of 4, wrapped"]), `3N toasted ${JSON.stringify(await in_active_tab(READ_RECORDED_TOASTS))}`);
+    await in_active_tab(`window.__find_toasts.length = 0; true`);
+    await press_keys("2n");
+    await poll_until("the toast of 2n", async () => (await in_active_tab(READ_RECORDED_TOASTS)).length > 0, { timeout_ms: 5000 });
+    await barrier(page_id);
+    expect(JSON.stringify(await in_active_tab(READ_RECORDED_TOASTS)) === JSON.stringify(["4 of 4"]), `2n toasted ${JSON.stringify(await in_active_tab(READ_RECORDED_TOASTS))}`);
+  });
+
+  await run_case("3* goes to the third match from the word", async () => {
+    const page_id = "find_count_star";
+    await open_page("find_words", page_id, { new_tab: true });
+    await press_keys("3*");
+    await wait_toast(/^4 of 4$/, "the toast for 3*");
+    await wait_highlights((read) => current_of(read) === "find_words cc", "3* painting the last match");
+    await press_keys(...ESCAPE);
+  });
+
+  await run_case("visual 2n moves the caret end two matches on and keeps the anchor", async () => {
+    const page_id = "find_count_visual";
+    await open_page("find_words", page_id, { new_tab: true });
+    await start_visual(page_id);
+    const anchor_before = await in_active_tab(READ_SELECTION);
+    await search_in_visual("/find_words");
+    await wait_read(on_match("aa"), "Enter to put the caret end on aa");
+    await press_keys("2n");
+    const state = await wait_read(on_match("cc"), "2n to put the caret end on cc");
+    expect(state.anchor === anchor_before.anchor && state.anchor_offset === anchor_before.anchor_offset, `2n moved the anchor: ${JSON.stringify(state)}`);
+    expect(mode_badge(page_id) === "VISUAL", `the badge is ${mode_badge(page_id)}`);
+  });
+
   await run_case("visual N with the anchor after the match flips the selection and includes the match's first character, and n wraps with the selection following", async () => {
     const page_id = "find_vis_flip";
     await open_page("find_words", page_id, { new_tab: true });

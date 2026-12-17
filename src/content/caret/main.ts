@@ -339,14 +339,17 @@ function follow_step(started: Session | undefined, run: number | undefined, outc
   if (started && sessions.is_run_(run)) follow_search(started, found_match(outcome));
 }
 
+// The count the router put in the args of a find command that counts itself. Absent means one.
+const counted = (args: Record<string, unknown>): number => (typeof args.count === "number" && Number.isSafeInteger(args.count) && args.count > 1 ? args.count : 1);
+
 // `n` and `N`: step to the match, and an open session takes its caret there. A session searches from its caret, so it first catches up with the page. Normal mode has no session.
-async function find_step(reverse: boolean): Promise<Outcome> {
+async function find_step(reverse: boolean, count: number): Promise<Outcome> {
   find_mode.end();
   try {
     const started = sessions.current_();
     if (typeof started === "string") return { ok: false, message: started };
     const run = started?.generation_;
-    const outcome = await find.step(reverse, started && started.model_.point_at_(started.cursor.caret));
+    const outcome = await find.step(reverse, started && started.model_.point_at_(started.cursor.caret), count);
     follow_step(started, run, outcome);
     return outcome;
   } finally {
@@ -356,7 +359,7 @@ async function find_step(reverse: boolean): Promise<Outcome> {
 
 // `*` and `#`: search for the word or selection at once, and let an open session follow the match.
 // A refusal releases the page text too, because `word_target` may have read it.
-async function find_word(direction: "forward" | "backward"): Promise<Outcome> {
+async function find_word(direction: "forward" | "backward", count: number): Promise<Outcome> {
   find_mode.end();
   try {
     const started = sessions.current_();
@@ -364,7 +367,7 @@ async function find_word(direction: "forward" | "backward"): Promise<Outcome> {
     const target = word_target();
     if (typeof target === "string") return { ok: false, message: target };
     const run = started?.generation_;
-    const outcome = await find.jump(target.pattern, direction, target.from);
+    const outcome = await find.jump(target.pattern, direction, target.from, count);
     follow_step(started, run, outcome);
     return outcome;
   } finally {
@@ -388,15 +391,15 @@ if (!page.desertfox_caret_ready) {
   page.desertfox_host.register_handler_("find.open", (args) => {
     find_mode.end();
     const direction = args.direction === "backward" ? "backward" : "forward";
-    if (args.source === "word") return find_word(direction);
+    if (args.source === "word") return find_word(direction, counted(args));
     const started = sessions.current_();
     if (typeof started === "string") return { ok: false, message: started };
     sessions.hold_for_search_();
     find.begin(direction, started?.model_.point_at_(started.cursor.caret));
     return page.desertfox_host.run_command_("cmdline.open", "cmdline", { search: direction });
   });
-  page.desertfox_host.register_handler_("find.next", () => find_step(false));
-  page.desertfox_host.register_handler_("find.prev", () => find_step(true));
+  page.desertfox_host.register_handler_("find.next", (args) => find_step(false, counted(args)));
+  page.desertfox_host.register_handler_("find.prev", (args) => find_step(true, counted(args)));
   // Called by the command line while it is open, and not by any key.
   page.desertfox_host.register_handler_("find.live", (args) => find.update(args.text, args.report));
   page.desertfox_host.register_handler_("find.line_box", (args) => find.place_line(args));

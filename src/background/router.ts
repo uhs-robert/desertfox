@@ -323,7 +323,10 @@ export function create_router(deps: RouterDeps): Router {
   async function run_in_content(command: CommandDef, args: CheckedArgs, times: number, context: CommandContext, request: RouteRequest): Promise<Outcome> {
     const { tab_id, frame_id } = context;
     if (tab_id === undefined) return refuse(`${command.label} needs a tab`);
-    const invocations = Array.from({ length: times }, () => ({ id: command.id, args, ...(command.bundle && { bundle: command.bundle }) }));
+    // A command that counts itself gets one invocation with the whole count in its args, never a count beside it, so the content side cannot repeat it again.
+    const invocations = command.counts_itself
+      ? [{ id: command.id, args: times > 1 ? { ...args, count: times } : args, ...(command.bundle && { bundle: command.bundle }) }]
+      : Array.from({ length: times }, () => ({ id: command.id, args, ...(command.bundle && { bundle: command.bundle }) }));
     try {
       return outcome_of_reply(await deps.send_to_tab(tab_id, { type: "run_in_content", invocations, ...(request.instant && { repeat: true as const }) }, frame_id));
     } catch {

@@ -131,13 +131,15 @@ test("repeat_limit is a positive whole number and needs a count rule", () => {
   rejects("a.b", { ...base, count: "ignore", repeat_limit: 20 }, /repeat_limit: needs a count rule/);
 });
 
-test("counts_itself belongs to a background command with the repeat rule", () => {
+test("counts_itself belongs to a command with the repeat rule, in the background or the content", () => {
   assert.doesNotThrow(() => create_registry().define("a.b", { ...base, count: "repeat", counts_itself: true }));
-  rejects("a.b", { ...base, counts_itself: true }, /counts_itself: belongs to a background command/);
+  rejects("a.b", { ...base, counts_itself: true }, /counts_itself: belongs to a command with the repeat/);
   rejects("a.b", { ...base, count: "ignore", counts_itself: true }, /counts_itself/);
   rejects("a.b", { ...base, count: { param: "n" }, params: [{ name: "n", type: "int" }], counts_itself: true }, /counts_itself/);
   const { run: _run, ...content } = base;
-  rejects("a.b", { ...content, runs_in: "content", count: "repeat", counts_itself: true } as never, /counts_itself/);
+  assert.doesNotThrow(() => create_registry().define("a.b", { ...content, runs_in: "content", count: "repeat", counts_itself: true } as never));
+  rejects("a.b", { ...content, runs_in: "content", counts_itself: true } as never, /counts_itself: belongs to a command with the repeat/);
+  rejects("a.b", { ...content, runs_in: "content", count: "ignore", counts_itself: true } as never, /counts_itself/);
 });
 
 test("the description is one non-empty line", () => {

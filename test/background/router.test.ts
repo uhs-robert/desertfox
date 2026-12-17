@@ -203,6 +203,24 @@ test("a content command goes to the tab with count repeated", async () => {
   assert.deepEqual(log, [`send 7 ${JSON.stringify({ type: "run_in_content", invocations: [one, one] })}`]);
 });
 
+test("a content command that counts itself gets one invocation with the count in its args, and none at 1", async () => {
+  const other = { label: "Next", intent: "x", runs_in: "content" as const, bundle: "caret" as const, count: "repeat" as const };
+  const { deps, log } = make_fake({ "find.next": { ...other, counts_itself: true }, "find.other": other });
+  const router = create_router(deps);
+  await router.run({ invocations: [{ id: "find.next", count: 3 }], mode: "normal", may_prompt: true });
+  await router.run({ invocations: [{ id: "find.next", count: 1 }], mode: "normal", may_prompt: true });
+  await router.run({ invocations: [{ id: "find.next" }], mode: "normal", may_prompt: true });
+  await router.run({ invocations: [{ id: "find.other", count: 2 }], mode: "normal", may_prompt: true });
+  const sent = (invocations: unknown[]) => `send 7 ${JSON.stringify({ type: "run_in_content", invocations })}`;
+  const plain = { id: "find.next", args: {}, bundle: "caret" };
+  assert.deepEqual(log, [
+    sent([{ ...plain, args: { count: 3 } }]),
+    sent([plain]),
+    sent([plain]),
+    sent([{ id: "find.other", args: {}, bundle: "caret" }, { id: "find.other", args: {}, bundle: "caret" }]),
+  ]);
+});
+
 test("a macro replay's content step runs as a held key's repeat, so a scroll jumps", async () => {
   const { deps, log } = make_fake({ "scroll.to": { label: "Scroll", intent: "x", runs_in: "content" } });
   await create_router(deps).run({ invocations: [{ id: "scroll.to" }], mode: "normal", instant: true });

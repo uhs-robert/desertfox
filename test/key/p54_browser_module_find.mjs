@@ -69,6 +69,33 @@ export async function run_cases(context) {
     await close_others();
   });
 
+  await run_case("3n steps the Finder three matches on and the bar shows the place once the count is through", async () => {
+    await open_tab("about:preferences");
+    await focus_page();
+    // A letter that the page repeats a number of times three does not divide, so that three steps do not come back to the start.
+    let first_at = 0;
+    let total = 0;
+    for (const letter of ["e", "a", "o", "i", "t"]) {
+      await press_keys("/");
+      await panel.wait_open("/");
+      await press_keys(letter);
+      await panel.line_holds(letter);
+      await press_keys("-k", "Return");
+      await panel_closed("Enter");
+      [first_at, total] = COUNT.exec(await message_matches(COUNT, "the match place")).slice(1).map(Number);
+      if (total >= 2 && total % 3 !== 0) break;
+      await focus_page();
+    }
+    expect(total >= 2 && total % 3 !== 0, `no letter has a match count that tells a count from a single step (last ${total})`);
+    await focus_page();
+    await press_keys("3n");
+    const want = ((first_at - 1 + 3) % total) + 1;
+    await poll_until(`3n to reach match ${want} of ${total}`, async () => Number(COUNT.exec((await bar_message()) ?? "")?.[1]) === want, { timeout_ms: 8000 });
+    await press_keys("3N");
+    await poll_until("3N to go back", async () => Number(COUNT.exec((await bar_message()) ?? "")?.[1]) === first_at, { timeout_ms: 8000 });
+    await close_others();
+  });
+
   // No probe key here: the letters go out in the same press as `/`, while the panel is still on its way. `xx` would close the tab, and `n` would step a search.
   await run_case("keys typed right after / wait for the line and land in it", async () => {
     await open_tab("about:preferences");

@@ -159,7 +159,7 @@ type CommandCommon = {
   needs?: readonly Need[];
   // Absent means "ignore". The registry applies this default.
   count?: CountBehavior;
-  // A background command with the `repeat` count rule that takes the whole count in one run, as `context.count`, instead of the router running it that many times. Reads the tabs or the level once and writes once, so a count never shows the steps between.
+  // A command with the `repeat` count rule that takes the whole count in one run instead of the router running it that many times. A background command reads it as `context.count`. A content command reads it as `args.count`, which the router adds above 1 and which no param declares, so the compiled leaf and the args stay as they were. Reads once and writes once, so a count never shows the steps between.
   counts_itself?: true;
   // The router refuses a count prefix above this, for a command whose repeats are hard to undo. Needs a `count` rule other than ignore. A typed param count is not a prefix and is not limited.
   repeat_limit?: number;

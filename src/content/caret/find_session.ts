@@ -210,7 +210,8 @@ export function create_find(host: Host, deps: FindDeps) {
 
   // Done on a match. Failed when there is no previous search or no match, with the message left for the caller to show.
   // Cancelled when a search line or a newer step took over.
-  async function step_once(reverse: boolean): Promise<Outcome> {
+  // `count` steps land on the match that many single steps would, with one paint, one scroll and one toast.
+  async function step_once(reverse: boolean, count: number): Promise<Outcome> {
     const taken_over: Outcome = { ok: true, cancelled: true };
     // Enter closes the line before its search has finished, so a key typed right after it waits for that.
     await live?.finished;
@@ -226,7 +227,7 @@ export function create_find(host: Host, deps: FindDeps) {
     let wrapped = false;
     // A step from a caret (visual mode) looks from the caret, as the search line does, and not from the last match.
     if (found && !origin) {
-      const stepped = step_match(found.current, found.matches.from.length, direction);
+      const stepped = step_match(found.current, found.matches.from.length, direction, count);
       found = { ...found, current: stepped.index };
       wrapped = stepped.wrapped;
     } else {
@@ -249,8 +250,10 @@ export function create_find(host: Host, deps: FindDeps) {
       const start = from_origin(model, direction) ?? (carried === undefined ? deps.start_index_(model) : direction === "forward" ? carried + 1 : carried);
       const first = nearest_match(matches.from, start, direction);
       if (!first) return { ok: false, message: deps.in_panel() ? "Not found" : describe_match(previous.query, 0, 0, fallback) };
-      found = { model_: model, query: previous.query, fallback, direction: previous.direction, matches, current: first.index };
-      wrapped = first.wrapped;
+      // The first step lands from the caret or the carried match, and the rest go on from it.
+      const landed = step_match(first.index, matches.from.length, direction, count - 1);
+      found = { model_: model, query: previous.query, fallback, direction: previous.direction, matches, current: landed.index };
+      wrapped = first.wrapped || landed.wrapped;
     }
     stand_on(found);
     paint(found, colors);
@@ -316,7 +319,7 @@ export function create_find(host: Host, deps: FindDeps) {
     },
 
     // The key `*` or `#`: search `pattern` as the last search from `from`, with no line. The same outcomes as `step`.
-    jump(pattern: string, direction: Direction, from: DomPoint): Promise<Outcome> {
+    jump(pattern: string, direction: Direction, from: DomPoint, count = 1): Promise<Outcome> {
       const done = steps.then(async (): Promise<Outcome> => {
         await live?.finished;
         if (live) return { ok: true, cancelled: true };
@@ -326,7 +329,7 @@ export function create_find(host: Host, deps: FindDeps) {
         await remember(pattern, direction);
         origin = from;
         try {
-          return await step_once(false);
+          return await step_once(false, count);
         } finally {
           origin = undefined;
         }
@@ -337,11 +340,11 @@ export function create_find(host: Host, deps: FindDeps) {
 
     // The key `n` or `N`: repeat the last search in its direction, or the other way.
     // `from` is the caret of a visual session. The step then goes on from it and not from the last match.
-    step(reverse: boolean, from?: DomPoint): Promise<Outcome> {
+    step(reverse: boolean, from?: DomPoint, count = 1): Promise<Outcome> {
       const done = steps.then(async () => {
         origin = from;
         try {
-          return await step_once(reverse);
+          return await step_once(reverse, count);
         } finally {
           origin = undefined;
         }
