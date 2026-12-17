@@ -74,10 +74,10 @@ test("a forward leaf sends its keys and the count, and every key of the sequence
   assert.deepEqual(window.tab_moves, []);
 });
 
-test("a native leaf runs in the module: J with a count, gg, xp and a scroll count", () => {
+test("a native leaf runs in the module: J, gg, xp and a scroll count", () => {
   const { type, press, runs, window, first, firefox } = started();
-  type("5", "J");
-  assert.deepEqual(window.tab_moves, [1, 1, 1, 1, 1]);
+  type("J");
+  assert.deepEqual(window.tab_moves, [1]);
   type("g", "g");
   type("x", "p");
   assert.equal(first.browser.stops, 1);
@@ -90,10 +90,61 @@ test("a native leaf runs in the module: J with a count, gg, xp and a scroll coun
   assert.deepEqual(runs(), []);
 });
 
-test("a count past the cap repeats a native command 100 times", () => {
-  const { type, window } = started();
-  type("9", "9", "9", "J");
-  assert.equal(window.tab_moves.length, 100);
+// The extension answers the oldest `run` the module wrote and has not answered yet.
+const answer_run = (firefox: ReturnType<typeof started>["firefox"], index: number, reply: Record<string, unknown> = { ok: true }) => {
+  const asked = ((firefox.read_holder("desertfox_browser_module_from_module") ?? []) as { id?: string; kind?: string }[]).filter((message) => message.kind === "run");
+  firefox.extension_writes("desertfox_browser_module_from_extension", [{ v: BROWSER_MODULE_PROTOCOL_VERSION, reply_to: asked[index]!.id, ...reply }]);
+};
+
+test("a count on J, K, gT, ]t and [t goes to the extension as one run, at any count, and the module switches no tab", () => {
+  const { type, runs, window, firefox } = started();
+  [["9", "9", "9", "J"], ["2", "K"], ["5", "g", "T"], ["3", "]", "t"], ["4", "[", "t"]].forEach((keys, index) => {
+    type(...keys);
+    answer_run(firefox, index);
+  });
+  assert.deepEqual(runs(), [
+    { keys: "J", count: 999 },
+    { keys: "K", count: 2 },
+    { keys: "g T", count: 5 },
+    { keys: "] t", count: 3 },
+    { keys: "[ t", count: 4 },
+  ]);
+  assert.deepEqual(window.tab_moves, []);
+});
+
+test("a key without a count, or with a count of 1, stays a native switch", () => {
+  const { type, runs, window } = started();
+  type("J");
+  type("1", "K");
+  assert.deepEqual(window.tab_moves, [1, -1]);
+  assert.deepEqual(runs(), []);
+});
+
+test("keys typed while a counted switch waits for its answer run after it, in their order, and the switch is sent once", () => {
+  const { type, runs, window, firefox } = started();
+  type("3", "J");
+  const waiting = type("J", "K", "x", "x");
+  assert.ok(waiting.every((event) => event.prevented), "the keys are spent while they wait");
+  assert.deepEqual(window.tab_moves, []);
+  assert.deepEqual(runs(), [{ keys: "J", count: 3 }]);
+  answer_run(firefox, 0);
+  assert.deepEqual(window.tab_moves, [1, -1]);
+  assert.deepEqual(runs(), [{ keys: "J", count: 3 }, { keys: "x x", count: 0 }]);
+});
+
+test("an extension that refuses or never answers the counted switch frees the waiting keys, and the switch is never run a second time", () => {
+  for (const settle of ["refuse", "silence"]) {
+    const { type, runs, window, firefox } = started();
+    type("3", "J");
+    type("K");
+    assert.deepEqual(window.tab_moves, [], settle);
+    if (settle === "refuse") answer_run(firefox, 0, { ok: false, error: "Refused" });
+    else window.run_timers();
+    assert.deepEqual(window.tab_moves, [-1], settle);
+    assert.deepEqual(runs(), [{ keys: "J", count: 3 }], `${settle}: one run only`);
+    type("J");
+    assert.deepEqual(window.tab_moves, [-1, 1], `${settle}: later keys are native again`);
+  }
 });
 
 test("keys the tree leaves out reach the page: f, c and v", () => {
@@ -1459,7 +1510,7 @@ function armed_world(patch: Record<string, unknown> = {}) {
 }
 
 test("<A-o> in a field runs one command of the tree, with a count or two keys, and the field gets its keys again after it", () => {
-  const { chord, in_field, window, runs, root_lists } = armed_world();
+  const { chord, in_field, window, runs, root_lists, firefox } = armed_world();
   const armed = chord();
   // The keydown goes on with its default prevented: the Firefox shortcut does not fire, and the menu bar sees a key after Alt, so it does not open.
   assert.deepEqual([armed.prevented, armed.stopped], [true, false]);
@@ -1470,10 +1521,11 @@ test("<A-o> in a field runs one command of the tree, with a count or two keys, a
   chord();
   in_field("3");
   in_field("J");
-  assert.deepEqual(window.tab_moves, [1, 1, 1, 1]);
+  assert.deepEqual(window.tab_moves, [1], "a counted switch goes to the extension as one run");
+  answer_run(firefox, 0);
   chord();
   assert.ok([in_field("g"), in_field("t")].every((event) => event.prevented));
-  assert.deepEqual(runs(), [{ keys: "g t", count: 0 }]);
+  assert.deepEqual(runs(), [{ keys: "J", count: 3 }, { keys: "g t", count: 0 }]);
   assert.equal(in_field("t").prevented, false);
 });
 

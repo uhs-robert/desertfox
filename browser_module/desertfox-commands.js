@@ -855,8 +855,38 @@
       if (result.kind_ === "pending" || result.kind_ === "match" && walk.held) walk.pending = { keys: [...walk.typed], ...result.count !== void 0 && { count: result.count }, ...walk.held && { held: true } };
       return { result, path };
     }
+    const FORWARDED_COUNT_KEYS = /* @__PURE__ */ new Set(["tab.next", "tab.prev"]);
+    const FORWARD_WAIT_MS = 1500;
+    const behind_forward = /* @__PURE__ */ new WeakMap();
+    const forwards_count = (leaf, result, walk) => typeof leaf === "object" && leaf !== null && FORWARDED_COUNT_KEYS.has(leaf.native) && result.count > 1 && result.register_keys_ === void 0 && walk.caller?.run_native === void 0;
+    function forward_counted(result, path, walk, context, on_reply) {
+      const win = context.window;
+      const hold = { waiting: [] };
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        if (behind_forward.get(win) === hold) behind_forward.delete(win);
+        for (const run_waiting of hold.waiting) run_waiting();
+      };
+      behind_forward.set(win, hold);
+      const answered = (reply) => {
+        on_reply?.(reply);
+        release();
+      };
+      const sent = forward(result, path, walk, win, answered, context.event.repeat === true);
+      if (!sent) release();
+      else win.setTimeout(release, FORWARD_WAIT_MS);
+      return sent;
+    }
     function run_leaf(result, path, walk, context, token, on_reply) {
+      const waiting_behind = behind_forward.get(context.window);
+      if (waiting_behind) {
+        waiting_behind.waiting.push(() => run_leaf(result, path, walk, context, token, on_reply));
+        return true;
+      }
       const leaf = result.leaf.scope;
+      if (forwards_count(leaf, result, walk)) return forward_counted(result, path, walk, context, on_reply);
       if (leaf === "forward") {
         if (walk.caller?.forward?.(path.join(" "), result.count ?? 0, result.register_keys_ !== void 0) === true) return true;
         if (walk.find_keys.has(path.join(" ")) && PrivateBrowsingUtils.isWindowPrivate(context.window)) return false;
