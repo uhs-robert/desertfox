@@ -604,6 +604,7 @@ function make_unload(tabs: TabInfo[], listed_tabs: ListedTab[] = []) {
     },
     tabs_in_window: async () => tabs.map((tab) => ({ id: tab.id, window_id: 1, index: tab.index, audible: tab.audible, ...states.get(tab.id)! })),
     alternate_of: async () => undefined,
+    collapsed_group_ids: async () => new Set<number>(),
     activate: async (id) => {
       log.push(`activate ${id}`);
       for (const [other, state] of states) state.active = other === id;
@@ -1213,4 +1214,14 @@ test("a close reads no group when no tab has one", async () => {
   const plain = with_group_reads(make_tabs(3, [{ active: false }, {}, { active: false }]), []);
   await plain.handlers.close(ctx_at(101), { side: "none" });
   assert.deepEqual(plain.reads, []);
+});
+
+test("tab.close --side site keeps the nearest other-site tab as the focus when a pinned tab of the site stays and every other-site tab is in a collapsed group", async () => {
+  const same = "https://same.test/";
+  const layout = layout_of("@ [ x x ]c x");
+  const tabs = layout.tabs.map((tab) => (tab.index === 0 ? { ...tab, hidden: true } : tab.index === 1 ? { ...tab, url: same } : tab.index === 4 ? { ...tab, url: same, pinned: true } : tab));
+  // Tabs: 0 hidden, 1 current on the site, 2 and 3 other sites in a collapsed group, 4 pinned on the site.
+  const { handlers, log } = with_group_reads(tabs, layout.collapsed);
+  await handlers.close(ctx_at(layout.current_id), { side: "site" });
+  assert.deepEqual(log, ["activate 102", "remove 101"]);
 });
