@@ -12,6 +12,7 @@ The key grammar is the engine in `src/shared/vim_edit/`.
 An email or a number input has no caret API. For one, `main.ts` takes the box and the edit command from the `vim_virtual` bundle (`window.desertfox_virtual`), and `vim.start` loads that bundle first.
 Block visual mode (Ctrl-V) works the same way through the `vim_block` bundle (`window.desertfox_block`), loaded as `docs/design/bundles.md` says.
 A contenteditable box has no `selectionStart` at all. It works the same way through the `vim_rich` bundle (`window.desertfox_rich`).
+A code editor that keeps its own text works through the `vim_editor` bundle (`window.desertfox_editor`), which `main.ts` picks by the editor root around the field.
 
 Rules across files:
 

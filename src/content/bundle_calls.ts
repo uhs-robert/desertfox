@@ -85,6 +85,8 @@ type BundleCalls = {
   "vim_virtual.ready": { bundle: "vim_virtual"; args: Record<string, never> };
   // Loads `vim_rich` for a contenteditable box, before the session starts there.
   "vim_rich.ready": { bundle: "vim_rich"; args: Record<string, never> };
+  // Loads `vim_editor` for a code editor's field, before the session starts there.
+  "vim_editor.ready": { bundle: "vim_editor"; args: Record<string, never> };
   // Loads `vim_block` on the first block visual key (`<C-v>`).
   "vim_block.ready": { bundle: "vim_block"; args: Record<string, never> };
 

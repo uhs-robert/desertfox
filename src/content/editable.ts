@@ -51,8 +51,15 @@ export const vim_on_escape = (): boolean => !!rules.vim_on_escape;
 // Whether Escape in a fresh field goes on to vim mode: `escape_to_page` hands the key to the page first.
 export const escape_enters_vim = (): boolean => vim_on_escape() && !rules.escape_to_page;
 
-// The roots of editors that keep their own text model and type through a hidden textarea, and CodeMirror 6, whose contenteditable edits through the editor's own model. An edit made there would reach the editor as typing, so vim mode stays out of them.
-const EDITOR_ROOTS = ".CodeMirror,.cm-editor,.ace_editor,.monaco-editor";
+// The roots of editors that keep their own text model and type through a hidden textarea, and CodeMirror 6, whose contenteditable edits through the editor's own model. An edit made there would reach the editor as typing, so vim mode stays out of them until the `vim_editor` bundle has an adapter for the kind.
+const REFUSED_ROOTS = ".cm-editor,.ace_editor,.monaco-editor";
+
+// The root of a code editor that the `vim_editor` bundle drives, or null. `closest` stops at a shadow root, and the hidden textarea of an editor sits in the same tree as its root.
+export const editor_root_of = (element: Element | null): Element | null => element!.closest(".CodeMirror");
+
+// Whether the focused field sits in a CodeMirror 5 editor that runs its own vim key map. Vim mode stays out of it and Escape goes to the editor, so the editor's vim keeps its keys. The key map is read through the page's own view of the root.
+export const has_own_vim = (element: Element | null): boolean =>
+  /^vim/.test(String((element?.closest(".CodeMirror") as unknown as { wrappedJSObject?: { CodeMirror?: { getOption: (name: string) => unknown } } } | null | undefined)?.wrappedJSObject?.CodeMirror?.getOption("keyMap")));
 
 // The element that takes the focus and the typing of a contenteditable box, not a child inside it.
 const is_rich_host = (element: Element | null): boolean => (element as HTMLElement | null)?.isContentEditable === true && !element!.parentElement?.isContentEditable;
@@ -63,5 +70,6 @@ const is_rich_host = (element: Element | null): boolean => (element as HTMLEleme
 export const takes_vim_mode = (element: Element | null, in_session?: boolean): boolean =>
   (is_rich_host(element) ||
     ((element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && /^(?:text|search|url|tel|password|email|number)$/.test(element.type))) && !element.disabled && (in_session || !element.validity.badInput))) &&
-  !element!.closest(EDITOR_ROOTS) &&
+  !element!.closest(REFUSED_ROOTS) &&
+  !has_own_vim(element) &&
   !((element as HTMLInputElement).selectionStart === null && ((element!.getRootNode() as ShadowRoot).mode === "closed" || getComputedStyle(element!).direction === "rtl"));

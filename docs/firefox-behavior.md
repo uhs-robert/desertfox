@@ -112,6 +112,17 @@ Measured in Firefox with a fresh profile, headless, as a page script, on real Pr
 
 Not measured: chatgpt.com's own box, and mention chips or images inside a box.
 
+## Page editor objects from a content script (vim-code-editors)
+
+Measured with a content-script probe (`tabs.executeScript`) on real pages in the nested session, run under a memory cap. Pages: the CodeMirror 5 closebrackets demo.
+
+- An editor instance that a library hangs on its root reads through `element.wrappedJSObject`. CodeMirror 5 keeps it as the `CodeMirror` property of the `.CodeMirror` element, so no page global is needed. The focused element in such an editor is its hidden textarea, which is no box of the text.
+- A plain object made in the content script is refused when it is passed into a page call: `Permission denied to access property "line"` (`indexFromPos({ line, ch })`). `cloneInto(object, window.wrappedJSObject)` makes a copy that the page takes. Primitive arguments need nothing, and values that the page returns (positions, selections) read fine through the wrapper. The adapter reads a page position and makes it again through `cloneInto` before it goes back into a call.
+- With CodeMirror 5, `getValue`, `listSelections`, `indexFromPos`, `posFromIndex`, `setSelection`, `replaceRange`, `undo` and `redo` all work this way, and undo and redo restore the exact text. `getOption("keyMap")` answers `"default"` with no vim map, and `getOption("readOnly")` gives the read-only flag.
+- Read from the CodeMirror 5 sources, not measured: the history merges a change into the one before it only inside the same operation, or when the origin starts with `*`, or starts with `+` and repeats within the history delay. The adapter's `replaceRange` passes an origin with no such prefix, so each engine edit is its own undo step.
+- On the CodeMirror 5 vim demo (`codemirror.net/5/demo/vim.html`) `getOption("keyMap")` reads `"vim"`, `readOnly` is false and `inputStyle` is `"textarea"`, with the focus in the hidden textarea. The vim map reads `vim-insert` or `vim-replace` in those states, which the check also takes.
+- Not measured: a read-only editor on a real page. The key test stand-in (`test/key/editor_pages.mjs`) answers it from the documented option.
+
 ## Extension pages and `tabs.sendMessage` (0.1.1)
 
 Question: does `tabs.sendMessage` reach a page of the extension itself, so the help page can run `content.js` as a plain script tag? Manifest `content_scripts` never match `moz-extension://` pages.

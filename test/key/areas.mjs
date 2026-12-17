@@ -128,6 +128,8 @@ export const area_rules = [
   { globs: ["src/content/vim_block/**"], areas: ["keys", "bundles", "vim"] },
   // The `vim_rich` bundle: vim mode in a contenteditable box.
   { globs: ["src/content/vim_rich/**"], areas: ["keys", "bundles", "vim"] },
+  // The `vim_editor` bundle: vim mode in a code editor.
+  { globs: ["src/content/vim_editor/**"], areas: ["keys", "bundles", "vim"] },
   // The web caret bundle and the browser module's visual feature both run the shared motions.
   { globs: ["src/shared/{text_motion,text_object}.ts"], areas: ["caret", "find", "keys", "bundles"] },
   { globs: ["src/content/caret/**"], areas: ["caret", "find"] },
@@ -264,7 +266,7 @@ const no_effect_globs = [
   // Unit tests and their helpers run no Firefox, and no run imports them. `just build` type-checks them, as `just test` does. The helpers are listed one by one, because a piece can import one (`pane_page.mjs` and `tmp_dir.ts` are not here).
   "test/**/*.test.ts", "host/{test_*,host_under_test}.py",
   "test/{content_sources,import_boundaries,typed_define_types}.ts", "test/{background,browser_module,cmdline,registry}/**",
-  "test/fixtures/{amazon,build-config,next_page,settings}/**", "test/support/{fake_events,vim_edit_run,held_close,ui_style_files,history_fixture,keymap_mode_rows,metafile,module_hello,rank_pipeline,ranked_items,snapshot_page,stub_send,surface_commands,text_origins}.ts",
+  "test/fixtures/{amazon,build-config,next_page,settings}/**", "test/support/{fake_events,vim_edit_run,held_close,ui_style_files,history_fixture,keymap_mode_rows,metafile,module_hello,rank_pipeline,ranked_items,snapshot_page,stub_send,surface_commands,text_origins,fake_cm5}.ts",
   // Scripts that start the key-test code for another purpose: the README demo, the flake loop and the lifecycle probes.
   "test/key/{demo,demo_scenes,flakes,lifecycle_probe}.mjs",
   // Generators and their inputs. `just test` fails when the committed output is stale, and the output has its own rule.
