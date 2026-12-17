@@ -21,6 +21,7 @@ function make_page(typed: string[] = []) {
   const host = create_bundle_host();
   const sunk: string[] = [];
   const ran: string[] = [];
+  const focus = { field: "field_a" };
   let finish_load: (loaded: boolean) => void = () => {};
   let flow: ReturnType<typeof create_key_flow>;
   host.connect({
@@ -37,6 +38,7 @@ function make_page(typed: string[] = []) {
     run_leaf_: (leaf) => void ran.push(leaf.steps[0]!.invocation.id),
     leave_insert_: () => {},
     in_editable_field_: () => true,
+    focused_: () => focus.field,
     user_input_seen_: () => true,
     blur_window_open_: () => false,
     escape_to_page_: () => false,
@@ -55,7 +57,7 @@ function make_page(typed: string[] = []) {
     host.api.register_handler_("vim.start", () => undefined);
     finish_load(true);
   };
-  return { state, host, flow, sunk, ran, bundle_arrives, fail_load: () => finish_load(false), finish_load: (loaded: boolean) => finish_load(loaded) };
+  return { state, host, flow, focus, sunk, ran, bundle_arrives, fail_load: () => finish_load(false), finish_load: (loaded: boolean) => finish_load(loaded) };
 }
 
 test("keys typed while the vim bundle loads are held and cancelled, then reach the sink in order", async () => {
@@ -114,6 +116,57 @@ for (const how of ["the editor refuses vim", "the bundle fails to load"]) {
     assert.deepEqual(passed, ["<Enter>"]);
   });
 }
+
+test("held letters type only into the field they were pressed in, so focus moved during the load types nothing", async () => {
+  const typed: string[] = [];
+  const page = make_page(typed);
+  const passed: string[] = [];
+  page.state.set_mode_("insert");
+  page.state.enter_vim_();
+  const answer = page.host.run_command_("vim.start", "vim", {}, "");
+  page.flow.handle_token_("h", false, () => passed.push("h"));
+  page.focus.field = "field_b";
+  page.state.leave_vim_();
+  page.fail_load();
+  await answer;
+  await new Promise((resolve) => setTimeout(resolve));
+  assert.deepEqual(typed, []);
+  assert.deepEqual(passed, ["h"], "the old synthetic replay stays");
+});
+
+test("keys the command line hands back type nothing and have no replay to the page", () => {
+  const typed: string[] = [];
+  const page = make_page(typed);
+  page.flow.hold_first_(["h", "i"]);
+  page.flow.release();
+  assert.deepEqual(typed, []);
+});
+
+test("keys held before the keymap is read type nothing when a field takes the focus later", () => {
+  const typed: string[] = [];
+  const page = make_page(typed);
+  const early = create_key_flow({ get_mode_: page.state.get_mode_, take_pass_next_: page.state.take_pass_next_, take_once_: page.state.take_once_, run_leaf_: () => {}, leave_insert_: () => {}, in_editable_field_: () => false, focused_: () => "field_a", user_input_seen_: () => true, blur_window_open_: () => false, escape_to_page_: () => false, is_loading_: () => false, loading_sink_bundles_: () => [], sink_of_: () => undefined, on_prefix_: () => {}, type_text_: (text) => void typed.push(text) });
+  const passed: string[] = [];
+  page.state.set_mode_("insert");
+  assert.equal(early.handle_token_("j", false, () => passed.push("j")), "cancel");
+  early.set_matcher_(create_matcher(compiled));
+  assert.deepEqual(typed, []);
+});
+
+test("a successful load that leaves vim mode for insert types the held keys after it", async () => {
+  const typed: string[] = [];
+  const page = make_page(typed);
+  page.state.set_mode_("insert");
+  page.state.enter_vim_();
+  const answer = page.host.run_command_("vim.start", "vim", {}, "");
+  for (const key of ["i", "h", "i"]) page.flow.handle_token_(key, false, () => {});
+  page.host.api.register_sink_("vim", { on_token_: (token) => (token === "i" ? (page.state.leave_vim_(), "handled") : "pass"), exit: () => {} });
+  page.host.api.register_handler_("vim.start", () => undefined);
+  page.finish_load(true);
+  await answer;
+  await new Promise((resolve) => setTimeout(resolve));
+  assert.deepEqual(typed, ["h", "i"]);
+});
 
 function typing_window() {
   const listeners: ((event: unknown) => void)[] = [];

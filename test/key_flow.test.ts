@@ -16,6 +16,7 @@ function make_hold_flow(on_leaf?: (id: string, state: ReturnType<typeof create_m
   const ran: string[] = [];
   const panels: (PendingPrefix | undefined)[] = [];
   const flow = create_key_flow({
+    focused_: () => ({}),
     in_editable_field_: () => false,
     user_input_seen_: () => false,
     blur_window_open_: () => false,
@@ -173,6 +174,7 @@ function make_insert_flow(settings: { timeout?: boolean; timeoutlen?: number } =
   // `on_type` runs inside the typing, as a page's input handler does.
   const flags: { in_field: boolean; on_type?: (() => void) | undefined } = { in_field: true };
   const flow = create_key_flow({
+    focused_: () => ({}),
     in_editable_field_: () => flags.in_field,
     user_input_seen_: () => true,
     blur_window_open_: () => false,
