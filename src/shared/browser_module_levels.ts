@@ -23,6 +23,7 @@ export const MODULE_LEVELS: readonly string[] = [
   "An insert mode sequence such as jk, bound to a leave, send-Escape or which-key command, runs in a text field on a locked page. The state's insert table may hold sequence rows and the wait of `timeout`.",
   "The command line panel over a locked page or DevTools opens at the top, the center or the bottom, as the style and the cmdline_position setting say, as the line of a web page does.",
   "The media mode's key list is the root list of `which_key.keymap_modes.media`. A module of an older level draws no media key list, and `?` goes to the page.",
+  "The status bar draws the strip look (`browser_bar_look` strip): joined colored sections with powerline separators. A module of an older level ignores the look and draws the flat bar.",
 ];
 // The computed constants here are marked pure, so a bundle that imports the protocol but reads no level, such as locked_shim.js under its size guard, drops this file.
 export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
@@ -78,6 +79,7 @@ export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
 // `bar_vim`: the bar knows the modes `vim`, `vim_insert`, `vim_visual` and `vim_visual_line` that a vim session reports, and draws VIM [N], VIM [I], VIM [V] and VIM [VL]. The extension names them in the state only for a module with it. For an older module the state says insert mode in place of any of them, because its bar skips a mode it does not know and would keep the old one.
 // `bar_vim_replace`: the bar knows the mode `vim_replace` and draws VIM [R]. For a module with `bar_vim` and no `bar_vim_replace`, the state says `vim_insert` for Replace mode, because its bar skips a mode it does not know and would keep the last.
 // `bar_vim_block`: the bar knows the mode `vim_visual_block` and draws VIM [VB]. For a module with `bar_vim` and no `bar_vim_block`, the state says `vim_visual` for block visual mode, because its bar skips a mode it does not know and would keep the last.
+// `bar_strip`: the bar draws the strip look that `bar.look` names and reads the optional theme roles `bg_mantle`, `selection` and `fg_muted`. An older bar ignores both and draws the flat bar. Nothing gates on it: the extension sends the field either way.
 export const MODULE_FEATURES = {
   "chrome-hints": { page_hints: 1, cmdline_hints: 1, hint_mode_keys: 1, hint_links: 1, hint_filters: 1, hint_states: 1, hint_texts: 1, hint_frames: 1, hint_inspect: 1, hint_media: 1, rapid_toggle: 1, hint_reload: 1, visual_hints: 1, hint_context_menu: 12 },
   commands: { mode_keys: 1, macro_replay: 1, macro_mode_keys: 1, macro_replay_stop: 1, mode_start: 17, insert_seq: 19, cmdline_place: 20 },
@@ -90,7 +92,7 @@ export const MODULE_FEATURES = {
   panes: { pane_moves: 1, pane_focus_down: 1, addon_panels: 7, chat_ask: 8 },
   "popup-walk": { popup_keymap: 1 },
   sidebar: { strip_marks: 1, strip_tab_keys: 1, strip_find: 1, strip_range_rows: 3, strip_drop: 6 },
-  statusbar: { bar: 1, bar_message: 1, bar_vim: 14, bar_vim_replace: 15, bar_vim_block: 18 },
+  statusbar: { bar: 1, bar_message: 1, bar_vim: 14, bar_vim_replace: 15, bar_vim_block: 18, bar_strip: 22 },
   visual: { visual_mode: 1, caret_keys: 1, caret_keep: 16 },
   whichkey: { which_key_root: 1, which_key_256: 1, which_key_ui_style: 5, which_key_ui_style_terminal: 10, which_key_ui_style_modern: 11 },
   zoom: { pdf_zoom: 13 },

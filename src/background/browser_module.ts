@@ -709,7 +709,7 @@ export async function read_bar_config(storage: Pick<typeof browser.storage.local
   const status = (await storage.get(CONFIG_STATUS_STORAGE_KEY))[CONFIG_STATUS_STORAGE_KEY] as { settings?: Record<string, unknown> } | undefined;
   const settings = status?.settings ?? {};
   if (settings.browser_bar === false) return undefined;
-  return bar_config_of({ left: settings.browser_bar_left, right: settings.browser_bar_right, border: settings.browser_bar_border, mode_style: settings.browser_bar_mode_style, focus_edge: settings.browser_focus_edge }) ?? { left: [...DEFAULT_SETTINGS.browser_bar_left], right: [...DEFAULT_SETTINGS.browser_bar_right], border: DEFAULT_SETTINGS.browser_bar_border, mode_style: DEFAULT_SETTINGS.browser_bar_mode_style, focus_edge: DEFAULT_SETTINGS.browser_focus_edge };
+  return bar_config_of({ left: settings.browser_bar_left, right: settings.browser_bar_right, border: settings.browser_bar_border, mode_style: settings.browser_bar_mode_style, look: settings.browser_bar_look, focus_edge: settings.browser_focus_edge }) ?? { left: [...DEFAULT_SETTINGS.browser_bar_left], right: [...DEFAULT_SETTINGS.browser_bar_right], border: DEFAULT_SETTINGS.browser_bar_border, mode_style: DEFAULT_SETTINGS.browser_bar_mode_style, look: DEFAULT_SETTINGS.browser_bar_look, focus_edge: DEFAULT_SETTINGS.browser_focus_edge };
 }
 
 // The recorder rewrites its key on every recorded step. Only a recording that starts or ends changes the tree.

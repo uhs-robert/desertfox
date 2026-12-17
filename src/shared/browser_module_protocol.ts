@@ -10,7 +10,7 @@ import type { Mode } from "./command.ts";
 import type { ContentRequests } from "./messages/map.ts";
 import type { ToastKind } from "./messages/tab.ts";
 import { BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_KEYMAP_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_THEME_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_WHICH_KEY_STORAGE_KEY } from "./config/storage_keys.ts";
-import { BROWSER_BAR_BORDERS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS } from "./browser_bar_lists.ts";
+import { BROWSER_BAR_BORDERS, BROWSER_BAR_LOOKS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS } from "./browser_bar_lists.ts";
 import { MODULE_FIREFOX_PAGES } from "./firefox_pages.ts";
 import type { WhichKeyBorder } from "./config.ts";
 import { about_pattern_of } from "./match_pattern.ts";
@@ -521,14 +521,14 @@ const TOAST_KINDS: readonly string[] = ["error", "warning", "info", "success"] s
 // The roles the bar's mode badge takes from the theme, for the dark and the light scheme.
 // The which-key panel takes `bg_core`, `fg_core`, `primary` and `secondary`. An older module reads only the roles it knows.
 export const BAR_ROLES = ["bg_core", "mode_normal", "mode_insert", "mode_ignore", "mode_caret", "mode_visual", "mode_item", "mode_media", "fg_core", "primary", "secondary"] as const;
-// Each optional role is dropped unless it is a color, so a state from an older extension still validates. Without `mode_command` the module uses the normal color, and without a toast role it uses the color of the page's toast.
-export const BAR_OPTIONAL_ROLES = ["mode_command", "error", "warn", "info", "ok"] as const;
+// Each optional role is dropped unless it is a color, so a state from an older extension still validates. Without `mode_command` the module uses the normal color, and without a toast role it uses the color of the page's toast. `bg_mantle`, `selection` and `fg_muted` are the strip look's section colors (bar fill, inner sections, fallback text); a module of an older level ignores them, and the strip falls back to its own defaults without them.
+export const BAR_OPTIONAL_ROLES = ["mode_command", "error", "warn", "info", "ok", "bg_mantle", "selection", "fg_muted"] as const;
 export type BarRole = (typeof BAR_ROLES)[number];
 export type BarColors = Record<BarRole, string> & Partial<Record<(typeof BAR_OPTIONAL_ROLES)[number], string>>;
 export type BarTheme = { dark: BarColors; light: BarColors };
 // What the settings say about the bar. The state carries it only while `browser_bar` is on, so its absence tells the module not to draw.
 export type BarWidget = (typeof BROWSER_BAR_WIDGETS)[number];
-export type BarConfig = { left: BarWidget[]; right: BarWidget[]; border: (typeof BROWSER_BAR_BORDERS)[number]; mode_style?: (typeof BROWSER_BAR_MODE_STYLES)[number]; focus_edge?: boolean };
+export type BarConfig = { left: BarWidget[]; right: BarWidget[]; border: (typeof BROWSER_BAR_BORDERS)[number]; mode_style?: (typeof BROWSER_BAR_MODE_STYLES)[number]; look?: (typeof BROWSER_BAR_LOOKS)[number]; focus_edge?: boolean };
 // `blur_on_load` is the setting of that name, so the module takes the focus out of a field a locked page focused as it loaded. Absent means off.
 // `page_hints` says the extension answers `page_hints.want`, so the module may start hints on Firefox's own pages. Without it the hint keys there keep the notice.
 // `which_key` holds the which-key panels of the tree, drawn by the module where no DesertFox page code runs.
@@ -841,13 +841,14 @@ export function bar_theme_of(value: unknown): BarTheme | undefined {
 const widgets_of = (value: unknown): BarWidget[] | undefined =>
   Array.isArray(value) && value.length <= BROWSER_BAR_WIDGETS.length && new Set(value).size === value.length && value.every((item) => (BROWSER_BAR_WIDGETS as readonly unknown[]).includes(item)) ? (value as BarWidget[]) : undefined;
 
-// A bar config needs both lists and the border, else it is left out and the module draws nothing. `mode_style` and `focus_edge` are optional: a bad value is dropped and the module uses its own default.
+// A bar config needs both lists and the border, else it is left out and the module draws nothing. `mode_style`, `look` and `focus_edge` are optional: a bad value is dropped and the module uses its own default.
 export function bar_config_of(value: unknown): BarConfig | undefined {
   if (!is_record(value)) return undefined;
   const [left, right] = [widgets_of(value.left), widgets_of(value.right)];
   if (!left || !right || !(BROWSER_BAR_BORDERS as readonly unknown[]).includes(value.border)) return undefined;
   const mode_style = (BROWSER_BAR_MODE_STYLES as readonly unknown[]).includes(value.mode_style) ? (value.mode_style as BarConfig["mode_style"]) : undefined;
-  return { left, right, border: value.border as BarConfig["border"], ...(mode_style && { mode_style }), ...(typeof value.focus_edge === "boolean" && { focus_edge: value.focus_edge }) };
+  const look = (BROWSER_BAR_LOOKS as readonly unknown[]).includes(value.look) ? (value.look as BarConfig["look"]) : undefined;
+  return { left, right, border: value.border as BarConfig["border"], ...(mode_style && { mode_style }), ...(look && { look }), ...(typeof value.focus_edge === "boolean" && { focus_edge: value.focus_edge }) };
 }
 
 // The sidebar table, or undefined when any part of it is bad: then the sidebar has no keys, and the tab and scroll keys stay. A row may not begin another row, because the module would never see the longer one.

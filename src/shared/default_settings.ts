@@ -67,6 +67,7 @@ export const DEFAULT_BROWSER_BAR_LEFT: Settings["browser_bar_left"] = ["mode","p
 export const DEFAULT_BROWSER_BAR_RIGHT: Settings["browser_bar_right"] = ["container","scroll","tabs"];
 export const DEFAULT_BROWSER_BAR_BORDER: Settings["browser_bar_border"] = "none";
 export const DEFAULT_BROWSER_BAR_MODE_STYLE: Settings["browser_bar_mode_style"] = "text";
+export const DEFAULT_BROWSER_BAR_LOOK: Settings["browser_bar_look"] = "bar";
 export const DEFAULT_BROWSER_FOCUS_EDGE: Settings["browser_focus_edge"] = true;
 export const DEFAULT_HISTORY_COMPLETION_MAX: Settings["history_completion_max"] = 10;
 export const DEFAULT_HISTORY_LIST_MAX: Settings["history_list_max"] = 20;
@@ -152,6 +153,7 @@ export const DEFAULT_SETTINGS: Settings = {
   browser_bar_right: DEFAULT_BROWSER_BAR_RIGHT,
   browser_bar_border: DEFAULT_BROWSER_BAR_BORDER,
   browser_bar_mode_style: DEFAULT_BROWSER_BAR_MODE_STYLE,
+  browser_bar_look: DEFAULT_BROWSER_BAR_LOOK,
   browser_focus_edge: DEFAULT_BROWSER_FOCUS_EDGE,
   history_completion_max: DEFAULT_HISTORY_COMPLETION_MAX,
   history_list_max: DEFAULT_HISTORY_LIST_MAX,
