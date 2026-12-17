@@ -214,7 +214,8 @@ export function make_tab_handlers(deps: TabDeps) {
       if (count === 1 || args.tab.trim() !== "" || !(await jump_is_exact(ctx, first, args.offset * count))) {
         // A place or a tab name ignores the count: its repeats would find the tab already there. A stepping move reads the tabs again before each step.
         let position: Position | undefined = first;
-        for (let step = 0; step < (args.tab.trim() === "" ? count : 1); step++) {
+        // A tab reaches an end of the strip in at most as many steps as there are tabs, so more steps could only repeat a move that Firefox did not make.
+        for (let step = 0; step < (args.tab.trim() === "" ? Math.min(count, first.tabs.length) : 1); step++) {
           if (!(await move_once(ctx, args, position ?? (await position_of(ctx))))) break;
           position = undefined;
         }
