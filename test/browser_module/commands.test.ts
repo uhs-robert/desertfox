@@ -120,31 +120,27 @@ test("a key without a count, or with a count of 1, stays a native switch", () =>
   assert.deepEqual(runs(), []);
 });
 
-test("keys typed while a counted switch waits for its answer run after it, in their order, and the switch is sent once", () => {
-  const { type, runs, window, firefox } = started();
-  type("3", "J");
-  const waiting = type("J", "K", "x", "x");
-  assert.ok(waiting.every((event) => event.prevented), "the keys are spent while they wait");
-  assert.deepEqual(window.tab_moves, []);
-  assert.deepEqual(runs(), [{ keys: "J", count: 3 }]);
-  answer_run(firefox, 0);
-  assert.deepEqual(window.tab_moves, [1, -1]);
-  assert.deepEqual(runs(), [{ keys: "J", count: 3 }, { keys: "x x", count: 0 }]);
-});
-
-test("an extension that refuses or never answers the counted switch frees the waiting keys, and the switch is never run a second time", () => {
+test("an extension that refuses or never answers the counted switch never gets it a second time and the module never runs it natively", () => {
   for (const settle of ["refuse", "silence"]) {
     const { type, runs, window, firefox } = started();
     type("3", "J");
-    type("K");
-    assert.deepEqual(window.tab_moves, [], settle);
     if (settle === "refuse") answer_run(firefox, 0, { ok: false, error: "Refused" });
     else window.run_timers();
-    assert.deepEqual(window.tab_moves, [-1], settle);
+    assert.deepEqual(window.tab_moves, [], settle);
     assert.deepEqual(runs(), [{ keys: "J", count: 3 }], `${settle}: one run only`);
     type("J");
-    assert.deepEqual(window.tab_moves, [-1, 1], `${settle}: later keys are native again`);
+    assert.deepEqual(window.tab_moves, [1], `${settle}: a later J without a count is native`);
   }
+});
+
+test("the kill switch while a counted switch is in flight leaves the module taking no key, and the late answer runs nothing", () => {
+  const { type, press, runs, window, firefox } = started();
+  type("3", "J");
+  firefox.write_state(state({ enabled: false }));
+  assert.equal(press("J").prevented, false, "the module is off, so the key goes to the page");
+  answer_run(firefox, 0);
+  assert.deepEqual(window.tab_moves, []);
+  assert.deepEqual(runs(), [{ keys: "J", count: 3 }]);
 });
 
 test("keys the tree leaves out reach the page: f, c and v", () => {
