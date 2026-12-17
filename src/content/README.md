@@ -41,6 +41,7 @@ Entries:
 - `ui_proxy.ts`: `show_toast_` and `show_mode_label`, calls into the `ui` bundle.
 - `scroll_target.ts`, `scroll_box.ts`, `align_target.ts`, `smooth_behavior.ts`: scroll box choice, align target, smooth or instant.
 - `editable.ts`, `hidden_frame.ts`: the frame's editable rules and the hidden input frame size test.
+- `editor_roots.ts`: the roots of the CodeMirror 5, Ace and Monaco editors and their hidden inputs, for vim mode, hints and `gi`.
 - `shown.ts`: `is_shown`, the visibility rule for `page.item`, `page.click` and `when_present`.
 - `pointer_events.ts`: pointer and mouse events of a real mouse, shared by hover picks.
 - `user_left.ts`: `watch_user_left` marks the user as gone, read by load waits.

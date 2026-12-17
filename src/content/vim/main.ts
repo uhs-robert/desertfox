@@ -1,7 +1,8 @@
 // The `vim` bundle: vim mode inside a textarea or an input. The key grammar is the engine in `src/shared/vim_edit/`, the edits land through `direct_adapter.ts`, and `session.ts` joins them. Behavior is in `docs/design/keys.md`, section "Vim mode".
 
 import type { PageHostApi } from "../bundle_host.ts";
-import { editor_root_of, takes_vim_mode } from "../editable.ts";
+import { editor_root_of } from "../editor_roots.ts";
+import { takes_vim_mode } from "../editable.ts";
 import { is_secret_field } from "../lib/secret_field.ts";
 import { real_exec } from "./direct_adapter.ts";
 import type { Exec, TextBox } from "./direct_adapter.ts";

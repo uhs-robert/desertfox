@@ -1,4 +1,5 @@
 import type { FrameSiteValues } from "../shared/prefix_tree.ts";
+import { EDITOR_ROOTS } from "./editor_roots.ts";
 import { shadow_root_of } from "./shadow.ts";
 
 // Which focused elements take typed text, so insert mode can follow focus.
@@ -53,12 +54,6 @@ export const escape_enters_vim = (): boolean => vim_on_escape() && !rules.escape
 
 // CodeMirror 6, whose contenteditable edits through the editor's own model. An edit made there would reach the editor as typing, so vim mode stays out of it until the `vim_editor` bundle has an adapter for it.
 const REFUSED_ROOTS = ".cm-editor";
-
-// The roots of the editors that the `vim_editor` bundle drives. Each keeps its own text model and takes the typing through a hidden textarea.
-const EDITOR_ROOTS = ".CodeMirror,.ace_editor,.monaco-editor";
-
-// The root of a code editor that the `vim_editor` bundle drives, or null. `closest` stops at a shadow root, and the hidden textarea of an editor sits in the same tree as its root.
-export const editor_root_of = (element: Element | null): Element | null => element!.closest(EDITOR_ROOTS);
 
 type PageRoot = { CodeMirror?: { getOption: (name: string) => unknown }; env?: { editor?: { getKeyboardHandler: () => { $id?: string } } } };
 
