@@ -65,6 +65,21 @@ test("a put waits for its register, and the host sees the wait", async () => {
   assert.deepEqual([box.value, loop.reading()], ["aXb", undefined]);
 });
 
+test("a key bound to a put and an edit runs the edit after the put lands, and the keys after it wait for both", async () => {
+  const answers: ((register: Register) => void)[] = [];
+  const keymap = { vim: { Q: [{ id: "vim.put", args: { where: "after" } }, { id: "vim.put", args: { where: "after" } }, { id: "vim.edit", args: { edit: "delete_char" } }] } } as KeymapConfig;
+  const { box, loop, press } = setup("ab", { keymap, read_register: () => new Promise((resolve) => void answers.push(resolve)) });
+  press("Q");
+  const first = loop.reading();
+  assert.deepEqual([box.value, answers.length], ["ab", 1], "nothing after the put ran yet");
+  answers.shift()!({ text: "X", linewise: false });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual([box.value, answers.length, loop.reading() !== undefined], ["aXb", 1, true], "the second put waits, and the keys still wait");
+  answers.shift()!({ text: "Y", linewise: false });
+  await first;
+  assert.deepEqual([box.value, loop.reading()], ["aXb", undefined], "x deleted the Y it put");
+});
+
 test("a key the user rebound runs its vim command", () => {
   const { box, press } = setup("one two", { keymap: { vim: { Q: { id: "vim.operator", args: { operator: "delete" } } } } as KeymapConfig });
   press("Q", "w");
