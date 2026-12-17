@@ -70,7 +70,9 @@ function locked_browser(transport: Transport) {
     return is_record(value) && is_record(value.modes) ? current_keymap(value as unknown as CompiledKeymap) : undefined;
   };
 
+  // Refusing ends every later call, so a caret the module still hides is given back first.
   const refuse = (): undefined => {
+    transport.set_field_caret?.(false);
     refused = true;
     return undefined;
   };
