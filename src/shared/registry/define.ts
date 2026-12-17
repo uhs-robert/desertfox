@@ -396,6 +396,7 @@ function check_count_and_modes(input: CommandInput, fail: Fail): void {
     fail("count", `unknown rule "${String(input.count)}"`);
   }
   if (input.counts_itself !== undefined && input.count !== "repeat") fail("counts_itself", "belongs to a command with the repeat count rule");
+  if (input.counts_itself !== undefined && find_param(input, "count")) fail("counts_itself", 'cannot be set with a param named "count", which the router would overwrite');
   if (input.repeat_limit !== undefined) {
     if (!Number.isInteger(input.repeat_limit) || input.repeat_limit < 1) fail("repeat_limit", "must be a positive whole number");
     else if (input.count === undefined || input.count === "ignore") fail("repeat_limit", "needs a count rule, because it limits the count");
