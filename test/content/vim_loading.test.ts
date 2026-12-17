@@ -101,9 +101,10 @@ for (const how of ["the editor refuses vim", "the bundle fails to load"]) {
     page.state.enter_vim_();
     const answer = page.host.run_command_("vim.start", "vim", {}, "");
     for (const key of ["h", "i", "<Enter>"]) assert.equal(page.flow.handle_token_(key, false, () => passed.push(key)), "cancel");
-    // Both ends leave vim mode before the keys replay, as the bundle does for a refusal and the host does for a failed load.
+    // A refusal leaves vim mode before it answers, as the bundle does. A failed load leaves it in the entry handler, after the answer.
     if (how === "the bundle fails to load") {
-      page.state.leave_vim_();
+      // The entry handler leaves vim mode when the start answers, after the load ends: the order of `enter_vim_mode`.
+      void answer.then((outcome) => outcome.ok || page.state.leave_vim_());
       page.fail_load();
     } else {
       page.host.api.register_sink_("vim", { on_token_: () => "pass", exit: () => {} });
