@@ -30,7 +30,7 @@ export type Effect =
   // `kind_name` is the word for the kind's rows in a note. `stale_after_verb` names the fetched sources the page reads again once the verb answers, for a kind that has any.
   // `move` is set for a drop. The page hands it back to `cancel_move` when the answer says no patch will follow.
   | { kind: "run_verb"; kind_name: string; stale_after_verb?: readonly LiveKind[]; invocations: Invocation[]; move?: PendingMove }
-  // Escape or `vim.enter` in the typing line: the page starts vim mode, or goes back to it from an insert.
+  // Escape, or `vim.enter` in the typing line: the page starts vim mode, or goes back to it from an insert or from list mode.
   | { kind: "vim" }
   // `list.keys`: the page shows its keys panel. The page closes an open panel itself, before the matcher.
   | { kind: "keys" };
@@ -64,10 +64,8 @@ export type SessionDeps = {
   keys_key?: string | undefined;
   // The list chunk (`cmdline_list.js`): reading it starts the load, and the page completes again when it lands. Without it list keys do nothing.
   list_chunk?: () => ChunkRead<ListChunkApi>;
-  // Whether Escape in the typing line enters vim mode. Without it Escape closes the list and then the line.
+  // Whether Escape enters vim mode, from typing and from list mode. Without it Escape leaves list mode, closes the list and then the line.
   vim_escape_?: () => boolean;
-  // List mode ended and the user types on. Escape out of list mode does not call it.
-  types_again_?: () => void;
 };
 
 const NO_ROWS: Completion["rows"] = [];
@@ -503,10 +501,7 @@ export function create_session(deps: SessionDeps) {
     // The user typed or the page inserted a key: the history walk and any preview start over.
     edit: (next: string, next_caret = next.length) => {
       fresh = false;
-      if (!picking) {
-        if (list_kind) deps.types_again_?.();
-        list_kind = undefined;
-      }
+      if (!picking) list_kind = undefined;
       range = undefined;
       replace_text(next);
       caret = next_caret;
@@ -578,10 +573,7 @@ export function create_session(deps: SessionDeps) {
         case "list.leave":
           if (args?.to === "close") return { kind: "close" };
           leave_list();
-          deps.types_again_?.();
           return { kind: "render" };
-        case "vim.enter":
-          return { kind: "vim" };
         case "list.keys":
           return { kind: "keys" };
         case "list.select":
@@ -601,7 +593,7 @@ export function create_session(deps: SessionDeps) {
           cursor.reset();
           refresh();
           return { kind: "render" };
-        case "mode.escape":
+        case "mode.escape": {
           if (picking) {
             ops!.leave_picker_();
             return { kind: "render" };
@@ -615,14 +607,18 @@ export function create_session(deps: SessionDeps) {
             selection.clear();
             return { kind: "render" };
           }
-          if (in_list_mode()) {
-            leave_list();
+          const was_in_list_mode = in_list_mode();
+          if (was_in_list_mode) leave_list();
+          if (!deps.vim_escape_?.()) {
+            if (was_in_list_mode) return { kind: "render" };
+            if (rows().length === 0) return { kind: "close" };
+            list_shown = false;
             return { kind: "render" };
           }
-          if (deps.vim_escape_?.()) return { kind: "vim" };
-          if (rows().length === 0) return { kind: "close" };
-          list_shown = false;
-          return { kind: "render" };
+          return { kind: "vim" };
+        }
+        case "vim.enter":
+          return { kind: "vim" };
         default: {
           const verb_kind = kind_of_verb(command_id);
           if (!verb_kind) return { kind: "render" };
