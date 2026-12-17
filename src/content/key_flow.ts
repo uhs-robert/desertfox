@@ -1,6 +1,6 @@
 // Decides, for one key token, whether the page keeps the key. Holds keys that
 // arrive before the compiled keymap is read, while a bundle loads or while the command line hands focus back, and replays them in order once they can run.
-// A replayed key the keymap does not take goes back to the page through its `on_replay_pass_`, as a synthetic event that loses its default action. The one exception is a printable key held in a field, which types there when a vim start refused or failed (see `replay`). During a load only keys that can bind wait, so every other key keeps its default action.
+// A replayed key the keymap does not take goes back to the page through its `on_replay_pass_`, as a synthetic event that loses its default action. The exception is a printable key held in a field, which types there while that field keeps the focus. That covers a vim start that refused or failed, a session that leaves to insert, and keys held in a field behind `<A-o>` before the first keymap read (see `replay`). During a load only keys that can bind wait, so every other key keeps its default action.
 
 import type { Mode, TreeBranch, TreeLeaf } from "../shared/index.ts";
 import type { MatchResult } from "../shared/keys/index.ts";
