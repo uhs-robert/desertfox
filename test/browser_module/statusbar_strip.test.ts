@@ -76,6 +76,8 @@ test("the strip's sheet takes the section colors from the theme roles and keeps 
   assert.match(css, /\.dfx-seg\[data-tone="inner"\] \{ background: var\(--desertfox-selection\)/);
   assert.match(css, /\.dfx-sep\[data-to="bar"\] \{ --dfx-to: var\(--desertfox-bg-mantle\)/);
   assert.match(css, /\.dfx-sep \{[^}]*align-self: stretch;[^}]*background: var\(--dfx-to\)/);
+  assert.match(css, /data-dir="right"\]::before \{[^}]*polygon\(0 0, 1px 0, 100% 50%, 1px 100%, 0 100%\)/, "the right-pointing slope starts at the section edge");
+  assert.match(css, /data-dir="left"\]::before \{[^}]*polygon\(100% 0, calc\(100% - 1px\) 0, 0 50%, calc\(100% - 1px\) 100%, 100% 100%\)/, "the left-pointing slope starts at the section edge");
   assert.doesNotMatch(css, /Nerd Font/, "the arrows need no font");
   assert.match(css, /\[data-look="strip"\]\[data-mode-role="command"\] \{ --dfx-accent: var\(--desertfox-mode-command, var\(--desertfox-mode-normal\)\)/);
 });

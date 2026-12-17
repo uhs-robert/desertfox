@@ -567,13 +567,13 @@ ${INK_ROLES.map((role) => `#${BAR_ID}[data-look="strip"][data-mode-role="${role}
 #${BAR_ID} .dfx-seg[data-tone="inner"] { background: var(--desertfox-selection); color: var(--dfx-inner-ink, var(--dfx-accent)); }
 #${BAR_ID}[data-look="strip"] .dfx-mode[data-role] { padding: 0; background: none; border-radius: 0; color: inherit; }
 #${BAR_ID}[data-look="strip"] .dfx-seg .dfx-recording, #${BAR_ID}[data-look="strip"] .dfx-seg .dfx-url[data-security] { color: inherit; }
-/* An arrow is an empty box as high as its section. The box wears the color it leads into, and its ::before wears the color it leaves as a triangle. The triangle and the box shadow reach 1px under the neighbors, so no hairline shows between them at a fractional scale. */
+/* An arrow is an empty box as high as its section. The box wears the color it leads into, and its ::before wears the color it leaves as a triangle. The triangle and the box shadow reach 1px under the neighbors, and the triangle is a full-height rectangle over that pixel so its slope starts exactly at the section edge, so no hairline shows between them at a fractional scale. */
 #${BAR_ID} .dfx-sep { position: relative; align-self: stretch; flex: none; width: 0.9em; background: var(--dfx-to); }
 #${BAR_ID} .dfx-sep::before { content: ""; position: absolute; top: 0; bottom: 0; background: var(--dfx-from); }
 #${BAR_ID} .dfx-sep[data-dir="right"] { box-shadow: 1px 0 0 var(--dfx-to); }
-#${BAR_ID} .dfx-sep[data-dir="right"]::before { left: -1px; right: 0; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+#${BAR_ID} .dfx-sep[data-dir="right"]::before { left: -1px; right: 0; clip-path: polygon(0 0, 1px 0, 100% 50%, 1px 100%, 0 100%); }
 #${BAR_ID} .dfx-sep[data-dir="left"] { box-shadow: -1px 0 0 var(--dfx-to); }
-#${BAR_ID} .dfx-sep[data-dir="left"]::before { left: 0; right: -1px; clip-path: polygon(100% 0, 0 50%, 100% 100%); }
+#${BAR_ID} .dfx-sep[data-dir="left"]::before { left: 0; right: -1px; clip-path: polygon(100% 0, calc(100% - 1px) 0, 0 50%, calc(100% - 1px) 100%, 100% 100%); }
 #${BAR_ID} .dfx-sep[data-from="accent"] { --dfx-from: var(--dfx-accent); }
 #${BAR_ID} .dfx-sep[data-from="inner"] { --dfx-from: var(--desertfox-selection); }
 #${BAR_ID} .dfx-sep[data-to="accent"] { --dfx-to: var(--dfx-accent); }
