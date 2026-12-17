@@ -1057,6 +1057,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     hello_bar = bar_built(hello);
     const checked_hello = validate_module_hello(hello);
     hello_message = hello_bar && checked_hello.ok && has_hello_feature(checked_hello.value, "bar_message");
+    const had_vim_labels = `${hello_vim}${hello_replace}${hello_block}`;
     hello_vim = hello_bar && checked_hello.ok && has_hello_feature(checked_hello.value, "bar_vim");
     hello_replace = hello_bar && checked_hello.ok && has_hello_feature(checked_hello.value, "bar_vim_replace");
     hello_block = hello_bar && checked_hello.ok && has_hello_feature(checked_hello.value, "bar_vim_block");
@@ -1110,7 +1111,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     hello_cmdline_hints = checked_hello.ok && has_hello_feature(checked_hello.value, "cmdline_hints");
     hello_replay_stop = checked_hello.ok && has_hello_feature(checked_hello.value, "macro_replay_stop");
     const bar_changed = set_bar_seen(!!(await deps.read_bar_config?.()) && hello_bar);
-    if (bar_changed || root_list_changed || JSON.stringify(hello_devtools_table) !== JSON.stringify(had_devtools_table) || hello_mode_keys !== had_mode_keys || JSON.stringify(hello_hints) !== had_hint_features || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_strip_tab_keys !== had_strip_tab_keys || hello_strip_drop !== had_strip_drop || hello_which_key_256 !== had_which_key_256 || hello_media_which_key !== had_media_which_key || hello_media_which_key_root !== had_media_which_key_root || hello_media_info !== had_media_info || hello_item_keys_2 !== had_item_keys_2 || hello_keymap_modes.join(" ") !== had_keymap_modes || hello_caret_keys !== had_caret_keys || caret_rows_changed || which_key_limits_changed || hello_tab_range_rows !== had_tab_range_rows || hello_ui_styles.join(" ") !== had_ui_styles || hello_cmdline_hints !== had_cmdline_hints || visual_changed || hello_insert_seq !== had_insert_seq) await sync_now();
+    if (bar_changed || `${hello_vim}${hello_replace}${hello_block}` !== had_vim_labels || root_list_changed || JSON.stringify(hello_devtools_table) !== JSON.stringify(had_devtools_table) || hello_mode_keys !== had_mode_keys || JSON.stringify(hello_hints) !== had_hint_features || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_strip_tab_keys !== had_strip_tab_keys || hello_strip_drop !== had_strip_drop || hello_which_key_256 !== had_which_key_256 || hello_media_which_key !== had_media_which_key || hello_media_which_key_root !== had_media_which_key_root || hello_media_info !== had_media_info || hello_item_keys_2 !== had_item_keys_2 || hello_keymap_modes.join(" ") !== had_keymap_modes || hello_caret_keys !== had_caret_keys || caret_rows_changed || which_key_limits_changed || hello_tab_range_rows !== had_tab_range_rows || hello_ui_styles.join(" ") !== had_ui_styles || hello_cmdline_hints !== had_cmdline_hints || visual_changed || hello_insert_seq !== had_insert_seq) await sync_now();
   };
 
   const read_messages = async (): Promise<void> => {
@@ -1161,7 +1162,9 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const bar = await deps.read_bar_config?.();
     set_bar_seen(!!bar && hello_bar);
     // The panels' entries outlive a rewrite, as they come only from the panels' own reports.
-    const surfaces = (await read_state())?.surfaces;
+    // Their mode is resolved again from what each page reported, because the hello that says which vim labels the bar knows can come after the report.
+    const kept = (await read_state())?.surfaces;
+    const surfaces = kept && Object.fromEntries(Object.entries(kept).map(([id, entry]) => [id, entry.reported ? { ...entry, mode: shown_mode_of(entry.reported.mode, entry.reported.badge, hello_vim, hello_replace, hello_block) } : entry]));
     const disabled = await deps.read_disabled();
     const records = await deps.read_tab_records();
     const tabs: Record<string, TabState> = {};
@@ -1335,7 +1338,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const id = String(surface);
     const before = state.surfaces?.[id];
     const { pending, count, pass, once } = "bar" in report ? bar_fields_of(report.bar) : (before ?? {});
-    const entry = surfaces_of({ [id]: { mode: "mode" in report ? shown_mode_of(report.mode, report.badge, hello_vim, hello_replace, hello_block) : (before?.mode ?? "normal"), pending, count, pass, once, list: "list" in report ? (before?.list ?? 0) + 1 : before?.list } })?.[id];
+    const entry = surfaces_of({ [id]: { mode: "mode" in report ? shown_mode_of(report.mode, report.badge, hello_vim, hello_replace, hello_block) : (before?.mode ?? "normal"), pending, count, pass, once, list: "list" in report ? (before?.list ?? 0) + 1 : before?.list, reported: "mode" in report ? { mode: report.mode, badge: report.badge } : before?.reported } })?.[id];
     if (entry === undefined || JSON.stringify(entry) === JSON.stringify(before)) return;
     // Browser ids count up, so at the cap the lowest is the oldest panel.
     const others = Object.keys(state.surfaces ?? {}).filter((other) => other !== id).sort((a, b) => Number(a) - Number(b)).slice(-(MAX_STATE_SURFACES - 1));
