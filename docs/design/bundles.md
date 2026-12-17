@@ -7,7 +7,7 @@ Source: `src/content`, `src/shared`, `src/content/item`, `src/content/lib`, `src
 ## Bundles and loading
 
 - `background.js`: the registry, the handlers, keymap validation and the shortcut slots.
-- `content.js`: the key listener, the prefix tree, the modes and scrolling. Kept under a guard of 27 KB minified (see [Content script size](../design.md#content-script-size)).
+- `content.js`: the key listener, the prefix tree, the modes and scrolling. Kept under a guard of 27.5 KB minified (see [Content script size](../design.md#content-script-size)).
 - The `vim` bundle holds vim mode: the editing engine, the direct adapter and the block on typed characters. It loads when a box enters the mode, and it is a sink bundle (`BUNDLE_FOR_MODE`), so the keys wait for it.
 - The `vim_virtual` bundle holds the virtual caret of vim mode in an email or a number input. It loads when such a field takes the focus and Escape enters vim mode there, or else when `vim.start` needs it, and the keys wait for it then.
 - The `vim_block` bundle holds block visual mode (Ctrl-V) of vim mode: the block operations and the drawn block. The first block key loads it and the keys wait for it. It draws a block in a textarea from a mirror and in a contenteditable box from DOM ranges.
