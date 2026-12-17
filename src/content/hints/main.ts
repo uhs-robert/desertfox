@@ -16,7 +16,7 @@ import { prompt_pick } from "./prompt_line.ts";
 import { collect_pick } from "./collect_copy.ts";
 import { copy_yank } from "../../shared/copy/copy_text.ts";
 import { keeps_narrowing, drop_targets_of } from "../lib/drop_targets.ts";
-import { list_targets, collect, drop_off_screen, keep_text_matches, text_of, keep_visible_deduplicated, query_for, scroll_clips_in_page, weak_test_for, window_of, with_site_selectors } from "../lib/candidates.ts";
+import { box_of, list_targets, pick_target_of, collect, drop_off_screen, keep_text_matches, text_of, keep_visible_deduplicated, query_for, scroll_clips_in_page, weak_test_for, window_of, with_site_selectors } from "../lib/candidates.ts";
 import type { Found, HintFilter, SiteSelectors } from "../lib/candidates.ts";
 import { clean_letters, item_first, keep_labels, narrow } from "../../shared/hints/labels.ts";
 import { create_picker, is_text_key } from "../../shared/hints/pick.ts";
@@ -168,16 +168,16 @@ async function shown_of(current: Pick<Session, "filter" | "action" | "lower_text
 async function keep_visible_ones(candidates: Found[], filter: HintFilter, skips_cover_test = false): Promise<Found[]> {
   const own_rects = (element: Element) => Array.from(element.getClientRects());
   const children = (element: Element) => Array.from(element.children);
-  const owners = new Map(candidates.map((found) => [found.element, box_owners(found.element, own_rects, children)]));
+  const owners = new Map(candidates.map((found) => [found.element, box_owners(box_of(found), own_rects, children)]));
   const seen = await observe_intersecting([...new Set([...owners.values()].flat())]);
   const probe: PageProbe<Found> = {
     is_intersecting_: (found) => owners.get(found.element)!.some((owner) => seen.has(owner)),
-    rects_of_: (found) => boxes_with_fallback(found.element, own_rects, children),
-    clips_of_: (found) => scroll_clips_in_page(found.element),
+    rects_of_: (found) => boxes_with_fallback(box_of(found), own_rects, children),
+    clips_of_: (found) => scroll_clips_in_page(box_of(found)),
     viewport_of_: (found) => viewport_size(found.element.ownerDocument, window_of(found.element)),
-    is_hidden_by_style_: (found) => window_of(found.element).getComputedStyle(found.element).visibility === "hidden",
+    is_hidden_by_style_: (found) => window_of(found.element).getComputedStyle(box_of(found)).visibility === "hidden",
     // Site players lay click-catching controls over the video, and a card lays a stretched link over its picture, so a cover test would drop them.
-    is_reachable_at_: (found, x, y) => uncovered_through_frames(found, x, y, skips_cover_test || filter === "images" || (filter === "media" && is_media(found.element))),
+    is_reachable_at_: (found, x, y) => uncovered_through_frames({ element: box_of(found), frames: found.frames }, x, y, skips_cover_test || filter === "images" || (filter === "media" && is_media(found.element))),
   };
   return keep_visible_deduplicated(candidates, probe);
 }
@@ -458,7 +458,7 @@ function register(host: PageHostApi): void {
   // `leaves` is whether the pick ends hint mode here, which hands its keys over. A rapid pick keeps them for its next build.
   function pick_run(current: Session, labeled: Labeled, index: number, leaves: boolean): { run: () => unknown; left?: Promise<string[]> } {
     const own = labeled.own_of_(index);
-    if (own !== undefined) return { run: () => perform_pick(current, labeled.found[own]!.element as HTMLElement) };
+    if (own !== undefined) return { run: () => perform_pick(current, pick_target_of(labeled.found[own]!, current.action) as HTMLElement) };
     const keys = !leaves || current.waiting_tokens_.length === 0 ? undefined : [...current.waiting_tokens_];
     const answer: Promise<HintFramesPickAnswer | undefined> = browser.runtime.sendMessage({ type: "hint_frames_pick", session_id: labeled.session_id_!, label: labeled.labels[index]!, ...(keys && { keys }) } satisfies HintFramesPick);
     if (current.action === "hover") hovers_across.push({ session_id: labeled.session_id_!, answered: best_effort(answer) });
@@ -802,7 +802,8 @@ function answer_across(end_keyboard_session: (session_id: string) => void): void
   // The answer of a pick is the action's outcome, which the keyboard frame shows. A copy or a prompt answers with its text, which the keyboard frame copies or opens.
   function pick_here(current: Across, label: string, keys?: string[]): Promise<HintFramesPickAnswer> {
     const index = current.labels?.indexOf(label) ?? -1;
-    const element = current.found?.[index]?.element as HTMLElement | undefined;
+    const found = current.found?.[index];
+    const element = found && (pick_target_of(found, current.args.action as string) as HTMLElement);
     clear();
     if (!element) return Promise.resolve({ ok: false, message: "That hint is gone" });
     const { args } = current;
