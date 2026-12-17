@@ -826,7 +826,7 @@ export const REPO_THEMES: Record<string, Theme> = {
       "bg_core": "#e1e2e7",
       "bg_mantle": "#d0d5e3",
       "bg_crust": "#c1c9df",
-      "selection": "#d0d5e3",
+      "selection": "#c8cfe5",
       "fg_core": "#3054a8",
       "fg_comment": "#68709a",
       "fg_dim": "#6172b0",
