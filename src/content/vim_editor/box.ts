@@ -12,67 +12,66 @@ export type EditorBox = {
   setSelectionRange: (start: number, end: number, direction?: "forward" | "backward") => void;
 };
 
-// What each editor kind gives: the instance behind a root, and the reads and edits on it. Indexes are flat UTF-16 offsets into the text.
+// What each editor kind gives: the instance behind a root, and the reads and edits on it. Indexes are flat UTF-16 offsets into the text. The names end in `_` because they never leave the extension scripts, so the build shortens them.
 export type Adapter<Editor> = {
-  find: (root: Element) => Editor | undefined;
-  text: (editor: Editor) => string;
-  selection: (editor: Editor) => { anchor: number; head: number };
-  select: (editor: Editor, anchor: number, head: number) => void;
-  replace: (editor: Editor, start: number, end: number, text: string) => void;
-  undo: (editor: Editor) => void;
-  redo: (editor: Editor) => void;
-  read_only: (editor: Editor) => boolean;
-  own_vim: (editor: Editor) => boolean;
+  find_: (root: Element) => Editor | undefined;
+  text_: (editor: Editor) => string;
+  selection_: (editor: Editor) => { anchor_: number; head_: number };
+  select_: (editor: Editor, anchor: number, head: number) => void;
+  replace_: (editor: Editor, start: number, end: number, text: string) => void;
+  history_: (editor: Editor, direction: "undo" | "redo") => void;
+  read_only_: (editor: Editor) => boolean;
 };
 
 // Each key reads the whole text, so a larger document is left to the editor.
 export const MAX_TEXT_LENGTH = 1_000_000;
 
-// An editor the mode can drive: it has an instance, takes edits, runs no vim of its own and is not too large.
+// An editor the mode can drive: it has an instance, takes edits and is not too large. One that runs its own vim is already refused by `has_own_vim` in `editable.ts`, before this bundle loads.
 export function accepts<Editor>(adapter: Adapter<Editor>, root: Element): boolean {
-  const editor = adapter.find(root);
-  return !!editor && !adapter.read_only(editor) && !adapter.own_vim(editor) && adapter.text(editor).length <= MAX_TEXT_LENGTH;
+  const editor = adapter.find_(root);
+  return !!editor && !adapter.read_only_(editor) && adapter.text_(editor).length <= MAX_TEXT_LENGTH;
 }
 
 const range_of = <Editor>(adapter: Adapter<Editor>, editor: Editor) => {
-  const { anchor, head } = adapter.selection(editor);
-  return { start: Math.min(anchor, head), end: Math.max(anchor, head), backward: head < anchor };
+  const { anchor_, head_ } = adapter.selection_(editor);
+  return { start_: Math.min(anchor_, head_), end_: Math.max(anchor_, head_), backward_: head_ < anchor_ };
 };
 
 export function create_editor_box<Editor>(adapter: Adapter<Editor>, root: Element): EditorBox {
-  const editor = (): Editor => adapter.find(root)!;
+  const editor = (): Editor => adapter.find_(root)!;
+  const range = () => range_of(adapter, editor());
   return {
     get value() {
-      return adapter.text(editor());
+      return adapter.text_(editor());
     },
     get selectionStart() {
-      return range_of(adapter, editor()).start;
+      return range().start_;
     },
     get selectionEnd() {
-      return range_of(adapter, editor()).end;
+      return range().end_;
     },
     get selectionDirection() {
-      return range_of(adapter, editor()).backward ? "backward" : "forward";
+      return range().backward_ ? "backward" : "forward";
     },
     get readOnly() {
-      return adapter.read_only(editor());
+      return adapter.read_only_(editor());
     },
     maxLength: -1,
     localName: "textarea",
-    setSelectionRange: (start, end, direction) => (direction === "backward" ? adapter.select(editor(), end, start) : adapter.select(editor(), start, end)),
+    setSelectionRange: (start, end, direction) => (direction === "backward" ? adapter.select_(editor(), end, start) : adapter.select_(editor(), start, end)),
   };
 }
 
 // One engine edit: the text over the selection, with the caret after it, as the page's `insertText` leaves it, or a `delete` of the selection, or the editor's own undo or redo.
 export function run_editor_command<Editor>(adapter: Adapter<Editor>, root: Element, command: "insertText" | "delete" | "undo" | "redo", text = ""): boolean {
-  const editor = adapter.find(root);
+  const editor = adapter.find_(root);
   if (!editor) return false;
-  if (command === "undo" || command === "redo") adapter[command](editor);
+  if (command === "undo" || command === "redo") adapter.history_(editor, command);
   else {
-    const { start, end } = range_of(adapter, editor);
+    const { start_, end_ } = range_of(adapter, editor);
     const insert = command === "insertText" ? text : "";
-    adapter.replace(editor, start, end, insert);
-    adapter.select(editor, start + insert.length, start + insert.length);
+    adapter.replace_(editor, start_, end_, insert);
+    adapter.select_(editor, start_ + insert.length, start_ + insert.length);
   }
   return true;
 }

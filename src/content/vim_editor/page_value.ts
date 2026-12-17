@@ -2,9 +2,10 @@
 
 declare function cloneInto<Value>(value: Value, target: object): Value;
 
-type PageWindow = { wrappedJSObject: object };
-
 // The page's own view of an element: its expando properties, such as the editor instance a library hangs on its root.
 export const page_of = <Page>(element: Element): Page | undefined => (element as unknown as { wrappedJSObject?: Page }).wrappedJSObject;
 
-export const into_page = <Value extends object>(value: Value): Value => cloneInto(value, (window as unknown as PageWindow).wrappedJSObject);
+// The page's own window: its globals, such as the `monaco` namespace a page exposes.
+export const page_window = <Page>(): Page => (window as unknown as { wrappedJSObject: Page }).wrappedJSObject;
+
+export const into_page = <Value extends object>(value: Value): Value => cloneInto(value, page_window());
