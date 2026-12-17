@@ -18,7 +18,7 @@ export const PDF_NO_LEVEL = "This page takes no zoom level. The PDF viewer only 
 
 export type PdfZoom = { step: (typeof ZOOM_STEPS)[number]; times: number };
 
-// The PDF viewer spans about 50 steps from its smallest to its largest zoom, so a count past this many steps changes nothing more.
+// The PDF viewer multiplies its scale by 1.1 a step between 0.1 and 25 (DEFAULT_SCALE_DELTA, MIN_SCALE and MAX_SCALE in the pdf.js of Firefox), which is 58 steps, so a count past this many steps changes nothing more.
 const PDF_MAX_COUNTED_TIMES = 60;
 
 export type ZoomDeps = {

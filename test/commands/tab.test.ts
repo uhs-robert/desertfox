@@ -909,7 +909,7 @@ function move_world(tabs: TabInfo[], collapsed_groups: number[] = []) {
       reindex();
     },
   };
-  return { handlers: make_tab_handlers(world), log, order: () => strip.map((tab) => tab.id), reads: () => reads };
+  return { handlers: make_tab_handlers(world), deps: world, log, order: () => strip.map((tab) => tab.id), reads: () => reads };
 }
 
 test("tab.move with a count and an offset makes one move to the clamped target", async () => {
@@ -983,4 +983,27 @@ test("a stepping tab.move stops at the first step that moves nothing", async () 
   await handlers.move({ ...ctx_at(104), count: 999999 }, move_args({ offset: 1 }));
   assert.deepEqual(log, []);
   assert.ok(reads() <= 3, `read ${reads()} times`);
+});
+
+test("a huge count in a stepping tab.move does at most one read and one move per tab, even when Firefox moves nothing", async () => {
+  const strip = make_tabs(6, [{}, {}, { group_id: 4 }, { group_id: 4 }, {}, {}]);
+  const world = move_world(strip);
+  // A move that Firefox leaves undone at a group edge: the log counts it and the strip stays.
+  const inert = make_tab_handlers({ ...world.deps, move: async (ids, index) => void world.log.push(`move ${ids[0]} ${index}`) });
+  await inert.move({ ...ctx_at(100), count: 999999 }, move_args({ offset: 1 }));
+  assert.ok(world.log.length <= strip.length, `${world.log.length} moves`);
+  assert.ok(world.reads() <= strip.length, `${world.reads()} reads`);
+});
+
+test("a counted tab.move with a hidden tab on the way equals that many single moves, and jumps once", async () => {
+  const hidden = { hidden: true, active: false };
+  for (const [offset, count, from] of [[1, 3, 100], [2, 2, 100], [-1, 3, 105], [1, 9, 101]] as const) {
+    const strip = make_tabs(6, [{}, {}, hidden, {}, hidden, {}]);
+    const counted = move_world(strip.map((tab) => ({ ...tab })));
+    await counted.handlers.move({ ...ctx_at(from), count }, move_args({ offset }));
+    const single = move_world(strip.map((tab) => ({ ...tab })));
+    for (let step = 0; step < count; step++) await single.handlers.move(ctx_at(from), move_args({ offset }));
+    assert.deepEqual(counted.order(), single.order(), `offset ${offset} count ${count} from ${from}`);
+    assert.equal(counted.log.length, 1, "one move");
+  }
 });
