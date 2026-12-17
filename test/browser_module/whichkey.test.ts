@@ -468,7 +468,7 @@ test("show_root_list with \"hint\" draws the hint mode key list, and the same ca
   assert.deepEqual(firefox.errors, []);
 });
 
-test("show_root_list with \"keymap:media\" draws the generic media root, falls back to the table's media panel from an older extension, and draws nothing with neither", () => {
+test("show_root_list with \"keymap:media\" draws the media root of keymap_modes, ignores a table.media from an older extension, and draws nothing with no root", () => {
   const generic = { title: ["keys"], rows: [{ keys: "l", command: "Seek forward" }] };
   const old_panel = { title: ["keys"], rows: [{ keys: "h", command: "Seek back" }] };
   const draw = (which_key: Record<string, unknown>) => {
@@ -477,10 +477,9 @@ test("show_root_list with \"keymap:media\" draws the generic media root, falls b
     assert.deepEqual(firefox.errors, []);
     return shown()?.rows;
   };
-  assert.deepEqual(draw({ media: old_panel, keymap_modes: { media: { panels: {}, root: generic } } }), ["l➜Seek forward"], "the generic root wins");
-  assert.deepEqual(draw({ keymap_modes: { media: { panels: {}, root: generic } } }), ["l➜Seek forward"], "a generic root alone");
-  assert.deepEqual(draw({ media: old_panel }), ["h➜Seek back"], "an extension from before the generic root");
-  assert.equal(draw({}), undefined, "neither: no list, so the caller leaves the key to the page");
+  assert.deepEqual(draw({ media: old_panel, keymap_modes: { media: { panels: {}, root: generic } } }), ["l➜Seek forward"]);
+  assert.equal(draw({ media: old_panel }), undefined, "no fallback: an extension from before the root draws no list");
+  assert.equal(draw({}), undefined, "no root: the caller leaves the key to the page");
 });
 
 test("a hint list with no hint panel in the table draws nothing, and an unknown panel name falls back to the root list", () => {

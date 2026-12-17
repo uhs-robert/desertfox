@@ -473,7 +473,7 @@ export type KeymapModeRow<M extends KeymapModeName = KeymapModeName> = { keys: s
 export type KeymapModes = { [M in KeymapModeName]?: KeymapModeRow<M>[] };
 // The hello feature that lets the extension send each mode's rows and panels. A mode with none gets its rows whatever the hello says: a module that does not know the mode ignores them.
 export const KEYMAP_MODE_FEATURES = { popup: "popup_keymap", devtools: undefined } as const satisfies Record<KeymapModeName, HelloFeature | undefined>;
-// The keys of the media mode on a locked page, from the keymap's `media` mode with its parent's keys resolved in (`media_rows_of`), for a module whose hello says `hint_media_mode`. A row of one or two key tokens runs a `media.act` action with a step word, `leave` ends the mode, `quality` says the page has no quality control, since no site player runs here, and `which_key` shows the mode's key list (`keymap_modes.media.root`, or `WhichKeyTable.media` for a module that reads only that) and leaves the key to the page when the module draws none. `pass` lists what the mode leaves to the module's normal walk: full key paths of up to MAX_SEQUENCE_KEYS tokens (`f`, `:`, `; y m`), written with a space. A module from before full paths took two tokens, refuses a table with a longer one and starts no media mode. Every other key goes to the page. Digits count, and Escape always ends the mode.
+// The keys of the media mode on a locked page, from the keymap's `media` mode with its parent's keys resolved in (`media_rows_of`), for a module whose hello says `hint_media_mode`. A row of one or two key tokens runs a `media.act` action with a step word, `leave` ends the mode, `quality` says the page has no quality control, since no site player runs here, and `which_key` shows the mode's key list (`keymap_modes.media.root`, for a module whose hello says `media_which_key_root`) and leaves the key to the page when the module draws none. `pass` lists what the mode leaves to the module's normal walk: full key paths of up to MAX_SEQUENCE_KEYS tokens (`f`, `:`, `; y m`), written with a space. A module from before full paths took two tokens, refuses a table with a longer one and starts no media mode. Every other key goes to the page. Digits count, and Escape always ends the mode.
 export const MEDIA_KEY_ACTIONS = [...MODULE_MEDIA_ACTIONS.filter((action) => action !== "enter"), "leave", "quality", "which_key"] as const;
 export type MediaKeyAction = (typeof MEDIA_KEY_ACTIONS)[number];
 export type MediaKeyValue = (typeof MODULE_MEDIA_VALUES)[number];
@@ -598,11 +598,11 @@ export type WhichKeyRootMode = (typeof WHICH_KEY_ROOT_MODES)[number];
 export const WHICH_KEY_LIST_MODES = ["popup", "sidebar", "range", "item", "item_visual", "grab", "devtools", "caret", "visual", "visual_line", "devtools_rows", "media", "surface", "addon_popup"] as const satisfies readonly (KeymapModeName | WhichKeyRootMode | typeof DEVTOOLS_ROWS_LIST | "media")[];
 // The list of the state's `devtools` rows. A module that runs the rows reads it as the source `keymap:devtools`, in place of the pushed table's `devtools` list, which stays for a module that does not run them. A module whose hello does not say `which_key_root` never draws it.
 export const DEVTOOLS_ROWS_LIST = "devtools_rows";
-// The `media` entry holds only prefix panels, for the source `keymap:media`: the groups of the media mode's `pass` paths on a locked page (`media_keys`). Its root list sits beside them, and the table's `media` panel holds the same list for a module that does not read it there. A module that does not run `pass` groups never asks for a panel of it.
+// The `media` entry holds only prefix panels, for the source `keymap:media`: the groups of the media mode's `pass` paths on a locked page (`media_keys`). Its root list sits beside them, for a module whose hello says `media_which_key_root`. A module that does not run `pass` groups never asks for a panel of it.
 export const MAX_WHICH_KEY_KEYMAP_MODES = 16;
 export const LEGACY_MAX_WHICH_KEY_KEYMAP_MODES = 8;
 export type WhichKeyModePanels = { root?: WhichKeyTablePanel; panels: Record<string, WhichKeyTablePanel> };
-export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel; media?: WhichKeyTablePanel; modes?: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>>; keymap_modes?: Partial<Record<KeymapModeName | WhichKeyRootMode | typeof DEVTOOLS_ROWS_LIST | "media", WhichKeyModePanels>> };
+export type WhichKeyTable = { delay_ms: number; skip?: string[]; border: WhichKeyBorder; panels: Record<string, WhichKeyTablePanel>; root?: WhichKeyTablePanel; hint?: WhichKeyTablePanel; modes?: Partial<Record<WhichKeyModeSource, Record<string, WhichKeyTablePanel>>>; keymap_modes?: Partial<Record<KeymapModeName | WhichKeyRootMode | typeof DEVTOOLS_ROWS_LIST | "media", WhichKeyModePanels>> };
 // The default table is about 38 KB of the 64 KB cap (test/background/browser_module_which_key.test.ts measures it). A table over a limit is left out, and the module draws no panel. A module from before the cap went up from 48 KB leaves out a whole table over that.
 export const MAX_WHICH_KEY_BYTES = 65_536;
 export const MAX_WHICH_KEY_PANELS = 256;
@@ -1120,9 +1120,7 @@ export function which_key_table_of(value: unknown): WhichKeyTable | undefined {
       keymap_modes[name] = { panels: mode_panels, ...(mode_root && { root: mode_root }) };
     }
   }
-  const media = value.media === undefined ? undefined : which_key_panel_of(value.media);
-  if (value.media !== undefined && !media) return undefined;
-  return { delay_ms, ...(skip !== undefined && skip.length > 0 && { skip: [...(skip as string[])] }), border: border as WhichKeyBorder, panels, ...(root && { root }), ...(hint && { hint }), ...(media && { media }), ...(modes && Object.keys(modes).length > 0 && { modes }), ...(keymap_modes && Object.keys(keymap_modes).length > 0 && { keymap_modes }) };
+  return { delay_ms, ...(skip !== undefined && skip.length > 0 && { skip: [...(skip as string[])] }), border: border as WhichKeyBorder, panels, ...(root && { root }), ...(hint && { hint }), ...(modes && Object.keys(modes).length > 0 && { modes }), ...(keymap_modes && Object.keys(keymap_modes).length > 0 && { keymap_modes }) };
 }
 
 // Panels keyed by path, or undefined when any is bad. A path is a key path with no capture key, which the module could never match.

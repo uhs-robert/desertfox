@@ -91,8 +91,8 @@ const setup = (keymap = compiled()) => {
     later: (run) => void timers.push(run),
   });
   const state = () => data.get(BROWSER_MODULE_STATE_STORAGE_KEY) as ModuleState;
-  const say_hello = async (parts: ModulePart[]) => {
-    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello_with("commands", ...parts));
+  const say_hello = async (parts: ModulePart[], level?: number) => {
+    data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, { ...hello_with("commands", ...parts), ...(level !== undefined && { level }) });
     now += HELLO_MIN_INTERVAL_MS + 1;
     module.read_hello();
     timers.splice(0).forEach((run) => run());
@@ -110,12 +110,12 @@ test("the table, aa and the mode's actions, the info row and the which_key row a
   await say_hello(["chrome-hints", "whichkey"]);
   assert.equal(state().media_keys, undefined, "a module with the one-shot keys only");
   assert.equal(aa_of(state()), undefined);
-  assert.equal(state().which_key?.media, undefined);
+  assert.equal(state().which_key?.keymap_modes?.media, undefined);
   assert.ok(state().tree?.children["a"], "the one-shot keys stay");
   await say_hello(["chrome-hints", "whichkey", "media"]);
   assert.deepEqual(pairs(state().media_keys).filter((row) => !DEFAULT_ROWS.includes(row)), ["<A-?>=which_key", "?=which_key", "i=info"]);
   assert.deepEqual(media_keys_of(state().media_keys), state().media_keys);
-  assert.ok(state().which_key?.media);
+  assert.ok(state().which_key?.keymap_modes?.media?.root);
   assert.deepEqual(JSON.parse(JSON.stringify(aa_of(state()))), { native: "media.act", args: { action: "enter" }, count_rule: { param: "times" } });
 });
 
@@ -157,7 +157,8 @@ test("the media mode's which-key panels list the paths of the table's pass list,
   assert.deepEqual(Object.keys(media_panels_of(state()) ?? {}).sort(), [";", "; y"]);
   assert.deepEqual(rows_of_panel(state(), ";")?.sort(), ["M", "m", "y"]);
   assert.deepEqual(rows_of_panel(state(), "; y"), ["m"]);
-  assert.deepEqual(state().which_key?.keymap_modes?.media?.root, state().which_key?.media, "the key list goes out as the root and as the table's media panel");
+  assert.ok(state().which_key?.keymap_modes?.media?.root, "the key list goes out as the root");
+  assert.equal(state().which_key && "media" in state().which_key!, false, "and as no table.media");
   // A module without the media part gets no table, so no panel lists a path it cannot run.
   await say_hello(["chrome-hints", "whichkey"]);
   assert.equal(state().media_keys, undefined);
@@ -176,4 +177,14 @@ test("the media panels follow the pass list when an unbound key takes a group of
   await off.say_hello(MEDIA_PARTS);
   assert.ok(off.state().media_keys);
   assert.deepEqual(media_panels_of(off.state()), {});
+});
+
+test("a module of level 20 gets the ? row and the pass panels but no media root and no table.media, so ? goes to the page there", async () => {
+  const { module, state, say_hello } = setup();
+  await module.sync();
+  await say_hello(MEDIA_PARTS, 20);
+  assert.ok(pairs(state().media_keys).includes("?=which_key"));
+  assert.ok(media_panels_of(state()));
+  assert.equal(state().which_key?.keymap_modes?.media?.root, undefined);
+  assert.equal(state().which_key && "media" in state().which_key!, false);
 });
