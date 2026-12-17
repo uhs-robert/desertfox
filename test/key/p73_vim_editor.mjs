@@ -1,0 +1,127 @@
+// Vim mode in a code editor that keeps its own text: the `vim_editor` bundle reads the editor through its own model and lands each edit there. Real key presses, Alt+N as the entry. The /editor fixture (editor_pages.mjs) is a stand-in for CodeMirror 5 with its own text, selection and history. An editor that cannot take the mode (its own vim on, read-only, too large) leaves the field in plain insert with no message.
+import { ALT, CTRL } from "./harness.mjs";
+
+export const areas = ["keys", "vim"];
+
+const START = ["one two", "three four", "five"];
+
+export async function run_cases({ open_page, press_keys, in_active_tab, poll_until, wait_takes_keys, wait_event, events, expect, sleep, run_case }) {
+  const label_of = (page_id) => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
+  const labels_since = (mark, page_id) => events.slice(mark).filter((event) => event.type === "indicator" && event.page_id === page_id).map((event) => event.label);
+  const wait_label = (page_id, label) => poll_until(`${label} on ${page_id}`, async () => label_of(page_id) === label);
+  const lines_of = () => in_active_tab(`document.body.dataset.doc`);
+  const wait_lines = (expected) => poll_until(`lines ${JSON.stringify(expected)}`, async () => (await lines_of()) === JSON.stringify(expected));
+  const undo_steps = () => in_active_tab(`document.body.dataset.undoSteps`);
+  const escape = () => press_keys("-k", "Escape");
+  const toasts_since = (mark, page_id) => events.slice(mark).filter((event) => event.type === "toast" && event.page_id === page_id);
+  const focus_input = (page_id) => in_active_tab(`(${page_id.includes("shadow")} ? document.getElementById("shadow_host").shadowRoot : document).getElementById("input").focus(); 0`);
+
+  // A page with the editor's hidden textarea focused, before any entry.
+  async function open_editor(page_id) {
+    await open_page("editor", page_id, { new_tab: true });
+    await wait_label(page_id, "INSERT");
+    await wait_takes_keys(page_id);
+    await focus_input(page_id);
+  }
+
+  // Entered into vim mode and ready for a command of several keys: only a session reports a visual part, so `v` proves it is up.
+  async function enter(page_id) {
+    await open_editor(page_id);
+    await press_keys(...ALT("n"));
+    await wait_label(page_id, "VIM [N]");
+    await press_keys("v");
+    await wait_label(page_id, "VIM [V]");
+    await escape();
+    await wait_label(page_id, "VIM [N]");
+  }
+
+  // The same keys on the plain stand-in and on the one in a shadow root.
+  for (const kind of ["cm5", "cm5_shadow"]) {
+    await run_case(`${kind}: a word, a character and a line delete, then a put, land in the editor's own text`, async () => {
+      await enter(`editor_${kind}_delete`);
+      await press_keys("0", "d", "w");
+      await wait_lines(["two", "three four", "five"]);
+      await press_keys("x");
+      await wait_lines(["wo", "three four", "five"]);
+      await press_keys("x");
+      await wait_lines(["o", "three four", "five"]);
+      await press_keys("j", "d", "d");
+      await wait_lines(["o", "five"]);
+      await press_keys("p");
+      await wait_lines(["o", "five", "three four"]);
+    });
+  }
+
+  await run_case("cm5: each engine edit is one undo step of the editor, and u takes back one", async () => {
+    await enter("editor_cm5_steps");
+    await press_keys("x");
+    await wait_lines(["ne two", "three four", "five"]);
+    await press_keys("x");
+    await wait_lines(["e two", "three four", "five"]);
+    expect((await undo_steps()) === "2", `undo steps after two x: ${await undo_steps()}`);
+    await press_keys("u");
+    await wait_lines(["ne two", "three four", "five"]);
+    expect((await undo_steps()) === "1", `undo steps after u: ${await undo_steps()}`);
+  });
+
+  await run_case("cm5: o opens a line, typing in its insert lands there, u takes the typing back and Ctrl+R puts it again", async () => {
+    const page_id = "editor_cm5_open";
+    await enter(page_id);
+    await press_keys("o");
+    await wait_label(page_id, "VIM [I]");
+    await press_keys("n", "e", "w");
+    await wait_lines(["one two", "new", "three four", "five"]);
+    await escape();
+    await wait_label(page_id, "VIM [N]");
+    await press_keys("u");
+    await wait_lines(START);
+    await press_keys(...CTRL("r"));
+    await wait_lines(["one two", "new", "three four", "five"]);
+  });
+
+  await run_case("cm5: v with y, then p, puts the yanked text after the caret", async () => {
+    await enter("editor_cm5_yank");
+    await press_keys("0", "v", "l", "l", "y");
+    await press_keys("$", "p");
+    await wait_lines(["one twoone", "three four", "five"]);
+  });
+
+  await run_case("cm5: keys pressed while the bundle loads are held and land in order", async () => {
+    const page_id = "editor_cm5_held";
+    await open_editor(page_id);
+    await press_keys(...ALT("n"));
+    await press_keys("d", "w");
+    await wait_lines(["two", "three four", "five"]);
+    await wait_label(page_id, "VIM [N]");
+  });
+
+  // An editor that refuses once the bundle is in: the badge may show VIM for a moment, then the field types as plain insert, and no toast shows.
+  for (const reason of ["vim", "readonly", "big"]) {
+    await run_case(`cm5 with ${reason}: vim mode backs off into plain insert with no message`, async () => {
+      const page_id = `editor_cm5_${reason}`;
+      await open_editor(page_id);
+      const mark = events.length;
+      await press_keys(...ALT("n"));
+      await poll_until("the entry", async () => labels_since(mark, page_id).some((label) => label.startsWith("VIM")));
+      await wait_label(page_id, "INSERT");
+      await sleep(300);
+      expect(label_of(page_id) === "INSERT", `badge ${label_of(page_id)}`);
+      expect(toasts_since(mark, page_id).length === 0, "a toast showed");
+      if (reason === "vim") {
+        await press_keys("Z");
+        await wait_lines(["Zone two", "three four", "five"]);
+      }
+    });
+  }
+
+  await run_case("cm6: the .cm-editor box stays out of vim mode, and Alt+N says so", async () => {
+    const page_id = "editor_cm6";
+    await open_page("editor", page_id, { new_tab: true });
+    await wait_label(page_id, "INSERT");
+    await wait_takes_keys(page_id);
+    const mark = events.length;
+    await press_keys(...ALT("n"));
+    await wait_event(mark, (event) => event.type === "toast" && event.page_id === page_id, "the toast of the refused Alt+N");
+    expect(!labels_since(mark, page_id).includes("VIM [N]"), "the box entered vim mode");
+  });
+}

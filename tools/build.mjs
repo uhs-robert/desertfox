@@ -52,6 +52,8 @@ const MAX_BYTES = {
   "vim_rich.js": 5.5 * 1024,
   // Block visual mode of vim mode: the block operations and the drawn rectangle. Loads on the first Ctrl-V.
   "vim_block.js": 13.5 * 1024,
+  // Vim mode in a code editor that keeps its own text: the editor box and the CodeMirror 5 adapter. Loads on entry to the mode in such an editor.
+  "vim_editor.js": 2 * 1024,
   // The command line page: the registry validator, the completion sources and the key-capture matcher. Opened by the first `:`. Setting completion, the finder and the list operations are separate chunks.
   "cmdline_page.js": 60.5 * 1024,
   // The which-key panel inside the command line page: the shared panel code, the row builder and a small glue. Loads on the first `?` in list mode.
