@@ -56,7 +56,18 @@ export async function run_cases({ rdp, run_case, setup, expect, send_keys, press
       const marker = async () => {
         const read = (frame_window) => {
           const row = frame_window.document.querySelector(".desertfox-cmdline-selected");
-          return row ? { content: frame_window.getComputedStyle(row, "::before").content, classes: row.className } : null;
+          if (!row) return null;
+          // The marker is absolutely placed, so its right edge is the row's left edge plus its offset and its text width.
+          const style = frame_window.getComputedStyle(row, "::before");
+          const probe = row.ownerDocument.createElement("span");
+          probe.style.cssText = `position: absolute; visibility: hidden; white-space: pre; font: ${style.font}`;
+          probe.textContent = style.content.slice(1, -1);
+          row.append(probe);
+          const marker_width = probe.getBoundingClientRect().width;
+          probe.remove();
+          const marker_right = row.getBoundingClientRect().left + parseFloat(style.left) + marker_width;
+          const first_cell = row.firstElementChild?.getBoundingClientRect().left ?? Infinity;
+          return { content: style.content, classes: row.className, marker_right, first_cell };
         };
         return (await evaluate_in_page_frames(rdp, "cmdline.html", read.toString())).find(Boolean);
       };
@@ -73,6 +84,7 @@ export async function run_cases({ rdp, run_case, setup, expect, send_keys, press
       await press_keys("-M", "ctrl", "a", "-m", "ctrl");
       await poll_until("the marked selected row", async () => (await marker())?.classes.includes("desertfox-cmdline-item-selected") === true, { timeout_ms: 3000 });
       const marked = await marker();
+      expect(marked.marker_right <= marked.first_cell, `the marker ends at ${marked.marker_right}, over the first cell at ${marked.first_cell}`);
       expect(marked.content === '">+"', `the marked selected row's marker is ${JSON.stringify(marked)}`);
     } finally {
       await close_cmdline().catch(() => {});

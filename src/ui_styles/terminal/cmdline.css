@@ -32,6 +32,8 @@
 .desertfox-cmdline-status-ok { color: var(--desertfox-ok); }
 .desertfox-cmdline-status-warn { color: var(--desertfox-warn); }
 /* No fill and no outline: the selected row has bright text and a > in its left padding. */
+/* Every row keeps a left gutter that fits the marker (.25rem in, then two characters for `>+`), so the marker never overlaps the first cell. */
+.desertfox-cmdline-row, .desertfox-cmdline-item { padding-left: calc(.25rem + 2ch); }
 :where(.desertfox-cmdline-selected) { position: relative; background: transparent; color: var(--desertfox-fg-core); }
 :where(.desertfox-cmdline-selected)::before { content: ">"; position: absolute; left: .25rem; color: var(--desertfox-secondary); font-weight: bold; }
 /* A tab row that is also marked draws both signs in the one marker. The leading :where() would lose to the structure sheet's marker rule, so the class pair after it adds the weight. */
