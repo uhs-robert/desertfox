@@ -32,7 +32,7 @@ function setup() {
   const state = () => data.get(BROWSER_MODULE_STATE_STORAGE_KEY) as ModuleState | undefined;
   // What the module reads: the entries without `reported`, which only the extension reads.
   const surfaces = () => state()?.surfaces && Object.fromEntries(Object.entries(state()!.surfaces!).map(([id, { reported: _, ...entry }]) => [id, entry]));
-  return { module, data, config, data, state, surfaces };
+  return { module, config, data, state, surfaces };
 }
 
 test("a panel's reports write its own entry: the mode, the keys and flags of its bar report without a site, and a count of asks for the key list", async () => {
