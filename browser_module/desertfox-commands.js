@@ -41,6 +41,9 @@
   // src/shared/media.ts
   var FRAME_RULE = { step: 1 / 30, min: 0, max: Infinity, reset: 0 };
 
+  // src/shared/bundles.ts
+  var BUNDLE_NAMES = ["hints", "caret", "whichkey", "cmdline", "ui", "page", "text", "editor", "site_actions", "grab", "vim", "item", "item_act", "tree", "next_page", "vim_virtual", "vim_rich", "vim_block", "vim_editor"];
+
   // src/shared/keys/token.ts
   var MODIFIER_KEY_NAMES = /* @__PURE__ */ new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "OS", "CapsLock", "Dead", "Unidentified", "Process"]);
   var is_letter = (char) => char.toLowerCase() !== char.toUpperCase();
@@ -82,6 +85,7 @@
   var MAX_ADDON_ID_CHARS = 128;
   var ADDON_ID_PATTERN = "^(\\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\}|[A-Za-z0-9._-]*@[A-Za-z0-9._-]+)$";
   var is_addon_id = (value) => typeof value === "string" && value.length <= MAX_ADDON_ID_CHARS && new RegExp(ADDON_ID_PATTERN).test(value);
+  var DOCUMENT_UUID_PATTERN = "^[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$";
   var CHAT_PROMPTS = ["summarize", "explain", "quiz", "proofread"];
   var MAX_CHAT_TEXT_CHARS = 8192;
   var is_chat_text = (value) => typeof value === "string" && value.length > 0 && [...value].length <= MAX_CHAT_TEXT_CHARS && !/[\p{Cc}\p{Cf}]/u.test(value.replaceAll("\n", ""));
@@ -193,6 +197,8 @@
     if (kind === "sidebar_panel") return SIDEBAR_PANELS.some((panel) => panel === value) ? void 0 : `must be one of ${SIDEBAR_PANELS.join(", ")}`;
     if (kind === "addon_id") return is_addon_id(value) ? void 0 : "must be an add-on id";
     if (kind === "chat_prompt") return CHAT_PROMPTS.some((prompt) => prompt === value) ? void 0 : `must be one of ${CHAT_PROMPTS.join(", ")}`;
+    if (kind === "document_uuid") return typeof value === "string" && new RegExp(DOCUMENT_UUID_PATTERN).test(value) ? void 0 : "must be a document id";
+    if (kind === "bundle") return BUNDLE_NAMES.some((name) => name === value) ? void 0 : "must be a bundle of DesertFox";
     if (kind === "chat_text") return is_chat_text(value) ? void 0 : "must be plain text of at most 8192 characters";
     if (kind === "direction") return PANE_DIRECTIONS.some((direction) => direction === value) ? void 0 : `must be one of ${PANE_DIRECTIONS.join(", ")}`;
     if (kind === "focus_direction") return PANE_FOCUS_DIRECTIONS.some((direction) => direction === value) ? void 0 : `must be one of ${PANE_FOCUS_DIRECTIONS.join(", ")}`;

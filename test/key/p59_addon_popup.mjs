@@ -230,6 +230,12 @@ export async function run_cases(context) {
     expect((await popup_state()) === "open", "a key closed the popup");
   });
 
+  await popup_case("vim mode in the popup's email field shows one caret: the browser's hides while the mode draws its own, and comes back when the mode ends", async () => {
+    await start("pp_vim_caret");
+    await vim.field_caret_in();
+    expect((await popup_state()) === "open", "the Escape out of vim mode closed the popup");
+  });
+
   await popup_case("the text yanked in the popup is read by no web page, and the popup's p gives the newest yank", async () => {
     await home("pp_vim_register");
     await vim.set_shared_register("web text");

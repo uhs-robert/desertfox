@@ -61,6 +61,7 @@ type Transport = {
   on_snapshot: (listener: (part: string) => void) => void;
   on_push: (listener: (text: string) => Promise<string>) => void;
   set_mode_active?: (on: boolean) => void;
+  set_field_caret?: (hidden: boolean) => void;
 };
 
 // The frame script as Firefox runs it in a tab's process: `content` is the shown page, and its messages go to the parent half through the fake's message manager.
@@ -75,7 +76,7 @@ function frame_of(frame_source: string, to_parent: (name: string, data: unknown)
   // The listeners each shown page's window got, in the order they were added.
   const page_listeners: ((event: unknown) => void)[] = [];
   const frame = {
-    content: undefined as unknown as { document: { nodePrincipal: Principal; documentURI: string }; windowGlobalChild: { innerWindowId: number }; addEventListener: (type: string, listener: (event: unknown) => void) => void; removeEventListener: (type: string, listener: (event: unknown) => void) => void },
+    content: undefined as unknown as { windowUtils: unknown; document: { nodePrincipal: Principal; documentURI: string }; windowGlobalChild: { innerWindowId: number }; addEventListener: (type: string, listener: (event: unknown) => void) => void; removeEventListener: (type: string, listener: (event: unknown) => void) => void },
     pref,
   };
   const context = vm.createContext({
@@ -110,9 +111,18 @@ function frame_of(frame_source: string, to_parent: (name: string, data: unknown)
     addEventListener: (type: string, listener: (event: unknown) => void, options?: unknown) => events.set(type, [...(events.get(type) ?? []), Object.assign(listener, { options })]),
   });
   Object.defineProperty(context, "content", { get: () => frame.content });
+  // The user sheets each shown page holds, by its inner window id.
+  const sheets = new Map<number, string[]>();
   const show = ({ principal, uri, inner }: Page) => {
     page_listeners.length = 0;
-    frame.content = { document: { nodePrincipal: principal, documentURI: uri }, windowGlobalChild: { innerWindowId: inner }, addEventListener: (type, listener) => void (type === "keydown" && page_listeners.push(listener)), removeEventListener: (type, listener) => void (type === "keydown" && page_listeners.includes(listener) && page_listeners.splice(page_listeners.indexOf(listener), 1)) };
+    const held = sheets.get(inner) ?? [];
+    sheets.set(inner, held);
+    const windowUtils = {
+      USER_SHEET: 2,
+      loadSheetUsingURIString: (sheet: string, type: number) => void (type === 2 && held.push(sheet)),
+      removeSheetUsingURIString: (sheet: string, type: number) => void (type === 2 && held.includes(sheet) && held.splice(held.indexOf(sheet), 1)),
+    };
+    frame.content = { windowUtils, document: { nodePrincipal: principal, documentURI: uri }, windowGlobalChild: { innerWindowId: inner }, addEventListener: (type, listener) => void (type === "keydown" && page_listeners.push(listener)), removeEventListener: (type, listener) => void (type === "keydown" && page_listeners.includes(listener) && page_listeners.splice(page_listeners.indexOf(listener), 1)) };
   };
   if (already_shown) show(already_shown);
   vm.runInContext(frame_source, context);
@@ -131,7 +141,7 @@ function frame_of(frame_source: string, to_parent: (name: string, data: unknown)
     if (reaches_page) for (const listener of [...page_listeners]) listener(event);
     for (const listener of all.filter(system)) listener(event);
   };
-  return { frame, show, fire, deliver, sandboxes, nuked, loaded, observers, sent, transport, key, page_keydown_count: () => page_listeners.length };
+  return { frame, show, fire, deliver, sandboxes, nuked, loaded, observers, sent, transport, key, sheets, page_keydown_count: () => page_listeners.length };
 }
 
 // One window, one tab showing a PDF, DesertFox running with both settings on, and the frame script of that tab wired to the parent half. `add_tab` opens one more such tab in the same Firefox.
@@ -2068,4 +2078,97 @@ test("a tab page and a sidebar panel send no word on Escape, and a tab's mode re
   await tab_page.load();
   tab_page.frame.key(key_event("Escape", { target: tab_page.browser }));
   assert.deepEqual(tab_page.frame.sent.filter(({ name }) => name.endsWith("locked-escape")), []);
+});
+
+// ---- The caret sheet: the page code says only yes or no, and the module loads its own fixed user sheet.
+
+const FIELD_CARET_SHEET = `data:text/css;charset=utf-8,${encodeURIComponent("input:is([type=email i], [type=number i]):focus { caret-color: transparent !important; }")}`;
+
+test("the caret sheet loads once on the first hide and goes when vim mode shows the caret again, and the page code names no sheet", async () => {
+  const { frame, load } = locked();
+  await load();
+  const hide = frame.transport()!.set_field_caret!;
+  hide(true);
+  hide(true);
+  assert.deepEqual(frame.sheets.get(5), [FIELD_CARET_SHEET], "one sheet, loaded once");
+  hide(false);
+  hide(false);
+  assert.deepEqual(frame.sheets.get(5), []);
+  for (const junk of ["true", 1, { hidden: true }, undefined]) {
+    hide(junk as never);
+    assert.deepEqual(frame.sheets.get(5), [], JSON.stringify(junk));
+  }
+});
+
+test("the caret sheet goes when the page code ends: a pagehide for good, the setting or the pref going off, and the core's shut down", async () => {
+  const ends: [string, (env: ReturnType<typeof locked>) => void][] = [
+    ["a pagehide for good", (env) => env.frame.fire("pagehide")],
+    ["the setting going off", (env) => env.firefox.extension_writes(BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY, { v: V, value: { settings: { browser_module: true, browser_module_pages: false } } })],
+    ["the pref going off", (env) => env.firefox.set_pref(false)],
+    ["the core's shut down", (env) => (env.firefox.Services.desertfox_browser_module as { shut_down(): void }).shut_down()],
+    ["the window going away", (env) => [...env.frame.observers].forEach((observer) => (observer as (subject: unknown) => void)({ QueryInterface: () => ({ data: 5 }) }))],
+  ];
+  for (const [what, end] of ends) {
+    const env = locked();
+    await env.load();
+    env.frame.transport()!.set_field_caret!(true);
+    assert.equal(env.frame.sheets.get(5)!.length, 1, what);
+    end(env);
+    await settle();
+    assert.equal(env.frame.nuked.length, 1, `${what} ends the page code`);
+    assert.deepEqual(env.frame.sheets.get(5), [], what);
+  }
+});
+
+test("a page in the back-forward cache holds no caret sheet, and gets it back on Back only while vim mode still wants it", async () => {
+  const { frame, load } = locked();
+  await load();
+  const transport = frame.transport()!;
+  transport.set_field_caret!(true);
+  frame.fire("pagehide", true);
+  await settle();
+  assert.deepEqual(frame.sheets.get(5), [], "into the cache");
+  frame.fire("pageshow", true);
+  await settle();
+  assert.deepEqual(frame.sheets.get(5), [FIELD_CARET_SHEET], "Back");
+  transport.set_field_caret!(false);
+  frame.fire("pagehide", true);
+  await settle();
+  frame.fire("pageshow", true);
+  await settle();
+  assert.deepEqual(frame.sheets.get(5), [], "a page whose caret came back gets no sheet on Back");
+});
+
+test("page code that may not act loads no caret sheet: the pref off, a page left behind", async () => {
+  const { frame, load, firefox } = locked();
+  await load();
+  const transport = frame.transport()!;
+  frame.frame.pref = false;
+  transport.set_field_caret!(true);
+  assert.deepEqual(frame.sheets.get(5), [], "the pref is off");
+  frame.frame.pref = true;
+  frame.fire("pagehide");
+  await settle();
+  transport.set_field_caret!(true);
+  assert.deepEqual(frame.sheets.get(5), [], "the page's code ended");
+  assert.deepEqual(firefox.errors, []);
+});
+
+test("a sheet call that throws, as on a dead window, leaves the page code running and the next end quiet", async () => {
+  const { frame, load } = locked();
+  await load();
+  (frame.frame.content as { windowUtils: unknown }).windowUtils = {
+    USER_SHEET: 2,
+    loadSheetUsingURIString: () => {
+      throw new Error("can't access dead object");
+    },
+    removeSheetUsingURIString: () => {
+      throw new Error("can't access dead object");
+    },
+  };
+  frame.transport()!.set_field_caret!(true);
+  assert.equal(frame.transport()!.alive(), true);
+  frame.fire("pagehide");
+  await settle();
+  assert.equal(frame.nuked.length, 1);
 });

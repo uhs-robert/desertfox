@@ -424,6 +424,11 @@ export async function run_cases(context) {
     expect((await tab_count()) === 1, "a key opened a tab");
   });
 
+  await panel_case("vim mode in the panel's email field shows one caret: the browser's hides while the mode draws its own, and comes back when the mode ends", async () => {
+    await start("ap_vim_caret");
+    await vim.field_caret_in();
+  });
+
   await panel_case("p in the panel puts the newest yank, the web page's or its own, and the text yanked in the panel is read by no web page", async () => {
     await home("ap_vim_register");
     await vim.set_shared_register("web text");

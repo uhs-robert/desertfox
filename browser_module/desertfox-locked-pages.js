@@ -729,6 +729,23 @@
         (BLOB_MAKER_PRINCIPAL.test(spec) && BLOB_OF_PAGE.test(address))
       );
     }
+    // The one style sheet this file loads into a page: it hides the browser's caret where vim mode draws its own. The page code says only yes or no. A user sheet is out of the page's sight, wins over its rules and reaches its shadow roots.
+    // A copy of HIDDEN_FIELD_CARET_CSS in src/background/content_messages.ts, which test/browser_module/chat_page.test.ts keeps equal.
+    const FIELD_CARET_SHEET = `data:text/css;charset=utf-8,${encodeURIComponent("input:is([type=email i], [type=number i]):focus { caret-color: transparent !important; }")}`;
+    // Firefox stacks a sheet that loads twice, so it loads only when it is not in. A page that goes into the back-forward cache gives it back, and gets it again when its page code goes on and still wants it.
+    function apply_field_caret(current) {
+      const hide = current.wants_caret_hidden && !current.suspended && is_live(current);
+      if (hide === current.has_caret_sheet) return;
+      current.has_caret_sheet = hide;
+      try {
+        const { windowUtils: utils } = current.win;
+        if (hide) utils.loadSheetUsingURIString(FIELD_CARET_SHEET, utils.USER_SHEET);
+        else utils.removeSheetUsingURIString(FIELD_CARET_SHEET, utils.USER_SHEET);
+      } catch (_) {
+        // A dead window took its sheets with it, and a sheet that did not load leaves the second caret.
+      }
+    }
+
     const inner_of = (win) => win?.windowGlobalChild?.innerWindowId;
     const is_top_document = (event) => !!content && event.target === content.document;
 
@@ -780,6 +797,11 @@
           on_push: (listener) => void (current.on_push = listener),
           // Whether a DesertFox mode is on that Escape ends, which keeps a popup open.
           set_mode_active: (on) => void (current.mode_active = on === true),
+          // Whether vim mode draws its own caret in an email or number field now.
+          set_field_caret: (hidden) => {
+            current.wants_caret_hidden = hidden === true && usable();
+            apply_field_caret(current);
+          },
         },
         sandbox,
         { cloneFunctions: true },
@@ -802,7 +824,7 @@
         // The core's report counts a keydown listener of this sandbox as DesertFox's, so the module leaves the keys to the page code.
         metadata: { addonId: EXTENSION_ID, "inner-window-id": inner_of(win) },
       });
-      const current = { attach_id, mark, inner: inner_of(win), addon: !!page_principal.addonId, popup: popup === true, mode_active: false, escape: undefined, base_url, sandbox, snapshots: is_snapshots(snapshots) ? snapshots : {}, calls: new Map(), pushes: new Set(), loaded: new Set(), suspended: false, on_push: null, on_snapshot: null };
+      const current = { attach_id, mark, win, inner: inner_of(win), addon: !!page_principal.addonId, popup: popup === true, mode_active: false, escape: undefined, wants_caret_hidden: false, has_caret_sheet: false, base_url, sandbox, snapshots: is_snapshots(snapshots) ? snapshots : {}, calls: new Map(), pushes: new Set(), loaded: new Set(), suspended: false, on_push: null, on_snapshot: null };
       if (pages.size === 0) Services.obs.addObserver(on_window_destroyed, "inner-window-destroyed");
       pages.set(current.inner, current);
       // Waived, so the property lands on the sandbox's own global and not on this script's view of it. The page's window is only the sandbox's prototype and never sees it.
@@ -840,6 +862,7 @@
     function drop(current, why = WENT_AWAY) {
       if (!current || !is_live(current)) return;
       pages.delete(current.inner);
+      apply_field_caret(current);
       settle_open(current, why);
       if (pages.size === 0) Services.obs.removeObserver(on_window_destroyed, "inner-window-destroyed");
       try {
@@ -870,6 +893,7 @@
         if (cached?.suspended && cached.mark === data.mark) {
           // Back brought the document out of the cache: the same sandbox goes on under the new attach, with fresh snapshots. Code of a DesertFox that reloaded since has another mark and starts again.
           Object.assign(cached, { attach_id: data.attach_id, suspended: false, snapshots: is_snapshots(data.snapshots) ? data.snapshots : {} });
+          apply_field_caret(cached);
           for (const part of SNAPSHOT_PARTS) cached.on_snapshot?.(part);
           return;
         }
@@ -980,6 +1004,7 @@
         if (!current) return;
         if (!event.persisted) return drop(current);
         current.suspended = true;
+        apply_field_caret(current);
         settle_open(current, WENT_AWAY);
         sendAsyncMessage(MESSAGE.gone, { attach_id: current.attach_id });
       },

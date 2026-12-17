@@ -216,6 +216,8 @@
     const SIDEBAR_PANELS = ["bookmarks", "history", "synced_tabs", "open_tabs", "ai_chat"];
     const MAX_ADDON_ID_CHARS = 128;
     const ADDON_ID_PATTERN = "^(\\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\}|[A-Za-z0-9._-]*@[A-Za-z0-9._-]+)$";
+    const DOCUMENT_UUID_PATTERN = "^[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$";
+    const BUNDLE_NAMES = ["hints", "caret", "whichkey", "cmdline", "ui", "page", "text", "editor", "site_actions", "grab", "vim", "item", "item_act", "tree", "next_page", "vim_virtual", "vim_rich", "vim_block", "vim_editor"];
     const CHAT_PROMPTS = ["summarize", "explain", "quiz", "proofread"];
     const MAX_CHAT_TEXT_CHARS = 8192;
     const PANE_FOCUS_DIRECTIONS = ["left", "right", "up", "down"];
@@ -261,6 +263,9 @@
       "sidebar_panel.toggle_addon": { args: { addon: "addon_id" }, reply: true, max_bytes: 512 },
       "sidebar_panel.list": { args: {}, reply: true, max_bytes: 16384 },
       "ai_chat.ask": { args: { prompt: "chat_prompt", text: "chat_text", tab_id: "optional_int" }, reply: true, max_bytes: 33792 },
+      "chat_page.find": { args: { document: "document_uuid" }, reply: true, max_bytes: 256 },
+      "chat_page.load": { args: { document: "document_uuid", bundle: "bundle" }, reply: true, max_bytes: 256 },
+      "chat_page.caret": { args: { document: "document_uuid", hidden: "int" }, reply: true, max_bytes: 256 },
       "address_bar.open": { args: { text: "text", tab_id: "optional_int" }, reply: true, max_bytes: 4096 },
       "cmdline_panel.open": { args: { tab_id: "int", strip: "optional_int", place: "optional_text" }, reply: true, max_bytes: 256 },
       "chrome_hints.collect": { args: { session: "int", window_id: "int", colors: "text" }, reply: true, max_bytes: 1024 },
@@ -324,7 +329,7 @@
     };
     const MODULE_VERSION = "1.0.0";
     // The hello's `level`, MODULE_LEVEL in src/shared/browser_module_levels.ts. test/browser_module/core.test.ts keeps them equal.
-    const MODULE_LEVEL = 23;
+    const MODULE_LEVEL = 24;
     // The kill switch. The module takes keys only while it is true, so a broken extension or module can be turned off from about:config.
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     const REPORT_MESSAGE = "desertfox-browser-module:report";
@@ -568,7 +573,7 @@
 
     // The parts the hello's `off` can name. A part is off until it calls set_hello_flag with its name. A missing file, a start that returned early and a start that failed all read as off.
     // They are the keys of MODULE_FEATURES in src/shared/browser_module_levels.ts, which test/browser_module/core.test.ts keeps equal.
-    const MODULE_PARTS = ["chrome-hints", "commands", "context-menu", "devtools", "firefox-pages", "grab", "item", "media", "panes", "popup-walk", "sidebar", "statusbar", "visual", "whichkey", "zoom"];
+    const MODULE_PARTS = ["chat-page", "chrome-hints", "commands", "context-menu", "devtools", "firefox-pages", "grab", "item", "media", "panes", "popup-walk", "sidebar", "statusbar", "visual", "whichkey", "zoom"];
     const parts_on = new Set();
     // The features that run a window key, by op, and those that hear of one.
     const window_ops = new Map();
@@ -1404,6 +1409,8 @@
       if (kind === "sidebar_panel") return SIDEBAR_PANELS.includes(value);
       if (kind === "addon_id") return typeof value === "string" && value.length <= MAX_ADDON_ID_CHARS && new RegExp(ADDON_ID_PATTERN).test(value);
       if (kind === "chat_prompt") return CHAT_PROMPTS.includes(value);
+      if (kind === "document_uuid") return typeof value === "string" && new RegExp(DOCUMENT_UUID_PATTERN).test(value);
+      if (kind === "bundle") return BUNDLE_NAMES.includes(value);
       if (kind === "chat_text") return typeof value === "string" && value.length > 0 && [...value].length <= MAX_CHAT_TEXT_CHARS && !/[\p{Cc}\p{Cf}]/u.test(value.replaceAll("\n", ""));
       if (kind === "direction") return value === "left" || value === "right" || value === "down";
       if (kind === "focus_direction") return PANE_FOCUS_DIRECTIONS.includes(value);

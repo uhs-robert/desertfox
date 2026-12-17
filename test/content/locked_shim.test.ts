@@ -31,8 +31,8 @@ type Shimmed = {
   storage: { local: { get: (keys: unknown) => Promise<Record<string, unknown>> }; onChanged: { addListener: (listener: (changes: Record<string, { newValue?: unknown }>, area: string) => void) => void } };
 };
 
-function load(snapshots: Partial<Record<SnapshotPart, unknown>> = {}, { mode_flag = true } = {}) {
-  const state = { alive: true, calls: [] as string[], bundles: [] as string[], mode_active: [] as boolean[], load_answer: { ok: true } as unknown, answer: (_text: string): Promise<string> => Promise.resolve(JSON.stringify({ value: "ok" })) };
+function load(snapshots: Partial<Record<SnapshotPart, unknown>> = {}, { mode_flag = true, caret_flag = true } = {}) {
+  const state = { alive: true, calls: [] as string[], bundles: [] as string[], mode_active: [] as boolean[], field_caret: [] as boolean[], load_answer: { ok: true } as unknown, answer: (_text: string): Promise<string> => Promise.resolve(JSON.stringify({ value: "ok" })) };
   let push: ((message: string) => Promise<string>) | undefined;
   let snapshot_changed: ((part: SnapshotPart) => void) | undefined;
   const transport = {
@@ -51,6 +51,7 @@ function load(snapshots: Partial<Record<SnapshotPart, unknown>> = {}, { mode_fla
     on_snapshot: (listener: (part: SnapshotPart) => void) => void (snapshot_changed = listener),
     on_push: (listener: (message: string) => Promise<string>) => void (push = listener),
     ...(mode_flag && { set_mode_active: (on: boolean) => void state.mode_active.push(on) }),
+    ...(caret_flag && { set_field_caret: (hidden: boolean) => void state.field_caret.push(hidden) }),
   };
   // The page window lends the sandbox its gzip and Blob globals, which the keymap decode uses.
   const context = vm.createContext({ desertfox_locked_transport: transport, TextEncoder, atob, Blob, Response, DecompressionStream });
@@ -342,6 +343,16 @@ test("each mode report tells the module whether a mode that Escape ends is on, a
   const older = load({}, { mode_flag: false });
   await older.browser.runtime.sendMessage({ type: "mode_changed", mode: "hint", focus: true });
   assert.equal(older.state.calls.length, 1);
+});
+
+test("the caret of an email or number field goes to the module as yes or no, never to the background, and an older module keeps both carets with no error", async () => {
+  const { browser, state } = load();
+  for (const hidden of [true, false, "yes", 1, undefined]) assert.equal(await browser.runtime.sendMessage({ type: "field_caret", hidden }), undefined);
+  assert.deepEqual(state.field_caret, [true, false, false, false, false]);
+  assert.deepEqual(state.calls, []);
+  const older = load({}, { caret_flag: false });
+  assert.equal(await older.browser.runtime.sendMessage({ type: "field_caret", hidden: true }), undefined);
+  assert.deepEqual(older.state.calls, []);
 });
 
 test("a panel's root which-key always comes from the background, as the snapshot lists every key", async () => {

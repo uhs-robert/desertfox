@@ -221,6 +221,23 @@ export async function run_cases(context) {
     expect(migrated?.text === "old line" && migrated?.linewise === true, `old text ending in a line break did not become lines: ${JSON.stringify(migrated)}`);
   });
 
+  const CARET_MODE_LABELS = { vim: "VIM [N]", normal: "NORMAL" };
+  // ---- The caret of an email field, on a plain add-on page and on one whose content policy allows no inline style.
+  for (const file of ["vault.html", "csp.html"]) {
+    await run_case(`vim mode in the email field of the add-on's ${file} shows one caret: the browser's hides while the mode draws its own, and comes back when the mode ends`, async () => {
+      await open_page(`at_caret_${file.replace(/\W+/g, "_")}`, file);
+      const vim = vim_steps(context, {
+        in_page: (code) => in_selected_page(code),
+        mode_is: (mode) => poll_until(`${mode} on the bar`, async () => (await chrome(BAR_MODE)) === CARET_MODE_LABELS[mode], { timeout_ms: 5000 }),
+        mode_text: () => chrome(BAR_MODE),
+        is_open: async () => true,
+        refocus: focus_page,
+      });
+      await vim.field_caret_in();
+      await close_selected_tab();
+    });
+  }
+
   // ---- The unnamed register of the add-on's own tab page.
   const MODE_LABELS = { vim: "VIM [N]", vim_insert: "VIM [I]", normal: "NORMAL" };
   await run_case("vim mode in the add-on's tab page: yy then p use a register of that add-on, and a web page reads none of it", async () => {
