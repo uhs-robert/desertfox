@@ -124,7 +124,7 @@ function commands(host: PageHostApi): void {
     const begin = () => (host.get_mode() !== "vim" ? undefined : as_box(field) ? void session.start(args.back === 1) : { ok: false as const, message: "" });
     if (!field || hook_of(field) || !takes_vim_mode(field)) return begin();
     // A field with no caret API needs `vim_virtual` first, and a contenteditable box needs `vim_rich`. Keys wait until the session has started on it, and a load that fails ends the mode as a failed `vim` load does.
-    // A failed load goes back to insert mode before the held keys replay, so they type in the field.
+    // A failed load goes back to insert mode before the held keys replay, so they run no vim command. They type nothing, because a replayed key is a synthetic event that loses its default action.
     const bundle = `vim_${kind_of(field) as "rich"}` as const;
     const started = host.run_command_(`${bundle}.ready`, bundle, {}).then((outcome) => (outcome.ok ? begin() : (host.set_mode_("insert"), outcome)));
     // After a failed start the keys wait one more turn of the event loop: the entry handler ends the session when the answer reaches it, and a key that replayed before that would run in vim mode.
