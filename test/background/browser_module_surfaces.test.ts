@@ -6,12 +6,13 @@ import { create_browser_module, shown_mode_of } from "../../src/background/brows
 import type { SurfaceReport } from "../../src/background/browser_module.ts";
 import { content_handlers } from "../../src/background/content_messages.ts";
 import { surface_frame_of } from "../../src/background/surfaces.ts";
-import { BROWSER_MODULE_STATE_STORAGE_KEY, MAX_STATE_SURFACES, validate_module_state } from "../../src/shared/browser_module_protocol.ts";
+import { hello_of } from "../support/module_hello.ts";
+import { BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, HELLO_MIN_INTERVAL_MS, MAX_STATE_SURFACES, validate_module_state } from "../../src/shared/browser_module_protocol.ts";
 import type { ModuleState } from "../../src/shared/browser_module_protocol.ts";
 
 function setup() {
   const data = new Map<string, unknown>();
-  const config = { on: true, live: new Set<number>([7, 8]) };
+  const config = { on: true, live: new Set<number>([7, 8]), hello_ticks: [] as (() => void)[], now: 0 };
   const module = create_browser_module({
     session: {
       get: async (key: string | string[]) => Object.fromEntries([key].flat().filter((name) => data.has(name)).map((name) => [name, data.get(name)])),
@@ -25,12 +26,13 @@ function setup() {
     check_args: () => undefined,
     is_live_surface: async (surface) => config.live.has(surface),
     handlers: {},
-    now: () => 0,
-    later: () => undefined,
+    now: () => config.now,
+    later: (run) => void config.hello_ticks.push(run),
   });
   const state = () => data.get(BROWSER_MODULE_STATE_STORAGE_KEY) as ModuleState | undefined;
-  const surfaces = () => state()?.surfaces;
-  return { module, config, data, state, surfaces };
+  // What the module reads: the entries without `reported`, which only the extension reads.
+  const surfaces = () => state()?.surfaces && Object.fromEntries(Object.entries(state()!.surfaces!).map(([id, { reported: _, ...entry }]) => [id, entry]));
+  return { module, data, config, data, state, surfaces };
 }
 
 test("a panel's reports write its own entry: the mode, the keys and flags of its bar report without a site, and a count of asks for the key list", async () => {
@@ -174,4 +176,19 @@ test("the state names a vim label in a panel's entry, and a name that is no mode
   const base = { v: 1, enabled: true, keys: [], tabs: {} };
   const checked = (surfaces: unknown) => (validate_module_state({ ...base, surfaces }) as { ok: true; value: ModuleState }).value.surfaces;
   assert.deepEqual(checked({ 7: { mode: "vim_visual_block" }, 8: { mode: "vim_replace", pending: ["d"] }, 9: { mode: "vim_nothing" } }), { 7: { mode: "vim_visual_block" }, 8: { mode: "vim_replace", pending: ["d"] } });
+});
+
+test("a panel that reported its vim part before the module's hello shows the label once the hello says the module has it", async () => {
+  const { module, surfaces, state, data, config } = setup();
+  await module.sync();
+  await module.surface_report(7, { mode: "insert", badge: "vim_visual_block" });
+  assert.deepEqual(surfaces(), { 7: { mode: "insert" } }, "no hello yet");
+  assert.deepEqual(state()?.surfaces?.[7]?.reported, { mode: "insert", badge: "vim_visual_block" });
+  data.set(BROWSER_MODULE_HELLO_STORAGE_KEY, hello_of());
+  config.now += HELLO_MIN_INTERVAL_MS + 1;
+  module.read_hello();
+  config.hello_ticks.splice(0).forEach((run) => run());
+  for (let turn = 0; turn < 6; turn++) await module.tab_changed("0", undefined);
+  assert.deepEqual(surfaces(), { 7: { mode: "vim_visual_block" } });
+  assert.equal(validate_module_state(state()).ok, true);
 });

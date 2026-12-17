@@ -78,7 +78,7 @@ export function vim_steps(context, surface) {
   async function yank_and_put_in(kind, origin) {
     const { id } = kind;
     await press_keys("y", "y");
-    await sleep(200);
+    await poll_until("the yank to reach the add-on's register", async () => (await addon_registers())[ADDON_REGISTERS_KEY]?.[origin]?.text === "Zeta gamma", { timeout_ms: 4000 });
     const kept = await addon_registers();
     expect(JSON.stringify(kept[ADDON_REGISTERS_KEY]?.[origin]?.text) === JSON.stringify("Zeta gamma"), `the add-on's register holds ${JSON.stringify(kept)}`);
     expect(kept[SHARED_REGISTER_KEY]?.text !== "Zeta gamma", "the shared register took the text");
