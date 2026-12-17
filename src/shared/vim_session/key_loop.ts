@@ -1,0 +1,100 @@
+// The key flow of a host with no content script: one token goes to the session while a command is half typed, else to the `vim` section of the keymap, and a `vim.*` leaf becomes engine keys.
+
+import type { MatchResult } from "../keys/index.ts";
+import { is_chord } from "../keys/token.ts";
+import type { Outcome } from "../messages/content.ts";
+import type { LeafStep } from "../prefix_tree.ts";
+import { EDIT_KEYS, find_keys, INSERT_KEYS, move_keys, OPERATOR_KEYS, search_keys, VISUAL_KEYS } from "./command_keys.ts";
+import type { Args } from "./command_keys.ts";
+import { create_session } from "./session.ts";
+import type { SessionDeps } from "./session.ts";
+
+// `pass` is a key that vim mode leaves to the host, and `leave` is Escape with nothing half typed.
+export type KeyAnswer = "handled" | "pass" | "leave";
+
+export type KeyLoopDeps<Field> = Omit<SessionDeps<Field>, "block" | "load_block" | "hold_keys" | "drop_held" | "indent"> & {
+  matcher: { feed: (mode: string, token: string) => MatchResult; reset: () => void };
+  // Takes `j` and `k` and their counts, for a field whose lines are somewhere else, such as a list. Without it the engine gets them.
+  step_line?: (direction: "next" | "prev", count: number) => void;
+};
+
+// The keys each command stands for. The `vim` bundle registers the same ids one by one.
+export const COMMAND_KEYS: Record<string, (args: Args) => string[]> = {
+  "vim.move": move_keys,
+  "vim.find": find_keys,
+  "vim.search": search_keys,
+  "vim.enter_insert": (args) => [INSERT_KEYS[args.where as string]!],
+  "vim.operator": (args) => [OPERATOR_KEYS[args.operator as string]!],
+  "vim.edit": (args) => [EDIT_KEYS[args.edit as string]!],
+  "vim.replace": (args) => ["r", args.char as string],
+  "vim.replace_mode": () => ["R"],
+  "vim.put": (args) => [args.where === "before" ? "P" : "p"],
+  "vim.visual": (args) => [VISUAL_KEYS[args.kind as string]!],
+  "vim.repeat": () => ["."],
+  "vim.undo": () => ["u"],
+  "vim.redo": () => ["<C-r>"],
+};
+
+// The plain keys that a field keeps in vim mode: focus moves, function keys and the keys that move the caret or the page.
+const FIELD_KEYS = /^<(?:S-)?(?:Tab|F\d+|PageUp|PageDown|Home|End)>$/;
+
+export function create_key_loop<Field>(deps: KeyLoopDeps<Field>) {
+  let reading: Promise<unknown> | undefined;
+  let half_typed = false;
+  const session = create_session<Field>({
+    ...deps,
+    // Block visual mode, `<`, `>` and the put of a block work on rows and need the `vim_block` code, which a one-line field has no use for.
+    block: () => undefined,
+    load_block: () => Promise.resolve({ ok: false, message: "Not available in a one-line field" }),
+    indent: () => ({ width: 2, expand: true }),
+    hold_keys: (until) => {
+      const held = (reading = until.finally(() => {
+        if (reading === held) reading = undefined;
+      }));
+    },
+    drop_held: () => {},
+  });
+
+  const report = (outcome: Outcome): void => {
+    if (!outcome.ok) deps.show_toast(outcome.message);
+  };
+
+  function run_step({ invocation: { id, args = {} } }: LeafStep, count: number | undefined): KeyAnswer {
+    if (id === "mode.escape") return "leave";
+    const keys = COMMAND_KEYS[id];
+    if (!keys) return "pass";
+    if (id === "vim.move" && args.unit === "line" && deps.step_line) deps.step_line(args.direction === "back" ? "prev" : "next", count ?? 1);
+    else {
+      const outcome = session.run(keys(args), (args.register as string | undefined) || undefined, count ?? (args.count as number | undefined));
+      if (outcome instanceof Promise) void outcome.then(report);
+      else report(outcome);
+    }
+    return "handled";
+  }
+
+  return {
+    session,
+    // Set while a command waits for a register. The host must feed no key before it settles, or the key would overtake the command.
+    reading: (): Promise<unknown> | undefined => reading,
+    press(token: string): KeyAnswer {
+      if (session.on_token(token) === "handled") return "handled";
+      const was_half_typed = half_typed;
+      const result = deps.matcher.feed("vim", token);
+      half_typed = result.kind_ === "pending";
+      if (half_typed) return "handled";
+      let answer: KeyAnswer = "pass";
+      if (result.kind_ === "match") for (const step of result.leaf.steps) if ((answer = run_step(step, result.count)) !== "handled") break;
+      // Escape after a count, a register name or a first key such as `g` only drops what was typed.
+      if (answer === "leave" && was_half_typed) return "handled";
+      return answer === "pass" && !is_chord(token) && !FIELD_KEYS.test(token) ? "handled" : answer;
+    },
+    // Ends a half-typed command or a visual selection, for a key that goes to the host.
+    cancel(): void {
+      half_typed = false;
+      deps.matcher.reset();
+      session.on_token("<Escape>");
+    },
+  };
+}
+
+export type KeyLoop = ReturnType<typeof create_key_loop>;

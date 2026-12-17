@@ -16,7 +16,9 @@ The command line: press `:` and a bar opens at the bottom, the top or the center
 - Completion: what the list offers is in `src/shared/completion/` (see its README), because the omnibox in the background builds the same rows.
 - `keys_panel.ts`: the keys panel of list mode, a lazy chunk (`cmdline_keys.js`): `?` shows the row kind's keys, a held prefix shows the keys that follow it. Draws with `src/shared/whichkey/`.
 - `keys_loader.ts`: adds the chunk's script tag on first use and keeps what the page wants shown until it arrives.
-- `chunk_loader.ts`: the loader both lazy chunks use: adds the script tag on first read, tells the page when it lands or fails.
+- `vim_chunk.ts`: vim mode of the line, the lazy chunk `cmdline_vim.js`: joins the shared key loop to the input, the list, the note, the mode label and the register store.
+- `vim_types.ts`: the hand-off between the page and the vim chunk: the file and global names, the label the page draws before the chunk is in, and what each side calls.
+- `chunk_loader.ts`: the loader the lazy chunks use: adds the script tag on first read, tells the page when it lands or fails.
 - `setting_completion_loader.ts`, `setting_completion_chunk.ts`, `setting_completion_types.ts`: the lazy chunk of setting rows (`cmdline_settings.js`) and its loader.
 - `finder_loader.ts`, `finder_chunk.ts`, `finder_types.ts`: the lazy chunk of finder (`,,`) ranking (`cmdline_finder.js`) and its loader.
 - `keys_panel_types.ts`: the hand-off between the page and the chunk: the global's name and the shapes both read.

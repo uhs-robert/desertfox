@@ -55,7 +55,7 @@ const MAX_BYTES = {
   // Vim mode in a code editor that keeps its own text: the editor box and the CodeMirror 5, Ace and Monaco adapters. Loads on entry to the mode in such an editor.
   "vim_editor.js": 3.5 * 1024,
   // The command line page: the registry validator, the completion sources and the key-capture matcher. Opened by the first `:`. Setting completion, the finder and the list operations are separate chunks.
-  "cmdline_page.js": 60.5 * 1024,
+  "cmdline_page.js": 61.5 * 1024,
   // The which-key panel inside the command line page: the shared panel code, the row builder and a small glue. Loads on the first `?` in list mode.
   "cmdline_keys.js": 7.25 * 1024,
   // The setting completion rows of the command line page, generated from the settings. Loads on the first `set`, `toggle` or `unset` completion.
@@ -64,6 +64,8 @@ const MAX_BYTES = {
   "cmdline_finder.js": 4.25 * 1024,
   // The list mode operations of the command line page: verbs, marks, picker and drop. Loads when Tab starts list mode.
   "cmdline_list.js": 9.5 * 1024,
+  // Vim mode of the command line page: the editing engine, the shared session and key loop, and the glue to the line. Loads with the line when Escape enters vim mode, else on the first `vim.enter`.
+  "cmdline_vim.js": 48.5 * 1024,
   // The regex page search Worker.
   "find_worker.js": 2 * 1024,
   // The history rank Worker. Loads once per background start, never in a page.
@@ -121,6 +123,8 @@ const minified_entries = {
   cmdline_finder: "src/cmdline/finder_chunk.ts",
   // The list mode operations of the command line page. The page adds its script tag when Tab starts list mode.
   cmdline_list: "src/cmdline/list_ops_chunk.ts",
+  // Vim mode of the command line page. The page adds its script tag as the line opens with `vim_on_escape` on, or on the first vim key.
+  cmdline_vim: "src/cmdline/vim_chunk.ts",
   // Not an injected bundle: the background starts it as a Worker for each regex page search (find_scan.ts).
   find_worker: "src/background/find_worker.ts",
   // Started the same way, once, to hold the history and rank the lists of `open`, `history` and the finder (rank_service.ts).

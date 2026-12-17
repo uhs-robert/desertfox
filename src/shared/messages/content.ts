@@ -178,6 +178,8 @@ export type CmdlineOpened = {
   keys: Record<string, string>;
   // The trees of list mode, one per row kind, with the shared `list` keys already in, and the raw `list` tree that the keys panel compares them with. The stored keymap holds only each kind's own letters, and the page has no resolver (`mode_parents.ts`).
   list_modes: Partial<Record<(typeof LIST_KIND_MODES)[number] | "list", TreeBranch>>;
+  // The global `vim_on_escape` setting: Escape in the line enters vim mode. A site row does not change it, because the line is no field of the page.
+  vim_on_escape?: boolean;
   // What the widgets show, taken when the line opens. `tab_index` is zero-based and `tab_count` covers the line's window.
   status: { url: string; tab_index: number; tab_count: number };
 };

@@ -184,6 +184,18 @@ export async function run_cases(context) {
     await close_others();
   });
 
+  await run_case("Alt+N in the panel says that vim mode does not work there yet, and the line goes on typing", async () => {
+    await prefs_with_tab_after();
+    await press_keys(":");
+    await panel.wait_open(": on about:preferences");
+    await press_keys("a", "-M", "alt", "n", "-m", "alt");
+    await poll_until("the note", async () => (await panel.in_panel(`(win) => win.document.querySelector("#note")?.textContent`)) === "Vim mode does not work in this line yet");
+    await press_keys("b");
+    await panel.line_holds("ab");
+    await escape_until_closed();
+    await close_others();
+  });
+
   await run_case("the module's keys do not fire inside the panel: J, xx and gt are typed into the line", async () => {
     await prefs_with_tab_after();
     const tabs = await tab_count();

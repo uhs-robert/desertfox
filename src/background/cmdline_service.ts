@@ -24,7 +24,7 @@ export type CmdlineServiceDeps = {
   // What a tab list can reopen tabs in. Not asked of a private line.
   container_stores: () => Promise<CmdlineOpened["container_stores"]>;
   // Read on every open, after the config has loaded.
-  page_config: () => Promise<Pick<CmdlineOpened, "commands" | "help_ids" | "command_aliases" | "theme_names" | "font_names" | "prompt" | "all_windows" | "statusbar_widgets">>;
+  page_config: () => Promise<Pick<CmdlineOpened, "commands" | "help_ids" | "command_aliases" | "theme_names" | "font_names" | "prompt" | "all_windows" | "statusbar_widgets" | "vim_on_escape">>;
   // The keys column for a line opened from `mode`.
   key_text: (mode: string) => Promise<CmdlineOpened["keys"]>;
   list_modes: () => Promise<CmdlineOpened["list_modes"]>;

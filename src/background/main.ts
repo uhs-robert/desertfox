@@ -295,7 +295,7 @@ const cmdline = create_cmdline_service({
   page_config: async () => {
     const config = await get_config();
     const settings = effective_settings(config.settings);
-    return { commands: registry.list().map(command_meta), help_ids: [...built_in_ids], command_aliases: config.command_aliases, theme_names: Object.keys(config.local_themes ?? {}).filter((name) => !built_in_theme_names().includes(name)), font_names: await refused_as(font_names.read(), []), prompt: settings.cmdline_prompt, all_windows: settings.completion_all_windows, statusbar_widgets: settings.statusbar_widgets };
+    return { commands: registry.list().map(command_meta), help_ids: [...built_in_ids], command_aliases: config.command_aliases, theme_names: Object.keys(config.local_themes ?? {}).filter((name) => !built_in_theme_names().includes(name)), font_names: await refused_as(font_names.read(), []), prompt: settings.cmdline_prompt, all_windows: settings.completion_all_windows, statusbar_widgets: settings.statusbar_widgets, vim_on_escape: settings.vim_on_escape };
   },
   key_text: async (mode) => line_key_text(await listed_keymap(), registry.list().map(command_meta), mode),
   list_modes: async () => line_list_modes(await listed_keymap()),
