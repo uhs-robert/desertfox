@@ -183,3 +183,76 @@ test("Monaco drives the editor that has the text focus, and none when no editor 
   second.focused = false;
   assert.equal(accepts(monaco, root), false);
 });
+
+for (const [name, make] of Object.entries(kits)) {
+  test(`${name}: a document with CRLF line breaks has no box, because the engine counts a break as one character`, () => {
+    const { adapter, root } = make("one\r\ntwo");
+    assert.equal(accepts(adapter, root), false);
+    const lf = make("one\ntwo");
+    assert.equal(accepts(lf.adapter, lf.root), true);
+  });
+}
+
+// Runs `body` with `console.warn` collected. Each test throws its own message, because the last message logged is kept between tests.
+const warnings_of = (body: () => void): unknown[][] => {
+  const warnings: unknown[][] = [];
+  const original_warn = console.warn;
+  console.warn = (...args: unknown[]) => void warnings.push(args);
+  try {
+    body();
+  } finally {
+    console.warn = original_warn;
+  }
+  return warnings;
+};
+const throwing = (message: string) => (): never => {
+  throw new Error(message);
+};
+
+test("a Monaco editor with no model has no box", () => {
+  const editor = new FakeMonacoEditor("ab");
+  page_window.monaco = fake_monaco_global([editor]);
+  editor.getModel = (() => null) as never;
+  assert.equal(warnings_of(() => assert.equal(accepts(monaco, fake_monaco_root()), false)).length, 1);
+});
+
+test("a page call that throws in the refusal test ends in a refusal that logs once for a repeated message", () => {
+  const editor = new FakeAce("ab");
+  const root = fake_ace_root(editor);
+  assert.equal(accepts(ace, root), true);
+  editor.getValue = throwing("refusal test threw");
+  const warnings = warnings_of(() => {
+    assert.equal(accepts(ace, root), false);
+    assert.equal(accepts(ace, root), false);
+  });
+  assert.equal(warnings.length, 1);
+  const gone = fake_ace_root(editor);
+  (gone as unknown as { wrappedJSObject: object }).wrappedJSObject = {
+    get env(): never {
+      throw new Error("instance destroyed");
+    },
+  };
+  assert.equal(warnings_of(() => assert.equal(accepts(ace, gone), false)).length, 1, "a different message logs again");
+});
+
+test("the box getters, the setter and an edit throw on a page error, so the key that made the call can stop", () => {
+  const editor = new FakeAce("hello");
+  const root = fake_ace_root(editor);
+  const box = create_editor_box(ace, root);
+  editor.getValue = throwing("value threw");
+  assert.throws(() => box.value, /value threw/);
+  editor.selection.getSelectionAnchor = throwing("anchor threw");
+  assert.throws(() => box.selectionStart, /anchor threw/);
+  editor.selection.fromJSON = throwing("select threw");
+  assert.throws(() => box.setSelectionRange(1, 2), /select threw/);
+  (root as unknown as { wrappedJSObject: object }).wrappedJSObject = {};
+  assert.throws(() => box.readOnly);
+  assert.equal(run_editor_command(ace, root, "undo"), false, "no instance");
+});
+
+test("a replace that lands while the selection call throws leaves the new text once and throws", () => {
+  const editor = new FakeAce("hello");
+  editor.selection.fromJSON = throwing("select threw");
+  assert.throws(() => run_editor_command(ace, fake_ace_root(editor), "insertText", "X"), /select threw/);
+  assert.equal(editor.text, "Xhello");
+});
