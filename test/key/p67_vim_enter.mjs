@@ -277,7 +277,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     await wait_label("von_rebound", "VIM [N]");
     await press_keys("i");
     await wait_label("von_rebound", "VIM [I]");
-    await add_fields('<div class="ace_editor"><textarea id="cm"></textarea></div>');
+    await add_fields('<div class="cm-editor"><textarea id="cm"></textarea></div>');
     await focus_on("cm");
     await wait_label("von_rebound", "INSERT");
     const mark = events.length;
