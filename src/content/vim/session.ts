@@ -55,6 +55,8 @@ type Failed = Extract<Landing, { ok: false }>;
 
 const repeated = (text: string, line: boolean, times: number): string => ((line ? "\n" : "") + text).repeat(times);
 
+let last_failure = "";
+
 export function create_session(deps: SessionDeps) {
   const page_exec = deps.exec ?? real_exec;
   // The page's undo entries the edits of the current command can make, counted high: a rich box lands a text one command per row, or a line and a line break for each line.
@@ -310,7 +312,22 @@ export function create_session(deps: SessionDeps) {
     return refused ? refuse(refused, target, result, before_key) : DONE;
   }
 
-  function feed(token: string): Outcome {
+  // A page read or write that throws (a lost editor, a page error) stops the whole key, before any later write, and ends the mode as a key with no box does. The message logs when it differs from the last one logged, so a failure that repeats on each key logs once.
+  const guard_key = <Result>(fallback: Result, run: () => Result): Result => {
+    try {
+      return run();
+    } catch (error) {
+      const message = String(error);
+      if (message !== last_failure) console.warn("desertfox: vim", error);
+      last_failure = message;
+      leave("normal");
+      return fallback;
+    }
+  };
+
+  const feed = (token: string): Outcome => guard_key(NO_BOX, () => feed_token(token));
+
+  function feed_token(token: string): Outcome {
     const target = current_box();
     if (!target) return NO_BOX;
     // A selection made with the mouse is a visual selection, as in Vim, and it replaces the range of a visual mode already on.
@@ -393,26 +410,27 @@ export function create_session(deps: SessionDeps) {
 
   return {
     // The mode began or the box changed. The engine starts clean. `back` is the return from an insert: the caret steps left of where the insert ended, but not past the start of its row.
-    start: (back?: boolean): void => {
-      epoch++;
-      box = deps.as_box(deps.focused());
-      put(fresh());
-      const began = insert;
-      insert = undefined;
-      if (!back || !box) return drop_typed();
-      // The text typed since the insert began, if the caret is still where that text ends. A count repeats it, on new lines after `o` and `O`.
-      // A caret that moved in the insert split it into several undo steps, as in Vim, so the command is no group then.
-      if (began?.box === box) {
-        const end = box.value.length - (began.length - began.start);
-        typed = { text: end >= began.start && box.selectionStart === end ? box.value.slice(began.start, end) : "", secret: began.secret };
-        const grown = typed.text && began.count > 1 ? land_edit(box, { start: end, end, insert: repeated(typed.text, began.line, began.count - 1) }, exec) : undefined;
-        const copied = grown && !grown.ok ? grown : copy_to_rows(box, began.fill, typed.text.repeat(began.count));
-        close_insert(began);
-        if (typeof copied === "object") deps.show_toast(copied.message);
-        else if (copied) return;
-      }
-      step_left(box);
-    },
+    start: (back?: boolean): void =>
+      guard_key(undefined, () => {
+        epoch++;
+        box = deps.as_box(deps.focused());
+        put(fresh());
+        const began = insert;
+        insert = undefined;
+        if (!back || !box) return drop_typed();
+        // The text typed since the insert began, if the caret is still where that text ends. A count repeats it, on new lines after `o` and `O`.
+        // A caret that moved in the insert split it into several undo steps, as in Vim, so the command is no group then.
+        if (began?.box === box) {
+          const end = box.value.length - (began.length - began.start);
+          typed = { text: end >= began.start && box.selectionStart === end ? box.value.slice(began.start, end) : "", secret: began.secret };
+          const grown = typed.text && began.count > 1 ? land_edit(box, { start: end, end, insert: repeated(typed.text, began.line, began.count - 1) }, exec) : undefined;
+          const copied = grown && !grown.ok ? grown : copy_to_rows(box, began.fill, typed.text.repeat(began.count));
+          close_insert(began);
+          if (typeof copied === "object") deps.show_toast(copied.message);
+          else if (copied) return;
+        }
+        step_left(box);
+      }),
     // Every way out of the mode ends here, so no half-typed command outlives it. The insert of a session leaves the mode for a moment and comes back.
     exit: (to?: string): void => {
       epoch++;
@@ -434,11 +452,12 @@ export function create_session(deps: SessionDeps) {
       if (insert) insert.inputs++;
     },
     // A mouse button went up. A selection in the box is the user's, and the next key reads it as visual. In an insert, the click moved the caret.
-    mouse_up: (): void => {
-      if (insert) insert.moved = true;
-      const target = deps.as_box(deps.focused());
-      mouse_selected = !!target && target.selectionEnd !== target.selectionStart && !(state.mode.startsWith("visual") && range_of(target) === drawn);
-    },
+    mouse_up: (): void =>
+      guard_key(undefined, () => {
+        if (insert) insert.moved = true;
+        const target = deps.as_box(deps.focused());
+        mouse_selected = !!target && target.selectionEnd !== target.selectionStart && !(state.mode.startsWith("visual") && range_of(target) === drawn);
+      }),
     // One command of the keymap: a register, a count and the keys of the command, in the order the engine reads them.
     // A put, or any command with a named register, reads the store first and so answers a promise. The keys after it wait.
     run(keys: readonly string[], register: string | undefined, count: number | undefined): Outcome | Promise<Outcome> {

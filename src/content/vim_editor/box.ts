@@ -26,10 +26,24 @@ export type Adapter<Editor> = {
 // Each key reads the whole text, so a larger document is left to the editor.
 export const MAX_TEXT_LENGTH = 1_000_000;
 
+let last_failure = "";
+
 // An editor the mode can drive: it has an instance, takes edits and is not too large. One that runs its own vim is already refused by `has_own_vim` in `editable.ts`, before this bundle loads.
+// A "\r" in the text refuses the editor: the engine counts a line break as one character, and a page's own model counts "\r\n" as two, so the caret of an edit with a line break would land one off.
+// A page call that throws (a Monaco editor with no model, a replaced method) is a refusal too.
 export function accepts<Editor>(adapter: Adapter<Editor>, root: Element): boolean {
-  const editor = adapter.find_(root);
-  return !!editor && !adapter.read_only_(editor) && adapter.text_(editor).length <= MAX_TEXT_LENGTH;
+  try {
+    const editor = adapter.find_(root);
+    if (!editor || adapter.read_only_(editor)) return false;
+    const text = adapter.text_(editor);
+    return text.length <= MAX_TEXT_LENGTH && !text.includes("\r");
+  } catch (error) {
+    // Logs when the message differs from the last one logged, so a failure that repeats on each key logs once.
+    const message = String(error);
+    if (message !== last_failure) console.warn("desertfox: vim_editor", error);
+    last_failure = message;
+    return false;
+  }
 }
 
 const range_of = <Editor>(adapter: Adapter<Editor>, editor: Editor) => {
@@ -37,6 +51,7 @@ const range_of = <Editor>(adapter: Adapter<Editor>, editor: Editor) => {
   return { start_: Math.min(anchor_, head_), end_: Math.max(anchor_, head_), backward_: head_ < anchor_ };
 };
 
+// The getters and `setSelectionRange` throw when the editor is lost or a page call fails. The key that reads them stops there (`guard_key` in `vim/session.ts`), so no write follows a failed read.
 export function create_editor_box<Editor>(adapter: Adapter<Editor>, root: Element): EditorBox {
   const editor = (): Editor => adapter.find_(root)!;
   const range = () => range_of(adapter, editor());
