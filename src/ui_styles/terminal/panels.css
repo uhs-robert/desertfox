@@ -1,4 +1,4 @@
-/* The flat terminal look of the in-page panels, such as which-key: a dark panel in a 1px frame whose top line is the `accent` role and whose other sides are `fg_muted` (the tmux inactive pane color), an uppercase bold title tag filled in `accent` on the top line, small outlined key boxes, plain labels, a dashed rule over a centered muted footer, and a dotted `secondary` outline on the selected item. No shadow, radius or motion. Faces are the system monospace faces, so the style bundles no font. */
+/* The flat terminal look of the in-page panels, such as which-key: a dark panel in a 1px frame whose top line is the `accent` role and whose other sides are `fg_muted` (the tmux inactive pane color), an uppercase bold title tag filled in `accent` on the top line, small outlined key boxes sized to their own key, plain labels, a dashed rule over a centered muted footer, a `>` on the selected which-key row and a dotted `secondary` outline on the selected item. No shadow, radius or motion. Faces are the system monospace faces, so the style bundles no font. */
 
 /* which-key */
 :where(.desertfox-whichkey) {
@@ -8,6 +8,7 @@
   --secondary: var(--desertfox-secondary, #f0e68c);
   --muted: var(--desertfox-fg-muted, #4e6578);
   --key-line: color-mix(in srgb, var(--muted) 55%, var(--bg));
+  --key-min-width: 0;
   font: var(--desertfox-font, calc(14px * var(--desertfox-font-scale, 1)) var(--desertfox-font-family-mono, ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, "Liberation Mono", monospace));
 }
 :where(.desertfox-whichkey) .frame { background: linear-gradient(var(--accent) 0 1px, var(--muted) 0); padding: 1px; }
@@ -17,9 +18,11 @@
 :where(.desertfox-whichkey) .chip { background: var(--accent); color: var(--bg); font-weight: bold; text-transform: uppercase; letter-spacing: .18em; padding: 2px 8px; }
 :where(.desertfox-whichkey) .muted { opacity: .5; }
 :where(.desertfox-whichkey) .divider { background: none; border-top: 1px dashed var(--muted); height: 0; }
-:where(.desertfox-whichkey) .current { outline: 1px dotted var(--secondary); outline-offset: -1px; }
-/* A key is a small square box with muted text and no fill. The arrow keeps its width as the gap between box and label. */
-:where(.desertfox-whichkey) .key { color: var(--muted); border: 1px solid var(--key-line); text-align: center; font-size: .78em; line-height: 1.6; align-self: center; box-sizing: border-box; margin-right: 0; }
+/* The selected row shows a > in a gutter that every row reserves, so the text never shifts. */
+:where(.desertfox-whichkey) .row:not(.divider)::before { content: ""; flex: none; width: 2ch; color: var(--secondary); font-weight: bold; }
+:where(.desertfox-whichkey) .row.current::before { content: ">"; }
+/* A key is a small square box with muted text and no fill, as wide as its own key: a letter is narrow and SPACE is wide. The structure sheet's minimum width is zeroed above, and the padding sets the room around the text. The arrow keeps its width as the gap between box and label. */
+:where(.desertfox-whichkey) .key { padding: 0 .6ch; color: var(--muted); border: 1px solid var(--key-line); text-align: center; font-size: .78em; line-height: 1.6; align-self: center; box-sizing: border-box; margin-right: 0; }
 :where(.desertfox-whichkey) .arrow { visibility: hidden; }
 :where(.desertfox-whichkey) .label { color: var(--fg); }
 :where(.desertfox-whichkey) .footer { border-top: 1px dashed var(--muted); color: var(--muted); }
