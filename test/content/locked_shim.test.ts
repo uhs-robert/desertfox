@@ -358,7 +358,8 @@ test("the caret of an email or number field goes to the module as yes or no, nev
 test("a refused shim gives the hidden field caret back, as no later call reaches the module", async () => {
   const { browser, state } = load();
   await browser.runtime.sendMessage({ type: "field_caret", hidden: true });
-  await assert.rejects(browser.runtime.sendMessage({ type: "read_keymap", join: true, url: "" }).then((answer) => (answer === undefined ? Promise.reject(new Error("refused")) : answer)), /refused/);
+  assert.equal(await browser.runtime.sendMessage({ type: "read_keymap", join: true, url: "" }), undefined);
+  await assert.rejects(browser.runtime.sendMessage({ type: "field_caret", hidden: true }), /invalidated/);
   assert.deepEqual(state.field_caret, [true, false]);
 });
 
