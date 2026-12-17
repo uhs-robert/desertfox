@@ -672,10 +672,10 @@ test("a private surface message reads and fills the private map by its tab, thro
   assert.equal(await answer_register_request(store, { type: "register_read", name: '"' }, VAULT_SENDER, OWN_BASE), undefined, "the normal window of the same add-on");
 });
 
-test("a write of an add-on's page that names no add-on, or of steps, is refused as before, and a bad stored map reads as empty", async () => {
+test("a plain write from an add-on's page is refused as before, with or without a register of its own, and a bad stored map reads as empty", async () => {
   const browser = make_browser();
   await assert.rejects(browser.store.write('"', charwise("x"), ADDON), /unnamed register keeps no text/);
-  await assert.rejects(browser.store.write('"', [step("a")], VAULT), /unnamed register keeps no text/);
+  await assert.rejects(browser.store.write('"', charwise("editor text"), VAULT), /unnamed register keeps no text/, "the external editor's refused text still goes to the clipboard, even from an add-on that has a register");
   browser.session.values.set(ADDON_UNNAMED_REGISTERS_STORAGE_KEY, ["bad"]);
   await browser.store.yank('"', charwise("web"), NORMAL);
   browser.session.values.set(ADDON_UNNAMED_REGISTERS_STORAGE_KEY, { "moz-extension://vault": { text: 5 }, __proto__: null, "moz-extension://toString": "x" });

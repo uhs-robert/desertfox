@@ -134,6 +134,8 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
   };
 
   // A tab is locked from its document's first call until the module says the document is gone (`page_gone`). The next document marks it again with its own first call. A call from a gone document is refused, so a call the old document sent before a reload of the same address cannot mark the tab again. False when the call may not run.
+  // A document never changes its origin, so a call under a new one is a tab that moved on while the old document's call was in flight. Marking it would hand the old page's text to the new page's store.
+  const origin_of = (url: string): string => /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i.exec(url.replace(/^(?:(?:view-source|blob):)+/i, ""))?.[0].toLowerCase() ?? "";
   const mark_locked = (tab_id: number, url: string, document_id: number, module_at_start: number): Promise<boolean> =>
     in_turn(async () => {
       // A call that started before the module went off must not lock the tab again after its locks ended.
@@ -141,6 +143,7 @@ export function create_browser_module_rpc(deps: BrowserModuleRpcDeps) {
       const locked = await read_locked();
       const entry = locked[tab_id] ?? {};
       if (entry.left?.includes(document_id)) return false;
+      if (entry.document_id === document_id && entry.url !== undefined && origin_of(entry.url) !== origin_of(url)) return false;
       if (entry.url === url && entry.document_id === document_id) return true;
       if (!(tab_id in locked) && Object.keys(locked).length >= MAX_STATE_TABS) return false;
       await deps.session.set({ [BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY]: { ...locked, [tab_id]: { ...entry, url, document_id } } });

@@ -1246,3 +1246,20 @@ test("settled also writes the config and theme parts, so a reload that pushes on
   assert.match(lines.join("\n"), /the config snapshot is/);
   assert.match(lines.join("\n"), /the theme snapshot is/);
 });
+
+test("a document that calls again after its tab moved to another add-on's page is refused, so its yank never reaches that add-on's register", async () => {
+  const tab = { ...TAB, url: "moz-extension://vault/list.html" } as browser.tabs.Tab;
+  const t = setup({ tabs: [tab] });
+  const first = addon_call({ type: "run", invocations: [], mode: "normal" }, { document_id: 100 });
+  await t.from_module([first]);
+  assert.equal(t.seen.length, 1);
+  tab.url = "moz-extension://notes/list.html";
+  await t.from_module([addon_call({ type: "register_write", name: '"', text: "vault text" }, { document_id: 100 })]);
+  assert.equal(t.seen.length, 1, "the call of the old document reached no handler under the new address");
+  assert.deepEqual(t.data.get(BROWSER_MODULE_LOCKED_TABS_STORAGE_KEY), { "7": { url: "moz-extension://vault/list.html", document_id: 100 } });
+  await t.from_module([addon_call({ type: "register_write", name: '"', text: "notes text" }, { document_id: 101 })]);
+  assert.equal(t.seen.length, 2, "the new document is served");
+  tab.url = "moz-extension://notes/list.html#later";
+  await t.from_module([addon_call({ type: "run", invocations: [], mode: "normal" }, { document_id: 101 })]);
+  assert.equal(t.seen.length, 3, "a fragment change of the same document is no new origin");
+});

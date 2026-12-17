@@ -157,7 +157,8 @@ export function create_register_store(deps: RegisterStoreDeps) {
     if (name === BLACK_HOLE_REGISTER) return;
     // The content script wrote the clipboard already.
     if (name !== "" && name !== UNNAMED_REGISTER && name !== CLIPBOARD_REGISTER) await write_now(name, text, origin);
-    if (!origin.from_addon || origin.addon !== undefined) await write_now(UNNAMED_REGISTER, text, origin);
+    if (!origin.from_addon) await write_now(UNNAMED_REGISTER, text, origin);
+    else if (origin.addon !== undefined) await write_addon_unnamed(origin.addon, text, origin.is_private);
   }
 
   // The add-on's own text goes in its entry. The newest yank is the last key, and the oldest one leaves at the cap.
@@ -170,7 +171,7 @@ export function create_register_store(deps: RegisterStoreDeps) {
     await deps.session().set({ [key]: Object.fromEntries([...kept, [addon, text]]) });
   }
 
-  async function write_now(name: string, value: RegisterValue, { is_private, from_addon, addon }: TextOrigin): Promise<void> {
+  async function write_now(name: string, value: RegisterValue, { is_private, from_addon }: TextOrigin): Promise<void> {
     const kind = register_kind(name);
     if (kind === undefined) return refuse_unknown(name);
     if (kind === "black_hole") return;
@@ -178,10 +179,8 @@ export function create_register_store(deps: RegisterStoreDeps) {
       if (Array.isArray(value)) throw new RuntimeRefusal("The clipboard register holds text only");
       return deps.clipboard.write(register_text(value));
     }
-    if (from_addon && kind === "unnamed") {
-      if (addon === undefined) throw new RuntimeRefusal(UNNAMED_REFUSES_ADDON_TEXT);
-      return write_addon_unnamed(addon, value, is_private);
-    }
+    // Only a yank fills an add-on's own register. A plain write is the external editor's refused text, which goes to the clipboard.
+    if (from_addon && kind === "unnamed") throw new RuntimeRefusal(UNNAMED_REFUSES_ADDON_TEXT);
     let kept = value;
     if (kind === "append") {
       const before = await read_stored(name, is_private);
