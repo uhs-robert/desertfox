@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { built_in_theme_names, load_theme, oasis_theme } from "../../src/shared/theme/load.ts";
-import { OASIS_THEMES } from "../../src/shared/themes.ts";
+import { OASIS_THEMES, REPO_THEMES } from "../../src/shared/themes.ts";
 import { is_role, LIGHT_INTENSITIES } from "../../src/shared/theme/roles.ts";
 import type { RoleColors } from "../../src/shared/theme/roles.ts";
 
@@ -24,6 +24,19 @@ const sets: [string, RoleColors][] = Object.keys(OASIS_THEMES).flatMap((name) =>
   [`${name} dark`, oasis_theme(name)!.dark] as [string, RoleColors],
   ...LIGHT_INTENSITIES.map((intensity) => [`${name} light ${intensity}`, oasis_theme(name)!.light[intensity]] as [string, RoleColors]),
 ]);
+
+// The contributed themes (themes/*.toml) have one dark and one light set each.
+const contributed_sets: [string, RoleColors][] = Object.entries(REPO_THEMES).flatMap(([name, theme]) => [
+  [`${name} dark`, theme.dark] as [string, RoleColors],
+  [`${name} light`, theme.light] as [string, RoleColors],
+]);
+
+test("fg_core is readable on selection in every contributed set", () => {
+  assert.ok(contributed_sets.length >= 26);
+  for (const [name, colors] of contributed_sets) {
+    assert.ok(contrast(colors.fg_core, colors.selection) >= 4.5, `${name}: fg_core on selection ${contrast(colors.fg_core, colors.selection).toFixed(2)}`);
+  }
+});
 
 // fg_muted is for disabled text, so it has no floor.
 test("fg_core is readable on bg_core, bg_mantle and selection in every set", () => {
