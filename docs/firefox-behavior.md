@@ -120,7 +120,8 @@ Measured with a content-script probe (`tabs.executeScript`) on real pages in the
 - A plain object made in the content script is refused when it is passed into a page call: `Permission denied to access property "line"` (`indexFromPos({ line, ch })`). `cloneInto(object, window.wrappedJSObject)` makes a copy that the page takes. Primitive arguments need nothing, and values that the page returns (positions, selections) read fine through the wrapper. The adapter reads a page position and makes it again through `cloneInto` before it goes back into a call.
 - With CodeMirror 5, `getValue`, `listSelections`, `indexFromPos`, `posFromIndex`, `setSelection`, `replaceRange`, `undo` and `redo` all work this way, and undo and redo restore the exact text. `getOption("keyMap")` answers `"default"` with no vim map, and `getOption("readOnly")` gives the read-only flag.
 - Read from the CodeMirror 5 sources, not measured: the history merges a change into the one before it only inside the same operation, or when the origin starts with `*`, or starts with `+` and repeats within the history delay. The adapter's `replaceRange` passes an origin with no such prefix, so each engine edit is its own undo step.
-- Not measured: a real CodeMirror 5 page with its own vim key map on, and a read-only editor. The key test stand-in (`test/key/editor_pages.mjs`) answers those from the documented options.
+- On the CodeMirror 5 vim demo (`codemirror.net/5/demo/vim.html`) `getOption("keyMap")` reads `"vim"`, `readOnly` is false and `inputStyle` is `"textarea"`, with the focus in the hidden textarea. The vim map reads `vim-insert` or `vim-replace` in those states, which the check also takes.
+- Not measured: a read-only editor on a real page. The key test stand-in (`test/key/editor_pages.mjs`) answers it from the documented option.
 
 ## Extension pages and `tabs.sendMessage` (0.1.1)
 
