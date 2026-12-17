@@ -118,17 +118,36 @@ export function make_find_page_handlers(deps: FindPageDeps) {
     // A module before find refuses the kind, or an arg of it, with the core's fixed words.
     return new RuntimeRefusal(/allow list|has the wrong shape|no handler/.test(error) ? FIND_NEEDS_NEWER_MODULE : error);
   };
-  const show = async (ctx: CommandContext, answer: CallResult, text: string): Promise<void> => {
+  const reply_of = (answer: CallResult): FindReply => {
     if (!answer.ok) throw refusal_of(answer.error);
     const reply = find_reply_of(answer.value);
     if (!reply) throw new RuntimeRefusal("The browser module gave no answer to the find");
-    const toast = find_toast_of(reply, text);
+    return reply;
+  };
+  const show = async (ctx: CommandContext, answer: CallResult, text: string): Promise<void> => {
+    const toast = find_toast_of(reply_of(answer), text);
     await deps.toast(ctx, toast.message, toast.kind);
   };
+  const search_call = (tab_id: number, text: string, direction: FindDirection): Promise<CallResult> => deps.call("find.search", { tab_id, text, backwards: direction === "backward" ? 1 : 0 });
   const text_search = async (ctx: CommandContext, text: string, direction: FindDirection): Promise<void> => {
     const tab_id = tab_of(ctx);
     if (await deps.is_private(ctx)) throw new RuntimeRefusal(FIND_PRIVATE_REFUSAL);
-    await show(ctx, await deps.call("find.search", { tab_id, text, backwards: direction === "backward" ? 1 : 0 }), text);
+    await show(ctx, await search_call(tab_id, text, direction), text);
+  };
+  // The Finder steps one match per call, so a count is that many calls with one toast at the end. `first` is the reply that landed on the first match. A lap of the matches lands where it started, so once the first reply names an exact total, a count above it drops its whole laps. A total at the limit is only a lower bound, so such a page runs at most MAX_FINDER_STEPS calls in all.
+  const walk_with_count = async (ctx: CommandContext, tab_id: number, reverse: boolean, first: FindReply, text: string): Promise<void> => {
+    let reply = first;
+    let wrapped = reply.result === FINDER_WRAPPED;
+    let remaining = Math.max(1, ctx.count ?? 1) - 1;
+    const exact_total = reply.total > 0 && reply.total < reply.limit;
+    if (exact_total && remaining >= reply.total) wrapped = true;
+    remaining = exact_total ? remaining % reply.total : Math.min(remaining, MAX_FINDER_STEPS - 1);
+    while (remaining-- > 0 && reply.result !== FINDER_NOT_FOUND) {
+      reply = reply_of(await deps.call("find.again", { tab_id, reverse: reverse ? 1 : 0 }));
+      wrapped ||= reply.result === FINDER_WRAPPED;
+    }
+    const toast = find_toast_of(wrapped && reply.result !== FINDER_NOT_FOUND ? { ...reply, result: FINDER_WRAPPED } : reply, text);
+    await deps.toast(ctx, toast.message, toast.kind);
   };
   return {
     // The strip find line's keys: each typed text, Enter and Escape go to the module, which owns the matches. Only Enter toasts, with the page find's words.
@@ -150,32 +169,15 @@ export function make_find_page_handlers(deps: FindPageDeps) {
       const selected = (await deps.read_selection(tab_id))?.trim().replace(/\s+/g, " ");
       if (selected === undefined) throw new RuntimeRefusal("The browser module could not read the selection here");
       if (selected === "") throw new RuntimeRefusal("Select a word first");
-      await text_search(ctx, [...selected].slice(0, MAX_FIND_CHARS).join(""), args.direction);
+      // A count (`3*`) searches, then steps on in the same direction, so the toast names the third match.
+      const text = [...selected].slice(0, MAX_FIND_CHARS).join("");
+      await walk_with_count(ctx, tab_id, false, reply_of(await search_call(tab_id, text, args.direction)), text);
     },
     text: (ctx: CommandContext, args: { text: string; direction: FindDirection }): Promise<void> => text_search(ctx, args.text, args.direction),
-    // The Finder steps one match per call, so a count is that many calls with one toast at the end. The first reply names the total, and a lap of the matches lands where it started, so a count above the total drops its whole laps. A total at the limit is only a lower bound, so such a page runs at most MAX_FINDER_STEPS calls.
     again: async (ctx: CommandContext, reverse: boolean): Promise<void> => {
       const tab_id = tab_of(ctx);
       if (await deps.is_private(ctx)) throw new RuntimeRefusal(FIND_PRIVATE_REFUSAL);
-      const step = async (): Promise<FindReply> => {
-        const answer = await deps.call("find.again", { tab_id, reverse: reverse ? 1 : 0 });
-        if (!answer.ok) throw refusal_of(answer.error);
-        const reply = find_reply_of(answer.value);
-        if (!reply) throw new RuntimeRefusal("The browser module gave no answer to the find");
-        return reply;
-      };
-      let reply = await step();
-      let wrapped = reply.result === FINDER_WRAPPED;
-      let remaining = Math.max(1, ctx.count ?? 1) - 1;
-      const exact_total = reply.total > 0 && reply.total < reply.limit;
-      if (exact_total && remaining >= reply.total) wrapped = true;
-      remaining = exact_total ? remaining % reply.total : Math.min(remaining, MAX_FINDER_STEPS - 1);
-      while (remaining-- > 0 && reply.result !== FINDER_NOT_FOUND) {
-        reply = await step();
-        wrapped ||= reply.result === FINDER_WRAPPED;
-      }
-      const toast = find_toast_of(wrapped && reply.result !== FINDER_NOT_FOUND ? { ...reply, result: FINDER_WRAPPED } : reply, "");
-      await deps.toast(ctx, toast.message, toast.kind);
+      await walk_with_count(ctx, tab_id, reverse, reply_of(await deps.call("find.again", { tab_id, reverse: reverse ? 1 : 0 })), "");
     },
   };
 }
@@ -246,6 +248,9 @@ define("find.page", {
   bridge: false,
   runs_in: "background",
   repeatable: false,
+  // `3*` and `3#` go to the third match. The typed line ignores the count.
+  count: "repeat",
+  counts_itself: true,
   run: (ctx, args) => find_page.open(ctx, args),
 });
 

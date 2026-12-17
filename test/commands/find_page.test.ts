@@ -79,6 +79,23 @@ test("a count above the total drops whole laps, and a count with no known total 
   assert.equal(unknown.log.calls.length, 100);
 });
 
+test("a counted word search (3*) searches once, then steps on in the same direction, with one toast", async () => {
+  const replies = [reply(0, 10, 12), reply(0, 11, 12), reply(2, 12, 12)];
+  const { handlers, log } = make({ call: async (kind, args) => (log.calls.push([kind, args]), { ok: true, value: replies.shift()! }) });
+  await handlers.open(COUNTED, { direction: "backward", source: "word" });
+  assert.deepEqual(log.calls, [["find.search", { tab_id: 7, text: "chosen", backwards: 1 }], ["find.again", { tab_id: 7, reverse: 0 }], ["find.again", { tab_id: 7, reverse: 0 }]]);
+  assert.deepEqual(log.toasts, ['info: 12/12 (wrapped)']);
+});
+
+test("a typed line ignores the count, and a word search with no count is one call", async () => {
+  const typed = make();
+  await typed.handlers.open(COUNTED, { direction: "forward", source: "typed" });
+  assert.deepEqual(typed.log.calls, []);
+  const word = make();
+  await word.handlers.open(CTX, { direction: "forward", source: "word" });
+  assert.equal(word.log.calls.length, 1);
+});
+
 test("a counted n stops at a miss and at a refusal, and without a count it is one call", async () => {
   const miss = make({ call: async (kind, args) => (miss.log.calls.push([kind, args]), { ok: true, value: reply(1, 0, 0) }) });
   await miss.handlers.again(COUNTED, false);

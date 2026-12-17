@@ -127,6 +127,38 @@ export async function run_cases(context) {
     await close_others();
   });
 
+  await run_case("3* searches the selected text and lands on the third match", async () => {
+    await open_tab("about:preferences");
+    await focus_page();
+    const select_letter = (letter) => in_selected_page(`(win) => { const doc = win.document; const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT); for (let node = walker.nextNode(); node; node = walker.nextNode()) { const at = node.textContent.toLowerCase().indexOf(${JSON.stringify(letter)}); if (at < 0 || !node.parentElement?.checkVisibility?.()) continue; const range = doc.createRange(); range.setStart(node, at); range.setEnd(node, at + 1); win.getSelection().removeAllRanges(); win.getSelection().addRange(range); return true; } return false; }`);
+    const place = async () => Number(COUNT.exec((await bar_message()) ?? "")?.[1]);
+    const start_clean = async () => {
+      await clear_notices();
+      await poll_until("the bar message of the find to clear", async () => ((await bar_message()) ?? "") === "", { timeout_ms: 10000 });
+      await focus_page();
+    };
+    // A letter that the page repeats a number of times three does not divide, so that three steps do not come back to the start.
+    let chosen = "";
+    let first_at = 0;
+    let total = 0;
+    for (const letter of ["e", "a", "o", "i", "t"]) {
+      expect((await select_letter(letter)) === true, `${letter} could not be selected`);
+      await press_keys("*");
+      [first_at, total] = COUNT.exec(await message_matches(COUNT, "the match place after *")).slice(1).map(Number);
+      await start_clean();
+      if (total >= 2 && total % 3 !== 0) {
+        chosen = letter;
+        break;
+      }
+    }
+    expect(chosen !== "", `no letter has a match count that tells a count from a single step (last ${total})`);
+    expect((await select_letter(chosen)) === true, "the letter could not be selected again");
+    await press_keys("3*");
+    const want = ((first_at - 1 + 2) % total) + 1;
+    await poll_until(`3* to reach match ${want} of ${total}`, async () => (await place()) === want, { timeout_ms: 8000 });
+    await close_others();
+  });
+
   await run_case("on a page of a content process / finds text and * reads the selection", async () => {
     await open_tab("about:privatebrowsing");
     await focus_page();
