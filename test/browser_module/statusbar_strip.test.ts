@@ -102,7 +102,7 @@ test("a mode color that fails the contrast check on the inner section draws in a
 });
 
 test("a narrow strip drops widgets in the flat bar's order, and counts a column more per widget", () => {
-  const sides = (columns: number) => {
+  const sides = (columns: number): [string, string] => {
     const fixture = started();
     fixture.firefox.write_state(state_with("normal", { ...STRIP_CONFIG, left: ["mode", "recording", "pending"], right: ["tabs"] }, {}, { pending: ["g", "g"], recording: "q" }));
     fixture.run_frames();
