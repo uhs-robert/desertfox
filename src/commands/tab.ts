@@ -59,6 +59,8 @@ export type TabDeps = TabActionDeps & {
   focus_window: (window_id: number) => Promise<void>;
   // Undefined when the tab is gone.
   tab_place: (tab_id: number) => Promise<{ window_id: number; incognito: boolean } | undefined>;
+  // The ids of the tab groups of the window that are collapsed.
+  collapsed_group_ids: (window_id: number) => Promise<number[]>;
   // The tab used before the current one in any window of this privacy.
   last_used_tab_of: (incognito: boolean) => Promise<number | undefined>;
   // What `tab.unload` and `tab.load` act through.
@@ -131,14 +133,42 @@ export function make_tab_handlers(deps: TabDeps) {
 
   // Firefox moves a split view as one unit, so the place is where the pair starts. A move onto the partner's place swaps the two tabs instead,
   // and `tab.split_swap` is the key for that, so one step right jumps the tab after the pair over it.
-  async function move_split_pair(tabs: TabInfo[], current: TabInfo, target: number | undefined, offset: number, first_place: number): Promise<void> {
+  async function move_split_pair(tabs: TabInfo[], current: TabInfo, target: number | undefined, offset: number, first_place: number): Promise<boolean> {
     const pair = tabs.filter((tab) => tab.split_id === current.split_id);
     const start = Math.min(...pair.map((tab) => tab.index));
     const place = Math.min(Math.max(target ?? start + offset, first_place), tabs.length - pair.length);
-    if (place === start) return;
+    if (place === start) return false;
     const step_over = place === start + 1 ? tabs.find((tab) => tab.index === start + pair.length) : undefined;
     if (step_over) await move_tabs(deps, [step_over.id], start);
     else await move_tabs(deps, [pair.find((tab) => tab.index === start)!.id], place);
+    return true;
+  }
+
+  // One move as the line says it. False when the tab already sat at its place, so a stepping count stops there.
+  async function move_once(ctx: CommandContext, args: { tab: string; offset: number }, { tabs, current }: Position): Promise<boolean> {
+    const target = await move_target(ctx, tabs, args);
+    const wanted = target ?? clamp_index(current.index + args.offset, tabs.length);
+    // Firefox ignores a move across the pinned boundary, so land at the nearest place on the tab's own side.
+    const pinned_count = tabs.filter((tab) => tab.pinned).length;
+    if (current.split_id !== -1) return move_split_pair(tabs, current, target, args.offset, current.pinned ? 0 : pinned_count);
+    const place = clamp_to_own_side(wanted, { pinned: current.pinned, pinned_count, total: tabs.length });
+    await move_tabs(deps, [current.id], place);
+    return place !== current.index;
+  }
+
+  // One move of the whole offset equals the same count of single moves for a tab in no split view whose way crosses no other split view, no tab group edge and no collapsed group.
+  // Firefox moves those as a unit, so a single move onto them can land differently from the one jump.
+  async function jump_is_exact(ctx: CommandContext, { tabs, current }: Position, total_offset: number): Promise<boolean> {
+    if (current.split_id !== -1) return false;
+    const pinned_count = tabs.filter((tab) => tab.pinned).length;
+    const place = clamp_to_own_side(clamp_index(current.index + total_offset, tabs.length), { pinned: current.pinned, pinned_count, total: tabs.length });
+    const low = Math.min(current.index, place);
+    const high = Math.max(current.index, place);
+    const way = tabs.filter((tab) => tab.index >= low && tab.index <= high && tab.id !== current.id);
+    const group_id = current.group_id ?? -1;
+    if (way.some((tab) => tab.split_id !== -1 || (tab.group_id ?? -1) !== group_id)) return false;
+    if (group_id === -1 || ctx.window_id === undefined) return true;
+    return !(await deps.collapsed_group_ids(ctx.window_id)).includes(group_id);
   }
 
   // The subject is the tab named by `tab`, else the line's own tab. A side acts on the neighbors and leaves the subject, except `site`, which acts on the subject too. A count adds neighbors after the subject. Neighbors skip pinned tabs, the subject never does.
@@ -167,11 +197,11 @@ export function make_tab_handlers(deps: TabDeps) {
   return {
     next: async (ctx: CommandContext) => {
       const { visible, place } = await visible_position_of(ctx);
-      await activate_at(visible, wrap_index(place + 1, visible.length));
+      await activate_at(visible, wrap_index(place + (ctx.count ?? 1), visible.length));
     },
     prev: async (ctx: CommandContext) => {
       const { visible, place } = await visible_position_of(ctx);
-      await activate_at(visible, wrap_index(place - 1, visible.length));
+      await activate_at(visible, wrap_index(place - (ctx.count ?? 1), visible.length));
     },
     goto: async (ctx: CommandContext, args: { index: number }) => {
       const { visible, place } = await visible_position_of(ctx);
@@ -179,13 +209,18 @@ export function make_tab_handlers(deps: TabDeps) {
       await activate_at(visible, goto_target_index(args.index, visible.length));
     },
     move: async (ctx: CommandContext, args: { tab: string; offset: number }) => {
-      const { tabs, current } = await position_of(ctx);
-      const target = await move_target(ctx, tabs, args);
-      const wanted = target ?? clamp_index(current.index + args.offset, tabs.length);
-      // Firefox ignores a move across the pinned boundary, so land at the nearest place on the tab's own side.
-      const pinned_count = tabs.filter((tab) => tab.pinned).length;
-      if (current.split_id !== -1) return move_split_pair(tabs, current, target, args.offset, current.pinned ? 0 : pinned_count);
-      await move_tabs(deps, [current.id], clamp_to_own_side(wanted, { pinned: current.pinned, pinned_count, total: tabs.length }));
+      const count = ctx.count ?? 1;
+      const first = await position_of(ctx);
+      if (count === 1 || args.tab.trim() !== "" || !(await jump_is_exact(ctx, first, args.offset * count))) {
+        // A place or a tab name ignores the count: its repeats would find the tab already there. A stepping move reads the tabs again before each step.
+        let position: Position | undefined = first;
+        for (let step = 0; step < (args.tab.trim() === "" ? count : 1); step++) {
+          if (!(await move_once(ctx, args, position ?? (await position_of(ctx))))) break;
+          position = undefined;
+        }
+        return;
+      }
+      await move_once(ctx, { tab: "", offset: args.offset * count }, first);
     },
     duplicate: async (ctx: CommandContext) => {
       const { current } = await position_of(ctx);
@@ -439,6 +474,7 @@ export const browser_tab_deps: TabDeps = {
     const tab = await ignore_refusal(browser.tabs.get(tab_id));
     return tab?.windowId === undefined ? undefined : { window_id: tab.windowId, incognito: tab.incognito };
   },
+  collapsed_group_ids: async (window_id) => (await browser.tabGroups.query({ windowId: window_id, collapsed: true })).map((group) => group.id),
   last_used_tab_of: (incognito) => shared_last_used_tabs().previous_of(incognito),
   discard: browser_discard_deps,
   toast: (ctx, kind, message) => show_toast_on_tab(ctx, "tab.unload", message, kind),
@@ -473,6 +509,7 @@ define("tab.next", {
   bridge: true,
   runs_in: "background",
   count: "repeat",
+  counts_itself: true,
   modes: ["normal", "item", "devtools"],
   run: (ctx) => handlers.next(ctx),
 });
@@ -483,6 +520,7 @@ define("tab.prev", {
   bridge: true,
   runs_in: "background",
   count: "repeat",
+  counts_itself: true,
   modes: ["normal", "item", "devtools"],
   run: (ctx) => handlers.prev(ctx),
 });
@@ -520,6 +558,7 @@ define("tab.move", {
   bridge: false,
   runs_in: "background",
   count: "repeat",
+  counts_itself: true,
   run: (ctx, args) => handlers.move(ctx, args),
 });
 

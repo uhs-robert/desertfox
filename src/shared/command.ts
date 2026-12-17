@@ -122,6 +122,8 @@ export type CommandContext = {
   from_open_line?: true;
   // An arg of this step was read from a context source (@clipboard, @selection, the page address), so it is not text the user typed even when the line submitted it.
   from_source?: true;
+  // The count of a command that `counts_itself`, set only above 1. The router calls such a command once.
+  count?: number;
 };
 
 // What a handler throws for a failure that depends on the state of the browser or the config, such as a tab that is gone or a search engine the config lacks. A bad argument value is never one of these: the param schema rules it out before the handler runs.
@@ -157,6 +159,8 @@ type CommandCommon = {
   needs?: readonly Need[];
   // Absent means "ignore". The registry applies this default.
   count?: CountBehavior;
+  // A background command with the `repeat` count rule that takes the whole count in one run, as `context.count`, instead of the router running it that many times. Reads the tabs or the level once and writes once, so a count never shows the steps between.
+  counts_itself?: true;
   // The router refuses a count prefix above this, for a command whose repeats are hard to undo. Needs a `count` rule other than ignore. A typed param count is not a prefix and is not limited.
   repeat_limit?: number;
   // Modes where a key can run the command. Default when omitted: ["normal"].

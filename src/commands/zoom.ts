@@ -18,6 +18,9 @@ export const PDF_NO_LEVEL = "This page takes no zoom level. The PDF viewer only 
 
 export type PdfZoom = { step: (typeof ZOOM_STEPS)[number]; times: number };
 
+// The PDF viewer spans about 50 steps from its smallest to its largest zoom, so a count past this many steps changes nothing more.
+const PDF_MAX_COUNTED_TIMES = 60;
+
 export type ZoomDeps = {
   get_zoom: (tab_id: number) => Promise<number>;
   set_zoom: (tab_id: number, level: number) => Promise<void>;
@@ -41,7 +44,32 @@ export function pdf_zoom_by(delta: number): PdfZoom | undefined {
 // Undefined for a level the PDF viewer has no step for.
 export const pdf_zoom_to = (level: number): PdfZoom | undefined => (level === 1 ? { step: "reset", times: 1 } : undefined);
 
+// What `count` single steps of `delta` leave, each clamped as a single step is. It stops at the first step that changes nothing, so a huge count at a limit costs one step.
+export function zoom_after_steps(level: number, delta: number, count: number): number {
+  let current = clamp_zoom(level + delta);
+  for (let step = 1; step < count; step++) {
+    const next = clamp_zoom(current + delta);
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+// A count of PDF steps, which the module takes at most MAX_ZOOM_TIMES at a time.
+export function counted_pdf_zoom(delta: number, count: number): PdfZoom | undefined {
+  const single = pdf_zoom_by(delta);
+  return single && { step: single.step, times: Math.min(single.times * count, PDF_MAX_COUNTED_TIMES) };
+}
+
 export function make_zoom_handlers(deps: ZoomDeps) {
+  async function ask_module(tab_id: number, pdf_zoom: PdfZoom): Promise<CallResult> {
+    let asked = await deps.zoom_pdf(tab_id, { step: pdf_zoom.step, times: Math.min(pdf_zoom.times, MAX_ZOOM_TIMES) });
+    for (let left = pdf_zoom.times - MAX_ZOOM_TIMES; left > 0 && asked.ok; left -= MAX_ZOOM_TIMES) {
+      asked = await deps.zoom_pdf(tab_id, { step: pdf_zoom.step, times: Math.min(left, MAX_ZOOM_TIMES) });
+    }
+    return asked;
+  }
+
   // Firefox takes `setZoom` on the PDF viewer and does nothing, with no error. So a level that stayed is the only sign of one, and a page that moved needs no question to the module.
   async function apply(tab_id: number, before: number, wanted: number, pdf_zoom: PdfZoom | undefined): Promise<void> {
     await deps.set_zoom(tab_id, wanted);
@@ -52,7 +80,7 @@ export function make_zoom_handlers(deps: ZoomDeps) {
     // A web page stays too when another zoom ran between the set and the read.
     if (!(await deps.may_be_pdf(tab_id))) return;
     if (!pdf_zoom) throw new RuntimeRefusal(PDF_NO_LEVEL);
-    const asked = await deps.zoom_pdf(tab_id, pdf_zoom);
+    const asked = await ask_module(tab_id, pdf_zoom);
     if (asked.ok || asked.error === ZOOM_NOT_PDF) return;
     if (asked.error === ZOOM_NOT_SELECTED) throw new RuntimeRefusal(asked.error);
     // With no word from the module, a reset of another page at 100% looks the same as one of a PDF.
@@ -61,8 +89,9 @@ export function make_zoom_handlers(deps: ZoomDeps) {
   return {
     by: async (ctx: CommandContext, args: { delta: number }) => {
       const tab_id = require_tab_id(ctx);
+      const count = ctx.count ?? 1;
       const before = await deps.get_zoom(tab_id);
-      await apply(tab_id, before, clamp_zoom(before + args.delta), pdf_zoom_by(args.delta));
+      await apply(tab_id, before, zoom_after_steps(before, args.delta, count), counted_pdf_zoom(args.delta, count));
     },
     set: async (ctx: CommandContext, args: { level: number }) => {
       const tab_id = require_tab_id(ctx);
@@ -89,6 +118,7 @@ define("zoom.by", {
   bridge: false,
   runs_in: "background",
   count: "repeat",
+  counts_itself: true,
   run: (ctx, args) => handlers.by(ctx, args),
 });
 

@@ -281,6 +281,10 @@ export function create_router(deps: RouterDeps): Router {
   async function run_command(command: CommandDef, args: CheckedArgs, times: number, context: CommandContext, request: RouteRequest, pages: Pages, from_source: boolean): Promise<Outcome> {
     if (command.runs_in === "content") return run_in_content(command, args, times, context, request);
     const marked = (step_context: CommandContext): CommandContext => (from_source ? { ...step_context, from_source: true } : step_context);
+    if (command.counts_itself) {
+      const result = outcome_of_reply(await command.run!(marked(times > 1 ? { ...context, count: times } : context), args));
+      return result.ok ? done : result;
+    }
     for (let time = 0; time < times; time++) {
       const now = time === 0 ? { context, lost: false } : await read_now(request, false, pages);
       if (now.lost) return refuse(LOST);

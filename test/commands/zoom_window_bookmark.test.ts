@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { apply_count } from "../../src/background/count.ts";
 import type { FolderNode } from "../../src/background/complete_items.ts";
 import { make_bookmark_handlers, pick_bookmark, pick_folder } from "../../src/commands/bookmark.ts";
 import { pick_filter_folder } from "../../src/shared/folder_pick.ts";
@@ -7,9 +8,10 @@ import { open_in, open_many } from "../../src/commands/open_target.ts";
 import { make_browser_handlers } from "../../src/commands/browser.ts";
 import { NEEDS_MODULE } from "../../src/background/browser_module_call.ts";
 import type { CallResult } from "../../src/background/browser_module_call.ts";
-import { clamp_zoom, make_zoom_handlers, PDF_LARGE_STEPS, PDF_NEEDS_MODULE, PDF_NO_LEVEL, pdf_zoom_by } from "../../src/commands/zoom.ts";
+import { clamp_zoom, make_zoom_handlers, zoom_after_steps, PDF_LARGE_STEPS, PDF_NEEDS_MODULE, PDF_NO_LEVEL, pdf_zoom_by } from "../../src/commands/zoom.ts";
 import type { PdfZoom } from "../../src/commands/zoom.ts";
 import { MAX_ZOOM_TIMES, ZOOM_NOT_PDF, ZOOM_NOT_SELECTED } from "../../src/shared/browser_module_protocol.ts";
+import { parse_command_line } from "../../src/shared/registry/command_line.ts";
 import { check_args } from "../../src/shared/registry/check_args.ts";
 import { registry } from "../../src/shared/registry/builtin.ts";
 import { make_window_handlers } from "../../src/commands/window.ts";
@@ -1000,4 +1002,58 @@ test("window.close params pass the schema with the window omitted, blank or numb
   const command = registry.get("window.close")!;
   for (const args of [{}, { window: "" }, { window: "2" }, { window: "2 GitHub" }]) assert.equal(check_args(command, args, { search_engines: [], containers: [] }).ok, true, JSON.stringify(args));
   assert.equal(check_args(command, { window: "two" }, { search_engines: [], containers: [] }).ok, false);
+});
+
+test("zoom.by with a count writes the zoom once and equals that many single steps", async () => {
+  for (const [level, delta, count] of [[1, 0.1, 3], [1, -0.1, 4], [1.1, 0.25, 5], [0.7, -0.1, 2], [1, 0.1, 999999], [1, 0.003, 7]] as const) {
+    const counted = zoom_world({ level });
+    await counted.handlers.by({ ...ctx, count }, { delta });
+    const single = zoom_world({ level });
+    for (let step = 0; step < Math.min(count, 100); step++) await single.handlers.by(ctx, { delta });
+    assert.equal(counted.set.length, 1, `one write for ${delta} x ${count}`);
+    assert.equal(counted.set[0], single.set.at(-1), `${delta} x ${count} from ${level}`);
+  }
+  assert.equal(zoom_after_steps(1, 0.1, 3), 1.3);
+});
+
+test("a zoom count stops at both limits, and a count at a limit changes nothing", async () => {
+  const top = zoom_world({ level: 4.5 });
+  await top.handlers.by({ ...ctx, count: 50 }, { delta: 0.1 });
+  assert.deepEqual(top.set, [5]);
+  const bottom = zoom_world({ level: 0.5 });
+  await bottom.handlers.by({ ...ctx, count: 50 }, { delta: -0.1 });
+  assert.deepEqual(bottom.set, [0.3]);
+  const at_top = zoom_world({ level: 5 });
+  await at_top.handlers.by({ ...ctx, count: 999999 }, { delta: 0.1 });
+  assert.deepEqual(at_top.asked, []);
+});
+
+test("on the PDF viewer a zoom count is that many steps, at most MAX_ZOOM_TIMES a request", async () => {
+  const small = zoom_world({ pdf: true, answer: { ok: true } });
+  await small.handlers.by({ ...ctx, count: 3 }, { delta: 0.1 });
+  await small.handlers.by({ ...ctx, count: 2 }, { delta: -0.5 });
+  assert.deepEqual(small.asked, [{ step: "in", times: 3 }, { step: "out", times: 6 }]);
+  const large = zoom_world({ pdf: true, answer: { ok: true } });
+  await large.handlers.by({ ...ctx, count: 25 }, { delta: 0.1 });
+  assert.deepEqual(large.asked, [{ step: "in", times: 10 }, { step: "in", times: 10 }, { step: "in", times: 5 }]);
+  const huge = zoom_world({ pdf: true, answer: { ok: true } });
+  await huge.handlers.by({ ...ctx, count: 999999 }, { delta: 0.1 });
+  assert.equal(huge.asked.reduce((sum, ask) => sum + ask.times, 0), 60);
+  const refused = zoom_world({ pdf: true, answer: { ok: false, error: NEEDS_MODULE } });
+  await assert.rejects(refused.handlers.by({ ...ctx, count: 25 }, { delta: 0.1 }), { name: "RuntimeRefusal" });
+  assert.equal(refused.asked.length, 1, "a refusal stops the chunks");
+});
+
+test("zoom.by takes the whole count in one run and keeps its bare delta", () => {
+  const command = registry.get("zoom.by")!;
+  assert.equal(command.counts_itself, true);
+  assert.equal(apply_count(command, { id: "zoom.by", args: { delta: 0.1 }, count: 3 }).times, 3);
+  assert.deepEqual(command.params?.map((param) => param.name), ["delta"]);
+});
+
+test("the bare line zoom.by 0.1 still parses to a delta, with or without a count", () => {
+  const parsed = parse_command_line(registry, "zoom.by 0.1");
+  assert.equal(parsed.kind, "invocation");
+  const args = parsed.kind === "invocation" ? parsed.invocation.args : undefined;
+  assert.deepEqual(check_args(registry.get("zoom.by")!, args), { ok: true, args: { delta: 0.1 } });
 });
