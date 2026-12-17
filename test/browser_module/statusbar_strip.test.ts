@@ -101,11 +101,19 @@ test("a mode color that fails the contrast check on the inner section draws in a
   assert.equal(ink_of({ mode_ignore: "#a3b3c3" }), undefined, "a color that reads is left alone");
 });
 
-test("a narrow strip drops widgets the same way the flat bar does", () => {
-  const fixture = started();
-  fixture.firefox.write_state(state_with("normal", { ...STRIP_CONFIG, left: ["mode", "pending"], right: ["scroll", "tabs"] }, {}, { pending: ["g", "g"] }));
-  fixture.run_frames();
-  fixture.resize(30 * 8);
-  fixture.run_frames();
-  assert.ok(describe_side(fixture, "left")[0]!.startsWith("accent[NORMAL"));
+test("a narrow strip drops widgets in the flat bar's order, and counts a column more per widget", () => {
+  const sides = (columns: number) => {
+    const fixture = started();
+    fixture.firefox.write_state(state_with("normal", { ...STRIP_CONFIG, left: ["mode", "recording", "pending"], right: ["tabs"] }, {}, { pending: ["g", "g"], recording: "q" }));
+    fixture.run_frames();
+    fixture.resize(columns * 8);
+    fixture.run_frames();
+    return [describe_side(fixture, "left").join(" "), describe_side(fixture, "right").join(" ")];
+  };
+  const [wide_left, wide_right] = sides(60);
+  assert.ok(wide_left.includes("recording @q") && wide_left.includes("gg") && wide_right.includes("[1/1]"), "nothing drops with room");
+  const [left, right] = sides(42);
+  assert.ok(!right.includes("[1/1]") && left.includes("recording @q") && left.includes("gg"), "the tab place goes first: the strip needs 43 columns here");
+  const [narrow_left, narrow_right] = sides(30);
+  assert.ok(!narrow_right.includes("[1/1]") && !narrow_left.includes("recording @q") && narrow_left.includes("gg") && narrow_left.includes("NORMAL"), "then the register, then the pending keys, and never the mode");
 });

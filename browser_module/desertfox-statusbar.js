@@ -71,6 +71,8 @@
     const MIN_MESSAGE_CHARS = 8;
     // Columns between two widgets of a side, and between the sides, counted in characters of the probe.
     const GAP_CHARS = 3;
+    // A strip section adds 16px of padding and an arrow of about 1.5 characters, so each widget costs one column more.
+    const STRIP_GAP_CHARS = 4;
 
     const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
     const { extensionStorageSession } = ChromeUtils.importESModule("resource://gre/modules/ExtensionStorage.sys.mjs");
@@ -451,9 +453,9 @@
     }
 
     // Drops the widgets of the lowest priority until the two sides fit `columns` characters, then shortens the message, which is the last to go. `columns` is undefined before the bar has a width.
-    function fit(left, right, columns) {
+    function fit(left, right, columns, gap_chars) {
       if (columns === undefined) return [left, right];
-      const chars = (side) => side.reduce((sum, widget) => sum + widget_chars(widget) + GAP_CHARS, 0);
+      const chars = (side) => side.reduce((sum, widget) => sum + widget_chars(widget) + gap_chars, 0);
       let kept = [left, right];
       for (const name of DROP_ORDER) {
         if (chars(kept[0]) + chars(kept[1]) <= columns) break;
@@ -901,13 +903,14 @@ ${INK_ROLES.map((role) => `#${BAR_ID}[data-look="strip"][data-mode-role="${role}
         apply_look(state.border);
         update_edge(state.focus_edge);
         bar.setAttribute("data-mode-style", state.mode_style);
-        apply_ink(state.mode_style, state.look);
+        // Before the ink check, which reads the bar's computed colors under this look.
         bar.setAttribute("data-look", state.look);
+        apply_ink(state.mode_style, state.look);
         const facts = facts_of(state);
         if (state.look === "strip") bar.setAttribute("data-mode-role", facts.mode_role);
         else bar.removeAttribute("data-mode-role");
         const [left_names, right_names] = facts.view.toast === undefined ? [state.left, state.right] : names_with_message(state.left, state.right);
-        const [left, right] = fit(widgets_for(left_names, facts), widgets_for(right_names, facts), columns);
+        const [left, right] = fit(widgets_for(left_names, facts), widgets_for(right_names, facts), columns, state.look === "strip" ? STRIP_GAP_CHARS : GAP_CHARS);
         arm_expiry(facts.view.toast, facts.now);
         const model = JSON.stringify([left, right, state.look, facts.mode_role]);
         bar.setAttribute("data-on", "");
