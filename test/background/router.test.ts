@@ -240,6 +240,28 @@ test("a background run that answers cancelled ends its count, and the steps afte
   assert.deepEqual(ran, ["close", "close", "next"]);
 });
 
+test("a command that counts itself runs once with the count, and with no count in its context when there is none", async () => {
+  const seen: (number | undefined)[] = [];
+  let reads = 0;
+  const { deps } = make_fake(
+    { "tab.next": { label: "Next", intent: "x", runs_in: "background", count: "repeat", counts_itself: true, run: (ctx) => void seen.push(ctx.count) } },
+    { active_tab: async () => (reads++, { tab_id: 1, window_id: 1, url: undefined }) },
+  );
+  const router = create_router(deps);
+  await router.run({ invocations: [{ id: "tab.next", count: 4 }], mode: "normal", may_prompt: true });
+  await router.run({ invocations: [{ id: "tab.next" }], mode: "normal", may_prompt: true });
+  await router.run({ invocations: [{ id: "tab.next", count: 1 }], mode: "normal", may_prompt: true });
+  assert.deepEqual(seen, [4, undefined, undefined]);
+});
+
+test("a command that counts itself ends like the loop: a refusal refuses, a cancel is done", async () => {
+  const { deps, log } = make_fake({ "a.b": { label: "AB", intent: "x", runs_in: "background", count: "repeat", counts_itself: true, run: () => { throw new Error("boom"); } } });
+  await create_router(deps).run({ invocations: [{ id: "a.b", count: 3 }], mode: "normal", may_prompt: true });
+  assert.deepEqual(log, ["refuse 7 boom"]);
+  const cancelled = make_fake({ "a.b": { label: "AB", intent: "x", runs_in: "background", count: "repeat", counts_itself: true, run: () => ({ ok: true, cancelled: true }) } });
+  assert.deepEqual(await create_router(cancelled.deps).run({ invocations: [{ id: "a.b", count: 3 }], mode: "normal" }), { ok: true });
+});
+
 test("the active tab is read again for each repeat and each invocation", async () => {
   let active = 1;
   const seen: number[] = [];

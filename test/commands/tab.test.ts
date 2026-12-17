@@ -39,7 +39,7 @@ function make_tabs(count: number, overrides: Partial<TabInfo>[] = []): TabInfo[]
   }));
 }
 
-function make_fake(tabs: TabInfo[], containers: Record<string, string> = {}, has_other_workspace = true) {
+function make_fake(tabs: TabInfo[], containers: Record<string, string> = {}, has_other_workspace = true, collapsed_groups: number[] = []) {
   const log: string[] = [];
   // The tab ids of each close that `u` reopens whole.
   const batches: number[][] = [];
@@ -67,6 +67,7 @@ function make_fake(tabs: TabInfo[], containers: Record<string, string> = {}, has
     listed_tabs: async () => [],
     focus_window: async (id) => void log.push(`focus ${id}`),
     tab_place: async () => undefined,
+    collapsed_group_ids: async () => collapsed_groups,
     last_used_tab_of: async () => undefined,
     discard: {} as TabDeps["discard"],
     toast: async () => {},
@@ -836,4 +837,150 @@ test("a pick from the line's tab list resolves to its tab when a hidden tab sits
   const background_items = listed_tabs(rows.map((r) => ({ id: r.id, index: r.index, windowId: 1, title: r.title, url: r.url, incognito: false, active: r.active, hidden: r.hidden })), { window_id: 1, incognito: false });
   assert.deepEqual(background_items.map((item) => `${item.number} ${item.title}`), ["1 A1", "2 A2", "3 A3"]);
   for (const item of line_items) assert.equal(pick_tab(background_items, `${item.number} ${item.title}`, 1).id, item.id);
+});
+
+// A counted tab key goes to its target in one activation. The router runs a `counts_itself` command once and hands it the count in the context.
+const counted_ctx = (id: string, ctx: CommandContext, count: number): CommandContext => {
+  const command = registry.get(id)!;
+  assert.equal(command.counts_itself, true, `${id} takes the whole count`);
+  assert.equal(apply_count(command, { id, count }).times, count);
+  return { ...ctx, count };
+};
+
+test("tab.next and tab.prev with a count activate only the target tab", async () => {
+  const { handlers, log } = make_fake(make_tabs(6));
+  await handlers.next(counted_ctx("tab.next", ctx_at(100), 3));
+  await handlers.prev(counted_ctx("tab.prev", ctx_at(105), 3));
+  assert.deepEqual(log, ["activate 103", "activate 102"]);
+});
+
+test("a count wraps past the end and equals that many single steps, however large", async () => {
+  const strip = make_tabs(5);
+  for (const count of [1, 4, 5, 7, 12, 999999]) {
+    for (const from of [100, 103]) {
+      const counted = make_fake(strip);
+      await counted.handlers.next({ ...ctx_at(from), count });
+      await counted.handlers.prev({ ...ctx_at(from), count });
+      let next_at = from - 100;
+      let prev_at = from - 100;
+      for (let step = 0; step < Math.min(count, 5 * 3); step++) {
+        next_at = wrap_index(next_at + 1, 5);
+        prev_at = wrap_index(prev_at - 1, 5);
+      }
+      // A count over 15 repeats whole turns of the 5 tabs, so the 15 single steps end where the full count does.
+      const full_turns = (count - Math.min(count, 15)) % 5;
+      assert.deepEqual(counted.log, [`activate ${100 + wrap_index(next_at + full_turns, 5)}`, `activate ${100 + wrap_index(prev_at - full_turns, 5)}`], `count ${count} from ${from}`);
+    }
+  }
+});
+
+test("a counted next and prev skip hidden tabs and stop at pinned ones", async () => {
+  const hidden = { hidden: true, active: false };
+  const { handlers, log } = make_fake(make_tabs(7, [{ pinned: true, active: false }, {}, hidden, {}, hidden, {}, {}]));
+  await handlers.next({ ...ctx_at(101), count: 3 });
+  await handlers.next({ ...ctx_at(101), count: 5 });
+  await handlers.prev({ ...ctx_at(101), count: 1 });
+  await handlers.prev({ ...ctx_at(103), count: 2 });
+  assert.deepEqual(log, ["activate 106", "activate 101", "activate 100", "activate 100"]);
+});
+
+test("a count of 1 or none is one step as before", async () => {
+  const { handlers, log } = make_fake(make_tabs(3));
+  await handlers.next(ctx_at(100));
+  await handlers.next({ ...ctx_at(100), count: 1 });
+  assert.deepEqual(log, ["activate 101", "activate 101"]);
+});
+
+// A strip that records its moves and applies them, so a stepping count can be told from a jump by what it reads and writes.
+function move_world(tabs: TabInfo[], collapsed_groups: number[] = []) {
+  const { deps, log } = make_fake(tabs, {}, true, collapsed_groups);
+  let strip = [...tabs];
+  let reads = 0;
+  const reindex = () => (strip = strip.map((tab, index) => ({ ...tab, index })));
+  const world: TabDeps = {
+    ...deps,
+    tabs_in_window: async () => (reads++, strip),
+    move: async (ids, index) => {
+      const id = ids[0]!;
+      log.push(`move ${id} ${index}`);
+      const from = strip.findIndex((tab) => tab.id === id);
+      const [moved] = strip.splice(from, 1);
+      strip.splice(index, 0, moved!);
+      reindex();
+    },
+  };
+  return { handlers: make_tab_handlers(world), log, order: () => strip.map((tab) => tab.id), reads: () => reads };
+}
+
+test("tab.move with a count and an offset makes one move to the clamped target", async () => {
+  const { handlers, log, order } = move_world(make_tabs(8));
+  await handlers.move(counted_ctx("tab.move", ctx_at(101), 3), move_args({ offset: 2 }));
+  assert.deepEqual(log, ["move 101 7"]);
+  assert.deepEqual(order(), [100, 102, 103, 104, 105, 106, 107, 101]);
+  const left = move_world(make_tabs(8));
+  await left.handlers.move({ ...ctx_at(105), count: 4 }, move_args({ offset: -1 }));
+  assert.deepEqual(left.log, ["move 105 1"]);
+});
+
+test("a counted tab.move equals that many single moves and clamps at the ends and the pinned edge", async () => {
+  const strips = [make_tabs(8), make_tabs(8, [{ pinned: true }, { pinned: true }])];
+  for (const strip of strips) {
+    for (const offset of [1, -1, 2, -3]) {
+      for (const count of [1, 2, 3, 9, 999999]) {
+        for (const from of [100, 101, 103, 107]) {
+          const counted = move_world(strip.map((tab) => ({ ...tab })));
+          await counted.handlers.move({ ...ctx_at(from), count }, move_args({ offset }));
+          const single = move_world(strip.map((tab) => ({ ...tab })));
+          for (let step = 0; step < Math.min(count, 20); step++) await single.handlers.move(ctx_at(from), move_args({ offset }));
+          assert.deepEqual(counted.order(), single.order(), `offset ${offset} count ${count} from ${from}`);
+          assert.ok(counted.log.length <= 1, "one move");
+        }
+      }
+    }
+  }
+});
+
+test("a counted tab.move with a place number moves once", async () => {
+  const { handlers, log } = move_world(make_tabs(6));
+  await handlers.move({ ...ctx_at(100), count: 3 }, move_args({ tab: "4", offset: 1 }));
+  assert.deepEqual(log, ["move 100 3"]);
+});
+
+// Each case keeps stepping: one move per offset, with the tabs read again before each.
+const stepping_cases: [string, TabInfo[], number, number, number][] = [
+  ["the tab sits in a split view", split_strip(6, 0), 100, 1, 2],
+  ["another split view lies on the way", make_tabs(6, [{}, {}, { split_id: 9 }, { split_id: 9 }, {}, {}]), 100, 1, 3],
+  ["a tab group edge lies on the way", make_tabs(6, [{}, {}, { group_id: 4 }, { group_id: 4 }, {}, {}]), 100, 1, 3],
+  ["the tab leaves its own group", make_tabs(6, [{ group_id: 4 }, { group_id: 4 }, {}, {}, {}, {}]), 100, 1, 3],
+  ["another split view lies on the way left", make_tabs(6, [{}, {}, { split_id: 9 }, { split_id: 9 }, {}, {}]), 105, -1, 4],
+];
+
+for (const [name, strip, from, offset, count] of stepping_cases) {
+  test(`a counted tab.move keeps stepping when ${name}`, async () => {
+    const counted = move_world(strip.map((tab) => ({ ...tab })));
+    await counted.handlers.move({ ...ctx_at(from), count }, move_args({ offset }));
+    const single = move_world(strip.map((tab) => ({ ...tab })));
+    for (let step = 0; step < count; step++) await single.handlers.move(ctx_at(from), move_args({ offset }));
+    assert.deepEqual(counted.order(), single.order());
+    assert.deepEqual(counted.log, single.log, "the same moves as that many single moves");
+    assert.ok(counted.log.length > 1, "more than one move");
+    assert.equal(counted.reads(), count, "the tabs are read once per step, the first read also serving the choice");
+  });
+}
+
+test("a counted tab.move steps when its own tab group is collapsed and jumps when it is open", async () => {
+  const strip = make_tabs(6, [{ group_id: 4 }, { group_id: 4 }, { group_id: 4 }, {}, {}, {}]);
+  const collapsed = move_world(strip.map((tab) => ({ ...tab })), [4]);
+  await collapsed.handlers.move({ ...ctx_at(100), count: 2 }, move_args({ offset: 1 }));
+  assert.equal(collapsed.log.length, 2, "steps while the group is collapsed");
+  const open = move_world(strip.map((tab) => ({ ...tab })), []);
+  await open.handlers.move({ ...ctx_at(100), count: 2 }, move_args({ offset: 1 }));
+  assert.equal(open.log.length, 1, "jumps inside an expanded group");
+});
+
+test("a stepping tab.move stops at the first step that moves nothing", async () => {
+  const { handlers, log, reads } = move_world(split_strip(6, 4));
+  await handlers.move({ ...ctx_at(104), count: 999999 }, move_args({ offset: 1 }));
+  assert.deepEqual(log, []);
+  assert.ok(reads() <= 3, `read ${reads()} times`);
 });
