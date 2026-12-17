@@ -1,6 +1,6 @@
 // Decides, for one key token, whether the page keeps the key. Holds keys that
 // arrive before the compiled keymap is read, while a bundle loads or while the command line hands focus back, and replays them in order once they can run.
-// A replayed key the keymap does not take goes back to the page through its `on_replay_pass_`, as a synthetic event that loses its default action. During a load only keys that can bind wait, so every other key keeps its default action.
+// A replayed key the keymap does not take goes back to the page through its `on_replay_pass_`, as a synthetic event that loses its default action. The one exception is a printable key held in a field, which types there when a vim start refused or failed (see `replay`). During a load only keys that can bind wait, so every other key keeps its default action.
 
 import type { Mode, TreeBranch, TreeLeaf } from "../shared/index.ts";
 import type { MatchResult } from "../shared/keys/index.ts";
@@ -20,7 +20,7 @@ export const DEFAULT_CHORDS = /^<(?:C-[adfgioruvx[]|CS-g|A-[,?jkmo])>$/;
 export type OnReplayPass = () => void;
 
 // A key waiting for replay. Keys handed back by the command line have no way to reach the page again.
-type HeldKey = { token_: string; on_replay_pass_?: OnReplayPass | undefined; repeat?: boolean | undefined; physical_?: string | null | undefined };
+type HeldKey = { token_: string; field_?: unknown; on_replay_pass_?: OnReplayPass | undefined; repeat?: boolean | undefined; physical_?: string | null | undefined };
 
 // The keys typed so far in a half-typed sequence. Which-key reads it.
 // `held_` marks a group a hold keeps open: the panel shows at once and says how to leave.
@@ -45,6 +45,8 @@ export type KeyFlowDeps = {
   run_leaf_: (leaf: TreeLeaf, count: number | undefined, repeat: boolean) => boolean | void;
   leave_insert_: () => void;
   in_editable_field_: () => boolean;
+  // The deepest focused element. A key held in a field replays as typing only while that same field has the focus.
+  focused_: () => unknown;
   // True once a click or a first key of the user's own reached this window.
   user_input_seen_: () => boolean;
   // True while a load or switch blur window is open (blur_on_load or focus_on_load).
@@ -196,7 +198,7 @@ export function create_key_flow(deps: KeyFlowDeps) {
     // Before the keymap is read nothing is known to bind, so every key waits, and a default chord such as <C-o> must not reach Firefox's own shortcut (Open File). A chord outside the default keymap passes at once, because a held one replays as a synthetic key and loses its Firefox action.
     if (!matcher && is_chord(token) && !DEFAULT_CHORDS.test(token)) return "pass";
     if (!matcher || browser_chord_in(mode, token) || waits_for_replay(matcher, mode, token)) {
-      held_keys.push({ token_: typed_token, on_replay_pass_, repeat, physical_: physical });
+      held_keys.push({ token_: typed_token, field_: deps.in_editable_field_() && deps.focused_(), on_replay_pass_, repeat, physical_: physical });
       return "cancel";
     }
     const last_held = held_keys.at(-1)?.token_;
@@ -293,13 +295,13 @@ export function create_key_flow(deps: KeyFlowDeps) {
   // A replayed key can start another load, and the keys behind it wait for that load too.
   const replay = () => {
     while (matcher && held_keys.length > 0 && !deps.is_loading_()) {
-      const { token_: token, on_replay_pass_, repeat, physical_ } = held_keys.shift()!;
+      const { token_: token, field_, on_replay_pass_, repeat, physical_ } = held_keys.shift()!;
       typed_now = token;
       if (token === SEQUENCE_BREAK) reset_sequence_();
       else if (decide(matcher, layout_token(token, physical_, []), repeat === true, physical_) === "pass") {
-        // A synthetic key event has no default action, so a printable key types through the editing path instead.
+        // A key held in a field (vim mode waiting on its load) that passes after the start refused or failed. A synthetic key event has no default action, so a printable key types through the editing path, in the field it was pressed in. Other held keys keep the synthetic replay.
         const text = text_of(typed_now);
-        if (text && deps.in_editable_field_() && deps.type_text_) deps.type_text_(text);
+        if (text && field_ === deps.focused_()) deps.type_text_?.(text);
         else on_replay_pass_?.();
       }
     }

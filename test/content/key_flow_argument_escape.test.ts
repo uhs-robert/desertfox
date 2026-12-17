@@ -19,6 +19,7 @@ function make_flow(mode: Mode) {
   const ran: string[] = [];
   const sink_tokens: string[] = [];
   const flow = create_key_flow({
+    focused_: () => ({}),
     user_input_seen_: () => false,
     blur_window_open_: () => false,
     in_editable_field_: () => false,

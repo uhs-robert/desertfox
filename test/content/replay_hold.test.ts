@@ -31,6 +31,7 @@ function make_page() {
   const events: string[] = [];
   const loads: Load[] = [];
   const flow = create_key_flow({
+    focused_: () => ({}),
     user_input_seen_: () => false,
     blur_window_open_: () => false,
     get_mode_: state.get_mode_,
