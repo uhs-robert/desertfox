@@ -160,6 +160,18 @@ test("a failed load shows an error, replays the held keys in the current mode an
   assert.deepEqual(page.errors, ["DesertFox could not load hints", "needs hints"]);
 });
 
+test("a key pressed in the turn after a failed load queues behind the held keys", async () => {
+  const page = make_page();
+  page.press("f", "x");
+  page.loads[0]!.finish(false);
+  for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+  assert.equal(page.host.is_loading_(), true, "the hold lasts until the replay");
+  page.press("j");
+  assert.equal(page.decisions.at(-1), "j:cancel");
+  await page.settle_failed();
+  assert.deepEqual(page.events, ["run log_x", "run log_j"]);
+});
+
 test("a bundle that registers no handler refuses with the reason and the held keys still replay", async () => {
   const page = make_page();
   page.press("f", "x");
@@ -472,6 +484,7 @@ test("run_command answers failed for a failed load and for a bundle with no hand
   const lost = page.host.api.run_command_("hint.run", "hints", {});
   page.loads[0]!.finish(false);
   assert.deepEqual(await lost, { ok: false, message: "DesertFox could not load hints" });
+  await page.settle_failed();
   assert.equal(page.host.is_loading_(), false);
   const empty = page.host.api.run_command_("hint.run", "hints", {});
   page.loads[1]!.finish(true);
