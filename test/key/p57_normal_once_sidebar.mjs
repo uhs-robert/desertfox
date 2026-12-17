@@ -110,6 +110,26 @@ export async function run_cases(context) {
     await hide_panel();
   });
 
+  await run_case("in the history list, Alt+O then 3J switches the tab and the focus ends where a single J leaves it", async () => {
+    const selected = () => chrome(`(async () => ${W}.gBrowser.tabContainer.selectedIndex)()`);
+    const after = async (keys, what) => {
+      await select_first_tab();
+      await show_history();
+      await into_list();
+      await arm();
+      await press_keys(...keys);
+      await explain(poll_until(`${what} to switch to the second tab`, async () => (await selected()) === 1, { timeout_ms: 5000 }));
+      await explain(poll_until("the hold to end after the leaf", async () => (await held()) === null));
+      await sleep(500);
+      const now = await focus();
+      await hide_panel();
+      return now;
+    };
+    const single = await after(["J"], "J");
+    const counted = await after(["3", "J"], "3J");
+    expect(JSON.stringify(counted) === JSON.stringify(single), `3J left the focus at ${JSON.stringify(counted)}, a single J at ${JSON.stringify(single)}`);
+  });
+
   await run_case("Escape and a key the tree lacks end the hold and run nothing, and the idle time spares a hold that shows the root list", async () => {
     await select_first_tab();
     await show_history();

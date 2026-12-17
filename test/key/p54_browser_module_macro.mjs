@@ -68,6 +68,33 @@ export async function run_cases(context) {
     expect((await selected_index()) === 3, `the replay left tab ${await selected_index()}, not tab 3`);
   });
 
+  await run_case("on about:preferences: qa 3J q records one tab.next with the count, and @a replays it as one switch each time", async () => {
+    await home("bmm_macro_count");
+    for (const url of ["about:preferences", "about:robots", "about:robots", "about:robots"]) await open_tab(url);
+    await select_index(1);
+    await focus_page();
+    await start_recording("a");
+    await watch_switches();
+    await press_keys("3", "J");
+    await poll_until("3J to select tab 4", async () => (await selected_index()) === 4);
+    await context.sleep(300);
+    expect((await switch_count()) === 1, `3J switched ${await switch_count()} times while recording`);
+    await select_index(1);
+    await focus_page();
+    const macro = await stop_recording();
+    expect(macro.length === 1 && macro[0].id === "tab.next" && macro[0].count === 3, `the macro holds ${JSON.stringify(macro)}, not one tab.next with count 3`);
+
+    for (const run of [1, 2]) {
+      await select_index(1);
+      await focus_page();
+      await watch_switches();
+      await press_keys("@", "a");
+      await poll_until(`@a run ${run} to replay 3J`, async () => (await selected_index()) === 4);
+      await context.sleep(500);
+      expect((await selected_index()) === 4 && (await switch_count()) === 1, `@a run ${run} left tab ${await selected_index()} after ${await switch_count()} switches, not one switch to tab 4`);
+    }
+  });
+
   await run_case("a held J on about:preferences records one step", async () => {
     await home("bmm_macro_hold");
     // On a web page DesertFox's content script runs J through the router, which records every repeat, so the held key must stay on module pages: more of them than it repeats.

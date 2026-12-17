@@ -39,13 +39,10 @@ function started(records_keys: boolean, { private_window = false, records_privat
 }
 
 test("while the tree says records_keys, a native leaf that ran is reported with its keys, count and tab, and a forward leaf is not", () => {
-  const { type, press, sent, window, firefox } = started(true);
+  const { type, press, sent, window } = started(true);
   type("3", "J");
-  assert.deepEqual(sent("macro.step"), [], "j waits behind the counted J, so the recorded order is kept");
   press("j");
   type("x", "x");
-  const asked = (firefox.read_holder("desertfox_browser_module_from_module") ?? []) as { id: string; kind: string }[];
-  firefox.extension_writes("desertfox_browser_module_from_extension", [{ v: BROWSER_MODULE_PROTOCOL_VERSION, reply_to: asked.find(({ kind }) => kind === "run")!.id, ok: true }]);
   assert.deepEqual(window.tab_moves, [], "the counted J goes to the extension, which records it as the router does");
   const steps = sent("macro.step");
   assert.deepEqual(steps.map(({ keys, count }: { keys: string; count: number }) => [keys, count]), [["j", 0]], "no step for the forwarded J, so a replay runs it once");

@@ -3582,7 +3582,7 @@ test("3J and 3K move the focused tab three places, over groups as three presses 
   press("3");
   assert.ok(press("J").prevented);
   assert.deepEqual(moves.map(([, side]) => side), ["after", "after", "after"]);
-  assert.deepEqual(names(), ["t0", "open-label", "t2", "t3", "t4", "closed-label"].flatMap((name) => (name === "t4" ? [name] : [name])).slice(0, 5).concat(["t1"]).concat(["closed-label"]).filter((name, index, list) => list.indexOf(name) === index) && names());
+  assert.deepEqual(names(), ["t0", "open-label", "t2", "t3", "t4", "closed-label", "t1"]);
   assert.equal(tab_container.ariaFocusedItem, by_name("t1"));
   press("3");
   press("K");

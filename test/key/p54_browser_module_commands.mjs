@@ -130,6 +130,38 @@ export async function run_cases(context) {
       await close_others();
     });
 
+    await run_case(`on ${page}: 4J lands where four single J land, past a hidden tab and a split pair`, async () => {
+      await two_tabs("skip");
+      // Tabs: 0 home, 1 and 2 the page, then 3 hidden, 4 and 5 a split pair, 6 to 9 plain. A collapsed group is not covered: the extension counts its tabs as stops and Firefox's own J does not.
+      await chrome(`(async () => {
+        const w = ${W};
+        for (let n = 0; n < 7; n++) w.gBrowser.addTrustedTab("about:blank");
+        const tabs = [...w.gBrowser.tabs];
+        w.gBrowser.hideTab(tabs[3]);
+        w.gBrowser.addTabSplitView([tabs[4], tabs[5]]);
+        w.gBrowser.selectedTab = tabs[2];
+      })()`);
+      await focus_page();
+      // Firefox's own J, three times, is the oracle for the target.
+      const target = await chrome(`(async () => {
+        const w = ${W};
+        const start = w.gBrowser.selectedTab;
+        for (let n = 0; n < 4; n++) w.gBrowser.tabContainer.advanceSelectedTab(1, true);
+        const at = w.gBrowser.tabContainer.selectedIndex;
+        w.gBrowser.selectedTab = start;
+        return at;
+      })()`);
+      expect(target !== 6, `the oracle landed on tab 6, the same as four plain steps, so no tab was skipped and the case proves nothing`);
+      await focus_page();
+      await steps.watch_switches();
+      await press_keys("4J");
+      await poll_until(`4J on ${page} to switch the tab`, async () => (await steps.switch_count()) >= 1);
+      await sleep(400);
+      expect((await steps.switch_count()) === 1, `4J switched ${await steps.switch_count()} times, not once`);
+      expect((await selected_index()) === target, `4J landed on tab ${await selected_index()}, four single J land on tab ${target}`);
+      await close_others();
+    });
+
     await run_case(`on ${page}: zi zooms, Wn opens a window, and : opens the command line panel`, async () => {
       await two_tabs("bar");
       const zoom_before = await zoom();

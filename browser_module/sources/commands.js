@@ -558,42 +558,14 @@ function define(core) {
   }
 
   // A counted tab switch goes to the extension, whose one call lands on the target tab with Firefox's own rules (hidden tabs, collapsed groups, wrap). A loop of native switches stops at MAX_NATIVE_REPEAT and selects every tab on the way.
+  // It is sent as any forwarded key is: no second send and no native run, whatever the answer. A key typed before the answer races it as it does behind every forwarded key.
   const FORWARDED_COUNT_KEYS = new Set(["tab.next", "tab.prev"]);
-  // The keys typed while such a call waits. They run after its answer, so a key never overtakes the switch. A call the extension never answers frees them after FORWARD_WAIT_MS, and the call is never sent a second time.
-  const FORWARD_WAIT_MS = 1500;
-  const behind_forward = new WeakMap();
   const forwards_count = (leaf, result, walk) => typeof leaf === "object" && leaf !== null && FORWARDED_COUNT_KEYS.has(leaf.native) && result.count > 1 && result.register_keys_ === undefined && walk.caller?.run_native === undefined;
-
-  function forward_counted(result, path, walk, context, on_reply) {
-    const win = context.window;
-    const hold = { waiting: [] };
-    let released = false;
-    const release = () => {
-      if (released) return;
-      released = true;
-      if (behind_forward.get(win) === hold) behind_forward.delete(win);
-      for (const run_waiting of hold.waiting) run_waiting();
-    };
-    behind_forward.set(win, hold);
-    const answered = (reply) => {
-      on_reply?.(reply);
-      release();
-    };
-    const sent = forward(result, path, walk, win, answered, context.event.repeat === true);
-    if (!sent) release();
-    else win.setTimeout(release, FORWARD_WAIT_MS);
-    return sent;
-  }
 
   // Returns whether the leaf ran, or was spent on purpose.
   function run_leaf(result, path, walk, context, token, on_reply) {
-    const waiting_behind = behind_forward.get(context.window);
-    if (waiting_behind) {
-      waiting_behind.waiting.push(() => run_leaf(result, path, walk, context, token, on_reply));
-      return true;
-    }
     const leaf = result.leaf.scope;
-    if (forwards_count(leaf, result, walk)) return forward_counted(result, path, walk, context, on_reply);
+    if (forwards_count(leaf, result, walk)) return forward(result, path, walk, context.window, on_reply, context.event.repeat === true);
     if (leaf === "forward") {
       if (walk.caller?.forward?.(path.join(" "), result.count ?? 0, result.register_keys_ !== undefined) === true) return true;
       // Find is refused in private tabs, so Firefox keeps the key and its quick find works there.

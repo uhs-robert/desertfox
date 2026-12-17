@@ -39,6 +39,21 @@ export async function run_cases(context) {
   const access_before = await private_access();
   on_teardown(() => set_private_access(access_before));
 
+  await run_case("with private window access 2J on about:privatebrowsing switches once, straight to the third tab", async () => {
+    await set_private_access(true);
+    await poll_until("DesertFox to gain private window access", async () => (await private_access()) === true);
+    await open_private_window();
+    await select("about:privatebrowsing");
+    await focus_page();
+    await steps.watch_switches();
+    await context.press_keys("2", "J");
+    await poll_until("2J to switch the private tab", async () => (await steps.switch_count()) >= 1, { timeout_ms: 5000 });
+    await sleep(400);
+    expect((await steps.switch_count()) === 1, `2J switched ${await steps.switch_count()} times, not once`);
+    expect((await selected_spec()) === "about:home", `2J landed on ${await selected_spec()}, not about:home`);
+    await close_private_windows();
+  });
+
   await run_case("with private window access J switches exactly one tab on about:privatebrowsing, about:newtab and about:home", async () => {
     await set_private_access(true);
     await poll_until("DesertFox to gain private window access", async () => (await private_access()) === true);
