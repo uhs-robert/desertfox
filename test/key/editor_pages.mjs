@@ -50,9 +50,10 @@ export function editor_page(id) {
         listSelections: () => [{ anchor: pos_of(anchor), head: pos_of(head) }],
         indexFromPos: (pos) => index_of(pos),
         posFromIndex: (index) => pos_of(index),
-        setSelection: (from, to) => {
-          anchor = index_of(from);
-          head = index_of(to);
+        getCursor: (which) => pos_of(which === "anchor" ? anchor : head),
+        setSelections: (ranges, primary) => {
+          anchor = index_of(ranges[primary].anchor);
+          head = index_of(ranges[primary].head);
           publish();
         },
         replaceRange: (insert, from, to, origin) => {

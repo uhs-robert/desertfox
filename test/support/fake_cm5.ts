@@ -4,9 +4,10 @@ const made_by_page = new WeakSet<object>();
 
 // `cloneInto` as Firefox gives it to a content script: a copy that the page accepts.
 export const fake_clone_into = <Value extends object>(value: Value): Value => {
-  const copy = { ...value };
+  const copy = (Array.isArray(value) ? [...value] : { ...value }) as Record<string, unknown>;
+  for (const [key, inner] of Object.entries(copy)) if (inner && typeof inner === "object") copy[key] = fake_clone_into(inner);
   made_by_page.add(copy);
-  return copy;
+  return copy as Value;
 };
 
 export const install_page_globals = (): void => {
@@ -29,6 +30,8 @@ export class FakeCm5 {
   text: string;
   anchor = 0;
   head = 0;
+  // Cursors other than the primary one, as flat ranges. They move with the text as CodeMirror's do.
+  others: { anchor: number; head: number }[] = [];
   read_only: boolean | "nocursor" = false;
   key_map = "default";
   // The states before each undo step, and before each undone step.
@@ -45,7 +48,12 @@ export class FakeCm5 {
   }
 
   listSelections() {
-    return [{ anchor: this.pos_of(this.anchor), head: this.pos_of(this.head) }];
+    const all = [{ anchor: this.anchor, head: this.head, primary: true }, ...this.others.map((other) => ({ ...other, primary: false }))].sort((a, b) => Math.min(a.anchor, a.head) - Math.min(b.anchor, b.head));
+    return all.map((range) => ({ anchor: this.pos_of(range.anchor), head: this.pos_of(range.head) }));
+  }
+
+  getCursor(which: "anchor" | "head"): Pos {
+    return this.pos_of(which === "anchor" ? this.anchor : this.head);
   }
 
   indexFromPos(pos: Pos): number {
@@ -60,9 +68,10 @@ export class FakeCm5 {
     return this.pos_of(index);
   }
 
-  setSelection(anchor: Pos, head: Pos): void {
-    this.anchor = this.indexFromPos(anchor);
-    this.head = this.indexFromPos(head);
+  setSelections(ranges: { anchor: Pos; head: Pos }[], primary: number): void {
+    const flat = ranges.map((range) => ({ anchor: this.indexFromPos(range.anchor), head: this.indexFromPos(range.head) }));
+    ({ anchor: this.anchor, head: this.head } = flat[primary]!);
+    this.others = flat.filter((_range, index) => index !== primary);
   }
 
   replaceRange(text: string, from: Pos, to: Pos, origin: string): void {
@@ -74,6 +83,8 @@ export class FakeCm5 {
     this.undone = [];
     this.last_origin = origin;
     this.text = this.text.slice(0, start) + text + this.text.slice(end);
+    const shift = (at: number) => (at >= end ? at - (end - start) + text.length : at);
+    this.others = this.others.map((other) => ({ anchor: shift(other.anchor), head: shift(other.head) }));
     this.anchor = this.head = start + text.length;
   }
 

@@ -7,9 +7,10 @@ type Pos = { line: number; ch: number };
 type Cm5 = {
   getValue: () => string;
   listSelections: () => { anchor: Pos; head: Pos }[];
+  getCursor: (which: "anchor" | "head") => Pos;
+  setSelections: (ranges: { anchor: Pos; head: Pos }[], primary: number) => void;
   indexFromPos: (pos: Pos) => number;
   posFromIndex: (index: number) => Pos;
-  setSelection: (anchor: Pos, head: Pos) => void;
   // The origin has no `+` or `*` prefix, so CodeMirror never merges this change into the one before it: one engine edit is one undo step.
   replaceRange: (text: string, from: Pos, to: Pos, origin: string) => void;
   undo: () => void;
@@ -19,17 +20,29 @@ type Cm5 = {
 
 // A position of the page, read and made again here: the page call takes only the copy that `into_page` made.
 const to_page = (pos: Pos): Pos => into_page({ line: pos.line, ch: pos.ch });
-const pos_at = (editor: Cm5, index: number): Pos => to_page(editor.posFromIndex(index));
+const plain = (pos: Pos): Pos => ({ line: pos.line, ch: pos.ch });
+
+// The primary selection is the one that `getCursor` reports. `listSelections` is in document order, so the primary is found in it by its ends.
+const primary_of = (editor: Cm5, ranges: { anchor: Pos; head: Pos }[]): number => {
+  const [anchor, head] = [editor.getCursor("anchor"), editor.getCursor("head")];
+  const same = (a: Pos, b: Pos) => a.line === b.line && a.ch === b.ch;
+  return Math.max(0, ranges.findIndex((range) => same(range.anchor, anchor) && same(range.head, head)));
+};
 
 export const cm5: Adapter<Cm5> = {
   find: (root) => page_of<{ CodeMirror?: Cm5 }>(root)?.CodeMirror,
   text: (editor) => editor.getValue(),
   selection: (editor) => {
-    const { anchor, head } = editor.listSelections()[0]!;
-    return { anchor: editor.indexFromPos(to_page(anchor)), head: editor.indexFromPos(to_page(head)) };
+    return { anchor: editor.indexFromPos(to_page(editor.getCursor("anchor"))), head: editor.indexFromPos(to_page(editor.getCursor("head"))) };
   },
-  select: (editor, anchor, head) => editor.setSelection(pos_at(editor, anchor), pos_at(editor, head)),
-  replace: (editor, start, end, text) => editor.replaceRange(text, pos_at(editor, start), pos_at(editor, end), "desertfox"),
+  // Only the primary selection changes. The other cursors go back as they were, in one copy that `into_page` makes.
+  select: (editor, anchor, head) => {
+    const ranges = editor.listSelections();
+    const at = primary_of(editor, ranges);
+    const next = ranges.map((range, index) => (index === at ? { anchor: plain(editor.posFromIndex(anchor)), head: plain(editor.posFromIndex(head)) } : { anchor: plain(range.anchor), head: plain(range.head) }));
+    editor.setSelections(into_page(next), at);
+  },
+  replace: (editor, start, end, text) => editor.replaceRange(text, to_page(editor.posFromIndex(start)), to_page(editor.posFromIndex(end)), "desertfox"),
   undo: (editor) => editor.undo(),
   redo: (editor) => editor.redo(),
   read_only: (editor) => !!editor.getOption("readOnly"),

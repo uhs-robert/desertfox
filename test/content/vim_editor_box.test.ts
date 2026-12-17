@@ -75,3 +75,17 @@ test("an editor that is read-only, runs its own vim, has no instance or holds to
   assert.equal(accepts(cm5, fake_root(new FakeCm5("x".repeat(MAX_TEXT_LENGTH)))), true);
   assert.equal(accepts(cm5, fake_root(new FakeCm5("x".repeat(MAX_TEXT_LENGTH + 1)))), false, "over the cap");
 });
+
+test("only the primary selection moves, whichever place it has in the list, and the other cursors stay", () => {
+  const { editor, root, box } = open("one two three");
+  // The primary cursor is the later one in the document, so index 0 of the list is a secondary cursor.
+  editor.others = [{ anchor: 0, head: 0 }];
+  editor.anchor = editor.head = 8;
+  assert.deepEqual([box.selectionStart, box.selectionEnd], [8, 8], "the primary is read, not the first of the list");
+  box.setSelectionRange(4, 7);
+  assert.deepEqual([editor.anchor, editor.head], [4, 7]);
+  assert.deepEqual(editor.others, [{ anchor: 0, head: 0 }]);
+  run_editor_command(cm5, root, "delete");
+  assert.equal(box.value, "one  three");
+  assert.deepEqual(editor.others, [{ anchor: 0, head: 0 }], "an edit at the primary leaves the other cursor");
+});
