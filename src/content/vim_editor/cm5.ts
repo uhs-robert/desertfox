@@ -15,29 +15,26 @@ type Cm5 = {
   replaceRange: (text: string, from: Pos, to: Pos, origin: string) => void;
   undo: () => void;
   redo: () => void;
-  getOption: (name: "readOnly" | "keyMap") => unknown;
+  getOption: (name: "readOnly") => unknown;
 };
 
-// A position of the page, read and made again here: the page call takes only the copy that `into_page` made.
+// A position of the page as a plain copy, as `cloneInto` needs it.
 const plain = ({ line, ch }: Pos): Pos => ({ line, ch });
-const to_page = (pos: Pos): Pos => into_page(plain(pos));
 const key_of = (pos: Pos): string => pos.line + ":" + pos.ch;
 
 export const cm5: Adapter<Cm5> = {
-  find: (root) => page_of<{ CodeMirror?: Cm5 }>(root)?.CodeMirror,
-  text: (editor) => editor.getValue(),
-  selection: (editor) => ({ anchor: editor.indexFromPos(to_page(editor.getCursor("anchor"))), head: editor.indexFromPos(to_page(editor.getCursor("head"))) }),
-  // Only the primary selection changes: `getCursor` names it, and the list, which is in document order, is searched for its head. The other cursors go back as they were, in one copy that `into_page` makes.
-  select: (editor, anchor, head) => {
+  find_: (root) => page_of<{ CodeMirror?: Cm5 }>(root)?.CodeMirror,
+  text_: (editor) => editor.getValue(),
+  selection_: (editor) => ({ anchor_: editor.indexFromPos(editor.getCursor("anchor")), head_: editor.indexFromPos(editor.getCursor("head")) }),
+  // Only the primary selection changes: `getCursor` names it, and the list, which is in document order, is searched for its head. The list goes back as one `into_page` copy of plain ranges. `listSelections` hands out the editor's own array, so the page's list is copied and never written.
+  select_: (editor, anchor, head) => {
     const ranges = [...editor.listSelections()];
     const primary = key_of(editor.getCursor("head"));
     const at = Math.max(0, ranges.findIndex((range) => key_of(range.head) === primary));
     ranges[at] = { anchor: editor.posFromIndex(anchor), head: editor.posFromIndex(head) };
     editor.setSelections(into_page(ranges.map((range) => ({ anchor: plain(range.anchor), head: plain(range.head) }))), at);
   },
-  replace: (editor, start, end, text) => editor.replaceRange(text, to_page(editor.posFromIndex(start)), to_page(editor.posFromIndex(end)), "desertfox"),
-  undo: (editor) => editor.undo(),
-  redo: (editor) => editor.redo(),
-  read_only: (editor) => !!editor.getOption("readOnly"),
-  own_vim: (editor) => /^vim/.test(String(editor.getOption("keyMap"))),
+  replace_: (editor, start, end, text) => editor.replaceRange(text, editor.posFromIndex(start), editor.posFromIndex(end), "desertfox"),
+  history_: (editor, direction) => editor[direction](),
+  read_only_: (editor) => !!editor.getOption("readOnly"),
 };
