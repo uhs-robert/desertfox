@@ -2,31 +2,74 @@ import { get_config } from "../background/config_main.ts";
 import { NEW_TAB_PAGE_FILE } from "../shared/config.ts";
 import { define } from "../shared/registry/builtin.ts";
 import { open_in, require_tab_id, typed_url_target, WHERE_PARAM } from "./open_target.ts";
+import { has_content_script, is_locked_page, send_to_tab } from "../background/browser_deps.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
+import type { CommandContext } from "../shared/command.ts";
+import type { Outcome } from "../shared/index.ts";
+import { PAGE_HISTORY_GO, type HistoryDirection } from "../shared/page_history.ts";
+import { refused_as } from "../shared/swallow.ts";
 import { SEND_KEY_MAX_TIMES } from "../shared/send_key_limit.ts";
 import { home_page_url, own_pages } from "../shared/url_build.ts";
 import { browser_reload_clear_deps, make_reload_clear } from "./reload_clear.ts";
 
 const reload_clear = make_reload_clear(browser_reload_clear_deps);
 
+// Firefox keeps 50 session history entries by default, so a longer stepping count cannot go further.
+export const MAX_STEPPED_HISTORY = 50;
+
+export type PageHistoryDeps = {
+  step: (tab_id: number, direction: HistoryDirection) => Promise<void>;
+  // True only where the top frame runs DesertFox's own page code that can jump. A locked page keeps stepping.
+  can_jump: (tab_id: number) => Promise<boolean>;
+  // The reply of the top frame, or nothing when the page left before it answered.
+  jump: (tab_id: number, direction: HistoryDirection, steps: number) => Promise<Outcome | undefined>;
+};
+
+export function make_page_history_handlers(deps: PageHistoryDeps) {
+  const go = (direction: HistoryDirection) => async (ctx: CommandContext) => {
+    const tab_id = require_tab_id(ctx);
+    const count = ctx.count ?? 1;
+    if (count === 1) return deps.step(tab_id, direction);
+    if (await deps.can_jump(tab_id)) {
+      // No reply means the page already left, so the jump may have happened. Stepping now could go further than asked.
+      const reply = await deps.jump(tab_id, direction, count);
+      if (reply?.ok === false) throw new RuntimeRefusal(reply.message);
+      return;
+    }
+    for (let step = 0; step < Math.min(count, MAX_STEPPED_HISTORY); step++) await deps.step(tab_id, direction);
+  };
+  return { back: go("back"), forward: go("forward") };
+}
+
+export const browser_page_history_deps: PageHistoryDeps = {
+  step: async (tab_id, direction) => void (await (direction === "back" ? browser.tabs.goBack(tab_id) : browser.tabs.goForward(tab_id))),
+  can_jump: async (tab_id) => !(await is_locked_page(tab_id)) && (await has_content_script(tab_id, 0)),
+  // Frame 0 whatever frame the key came from: the history belongs to the tab.
+  jump: (tab_id, direction, steps) => refused_as(send_to_tab(tab_id, { type: "run_in_content", invocations: [{ id: PAGE_HISTORY_GO, args: { direction, steps }, bundle: "page" }] }, 0), undefined),
+};
+
+const history_handlers = make_page_history_handlers(browser_page_history_deps);
+
 define("page.back", {
   label: "Back",
-  intent: "Go back one page in the tab history. A count prefix goes back that many pages.",
+  intent: "Go back one page in the tab history. A count prefix goes back that many pages in one jump, as far as the history reaches.",
   bridge: false,
   runs_in: "background",
   count: "repeat",
+  counts_itself: true,
   modes: ["normal", "item"],
-  run: async (ctx) => browser.tabs.goBack(require_tab_id(ctx)),
+  run: (ctx) => history_handlers.back(ctx),
 });
 
 define("page.forward", {
   label: "Forward",
-  intent: "Go forward one page in the tab history. A count prefix goes forward that many pages.",
+  intent: "Go forward one page in the tab history. A count prefix goes forward that many pages in one jump, as far as the history reaches.",
   bridge: false,
   runs_in: "background",
   count: "repeat",
+  counts_itself: true,
   modes: ["normal", "item"],
-  run: async (ctx) => browser.tabs.goForward(require_tab_id(ctx)),
+  run: (ctx) => history_handlers.forward(ctx),
 });
 
 define("page.reload", {

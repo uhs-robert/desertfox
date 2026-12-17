@@ -38,6 +38,7 @@ The detail of the long entries is in the "Shared files for ..." sections of thes
 - `site/`, `completion/`, `hints/`, `ui/`: pure views, rows and text rules. See their READMEs.
 - `copy/`: copy and yank helpers, one of which writes the clipboard. See its README.
 - `url_build.ts`: URL math: `openable_url` (the one allow-list for opening an address), `parent_url`, `root_url`, `url_target`, `engine_search_url`, `engine_url`, `own_pages`.
+- `page_history.ts`: the handler id and direction type of the counted history jump of `page.back` and `page.forward`.
 - `page_bundle_tag.ts`: the extension pages' side of a bundle load: `listen_for_bundle_requests` adds the `<script src>` tag when the background asks.
 - `registry/`: the command registry, the one validator and the command line parser. See its README.
 - `engines/`: search engines as URL templates with slots, and the tree resolver. Outside the barrel. See its README.

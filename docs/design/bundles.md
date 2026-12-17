@@ -138,7 +138,7 @@ Tests: `test/item_act.test.ts` (the checkbox search and the focus ring on fakes)
 
 Behavior of the `src/content/page` files, moved here from `src/content/page/README.md`.
 
-The `page` bundle (`page.js`, its limit is in `MAX_BYTES` in `tools/build.mjs`). The background injects it into a frame on the first run of `scroll.align`, `copy.url`, `page.focus_input`, `mark.add`, `mark.jump`, `mark.step` or `page.jump`. These commands are rare, so their code stays out of `content.js`. The bundle also answers the background's `get_selection` and `get_jump_offset` messages (the router asks for the offset before a command with the `jumps` flag, which loads this bundle on the first such command in a page), arms the leave watch, and the background injects it when a frame gives no answer (`src/background/selection_ask.ts`).
+The `page` bundle (`page.js`, its limit is in `MAX_BYTES` in `tools/build.mjs`). The background injects it into a frame on the first run of `scroll.align`, `copy.url`, `page.focus_input`, `mark.add`, `mark.jump`, `mark.step`, `page.jump` or the counted jump of `page.back` and `page.forward` (`page.history_go`). These commands are rare, so their code stays out of `content.js`. The bundle also answers the background's `get_selection` and `get_jump_offset` messages (the router asks for the offset before a command with the `jumps` flag, which loads this bundle on the first such command in a page), arms the leave watch, and the background injects it when a frame gives no answer (`src/background/selection_ask.ts`).
 
 - `selection.ts`: the selected text of the frame, read from the focused text field first and from the page selection otherwise.
 - `align.ts`: the code of `scroll.align`.

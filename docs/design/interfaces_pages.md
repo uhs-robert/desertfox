@@ -19,6 +19,15 @@ Two keys in one group may share a label only when they run the same binding (`zi
 
 - In the browser it draws in a closed shadow root, styled through the CSS variables in [Styles](config.md#styles). It appears after a delay that is a setting.
 
+### Counted back and forward
+
+`page.back` and `page.forward` set `counts_itself`, so the router runs each once with the count in `context.count`. No count and a count of 1 call `tabs.goBack` or `tabs.goForward`, as before. A higher count makes one `history.go(-n)` or `history.go(n)` in the top frame of the tab, also when the key came from a child frame, so only the target page loads. Each step of the old loop started its own navigation and the next step counted from an index that had not moved yet, so the count often landed one page short. A jump shows no page on the way.
+
+- The jump is the page bundle's handler `page.history_go` (`src/content/page/history_go.ts`), sent as `run_in_content` to frame 0, so it loads on the first counted use and `content.js` holds none of it. It uses the content script's own view of `history`, so a page that replaces `history.go` or `history.length` changes nothing. It shortens the count to `history.length - 1` and does nothing at a length of 1. The length includes the entries after the current one, so a count past the entries that exist on that side still does nothing.
+- One traversal asks `beforeunload` once. Staying on the page leaves the history as it was.
+- A jump never follows a step. The command steps instead, at most `MAX_STEPPED_HISTORY` (50, Firefox's default history size) times, only when the top frame has no content script to take the jump or is a locked page (browser module page code). A jump that gets no answer, because the page was already leaving, ends the command: the jump may have happened.
+- `.` and a macro replay the count, as for any command that counts itself.
+
 ### Help and palette
 
 The help page is generated from `commands.json` and the live keymap: every command, its params, its keys and the keymap warnings. The palette is the command line with an empty prompt.
