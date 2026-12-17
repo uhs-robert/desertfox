@@ -102,6 +102,7 @@ export async function run_cases(context) {
     for (const arrow of strip.arrows) {
       expect(Math.abs(arrow.arrow - arrow.section) < 0.01 && arrow.arrow >= 24, `an arrow is ${arrow.arrow}px high beside a section of ${arrow.section}px in a bar of ${arrow.bar}px`);
       expect(Math.abs(arrow.drawn - arrow.section) < 0.01, `an arrow draws ${arrow.drawn}px high in a section of ${arrow.section}px`);
+      expect(Math.abs(arrow.section - arrow.bar) < 0.01, `a section is ${arrow.section}px high in a bar of ${arrow.bar}px`);
       expect(arrow.glyph === "", `an arrow draws text: ${JSON.stringify(arrow.glyph)}`);
     }
     expect(strip.left[0] === "NORMAL" && strip.left[1] === "arrow-right", `the strip's left side is ${JSON.stringify(strip.left)}`);
