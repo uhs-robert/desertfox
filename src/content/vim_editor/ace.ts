@@ -1,4 +1,4 @@
-// The Ace adapter. The instance hangs on the root as `env.editor`.
+// The Ace adapter. The instance hangs on the root as `env.editor`. `ace.edit(root)` is the skipped obvious route: on a root with no `env` it builds a second editor over the page's own.
 
 import type { Adapter } from "./box.ts";
 import { into_page, page_of } from "./page_value.ts";
@@ -30,7 +30,7 @@ export const ace: Adapter<Ace> = {
     primary.isBackwards = head < anchor;
     editor.selection.fromJSON(data);
   },
-  // Ace joins an edit to the one before it while `mergeUndoDeltas` is on, which it stays until a timer of its own ends it. Edits that follow each other fast would be one undo step, so each starts a new group.
+  // Ace joins an edit to the one before it while `mergeUndoDeltas` is on, and the flag stays on until a timer of its own turns it off. Edits that follow each other fast would be one undo step, so each starts a new group.
   replace_: (editor, start, end, text) => {
     editor.session.mergeUndoDeltas = false;
     editor.session.replace(into_page({ start: pos_of(editor, start), end: pos_of(editor, end) }), text);

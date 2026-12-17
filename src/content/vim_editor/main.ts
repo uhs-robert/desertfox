@@ -11,7 +11,7 @@ const page = window as unknown as EditorWindow;
 function start(host: PageHostApi): void {
   const boxes = new WeakMap<Element, EditorBox>();
   page.desertfox_editor = {
-    // The box of the editor around a field, the same object for each call on one editor. A refusing editor (no instance, read-only, its own vim on, too large) has no box, and `vim.start` ends the mode there with no message, so the field types as plain insert. The `vim` bundle asks only for fields inside an editor.
+    // The box of the editor around a field, the same object for each call on one editor. A refusing editor (no instance, read-only, too large) has no box, and `vim.start` ends the mode there with no message, so the field types as plain insert. The `vim` bundle asks only for fields inside an editor.
     box_: (field) => {
       const found = editor_of(field);
       if (!found || !accepts(found.adapter, found.root)) return undefined;
