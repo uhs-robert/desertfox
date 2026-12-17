@@ -115,5 +115,5 @@ test("a narrow strip drops widgets in the flat bar's order, and counts a column 
   const [left, right] = sides(42);
   assert.ok(!right.includes("[1/1]") && left.includes("recording @q") && left.includes("gg"), "the tab place goes first: the strip needs 43 columns here");
   const [narrow_left, narrow_right] = sides(30);
-  assert.ok(!narrow_right.includes("[1/1]") && !narrow_left.includes("recording @q") && narrow_left.includes("gg") && narrow_left.includes("NORMAL"), "then the register, then the pending keys, and never the mode");
+  assert.ok(!narrow_right.includes("[1/1]") && !narrow_left.includes("recording @q") && narrow_left.includes("gg") && narrow_left.includes("NORMAL"), "then the register, while the pending keys and the mode stay");
 });
