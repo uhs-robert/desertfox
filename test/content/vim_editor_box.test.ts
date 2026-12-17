@@ -1,63 +1,119 @@
-// The editor box and the CodeMirror 5 adapter against a stand-in instance. Objects the content script makes are refused by the page unless `into_page` copied them, an engine edit is one undo step, and an editor that cannot take the mode has no box.
+// The editor box and the CodeMirror 5, Ace and Monaco adapters against stand-in instances. Objects the content script makes are refused by the page unless `into_page` copied them, an engine edit is one undo step, an editor that cannot take the mode has no box, and the other cursors stay.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { Adapter } from "../../src/content/vim_editor/box.ts";
+import { FakeAce, fake_ace_root } from "../support/fake_ace.ts";
 import { FakeCm5, fake_root, install_page_globals } from "../support/fake_cm5.ts";
+import { FakeMonacoEditor, fake_monaco_global, fake_monaco_root } from "../support/fake_monaco.ts";
 
 install_page_globals();
-Object.assign(globalThis, { window: { wrappedJSObject: {} } });
+const page_window: { monaco?: unknown } = {};
+Object.assign(globalThis, { window: { wrappedJSObject: page_window } });
 const { MAX_TEXT_LENGTH, accepts, create_editor_box, run_editor_command } = await import("../../src/content/vim_editor/box.ts");
+const { ace } = await import("../../src/content/vim_editor/ace.ts");
 const { cm5 } = await import("../../src/content/vim_editor/cm5.ts");
+const { monaco } = await import("../../src/content/vim_editor/monaco.ts");
 
-const open = (text: string) => {
-  const editor = new FakeCm5(text);
-  const root = fake_root(editor);
-  return { editor, root, box: create_editor_box(cm5, root) };
+// One editor of each kind behind the same few handles. `steps` counts the undo steps of the editor, `cursors` the cursors other than the primary one, as flat ranges.
+type Kit = {
+  adapter: Adapter<never>;
+  root: Element;
+  text: () => string;
+  steps: () => number;
+  cursors: (list?: { anchor: number; head: number }[]) => { anchor: number; head: number }[];
+  primary: (at: number) => void;
+};
+const kits: Record<string, (text: string) => Kit> = {
+  cm5: (text) => {
+    const editor = new FakeCm5(text);
+    return { adapter: cm5 as unknown as Adapter<never>, root: fake_root(editor), text: () => editor.text, steps: () => editor.done.length, cursors: (list) => (list ? (editor.others = list) : editor.others), primary: (at) => (editor.anchor = editor.head = at) };
+  },
+  ace: (text) => {
+    const editor = new FakeAce(text);
+    return { adapter: ace as unknown as Adapter<never>, root: fake_ace_root(editor), text: () => editor.text, steps: () => editor.done.length, cursors: (list) => (list ? (editor.others = list) : editor.others), primary: (at) => (editor.anchor = editor.head = at) };
+  },
+  monaco: (text) => {
+    const editor = new FakeMonacoEditor(text);
+    page_window.monaco = fake_monaco_global([editor]);
+    return {
+      adapter: monaco as unknown as Adapter<never>,
+      root: fake_monaco_root(),
+      text: () => editor.text,
+      steps: () => editor.elements.length,
+      cursors: (list) => {
+        if (list) editor.ranges = [editor.ranges[0]!, ...list];
+        return editor.ranges.slice(1);
+      },
+      primary: (at) => (editor.ranges[0] = { anchor: at, head: at }),
+    };
+  },
 };
 
-test("the stand-in refuses a plain object passed into a page call", () => {
-  const { editor } = open("ab");
-  assert.throws(() => editor.indexFromPos({ line: 0, ch: 1 }), /Permission denied/);
+for (const [name, make] of Object.entries(kits)) {
+  const open = (text: string) => {
+    const kit = make(text);
+    return { ...kit, box: create_editor_box(kit.adapter, kit.root) };
+  };
+
+  test(`${name}: a selection round-trips through flat indexes across a surrogate pair and a line feed`, () => {
+    const { box } = open("a😀b\nc");
+    box.setSelectionRange(3, 5);
+    assert.deepEqual([box.selectionStart, box.selectionEnd, box.selectionDirection], [3, 5, "forward"]);
+    box.setSelectionRange(1, 5, "backward");
+    assert.deepEqual([box.selectionStart, box.selectionEnd, box.selectionDirection], [1, 5, "backward"]);
+    assert.equal(box.value, "a😀b\nc");
+  });
+
+  test(`${name}: an engine edit lands once, as one undo step, with the caret after the text, and the next edit is a step of its own`, () => {
+    const { root, adapter, box, steps } = open("hello world");
+    box.setSelectionRange(0, 5);
+    assert.equal(run_editor_command(adapter, root, "insertText", "yo"), true);
+    assert.equal(box.value, "yo world");
+    assert.equal(steps(), 1);
+    assert.deepEqual([box.selectionStart, box.selectionEnd], [2, 2]);
+    box.setSelectionRange(2, 8);
+    run_editor_command(adapter, root, "delete");
+    assert.equal(box.value, "yo");
+    assert.equal(steps(), 2, "the next edit follows at once");
+  });
+
+  test(`${name}: undo and redo walk the editor's history`, () => {
+    const { root, adapter, box } = open("abc");
+    for (let round = 0; round < 2; round++) {
+      box.setSelectionRange(0, 1);
+      run_editor_command(adapter, root, "delete");
+    }
+    assert.equal(box.value, "c");
+    run_editor_command(adapter, root, "undo");
+    assert.equal(box.value, "bc");
+    run_editor_command(adapter, root, "undo");
+    assert.equal(box.value, "abc");
+    run_editor_command(adapter, root, "redo");
+    assert.equal(box.value, "bc");
+  });
+
+  test(`${name}: only the primary selection moves, and the other cursors stay through a move and an edit`, () => {
+    const { root, adapter, box, cursors, primary } = open("one two three");
+    cursors([{ anchor: 0, head: 0 }]);
+    primary(8);
+    assert.deepEqual([box.selectionStart, box.selectionEnd], [8, 8]);
+    box.setSelectionRange(4, 7);
+    assert.deepEqual([box.selectionStart, box.selectionEnd], [4, 7]);
+    assert.deepEqual(cursors(), [{ anchor: 0, head: 0 }]);
+    run_editor_command(adapter, root, "delete");
+    assert.equal(box.value, "one  three");
+    assert.deepEqual(cursors(), [{ anchor: 0, head: 0 }], "an edit at the primary leaves the other cursor");
+  });
+}
+
+test("the stand-ins refuse a plain object passed into a page call", () => {
+  assert.throws(() => new FakeCm5("ab").indexFromPos({ line: 0, ch: 1 }), /Permission denied/);
+  assert.throws(() => new FakeAce("ab").session.doc.positionToIndex({ row: 0, column: 1 }), /Permission denied/);
+  assert.throws(() => new FakeMonacoEditor("ab").getModel().getOffsetAt({ lineNumber: 1, column: 1 }), /Permission denied/);
 });
 
-test("a selection round-trips through flat indexes across a surrogate pair and a line feed", () => {
-  const { box } = open("a😀b\nc");
-  box.setSelectionRange(3, 5);
-  assert.deepEqual([box.selectionStart, box.selectionEnd, box.selectionDirection], [3, 5, "forward"]);
-  box.setSelectionRange(1, 5, "backward");
-  assert.deepEqual([box.selectionStart, box.selectionEnd, box.selectionDirection], [1, 5, "backward"]);
-  assert.equal(box.value, "a😀b\nc");
-});
-
-test("an engine edit lands once, as one undo step, with the caret after the text", () => {
-  const { editor, root, box } = open("hello world");
-  box.setSelectionRange(0, 5);
-  assert.equal(run_editor_command(cm5, root, "insertText", "yo"), true);
-  assert.equal(box.value, "yo world");
-  assert.equal(editor.done.length, 1);
-  assert.deepEqual([box.selectionStart, box.selectionEnd], [2, 2]);
-  box.setSelectionRange(2, 8);
-  run_editor_command(cm5, root, "delete");
-  assert.equal(box.value, "yo");
-  assert.equal(editor.done.length, 2, "the next edit is a step of its own, though it follows at once");
-});
-
-test("undo and redo walk the editor's history", () => {
-  const { root, box } = open("abc");
-  box.setSelectionRange(0, 1);
-  run_editor_command(cm5, root, "delete");
-  box.setSelectionRange(0, 1);
-  run_editor_command(cm5, root, "delete");
-  assert.equal(box.value, "c");
-  run_editor_command(cm5, root, "undo");
-  assert.equal(box.value, "bc");
-  run_editor_command(cm5, root, "undo");
-  assert.equal(box.value, "abc");
-  run_editor_command(cm5, root, "redo");
-  assert.equal(box.value, "bc");
-});
-
-test("an editor that is read-only, runs its own vim, has no instance or holds too much text has no box", () => {
+test("an editor that is read-only, has no instance or holds too much text has no box", () => {
   const plain = new FakeCm5("ab");
   assert.equal(accepts(cm5, fake_root(plain)), true);
   const read_only = new FakeCm5("ab");
@@ -66,26 +122,64 @@ test("an editor that is read-only, runs its own vim, has no instance or holds to
   const no_cursor = new FakeCm5("ab");
   no_cursor.read_only = "nocursor";
   assert.equal(accepts(cm5, fake_root(no_cursor)), false, "nocursor");
-  for (const key_map of ["vim", "vim-insert", "vim-replace"]) {
-    const own = new FakeCm5("ab");
-    own.key_map = key_map;
-    assert.equal(accepts(cm5, fake_root(own)), false, key_map);
-  }
   assert.equal(accepts(cm5, fake_root()), false, "no instance");
   assert.equal(accepts(cm5, fake_root(new FakeCm5("x".repeat(MAX_TEXT_LENGTH)))), true);
   assert.equal(accepts(cm5, fake_root(new FakeCm5("x".repeat(MAX_TEXT_LENGTH + 1)))), false, "over the cap");
 });
 
-test("only the primary selection moves, whichever place it has in the list, and the other cursors stay", () => {
-  const { editor, root, box } = open("one two three");
-  // The primary cursor is the later one in the document, so index 0 of the list is a secondary cursor.
-  editor.others = [{ anchor: 0, head: 0 }];
-  editor.anchor = editor.head = 8;
-  assert.deepEqual([box.selectionStart, box.selectionEnd], [8, 8], "the primary is read, not the first of the list");
-  box.setSelectionRange(4, 7);
-  assert.deepEqual([editor.anchor, editor.head], [4, 7]);
-  assert.deepEqual(editor.others, [{ anchor: 0, head: 0 }]);
-  run_editor_command(cm5, root, "delete");
-  assert.equal(box.value, "one  three");
-  assert.deepEqual(editor.others, [{ anchor: 0, head: 0 }], "an edit at the primary leaves the other cursor");
+test("an Ace editor that is read-only, has no instance or holds too much text has no box", () => {
+  assert.equal(accepts(ace, fake_ace_root(new FakeAce("ab"))), true);
+  const read_only = new FakeAce("ab");
+  read_only.read_only = true;
+  assert.equal(accepts(ace, fake_ace_root(read_only)), false, "read-only");
+  assert.equal(accepts(ace, fake_ace_root()), false, "no instance");
+  assert.equal(accepts(ace, fake_ace_root(new FakeAce("x".repeat(MAX_TEXT_LENGTH + 1)))), false, "over the cap");
+});
+
+test("a Monaco editor that is read-only, holds too much text or sits on a page with no monaco global has no box", () => {
+  const open_page = (editor: FakeMonacoEditor) => ((page_window.monaco = fake_monaco_global([editor])), fake_monaco_root());
+  assert.equal(accepts(monaco, open_page(new FakeMonacoEditor("ab"))), true);
+  const read_only = new FakeMonacoEditor("ab");
+  read_only.read_only = true;
+  assert.equal(accepts(monaco, open_page(read_only)), false, "read-only");
+  assert.equal(accepts(monaco, open_page(new FakeMonacoEditor("x".repeat(MAX_TEXT_LENGTH + 1)))), false, "over the cap");
+  page_window.monaco = undefined;
+  assert.equal(accepts(monaco, fake_monaco_root()), false, "no global");
+});
+
+test("Ace turns its merge flag off before an edit, so edits that follow each other fast are steps of their own", () => {
+  const editor = new FakeAce("abcdef");
+  const root = fake_ace_root(editor);
+  const box = create_editor_box(ace, root);
+  for (let round = 0; round < 3; round++) {
+    box.setSelectionRange(0, 1);
+    run_editor_command(ace, root, "delete");
+  }
+  assert.equal(editor.done.length, 3);
+});
+
+test("Monaco closes the undo element before and after an edit, so the typing next to it stays apart", () => {
+  const editor = new FakeMonacoEditor("abcdef");
+  page_window.monaco = fake_monaco_global([editor]);
+  const root = fake_monaco_root();
+  const box = create_editor_box(monaco, root);
+  box.setSelectionRange(0, 1);
+  run_editor_command(monaco, root, "delete");
+  assert.equal(editor.stops, 2);
+  assert.equal(editor.open, false);
+});
+
+test("Monaco drives the editor that has the text focus, and none when no editor has it", () => {
+  const first = new FakeMonacoEditor("first");
+  const second = new FakeMonacoEditor("second");
+  first.focused = false;
+  page_window.monaco = fake_monaco_global([first, second]);
+  const root = fake_monaco_root();
+  const box = create_editor_box(monaco, root);
+  assert.equal(box.value, "second");
+  box.setSelectionRange(0, 3);
+  run_editor_command(monaco, root, "delete");
+  assert.deepEqual([first.text, second.text], ["first", "ond"]);
+  second.focused = false;
+  assert.equal(accepts(monaco, root), false);
 });

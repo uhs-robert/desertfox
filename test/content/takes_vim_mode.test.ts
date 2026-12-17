@@ -1,18 +1,27 @@
-// Which focused elements take vim mode: a contenteditable host (`true` or `plaintext-only`) does, a child of one and a `contenteditable=false` element do not, and the roots of code editors with no adapter keep their hosts out.
+// Which focused elements take vim mode: a contenteditable host (`true` or `plaintext-only`) does, a child of one and a `contenteditable=false` element do not, and a code editor takes the mode unless it is CodeMirror 6 or runs its own vim.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 class FakeTextarea {}
 class FakeInput {}
-Object.assign(globalThis, { HTMLTextAreaElement: FakeTextarea, HTMLInputElement: FakeInput, getComputedStyle: () => ({ direction: "ltr" }) });
+const page_document = { vim_status_bar: false };
+Object.assign(globalThis, { HTMLTextAreaElement: FakeTextarea, HTMLInputElement: FakeInput, getComputedStyle: () => ({ direction: "ltr" }), document: { querySelector: (selector: string) => (selector === ".vim-notification" && page_document.vim_status_bar ? {} : null) } });
 const { takes_vim_mode } = await import("../../src/content/editable.ts");
 
-const host = (init: { editable?: boolean; parent_editable?: boolean; roots?: string[]; key_map?: string } = {}) =>
+type Page = { CodeMirror?: { getOption: () => string }; env?: { editor: { getKeyboardHandler: () => { $id?: string } } } };
+// The page's own view of an editor root, by the property each editor library hangs on it.
+const page_of_root = (root: string, own: string | undefined): Page | undefined =>
+  own === undefined ? undefined : root === ".CodeMirror" ? { CodeMirror: { getOption: () => own } } : root === ".ace_editor" ? { env: { editor: { getKeyboardHandler: () => ({ $id: own }) } } } : undefined;
+
+const host = (init: { editable?: boolean; parent_editable?: boolean; roots?: string[]; own?: string } = {}) =>
   ({
     isContentEditable: init.editable ?? true,
     parentElement: { isContentEditable: init.parent_editable ?? false },
-    closest: (selector: string) => ((init.roots ?? []).some((root) => selector.split(",").includes(root)) ? { wrappedJSObject: init.key_map ? { CodeMirror: { getOption: () => init.key_map } } : undefined } : null),
+    closest: (selector: string) => {
+      const root = (init.roots ?? []).find((name) => selector.split(",").includes(name));
+      return root ? { matches: (own: string) => own === root, wrappedJSObject: page_of_root(root, init.own) } : null;
+    },
     getRootNode: () => ({}),
   }) as unknown as Element;
 
@@ -25,15 +34,29 @@ test("a child inside an editing host and a contenteditable=false element do not"
   assert.equal(takes_vim_mode(host({ editable: false })), false);
 });
 
-test("a host inside the root of an editor with no adapter does not, and one inside a CodeMirror 5 root does", () => {
-  for (const root of [".cm-editor", ".ace_editor", ".monaco-editor"]) assert.equal(takes_vim_mode(host({ roots: [root] })), false, root);
-  assert.equal(takes_vim_mode(host({ roots: [".CodeMirror"] })), true);
+test("a host inside the root of CodeMirror 6 does not, and one inside a CodeMirror 5, Ace or Monaco root does", () => {
+  assert.equal(takes_vim_mode(host({ roots: [".cm-editor"] })), false);
+  for (const root of [".CodeMirror", ".ace_editor", ".monaco-editor"]) assert.equal(takes_vim_mode(host({ roots: [root] })), true, root);
 });
 
 test("a CodeMirror 5 editor with its own vim key map does not, whatever the vim map is called, and one with another map does", () => {
-  for (const key_map of ["vim", "vim-insert", "vim-replace"]) assert.equal(takes_vim_mode(host({ roots: [".CodeMirror"], key_map })), false, key_map);
-  assert.equal(takes_vim_mode(host({ roots: [".CodeMirror"], key_map: "default" })), true);
+  for (const own of ["vim", "vim-insert", "vim-replace"]) assert.equal(takes_vim_mode(host({ roots: [".CodeMirror"], own })), false, own);
+  assert.equal(takes_vim_mode(host({ roots: [".CodeMirror"], own: "default" })), true);
   assert.equal(takes_vim_mode(host({ roots: [".CodeMirror"] })), true, "no instance is the bundle's refusal, not this one");
+});
+
+test("an Ace editor with the vim keyboard handler does not, and one with another handler or none does", () => {
+  assert.equal(takes_vim_mode(host({ roots: [".ace_editor"], own: "ace/keyboard/vim" })), false);
+  for (const own of ["ace/keyboard/emacs", ""]) assert.equal(takes_vim_mode(host({ roots: [".ace_editor"], own })), true, own);
+  assert.equal(takes_vim_mode(host({ roots: [".ace_editor"] })), true, "no instance is the bundle's refusal, not this one");
+});
+
+test("a Monaco editor does not take the mode while the page shows the status bar of the Monaco vim add-on", () => {
+  assert.equal(takes_vim_mode(host({ roots: [".monaco-editor"] })), true);
+  page_document.vim_status_bar = true;
+  assert.equal(takes_vim_mode(host({ roots: [".monaco-editor"] })), false);
+  assert.equal(takes_vim_mode(host({ roots: [".ace_editor"] })), true, "the status bar says nothing about another editor kind");
+  page_document.vim_status_bar = false;
 });
 
 test("nothing focused takes no vim mode", () => {

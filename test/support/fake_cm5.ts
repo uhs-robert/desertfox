@@ -10,6 +10,12 @@ export const fake_clone_into = <Value extends object>(value: Value): Value => {
   return copy as Value;
 };
 
+// An object that the page made, and the page's refusal of any other: a plain object from the content script has no access.
+export const as_page = <Value extends object>(value: Value): Value => (made_by_page.add(value), value);
+export const require_page_object = (value: object, what: string): void => {
+  if (!made_by_page.has(value)) throw new Error(`Permission denied to access property "${what}"`);
+};
+
 export const install_page_globals = (): void => {
   Object.assign(globalThis, { cloneInto: fake_clone_into });
 };
@@ -115,4 +121,4 @@ export class FakeCm5 {
 }
 
 // The root element of an editor, with the instance on it as a page property.
-export const fake_root = (editor?: FakeCm5): Element => ({ wrappedJSObject: editor ? { CodeMirror: editor } : {} }) as unknown as Element;
+export const fake_root = (editor?: FakeCm5): Element => ({ wrappedJSObject: editor ? { CodeMirror: editor } : {}, matches: () => false }) as unknown as Element;

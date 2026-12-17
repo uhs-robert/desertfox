@@ -51,15 +51,23 @@ export const vim_on_escape = (): boolean => !!rules.vim_on_escape;
 // Whether Escape in a fresh field goes on to vim mode: `escape_to_page` hands the key to the page first.
 export const escape_enters_vim = (): boolean => vim_on_escape() && !rules.escape_to_page;
 
-// The roots of editors that keep their own text model and type through a hidden textarea, and CodeMirror 6, whose contenteditable edits through the editor's own model. An edit made there would reach the editor as typing, so vim mode stays out of them until the `vim_editor` bundle has an adapter for the kind.
-const REFUSED_ROOTS = ".cm-editor,.ace_editor,.monaco-editor";
+// CodeMirror 6, whose contenteditable edits through the editor's own model. An edit made there would reach the editor as typing, so vim mode stays out of it until the `vim_editor` bundle has an adapter for it.
+const REFUSED_ROOTS = ".cm-editor";
+
+// The roots of the editors that the `vim_editor` bundle drives. Each keeps its own text model and takes the typing through a hidden textarea.
+const EDITOR_ROOTS = ".CodeMirror,.ace_editor,.monaco-editor";
 
 // The root of a code editor that the `vim_editor` bundle drives, or null. `closest` stops at a shadow root, and the hidden textarea of an editor sits in the same tree as its root.
-export const editor_root_of = (element: Element | null): Element | null => element!.closest(".CodeMirror");
+export const editor_root_of = (element: Element | null): Element | null => element!.closest(EDITOR_ROOTS);
 
-// Whether the focused field sits in a CodeMirror 5 editor that runs its own vim key map. Vim mode stays out of it and Escape goes to the editor, so the editor's vim keeps its keys. The key map is read through the page's own view of the root.
-export const has_own_vim = (element: Element | null): boolean =>
-  /^vim/.test(String((element?.closest(".CodeMirror") as unknown as { wrappedJSObject?: { CodeMirror?: { getOption: (name: string) => unknown } } } | null | undefined)?.wrappedJSObject?.CodeMirror?.getOption("keyMap")));
+type PageRoot = { CodeMirror?: { getOption: (name: string) => unknown }; env?: { editor?: { getKeyboardHandler: () => { $id?: string } } } };
+
+// Whether the focused field sits in a CodeMirror 5, Ace or Monaco editor that runs its own vim. Vim mode stays out of it and Escape goes to the editor, so the editor's vim keeps its keys. CodeMirror 5 and Ace are read through the page's own view of the root. Monaco keeps no mark on its editor, so the status bar that its vim add-on writes (`.vim-notification`) stands for it, for every Monaco editor on the page.
+export const has_own_vim = (element: Element | null): boolean => {
+  const root = element?.closest(EDITOR_ROOTS);
+  const page = (root as unknown as { wrappedJSObject?: PageRoot } | null | undefined)?.wrappedJSObject;
+  return /vim/.test(String(page?.CodeMirror?.getOption("keyMap") ?? page?.env?.editor?.getKeyboardHandler().$id)) || (!!root?.matches(".monaco-editor") && !!document.querySelector(".vim-notification"));
+};
 
 // The element that takes the focus and the typing of a contenteditable box, not a child inside it.
 const is_rich_host = (element: Element | null): boolean => (element as HTMLElement | null)?.isContentEditable === true && !element!.parentElement?.isContentEditable;
