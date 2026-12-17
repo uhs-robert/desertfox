@@ -4,6 +4,7 @@ import type { BundleName } from "../bundles.ts";
 import type { CommandMeta, LIST_KIND_MODES, Mode, VimBadgeMode } from "../command.ts";
 import type { WhichKeyBorder } from "../config.ts";
 import type { Settings } from "../settings_table.ts";
+import type { Placement } from "../ui_style_placement.ts";
 import type { BoundInvocation, Invocation } from "../invocation.ts";
 import type { OwnKeys } from "../key_sets.ts";
 import type { TreeBranch, TreeLeaf } from "../prefix_tree.ts";
@@ -143,8 +144,8 @@ export type OpenPanelCmdline = { type: "open_panel_cmdline" };
 // From the panel's page as its line ends on Enter or Escape: the background forgets the panel. Only the page at the panel's own address is heard.
 export type ClosePanelCmdline = { type: "close_panel_cmdline" };
 
-// The panel line's data, and what the line starts with: `text` typed in, and `mode` the mode it opened from. `surface`: the line is for the keys of another add-on's panel, which a find line searches.
-export type PanelCmdlineOpened = CmdlineOpened & { text: string; mode: string; surface?: true };
+// The panel line's data, and what the line starts with: `text` typed in, and `mode` the mode it opened from. `surface`: the line is for the keys of another add-on's panel, which a find line searches. `place`: where the module put the panel, which the page draws for.
+export type PanelCmdlineOpened = CmdlineOpened & { text: string; mode: string; place: Placement; surface?: true };
 
 // A container by name and cookie store id. The page lists the names and sends the id, because names can repeat.
 export type ContainerStore = { name: string; cookie_store_id: string };

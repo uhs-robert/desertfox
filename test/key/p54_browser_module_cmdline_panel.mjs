@@ -92,6 +92,86 @@ export async function run_cases(context) {
     await close_others();
   });
 
+  // The panel's box against the page's, in screen coordinates (the panel is a window of its own), and the place the line's page drew for.
+  const panel_box = () =>
+    chrome(`(async () => {
+      const w = ${W};
+      const line = w.document.getElementById("desertfox-cmdline-panel").querySelector("browser");
+      const page = w.gBrowser.selectedBrowser;
+      const rect = line.getBoundingClientRect();
+      const page_rect = page.getBoundingClientRect();
+      return { top: line.screenY - page.screenY, bottom: line.screenY + rect.height - (page.screenY + page_rect.height), left: line.screenX - page.screenX, right: line.screenX + rect.width - (page.screenX + page_rect.width), width: rect.width, page_width: page_rect.width, page_height: page_rect.height };
+    })()`);
+  const drawn_place = () => panel.in_panel(`(win) => ({ placement: win.document.body.dataset.placement ?? null, placed: win.document.body.dataset.placed !== undefined, opacity: win.getComputedStyle(win.document.querySelector(".desertfox-cmdline")).opacity })`);
+  const near = (value, expected, what) => expect(Math.abs(value - expected) <= 2, `${what}: ${value}, expected ${expected}`);
+  const set_theme = async (setting, value) => {
+    await run_line(`:set -t ${setting} ${value}`);
+    await poll_until(`the stored ${setting} to read ${value}`, async () => (await in_background(`browser.storage.local.get("desertfox_theme").then((stored) => (${JSON.stringify(setting)} === "ui_style" ? stored.desertfox_theme?.ui_style?.name : stored.desertfox_theme?.cmdline_position) ?? "style")`)) === value);
+  };
+
+  for (const position of ["top", "center", "bottom"]) {
+    await run_case(`with cmdline_position ${position} the panel over about:preferences sits at the ${position}, draws for it, and a find line stays at the bottom`, async () => {
+      on_teardown(async () => {
+        await close_panel();
+        await set_theme("cmdline_position", "style");
+      });
+      await close_panel();
+      await home("bmp_place");
+      await set_theme("cmdline_position", position);
+      await open_tab("about:preferences");
+      await focus_page();
+      await press_keys(":");
+      await panel.wait_open(`: with ${position}`);
+      const box = await panel_box();
+      const drawn = await drawn_place();
+      if (position === "bottom") near(box.bottom, 0, "the line's bottom edge against the page's");
+      else near(box.top, position === "top" ? 0 : box.page_height * 0.2, "the line's top edge against the page's");
+      if (position === "center") {
+        near(box.width, Math.min(720, box.page_width * 0.92), "the card's width");
+        near(box.left, (box.page_width - box.width) / 2, "the card's left edge");
+      } else near(box.width, box.page_width, "the line's width");
+      expect(drawn.placement === position && drawn.placed && drawn.opacity === "1", `the line's page drew ${JSON.stringify(drawn)}`);
+      await escape_until_closed();
+      await focus_page();
+      await press_keys("/");
+      await panel.wait_open("/ with the place set");
+      const found = await panel_box();
+      near(found.bottom, 0, "the find line's bottom edge against the page's");
+      near(found.width, found.page_width, "the find line's width");
+      expect((await drawn_place()).placement === "bottom", "the find line's page drew for another place");
+      await escape_until_closed();
+      await close_others();
+    });
+  }
+
+  // DESERTFOX_SHOT_DIR set saves the panel at each place in each style, over about:preferences.
+  if (process.env.DESERTFOX_SHOT_DIR) {
+    for (const style of ["reticle", "neovim", "terminal", "modern"]) {
+      for (const position of ["top", "center", "bottom"]) {
+        await run_case(`screenshot of the panel at the ${position} in the ${style} style`, async () => {
+          on_teardown(async () => {
+            await close_panel();
+            await set_theme("cmdline_position", "style");
+            await set_theme("ui_style", "reticle");
+          });
+          await close_panel();
+          await home("bmp_shot");
+          await set_theme("ui_style", style);
+          await set_theme("cmdline_position", position);
+          await open_tab("about:preferences");
+          await focus_page();
+          await press_keys(":");
+          await panel.wait_open(`: ${style} ${position}`);
+          await panel.type_in_line("tab.");
+          await sleep(800);
+          await take_shot(`${process.env.DESERTFOX_SHOT_DIR}/cmdline_panel_${style}_${position}.png`);
+          await escape_until_closed();
+          await close_others();
+        });
+      }
+    }
+  }
+
   await run_case("Escape closes the panel and the focus goes back to about:preferences", async () => {
     await prefs_with_tab_after();
     await press_keys(":");

@@ -1,5 +1,5 @@
 // DesertFox browser module, the command line panel: DesertFox's own command line page in a panel over a locked page (about: pages, the PDF viewer, Reader View). See docs/design/browser_module.md, "The command line panel".
-// It answers `cmdline_panel.open { tab_id }`. The panel holds a remote <browser> that loads the fixed page `cmdline.html` of DesertFox, built as Firefox builds an extension's toolbar popup (ExtensionPopups.sys.mjs),
+// It answers `cmdline_panel.open { tab_id, strip?, place? }`. `place` is `bottom`, `top` or `center` and anything else means the bottom. The panel holds a remote <browser> that loads the fixed page `cmdline.html` of DesertFox, built as Firefox builds an extension's toolbar popup (ExtensionPopups.sys.mjs),
 // so the page runs in DesertFox's own process with DesertFox's principal, never the system principal. The extension names only the tab. The address is a constant here, with a random key this file makes.
 // The reply carries the key and the keys typed since the line was asked for, as JSON text. The page does the rest through the extension's own messages: the background admits it by its address, key included,
 // so no other copy of the page can act as the panel.
@@ -36,6 +36,11 @@
     const FIRST_HEIGHT_PX = 40;
     // Within the extension's 2 s wait for the reply.
     const ACTIVATE_WAIT_MS = 1000;
+    const PLACES = ["bottom", "top", "center"];
+    // The center card: the same numbers as CENTER_CARD in src/shared/ui_style_placement.ts and HOLDER_PLACES in src/cmdline/host.ts. A test keeps the three equal.
+    const CARD_TOP_FRACTION = 0.2;
+    const CARD_WIDTH_PX = 720;
+    const CARD_WIDTH_FRACTION = 0.92;
     const BROWSER_CONTENT_SCRIPT = "chrome://extensions/content/ext-browser-content.js";
     const RESIZED_MESSAGE = "Extension:BrowserResized";
     const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
@@ -105,7 +110,19 @@
     }
 
     // `from_strip` is a line of the strip, its find or the line of a tab range: the focus goes back to the strip item that had it, as it does to a DevTools element.
-    function open(win, extension, devtools, devtools_window, from_strip = false) {
+    // The panel's box inside the anchor for a place: the left and top offsets, the width and the most height there is room for. A top or center line grows down, a bottom line up.
+    function box_for(place, box, height) {
+      if (place === "center") {
+        const top = Math.round(box.height * CARD_TOP_FRACTION);
+        const width = Math.min(CARD_WIDTH_PX, Math.round(box.width * CARD_WIDTH_FRACTION));
+        const room = Math.max(1, box.height - top);
+        return { left: Math.round((box.width - width) / 2), top, width, height: Math.min(height, room) };
+      }
+      const fitted = Math.min(height, box.height);
+      return { left: 0, top: place === "top" ? 0 : box.height - fitted, width: box.width, height: fitted };
+    }
+
+    function open(win, extension, devtools, devtools_window, from_strip = false, place_name = "bottom") {
       const doc = win.document;
       const popup_set = doc.getElementById("mainPopupSet");
       if (load_failed) return { ok: false, error: "The command line page did not load in this session" };
@@ -134,17 +151,19 @@
       }
       const page_box = () => anchor.getBoundingClientRect();
       let height = FIRST_HEIGHT_PX;
-      browser.style.width = `${page_box().width}px`;
-      browser.style.height = `${height}px`;
+      const first = box_for(place_name, page_box(), height);
+      browser.style.width = `${first.width}px`;
+      browser.style.height = `${first.height}px`;
       popup_set.appendChild(panel);
       strip_panel_frame(panel);
 
-      // The line sits at the bottom of the page, as on a web page, and grows upward with the list.
+      // The line sits where a web page's line does: the bottom grows upward with the list, the top and the center card grow downward.
       const place = () => {
-        const box = page_box();
-        height = Math.min(height, box.height);
+        const at = box_for(place_name, page_box(), height);
+        height = at.height;
+        browser.style.width = `${at.width}px`;
         browser.style.height = `${height}px`;
-        if (panel.state === "open" || panel.state === "showing") panel.moveToAnchor(anchor, "overlap", 0, box.height - height);
+        if (panel.state === "open" || panel.state === "showing") panel.moveToAnchor(anchor, "overlap", at.left, at.top);
       };
       // Firefox's own popup content script measures the page and sends this, as for a toolbar popup. The page is DesertFox's, but the number is read as foreign input.
       const on_resized = ({ data }) => {
@@ -227,7 +246,7 @@
         },
         { once: true },
       );
-      panel.openPopup(anchor, { position: "overlap", x: 0, y: page_box().height - height });
+      panel.openPopup(anchor, { position: "overlap", x: first.left, y: first.top });
       return { ok: true, value: JSON.stringify({ key, typed: core.take_held_keys(win, false) }) };
     }
 
@@ -260,7 +279,9 @@
       }
     }
 
-    core.register_kind("cmdline_panel.open", async ({ tab_id, strip }) => {
+    core.register_kind("cmdline_panel.open", async ({ tab_id, strip, place }) => {
+      // Foreign input: only a name of the list counts.
+      const place_name = typeof place === "string" && PLACES.includes(place) ? place : "bottom";
       const found = window_selecting(tab_id);
       if (!found) return { ok: false, error: "The tab that asked is no longer selected" };
       // The pref, DesertFox running, private window access and the toolbar switch, as for a key.
@@ -268,11 +289,11 @@
       if (!core.may_act(win)) return { ok: false, error: "The browser module may not act in this window" };
       const extension = ExtensionParent.GlobalManager.getExtension(EXTENSION_ID);
       if (!extension) return { ok: false, error: "DesertFox is not running" };
-      if (!devtools_window) return open(win, extension, devtools, undefined, strip === 1);
+      if (!devtools_window) return open(win, extension, devtools, undefined, strip === 1, place_name);
       const active = await bring_forward(win);
       // The wait gave the user time to close the DevTools window, switch the tab or turn the module off.
       const still_asked = !devtools_window.closed && !win.closed && win.gBrowser.selectedTab === tab && core.may_act(win);
-      const opened = !active ? { ok: false, error: "The browser window did not take the focus" } : still_asked ? open(win, extension, devtools, devtools_window) : { ok: false, error: "The tab that asked is no longer selected" };
+      const opened = !active ? { ok: false, error: "The browser window did not take the focus" } : still_asked ? open(win, extension, devtools, devtools_window, false, place_name) : { ok: false, error: "The tab that asked is no longer selected" };
       if (!opened.ok && !devtools_window.closed) devtools_window.focus();
       return opened;
     });

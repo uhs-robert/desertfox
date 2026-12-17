@@ -967,7 +967,7 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   const hello = checked_hello({ level: 1 });
   assert.equal(hello.off, undefined);
   const said = every_feature.filter((feature) => has_hello_feature(hello, feature));
-  assert.deepEqual(said, every_feature.filter((feature) => feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "pdf_zoom" && feature !== "bar_vim" && feature !== "bar_vim_replace" && feature !== "bar_vim_block" && feature !== "which_key_ui_style_terminal" && feature !== "which_key_ui_style_modern" && feature !== "context_menu" && feature !== "hint_context_menu" && feature !== "caret_keep" && feature !== "mode_start" && feature !== "insert_seq"));
+  assert.deepEqual(said, every_feature.filter((feature) => feature !== "cmdline_place" && feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "pdf_zoom" && feature !== "bar_vim" && feature !== "bar_vim_replace" && feature !== "bar_vim_block" && feature !== "which_key_ui_style_terminal" && feature !== "which_key_ui_style_modern" && feature !== "context_menu" && feature !== "hint_context_menu" && feature !== "caret_keep" && feature !== "mode_start" && feature !== "insert_seq"));
   assert.equal(has_hello_feature(checked_hello({ level: 2 }), "strip_range_rows"), false, "level 3 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 4 }), "which_key_ui_style"), false, "level 5 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 5 }), "strip_drop"), false, "level 6 is its minimum");
@@ -1278,4 +1278,14 @@ test("only a module of level 19 with its commands part says insert_seq", () => {
   assert.equal(has_hello_feature(hello_of({ level: 18 }), "insert_seq"), false);
   assert.equal(has_hello_feature(hello_of({ level: 19 }), "insert_seq"), true);
   assert.equal(has_hello_feature(hello_of({ level: 19, off: ["commands"] }), "insert_seq"), false);
+});
+
+test("cmdline_panel.open takes an optional place, and the hello feature that gates it starts at level 20", () => {
+  const ask = (args: Record<string, unknown>) => validate_message({ v: V, id: "m1", kind: "cmdline_panel.open", args }, EXTENSION_TO_MODULE_KINDS);
+  assert.deepEqual(ask({ tab_id: 7 }), { ok: true, value: { v: V, id: "m1", kind: "cmdline_panel.open", args: { tab_id: 7 } } });
+  assert.deepEqual(ask({ tab_id: 7, strip: 1, place: "center" }), { ok: true, value: { v: V, id: "m1", kind: "cmdline_panel.open", args: { tab_id: 7, strip: 1, place: "center" } } });
+  assert.equal(ask({ tab_id: 7, place: 3 }).ok, false);
+  assert.equal(has_hello_feature(hello_of({ level: 19 }), "cmdline_place"), false);
+  assert.equal(has_hello_feature(hello_of({ level: 20 }), "cmdline_place"), true);
+  assert.equal(has_hello_feature(hello_of({ level: 20, off: ["devtools"] }), "cmdline_place"), false);
 });
