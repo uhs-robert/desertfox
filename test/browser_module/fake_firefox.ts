@@ -614,6 +614,8 @@ export function create_firefox({ pref = true as boolean | string | null, extra_f
   return Object.assign(firefox, {
     Services,
     Components,
+    // What the files import, for a test that wraps an import in `module_exports` before the files load.
+    ChromeUtils,
     make_window,
     report,
     from_frame,

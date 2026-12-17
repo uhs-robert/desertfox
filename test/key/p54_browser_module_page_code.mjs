@@ -57,6 +57,8 @@ const BAR_MODE = `(async () => {
   return bar?.hasAttribute("data-on") ? (bar.querySelector(".dfx-left")?.firstElementChild?.textContent ?? null) : null;
 })()`;
 
+// The computed caret-color while the module's sheet hides the browser's caret.
+const HIDDEN_CARET = "rgba(0, 0, 0, 0)";
 // The long article Reader View takes, with one link to pick.
 const linked_article = () => make_article().replace("</article>", `<p>The end: <a href="/target">the target link</a>.</p></article>`);
 
@@ -201,6 +203,90 @@ export async function run_cases(context) {
     console.log(`the PDF viewer yank copied ${JSON.stringify(copied.slice(0, 60))}`);
     expect(copied.length > 0 && shown, `the yank on the PDF viewer copied ${JSON.stringify(copied)}, which the page does not show`);
     await close_selected_tab();
+  });
+
+  // pdf.js's page number box is a number input, which has no caret API, so vim mode draws its own caret there and the module hides the browser's.
+  await run_case("vim mode in the PDF viewer's page number box shows one caret, which comes back when the mode ends and when the page code goes", async () => {
+    await home("pc_caret");
+    await open_locked("the PDF viewer");
+    const caret = () => in_selected_page(`(win) => win.getComputedStyle(win.document.getElementById("pageNumber")).caretColor`);
+    const enter_vim = async (what) => {
+      expect((await in_selected_page(`(win) => { const box = win.document.getElementById("pageNumber"); box.focus(); return win.document.activeElement?.id; }`)) === "pageNumber", "the page number box did not take the focus");
+      await press_keys("-M", "alt", "n", "-m", "alt");
+      await poll_until(`VIM [N] in the page number box ${what}`, async () => /VIM \[N\]/.test(String(await mode_now())), { timeout_ms: 5000 });
+      await poll_until(`the browser's caret to hide ${what}`, async () => (await caret()) === HIDDEN_CARET, { timeout_ms: 4000 }).catch(async (error) => {
+        throw new Error(`${error.message}: it is ${await caret()}`);
+      });
+    };
+    const shown = await caret();
+    expect(shown !== HIDDEN_CARET, `the caret is hidden before vim mode: ${shown}`);
+    await enter_vim("at first");
+    await press_keys("-k", "Escape");
+    await poll_until("the caret back once vim mode ends", async () => (await caret()) === shown, { timeout_ms: 4000 });
+    await enter_vim("again");
+    const snapshot = await session_value(CONFIG_SNAPSHOT_KEY);
+    context.on_teardown(() => set_session_value(CONFIG_SNAPSHOT_KEY, snapshot));
+    await set_session_value(CONFIG_SNAPSHOT_KEY, { ...snapshot, value: { ...snapshot.value, settings: { ...snapshot.value.settings, browser_module_pages: false } } });
+    await poll_until("the page code to go with the setting off", async () => (await listeners()) === 0, { timeout_ms: 5000 });
+    await poll_until("the caret back once the page code went", async () => (await caret()) === shown, { timeout_ms: 4000 }).catch(async (error) => {
+      throw new Error(`${error.message}: it is ${await caret()}`);
+    });
+    await set_session_value(CONFIG_SNAPSHOT_KEY, snapshot);
+    await close_selected_tab();
+  });
+
+  // A text annotation that the user adds with pdf.js's Text tool is a contenteditable box, the one such box of the PDF viewer.
+  await run_case("vim mode edits a pdf.js text annotation box: x, the dot, u, <C-r>, cw with typing", async () => {
+    await home("pc_free_text");
+    await open_locked("the PDF viewer");
+    // An edited PDF asks before its tab closes, so the tab closes with no ask.
+    context.on_teardown(() => chrome(`(async () => { const w = ${W}; for (const tab of [...w.gBrowser.tabs].slice(1)) w.gBrowser.removeTab(tab, { skipPermitUnload: true }); })()`));
+    // The toolbar's Text button turns pdf.js's Text tool on. A click on the page then adds a box with the focus in it.
+    const tool_state = () => in_selected_page(`(win) => JSON.stringify({ buttons: [...win.document.querySelectorAll("[id^=editor]")].map((each) => each.id + (each.hidden ? ":hidden" : "") + (each.disabled ? ":disabled" : "")).slice(0, 12), layers: [...win.document.querySelectorAll(".annotationEditorLayer")].map((each) => each.className), mode: win.wrappedJSObject.PDFViewerApplication.pdfViewer?.annotationEditorMode })`);
+    await poll_until("the Text button", () => in_selected_page(`(win) => { const button = win.document.getElementById("editorFreeTextButton") ?? win.document.getElementById("editorFreeText"); if (!button || button.disabled) return false; button.click(); return true; }`), { timeout_ms: 5000 }).catch(async (error) => {
+      throw new Error(`${error.message}: ${await tool_state()}`);
+    });
+    await poll_until("the Text tool", () => in_selected_page(`(win) => !!win.document.querySelector(".annotationEditorLayer.freetextEditing")`), { timeout_ms: 5000 }).catch(async (error) => {
+      throw new Error(`${error.message}: ${await tool_state()}`);
+    });
+    await in_selected_page(`(win) => {
+      const box = win.document.querySelector(".annotationEditorLayer").getBoundingClientRect();
+      const [x, y] = [box.left + box.width / 3, box.top + 80];
+      for (const type of ["mousedown", "mouseup"]) win.windowUtils.sendMouseEvent(type, x, y, 0, 1, 0);
+      return true;
+    }`);
+    const BOX = `win.document.querySelector(".freeTextEditor .internal")`;
+    await poll_until("a text annotation box with the focus", () => in_selected_page(`(win) => !!${BOX} && win.document.activeElement === ${BOX}`), { timeout_ms: 5000 });
+    for (const word of ["alpha", "beta", "gamma"]) {
+      await press_keys(...word);
+      if (word !== "gamma") await press_keys("-k", "space");
+    }
+    const text = () => in_selected_page(`(win) => ${BOX}.innerText.replaceAll("\u00a0", " ").replace(/\\n+$/, "")`);
+    const text_is = (expected, after) =>
+      poll_until(`the annotation to hold ${JSON.stringify(expected)} after ${after}`, async () => (await text()) === expected, { timeout_ms: 4000 }).catch(async (error) => {
+        throw new Error(`${error.message}: it holds ${JSON.stringify(await text())}, the mode is ${await mode_now()}, ${await in_selected_page(`(win) => win.document.querySelectorAll(".freeTextEditor").length`)} boxes`);
+      });
+    await text_is("alpha beta gamma", "typing");
+    await press_keys("-M", "alt", "n", "-m", "alt");
+    await poll_until("VIM [N] in the annotation", async () => /VIM \[N\]/.test(String(await mode_now())), { timeout_ms: 5000 });
+    await press_keys("0", "x");
+    await text_is("lpha beta gamma", "0 x");
+    await press_keys(".");
+    await text_is("pha beta gamma", ".");
+    await press_keys("u");
+    await text_is("lpha beta gamma", "u");
+    await press_keys("-M", "ctrl", "r", "-m", "ctrl");
+    await text_is("pha beta gamma", "<C-r>");
+    await press_keys("c", "w");
+    await poll_until("VIM [I] after cw", async () => /VIM \[I\]/.test(String(await mode_now())), { timeout_ms: 5000 });
+    await press_keys("X");
+    await press_keys("-k", "Escape");
+    await text_is("X beta gamma", "cw X Escape");
+    await press_keys("u");
+    await text_is("pha beta gamma", "u after cw");
+    expect((await in_selected_page(`(win) => win.document.querySelectorAll(".freeTextEditor").length`)) === 1, "pdf.js's own undo took the annotation away");
+    await press_keys("-k", "Escape");
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.removeTab(w.gBrowser.selectedTab, { skipPermitUnload: true }); })()`);
   });
 
   await run_case("a page script on the PDF viewer sees neither desertfox_host, the transport nor the sandbox's browser", async () => {

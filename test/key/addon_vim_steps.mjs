@@ -9,6 +9,7 @@ export const FIELD_KINDS = [
   { id: "field", name: "text box", text: "alpha beta gamma" },
   { id: "ce", name: "rich text box", text: "alpha beta gamma" },
 ];
+export const HIDDEN_CARET = "rgba(0, 0, 0, 0)";
 const CTRL_R = ["-M", "ctrl", "r", "-m", "ctrl"];
 const ALT_N = ["-M", "alt", "n", "-m", "alt"];
 const CTRL_V = ["-M", "ctrl", "v", "-m", "ctrl"];
@@ -135,9 +136,31 @@ export function vim_steps(context, surface) {
     }
   }
 
+  // The browser's caret in the email field: hidden while vim mode draws its own there, and back once the mode ends. A module of level 24 hides it with its own user sheet.
+  const caret_color = () => surface.in_page(`(win) => win.getComputedStyle(win.document.getElementById("em")).caretColor`);
+  async function field_caret_in() {
+    await surface.refocus();
+    expect((await surface.in_page(`(win) => { const box = win.document.getElementById("em"); box.value = "fox@example.org"; box.focus(); return win.document.activeElement?.id; }`)) === "em", "the email field did not take the focus");
+    const shown = await caret_color();
+    expect(shown !== HIDDEN_CARET, `the email field's caret is hidden before vim mode: ${shown}`);
+    await press_keys(...ALT_N);
+    await surface.mode_is("vim");
+    await poll_until("vim mode to hide the browser's caret in the email field", async () => (await caret_color()) === HIDDEN_CARET, { timeout_ms: 4000 }).catch(async (error) => {
+      throw new Error(`${error.message}: it is ${await caret_color()}`);
+    });
+    // A fresh field has the mode's caret at its end.
+    await press_keys("0", "x");
+    await poll_until("x to edit the email field", async () => (await surface.in_page(`(win) => win.document.getElementById("em").value`)) === "ox@example.org", { timeout_ms: 4000 });
+    await press_keys("-k", "Escape");
+    await surface.mode_is("normal");
+    await poll_until("the browser's caret to come back once vim mode ends", async () => (await caret_color()) === shown, { timeout_ms: 4000 }).catch(async (error) => {
+      throw new Error(`${error.message}: it is ${await caret_color()}, it was ${shown}`);
+    });
+  }
+
   const set_shared_register = (text) =>
     evaluate_in_background(context.rdp, EXTENSION_ID, `browser.storage.session.set({ ${SHARED_REGISTER_KEY}: ${JSON.stringify({ text, linewise: false })}, ${ADDON_REGISTERS_KEY}: {} }).then(() => true)`);
   const mode_is = (mode) => surface.mode_is(mode);
 
-  return { mode_is, set_shared_register, text_of, text_is, open_still, focus_field, edit_in, yank_and_put_in, repeat_and_change_in, labels_in, addon_registers, ALT_N, CTRL_R };
+  return { field_caret_in, mode_is, set_shared_register, text_of, text_is, open_still, focus_field, edit_in, yank_and_put_in, repeat_and_change_in, labels_in, addon_registers, ALT_N, CTRL_R };
 }

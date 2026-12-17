@@ -704,6 +704,16 @@ A blob: page in its tab (Firefox 161, same key piece):
 - `tabs.executeScript` on that tab rejects with "Missing host permission for the tab", even with `match_origin_as_fallback` on the content script, while `tabs.sendMessage` reaches the tab. So the module's page code is the one way in: its bundles load through the module, never through `executeScript`.
 - With the page code on, `f` draws labels and `yy` copies the blob: address. A blob: made by an http page on 127.0.0.1 is a secure context, as its maker is.
 
+The caret sheet and contenteditable boxes (Firefox 162.0.1, key pieces `p54_browser_module_page_code`, `p54_browser_module_page_kinds`, `p59_addon_panel`, `p59_addon_popup`, `p59_addon_tab_pages`):
+- A user sheet that the module's frame script loads with `windowUtils.loadSheetUsingURIString` sets the computed `caret-color` of a focused email or number input to `rgba(0, 0, 0, 0)`, and `removeSheetUsingURIString` brings the page's own color back. This holds in the PDF viewer's page number box, on a blob: page, on a blob: page whose maker's policy is `default-src 'none'; script-src 'unsafe-inline'; style-src 'none'` (the blob: document keeps that policy), for a field inside an open shadow root there, and in another add-on's tab page, a tab page with `default-src 'self'`, a sidebar panel and a toolbar popup.
+- Vim mode edits a contenteditable box on a blob: page and pdf.js's text annotation box (the Text tool): `x`, `.`, `u`, `<C-r>` and `cw` with typing. `u` leaves the annotation in place, so pdf.js's own undo does not act on the same key. An edited PDF asks before its tab closes.
+
+The AI chatbot's page (Firefox 162.0.1, key piece `p54_browser_module_chat_page`, a local page as the provider):
+- `executeScript` of the selected tab's wrapper, with the chatbot's browsing context in place of the tab's, runs a bundle in Firefox's own content script of that page, so `<A-n>`, `x` and `u` edit a text area there.
+- A navigation in the chatbot's <browser> is a new document id, and Back to a simple page restores the same id from the back-forward cache. A provider change is a new document in the same <browser>. Closing and opening the panel again makes a new <browser>.
+- The chatbot opens its provider's page in a private window too.
+- The same user sheet, from a frame script in the chatbot's <browser>, hides the caret of a focused email field there.
+
 Not measured: the real `storage.session` channel, a dark theme, scanned, large or form PDFs, real Reader View articles, and an IME.
 
 ## Page moves in the PDF viewer (pdf-viewer-keys)

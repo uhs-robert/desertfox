@@ -27,6 +27,8 @@ type Transport = {
   on_push: (listener: (message: string) => Promise<string>) => void;
   // Whether a mode that Escape ends is on, which keeps a popup of another add-on open. An older module has none.
   set_mode_active?: (on: boolean) => void;
+  // Whether the module hides the browser's caret in a focused email or number field, where vim mode draws its own. With an older module, which has none, both carets show.
+  set_field_caret?: (hidden: boolean) => void;
 };
 
 type Listener = (...args: never[]) => unknown;
@@ -117,6 +119,7 @@ function locked_browser(transport: Transport) {
     if (route === "module") return loaded_bundle(await transport.load_bundle(String((message as { name?: unknown }).name)));
     if (route === "snapshot") return read_keymap(message);
     if (type === "mode_changed") transport.set_mode_active?.(!["normal", "ignore"].includes((message as { mode?: unknown }).mode as string));
+    if (type === "field_caret") return transport.set_field_caret?.((message as { hidden?: unknown }).hidden === true);
     if (type === "list_keys" && root_panel_from_snapshot && is_root_panel(message as Record<string, unknown>)) {
       const panel = snapshot_value("which_key");
       if (panel !== undefined) return panel;

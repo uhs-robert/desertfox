@@ -16,6 +16,7 @@ import { about_pattern_of } from "./match_pattern.ts";
 import { MARK_ADD_KEY, MARK_JUMP_KEY } from "./mark_names.ts";
 import { clock } from "./media.ts";
 import { GRAB_STEPS_PX } from "./grab_steps.ts";
+import { BUNDLE_NAMES } from "./bundles.ts";
 import { UI_STYLE_NAMES } from "./ui_style_names.ts";
 import type { UiStyleName } from "./ui_style_names.ts";
 import { is_window_chord } from "./keys/window_chord.ts";
@@ -57,7 +58,7 @@ export const MESSAGE_MIN_GAP_MS = 50;
 // `optional_int` is a whole number or absent, so a kind row can grow an arg an older sender leaves out. `optional_text` is text or absent, for the same reason.
 // `firefox_page` is a name from MODULE_FIREFOX_PAGES. `optional_open_where` is absent, "tab" or "here".
 // `module_notice` is an id from MODULE_NOTICES. `notice_count` is absent or a whole number from 0 to MAX_NOTICE_COUNT. `notice_counts` is absent or a list of at most MAX_NOTICE_COUNTS such numbers.
-type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "sidebar_panel" | "addon_id" | "chat_prompt" | "chat_text" | "direction" | "focus_direction" | "resize_axis" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "start_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction" | "zoom_step" | "zoom_times";
+type ArgKind = "module_notice" | "notice_count" | "notice_counts" | "media_action" | "media_value" | "int" | "optional_int" | "optional_text" | "number" | "axis" | "text" | "step" | "region" | "sidebar_panel" | "addon_id" | "chat_prompt" | "chat_text" | "document_uuid" | "bundle" | "direction" | "focus_direction" | "resize_axis" | "page_hint_action" | "page_hint_filter" | "devtools_keys" | "devtools_visual_keys" | "firefox_page" | "optional_open_where" | "move_direction" | "module_mode" | "start_mode" | "visual_mode" | "macro_mode" | "field_direction" | "heading_direction" | "align_position" | "position_op" | "mark_add_key" | "mark_jump_key" | "jump_direction" | "zoom_step" | "zoom_times";
 
 // The page keys of `desertfox-page-keys.js`: the values of the direction and position args, as the registry's params list them.
 export const FIELD_DIRECTIONS = ["next", "prev"] as const;
@@ -78,6 +79,8 @@ export const SIDEBAR_PANELS = ["bookmarks", "history", "synced_tabs", "open_tabs
 export const MAX_ADDON_ID_CHARS = 128;
 export const ADDON_ID_PATTERN = "^(\\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\}|[A-Za-z0-9._-]*@[A-Za-z0-9._-]+)$";
 export const is_addon_id = (value: unknown): value is string => typeof value === "string" && value.length <= MAX_ADDON_ID_CHARS && new RegExp(ADDON_ID_PATTERN).test(value);
+// The id Firefox gives a document (`documentId` of a message's sender), a lowercase or uppercase UUID.
+export const DOCUMENT_UUID_PATTERN = "^[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$";
 // The prompts of Firefox's own chatbot menu that a request may name. The module looks each up in Firefox's list, so a prompt the user edited is not reachable.
 export const CHAT_PROMPTS = ["summarize", "explain", "quiz", "proofread"] as const;
 // The prompt a key takes when it names none.
@@ -677,6 +680,8 @@ function arg_problem(kind: ArgKind, value: unknown): string | undefined {
   if (kind === "sidebar_panel") return SIDEBAR_PANELS.some((panel) => panel === value) ? undefined : `must be one of ${SIDEBAR_PANELS.join(", ")}`;
   if (kind === "addon_id") return is_addon_id(value) ? undefined : "must be an add-on id";
   if (kind === "chat_prompt") return CHAT_PROMPTS.some((prompt) => prompt === value) ? undefined : `must be one of ${CHAT_PROMPTS.join(", ")}`;
+  if (kind === "document_uuid") return typeof value === "string" && new RegExp(DOCUMENT_UUID_PATTERN).test(value) ? undefined : "must be a document id";
+  if (kind === "bundle") return BUNDLE_NAMES.some((name) => name === value) ? undefined : "must be a bundle of DesertFox";
   if (kind === "chat_text") return is_chat_text(value) ? undefined : "must be plain text of at most 8192 characters";
   if (kind === "direction") return PANE_DIRECTIONS.some((direction) => direction === value) ? undefined : `must be one of ${PANE_DIRECTIONS.join(", ")}`;
   if (kind === "focus_direction") return PANE_FOCUS_DIRECTIONS.some((direction) => direction === value) ? undefined : `must be one of ${PANE_FOCUS_DIRECTIONS.join(", ")}`;
@@ -1407,6 +1412,14 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   // Sent only to a module whose hello says `chat_ask`. The module hands `text` to Firefox's chatbot as the selection of the prompt `prompt` names, in the focused window, and answers once the call has started. Firefox sends the text to the provider the user chose. The text is data: the module never reads it as code or an address.
   // `tab_id` names the tab that asked. The module refuses when that tab is no longer the selected tab of the focused window, as for `address_bar.open`.
   "ai_chat.ask": { args: { prompt: "chat_prompt", text: "chat_text", tab_id: "optional_int" }, reply: true, max_bytes: CHAT_ASK_BYTES },
+  // The three requests about the page of Firefox's AI chatbot sidebar, sent only to a module whose hello says `chat_page`. Firefox runs `content.js` there itself, but the page is in no tab, so the extension cannot load a bundle into it.
+  // `document` is the `documentId` of the page's own message. The module finds the chatbot's <browser> itself and only compares the id with the document shown there, so no request can name another page. Nothing here is an address, code or a selector.
+  // The reply value of `find` is JSON text: `surface` (the <browser>'s `browserId`), `window_id` (the extension's id of its window) and `private`.
+  "chat_page.find": { args: { document: "document_uuid" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  // The module builds the file's address from the extension's own base address. A second load of a bundle into the same document answers as the first did and runs nothing.
+  "chat_page.load": { args: { document: "document_uuid", bundle: "bundle" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  // `hidden` is 1 to hide the browser's caret in a focused email or number field, where vim mode draws its own, and 0 to show it again. The style sheet is the module's own.
+  "chat_page.caret": { args: { document: "document_uuid", hidden: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // A key asks for a value and the tab has no command line: the module opens the address bar of the active window with `df ` and `text` typed in. The text is the printed command, which the user reads and edits there. The module only puts it in the field.
   // `tab_id` names the tab that asked. The module refuses when that tab is no longer the selected tab of the focused window, so the text never lands in a window the user switched to. An older extension leaves it out.
   "address_bar.open": { args: { text: "text", tab_id: "optional_int" }, reply: true, max_bytes: ADDRESS_BAR_BYTES },
