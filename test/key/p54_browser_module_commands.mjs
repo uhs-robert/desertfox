@@ -141,7 +141,7 @@ export async function run_cases(context) {
         const tabs = [...w.gBrowser.tabs];
         w.gBrowser.hideTab(tabs[3]);
         w.gBrowser.addTabSplitView([tabs[4], tabs[5]]);
-        w.gBrowser.addTabGroup([tabs[6], tabs[7]], { label: "skipped" }).collapsed = true;
+        w.gBrowser.addTabGroup([tabs[6], tabs[7]], { label: "skipped", insertBefore: tabs[6] }).collapsed = true;
         w.gBrowser.selectedTab = tabs[2];
       })()`);
       await focus_page();
@@ -165,25 +165,23 @@ export async function run_cases(context) {
       await close_others();
     });
 
-    await run_case(`on ${page}: J, 4J, K and 3K skip the tabs of a collapsed group as Firefox's switch does`, async () => {
-      for (const name of ["ahead", "current_inside", "between_target", "both_ends", "pinned_wrap", "hidden"]) {
+    for (const name of ["ahead", "current_inside", "between_target", "both_ends", "pinned_wrap", "hidden"]) {
+      await run_case(`on ${page}: J, 4J, K and 3K skip the tabs of a collapsed group as Firefox's switch does, layout ${name}`, async () => {
         await two_tabs(`group_${name}`);
         await layouts.keep_current();
         for (const keys of SWITCH_KEYS) await layouts.switches_like_firefox(page, LAYOUTS[name], keys, steps.watch_switches, steps.switch_count);
         await layouts.leave();
-      }
-    });
+      });
+    }
 
-    await run_case(`on ${page}: dd and D leave a collapsed group and focus the stop past it`, async () => {
-      await two_tabs("group_dd");
-      await layouts.keep_current();
-      await layouts.closes_to_stop(page, LAYOUTS.just_before, "dd", 1);
-      await layouts.leave();
-      await two_tabs("group_D");
-      await layouts.keep_current();
-      await layouts.closes_to_stop(page, LAYOUTS.just_after, "D", -1);
-      await layouts.leave();
-    });
+    for (const [keys, layout, direction] of [["dd", "just_before", 1], ["D", "just_after", -1]]) {
+      await run_case(`on ${page}: ${keys} leaves a collapsed group and focuses the stop past it`, async () => {
+        await two_tabs(`group_${keys}`);
+        await layouts.keep_current();
+        await layouts.closes_to_stop(page, LAYOUTS[layout], keys, direction);
+        await layouts.leave();
+      });
+    }
 
     await run_case(`on ${page}: zi zooms, Wn opens a window, and : opens the command line panel`, async () => {
       await two_tabs("bar");
