@@ -127,8 +127,9 @@ export function create_key_flow(deps: KeyFlowDeps) {
   let held_typed: string[] = [];
   // An insert sequence that ends without a match types its keys, as in vim, so `jk` bound in insert still lets `ja` type `ja`. A named key or a chord has no text to type.
   // Empty text is skipped, because inserting it deletes a selection. A hold has run a leaf of its group already, so its keys are spent.
+  const text_of = (key: string) => (key === "<Space>" ? " " : key[0] === "<" && key.length > 1 ? "" : key);
   const type_held = () => {
-    const text = held_typed.map((key) => (key === "<Space>" ? " " : key[0] === "<" && key.length > 1 ? "" : key)).join("");
+    const text = held_typed.map(text_of).join("");
     if (text && !holding && insert_waits() && deps.in_editable_field_()) deps.type_text_?.(text);
   };
   const insert_waits = () => sequence_in_progress && deps.get_mode_() === "insert";
@@ -295,7 +296,12 @@ export function create_key_flow(deps: KeyFlowDeps) {
       const { token_: token, on_replay_pass_, repeat, physical_ } = held_keys.shift()!;
       typed_now = token;
       if (token === SEQUENCE_BREAK) reset_sequence_();
-      else if (decide(matcher, layout_token(token, physical_, []), repeat === true, physical_) === "pass") on_replay_pass_?.();
+      else if (decide(matcher, layout_token(token, physical_, []), repeat === true, physical_) === "pass") {
+        // A synthetic key event has no default action, so a printable key types through the editing path instead.
+        const text = text_of(typed_now);
+        if (text && deps.in_editable_field_() && deps.type_text_) deps.type_text_(text);
+        else on_replay_pass_?.();
+      }
     }
   };
 

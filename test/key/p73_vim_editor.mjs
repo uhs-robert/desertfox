@@ -133,7 +133,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, open_page
     expect(label_of(page_id) === "INSERT", `badge ${label_of(page_id)}`);
   });
 
-  // A key held while the bundle loads replays as a synthetic event once the load ends. In plain insert it loses its default action, so it types nothing, but it also runs no vim command. In vim mode the key would be eaten and the frame would be in normal mode.
+  // A key held while the bundle loads replays once the load ends. In a read-only editor the typed text is refused by the editor itself, and no vim command runs. In vim mode the key would be eaten and the frame would be in normal mode.
   await run_case("cm5 read-only: keys typed right after Alt+N, before the bundle is in, leave the frame in insert, and the badge says so", async () => {
     const page_id = "editor_cm5_readonly_held";
     await open_editor(page_id);
@@ -143,6 +143,16 @@ export async function run_cases({ config_copy, load_config_dir, setup, open_page
     await sleep(500);
     expect(label_of(page_id) === "INSERT", `badge ${label_of(page_id)}`);
     expect((await lines_of()) === JSON.stringify(START), `a vim command ran: ${await lines_of()}`);
+  });
+
+  // A writable editor that refuses (over the size cap) takes the held letters as typing: they replay through the editing path, since a synthetic key event types nothing. The fixture publishes no text above 5000 characters, so the caret says where the typing landed.
+  await run_case("cm5 over the size cap: letters typed right after Alt+N, before the bundle is in, type into the editor", async () => {
+    const page_id = "editor_cm5_big_held";
+    await open_editor(page_id);
+    await press_keys(...ALT("n"));
+    await press_keys("h", "i");
+    await wait_label(page_id, "INSERT");
+    await poll_until("the held letters typed", async () => (await in_active_tab(`document.body.dataset.caret`)) === "2");
   });
 
   // With the setting on, Escape enters the mode and is spent. A refusing editor then gets the plain Escape, so the field is left as with the setting off, each time.
