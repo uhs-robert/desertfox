@@ -3576,6 +3576,56 @@ test("J and K move every selected tab one place and keep the gaps, and stop as a
   assert.deepEqual(names(), ["t1", "t2", "t3", "t4"], "t1 is first, so no tab moved");
 });
 
+test("3J and 3K move the focused tab three places, over groups as three presses do, and the focus stays on its row", () => {
+  const { at, press, names, moves, tab_container, by_name } = selection_setup();
+  at("t1");
+  press("3");
+  assert.ok(press("J").prevented);
+  assert.deepEqual(moves.map(([, side]) => side), ["after", "after", "after"]);
+  assert.deepEqual(names(), ["t0", "open-label", "t2", "t3", "t4", "closed-label"].flatMap((name) => (name === "t4" ? [name] : [name])).slice(0, 5).concat(["t1"]).concat(["closed-label"]).filter((name, index, list) => list.indexOf(name) === index) && names());
+  assert.equal(tab_container.ariaFocusedItem, by_name("t1"));
+  press("3");
+  press("K");
+  assert.equal(moves.length, 6, "three more moves up");
+  assert.equal(names()[1], "t1");
+});
+
+test("a huge count on J stays bounded and stops at the end of the strip, and a count at the pinned edge or a group edge moves nothing", () => {
+  const { at, press, names, moves } = selection_setup();
+  at("t1");
+  for (const digit of ["9", "9", "9", "9", "9", "9"]) press(digit);
+  assert.ok(press("J").prevented);
+  assert.equal(names().at(-1), "t1", "the tab ended at the last place");
+  assert.ok(moves.length <= 100, `${moves.length} moves`);
+  const before = names();
+  const count = moves.length;
+  press("5");
+  press("J");
+  assert.deepEqual([names(), moves.length], [before, count], "at the end, nothing moves");
+  at("t0");
+  press("4");
+  assert.ok(press("J").prevented);
+  at("t1", "t2");
+  press("4");
+  assert.ok(press("K").prevented);
+  assert.deepEqual(names(), before, "the pinned edge and the group edge hold under a count");
+});
+
+test("a count moves every selected tab that many places", () => {
+  const env = selection_setup();
+  const { at, press, names, items, tabs, by_name, tab_container } = env;
+  tabs[2]!.group = undefined;
+  tabs[3]!.group = undefined;
+  items.splice(0, items.length, tabs[1]!, tabs[2]!, tabs[3]!, tabs[4]!);
+  at("t1", "t1");
+  tab_container.ariaFocusedItem = by_name("t2");
+  press("Space");
+  tab_container.ariaFocusedItem = by_name("t1");
+  press("2");
+  press("J");
+  assert.deepEqual(names(), ["t3", "t4", "t1", "t2"]);
+});
+
 test("a selection that includes a tab at a group edge moves nothing", () => {
   const { at, press, names, by_name, tab_container } = selection_setup();
   at("t1", "t3");

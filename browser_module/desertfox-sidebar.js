@@ -68,7 +68,7 @@
     // The most a count repeats a move. The commands feature caps its native repeats at the same number.
     const MAX_REPEAT = 100;
     const MAX_COUNT_DIGITS = 6;
-    const REPEATED = new Set(["sidebar.down", "sidebar.up", "sidebar.expand", "sidebar.collapse"]);
+    const REPEATED = new Set(["sidebar.down", "sidebar.up", "sidebar.expand", "sidebar.collapse", "sidebar.move_down", "sidebar.move_up"]);
     const LEAVE = "sidebar.leave";
     const CLOSE_ITEM = "sidebar.close_item";
     const VISUAL = "sidebar.visual";

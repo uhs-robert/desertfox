@@ -104,7 +104,7 @@ export async function run_cases(context) {
       await close_others();
     });
 
-    await run_case(`on ${page}: gt, ]t and 5J switch tabs, and << moves the tab`, async () => {
+    await run_case(`on ${page}: gt, ]t and 5J switch tabs (5J straight to the target), and << moves the tab`, async () => {
       await two_tabs("switch");
       const here = await selected_index();
       await switches_one(`gt on ${page}`, ["gt"]);
@@ -114,10 +114,13 @@ export async function run_cases(context) {
       await select_index(here);
       await focus_page();
       await steps.watch_switches();
+      const tab_total = await tab_count();
       await press_keys("5J");
-      await poll_until(`5J on ${page} to switch five times`, async () => (await steps.switch_count()) >= 5);
+      await poll_until(`5J on ${page} to switch the tab`, async () => (await steps.switch_count()) >= 1);
       await sleep(300);
-      expect((await steps.switch_count()) === 5, `5J switched ${await steps.switch_count()} times`);
+      expect((await steps.switch_count()) === 1, `5J switched ${await steps.switch_count()} times, not once straight to the target`);
+      const target = (here + 5) % tab_total;
+      expect((await selected_index()) === target, `5J landed on tab ${await selected_index()}, not tab ${target}`);
       await select_index(here);
       await focus_page();
 
