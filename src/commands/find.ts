@@ -25,6 +25,9 @@ define("find.open", {
   runs_in: "content",
   repeatable: false,
   bundle: "caret",
+  // `3*` goes to the third match. The line (`/`) ignores the count.
+  count: "repeat",
+  counts_itself: true,
 });
 
 define("find.next", {
@@ -36,6 +39,8 @@ define("find.next", {
   runs_in: "content",
   bundle: "caret",
   jumps: true,
+  count: "repeat",
+  counts_itself: true,
 });
 
 define("find.prev", {
@@ -47,6 +52,8 @@ define("find.prev", {
   runs_in: "content",
   bundle: "caret",
   jumps: true,
+  count: "repeat",
+  counts_itself: true,
 });
 
 // Find on a page the page code does not serve (see `LOCKED_VARIANTS` in shared/browser_module_scope.ts). The text goes through the browser module to Firefox's Finder, which matches plain text: no pattern, no smart case, no incremental highlight.
@@ -60,6 +67,8 @@ export const FIND_NEEDS_NEWER_MODULE = "Find does not run in your browser module
 // The Finder's `nsITypeAheadFind` codes.
 const FINDER_NOT_FOUND = 1;
 const FINDER_WRAPPED = 2;
+// The most Finder calls one counted `n` makes when the total is capped and so cannot drop whole laps. Each call is a round trip to the browser module, so a huge count must not run on.
+const MAX_FINDER_STEPS = 100;
 
 export type FindReply = { result: number; current: number; total: number; limit: number };
 
@@ -144,10 +153,29 @@ export function make_find_page_handlers(deps: FindPageDeps) {
       await text_search(ctx, [...selected].slice(0, MAX_FIND_CHARS).join(""), args.direction);
     },
     text: (ctx: CommandContext, args: { text: string; direction: FindDirection }): Promise<void> => text_search(ctx, args.text, args.direction),
+    // The Finder steps one match per call, so a count is that many calls with one toast at the end. The first reply names the total, and a lap of the matches lands where it started, so a count above the total drops its whole laps. A total at the limit is only a lower bound, so such a page runs at most MAX_FINDER_STEPS calls.
     again: async (ctx: CommandContext, reverse: boolean): Promise<void> => {
       const tab_id = tab_of(ctx);
       if (await deps.is_private(ctx)) throw new RuntimeRefusal(FIND_PRIVATE_REFUSAL);
-      await show(ctx, await deps.call("find.again", { tab_id, reverse: reverse ? 1 : 0 }), "");
+      const step = async (): Promise<FindReply> => {
+        const answer = await deps.call("find.again", { tab_id, reverse: reverse ? 1 : 0 });
+        if (!answer.ok) throw refusal_of(answer.error);
+        const reply = find_reply_of(answer.value);
+        if (!reply) throw new RuntimeRefusal("The browser module gave no answer to the find");
+        return reply;
+      };
+      let reply = await step();
+      let wrapped = reply.result === FINDER_WRAPPED;
+      let remaining = Math.max(1, ctx.count ?? 1) - 1;
+      const exact_total = reply.total > 0 && reply.total < reply.limit;
+      if (exact_total && remaining >= reply.total) wrapped = true;
+      remaining = exact_total ? remaining % reply.total : Math.min(remaining, MAX_FINDER_STEPS - 1);
+      while (remaining-- > 0 && reply.result !== FINDER_NOT_FOUND) {
+        reply = await step();
+        wrapped ||= reply.result === FINDER_WRAPPED;
+      }
+      const toast = find_toast_of(wrapped && reply.result !== FINDER_NOT_FOUND ? { ...reply, result: FINDER_WRAPPED } : reply, "");
+      await deps.toast(ctx, toast.message, toast.kind);
     },
   };
 }
@@ -249,17 +277,21 @@ define("find.page_text", {
 define("find.page_next", {
   completion: "hidden",
   label: "Next match",
-  intent: "Go to the next match on a page with no page code. It goes the way the search was started.",
+  intent: "Go to the next match on a page with no page code. It goes the way the search was started. A count steps that many times, and one toast gives the last place.",
   bridge: false,
   runs_in: "background",
+  count: "repeat",
+  counts_itself: true,
   run: (ctx) => find_page.again(ctx, false),
 });
 
 define("find.page_prev", {
   completion: "hidden",
   label: "Previous match",
-  intent: "Go to the previous match on a page with no page code. It goes against the way the search was started.",
+  intent: "Go to the previous match on a page with no page code. It goes against the way the search was started. A count steps that many times, and one toast gives the last place.",
   bridge: false,
   runs_in: "background",
+  count: "repeat",
+  counts_itself: true,
   run: (ctx) => find_page.again(ctx, true),
 });

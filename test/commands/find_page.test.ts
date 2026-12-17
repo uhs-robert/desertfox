@@ -45,6 +45,55 @@ test("/ and ? open the find line the way they search, and nothing is searched ye
   assert.deepEqual(log.calls, []);
 });
 
+const COUNTED: CommandContext = { ...CTX, count: 3 };
+
+test("a counted n steps the Finder that many times and toasts once, with the wrap of any step", async () => {
+  const replies = [reply(0, 11, 12), reply(0, 12, 12), reply(2, 1, 12)];
+  const { handlers, log } = make({ call: async (kind, args) => (log.calls.push([kind, args]), { ok: true, value: replies.shift()! }) });
+  await handlers.again(COUNTED, false);
+  assert.equal(log.calls.length, 3);
+  assert.deepEqual(log.toasts, ["info: 1/12 (wrapped)"]);
+});
+
+test("a counted n keeps the wrap of a middle step and says nothing of one that did not wrap", async () => {
+  const replies = [reply(0, 11, 12), reply(2, 1, 12), reply(0, 2, 12)];
+  const { handlers, log } = make({ call: async () => ({ ok: true, value: replies.shift()! }) });
+  await handlers.again(COUNTED, true);
+  assert.deepEqual(log.toasts, ["info: 2/12 (wrapped)"]);
+  const calm = make({ call: async () => ({ ok: true, value: reply(0, 5, 12) }) });
+  await calm.handlers.again(COUNTED, true);
+  assert.deepEqual(calm.log.toasts, ["info: 5/12"]);
+});
+
+test("a count above the total drops whole laps, and a count with no known total stops at the bound", async () => {
+  const known = make({ call: async (kind, args) => (known.log.calls.push([kind, args]), { ok: true, value: reply(0, 3, 12) }) });
+  await known.handlers.again({ ...CTX, count: 1_000_000_007 }, false);
+  // The first call, then (1_000_000_006 mod 12) more.
+  assert.equal(known.log.calls.length, 1 + (1_000_000_006 % 12));
+  assert.deepEqual(known.log.toasts, ["info: 3/12 (wrapped)"]);
+  const capped = make({ call: async (kind, args) => (capped.log.calls.push([kind, args]), { ok: true, value: reply(0, 3, 1000, 1000) }) });
+  await capped.handlers.again({ ...CTX, count: Number.MAX_SAFE_INTEGER }, false);
+  assert.equal(capped.log.calls.length, 100);
+  const unknown = make({ call: async (kind, args) => (unknown.log.calls.push([kind, args]), { ok: true, value: reply(0, -1, -1, -1) }) });
+  await unknown.handlers.again({ ...CTX, count: 5000 }, false);
+  assert.equal(unknown.log.calls.length, 100);
+});
+
+test("a counted n stops at a miss and at a refusal, and without a count it is one call", async () => {
+  const miss = make({ call: async (kind, args) => (miss.log.calls.push([kind, args]), { ok: true, value: reply(1, 0, 0) }) });
+  await miss.handlers.again(COUNTED, false);
+  assert.equal(miss.log.calls.length, 1);
+  assert.deepEqual(miss.log.toasts, ["warning: No match"]);
+  let calls = 0;
+  const refusing = make({ call: async () => (++calls === 2 ? { ok: false, error: "gone" } : { ok: true, value: reply(0, 3, 12) }) });
+  await assert.rejects(refusing.handlers.again(COUNTED, false), /gone/);
+  assert.equal(calls, 2);
+  assert.deepEqual(refusing.log.toasts, []);
+  const single = make();
+  await single.handlers.again(CTX, false);
+  assert.equal(single.log.calls.length, 1);
+});
+
 test("a find line that cannot open says so", async () => {
   const { handlers } = make({ open_find_line: async () => false });
   await assert.rejects(handlers.open(CTX, { direction: "forward", source: "typed" }), /needs the browser module's command line panel/);
