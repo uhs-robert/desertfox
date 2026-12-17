@@ -5,12 +5,170 @@
 //   shadow:   the editor is built inside an open shadow root of `#shadow_host`.
 //   big:      the text is over a million characters.
 //   cm6:      a `.cm-editor` box with a contenteditable `.cm-content`, which vim mode leaves alone.
+//   ace:      the DOM shape of Ace (an `.ace_editor` root with a hidden `.ace_text-input` textarea), the instance as `env.editor` on the root, and the calls the adapter makes. `noenv` leaves the instance off the root, as a page that builds its editor by hand does. `vim` sets the vim keyboard handler.
+//   monaco:   the DOM shape of Monaco (a `.monaco-editor` root with a hidden `.inputarea` textarea), the `monaco` global with the editor list, and the calls the adapter makes. `two` adds a second editor (its textarea is `input2`) with its own text. `noglobal` leaves the global off, as a bundled page does. `vim` adds the status bar of the Monaco vim add-on.
 // The script names its globals apart from the page reporter's (`root` is one), because both share the page's global scope.
 // The history merges a typed change into the one before it when both come within a second and a quarter, as CodeMirror's does. A change the extension makes has its own origin and never merges.
-// The page publishes its state on the body: `data-doc` is the text as a JSON array of lines, `data-undo-steps` the number of undo steps, and `data-caret` the flat index of the selection head.
+// The page publishes its state on the body: `data-doc` is the text as a JSON array of lines, `data-undo-steps` the number of undo steps, and `data-caret` the flat index of the selection head. The second editor of `two` publishes `data-doc-two`.
+
+// The text model that the Ace and Monaco stand-ins share, as page script: the text, a selection, the history and the state on the body. The history keeps groups, and `edit` joins a change to the open group or starts a new one. `suffix` names the data attributes of a second editor.
+const MODEL_SCRIPT = `
+  function make_model(start_text, suffix, view) {
+    const model = { text: start_text, anchor: 0, head: 0, done: [], undone: [], open: false };
+    const lines = () => model.text.split("\\n");
+    model.index_of = (row, column) => lines().slice(0, row).reduce((sum, line) => sum + line.length + 1, column);
+    model.pos_of = (index) => {
+      const before = model.text.slice(0, index).split("\\n");
+      return { row: before.length - 1, column: before.at(-1).length };
+    };
+    model.publish = () => {
+      view.textContent = model.text.length > 5000 ? "" : model.text;
+      document.body.dataset["doc" + suffix] = JSON.stringify(model.text.length > 5000 ? [] : lines());
+      if (!suffix) {
+        document.body.dataset.undoSteps = String(model.done.length);
+        document.body.dataset.caret = String(model.head);
+      }
+    };
+    const state = () => ({ text: model.text, anchor: model.anchor, head: model.head });
+    model.edit = (start, end, insert, joins) => {
+      if (insert === "" && start === end) return;
+      if (!(joins && model.open && model.done.length > 0)) model.done.push(state());
+      model.open = true;
+      model.undone = [];
+      model.text = model.text.slice(0, start) + insert + model.text.slice(end);
+      model.anchor = model.head = start + insert.length;
+      model.publish();
+    };
+    model.step = (from, to) => {
+      if (from.length === 0) return;
+      to.push(state());
+      Object.assign(model, from.pop());
+      model.open = false;
+      model.publish();
+    };
+    model.undo = () => model.step(model.done, model.undone);
+    model.redo = () => model.step(model.undone, model.done);
+    model.publish();
+    return model;
+  }
+`;
+
+// The Ace stand-in. Ace joins an edit to the open group while `session.mergeUndoDeltas` is on, and a timer of its own, a second here, turns it off. An edit that the extension makes turns it off first, so edits that follow each other fast stay separate steps.
+function ace_page(words) {
+  const html = '<div class="ace_editor" id="root" style="border:1px solid;width:400px;height:6em"><textarea class="ace_text-input" id="input" style="position:absolute;width:10px"></textarea><pre id="view" style="margin:0"></pre></div>';
+  const script = `<script>(() => {
+    ${MODEL_SCRIPT}
+    const root = document.getElementById("root");
+    const input = document.getElementById("input");
+    const model = make_model(${words.includes("big") ? '"x".repeat(1000001)' : '["one two", "three four", "five"].join("\\n")'}, "", document.getElementById("view"));
+    let merging_reset = 0;
+    let last_typed = 0;
+    const session = {
+      mergeUndoDeltas: false,
+      doc: {
+        positionToIndex: (pos) => model.index_of(pos.row, pos.column),
+        indexToPosition: (index) => model.pos_of(index),
+      },
+      replace: (range, insert) => {
+        model.edit(model.index_of(range.start.row, range.start.column), model.index_of(range.end.row, range.end.column), insert, session.mergeUndoDeltas);
+        last_typed = 0;
+        session.mergeUndoDeltas = true;
+        clearTimeout(merging_reset);
+        merging_reset = setTimeout(() => (session.mergeUndoDeltas = false), 1000);
+      },
+    };
+    const editor = {
+      getValue: () => model.text,
+      getReadOnly: () => ${words.includes("readonly")},
+      getKeyboardHandler: () => ({ $id: ${words.includes("vim") ? '"ace/keyboard/vim"' : '"ace/keyboard/ace"'} }),
+      undo: () => model.undo(),
+      redo: () => model.redo(),
+      session,
+      selection: {
+        getSelectionAnchor: () => model.pos_of(model.anchor),
+        getSelectionLead: () => model.pos_of(model.head),
+        toJSON: () => ({ start: model.pos_of(Math.min(model.anchor, model.head)), end: model.pos_of(Math.max(model.anchor, model.head)), isBackwards: model.head < model.anchor }),
+        fromJSON: (data) => {
+          const start = model.index_of(data.start.row, data.start.column);
+          const end = model.index_of(data.end.row, data.end.column);
+          model.anchor = data.isBackwards ? end : start;
+          model.head = data.isBackwards ? start : end;
+          model.publish();
+        },
+      },
+    };
+    if (!${words.includes("noenv")}) root.env = { editor };
+    // Typing reaches the hidden textarea as input, and the editor reads it out and clears the textarea.
+    input.addEventListener("input", () => {
+      const typed = input.value;
+      input.value = "";
+      if (${words.includes("readonly")} || !typed) return;
+      model.edit(Math.min(model.anchor, model.head), Math.max(model.anchor, model.head), typed, Date.now() - last_typed < 1250);
+      last_typed = Date.now();
+    });
+    input.focus();
+  })()</script>`;
+  return { body: `${html}${script}` };
+}
+
+// The Monaco stand-in. An edit joins the open undo element until `pushUndoStop` closes it, as Monaco's does. `hasTextFocus` is true for the editor whose textarea has the focus.
+function monaco_page(words) {
+  const two = words.includes("two");
+  const root_html = (n, suffix) => '<div class="monaco-editor" id="root' + n + '" style="border:1px solid;width:400px;height:4em"><textarea class="inputarea" id="input' + suffix + '" style="position:absolute;width:10px"></textarea><pre id="view' + n + '" style="margin:0"></pre></div>';
+  const status_html = words.includes("vim") ? '<div id="status"><span>--NORMAL--</span><span class="vim-notification"></span></div>' : "";
+  const script = `<script>(() => {
+    ${MODEL_SCRIPT}
+    class Selection {
+      constructor(anchor_line, anchor_column, line, column) {
+        this.start = { lineNumber: anchor_line, column: anchor_column };
+        this.end = { lineNumber: line, column };
+      }
+      getSelectionStart() { return this.start; }
+      getPosition() { return this.end; }
+    }
+    function make_editor(n, suffix, start_text) {
+      const input = document.getElementById("input" + suffix);
+      const model = make_model(start_text, suffix === "2" ? "Two" : "", document.getElementById("view" + n));
+      const at = (pos) => model.index_of(pos.lineNumber - 1, pos.column - 1);
+      const pos_of = (index) => {
+        const pos = model.pos_of(index);
+        return { lineNumber: pos.row + 1, column: pos.column + 1 };
+      };
+      input.addEventListener("input", () => {
+        const typed = input.value;
+        input.value = "";
+        if (${words.includes("readonly")} || !typed) return;
+        model.edit(Math.min(model.anchor, model.head), Math.max(model.anchor, model.head), typed, true);
+      });
+      return {
+        input,
+        hasTextFocus: () => document.activeElement === input,
+        getOption: (option) => option === 92 && ${words.includes("readonly")},
+        getModel: () => ({ getValue: () => model.text, getOffsetAt: at, getPositionAt: pos_of }),
+        getSelections: () => [new Selection(...Object.values(pos_of(model.anchor)), ...Object.values(pos_of(model.head)))],
+        setSelections: (selections) => {
+          model.anchor = at(selections[0].start);
+          model.head = at(selections[0].end);
+          model.publish();
+        },
+        executeEdits: (source, edits) => model.edit(at(edits[0].range.start), at(edits[0].range.end), edits[0].text, true),
+        pushUndoStop: () => { model.open = false; },
+        trigger: (source, command) => (command === "undo" ? model.undo() : model.redo()),
+      };
+    }
+    const first = make_editor("1", "", ${words.includes("big") ? '"x".repeat(1000001)' : '["one two", "three four", "five"].join("\\n")'});
+    const editors = [first];
+    if (${two}) editors.push(make_editor("2", "2", ["alpha beta", "gamma"].join("\\n")));
+    if (!${words.includes("noglobal")}) window.monaco = { editor: { getEditors: () => editors, EditorOption: { readOnly: 92 } }, Selection, Range: { fromPositions: (start, end) => ({ start, end, startLineNumber: start.lineNumber, startColumn: start.column, endLineNumber: end.lineNumber, endColumn: end.column }) } };
+    first.input.focus();
+  })()</script>`;
+  return { body: `${root_html("1", "")}${two ? root_html("2", "2") : ""}${status_html}${script}` };
+}
 
 export function editor_page(id) {
   const words = id.split("_");
+  if (words.includes("ace")) return ace_page(words);
+  if (words.includes("monaco")) return monaco_page(words);
   const root_html = '<div class="CodeMirror" style="border:1px solid;width:400px;height:6em"><div style="overflow:hidden;position:relative;width:3px;height:0"><textarea id="input" autocapitalize="off" autocorrect="off" spellcheck="false" style="position:absolute;width:1000px"></textarea></div><pre id="view" style="margin:0"></pre></div>';
   const cm6_html = '<div class="cm-editor"><div class="cm-content" id="content" contenteditable="true" style="min-height:3em;border:1px solid;width:400px">one two</div></div>';
   const script = `<script>
