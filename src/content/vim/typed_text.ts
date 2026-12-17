@@ -1,19 +1,7 @@
 import type { BundleHostApi } from "../bundle_host.ts";
+import { is_own_edit } from "../../shared/vim_session/own_edit.ts";
 
 declare const browser: MessagingBrowser;
-
-// True only while the mode's own edit runs, so the block below lets that edit through.
-let own_edit = false;
-
-// Runs one edit of the mode. The flag clears even when the edit throws: a stuck flag would turn the block off for the rest of the page.
-export function as_own_edit<Result>(edit: () => Result): Result {
-  own_edit = true;
-  try {
-    return edit();
-  } finally {
-    own_edit = false;
-  }
-}
 
 const extension_alive = (): boolean => {
   try {
@@ -32,7 +20,7 @@ export function block_typed_text(host: BundleHostApi): void {
     "beforeinput",
     (event) => {
       // After the extension reloads, this script's host no longer follows the mode, so it must not block a field for good.
-      if (host.get_mode() === "vim" && event.isTrusted && !own_edit && is_typing(event) && extension_alive()) event.preventDefault();
+      if (host.get_mode() === "vim" && event.isTrusted && !is_own_edit() && is_typing(event) && extension_alive()) event.preventDefault();
     },
     true,
   );

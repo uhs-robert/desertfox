@@ -1,8 +1,8 @@
 // The direct adapter: it reads a textarea or an input for the engine and lands the engine's edit with the page's own editing command. The measured behavior is in `docs/firefox-behavior.md`, "Edits and undo in text fields".
 
-import { clamp_caret } from "../../shared/vim_edit/index.ts";
-import type { Edit, VimView } from "../../shared/vim_edit/index.ts";
-import { as_own_edit } from "./typed_text.ts";
+import { clamp_caret } from "../vim_edit/index.ts";
+import type { Edit, VimView } from "../vim_edit/index.ts";
+import { as_own_edit } from "./own_edit.ts";
 
 // What the adapter needs of a box. A textarea and an input of a type with a caret API have all of it.
 export type TextBox = {

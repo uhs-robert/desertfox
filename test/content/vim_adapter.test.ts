@@ -2,10 +2,10 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { land_edit, walk_history } from "../../src/content/vim/direct_adapter.ts";
-import type { Exec, TextBox } from "../../src/content/vim/direct_adapter.ts";
-import { create_session } from "../../src/content/vim/session.ts";
-import type { SessionDeps } from "../../src/content/vim/session.ts";
+import { land_edit, walk_history } from "../../src/shared/vim_session/direct_adapter.ts";
+import type { Exec, TextBox } from "../../src/shared/vim_session/direct_adapter.ts";
+import { create_session } from "../../src/shared/vim_session/session.ts";
+import type { SessionDeps } from "../../src/shared/vim_session/session.ts";
 import { BLOCK_OPS } from "../../src/shared/vim_edit/block.ts";
 import type { Register, RegisterWrite } from "../../src/shared/vim_edit/index.ts";
 

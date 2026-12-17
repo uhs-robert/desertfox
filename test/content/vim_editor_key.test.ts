@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { SessionDeps } from "../../src/content/vim/session.ts";
+import type { SessionDeps } from "../../src/shared/vim_session/session.ts";
 import { FakeAce, fake_ace_root } from "../support/fake_ace.ts";
 import { install_page_globals } from "../support/fake_cm5.ts";
 import { FakeMonacoEditor, fake_monaco_global, fake_monaco_root } from "../support/fake_monaco.ts";
@@ -10,7 +10,7 @@ import { FakeMonacoEditor, fake_monaco_global, fake_monaco_root } from "../suppo
 install_page_globals();
 const page_window: { monaco?: unknown } = {};
 Object.assign(globalThis, { window: { wrappedJSObject: page_window } });
-const { create_session } = await import("../../src/content/vim/session.ts");
+const { create_session } = await import("../../src/shared/vim_session/session.ts");
 const { create_editor_box, run_editor_command } = await import("../../src/content/vim_editor/box.ts");
 const { ace } = await import("../../src/content/vim_editor/ace.ts");
 const { monaco } = await import("../../src/content/vim_editor/monaco.ts");

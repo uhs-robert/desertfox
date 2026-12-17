@@ -51,7 +51,7 @@ const range_of = <Editor>(adapter: Adapter<Editor>, editor: Editor) => {
   return { start_: Math.min(anchor_, head_), end_: Math.max(anchor_, head_), backward_: head_ < anchor_ };
 };
 
-// The getters and `setSelectionRange` throw when the editor is lost or a page call fails. The key that reads them stops there (`guard_key` in `vim/session.ts`), so no write follows a failed read.
+// The getters and `setSelectionRange` throw when the editor is lost or a page call fails. The key that reads them stops there (`guard_key` in `vim_session/session.ts`), so no write follows a failed read.
 export function create_editor_box<Editor>(adapter: Adapter<Editor>, root: Element): EditorBox {
   const editor = (): Editor => adapter.find_(root)!;
   const range = () => range_of(adapter, editor());
