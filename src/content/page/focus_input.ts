@@ -1,14 +1,18 @@
 import { RuntimeRefusal } from "../../shared/command.ts";
 import { takes_typing } from "../editable.ts";
+import { hidden_input_box_of } from "../editor_roots.ts";
 import { is_hidden_frame } from "../hidden_frame.ts";
 
+// The hidden input of a code editor has no box worth the name, so the editor's box says whether it shows.
+const shown_rect_of = (element: Element) => (hidden_input_box_of(element) ?? element).getBoundingClientRect();
+
 const is_visible = (element: Element) => {
-  const box = element.getBoundingClientRect();
+  const box = shown_rect_of(element);
   return box.width > 0 && box.height > 0 && getComputedStyle(element).visibility !== "hidden";
 };
 
 const is_in_viewport = (element: Element) => {
-  const box = element.getBoundingClientRect();
+  const box = shown_rect_of(element);
   return box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth;
 };
 
