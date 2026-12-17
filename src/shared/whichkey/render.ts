@@ -16,7 +16,9 @@ export function render_panel(doc: Document, { rows, border, repeat, note }: Pick
       if (row.divider) return element("div", "row divider");
       const line = element("div", row.more ? "row group" : row.muted ? "row muted" : row.current ? "row current" : "row");
       line.title = row.description;
-      line.append(element("span", "key", row.keys), element("span", "arrow", "➜"), element("span", "label", row.command));
+      const slot = element("span", "key-slot");
+      slot.append(element("span", "key", row.keys));
+      line.append(slot, element("span", "arrow", "➜"), element("span", "label", row.command));
       return line;
     }),
   );
