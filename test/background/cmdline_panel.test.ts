@@ -5,6 +5,7 @@ import type { CmdlinePanelDeps, LinePort, PanelTab } from "../../src/background/
 import { is_other_addon_page } from "../../src/background/text_origin.ts";
 import { CMDLINE_PANEL_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import type { CmdlineOpened } from "../../src/shared/messages/content.ts";
+import type { Placement } from "../../src/shared/ui_style_placement.ts";
 
 const ID = "desertfox@test";
 const PAGE = "moz-extension://me/cmdline.html";
@@ -15,7 +16,7 @@ const LOCKED_TAB: PanelTab = { tab_id: 7, window_id: 2, incognito: false, url: "
 type Answer = { ok: true; value?: string } | { ok: false; error: string };
 const opened_with = (key: string, typed = ""): Answer => ({ ok: true, value: JSON.stringify({ key, typed }) });
 
-function make(options: { answers?: (Answer | Promise<Answer>)[]; tabs?: PanelTab[]; push_fails?: boolean } = {}) {
+function make(options: { answers?: (Answer | Promise<Answer>)[]; tabs?: PanelTab[]; push_fails?: boolean; place?: Placement; takes_place?: boolean; read_fails?: boolean } = {}) {
   const store = new Map<string, unknown>();
   const calls: unknown[] = [];
   // What reached the frame of a surface, in order.
@@ -35,6 +36,11 @@ function make(options: { answers?: (Answer | Promise<Answer>)[]; tabs?: PanelTab
     page_url: PAGE,
     is_other_addon_page: (address) => is_other_addon_page(address, "moz-extension://me/"),
     get_tab: async (tab_id) => tabs.find((tab) => tab.tab_id === tab_id),
+    read_place: async () => {
+      if (options.read_fails) throw new Error("storage went away");
+      return options.place ?? "bottom";
+    },
+    module_takes_place: async () => options.takes_place ?? true,
     call: async (kind, args) => (calls.push([kind, args]), answers.shift() ?? opened_with(KEY)),
     open_line: async (tab, frame_id, mode) => (line_tabs.push(tab), lines.push([tab.tab_id, frame_id, mode]), { history: ["tab.next"], window_id: tab.window_id } as unknown as CmdlineOpened),
     push: async (frame_id, id, args) => {
@@ -49,7 +55,7 @@ test("open asks the module with the tab id only, then records the panel at its p
   const { panel, store, calls } = make({ answers: [opened_with(KEY, "u\u0007x")] });
   assert.equal(await panel.open(7, "open "), true);
   assert.deepEqual(calls, [["cmdline_panel.open", { tab_id: 7 }]]);
-  assert.deepEqual(store.get(CMDLINE_PANEL_STORAGE_KEY), { tab_id: 7, window_id: 2, incognito: false, mode: "normal", text: "open ux", url: PANEL.url, opened: false });
+  assert.deepEqual(store.get(CMDLINE_PANEL_STORAGE_KEY), { tab_id: 7, window_id: 2, incognito: false, mode: "normal", text: "open ux", url: PANEL.url, opened: false, place: "bottom" });
   const long = make({ answers: [opened_with(KEY, "y".repeat(500))] });
   await long.panel.open(7, "");
   assert.equal((long.store.get(CMDLINE_PANEL_STORAGE_KEY) as { text: string }).text.length, 64);
@@ -251,7 +257,7 @@ test("a surface's line opens over its tab as a strip line does, from another add
   const { answer, opened, port } = await surface_line(made, { text: "set\u0007 ", search: "backward" });
   assert.deepEqual(answer, { ok: true });
   assert.deepEqual(made.calls, [["cmdline_panel.open", { tab_id: 7, strip: 1 }]], "the focus goes back to the panel, as to a strip item");
-  assert.deepEqual(made.store.get(CMDLINE_PANEL_STORAGE_KEY), { tab_id: 7, window_id: 2, incognito: false, mode: "find_backward", text: "set ", url: PANEL.url, opened: true, from_addon: true, surface_line: { frame: SURFACE_FRAME, line: LINE_ID } });
+  assert.deepEqual(made.store.get(CMDLINE_PANEL_STORAGE_KEY), { tab_id: 7, window_id: 2, incognito: false, mode: "find_backward", text: "set ", url: PANEL.url, opened: true, place: "bottom", from_addon: true, surface_line: { frame: SURFACE_FRAME, line: LINE_ID } });
   assert.equal(opened?.surface, true);
   assert.equal(port.disconnected, false);
   assert.equal((await made.panel.asker_of(PANEL))?.from_addon, true, "its line keeps no history");
@@ -353,4 +359,41 @@ test("the line of a locked page opens with the store id of its tab, which marks 
   assert.equal(await panel.open(7, ""), true);
   await panel.opened({ id: ID, url: PANEL.url });
   assert.equal(line_tabs[0]?.cookieStoreId, "firefox-container-2");
+});
+
+test("a line asks the module for the place the style gives it, and the page claiming the record hears the same place", async () => {
+  for (const place of ["top", "center"] as const) {
+    const { panel, calls } = make({ place });
+    assert.equal(await panel.open(7, ""), true);
+    assert.deepEqual(calls, [["cmdline_panel.open", { tab_id: 7, place }]], place);
+    assert.equal((await panel.opened({ id: ID, url: PANEL.url }))?.place, place);
+  }
+  const bottom = make({ place: "bottom" });
+  await bottom.panel.open(7, "");
+  assert.deepEqual(bottom.calls, [["cmdline_panel.open", { tab_id: 7 }]], "the bottom is the module's default, so no arg");
+  const strip = make({ place: "center" });
+  await strip.panel.open(7, "", "normal", false, true);
+  assert.deepEqual(strip.calls, [["cmdline_panel.open", { tab_id: 7, strip: 1, place: "center" }]]);
+});
+
+test("a find line, the strip find line included, stays at the bottom whatever the place", async () => {
+  for (const mode of ["find_forward", "find_backward", "strip_find"]) {
+    const { panel, calls } = make({ place: "center" });
+    await panel.open(7, "", mode);
+    assert.deepEqual(calls.map((call) => (call as [string, { place?: string }])[1].place), [undefined], mode);
+    assert.equal((await panel.opened({ id: ID, url: PANEL.url }))?.place, "bottom", mode);
+  }
+});
+
+test("a module older than level 20 gets no place arg, and its line is recorded at the bottom", async () => {
+  const { panel, calls } = make({ place: "center", takes_place: false });
+  assert.equal(await panel.open(7, ""), true);
+  assert.deepEqual(calls, [["cmdline_panel.open", { tab_id: 7 }]]);
+  assert.equal((await panel.opened({ id: ID, url: PANEL.url }))?.place, "bottom", "the page draws for the bottom the module used");
+});
+
+test("a failed read of the place opens the line at the bottom", async () => {
+  const { panel, calls } = make({ place: "top", read_fails: true });
+  assert.equal(await panel.open(7, ""), true);
+  assert.deepEqual(calls, [["cmdline_panel.open", { tab_id: 7 }]]);
 });

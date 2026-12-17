@@ -45,7 +45,7 @@ import { refused_as } from "../shared/swallow.ts";
 declare const browser: MessagingBrowser;
 
 // Where the line opens, from the record that holds its look. Read once and before the look, so the page never draws in the wrong place and an
-// open line keeps its place until it opens again, as it keeps its look. The panel over a locked page stays at the bottom, so it reads nothing.
+// open line keeps its place until it opens again, as it keeps its look. The panel over a locked page reads nothing: the background names the place the module used.
 const placement_read: Promise<Placement> | undefined =
   window.parent === window
     ? undefined
@@ -135,6 +135,9 @@ async function panel_line(): Promise<void> {
     ask_background<PanelCmdlineOpened | undefined>({ type: "open_panel_cmdline" }),
   ]);
   if (!opened) return window.close();
+  // The module sets the panel's box before the page loads, so the page is at its place already: it draws the style's look for that place and shows the line at once.
+  document.body.dataset.placement = opened.place;
+  document.body.dataset.placed = "";
   // The strip find line searches the tabs of the vertical strip. It is a forward search line.
   const strip_find = opened.mode === STRIP_FIND_MODE;
   const search = find_direction_of(opened.mode);

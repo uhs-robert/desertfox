@@ -74,7 +74,7 @@ import { read_addon_panels } from "./browser_module_addon_panels.ts";
 import { create_line_hints } from "./browser_module_line_hints.ts";
 import { create_mode_without_page } from "./browser_module_mode_line.ts";
 import { create_page_position } from "./browser_module_positions.ts";
-import { NORMAL_ONCE_COMMAND_ID } from "../shared/browser_module_protocol.ts";
+import { has_hello_feature, NORMAL_ONCE_COMMAND_ID } from "../shared/browser_module_protocol.ts";
 import { chrome_hints } from "../commands/hint_browser.ts";
 import { arm_sidebar_once, create_browser_module, take_held_keys, read_bar_config, module_setting_on, stored_setting_on } from "./browser_module.ts";
 import { check_args } from "../shared/registry/check_args.ts";
@@ -93,6 +93,8 @@ import { create_cmdline_panel, create_devtools_cmdline_handlers, create_range_li
 import { HINT_LINE_WORD, locked_page_command_ids } from "../shared/browser_module_scope.ts";
 import { list_keys } from "./list_keys.ts";
 import { THEME_STORAGE_KEY } from "../shared/theme/apply.ts";
+import type { StoredTheme } from "../shared/theme/apply.ts";
+import { resolve_placement } from "../shared/ui_style_placement.ts";
 import { create_global_mark_jump } from "./global_mark_jump.ts";
 import { browser_jump_store } from "./jump_store.ts";
 import { create_jump_step } from "./jump_step.ts";
@@ -169,6 +171,11 @@ const cmdline_panel = create_cmdline_panel({
     return tab?.id === undefined || tab.windowId === undefined ? undefined : { tab_id: tab.id, window_id: tab.windowId, incognito: tab.incognito, url: tab.url, index: tab.index, cookieStoreId: tab.cookieStoreId };
   },
   call: (kind, args) => browser_module_call.call(kind, args),
+  read_place: async () => {
+    const theme = (await browser.storage.local.get(THEME_STORAGE_KEY))[THEME_STORAGE_KEY] as StoredTheme | undefined;
+    return resolve_placement(theme?.cmdline_position, theme?.ui_style?.name);
+  },
+  module_takes_place: async () => has_hello_feature(await read_module_hello(), "cmdline_place"),
   open_line: async (tab, frame_id, mode) => {
     await get_config();
     return cmdline.open(await cmdline.issue_ticket(tab.tab_id), tab.tab_id, frame_id, tab.window_id, tab, tab.incognito, mode);
