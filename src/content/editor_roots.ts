@@ -10,4 +10,7 @@ export const editor_root_of = (element: Element | null): Element | null => eleme
 const HIDDEN_INPUTS = ".monaco-editor .inputarea,.ace_editor:not(.ace_autocomplete) .ace_text-input,.CodeMirror>div>textarea";
 
 // The editor root that stands in for the box of a hidden input, which is 0 to 5 px, clipped or under the text. Null for any other element.
-export const hidden_input_box_of = (element: Element): Element | null => (element.matches(HIDDEN_INPUTS) ? editor_root_of(element) : null);
+export const hidden_input_box_of = (element: Element): Element | null => (element.localName === "textarea" && element.matches(HIDDEN_INPUTS) ? editor_root_of(element) : null);
+
+// An editor root whose hidden input carries the label, so the root takes none.
+export const has_hidden_input = (element: Element): boolean => element.matches(EDITOR_ROOTS) && element.querySelector(HIDDEN_INPUTS) !== null;

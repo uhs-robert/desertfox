@@ -6,6 +6,7 @@ import type { MessagingBrowser } from "../../shared/messages/map.ts";
 import { plain_notice_text } from "../../shared/ui/plain_notice.ts";
 import { create_surface, mount_surface } from "../surface.ts";
 import type { Found } from "../lib/candidates.ts";
+import { box_of } from "../lib/candidates.ts";
 import { anchor_box } from "../lib/visible.ts";
 import { overlap_groups, rotate, rotate_back } from "../../shared/hints/labels.ts";
 
@@ -32,7 +33,7 @@ export const STYLE = `
 // Where the element sits on the top page: its anchor box plus the box of every frame around it. Undefined when the element has no box to anchor to.
 export function top_page_position(found: Found): { left: number; top: number } | undefined {
   const own = anchor_box(
-    found.element,
+    box_of(found),
     (element) => element.getBoundingClientRect(),
     (element) => Array.from(element.getClientRects()),
     (element) => Array.from(element.children),

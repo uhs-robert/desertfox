@@ -4,12 +4,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { editor_root_of, hidden_input_box_of } from "../../src/content/editor_roots.ts";
 
-type Fake = { matches: (selector: string) => boolean; closest: (selector: string) => unknown };
+type Fake = { localName: string; matches: (selector: string) => boolean; closest: (selector: string) => unknown };
 
 const parts_of = (selector: string) => selector.split(",");
 
 const root = { name: "root" };
 const input_of = (matching: string[], in_root: unknown = root): Fake => ({
+  localName: "textarea",
   matches: (selector) => parts_of(selector).some((part) => matching.includes(part)),
   closest: (selector) => (parts_of(selector).some((part) => [".CodeMirror", ".ace_editor", ".monaco-editor"].includes(part)) ? in_root : null),
 });
