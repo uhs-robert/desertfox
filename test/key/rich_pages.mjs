@@ -7,6 +7,7 @@
 //   split:    (stand-in) the history groups only inputs in the same paragraph, as ProseMirror groups only adjacent edits, so an edit that lands row by row is one history entry per row.
 //   collapse: the host collapses blanks (`white-space: normal`) in place of `pre-wrap`, so spaces that `A` pads a short row with do not show in the text.
 //   pm:       (stand-in) the empty line is `<p><br class="ProseMirror-trailingBreak"></p>`, and on each `selectionchange` the stand-in reads the DOM selection and writes it back the way ProseMirror does: both ends as text positions (a text node and an offset), with the focus end last.
+//   shadow:   (bare host) the host is built inside an open shadow root of `#shadow_host`, so `document.activeElement` is that element while the focus sits in the box.
 //   scroll:   the host is short and scrolls, over twelve rows.
 //   nl:       (bare host) the rows are one paragraph's text joined by line feeds, in a host with `white-space: break-spaces`, the value ProseMirror's own style sheet gives its host. Such a host shows each line feed as a line break.
 // The page publishes its state on the body, where the test reads it from outside the page's world: `data-doc` is the paragraphs as JSON (the model's own list for the stand-in), `data-undo-keys` counts the Ctrl+Z and Ctrl+Y keydowns the page saw and `data-native-undo` the beforeinput events of the browser's own history.
@@ -16,8 +17,11 @@ export function rich_page(id) {
   const model = words.includes("model");
   const marks = words.includes("marks") && !model;
   const rows = words.includes("scroll") ? Array.from({ length: 12 }, (_, at) => `row ${String(at + 1).padStart(2, "0")} abcdef`) : ["one two", "three four", "five"];
+  const host_html = `<div id="box" ${model ? 'class="ProseMirror" ' : ""}contenteditable="true" style="white-space:${words.includes("collapse") ? "normal" : words.includes("nl") ? "break-spaces" : "pre-wrap"};border:1px solid;min-height:3em;width:400px${words.includes("scroll") ? ";height:4.5em;overflow:auto" : ""}"></div>`;
   const script = `<script>
-    const box = document.getElementById("box");
+    const SHADOW = ${words.includes("shadow")};
+    if (SHADOW) document.getElementById("shadow_host").attachShadow({ mode: "open" }).innerHTML = ${JSON.stringify(host_html)};
+    const box = (SHADOW ? document.getElementById("shadow_host").shadowRoot : document).getElementById("box");
     const SPLIT = ${words.includes("split")};
     const PM = ${words.includes("pm")};
     const NL = ${words.includes("nl")};
@@ -36,7 +40,7 @@ export function rich_page(id) {
     window.rich_set(${JSON.stringify(rows)});
     box.focus();
   </script>`;
-  const host = `<div id="box" ${model ? 'class="ProseMirror" ' : ""}contenteditable="true" style="white-space:${words.includes("collapse") ? "normal" : words.includes("nl") ? "break-spaces" : "pre-wrap"};border:1px solid;min-height:3em;width:400px${words.includes("scroll") ? ";height:4.5em;overflow:auto" : ""}"></div>`;
+  const host = words.includes("shadow") ? '<div id="shadow_host"></div>' : host_html;
   return { body: words.includes("wrapped") ? `<div class="cm-editor">${host}</div>${script}` : `${host}${script}` };
 }
 
