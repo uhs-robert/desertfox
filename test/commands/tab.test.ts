@@ -1007,3 +1007,210 @@ test("a counted tab.move with a hidden tab on the way equals that many single mo
     assert.equal(counted.log.length, 1, "one move");
   }
 });
+
+// The layouts of the key pieces (test/key/collapsed_layouts.mjs and the probe of the investigation), each with the tab that Firefox's own switch (`advanceSelectedTab`) reached after 1 to 9 presses, read from a real Firefox.
+// A layout is tokens in strip order after a first plain tab: x plain, p pinned, h hidden, @ the current tab, [ ... ]c a collapsed group, [ ... ]o an open one. ^x and mx are plain members.
+const FIREFOX_SWITCH_ROWS: [string, string, number[], number[]][] = [
+  ["A plain collapsed group ahead", "x @ x [ x x x ]c x x", [3,7,8,0,1,2,3,7,8], [1,0,8,7,3,2,1,0,8]],
+  ["B group with a remembered selected member", "x @ x [ x ^x x ]c x", [3,7,0,1,2,3,7,0,1], [1,0,7,3,2,1,0,7,3]],
+  ["C group with a multi-selected member", "x @ x [ x mx x ]c x", [3,7,0,1,2,3,7,0,1], [1,0,7,3,2,1,0,7,3]],
+  ["D pinned tabs and wrap", "p p x @ x [ x x ]c x", [5,8,0,1,2,3,4,5,8], [3,2,1,0,8,5,4,3,2]],
+  ["E hidden tabs and a group", "x h @ x h [ x x ]c x", [4,8,0,1,3,4,8,0,1], [1,0,8,4,3,1,0,8,4]],
+  ["F current inside a collapsed group", "x [ x @ x ]c x x", [5,6,0,1,5,6,0,1,5], [1,0,6,5,1,0,6,5,1]],
+  ["G every other tab collapsed", "@ [ x x ]c [ x x ]c", [0,1,0,1,0,1,0,1,0], [0,1,0,1,0,1,0,1,0]],
+  ["H current in a collapsed group, all others collapsed", "[ x @ ]c [ x x ]c", [0,0,0,0,0,0,0,0,0], [0,0,0,0,0,0,0,0,0]],
+  ["I adjacent collapsed groups at both ends", "[ x x ]c x @ x [ x x ]c [ x ]c", [5,0,3,4,5,0,3,4,5], [3,0,5,4,3,0,5,4,3]],
+  ["J open group beside collapsed", "x @ [ x x ]o [ x x ]c x", [3,4,7,0,1,2,3,4,7], [1,0,7,4,3,2,1,0,7]],
+  ["K pinned only plus group", "p @ [ x x ]c", [0,1,2,0,1,2,0,1,2], [1,0,2,1,0,2,1,0,2]],
+  ["L just before a group", "x @ [ x x ]c x", [5,0,1,2,5,0,1,2,5], [1,0,5,2,1,0,5,2,1]],
+  ["M just after a group", "x [ x x ]c @ x", [5,0,1,4,5,0,1,4,5], [1,0,5,4,1,0,5,4,1]],
+  ["N before a group whose member was selected", "x @ [ x ^x ]c x x", [5,6,0,1,2,5,6,0,1], [1,0,6,5,2,1,0,6,5]],
+  ["O group between the tab and a counted target", "x @ [ x x ]c x x x", [5,6,7,0,1,2,5,6,7], [1,0,7,6,5,2,1,0,7]],
+  ["P group first, current last", "[ x x ]c x x @", [0,3,4,5,0,3,4,5,0], [4,3,0,5,4,3,0,5,4]],
+  ["Q only hidden others plus a group", "@ h [ x x ]c", [0,1,0,1,0,1,0,1,0], [0,1,0,1,0,1,0,1,0]],
+];
+
+function layout_of(spec: string) {
+  const tabs: TabInfo[] = [];
+  const collapsed: number[] = [];
+  let group: number | undefined;
+  let next_group = 50;
+  let current = -1;
+  for (const token of `x ${spec}`.split(/\s+/)) {
+    if (token === "[") {
+      group = next_group++;
+      continue;
+    }
+    if (token.startsWith("]")) {
+      if (token === "]c") collapsed.push(group!);
+      group = undefined;
+      continue;
+    }
+    const flags = token.replace(/^[\^m@]/, "");
+    if (token === "@") current = tabs.length;
+    tabs.push(...make_tabs(1, [{ id: 100 + tabs.length, index: tabs.length, url: `https://site${tabs.length}.test/`, active: token === "@", pinned: flags === "p", hidden: flags === "h", group_id: group ?? -1 }]));
+  }
+  return { tabs, collapsed, current_id: 100 + current };
+}
+
+function with_group_reads(tabs: TabInfo[], collapsed: number[]) {
+  const fake = make_fake(tabs, {}, true, collapsed);
+  const reads: string[] = [];
+  const handlers = make_tab_handlers({ ...fake.deps, collapsed_group_ids: async () => (reads.push("read"), collapsed) });
+  return { ...fake, handlers, reads };
+}
+
+for (const [name, spec, forward, backward] of FIREFOX_SWITCH_ROWS) {
+  test(`J and K with a count of 1 to 9 land where that many Firefox presses land: ${name}`, async () => {
+    const { tabs, collapsed, current_id } = layout_of(spec);
+    for (const [key, landings] of [["next", forward], ["prev", backward]] as const) {
+      for (const count of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+        const { handlers, log } = with_group_reads(tabs, collapsed);
+        await handlers[key]({ ...ctx_at(current_id), count });
+        assert.deepEqual(log, [`activate ${100 + landings[count - 1]!}`], `${key} ${count} of "${spec}"`);
+      }
+    }
+  });
+}
+
+test("gT, ]t and gt without a count take the same step as J, and gt with a number counts the tabs of a collapsed group", async () => {
+  const { tabs, collapsed, current_id } = layout_of("x @ [ x x ]c x");
+  const { handlers, log } = with_group_reads(tabs, collapsed);
+  await handlers.goto(ctx_at(current_id), { index: 0 });
+  await handlers.goto(ctx_at(current_id), { index: 4 });
+  await handlers.goto(ctx_at(current_id), { index: -1 });
+  assert.deepEqual(log, ["activate 105", "activate 103", "activate 105"]);
+});
+
+test("a window with no tab group reads no group, and a window with one reads it once per key", async () => {
+  const plain = with_group_reads(make_tabs(3, [{ active: false }, {}, { active: false }]), []);
+  await plain.handlers.next(ctx_at(101));
+  await plain.handlers.prev(ctx_at(101));
+  assert.deepEqual(plain.reads, []);
+  const { tabs, collapsed, current_id } = layout_of("x @ [ x x ]c x");
+  const grouped = with_group_reads(tabs, collapsed);
+  await grouped.handlers.next(ctx_at(current_id));
+  assert.deepEqual(grouped.reads, ["read"]);
+});
+
+test("a tab in an open group is a stop, and so is the current tab inside a collapsed group", async () => {
+  const open = layout_of("x @ [ x x ]o x");
+  const first = with_group_reads(open.tabs, open.collapsed);
+  await first.handlers.next(ctx_at(open.current_id));
+  assert.deepEqual(first.log, ["activate 103"]);
+  const inside = layout_of("x [ x @ x ]c x");
+  const second = with_group_reads(inside.tabs, inside.collapsed);
+  await second.handlers.next({ ...ctx_at(inside.current_id), count: 1 });
+  await second.handlers.prev({ ...ctx_at(inside.current_id), count: 1 });
+  assert.deepEqual(second.log, ["activate 105", "activate 101"]);
+});
+
+test("with no other stop J and K stay on the current tab", async () => {
+  for (const spec of ["@ [ x x ]c [ x x ]c", "[ x @ ]c [ x x ]c"]) {
+    const layout = layout_of(spec);
+    const tabs = layout.tabs.map((tab) => (tab.index === 0 ? { ...tab, hidden: true } : tab));
+    const { handlers, log } = with_group_reads(tabs, layout.collapsed);
+    await handlers.next({ ...ctx_at(layout.current_id), count: 3 });
+    await handlers.prev(ctx_at(layout.current_id));
+    assert.deepEqual(log, [`activate ${layout.current_id}`, `activate ${layout.current_id}`], spec);
+  }
+});
+
+test("a count past the start from inside a collapsed group equals that many presses", async () => {
+  // Tabs 0 and 1 are stops, 2 to 4 the group with the current tab at 3, 5 and 6 stops. Presses forward from 3 land on 5, 6, 0, 1, 5 and backward on 1, 0, 6, 5, 1.
+  const { tabs, collapsed, current_id } = layout_of("x [ x @ x ]c x x");
+  const { handlers, log } = with_group_reads(tabs, collapsed);
+  await handlers.next({ ...ctx_at(current_id), count: 5 });
+  await handlers.prev({ ...ctx_at(current_id), count: 5 });
+  assert.deepEqual(log, ["activate 105", "activate 101"]);
+});
+
+test("a current tab that is hidden drops out of a counted walk the same way", async () => {
+  const tabs = make_tabs(5, [{ active: false }, { active: false }, { hidden: true }, { active: false }, { active: false }]);
+  const { handlers, log } = with_group_reads(tabs, []);
+  await handlers.next({ ...ctx_at(102), count: 5 });
+  await handlers.prev({ ...ctx_at(102), count: 4 });
+  // Presses from 2 land on 3, 4, 0, 1, 3 forward and on 1, 0, 4, 3 backward.
+  assert.deepEqual(log, ["activate 103", "activate 103"]);
+});
+
+test("a pinned tab is a stop, also in a window with a collapsed group", async () => {
+  const { tabs, collapsed, current_id } = layout_of("p @ [ x x ]c x");
+  const { handlers, log } = with_group_reads(tabs, collapsed);
+  await handlers.prev({ ...ctx_at(current_id), count: 2 });
+  assert.deepEqual(log, ["activate 100"]);
+});
+
+test("tab.close takes the tab past a collapsed group, the one before it for focus_previous", async () => {
+  const after = layout_of("x @ [ x x ]c x");
+  const first = with_group_reads(after.tabs, after.collapsed);
+  await first.handlers.close(ctx_at(after.current_id), { side: "none" });
+  assert.deepEqual(first.log, ["activate 105", "remove 102"]);
+  const before = layout_of("x [ x x ]c @ x");
+  const second = with_group_reads(before.tabs, before.collapsed);
+  await second.handlers.close(ctx_at(before.current_id), { side: "focus_previous" });
+  assert.deepEqual(second.log, ["activate 101", "remove 104"]);
+});
+
+test("tab.close at the end takes the tab before it, past a collapsed group", async () => {
+  const { tabs, collapsed, current_id } = layout_of("x x [ x x ]c @");
+  const { handlers, log } = with_group_reads(tabs, collapsed);
+  await handlers.close(ctx_at(current_id), { side: "none" });
+  assert.deepEqual(log, ["activate 102", "remove 105"]);
+});
+
+test("tab.close of a tab in a collapsed group leaves the group for the stop past it", async () => {
+  const { tabs, collapsed, current_id } = layout_of("x [ x @ x ]c x");
+  const { handlers, log } = with_group_reads(tabs, collapsed);
+  await handlers.close(ctx_at(current_id), { side: "none" });
+  assert.deepEqual(log, ["activate 105", "remove 103"]);
+});
+
+test("tab.close keeps today's choice when every other shown tab is in a collapsed group", async () => {
+  const layout = layout_of("@ [ x x ]c");
+  const tabs = layout.tabs.map((tab) => (tab.index === 0 ? { ...tab, hidden: true } : tab));
+  const { handlers, log } = with_group_reads(tabs, layout.collapsed);
+  await handlers.close(ctx_at(layout.current_id), { side: "none" });
+  assert.deepEqual(log, ["activate 102", "remove 101"]);
+});
+
+test("a counted tab.close focuses the first kept tab outside collapsed groups, in both directions", async () => {
+  const forward = layout_of("x @ x [ x x ]c x");
+  const first = with_group_reads(forward.tabs, forward.collapsed);
+  await first.handlers.close(ctx_at(forward.current_id), { side: "none", count: 2 });
+  assert.deepEqual(first.log, ["activate 106", "remove 102,103"]);
+  const backward = layout_of("x [ x x ]c x @ x");
+  const second = with_group_reads(backward.tabs, backward.collapsed);
+  await second.handlers.close(ctx_at(backward.current_id), { side: "focus_previous", count: 2 });
+  assert.deepEqual(second.log, ["activate 101", "remove 104,105"]);
+});
+
+test("a counted tab.close that leaves only collapsed tabs keeps the focus rule of before", async () => {
+  const layout = layout_of("@ x [ x x ]c");
+  const tabs = layout.tabs.map((tab) => (tab.index === 0 ? { ...tab, hidden: true } : tab));
+  const { handlers, log } = with_group_reads(tabs, layout.collapsed);
+  await handlers.close(ctx_at(layout.current_id), { side: "none", count: 2 });
+  assert.deepEqual(log, ["activate 103", "remove 101,102"]);
+});
+
+test("tab.close --side site focuses the nearest tab outside the site and outside collapsed groups", async () => {
+  // The tab before the current tab and the group tab after it are equally near, and the tie goes after.
+  const { tabs, collapsed, current_id } = layout_of("x @ [ x x ]c x");
+  const { handlers, log } = with_group_reads(tabs, collapsed);
+  await handlers.close(ctx_at(current_id), { side: "site" });
+  assert.deepEqual(log, ["activate 101", "remove 102"]);
+});
+
+test("the redo of a close moves the focus outside collapsed groups too", async () => {
+  const { tabs, collapsed, current_id } = layout_of("x @ [ x x ]c x");
+  const fake = make_fake(tabs, {}, true, collapsed);
+  const deps: TabDeps = { ...fake.deps, redo_close: async (_count, close_in_window) => (await close_in_window(1, [current_id]), 1) };
+  await make_tab_handlers(deps).redo_close(ctx_at(current_id), { count: 1 });
+  assert.deepEqual(fake.log.filter((entry) => entry.startsWith("activate")), ["activate 101"]);
+});
+
+test("a close reads no group when no tab has one", async () => {
+  const plain = with_group_reads(make_tabs(3, [{ active: false }, {}, { active: false }]), []);
+  await plain.handlers.close(ctx_at(101), { side: "none" });
+  assert.deepEqual(plain.reads, []);
+});
