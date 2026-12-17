@@ -61,9 +61,6 @@
     const DROP_ORDER = ["url", "container", "scroll", "tabs", "recording", "pending"];
     const COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
     const MAX_URL_LABEL = 30;
-    // Powerline glyphs of the Nerd Font private use area: the arrow after a section on the left side and the one before it on the right side.
-    const SEPARATOR_RIGHT = "\ue0b0";
-    const SEPARATOR_LEFT = "\ue0b2";
     // The text of a message is drawn as text, cut to the cap the extension keeps. The extension never ends one more than 30 s ahead, so a longer claim is a bad state and draws nothing.
     const MAX_TOAST_CHARS = 200;
     const MAX_TOAST_MS = 60000;
@@ -71,7 +68,7 @@
     const MIN_MESSAGE_CHARS = 8;
     // Columns between two widgets of a side, and between the sides, counted in characters of the probe.
     const GAP_CHARS = 3;
-    // A strip section adds 16px of padding and an arrow of about 1.5 characters, so each widget costs one column more.
+    // A strip section adds 16px of padding and an arrow of 0.9em (about 12px), together about 3.8 characters, so each widget costs one column more than in the flat bar.
     const STRIP_GAP_CHARS = 4;
 
     const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
@@ -557,7 +554,7 @@
 #${BAR_ID} .dfx-dot[data-color="red"] { background: var(--identity-icon-color-red, #ff613d); }
 #${BAR_ID} .dfx-dot[data-color="pink"] { background: var(--identity-icon-color-pink, #ff4bda); }
 #${BAR_ID} .dfx-dot[data-color="purple"] { background: var(--identity-icon-color-purple, #af51f5); }
-/* The strip look: joined sections, each a fill with a powerline separator that blends it into its neighbor. A section is an accent (the mode color, for the mode and the tab place) or inner (the theme's selection color, for the rest). It ignores the corner and TextFox's pane, so the bar spans the window. */
+/* The strip look: joined sections, each a fill with a powerline arrow that blends it into its neighbor. A section is an accent (the mode color, for the mode and the tab place) or inner (the theme's selection color, for the rest). It ignores the corner and TextFox's pane, so the bar spans the window. */
 #${BAR_ID}[data-look="strip"], #${BAR_ID}[data-look="strip"][data-textfox], #${BAR_ID}[data-look="strip"][data-corner] {
   margin: 0; padding: 0; gap: 0; border: 0; border-radius: 0; overflow: hidden; clip-path: none; min-height: 24px;
   background: var(--desertfox-bg-mantle); color: var(--desertfox-fg-muted);
@@ -570,12 +567,18 @@ ${INK_ROLES.map((role) => `#${BAR_ID}[data-look="strip"][data-mode-role="${role}
 #${BAR_ID} .dfx-seg[data-tone="inner"] { background: var(--desertfox-selection); color: var(--dfx-inner-ink, var(--dfx-accent)); }
 #${BAR_ID}[data-look="strip"] .dfx-mode[data-role] { padding: 0; background: none; border-radius: 0; color: inherit; }
 #${BAR_ID}[data-look="strip"] .dfx-seg .dfx-recording, #${BAR_ID}[data-look="strip"] .dfx-seg .dfx-url[data-security] { color: inherit; }
-#${BAR_ID} .dfx-sep { display: flex; align-items: center; align-self: stretch; flex: none; line-height: 1; font-size: 1.45em; font-family: "Symbols Nerd Font Mono", "Symbols Nerd Font", "JetBrainsMono Nerd Font", "FiraCode Nerd Font", "Hack Nerd Font", "MesloLGS NF", "Cascadia Code PL", "DejaVu Sans Mono for Powerline", var(--tf-font-family, system-ui); font-weight: normal; }
-#${BAR_ID} .dfx-sep[data-from="accent"] { color: var(--dfx-accent); }
-#${BAR_ID} .dfx-sep[data-from="inner"] { color: var(--desertfox-selection); }
-#${BAR_ID} .dfx-sep[data-to="accent"] { background: var(--dfx-accent); }
-#${BAR_ID} .dfx-sep[data-to="inner"] { background: var(--desertfox-selection); }
-#${BAR_ID} .dfx-sep[data-to="bar"] { background: var(--desertfox-bg-mantle); }
+/* An arrow is an empty box as high as its section. The box wears the color it leads into, and its ::before wears the color it leaves as a triangle. The triangle and the box shadow reach 1px under the neighbors, so no hairline shows between them at a fractional scale. */
+#${BAR_ID} .dfx-sep { position: relative; align-self: stretch; flex: none; width: 0.9em; background: var(--dfx-to); }
+#${BAR_ID} .dfx-sep::before { content: ""; position: absolute; top: 0; bottom: 0; background: var(--dfx-from); }
+#${BAR_ID} .dfx-sep[data-dir="right"] { box-shadow: 1px 0 0 var(--dfx-to); }
+#${BAR_ID} .dfx-sep[data-dir="right"]::before { left: -1px; right: 0; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+#${BAR_ID} .dfx-sep[data-dir="left"] { box-shadow: -1px 0 0 var(--dfx-to); }
+#${BAR_ID} .dfx-sep[data-dir="left"]::before { left: 0; right: -1px; clip-path: polygon(100% 0, 0 50%, 100% 100%); }
+#${BAR_ID} .dfx-sep[data-from="accent"] { --dfx-from: var(--dfx-accent); }
+#${BAR_ID} .dfx-sep[data-from="inner"] { --dfx-from: var(--desertfox-selection); }
+#${BAR_ID} .dfx-sep[data-to="accent"] { --dfx-to: var(--dfx-accent); }
+#${BAR_ID} .dfx-sep[data-to="inner"] { --dfx-to: var(--desertfox-selection); }
+#${BAR_ID} .dfx-sep[data-to="bar"] { --dfx-to: var(--desertfox-bg-mantle); }
 #${BAR_ID} .dfx-probe { position: absolute; visibility: hidden; pointer-events: none; }
 #${BAR_ID} .dfx-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; pointer-events: none; }
 `;
@@ -800,7 +803,7 @@ ${INK_ROLES.map((role) => `#${BAR_ID}[data-look="strip"][data-mode-role="${role}
         node.setAttribute("aria-hidden", "true");
         node.setAttribute("data-from", from);
         node.setAttribute("data-to", to);
-        node.textContent = side === "left" ? SEPARATOR_RIGHT : SEPARATOR_LEFT;
+        node.setAttribute("data-dir", side === "left" ? "right" : "left");
         return node;
       };
       return sections.flatMap((section, at) => {
