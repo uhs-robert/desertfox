@@ -51,7 +51,7 @@ export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
 // `hint_grab_move`: a page session takes the `grab_move` action, and `grab` and `grab_move` take every filter of GRAB_SOURCE_FILTERS for the source. A `grab_move` pick holds the source in the module's grab mode, which takes h j k l, [ and ], drops on Enter and cancels on Escape, and moves by the state's `grab_step_px`.
 // `which_key_256`: the module takes up to MAX_WHICH_KEY_PANELS (256) panels in the which-key table. A module without it takes LEGACY_MAX_WHICH_KEY_PANELS and drops the whole table over that, so the extension trims to that count for it.
 // `devtools_cmdline`: the module runs the `:` key in DevTools (`devtools_cmdline.ask`), so it may get the `cmdline.open` row.
-// `cmdline_place`: `cmdline_panel.open` takes `place` (`bottom`, `top` or `center`). A module without it refuses the unknown arg as a wrong shape, so the extension sends no `place` to it and its line stays at the bottom.
+// `cmdline_place`: `cmdline_panel.open` takes `place` (`bottom`, `top` or `center`). A module without it refuses the unknown arg as a wrong shape, so the extension sends no `place` to it and its line stays at the bottom. It sits in the `commands` part, not `devtools`: the panel file reports no part, and a failed DevTools part must not force a line to the bottom.
 // `strip_find`: `/` in the vertical tab strip opens the command line as an incremental find of the strip's tabs (`strip_find.ask`, then `strip_find.search` on each key, Enter and Escape), and n and N move between the matches (`strip_find.report`). The extension sends the `sidebar.find_next` and `sidebar.find_prev` rows only to a module with this feature.
 // `strip_tab_keys`: in the vertical tab strip `sidebar.duplicate` copies the focused tab in the background, next to it, and `sidebar.inert` takes its key and does nothing there and in the panels. In a tab range a key bound to `sidebar.move_down`, `sidebar.move_up` or `sidebar.inert` keeps the range. The extension sends the `sidebar.duplicate` rows only to a module with this feature. An older module gets the default `d` as `sidebar.close_item`, the meaning it had there, and no other duplicate row.
 // `strip_marks`: in the vertical tab strip Space selects the focused tab in Firefox's own tab selection, and J and K move the focused tab or the selected tabs (`sidebar.select`, `sidebar.move_down`, `sidebar.move_up`). The extension sends those rows only to a module with this feature.
@@ -78,9 +78,9 @@ export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
 // `bar_vim_block`: the bar knows the mode `vim_visual_block` and draws VIM [VB]. For a module with `bar_vim` and no `bar_vim_block`, the state says `vim_visual` for block visual mode, because its bar skips a mode it does not know and would keep the last.
 export const MODULE_FEATURES = {
   "chrome-hints": { page_hints: 1, cmdline_hints: 1, hint_mode_keys: 1, hint_links: 1, hint_filters: 1, hint_states: 1, hint_texts: 1, hint_frames: 1, hint_inspect: 1, hint_media: 1, rapid_toggle: 1, hint_reload: 1, visual_hints: 1, hint_context_menu: 12 },
-  commands: { mode_keys: 1, macro_replay: 1, macro_mode_keys: 1, macro_replay_stop: 1, mode_start: 17, insert_seq: 19 },
+  commands: { mode_keys: 1, macro_replay: 1, macro_mode_keys: 1, macro_replay_stop: 1, mode_start: 17, insert_seq: 19, cmdline_place: 20 },
   "context-menu": { context_menu: 12 },
-  devtools: { devtools_tools: 1, devtools_cmdline: 1, cmdline_place: 20, devtools_search: 1, devtools_hints: 1, devtools_visual: 1 },
+  devtools: { devtools_tools: 1, devtools_cmdline: 1, devtools_search: 1, devtools_hints: 1, devtools_visual: 1 },
   "firefox-pages": { firefox_pages: 1, firefox_page_cache: 9 },
   grab: { hint_grab: 1, hint_grab_move: 1 },
   item: { item_mode: 1, item_keys_2: 1, item_ranges: 1 },

@@ -1287,5 +1287,5 @@ test("cmdline_panel.open takes an optional place, and the hello feature that gat
   assert.equal(ask({ tab_id: 7, place: 3 }).ok, false);
   assert.equal(has_hello_feature(hello_of({ level: 19 }), "cmdline_place"), false);
   assert.equal(has_hello_feature(hello_of({ level: 20 }), "cmdline_place"), true);
-  assert.equal(has_hello_feature(hello_of({ level: 20, off: ["devtools"] }), "cmdline_place"), false);
+  assert.equal(has_hello_feature(hello_of({ level: 20, off: ["devtools"] }), "cmdline_place"), true, "a failed DevTools part leaves the place on");
 });
