@@ -798,6 +798,15 @@ Measured in Firefox 161, and read from its source (`ext-tabs.js`, `Tabbrowser.sy
 - The tabs of a collapsed group stay in `tabs.query`, so the range reads `tabGroups.query({ collapsed: true })` to skip them. `j` from the tab before a collapsed group selects the tab after it and leaves the group's tabs out.
 - `pinTab` puts the tab after the pinned tabs, and `unpinTab` puts it before the other tabs. Unpinning [A, B] in that order gives [B, A]. Pinning in strip order and unpinning in reverse, one tab at a time, keeps the order.
 
+## Tab switch and collapsed tab groups (collapsed-group-skip)
+
+Measured in Firefox 161 on 17 layouts, with `tabContainer.advanceSelectedTab(1 or -1, true)` as the oracle. It is what the module's single `J` and `K` call, and the oracle and real `J` and `K` on a locked page landed on the same tab in every layout.
+
+- The switch skips every tab of a collapsed group, including the tab the group remembers as its selected one and a multi-selected member. It skips hidden tabs and stops on pinned tabs. It wraps over the shown tabs only.
+- The current tab inside a collapsed group is a stop for itself: `J` goes to the next shown tab after the group and `K` to the one before it. After the first press the whole group, the tab left included, is skipped, so a run of presses from inside a group counts from the gap where the group sat.
+- With no other shown tab, or only the home tab, the keys stay on the current tab or bounce between it and the one shown tab.
+- `gBrowser.visibleTabs` is the same set. Alt+N (`selectTabAtIndex`) numbers over it too, so with a collapsed group of 3 at 5 to 7, N from 5 to 8 all land on tab 8. DesertFox's own place numbers still count a collapsed tab.
+
 ## Selection in the vertical strip (strip-select)
 
 Read from `Tabbrowser.sys.mjs` and `tabs.mjs` in Firefox 161, and measured in the key test (`test/key/p56_sidebar_tab_select.mjs`).

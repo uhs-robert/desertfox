@@ -1,9 +1,11 @@
 // Key test cases of the tg keys (native tab groups) and the groups completion. run.mjs calls run_cases with its helpers.
 import { evaluate_in_background, evaluate_in_chrome } from "./rdp.mjs";
+import { collapsed_layout_steps, LAYOUTS, SWITCH_KEYS } from "./collapsed_layouts.mjs";
+import { module_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["tabs", "cmdline", "keys"];
 
-export async function run_cases({ rdp, extension_id, run_case, setup, press_keys, open_page, poll_until, settle_focus, expect, on_teardown, in_background, run_line, wait_cmdline, type_in_line, close_cmdline }) {
+export async function run_cases({ rdp, extension_id, run_case, setup, press_keys, open_page, poll_until, settle_focus, expect, sleep, on_teardown, in_background, run_line, wait_cmdline, type_in_line, close_cmdline }) {
   const background = (code) => evaluate_in_background(rdp, extension_id, code);
   const active = () => background(`(async () => { const [tab] = await browser.tabs.query({ active: true, currentWindow: true }); return { id: tab.id, group_id: tab.groupId, pinned: tab.pinned }; })()`);
   // A tab in no group answers `{ id: -1 }`, because the debugger client does not carry undefined.
@@ -140,5 +142,35 @@ export async function run_cases({ rdp, extension_id, run_case, setup, press_keys
     await press_keys("-k", "Escape");
     await wait_cmdline((line) => !line.open, "the line to close");
     await settle_focus();
+  });
+
+  // J, K and dd on a web page, with a collapsed group among the tabs. Firefox's own switch is the oracle for the keys, and its stop beside the closing tab for the close.
+  const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
+  const steps = module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_teardown, open_page, expect });
+  const layouts = collapsed_layout_steps({ chrome: steps.chrome, W, press_keys, focus_page: steps.focus_page, poll_until, expect, sleep });
+  const own_page = async (name) => {
+    await open_page("page", `p32_cg_${name}`, { new_tab: true });
+    await settle_focus();
+    await layouts.keep_current();
+  };
+
+  for (const name of ["ahead", "current_inside", "between_target", "both_ends", "pinned_wrap", "hidden"]) {
+    await run_case(`J, 4J, K and 3K skip the tabs of a collapsed group as Firefox's switch does, layout ${name}`, async () => {
+      await own_page(name);
+      for (const keys of SWITCH_KEYS) await layouts.switches_like_firefox("web page", LAYOUTS[name], keys, steps.watch_switches, steps.switch_count);
+      await layouts.leave();
+    });
+  }
+
+  await run_case("dd leaves a collapsed group after the tab and focuses the tab past it", async () => {
+    await own_page("dd");
+    await layouts.closes_to_stop("web page", LAYOUTS.just_before, "dd", 1);
+    await layouts.leave();
+  });
+
+  await run_case("D leaves a collapsed group before the tab and focuses the tab before it", async () => {
+    await own_page("D");
+    await layouts.closes_to_stop("web page", LAYOUTS.just_after, "D", -1);
+    await layouts.leave();
   });
 }
