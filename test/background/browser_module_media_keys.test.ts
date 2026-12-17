@@ -157,7 +157,7 @@ test("the media mode's which-key panels list the paths of the table's pass list,
   assert.deepEqual(Object.keys(media_panels_of(state()) ?? {}).sort(), [";", "; y"]);
   assert.deepEqual(rows_of_panel(state(), ";")?.sort(), ["M", "m", "y"]);
   assert.deepEqual(rows_of_panel(state(), "; y"), ["m"]);
-  assert.equal(state().which_key?.keymap_modes?.media?.root, undefined, "the key list stays the table's media panel");
+  assert.deepEqual(state().which_key?.keymap_modes?.media?.root, state().which_key?.media, "the key list goes out as the root and as the table's media panel");
   // A module without the media part gets no table, so no panel lists a path it cannot run.
   await say_hello(["chrome-hints", "whichkey"]);
   assert.equal(state().media_keys, undefined);
@@ -170,10 +170,10 @@ test("the media panels follow the pass list when an unbound key takes a group of
   await remapped.module.sync();
   await remapped.say_hello(MEDIA_PARTS);
   assert.deepEqual(remapped.state().media_keys?.pass.filter((path) => path.startsWith(";")), []);
-  assert.equal(media_panels_of(remapped.state()), undefined, "no pass path, no panel");
+  assert.deepEqual(media_panels_of(remapped.state()), {}, "no pass path, no panel, and the entry stays for its root list");
   const off = setup({ ...compiled(), which_key_delay_ms: 0 });
   await off.module.sync();
   await off.say_hello(MEDIA_PARTS);
   assert.ok(off.state().media_keys);
-  assert.equal(media_panels_of(off.state()), undefined);
+  assert.deepEqual(media_panels_of(off.state()), {});
 });

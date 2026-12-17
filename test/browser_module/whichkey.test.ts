@@ -468,18 +468,19 @@ test("show_root_list with \"hint\" draws the hint mode key list, and the same ca
   assert.deepEqual(firefox.errors, []);
 });
 
-test("show_root_list with \"media\" draws the media mode key list, and draws nothing when the table has none", () => {
-  const media = { title: ["keys"], rows: [{ keys: "l", command: "Seek forward" }] };
-  const { core, window, shown, firefox } = started({ written: state({ which_key: { ...TABLE, media } }) });
-  const win = vm.runInContext("globalThis", window.win.context!);
-  (core.show_root_list as (win: unknown, which?: string) => void)(win, "media");
-  assert.deepEqual(shown()?.rows, ["l➜Seek forward"]);
-  core.hide_root_list(win);
-  const without = started();
-  const other_win = vm.runInContext("globalThis", without.window.win.context!);
-  (without.core.show_root_list as (win: unknown, which?: string) => void)(other_win, "media");
-  assert.equal(without.shown(), undefined);
-  assert.deepEqual(firefox.errors, []);
+test("show_root_list with \"keymap:media\" draws the generic media root, falls back to the table's media panel from an older extension, and draws nothing with neither", () => {
+  const generic = { title: ["keys"], rows: [{ keys: "l", command: "Seek forward" }] };
+  const old_panel = { title: ["keys"], rows: [{ keys: "h", command: "Seek back" }] };
+  const draw = (which_key: Record<string, unknown>) => {
+    const { core, window, shown, firefox } = started({ written: state({ which_key: { ...TABLE, ...which_key } }) });
+    show_list(core, window, "keymap:media");
+    assert.deepEqual(firefox.errors, []);
+    return shown()?.rows;
+  };
+  assert.deepEqual(draw({ media: old_panel, keymap_modes: { media: { panels: {}, root: generic } } }), ["l➜Seek forward"], "the generic root wins");
+  assert.deepEqual(draw({ keymap_modes: { media: { panels: {}, root: generic } } }), ["l➜Seek forward"], "a generic root alone");
+  assert.deepEqual(draw({ media: old_panel }), ["h➜Seek back"], "an extension from before the generic root");
+  assert.equal(draw({}), undefined, "neither: no list, so the caller leaves the key to the page");
 });
 
 test("a hint list with no hint panel in the table draws nothing, and an unknown panel name falls back to the root list", () => {
@@ -941,8 +942,8 @@ test("a table over the name limit keeps its first 16 lists and every other panel
 });
 
 test("a list over its row limit keeps its first rows: 96 of the root, 80 of any other", () => {
-  const { core, window, shown } = started({ written: state({ which_key: { ...TABLE, root: many_rows(97), hint: many_rows(81), media: many_rows(81), keymap_modes: { caret: { root: many_rows(81), panels: {} } }, panels: { ...TABLE.panels, g: many_rows(81) } } }) });
-  for (const [which, kept] of [[undefined, 96], ["hint", 80], ["media", 80], ["keymap:caret", 80]] as const) {
+  const { core, window, shown } = started({ written: state({ which_key: { ...TABLE, root: many_rows(97), hint: many_rows(81), media: many_rows(81), keymap_modes: { caret: { root: many_rows(81), panels: {} }, media: { root: many_rows(81), panels: {} } }, panels: { ...TABLE.panels, g: many_rows(81) } } }) });
+  for (const [which, kept] of [[undefined, 96], ["hint", 80], ["keymap:media", 80], ["keymap:caret", 80]] as const) {
     show_list(core, window, which);
     assert.deepEqual([shown()?.rows.length, shown()?.rows.at(-1)], [kept, `k${kept - 1}➜c${kept - 1}`], which ?? "root");
     core.hide_root_list(window_of(window));

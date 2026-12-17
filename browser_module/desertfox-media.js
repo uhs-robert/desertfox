@@ -332,7 +332,7 @@
       const row = row_after_held ?? table.rows.get(token);
       if (row === void 0) return table.pass.has(token) ? false : "page";
       if (row.action === "leave") leave(win);
-      else if (row.action === "which_key") return core2.show_root_list(win, "media") === true ? true : "page";
+      else if (row.action === "which_key") return core2.show_root_list(win, PENDING_SOURCE) === true ? true : "page";
       else void run_row(record, row, count);
       core2.macro_report?.(win, browser, MODE_OWNER, row_after_held === void 0 ? [token] : path.split(" "), count, event);
       return true;

@@ -378,7 +378,7 @@ function start(win, core, undo) {
     stop_root_close?.();
     stop_root_close = undefined;
   };
-  // `which` names the panel: "hint" is the hint mode key list, "media" the media mode key list, `keymap:<mode>` that keymap mode's root list, anything else the root list.
+  // `which` names the panel: "hint" is the hint mode key list, `keymap:<mode>` that keymap mode's root list, anything else the root list.
   const show_root = (target, shown_now, which) => {
     if (target !== win) return;
     if (!shown_now) {
@@ -387,7 +387,8 @@ function start(win, core, undo) {
       return end_sequence();
     }
     const shown = table_and_theme();
-    const panel = keymap_mode_of(which) !== undefined ? shown?.table?.keymap_roots.get(keymap_mode_of(which)) : which === "media" ? shown?.table?.media : which === "hint" ? shown?.table?.hint : shown?.table?.root;
+    // An extension from before the media list went into `keymap_modes` sends it as `media` only.
+    const panel = keymap_mode_of(which) !== undefined ? shown?.table?.keymap_roots.get(keymap_mode_of(which)) ?? (which === "keymap:media" ? shown?.table?.media : undefined) : which === "hint" ? shown?.table?.hint : shown?.table?.root;
     if (!panel) return;
     end_sequence();
     close_root();

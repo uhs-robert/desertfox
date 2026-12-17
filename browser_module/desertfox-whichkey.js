@@ -421,7 +421,7 @@
         return end_sequence();
       }
       const shown = table_and_theme();
-      const panel = keymap_mode_of(which) !== void 0 ? shown?.table?.keymap_roots.get(keymap_mode_of(which)) : which === "media" ? shown?.table?.media : which === "hint" ? shown?.table?.hint : shown?.table?.root;
+      const panel = keymap_mode_of(which) !== void 0 ? shown?.table?.keymap_roots.get(keymap_mode_of(which)) ?? (which === "keymap:media" ? shown?.table?.media : void 0) : which === "hint" ? shown?.table?.hint : shown?.table?.root;
       if (!panel) return;
       end_sequence();
       close_root();

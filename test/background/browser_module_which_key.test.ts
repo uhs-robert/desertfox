@@ -104,6 +104,15 @@ test("the table's media panel lists the media mode keys with its parent's keys r
   assert.equal(media_table_of(false)!.media, undefined);
 });
 
+test("the media list goes out twice with the flag, as the table's media panel and as keymap_modes.media.root, and neither without it", () => {
+  const table = media_table_of(true)!;
+  assert.deepEqual(table.keymap_modes?.media?.root, table.media);
+  assert.deepEqual(which_key_table_of(table)?.keymap_modes?.media?.root, table.media);
+  const without = media_table_of(false)!;
+  assert.equal(without.keymap_modes?.media?.root, undefined);
+  assert.equal(without.keymap_modes?.media, undefined);
+});
+
 test("each row is a key the module runs or a hint key it starts under its path, so no caret or other key a locked page cannot run is listed", () => {
   const table = table_of()!;
   for (const [path, panel] of Object.entries(table.panels)) {

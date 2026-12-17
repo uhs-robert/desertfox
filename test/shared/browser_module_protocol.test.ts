@@ -795,6 +795,12 @@ test("the table's media panel is kept, and a bad one refuses the table", () => {
   assert.equal(which_key_table_of({ ...WHICH_KEY, media: "keys" }), undefined);
 });
 
+test("the media mode's root list in keymap_modes is kept, and a bad one refuses the table", () => {
+  const root = { title: ["keys"], rows: [{ keys: "l", command: "Seek forward" }] };
+  assert.deepEqual(which_key_table_of({ ...WHICH_KEY, keymap_modes: { media: { panels: {}, root } } })?.keymap_modes?.media, { panels: {}, root });
+  assert.equal(which_key_table_of({ ...WHICH_KEY, keymap_modes: { media: { panels: {}, root: { title: ["keys"], rows: [{ keys: "l", command: "x\u202ey" }] } } } }), undefined);
+});
+
 test("a which-key table with a delay of 0 is kept, for the root list alone", () => {
   const root = { title: ["keys"], rows: [{ keys: "g", command: "+Go", more: true as const }] };
   assert.deepEqual(which_key_table_of({ delay_ms: 0, border: "square", panels: {}, root }), { delay_ms: 0, border: "square", panels: {}, root });

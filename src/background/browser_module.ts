@@ -609,7 +609,7 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   };
   const current = current_keymap(keymap);
   const resolved_modes = current && resolve_mode_parents(current.modes, current.mode_parents);
-  const root_branches: Record<Exclude<WhichKeyRootMode, "devtools">, TreeBranch | undefined> = {
+  const root_branches: Record<Exclude<WhichKeyRootMode, "devtools" | "media">, TreeBranch | undefined> = {
     ...mode_branches,
     item: item_rows("item"),
     item_visual: item_rows("item_visual"),
@@ -618,19 +618,20 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
     visual: caret_rows("visual"),
     visual_line: caret_rows("visual_line"),
   };
-  for (const [mode, branch] of Object.entries(root_branches) as [Exclude<WhichKeyRootMode, "devtools">, TreeBranch | undefined][]) {
+  for (const [mode, branch] of Object.entries(root_branches) as [Exclude<WhichKeyRootMode, "devtools" | "media">, TreeBranch | undefined][]) {
     const mode_root = branch && table_panel_of(panel_after_prefix(branch, [], find_command, border));
     if (mode_root) mode_lists[mode] = { panels: {}, root: mode_root };
   }
   const devtools_rows = (mode_rows?.devtools_table ?? []).flatMap(({ key, action }) => (action === "tool.prefix" ? DEVTOOLS_TOOL_SECOND_KEYS.map(({ keys, label }) => ({ keys: `${key} ${keys}`, command: label })) : [{ keys: key, command: DEVTOOLS_ACTION_LABELS[action] }]));
   if (devtools_rows.length > 0) mode_lists.devtools = { panels: {}, root: { title: ["keys"], rows: devtools_rows } };
-  // The media mode's groups on a locked page, from the same pass list the module gets (`media_keys.pass`), so a path the module does not run is never listed. No root: its list is the table's `media` panel.
+  // The media mode's list is its own keys with the parent's resolved in, as the web page's panel shows them.
   const media_tree = resolved_modes?.media;
+  const media_branch = media_which_key ? media_tree : undefined;
+  const media = media_branch?.kind === "branch" ? table_panel_of(panel_after_prefix(media_branch, [], find_command, border)) : undefined;
+  // The media mode's groups on a locked page, from the same pass list the module gets (`media_keys.pass`), so a path the module does not run is never listed. The root list goes out here too, as `keymap:media`, and as the table's `media` panel for a module that reads only that.
   const media_pass_paths = (mode_rows?.media_pass ?? []).map((path) => ({ keys: path.split(" "), tree: media_tree }));
-  if (delay_ms > 0 && media_pass_paths.length > 0) {
-    const media_panels = panel_set_of("media", branch_of_rows(media_pass_paths, [media_tree]));
-    if (Object.keys(media_panels).length > 0) mode_lists.media = { panels: media_panels };
-  }
+  const media_panels = delay_ms > 0 && media_pass_paths.length > 0 ? panel_set_of("media", branch_of_rows(media_pass_paths, [media_tree])) : {};
+  if (media || Object.keys(media_panels).length > 0) mode_lists.media = { panels: media_panels, ...(media && { root: media }) };
   // A delay of 0 turns the prefix panels off. The root lists stay, as on a page, where the command ignores the delay.
   if (delay_ms > 0) {
     add_panels(panels, shown, shown, []);
@@ -652,9 +653,6 @@ export function which_key_table_of_keymap(keymap: CompiledKeymap | undefined, tr
   // The hint mode key list is the `hint` tree whole: the scope tree cuts the normal keys only, and a session lists all its keys.
   const hint_branch = current_keymap(keymap)?.modes.hint;
   const hint = hint_branch?.kind === "branch" ? table_panel_of(panel_after_prefix(hint_branch, [], find_command, border)) : undefined;
-  // The media mode's list is its own keys with the parent's resolved in, as the web page's panel shows them.
-  const media_branch = media_which_key ? resolved_modes?.media : undefined;
-  const media = media_branch?.kind === "branch" ? table_panel_of(panel_after_prefix(media_branch, [], find_command, border)) : undefined;
   const table = { delay_ms, ...(skip && skip.length > 0 && { skip }), border, panels, ...(root && { root }), ...(hint && { hint }), ...(media && { media }) };
   // The mode sets stay while the trim below fits the table. They go only in the fallback for a table that fails for another reason.
   const list_modes = WHICH_KEY_LIST_MODES.filter((name) => mode_lists[name] !== undefined).slice(0, limits.modes);
