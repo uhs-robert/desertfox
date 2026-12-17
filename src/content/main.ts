@@ -133,6 +133,7 @@ const key_flow = create_key_flow({
     page_mode.escape();
     blur_focused_element();
   },
+  focused_: deepest_focused_element,
   // The one-shot normal prefix reads the keys as normal ones, in a field too.
   in_editable_field_: () => !page_mode.is_once_armed_() && is_editable_element(deepest_focused_element()),
   user_input_seen_: () => user_input_seen,

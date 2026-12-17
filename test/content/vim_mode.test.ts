@@ -21,6 +21,7 @@ function make_flow(loading = { on: false }) {
   const ran: string[] = [];
   const left: string[] = [];
   const flow = create_key_flow({
+    focused_: () => ({}),
     user_input_seen_: () => false,
     blur_window_open_: () => false,
     in_editable_field_: () => page.field !== null,
@@ -109,6 +110,7 @@ test("an unbound Escape in vim mode still leaves", () => {
   const state = create_mode_state();
   const left: string[] = [];
   const flow = create_key_flow({
+    focused_: () => ({}),
     user_input_seen_: () => false,
     blur_window_open_: () => false,
     in_editable_field_: () => true,

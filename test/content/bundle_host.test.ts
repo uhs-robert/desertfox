@@ -45,6 +45,7 @@ function make_page() {
   let in_field = false;
 
   const flow = create_key_flow({
+    focused_: () => ({}),
     user_input_seen_: () => false,
     blur_window_open_: () => false,
     get_mode_: state.get_mode_,
@@ -89,6 +90,8 @@ function make_page() {
     for (const token of tokens) decisions.push(`${token}:${flow.handle_token_(token)}`);
   };
   const settle = () => new Promise((resolve) => setImmediate(resolve));
+  // A failed load replays its held keys on a timer turn, which setImmediate does not wait for.
+  const settle_failed = () => new Promise((resolve) => setTimeout(resolve, 5));
   const recording_sink = (mode: Mode, handled: string[]): Sink => ({
     on_token_: (token) => {
       events.push(`${mode} sink ${token}`);
@@ -102,7 +105,7 @@ function make_page() {
     for (const mode of modes) host.api.register_sink_(mode, recording_sink(mode, handled));
     host.api.register_handler_("caret.mode", (args) => host.api.set_mode_(args.mode as Mode));
   };
-  return { state, host, flow, events, loads, errors, reports, toasts, decisions, press, settle, recording_sink, register_caret, set_in_field: (value: boolean) => (in_field = value) };
+  return { state, host, flow, events, loads, errors, reports, toasts, decisions, press, settle, settle_failed, recording_sink, register_caret, set_in_field: (value: boolean) => (in_field = value) };
 }
 
 test("keys typed while a bundle loads are held and replay in order once its sink is in", async () => {
@@ -145,7 +148,7 @@ test("a failed load shows an error, replays the held keys in the current mode an
   const page = make_page();
   page.press("f", "x", "j");
   page.loads[0]!.finish(false);
-  await page.settle();
+  await page.settle_failed();
   assert.deepEqual(page.errors, ["DesertFox could not load hints"]);
   assert.deepEqual(page.events, ["run log_x", "run log_j"]);
   assert.equal(page.host.is_loading_(), false);
@@ -155,6 +158,18 @@ test("a failed load shows an error, replays the held keys in the current mode an
   page.loads[1]!.finish(true);
   await page.settle();
   assert.deepEqual(page.errors, ["DesertFox could not load hints", "needs hints"]);
+});
+
+test("a key pressed in the turn after a failed load queues behind the held keys", async () => {
+  const page = make_page();
+  page.press("f", "x");
+  page.loads[0]!.finish(false);
+  for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+  assert.equal(page.host.is_loading_(), true, "the hold lasts until the replay");
+  page.press("j");
+  assert.equal(page.decisions.at(-1), "j:cancel");
+  await page.settle_failed();
+  assert.deepEqual(page.events, ["run log_x", "run log_j"]);
 });
 
 test("a bundle that registers no handler refuses with the reason and the held keys still replay", async () => {
@@ -183,7 +198,7 @@ test("a caret mode whose bundle fails to load stays unset, the keys replay in no
   const page = make_page();
   page.press("V", "x");
   page.loads[0]!.finish(false);
-  await page.settle();
+  await page.settle_failed();
   assert.equal(page.state.get_mode_(), "normal");
   assert.deepEqual(page.errors, ["DesertFox could not load caret"]);
   assert.deepEqual(page.events, ["run log_x"]);
@@ -469,6 +484,7 @@ test("run_command answers failed for a failed load and for a bundle with no hand
   const lost = page.host.api.run_command_("hint.run", "hints", {});
   page.loads[0]!.finish(false);
   assert.deepEqual(await lost, { ok: false, message: "DesertFox could not load hints" });
+  await page.settle_failed();
   assert.equal(page.host.is_loading_(), false);
   const empty = page.host.api.run_command_("hint.run", "hints", {});
   page.loads[1]!.finish(true);
@@ -527,7 +543,7 @@ test("a load that never answers keeps the calls made in the gap waiting, and onc
   // The script ran, so the handlers it registered answer even though the load reports a failure.
   page.loads[0]!.finish(false);
   assert.deepEqual([await queued, await in_gap], [{ ok: true }, { ok: true }]);
-  await page.settle();
+  await page.settle_failed();
   assert.deepEqual(page.events, ["run log_x"]);
   void page.host.run_command_("text.input", "text", INPUT_ARGS, "");
   assert.deepEqual(ran, ["input", "input", "input"]);

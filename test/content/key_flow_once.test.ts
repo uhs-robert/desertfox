@@ -31,6 +31,7 @@ function make_flow(mode: Mode, options: { in_field?: boolean } = {}) {
   // A sink that takes every key, as the hint, caret and command line sinks do.
   const greedy_sink: Sink = { exit: () => {}, on_token_: (token) => (sink_tokens.push(token), "handled") };
   const flow = create_key_flow({
+    focused_: () => ({}),
     user_input_seen_: () => true,
     blur_window_open_: () => false,
     // As content main.ts: the armed prefix reads the keys as normal ones, in a field too.
@@ -190,6 +191,7 @@ test("the prefix and the keys after it in a field wait for the first keymap read
   const state = create_mode_state("insert");
   const ran: string[] = [];
   const flow = create_key_flow({
+    focused_: () => ({}),
     user_input_seen_: () => true,
     blur_window_open_: () => false,
     in_editable_field_: () => !state.is_once_armed_(),

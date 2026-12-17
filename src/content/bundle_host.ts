@@ -114,9 +114,14 @@ export function create_bundle_host() {
       } catch (error) {
         deps.show_error_((error as Error).message);
       }
-      if (hold) waiting--;
-      if (sink_bundle) waiting_on_sink_bundle.set(name, waiting_on_sink_bundle.get(name)! - 1);
-      deps.on_idle_();
+      const done = () => {
+        if (hold) waiting--;
+        if (sink_bundle) waiting_on_sink_bundle.set(name, waiting_on_sink_bundle.get(name)! - 1);
+        deps.on_idle_();
+      };
+      // A failed load answers its callers first and keeps its hold a turn longer: the held keys replay once they have left the mode that waited on it, and a key pressed meanwhile queues behind them.
+      if (loaded) done();
+      else setTimeout(done);
     });
   }
 
