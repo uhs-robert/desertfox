@@ -4,8 +4,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { install_temporary_addon } from "./rdp.mjs";
 import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
+import { vim_steps } from "./addon_vim_steps.mjs";
 
-export const areas = ["hints", "caret", "find", "bundles", "ui", "module", "whichkey"];
+export const areas = ["hints", "caret", "find", "bundles", "ui", "module", "whichkey", "vim"];
 
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const FIXTURE_DIR = join(import.meta.dirname, "fixtures/addon_pages");
@@ -218,5 +219,32 @@ export async function run_cases(context) {
     expect(after == null, `the old yank is still read: ${JSON.stringify(after)}`);
     const migrated = await register_value_on_page("q");
     expect(migrated?.text === "old line" && migrated?.linewise === true, `old text ending in a line break did not become lines: ${JSON.stringify(migrated)}`);
+  });
+
+  // ---- The unnamed register of the add-on's own tab page.
+  const MODE_LABELS = { vim: "VIM [N]", vim_insert: "VIM [I]", normal: "NORMAL" };
+  await run_case("vim mode in the add-on's tab page: yy then p use a register of that add-on, and a web page reads none of it", async () => {
+    await open_page("at_vim");
+    const vim = vim_steps(context, {
+      in_page: (code) => in_selected_page(code),
+      mode_is: (mode) => poll_until(`${mode} on the bar`, async () => (await chrome(BAR_MODE)) === MODE_LABELS[mode], { timeout_ms: 5000 }),
+      mode_text: () => chrome(BAR_MODE),
+      is_open: async () => true,
+      refocus: focus_page,
+    });
+    const origin = await in_selected_page(`(win) => win.location.origin`);
+    await vim.set_shared_register("web text");
+    await vim.focus_field("ta", "alpha beta gamma");
+    await press_keys(...vim.ALT_N);
+    await vim.mode_is("vim");
+    await press_keys("p");
+    await vim.text_is("ta", "aweb textlpha beta gamma", "p of the web page's yank");
+    await press_keys("0", "y", "y");
+    await poll_until("the page's own yank", async () => Object.keys((await vim.addon_registers()).desertfox_addon_unnamed_registers ?? {}).includes(origin), { timeout_ms: 4000 });
+    await to_normal();
+    await close_selected_tab();
+    await home("at_vim_web");
+    const web = await register_value_on_page('"');
+    expect(JSON.stringify(web?.text ?? null) === JSON.stringify("web text"), `a web page read ${JSON.stringify(web)}`);
   });
 }

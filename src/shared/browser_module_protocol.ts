@@ -6,7 +6,6 @@ import { best_effort } from "./swallow.ts";
 import { copied_chars_text } from "./ui/plain_notice.ts";
 import { MODES, VIM_BADGE_MODES } from "./command.ts";
 import type { BadgeMode } from "./command.ts";
-import type { Mode } from "./command.ts";
 import type { ContentRequests } from "./messages/map.ts";
 import type { ToastKind } from "./messages/tab.ts";
 import { BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_KEYMAP_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_THEME_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_WHICH_KEY_STORAGE_KEY } from "./config/storage_keys.ts";
@@ -514,7 +513,7 @@ export type BarFields = { pending?: string[]; count?: number; pass?: true; once?
 export type BarToast = { id: number; text: string; kind: ToastKind; until: number };
 export type TabState = { mode: BadgeMode; live: boolean; toast?: BarToast } & BarFields;
 // What the sidebar panel of another add-on reports while DesertFox's page code runs there, keyed in `surfaces` by the `browserId` of the panel's <browser>. The panel draws no badge and no which-key, so the status bar shows this while the panel has the focus and the module's which-key lists its keys. `list` counts the panel's asks for the root list, so a new count shows it. A panel has no site label, and the recording and the message slot stay the tab's.
-export type SurfaceState = { mode: Mode; list?: number } & Pick<BarFields, "pending" | "count" | "pass" | "once">;
+export type SurfaceState = { mode: BadgeMode; list?: number } & Pick<BarFields, "pending" | "count" | "pass" | "once">;
 export const MAX_STATE_SURFACES = 32;
 export const MAX_TOAST_CHARS = 200;
 const TOAST_KINDS: readonly string[] = ["error", "warning", "info", "success"] satisfies ToastKind[];
@@ -1217,10 +1216,10 @@ export function surfaces_of(value: unknown): Record<string, SurfaceState> | unde
   if (!is_record(value) || Object.keys(value).length > MAX_STATE_SURFACES) return undefined;
   const surfaces: Record<string, SurfaceState> = {};
   for (const [id, entry] of Object.entries(value)) {
-    if (!/^[1-9]\d{0,15}$/.test(id) || !Number.isSafeInteger(Number(id)) || !is_record(entry) || !(MODES as readonly unknown[]).includes(entry.mode)) continue;
+    if (!/^[1-9]\d{0,15}$/.test(id) || !Number.isSafeInteger(Number(id)) || !is_record(entry) || !(MODES as readonly unknown[]).includes(entry.mode) && !(VIM_BADGE_MODES as readonly unknown[]).includes(entry.mode)) continue;
     const { pending, count, pass, once } = bar_fields_of(entry);
     const list = Number.isSafeInteger(entry.list) && (entry.list as number) > 0 ? (entry.list as number) : undefined;
-    surfaces[id] = { mode: entry.mode as Mode, ...(pending && { pending }), ...(count && { count }), ...(pass && { pass }), ...(once && { once }), ...(list && { list }) };
+    surfaces[id] = { mode: entry.mode as BadgeMode, ...(pending && { pending }), ...(count && { count }), ...(pass && { pass }), ...(once && { once }), ...(list && { list }) };
   }
   return Object.keys(surfaces).length > 0 ? surfaces : undefined;
 }

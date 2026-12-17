@@ -132,6 +132,10 @@ export const UNNAMED_REGISTER_STORAGE_KEY = "desertfox_unnamed_register";
 // Prefix of one `storage.session` key per register that holds text from another add-on's page. The value hides the one on disk until Firefox closes. Only `register_store.ts` reads and writes it. A private window never reaches it.
 export const REGISTER_MEMORY_STORAGE_PREFIX = "desertfox_memory_register_";
 
+// The unnamed registers of other add-ons' pages, panels and popups in `storage.session`: an object that maps an add-on's origin to its text. A yank of a page that is no add-on's empties it, so a paste in an add-on gives the newest yank. The private windows have a key of their own, which goes with the last private window. Only `register_store.ts` reads and writes them.
+export const ADDON_UNNAMED_REGISTERS_STORAGE_KEY = "desertfox_addon_unnamed_registers";
+export const ADDON_UNNAMED_REGISTERS_PRIVATE_STORAGE_KEY = "desertfox_private_addon_unnamed_registers";
+
 // Prefix of one `storage.session` key per register of the private windows. Cleared when the last private window closes.
 export const REGISTER_PRIVATE_STORAGE_PREFIX = "desertfox_private_register_";
 

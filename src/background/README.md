@@ -100,8 +100,8 @@ The detail of the long entries moved to the "Background files" section of the `d
 - `jump_step.ts`: answers `jump_push` and `jump_step`.
 - `address_arrival.ts`: takes the user to an address (switch to the tab that has it, else navigate). The caller picks the push: `mark.jump` from `global_mark_jump.ts`, `page.jump` from `jump_step.ts`.
 - `page_ready.ts`: `watch_page_ready(deps, tab_id)` waits for a tab to complete and its content script to answer, in at most 10 s. Start it before the step that navigates.
-- `register_store.ts`: the registers. The background owns them and every tab reaches them by message. Names come from `src/shared/register_names.ts`.
-- `text_origin.ts`: which page a text came from, by its sender. The stores that write to disk (`register_store.ts`, `cmdline_service.ts`, `macro_recorder.ts`) ask it.
+- `register_store.ts`: the registers, with an unnamed one per other add-on. Every tab reaches them by message. Names come from `src/shared/register_names.ts`.
+- `text_origin.ts`: which page, and which other add-on, a text came from, by its sender. The stores that write to disk ask it.
 - `sessions_transfer.ts`: answers the page messages `export_sessions` and `import_sessions` from the session store.
 - `history_cache.ts`: the 20000 newest history rows, newest first, kept for history completion.
 - `complete_items.ts`: `complete_items` answers the command line page with the lists it asks for (bookmarks, windows, folders, sessions, registers, engines).

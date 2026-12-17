@@ -7,6 +7,7 @@ import type { LeafStep, TreeBranch, TreeLeaf, TreeNode } from "./prefix_tree.ts"
 export type OwnKeys = Readonly<Record<string, Readonly<Record<string, readonly (string | boolean)[]>>>>;
 
 // The sidebar panel of another add-on. Each command acts on the panel's page, apart from the two that move the focus out of it.
+// The `vim.*` commands edit the panel's own text fields. `text.edit_external` stays out: its `editor_open` route is refused for a panel.
 // Left out on purpose, though they act on the page: what records (marks, macros, media), what starts a mode with no way back here (items, frames, grabs), and what sends the panel's text to the web (`visual.act` search, `visual.open`). `cmdline.open` and a typed `find.open` draw the line over the page, not in the panel. Of `cmdline.open` only the bare `:` stays: a key that types text into the line (`;u`, `A`, `sh`, `tM`) would run a command of the tab or of media from the panel.
 export const ADDON_PANEL_KEYS: OwnKeys = {
   "scroll.lines": {}, "scroll.pixels": {}, "scroll.pages": {}, "scroll.to": {}, "scroll.align": {}, "page.send_key": {},
@@ -21,6 +22,8 @@ export const ADDON_PANEL_KEYS: OwnKeys = {
   "mode.set": { mode: ["normal", "insert", "ignore", "caret", "visual", "visual_line"] },
   "mode.insert": {}, "mode.escape": {}, "mode.pass_next": {}, "mode.normal_once": {}, "register.paste": {},
   "help.whichkey": {},
+  "vim.enter": {}, "vim.enter_insert": {}, "vim.move": {}, "vim.search": {}, "vim.find": {}, "vim.operator": {}, "vim.edit": {},
+  "vim.replace": {}, "vim.replace_mode": {}, "vim.put": {}, "vim.visual": {}, "vim.repeat": {}, "vim.undo": {}, "vim.redo": {},
   "pane.focus": {}, "pane.focus_side": {},
 };
 

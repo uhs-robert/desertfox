@@ -130,12 +130,15 @@ const disk = () => JSON.stringify([...local.values]);
 const line_on = async (frame_id: number, url: string) => cmdline.open(await cmdline.issue_ticket(7), 7, frame_id, 1, { url });
 const record = (text: string, sender: Sender) => handlers.record_cmdline.run({ type: "record_cmdline", text }, sender as never);
 
-test("a plain yank on the page answers ok and fills no register, and the register keeps what a web page put there", async () => {
+test("a plain yank on the page answers ok and fills the page's own register alone, and the register that a web page reads keeps what a web page put there", async () => {
   await yank("", from(WEB, 0, WEB), "web text");
   for (const name of ["", '"', "+", "_"]) assert.deepEqual(await yank(name), { ok: true }, name);
-  assert.equal(await read('"'), "web text");
+  assert.equal(await read('"', on_web), "web text");
+  assert.equal(await read('"'), SECRET, "the add-on's own page reads its own yank");
+  assert.equal(await read('"', from("moz-extension://notes/", 0, WEB)), "web text", "another add-on reads the shared register");
+  assert.equal(await read('"', from(WEB, 5, VAULT)), "web text", "a web frame in the add-on's page reads the shared register too");
   assert.equal(disk().includes(SECRET), false);
-  assert.equal(JSON.stringify([...session.values]).includes(SECRET), false);
+  assert.equal(JSON.stringify(session.values.get("desertfox_unnamed_register")).includes(SECRET), false, "the shared register has no text of the page");
 });
 
 test("a yank, a write and a search of the page are read back on a web page, and reach no disk", async () => {
@@ -146,7 +149,9 @@ test("a yank, a write and a search of the page are read back on a web page, and 
     assert.deepEqual(await write(name), { ok: true }, name);
     assert.equal(await read(name, on_web), SECRET, name);
   }
-  assert.equal((await write('"'))?.ok, false);
+  assert.equal((await write('"'))?.ok, true, "the page's own register takes a write");
+  assert.equal(await read('"', on_web), "web text", "a web page reads the shared register, not the page's text");
+  assert.equal((await write('"', from(WEB, 5, VAULT)))?.ok, false, "a web frame in the page has none of its own");
   assert.equal(disk().includes(SECRET), false);
   await yank("a", on_web, "newer web text");
   await write("/", on_web, "web search");

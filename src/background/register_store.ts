@@ -1,6 +1,8 @@
 // The registers: named places that hold text or a recorded list of invocations. The background owns them and every tab reaches them by message, so no page keeps a copy that could
 // go stale. A normal window keeps its registers in `storage.local`, except the unnamed one: that keeps only in `storage.session`, under a key of its own, so the last yank is gone after a restart. A private window keeps its own in `storage.session`, apart from the normal ones, and loses them with its last window.
-// Text from a page of another add-on reaches no register on disk. A normal window keeps it in `storage.session`, where it hides the register's value on disk until Firefox closes. It never fills the unnamed register.
+// Text from a page of another add-on reaches no register on disk. A normal window keeps it in `storage.session`, where it hides the register's value on disk until Firefox closes. It never fills the unnamed register that a web page reads.
+// Each add-on has an unnamed register of its own instead, in one `storage.session` map per kind of window, that only its own pages, panels and popups read. A yank anywhere else empties the map in the same write as it sets the shared register,
+// so the newest yank always wins in an add-on: its own text, or else the shared one.
 
 import { RuntimeRefusal } from "../shared/command.ts";
 import type { CommandContext } from "../shared/command.ts";
@@ -10,7 +12,7 @@ import { BLACK_HOLE_REGISTER, CLIPBOARD_REGISTER, register_kind, register_text, 
 import type { RegisterText } from "../shared/register_names.ts";
 import { create_write_queue } from "./store_turns.ts";
 import { appended } from "../shared/vim_edit/registers.ts";
-import { REGISTER_MEMORY_STORAGE_PREFIX, REGISTER_PRIVATE_STORAGE_PREFIX, REGISTER_STORAGE_PREFIX, UNNAMED_REGISTER_STORAGE_KEY } from "../shared/config/storage_keys.ts";
+import { ADDON_UNNAMED_REGISTERS_PRIVATE_STORAGE_KEY, ADDON_UNNAMED_REGISTERS_STORAGE_KEY, REGISTER_MEMORY_STORAGE_PREFIX, REGISTER_PRIVATE_STORAGE_PREFIX, REGISTER_STORAGE_PREFIX, UNNAMED_REGISTER_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import { refused_as, warn_and_go } from "../shared/swallow.ts";
 import { text_origin_of } from "./text_origin.ts";
 import type { TextOrigin } from "./text_origin.ts";
@@ -44,6 +46,12 @@ const OVERLAID_NAMES = LISTED_ORDER.filter((name) => name !== UNNAMED_REGISTER);
 const LOCAL_REGISTER_KEYS = OVERLAID_NAMES.map((name) => REGISTER_STORAGE_PREFIX + name);
 const SESSION_REGISTER_HOMES = [[UNNAMED_REGISTER_STORAGE_KEY], OVERLAID_NAMES.map((name) => REGISTER_MEMORY_STORAGE_PREFIX + name), LISTED_ORDER.map((name) => REGISTER_PRIVATE_STORAGE_PREFIX + name)];
 
+// The add-ons that keep an unnamed register at once. The oldest yank makes room.
+const MAX_ADDON_UNNAMED_REGISTERS = 32;
+const addon_map_key = (is_private: boolean): string => (is_private ? ADDON_UNNAMED_REGISTERS_PRIVATE_STORAGE_KEY : ADDON_UNNAMED_REGISTERS_STORAGE_KEY);
+// A map that is no plain object reads as empty, and an entry of a wrong shape is skipped by its reader.
+const addon_map_of = (value: unknown): Record<string, unknown> => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
+
 const PREVIEW_CHARS = 40;
 
 // One line for a list row. A macro shows its step count, never its steps.
@@ -73,6 +81,15 @@ export function create_register_store(deps: RegisterStoreDeps) {
   async function unnamed_value(): Promise<RegisterText | undefined> {
     const value: unknown = (await deps.session().get(UNNAMED_REGISTER_STORAGE_KEY))[UNNAMED_REGISTER_STORAGE_KEY];
     return is_register_text(value) ? value : undefined;
+  }
+
+  // The unnamed register as `addon` reads it: its own text when it yanked after the last yank anywhere else, else the shared register. One `get`, so a yank in between never shows half.
+  async function unnamed_for_addon(addon: string, is_private: boolean): Promise<RegisterText | undefined> {
+    const shared_key = is_private ? REGISTER_PRIVATE_STORAGE_PREFIX + storage_name(UNNAMED_REGISTER) : UNNAMED_REGISTER_STORAGE_KEY;
+    const stored = await deps.session().get([shared_key, addon_map_key(is_private)]);
+    const own = Object.hasOwn(addon_map_of(stored[addon_map_key(is_private)]), addon) ? addon_map_of(stored[addon_map_key(is_private)])[addon] : undefined;
+    if (is_register_text(own)) return own;
+    return is_register_text(stored[shared_key]) ? stored[shared_key] : undefined;
   }
 
   // `hides_disk`: the value is in memory because it came from another add-on's page.
@@ -119,11 +136,13 @@ export function create_register_store(deps: RegisterStoreDeps) {
     return job(...args);
   };
 
-  async function read(name: string, is_private: boolean): Promise<RegisterValue | undefined> {
+  // `addon`: the add-on whose own page asks, which reads the unnamed register as its own.
+  async function read(name: string, is_private: boolean, addon?: string): Promise<RegisterValue | undefined> {
     const kind = register_kind(name);
     if (kind === undefined) return refuse_unknown(name);
     if (kind === "black_hole") return undefined;
     if (kind === "clipboard") return text_with_guessed_kind(await deps.clipboard.read());
+    if (kind === "unnamed" && addon !== undefined) return unnamed_for_addon(addon, is_private);
     return read_stored(name, is_private);
   }
 
@@ -138,10 +157,20 @@ export function create_register_store(deps: RegisterStoreDeps) {
     if (name === BLACK_HOLE_REGISTER) return;
     // The content script wrote the clipboard already.
     if (name !== "" && name !== UNNAMED_REGISTER && name !== CLIPBOARD_REGISTER) await write_now(name, text, origin);
-    if (!origin.from_addon) await write_now(UNNAMED_REGISTER, text, origin);
+    if (!origin.from_addon || origin.addon !== undefined) await write_now(UNNAMED_REGISTER, text, origin);
   }
 
-  async function write_now(name: string, value: RegisterValue, { is_private, from_addon }: TextOrigin): Promise<void> {
+  // The add-on's own text goes in its entry. The newest yank is the last key, and the oldest one leaves at the cap.
+  async function write_addon_unnamed(addon: string, text: RegisterValue, is_private: boolean): Promise<void> {
+    if (Array.isArray(text)) throw new RuntimeRefusal(UNNAMED_REFUSES_ADDON_TEXT);
+    const key = addon_map_key(is_private);
+    const map = addon_map_of((await deps.session().get(key))[key]);
+    const { [addon]: _, ...others } = map;
+    const kept = Object.entries(others).slice(-(MAX_ADDON_UNNAMED_REGISTERS - 1));
+    await deps.session().set({ [key]: Object.fromEntries([...kept, [addon, text]]) });
+  }
+
+  async function write_now(name: string, value: RegisterValue, { is_private, from_addon, addon }: TextOrigin): Promise<void> {
     const kind = register_kind(name);
     if (kind === undefined) return refuse_unknown(name);
     if (kind === "black_hole") return;
@@ -149,7 +178,10 @@ export function create_register_store(deps: RegisterStoreDeps) {
       if (Array.isArray(value)) throw new RuntimeRefusal("The clipboard register holds text only");
       return deps.clipboard.write(register_text(value));
     }
-    if (from_addon && kind === "unnamed") throw new RuntimeRefusal(UNNAMED_REFUSES_ADDON_TEXT);
+    if (from_addon && kind === "unnamed") {
+      if (addon === undefined) throw new RuntimeRefusal(UNNAMED_REFUSES_ADDON_TEXT);
+      return write_addon_unnamed(addon, value, is_private);
+    }
     let kept = value;
     if (kind === "append") {
       const before = await read_stored(name, is_private);
@@ -158,8 +190,9 @@ export function create_register_store(deps: RegisterStoreDeps) {
       else kept = appended(before, value as RegisterText);
     }
     const register = storage_name(name);
-    if (is_private) return deps.session().set({ [REGISTER_PRIVATE_STORAGE_PREFIX + register]: kept });
-    if (kind === "unnamed") return deps.session().set({ [UNNAMED_REGISTER_STORAGE_KEY]: kept });
+    // The shared unnamed register and the empty map of the add-ons go in one `set`, so no read sees the new text beside an add-on's older one.
+    if (is_private) return deps.session().set({ [REGISTER_PRIVATE_STORAGE_PREFIX + register]: kept, ...(kind === "unnamed" && { [ADDON_UNNAMED_REGISTERS_PRIVATE_STORAGE_KEY]: {} }) });
+    if (kind === "unnamed") return deps.session().set({ [UNNAMED_REGISTER_STORAGE_KEY]: kept, [ADDON_UNNAMED_REGISTERS_STORAGE_KEY]: {} });
     const held_in_memory = (await values_in_memory([name])).has(name);
     // What an append joins stays where it was, so a web page's text that joins another add-on's goes to memory with it.
     if (from_addon || (kind === "append" && held_in_memory)) return deps.session().set({ [REGISTER_MEMORY_STORAGE_PREFIX + register]: kept });
@@ -196,7 +229,7 @@ export function create_register_store(deps: RegisterStoreDeps) {
       in_turn(async () => {
         if (await has_private_window()) return;
         const area = deps.session();
-        const private_keys = Object.keys(await area.get(null)).filter((key) => key.startsWith(REGISTER_PRIVATE_STORAGE_PREFIX));
+        const private_keys = Object.keys(await area.get(null)).filter((key) => key.startsWith(REGISTER_PRIVATE_STORAGE_PREFIX) || key === ADDON_UNNAMED_REGISTERS_PRIVATE_STORAGE_KEY);
         if (private_keys.length > 0) await area.remove(private_keys);
       }),
   };
@@ -221,7 +254,7 @@ export function answer_register_request(store: RegisterStore, request: RegisterW
 export async function answer_register_request(store: RegisterStore, request: RegisterRequest, sender: RegisterSender, own_base: string): Promise<RegisterValue | undefined | { ok: boolean; message?: string }> {
   const origin = text_origin_of(sender, own_base);
   if (!origin || typeof request.name !== "string") return undefined;
-  if (request.type === "register_read") return store.read(request.name, origin.is_private).catch(warn_and_go("register_store.read"));
+  if (request.type === "register_read") return store.read(request.name, origin.is_private, origin.addon).catch(warn_and_go("register_store.read"));
   if (typeof request.text !== "string") return { ok: false, message: "A register write needs text" };
   const block = request.type === "register_yank" && request.linewise !== true && is_block_width(request.block) ? { block: request.block } : {};
   const text = { text: request.text, linewise: request.linewise === true, ...block };
