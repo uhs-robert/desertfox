@@ -11,6 +11,8 @@ const RESTRICTED_PREF = "extensions.webextensions.restrictedDomains";
 const TEST_PREFS = [RESTRICTED_PREF, "network.dns.localDomains", "dom.security.https_first"];
 const STATE_KEY = "desertfox_browser_module_state";
 const CTRL_O = ["-M", "ctrl", "o", "-m", "ctrl"];
+const CTRL_D = ["-M", "ctrl", "d", "-m", "ctrl"];
+const MOTION_PREF = "ui.prefersReducedMotion";
 const CTRL_I = ["-M", "ctrl", "i", "-m", "ctrl"];
 
 // Three headings far apart, so every place is a clear offset.
@@ -139,6 +141,39 @@ export async function run_cases(context) {
       await poll_until("gg to scroll back", async () => (await box_offset()) < 5, { timeout_ms: 6000 });
       await press_keys("'", "p");
       await poll_until("'p to return to the mark", async () => Math.abs((await box_offset()) - end_y) <= 3, { timeout_ms: 6000 });
+    } finally {
+      await close_selected_tab();
+    }
+  });
+
+  // A first C-d on about:preferences scrolls smoothly, or in one jump while the page's window asks for reduced motion. The scroll events of the box show which: one jump is one event, a glide is several.
+  await run_case("on about:preferences C-d glides, and jumps at once under reduced motion", async () => {
+    const pref = (name, set) => chrome(`(async () => { ${set === undefined ? `Services.prefs.clearUserPref("${name}")` : `Services.prefs.setIntPref("${name}", ${set})`}; })()`);
+    on_teardown(() => pref(MOTION_PREF, undefined));
+    await chrome(`(async () => Services.prefs.setBoolPref("general.smoothScroll", true))()`);
+    on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("general.smoothScroll"))()`));
+    try {
+      await open_tab("about:preferences");
+      await poll_until("about:preferences to draw", async () => (await in_selected_page(`(win) => win.document.readyState === "complete" && (win.document.body?.textContent?.length ?? 0) > 20`)) === true, { timeout_ms: 8000 });
+      await focus_page();
+      const watch = () => in_selected_page(`(win) => { win.__df_scroll_tops = []; win.document.addEventListener("scroll", (event) => win.__df_scroll_tops.push(Math.round(event.target.scrollTop ?? event.target.scrollingElement?.scrollTop ?? 0)), true); }`);
+      const jumps = async (what) => {
+        await watch();
+        await press_keys(...CTRL_D);
+        await poll_until(`${what}: the scroll to move`, async () => (await in_selected_page(`(win) => win.__df_scroll_tops.length`)) > 0, { timeout_ms: 6000 });
+        await sleep(1200);
+        const tops = await in_selected_page(`(win) => win.__df_scroll_tops`);
+        return { events: tops.length, moved: tops.at(-1) > 0 };
+      };
+      await pref(MOTION_PREF, 1);
+      const reduced = await jumps("reduced motion");
+      expect(reduced.moved && reduced.events === 1, `under reduced motion C-d took ${reduced.events} scroll events, not one jump`);
+      await press_keys("g", "g");
+      await sleep(1200);
+      await pref(MOTION_PREF, undefined);
+      await pref(MOTION_PREF, 0);
+      const allowed = await jumps("motion allowed");
+      expect(allowed.moved && allowed.events > 1, `with motion allowed C-d took ${allowed.events} scroll events, not a glide`);
     } finally {
       await close_selected_tab();
     }
