@@ -17,6 +17,7 @@ export const CONTENT_SOURCES: Record<string, AdmissionClause> = {
   "src/content/bundles.ts": bundle_host,
   "src/content/cancelled_keys.ts": before_first_key,
   "src/content/editable.ts": before_first_key,
+  "src/content/editor_roots.ts": before_first_key,
   "src/content/gate.ts": before_first_key,
   "src/content/handler_map.ts": before_first_key,
   "src/content/handlers/vim.ts": before_first_key,

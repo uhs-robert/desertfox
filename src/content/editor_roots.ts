@@ -1,0 +1,13 @@
+// The code editors that keep their own text model and take the typing through a hidden input: where their roots and those inputs are named. The vim entry, the hints and `gi` all read them from here.
+
+// The roots of CodeMirror 5, Ace and Monaco. CodeMirror 6 types into a contenteditable and has no hidden input.
+export const EDITOR_ROOTS = ".CodeMirror,.ace_editor,.monaco-editor";
+
+// The root of a code editor, or null. `closest` stops at a shadow root, and the hidden input of an editor sits in the same tree as its root.
+export const editor_root_of = (element: Element | null): Element | null => element!.closest(EDITOR_ROOTS);
+
+// The one input each editor types through: Monaco's `inputarea`, Ace's `ace_text-input` and CodeMirror 5's textarea in its off-screen wrapper. The find box of an editor is not here, so it stays a field of its own. Ace's autocomplete popup is an editor of its own with an input of its own, which stays out, so the popup takes no label as an editor.
+const HIDDEN_INPUTS = ".monaco-editor .inputarea,.ace_editor:not(.ace_autocomplete) .ace_text-input,.CodeMirror>div>textarea";
+
+// The editor root that stands in for the box of a hidden input, which is 0 to 5 px, clipped or under the text. Null for any other element.
+export const hidden_input_box_of = (element: Element): Element | null => (element.matches(HIDDEN_INPUTS) ? editor_root_of(element) : null);

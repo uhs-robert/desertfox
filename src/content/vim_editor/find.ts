@@ -1,6 +1,6 @@
 // From a focused element to the code editor that holds it, and the adapter of its kind.
 
-import { editor_root_of } from "../editable.ts";
+import { editor_root_of } from "../editor_roots.ts";
 import type { Adapter } from "./box.ts";
 import { ace } from "./ace.ts";
 import { cm5 } from "./cm5.ts";
