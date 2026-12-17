@@ -66,6 +66,7 @@ function make(window_tabs: ActTab[], selected_ids: number[], collapsed: number[]
       read_tab: async (id) => (named.some((one) => one.id === id) ? discard_tab(id) : undefined),
       tabs_in_window: async () => window_tabs.map((one) => discard_tab(one.id)),
       alternate_of: async () => undefined,
+      collapsed_group_ids: async () => new Set<number>(),
       activate: async (id) => {
         log.push(`activate ${id}`);
         active_id = id;

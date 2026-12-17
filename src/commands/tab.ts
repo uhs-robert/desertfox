@@ -110,12 +110,23 @@ export function make_tab_handlers(deps: TabDeps) {
   const stops_for = (tabs: readonly TabInfo[], collapsed: ReadonlySet<number>, current_id: number): TabInfo[] =>
     tabs.filter((tab) => is_switch_stop({ ...tab, active: tab.id === current_id }, collapsed));
 
-  // The tabs a close may hand the focus to: the shown tabs outside collapsed groups, and the closing tab itself so its place stays.
-  // When every other shown tab is in a collapsed group, all shown tabs stay, as a close did before.
-  async function focus_pool(window_id: number, tabs: readonly TabInfo[], current_id: number, closing: readonly number[]): Promise<TabInfo[]> {
+  // The tabs a close may hand the focus to: the shown tabs outside collapsed groups (the closing tab stays so its place holds) first, then all shown tabs,
+  // so a close whose only fitting tabs sit in collapsed groups keeps its old choice.
+  async function focus_pools(window_id: number, tabs: readonly TabInfo[], current_id: number): Promise<{ open: TabInfo[]; shown: TabInfo[] }> {
     const shown = tabs.filter(counts_as_visible);
-    const open = stops_for(shown, await collapsed_groups_of(window_id, tabs), current_id);
+    return { open: stops_for(shown, await collapsed_groups_of(window_id, tabs), current_id), shown };
+  }
+
+  // The pool for a close that picks by place: the open tabs, or all shown tabs when no open tab is left outside the closing ones.
+  async function place_pool(window_id: number, tabs: readonly TabInfo[], current_id: number, closing: readonly number[]): Promise<TabInfo[]> {
+    const { open, shown } = await focus_pools(window_id, tabs, current_id);
     return open.some((tab) => !closing.includes(tab.id)) ? open : shown;
+  }
+
+  // The nearest tab that `fits` outside collapsed groups, else among all shown tabs.
+  async function nearest_focus(window_id: number, tabs: readonly TabInfo[], current_id: number, index: number, fits: (tab: TabInfo) => boolean): Promise<TabInfo | undefined> {
+    const { open, shown } = await focus_pools(window_id, tabs, current_id);
+    return nearest_tab(open, index, fits) ?? nearest_tab(shown, index, fits);
   }
 
   // The focus leaves the closing tabs for the nearest shown tab first, as `dd` moves it, so Firefox does not pick its own tab.
@@ -123,7 +134,7 @@ export function make_tab_handlers(deps: TabDeps) {
     const tabs = await deps.tabs_in_window(window_id);
     const active = tabs.find((tab) => tab.active);
     if (!active || !closing.includes(active.id)) return;
-    const outside = nearest_tab(await focus_pool(window_id, tabs, active.id, closing), active.index, (tab) => !closing.includes(tab.id));
+    const outside = await nearest_focus(window_id, tabs, active.id, active.index, (tab) => !closing.includes(tab.id));
     if (outside) await deps.activate(outside.id);
   }
 
@@ -306,7 +317,7 @@ export function make_tab_handlers(deps: TabDeps) {
         const closing = site_tabs(visible, current).map((tab) => tab.id);
         // A pinned tab of the site stays open but must not take focus: the focus leaves the site.
         const site = site_key(current.url ?? "").key;
-        const outside = nearest_tab(await focus_pool(ctx.window_id!, tabs, current.id, closing), current.index, (tab) => site_key(tab.url ?? "").key !== site);
+        const outside = await nearest_focus(ctx.window_id!, tabs, current.id, current.index, (tab) => site_key(tab.url ?? "").key !== site);
         return close_tabs(closing, outside?.id);
       }
       if (args.side === "others") {
@@ -333,14 +344,14 @@ export function make_tab_handlers(deps: TabDeps) {
         closing.push(...ahead.slice(0, count - closing.length));
         closing.push(...behind.slice(0, count - closing.length));
         const closing_ids = closing.map((tab) => tab.id);
-        const kept = (await focus_pool(ctx.window_id!, tabs, current.id, closing_ids)).filter((tab) => !closing.includes(tab));
+        const kept = (await place_pool(ctx.window_id!, tabs, current.id, closing_ids)).filter((tab) => !closing.includes(tab));
         const focus = step === 1 ? (kept.find((tab) => tab.index > high) ?? kept[kept.length - 1]) : (kept.findLast((tab) => tab.index < low) ?? kept[0]);
         return close_tabs(closing.sort((a, b) => a.index - b.index).map((tab) => tab.id), focus?.id);
       }
       // The other pane takes the focus, as Firefox does for a pair whose tab closes.
       const partner = current.split_id === -1 ? undefined : tabs.find((tab) => tab.split_id === current.split_id && tab.id !== current.id);
       if (partner) return close_tabs([current.id], partner.id);
-      const pool = await focus_pool(ctx.window_id!, tabs, current.id, [current.id]);
+      const pool = await place_pool(ctx.window_id!, tabs, current.id, [current.id]);
       const neighbor_index = focus_index_after_close(pool.indexOf(current), pool.length, args.side === "focus_previous" ? "previous" : "next");
       return close_tabs([current.id], neighbor_index === undefined ? undefined : pool[neighbor_index]?.id);
     },
@@ -717,7 +728,7 @@ define("tab.switch", {
 
 define("tab.unload", {
   label: "Unload tab",
-  intent: "Unload the tab to free its memory. It stays in the tab bar and loads again when opened. Audible tabs stay loaded. Without a tab it unloads this one and switches to a loaded tab first. With all_before or all_after it keeps the tab and unloads the unpinned tabs on that side. With site it unloads the tab and the unpinned tabs of its site in the window. A count prefix unloads that many tabs from the tab on. A count prefix over 20 is refused.",
+  intent: "Unload the tab to free its memory. It stays in the tab bar and loads again when opened. Audible tabs stay loaded. Without a tab it unloads this one and switches to a loaded tab first, outside collapsed tab groups when it can. With all_before or all_after it keeps the tab and unloads the unpinned tabs on that side. With site it unloads the tab and the unpinned tabs of its site in the window. A count prefix unloads that many tabs from the tab on. A count prefix over 20 is refused.",
   params: [subject_param, side_param("Unload"), count_param],
   bridge: false,
   runs_in: "background",

@@ -147,6 +147,7 @@ function fake_firefox(tabs: Partial<FakeTab>[], { windows = [{ id: 1, incognito:
   };
   const unused = () => Promise.reject(new Error("The unload pass never calls this"));
   const discard_deps: DiscardDeps = {
+    collapsed_group_ids: unused as never,
     read_tab: async (id) => {
       await yield_now();
       const read = tab(id);
