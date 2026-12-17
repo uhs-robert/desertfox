@@ -106,7 +106,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, open_page
   });
 
   // An editor that refuses once the bundle is in: the badge may show VIM for a moment, then the field types as plain insert, and no toast shows.
-  for (const reason of ["vim", "readonly", "big"]) {
+  for (const reason of ["readonly", "big"]) {
     await run_case(`cm5 with ${reason}: vim mode backs off into plain insert with no message`, async () => {
       const page_id = `editor_cm5_${reason}`;
       await open_editor(page_id);
@@ -117,30 +117,37 @@ export async function run_cases({ config_copy, load_config_dir, setup, open_page
       await sleep(300);
       expect(label_of(page_id) === "INSERT", `badge ${label_of(page_id)}`);
       expect(toasts_since(mark, page_id).length === 0, "a toast showed");
-      if (reason === "vim") {
-        await press_keys("Z");
-        await wait_lines(["Zone two", "three four", "five"]);
-      }
     });
   }
 
-  // A key held while the bundle loads replays as a synthetic event once the load ends. In plain insert it loses its default action, so it types nothing, but it also runs no vim command. In vim mode `x`, `d` and `d` would take a character and a line.
-  await run_case("cm5 with own vim: keys typed right after Alt+N, before the bundle is in, run no vim command, and the field types after", async () => {
-    const page_id = "editor_cm5_vim_held";
+  // The editor's own vim is read before any bundle loads, so DesertFox vim stays off there: no VIM badge, Alt+N says the field has no vim mode, and the keys are the editor's own.
+  await run_case("cm5 with own vim: the badge stays INSERT, Alt+N starts no vim mode, and typing reaches the editor", async () => {
+    const page_id = "editor_cm5_vim";
     await open_editor(page_id);
+    const mark = events.length;
     await press_keys(...ALT("n"));
-    await press_keys("x", "d", "d");
-    await wait_label(page_id, "INSERT");
-    await sleep(500);
-    expect((await lines_of()) === JSON.stringify(START), `a vim command ran: ${await lines_of()}`);
+    await wait_event(mark, (event) => event.type === "toast" && event.page_id === page_id, "the toast of the refused Alt+N");
+    expect(!labels_since(mark, page_id).some((label) => label.startsWith("VIM")), "a VIM badge showed");
     await press_keys("Z");
     await wait_lines(["Zone two", "three four", "five"]);
     expect(label_of(page_id) === "INSERT", `badge ${label_of(page_id)}`);
   });
 
+  // A key held while the bundle loads replays as a synthetic event once the load ends. In plain insert it loses its default action, so it types nothing, but it also runs no vim command. In vim mode the key would be eaten and the frame would be in normal mode.
+  await run_case("cm5 read-only: keys typed right after Alt+N, before the bundle is in, leave the frame in insert, and the badge says so", async () => {
+    const page_id = "editor_cm5_readonly_held";
+    await open_editor(page_id);
+    await press_keys(...ALT("n"));
+    await press_keys("x", "d", "d");
+    await wait_label(page_id, "INSERT");
+    await sleep(500);
+    expect(label_of(page_id) === "INSERT", `badge ${label_of(page_id)}`);
+    expect((await lines_of()) === JSON.stringify(START), `a vim command ran: ${await lines_of()}`);
+  });
+
   // With the setting on, Escape enters the mode and is spent. A refusing editor then gets the plain Escape, so the field is left as with the setting off, each time.
   await run_case("setting on: Escape in a CodeMirror 5 editor that refuses leaves the field, each time, and one that accepts keeps it in vim mode", async () => {
-    for (const id of ["von_cm5_readonly", "von_cm5_vim"]) {
+    for (const id of ["von_cm5_readonly"]) {
       await open_page("editor", id, { new_tab: true });
       await wait_label(id, "VIM [I]");
       await wait_takes_keys(id);
@@ -158,6 +165,23 @@ export async function run_cases({ config_copy, load_config_dir, setup, open_page
     await escape();
     await wait_label("von_cm5", "VIM [N]");
     expect((await focused_id()) === "input", "an editor that takes the mode lost the focus");
+  });
+
+  // The editor's own vim has the Escape: DesertFox neither enters its mode nor leaves the field.
+  await run_case("setting on: Escape in a CodeMirror 5 editor with its own vim reaches the editor, and the field keeps the focus and INSERT", async () => {
+    const id = "von_cm5_vim";
+    await open_page("editor", id, { new_tab: true });
+    await wait_label(id, "INSERT");
+    await wait_takes_keys(id);
+    await focus_input(id);
+    await sleep(300);
+    expect(label_of(id) === "INSERT", `badge ${label_of(id)}`);
+    const mark = events.length;
+    await escape();
+    await wait_event(mark, (event) => event.type === "keydown" && event.key === "Escape" && event.page_id === id, "the page to see Escape");
+    await sleep(300);
+    expect(label_of(id) === "INSERT", `badge after Escape ${label_of(id)}`);
+    expect((await focused_id()) === "input", "the field lost the focus");
   });
 
   await run_case("cm6: the .cm-editor box stays out of vim mode, and Alt+N says so", async () => {

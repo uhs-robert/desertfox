@@ -12,7 +12,7 @@ import { message_of } from "./bundle_host.ts";
 import type { PageHostApi } from "./bundle_host.ts";
 import { keep_chain } from "../shared/swallow.ts";
 import { bundles } from "./bundles.ts";
-import { deepest_focused_element, escape_enters_vim, is_editable_element, set_editable_rules, takes_vim_mode } from "./editable.ts";
+import { deepest_focused_element, escape_enters_vim, has_own_vim, is_editable_element, set_editable_rules, takes_vim_mode } from "./editable.ts";
 import { scroll_by, set_scroll_selector } from "./handlers/scroll.ts";
 import { shadow_root_of } from "./shadow.ts";
 import { create_cancelled_keys, type HeldPress } from "./cancelled_keys.ts";
@@ -137,7 +137,7 @@ const key_flow = create_key_flow({
   in_editable_field_: () => !page_mode.is_once_armed_() && is_editable_element(deepest_focused_element()),
   user_input_seen_: () => user_input_seen,
   blur_window_open_: () => Date.now() < blur_ends_ms,
-  escape_to_page_: () => escape_to_page,
+  escape_to_page_: () => escape_to_page || has_own_vim(deepest_focused_element()),
   is_loading_: bundles.is_loading_,
   loading_sink_bundles_: bundles.loading_sink_bundles_,
   sink_of_: bundles.sink_of_,

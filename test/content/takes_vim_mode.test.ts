@@ -8,11 +8,11 @@ class FakeInput {}
 Object.assign(globalThis, { HTMLTextAreaElement: FakeTextarea, HTMLInputElement: FakeInput, getComputedStyle: () => ({ direction: "ltr" }) });
 const { takes_vim_mode } = await import("../../src/content/editable.ts");
 
-const host = (init: { editable?: boolean; parent_editable?: boolean; roots?: string[] } = {}) =>
+const host = (init: { editable?: boolean; parent_editable?: boolean; roots?: string[]; key_map?: string } = {}) =>
   ({
     isContentEditable: init.editable ?? true,
     parentElement: { isContentEditable: init.parent_editable ?? false },
-    closest: (selector: string) => ((init.roots ?? []).some((root) => selector.split(",").includes(root)) ? {} : null),
+    closest: (selector: string) => ((init.roots ?? []).some((root) => selector.split(",").includes(root)) ? { wrappedJSObject: init.key_map ? { CodeMirror: { getOption: () => init.key_map } } : undefined } : null),
     getRootNode: () => ({}),
   }) as unknown as Element;
 
@@ -28,6 +28,12 @@ test("a child inside an editing host and a contenteditable=false element do not"
 test("a host inside the root of an editor with no adapter does not, and one inside a CodeMirror 5 root does", () => {
   for (const root of [".cm-editor", ".ace_editor", ".monaco-editor"]) assert.equal(takes_vim_mode(host({ roots: [root] })), false, root);
   assert.equal(takes_vim_mode(host({ roots: [".CodeMirror"] })), true);
+});
+
+test("a CodeMirror 5 editor with its own vim key map does not, whatever the vim map is called, and one with another map does", () => {
+  for (const key_map of ["vim", "vim-insert", "vim-replace"]) assert.equal(takes_vim_mode(host({ roots: [".CodeMirror"], key_map })), false, key_map);
+  assert.equal(takes_vim_mode(host({ roots: [".CodeMirror"], key_map: "default" })), true);
+  assert.equal(takes_vim_mode(host({ roots: [".CodeMirror"] })), true, "no instance is the bundle's refusal, not this one");
 });
 
 test("nothing focused takes no vim mode", () => {

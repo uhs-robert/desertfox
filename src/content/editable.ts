@@ -57,6 +57,10 @@ const REFUSED_ROOTS = ".cm-editor,.ace_editor,.monaco-editor";
 // The root of a code editor that the `vim_editor` bundle drives, or null. `closest` stops at a shadow root, and the hidden textarea of an editor sits in the same tree as its root.
 export const editor_root_of = (element: Element | null): Element | null => element!.closest(".CodeMirror");
 
+// Whether the focused field sits in a CodeMirror 5 editor that runs its own vim key map. Vim mode stays out of it and Escape goes to the editor, so the editor's vim keeps its keys. The key map is read through the page's own view of the root.
+export const has_own_vim = (element: Element | null): boolean =>
+  /^vim/.test(String((element?.closest(".CodeMirror") as unknown as { wrappedJSObject?: { CodeMirror?: { getOption: (name: string) => unknown } } } | null | undefined)?.wrappedJSObject?.CodeMirror?.getOption("keyMap")));
+
 // The element that takes the focus and the typing of a contenteditable box, not a child inside it.
 const is_rich_host = (element: Element | null): boolean => (element as HTMLElement | null)?.isContentEditable === true && !element!.parentElement?.isContentEditable;
 
@@ -67,4 +71,5 @@ export const takes_vim_mode = (element: Element | null, in_session?: boolean): b
   (is_rich_host(element) ||
     ((element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && /^(?:text|search|url|tel|password|email|number)$/.test(element.type))) && !element.disabled && (in_session || !element.validity.badInput))) &&
   !element!.closest(REFUSED_ROOTS) &&
+  !has_own_vim(element) &&
   !((element as HTMLInputElement).selectionStart === null && ((element!.getRootNode() as ShadowRoot).mode === "closed" || getComputedStyle(element!).direction === "rtl"));

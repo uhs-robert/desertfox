@@ -129,7 +129,6 @@ test("a load of vim_editor that fails answers failed, and the field is back in i
 
 const refusals: [string, (editor: FakeCm5) => void][] = [
   ["a read-only editor", (editor) => void (editor.read_only = true)],
-  ["an editor with its own vim keyMap", (editor) => void (editor.key_map = "vim")],
   ["a document over the cap", (editor) => void (editor.text = "x".repeat(1_000_001))],
 ];
 
@@ -154,6 +153,16 @@ for (const [name, refuse] of refusals) {
     assert.equal(page.editor.done.length, 0);
   });
 }
+
+// The page's own vim is read before the bundle: the field does not take the mode, so nothing loads and the start fails with no message.
+test("an editor with its own vim key map starts nothing and loads no vim_editor", async () => {
+  const page = fresh_page();
+  page.editor.key_map = "vim";
+  const started = page.enter();
+  await page.vim_arrives();
+  assert.deepEqual(await started, REFUSED);
+  assert.deepEqual(page.requested, ["vim"], "vim_editor was not asked for");
+});
 
 test("an editor that turns read-only after the bundle loaded refuses at the next entry", async () => {
   const page = fresh_page();
