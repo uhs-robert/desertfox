@@ -11,7 +11,7 @@ import { BUILT_IN_THEME_NAMES } from "./theme_names.ts";
 import { DEFAULT_UI_STYLE, UI_STYLE_NAMES } from "./ui_style_names.ts";
 import { CMDLINE_POSITIONS } from "./ui_style_placement.ts";
 import { DESKTOP_THEME, LIGHT_INTENSITIES } from "./theme/roles.ts";
-import { BROWSER_BAR_BORDERS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS } from "./browser_bar_lists.ts";
+import { BROWSER_BAR_BORDERS, BROWSER_BAR_LOOKS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS } from "./browser_bar_lists.ts";
 
 type EnumValue = string | number | boolean;
 
@@ -25,7 +25,7 @@ export type BindingTable = Readonly<Record<string, BindStep | readonly BindStep[
 // A site mode: its badge label and its own table of binds, in the same formats as `bind`.
 export type SiteModeTable = Readonly<Record<string, { label: string; bind: BindingTable }>>;
 
-export { BROWSER_BAR_BORDERS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS };
+export { BROWSER_BAR_BORDERS, BROWSER_BAR_LOOKS, BROWSER_BAR_MODE_STYLES, BROWSER_BAR_WIDGETS };
 // The keymap modes a site row can bind keys in. `normal` is what the `bind` column writes in short form.
 export const SITE_KEYMAP_MODES = ["normal", "visual", "visual_line", "caret", "item", "media"] as const;
 export type SiteKeymapMode = (typeof SITE_KEYMAP_MODES)[number];
@@ -177,6 +177,8 @@ export const SETTINGS_TABLE = {
   browser_bar_border: { kind: "enum", values: BROWSER_BAR_BORDERS, default: "none" },
   // `text` draws the mode of the browser bar as colored text (-- NORMAL --). `badge` draws it on a colored box. The mode badge on the page keeps its look either way.
   browser_bar_mode_style: { kind: "enum", values: BROWSER_BAR_MODE_STYLES, default: "text" },
+  // `bar` is the flat bar. `strip` draws joined colored sections with powerline separators, after NeoVim lualine, and needs a Nerd Font or Powerline font for the separators. It ignores `browser_bar_border` and `browser_bar_mode_style`.
+  browser_bar_look: { kind: "enum", values: BROWSER_BAR_LOOKS, default: "bar" },
   // The module draws a colored edge on the region that has the keyboard focus (the sidebar, docked DevTools, the focused pane of a split), so the focus place shows without a label.
   browser_focus_edge: { kind: "boolean", default: true },
   history_completion_max: { kind: "number", whole: true, min: 0, default: 10 },

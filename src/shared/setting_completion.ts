@@ -647,6 +647,16 @@ export const SETTING_COMPLETION: readonly SettingCompletion[] = [
     ]
   },
   {
+    "name": "browser_bar_look",
+    "settable": true,
+    "is_toggle": false,
+    "expectation": "\"bar\" or \"strip\"",
+    "values": [
+      "bar",
+      "strip"
+    ]
+  },
+  {
     "name": "browser_focus_edge",
     "settable": true,
     "is_toggle": true,

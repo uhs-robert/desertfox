@@ -50,7 +50,7 @@
     // The roles whose color the text style draws the mode in. The look of a role that fails the contrast check falls back to the theme text color.
     const INK_ROLES = ["normal", "insert", "ignore", "caret", "visual", "item", "media", "command"];
     const MIN_TEXT_CONTRAST = 4.5;
-    const BAR_ROLES = ["bg_core", "mode_normal", "mode_insert", "mode_ignore", "mode_caret", "mode_visual", "mode_item", "mode_media", "mode_command", "error", "warn", "info", "ok"];
+    const BAR_ROLES = ["bg_core", "mode_normal", "mode_insert", "mode_ignore", "mode_caret", "mode_visual", "mode_item", "mode_media", "mode_command", "error", "warn", "info", "ok", "bg_mantle", "selection", "fg_muted", "fg_core"];
     const TOAST_KINDS = ["error", "warning", "info", "success"];
     const MAX_STATE_SURFACES = 32;
     // The label of each mode, as src/shared/ui/mode_label.ts has it. Hint and command line mode get a label here because the bar overlaps nothing.
@@ -61,6 +61,9 @@
     const DROP_ORDER = ["url", "container", "scroll", "tabs", "recording", "pending"];
     const COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
     const MAX_URL_LABEL = 30;
+    // Powerline glyphs of the Nerd Font private use area: the arrow after a section on the left side and the one before it on the right side.
+    const SEPARATOR_RIGHT = "\ue0b0";
+    const SEPARATOR_LEFT = "\ue0b2";
     // The text of a message is drawn as text, cut to the cap the extension keeps. The extension never ends one more than 30 s ahead, so a longer claim is a bad state and draws nothing.
     const MAX_TOAST_CHARS = 200;
     const MAX_TOAST_MS = 60000;
@@ -176,8 +179,10 @@
         left: list(raw.bar.left),
         right: list(raw.bar.right),
         border: BORDERS.includes(raw.bar.border) ? raw.bar.border : "none",
-        // Text is the default, so an extension that sends no style gets it too.
-        mode_style: raw.bar.mode_style === "badge" ? "badge" : "text",
+        // The flat bar is the default, so an extension that sends no look gets it too.
+        look: raw.bar.look === "strip" ? "strip" : "bar",
+        // Text is the default, so an extension that sends no style gets it too. The strip draws the mode as a filled section, which is the badge.
+        mode_style: raw.bar.look === "strip" || raw.bar.mode_style === "badge" ? "badge" : "text",
         // On unless the extension says false, so an extension that sends no field gets the edge.
         focus_edge: raw.bar.focus_edge !== false,
         tabs: is_record(raw.tabs) ? raw.tabs : {},
@@ -378,6 +383,11 @@
       return index < 0 ? undefined : tabs_label(index, tabs.length);
     }
 
+    // The role a tab's mode draws in. Pass-next wins over the one-shot normal prefix, a site label has its own role.
+    function mode_role_of(view) {
+      return view.pass ? MODE_ROLES.pass : view.once ? MODE_ROLES.normal : view.site ? MODE_ROLES.site : MODE_ROLES[view.mode];
+    }
+
     // `facts` is everything the widgets need from the window, so the model is a plain function of them.
     function widget_of(name, facts) {
       const view = facts.view;
@@ -387,7 +397,7 @@
         const base = view.pass ? "PASS" : view.site || MODE_LABELS[view.mode];
         const label = view.once && !view.pass ? `(${base})` : base;
         // `pad` is the columns the style adds around the label: the badge's padding, or the text style's dashes.
-        return { name, text: label, role: view.pass ? MODE_ROLES.pass : view.once ? MODE_ROLES.normal : view.site ? MODE_ROLES.site : MODE_ROLES[view.mode], pad: facts.mode_style === "badge" ? 2 : 6 };
+        return { name, text: label, role: mode_role_of(view), pad: facts.mode_style === "badge" ? 2 : 6 };
       }
       if (name === "pending") {
         const text = (view.count ?? "") + view.pending.join("");
@@ -474,6 +484,8 @@
   --desertfox-bg-core: #0c0e13; --desertfox-mode-normal: #7fa3c9; --desertfox-mode-insert: #ffa0a0; --desertfox-mode-ignore: #717a84;
   --desertfox-mode-caret: #f0e68c; --desertfox-mode-visual: #ffba75; --desertfox-mode-item: #c695ff; --desertfox-mode-media: #a3e39a;
   --desertfox-error: #ffa0a0; --desertfox-warn: #f0e68c; --desertfox-info: #81c0ff; --desertfox-ok: #a3e39a;
+  --desertfox-bg-mantle: #141c24; --desertfox-selection: #1e2a38; --desertfox-fg-muted: #9aa4b0; --desertfox-fg-core: #d7dde5;
+  --dfx-accent: var(--desertfox-mode-normal);
 }
 #${BAR_ID}[data-textfox] {
   margin: 0 var(--dfx-gap) var(--dfx-gap); padding: 4px 8px; background: var(--tf-bg, -moz-dialog);
@@ -543,6 +555,25 @@
 #${BAR_ID} .dfx-dot[data-color="red"] { background: var(--identity-icon-color-red, #ff613d); }
 #${BAR_ID} .dfx-dot[data-color="pink"] { background: var(--identity-icon-color-pink, #ff4bda); }
 #${BAR_ID} .dfx-dot[data-color="purple"] { background: var(--identity-icon-color-purple, #af51f5); }
+/* The strip look: joined sections, each a fill with a powerline separator that blends it into its neighbor. A section is an accent (the mode color, for the mode and the tab place) or inner (the theme's selection color, for the rest). It ignores the corner and TextFox's pane, so the bar spans the window. */
+#${BAR_ID}[data-look="strip"], #${BAR_ID}[data-look="strip"][data-textfox], #${BAR_ID}[data-look="strip"][data-corner] {
+  margin: 0; padding: 0; gap: 0; border: 0; border-radius: 0; overflow: hidden; clip-path: none; min-height: 24px;
+  background: var(--desertfox-bg-mantle); color: var(--desertfox-fg-muted);
+}
+#${BAR_ID}[data-look="strip"][data-corner]::after { display: none; }
+${INK_ROLES.map((role) => `#${BAR_ID}[data-look="strip"][data-mode-role="${role}"] { --dfx-accent: var(--desertfox-mode-${role}${role === "command" ? ", var(--desertfox-mode-normal)" : ""}); --dfx-inner-ink: var(--dfx-ink-${role}, var(--dfx-accent)); }`).join("\n")}
+#${BAR_ID}[data-look="strip"] .dfx-side { gap: 0; align-self: stretch; }
+#${BAR_ID} .dfx-seg { display: flex; align-items: center; align-self: stretch; gap: 12px; padding: 0 8px; }
+#${BAR_ID} .dfx-seg[data-tone="accent"] { background: var(--dfx-accent); color: var(--desertfox-bg-core); font-weight: bold; }
+#${BAR_ID} .dfx-seg[data-tone="inner"] { background: var(--desertfox-selection); color: var(--dfx-inner-ink, var(--dfx-accent)); }
+#${BAR_ID}[data-look="strip"] .dfx-mode[data-role] { padding: 0; background: none; border-radius: 0; color: inherit; }
+#${BAR_ID}[data-look="strip"] .dfx-seg .dfx-recording, #${BAR_ID}[data-look="strip"] .dfx-seg .dfx-url[data-security] { color: inherit; }
+#${BAR_ID} .dfx-sep { display: flex; align-items: center; align-self: stretch; flex: none; line-height: 1; font-size: 1.45em; font-family: "Symbols Nerd Font Mono", "Symbols Nerd Font", "JetBrainsMono Nerd Font", "FiraCode Nerd Font", "Hack Nerd Font", "MesloLGS NF", "Cascadia Code PL", "DejaVu Sans Mono for Powerline", var(--tf-font-family, system-ui); font-weight: normal; }
+#${BAR_ID} .dfx-sep[data-from="accent"] { color: var(--dfx-accent); }
+#${BAR_ID} .dfx-sep[data-from="inner"] { color: var(--desertfox-selection); }
+#${BAR_ID} .dfx-sep[data-to="accent"] { background: var(--dfx-accent); }
+#${BAR_ID} .dfx-sep[data-to="inner"] { background: var(--desertfox-selection); }
+#${BAR_ID} .dfx-sep[data-to="bar"] { background: var(--desertfox-bg-mantle); }
 #${BAR_ID} .dfx-probe { position: absolute; visibility: hidden; pointer-events: none; }
 #${BAR_ID} .dfx-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; pointer-events: none; }
 `;
@@ -657,6 +688,7 @@
       return {
         enabled: view_state.enabled,
         mode_style: view_state.mode_style,
+        mode_role: mode_role_of(view),
         view,
         now,
         container: container_of(tab),
@@ -723,23 +755,60 @@
       bar.style.setProperty("--dfx-round", radius);
     }
 
+    // The text color for a mode role whose own color fails against `background`: the strip tries its muted and core text roles, the flat bar the toolbar's text color, and both end in black or white, whichever reads better.
+    function ink_fallback(style, background, look) {
+      const candidates = look === "strip" ? ["--desertfox-fg-muted", "--desertfox-fg-core"].map((name) => [`var(${name})`, rgb_of(style.getPropertyValue(name))]) : [["var(--toolbar-color, -moz-dialogtext)", rgb_of(style.color)]];
+      const readable = candidates.find(([, color]) => color && contrast_of(color, background) >= MIN_TEXT_CONTRAST);
+      if (readable) return readable[0];
+      return contrast_of([0, 0, 0], background) >= contrast_of([255, 255, 255], background) ? "#000" : "#fff";
+    }
+
     // Text on the bar needs the contrast of body text, and the mode colors are made for a badge. A role that fails against the bar's real background draws in the bar's own text color. When that fails too, it draws in black or white, whichever reads better. Read once per change of the look, not per render.
-    function apply_ink(mode_style) {
-      const key = [mode_style, last_theme, last_look].join("|");
+    // The strip draws the mode color as text on its inner sections, so it checks against that fill and not the bar's background.
+    function apply_ink(mode_style, look) {
+      const key = [mode_style, look, last_theme, last_look].join("|");
       if (key === last_ink) return;
       last_ink = key;
       for (const role of INK_ROLES) bar.style.removeProperty(`--dfx-ink-${role}`);
-      if (mode_style === "badge") return;
-      const background = opaque_background_of(bar);
-      if (!background) return;
+      if (mode_style === "badge" && look !== "strip") return;
       const style = win.getComputedStyle(bar);
-      const toolbar_text = rgb_of(style.color);
-      const fallback = toolbar_text && contrast_of(toolbar_text, background) >= MIN_TEXT_CONTRAST ? "var(--toolbar-color, -moz-dialogtext)" : contrast_of([0, 0, 0], background) >= contrast_of([255, 255, 255], background) ? "#000" : "#fff";
+      const background = look === "strip" ? rgb_of(style.getPropertyValue("--desertfox-selection")) : opaque_background_of(bar);
+      if (!background || background[3] < 1) return;
+      const fallback = ink_fallback(style, background, look);
       for (const role of INK_ROLES) {
         const own = style.getPropertyValue(`--desertfox-mode-${role}`);
         const color = rgb_of(own !== "" ? own : style.getPropertyValue("--desertfox-mode-normal"));
         if (color && contrast_of(color, background) < MIN_TEXT_CONTRAST) bar.style.setProperty(`--dfx-ink-${role}`, fallback);
       }
+    }
+
+    // The section a widget sits in on the strip: the mode and the tab place wear the mode color, everything else the selection color.
+    const tone_of = (widget) => (widget.name === "mode" || widget.name === "tabs" ? "accent" : "inner");
+
+    // One side of the strip: a run of widgets of one tone is one section, and a powerline arrow joins each section to the next one (or to the bar at the side's end). The left side points right and the right side points left.
+    function draw_strip_side(widgets, side) {
+      const sections = [];
+      for (const widget of widgets) {
+        const tone = tone_of(widget);
+        if (sections.at(-1)?.tone === tone) sections.at(-1).widgets.push(widget);
+        else sections.push({ tone, widgets: [widget] });
+      }
+      const arrow = (from, to) => {
+        const node = el("span", "dfx-sep");
+        node.setAttribute("aria-hidden", "true");
+        node.setAttribute("data-from", from);
+        node.setAttribute("data-to", to);
+        node.textContent = side === "left" ? SEPARATOR_RIGHT : SEPARATOR_LEFT;
+        return node;
+      };
+      return sections.flatMap((section, at) => {
+        const node = el("span", "dfx-seg");
+        node.setAttribute("data-tone", section.tone);
+        node.append(...section.widgets.map(draw_widget));
+        const next = side === "left" ? sections[at + 1] : sections[at - 1];
+        const separator = arrow(section.tone, next ? next.tone : "bar");
+        return side === "left" ? [node, separator] : [separator, node];
+      });
     }
 
     function draw_widget(widget) {
@@ -832,17 +901,20 @@
         apply_look(state.border);
         update_edge(state.focus_edge);
         bar.setAttribute("data-mode-style", state.mode_style);
-        apply_ink(state.mode_style);
+        apply_ink(state.mode_style, state.look);
+        bar.setAttribute("data-look", state.look);
         const facts = facts_of(state);
+        if (state.look === "strip") bar.setAttribute("data-mode-role", facts.mode_role);
+        else bar.removeAttribute("data-mode-role");
         const [left_names, right_names] = facts.view.toast === undefined ? [state.left, state.right] : names_with_message(state.left, state.right);
         const [left, right] = fit(widgets_for(left_names, facts), widgets_for(right_names, facts), columns);
         arm_expiry(facts.view.toast, facts.now);
-        const model = JSON.stringify([left, right]);
+        const model = JSON.stringify([left, right, state.look, facts.mode_role]);
         bar.setAttribute("data-on", "");
         if (model !== last_model) {
           last_model = model;
-          left_side.replaceChildren(...left.map(draw_widget));
-          right_side.replaceChildren(...right.map(draw_widget));
+          left_side.replaceChildren(...(state.look === "strip" ? draw_strip_side(left, "left") : left.map(draw_widget)));
+          right_side.replaceChildren(...(state.look === "strip" ? draw_strip_side(right, "right") : right.map(draw_widget)));
         }
         // The live region speaks a change of the mode and of the macro register only, not every key.
         const spoken = [left, right].flat().filter((widget) => widget.name === "mode" || widget.name === "recording" || widget.name === "message").map((widget) => widget.text).join(" ");

@@ -630,6 +630,10 @@ test("a flip of the bar tells the pages once, from a hello, from the setting and
   assert.deepEqual(await read_bar_config(local({ browser_bar_left: ["mode"], browser_bar_right: [], browser_bar_border: "round" })), { left: ["mode"], right: [], border: "round" }, "an absent style stays out of the config");
   assert.equal((await read_bar_config(local({ browser_bar_left: ["mode"], browser_bar_right: [], browser_bar_border: "round", browser_bar_mode_style: "badge" })))?.mode_style, "badge");
   assert.equal((await read_bar_config(local({ browser_bar_left: ["mode"], browser_bar_right: [], browser_bar_border: "round", browser_bar_mode_style: "box" })))?.mode_style, undefined, "a refused style is left out");
+  const look = (value: unknown) => read_bar_config(local({ browser_bar_left: ["mode"], browser_bar_right: [], browser_bar_border: "round", browser_bar_look: value }));
+  assert.equal((await look("strip"))?.look, "strip", "the strip look reaches the bar config");
+  assert.equal((await look("bar"))?.look, "bar");
+  assert.equal((await look("neon"))?.look, undefined, "a refused look is left out");
   const edge = (value: unknown) => read_bar_config(local({ browser_bar_left: ["mode"], browser_bar_right: [], browser_bar_border: "round", browser_focus_edge: value }));
   assert.equal((await edge(false))?.focus_edge, false, "the setting off reaches the bar config");
   assert.equal((await edge(true))?.focus_edge, true);

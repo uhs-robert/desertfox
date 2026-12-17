@@ -41,7 +41,7 @@ export async function run_cases(context) {
       const bar = ${W}.document.getElementById("desertfox-statusbar");
       if (!bar || !bar.hasAttribute("data-on")) return null;
       const side = (name) => [...bar.querySelector(".dfx-" + name).children].map((node) => node.textContent);
-      return { left: side("left"), right: side("right"), height: ${W}.document.documentElement.style.getPropertyValue("--desertfox-statusbar-height") };
+      return { left: side("left"), right: side("right"), look: bar.getAttribute("data-look"), height: ${W}.document.documentElement.style.getPropertyValue("--desertfox-statusbar-height") };
     })()`);
   const left_is = (first) => async () => (await bar_now())?.left[0] === first;
   // The corner badge lives in the page. The key-test build marks its host.
@@ -77,6 +77,35 @@ export async function run_cases(context) {
     await press_keys("-k", "Escape");
     await poll_until("the pending keys to clear", async () => !(await bar_now())?.left.includes("g"));
     expect(!(await badge_present()), "the corner badge is still on the page while the bar is up");
+  });
+
+  await run_case("the strip look joins the sections with arrows, follows the mode, and the flat bar returns when it is unset", async () => {
+    await home("bm_bar_strip");
+    await poll_until("the bar to show NORMAL", left_is("NORMAL"), { timeout_ms: 8000 });
+    await line(":set browser_bar_look strip");
+    on_teardown(async () => {
+      await steps.wait_main_window_focus();
+      await line(":unset browser_bar_look");
+    });
+    await poll_until("the strip look", async () => (await bar_now())?.look === "strip", { timeout_ms: 8000 });
+    const strip = await bar_now();
+    expect(strip.left[0] === "NORMAL" && strip.left[1] === "\ue0b0", `the strip's left side is ${JSON.stringify(strip.left)}`);
+    expect(strip.right[0] === "\ue0b2" && /^\[\d+\/\d+\]$/.test(strip.right.at(-1)), `the strip's right side is ${JSON.stringify(strip.right)}`);
+    await shot("strip-normal");
+    await focus_page();
+    await press_keys("i");
+    await poll_until("INSERT in the strip", left_is("INSERT"));
+    await shot("strip-insert");
+    await press_keys("-k", "Escape");
+    await poll_until("NORMAL again", left_is("NORMAL"));
+    await press_keys("g");
+    await poll_until("the pending g in its own section", async () => (await bar_now())?.left.includes("g"));
+    expect((await bar_now()).left.at(-1) === "\ue0b0", "the inner section ends in an arrow into the bar");
+    await shot("strip-pending");
+    await press_keys("-k", "Escape");
+    await poll_until("the pending keys to clear", async () => !(await bar_now())?.left.includes("g"));
+    await line(":unset browser_bar_look");
+    await poll_until("the flat bar again", async () => (await bar_now())?.look === "bar", { timeout_ms: 8000 });
   });
 
   await run_case("the bar names the parts of a vim session: VIM [N], VIM [I] in its insert, VIM [N] again, then NORMAL on leaving", async () => {

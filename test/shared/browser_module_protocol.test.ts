@@ -27,6 +27,7 @@ import {
   DEVTOOLS_CMDLINE_KEY,
   DEVTOOLS_FLAGGED_KEYS,
   has_hello_feature,
+  bar_config_of,
   CHAT_PROMPTS,
   CHAT_REFUSAL_TEXTS,
   MAX_CHAT_TEXT_CHARS,
@@ -425,6 +426,21 @@ test("the bar theme needs both schemes with every role as a color, else it is le
     const checked = validate_module_state(state({ bar_theme }));
     assert.ok(checked.ok && checked.value.bar_theme === undefined, JSON.stringify(bar_theme));
   }
+});
+
+test("the strip section roles are kept only when they are colors", () => {
+  const strip = { bg_mantle: "#141c24", selection: "#1e2a38", fg_muted: "#8a96a3" };
+  const kept = validate_module_state(state({ bar_theme: { dark: { ...COLORS, ...strip }, light: { ...COLORS, ...strip, selection: "red; x", fg_muted: undefined } } }));
+  assert.ok(kept.ok);
+  assert.deepEqual(kept.value.bar_theme, { dark: { ...COLORS, ...strip }, light: { ...COLORS, bg_mantle: "#141c24" } });
+});
+
+test("the bar look is kept when it is a known name and dropped otherwise", () => {
+  const config = { left: ["mode"], right: [], border: "none" };
+  assert.deepEqual(bar_config_of({ ...config, look: "strip" }), { ...config, look: "strip" });
+  assert.deepEqual(bar_config_of({ ...config, look: "bar" }), { ...config, look: "bar" });
+  assert.deepEqual(bar_config_of({ ...config, look: "neon" }), config);
+  assert.deepEqual(bar_config_of(config), config);
 });
 
 test("the toast role colors are kept only when they are colors, and each optional role is checked alone", () => {
@@ -966,7 +982,7 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   const hello = checked_hello({ level: 1 });
   assert.equal(hello.off, undefined);
   const said = every_feature.filter((feature) => has_hello_feature(hello, feature));
-  assert.deepEqual(said, every_feature.filter((feature) => feature !== "cmdline_place" && feature !== "media_which_key_root" && feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "pdf_zoom" && feature !== "bar_vim" && feature !== "bar_vim_replace" && feature !== "bar_vim_block" && feature !== "which_key_ui_style_terminal" && feature !== "which_key_ui_style_modern" && feature !== "context_menu" && feature !== "hint_context_menu" && feature !== "caret_keep" && feature !== "mode_start" && feature !== "insert_seq"));
+  assert.deepEqual(said, every_feature.filter((feature) => feature !== "cmdline_place" && feature !== "media_which_key_root" && feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "pdf_zoom" && feature !== "bar_vim" && feature !== "bar_vim_replace" && feature !== "bar_vim_block" && feature !== "bar_strip" && feature !== "which_key_ui_style_terminal" && feature !== "which_key_ui_style_modern" && feature !== "context_menu" && feature !== "hint_context_menu" && feature !== "caret_keep" && feature !== "mode_start" && feature !== "insert_seq"));
   assert.equal(has_hello_feature(checked_hello({ level: 2 }), "strip_range_rows"), false, "level 3 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 4 }), "which_key_ui_style"), false, "level 5 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 5 }), "strip_drop"), false, "level 6 is its minimum");
@@ -995,6 +1011,9 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   const block_level = MODULE_FEATURES.statusbar.bar_vim_block;
   assert.equal(has_hello_feature(checked_hello({ level: block_level - 1 }), "bar_vim_block"), false, "an older module is sent vim_visual for block visual");
   assert.equal(has_hello_feature(checked_hello({ level: block_level }), "bar_vim_block"), true);
+  const strip_level = MODULE_FEATURES.statusbar.bar_strip;
+  assert.equal(has_hello_feature(checked_hello({ level: strip_level - 1 }), "bar_strip"), false, "an older module draws the flat bar");
+  assert.equal(has_hello_feature(checked_hello({ level: strip_level }), "bar_strip"), true);
   assert.deepEqual(every_feature.filter((feature) => !has_hello_feature(checked_hello({ level: MODULE_LEVEL }), feature)), []);
 });
 
