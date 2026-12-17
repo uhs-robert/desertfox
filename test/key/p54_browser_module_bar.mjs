@@ -48,7 +48,23 @@ export async function run_cases(context) {
         const section = points_right(node) ? node.previousElementSibling : node.nextElementSibling;
         // The height that the arrow draws: the line box of a glyph arrow, or the triangle's own box.
         const drawn = node.textContent !== "" ? (() => { const range = ${W}.document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect().height; })() : parseFloat(${W}.getComputedStyle(node, "::before").height);
-        return { drawn, arrow: node.getBoundingClientRect().height, section: section.getBoundingClientRect().height, bar: bar.getBoundingClientRect().height, width: node.getBoundingClientRect().width, glyph: node.textContent };
+        // The drawn slope at the section's visible edge: the vertical extent of the clip-path polygon on the line x = edge. A slope that starts under the section is already short there.
+        const tip = ${W}.getComputedStyle(node, "::before");
+        const width = parseFloat(tip.width);
+        const height = parseFloat(tip.height);
+        const coord = (text, whole) => (text.startsWith("calc(") ? whole - parseFloat(text.split("-")[1]) : text.endsWith("%") ? (parseFloat(text) / 100) * whole : parseFloat(text));
+        // A pair is "x y" and either part may be a calc() with spaces, so split on the space that sits outside parentheses.
+        const split_outside = (text, separator) => { const parts = []; let depth = 0; let current = ""; for (const char of text) { if (char === "(") depth++; if (char === ")") depth--; if (char === separator && depth === 0) { parts.push(current.trim()); current = ""; } else current += char; } parts.push(current.trim()); return parts.filter((part) => part !== ""); };
+        const inside = tip.clipPath.slice(tip.clipPath.indexOf("(") + 1, tip.clipPath.lastIndexOf(")"));
+        const points = split_outside(inside, ",").map((pair) => { const [x, y] = split_outside(pair, " "); return [coord(x, width), coord(y, height)]; });
+        const edge_x = points_right(node) ? 1 : width - 1;
+        const ys = [];
+        points.forEach(([x1, y1], at) => {
+          const [x2, y2] = points[(at + 1) % points.length];
+          if ((x1 - edge_x) * (x2 - edge_x) <= 0) ys.push(x1 === x2 ? y1 : y1 + ((y2 - y1) * (edge_x - x1)) / (x2 - x1), x1 === x2 ? y2 : y1 + ((y2 - y1) * (edge_x - x1)) / (x2 - x1));
+        });
+        const edge = ys.length ? { top: Math.min(...ys), bottom: Math.max(...ys), height } : { top: NaN, bottom: NaN, height, clip: tip.clipPath };
+        return { edge, drawn, arrow: node.getBoundingClientRect().height, section: section.getBoundingClientRect().height, bar: bar.getBoundingClientRect().height, width: node.getBoundingClientRect().width, glyph: node.textContent };
       });
       return { left: side("left"), right: side("right"), arrows, look: bar.getAttribute("data-look"), height: ${W}.document.documentElement.style.getPropertyValue("--desertfox-statusbar-height") };
     })()`);
@@ -103,6 +119,7 @@ export async function run_cases(context) {
       expect(Math.abs(arrow.arrow - arrow.section) < 0.01 && arrow.arrow >= 24, `an arrow is ${arrow.arrow}px high beside a section of ${arrow.section}px in a bar of ${arrow.bar}px`);
       expect(Math.abs(arrow.drawn - arrow.section) < 0.01, `an arrow draws ${arrow.drawn}px high in a section of ${arrow.section}px`);
       expect(Math.abs(arrow.section - arrow.bar) < 0.01, `a section is ${arrow.section}px high in a bar of ${arrow.bar}px`);
+      expect(Math.abs(arrow.edge.top) < 0.01 && Math.abs(arrow.edge.bottom - arrow.edge.height) < 0.01, `an arrow's slope spans ${JSON.stringify(arrow.edge)} at its section's edge, not the full height`);
       expect(arrow.glyph === "", `an arrow draws text: ${JSON.stringify(arrow.glyph)}`);
     }
     expect(strip.left[0] === "NORMAL" && strip.left[1] === "arrow-right", `the strip's left side is ${JSON.stringify(strip.left)}`);
