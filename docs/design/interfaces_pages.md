@@ -25,7 +25,7 @@ Two keys in one group may share a label only when they run the same binding (`zi
 
 - The jump is the page bundle's handler `page.history_go` (`src/content/page/history_go.ts`), sent as `run_in_content` to frame 0, so it loads on the first counted use and `content.js` holds none of it. It uses the content script's own view of `history`, so a page that replaces `history.go` or `history.length` changes nothing. It shortens the count to `history.length - 1` and does nothing at a length of 1. The length includes the entries after the current one, so a count past the entries that exist on that side still does nothing.
 - One traversal asks `beforeunload` once. Staying on the page leaves the history as it was.
-- A jump never follows a step. The command steps instead, at most `MAX_STEPPED_HISTORY` (50, Firefox's default history size) times, only when the top frame has no content script to take the jump or is a locked page (browser module page code). A jump that gets no answer, because the page was already leaving, ends the command: the jump may have happened.
+- A jump never follows a step. The command steps instead, at most `MAX_STEPPED_HISTORY` (50, Firefox's default history size) times, only when the top frame has no content script to take the jump (the PDF viewer, an about: page, a discarded tab, and a page that is still loading, where the ping fails too) or is a locked page (browser module page code). A jump that gets no answer, because the page was already leaving, ends the command: the jump may have happened.
 - `.` and a macro replay the count, as for any command that counts itself.
 
 ### Help and palette

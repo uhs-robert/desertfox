@@ -42,7 +42,7 @@ export async function run_cases({ rdp, events, wait_event, badge_is, run_case, o
   };
 
   await run_case("3H lands three pages back and 3L three forward, and no page on the way starts to load", async () => {
-    const [p1, p2, p3, p4, p5] = await build_history("ch_a");
+    const [p1, p2, p3, , p5] = await build_history("ch_a");
     await press_keys("3H");
     await landed_on(p2);
     await expect_only([p2], "3H from the newest page");
@@ -55,7 +55,6 @@ export async function run_cases({ rdp, events, wait_event, badge_is, run_case, o
     await press_keys("2L");
     await landed_on(p3);
     await expect_only([p3], "2L");
-    void p4;
   });
 
   await run_case("9H from the newest of five pages lands on the oldest, and 9L from there on the newest", async () => {
