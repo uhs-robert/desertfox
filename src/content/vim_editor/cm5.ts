@@ -19,28 +19,21 @@ type Cm5 = {
 };
 
 // A position of the page, read and made again here: the page call takes only the copy that `into_page` made.
-const to_page = (pos: Pos): Pos => into_page({ line: pos.line, ch: pos.ch });
-const plain = (pos: Pos): Pos => ({ line: pos.line, ch: pos.ch });
-
-// The primary selection is the one that `getCursor` reports. `listSelections` is in document order, so the primary is found in it by its ends.
-const primary_of = (editor: Cm5, ranges: { anchor: Pos; head: Pos }[]): number => {
-  const [anchor, head] = [editor.getCursor("anchor"), editor.getCursor("head")];
-  const same = (a: Pos, b: Pos) => a.line === b.line && a.ch === b.ch;
-  return Math.max(0, ranges.findIndex((range) => same(range.anchor, anchor) && same(range.head, head)));
-};
+const plain = ({ line, ch }: Pos): Pos => ({ line, ch });
+const to_page = (pos: Pos): Pos => into_page(plain(pos));
+const key_of = (pos: Pos): string => pos.line + ":" + pos.ch;
 
 export const cm5: Adapter<Cm5> = {
   find: (root) => page_of<{ CodeMirror?: Cm5 }>(root)?.CodeMirror,
   text: (editor) => editor.getValue(),
-  selection: (editor) => {
-    return { anchor: editor.indexFromPos(to_page(editor.getCursor("anchor"))), head: editor.indexFromPos(to_page(editor.getCursor("head"))) };
-  },
-  // Only the primary selection changes. The other cursors go back as they were, in one copy that `into_page` makes.
+  selection: (editor) => ({ anchor: editor.indexFromPos(to_page(editor.getCursor("anchor"))), head: editor.indexFromPos(to_page(editor.getCursor("head"))) }),
+  // Only the primary selection changes: `getCursor` names it, and the list, which is in document order, is searched for its head. The other cursors go back as they were, in one copy that `into_page` makes.
   select: (editor, anchor, head) => {
-    const ranges = editor.listSelections();
-    const at = primary_of(editor, ranges);
-    const next = ranges.map((range, index) => (index === at ? { anchor: plain(editor.posFromIndex(anchor)), head: plain(editor.posFromIndex(head)) } : { anchor: plain(range.anchor), head: plain(range.head) }));
-    editor.setSelections(into_page(next), at);
+    const ranges = [...editor.listSelections()];
+    const primary = key_of(editor.getCursor("head"));
+    const at = Math.max(0, ranges.findIndex((range) => key_of(range.head) === primary));
+    ranges[at] = { anchor: editor.posFromIndex(anchor), head: editor.posFromIndex(head) };
+    editor.setSelections(into_page(ranges.map((range) => ({ anchor: plain(range.anchor), head: plain(range.head) }))), at);
   },
   replace: (editor, start, end, text) => editor.replaceRange(text, to_page(editor.posFromIndex(start)), to_page(editor.posFromIndex(end)), "desertfox"),
   undo: (editor) => editor.undo(),

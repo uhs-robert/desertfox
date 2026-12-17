@@ -127,7 +127,8 @@ function commands(host: PageHostApi): void {
     // A failed load goes back to insert mode before the held keys replay, so they type in the field.
     const bundle = `vim_${kind_of(field) as "rich"}` as const;
     const started = host.run_command_(`${bundle}.ready`, bundle, {}).then((outcome) => (outcome.ok ? begin() : (host.set_mode_("insert"), outcome)));
-    host.hold_keys_until_(started.then(() => []), true);
+    // After a failed start the keys wait one more turn of the event loop: the entry handler ends the session when the answer reaches it, and a key that replayed before that would run in vim mode.
+    host.hold_keys_until_(started.then((result) => (result && !result.ok ? new Promise<never[]>((resolve) => setTimeout(() => resolve([]))) : [])), true);
     return started;
   });
   host.register_sink_("vim", {
