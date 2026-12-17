@@ -9,6 +9,7 @@
   --muted: var(--desertfox-fg-muted, #4e6578);
   --key-line: color-mix(in srgb, var(--muted) 55%, var(--bg));
   --key-min-width: 0;
+  --key-slot-width: 6ch;
   font: var(--desertfox-font, calc(14px * var(--desertfox-font-scale, 1)) var(--desertfox-font-family-mono, ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, "Liberation Mono", monospace));
 }
 :where(.desertfox-whichkey) .frame { background: linear-gradient(var(--accent) 0 1px, var(--muted) 0); padding: 1px; }
@@ -21,7 +22,7 @@
 /* The selected row shows a > in a gutter that every row reserves, so the text never shifts. */
 :where(.desertfox-whichkey) .row:not(.divider)::before { content: ""; flex: none; width: 2ch; color: var(--secondary); font-weight: bold; }
 :where(.desertfox-whichkey) .row.current::before { content: ">"; }
-/* A key is a small square box with muted text and no fill, as wide as its own key: a letter is narrow and SPACE is wide. The structure sheet's minimum width is zeroed above, and the padding sets the room around the text. The arrow keeps its width as the gap between box and label. */
+/* A key is a small square box with muted text and no fill, as wide as its own key: a letter is narrow and SPACE is wide. The structure sheet's minimum width is zeroed above, and the padding sets the room around the text. Every box sits in a slot of one shared width, so the labels start in one column unless a key is longer than the slot. The arrow keeps its width as the gap between box and label. */
 :where(.desertfox-whichkey) .key { padding: 0 .6ch; color: var(--muted); border: 1px solid var(--key-line); text-align: center; font-size: .78em; line-height: 1.6; align-self: center; box-sizing: border-box; margin-right: 0; }
 :where(.desertfox-whichkey) .arrow { visibility: hidden; }
 :where(.desertfox-whichkey) .label { color: var(--fg); }

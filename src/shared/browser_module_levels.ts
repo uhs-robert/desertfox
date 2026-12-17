@@ -24,7 +24,7 @@ export const MODULE_LEVELS: readonly string[] = [
   "The command line panel over a locked page or DevTools opens at the top, the center or the bottom, as the style and the cmdline_position setting say, as the line of a web page does.",
   "The media mode's key list is the root list of `which_key.keymap_modes.media`. A module of an older level draws no media key list, and `?` goes to the page.",
   "The status bar draws the strip look (`browser_bar_look` strip): joined colored sections with powerline separators. A module of an older level ignores the look and draws the flat bar.",
-  "The which-key panel sizes each key box to its own key and shows a > on the selected row in the terminal look. A module of an older level draws the boxes at one minimum width and the dotted outline.",
+  "The which-key panel sizes each key box to its own key and shows a > on the selected row in the terminal look. A module of an older level fetches the same style file and draws the > too, but keeps the boxes at the 3ch minimum with ragged labels.",
 ];
 // The computed constants here are marked pure, so a bundle that imports the protocol but reads no level, such as locked_shim.js under its size guard, drops this file.
 export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();

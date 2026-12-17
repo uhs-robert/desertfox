@@ -18,7 +18,7 @@ const PANEL_CLASSES = new Set([
   "desertfox-toast", "error", "warning", "info", "success",
   "desertfox-mode",
   "desertfox-hints", "desertfox-hint", "desertfox-hint-text", "desertfox-hint-keys", "desertfox-hint-message",
-  "desertfox-whichkey", "bar", "title", "chip", "frame", "square", "round", "chamfer", "body", "rows", "row", "group", "muted", "current", "divider", "key", "arrow", "label", "footer", "repeat",
+  "desertfox-whichkey", "bar", "title", "chip", "frame", "square", "round", "chamfer", "body", "rows", "row", "group", "muted", "current", "divider", "key-slot", "key", "arrow", "label", "footer", "repeat",
   "desertfox-item-box", "desertfox-item-selected",
 ]);
 const MODES = ["normal", "vim", "vim_insert", "vim_visual", "vim_visual_line", "vim_visual_block", "vim_replace", "insert", "ignore", "caret", "media", "item", "item_visual", "visual", "visual_line", "site"];

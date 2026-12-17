@@ -33,9 +33,9 @@
 .desertfox-cmdline-status-warn { color: var(--desertfox-warn); }
 /* No fill and no outline: the selected row has bright text and a > in its left padding. */
 :where(.desertfox-cmdline-selected) { position: relative; background: transparent; color: var(--desertfox-fg-core); }
-:where(.desertfox-cmdline-selected)::before { content: ">"; position: absolute; left: 0; color: var(--desertfox-secondary); font-weight: bold; }
-/* A tab row that is also marked draws both signs in the one marker. */
-:where(.desertfox-cmdline-selected.desertfox-cmdline-item-selected)::before { content: ">+"; }
+:where(.desertfox-cmdline-selected)::before { content: ">"; position: absolute; left: .25rem; color: var(--desertfox-secondary); font-weight: bold; }
+/* A tab row that is also marked draws both signs in the one marker. The leading :where() would lose to the structure sheet's marker rule, so the class pair after it adds the weight. */
+:where(.desertfox-cmdline) .desertfox-cmdline-item-selected.desertfox-cmdline-selected::before { content: ">+"; }
 .desertfox-cmdline-unavailable { opacity: .5; }
 .desertfox-cmdline-item-discarded:not(.desertfox-cmdline-selected) .desertfox-cmdline-name { color: var(--desertfox-fg-dim); }
 .desertfox-cmdline-tab-status { color: var(--desertfox-primary); }
