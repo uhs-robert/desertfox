@@ -149,7 +149,7 @@ test("a yank, a write and a search of the page are read back on a web page, and 
     assert.deepEqual(await write(name), { ok: true }, name);
     assert.equal(await read(name, on_web), SECRET, name);
   }
-  assert.equal((await write('"'))?.ok, true, "the page's own register takes a write");
+  assert.equal((await write('"'))?.ok, false, "a plain write, as the external editor's refused text, is refused so it goes to the clipboard");
   assert.equal(await read('"', on_web), "web text", "a web page reads the shared register, not the page's text");
   assert.equal((await write('"', from(WEB, 5, VAULT)))?.ok, false, "a web frame in the page has none of its own");
   assert.equal(disk().includes(SECRET), false);

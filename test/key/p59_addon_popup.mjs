@@ -250,11 +250,11 @@ export async function run_cases(context) {
   await popup_case("with vim_on_escape on, Escape enters VIM [N], i and Escape go to VIM [I] and back, the next Escape ends the mode, and only the one after closes the popup", async () => {
     await home("pp_vim_escape");
     await run_line(":set vim_on_escape true");
-    // The module's snapshot of the keymap follows the setting a moment later, and the page code reads it as it loads.
-    await sleep(2000);
     try {
       await open_popup();
       await vim.focus_field("ta", "alpha beta gamma");
+      // A field that vim mode takes reads VIM [I] at once once the setting has reached the page, and Escape enters the mode only from then on.
+      await vim.mode_is("vim_insert");
       await press_keys("-k", "Escape");
       await vim.mode_is("vim");
       await stays_open("the Escape into VIM [N]");
