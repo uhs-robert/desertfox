@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { browser_caret_shows, create_virtual_boxes } from "../../src/content/vim_virtual/box.ts";
 import type { VirtualField } from "../../src/content/vim_virtual/box.ts";
-import { create_session } from "../../src/content/vim/session.ts";
-import type { TextBox } from "../../src/content/vim/direct_adapter.ts";
+import { create_session } from "../../src/shared/vim_session/session.ts";
+import type { TextBox } from "../../src/shared/vim_session/direct_adapter.ts";
 
 // Node has no InputEvent.
 class FakeInputEvent extends Event {

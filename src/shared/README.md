@@ -16,6 +16,7 @@ The detail of the long entries is in the "Shared files for ..." sections of thes
 - `grab_steps.ts`: the grab step ladder (3 to 192 px, doubling), shared by the `grab_step_px` setting and the grab bundle.
 - `messages/`: every message by channel: `content.ts`, `page.ts`, `tab.ts`, `ports.ts` and `map.ts` (each request with its answer type).
 - `vim_edit/`: the pure Vim editing engine of text fields (normal and visual mode over a string), see its README.
+- `vim_session/`: the vim session of one text box and the keys of each `vim.*` command, used by the `vim` bundle, see its README.
 - `whichkey/`: the pure parts of the which-key panel (sheet, layout, element tree, timer), see its README.
 - `relay.ts`: the handlers a frame may ask the background to run in another frame of its tab (`relay` message), each with its bundle and direction.
 - `container_store.ts`: the name and cookie store id of the container-less store, shared by the background and the `open` commands.

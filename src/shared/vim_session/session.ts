@@ -1,9 +1,9 @@
 // Vim mode in one frame: the engine's state, the box it works on and the path from a key to a landed edit. The engine in `src/shared/vim_edit/` knows no DOM, and the direct adapter knows no keys. This file joins them.
 
-import { vim_key, initial_state, selection_through_break, visual_span } from "../../shared/vim_edit/index.ts";
-import type { BlockFill, BlockOps, Indent, VimMode, VimResult, VimState, Register, RegisterWrite } from "../../shared/vim_edit/index.ts";
-import { is_chord } from "../../shared/keys/token.ts";
-import type { Outcome } from "../../shared/messages/content.ts";
+import { vim_key, initial_state, selection_through_break, visual_span } from "../vim_edit/index.ts";
+import type { BlockFill, BlockOps, Indent, VimMode, VimResult, VimState, Register, RegisterWrite } from "../vim_edit/index.ts";
+import { is_chord } from "../keys/token.ts";
+import type { Outcome } from "../messages/content.ts";
 import { land_edit, place_caret, read_box, real_exec, step_left, walk_history } from "./direct_adapter.ts";
 import type { Exec, Landing, TextBox } from "./direct_adapter.ts";
 
@@ -11,8 +11,8 @@ export type SessionDeps = {
   // The focused element, looked at again for every key because the page can move the focus or remove the box between two keys.
   focused: () => Element | null;
   // The box the mode can work on, still in the page: a textarea or an input of a type with a caret API, or the box with a virtual caret of an input with none. The same box for each call on one field.
-  as_box: (element: Element | null) => (Element & TextBox) | undefined;
-  is_secret: (box: Element) => boolean;
+  as_box: (element: Element | null) => TextBox | undefined;
+  is_secret: (box: TextBox) => boolean;
   show_toast: (message: string) => void;
   set_mode: (mode: "insert" | "normal") => void;
   // The visual or replace part of the session, for the badge and the status bar.
@@ -45,7 +45,7 @@ const PARTS: Partial<Record<VimMode, "vim_visual" | "vim_visual_line" | "vim_vis
 
 // The insert a command began: where it started and how long the text was, so the text typed in it is what grew between them. `before` is the text at the command's key, the start of its undo group, and a password keeps none.
 // `moved` is set by a caret key, a selection shortcut or a click during the insert, which split its typing into several steps of the page's undo, as in Vim. `inputs` counts the page's input events in it: ProseMirror starts an undo entry after each pause of over 500 ms, so each can be one.
-type Insert = { box: Element & TextBox; start: number; length: number; count: number; line: boolean; secret: boolean; fill: BlockFill | undefined; before: string | undefined; moved?: boolean; inputs: number };
+type Insert = { box: TextBox; start: number; length: number; count: number; line: boolean; secret: boolean; fill: BlockFill | undefined; before: string | undefined; moved?: boolean; inputs: number };
 // One undo group: a count of the page's undo steps (a Replace run, or any edit in a password), or the text before and after the group's edits, which `u` and `<C-r>` walk to however many steps the page took for them.
 // `cap` bounds the steps of a walk: it is sized from the edits the group landed, not from the box, so a long text costs no long walk.
 type Group = number | { before: string; after: string; cap: number };
@@ -62,7 +62,7 @@ export function create_session(deps: SessionDeps) {
   // The page's undo entries the edits of the current command can make, counted high: a rich box lands a text one command per row, or a line and a line break for each line.
   let landed = 0;
   // The box an undo or redo walks. A step that moved the focus to another editor ends the walk, so no step lands there.
-  let walking: Element | undefined;
+  let walking: TextBox | undefined;
   let strayed = false;
   const exec: Exec = (command, text) => {
     if (command !== "undo" && command !== "redo") landed += 2 * (text ?? "").split("\n").length;
@@ -70,7 +70,7 @@ export function create_session(deps: SessionDeps) {
     return page_exec(command, text);
   };
   let state: VimState = initial_state();
-  let box: (Element & TextBox) | undefined;
+  let box: (TextBox) | undefined;
   // The selection of visual mode: the engine keeps the ends, the box only draws them.
   let ends = { anchor: 0, caret: 0 };
   let insert: Insert | undefined;
@@ -87,7 +87,7 @@ export function create_session(deps: SessionDeps) {
   // The last group is a Replace run that still takes edits.
   let run_open = false;
   // The box and its text after the last edit or undo the session counted. A text that differs was changed by something else (a paste, the page's own undo, a script), and the groups no longer fit it. A password box keeps no text here, so it keeps no groups.
-  let counted_box: Element | undefined;
+  let counted_box: TextBox | undefined;
   let counted_value: string | undefined;
 
   // A new command starts clean. The registers, the last find, the last search and the last change stay for the next one.
@@ -106,12 +106,12 @@ export function create_session(deps: SessionDeps) {
     counted_value = undefined;
   };
 
-  const counted = (target: Element & TextBox, secret: boolean): void => {
+  const counted = (target: TextBox, secret: boolean): void => {
     counted_box = target;
     counted_value = secret ? undefined : target.value;
   };
 
-  const history_fits = (target: Element & TextBox): boolean => target === counted_box && target.value === counted_value;
+  const history_fits = (target: TextBox): boolean => target === counted_box && target.value === counted_value;
 
   // Nothing typed in a password outlives the session, and no insert is left half-counted.
   const drop_typed = (): void => {
@@ -131,7 +131,7 @@ export function create_session(deps: SessionDeps) {
   };
 
   // The box of this key. A key that finds none ends the mode. Another box than the last key's starts over, so a half-typed command of one box never acts on the next.
-  function current_box(): (Element & TextBox) | undefined {
+  function current_box(): (TextBox) | undefined {
     const found = deps.as_box(deps.focused());
     if (!found) {
       leave("normal");
@@ -145,7 +145,7 @@ export function create_session(deps: SessionDeps) {
     return found;
   }
 
-  function refuse(landing: Failed, target: Element & TextBox, result: VimResult, before_key: VimState): Outcome {
+  function refuse(landing: Failed, target: TextBox, result: VimResult, before_key: VimState): Outcome {
     // A page that cancels or rewrites the edit owns the box, and nothing is tried again. The session stays in vim mode with no half-typed command, so the keys that follow do not type into that page, and the toast says what happened.
     // A full or read-only box takes nothing of the key, so a Replace run goes on as it was before it. Escape still ends Replace: its count expansion is dropped, and `.` repeats the run once.
     const goes_on = landing.why !== "refused" && before_key.mode === "replace" && result.state.mode === "replace";
@@ -163,7 +163,7 @@ export function create_session(deps: SessionDeps) {
   // The page's undo or redo up to the group's text at the other end. An editor can merge the group's first edit into the typing before it (ProseMirror does within 500 ms), and then no step lands on that text. The walk then goes back as many steps as it took and takes one step of the page's history instead, so it never leaves older text undone past that step.
   // That step can take an older group's edit with it, so the groups no longer fit the page's history and are dropped.
   // Answers the group the walk took, the text it could not get back to, 0 for a step that changed no text, or undefined when the page took no step.
-  function walk_group(target: Element & TextBox, kind: "undo" | "redo", group: Group): Group | string | undefined {
+  function walk_group(target: TextBox, kind: "undo" | "redo", group: Group): Group | string | undefined {
     if (typeof group === "number") return walk_history(target, kind, group, exec) || undefined;
     const [goal, start] = kind === "undo" ? [group.before, group.after] : [group.after, group.before];
     const steps = walk_history(target, kind, goal, exec, group.cap);
@@ -177,7 +177,7 @@ export function create_session(deps: SessionDeps) {
     return walk_history(target, kind, 1, exec) || undefined;
   }
 
-  function walk(target: Element & TextBox, result: VimResult, secret: boolean): Outcome {
+  function walk(target: TextBox, result: VimResult, secret: boolean): Outcome {
     const { kind, count } = result.request!;
     if (!history_fits(target)) lose_history();
     const [from, to] = kind === "undo" ? [groups, redo_groups] : [redo_groups, groups];
@@ -217,7 +217,7 @@ export function create_session(deps: SessionDeps) {
   const opens_line = (): boolean => /^[oO]$/.test(state.last_change?.keys.at(-1) ?? "");
 
   // `.` after a change that ended in an insert types the last typed text again, then leaves the caret on its last character, as Vim does. A text from a password goes only into a password.
-  function type_again(target: Element & TextBox, count: number, fill: BlockFill | undefined, secret: boolean): Failed | undefined {
+  function type_again(target: TextBox, count: number, fill: BlockFill | undefined, secret: boolean): Failed | undefined {
     const at = target.selectionStart ?? 0;
     if (typed?.text && typed.secret === secret) {
       const first = land_edit(target, { start: at, end: at, insert: typed.text + repeated(typed.text, opens_line(), count - 1) }, exec);
@@ -230,7 +230,7 @@ export function create_session(deps: SessionDeps) {
   }
 
   // A block `I`, `A` or `c` copies the typed text into the other rows of the block. Text with a line break or a Backspace past the start copies nothing, as in vim. After a block `I` or `A` the caret rests at the block's left column of the first row, not at the typed text. True when it went there. A copy the page refuses comes back as the landing, with the caret where the typing ended.
-  function copy_to_rows(target: Element & TextBox, fill: BlockFill | undefined, text: string): boolean | Failed {
+  function copy_to_rows(target: TextBox, fill: BlockFill | undefined, text: string): boolean | Failed {
     if (!fill || !text || text.includes("\n")) return false;
     const at = target.selectionStart ?? 0;
     const edit = deps.block()?.fill_(target.value, fill, text);
@@ -251,7 +251,7 @@ export function create_session(deps: SessionDeps) {
 
   // A command that changed the text is one group from the text at its key. Its walk may take the entries of its edits, one or more for the typed text, and a few more. A text there that the session did not leave was changed some other way, and the older groups no longer fit. A password keeps no text, so its group is a count.
   // `secret` is the box's state when the command began: a focus that already left a password must not let its text in.
-  function record(target: Element & TextBox, before: string | undefined, secret: boolean): void {
+  function record(target: TextBox, before: string | undefined, secret: boolean): void {
     const after = target.value;
     if (after === before) return;
     if (target !== counted_box || before !== counted_value) lose_history();
@@ -264,7 +264,7 @@ export function create_session(deps: SessionDeps) {
   const range_of = (target: TextBox): string => `${target.selectionStart} ${target.selectionEnd} ${target.selectionDirection}`;
 
   // A one-character range has equal ends, so the direction of a mouse selection comes in as `backward`.
-  function draw_visual(target: Element & TextBox, backward = ends.caret < ends.anchor): void {
+  function draw_visual(target: TextBox, backward = ends.caret < ends.anchor): void {
     if (state.mode === "visual_block") deps.block()!.draw_(target, { ...ends, want: state.want });
     else {
       const span = visual_span(target.value, state.mode as "visual" | "visual_line", ends, selection_through_break(state, ends));
@@ -273,7 +273,7 @@ export function create_session(deps: SessionDeps) {
     drawn = range_of(target);
   }
 
-  function apply(target: Element & TextBox, result: VimResult, caret_before: number, replay: boolean, before_key: VimState, secret: boolean): Outcome {
+  function apply(target: TextBox, result: VimResult, caret_before: number, replay: boolean, before_key: VimState, secret: boolean): Outcome {
     if (result.status !== "") return DONE;
     const before = target.value;
     const in_run = state.mode === "replace" || result.chain_end;

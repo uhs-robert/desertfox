@@ -120,6 +120,8 @@ export const area_rules = [
   { globs: ["src/background/{find_scan,find_worker,regex_scan}.ts"], areas: ["find"] },
   // The pure vim editing engine, for the `vim` bundle.
   { globs: ["src/shared/vim_edit/**"], areas: ["keys", "bundles", "vim"] },
+  // The vim session of one text box, shared by the `vim` bundle.
+  { globs: ["src/shared/vim_session/**"], areas: ["keys", "bundles", "vim"] },
   // The `vim` bundle: vim mode in a textarea or an input.
   { globs: ["src/content/vim/**"], areas: ["keys", "bundles", "vim"] },
   // The `vim_virtual` bundle: the virtual caret of vim mode in an email or a number input.

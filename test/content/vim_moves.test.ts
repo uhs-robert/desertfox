@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 Object.assign(globalThis, { window: {} });
-const { move_keys, search_keys } = await import("../../src/content/vim/main.ts");
+const { move_keys, search_keys } = await import("../../src/shared/vim_session/command_keys.ts");
 
 test("big turns a word motion into its capital and leaves every other unit alone", () => {
   assert.deepEqual(move_keys({ unit: "word", direction: "forward", big: true }), ["W"]);

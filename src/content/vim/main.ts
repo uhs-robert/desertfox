@@ -4,13 +4,15 @@ import type { PageHostApi } from "../bundle_host.ts";
 import { editor_root_of } from "../editor_roots.ts";
 import { takes_vim_mode } from "../editable.ts";
 import { is_secret_field } from "../lib/secret_field.ts";
-import { real_exec } from "./direct_adapter.ts";
-import type { Exec, TextBox } from "./direct_adapter.ts";
+import { real_exec } from "../../shared/vim_session/direct_adapter.ts";
+import type { Exec, TextBox } from "../../shared/vim_session/direct_adapter.ts";
+import { EDIT_KEYS, find_keys, INSERT_KEYS, move_keys, OPERATOR_KEYS, search_keys, VISUAL_KEYS } from "../../shared/vim_session/command_keys.ts";
+import type { Args } from "../../shared/vim_session/command_keys.ts";
 import { DEFAULT_EXPANDTAB, DEFAULT_SHIFTWIDTH } from "../../shared/default_settings.ts";
 import { CONFIG_STATUS_STORAGE_KEY, watch_stored } from "../../shared/storage_watch.ts";
 import type { BlockOps, Indent } from "../../shared/vim_edit/index.ts";
 import { read_stored, write_stored } from "./registers.ts";
-import { create_session } from "./session.ts";
+import { create_session } from "../../shared/vim_session/session.ts";
 import { block_typed_text } from "./typed_text.ts";
 
 // `desertfox_virtual` is the `vim_virtual` bundle, once loaded: the box with a virtual caret for a field with no caret API, the edit command that lands on it, and the end of its state with the session. Its `exec_` answers undefined outside such a field.
@@ -32,40 +34,6 @@ const hook_of = (field: Element): BoxHook | undefined => {
   const kind = kind_of(field);
   return kind ? page[`desertfox_${kind}`] : NATIVE;
 };
-
-// The keys of each command. `vim.move` reads its unit, direction and `big` flag, and the rest read one enum value.
-// A unit has the key forward and the key back, and `big` makes the last letter a capital (`w` to `W`, `ge` to `gE`).
-const MOVES: Record<string, readonly [forward: string, back?: string]> = {
-  char: ["l", "h"],
-  line: ["j", "k"],
-  word: ["w", "b"],
-  word_end: ["e", "ge"],
-  line_start: ["0"],
-  line_first: ["^"],
-  line_end: ["$"],
-  start: ["gg"],
-  end: ["G"],
-  find_repeat: [";", ","],
-  pair: ["%"],
-  paragraph: ["}", "{"],
-};
-const INSERT_KEYS: Record<string, string> = { here: "i", after: "a", line_start: "I", line_end: "A", below: "o", above: "O" };
-const VISUAL_KEYS: Record<string, string> = { char: "v", line: "V", block: "<C-v>" };
-const OPERATOR_KEYS: Record<string, string> = { delete: "d", change: "c", yank: "y" };
-const EDIT_KEYS: Record<string, string> = { delete_char: "x", delete_char_back: "X", delete_to_end: "D", change_to_end: "C", change_char: "s", change_line: "S", yank_line: "Y", join: "J", toggle_case: "~" };
-
-type Args = Record<string, unknown>;
-
-export function move_keys(args: Args): string[] {
-  const [forward, back] = MOVES[args.unit as string]!;
-  const key = (args.direction === "back" ? back : undefined) ?? forward;
-  return [...(args.big === true && /^word/.test(args.unit as string) ? key.replace(/.$/, (last) => last.toUpperCase()) : key)];
-}
-
-// `*` and `#` search for the word under the caret, `n` and `N` repeat the search. Backward turns `*` into `#` and `n` into `N`.
-export const search_keys = (args: Args): string[] => [(args.last === true ? "nN" : "*#")[args.direction === "back" ? 1 : 0]!];
-
-const find_keys = (args: Args): string[] => [(args.direction === "back" ? "FT" : "ft")[args.till === true ? 1 : 0]!, args.char as string];
 
 // The settings now in force, kept as they change so a key reads them with no wait.
 let indent: Indent = { width: DEFAULT_SHIFTWIDTH, expand: DEFAULT_EXPANDTAB };
