@@ -7,7 +7,7 @@ type Stored = { text: string; linewise: boolean; block?: number } | { id: string
 const sent: { type: string; text?: string; linewise?: boolean; block?: number }[] = [];
 const releases: (() => void)[] = [];
 const stored = new Map<string, Stored>();
-const page = { activeElement: null as { isContentEditable?: boolean; shadowRoot?: { activeElement: { isContentEditable: boolean } } } | null };
+const page = { activeElement: null as { isContentEditable?: boolean; localName?: string; shadowRoot?: { activeElement: { isContentEditable: boolean; localName?: string } } } | null };
 Object.assign(globalThis, {
   document: page,
   browser: {
@@ -81,6 +81,17 @@ test("the placeholder is dropped when the contenteditable box sits inside a shad
   write_stored([{ name: '"', register: { text: "a\ufffcb", linewise: false } }]);
   releases.shift()!();
   assert.equal(sent[0]!.text, "ab");
+  page.activeElement = { isContentEditable: false };
+});
+
+test("a text field inside a contenteditable host keeps a real U+FFFC, though Firefox reports it contenteditable", () => {
+  for (const localName of ["input", "textarea"]) {
+    page.activeElement = { shadowRoot: { activeElement: { isContentEditable: true, localName } } };
+    sent.length = 0;
+    write_stored([{ name: '"', register: { text: "a\ufffcb", linewise: false } }]);
+    releases.shift()!();
+    assert.equal(sent[0]!.text, "a\ufffcb");
+  }
   page.activeElement = { isContentEditable: false };
 });
 

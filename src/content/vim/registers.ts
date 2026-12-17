@@ -26,7 +26,9 @@ export function write_stored(wrote: readonly RegisterWrite[]): void {
   const { linewise, block } = unnamed.register;
   // The placeholder of an atomic inline in a contenteditable box (`vim_rich`) is no text to put back. A real U+FFFC in a text field stays.
   // A block keeps the column of a chip as a space, so its rows stay aligned.
-  const in_rich_box = (deepest_focused_element() as HTMLElement | null)?.isContentEditable;
+  // A text field inside a contenteditable host reports isContentEditable too, and its U+FFFC is real text.
+  const focused = deepest_focused_element() as HTMLElement | null;
+  const in_rich_box = focused?.isContentEditable && focused.localName !== "input" && focused.localName !== "textarea";
   const text = unnamed.register.text.replace(/\ufffc/g, (char) => (in_rich_box ? (block === undefined ? "" : " ") : char));
   writing = best_effort(browser.runtime.sendMessage({ type: "register_yank", name: named?.name ?? "", text, linewise, ...(block !== undefined && { block }) } satisfies RegisterYank));
 }
