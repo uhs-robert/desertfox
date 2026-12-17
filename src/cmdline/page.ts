@@ -33,6 +33,9 @@ import { create_keys_loader } from "./keys_loader.ts";
 import { create_finder_loader } from "./finder_loader.ts";
 import { create_list_ops_loader } from "./list_ops_loader.ts";
 import { create_setting_completion_loader } from "./setting_completion_loader.ts";
+import { create_chunk_loader } from "./chunk_loader.ts";
+import { VIM_CHUNK, VIM_TYPING_LABEL } from "./vim_types.ts";
+import type { LineVim, VimChunkApi } from "./vim_types.ts";
 import type { Effect, Session } from "./session.ts";
 import { status_widgets } from "./status.ts";
 import { create_word_lookup } from "../shared/completion/word_lookup.ts";
@@ -44,10 +47,13 @@ import { refused_as } from "../shared/swallow.ts";
 
 declare const browser: MessagingBrowser;
 
+// The browser module's panel shows this page top-level.
+const in_panel = window.parent === window;
+
 // Where the line opens, from the record that holds its look. Read once and before the look, so the page never draws in the wrong place and an
 // open line keeps its place until it opens again, as it keeps its look. The panel over a locked page reads nothing: the background names the place the module used.
 const placement_read: Promise<Placement> | undefined =
-  window.parent === window
+  in_panel
     ? undefined
     : refused_as(browser.storage.local.get(THEME_STORAGE_KEY), {}).then((stored: Record<string, unknown>) => {
         const theme = stored[THEME_STORAGE_KEY] as StoredTheme | undefined;
@@ -282,8 +288,20 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   const finder_rows = create_finder_loader(document, () => sources_changed());
   // The list operations load when list mode starts. A list key pressed meanwhile waits for them. A failed load stays failed for the line, so the keys say they are unavailable.
   const list_ops = create_list_ops_loader(document, () => sources_changed());
+  // Vim mode of the line. Its chunk loads with the line when Escape enters the mode, else on the first `vim.enter`. The panel over a locked page has none yet, because there Escape closes the panel before this page sees it.
+  const replay = () => replay_held(waits);
+  const vim_chunk = create_chunk_loader<VimChunkApi>(document, VIM_CHUNK, replay);
+  const has_vim = matcher && !in_panel;
+  // List mode and its value prompt keep their own keys.
+  const can_start_vim = () => has_vim && session.list_stage() < 2;
+  const vim_label = document.querySelector<HTMLElement>("#vim")!;
+  let vim: LineVim | undefined;
+  // On for the rest of the line once vim mode ran, whatever the setting says. Off once the chunk could not start it, so Escape closes the line again.
+  let escape_enters_vim = !!has_vim && opened.vim_on_escape === true;
+  if (escape_enters_vim) vim_label.textContent = VIM_TYPING_LABEL;
   const close_sources = () => {
     list_ops.close();
+    vim_chunk.close();
     setting_rows.close();
     finder_rows.close();
     keys.close_();
@@ -308,6 +326,8 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     peek: peek_sources,
     busy: () => verb_running,
     list_chunk: () => list_ops.read("list"),
+    vim_escape_: () => escape_enters_vim,
+    types_again_: () => vim?.to_insert_(),
     containers: opened.container_stores,
     complete: start.search ? undefined : create_completer(lookup, opened.commands, opened.command_aliases, opened.sources, opened_from, live, opened.theme_names, ranked, opened.font_names, opened.current_cookie_store_id === undefined ? undefined : opened.container_stores.find((store) => store.cookie_store_id === opened.current_cookie_store_id)?.name, setting_rows.read, finder_rows.read),
     // Only a missing value is caught here. The router still checks everything else when it runs the command.
@@ -338,7 +358,8 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   const render = () => {
     // The search runs in the host's frame, so it needs each edit as it happens.
     if (start.search && session.get_text() !== told_text) tell_host({ kind: "find_text", text: (told_text = session.get_text()) });
-    if (input.value !== session.get_text()) {
+    const replaced = input.value !== session.get_text();
+    if (replaced) {
       input.value = session.get_text();
       input.setSelectionRange(session.get_caret(), session.get_caret());
     }
@@ -355,6 +376,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     if (session.get_rows() !== wheel_rows_drawn) wheel.remainder_px = 0;
     wheel_rows_drawn = session.get_rows();
     list.render(session.get_rows(), session.get_selected(), session.get_hint() === "loading", session.get_marks());
+    vim?.drawn_(replaced);
     fit_frame();
   };
 
@@ -367,10 +389,15 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   // The waiting key's own steps go first. All of them run anyway `HOLD_LIMIT_MS` after the first one waited.
   let held: ({ steps: Extract<KeyOutcome, { kind: "hold" }>["steps"] } | { token: string })[] = [];
   let hold_timer: ReturnType<typeof setTimeout> | undefined;
+  const stop_hold_timer = () => {
+    clearTimeout(hold_timer);
+    hold_timer = undefined;
+  };
+  const typing_node = (token: string) => keymap_with_lists?.modes.cmdline?.children[token];
   // The steps a held key waits on, or every step of the typing-mode binding of a key queued behind it.
   const typing_steps = (entry: (typeof held)[number]) => {
     if ("steps" in entry) return entry.steps;
-    const bound = keymap_with_lists?.modes.cmdline?.children[entry.token];
+    const bound = typing_node(entry.token);
     return bound?.kind === "leaf" ? bound.steps.map((step) => step.invocation) : [];
   };
   // Set while `replay_held` runs. A key replayed from the queue runs in the user's order, so it never drops the keys behind it.
@@ -385,10 +412,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     const only_submits = (entry: (typeof held)[number]) => typing_steps(entry).length > 0 && typing_steps(entry).every((step) => step.id === "cmdline.submit");
     const wants_rows = (entry: (typeof held)[number]) => typing_steps(entry).some((step) => ROW_COMMANDS.has(step.id)) && !only_submits(entry);
     held = [...held.slice(0, from).filter((entry) => in_list || !wants_rows(entry)), ...held.slice(from).filter((entry) => !in_list && "token" in entry && only_submits(entry))];
-    if (held.length === 0) {
-      clearTimeout(hold_timer);
-      hold_timer = undefined;
-    }
+    if (held.length === 0) stop_hold_timer();
   };
   // Runs a key or an edit that does not wait in `held`, and drops the keys held for list mode when it ends or hides the list.
   const ahead_of_held = <T>(act: () => T): T => {
@@ -400,12 +424,11 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   };
   // Keys still waiting for `focused`, and keys held for rows, came after the key that ended the line, so they are late too.
   const take_late_keys = () => {
-    if (!replaying) drop_keys_held_for_list(session.in_list_mode());
+    if (!replaying && !vim_starting()) drop_keys_held_for_list(session.in_list_mode());
     if (!late_keys) {
       late_keys = [...(typed_before_focused ?? []), ...held.flatMap((entry) => ("token" in entry ? [entry.token] : []))];
       held = [];
-      clearTimeout(hold_timer);
-      hold_timer = undefined;
+      stop_hold_timer();
     }
     typed_before_focused = undefined;
     return late_keys;
@@ -462,12 +485,28 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
       .finally(() => void (verb_running = false));
   };
 
+  const start_vim = () => {
+    const chunk = can_start_vim() && vim_chunk.read("");
+    if (chunk && chunk.ready) {
+      vim ??= chunk.api.create_line_vim({ input_: input, label_: vim_label, session_: session, matcher_: matcher!, keymap_: keymap_with_lists!, render_: () => void (late_keys ?? render()), close_: () => carry_out({ kind: "close" }), replay_: replay });
+      escape_enters_vim = true;
+      return vim.start_();
+    }
+    if (chunk) {
+      escape_enters_vim = false;
+      vim_label.textContent = "";
+    }
+    session.set_message(chunk ? "vim mode unavailable" : "Vim mode does not work in this line yet");
+    render();
+  };
+
   const carry_out = (effect: Effect) => {
     if (effect.kind === "close") {
       close_sources();
       end_line({ kind: "close" });
     }
     else if (effect.kind === "find_commit") end_line({ kind: "find_commit" });
+    else if (effect.kind === "vim") start_vim();
     else if (effect.kind === "help") show_help(effect.command_id);
     else if (effect.kind === "run_verb") run_verb(effect);
     // No render: the rows stay as they are while the panel opens. The key that completed the binding, whatever its alias or length, closes an open panel.
@@ -479,7 +518,15 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     } else render();
   };
 
-  const waits: Waits = (command_id, args) => session.waits_for_rows(command_id, args);
+  const enters_vim = (command_id: string | undefined) => (command_id === "vim.enter" || (command_id === "mode.escape" && escape_enters_vim)) && can_start_vim();
+  // The key that enters vim mode waits for the chunk as a list key waits for its own. Reading starts the load.
+  const waits: Waits = (command_id, args) => {
+    if (!enters_vim(command_id)) return session.waits_for_rows(command_id, args);
+    const chunk = vim_chunk.read("");
+    return !chunk.ready && !chunk.failed;
+  };
+  // While that key waits, every later key waits behind it: each one means something else once the mode is on.
+  const vim_starting = () => held[0] && "steps" in held[0] && enters_vim(held[0].steps[0]?.id);
   let held_again = false;
   // The waiting steps go to the front: during a replay the keys after them are still queued.
   const hold = (steps: Extract<KeyOutcome, { kind: "hold" }>["steps"]) => {
@@ -502,7 +549,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   const replay_held = (wait: Waits) => {
     replaying = true;
     try {
-      while (held.length > 0 && !late_keys) {
+      while (held.length > 0 && !late_keys && !vim?.waits_(false)) {
         held_again = false;
         const entry = held.shift()!;
         if ("token" in entry) type_token(entry.token, wait);
@@ -512,13 +559,12 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     } finally {
       replaying = false;
     }
-    clearTimeout(hold_timer);
-    hold_timer = undefined;
+    stop_hold_timer();
   };
   const sources_changed = () => {
     session.source_ready();
     render();
-    replay_held(waits);
+    replay();
   };
 
   // Returns true when the keymap took the token, or the line has ended and keeps it for the host, or it waits behind a held key.
@@ -535,7 +581,10 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
       late_keys!.unshift(token);
       return true;
     }
-    if (held.length > 0 && waits_behind_held(token)) {
+    const into_vim = enters_vim(leaf_command(typing_node(token)));
+    // It cancels the list keys held before it, as Escape does without vim mode, and waits behind the rest: a letter typed before it is text.
+    if (into_vim && !vim_starting()) drop_keys_held_for_list(false);
+    if (vim?.waits_(!!held[0]) || (held[0] && (into_vim || vim_starting() || waits_behind_held(token)))) {
       held.push({ token });
       return true;
     }
@@ -550,7 +599,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   };
   const press_now = (token: string, wait: Waits): boolean => {
     // An arrow key or a click moves the caret with no input event, so the list would rank the old word.
-    if (input.value === session.get_text()) session.set_caret(input.selectionStart ?? input.value.length);
+    if (input.value === session.get_text()) session.set_caret(vim?.caret_() ?? input.selectionStart ?? input.value.length);
     // The full panel takes Escape before any binding, so closing it clears no selection. A prefix panel does not: Escape ends the prefix as in normal mode.
     if (keys.is_open_() && leaf_command(list_tree?.children[token]) === "mode.escape") {
       matcher?.reset();
@@ -565,6 +614,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
       keys.close_();
       return true;
     }
+    if (vim?.press_(token, (steps) => void settle(run_steps(session, steps, wait)))) return true;
     const outcome = matcher ? run_token(matcher, session, token, wait) : run_token_without_keymap(session, token, wait);
     if (outcome.kind !== "pending") keys.follow_prefix_(undefined);
     // In list mode a letter that no key binds does nothing, so it never types.
@@ -581,6 +631,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     if (!press_now(token, wait)) type_text(token);
   };
   const type_text = (token: string) => {
+    if (vim?.type_key_(token)) return;
     const end_of_text = input.value.length;
     const edited = edit_forwarded({ text: input.value, start: input.selectionStart ?? end_of_text, end: input.selectionEnd ?? end_of_text }, token);
     if (!edited) return;
@@ -662,9 +713,10 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   input.focus();
   for (const token of start.tokens) press_forwarded(token);
   tell_host({ kind: "opened" });
+  if (escape_enters_vim) vim_chunk.read("");
 }
 
-if (window.parent === window) void panel_line();
+if (in_panel) void panel_line();
 else {
   window.addEventListener("message", (event) => {
     const message = unwrap<HostToPage>(event.data);

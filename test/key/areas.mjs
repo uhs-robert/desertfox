@@ -118,10 +118,10 @@ export const area_rules = [
   { globs: ["src/shared/page_bundle_tag.ts"], areas: ["bundles", "help", "newtab"] },
   { globs: ["src/shared/{icons,key_caps,page_base}.*", "src/shared/page/lock_on.ts"], areas: ["help", "newtab"] },
   { globs: ["src/background/{find_scan,find_worker,regex_scan}.ts"], areas: ["find"] },
-  // The pure vim editing engine, for the `vim` bundle.
-  { globs: ["src/shared/vim_edit/**"], areas: ["keys", "bundles", "vim"] },
-  // The vim session of one text box, shared by the `vim` bundle.
-  { globs: ["src/shared/vim_session/**"], areas: ["keys", "bundles", "vim"] },
+  // The pure vim editing engine, for the `vim` bundle and the command line.
+  { globs: ["src/shared/vim_edit/**"], areas: ["keys", "bundles", "vim", "cmdline"] },
+  // The vim session of one text box, shared by the `vim` bundle and the command line.
+  { globs: ["src/shared/vim_session/**"], areas: ["keys", "bundles", "vim", "cmdline"] },
   // The `vim` bundle: vim mode in a textarea or an input.
   { globs: ["src/content/vim/**"], areas: ["keys", "bundles", "vim"] },
   // The `vim_virtual` bundle: the virtual caret of vim mode in an email or a number input.
@@ -132,8 +132,8 @@ export const area_rules = [
   { globs: ["src/content/vim_rich/**"], areas: ["keys", "bundles", "vim"] },
   // The `vim_editor` bundle: vim mode in a code editor.
   { globs: ["src/content/vim_editor/**"], areas: ["keys", "bundles", "vim"] },
-  // The web caret bundle and the browser module's visual feature both run the shared motions.
-  { globs: ["src/shared/{text_motion,text_object}.ts"], areas: ["caret", "find", "keys", "bundles"] },
+  // The web caret bundle, the browser module's visual feature and the vim engine of the command line all run the shared motions.
+  { globs: ["src/shared/{text_motion,text_object}.ts"], areas: ["caret", "find", "keys", "bundles", "cmdline"] },
   { globs: ["src/content/caret/**"], areas: ["caret", "find"] },
   { globs: ["src/content/leaf_for_page.ts"], areas: ["keys", "whichkey"] },
   { globs: ["src/content/whichkey/**", "src/content/which_key_timer.ts"], areas: ["whichkey"] },
@@ -213,7 +213,9 @@ export const area_rules = [
   { globs: ["src/content/lib/media_in.ts"], areas: ["media", "engines", "keys", "bundles"] },
   { globs: ["src/content/{media,quality}/**", "src/commands/media.ts", "src/background/{media_actions,media_quality,quality_levels}.ts", "src/shared/{media_values,quality}.ts"], areas: ["media"] },
   { globs: ["src/shared/ui/plain_notice.ts"], areas: ["ui", "keys", "hints"] },
-  { globs: ["src/shared/ui/mode_label.ts", "src/content/{ui/**,toast,ui_proxy,mode_indicator,badge_state,mode_report,badge_hosts}.ts"], areas: ["ui", "keys"] },
+  // The command line draws the vim labels too.
+  { globs: ["src/shared/ui/mode_label.ts"], areas: ["ui", "keys", "cmdline"] },
+  { globs: ["src/content/{ui/**,toast,ui_proxy,mode_indicator,badge_state,mode_report,badge_hosts}.ts"], areas: ["ui", "keys"] },
 ];
 
 // Supports ** (any depth), * (within one path part) and {a,b}. Nothing else is special.
@@ -268,7 +270,7 @@ const no_effect_globs = [
   // Unit tests and their helpers run no Firefox, and no run imports them. `just build` type-checks them, as `just test` does. The helpers are listed one by one, because a piece can import one (`pane_page.mjs` and `tmp_dir.ts` are not here).
   "test/**/*.test.ts", "host/{test_*,host_under_test}.py",
   "test/{content_sources,import_boundaries,typed_define_types}.ts", "test/{background,browser_module,cmdline,registry}/**",
-  "test/fixtures/{amazon,build-config,next_page,settings}/**", "test/support/{fake_events,vim_edit_run,held_close,ui_style_files,history_fixture,keymap_mode_rows,metafile,module_hello,rank_pipeline,ranked_items,snapshot_page,stub_send,surface_commands,text_origins,fake_cm5,fake_ace,fake_monaco}.ts",
+  "test/fixtures/{amazon,build-config,next_page,settings}/**", "test/support/{fake_events,vim_edit_run,held_close,ui_style_files,history_fixture,keymap_mode_rows,metafile,module_hello,rank_pipeline,ranked_items,snapshot_page,stub_send,surface_commands,text_origins,fake_cm5,fake_ace,fake_monaco,plain_box,default_keymap_tree}.ts",
   // Scripts that start the key-test code for another purpose: the README demo, the flake loop and the lifecycle probes.
   "test/key/{demo,demo_scenes,flakes,lifecycle_probe}.mjs",
   // Generators and their inputs. `just test` fails when the committed output is stale, and the output has its own rule.

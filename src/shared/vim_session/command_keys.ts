@@ -1,6 +1,6 @@
 // The keys of each command. `vim.move` reads its unit, direction and `big` flag, and the rest read one enum value.
 // A unit has the key forward and the key back, and `big` makes the last letter a capital (`w` to `W`, `ge` to `gE`).
-export const MOVES: Record<string, readonly [forward: string, back?: string]> = {
+const MOVES: Record<string, readonly [forward: string, back?: string]> = {
   char: ["l", "h"],
   line: ["j", "k"],
   word: ["w", "b"],

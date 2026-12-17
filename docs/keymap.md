@@ -24,7 +24,7 @@ A note "(prompts)" means the binding sets a `prompt` for a param, so the command
 
 <!-- BEGIN generated -->
 
-bound: 788 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 12, list 22, list_tab 25, list_mark 1, list_quickmark 1, list_session 2, list_workspace 3, list_bookmark 4, list_history 1, list_group 2, list_window 1, caret 38, visual 48, visual_line 49, insert 6, vim 67, ignore 1, browser 4, window 4)
+bound: 789 (normal 329, media 27, item 26, item_visual 18, tab_visual 31, grab 11, sidebar 19, popup 9, devtools 18, hint 9, cmdline 13, list 22, list_tab 25, list_mark 1, list_quickmark 1, list_session 2, list_workspace 3, list_bookmark 4, list_history 1, list_group 2, list_window 1, caret 38, visual 48, visual_line 49, insert 6, vim 67, ignore 1, browser 4, window 4)
 
 ### normal
 
@@ -638,6 +638,7 @@ In the vertical tab strip, the container key groups of normal mode (`c` and `C` 
 | `<ArrowDown>` | `cmdline.history next` | History |
 | `<C-u>` | `cmdline.clear` | Clear line |
 | `<C-h>` | `cmdline.help` | Command help |
+| `<A-n>` | `vim.enter` | Vim mode |
 
 ### list
 
@@ -1022,7 +1023,7 @@ Every key of list mode that this table does not bind also works here: it runs as
 | `<A-Escape>` | `page.send_key --key=Escape --key_code=27` | Send Escape to the page |
 | `<A-?>` | `help.whichkey` | Show the keys |
 
-Vim mode is normal mode inside a text box: the box keeps the focus and no key types. It starts with `<A-n>` in insert mode, or with Escape when the setting `vim_on_escape` is on. The box then stays in a vim session: `i`, `a`, `o` and the change keys start insert mode inside it, and Escape from that insert returns here, with the setting on or off. The badge reads VIM [N] here and VIM [I] in that insert. A digit is a count and `"` starts a register name, so neither has a row of its own. Any other key that no row binds does nothing, apart from Tab, Shift+Tab, the function keys, Page Up, Page Down, Home, End and every chord with Ctrl, Alt or Meta. Escape after `d`, `c` or `y` cancels the operator and keeps the cursor in the box, and Escape with nothing pending leaves the box.
+Vim mode is normal mode inside a text box: the box keeps the focus and no key types. It starts with `<A-n>` in insert mode, or with Escape when the setting `vim_on_escape` is on. The box then stays in a vim session: `i`, `a`, `o` and the change keys start insert mode inside it, and Escape from that insert returns here, with the setting on or off. The badge reads VIM [N] here and VIM [I] in that insert. A digit is a count and `"` starts a register name, so neither has a row of its own. Any other key that no row binds does nothing, apart from Tab, Shift+Tab, the function keys, Page Up, Page Down, Home, End and every chord with Ctrl, Alt or Meta. Escape after `d`, `c` or `y` cancels the operator and keeps the cursor in the box, and Escape with nothing pending leaves the box. In the command line the mode starts with the same keys, and `j` and `k` there move through the list or the history as Down and Up do.
 
 ### ignore
 

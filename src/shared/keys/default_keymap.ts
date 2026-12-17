@@ -585,6 +585,7 @@ const BASE_SECTIONS: KeymapConfig = {
     "<ArrowDown>": { id: "cmdline.history", args: { direction: "next" } },
     "<C-u>": { id: "cmdline.clear" },
     "<C-h>": { id: "cmdline.help" },
+    "<A-n>": { id: "vim.enter", label: "Vim mode" },
   },
   caret: {
     "<A-?>": { id: "help.whichkey", label: "Show the keys" },

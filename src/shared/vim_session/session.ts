@@ -7,11 +7,12 @@ import type { Outcome } from "../messages/content.ts";
 import { land_edit, place_caret, read_box, real_exec, step_left, walk_history } from "./direct_adapter.ts";
 import type { Exec, Landing, TextBox } from "./direct_adapter.ts";
 
-export type SessionDeps = {
-  // The focused element, looked at again for every key because the page can move the focus or remove the box between two keys.
-  focused: () => Element | null;
+// `Field` is what the host calls its field: an element in a page, the box itself in a host that has only one.
+export type SessionDeps<Field = Element> = {
+  // The focused field, looked at again for every key because the page can move the focus or remove the box between two keys.
+  focused: () => Field | null;
   // The box the mode can work on, still in the page: a textarea or an input of a type with a caret API, or the box with a virtual caret of an input with none. The same box for each call on one field.
-  as_box: (element: Element | null) => TextBox | undefined;
+  as_box: (field: Field | null) => TextBox | undefined;
   is_secret: (box: TextBox) => boolean;
   show_toast: (message: string) => void;
   set_mode: (mode: "insert" | "normal") => void;
@@ -57,7 +58,7 @@ const repeated = (text: string, line: boolean, times: number): string => ((line 
 
 let last_failure = "";
 
-export function create_session(deps: SessionDeps) {
+export function create_session<Field = Element>(deps: SessionDeps<Field>) {
   const page_exec = deps.exec ?? real_exec;
   // The page's undo entries the edits of the current command can make, counted high: a rich box lands a text one command per row, or a line and a line break for each line.
   let landed = 0;
@@ -70,7 +71,7 @@ export function create_session(deps: SessionDeps) {
     return page_exec(command, text);
   };
   let state: VimState = initial_state();
-  let box: (TextBox) | undefined;
+  let box: TextBox | undefined;
   // The selection of visual mode: the engine keeps the ends, the box only draws them.
   let ends = { anchor: 0, caret: 0 };
   let insert: Insert | undefined;
@@ -131,7 +132,7 @@ export function create_session(deps: SessionDeps) {
   };
 
   // The box of this key. A key that finds none ends the mode. Another box than the last key's starts over, so a half-typed command of one box never acts on the next.
-  function current_box(): (TextBox) | undefined {
+  function current_box(): TextBox | undefined {
     const found = deps.as_box(deps.focused());
     if (!found) {
       leave("normal");
