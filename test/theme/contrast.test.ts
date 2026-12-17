@@ -33,9 +33,10 @@ const contributed_sets: [string, RoleColors][] = Object.entries(REPO_THEMES).fla
 
 test("fg_core is readable on selection in every contributed set", () => {
   assert.ok(contributed_sets.length >= 26);
-  for (const [name, colors] of contributed_sets) {
-    assert.ok(contrast(colors.fg_core, colors.selection) >= 4.5, `${name}: fg_core on selection ${contrast(colors.fg_core, colors.selection).toFixed(2)}`);
-  }
+  const failing = contributed_sets
+    .map(([name, colors]) => `${name} ${contrast(colors.fg_core, colors.selection).toFixed(2)}`)
+    .filter((_, at) => contrast(contributed_sets[at]![1].fg_core, contributed_sets[at]![1].selection) < 4.5);
+  assert.deepEqual(failing, []);
 });
 
 // fg_muted is for disabled text, so it has no floor.
