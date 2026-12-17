@@ -266,6 +266,21 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     expect(marks === JSON.stringify([["two"], 1]), `the bold runs and the chip count are ${marks}`);
   });
 
+  // `document.activeElement` is the shadow host while the focus sits in the box, so a register write that reads it alone keeps the chip placeholder.
+  await run_case("shadow: a yank over a chip and a put leave no chip placeholder in the text", async () => {
+    const page_id = "rich_marks_shadow";
+    await open_page("rich", page_id, { new_tab: true });
+    await wait_label(page_id, "INSERT");
+    await wait_takes_keys(page_id);
+    await in_active_tab(`document.getElementById("shadow_host").shadowRoot.getElementById("box").focus(); 0`);
+    await press_keys(...ALT("n"));
+    await wait_label(page_id, "VIM [N]");
+    await press_keys("j", "y", "y", "P");
+    await wait_lines(["one two", "three four", "three Xfour", "five"]);
+    const doc = await lines_of();
+    expect(!doc.includes("\ufffc"), `the text holds a chip placeholder: ${doc}`);
+  });
+
   await run_case("plain: V > on one row that holds a chip shifts the row and keeps the chip", async () => {
     const page_id = "rich_plain_marks_shift";
     await enter(page_id);

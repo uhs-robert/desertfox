@@ -7,7 +7,7 @@ type Stored = { text: string; linewise: boolean; block?: number } | { id: string
 const sent: { type: string; text?: string; linewise?: boolean; block?: number }[] = [];
 const releases: (() => void)[] = [];
 const stored = new Map<string, Stored>();
-const page = { activeElement: null as { isContentEditable: boolean } | null };
+const page = { activeElement: null as { isContentEditable?: boolean; shadowRoot?: { activeElement: { isContentEditable: boolean } } } | null };
 Object.assign(globalThis, {
   document: page,
   browser: {
@@ -73,6 +73,15 @@ test("the placeholder of an inline in a contenteditable box is not yanked, and a
   assert.equal(yank("a\ufffcb"), "ab");
   page.activeElement = { isContentEditable: false };
   assert.equal(yank("a\ufffcb"), "a\ufffcb");
+});
+
+test("the placeholder is dropped when the contenteditable box sits inside a shadow root", () => {
+  page.activeElement = { shadowRoot: { activeElement: { isContentEditable: true } } };
+  sent.length = 0;
+  write_stored([{ name: '"', register: { text: "a\ufffcb", linewise: false } }]);
+  releases.shift()!();
+  assert.equal(sent[0]!.text, "ab");
+  page.activeElement = { isContentEditable: false };
 });
 
 test("a block yank in a contenteditable box keeps the column of a chip as a space", () => {

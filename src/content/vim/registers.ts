@@ -3,6 +3,7 @@
 import type { Register, RegisterWrite } from "../../shared/vim_edit/index.ts";
 import type { RegisterRead, RegisterYank } from "../../shared/messages/content.ts";
 import { best_effort, refused_as } from "../../shared/swallow.ts";
+import { deepest_focused_element } from "../editable.ts";
 
 declare const browser: MessagingBrowser;
 
@@ -25,6 +26,7 @@ export function write_stored(wrote: readonly RegisterWrite[]): void {
   const { linewise, block } = unnamed.register;
   // The placeholder of an atomic inline in a contenteditable box (`vim_rich`) is no text to put back. A real U+FFFC in a text field stays.
   // A block keeps the column of a chip as a space, so its rows stay aligned.
-  const text = unnamed.register.text.replace(/\ufffc/g, (char) => ((document.activeElement as HTMLElement | null)?.isContentEditable ? (block === undefined ? "" : " ") : char));
+  const in_rich_box = (deepest_focused_element() as HTMLElement | null)?.isContentEditable;
+  const text = unnamed.register.text.replace(/\ufffc/g, (char) => (in_rich_box ? (block === undefined ? "" : " ") : char));
   writing = best_effort(browser.runtime.sendMessage({ type: "register_yank", name: named?.name ?? "", text, linewise, ...(block !== undefined && { block }) } satisfies RegisterYank));
 }
