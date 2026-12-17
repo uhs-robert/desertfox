@@ -16,7 +16,7 @@ import { registry } from "../../src/shared/registry/builtin.ts";
 
 const { compiled } = compile_config({ config: empty_config(), default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: { search_engines: ["site"], containers: [] } });
 
-function make_page() {
+function make_page(typed: string[] = []) {
   const state = create_mode_state();
   const host = create_bundle_host();
   const sunk: string[] = [];
@@ -44,6 +44,7 @@ function make_page() {
     loading_sink_bundles_: host.loading_sink_bundles_,
     sink_of_: host.sink_of_,
     on_prefix_: () => {},
+    type_text_: (text) => void typed.push(text),
   });
   flow.set_matcher_(create_matcher(compiled));
   state.listen((mode) => host.enter_mode_(mode));
@@ -54,7 +55,7 @@ function make_page() {
     host.api.register_handler_("vim.start", () => undefined);
     finish_load(true);
   };
-  return { state, host, flow, sunk, ran, bundle_arrives, fail_load: () => finish_load(false) };
+  return { state, host, flow, sunk, ran, bundle_arrives, fail_load: () => finish_load(false), finish_load: (loaded: boolean) => finish_load(loaded) };
 }
 
 test("keys typed while the vim bundle loads are held and cancelled, then reach the sink in order", async () => {
@@ -87,6 +88,32 @@ test("a bundle that does not load answers failed, so the entry can fall back to 
   assert.equal(outcome.ok, false);
   assert.match((outcome as { message: string }).message, /could not load vim/);
 });
+
+// The key flow replays held keys as synthetic events, which lose their default action. A printable one has to type through the editing path, and a named key keeps its synthetic replay.
+for (const how of ["the editor refuses vim", "the bundle fails to load"]) {
+  test(`held letters type into the field and a held Enter still acts when ${how}`, async () => {
+    const typed: string[] = [];
+    const page = make_page(typed);
+    const passed: string[] = [];
+    page.state.set_mode_("insert");
+    page.state.enter_vim_();
+    const answer = page.host.run_command_("vim.start", "vim", {}, "");
+    for (const key of ["h", "i", "<Enter>"]) assert.equal(page.flow.handle_token_(key, false, () => passed.push(key)), "cancel");
+    // Both ends leave vim mode before the keys replay, as the bundle does for a refusal and the host does for a failed load.
+    if (how === "the bundle fails to load") {
+      page.state.leave_vim_();
+      page.fail_load();
+    } else {
+      page.host.api.register_sink_("vim", { on_token_: () => "pass", exit: () => {} });
+      page.host.api.register_handler_("vim.start", () => (page.state.leave_vim_(), { ok: false, message: "" }) as never);
+      page.finish_load(true);
+    }
+    await answer;
+    await new Promise((resolve) => setTimeout(resolve));
+    assert.deepEqual(typed, ["h", "i"]);
+    assert.deepEqual(passed, ["<Enter>"]);
+  });
+}
 
 function typing_window() {
   const listeners: ((event: unknown) => void)[] = [];
