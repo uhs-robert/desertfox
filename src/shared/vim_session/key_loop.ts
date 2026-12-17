@@ -41,17 +41,18 @@ const FIELD_KEYS = /^<(?:S-)?(?:Tab|F\d+|PageUp|PageDown|Home|End)>$/;
 export function create_key_loop<Field>(deps: KeyLoopDeps<Field>) {
   let reading: Promise<unknown> | undefined;
   let half_typed = false;
+  const hold_keys = (until: Promise<unknown>): void => {
+    const held = (reading = until.finally(() => {
+      if (reading === held) reading = undefined;
+    }));
+  };
   const session = create_session<Field>({
     ...deps,
     // Block visual mode, `<`, `>` and the put of a block work on rows and need the `vim_block` code, which a one-line field has no use for.
     block: () => undefined,
     load_block: () => Promise.resolve({ ok: false, message: "Not available in a one-line field" }),
     indent: () => ({ width: 2, expand: true }),
-    hold_keys: (until) => {
-      const held = (reading = until.finally(() => {
-        if (reading === held) reading = undefined;
-      }));
-    },
+    hold_keys,
     drop_held: () => {},
   });
 
@@ -59,15 +60,16 @@ export function create_key_loop<Field>(deps: KeyLoopDeps<Field>) {
     if (!outcome.ok) deps.show_toast(outcome.message);
   };
 
-  function run_step({ invocation: { id, args = {} } }: LeafStep, count: number | undefined): KeyAnswer {
+  // A command that reads a register answers its promise, which settles once the command has landed.
+  function run_step({ invocation: { id, args = {} } }: LeafStep, count: number | undefined): KeyAnswer | Promise<unknown> {
     if (id === "mode.escape") return "leave";
     const keys = COMMAND_KEYS[id];
     if (!keys) return "pass";
     if (id === "vim.move" && args.unit === "line" && deps.step_line) deps.step_line(args.direction === "back" ? "prev" : "next", count ?? 1);
     else {
       const outcome = session.run(keys(args), (args.register as string | undefined) || undefined, count ?? (args.count as number | undefined));
-      if (outcome instanceof Promise) void outcome.then(report);
-      else report(outcome);
+      if (outcome instanceof Promise) return outcome.then(report);
+      report(outcome);
     }
     return "handled";
   }
@@ -83,7 +85,14 @@ export function create_key_loop<Field>(deps: KeyLoopDeps<Field>) {
       half_typed = result.kind_ === "pending";
       if (half_typed) return "handled";
       let answer: KeyAnswer = "pass";
-      if (result.kind_ === "match") for (const step of result.leaf.steps) if ((answer = run_step(step, result.count)) !== "handled") break;
+      if (result.kind_ === "match")
+        for (const step of result.leaf.steps) {
+          const run = () => run_step(step, result.count);
+          // A step after one that reads a register runs once that one has landed, and the keys after the binding wait for it too.
+          const ran = reading ? hold_keys(reading.then(run)) : run();
+          // Only a step that ran at once answers for the key. One that waits, or reads, takes it.
+          if ((answer = typeof ran === "string" ? ran : "handled") !== "handled") break;
+        }
       // Escape after a count, a register name or a first key such as `g` only drops what was typed.
       if (answer === "leave" && was_half_typed) return "handled";
       return answer === "pass" && !is_chord(token) && !FIELD_KEYS.test(token) ? "handled" : answer;
