@@ -86,18 +86,28 @@
 
     const percent_offset = (percent, scroll_size, client_size) => (Math.max(0, scroll_size - client_size) * Math.min(100, Math.max(0, percent))) / 100;
 
+    // Instant on a repeat or while the window that holds the box asks for reduced motion, else smooth. The same function sits in desertfox-tabs-scroll.js and desertfox-print-dialog.js, because module files cannot import each other (test/browser_module/scroll_behavior.test.ts keeps the copies equal). The query is read from the box's own window: about: pages, the print settings and the preview clone are three different windows.
+    function scroll_behavior(box, repeat) {
+      if (repeat) return "instant";
+      try {
+        return box.ownerDocument.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
+      } catch (_) {
+        return "smooth";
+      }
+    }
+
     addMessageListener(MESSAGE, ({ data }) => {
       try {
         if (!Services.prefs.getBoolPref("desertfox.browser_module.enabled", false)) return;
         const { id, args, repeat } = data;
-        const behavior = repeat ? "instant" : "smooth";
         if (id === "scroll.lines") scroll_box("y").scrollBy({ top: args.count * LINE_PIXELS, behavior: "instant" });
         else if (id === "scroll.pixels") scroll_box(args.dy !== 0 ? "y" : "x").scrollBy({ left: args.dx, top: args.dy, behavior: "instant" });
         else if (id === "scroll.pages") {
           const box = scroll_box("y");
-          box.scrollBy({ top: args.fraction * args.count * box.clientHeight, behavior });
+          box.scrollBy({ top: args.fraction * args.count * box.clientHeight, behavior: scroll_behavior(box, repeat) });
         } else if (id === "scroll.to") {
           const box = scroll_box(args.axis);
+          const behavior = scroll_behavior(box, repeat);
           if (args.axis === "x") box.scrollTo({ left: percent_offset(args.percent, box.scrollWidth, box.clientWidth), behavior });
           else box.scrollTo({ top: percent_offset(args.percent, box.scrollHeight, box.clientHeight), behavior });
         }
