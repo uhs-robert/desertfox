@@ -266,7 +266,7 @@ export async function run_cases(context) {
     const motion = (value) => chrome(`(async () => { ${value === undefined ? `Services.prefs.clearUserPref("ui.prefersReducedMotion")` : `Services.prefs.setIntPref("ui.prefersReducedMotion", ${value})`}; })()`);
     on_teardown(() => motion(undefined));
     await chrome(`(async () => Services.prefs.setBoolPref("general.smoothScroll", true))()`);
-    on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("general.smoothScroll"))()`));
+    on_teardown(() => chrome(`(async () => Services.prefs.setBoolPref("general.smoothScroll", false))()`));
     await open_print("pd_pane_motion");
     const { max } = await pane();
     expect(max > 100, `the pane scrolls only ${max} px`);

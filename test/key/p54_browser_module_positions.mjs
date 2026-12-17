@@ -11,9 +11,9 @@ const RESTRICTED_PREF = "extensions.webextensions.restrictedDomains";
 const TEST_PREFS = [RESTRICTED_PREF, "network.dns.localDomains", "dom.security.https_first"];
 const STATE_KEY = "desertfox_browser_module_state";
 const CTRL_O = ["-M", "ctrl", "o", "-m", "ctrl"];
+const CTRL_I = ["-M", "ctrl", "i", "-m", "ctrl"];
 const CTRL_D = ["-M", "ctrl", "d", "-m", "ctrl"];
 const MOTION_PREF = "ui.prefersReducedMotion";
-const CTRL_I = ["-M", "ctrl", "i", "-m", "ctrl"];
 
 // Three headings far apart, so every place is a clear offset.
 const positions_page = `<!doctype html><html><head><meta charset="utf-8"><title>Positions</title><style>body { margin: 0 } .gap { height: 1200px }</style></head><body>
@@ -151,12 +151,12 @@ export async function run_cases(context) {
     const pref = (name, set) => chrome(`(async () => { ${set === undefined ? `Services.prefs.clearUserPref("${name}")` : `Services.prefs.setIntPref("${name}", ${set})`}; })()`);
     on_teardown(() => pref(MOTION_PREF, undefined));
     await chrome(`(async () => Services.prefs.setBoolPref("general.smoothScroll", true))()`);
-    on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("general.smoothScroll"))()`));
+    on_teardown(() => chrome(`(async () => Services.prefs.setBoolPref("general.smoothScroll", false))()`));
     try {
       await open_tab("about:preferences");
       await poll_until("about:preferences to draw", async () => (await in_selected_page(`(win) => win.document.readyState === "complete" && (win.document.body?.textContent?.length ?? 0) > 20`)) === true, { timeout_ms: 8000 });
       await focus_page();
-      const watch = () => in_selected_page(`(win) => { win.__df_scroll_tops = []; win.document.addEventListener("scroll", (event) => win.__df_scroll_tops.push(Math.round(event.target.scrollTop ?? event.target.scrollingElement?.scrollTop ?? 0)), true); }`);
+      const watch = () => in_selected_page(`(win) => { win.__df_scroll_tops = []; if (win.__df_scroll_watch) return; win.__df_scroll_watch = true; win.document.addEventListener("scroll", (event) => win.__df_scroll_tops.push(Math.round(event.target.scrollTop ?? event.target.scrollingElement?.scrollTop ?? 0)), true); }`);
       const jumps = async (what) => {
         await watch();
         await press_keys(...CTRL_D);
@@ -170,7 +170,6 @@ export async function run_cases(context) {
       expect(reduced.moved && reduced.events === 1, `under reduced motion C-d took ${reduced.events} scroll events, not one jump`);
       await press_keys("g", "g");
       await sleep(1200);
-      await pref(MOTION_PREF, undefined);
       await pref(MOTION_PREF, 0);
       const allowed = await jumps("motion allowed");
       expect(allowed.moved && allowed.events > 1, `with motion allowed C-d took ${allowed.events} scroll events, not a glide`);
