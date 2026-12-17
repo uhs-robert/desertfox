@@ -9,7 +9,7 @@ export const areas = ["keys", "tabs"];
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 
 export async function run_cases(context) {
-  const { run_case: run_piece_case, setup, expect, poll_until, press_keys, open_page, settle_focus, on_teardown, sleep, config_dir, config_copy, load_config_dir } = context;
+  const { run_case: run_piece_case, setup, expect, poll_until, press_keys, open_page, settle_focus, on_teardown, sleep, config_copy, load_config_dir } = context;
   const steps = module_steps(context);
   const { chrome, session_value, module_status } = steps;
 
@@ -87,7 +87,6 @@ export async function run_cases(context) {
     const dir = config_copy();
     writeFileSync(join(dir, "keymap.d", "90-pane-graph.toml"), '[normal]\n",e" = "pane.focus sidebar"\n');
     await load_config_dir(dir);
-    on_teardown(() => load_config_dir(config_dir));
     await open_page("page", "p56_graph_a", { new_tab: true });
     await poll_until("the state to carry the sidebar table and ,e", async () => {
       const state = await session_value("desertfox_browser_module_state");
