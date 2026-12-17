@@ -3,6 +3,7 @@
 // Types only. Nothing here reaches a bundle, and the args stay unchecked at run time.
 
 import type { Mode } from "../shared/command.ts";
+import type { HistoryDirection } from "../shared/page_history.ts";
 import type { HeadingItem } from "../shared/messages/content.ts";
 import type { ToastKind } from "../shared/messages/tab.ts";
 import type { BundleName } from "../shared/bundles.ts";
@@ -78,6 +79,9 @@ type BundleCalls = {
   // A one-shot normal command started, and every mode change after it (`page/once_return.ts`).
   "once.start": { bundle: "page"; args: { mode_: Mode; focused_: Element | null } };
   "once.mode": { bundle: "page"; args: { mode_: Mode } };
+
+  // The background asks for the one history jump of a counted `page.back` or `page.forward` (`page/history_go.ts`).
+  "page.history_go": { bundle: "page"; args: { direction: HistoryDirection; steps: number } };
 
   // The mode just began in this frame. The bundle loads on this call, and the keys wait for it.
   "vim.start": { bundle: "vim"; args: { back?: 1 | undefined } };
