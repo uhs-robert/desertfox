@@ -155,8 +155,13 @@ test("an email or number field in a closed shadow root or with right-to-left tex
   assert.deepEqual(vim_enter.run({}, false), undefined, "a field with a caret API draws nothing, so its direction does not matter");
 });
 
-test("the hidden textarea of an editor with its own text model does not qualify", () => {
-  for (const root of [".CodeMirror", ".ace_editor", ".monaco-editor"]) {
+test("the hidden textarea of an editor with no adapter does not qualify, and that of CodeMirror 5 does", () => {
+  const cm5_box = new FakeTextArea();
+  cm5_box.roots = [".CodeMirror"];
+  focus(cm5_box);
+  assert.deepEqual(vim_enter.run({}, false), undefined);
+  assert.equal(page_mode.get_mode_(), "vim");
+  for (const root of [".cm-editor", ".ace_editor", ".monaco-editor"]) {
     const box = new FakeTextArea();
     box.roots = [root];
     focus(box);
@@ -382,8 +387,10 @@ test("a fresh field shows the insert of a session only where vim mode takes it a
   assert.equal(shown_after_focus(new FakeInput("date")), "insert", "a field vim mode refuses");
   assert.equal(shown_after_focus(Object.assign(new FakeInput("number"), { validity: { badInput: true } })), "insert", "a number field that shows no number");
   const editor = new FakeTextArea();
+  editor.roots = [".ace_editor"];
+  assert.equal(shown_after_focus(editor), "insert", "the hidden textarea of an editor with no adapter");
   editor.roots = [".CodeMirror"];
-  assert.equal(shown_after_focus(editor), "insert", "the hidden textarea of an editor");
+  assert.equal(shown_after_focus(editor), "vim_insert", "the hidden textarea of CodeMirror 5, which may still refuse once its bundle is in");
   assert.equal(shown_after_focus(new FakeTextArea(), false), "insert", "the setting off");
   set_editable_rules({ vim_on_escape: true });
   assert.equal(shown_mode(), "vim_insert", "a reply that turns the setting on shows it at once");

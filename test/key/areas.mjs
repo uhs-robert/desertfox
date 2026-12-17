@@ -128,6 +128,8 @@ export const area_rules = [
   { globs: ["src/content/vim_block/**"], areas: ["keys", "bundles", "vim"] },
   // The `vim_rich` bundle: vim mode in a contenteditable box.
   { globs: ["src/content/vim_rich/**"], areas: ["keys", "bundles", "vim"] },
+  // The `vim_editor` bundle: vim mode in a code editor.
+  { globs: ["src/content/vim_editor/**"], areas: ["keys", "bundles", "vim"] },
   // The web caret bundle and the browser module's visual feature both run the shared motions.
   { globs: ["src/shared/{text_motion,text_object}.ts"], areas: ["caret", "find", "keys", "bundles"] },
   { globs: ["src/content/caret/**"], areas: ["caret", "find"] },
