@@ -1,8 +1,9 @@
 // A count on H and L (page.back, page.forward) makes one history jump that loads only the target page.
 // The history is five pages of one tab. A recorder in the background keeps every navigation the tab starts (webNavigation.onBeforeNavigate, frame 0), so a page the count passes on the way shows up as a start, even when the next step cancels it before it commits.
 
-export const areas = ["keys", "tabs", "bundles"];
+export const areas = ["keys", "tabs", "bundles", "module"];
 
+import { createServer } from "node:http";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -172,7 +173,8 @@ export async function run_cases(context) {
 
   // The cases above run with the browser module idle, so the page code of the tab jumps. From here the module is on and answers `page_history.go`. Only the module goes past an end of the history: the page route does nothing there, so a count past an end that lands on the end shows the module ran.
   const steps = module_steps(context);
-  const { chrome, turn_on_module, selected_spec, wait_loaded, focus_page, in_selected_page } = steps;
+  const { chrome, turn_on_module, selected_spec, wait_loaded, focus_page, in_selected_page, open_tab } = steps;
+  const { sleep } = context;
   const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
   const files_dir = mkdtempSync(join(tmpdir(), "desertfox-count-history-"));
   writeFileSync(join(files_dir, "long.pdf"), make_pdf(2), "latin1");
@@ -215,12 +217,51 @@ export async function run_cases(context) {
     expect((await prompts_open()) === 0, "a second prompt is open");
   });
 
-  // The second count is pressed before the first jump has committed. The tab must end four entries back, not two.
-  await run_case("with the module on, a second count pressed at once starts from where the first one goes", async () => {
-    const [p1] = await build_history("ch_p");
-    await press_keys("2H", "2H");
-    await landed_on(p1);
+  // A page server that holds the response of chosen pages until released. A jump to a held page stays pending: `index` keeps the committed entry and `requestedIndex` names the target, which is the state a second count meets on a slow page.
+  const held_ids = new Set();
+  let waiting = [];
+  const hold_server = createServer((request, response) => {
+    const id = new URL(request.url, "http://127.0.0.1").pathname.split("/").pop();
+    const answer = () => {
+      if (!response.destroyed) response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(`<!doctype html><title>${id}</title><body>${id}</body>`);
+    };
+    if (held_ids.has(id)) waiting.push(answer);
+    else answer();
   });
+  await new Promise((resolve) => hold_server.listen(0, "127.0.0.1", resolve));
+  context.on_teardown(() => new Promise((resolve) => hold_server.close(resolve)));
+  const release_held = () => {
+    held_ids.clear();
+    for (const answer of waiting.splice(0)) answer();
+  };
+  const history_now = () => chrome(`(async () => { const h = ${W}.gBrowser.selectedBrowser.browsingContext.sessionHistory; return { index: h.index, requested: h.requestedIndex, count: h.count }; })()`);
+
+  // Six pages of one tab, the newest (index 5) shown. Every page but the shown one is held, so a jump to it does not commit until `release_held`. `keys` are the counts pressed one right after the other. The tab must end on `wanted`.
+  async function held_counts(name, keys, wanted) {
+    await run_case(`with the module on and the first jump pending, ${name} ends on entry ${wanted}`, async () => {
+      const ids = [0, 1, 2, 3, 4, 5].map((n) => `hc_${name.replace(/\W+/g, "_")}_${n}`);
+      await open_tab(`http://127.0.0.1:${hold_server.address().port}/h/${ids[0]}`);
+      for (const id of ids.slice(1)) await load_in_tab(`http://127.0.0.1:${hold_server.address().port}/h/${id}`);
+      held_ids.clear();
+      for (const id of ids.slice(0, 5)) held_ids.add(id);
+      await focus_page();
+      await press_keys(...keys[0]);
+      await poll_until("the first jump to be pending", async () => (await history_now()).requested >= 0 && waiting.length >= 1, { timeout_ms: 8000 });
+      const before = await history_now();
+      await press_keys(...keys[1]);
+      await sleep(800);
+      const pending = await history_now();
+      release_held();
+      await sleep(1500);
+      const after = await history_now();
+      expect(after.index === wanted, `${name}: after the pending state ${JSON.stringify(before)} then ${JSON.stringify(pending)} the tab ended at ${JSON.stringify(after)}, wanted index ${wanted}`);
+    });
+  }
+  await held_counts("2H 2H", [["2", "H"], ["2", "H"]], 1);
+  await held_counts("3H 3H", [["3", "H"], ["3", "H"]], 0);
+  await held_counts("9H 9H", [["9", "H"], ["9", "H"]], 0);
+  await held_counts("9H 2L", [["9", "H"], ["2", "L"]], 2);
+  await held_counts("2H 9L", [["2", "H"], ["9", "L"]], 5);
 
   // An about: page and the PDF viewer have no content script of DesertFox here, so the module's keys and the module's jump are the only route.
   await run_case("on about: pages and the PDF viewer, a count goes exactly that far and a count past the ends lands on them", async () => {
