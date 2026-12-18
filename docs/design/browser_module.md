@@ -894,7 +894,7 @@ Status: built. The module side is `desertfox-zoom.js`. The extension side is `zo
 
 ## Counted back and forward in the module
 
-Status: built, level 26, hello feature `history_jump`. The module side is `desertfox-history.js`. The extension side is `page.back` and `page.forward` in `src/commands/page.ts`.
+Status: built, level 27, hello feature `history_jump`. The module side is `desertfox-history.js`. The extension side is `page.back` and `page.forward` in `src/commands/page.ts`.
 
 The page route does nothing for a count past an end of the history, and a locked page can only step. The parent process reads the session history's index and count, so the module jumps exactly and clamps.
 
