@@ -411,3 +411,48 @@ test("an Escape queued behind keys that ends the session goes on to the list, an
   world.answer(third!.id, reply_for(third!.args, { mode: "end" }));
   assert.equal(focused.length, 1);
 });
+
+test("an AltGr character typed while a request is out queues behind the keys before it, so an insert types them in order", () => {
+  const world = setup();
+  world.panel.input.value = "one two";
+  world.press("<A-n>");
+  world.press("c");
+  const [first] = world.next_request();
+  const altgr = { key: "@", ctrlKey: true, altKey: true, getModifierState: (name: string) => name === "AltGraph" } as Partial<FakeEvent>;
+  for (const [token, patch] of [["w", {}], ["f", {}], ["<AC-@>", altgr], ["o", {}]] as const) assert.equal(world.press(token, patch), true, token);
+  world.answer(first!.id, reply_for(first!.args, { pending: ["c"] }));
+  const [second] = world.next_request();
+  assert.equal(second!.args.keys, "w f @ o");
+  world.answer(second!.id, reply_for(second!.args, { used: 1, edit: [0, 3, ""], mode: "vim_insert" }));
+  assert.equal(world.panel.input.value, "f@o two");
+});
+
+test("outside an insert the keys after one that vim mode left to Firefox are sent again, and that key goes", () => {
+  const world = setup();
+  world.panel.input.value = "abc";
+  world.press("<A-n>");
+  world.press("x");
+  const [first] = world.next_request();
+  for (const token of ["<C-r>", "x", "l"]) world.press(token);
+  world.answer(first!.id, reply_for(first!.args));
+  const [second] = world.next_request();
+  assert.equal(second!.args.keys, "<C-r> x l");
+  // A keymap rebuilt while the keys waited no longer binds <C-r>.
+  world.answer(second!.id, reply_for(second!.args, { used: 0 }));
+  const [third] = world.next_request();
+  assert.equal(third?.args.keys, "x l");
+});
+
+test("a held key while a request is out stops queueing at one full batch", () => {
+  const world = setup();
+  world.panel.input.value = "abc def";
+  world.press("<A-n>");
+  world.press("l");
+  const [first] = world.next_request();
+  for (let repeat = 0; repeat < 100; repeat++) assert.equal(world.press("l", { repeat: true }), true, "a dropped repeat is still the session's, so Firefox does not move the caret");
+  world.answer(first!.id, reply_for(first!.args));
+  const [second] = world.next_request();
+  assert.equal(String(second!.args.keys).split(" ").length, protocol.MAX_VIM_FIELD_KEYS);
+  world.answer(second!.id, reply_for(second!.args));
+  assert.deepEqual(world.next_request(), [], "nothing more waited");
+});

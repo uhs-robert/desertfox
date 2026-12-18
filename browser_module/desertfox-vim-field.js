@@ -201,8 +201,8 @@
       }
       session.mode = answer.mode;
       show(session);
-      // The keys after the one that entered the insert were typed for it.
-      if (answer.mode === "vim_insert") session.queue.unshift(...sent.tokens.slice(answer.used));
+      // The keys after the one that entered the insert were typed for it. Outside an insert the first unused key is one vim mode left to Firefox, which can no longer get it, so it goes and the keys after it are sent again.
+      session.queue.unshift(...sent.tokens.slice(answer.mode === "vim_insert" ? answer.used : answer.used + 1));
       type_queued(session);
       pump(session);
     }
@@ -244,6 +244,8 @@
       }
       const leaves = session.keys.leave.includes(token);
       const busy = session.in_flight !== undefined || session.queue.length > 0;
+      // A held key while a full batch already waits is dropped, so the queue stays bounded until the answer or the timeout.
+      if (busy && event.repeat && session.queue.length >= MAX_VIM_FIELD_KEYS) return true;
       if (session.mode === "vim_insert" && !busy) {
         if (!leaves) return false;
         session.queue.push(BACK);
@@ -256,8 +258,10 @@
         end(session);
         return false;
       }
-      if (!leaves && (is_chord(token) ? !session.keys.chords.includes(token) : FIELD_KEYS.test(token))) return false;
-      session.queue.push(token);
+      // An AltGr character is the key it types, as on Linux, where AltGr sets no Ctrl or Alt. While keys wait it queues behind them, which keeps the order when they are typed into an insert.
+      const altgr_character = event.getModifierState?.("AltGraph") === true && KEY_TOKEN.test(event.key) && [...event.key].length === 1 ? event.key : undefined;
+      if (!altgr_character && !leaves && (is_chord(token) ? !session.keys.chords.includes(token) : FIELD_KEYS.test(token))) return false;
+      session.queue.push(altgr_character ?? token);
       pump(session);
       return true;
     }
