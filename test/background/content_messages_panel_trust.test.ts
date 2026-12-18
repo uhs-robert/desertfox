@@ -27,6 +27,8 @@ function make(is_opener = false) {
     extension_id: ID,
     page_url: `${ORIGIN}cmdline.html`,
     is_other_addon_page: () => false,
+    addon_origin_of: () => undefined,
+    module_keeps_escape: async () => true,
     get_tab: async () => ({ tab_id: PANEL_TAB, window_id: 1, incognito: false, url: "about:preferences" }),
     read_place: async () => "bottom",
     module_takes_place: async () => false,
@@ -107,7 +109,7 @@ test("a surface relays only the line over the page, which goes to the panel reco
   const surface: Sender = { frameId: -44, url: "moz-extension://vault/", tab: { id: PANEL_TAB, windowId: 1 } as browser.tabs.Tab, surface_kind: "sidebar" } as Sender;
   const open = { type: "relay", to: "top", id: "cmdline.open", args: { remote_id: "line", search: "forward" } } as const;
   assert.deepEqual(await relay(open as never, surface), { ok: true });
-  assert.deepEqual(asked, [["open", PANEL_TAB, -44, { remote_id: "line", search: "forward" }]]);
+  assert.deepEqual(asked, [["open", PANEL_TAB, -44, { remote_id: "line", search: "forward" }, "moz-extension://vault"]], "the add-on's origin comes from the surface's address");
   for (const id of ["cmdline.token", "cmdline.find_status", "ui.toast", "whichkey.draw", "cmdline.end"]) assert.equal(await relay({ ...open, id } as never, surface), undefined, id);
   assert.equal(await relay(open as never, { ...surface, tab: undefined }), undefined, "no context tab");
   assert.deepEqual(sent, []);

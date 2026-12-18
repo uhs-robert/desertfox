@@ -311,8 +311,8 @@ export async function run_cases(context) {
     expect((await tab_count()) === 2 && (await selected_index()) === 0, "a key typed after : acted on the tabs");
     expect((await chrome(`(async () => ${W}.gBrowser.selectedBrowser.browsingContext.fullZoom)()`)) === 1, "zi zoomed the tab");
     expect((await page_keys()) === "", `the panel's page saw ${await page_keys()}`);
-    await press_keys("-k", "Escape");
-    await line_closed("Escape");
+    // The first Escape closes the completion list, as on a web page, and the second ends the line.
+    await line.escape_to_close("Escape");
     await panel_takes_keys_again("Escape");
     // Nor do they run once the line has ended.
     expect((await tab_count()) === 2 && (await selected_index()) === 0, "a key typed after : acted on the tabs after the line");

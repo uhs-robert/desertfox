@@ -11,13 +11,15 @@ import { compiled_default_keymap } from "../support/default_keymap_tree.ts";
 import { plain_box } from "../support/plain_box.ts";
 
 const NOT_HERE = "Vim mode does not work in this line yet";
+const NEEDS_MODULE = "Vim mode here needs a newer browser module";
+const NO_FIND = "Vim mode does not work in the search of a panel or the tab strip";
 const UNAVAILABLE = "vim mode unavailable";
 const TAB_COMMAND = { id: "tab.switch", name: "tab", label: "Switch tab", intent: "Switch tab.", params: [{ name: "tab", type: "string", rest: true, main: true, values: { from: "tabs" } }] };
 const TAB_ROW = { id: 1, window_id: 10, index: 0, title: "Alpha", url: "https://a.example/", last_accessed: 1, active: false, pinned: false, audible: false, muted: false, discarded: false, hidden: false };
 
 type Listener = (event: Record<string, unknown>) => void;
 type Registers = Record<string, { text: string; linewise: boolean }>;
-type Setup = { on_escape?: boolean; chunk?: "loads" | "fails" | "waits"; panel?: boolean; search?: "forward"; text?: string; tokens?: string[]; history?: string[]; registers?: Registers; slow_registers?: boolean; list_chunk?: "loads" | "waits" };
+type Setup = { on_escape?: boolean; chunk?: "loads" | "fails" | "waits"; panel?: boolean; panel_rejects?: boolean; no_vim?: string; search?: "forward"; text?: string; tokens?: string[]; history?: string[]; registers?: Registers; slow_registers?: boolean; list_chunk?: "loads" | "waits" };
 
 const settle = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(condition: () => boolean, what: string): Promise<void> {
@@ -29,7 +31,7 @@ async function until(condition: () => boolean, what: string): Promise<void> {
 
 let page_count = 0;
 
-async function open_line(t: TestContext, { on_escape = true, chunk = "loads", panel = false, search, text = "", tokens = [], history = [], registers = {}, slow_registers = false, list_chunk = "loads" }: Setup = {}) {
+async function open_line(t: TestContext, { on_escape = true, chunk = "loads", panel = false, panel_rejects = false, no_vim, search, text = "", tokens = [], history = [], registers = {}, slow_registers = false, list_chunk = "loads" }: Setup = {}) {
   const listeners: Record<string, Listener[]> = {};
   const listen = (scope: string) => (type: string, listener: Listener) => void (listeners[`${scope}.${type}`] ??= []).push(listener);
   const fire = (name: string, event: Record<string, unknown> = {}) => listeners[name]?.forEach((listener) => listener(event));
@@ -103,7 +105,7 @@ async function open_line(t: TestContext, { on_escape = true, chunk = "loads", pa
   const register_answers: (() => void)[] = [];
   const answer = (message: { type: string; name?: string; text?: string; linewise?: boolean }): unknown => {
     if (message.type === "open_cmdline") return opened;
-    if (message.type === "open_panel_cmdline") return { ...opened, text: "", mode: "normal", place: "bottom" };
+    if (message.type === "open_panel_cmdline") return { ...opened, ...(no_vim !== undefined && { no_vim, vim_on_escape: false }), text: "", mode: "normal", place: "bottom" };
     if (message.type === "register_read") return registers[message.name!];
     if (message.type === "register_yank") registers['"'] = registers[message.name || '"'] = { text: message.text!, linewise: message.linewise! };
     return message.type === "run" ? { ok: true } : undefined;
@@ -130,6 +132,7 @@ async function open_line(t: TestContext, { on_escape = true, chunk = "loads", pa
         getURL: (path: string) => `https://extension.test/${path}`,
         sendMessage: async (message: { type: string }) => {
           sent.push(message);
+          if (panel_rejects && message.type === "open_panel_cmdline") throw new Error("the background went away");
           if (slow_registers && message.type === "register_read") await new Promise<void>((resolve) => void register_answers.push(resolve));
           return answer(message);
         },
@@ -549,11 +552,63 @@ test("typed text that has no key is stopped in VIM [N] and lands while the line 
   assert.equal(typed("insertText"), false);
 });
 
-test("the panel over a locked page keeps its Escape and says that vim mode does not work there yet", async (t) => {
+test("the panel over a locked page enters vim mode on Escape and closes on the second one, as a line of a tab does", async (t) => {
   const line = await open_line(t, { panel: true });
+  assert.equal(line.label(), "VIM [I]");
+  line.press("o", "n", "e", "Escape");
+  assert.deepEqual([line.label(), line.was_window_closed()], ["VIM [N]", false]);
+  line.press("Escape");
+  await until(line.was_window_closed, "the second Escape to close the panel");
+});
+
+test("the panel with the setting off closes on Escape, and Alt+N still enters the mode, whose Escape then closes it", async (t) => {
+  const plain = await open_line(t, { panel: true, on_escape: false });
+  assert.equal(plain.label(), "");
+  plain.press("Escape", "Escape");
+  await until(plain.was_window_closed, "Escape to close the panel (the first only closes the list)");
+  const line = await open_line(t, { panel: true, on_escape: false });
+  line.press(..."ab", "A-n");
+  await until(() => line.label() === "VIM [N]", "the chunk to land");
+  assert.deepEqual([line.note(), line.was_window_closed()], ["", false]);
+  line.press("A", "c", "Escape", "Escape");
+  await until(line.was_window_closed, "Escape from VIM [N] to close the panel");
+  assert.equal(line.input.value, "abc");
+});
+
+test("vim keys edit the panel's line and a yank and a put reach the register store with no tab on the sender", async (t) => {
+  const line = await open_line(t, { panel: true, registers: { '"': { text: "word", linewise: false } } });
+  line.press(..."one two", "Escape", "0", "d", "w");
+  assert.equal(line.input.value, "two");
+  await until(() => line.sent.some(({ type }) => type === "register_yank"), "the delete to reach a register");
+  line.press("p");
+  await until(() => line.input.value !== "two", "the put");
+  assert.ok(line.sent.some(({ type }) => type === "register_read"));
+});
+
+test("the panel of a module that cannot keep Escape says so on Alt+N, never enters the mode and closes on Escape", async (t) => {
+  const line = await open_line(t, { panel: true, no_vim: NEEDS_MODULE });
   assert.equal(line.label(), "");
   line.press("j", "A-n");
-  assert.deepEqual([line.note(), line.vim_tags], [NOT_HERE, []]);
+  assert.deepEqual([line.note(), line.vim_tags], [NEEDS_MODULE, []]);
+  line.press("b");
+  assert.equal(line.input.value, "jb", "the line goes on typing");
   line.press("Escape", "Escape");
   await until(line.was_window_closed, "Escape to close the panel");
+});
+
+test("a find line that Escape ends gives its own note on Alt+N and loads no vim chunk", async (t) => {
+  const line = await open_line(t, { panel: true, no_vim: NO_FIND });
+  line.press("A-n");
+  assert.deepEqual([line.note(), line.vim_tags], [NO_FIND, []]);
+  line.press("Escape", "Escape");
+  await until(line.was_window_closed, "Escape to close the panel");
+});
+
+test("the panel's page titles itself once its line started, and closes its window when the background refuses to open it", async (t) => {
+  const line = await open_line(t, { panel: true });
+  assert.equal((globalThis as unknown as { document: { title: string } }).document.title, "1", "the signal the module waits for before it lets Escape through");
+  assert.equal(line.was_window_closed(), false);
+  const refused = await open_line(t, { panel: true, panel_rejects: true });
+  await until(refused.was_window_closed, "the page to close its window");
+  assert.notEqual((globalThis as unknown as { document: { title?: string } }).document.title, "1", "a page that never started never gives the signal");
 });

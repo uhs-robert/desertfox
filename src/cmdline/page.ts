@@ -49,6 +49,7 @@ declare const browser: MessagingBrowser;
 
 // The browser module's panel shows this page top-level.
 const in_panel = window.parent === window;
+const VIM_UNAVAILABLE = "vim mode unavailable";
 
 // Where the line opens, from the record that holds its look. Read once and before the look, so the page never draws in the wrong place and an
 // open line keeps its place until it opens again, as it keeps its look. The panel over a locked page reads nothing: the background names the place the module used.
@@ -138,7 +139,7 @@ async function panel_line(): Promise<void> {
   input.focus();
   const [stored, opened] = await Promise.all([
     browser.storage.local.get(COMPILED_KEYMAP_STORAGE_KEY),
-    ask_background<PanelCmdlineOpened | undefined>({ type: "open_panel_cmdline" }),
+    refused_as(ask_background<PanelCmdlineOpened | undefined>({ type: "open_panel_cmdline" }), undefined),
   ]);
   if (!opened) return window.close();
   // The module sets the panel's box before the page loads, so the page is at its place already: it draws the style's look for that place and shows the line at once.
@@ -185,6 +186,7 @@ async function panel_line(): Promise<void> {
   start_line({ kind: "start", ticket: "", text: opened.text + input.value, tokens: [], mode: opened.mode, ...(search && { search }) }, opened, stored[COMPILED_KEYMAP_STORAGE_KEY] as CompiledKeymap | undefined, (on_message) => {
     to_line = on_message;
   });
+  document.title = "1";
 }
 
 function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap | undefined, listen: (on_message: (message: HostToPage) => void) => void): void {
@@ -288,7 +290,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   const finder_rows = create_finder_loader(document, () => sources_changed());
   // The list operations load when list mode starts. A list key pressed meanwhile waits for them. A failed load stays failed for the line, so the keys say they are unavailable.
   const list_ops = create_list_ops_loader(document, () => sources_changed());
-  // Vim mode of the line. Its chunk loads with the line when Escape enters the mode, else on the first `vim.enter`. The panel over a locked page has none yet, because there Escape closes the panel before this page sees it.
+  // Vim mode of the line. Its chunk loads with the line when Escape enters the mode, else on the first `vim.enter`. The panel over a locked page has it when the module keeps Firefox from closing the panel on Escape (`no_vim` turns off `vim_on_escape` in its answer).
   const replay = () => replay_held(waits);
   const vim_chunk = create_chunk_loader<VimChunkApi>(document, VIM_CHUNK, () => {
     replay();
@@ -298,7 +300,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   const read_vim = () => vim_chunk.read("");
   let vim: LineVim | undefined;
   // Whether Escape enters vim mode and the label shows. On for the rest of the line once vim mode ran, whatever the setting says. Off once the chunk could not start it, so Escape closes the line again.
-  let vim_on = !!matcher && !in_panel && !!opened.vim_on_escape;
+  let vim_on = !!matcher && !!opened.vim_on_escape;
   const close_sources = () => {
     list_ops.close();
     vim_chunk.close();
@@ -501,10 +503,10 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     vim_on = false;
     // The entry that waited for the chunk has steps, so only the keys queued behind it can be text.
     for (const entry of behind) if (!steps_of(entry)[0]) type_text((entry as { token: string }).token);
-    show_message("vim mode unavailable");
+    show_message(VIM_UNAVAILABLE);
   };
   const start_vim = () => {
-    if (!enters_vim("vim.enter")) return show_message("Vim mode does not work in this line yet");
+    if (!enters_vim("vim.enter")) return show_message(opened.no_vim ?? VIM_UNAVAILABLE);
     const chunk = read_vim();
     if (chunk.ready) {
       vim ??= chunk.api.create_line_vim({ input_: input, session_: session, matcher_: matcher!, keymap_: keymap_with_lists!, render_: () => void (late_keys ?? render()), replay_: replay });
@@ -533,7 +535,7 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
   };
 
   // Whether a command starts vim mode. In list mode and its value prompt only Escape does. The session gives Escape's own steps for the prompt, a range and the marks the first turn, and the keys panel here takes Escape before the session sees it.
-  const enters_vim = (command_id: string | undefined) => (command_id === "vim.enter" ? !in_panel && session.list_stage() < 2 : command_id === "mode.escape" && vim_on && !keys.is_open_());
+  const enters_vim = (command_id: string | undefined) => (command_id === "vim.enter" ? !opened.no_vim && session.list_stage() < 2 : command_id === "mode.escape" && vim_on && !keys.is_open_());
   // The key that enters vim mode waits for the chunk as a list key waits for its own. Reading starts the load.
   const waits: Waits = (command_id, args) => (enters_vim(command_id) ? (read_vim() as { failed?: boolean }).failed === false : session.waits_for_rows(command_id, args));
   // While that key waits, every later key waits behind it: each one means something else once the mode is on.

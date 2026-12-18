@@ -248,10 +248,11 @@ export const is_private_context = async (ctx: CommandContext): Promise<boolean> 
 
 // A register message from a content script. The page's privacy and whether it is another add-on's are the sender's, never the message's. Only a tab sends these.
 type RegisterSender = Parameters<typeof text_origin_of>[0];
-export function answer_register_request(store: RegisterStore, request: RegisterRead, sender: RegisterSender, own_base: string): Promise<RegisterValue | undefined>;
-export function answer_register_request(store: RegisterStore, request: RegisterWrite | RegisterYank, sender: RegisterSender, own_base: string): Promise<Outcome | undefined>;
-export async function answer_register_request(store: RegisterStore, request: RegisterRequest, sender: RegisterSender, own_base: string): Promise<RegisterValue | undefined | { ok: boolean; message?: string }> {
-  const origin = text_origin_of(sender, own_base);
+// `panel_origin` is the origin of the command line panel over a locked page (`panel_text_origin`), which the caller passes only for a sender with no tab.
+export function answer_register_request(store: RegisterStore, request: RegisterRead, sender: RegisterSender, own_base: string, panel_origin?: TextOrigin): Promise<RegisterValue | undefined>;
+export function answer_register_request(store: RegisterStore, request: RegisterWrite | RegisterYank, sender: RegisterSender, own_base: string, panel_origin?: TextOrigin): Promise<Outcome | undefined>;
+export async function answer_register_request(store: RegisterStore, request: RegisterRequest, sender: RegisterSender, own_base: string, panel_origin?: TextOrigin): Promise<RegisterValue | undefined | { ok: boolean; message?: string }> {
+  const origin = text_origin_of(sender, own_base) ?? (sender.tab === undefined ? panel_origin : undefined);
   if (!origin || typeof request.name !== "string") return undefined;
   if (request.type === "register_read") return store.read(request.name, origin.is_private, origin.addon).catch(warn_and_go("register_store.read"));
   if (typeof request.text !== "string") return { ok: false, message: "A register write needs text" };

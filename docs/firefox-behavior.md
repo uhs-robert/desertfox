@@ -925,3 +925,9 @@ A sidebar panel (key piece `test/key/p59_addon_panel.mjs`, Firefox 161.0. The fa
 - By the add-on's own principal a frame in the panel loads only the canonical `cmdline.html`, also from a spelling that resolves to it: `%63mdline.html`, `/cmdline.html`, `CMDLINE.html` and `home.html` give about:blank, and `?x=` keeps its query in the sender's url (once). By the page code's principal the odd spellings load and keep the odd url (once).
 
 Not answered: the page's own script making the frame, and what real password managers do in their panels.
+
+## The first key after the command line panel opens (cmdline-panel)
+
+- Over a locked page or DevTools, the first key typed after the panel's page took the focus can be lost: it reaches the panel's `<browser>` in the parent process and never reaches the page. Seen with Escape in the DevTools cases of `p54_browser_module_devtools` (a DevTools window of its own, a toolbox opened as a tab) in 3 of about 12 runs, after the page had set its title and the module had set `ignorekeys`. The probe key that `wait_open` types for the same reason avoids it.
+- Measured with capture listeners on the browser window and in the page: the window saw the Escape with the panel's `<browser>` as its target and as `Services.focus.focusedElement`, in the `navigator:browser` window, `defaultPrevented` false and `ignorekeys` `true`, and the page saw no Escape, also 1.5 s later. The module's key claims (`desertfox-commands.js`, `desertfox-devtools.js`) run later and cancelled nothing.
+- Not measured: why the parent does not forward the key. It is assumed to be the focus change between two remote browsers that has not reached the page's process yet. Not measured either: whether a key other than Escape is lost the same way, or whether a user typing within the first moments after the panel opens hits it.

@@ -22,6 +22,7 @@ function fake_element(local_name: string, log: string[]) {
     children: [] as unknown[],
     state: "closed",
     setAttribute: (name: string, value: string) => void element.attributes.set(name, value),
+    removeAttribute: (name: string) => void element.attributes.delete(name),
     addEventListener: (type: string, listener: Listener) => void listeners.set(type, [...(listeners.get(type) ?? []), listener]),
     removeEventListener: (type: string, listener: Listener) => void listeners.set(type, (listeners.get(type) ?? []).filter((each) => each !== listener)),
     fire: (type: string, data?: unknown) => {
@@ -30,7 +31,11 @@ function fake_element(local_name: string, log: string[]) {
       return event;
     },
     appendChild: (child: unknown) => void element.children.push(child),
-    remove: () => void log.push(`remove ${local_name}`),
+    // A removed element no longer answers `getElementById`.
+    remove: () => {
+      element.id = "";
+      log.push(`remove ${local_name}`);
+    },
   };
   return element;
 }
@@ -161,6 +166,60 @@ test("the panel opens over the selected tab with DesertFox's own page, its princ
   assert.equal(browser.style.height, "600px");
   browser.resized("tall");
   assert.equal(browser.style.height, "600px");
+});
+
+// What the page does when its line started: it titles its document, and the module reads the browser's title.
+const line_started = (browser: ReturnType<typeof fake_element>, title = "1") => {
+  Object.assign(browser, { contentTitle: title });
+  browser.fire("pagetitlechanged");
+};
+
+test("the panel keeps Escape from closing itself only once the page says its line started, and takes the attribute back when it hides", async () => {
+  const world = panel_world();
+  await world.ask({ tab_id: 7 });
+  const panel = world.panel()!;
+  const browser = world.browser()!;
+  browser.fire("XULFrameLoaderCreated");
+  await settle();
+  browser.resized(120);
+  assert.equal(panel.attributes.has("ignorekeys"), false, "a size alone proves only that the page drew");
+  for (const title of ["", "DesertFox command line", "11", "ready"]) {
+    line_started(browser, title);
+    assert.equal(panel.attributes.has("ignorekeys"), false, `a title of ${JSON.stringify(title)} is no signal`);
+  }
+  line_started(browser);
+  assert.equal(panel.attributes.get("ignorekeys"), "true");
+  panel.fire("popuphidden");
+  assert.equal(panel.attributes.has("ignorekeys"), false);
+  line_started(browser);
+  assert.equal(panel.attributes.has("ignorekeys"), false, "a title after the panel hid does nothing");
+});
+
+test("a panel opened again after the first one hid starts without the attribute, until its own page says its line started", async () => {
+  const world = panel_world();
+  await world.ask({ tab_id: 7 });
+  world.browser()!.fire("XULFrameLoaderCreated");
+  await settle();
+  line_started(world.browser()!);
+  world.browser()!.fire("DOMWindowClose");
+  assert.equal(world.panel()!.state, "closed");
+  assert.deepEqual(await world.ask({ tab_id: 7 }), OPENED);
+  const again = world.created.filter((element) => element.localName === "panel")[1]!;
+  assert.ok(again, "a second panel");
+  assert.equal(again.attributes.has("ignorekeys"), false);
+  const second_browser = world.created.filter((element) => element.localName === "browser")[1]!;
+  second_browser.fire("XULFrameLoaderCreated");
+  await settle();
+  line_started(second_browser);
+  assert.equal(again.attributes.get("ignorekeys"), "true");
+});
+
+test("the title the module waits for is the one the command line page sets", async () => {
+  const { readFileSync } = await import("node:fs");
+  const module_title = /const READY_TITLE = "([^"]+)"/.exec(source_of(PANEL_FILE))?.[1];
+  const page_title = /document\.title = "([^"]+)"/.exec(readFileSync(new URL("../../src/cmdline/page.ts", import.meta.url), "utf8"))?.[1];
+  assert.ok(module_title);
+  assert.equal(module_title, page_title);
 });
 
 test("the panel clears Firefox's own frame on its content part, so only the page's frame shows", async () => {

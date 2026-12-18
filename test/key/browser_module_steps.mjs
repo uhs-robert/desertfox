@@ -223,13 +223,8 @@ export function panel_steps({ rdp, poll_until, press_keys }, { chrome }) {
     return where ? evaluate_in_browsing_context(rdp, where, code) : null;
   }
   const line_text = () => in_panel(`(win) => win.document.querySelector("#line")?.value ?? null`);
-  // Open, on DesertFox's own page with its principal, and the line's input holds the focus.
-  async function wait_open(what) {
-    await poll_until(`${what} to open the command line panel`, async () => {
-      const shown = await state();
-      return shown.state === "open" && /\/cmdline\.html\?panel=[0-9a-f-]{36}$/.test(shown.url ?? "") && shown.focused && (await in_panel(`(win) => win.document.hasFocus() && win.document.activeElement?.id === "line"`)) === true;
-    }, { timeout_ms: 8000 });
-    // A key typed just after the panel took the focus can miss the line. A probe key that nothing binds shows when the keys arrive.
+  // A key typed just after the panel took the focus can miss the line. A probe key that nothing binds shows when the keys arrive.
+  async function keys_arrive(what) {
     const before = await line_text();
     await poll_until(`${what}: the panel to take typed keys`, async () => {
       if ((await line_text()) === before) await press_keys("|");
@@ -238,6 +233,14 @@ export function panel_steps({ rdp, poll_until, press_keys }, { chrome }) {
     const probes = (await line_text()).length - before.length;
     for (let probe = 0; probe < probes; probe++) await press_keys("-k", "BackSpace");
     await poll_until(`${what}: the probe key to leave the line`, async () => (await line_text()) === before);
+  }
+  // Open, on DesertFox's own page with its principal, and the line's input holds the focus.
+  async function wait_open(what) {
+    await poll_until(`${what} to open the command line panel`, async () => {
+      const shown = await state();
+      return shown.state === "open" && /\/cmdline\.html\?panel=[0-9a-f-]{36}$/.test(shown.url ?? "") && shown.focused && (await in_panel(`(win) => win.document.hasFocus() && win.document.activeElement?.id === "line"`)) === true;
+    }, { timeout_ms: 8000 });
+    await keys_arrive(what);
     return state();
   }
   // Waits for the line to hold `text`, and names what it holds when it never does.
@@ -255,7 +258,29 @@ export function panel_steps({ rdp, poll_until, press_keys }, { chrome }) {
     await press_keys(text);
     await line_holds(before + text);
   }
-  return { state, in_panel, line_text, line_holds, type_in_line, wait_open };
+  // The page titles its document "1" once its line holds its key handler (src/cmdline/page.ts). Before that an Escape goes to Firefox, which closes the panel.
+  // Then the module sees the title and sets `ignorekeys`, and only after that does Escape reach the page, so both are waited for.
+  const line_started = async (what) => {
+    await poll_until(`${what}: the panel's line to start`, async () => (await in_panel(`(win) => win.document.title === "1"`)) === true, { timeout_ms: 8000 });
+    await poll_until(`${what}: the module to let Escape through`, () => chrome(`(async () => ${PANEL}?.getAttribute("ignorekeys") === "true")()`), { timeout_ms: 5000 });
+  };
+  // Whether the completion list shows, as the harness's `list_open` reads it. Its rows can stay in the DOM while it is hidden.
+  const list_open = () => in_panel(`(win) => win.document.querySelector("#list") !== null && !win.document.querySelector("#list").hidden`);
+  // Ends a line that is typing, as on a web page: Escape closes an open completion list and keeps the line, or closes the line when no row shows (a list still loading is unhidden with no rows, and the line closes then).
+  // So the helper reads no list state before the press. It presses, waits for the panel to close or for the list to go hidden with the panel still open, and presses once more in the second case.
+  // The probe key goes first because Firefox can lose the first key after the panel's page takes the focus, Escape included (docs/firefox-behavior.md, "The first key after the command line panel opens").
+  // `is_open` says whether the panel is still open. From VIM [N] a single Escape closes the line and leaves the list alone (`in_normal_mode`).
+  async function escape_to_close(what, is_open = async () => (await state()).state === "open", { in_normal_mode = false } = {}) {
+    await line_started(what);
+    if (!in_normal_mode) await keys_arrive(what);
+    await press_keys("-k", "Escape");
+    if (!in_normal_mode) {
+      await poll_until(`${what}: the first Escape to close the panel or the completion list`, async () => !(await is_open()) || (await list_open()) === false);
+      if (await is_open()) await press_keys("-k", "Escape");
+    }
+    await poll_until(`${what}: the Escape to close the line`, async () => !(await is_open()), { timeout_ms: 5000 });
+  }
+  return { state, in_panel, line_text, line_holds, type_in_line, wait_open, line_started, keys_arrive, list_open, escape_to_close };
 }
 
 // MAX_SNAPSHOT_BYTES in src/shared/browser_module_protocol.ts, which the test cannot import.

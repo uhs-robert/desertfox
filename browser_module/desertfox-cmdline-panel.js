@@ -43,6 +43,8 @@
     const CARD_WIDTH_FRACTION = 0.92;
     const BROWSER_CONTENT_SCRIPT = "chrome://extensions/content/ext-browser-content.js";
     const RESIZED_MESSAGE = "Extension:BrowserResized";
+    // The title that src/cmdline/page.ts gives its document once the line started. A test keeps the two equal.
+    const READY_TITLE = "1";
     const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
 
     // Each window's open panel, by its close function.
@@ -172,6 +174,10 @@
         height = Math.ceil(asked);
         place();
       };
+      // The page sets this title once its line holds its key handler. Only then does Escape go to the page, which closes the panel itself (vim mode needs the key). Before that Escape closes the panel, so a page that never starts cannot trap the user.
+      const on_title = () => {
+        if (browser.contentTitle === READY_TITLE) panel.setAttribute("ignorekeys", "true");
+      };
       const close = () => {
         if (panel.state !== "closed") panel.hidePopup();
       };
@@ -190,6 +196,7 @@
       win.gBrowser.tabContainer.addEventListener("TabSelect", on_tab_select);
       win.gBrowser.addTabsProgressListener(on_location);
       browser.addEventListener("DOMWindowClose", on_window_close, true);
+      browser.addEventListener("pagetitlechanged", on_title);
       open_panels.set(win, close);
       panel.addEventListener(
         "popuphidden",
@@ -198,7 +205,9 @@
           win.gBrowser.tabContainer.removeEventListener("TabSelect", on_tab_select);
           win.gBrowser.removeTabsProgressListener(on_location);
           browser.removeEventListener("DOMWindowClose", on_window_close, true);
+          browser.removeEventListener("pagetitlechanged", on_title);
           browser.messageManager?.removeMessageListener(RESIZED_MESSAGE, on_resized);
+          panel.removeAttribute("ignorekeys");
           panel.remove();
           // Back to the DevTools window, after a run too, unless the focus left this window meanwhile.
           if (devtools_window) {

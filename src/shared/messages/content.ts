@@ -182,6 +182,8 @@ export type CmdlineOpened = {
   list_modes: Partial<Record<(typeof LIST_KIND_MODES)[number] | "list", TreeBranch>>;
   // The global `vim_on_escape` setting: Escape in the line enters vim mode. A site row does not change it, because the line is no field of the page.
   vim_on_escape?: boolean;
+  // Set for the panel over a locked page when vim mode cannot start in it, with the note that `vim.enter` shows: the browser module is too old to keep Escape from closing the panel, or the line is a find line that Escape ends.
+  no_vim?: string;
   // What the widgets show, taken when the line opens. `tab_index` is zero-based and `tab_count` covers the line's window.
   status: { url: string; tab_index: number; tab_count: number };
 };
