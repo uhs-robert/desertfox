@@ -40,6 +40,12 @@ The mail writes need --app thunderbird and `bridge`. They print a short line and
                                        or, with -, from stdin, never from the arguments, so the shell and `ps` never hold it.
                                        --to may be left out with --reply-to. --from must name one of your identities exactly.
                                        --markdown sends the body as Markdown for DesertBird to render as HTML (default: plain text)
+  desertfox --app thunderbird mail compose-set --revision R --body-file PATH|- [--to A ...] [--cc C ...] [--subject S] [--markdown]
+                                       replace your own text in the open compose window, only while the revision from `mail compose`
+                                       still matches. Needs bridge_allow_drafts. A --to, --cc or --subject you leave out stays as the
+                                       window has it, and one you give replaces it. The text it replaces is saved to a private file
+                                       (mode 0600, under the bridge's runtime folder). It prints that path and the new `revision:`
+                                       line. Feed the file to --body-file to undo.
   desertfox --app thunderbird mail archive <id>...             archive the messages
   desertfox --app thunderbird mail trash <id>...               move the messages to their account's Trash
   desertfox --app thunderbird mail move <folder id> <id>...    move the messages, also needs bridge_share_folders
@@ -117,6 +123,8 @@ USAGE = """usage: desertfox [--app firefox|thunderbird] <verb> ...
                                                                    needs bridge_share_contacts and the addressBooks permission
        desertfox --app thunderbird mail draft --to A [--to B ...] [--cc C ...] --subject S [--from EMAIL] [--reply-to ID] [--markdown] --body-file PATH|-
                                                                    needs bridge_allow_drafts; the body comes from the file or stdin (-)
+       desertfox --app thunderbird mail compose-set --revision R --body-file PATH|- [--to A ...] [--cc C ...] [--subject S] [--markdown]
+                                                                   needs bridge_allow_drafts; replaces your own text in the compose window
        desertfox --app thunderbird mail archive <id>...            needs bridge_allow_actions
        desertfox --app thunderbird mail trash <id>...              needs bridge_allow_actions
        desertfox --app thunderbird mail move <folder id> <id>...   needs bridge_allow_actions and bridge_share_folders
@@ -684,6 +692,144 @@ def mail_draft(words):
     return EXIT_DONE
 
 
+# What the host answers when it lost the extension after it sent the request: the window may already have changed.
+COMPOSE_SET_UNKNOWN_OUTCOME = ("the extension did not answer in time", "the extension disconnected", "the client left")
+COMPOSE_SET_CHANGED_NOTE = "the text in the compose window may have been replaced. Run `mail compose` to read what it holds now"
+
+
+def save_previous_text(text):
+    """The path of a new file that holds `text` exactly. Its name is unique and never reuses an earlier one: the
+    descriptor opens with O_EXCL and mode 0600, so no other user can read it even for a moment. It sits in the bridge's
+    runtime folder, which the host creates with mode 0700 for its socket and state files."""
+    folder = bridge_folder()
+    data = text.encode("utf-8")
+    for _ in range(100):
+        path = os.path.join(folder, "compose-previous-%s-%s.txt" % (time.strftime("%Y%m%dT%H%M%S"), secrets.token_hex(4)))
+        try:
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
+        except FileExistsError:
+            continue
+        try:
+            with os.fdopen(descriptor, "wb") as saved:
+                saved.write(data)
+        except BaseException:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            raise
+        return path
+    raise OSError("no unused file name in %s" % folder)
+
+
+def compose_set_reply_problem(reply):
+    """Why a successful compose_set reply is not the agreed shape, or None."""
+    revision = reply.get("revision")
+    if not (isinstance(revision, str) and COMPOSE_REVISION_PATTERN.fullmatch(revision)):
+        return "revision is not 32 lowercase hex digits"
+    if not isinstance(reply.get("previous_own_text"), str):
+        return "previous_own_text is not text"
+    return None
+
+
+def compose_set_sent(request):
+    """The decoded reply to a compose_set. A failure after the request left raises SentUnknown, because the text in the
+    window may have changed, and the caller must not say that nothing happened. Never retried."""
+    socket_path()
+    try:
+        connection = connected(request, TIMEOUT_S)
+    except NoListener:
+        raise
+    except BridgeDown as error:
+        raise SentUnknown(str(error))
+    with connection:
+        try:
+            line, _ = read_line(connection, b"")
+        except socket.timeout:
+            raise SentUnknown("the bridge did not answer in time")
+        except OSError as error:
+            raise SentUnknown("cannot talk to the bridge: %s" % error)
+    try:
+        return decoded(line)
+    except BridgeDown as error:
+        raise SentUnknown(str(error))
+
+
+class SentUnknown(Exception):
+    pass
+
+
+def mail_compose_set(words):
+    revision, words = take_single_option(words, "--revision")
+    to, words = take_repeated_option(words, "--to")
+    cc, words = take_repeated_option(words, "--cc")
+    subject, words = take_single_option(words, "--subject")
+    body_path, words = take_single_option(words, "--body-file")
+    markdown = words.count("--markdown")
+    if markdown > 1:
+        raise Usage("--markdown is given once")
+    words = [word for word in words if word != "--markdown"]
+    if words:
+        raise Usage("mail compose-set takes no '%s'; the body comes from --body-file PATH or --body-file -" % words[0])
+    if revision is None or body_path is None:
+        raise Usage("mail compose-set needs --revision and --body-file")
+    if not COMPOSE_REVISION_PATTERN.fullmatch(revision):
+        raise Usage("--revision is the 32 lowercase hex digits that mail compose printed")
+    # A field left out stays out of the frame: a field that is present replaces the one in the compose window.
+    request = {"verb": "compose_set", "revision": revision}
+    if to:
+        request["to"] = to
+    if cc:
+        request["cc"] = cc
+    if subject is not None:
+        request["subject"] = subject
+    if markdown:
+        request["format"] = "markdown"
+    try:
+        request["body"] = read_body(body_path)
+    except OSError as error:
+        return fail("cannot read the body: %s" % error.strerror)
+    try:
+        reply = compose_set_sent(request)
+    except SentUnknown as error:
+        return fail("%s. The request was sent and is not repeated; %s" % (error, COMPOSE_SET_CHANGED_NOTE))
+    if reply.get("ok") is not True:
+        message = reply.get("message")
+        message = one_line(message) if isinstance(message, str) and message else "the bridge did not set the text"
+        if message == "the text was set, but the window could not be read again":
+            return fail("%s. The previous text was not returned. Run `mail compose` to read what the window holds now" % message)
+        if message in COMPOSE_SET_UNKNOWN_OUTCOME:
+            return fail("%s. The request was sent and is not repeated; %s" % (message, COMPOSE_SET_CHANGED_NOTE))
+        return fail(message)
+    problem = compose_set_reply_problem(reply)
+    previous = reply.get("previous_own_text")
+    saved_path = None
+    save_error = None
+    if isinstance(previous, str):
+        try:
+            saved_path = save_previous_text(previous)
+        except (OSError, UnicodeEncodeError, BridgeDown) as error:
+            save_error = getattr(error, "strerror", None) or str(error)
+    if problem:
+        sys.stderr.write("desertfox: the bridge sent a reply that is not valid: %s. The request was sent and is not repeated; %s\n" % (problem, COMPOSE_SET_CHANGED_NOTE))
+    elif saved_path:
+        print("previous_text_file: %s\nrevision: %s" % (saved_path, reply["revision"]))
+        return EXIT_DONE
+    else:
+        print("revision: %s" % reply["revision"])
+    if saved_path:
+        print("previous_text_file: %s" % saved_path)
+    elif isinstance(previous, str):
+        # The window holds the new text already and the file is gone, so the replaced text goes to stdout, the way
+        # `mail compose` prints own text outside the envelope.
+        sys.stderr.write("desertfox: the text was replaced, but the previous text could not be saved (%s). It follows on stdout after previous_own_text:, up to the end of the output\n" % save_error)
+        sys.stdout.write("previous_own_text:\n")
+        sys.stdout.flush()
+        sys.stdout.buffer.write(previous.encode("utf-8", "backslashreplace"))
+        sys.stdout.buffer.flush()
+    return EXIT_FAILED
+
+
 # The confirmation line of each act, filled with the count and "message" or "messages".
 ACT_DONE = {"archive": "archived %d %s", "trash": "moved %d %s to Trash", "move": "moved %d %s"}
 
@@ -715,9 +861,9 @@ def do_mail(words):
     verb = words[0] if words else None
     if verb in ACT_DONE:
         return mail_act(verb, words[1:])
-    handler = {"folders": mail_folders, "list": mail_list, "read": mail_read, "attachments": mail_attachments, "contacts": mail_contacts, "draft": mail_draft, "compose": mail_compose}.get(verb)
+    handler = {"folders": mail_folders, "list": mail_list, "read": mail_read, "attachments": mail_attachments, "contacts": mail_contacts, "draft": mail_draft, "compose": mail_compose, "compose-set": mail_compose_set}.get(verb)
     if not handler:
-        raise Usage("mail takes folders, list, read, attachments, compose, contacts, draft, archive, trash or move")
+        raise Usage("mail takes folders, list, read, attachments, compose, compose-set, contacts, draft, archive, trash or move")
     return handler(words[1:])
 
 

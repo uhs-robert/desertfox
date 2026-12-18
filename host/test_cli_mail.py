@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -495,6 +496,258 @@ class MailWriteCliTest(MailCliCase):
         host.send({"verb": "reply", "request_id": request["request_id"], "ok": False, "message": "denied"})
         thread.join(20)
         self.assertEqual((done["result"].returncode, done["result"].stderr), (1, "desertfox: denied\n"))
+
+
+class ComposeSetCliTest(MailCliCase):
+    """`mail compose-set`: the frame, the saved previous text and every way the window may have changed."""
+
+    REVISION = "0123456789abcdef" * 2
+    NEW_REVISION = "fedcba9876543210" * 2
+    REFUSALS = (
+        "off", "the request has a missing or bad field", "bad address", "the subject is over 998 characters or holds a control character",
+        "the body is over 64 KiB", "no compose window is open", "several compose windows are open, focus one",
+        "a draft is being saved, try again in a moment", "text on both sides of the quote", "the compose window could not be read",
+        "the message being answered is encrypted, so its text never leaves Thunderbird", "the draft changed since it was read",
+        "the own text is over 64 KiB, so it was read cut off and is not replaced", "the text could not be set",
+    )
+
+    def ok_reply(self, previous="old text"):
+        return {"ok": True, "revision": self.NEW_REVISION, "previous_own_text": previous}
+
+    def set_text(self, *args, stdin="new text"):
+        return self.mail("compose-set", "--revision", self.REVISION, "--body-file", "-", *args, stdin=stdin)
+
+    def saved_files(self):
+        folder = os.path.join(self.runtime, "desertbird")
+        return sorted(os.path.join(folder, name) for name in os.listdir(folder) if name.startswith("compose-previous-"))
+
+    def read_file(self, path):
+        with open(path, "rb") as saved:
+            return saved.read().decode("utf-8")
+
+    def printed_path(self, done):
+        match = re.fullmatch(r"previous_text_file: (.+)\nrevision: ([0-9a-f]{32})\n", done.stdout)
+        self.assertIsNotNone(match, done.stdout)
+        self.assertEqual(match.group(2), self.NEW_REVISION)
+        return match.group(1)
+
+    def test_each_flag_alone_and_combined_makes_the_exact_frame_with_omitted_fields_absent(self):
+        bridge = self.serve(*[self.ok_reply()] * 7)
+        base = {"verb": "compose_set", "revision": self.REVISION, "body": "new text"}
+        cases = (
+            ((), base),
+            (("--to", "a@x.org"), dict(base, to=["a@x.org"])),
+            (("--to", "a@x.org", "--to=b@x.org"), dict(base, to=["a@x.org", "b@x.org"])),
+            (("--cc", "c@x.org"), dict(base, cc=["c@x.org"])),
+            (("--subject", "Re: plan"), dict(base, subject="Re: plan")),
+            (("--markdown",), dict(base, format="markdown")),
+            (("--to", "a@x.org", "--cc", "c@x.org", "--subject=s", "--markdown"), dict(base, to=["a@x.org"], cc=["c@x.org"], subject="s", format="markdown")),
+        )
+        for flags, frame in cases:
+            with self.subTest(flags=flags):
+                done = self.set_text(*flags)
+                self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(bridge.requests, [frame for _, frame in cases])
+
+    def test_an_empty_body_is_sent_and_an_empty_subject_is_sent_as_given(self):
+        bridge = self.serve(self.ok_reply(), self.ok_reply())
+        self.assertEqual(self.set_text(stdin="").returncode, 0)
+        self.assertEqual(self.set_text("--subject", "", stdin="x").returncode, 0)
+        self.assertEqual(bridge.requests[0]["body"], "")
+        self.assertEqual(bridge.requests[1]["subject"], "")
+
+    def test_a_body_at_the_cap_is_sent_and_one_byte_over_is_a_usage_error(self):
+        bridge = self.serve(self.ok_reply())
+        body = "b" * (64 * 1024)
+        self.assertEqual(self.set_text(stdin=body).returncode, 0)
+        self.assertEqual(bridge.requests[0]["body"], body)
+        done = self.set_text(stdin=body + "b")
+        self.assertEqual(done.returncode, 2)
+        self.assertEqual(len(bridge.requests), 1)
+
+    def test_bad_usage_exits_two_and_sends_nothing(self):
+        bridge = self.serve()
+        path = self.body_file(b"body")
+        for args, stdin in (
+            (("--body-file", path), ""),
+            (("--revision", self.REVISION), "body"),
+            (("--revision", "abc", "--body-file", path), ""),
+            (("--revision", self.REVISION.upper(), "--body-file", path), ""),
+            (("--revision", self.REVISION + "0", "--body-file", path), ""),
+            (("--revision", self.REVISION, "--revision", self.REVISION, "--body-file", path), ""),
+            (("--revision", self.REVISION, "--body-file", path, "the body as an argument"), ""),
+            (("--revision", self.REVISION, "--body-file", path, "--subject", "a", "--subject", "b"), ""),
+            (("--revision", self.REVISION, "--body-file", path, "--markdown", "--markdown"), ""),
+            (("--revision", self.REVISION, "--body-file", path, "--markdown=yes"), ""),
+            (("--revision", self.REVISION, "--body-file", self.body_file(b"\xff\xfe")), ""),
+            (("--revision", self.REVISION, "--body-file", "-"), "del \x7f"),
+        ):
+            done = self.mail("compose-set", *args, stdin=stdin)
+            self.assertEqual(done.returncode, 2, args)
+            self.assertIn("usage:", done.stderr)
+        self.assertEqual(bridge.requests, [])
+        self.assertEqual(self.saved_files(), [])
+
+    def test_without_app_thunderbird_it_is_a_usage_error(self):
+        firefox = self.serve(folder="desertfox")
+        self.assertEqual(self.mail("compose-set", "--revision", self.REVISION, "--body-file", "-", app=(), stdin="x").returncode, 2)
+        self.assertEqual(firefox.requests, [])
+
+    def test_a_body_file_that_cannot_be_read_fails_and_sends_nothing(self):
+        bridge = self.serve()
+        done = self.mail("compose-set", "--revision", self.REVISION, "--body-file", os.path.join(self.runtime, "missing.txt"))
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("cannot read the body", done.stderr)
+        self.assertEqual(bridge.requests, [])
+
+    def test_success_saves_the_previous_text_exactly_at_mode_0600_and_prints_its_path_and_the_revision(self):
+        previous = "line one \n\n\ttab and trailing spaces   \r\ncaf\u00e9 \u20ac \U0001f600\n\n"
+        bridge = self.serve(self.ok_reply(previous))
+        done = self.set_text()
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        path = self.printed_path(done)
+        self.assertEqual(os.path.dirname(path), os.path.join(self.runtime, "desertbird"))
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        with open(path, "rb") as saved:
+            self.assertEqual(saved.read(), previous.encode("utf-8"))
+        self.assertNotIn("line one", done.stdout)
+        # Feeding the file back through --body-file restores the text byte for byte.
+        bridge.replies.append(self.ok_reply("new text"))
+        self.assertEqual(self.mail("compose-set", "--revision", self.NEW_REVISION, "--body-file", path).returncode, 0)
+        self.assertEqual(bridge.requests[1]["body"], previous)
+
+    def test_an_empty_previous_text_is_saved_as_an_empty_file(self):
+        self.serve(self.ok_reply(""))
+        path = self.printed_path(self.set_text())
+        self.assertEqual(os.path.getsize(path), 0)
+
+    def test_two_runs_make_two_files_and_the_earlier_one_stays(self):
+        self.serve(self.ok_reply("first"), self.ok_reply("second"))
+        first, second = self.printed_path(self.set_text()), self.printed_path(self.set_text())
+        self.assertNotEqual(first, second)
+        self.assertEqual([self.read_file(first), self.read_file(second)], ["first", "second"])
+        self.assertEqual(self.saved_files(), sorted([first, second]))
+
+    def test_a_name_that_is_taken_is_never_overwritten(self):
+        cli = load_script("desertfox")
+        folder = os.path.join(self.runtime, "desertbird")
+        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": self.runtime}), \
+                mock.patch.object(cli.secrets, "token_hex", side_effect=["aaaaaaaa", "aaaaaaaa", "bbbbbbbb"]), \
+                mock.patch.object(cli.time, "strftime", return_value="T"):
+            cli.app = "thunderbird"
+            first = cli.save_previous_text("one")
+            second = cli.save_previous_text("two")
+        self.assertEqual((os.path.basename(first), os.path.basename(second)), ("compose-previous-T-aaaaaaaa.txt", "compose-previous-T-bbbbbbbb.txt"))
+        self.assertEqual((self.read_file(first), self.read_file(second)), ("one", "two"))
+        self.assertEqual(len(os.listdir(folder)), 2)
+
+    @unittest.skipIf(os.geteuid() == 0, "root can write into a read-only folder")
+    def test_a_save_failure_still_prints_the_revision_and_the_previous_text_and_exits_nonzero(self):
+        previous = "typed by the owner  \nsecond line\n"
+        self.serve(self.ok_reply(previous))
+        folder = os.path.join(self.runtime, "desertbird")
+        os.chmod(folder, 0o500)
+        self.addCleanup(os.chmod, folder, 0o700)
+        done = self.set_text()
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(done.stdout, "revision: %s\nprevious_own_text:\n%s" % (self.NEW_REVISION, previous))
+        self.assertIn("could not be saved", done.stderr)
+        self.assertIn("text was replaced", done.stderr)
+
+    def test_every_refusal_prints_its_fixed_text_on_stderr_and_exits_one(self):
+        self.serve(*[{"ok": False, "message": text} for text in self.REFUSALS])
+        for text in self.REFUSALS:
+            done = self.set_text()
+            self.assertEqual((done.returncode, done.stdout, done.stderr), (1, "", "desertfox: %s\n" % text), text)
+        self.assertEqual(self.saved_files(), [])
+
+    def test_the_text_was_set_refusal_says_the_window_changed(self):
+        text = "the text was set, but the window could not be read again"
+        self.serve({"ok": False, "message": text})
+        done = self.set_text()
+        self.assertEqual((done.returncode, done.stdout), (1, ""))
+        self.assertIn(text, done.stderr)
+        self.assertIn("mail compose", done.stderr)
+        self.assertEqual(self.saved_files(), [])
+
+    def test_a_refusal_that_follows_a_lost_extension_says_the_window_may_have_changed(self):
+        self.serve({"ok": False, "message": "the extension did not answer in time"}, {"ok": False, "message": "the extension disconnected"})
+        for _ in range(2):
+            done = self.set_text()
+            self.assertEqual((done.returncode, done.stdout), (1, ""))
+            self.assertIn("may have been replaced", done.stderr)
+
+    def test_malformed_replies_exit_one_and_say_the_window_may_have_changed(self):
+        replies = [{"ok": True}, {"ok": True, "revision": "xyz", "previous_own_text": "t"}, {"ok": True, "revision": self.NEW_REVISION},
+                   {"ok": True, "revision": self.NEW_REVISION, "previous_own_text": 5}, {"ok": True, "revision": self.NEW_REVISION.upper(), "previous_own_text": "t"},
+                   {"ok": False}, b"not json\n", b"[1]\n"]
+        self.serve(*replies)
+        for reply in replies:
+            done = self.set_text()
+            self.assertEqual(done.returncode, 1, reply)
+            self.assertNotIn("revision: ", done.stdout)
+            if reply != {"ok": False}:
+                self.assertIn("may have been replaced", done.stderr, reply)
+
+    def test_a_valid_previous_text_is_kept_even_when_the_revision_is_malformed(self):
+        self.serve({"ok": True, "revision": "bad", "previous_own_text": "keep me"})
+        done = self.set_text()
+        self.assertEqual(done.returncode, 1)
+        path = re.fullmatch(r"previous_text_file: (.+)\n", done.stdout).group(1)
+        self.assertEqual(self.read_file(path), "keep me")
+
+    def test_a_lost_connection_after_sending_is_not_retried_and_says_the_window_may_have_changed(self):
+        bridge = self.serve(None)
+        done = self.set_text()
+        self.assertEqual((done.returncode, done.stdout), (1, ""))
+        self.assertIn("not repeated", done.stderr)
+        self.assertIn("may have been replaced", done.stderr)
+        self.assertEqual(len(bridge.requests), 1)
+
+    def test_a_bridge_that_does_not_answer_in_time_is_reported_as_possibly_changed(self):
+        cli = load_script("desertfox")
+        path = os.path.join(self.runtime, "desertbird", "bridge.sock")
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(listener.close)
+        listener.bind(path)
+        listener.listen(1)
+        body = self.body_file(b"x")
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": self.runtime}), mock.patch.object(cli, "TIMEOUT_S", 0.3), mock.patch.object(sys, "stderr", err):
+            code = cli.main(["--app", "thunderbird", "mail", "compose-set", "--revision", self.REVISION, "--body-file", body])
+        self.assertEqual(code, 1)
+        self.assertIn("did not answer in time", err.getvalue())
+        self.assertIn("may have been replaced", err.getvalue())
+
+    def test_no_bridge_exits_three_with_nothing_sent(self):
+        self.assertEqual(self.set_text().returncode, 3)
+
+    def test_the_cli_revision_pattern_and_wait_match_the_host(self):
+        cli, host = load_script("desertfox"), load_script("desertfox-bridge")
+        self.assertEqual(cli.COMPOSE_REVISION_PATTERN.pattern, host.COMPOSE_REVISION_PATTERN.pattern)
+        self.assertGreater(cli.TIMEOUT_S, host.COMPOSE_SET_TIMEOUT_S)
+        for name in ("verb", "revision", "body", "to", "cc", "subject", "format"):
+            self.assertIn(name, host.COMPOSE_SET_FIELDS)
+
+    def test_help_names_compose_set(self):
+        done = self.mail("compose-set", "--help")
+        self.assertEqual(done.returncode, 0)
+        for text in ("compose-set", "--revision", "--body-file", "bridge_allow_drafts"):
+            self.assertIn(text, done.stdout)
+
+    def test_through_the_real_thunderbird_host_the_frame_and_the_reply_round_trip(self):
+        host = test_bridge.Host(self.runtime, argv=test_bridge.THUNDERBIRD_ARGV)
+        self.addCleanup(host.kill)
+        done = {}
+        thread = threading.Thread(target=lambda: done.update(result=self.set_text("--subject", "s")))
+        thread.start()
+        request = host.read_request()
+        self.assertEqual({name: value for name, value in request.items() if name != "request_id"},
+                         {"verb": "compose_set", "revision": self.REVISION, "body": "new text", "subject": "s"})
+        host.send(dict(self.ok_reply("old"), verb="reply", request_id=request["request_id"]))
+        thread.join(20)
+        self.assertEqual(done["result"].returncode, 0, done["result"].stderr)
+        self.assertEqual(self.read_file(self.printed_path(done["result"])), "old")
 
 
 if __name__ == "__main__":

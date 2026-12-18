@@ -21,8 +21,8 @@ It also owns a Unix socket, $XDG_RUNTIME_DIR/desertfox/bridge.sock, mode 0600. W
 owns the socket and the state file: the first host wins, and a second one waits LOCK_WAIT_S for the lock, then exits
 without saying ready. The socket speaks one JSON object per line, one reply line per request. It answers `ping`,
 `state`, `run`, `list`, `theme`, the Firefox tab verbs `tabs`, `activate`, `clear_preface`, `close` and `capture`, the
-Thunderbird mail reads `folders`, `messages`, `message`, `attachments`, `contacts` and `compose`, and the Thunderbird mail writes `draft` and
-`act` (see MAIL_WRITE_VERBS). Each but `ping` and `state` goes to the
+Thunderbird mail reads `folders`, `messages`, `message`, `attachments`, `contacts` and `compose`, and the Thunderbird mail writes `draft`,
+`compose_set` and `act` (see MAIL_WRITE_VERBS). Each but `ping` and `state` goes to the
 extension as {"verb", "request_id", ...fields}, and the extension decides what runs: it holds the bridge field, the
 never-list, the argument validator, the bridge_share_tabs opt-in and the private-window filter. The host only
 forwards, limits the rate and routes each reply back to the connection that asked. A run reply is cut to `ok` and a
@@ -998,7 +998,7 @@ def mail_read_result(reply):
 # The mail writes. The add-on checks the settings, the address shapes and the identity, and asks a human before an act.
 # The host checks the field types and sizes, sends only the known fields, and cuts the reply to `ok`, a short `message`
 # and an act's `count`, so no draft id or mail data leaves through it.
-MAIL_WRITE_VERBS = ("draft", "act")
+MAIL_WRITE_VERBS = ("draft", "compose_set", "act")
 MAX_RECIPIENTS = 10
 # Room for a display name beside the address. The add-on checks the address shape.
 MAX_ADDRESS_CHARS = 320
@@ -1010,6 +1010,10 @@ MAX_BODY_BYTES = 64 * 1024
 BODY_CONTROL_PATTERN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 MAX_ACT_IDS = 50
 ACT_ACTIONS = ("archive", "trash", "move")
+# The compose window is set in one step, so a compose_set waits like a read.
+COMPOSE_SET_TIMEOUT_S = REQUEST_TIMEOUT_S
+COMPOSE_REVISION_PATTERN = re.compile(r"[0-9a-f]{32}")
+COMPOSE_SET_FIELDS = ("verb", "revision", "body", "to", "cc", "subject", "format")
 # The add-on gives up saving a draft after 30 s and answers "timed out", which comes back inside this wait.
 DRAFT_TIMEOUT_S = 40
 # The add-on's confirm prompt gives up after 30 s, so its "timed out" comes back well inside this wait.
@@ -1057,6 +1061,12 @@ def draft_fields(request):
     if not is_header_text(request.get("subject"), MAX_SUBJECT_CHARS):
         return "subject is a text of at most %d characters, with no control characters" % MAX_SUBJECT_CHARS
     fields["subject"] = request["subject"]
+    problem = body_and_format_problem(request, fields)
+    return problem or fields
+
+
+def body_and_format_problem(request, fields):
+    """Copies the body and the optional format of a draft or a compose_set into `fields`. Returns a refusal text, or None."""
     body = request.get("body")
     size = utf8_size(body) if isinstance(body, str) else None
     if size is None or size > MAX_BODY_BYTES:
@@ -1068,7 +1078,43 @@ def draft_fields(request):
         if request["format"] != "markdown":
             return 'format is "markdown" or left out'
         fields["format"] = "markdown"
-    return fields
+    return None
+
+
+def compose_set_fields(request):
+    """The fields that go to the add-on for a compose_set, or a refusal text. A field the request leaves out stays out of
+    the frame, because a field that is present replaces the one in the compose window. Any field not listed is refused."""
+    unknown = sorted(str(name) for name in request if name not in COMPOSE_SET_FIELDS)
+    if unknown:
+        return "compose_set takes no field '%s'" % unknown[0][:64]
+    revision = request.get("revision")
+    if not (isinstance(revision, str) and COMPOSE_REVISION_PATTERN.fullmatch(revision)):
+        return "revision is 32 lowercase hex digits, as mail compose printed it"
+    fields = {"revision": revision}
+    for name in ("to", "cc"):
+        if name in request:
+            addresses = request[name]
+            if not (isinstance(addresses, list) and len(addresses) <= MAX_RECIPIENTS and all(is_address(address) for address in addresses)):
+                return "%s is a list of at most %d addresses of at most %d characters, with no control characters" % (name, MAX_RECIPIENTS, MAX_ADDRESS_CHARS)
+            fields[name] = addresses
+    if "subject" in request:
+        if not is_header_text(request["subject"], MAX_SUBJECT_CHARS):
+            return "subject is a text of at most %d characters, with no control characters" % MAX_SUBJECT_CHARS
+        fields["subject"] = request["subject"]
+    return body_and_format_problem(request, fields) or fields
+
+
+def compose_set_result(reply):
+    """`ok`, a short `message`, and on success the new revision and the replaced text, each only in its agreed shape. The
+    host checks the shape so a reader of the reply never sees an arbitrary field, and the command line still checks it."""
+    result = run_result(reply)
+    if result["ok"]:
+        revision = reply.get("revision")
+        if isinstance(revision, str) and COMPOSE_REVISION_PATTERN.fullmatch(revision):
+            result["revision"] = revision
+        if isinstance(reply.get("previous_own_text"), str):
+            result["previous_own_text"] = reply["previous_own_text"]
+    return result
 
 
 def act_fields(request):
@@ -1150,13 +1196,15 @@ def answer(request, state, link, limiter, client_left=None):
     if verb in MAIL_WRITE_VERBS:
         if not APPS[state.app]["serves_mail"]:
             return {"ok": False, "message": "mail writes need --app thunderbird"}
-        fields = draft_fields(request) if verb == "draft" else act_fields(request)
+        fields = {"draft": draft_fields, "compose_set": compose_set_fields, "act": act_fields}[verb](request)
         if isinstance(fields, str):
             return {"ok": False, "message": fields}
         if not limiter.admit():
             return RATE_LIMITED
         if verb == "draft":
             return run_result(link.ask("draft", fields, DRAFT_TIMEOUT_S))
+        if verb == "compose_set":
+            return compose_set_result(link.ask("compose_set", fields, COMPOSE_SET_TIMEOUT_S))
         return answer_act(fields, link, client_left)
     if verb in TAB_VERBS:
         if not APPS[state.app]["serves_tabs"]:

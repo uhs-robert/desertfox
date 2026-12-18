@@ -117,6 +117,76 @@ class DraftTest(WriteTestCase):
         self.assertEqual((sent["body"], result), (body, {"ok": True}))
 
 
+COMPOSE_SET = {"verb": "compose_set", "revision": "0123456789abcdef" * 2, "body": "New text\n"}
+COMPOSE_SET_OK = {"ok": True, "revision": "fedcba9876543210" * 2, "previous_own_text": "Old text  \n"}
+
+
+class ComposeSetTest(WriteTestCase):
+    def test_the_frame_holds_only_the_given_fields_and_the_reply_keeps_the_revision_and_the_previous_text(self):
+        host = self.start_bird()
+        sent, result = self.answer(host, COMPOSE_SET, dict(COMPOSE_SET_OK, extra="leak", message=5))
+        self.assertEqual(sent, dict(COMPOSE_SET, request_id=sent["request_id"]))
+        self.assertEqual(result, {"ok": True, "revision": COMPOSE_SET_OK["revision"], "previous_own_text": COMPOSE_SET_OK["previous_own_text"]})
+        full = dict(COMPOSE_SET, to=["a@b"], cc=[], subject="s", format="markdown")
+        sent, _ = self.answer(host, full, COMPOSE_SET_OK)
+        self.assertEqual(sent, dict(full, request_id=sent["request_id"]))
+
+    def test_an_empty_body_and_empty_lists_pass(self):
+        host = self.start_bird()
+        sent, _ = self.answer(host, dict(COMPOSE_SET, body="", to=[], cc=[], subject=""), COMPOSE_SET_OK)
+        self.assertEqual((sent["body"], sent["to"], sent["cc"], sent["subject"]), ("", [], [], ""))
+
+    def test_a_refusal_keeps_its_message_and_a_malformed_success_loses_its_bad_fields(self):
+        host = self.start_bird()
+        _, result = self.answer(host, COMPOSE_SET, {"ok": False, "message": "the draft changed since it was read", "revision": "x", "previous_own_text": "leak"})
+        self.assertEqual(result, {"ok": False, "message": "the draft changed since it was read"})
+        _, result = self.answer(host, COMPOSE_SET, {"ok": True, "revision": "nope", "previous_own_text": 5})
+        self.assertEqual(result, {"ok": True})
+
+    def test_a_request_of_the_wrong_shape_is_refused_and_never_reaches_the_add_on(self):
+        host = self.start_bird()
+        for change in (
+            {"revision": None}, {"revision": 5}, {"revision": "abc"}, {"revision": "0123456789ABCDEF" * 2}, {"revision": "0" * 33},
+            {"body": None}, {"body": 5}, {"body": "b" * (64 * 1024 + 1)}, {"body": "\ud800"}, {"body": "a\x00b"}, {"body": "esc\x1b"},
+            {"to": "a@b"}, {"to": ["a@b"] * 11}, {"to": [""]}, {"to": [3]}, {"to": ["a\nb@c"]}, {"to": None},
+            {"cc": ["a@b"] * 11}, {"cc": "a@b"}, {"cc": None},
+            {"subject": "s" * 999}, {"subject": "Hi\nBcc: x@y"}, {"subject": 5}, {"subject": None},
+            {"format": "html"}, {"format": "Markdown"}, {"format": None}, {"format": ["markdown"]},
+            {"from": "me@example.org"}, {"reply_to_id": 7}, {"account": "a1"}, {"extra": "x"},
+        ):
+            with self.subTest(change=change):
+                request = dict(COMPOSE_SET, **change)
+                if "body" in change and change["body"] is None or "revision" in change and change["revision"] is None:
+                    request.pop("body" if "body" in change else "revision")
+                reply = self.ask_bird(request)
+                self.assertIs(reply["ok"], False)
+                self.assertNotEqual(reply["message"], "request too large")
+        self.assert_nothing_sent(host)
+
+    def test_the_caps_themselves_pass_and_a_64_kib_body_of_escapes_fits_the_request_cap(self):
+        host = self.start_bird()
+        request = dict(COMPOSE_SET, to=["a" * 320] * 10, cc=["c@d"] * 10, subject="s" * 998, body="b" * (64 * 1024))
+        sent, result = self.answer(host, request, COMPOSE_SET_OK)
+        self.assertEqual((sent["body"], result["ok"]), (request["body"], True))
+        for body in ("\n" * (64 * 1024), "\"\\\t\r" * (16 * 1024), "\u20ac" * (64 * 1024 // 3)):
+            sent, result = self.answer(host, dict(COMPOSE_SET, body=body), COMPOSE_SET_OK)
+            self.assertEqual((sent["body"], result["ok"]), (body, True))
+
+    def test_the_firefox_socket_refuses_it(self):
+        host = self.start(argv=FIREFOX_ARGV)
+        self.assertEqual(self.ask(COMPOSE_SET), {"ok": False, "message": "mail writes need --app thunderbird"})
+        self.assert_nothing_sent(host)
+
+    def test_it_shares_the_host_rate_limit_with_the_other_writes(self):
+        host = self.start_bird()
+        for _ in range(5):
+            self.answer(host, COMPOSE_SET, COMPOSE_SET_OK)
+            self.answer(host, DRAFT, {"ok": True})
+        self.assertEqual(self.ask_bird(COMPOSE_SET), RATE_LIMITED)
+        self.assertEqual(self.ask_bird(DRAFT), RATE_LIMITED)
+        self.assert_nothing_sent(host)
+
+
 class ActTest(WriteTestCase):
     def test_each_action_goes_to_the_add_on_with_only_its_fields_and_the_reply_is_cut_to_the_count(self):
         host = self.start_bird()
