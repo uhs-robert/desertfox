@@ -4,7 +4,7 @@ import { best_effort, keep_chain, warn_and_go } from "../shared/swallow.ts";
 import type { MergedConfig, SettingEdits } from "../shared/config.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY } from "../shared/prefix_tree.ts";
 import { registry } from "../shared/registry/builtin.ts";
-import { container_names, send_to_tab } from "./browser_deps.ts";
+import { container_names, send_to_chat_pages, send_to_tab } from "./browser_deps.ts";
 import { compile_config } from "./compile.ts";
 import type { CompileInput } from "./compile.ts";
 import type { KeymapState } from "./keymap_message.ts";
@@ -305,6 +305,7 @@ export function create_config_store(deps: Pick<Services, "snippets" | "autoconfi
     const tabs = await browser.tabs.query({});
     // Not awaited, for the reason `tell_tabs` in macro_recorder.ts gives.
     for (const tab of tabs) if (tab.id !== undefined) void best_effort(send_to_tab(tab.id, { type: "tree_updated" }));
+    void send_to_chat_pages({ type: "tree_updated" });
   }
 
   return {

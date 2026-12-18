@@ -99,6 +99,8 @@ const GOLDEN_LISTENERS = [
   "listen windows.onCreated from background/workspace_browser.ts",
   "listen windows.onRemoved from background/workspace_browser.ts",
   "listen runtime.onConnect from background/main.ts",
+  // The chatbot page's window end.
+  "listen windows.onRemoved from background/main.ts",
   // The locked page end, then the base channel of the browser module.
   "listen storage.onChanged from background/main.ts",
   "listen tabs.onUpdated from background/main.ts",

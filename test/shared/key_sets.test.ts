@@ -1,7 +1,7 @@
 // The pure cuts of a key tree that build a panel's which-key list.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { only_leaves, only_panel_list_keys } from "../../src/shared/key_sets.ts";
+import { ADDON_PANEL_KEYS, CHAT_PAGE_KEYS, chat_leaf_in_place, is_own_key, only_leaves, only_panel_list_keys } from "../../src/shared/key_sets.ts";
 import type { TreeBranch, TreeLeaf } from "../../src/shared/prefix_tree.ts";
 
 const leaf = (id: string, mark = id): TreeLeaf => ({ kind: "leaf", label: mark, steps: [{ invocation: { id }, runs_in: "background", count_rule: "none" } as never] });
@@ -33,4 +33,21 @@ test("only_panel_list_keys lists a guarded leaf only when every arm of its guard
 test("only_panel_list_keys keeps the place's own keys", () => {
   const tree = branch({ j: leaf("scroll.lines"), d: leaf("tab.close") });
   assert.deepEqual(Object.keys(only_panel_list_keys({ "scroll.lines": {} }, walks, tree)!.children), ["j"]);
+});
+
+test("the chatbot's keys are the panel's with every visual action but ask, and without the keys that draw the line over the page", () => {
+  for (const id of ["cmdline.open", "find.open"]) assert.ok(Object.hasOwn(ADDON_PANEL_KEYS, id) && !Object.hasOwn(CHAT_PAGE_KEYS, id), id);
+  for (const id of ["vim.enter", "vim.move", "hint.run", "caret.move", "mode.escape", "help.whichkey"]) assert.ok(Object.hasOwn(CHAT_PAGE_KEYS, id), id);
+  for (const action of ["yank", "swap", "search", "menu"]) assert.ok(is_own_key(CHAT_PAGE_KEYS, { id: "visual.act", args: { action } }), action);
+  assert.ok(!is_own_key(CHAT_PAGE_KEYS, { id: "visual.act", args: { action: "ask" } }), "ga would ask the chatbot about its own page");
+  assert.ok(!is_own_key(ADDON_PANEL_KEYS, { id: "visual.act", args: { action: "search" } }), "the panel's set is unchanged");
+});
+
+test("a leaf of the chatbot's keymap stays whole when every step is its own, and otherwise goes to the background whole so it is run on the tab or refused with a toast", () => {
+  const own = { kind: "leaf", steps: [{ invocation: { id: "vim.enter", args: {} }, runs_in: "content", count_rule: "none" }] } as unknown as TreeLeaf;
+  assert.equal(chat_leaf_in_place(CHAT_PAGE_KEYS, own), own);
+  const line = { kind: "leaf", steps: [{ invocation: { id: "cmdline.open", args: {} }, runs_in: "content", count_rule: "none" }] } as unknown as TreeLeaf;
+  assert.deepEqual(chat_leaf_in_place(CHAT_PAGE_KEYS, line).steps.map((step) => [step.invocation.id, step.runs_in]), [["cmdline.open", "background"]]);
+  const mixed = { kind: "leaf", steps: [...own.steps, ...line.steps] } as TreeLeaf;
+  assert.deepEqual(chat_leaf_in_place(CHAT_PAGE_KEYS, mixed).steps.map((step) => step.runs_in), ["background", "background"], "a sequence never runs half");
 });

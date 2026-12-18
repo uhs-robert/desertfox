@@ -31,7 +31,7 @@ import { browser_jump_store } from "./jump_store.ts";
 import { in_browser_is_other_addon_page } from "./text_origin.ts";
 import type { SnippetDeps } from "./snippets.ts";
 import { is_surface_frame } from "./surfaces.ts";
-import { ignore_refusal, refused_as } from "../shared/swallow.ts";
+import { best_effort, ignore_refusal, refused_as } from "../shared/swallow.ts";
 
 declare const browser: MessagingBrowser;
 
@@ -42,6 +42,17 @@ let locked_tabs: LockedTabs | undefined;
 export const reach_locked_tabs = (route: LockedTabs): void => {
   locked_tabs = route;
 };
+
+// The AI chatbot's page (`chat_page.ts`) is a surface that no `tabs.sendMessage` to a frame reaches. Its frame ids go to it, and its bundles load through the module.
+type ChatRoute = { owns: (frame_id: number) => Promise<boolean>; send: (frame_id: number, message: unknown) => Promise<unknown>; load: (document_id: string, name: string, retry: boolean) => Promise<void>; each_frame: () => Promise<number[]> };
+let chat_route: ChatRoute | undefined;
+export const reach_chat_pages = (route: ChatRoute): void => {
+  chat_route = route;
+};
+// A message for every chatbot page that is up, as `tree_updated` goes to every tab. Not awaited by the caller.
+export async function send_to_chat_pages(message: BackgroundToContent): Promise<void> {
+  for (const frame_id of (await chat_route?.each_frame()) ?? []) void best_effort(send_to_tab(-1, message, frame_id));
+}
 
 // Resolves when the browser module snapshot write that a config change started is done (`settled` of `browser_module_rpc.ts`). Unset while the module is not wired.
 let snapshot_settled: (() => Promise<void>) | undefined;
@@ -84,6 +95,8 @@ const shows_addon_page = (tab_id: number, frame_id?: number): Promise<boolean> =
 // Without a frame id the message reaches every frame, which shows a toast in each.
 export async function send_to_tab<R extends BackgroundToContent>(tab_id: number, message: R, frame_id?: number): Promise<TabAnswer<R>> {
   if (is_surface_frame(frame_id)) {
+    const chat = chat_route;
+    if (chat && frame_id !== undefined && (await chat.owns(frame_id))) return (await chat.send(frame_id, message)) as TabAnswer<R>;
     if (!locked_tabs?.send_to_surface) throw new Error("no browser module");
     return (await locked_tabs.send_to_surface(frame_id!, message)) as TabAnswer<R>;
   }
@@ -116,6 +129,7 @@ export const step_routes: StepRoutes = {
 
 // A tab with no content script rejects the send, so a ping settles the question without content's help. The ping goes to one frame, the top one by default: on about:preferences the web iframes answer a tab-wide ping while the page itself has no page code. A key typed in an iframe asks about that iframe.
 export async function has_content_script(tab_id: number, frame_id = 0): Promise<boolean> {
+  if (is_surface_frame(frame_id) && (await chat_route?.owns(frame_id))) return true;
   if (is_surface_frame(frame_id)) return locked_tabs?.is_live_surface ? refused_as(locked_tabs.is_live_surface(frame_id), false) : false;
   try {
     await browser.tabs.sendMessage(tab_id, { type: "ping" }, { frameId: frame_id });
@@ -261,6 +275,17 @@ const bundle_load_log = create_load_log(
 
 // Document start runs the script at once, so a page that is still loading does not hold the keys the bundle waits for.
 export const bundle_loader_deps: BundleLoaderDeps = {
+  load_chat: async ({ document_id }, name, retry) => {
+    const started_ms = performance.now();
+    let ok = false;
+    try {
+      if (!chat_route) throw new Error("no chatbot page support");
+      await chat_route.load(document_id, name, retry);
+      ok = true;
+    } finally {
+      void bundle_load_log.record({ tab_id: -1, frame_id: -1, file: `${name}.js`, ok, route: "chat_page", ms: performance.now() - started_ms });
+    }
+  },
   inject: async ({ tab_id, frame_id }, file) => {
     const started_ms = performance.now();
     let ok = false;

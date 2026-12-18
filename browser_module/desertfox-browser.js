@@ -264,7 +264,7 @@
       "sidebar_panel.list": { args: {}, reply: true, max_bytes: 16384 },
       "ai_chat.ask": { args: { prompt: "chat_prompt", text: "chat_text", tab_id: "optional_int" }, reply: true, max_bytes: 33792 },
       "chat_page.find": { args: { document: "document_uuid" }, reply: true, max_bytes: 256 },
-      "chat_page.load": { args: { document: "document_uuid", bundle: "bundle" }, reply: true, max_bytes: 256 },
+      "chat_page.load": { args: { document: "document_uuid", bundle: "bundle", retry: "optional_int" }, reply: true, max_bytes: 256 },
       "chat_page.caret": { args: { document: "document_uuid", hidden: "int" }, reply: true, max_bytes: 256 },
       "address_bar.open": { args: { text: "text", tab_id: "optional_int" }, reply: true, max_bytes: 4096 },
       "cmdline_panel.open": { args: { tab_id: "int", strip: "optional_int", place: "optional_text" }, reply: true, max_bytes: 256 },

@@ -81,9 +81,10 @@ import { check_args } from "../shared/registry/check_args.ts";
 import { COMPILED_KEYMAP_STORAGE_KEY, current_keymap } from "../shared/prefix_tree.ts";
 import { shown_keymap } from "../shared/window_table.ts";
 import { ask_chapters } from "./chapter_list.ts";
-import { bundle_loader, has_content_script, reach_bar_toasts, reach_locked_tabs, reach_snapshot_settled, send_editor_done, send_to_tab, show_toast_on_tab, step_routes } from "./browser_deps.ts";
+import { bundle_loader, has_content_script, notify, reach_bar_toasts, reach_chat_pages, reach_locked_tabs, send_to_chat_pages, reach_snapshot_settled, send_editor_done, send_to_tab, show_toast_on_tab, step_routes } from "./browser_deps.ts";
 import { addons_setting_on, create_browser_module_rpc, pages_setting_on } from "./browser_module_rpc.ts";
 import { surface_frame_of } from "./surfaces.ts";
+import { create_chat_page } from "./chat_page.ts";
 import { create_module_run, create_tab_range_run } from "./browser_module_run.ts";
 import { browser_strip_drop_deps, create_strip_drop } from "./strip_drop.ts";
 import { create_macro_steps, create_module_turns } from "./browser_module_macro_step.ts";
@@ -418,6 +419,24 @@ const browser_module_rpc = create_browser_module_rpc({
   surfaces_ended: (surfaces) => void browser_module.forget_surfaces(surfaces).catch(warn_and_go("browser_module.forget_surfaces")),
 });
 reach_locked_tabs(browser_module_rpc);
+// The AI chatbot's page: a web page in no tab, which the module finds and loads bundles into. Built before the module, which asks it which surfaces are live.
+const chat_page = create_chat_page({
+  session: browser.storage.session,
+  own_id: browser.runtime.id,
+  is_on: () => pages_setting_on(browser.storage.local),
+  is_matched: module_is_matched,
+  read_hello: read_module_hello,
+  call: (kind, args, answer_ms) => browser_module_call.call(kind, args, answer_ms),
+  active_tab: async (window_id) => (await ignore_refusal(browser.tabs.query({ windowId: window_id, active: true })))?.[0],
+  // The bundled types omit `documentId`. A document that left rejects the send.
+  send_to_document: (tab_id, document_id, message) => browser.tabs.sendMessage(tab_id, message as BackgroundToContent, { documentId: document_id } as unknown as { frameId: number }),
+  notify: (text) => notify({ id: "chat_page", message: text }),
+  surfaces_ended: (surfaces) => void browser_module.forget_surfaces(surfaces).catch(warn_and_go("browser_module.forget_surfaces")),
+  now: Date.now,
+});
+reach_chat_pages(chat_page);
+void chat_page.reset().catch(warn_and_go("chat_page.reset"));
+browser.windows.onRemoved.addListener((window_id) => void chat_page.window_removed(window_id).catch(warn_and_go("chat_page.window_removed")));
 reach_snapshot_settled(browser_module_rpc.settled);
 browser.storage.onChanged.addListener((changes, area) => browser_module_rpc.storage_changed(changes, area));
 // A locked tab's lock ends on the module's `page_gone`, not on a load event: Firefox reports a second load for a PDF that stays.
@@ -467,7 +486,10 @@ const browser_module = create_browser_module({
   is_on: () => module_setting_on(browser.storage.local),
   read_bar_config: () => read_bar_config(browser.storage.local),
   read_theme: async () => (await browser.storage.local.get(THEME_STORAGE_KEY))[THEME_STORAGE_KEY],
-  on_bar_change: () => void browser.tabs.query({}).then((tabs) => tabs.forEach((tab) => tab.id === undefined || void best_effort(send_to_tab(tab.id, { type: "tree_updated" })))).catch(warn_and_go("browser_module.on_bar_change")),
+  on_bar_change: () => {
+    void browser.tabs.query({}).then((tabs) => tabs.forEach((tab) => tab.id === undefined || void best_effort(send_to_tab(tab.id, { type: "tree_updated" })))).catch(warn_and_go("browser_module.on_bar_change"));
+    void send_to_chat_pages({ type: "tree_updated" });
+  },
   check_args: module_check_args,
   locked_commands,
   find_command: (id) => registry.get(id),
@@ -509,7 +531,7 @@ const browser_module = create_browser_module({
   // A web page's yank never raises a desktop notification, so a module notice that no page or bar can show is dropped.
   show_notice: (tab_id, id, text, kind) => show_toast_on_tab({ tab_id }, id, text, kind, { desktop_fallback: false }),
   tab_exists: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id))) !== undefined,
-  is_live_surface: (surface) => browser_module_rpc.is_live_surface(surface_frame_of(surface)),
+  is_live_surface: async (surface) => (await chat_page.owns(surface_frame_of(surface))) || browser_module_rpc.is_live_surface(surface_frame_of(surface)),
   read_disabled,
   read_blur_on_load: () => stored_setting_on(browser.storage.local, "blur_on_load"),
   read_keymap: () => stored_keymap(browser.storage.local),
@@ -646,7 +668,7 @@ const handlers = {
   ...page_handlers({ get_config, settings_messages, keymap_messages, engine_messages, alias_messages, theme_messages, quickmark_messages, font_names, toolbar, change_site_keys_in_file, change_site_rule_in_file, preview_config_import, import_config, read_keymap_state, read_engine_state, remove_snippet, save_config_file, choose_host_start, reload_config }),
   ...content_handlers({ get_config, get_search_engine_names, snippets, is_own_page, tab_modes, tab_insert, tab_item, media_discovery, tab_media, bridge, macro_replay, hint_frames, find_scan, external_editor, editor_ext_for, jump_step, jump_leave, global_mark_jump, cmdline, complete_items, inspect_relay, open_help, repeat_memory, frame_cue, router, router_deps, media_quality, browser_module, is_locked_tab: browser_module_rpc.is_locked_tab, cmdline_panel, context_menu_pick: { read_hello: read_module_hello, call: (kind, args) => browser_module_call.call(kind, args) } }),
 } satisfies Handlers<keyof ToBackground>;
-browser.runtime.onMessage.addListener(dispatch(handlers, is_own_page));
+browser.runtime.onMessage.addListener(chat_page.listener(dispatch(handlers, is_own_page)));
 // A locked page is never an extension page, whatever its message says.
 const locked_page_dispatch = dispatch(handlers, () => false);
 

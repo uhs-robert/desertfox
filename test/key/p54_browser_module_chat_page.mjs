@@ -1,4 +1,4 @@
-// The browser module's half of the AI chatbot's page (browser_module/desertfox-chat-page.js), on a local page set as the chatbot's provider. The extension sends no such request yet, so each case writes the request into the module's message list as the extension would and reads the reply.
+// The browser module's half of the AI chatbot's page (browser_module/desertfox-chat-page.js), on a local page set as the chatbot's provider. Each case writes the request into the module's message list as the extension would and reads the reply. The extension answers the page's own messages meanwhile (p76_chat_page covers that end).
 // Which document the module takes, through navigation, a provider change, a close and a reopen; a bundle load into Firefox's own content script there, once per document; and the caret sheet, which goes when the page leaves, the pref goes off or page code goes off.
 import { createServer } from "node:http";
 import { evaluate_in_browsing_context } from "./rdp.mjs";

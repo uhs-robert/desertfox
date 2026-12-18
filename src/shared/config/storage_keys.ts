@@ -232,3 +232,7 @@ export async function read_warnings(storage: { local: StorageRead; session: Stor
 }
 // The sidebar panels and popups of other add-ons where the in-page DesertFox runs (`background/surfaces.ts`): surface id to `{ kind?, document_id?, window_id?, left }`, and no address or text. Dropped when a setting or the module goes off and when the window closes.
 export const BROWSER_MODULE_SURFACES_STORAGE_KEY = "desertfox_browser_module_surfaces";
+// The AI chatbot's page of each window (`background/chat_page.ts`): the browser's id to `{ document_id, window_id, is_private }`, and no address or text. Dropped when the background starts and when the window closes.
+export const BROWSER_MODULE_CHAT_PAGES_STORAGE_KEY = "desertfox_browser_module_chat_pages";
+// Whether the desktop notice for the chatbot's page without the module went out in this Firefox session.
+export const BROWSER_MODULE_CHAT_NOTICE_STORAGE_KEY = "desertfox_browser_module_chat_notice";

@@ -713,6 +713,8 @@ The AI chatbot's page (Firefox 162.0.1, key piece `p54_browser_module_chat_page`
 - A navigation in the chatbot's <browser> is a new document id, and Back to a simple page restores the same id from the back-forward cache. A provider change is a new document in the same <browser>. Closing and opening the panel again makes a new <browser>.
 - The chatbot opens its provider's page in a private window too.
 - The same user sheet, from a frame script in the chatbot's <browser>, hides the caret of a focused email field there.
+- Not reproduced: `executeScript` may resolve without running a script that Firefox skipped because the document entered the back-forward cache while the script compiled. The extension therefore checks that the bundle's handler registered, and asks again when it did not.
+- A page that enters the back-forward cache while its `runtime.sendMessage` for a bundle load waits never gets the answer, not after Back either, nor past the background's 10 s deadline (key piece `p76_chat_page`: `<A-n>` then Escape and a navigation at once). The page therefore ends such a load itself on `pagehide`; a tab switch keeps the load, because that page stays alive and the answer still comes.
 
 Not measured: the real `storage.session` channel, a dark theme, scanned, large or form PDFs, real Reader View articles, and an IME.
 

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
-import { BROWSER_MODULE_PROTOCOL_VERSION as V } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION as V, CHAT_PAGE_NOT_THE_CHAT } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { create_firefox, source_of } from "./fake_firefox.ts";
 
@@ -96,7 +96,7 @@ function world({ private_window = false, private_access = false, config = ON_CON
   }
   const chat_id = () => document_id(chat.shown.inner);
   const find = (document = chat_id()) => ask("chat_page.find", { document });
-  const load = (bundle = "vim", document = chat_id()) => ask("chat_page.load", { document, bundle });
+  const load = (bundle = "vim", document = chat_id(), retry?: number) => ask("chat_page.load", { document, bundle, ...(retry === undefined ? {} : { retry }) });
   const caret = (hidden: number, document = chat_id()) => ask("chat_page.caret", { document, hidden });
   return { firefox, window, win, extension, tab, chat, panel, sidebar, executed, script, background, tab_wrapper, find, load, caret, ask, chat_id };
 }
@@ -258,6 +258,71 @@ test("a bundle loads once per document: a repeat joins the first load, a new doc
   env.firefox.extension_writes(BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY, ON_CONFIG);
   assert.deepEqual(await env.load("vim"), { ok: true });
   assert.equal(env.executed.length, 4, "a reloaded DesertFox has an empty bundle host");
+});
+
+test("Back to a cached document keeps its record: a bundle it loaded is not run again", async () => {
+  const env = world();
+  assert.deepEqual(await env.load("vim"), { ok: true });
+  env.chat.shown.inner = 60;
+  assert.deepEqual(await env.load("vim"), { ok: true });
+  assert.deepEqual(await env.load("ui"), { ok: true });
+  assert.equal(env.executed.length, 3);
+  env.chat.shown.inner = 50;
+  assert.deepEqual(await env.load("vim"), { ok: true });
+  env.chat.shown.inner = 60;
+  assert.deepEqual(await env.load("ui"), { ok: true });
+  assert.equal(env.executed.length, 3, "the records of both documents stayed");
+});
+
+test("a document's record goes once its document is closed, and a browser keeps at most 8 documents, the least recently used first", async () => {
+  const env = world();
+  const globals = new Map<number, { innerWindowId: number; isClosed?: boolean }>();
+  // Firefox gives the same object for a document until it is closed.
+  const descriptor = Object.getOwnPropertyDescriptor(env.chat.browsing_context, "currentWindowGlobal")!;
+  Object.defineProperty(env.chat.browsing_context, "currentWindowGlobal", {
+    get() {
+      const global = descriptor.get!.call(env.chat.browsing_context) as { innerWindowId: number };
+      if (!globals.has(global.innerWindowId)) globals.set(global.innerWindowId, global);
+      return globals.get(global.innerWindowId);
+    },
+  });
+  for (let inner = 1; inner <= 9; inner++) {
+    env.chat.shown.inner = inner;
+    assert.deepEqual(await env.load("vim"), { ok: true });
+  }
+  assert.equal(env.executed.length, 9);
+  env.chat.shown.inner = 9;
+  await env.load("vim");
+  env.chat.shown.inner = 2;
+  await env.load("vim");
+  assert.equal(env.executed.length, 9, "the second oldest is still kept");
+  env.chat.shown.inner = 1;
+  await env.load("vim");
+  assert.equal(env.executed.length, 10, "the oldest went past 8 and loads again");
+  env.chat.shown.inner = 5;
+  await env.load("vim");
+  assert.equal(env.executed.length, 10);
+  env.chat.shown.inner = 5;
+  globals.get(5)!.isClosed = true;
+  await env.load("vim");
+  assert.equal(env.executed.length, 11, "a closed document's record is dropped, and a reused id starts again");
+});
+
+test("a retry says the bundle did not register: the record goes and the bundle runs again", async () => {
+  const env = world();
+  assert.deepEqual(await env.load("vim"), { ok: true });
+  assert.deepEqual(await env.load("vim", env.chat_id(), 0), { ok: true });
+  assert.equal(env.executed.length, 1, "retry 0 is a plain ask");
+  assert.deepEqual(await env.load("vim", env.chat_id(), 1), { ok: true });
+  assert.equal(env.executed.length, 2);
+  assert.deepEqual(await env.load("vim"), { ok: true });
+  assert.equal(env.executed.length, 2, "the new record holds");
+  assert.deepEqual(await env.load("ui", env.chat_id(), 1), { ok: true });
+  assert.equal(env.executed.length, 3, "a retry of a bundle with no record is a first load");
+  assert.equal((await env.load("vim", env.chat_id(), 2)).ok, false);
+  env.chat.shown.inner = 70;
+  assert.deepEqual(await env.load("vim", document_id(50), 1), refused(NOT_THE_CHAT), "a retry for a document that left runs nothing");
+  assert.equal(env.executed.length, 3);
 });
 
 test("a load Firefox refuses, as for a document that left before the script ran, is refused and tried again on the next ask", async () => {
@@ -455,6 +520,7 @@ test("a dead window's sheet calls throw, and the frame script keeps going", () =
 test("the feature's copies equal src/shared and the extension: the config key, the version and the caret sheet, in both halves and in the locked pages file", async () => {
   assert.match(source, new RegExp(`const CONFIG_SNAPSHOT_KEY = "${BROWSER_MODULE_SNAPSHOT_CONFIG_STORAGE_KEY}";`));
   assert.match(source, new RegExp(`const PROTOCOL_VERSION = ${V};`));
+  assert.match(source, new RegExp(`const NOT_THE_CHAT = ${JSON.stringify(CHAT_PAGE_NOT_THE_CHAT)};`));
   const background = source_of("../src/background/content_messages.ts");
   const css = /const HIDDEN_FIELD_CARET_CSS = ("[^"]+");/.exec(background)![1]!;
   const sheets = [...source.matchAll(/const FIELD_CARET_SHEET = (.+);/g), ...source_of("desertfox-locked-pages.js").matchAll(/const FIELD_CARET_SHEET = (.+);/g)].map((match) => match[1]);

@@ -12,7 +12,7 @@ import type { RepeatMemory } from "./repeat_memory.ts";
 import { create_step_recorder, type RecordStep } from "./record_step.ts";
 import { place_in_tab, type JumpEntry } from "../shared/jump_names.ts";
 import { ignore_refusal, keep_chain, refused_as, warn_and_go } from "../shared/swallow.ts";
-import { command_in_surface, is_surface_frame, place_of } from "./surfaces.ts";
+import { command_in_surface, is_surface_frame, place_of, REFUSED_CHAT_MESSAGE } from "./surfaces.ts";
 import type { SurfaceKind } from "./surfaces.ts";
 
 export type ActiveTab = { tab_id: number; window_id: number; url: string | undefined; incognito?: boolean };
@@ -175,11 +175,16 @@ export function create_router(deps: RouterDeps): Router {
     const first_started_ms = performance.now();
     const in_surface = is_surface_frame(requested.frame_id);
     const place = in_surface ? place_of(requested.invocations, deps.get_command, requested.surface_kind) : undefined;
-    if (in_surface && place === undefined) return { ok: true };
+    if (in_surface && place === undefined) {
+      // A panel stays silent. The chatbot's page says so, where the silence is the complaint.
+      if (requested.surface_kind === "chat" && requested.sender_tab_id !== undefined) await deps.show_refusal(requested.sender_tab_id, { id: requested.invocations[0]?.id ?? "desertfox", message: REFUSED_CHAT_MESSAGE.message }, requested.frame_id);
+      return { ok: true };
+    }
     const request = place === undefined ? requested : { ...requested, may_prompt: false, invocations: requested.invocations.map((invocation) => ({ ...invocation, ...command_in_surface(invocation) })), ...(place === "tab" && { frame_id: 0, walked_from: requested.frame_id! }) };
     // The page code of a surface hears nothing of the tab.
     const answer = (response: RunResponse): RunResponse => (place === "tab" ? { ok: true } : response);
-    const pages: Pages = { from_addon: request.from_addon === true || in_surface };
+    // The chatbot's page is a web page: its text follows the web page rule.
+    const pages: Pages = { from_addon: request.from_addon === true || (in_surface && request.surface_kind !== "chat") };
     const first_now = await read_now(request, true, pages);
     const is_private = first_now.active?.incognito === true;
     const held_repeat = request.repeat === true;
@@ -196,7 +201,8 @@ export function create_router(deps: RouterDeps): Router {
       // A sender that closed mid-command falls back to the active tab. Do not show a private refusal in a normal window, or the reverse.
       if (sender_gone && (active?.incognito === true) !== is_private) return answer({ ok: false, refusal });
       // The panel's line sits over a page with no content script, so its toast would fall back to a notification. The line shows the refusal as its note.
-      if (!(request.from_panel && request.from_open_line && request.skip_repeat)) await deps.show_refusal(context.tab_id, refusal, context.frame_id);
+      // A failure with no message, such as a bundle load the page left behind, is no fault to show.
+      if (message && !(request.from_panel && request.from_open_line && request.skip_repeat)) await deps.show_refusal(context.tab_id, refusal, context.frame_id);
       return answer({ ok: false, refusal });
     };
     // Over every step before the first runs, so a sequence never runs half.

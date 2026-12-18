@@ -122,18 +122,25 @@
       return { ok: true, value: JSON.stringify({ surface: browser.browserId, window_id, private: is_private }) };
     });
 
-    // The loads of the document each chatbot <browser> shows, by bundle name, so a request that repeats after a lost reply never runs a bundle twice. A new document or a reloaded DesertFox starts an empty list.
-    const loads_of = new WeakMap();
+    // The loads of each document the chatbot's <browser> holds, by bundle name, so a request that repeats after a lost reply never runs a bundle twice. Back restores a document from the back-forward cache with its bundles still loaded, so the record of a document that left stays while the document may come back.
+    // A record goes when its document is closed, when DesertFox reloads, and past MAX_DOCUMENT_RECORDS per <browser>, the least recently used first. Firefox keeps at most 8 pages in the cache, so a document that outlives its record has been dropped by Firefox too.
+    const MAX_DOCUMENT_RECORDS = 8;
+    const records_of = new WeakMap();
     function loads_in({ browser, global, extension }) {
-      const kept = loads_of.get(browser);
-      if (kept?.inner === global.innerWindowId && kept.extension === extension) return kept.loads;
-      const loads = new Map();
-      loads_of.set(browser, { inner: global.innerWindowId, extension, loads });
-      return loads;
+      let records = records_of.get(browser);
+      if (!records) records_of.set(browser, (records = new Map()));
+      for (const [inner, record] of records) if (record.extension !== extension || record.global.isClosed === true) records.delete(inner);
+      const inner = global.innerWindowId;
+      const record = records.get(inner) ?? { extension, global, loads: new Map() };
+      // Reinserted last, so the oldest use is first in line to go.
+      records.delete(inner);
+      records.set(inner, record);
+      while (records.size > MAX_DOCUMENT_RECORDS) records.delete(records.keys().next().value);
+      return record.loads;
     }
 
     // Firefox's own `tabs.executeScript`, from the tab wrapper of the window's selected tab with the chatbot's browsing context in place of the tab's. Firefox then builds its message to the page's process itself and applies its own host and domain checks.
-    // It reads the document in this same turn, so the page cannot change between the check and the load. It gives a promise that rejects when the document left before the script ran.
+    // It reads the document in this same turn, so the page cannot change between the check and the load. It rejects when the document left before the script ran. It resolves, and says nothing more, when Firefox skipped the script: the page confirms that its bundle registered (`retry`).
     async function run_bundle({ win, browser, extension }, bundle) {
       const background = [...extension.views].find((view) => view.viewType === "background");
       const tab = extension.tabManager.getWrapper(win.gBrowser.selectedTab);
@@ -144,10 +151,13 @@
       await chat.executeScript(background, { file: `${extension.baseURI.spec}${bundle}.js`, code: null, frameId: null, allFrames: false, matchAboutBlank: null, runAt: "document_start", cssOrigin: null });
     }
 
-    core.register_kind("chat_page.load", ({ document, bundle }) => {
+    // `retry` is the page's word that the answer was ok and the bundle registered nothing: Firefox skips a script whose document entered the back-forward cache while it compiled, and still resolves the call. The record of the bundle then goes, and the bundle runs again in the document that is shown now.
+    core.register_kind("chat_page.load", ({ document, bundle, retry }) => {
+      if (retry !== undefined && retry !== 0 && retry !== 1) return refuse("retry is 0 or 1");
       const chat = usable_chat(document);
       if (chat.error) return refuse(chat.error);
       const loads = loads_in(chat);
+      if (retry === 1) loads.delete(bundle);
       if (!loads.has(bundle)) {
         const answer = run_bundle(chat, bundle).then(
           () => ({ ok: true }),

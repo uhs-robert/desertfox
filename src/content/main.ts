@@ -146,7 +146,11 @@ const key_flow = create_key_flow({
 });
 
 bundles.connect({
-  request_bundle_: async (name) => (await send_to_background({ type: "load_bundle", name })).ok,
+  request_bundle_: async (name, retry) => {
+    const answer = await send_to_background({ type: "load_bundle", name, ...(retry && { retry }) });
+    // A chat answer can lack `ok` when the background answered nothing, as for a window that closed.
+    return answer?.ok === true && answer.check === true && !retry ? "check" : answer?.ok === true;
+  },
   on_idle_: key_flow.release,
   hold_first_: key_flow.hold_first_,
   set_mode_: page_mode.set_mode_,

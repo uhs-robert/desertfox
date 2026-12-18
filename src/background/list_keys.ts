@@ -3,7 +3,7 @@
 import type { CommandMeta } from "../shared/command.ts";
 import type { PageInfo } from "../shared/engines/index.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
-import { only_own_keys } from "../shared/key_sets.ts";
+import { only_own_keys, only_walked_keys } from "../shared/key_sets.ts";
 import type { OwnKeys } from "../shared/key_sets.ts";
 import type { ListKeys, MarkItem, RegisterItem, WhichKeyPanel, WhichKeyRow } from "../shared/messages/content.ts";
 import { PREVIOUS_MARK } from "../shared/mark_names.ts";
@@ -75,6 +75,8 @@ export type ListKeysOptions = {
   addresses?: readonly (string | undefined)[];
   // The keys of a place that is no page of a tab, which then are all the rows.
   own?: OwnKeys;
+  // With `own`: whether the steps of a key run on the tab the page's window shows, so the list shows that key too.
+  walks?: (invocations: readonly BoundInvocation[]) => boolean;
   registers?: () => Promise<RegisterItem[]>;
   marks?: () => Promise<MarkItem[]>;
   quickmarks?: () => Promise<QuickmarkTable>;
@@ -90,7 +92,7 @@ export async function list_keys(
   storage: KeymapStorage,
   find_command: (id: string) => CommandMeta | undefined,
   request: Pick<ListKeys, "mode" | "prefix">,
-  { availability, addresses = [], own, registers, marks, quickmarks, macros, workspaces, current_container, withheld = false }: ListKeysOptions = {},
+  { availability, addresses = [], own, walks, registers, marks, quickmarks, macros, workspaces, current_container, withheld = false }: ListKeysOptions = {},
 ): Promise<WhichKeyPanel> {
   const keymap = await stored_keymap(storage);
   // The register prefix is no key of the tree: it waits for a register name, so the panel lists the registers that hold something. A user binding of `"` keeps its own tree.
@@ -108,7 +110,7 @@ export async function list_keys(
   const trees_keymap = keymap && own_only ? { ...keymap, mode_parents: without_item_parent(keymap.mode_parents) } : keymap;
   const mode_binds = trees_keymap && page_normal && !page_normal.all_off ? page_mode_trees_for(trees_keymap, columns, addresses[0])[request.mode as keyof CompiledKeymap["modes"]] : undefined;
   const listed = mode_binds ?? (request.mode === "normal" ? page_normal?.tree : mode_root);
-  const root = listed && own ? only_own_keys(own, listed) : listed;
+  const root = listed && own ? (walks ? only_walked_keys(own, walks, listed) : only_own_keys(own, listed)) : listed;
   const shown = root && availability ? without_unavailable(root, availability) : root;
   const listed_panel = panel_after_prefix(shown, request.prefix, find_command, keymap?.which_key_border);
   const panel = own_only && listed_panel.rows.length > 0 ? { ...listed_panel, note: INHERITED_KEYS_NOTE } : listed_panel;

@@ -56,8 +56,8 @@ export type BundleHostApi = {
 export type PageHostApi = BundleHostApi & { is_editable_: (element: Element | null) => boolean; grab_step_px_: () => number; pressed_keys_: () => number; frame_parked_: () => boolean; drop_held_: () => void; scroll_by_: (dx: number, dy: number) => void; focused_: () => Element | null; leaf_end_: () => Promise<void>; visual_count_: (count: number | undefined, frame_id?: number) => void; vim_part_: (part: "vim_visual" | "vim_visual_line" | "vim_visual_block" | "vim_replace" | undefined) => void };
 
 export type BundleHostDeps = {
-  // Never rejects: a failure answers false.
-  request_bundle_: (name: BundleName) => Promise<boolean>;
+  // Never rejects: a failure answers false. "check" is an ok that the page must confirm (`RunResponse.check`): the host asks again with `retry` when the handler that the load is for has not registered. Firefox skips the script of a page that entered the back-forward cache while it compiled, and still resolves the injection.
+  request_bundle_: (name: BundleName, retry?: true) => Promise<boolean | "check">;
   // Runs after a load and everything that waited on it is done, so held keys can replay.
   on_idle_: () => void;
   // Puts keys typed in another document ahead of the held ones, for the next `on_idle_` to replay.
@@ -83,7 +83,8 @@ export function settle(call: () => HandlerResult): Promise<Outcome> {
 export function create_bundle_host() {
   const sinks = new Map<Mode, Sink>();
   const handlers = new Map<string, BundleHandler>();
-  const loads = new Map<BundleName, Promise<boolean>>();
+  // "hidden": the page went into the back-forward cache before the answer came, which then never comes.
+  const loads = new Map<BundleName, Promise<boolean | "hidden">>();
   // A bundle registers its handlers as its script runs, a little before its load answers. Calls queued on the load run when it answers, so until then a new call queues behind them.
   const unanswered = new Set<BundleName>();
   let deps: BundleHostDeps;
@@ -92,25 +93,36 @@ export function create_bundle_host() {
   let current_mode: Mode = "normal";
   // The holds that `page_hidden_` ends: a lost reply must not leave the keys held after the page returns from the page cache.
   const ending_on_hide = new Set<(tokens: readonly string[]) => void>();
+  // The loads still waiting for an answer, which a pagehide ends.
+  const loads_ending_on_hide = new Set<() => void>();
 
   // A second call joins the first load. A failed load is forgotten, so the next call tries again.
   // Keys stay held until `after` has run, because `after` may change the mode they replay in.
   // `hold` false is for work that does not decide how keys replay, such as drawing, so keys do not wait for it.
-  function after_load(name: BundleName, after: (loaded: boolean) => void, hold = true): void {
+  // `expects` is a handler the bundle must register, for the load to confirm against.
+  function after_load(name: BundleName, after: (loaded: boolean, hidden: boolean) => void, hold = true, expects?: string): void {
     let started = loads.get(name);
     if (!started) {
-      started = deps.request_bundle_(name);
+      let end_on_hide!: () => void;
+      const asked = (async () => {
+        const answer = await deps.request_bundle_(name);
+        if (answer !== "check") return answer;
+        return expects === undefined || handlers.has(expects) ? true : (await deps.request_bundle_(name, true)) !== false;
+      })();
+      // A page in the back-forward cache never gets the answer, and a page that unloads needs none, so a load that a pagehide failed meets no late answer.
+      started = Promise.race([asked, new Promise<"hidden">((resolve) => loads_ending_on_hide.add((end_on_hide = () => resolve("hidden"))))]);
       loads.set(name, started);
       unanswered.add(name);
       // Registered ahead of every `after`, so the calls queued on the load run before a new call can take the fast path.
-      void started.then((loaded) => (unanswered.delete(name), loaded || loads.delete(name)));
+      void started.then((loaded) => (loads_ending_on_hide.delete(end_on_hide), unanswered.delete(name), loaded === true || loads.delete(name)));
     }
     const sink_bundle = hold && Object.values(BUNDLE_FOR_MODE).includes(name);
     if (hold) waiting++;
     if (sink_bundle) waiting_on_sink_bundle.set(name, (waiting_on_sink_bundle.get(name) ?? 0) + 1);
-    void started.then((loaded) => {
+    void started.then((answer) => {
+      const loaded = answer === true;
       try {
-        after(loaded);
+        after(loaded, answer === "hidden");
       } catch (error) {
         deps.show_error_((error as Error).message);
       }
@@ -137,25 +149,28 @@ export function create_bundle_host() {
       : new Promise<Outcome>((resolve) =>
           after_load(
             name,
-            (loaded) =>
+            (loaded, hidden) =>
               resolve(
                 settle(() => {
+                  // A load the page left behind fails with no message, since it is no fault to show, and runs nothing on the page that left, even when the bundle registered.
+                  if (hidden) throw new RuntimeRefusal("");
                   const registered = handlers.get(command_id);
                   if (!registered) throw new RuntimeRefusal(loaded ? missing : `DesertFox could not load ${name}`);
                   return registered(args);
                 }),
               ),
             hold,
+            command_id,
           ),
         );
-    if (!hold) void answer.then((outcome) => outcome.ok || deps.show_error_(outcome.message));
+    if (!hold) void answer.then((outcome) => outcome.ok || !outcome.message || deps.show_error_(outcome.message));
     return answer;
   }
 
   // Runs a mode change now, or after caret.js has loaded if it is loading: a caret mode set meanwhile waits on that load, and a later change must not overtake it. A load for a caret command such as a search holds the changes too, for a few ms at most.
   // Keys need no such wait, because key_flow holds them while a sink bundle loads.
   function in_mode_order_(change: () => void): void {
-    if (unanswered.has("caret")) after_load("caret", change);
+    if (unanswered.has("caret")) after_load("caret", (_loaded, hidden) => hidden || change());
     else change();
   }
 
@@ -189,8 +204,10 @@ export function create_bundle_host() {
       void handlers.get("once.mode")?.({ mode_: next });
     },
     // The tab or page went away. A mode with a sink ends and the page returns to normal mode.
-    page_hidden_: (): void => {
+    // `left` is the pagehide of a document that leaves. A load still waiting then fails, so it holds no keys and the next call loads again: the answer never reaches a page in the back-forward cache. A tab switch keeps the load, whose answer still comes.
+    page_hidden_: (left?: Event): void => {
       for (const release of [...ending_on_hide]) release([]);
+      if (left) for (const end of [...loads_ending_on_hide]) end();
       const sink = sinks.get(current_mode);
       if (!sink) return;
       current_mode = "normal";
