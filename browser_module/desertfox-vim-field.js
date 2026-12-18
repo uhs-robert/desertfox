@@ -23,11 +23,12 @@
   }
 
   function start(core) {
-    const missing = ["share_vim_field", "vim_field_keys", "insert_row", "send", "deep_active", "may_act", "on_shut_down", "set_hello_flag"].find((name) => typeof core[name] !== "function");
+    const missing = ["share_vim_field", "vim_field_keys", "insert_row", "send", "deep_active", "may_act", "watch_session", "on_shut_down", "set_hello_flag"].find((name) => typeof core[name] !== "function");
     if (missing) {
       core.log_once(`the core has no ${missing}, so vim mode stays off in the sidebar search boxes`);
       return;
     }
+    const STATE_KEY = "desertfox_browser_module_state";
     const EXTENSION_ID = "desertfox@uhs-robert";
     const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
     const desertfox = () => ExtensionParent.GlobalManager.getExtension(EXTENSION_ID);
@@ -100,7 +101,7 @@
       let length = sent.text.length;
       if (edit !== undefined) {
         if (!Array.isArray(edit) || edit.length !== 3 || !whole(edit[0]) || !whole(edit[1]) || edit[0] > edit[1] || edit[1] > sent.text.length) return undefined;
-        if (typeof edit[2] !== "string" || edit[2].length > MAX_VIM_FIELD_TEXT || /[\p{Cc}\p{Cf}]/u.test(edit[2])) return undefined;
+        if (typeof edit[2] !== "string" || edit[2].length > MAX_VIM_FIELD_TEXT || /[^\P{Cc}\t]/u.test(edit[2])) return undefined;
         length += edit[2].length - (edit[1] - edit[0]);
         if (length > MAX_VIM_FIELD_TEXT) return undefined;
       }
@@ -143,7 +144,10 @@
       listen(box.doc.defaultView ?? box.doc, "pagehide", () => end(session, "the panel closed"));
       // A dead key or an AltGr character types through `beforeinput` with no key this file sees. Outside an insert only the module's own edit may change the box.
       listen(box.doc, "beforeinput", (event) => {
-        if (sessions.get(win) === session && session.mode !== "vim_insert" && !session.own_edit) event.preventDefault();
+        if (sessions.get(win) !== session || session.own_edit) return;
+        // With DesertFox off or reloaded the sidebar hands over no key, so this is where such a session ends, and the edit goes through.
+        if (!still_on(session)) end(session, "the box or DesertFox changed");
+        else if (session.mode !== "vim_insert") event.preventDefault();
       });
       show(session);
       return session;
@@ -222,7 +226,7 @@
       if (answer.end <= input.value.length) input.setSelectionRange(answer.start, answer.end, answer.backward === 1 ? "backward" : "forward");
     }
 
-    // In an insert the queued keys type, as Firefox would have typed them, up to a key that leaves it.
+    // In an insert the queued keys that edit text do so, up to a key that leaves it. Any other queued key (an arrow, Enter, a chord) is dropped, as no command here replays it.
     function type_queued(session) {
       const { doc, queue } = session;
       while (session.mode === "vim_insert" && queue.length > 0 && queue[0] !== BACK) {
@@ -231,8 +235,10 @@
           queue.unshift(BACK);
           break;
         }
-        if (token === "<BS>") doc.execCommand("delete");
-        else if (token === "<Space>" || [...token].length === 1) doc.execCommand("insertText", false, token === "<Space>" ? " " : token);
+        const text = /^<(?:S-)?Space>$/.test(token) ? " " : token;
+        if ([...text].length === 1) doc.execCommand("insertText", false, text);
+        else if (/^<(?:S-)?Backspace>$/.test(token)) doc.execCommand("delete");
+        else if (token === "<Delete>") doc.execCommand("forwardDelete");
       }
     }
 
@@ -281,6 +287,10 @@
     const end_all = () => {
       for (const session of [...sessions.values()]) end(session);
     };
+    // The toolbar switch going off ends the sessions at once, so no box keeps its mode mark.
+    core.watch_session([STATE_KEY], () => {
+      for (const session of [...sessions.values()]) if (!core.may_act(session.win)) end(session, "DesertFox was switched off");
+    });
     // The module's switch going off ends the sessions at once, so no box keeps an outline or its keys.
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     const on_pref = () => Services.prefs.getBoolPref(ENABLED_PREF, false) || end_all();

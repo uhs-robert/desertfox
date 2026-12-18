@@ -1524,15 +1524,16 @@
       return true;
     }
 
-    // The newest messages that fit both caps, as the extension's writer keeps them. Nothing is written once the pref is off or DesertFox was reloaded, so a late reply goes nowhere.
+    // The newest messages that fit both caps, as the extension's writer keeps them. Nothing is written once the pref is off or DesertFox was reloaded, so a late reply goes nowhere. The one exception is a push that ends a field's session, which the pref going off causes and which takes the field's text out of both lists.
     // A request of a `scrub` kind carries a field's text. It leaves the list in the next write once its answer came, and every one leaves with a push of such a kind, which ends the field's session.
+    const ends_field = (message) => MODULE_TO_EXTENSION_KINDS[message.kind]?.scrub === true && !MODULE_TO_EXTENSION_KINDS[message.kind].reply;
     const scrubbed = (list, messages, extension) => {
-      const ends = messages.some((message) => MODULE_TO_EXTENSION_KINDS[message.kind]?.scrub === true && !MODULE_TO_EXTENSION_KINDS[message.kind].reply);
+      const ends = messages.some(ends_field);
       return list.filter((message) => MODULE_TO_EXTENSION_KINDS[message.kind]?.scrub !== true || !MODULE_TO_EXTENSION_KINDS[message.kind].reply || !(ends || handled_ids.get(extension)?.has(`reply:${message.id}`)));
     };
 
     function append_own(extension, messages) {
-      if (!enabled_by_pref() || shut || desertfox() !== extension) return false;
+      if ((!enabled_by_pref() && !messages.every(ends_field)) || shut || desertfox() !== extension) return false;
       let kept = [...scrubbed(own_lists.get(extension) ?? [], messages, extension), ...messages].slice(-MAX_MESSAGES);
       while (kept.length > 0 && !fits_bytes(kept, list_bytes(MODULE_TO_EXTENSION_KINDS))) kept = kept.slice(1);
       own_lists.set(extension, kept);
