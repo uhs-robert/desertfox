@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ATOMIC_PLACEHOLDER, build_rich_text } from "../../src/content/vim_rich/text.ts";
+import { ATOMIC_PLACEHOLDER, build_rich_text } from "../../src/shared/vim_rich/text.ts";
 
 type Fake = { nodeType: number; localName?: string; data?: string; display?: string; white_space?: string; isContentEditable?: boolean; parentNode: Fake | null; childNodes: Fake[]; nextSibling: Fake | null };
 
@@ -26,7 +26,7 @@ function compare(a: number[], b: number[]): number {
 }
 const contains = (outer: Fake, inner: Fake): boolean => inner === outer || (!!inner.parentNode && contains(outer, inner.parentNode));
 
-Object.assign(globalThis, {
+const win = {
   getComputedStyle: (element: Fake) => ({ display: element.display ?? "block", whiteSpace: element.white_space ?? "normal" }),
   document: {
     createRange: () => {
@@ -37,13 +37,13 @@ Object.assign(globalThis, {
       };
     },
   },
-});
+} as unknown as Window & typeof globalThis;
 
 function host_of(children: Fake[], white_space = "normal") {
   const host = el("div", children, { isContentEditable: true, white_space });
   Object.assign(host, { contains: (other: Fake) => contains(host, other) });
   for (const child of children) wire(child, host);
-  return { host, model: build_rich_text(host as unknown as HTMLElement) };
+  return { host, model: build_rich_text(win, host as unknown as HTMLElement) };
 }
 // A fake `contains` for each node, so the text map can tell a point inside the host.
 function wire(target: Fake, host: Fake): void {
