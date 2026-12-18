@@ -87,6 +87,12 @@ class DraftTest(WriteTestCase):
                 self.assertNotEqual(reply["message"], "request too large")
         self.assert_nothing_sent(host)
 
+    def test_a_null_format_is_refused_and_never_reaches_the_add_on(self):
+        host = self.start_bird()
+        reply = self.ask_bird(dict(DRAFT, format=None))
+        self.assertIs(reply["ok"], False)
+        self.assert_nothing_sent(host)
+
     def test_the_caps_themselves_pass(self):
         host = self.start_bird()
         request = dict(DRAFT, to=["a" * 320] * 10, cc=["c@d"] * 10, subject="s" * 998, body="b" * (64 * 1024))
