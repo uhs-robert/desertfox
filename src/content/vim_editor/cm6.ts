@@ -28,11 +28,12 @@ export const cm6: Adapter<Cm6> = {
   replace_: (editor, from, to, text) => editor.dispatch(into_page({ changes: { from, to, insert: text.replaceAll("\n", editor.state.lineBreak) }, userEvent: "input" })),
   // The view has no undo to call, so the page's key binding is pressed. The binding can take the key with nothing to undo, and a page with no history ignores it, so only a changed document counts as a step.
   // CodeMirror reads a Shift chord on a Mac by its key code.
+  // The key does not bubble, because the page around the editor can bind the same keys to an undo of its own.
   history_: (editor, direction) => {
     const { doc } = editor.state;
     const mac = navigator.platform.startsWith("Mac");
     const z = mac || direction === "undo";
-    editor.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: z ? "z" : "y", keyCode: z ? 90 : 89, ctrlKey: !mac, metaKey: mac, shiftKey: mac && direction === "redo", bubbles: true, cancelable: true }));
+    editor.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: z ? "z" : "y", keyCode: z ? 90 : 89, ctrlKey: !mac, metaKey: mac, shiftKey: mac && direction === "redo", cancelable: true }));
     return editor.state.doc !== doc;
   },
   read_only_: (editor) => editor.state.readOnly,
