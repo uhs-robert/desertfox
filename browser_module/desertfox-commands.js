@@ -168,6 +168,7 @@
   var JUMP_DIRECTIONS = ["older", "newer"];
   var ZOOM_STEPS = ["in", "out", "reset"];
   var MAX_ZOOM_TIMES = 10;
+  var MAX_HISTORY_STEPS = MAX_COUNT;
   var MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "enter", "mute", "loop", "captions", "frame", "info"];
   var MODULE_MEDIA_VALUES = ["up", "down", "reset", "end", "percent", "next", "previous"];
   var MODULE_MODES = ["ignore", "insert"];
@@ -234,6 +235,7 @@
     if (kind === "vim_field_keys") return is_vim_field_keys(value) ? void 0 : `must be at most ${MAX_VIM_FIELD_KEYS} key tokens`;
     if (kind === "vim_field_text") return is_vim_field_text(value) ? void 0 : `must be one line of at most ${MAX_VIM_FIELD_TEXT} characters`;
     if (kind === "zoom_times") return Number.isInteger(value) && value >= 1 && value <= MAX_ZOOM_TIMES ? void 0 : `must be a whole number from 1 to ${MAX_ZOOM_TIMES}`;
+    if (kind === "history_steps") return Number.isInteger(value) && value !== 0 && Math.abs(value) <= MAX_HISTORY_STEPS ? void 0 : `must be a whole number that is not 0, at most ${MAX_HISTORY_STEPS} either way`;
     if (kind === "module_notice") return is_notice_id(value) ? void 0 : "must be a notice from the list";
     if (kind === "notice_count") return value === void 0 || Number.isInteger(value) && value >= 0 && value <= MAX_NOTICE_COUNT ? void 0 : `must be a whole number from 0 to ${MAX_NOTICE_COUNT}`;
     if (kind === "notice_counts") return value === void 0 || Array.isArray(value) && value.length <= MAX_NOTICE_COUNTS && is_every_count(value) ? void 0 : `must be at most ${MAX_NOTICE_COUNTS} whole numbers from 0 to ${MAX_NOTICE_COUNT}`;

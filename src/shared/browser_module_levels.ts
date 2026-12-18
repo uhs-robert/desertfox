@@ -28,6 +28,7 @@ export const MODULE_LEVELS: readonly string[] = [
   "The module finds the page of Firefox's AI chatbot sidebar, loads DesertFox's bundles into it by name and hides the browser's caret there. The page code of a locked page hides that caret too, in an email or number field in vim mode. A module of an older level shows two carets in such a field, and refuses the three chatbot page requests.",
   "The command line panel over a locked page or DevTools keeps Firefox from closing it on Escape once its page is alive, so the line's own Escape runs, and vim mode works in the line. A module of an older level closes the panel on Escape, and the line has no vim mode.",
   "Vim mode works in the search boxes of the history and bookmarks sidebars: the module sends the keys with the box's text to the extension and lands the edit it answers. A module of an older level has no vim mode there.",
+  "The module jumps a tab's session history by a counted back or forward, clamped to its first and last entry, on every page. A module of an older level leaves the count to the page code, which does nothing past the end, or to single steps.",
 ];
 // The computed constants here are marked pure, so a bundle that imports the protocol but reads no level, such as locked_shim.js under its size guard, drops this file.
 export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
@@ -87,6 +88,7 @@ export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
 // `bar_vim_replace`: the bar knows the mode `vim_replace` and draws VIM [R]. For a module with `bar_vim` and no `bar_vim_replace`, the state says `vim_insert` for Replace mode, because its bar skips a mode it does not know and would keep the last.
 // `bar_vim_block`: the bar knows the mode `vim_visual_block` and draws VIM [VB]. For a module with `bar_vim` and no `bar_vim_block`, the state says `vim_visual` for block visual mode, because its bar skips a mode it does not know and would keep the last.
 // `bar_strip`: the bar draws the strip look that `bar.look` names and reads the optional theme roles `bg_mantle`, `selection` and `fg_muted`. An older bar ignores both and draws the flat bar. Nothing gates on it: the extension sends the field either way.
+// `history_jump`: the module answers `page_history.go`, so a count above 1 on `page.back` and `page.forward` goes exactly that far through the tab's history on every page, and stops at the first or last entry. Without it the extension keeps the page code's jump and then single steps.
 export const MODULE_FEATURES = {
   "chat-page": { chat_page: 24 },
   "chrome-hints": { page_hints: 1, cmdline_hints: 1, hint_mode_keys: 1, hint_links: 1, hint_filters: 1, hint_states: 1, hint_texts: 1, hint_frames: 1, hint_inspect: 1, hint_media: 1, rapid_toggle: 1, hint_reload: 1, visual_hints: 1, hint_context_menu: 12 },
@@ -95,6 +97,7 @@ export const MODULE_FEATURES = {
   devtools: { devtools_tools: 1, devtools_cmdline: 1, devtools_search: 1, devtools_hints: 1, devtools_visual: 1 },
   "firefox-pages": { firefox_pages: 1, firefox_page_cache: 9 },
   grab: { hint_grab: 1, hint_grab_move: 1 },
+  history: { history_jump: 27 },
   item: { item_mode: 1, item_keys_2: 1, item_ranges: 1 },
   media: { hint_media_mode: 1, media_which_key: 1, media_info: 1, media_which_key_root: 21 },
   panes: { pane_moves: 1, pane_focus_down: 1, addon_panels: 7, chat_ask: 8 },
