@@ -271,19 +271,20 @@ export async function run_cases({ config_copy, load_config_dir, setup, on_teardo
     expect(label_of("ve_toast") === "INSERT", `badge ${label_of("ve_toast")}`);
   });
 
-  await run_case("setting on: a rebound Escape key enters the mode, and the hidden textarea of an editor with no adapter does not qualify", async () => {
+  await run_case("setting on: a rebound Escape key enters the mode, and a field in a CodeMirror 6 editor that runs its own vim keeps its Escape", async () => {
     await open_vim_page("von_rebound");
     await press_keys(...ALT("e"));
     await wait_label("von_rebound", "VIM [N]");
     await press_keys("i");
     await wait_label("von_rebound", "VIM [I]");
-    await add_fields('<div class="cm-editor"><textarea id="cm"></textarea></div>');
+    await add_fields('<div class="cm-editor"><div class="cm-scroller"><div class="cm-vimCursorLayer"></div></div><textarea id="cm"></textarea></div>');
     await focus_on("cm");
     await wait_label("von_rebound", "INSERT");
     const mark = events.length;
     await escape();
-    await wait_label("von_rebound", "NORMAL");
-    expect(!labels_since(mark, "von_rebound").includes("VIM [N]"), "the editor box entered vim mode");
+    await wait_event(mark, (event) => event.type === "keydown" && event.key === "Escape" && event.page_id === "von_rebound", "the page to see Escape");
+    await sleep(300);
+    expect(label_of("von_rebound") === "INSERT", `badge after Escape ${label_of("von_rebound")}`);
   });
 
   // A typed character reaches the field as a trusted beforeinput of type insertText whatever key made it (AltGr, Option, a dead key), and so does execCommand. The harness has no AltGr or dead key, so the case sends that input from the page.

@@ -1,4 +1,4 @@
-// The `vim_editor` bundle: vim mode in a code editor that keeps its own text, such as CodeMirror 5, Ace or Monaco. It reads and edits the editor through its own model (`box.ts`, one adapter per editor in this folder). The `vim` bundle reads it through `window.desertfox_editor`, and its `vim.start` loads this bundle first. Behavior is in `docs/design/keys.md`, section "Vim mode".
+// The `vim_editor` bundle: vim mode in a code editor that keeps its own text, such as CodeMirror 5, CodeMirror 6, Ace or Monaco. It reads and edits the editor through its own model (`box.ts`, one adapter per editor in this folder). The `vim` bundle reads it through `window.desertfox_editor`, and its `vim.start` loads this bundle first. Behavior is in `docs/design/keys.md`, section "Vim mode".
 
 import type { PageHostApi } from "../bundle_host.ts";
 import { accepts, create_editor_box, run_editor_command } from "./box.ts";

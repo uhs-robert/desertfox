@@ -1,4 +1,4 @@
-// Vim mode in a code editor that keeps its own text: the `vim_editor` bundle reads the editor through its own model and lands each edit there. Real key presses, Alt+N as the entry. The /editor fixture (editor_pages.mjs) has stand-ins for CodeMirror 5, Ace and Monaco, each with its own text, selection and history. An editor that cannot take the mode (its own vim on, read-only, too large) leaves the field in plain insert with no message.
+// Vim mode in a code editor that keeps its own text: the `vim_editor` bundle reads the editor through its own model and lands each edit there. Real key presses, Alt+N as the entry. The /editor fixture (editor_pages.mjs) has stand-ins for CodeMirror 5, CodeMirror 6, Ace and Monaco, each with its own text, selection and history. An editor that cannot take the mode (its own vim on, read-only, too large) leaves the field in plain insert with no message.
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { ALT, CTRL } from "./harness.mjs";
@@ -16,6 +16,8 @@ export async function run_cases({ config_copy, load_config_dir, setup, open_page
   const undo_steps = () => in_active_tab(`document.body.dataset.undoSteps`);
   const escape = () => press_keys("-k", "Escape");
   const toasts_since = (mark, page_id) => events.slice(mark).filter((event) => event.type === "toast" && event.page_id === page_id);
+  // The toast text sits in a closed shadow root. The extension's own world reads it with openOrClosedShadowRoot.
+  const toast_text = () => in_active_tab(`[...document.documentElement.children].map((child) => child.openOrClosedShadowRoot?.querySelector(".desertfox-toast")?.textContent).find(Boolean) ?? ""`);
   const focus_input = (page_id) => in_active_tab(`(${page_id.includes("shadow")} ? document.getElementById("shadow_host").shadowRoot : document).getElementById("input").focus(); 0`);
 
   // The setting vim_on_escape is on for the pages whose id starts with von_ (a site row) and off elsewhere.
@@ -46,7 +48,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, open_page
   }
 
   // The same keys on the plain stand-in and on the one in a shadow root.
-  for (const kind of ["cm5", "cm5_shadow", "ace", "monaco"]) {
+  for (const kind of ["cm5", "cm5_shadow", "cm6", "cm6_old", "ace", "monaco"]) {
     await run_case(`${kind}: a word, a character and a line delete, then a put, land in the editor's own text`, async () => {
       await enter(`editor_${kind}_delete`);
       await press_keys("0", "d", "w");
@@ -63,7 +65,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, open_page
   }
 
   // Two keys sent together reach the editor within one timer tick of Ace's own, which would join the second edit to the first.
-  for (const kind of ["cm5", "ace", "monaco"]) {
+  for (const kind of ["cm5", "cm6", "ace", "monaco"]) {
     await run_case(`${kind}: each engine edit is one undo step of the editor, keys sent together too, and u takes back one`, async () => {
       await enter(`editor_${kind}_steps`);
       await press_keys("x", "x");
@@ -75,7 +77,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, open_page
     });
   }
 
-  for (const kind of ["cm5", "ace", "monaco"]) {
+  for (const kind of ["cm5", "cm6", "ace", "monaco"]) {
     await run_case(`${kind}: o opens a line, typing in its insert lands there, u takes the typing back and Ctrl+R puts it again`, async () => {
       const page_id = `editor_${kind}_open`;
       await enter(page_id);
@@ -121,7 +123,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, open_page
   });
 
   // An editor that refuses once the bundle is in: the badge may show VIM for a moment, then the field types as plain insert, and no toast shows.
-  for (const [kind, reason] of [["cm5", "readonly"], ["cm5", "big"], ["ace", "readonly"], ["ace", "big"], ["ace", "noenv"], ["monaco", "readonly"], ["monaco", "big"], ["monaco", "noglobal"]]) {
+  for (const [kind, reason] of [["cm5", "readonly"], ["cm5", "big"], ["cm6", "readonly"], ["cm6", "big"], ["cm6", "noinstance"], ["ace", "readonly"], ["ace", "big"], ["ace", "noenv"], ["monaco", "readonly"], ["monaco", "big"], ["monaco", "noglobal"]]) {
     await run_case(`${kind} with ${reason}: vim mode backs off into plain insert with no message`, async () => {
       const page_id = `editor_${kind}_${reason}`;
       await open_editor(page_id);
@@ -136,7 +138,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, open_page
   }
 
   // The editor's own vim is read before any bundle loads, so DesertFox vim stays off there: no VIM badge, Alt+N says the field has no vim mode, and the keys are the editor's own.
-  for (const kind of ["cm5", "ace", "monaco"]) {
+  for (const kind of ["cm5", "cm6", "ace", "monaco"]) {
     await run_case(`${kind} with own vim: the badge stays INSERT, Alt+N starts no vim mode, and typing reaches the editor`, async () => {
       const page_id = `editor_${kind}_vim`;
       await open_editor(page_id);
@@ -173,7 +175,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, open_page
   });
 
   // With the setting on, Escape enters the mode and is spent. A refusing editor then gets the plain Escape, so the field is left as with the setting off, each time.
-  for (const kind of ["cm5", "ace", "monaco"]) {
+  for (const kind of ["cm5", "cm6", "ace", "monaco"]) {
     await run_case(`setting on: Escape in a ${kind} editor that refuses leaves the field, each time, and one that accepts keeps it in vim mode`, async () => {
       const id = `von_${kind}_readonly`;
       await open_page("editor", id, { new_tab: true });
@@ -196,7 +198,7 @@ export async function run_cases({ config_copy, load_config_dir, setup, open_page
   }
 
   // The editor's own vim has the Escape: DesertFox neither enters its mode nor leaves the field.
-  for (const kind of ["cm5", "ace", "monaco"]) {
+  for (const kind of ["cm5", "cm6", "ace", "monaco"]) {
     await run_case(`setting on: Escape in a ${kind} editor with its own vim reaches the editor, and the field keeps the focus and INSERT`, async () => {
       const id = `von_${kind}_vim`;
       await open_page("editor", id, { new_tab: true });
@@ -214,14 +216,49 @@ export async function run_cases({ config_copy, load_config_dir, setup, open_page
     });
   }
 
-  await run_case("cm6: the .cm-editor box stays out of vim mode, and Alt+N says so", async () => {
-    const page_id = "editor_cm6";
-    await open_page("editor", page_id, { new_tab: true });
-    await wait_label(page_id, "INSERT");
-    await wait_takes_keys(page_id);
-    const mark = events.length;
+  // The key that undoes is pressed on the editor, and a page that binds none leaves the text alone.
+  await run_case("cm6 with no undo binding: u says there is nothing to undo, the text stays, and the next edit lands", async () => {
+    const page_id = "editor_cm6_nohistory";
+    await enter(page_id);
+    await press_keys("x");
+    await wait_lines(["ne two", "three four", "five"]);
+    await press_keys("u");
+    await poll_until("the notice of u", async () => (await toast_text()) === "Nothing to undo");
+    expect((await lines_of()) === JSON.stringify(["ne two", "three four", "five"]), `u left ${await lines_of()}`);
+    await press_keys("x");
+    await wait_lines(["e two", "three four", "five"]);
+  });
+
+  await run_case("cm6: u past the start of the history says so and changes nothing", async () => {
+    const page_id = "editor_cm6_empty_history";
+    await enter(page_id);
+    await press_keys("u");
+    await poll_until("the notice of u", async () => (await toast_text()) === "Nothing to undo");
+    expect((await lines_of()) === JSON.stringify(START), `u left ${await lines_of()}`);
+  });
+
+  // The DOM holds eight of the lines, so a text read from it would lose the rest.
+  await run_case("cm6 with lines that are not drawn: G and gg reach both ends, edits land there, and u takes them back", async () => {
+    const page_id = "editor_cm6_long";
+    const all = Array.from({ length: 600 }, (_, at) => `l${at + 1}`);
+    await enter(page_id);
+    await press_keys("G", "x");
+    await wait_lines([...all.slice(0, -1), "600"]);
+    await press_keys("g", "g", "d", "d");
+    await wait_lines([...all.slice(1, -1), "600"]);
+    await press_keys("u", "u");
+    await wait_lines(all);
+  });
+
+  // The search panel sits inside `.cm-editor`. Its input is a field of its own, so an edit there must not land in the document.
+  await run_case("cm6: vim mode in the input of the search panel edits that input and leaves the document alone", async () => {
+    const page_id = "editor_cm6_search";
+    await open_editor(page_id);
+    await in_active_tab(`document.getElementById("search").focus(); 0`);
     await press_keys(...ALT("n"));
-    await wait_event(mark, (event) => event.type === "toast" && event.page_id === page_id, "the toast of the refused Alt+N");
-    expect(!labels_since(mark, page_id).includes("VIM [N]"), "the box entered vim mode");
+    await wait_label(page_id, "VIM [N]");
+    await press_keys("0", "x");
+    await poll_until("the edit in the search input", async () => (await in_active_tab(`document.getElementById("search").value`)) === "ind me");
+    expect((await lines_of()) === JSON.stringify(START), `the document changed: ${await lines_of()}`);
   });
 }

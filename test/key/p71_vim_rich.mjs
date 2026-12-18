@@ -355,14 +355,18 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     expect(state[0] === JSON.stringify(START) && state[1] === "0", `doc ${state[0]}, native undos ${state[1]}`);
   });
 
-  await run_case("a host inside .cm-editor leaves vim mode alone", async () => {
+  // A CodeMirror 6 host belongs to the editor bundle, also when that bundle finds no view. An edit of the DOM behind the editor's back would be wrong there.
+  await run_case("the host of a CodeMirror 6 editor with no view gets no rich box: the field is back in plain insert and no vim key edits it", async () => {
     const page_id = "rich_plain_wrapped";
     await open_page("rich", page_id, { new_tab: true });
     await wait_label(page_id, "INSERT");
     await wait_takes_keys(page_id);
     const mark = events.length;
     await press_keys(...ALT("n"));
-    await wait_event(mark, (event) => event.type === "toast" && event.page_id === page_id, "the toast of the refused entry");
+    await wait_event(mark, (event) => event.type === "indicator" && event.page_id === page_id && event.label.startsWith("VIM"), "the entry");
+    await wait_label(page_id, "INSERT");
+    await sleep(300);
     expect(label_of(page_id) === "INSERT", `badge ${label_of(page_id)}`);
+    expect((await lines_of()) === JSON.stringify(["one two", "three four", "five"]), `the text changed: ${await lines_of()}`);
   });
 }

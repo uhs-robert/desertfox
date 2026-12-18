@@ -4,7 +4,7 @@
 //   readonly: the editor is read-only.
 //   shadow:   the editor is built inside an open shadow root of `#shadow_host`.
 //   big:      the text is over a million characters.
-//   cm6:      a `.cm-editor` box with a contenteditable `.cm-content`, which vim mode leaves alone.
+//   cm6:      the DOM shape of CodeMirror 6 (a `.cm-editor` root with a contenteditable `.cm-content` that takes the focus), the view on the content as `cmTile.view`, and a state that only `dispatch` changes. `old` puts the view at `cmView.view`, as older versions do, and `noinstance` leaves it off. `nohistory` binds no undo key. `long` has 600 lines, of which the DOM holds the eight around the caret. `search` adds the input of a search panel inside the root. `vim` adds the caret layer of the vim add-on.
 //   ace:      the DOM shape of Ace (an `.ace_editor` root with a hidden `.ace_text-input` textarea), the instance as `env.editor` on the root, and the calls the adapter makes. `noenv` leaves the instance off the root, as a page that builds its editor by hand does. `vim` sets the vim keyboard handler.
 //   monaco:   the DOM shape of Monaco (a `.monaco-editor` root with a hidden `.inputarea` textarea), the `monaco` global with the editor list, and the calls the adapter makes. `two` adds a second editor (its textarea is `input2`) with its own text. `noglobal` leaves the global off, as a bundled page does. `vim` adds the status bar of the Monaco vim add-on.
 //   hint_*:   an id that starts with `hint_` is a stand-in for the hint pieces, with the real hidden-input CSS (editor_hint_pages.mjs).
@@ -13,7 +13,7 @@
 // The page publishes its state on the body: `data-doc` is the text as a JSON array of lines, `data-undo-steps` the number of undo steps, and `data-caret` the flat index of the selection head. The second editor of `two` publishes `data-doc-two`.
 import { hinted_editor_page } from "./editor_hint_pages.mjs";
 
-// The text model that the Ace and Monaco stand-ins share, as page script: the text, a selection, the history and the state on the body. The history keeps groups, and `edit` joins a change to the open group or starts a new one. `suffix` names the data attributes of a second editor.
+// The text model that the Ace, Monaco and CodeMirror 6 stand-ins share, as page script: the text, a selection, the history and the state on the body. The history keeps groups, and `edit` joins a change to the open group or starts a new one. `suffix` names the data attributes of a second editor.
 const MODEL_SCRIPT = `
   function make_model(start_text, suffix, view) {
     const model = { text: start_text, anchor: 0, head: 0, done: [], undone: [], open: false };
@@ -167,13 +167,86 @@ function monaco_page(words) {
   return { body: `${root_html("1", "")}${two ? root_html("2", "2") : ""}${status_html}${script}` };
 }
 
+// The CodeMirror 6 stand-in. Its history joins a change to the one before it as `history()` of @codemirror/commands does: within half a second, with no user event or one of `input.type` or `delete`, and with no selection move between them. Its undo binding takes the key with nothing to undo too, as `historyKeymap` does.
+function cm6_page(words) {
+  const search_html = words.includes("search") ? '<div class="cm-panels"><input id="search" value="find me"></div>' : "";
+  const vim_html = words.includes("vim") ? '<div class="cm-cursorLayer cm-vimCursorLayer"></div>' : "";
+  const html = `<div class="cm-editor"><div class="cm-scroller"><div class="cm-content" id="input" contenteditable="true" style="white-space:pre;min-height:3em;border:1px solid;width:400px"></div>${vim_html}</div>${search_html}</div>`;
+  const text = words.includes("big") ? '"x".repeat(1000001)' : words.includes("long") ? 'Array.from({ length: 600 }, (_, at) => "l" + (at + 1)).join("\\n")' : '["one two", "three four", "five"].join("\\n")';
+  const script = `<script>(() => {
+    ${MODEL_SCRIPT}
+    const content = document.getElementById("input");
+    let model;
+    const draw = () => {
+      if (!model || model.text.length > 5000) return;
+      const { row, column } = model.pos_of(model.head);
+      const first = Math.max(0, row - 4);
+      content.replaceChildren(...model.text.split("\\n").slice(first, first + 8).map((line) => {
+        const element = Object.assign(document.createElement("div"), { className: "cm-line", textContent: line });
+        if (!line) element.append(document.createElement("br"));
+        return element;
+      }));
+      const line = content.children[row - first];
+      if (document.activeElement === content) getSelection().collapse(line.firstChild.nodeType === 3 ? line.firstChild : line, line.firstChild.nodeType === 3 ? column : 0);
+    };
+    model = make_model(${text}, "", { set textContent(_text) { draw(); } });
+    class EditorSelection {
+      static range(anchor, head) { return { anchor, head }; }
+      constructor(ranges) { this.ranges = ranges; }
+      get main() { return this.ranges[0]; }
+      replaceRange(range) { return new EditorSelection([range, ...this.ranges.slice(1)]); }
+    }
+    // As in the real state, the document is the same object until a change makes a new one.
+    let doc = { length: 0, text: null };
+    const doc_now = () => (doc.text === model.text ? doc : (doc = { length: model.text.length, text: model.text, toString() { return this.text; } }));
+    let last_change = 0;
+    let moved = false;
+    const view = {
+      contentDOM: content,
+      get state() {
+        return { doc: doc_now(), selection: new EditorSelection([{ anchor: model.anchor, head: model.head }]), readOnly: ${words.includes("readonly")}, lineBreak: "\\n" };
+      },
+      dispatch: ({ changes, selection, userEvent }) => {
+        if (changes) {
+          model.edit(changes.from, changes.to, changes.insert, !moved && Date.now() - last_change < 500 && (!userEvent || /^(input\\.type|delete)($|\\.)/.test(userEvent)));
+          last_change = Date.now();
+          moved = false;
+        }
+        if (!selection) return;
+        if (!(selection instanceof EditorSelection)) throw new TypeError("no EditorSelection");
+        if (Math.max(selection.main.anchor, selection.main.head) > model.text.length) throw new RangeError("Selection points outside of document");
+        model.anchor = selection.main.anchor;
+        model.head = selection.main.head;
+        moved = true;
+        model.publish();
+      },
+    };
+    if (!${words.includes("noinstance")}) content.${words.includes("old") ? "cmView" : "cmTile"} = { view };
+    // Any input that reaches the DOM would be lost from the model, so typing goes to the state and the rest is refused.
+    content.addEventListener("beforeinput", (event) => {
+      event.preventDefault();
+      if (view.state.readOnly || event.inputType !== "insertText") return;
+      view.dispatch({ changes: { from: Math.min(model.anchor, model.head), to: Math.max(model.anchor, model.head), insert: event.data }, userEvent: "input.type" });
+    });
+    content.addEventListener("keydown", (event) => {
+      if (!event.ctrlKey || (event.key !== "z" && event.key !== "y") || ${words.includes("nohistory")}) return;
+      event.preventDefault();
+      if (event.key === "z") model.undo();
+      else model.redo();
+    });
+    content.focus();
+    draw();
+  })()</script>`;
+  return { body: `${html}${script}` };
+}
+
 export function editor_page(id) {
   const words = id.split("_");
   if (id.startsWith("hint_")) return hinted_editor_page(id);
   if (words.includes("ace")) return ace_page(words);
   if (words.includes("monaco")) return monaco_page(words);
+  if (words.includes("cm6")) return cm6_page(words);
   const root_html = '<div class="CodeMirror" style="border:1px solid;width:400px;height:6em"><div style="overflow:hidden;position:relative;width:3px;height:0"><textarea id="input" autocapitalize="off" autocorrect="off" spellcheck="false" style="position:absolute;width:1000px"></textarea></div><pre id="view" style="margin:0"></pre></div>';
-  const cm6_html = '<div class="cm-editor"><div class="cm-content" id="content" contenteditable="true" style="min-height:3em;border:1px solid;width:400px">one two</div></div>';
   const script = `<script>
     const text_lines = ["one two", "three four", "five"];
     const SHADOW = ${words.includes("shadow")};
@@ -259,10 +332,8 @@ export function editor_page(id) {
       });
       publish();
       input.focus();
-    } else {
-      document.getElementById("content").focus();
     }
   </script>`;
-  const body = words.includes("cm6") ? cm6_html : words.includes("shadow") ? '<div id="shadow_host"></div>' : root_html;
+  const body = words.includes("shadow") ? '<div id="shadow_host"></div>' : root_html;
   return { body: `${body}${script}` };
 }

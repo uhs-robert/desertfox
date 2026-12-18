@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ace } from "../../src/content/vim_editor/ace.ts";
 import { cm5 } from "../../src/content/vim_editor/cm5.ts";
+import { cm6 } from "../../src/content/vim_editor/cm6.ts";
 import { editor_of } from "../../src/content/vim_editor/find.ts";
 import { monaco } from "../../src/content/vim_editor/monaco.ts";
 
@@ -20,6 +21,13 @@ test("a field inside a CodeMirror 5, Ace or Monaco root finds the root and the a
     assert.equal(found?.root, root, name);
     assert.equal(found?.adapter, adapter as unknown, name);
   }
+});
+
+test("the content of CodeMirror 6 is its own root, and a field that a widget draws inside it is in no editor", () => {
+  const content = { closest: (selector: string) => (selector.split(",").includes(".cm-content") ? content : null), matches: (selector: string) => selector === ".cm-content" } as unknown as Element;
+  assert.equal(editor_of(content)?.root, content);
+  assert.equal(editor_of(content)?.adapter, cm6 as unknown);
+  assert.equal(editor_of({ closest: () => content } as unknown as Element), undefined);
 });
 
 test("a field outside any editor and nothing focused find none", () => {

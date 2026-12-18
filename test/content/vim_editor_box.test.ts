@@ -1,18 +1,21 @@
-// The editor box and the CodeMirror 5, Ace and Monaco adapters against stand-in instances. Objects the content script makes are refused by the page unless `into_page` copied them, an engine edit is one undo step, an editor that cannot take the mode has no box, and the other cursors stay.
+// The editor box and the CodeMirror 5, CodeMirror 6, Ace and Monaco adapters against stand-in instances. Objects the content script makes are refused by the page unless `into_page` copied them, an engine edit is one undo step, an editor that cannot take the mode has no box, and the other cursors stay.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Adapter } from "../../src/content/vim_editor/box.ts";
 import { FakeAce, fake_ace_root } from "../support/fake_ace.ts";
 import { FakeCm5, fake_root, install_page_globals } from "../support/fake_cm5.ts";
+import { FakeCm6, fake_cm6_root, install_key_globals } from "../support/fake_cm6.ts";
 import { FakeMonacoEditor, fake_monaco_global, fake_monaco_root } from "../support/fake_monaco.ts";
 
 install_page_globals();
+install_key_globals();
 const page_window: { monaco?: unknown } = {};
 Object.assign(globalThis, { window: { wrappedJSObject: page_window } });
 const { MAX_TEXT_LENGTH, accepts, create_editor_box, run_editor_command } = await import("../../src/content/vim_editor/box.ts");
 const { ace } = await import("../../src/content/vim_editor/ace.ts");
 const { cm5 } = await import("../../src/content/vim_editor/cm5.ts");
+const { cm6 } = await import("../../src/content/vim_editor/cm6.ts");
 const { monaco } = await import("../../src/content/vim_editor/monaco.ts");
 
 // One editor of each kind behind the same few handles. `steps` counts the undo steps of the editor, `cursors` the cursors other than the primary one, as flat ranges.
@@ -28,6 +31,18 @@ const kits: Record<string, (text: string) => Kit> = {
   cm5: (text) => {
     const editor = new FakeCm5(text);
     return { adapter: cm5 as unknown as Adapter<never>, root: fake_root(editor), text: () => editor.text, steps: () => editor.done.length, cursors: (list) => (list ? (editor.others = list) : editor.others), primary: (at) => (editor.anchor = editor.head = at) };
+  },
+  cm6: (text) => {
+    const editor = new FakeCm6(text);
+    const set = (ranges: { anchor: number; head: number }[]) => (editor.state.selection.ranges = ranges);
+    return {
+      adapter: cm6 as unknown as Adapter<never>,
+      root: fake_cm6_root(editor),
+      text: () => editor.text,
+      steps: () => editor.done.length,
+      cursors: (list) => (list && set([editor.state.selection.main, ...list]), editor.state.selection.ranges.slice(1)),
+      primary: (at) => set([{ anchor: at, head: at }, ...editor.state.selection.ranges.slice(1)]),
+    };
   },
   ace: (text) => {
     const editor = new FakeAce(text);
@@ -255,4 +270,58 @@ test("a replace that lands while the selection call throws leaves the new text o
   editor.selection.fromJSON = throwing("select threw");
   assert.throws(() => run_editor_command(ace, fake_ace_root(editor), "insertText", "X"), /select threw/);
   assert.equal(editor.text, "Xhello");
+});
+
+test("CodeMirror 6: the view is found under the name of each version, and an editor with neither name, read-only or too large has no box", () => {
+  assert.equal(accepts(cm6, fake_cm6_root(new FakeCm6("ab"), "cmTile")), true);
+  assert.equal(accepts(cm6, fake_cm6_root(new FakeCm6("ab"), "cmView")), true);
+  assert.equal(accepts(cm6, fake_cm6_root()), false, "neither name");
+  const read_only = new FakeCm6("ab");
+  read_only.state.readOnly = true;
+  assert.equal(accepts(cm6, fake_cm6_root(read_only)), false, "read-only");
+  assert.equal(accepts(cm6, fake_cm6_root(new FakeCm6("x".repeat(MAX_TEXT_LENGTH + 1)))), false, "over the cap");
+});
+
+test("CodeMirror 6: an undo or redo that changed nothing answers false, with a key binding and without one", () => {
+  for (const binds_history of [true, false]) {
+    const editor = new FakeCm6("abc");
+    editor.binds_history = binds_history;
+    const root = fake_cm6_root(editor);
+    assert.equal(run_editor_command(cm6, root, "undo"), false);
+    assert.equal(run_editor_command(cm6, root, "redo"), false);
+    create_editor_box(cm6, root).setSelectionRange(0, 1);
+    run_editor_command(cm6, root, "delete");
+    assert.equal(run_editor_command(cm6, root, "undo"), binds_history);
+    assert.equal(editor.text, binds_history ? "abc" : "bc");
+  }
+});
+
+test("CodeMirror 6: undo and redo press the keys of the platform, with the key code that a Mac needs", () => {
+  const pressed = (platform: string) => {
+    install_key_globals(platform);
+    const editor = new FakeCm6("abc");
+    run_editor_command(cm6, fake_cm6_root(editor), "undo");
+    run_editor_command(cm6, fake_cm6_root(editor), "redo");
+    return editor.keys.map(({ key, keyCode, ctrlKey, metaKey, shiftKey }) => [key, keyCode, ctrlKey, metaKey, shiftKey]);
+  };
+  assert.deepEqual(pressed("MacIntel"), [["z", 90, false, true, false], ["z", 90, false, true, true]]);
+  assert.deepEqual(pressed("Linux x86_64"), [["z", 90, true, false, false], ["y", 89, true, false, false]]);
+});
+
+test("CodeMirror 6: a moved selection scrolls into view, and an edit that the page drops leaves the caret inside the text", () => {
+  const editor = new FakeCm6("ab");
+  const root = fake_cm6_root(editor);
+  create_editor_box(cm6, root).setSelectionRange(2, 2);
+  assert.equal(editor.scrolled, 1);
+  editor.drops_edits = true;
+  assert.equal(run_editor_command(cm6, root, "insertText", "long text"), true);
+  assert.equal(editor.text, "ab");
+  assert.equal(editor.state.selection.main.head, 2);
+});
+
+test("CodeMirror 6: a line break goes in as the editor's own separator", () => {
+  const editor = new FakeCm6("ab");
+  editor.state.lineBreak = "\r\n";
+  run_editor_command(cm6, fake_cm6_root(editor), "insertText", "x\ny");
+  assert.equal(editor.text, "x\nyab");
 });
