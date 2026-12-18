@@ -1,6 +1,9 @@
 // The text of one editing host as the flat string the vim engine reads, with a map from a character boundary to a DOM point and back. Each block is one line, a `<br>` inside a block ends a line, and an atomic inline (an image, a mention chip, a `contenteditable=false` island) is one placeholder character.
 // `caret/text_model.ts` is the model of the page's rendered text. It drops editable text and merges empty lines, which an edit cannot do, so this walk keeps its own rules.
 
+// The window of the host document. `Window` alone lacks the constructors (`MutationObserver`, `KeyboardEvent`), which `typeof globalThis` adds.
+export type RichWindow = Window & typeof globalThis;
+
 export type DomPoint = { node: Node; offset: number };
 
 export type RichText = {
@@ -27,14 +30,14 @@ const keeps_blanks = (style: CSSStyleDeclaration): boolean => /^(pre|break)/.tes
 const child_index = (node: Node): number => Array.prototype.indexOf.call(node.parentNode!.childNodes, node);
 
 // The `<br>` closes the line it sits on only when text or another break follows it in its block. Last in its block it is the placeholder that gives an empty block its height.
-function is_trailing(br: Node, block: Element): boolean {
+function is_trailing(win: RichWindow, br: Node, block: Element): boolean {
   for (let node: Node | null = br; node && node !== block; node = node.parentNode) {
-    for (let next = node.nextSibling; next; next = next.nextSibling) if (next.nodeType === 1 ? getComputedStyle(next as Element).display !== "none" : (next as Text).data?.length) return false;
+    for (let next = node.nextSibling; next; next = next.nextSibling) if (next.nodeType === 1 ? win.getComputedStyle(next as Element).display !== "none" : (next as Text).data?.length) return false;
   }
   return true;
 }
 
-export function build_rich_text(host: HTMLElement): RichText {
+export function build_rich_text(win: RichWindow, host: HTMLElement): RichText {
   const runs: Run[] = [];
   const by_text = new Map<Node, Run>();
   let text = "";
@@ -75,7 +78,7 @@ export function build_rich_text(host: HTMLElement): RichText {
 
   const add_break = (br: Element, block: Element): void => {
     open_line(block);
-    const trailing = is_trailing(br, block);
+    const trailing = is_trailing(win, br, block);
     // An empty line has no character to point at, so a break is its point: the placeholder break of an empty block, or the break that ends the line.
     if (text === "" || text.endsWith("\n")) runs.push({ from: text.length, length: 0, node: br, point: { node: br.parentNode!, offset: child_index(br) } });
     if (trailing) return;
@@ -89,7 +92,7 @@ export function build_rich_text(host: HTMLElement): RichText {
     const element = node as Element;
     const tag = element.localName;
     if (SKIPPED.has(tag)) return;
-    const style = getComputedStyle(element);
+    const style = win.getComputedStyle(element);
     if (style.display === "none") return;
     if (tag === "br") return add_break(element, block);
     if (ATOMIC_TAGS.has(tag) || (element as HTMLElement).isContentEditable === false) {
@@ -104,7 +107,7 @@ export function build_rich_text(host: HTMLElement): RichText {
     for (const child of Array.from(element.childNodes)) visit(child, inner_block, inner_pre);
   };
 
-  const host_style = getComputedStyle(host);
+  const host_style = win.getComputedStyle(host);
   for (const child of Array.from(host.childNodes)) visit(child, host, keeps_blanks(host_style));
 
   // The run that holds character `index`, or undefined at a "\n" the walk added between runs.
@@ -143,7 +146,7 @@ export function build_rich_text(host: HTMLElement): RichText {
 
   // A DOM point between nodes stands before the first run at or after it. At the end of a block that is the next line's start, which belongs one character earlier, at the end of this line.
   const index_at_element = (node: Node, offset: number): number => {
-    const range = document.createRange();
+    const range = win.document.createRange();
     range.setStart(node, offset);
     const run = runs.find((candidate) => range.comparePoint(candidate.point.node, candidate.point.offset) >= 0);
     if (!run) return text.length;

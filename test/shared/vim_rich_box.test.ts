@@ -2,12 +2,24 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { create_rich_box, run_command } from "../../src/content/vim_rich/box.ts";
+import { create_rich_box, run_command } from "../../src/shared/vim_rich/box.ts";
 
 const commands: string[] = [];
 const selected: unknown[][] = [];
 const refuse: string[] = [];
-Object.assign(globalThis, {
+// A keydown as the page sees it: the init fields and the page's `preventDefault`.
+class FakeKey {
+  defaultPrevented = false;
+  constructor(_type: string, init: KeyboardEventInit) {
+    Object.assign(this, init);
+  }
+  preventDefault(): void {
+    this.defaultPrevented = true;
+  }
+}
+
+// The window the box works against, with only the members it reads.
+const win = {
   MutationObserver: class {
     observe() {}
     takeRecords() {
@@ -17,7 +29,10 @@ Object.assign(globalThis, {
   getSelection: () => ({ anchorNode: null, focusNode: null, setBaseAndExtent: (...args: unknown[]) => selected.push(args) }),
   getComputedStyle: () => ({ display: "block", whiteSpace: "pre-wrap" }),
   document: { execCommand: (name: string) => (commands.push(name), !refuse.includes(name)) },
-});
+  // The Ctrl key tests run as on Linux, whatever the host: on a Mac the redo key is Cmd+Shift+Z.
+  navigator: { platform: "Linux x86_64" },
+  KeyboardEvent: FakeKey,
+} as unknown as Window & typeof globalThis;
 
 const text_node = (data: string) => ({ nodeType: 3, data });
 const host_with = (data: string) => {
@@ -28,11 +43,11 @@ const host_with = (data: string) => {
 test("a range with no DOM point throws nothing and the edit runs no command", () => {
   commands.length = 0;
   const { host } = host_with("ab");
-  const box = create_rich_box(host);
+  const box = create_rich_box(win, host);
   box.setSelectionRange(5, 6);
   assert.equal(box.stale_, true);
-  assert.equal(run_command(host, box, "insertText", "x"), false);
-  assert.equal(run_command(host, box, "delete"), false);
+  assert.equal(run_command(win, host, box, "insertText", "x"), false);
+  assert.equal(run_command(win, host, box, "delete"), false);
   assert.deepEqual(commands, []);
 });
 
@@ -40,7 +55,7 @@ test("an empty line between two line feeds of preformatted text has a point, so 
   commands.length = 0;
   selected.length = 0;
   const { host, text } = host_with("a\n\nb");
-  const box = create_rich_box(host);
+  const box = create_rich_box(win, host);
   assert.equal(box.value, "a\n\nb");
   box.setSelectionRange(2, 2);
   assert.equal(box.stale_, false);
@@ -51,8 +66,8 @@ test("a multiline insert stops at the first command the page refuses", () => {
   commands.length = 0;
   refuse.push("insertText");
   const { host } = host_with("ab");
-  const box = create_rich_box(host);
-  assert.equal(run_command(host, box, "insertText", "x\ny"), false);
+  const box = create_rich_box(win, host);
+  assert.equal(run_command(win, host, box, "insertText", "x\ny"), false);
   refuse.length = 0;
   assert.deepEqual(commands, ["insertText"]);
 });
@@ -64,12 +79,12 @@ function span_box(value: string, start: number, end: number, log: string[]) {
 
 // `refuse_at` is the 1-based command the page refuses, none by default.
 function run_logged(box: ReturnType<typeof create_rich_box>, text: string, log: string[], refuse_at = 0): boolean {
-  const document_ = (globalThis as unknown as { document: { execCommand: (...args: unknown[]) => boolean } }).document;
+  const document_ = win.document as unknown as { execCommand: (...args: unknown[]) => boolean };
   const original = document_.execCommand;
   let ran = 0;
   document_.execCommand = (name, _ui, data) => (log.push(data === undefined ? `${name}` : `${name} ${JSON.stringify(data)}`), ++ran !== refuse_at);
   try {
-    return run_command({} as HTMLElement, box, "insertText", text);
+    return run_command(win, {} as HTMLElement, box, "insertText", text);
   } finally {
     document_.execCommand = original;
   }
@@ -151,24 +166,10 @@ test("an edit that only prefixes each row (the same row count) inserts at each r
 
 test("edge_at_ gives the DOM point of a flat index, and none past the text", () => {
   const { host, text } = host_with("abcd");
-  const box = create_rich_box(host);
+  const box = create_rich_box(win, host);
   assert.deepEqual(box.edge_at_(2), { node: text, offset: 2 });
   assert.equal(box.edge_at_(9), undefined);
 });
-
-// A keydown as the page sees it: the init fields and the page's `preventDefault`.
-class FakeKey {
-  defaultPrevented = false;
-  constructor(_type: string, init: KeyboardEventInit) {
-    Object.assign(this, init);
-  }
-  preventDefault(): void {
-    this.defaultPrevented = true;
-  }
-}
-
-// The Ctrl key tests run as on Linux, whatever the host: on a Mac the redo key is Cmd+Shift+Z.
-Object.defineProperty(globalThis, "navigator", { value: { platform: "Linux x86_64" }, configurable: true });
 
 // An editor with its own history that takes only the keys in `binds`, as Quill on Linux binds redo only to Ctrl+Shift+Z. It swallows the keys in `swallows` and does nothing with them.
 function editor_host(binds: string[], keys: string[], swallows: string[] = []) {
@@ -188,35 +189,32 @@ function editor_host(binds: string[], keys: string[], swallows: string[] = []) {
 }
 
 test("a redo that Ctrl+Y does not take goes to Ctrl+Shift+Z, and one Ctrl+Y takes sends nothing more", () => {
-  Object.assign(globalThis, { KeyboardEvent: FakeKey });
   const quill_keys: string[] = [];
   const quill = editor_host(["C-S-z"], quill_keys);
-  assert.equal(run_command(quill.host, quill.box, "redo"), true);
+  assert.equal(run_command(win, quill.host, quill.box, "redo"), true);
   assert.deepEqual(quill_keys, ["C-y", "C-S-z"]);
   const prose_keys: string[] = [];
   const prose = editor_host(["C-y"], prose_keys);
-  assert.equal(run_command(prose.host, prose.box, "redo"), true);
+  assert.equal(run_command(win, prose.host, prose.box, "redo"), true);
   assert.deepEqual(prose_keys, ["C-y"]);
   const undo_keys: string[] = [];
   const none = editor_host([], undo_keys);
-  assert.equal(run_command(none.host, none.box, "undo"), false);
+  assert.equal(run_command(win, none.host, none.box, "undo"), false);
   assert.deepEqual(undo_keys, ["C-z"], "an undo has no second key");
 });
 
 test("a Ctrl+Y that a handler takes but that changes nothing still goes on to Ctrl+Shift+Z", () => {
-  Object.assign(globalThis, { KeyboardEvent: FakeKey });
   const keys: string[] = [];
   const editor = editor_host(["C-S-z"], keys, ["C-y"]);
-  assert.equal(run_command(editor.host, editor.box, "redo"), true);
+  assert.equal(run_command(win, editor.host, editor.box, "redo"), true);
   assert.deepEqual(keys, ["C-y", "C-S-z"]);
 });
 
 test("an undo the editor takes that changes no text (a bold) is a step it took, and a key nobody takes is none", () => {
-  Object.assign(globalThis, { KeyboardEvent: FakeKey });
   const keys: string[] = [];
   const bold = editor_host([], keys, ["C-z"]);
-  assert.equal(run_command(bold.host, bold.box, "undo"), true);
+  assert.equal(run_command(win, bold.host, bold.box, "undo"), true);
   assert.equal(bold.box.value, "before");
   const none = editor_host([], keys);
-  assert.equal(run_command(none.host, none.box, "undo"), false);
+  assert.equal(run_command(win, none.host, none.box, "undo"), false);
 });
