@@ -82,9 +82,27 @@ function setup({ url = HISTORY_URL, vim_field = KEYS as unknown, bar = false } =
   const panel = make_panel(url);
   const attributes = new Map<string, string>();
   const sidebar = { contentDocument: panel.doc, setAttribute: (name: string, value: string) => void attributes.set(name, value), getAttribute: (name: string) => attributes.get(name) ?? null, removeAttribute: (name: string) => void attributes.delete(name) };
-  const bar_element = { hasAttribute: (name: string) => bar && name === "data-on" };
+  const bar_state = { on: bar };
+  const bar_observers = new Set<() => void>();
+  const bar_element = { hasAttribute: (name: string) => bar_state.on && name === "data-on" };
+  class BarObserver {
+    private readonly run: () => void;
+    constructor(run: () => void) {
+      this.run = run;
+    }
+    observe(target: unknown) {
+      if (target === bar_element) bar_observers.add(this.run);
+    }
+    disconnect() {
+      bar_observers.delete(this.run);
+    }
+  }
+  const switch_bar = (on: boolean) => {
+    bar_state.on = on;
+    bar_observers.forEach((run) => run());
+  };
   const win = fake.win as unknown as Record<string, unknown>;
-  Object.assign(win, { SidebarController: { browser: sidebar } });
+  Object.assign(win, { SidebarController: { browser: sidebar }, MutationObserver: BarObserver });
   Object.assign(win.document as object, { getElementById: (id: string) => (id === "desertfox-statusbar" ? bar_element : null) });
   fake.load();
   const core = firefox.Services.desertfox_browser_module as { vim_field(): { key(win: unknown, event: FakeEvent, token: string): boolean } | undefined };
@@ -107,7 +125,7 @@ function setup({ url = HISTORY_URL, vim_field = KEYS as unknown, bar = false } =
     return fresh;
   };
   const shown = () => (attributes.has(MODE_ATTRIBUTE) ? (JSON.parse(attributes.get(MODE_ATTRIBUTE)!) as { mode: string; pending: string[]; toast?: { text: string } }) : undefined);
-  return { firefox, fake, panel, sidebar, attributes, press, own, requests, ends, answer, next_request, sent, shown };
+  return { firefox, fake, panel, sidebar, attributes, press, own, requests, ends, answer, next_request, sent, shown, switch_bar, bar_observers };
 }
 
 type World = ReturnType<typeof setup>;
@@ -518,4 +536,61 @@ test("the module's pref going off takes the search text out of its list and stil
   world.firefox.set_pref(false);
   assert.equal(JSON.stringify(world.own()).includes("secret"), false);
   assert.equal(world.ends().length, 1);
+});
+
+test("the outline follows the status bar as it turns off and on in a session, and nothing watches the bar after the end", () => {
+  const world = setup({ bar: true });
+  world.press("<A-n>");
+  assert.equal(world.panel.style.has("outline"), false);
+  world.switch_bar(false);
+  assert.equal(world.panel.style.has("outline"), true);
+  world.switch_bar(true);
+  assert.equal(world.panel.style.has("outline"), false);
+  world.press("<Escape>");
+  assert.equal(world.bar_observers.size, 0);
+});
+
+test("a selection the user moved while the request was out stays on its text, and an unmoved one takes the answer's", () => {
+  for (const [moved_to, edit, caret, text] of [
+    [undefined, undefined, 1, "abcdef"],
+    [4, undefined, 4, "abcdef"],
+    [4, [0, 1, ""], 3, "bcdef"],
+    [4, [0, 0, "xy"], 6, "xyabcdef"],
+    [2, [3, 5, ""], 2, "abcf"],
+    [4, [3, 5, "x"], 4, "abcxf"],
+  ] as const) {
+    const world = setup();
+    const { input } = world.panel;
+    input.value = "abcdef";
+    world.press("<A-n>");
+    world.press("l");
+    const [request] = world.next_request();
+    if (moved_to !== undefined) input.setSelectionRange(moved_to, moved_to);
+    world.answer(request!.id, reply_for(request!.args, { start: 1, end: 1, ...(edit && { edit }) }));
+    assert.deepEqual([input.value, input.selectionStart, input.selectionEnd], [text, caret, caret], JSON.stringify([moved_to, edit]));
+    world.press("x");
+    assert.equal(world.next_request()[0]!.args.start, caret);
+  }
+});
+
+test("with a full batch waiting, a held key that is not the session's still reaches Firefox", () => {
+  const world = setup();
+  world.press("<A-n>");
+  for (let key = 0; key <= protocol.MAX_VIM_FIELD_KEYS; key++) world.press("l");
+  for (const token of ["<Home>", "<C-w>"]) assert.equal(world.press(token, { repeat: true }), false, token);
+  assert.equal(world.press("l", { repeat: true }), true);
+});
+
+test("Escape from an insert past the text limit is left to the sidebar, and at the limit it goes out as back", () => {
+  for (const [length, taken] of [[protocol.MAX_VIM_FIELD_TEXT, true], [protocol.MAX_VIM_FIELD_TEXT + 1, false]] as const) {
+    const world = setup();
+    world.press("<A-n>");
+    world.press("i");
+    const [request] = world.next_request();
+    world.answer(request!.id, reply_for(request!.args, { mode: "vim_insert" }));
+    world.panel.input.value = "w".repeat(length);
+    assert.equal(world.press("<Escape>"), taken, String(length));
+    assert.deepEqual(world.next_request().map((each) => each.args.op), taken ? ["back"] : []);
+    assert.equal(world.shown() !== undefined, taken);
+  }
 });
