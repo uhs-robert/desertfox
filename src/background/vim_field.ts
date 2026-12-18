@@ -39,6 +39,8 @@ export type VimFieldRecord = {
   touched_at: number;
   box: MirrorState;
   typed_keys: string[];
+  // The keys before a hold Space that keeps the matcher in a group, as `g` in `g<Space>`.
+  held_keys: string[];
   session_state: SavedSession;
 };
 
@@ -95,8 +97,12 @@ function is_mirror(box: unknown): box is MirrorState {
 }
 
 // What an ended session leaves: its number and no text. A request of that session that comes after its end, or of an older one, is refused instead of storing the box's text again.
-type EndedSession = { v: number; session: number; ended: true };
-const is_ended_session = (stored: unknown): stored is EndedSession => (stored as EndedSession | null)?.v === RECORD_VERSION && is_int((stored as EndedSession).session) && (stored as EndedSession).ended === true;
+// It keeps the window, the privacy and the time of the record it replaced, so the clean-ups drop it by the same rules. An end that found no record knows no window.
+type EndedSession = { v: number; session: number; ended: true; window_id?: number; is_private: boolean; touched_at: number };
+const is_ended_session = (stored: unknown): stored is EndedSession => {
+  const value = stored as Partial<EndedSession> | null;
+  return value?.v === RECORD_VERSION && is_int(value.session) && value.ended === true && (value.window_id === undefined || is_int(value.window_id)) && typeof value.is_private === "boolean" && is_int(value.touched_at);
+};
 
 export function is_vim_field_record(stored: unknown): stored is VimFieldRecord {
   const value = stored as Partial<VimFieldRecord> | null;
@@ -111,6 +117,7 @@ export function is_vim_field_record(stored: unknown): stored is VimFieldRecord {
     is_int(value.touched_at) &&
     is_mirror(value.box) &&
     is_text_list(value.typed_keys) &&
+    is_text_list(value.held_keys) &&
     is_saved_session(value.session_state)
   );
 }
@@ -201,12 +208,12 @@ export function create_vim_field(deps: VimFieldDeps) {
   const read_stored = async (): Promise<unknown> => (await deps.session().get(VIM_FIELD_STORAGE_KEY))[VIM_FIELD_STORAGE_KEY];
   const drop = (): Promise<void> => deps.session().remove(VIM_FIELD_STORAGE_KEY);
 
-  // Removes the record when `goes` says so. A broken record goes too, as it can hold search text that no check would ever reach, and so does the mark of an ended session.
-  const drop_when = (goes: (record: VimFieldRecord) => boolean | Promise<boolean>) =>
+  // Removes the record or the mark of an ended session when `goes` says so. A broken record goes at once, as it can hold search text that no check would ever reach.
+  const drop_when = (goes: (record: VimFieldRecord | EndedSession) => boolean | Promise<boolean>) =>
     in_turn(async () => {
       const stored = await read_stored();
       if (stored === undefined) return;
-      if (!is_vim_field_record(stored) || (await goes(stored))) await drop();
+      if (!(is_vim_field_record(stored) || is_ended_session(stored)) || (await goes(stored))) await drop();
     });
 
   // Which stored record the request goes on from. A lower `seq` or session is a request the module gave up on, so it is refused, never run.
@@ -238,10 +245,12 @@ export function create_vim_field(deps: VimFieldDeps) {
 
     // The keys of a half-typed binding go to a fresh matcher. They only lead to a pending state, so nothing runs twice. Under a keymap where they no longer do, they are dropped.
     const matcher = create_matcher(keymap);
-    let typed_keys = from?.typed_keys ?? [];
-    if (!typed_keys.every((key) => matcher.feed("vim", key).kind_ === "pending")) {
+    // A hold reopens with its Space, and the keys typed in it follow without the group's own keys, which the matcher counts in both.
+    let [typed_keys, held_keys] = [from?.typed_keys ?? [], from?.held_keys ?? []];
+    const replayed = held_keys.length ? [...held_keys, "<Space>", ...typed_keys.slice(held_keys.length)] : typed_keys;
+    if (!replayed.every((key) => matcher.feed("vim", key).kind_ === "pending")) {
       matcher.reset();
-      typed_keys = [];
+      [typed_keys, held_keys] = [[], []];
     }
 
     const origin = { is_private, from_addon: false };
@@ -270,7 +279,7 @@ export function create_vim_field(deps: VimFieldDeps) {
         },
         exec: mirror.exec,
       },
-      from && { typed_keys, session: from.session_state },
+      from && { typed_keys, held_keys, session: from.session_state },
     );
     const { session } = loop;
     if (!from) session.start();
@@ -308,7 +317,7 @@ export function create_vim_field(deps: VimFieldDeps) {
       pending: (half_typed_keys.length ? half_typed_keys : saved.state.parse.typed).slice(-MAX_PENDING_KEYS),
     };
     const answer_text = JSON.stringify(answer);
-    let next: VimFieldRecord = { v: RECORD_VERSION, session: request.session, seq: request.seq, answer: answer_text, place: request.place, window_id, is_private, touched_at: deps.now(), box, typed_keys: half_typed_keys, session_state: saved };
+    let next: VimFieldRecord = { v: RECORD_VERSION, session: request.session, seq: request.seq, answer: answer_text, place: request.place, window_id, is_private, touched_at: deps.now(), box, typed_keys: half_typed_keys, held_keys: [...loop.held_keys()], session_state: saved };
     if (JSON.stringify(next).length > MAX_RECORD_CHARS) next = { ...next, box: { ...box, undo: [], redo: [] }, session_state: { ...saved, groups: [], redo_groups: [] } };
     // The answer waits for the write, so it never gets ahead of the stored session. A failed write lands nothing, and the module ends the session.
     try {
@@ -335,8 +344,10 @@ export function create_vim_field(deps: VimFieldDeps) {
     end: (session: number): Promise<void> =>
       in_turn(async () => {
         const stored = await read_stored();
-        const newer = (is_vim_field_record(stored) || is_ended_session(stored)) && stored.session > session;
-        if (!newer) await deps.session().set({ [VIM_FIELD_STORAGE_KEY]: { v: RECORD_VERSION, session, ended: true } satisfies EndedSession });
+        const known = is_vim_field_record(stored) || is_ended_session(stored) ? stored : undefined;
+        if (known && known.session > session) return;
+        const mark: EndedSession = { v: RECORD_VERSION, session, ended: true, ...(known?.window_id !== undefined && { window_id: known.window_id }), is_private: known?.is_private ?? false, touched_at: known?.touched_at ?? deps.now() };
+        await deps.session().set({ [VIM_FIELD_STORAGE_KEY]: mark });
       }),
     window_removed: (window_id: number): Promise<void> => drop_when((record) => record.window_id === window_id),
     // The window check runs in the queue, so a session that a new private window just started is never dropped.

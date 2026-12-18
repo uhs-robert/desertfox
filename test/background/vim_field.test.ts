@@ -180,6 +180,9 @@ const SCRIPTS: [text: string, caret: number, keys: string][] = [
   ["keep", 0, "d d i n e w <Escape>"],
   ["one two three", 8, "c i w X <Escape> b . u"],
   ["a".repeat(60), 0, `R ${"b ".repeat(45)}<Escape> u`],
+  ["one two three", 0, "y i w w P . u"],
+  ["one two three", 0, '" a y i w $ " a p .'],
+  ["one two three four", 18, "g <Space> e e"],
 ];
 
 for (const [text, caret, script] of SCRIPTS) {
@@ -423,4 +426,22 @@ test("a key that vim mode leaves to Firefox ends the batch unused, so the module
   }
   const here = world();
   assert.equal(parsed(await here.restart().keys(request({ seq: 1, keys: "<Tab> x", text: "abc" }))).used, 0);
+});
+
+test("the mark of an ended session goes by the clean-up rules of its record, and refuses late requests until then", async () => {
+  const here = world({ is_private: true });
+  await here.restart().keys(request({ seq: 1, keys: "x", text: "search text" }));
+  await here.restart().end(1);
+  const field = here.restart();
+  await field.drop_idle();
+  await field.window_removed(20);
+  await field.clear_private_without_window(async () => true);
+  await assert.rejects(field.keys(request({ seq: 2, keys: "x", text: "earch text" })), /ended/);
+  assert.ok(holds_no_text(here.storage.peek()) && here.storage.peek() !== undefined, "the mark stays");
+  for (const clean of [() => field.window_removed(10), () => field.clear_private_without_window(async () => false), () => ((here.clock.now += VIM_FIELD_IDLE_MS), field.drop_idle()), () => field.clear()]) {
+    await here.restart().end(1);
+    here.storage.put({ ...(here.storage.peek() as object), window_id: 10, is_private: true, touched_at: here.clock.now });
+    await clean();
+    assert.equal(here.storage.peek(), undefined);
+  }
 });

@@ -477,7 +477,10 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     run(keys: readonly string[], register: string | undefined, count: number | undefined): Outcome | Promise<Outcome> {
       if (register !== undefined && !ENGINE_REGISTER.test(register)) return { ok: false, message: `Register ${register} is not available in a text box` };
       const tokens = [...(register === undefined ? [] : ['"', register]), ...(count ? [...String(count)] : []), ...keys];
-      return load_then(tokens, register === undefined ? (/^[pP]$/.test(keys.at(-1)!) ? '"' : undefined) : register.toLowerCase());
+      // `.` after a put puts its register again, so it reads the store as the put did. A host that stores the session keeps no register to replay.
+      const change = keys[0] === "." ? state.last_change : undefined;
+      const puts = /^[pP]$/.test((change?.keys ?? keys).at(-1) ?? "");
+      return load_then(tokens, register?.toLowerCase() ?? (puts ? (change?.register?.toLowerCase() ?? '"') : undefined));
     },
     // The sink of the mode: a key after an operator, a text object or a find goes to the engine. With nothing half-typed the keymap reads it.
     on_token: (token: string): "handled" | "pass" => {
