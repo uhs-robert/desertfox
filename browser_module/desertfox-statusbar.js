@@ -678,6 +678,20 @@ ${INK_ROLES.map((role) => `#${BAR_ID}[data-look="strip"][data-mode-role="${role}
       return id !== undefined && Object.hasOwn(view_state.surfaces, id) && is_record(view_state.surfaces[id]) ? view_state.surfaces[id] : undefined;
     }
 
+    // The vim session of a search box in the sidebar, which the vim field feature marks on the sidebar's <browser>: { mode, pending, toast? }. Only while the focus is in that sidebar's page.
+    const VIM_FIELD_ATTRIBUTE = "desertfox-vim-field";
+    function vim_field_entry() {
+      const sidebar = win.SidebarController?.browser;
+      const text = sidebar?.getAttribute?.(VIM_FIELD_ATTRIBUTE);
+      if (!text || !sidebar.contentDocument || doc.commandDispatcher?.focusedElement?.ownerDocument !== sidebar.contentDocument) return undefined;
+      try {
+        const entry = JSON.parse(text);
+        return is_record(entry) ? entry : undefined;
+      } catch (_) {
+        return undefined;
+      }
+    }
+
     function facts_of(view_state) {
       const tab = win.gBrowser.selectedTab;
       const browser = win.gBrowser.selectedBrowser;
@@ -688,8 +702,12 @@ ${INK_ROLES.map((role) => `#${BAR_ID}[data-look="strip"][data-mode-role="${role}
       const view = tab_view(record, now);
       const panel = focused_panel_entry(view_state);
       // A panel shows its own mode and keys. It has no site label, and the recording and the message slot stay the tab's.
+      const field = panel ? undefined : vim_field_entry();
       if (panel) Object.assign(view, tab_view(panel, now), { site: "", recording: view.recording, toast: view.toast });
-      else add_tab_modes(view, browser, record);
+      else if (field) {
+        const shown = tab_view(field, now);
+        Object.assign(view, shown, { site: "", recording: view.recording, toast: shown.toast ?? view.toast });
+      } else add_tab_modes(view, browser, record);
       return {
         enabled: view_state.enabled,
         mode_style: view_state.mode_style,
@@ -1071,6 +1089,9 @@ ${INK_ROLES.map((role) => `#${BAR_ID}[data-look="strip"][data-mode-role="${role}
       const regions = new win.MutationObserver(schedule);
       const sidebar_box = doc.getElementById("sidebar-box");
       if (sidebar_box) regions.observe(sidebar_box, { attributes: true, attributeFilter: ["hidden", "collapsed"] });
+      // The vim field feature marks the mode of a search box session on the sidebar's <browser>.
+      const sidebar_browser = win.SidebarController?.browser;
+      if (sidebar_browser) regions.observe(sidebar_browser, { attributes: true, attributeFilter: [VIM_FIELD_ATTRIBUTE] });
       if (tab_panels) regions.observe(tab_panels, { childList: true, subtree: true });
       undo.push(() => regions.disconnect());
     }

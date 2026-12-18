@@ -1,6 +1,8 @@
 // Vim mode in a search box of Firefox's history or bookmarks sidebar. The browser module sends the keys with the box's text, and the session runs here on a mirror of the box. Design: `docs/design/keys.md`, "Vim mode", the bullets on the search boxes.
 // Nothing stays in memory between two requests: each one reads the session from `storage.session` and writes it back before it answers, so a restart of the background between any two keys loses nothing.
 
+import { MAX_VIM_FIELD_NOTE_CHARS, vim_field_request_of } from "../shared/browser_module_protocol.ts";
+import type { ModuleArgs, VimFieldAnswer, VimFieldMode, VimFieldPlace, VimFieldRequest } from "../shared/browser_module_protocol.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import { VIM_FIELD_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import { create_matcher } from "../shared/keys/index.ts";
@@ -13,15 +15,7 @@ import type { SavedSession } from "../shared/vim_session/session.ts";
 import type { RegisterStore } from "./register_store.ts";
 import { create_write_queue } from "./store_turns.ts";
 
-export type VimFieldPlace = "history" | "bookmarks";
-
-// `op` `back` is Escape in an insert of the session, which brings no keys. The text, the selection and the length limit are the box's as the module read them.
-export type VimFieldRequest = { tab_id: number; place: VimFieldPlace; session: number; seq: number; op: "keys" | "back"; keys: string; text: string; start: number; end: number; backward: number; max_length: number };
-
-export type VimFieldMode = "vim" | "vim_insert" | "vim_visual" | "vim_visual_line" | "vim_replace" | "end";
-
-// `used` keys of the request ran. The module types the rest into the box, because the key after them entered an insert. `edit` is the net edit of them all, over the text the request sent.
-export type VimFieldAnswer = { seq: number; used: number; edit?: [start: number, end: number, insert: string]; start: number; end: number; backward: number; mode: VimFieldMode; pending: string[] };
+export type { VimFieldRequest, VimFieldAnswer } from "../shared/browser_module_protocol.ts";
 
 // One step of the mirror's own undo: the text at `at` that the step replaced and the text it put there.
 type UndoStep = { at: number; removed: string; inserted: string };
@@ -256,13 +250,15 @@ export function create_vim_field(deps: VimFieldDeps) {
     const origin = { is_private, from_addon: false };
     let writing: Promise<unknown> = Promise.resolve();
     let ended = false;
+    // The last refusal of the batch, such as "Nothing to undo", which the module shows.
+    let note: string | undefined;
     const loop = create_key_loop<TextBox>(
       {
         matcher,
         focused: () => mirror.box,
         as_box: () => mirror.box,
         is_secret: () => false,
-        show_toast: () => {},
+        show_toast: (message) => void (note = message.replace(/[\p{Cc}\p{Cf}]/gu, " ").slice(0, MAX_VIM_FIELD_NOTE_CHARS) || undefined),
         // `normal` comes when the session gives up after an error, and the box then types.
         set_mode: (mode) => void (ended ||= mode === "normal"),
         set_part: () => {},
@@ -315,6 +311,7 @@ export function create_vim_field(deps: VimFieldDeps) {
       backward: Number(box.backward),
       mode,
       pending: (half_typed_keys.length ? half_typed_keys : saved.state.parse.typed).slice(-MAX_PENDING_KEYS),
+      ...(note && { note }),
     };
     const answer_text = JSON.stringify(answer);
     let next: VimFieldRecord = { v: RECORD_VERSION, session: request.session, seq: request.seq, answer: answer_text, place: request.place, window_id, is_private, touched_at: deps.now(), box, typed_keys: half_typed_keys, held_keys: [...loop.held_keys()], session_state: saved };
@@ -360,3 +357,16 @@ export function create_vim_field(deps: VimFieldDeps) {
 }
 
 export type VimField = ReturnType<typeof create_vim_field>;
+
+// The module's two kinds. A request whose args fail the checks between them is refused before it reaches the session.
+export function vim_field_handlers(vim_field: Pick<VimField, "keys" | "end">): Record<"vim_field.keys" | "vim_field.end", (args: ModuleArgs) => Promise<string | void>> {
+  return {
+    "vim_field.keys": (args) => {
+      const request = vim_field_request_of(args);
+      return request ? vim_field.keys(request) : Promise.reject(new RuntimeRefusal("The vim request has the wrong shape"));
+    },
+    "vim_field.end": async ({ session }) => {
+      if (Number.isSafeInteger(session) && (session as number) > 0) await vim_field.end(session as number);
+    },
+  };
+}

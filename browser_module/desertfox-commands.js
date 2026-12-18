@@ -184,6 +184,12 @@
   var is_record = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
   var is_module_command_id = (id) => typeof id === "string" && Object.hasOwn(MODULE_COMMAND_ARGS, id);
   var is_key_token = (key) => typeof key === "string" && key.length > 0 && key.length <= MAX_KEY_CHARS && !/[\s\p{Cc}\p{Cf}]/u.test(key);
+  var VIM_FIELD_PLACES = ["history", "bookmarks"];
+  var VIM_FIELD_OPS = ["keys", "back"];
+  var MAX_VIM_FIELD_TEXT = 1e3;
+  var MAX_VIM_FIELD_KEYS = 16;
+  var is_vim_field_keys = (value) => typeof value === "string" && (value === "" || value.split(" ").length <= MAX_VIM_FIELD_KEYS && value.split(" ").every(is_key_token));
+  var is_vim_field_text = (value) => typeof value === "string" && value.length <= MAX_VIM_FIELD_TEXT && !/[\r\n]/.test(value);
   function is_every_count(list) {
     for (let index = 0; index < list.length; index++) if (typeof list[index] !== "number" || arg_problem("notice_count", list[index]) !== void 0) return false;
     return true;
@@ -223,6 +229,10 @@
     if (kind === "media_action") return MODULE_MEDIA_ACTIONS.some((action) => action === value) ? void 0 : `must be one of ${MODULE_MEDIA_ACTIONS.join(", ")}`;
     if (kind === "media_value") return value === void 0 || MODULE_MEDIA_VALUES.some((each) => each === value) ? void 0 : `must be one of ${MODULE_MEDIA_VALUES.join(", ")}`;
     if (kind === "zoom_step") return ZOOM_STEPS.some((step) => step === value) ? void 0 : `must be one of ${ZOOM_STEPS.join(", ")}`;
+    if (kind === "vim_field_place") return VIM_FIELD_PLACES.some((place) => place === value) ? void 0 : `must be one of ${VIM_FIELD_PLACES.join(", ")}`;
+    if (kind === "vim_field_op") return VIM_FIELD_OPS.some((op) => op === value) ? void 0 : `must be one of ${VIM_FIELD_OPS.join(", ")}`;
+    if (kind === "vim_field_keys") return is_vim_field_keys(value) ? void 0 : `must be at most ${MAX_VIM_FIELD_KEYS} key tokens`;
+    if (kind === "vim_field_text") return is_vim_field_text(value) ? void 0 : `must be one line of at most ${MAX_VIM_FIELD_TEXT} characters`;
     if (kind === "zoom_times") return Number.isInteger(value) && value >= 1 && value <= MAX_ZOOM_TIMES ? void 0 : `must be a whole number from 1 to ${MAX_ZOOM_TIMES}`;
     if (kind === "module_notice") return is_notice_id(value) ? void 0 : "must be a notice from the list";
     if (kind === "notice_count") return value === void 0 || Number.isInteger(value) && value >= 0 && value <= MAX_NOTICE_COUNT ? void 0 : `must be a whole number from 0 to ${MAX_NOTICE_COUNT}`;

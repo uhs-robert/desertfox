@@ -57,3 +57,26 @@ test("only the entry of the focused browser counts: another panel's, a state pas
 test("the bar's copy of the cap on panel entries equals the protocol's", () => {
   assert.match(source_of(STATUSBAR_FILE), new RegExp(`const MAX_STATE_SURFACES = ${MAX_STATE_SURFACES};`));
 });
+
+test("a vim session in a sidebar search box shows its mode, keys and note while the focus is in that sidebar's page", () => {
+  const { fixture, focus, show, page } = started();
+  const panel_doc = {};
+  const attributes = new Map<string, string>();
+  (fixture.win as unknown as { SidebarController: unknown }).SidebarController = { browser: { contentDocument: panel_doc, getAttribute: (name: string) => attributes.get(name) ?? null } };
+  show(undefined);
+  const box = { localName: "input", ownerDocument: panel_doc };
+  attributes.set("desertfox-vim-field", JSON.stringify({ mode: "vim_visual", pending: ["d", "i"] }));
+  focus(box);
+  assert.deepEqual(fixture.widgets("left").slice(0, 2), ["VIM [V]", "di"]);
+  attributes.set("desertfox-vim-field", JSON.stringify({ mode: "vim", pending: [], toast: { id: 2, text: "Nothing to undo", kind: "error", until: Date.now() + 5000 } }));
+  fixture.window.fire("focusin");
+  fixture.run_frames();
+  assert.deepEqual(fixture.widgets("left").slice(0, 2), ["VIM [N]", "Nothing to undo"]);
+  focus(page);
+  assert.deepEqual(fixture.widgets("left"), ["SHEETS", "d", "recording @q"]);
+  focus(box);
+  attributes.set("desertfox-vim-field", "{not json");
+  fixture.window.fire("focusin");
+  fixture.run_frames();
+  assert.deepEqual(fixture.widgets("left"), ["SHEETS", "d", "recording @q"], "a bad mark shows the tab");
+});

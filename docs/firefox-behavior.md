@@ -588,6 +588,7 @@ Measured in Firefox 161.0 in the key test, with a probe piece that opened each p
 - `SidebarController.sidebarMain.focusButtonGroup()` puts the focus on a launcher button inside `sidebar-main`'s shadow root.
 - Arrow keys, Home, End and Enter typed through `nsITextInputProcessor` after the key event (the browser module's `type_key`) reach the focused row and move, open and fold as real keys do (key test `p56_sidebar_keys`). A typed key passes the window root's listeners again, as a trusted keydown.
 - `sidebar.leave` back to the page: `gBrowser.selectedBrowser.focus()` makes the selected `<browser>` the window's `activeElement`.
+- Chrome code edits the search box with the panel document's `execCommand("insertText")` and `execCommand("delete")` over a selection, one undo step per call, and the history list filters again after such an edit as after typing (key test `p56_sidebar_vim_field`).
 
 Not measured: the updated bookmarks panel, synced tabs, tab groups and a split view pair in the strip, a right-to-left window, and an add-on's panel with real keys.
 

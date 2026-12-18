@@ -42,6 +42,7 @@ import { wire_private_cleanup } from "./store_turns.ts";
 import { answer_mark_request, answer_mark_step, browser_mark_store } from "./mark_store.ts";
 import { browser_quickmark_store } from "./quickmark_store.ts";
 import { browser_register_store } from "./register_store.ts";
+import { create_vim_field, vim_field_handlers } from "./vim_field.ts";
 import { in_browser_is_other_addon_page, other_addon_origin_of } from "./text_origin.ts";
 import { create_repeat_memory } from "./repeat_memory.ts";
 import { create_step_recorder } from "./record_step.ts";
@@ -483,6 +484,23 @@ const macro_steps = create_macro_steps({
   record: (steps, { incognito, url }) => browser_macro_recorder.record_page(steps, { ok: true }, { is_private: incognito, from_addon: in_browser_is_other_addon_page(url) }),
   now: Date.now,
 });
+// Vim mode in a search box of the history or bookmarks sidebar. Its session lives in `storage.session` and holds the box's text, so each way a session can end drops it: the module's `vim_field.end`, the window's close, the last private window's close, the setting going off and ten minutes with no key.
+const vim_field = create_vim_field({
+  session: () => browser.storage.session,
+  keymap: () => stored_keymap(browser.storage.local),
+  registers: browser_register_store,
+  tab_window: async (tab_id) => {
+    const tab = await browser.tabs.get(tab_id);
+    return { window_id: tab.windowId!, is_private: tab.incognito };
+  },
+  now: Date.now,
+});
+browser.windows.onRemoved.addListener((window_id) => {
+  void vim_field.window_removed(window_id).catch(warn_and_go("vim_field.window_removed"));
+  void vim_field.clear_private_without_window(has_private_window).catch(warn_and_go("vim_field.clear_private_without_window"));
+});
+void vim_field.drop_idle().catch(warn_and_go("vim_field.drop_idle"));
+setInterval(() => void vim_field.drop_idle().catch(warn_and_go("vim_field.drop_idle")), 60_000);
 const browser_module = create_browser_module({
   session: browser.storage.session,
   is_on: () => module_setting_on(browser.storage.local),
@@ -495,7 +513,7 @@ const browser_module = create_browser_module({
   check_args: module_check_args,
   locked_commands,
   find_command: (id) => registry.get(id),
-  handlers: { ...browser_module_rpc.handlers, ...browser_tab_close_handlers, page_position: page_position_handler, "workspaces.read": create_workspaces_read({ tab_of: (tab_id) => ignore_refusal(browser.tabs.get(tab_id)), rows: (window_id) => browser_workspaces.rows(window_id), now: Date.now }), "register.read": create_register_read({ store: browser_register_store, is_private: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id)))?.incognito }), "macro.step": module_turns.steps(macro_steps.step), "macro.mode_step": module_turns.steps(macro_steps.mode_step), "macro.replay_stop": async ({ tab_id }) => macro_replay.stop_from(tab_id as number), run: module_turns.runs(create_module_run({ read_keymap: () => stored_keymap(browser.storage.local), locked_commands: new Set([...locked_commands, HINT_LINE_WORD]), recording_in: async (incognito) => (await browser_macro_recorder.register_of(incognito)) !== undefined, run: router.run, published_address_trees: () => browser_module.published_address_trees(), show_refusal: router_deps.show_refusal, open_line: async (text) => {
+  handlers: { ...browser_module_rpc.handlers, ...browser_tab_close_handlers, ...vim_field_handlers(vim_field), page_position: page_position_handler, "workspaces.read": create_workspaces_read({ tab_of: (tab_id) => ignore_refusal(browser.tabs.get(tab_id)), rows: (window_id) => browser_workspaces.rows(window_id), now: Date.now }), "register.read": create_register_read({ store: browser_register_store, is_private: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id)))?.incognito }), "macro.step": module_turns.steps(macro_steps.step), "macro.mode_step": module_turns.steps(macro_steps.mode_step), "macro.replay_stop": async ({ tab_id }) => macro_replay.stop_from(tab_id as number), run: module_turns.runs(create_module_run({ read_keymap: () => stored_keymap(browser.storage.local), locked_commands: new Set([...locked_commands, HINT_LINE_WORD]), recording_in: async (incognito) => (await browser_macro_recorder.register_of(incognito)) !== undefined, run: router.run, published_address_trees: () => browser_module.published_address_trees(), show_refusal: router_deps.show_refusal, open_line: async (text) => {
     const tab = await router_deps.active_tab();
     // Keys typed fast behind a one-shot line key in the sidebar: the module held them, and the line in the page never saw them.
     const held = tab && (await has_content_script(tab.tab_id)) ? await take_held_keys((kind, args) => browser_module_call.call(kind, args)) : "";
@@ -526,6 +544,7 @@ const browser_module = create_browser_module({
     browser_module_call.hear(reply);
   },
   on_status: (status) => {
+    if (status === undefined) void vim_field.clear().catch(warn_and_go("vim_field.clear"));
     browser_module_call.status_changed(status);
     void module_notice.status_changed(status).catch(warn_and_go("browser_module_notice.status_changed"));
     void browser_module_rpc.module_status_changed(status)?.catch(warn_and_go("browser_module_rpc.module_status_changed"));
@@ -536,6 +555,7 @@ const browser_module = create_browser_module({
   is_live_surface: async (surface) => (await chat_page.owns(surface_frame_of(surface))) || browser_module_rpc.is_live_surface(surface_frame_of(surface)),
   read_disabled,
   read_blur_on_load: () => stored_setting_on(browser.storage.local, "blur_on_load"),
+  read_vim_on_escape: () => stored_setting_on(browser.storage.local, "vim_on_escape"),
   read_keymap: () => stored_keymap(browser.storage.local),
   read_recording: async () => (await browser_macro_recorder.register_of(false)) !== undefined || (await browser_macro_recorder.register_of(true)) !== undefined,
   read_recording_in: async (is_private) => (await browser_macro_recorder.register_of(is_private)) !== undefined,

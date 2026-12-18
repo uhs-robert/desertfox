@@ -113,6 +113,9 @@
 //   item_lists()               In the sandbox: those lists, or undefined while no feature lent them.
 //   share_sidebar_lists(lists)  In the sandbox: the sidebar feature lends its panel focus, lists = { focus(win), drop(win) }, so the pane feature opens a panel on its list. `focus` moves the focus from the panel's search box to the list, now or when the list renders, and answers false for a panel it does not know. `drop` ends such a wait. The first one stays.
 //   sidebar_lists()            In the sandbox: that focus, or undefined while no feature lent one.
+//   share_vim_field(field)     In the sandbox: the vim field feature lends key(win, event, token), the vim session of a search box in the history or bookmarks sidebar, so the sidebar feature hands it a key typed in a panel's text field before its own field keys. It returns true when it took the key. The first one stays.
+//   vim_field()                In the sandbox: that field, or undefined while no feature lent one.
+//   vim_field_keys(win)        In the sandbox: the state's keys of such a session, frozen { escape, enter, leave, chords }, or undefined with none, and whenever may_act(win) is false.
 //   share_chat_ask(ask)       In the sandbox: the pane feature lends ask(prompt, text), the ask of `ai_chat.ask` for a feature that has the selected text itself (visual mode on a locked page). It gives a promise of { ok: true } or { ok: false, error, code }, `code` the place of the refusal in CHAT_REFUSALS of the pane feature. The first one stays.
 //   chat_ask()                In the sandbox: that ask, or undefined while no feature lent one.
 //   share_workspace_ask(ask)   In the sandbox: the workspace rows feature lends ask(win, on_rows), which asks the extension once for the live workspace rows of `win` and calls on_rows(rows) with the checked rows, a Map of slot to { text, current, muted }, only on a good reply. The first one stays.
@@ -237,6 +240,10 @@
     const MODULE_NOTICE_IDS = ["copied_chars", "media_playing", "media_paused", "media_speed", "media_volume", "media_volume_muted", "media_seek", "media_pip_on", "media_pip_off", "media_fullscreen_on", "media_fullscreen_off", "media_none", "media_no_video", "media_play_blocked", "media_pip_refused", "media_fullscreen_refused", "media_failed", "media_no_next", "media_no_previous", "media_count_refused", "grab_dropped", "grab_ignored", "media_muted", "media_unmuted", "media_loop_on", "media_loop_off", "media_captions_on", "media_captions_off", "media_no_captions", "media_frame", "media_no_quality", "media_mode_on", "media_info", "grab_keys", "grab_step", "grab_step_range", "item_not_here", "item_no_link", "item_range_refused", "pane_none_left", "pane_none_right", "pane_none_up", "pane_none_down", "pane_stayed", "page_no_next", "page_no_previous", "chat_too_long", "chat_refused"];
     const ZOOM_STEPS = ["in", "out", "reset"];
     const MAX_ZOOM_TIMES = 10;
+    const VIM_FIELD_PLACES = ["history", "bookmarks"];
+    const VIM_FIELD_OPS = ["keys", "back"];
+    const MAX_VIM_FIELD_KEYS = 16;
+    const MAX_VIM_FIELD_TEXT = 1000;
     const MODULE_MEDIA_ACTIONS = ["play_pause", "speed", "volume", "seek", "pip", "fullscreen", "skip", "enter", "mute", "loop", "captions", "frame", "info"];
     const MODULE_MEDIA_VALUES = ["up", "down", "reset", "end", "percent", "next", "previous"];
     const MAX_NOTICE_COUNT = 1000000;
@@ -326,10 +333,12 @@
       "macro.mode_step": { args: { mode: "macro_mode", keys: "text", count: "int", tab_id: "int" }, reply: false, max_bytes: 512 },
       "macro.replay_stop": { args: { tab_id: "int" }, reply: true, max_bytes: 256 },
       "workspaces.read": { args: { tab_id: "int" }, reply: true, max_bytes: 12288 },
+      "vim_field.keys": { args: { tab_id: "int", place: "vim_field_place", session: "int", seq: "int", op: "vim_field_op", keys: "vim_field_keys", text: "vim_field_text", start: "int", end: "int", backward: "int", max_length: "int" }, reply: true, max_bytes: 6144, max_age_ms: 1000, scrub: true },
+      "vim_field.end": { args: { session: "int" }, reply: false, max_bytes: 256, max_age_ms: 60000, scrub: true },
     };
     const MODULE_VERSION = "1.0.0";
     // The hello's `level`, MODULE_LEVEL in src/shared/browser_module_levels.ts. test/browser_module/core.test.ts keeps them equal.
-    const MODULE_LEVEL = 25;
+    const MODULE_LEVEL = 26;
     // The kill switch. The module takes keys only while it is true, so a broken extension or module can be turned off from about:config.
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     const REPORT_MESSAGE = "desertfox-browser-module:report";
@@ -420,7 +429,7 @@
         if (!/^\d{1,10}$/.test(id) || !is_record(tab) || typeof tab.mode !== "string" || typeof tab.live !== "boolean") return undefined;
         tabs.set(id, { mode: tab.mode, live: tab.live });
       }
-      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, hint_reload: value.hint_reload === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), pane_groups: read_key_list(value.pane_groups, MAX_PANE_GROUPS, 1), sidebar_groups: read_key_list(value.sidebar_groups, MAX_SIDEBAR_GROUPS, 1), ...insert_fields(value), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind } : undefined), MAX_TAB_RANGE_ROWS), keymap_modes: read_keymap_modes(value.keymap_modes), window_keys: read_window_keys(value.window_keys) };
+      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, hint_reload: value.hint_reload === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), pane_groups: read_key_list(value.pane_groups, MAX_PANE_GROUPS, 1), sidebar_groups: read_key_list(value.sidebar_groups, MAX_SIDEBAR_GROUPS, 1), ...insert_fields(value), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind } : undefined), MAX_TAB_RANGE_ROWS), keymap_modes: read_keymap_modes(value.keymap_modes), window_keys: read_window_keys(value.window_keys), vim_field: read_vim_field(value.vim_field) };
     }
 
     // keymap_modes_of: per mode, rows of 1 to MAX_SEQUENCE_KEYS key tokens with an op of that mode's own list, frozen, so a feature that gets them cannot change the state. A row with an op this version does not know is skipped. A bad table leaves that mode out, and its surface keeps the fixed keys. A name not on the list is ignored.
@@ -476,6 +485,15 @@
       if (!Array.isArray(value) || value.length > max_items) return [];
       const fits = (path) => typeof path === "string" && path.split(" ").length <= max_tokens && path.split(" ").every((key) => KEY_TOKEN.test(key));
       return value.every(fits) ? [...value] : [];
+    }
+
+    // vim_field_keys_of: the keys of a vim session in a sidebar search box, frozen, or undefined when any part is bad. Without them no session starts.
+    const MAX_VIM_FIELD_STATE_KEYS = 16;
+    const vim_field_key_list = (value) => (Array.isArray(value) && value.length <= MAX_VIM_FIELD_STATE_KEYS && value.every((key) => typeof key === "string" && KEY_TOKEN.test(key)) ? Object.freeze([...value]) : undefined);
+    function read_vim_field(value) {
+      if (!is_record(value) || typeof value.escape !== "boolean") return undefined;
+      const [enter, leave, chords] = [vim_field_key_list(value.enter), vim_field_key_list(value.leave), vim_field_key_list(value.chords)];
+      return enter && leave && chords ? Object.freeze({ escape: value.escape, enter, leave, chords }) : undefined;
     }
 
     // read_insert_keys: a bad table is undefined, and the plain Escape stays. A row with a command this version does not know is skipped, so a newer extension can add rows. `keys` maps a one-token key to its command, and `seqs` lists the sequences (rows with `keys` of 2 to 4 tokens) as { keys, id }. No path may equal or begin another.
@@ -573,7 +591,7 @@
 
     // The parts the hello's `off` can name. A part is off until it calls set_hello_flag with its name. A missing file, a start that returned early and a start that failed all read as off.
     // They are the keys of MODULE_FEATURES in src/shared/browser_module_levels.ts, which test/browser_module/core.test.ts keeps equal.
-    const MODULE_PARTS = ["chat-page", "chrome-hints", "commands", "context-menu", "devtools", "firefox-pages", "grab", "item", "media", "panes", "popup-walk", "sidebar", "statusbar", "visual", "whichkey", "zoom"];
+    const MODULE_PARTS = ["chat-page", "chrome-hints", "commands", "context-menu", "devtools", "firefox-pages", "grab", "item", "media", "panes", "popup-walk", "sidebar", "statusbar", "visual", "vim-field", "whichkey", "zoom"];
     const parts_on = new Set();
     // The features that run a window key, by op, and those that hear of one.
     const window_ops = new Map();
@@ -1427,6 +1445,10 @@
       if (kind === "media_value") return value === undefined || MODULE_MEDIA_VALUES.includes(value);
       if (kind === "zoom_step") return ZOOM_STEPS.includes(value);
       if (kind === "zoom_times") return Number.isInteger(value) && value >= 1 && value <= MAX_ZOOM_TIMES;
+      if (kind === "vim_field_place") return VIM_FIELD_PLACES.includes(value);
+      if (kind === "vim_field_op") return VIM_FIELD_OPS.includes(value);
+      if (kind === "vim_field_keys") return typeof value === "string" && (value === "" || (value.split(" ").length <= MAX_VIM_FIELD_KEYS && value.split(" ").every((key) => KEY_TOKEN.test(key))));
+      if (kind === "vim_field_text") return typeof value === "string" && value.length <= MAX_VIM_FIELD_TEXT && !/[\r\n]/.test(value);
       if (kind === "module_notice") return MODULE_NOTICE_IDS.includes(value);
       if (kind === "notice_count") return value === undefined || (Number.isInteger(value) && value >= 0 && value <= MAX_NOTICE_COUNT);
       if (kind === "notice_counts") return value === undefined || (Array.isArray(value) && value.length <= MAX_NOTICE_COUNTS && Array.from(value).every((each) => Number.isInteger(each) && each >= 0 && each <= MAX_NOTICE_COUNT));
@@ -1503,9 +1525,15 @@
     }
 
     // The newest messages that fit both caps, as the extension's writer keeps them. Nothing is written once the pref is off or DesertFox was reloaded, so a late reply goes nowhere.
+    // A request of a `scrub` kind carries a field's text. It leaves the list in the next write once its answer came, and every one leaves with a push of such a kind, which ends the field's session.
+    const scrubbed = (list, messages, extension) => {
+      const ends = messages.some((message) => MODULE_TO_EXTENSION_KINDS[message.kind]?.scrub === true && !MODULE_TO_EXTENSION_KINDS[message.kind].reply);
+      return list.filter((message) => MODULE_TO_EXTENSION_KINDS[message.kind]?.scrub !== true || !MODULE_TO_EXTENSION_KINDS[message.kind].reply || !(ends || handled_ids.get(extension)?.has(`reply:${message.id}`)));
+    };
+
     function append_own(extension, messages) {
       if (!enabled_by_pref() || shut || desertfox() !== extension) return false;
-      let kept = [...(own_lists.get(extension) ?? []), ...messages].slice(-MAX_MESSAGES);
+      let kept = [...scrubbed(own_lists.get(extension) ?? [], messages, extension), ...messages].slice(-MAX_MESSAGES);
       while (kept.length > 0 && !fits_bytes(kept, list_bytes(MODULE_TO_EXTENSION_KINDS))) kept = kept.slice(1);
       own_lists.set(extension, kept);
       write_session(extension, FROM_MODULE_STORAGE_KEY, kept);
@@ -1666,6 +1694,7 @@
     let grab;
     let item_lists;
     let sidebar_lists;
+    let vim_field;
     let workspace_ask;
     let chat_ask;
     let keymap_modes;
@@ -1919,6 +1948,7 @@
       may_act: (win) => state_for(win) !== undefined,
       sidebar_row: (win, keys) => state_for(win)?.sidebar_keys.get(keys.join(" ")),
       insert_row: (win, token) => state_for(win)?.insert_keys?.get(token),
+      vim_field_keys: (win) => state_for(win)?.vim_field,
       tab_range_row: (win, keys) => state_for(win)?.tab_range_keys.get(keys.join(" ")),
       keymap_mode_rows: (win, mode) => state_for(win)?.keymap_modes.get(mode),
       sidebar_keys_for(win, id) {
@@ -2025,6 +2055,11 @@
         else sidebar_lists = Object.freeze({ ...lent });
       },
       sidebar_lists: () => sidebar_lists,
+      share_vim_field(lent) {
+        if (vim_field || typeof lent?.key !== "function") log_once("a second vim field was refused, the first one stays");
+        else vim_field = Object.freeze({ ...lent });
+      },
+      vim_field: () => vim_field,
       share_chat_ask(ask) {
         if (chat_ask || typeof ask !== "function") log_once("a second chat ask was refused, the first one stays");
         else chat_ask = ask;

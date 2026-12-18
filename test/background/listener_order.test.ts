@@ -73,7 +73,7 @@ test("every listener of the background page registers in the first turn, in a fi
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(late, [], "a listener registered after an await");
-  assert.deepEqual(intervals_ms, [60_000], "the check that unloads the workspaces a window left");
+  assert.deepEqual(intervals_ms, [60_000, 60_000], "the check that unloads the workspaces a window left, and the one that drops an idle search box session");
   const first_read = log.indexOf("storage read resolved");
   assert.ok(first_read > 0, "main.ts reads storage while it loads");
   assert.deepEqual(listeners_of(log), listeners_of(log.slice(0, first_read)), "a listener registered after the first storage read resolved");
@@ -105,6 +105,8 @@ const GOLDEN_LISTENERS = [
   "listen storage.onChanged from background/main.ts",
   "listen tabs.onUpdated from background/main.ts",
   "listen tabs.onRemoved from background/main.ts",
+  // The sidebar search box session's window end.
+  "listen windows.onRemoved from background/main.ts",
   "listen storage.onChanged from background/main.ts",
   "listen windows.onFocusChanged from background/bridge_browser.ts",
   "listen tabs.onActivated from background/bridge_browser.ts",
