@@ -45,6 +45,7 @@ import {
   MAX_DEVTOOLS_KEY_ROWS,
   check_module_args,
   EXTENSION_TO_MODULE_KINDS,
+  MAX_HISTORY_STEPS,
   MAX_ZOOM_TIMES,
   ZOOM_STEPS,
   MAX_HELLO_BYTES,
@@ -266,7 +267,7 @@ const msg = (patch: Record<string, unknown>) => ({ v: V, id: "m1", kind: "ask", 
 
 test("each direction lists only its own kinds, so any other request is refused", () => {
   assert.deepEqual(Object.keys(MODULE_TO_EXTENSION_KINDS), ["page_call", "page_gone", "run", "chrome_hints.targets", "chrome_hints.key", "chrome_hints.texts", "chrome_hints.end", "chrome_hints.want", "devtools_hints.ask", "devtools_cmdline.ask", "strip_find.ask", "strip_find.report", "tab_close.ask", "page_hints.want", "visual.report", "notice.show", "tab_range.start", "tab_range.key", "register.read", "page_position", "macro.step", "macro.mode_step", "macro.replay_stop", "workspaces.read", "vim_field.keys", "vim_field.end"]);
-  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.resize_focused", "pane.focus_region", "pane.focus_direction", "pane.focus_toward", "pane.equalize", "pane.move", "sidebar_panel.toggle", "sidebar_panel.close", "sidebar_panel.toggle_addon", "sidebar_panel.list", "ai_chat.ask", "chat_page.find", "chat_page.load", "chat_page.caret", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "chrome_hints.reload", "page_hints.collect", "page_hints.start_line", "mode.start", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools_hints.reload", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "page_box.read", "context_menu.open", "find.search", "find.again", "strip_find.search", "page_headings.read", "page_heading.go", "media.apply", "zoom.apply", "macro.replay_step", "macro.mode_replay_step"]);
+  assert.deepEqual(Object.keys(EXTENSION_TO_MODULE_KINDS), ["page_push", "pane.split_new_tab", "pane.split_next_tab", "pane.unsplit", "pane.close_both", "pane.resize", "pane.resize_focused", "pane.focus_region", "pane.focus_direction", "pane.focus_toward", "pane.equalize", "pane.move", "sidebar_panel.toggle", "sidebar_panel.close", "sidebar_panel.toggle_addon", "sidebar_panel.list", "ai_chat.ask", "chat_page.find", "chat_page.load", "chat_page.caret", "address_bar.open", "cmdline_panel.open", "chrome_hints.collect", "chrome_hints.collect_here", "chrome_hints.draw", "chrome_hints.pick", "chrome_hints.clear", "chrome_hints.reload", "page_hints.collect", "page_hints.start_line", "mode.start", "devtools.keys", "devtools_hints.collect", "devtools_hints.draw", "devtools_hints.pick", "devtools_hints.clear", "devtools_hints.reload", "devtools.visual_keys", "firefox_page.open", "selection.read", "sidebar.normal_once", "held_keys.take", "page_links.read", "page_box.read", "context_menu.open", "find.search", "find.again", "strip_find.search", "page_headings.read", "page_heading.go", "media.apply", "zoom.apply", "page_history.go", "macro.replay_step", "macro.mode_replay_step"]);
   assert.ok(MODULE_TO_EXTENSION_KINDS["page_call"]!.reply && EXTENSION_TO_MODULE_KINDS["page_push"]!.reply, "both answer in the reply");
   assert.equal(MODULE_TO_EXTENSION_KINDS["page_gone"]!.reply, false, "chrome's word that a document went away is a push");
   // A page waits on its first calls while it starts, so they may be older than the default.
@@ -982,13 +983,15 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   const hello = checked_hello({ level: 1 });
   assert.equal(hello.off, undefined);
   const said = every_feature.filter((feature) => has_hello_feature(hello, feature));
-  assert.deepEqual(said, every_feature.filter((feature) => feature !== "cmdline_place" && feature !== "cmdline_escape" && feature !== "media_which_key_root" && feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "pdf_zoom" && feature !== "bar_vim" && feature !== "bar_vim_replace" && feature !== "bar_vim_block" && feature !== "bar_strip" && feature !== "which_key_key_box" && feature !== "which_key_ui_style_terminal" && feature !== "which_key_ui_style_modern" && feature !== "context_menu" && feature !== "hint_context_menu" && feature !== "caret_keep" && feature !== "mode_start" && feature !== "insert_seq" && feature !== "chat_page" && feature !== "vim_field"));
+  assert.deepEqual(said, every_feature.filter((feature) => feature !== "cmdline_place" && feature !== "cmdline_escape" && feature !== "media_which_key_root" && feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "pdf_zoom" && feature !== "history_jump" && feature !== "bar_vim" && feature !== "bar_vim_replace" && feature !== "bar_vim_block" && feature !== "bar_strip" && feature !== "which_key_key_box" && feature !== "which_key_ui_style_terminal" && feature !== "which_key_ui_style_modern" && feature !== "context_menu" && feature !== "hint_context_menu" && feature !== "caret_keep" && feature !== "mode_start" && feature !== "insert_seq" && feature !== "chat_page" && feature !== "vim_field"));
   assert.equal(has_hello_feature(checked_hello({ level: 25 }), "vim_field"), false, "level 26 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 26 }), "vim_field"), true);
   assert.equal(has_hello_feature(checked_hello({ level: 26, off: ["vim-field"] }), "vim_field"), false, "a failed vim field part turns it off");
   assert.equal(has_hello_feature(checked_hello({ level: 24 }), "cmdline_escape"), false, "level 25 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 25 }), "cmdline_escape"), true);
   assert.equal(has_hello_feature(checked_hello({ level: 25, off: ["devtools"] }), "cmdline_escape"), true, "a failed DevTools part leaves it on");
+  assert.equal(has_hello_feature(checked_hello({ level: 26 }), "history_jump"), false, "level 27 is its minimum");
+  assert.equal(has_hello_feature(checked_hello({ level: 27 }), "history_jump"), true);
   assert.equal(has_hello_feature(checked_hello({ level: 2 }), "strip_range_rows"), false, "level 3 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 4 }), "which_key_ui_style"), false, "level 5 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 5 }), "strip_drop"), false, "level 6 is its minimum");
@@ -1213,6 +1216,16 @@ test("the media refusals are the media notices of the warning kind", () => {
   assert.equal(refusal_text_of(notice_refusal("media_no_video")), "No video on this page");
   assert.equal(refusal_text_of("notice:nothing"), "notice:nothing", "an unknown id stays as it came");
   assert.equal(refusal_text_of("No mark a"), "No mark a");
+});
+
+test("page_history.go takes a signed whole number of steps that is not 0 and at most MAX_HISTORY_STEPS either way, and nothing else crosses", () => {
+  const ask = (args: Record<string, unknown>) => validate_message({ v: V, id: "h1", kind: "page_history.go", args: { tab_id: 4, steps: 3, ...args } }, EXTENSION_TO_MODULE_KINDS);
+  for (const steps of [1, -1, 3, -3, MAX_HISTORY_STEPS, -MAX_HISTORY_STEPS]) assert.ok(ask({ steps }).ok, String(steps));
+  for (const steps of [0, -0, 1.5, MAX_HISTORY_STEPS + 1, -MAX_HISTORY_STEPS - 1, Infinity, -Infinity, NaN, "3", null, undefined]) assert.equal(ask({ steps }).ok, false, String(steps));
+  for (const tab_id of [1.5, "4", null, undefined]) assert.equal(ask({ tab_id }).ok, false, String(tab_id));
+  const checked = ask({ index: 0, url: "https://example.com/" });
+  assert.ok(checked.ok);
+  assert.deepEqual((checked.value as { args: unknown }).args, { tab_id: 4, steps: 3 });
 });
 
 test("zoom.apply takes a step of the list and a whole number of 1 to MAX_ZOOM_TIMES, and nothing else crosses", () => {

@@ -7,6 +7,8 @@ import { RuntimeRefusal } from "../shared/command.ts";
 import type { CommandContext } from "../shared/command.ts";
 import type { Outcome } from "../shared/index.ts";
 import { PAGE_HISTORY_GO, type HistoryDirection } from "../shared/page_history.ts";
+import { browser_module_call, read_module_hello } from "../background/browser_module_call.ts";
+import { has_hello_feature, MAX_COUNT } from "../shared/browser_module_protocol.ts";
 import { refused_as } from "../shared/swallow.ts";
 import { SEND_KEY_MAX_TIMES } from "../shared/send_key_limit.ts";
 import { home_page_url, own_pages } from "../shared/url_build.ts";
@@ -16,8 +18,13 @@ const reload_clear = make_reload_clear(browser_reload_clear_deps);
 
 // Firefox keeps 50 session history entries by default, so a longer stepping count cannot go further.
 export const MAX_STEPPED_HISTORY = 50;
+const PAGE_HISTORY_KIND = "page_history.go";
 
 export type PageHistoryDeps = {
+  // True when the module's hello says it jumps the history (`history_jump`).
+  module_can_jump: () => Promise<boolean>;
+  // Asks the module to jump `steps` entries (negative is back), clamped at either end. False when it refused or gave no answer in time, so the extension falls back to its other routes. A refusal means nothing moved: the module checks before it jumps.
+  module_jump: (tab_id: number, steps: number) => Promise<boolean>;
   step: (tab_id: number, direction: HistoryDirection) => Promise<void>;
   // True only where the top frame runs DesertFox's own page code that can jump. A locked page keeps stepping.
   can_jump: (tab_id: number) => Promise<boolean>;
@@ -30,6 +37,8 @@ export function make_page_history_handlers(deps: PageHistoryDeps) {
     const tab_id = require_tab_id(ctx);
     const count = ctx.count ?? 1;
     if (count === 1) return deps.step(tab_id, direction);
+    // Only the module clamps exactly, and on every page, so it goes first. The page route does nothing past the end.
+    if ((await deps.module_can_jump()) && (await deps.module_jump(tab_id, direction === "back" ? -Math.min(count, MAX_COUNT) : Math.min(count, MAX_COUNT)))) return;
     if (await deps.can_jump(tab_id)) {
       // No reply means the page already left, so the jump may have happened. Stepping now could go further than asked.
       const reply = await deps.jump(tab_id, direction, count);
@@ -42,6 +51,8 @@ export function make_page_history_handlers(deps: PageHistoryDeps) {
 }
 
 export const browser_page_history_deps: PageHistoryDeps = {
+  module_can_jump: async () => has_hello_feature(await read_module_hello(), "history_jump"),
+  module_jump: async (tab_id, steps) => (await browser_module_call.call(PAGE_HISTORY_KIND, { tab_id, steps })).ok,
   step: async (tab_id, direction) => void (await (direction === "back" ? browser.tabs.goBack(tab_id) : browser.tabs.goForward(tab_id))),
   can_jump: async (tab_id) => !(await is_locked_page(tab_id)) && (await has_content_script(tab_id, 0)),
   // Frame 0 whatever frame the key came from: the history belongs to the tab.

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
+import { MAX_COUNT } from "../../src/shared/browser_module_protocol.ts";
 import { MAX_STEPPED_HISTORY, make_page_history_handlers } from "../../src/commands/page.ts";
 import type { PageHistoryDeps } from "../../src/commands/page.ts";
 import type { CommandContext } from "../../src/shared/command.ts";
@@ -13,6 +14,8 @@ const counted = (count: number, frame_id = 0): CommandContext => ({ ...CTX, fram
 function fake(over: Partial<PageHistoryDeps> = {}) {
   const log: string[] = [];
   const deps: PageHistoryDeps = {
+    module_can_jump: async () => false,
+    module_jump: async (tab_id, steps) => (log.push(`module ${steps} ${tab_id}`), true),
     step: async (tab_id, direction) => void log.push(`step ${direction} ${tab_id}`),
     can_jump: async () => true,
     jump: async (tab_id, direction, steps) => (log.push(`jump ${direction} ${steps} ${tab_id}`), { ok: true }),
@@ -107,4 +110,54 @@ test("the browser deps ask frame 0 only, and keep a locked or script-less page o
   assert.equal(await deps.can_jump(7), false);
   Object.assign(globalThis, { browser: { tabs: { sendMessage: async () => { throw new Error("Message manager disconnected"); } } } });
   assert.equal(await deps.jump(7, "back", 3), undefined);
+});
+
+test("with the module's jump, a count above 1 goes through it on every page, signed by direction, and nothing else runs", async () => {
+  const { log, handlers } = fake({ module_can_jump: async () => true, can_jump: async () => assert.fail("asked the page"), step: async () => assert.fail("stepped") });
+  await handlers.back(counted(3));
+  await handlers.forward(counted(4, 5));
+  assert.deepEqual(log, ["module -3 7", "module 4 7"]);
+});
+
+test("a count of 1 stays on the native step even with the module's jump", async () => {
+  const { log, handlers } = fake({ module_can_jump: async () => true });
+  await handlers.back(counted(1));
+  assert.deepEqual(log, ["step back 7"]);
+});
+
+test("a count past MAX_COUNT asks the module for MAX_COUNT, which it clamps to the end", async () => {
+  const { log, handlers } = fake({ module_can_jump: async () => true });
+  await handlers.back(counted(MAX_COUNT * 5));
+  assert.deepEqual(log, [`module -${MAX_COUNT} 7`]);
+});
+
+test("a module that refuses or does not answer leaves the count to the page route, then to stepping", async () => {
+  const refused = fake({ module_can_jump: async () => true, module_jump: async () => false });
+  await refused.handlers.back(counted(3));
+  assert.deepEqual(refused.log, ["jump back 3 7"]);
+  const locked = fake({ module_can_jump: async () => true, module_jump: async () => false, can_jump: async () => false });
+  await locked.handlers.forward(counted(2));
+  assert.deepEqual(locked.log, ["step forward 7", "step forward 7"]);
+});
+
+test("without the feature in the hello the module is never asked", async () => {
+  const { log, handlers } = fake({ module_jump: async () => assert.fail("asked the module") });
+  await handlers.back(counted(2));
+  assert.deepEqual(log, ["jump back 2 7"]);
+});
+
+test("the browser deps ask the module with a signed step count and read only its ok", async () => {
+  const { browser_page_history_deps: deps } = await import("../../src/commands/page.ts");
+  const { browser_module_call } = await import("../../src/background/browser_module_call.ts");
+  const calls: unknown[] = [];
+  const original = browser_module_call.call;
+  try {
+    browser_module_call.call = async (kind, args) => (calls.push([kind, args]), { ok: true });
+    assert.equal(await deps.module_jump(7, -3), true);
+    browser_module_call.call = async () => ({ ok: false, error: "The tab that asked is gone", unanswered: true });
+    assert.equal(await deps.module_jump(7, 2), false);
+  } finally {
+    browser_module_call.call = original;
+  }
+  assert.deepEqual(calls, [["page_history.go", { tab_id: 7, steps: -3 }]]);
 });
