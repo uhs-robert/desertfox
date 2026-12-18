@@ -389,7 +389,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
   };
 
   // Feeds the keys, after the register they read is fetched from the store. A block register needs the `vim_block` bundle to go in as a block, so it loads first, with the keys held as for `<C-v>`.
-  function read_then(tokens: readonly string[], reads: string | undefined): Outcome | Promise<Outcome> {
+  function read_then(tokens: readonly string[], reads: string | undefined, puts: boolean): Outcome | Promise<Outcome> {
     const target = deps.as_box(deps.focused());
     if (!target || reads === undefined || reads === "_" || deps.is_secret(target)) return feed_all(tokens);
     const asked = epoch;
@@ -398,7 +398,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     const answered = deps.read_register(reads).then((stored) => {
       if (moved()) return NO_BOX;
       set_register(reads, stored);
-      const loading = stored?.block === undefined || !/^[pP]$/.test(tokens.at(-1)!) ? undefined : deps.load_block();
+      const loading = stored?.block === undefined || !puts ? undefined : deps.load_block();
       return loading ? loading.then((outcome) => (!outcome.ok ? (deps.drop_held(), outcome) : moved() ? (deps.drop_held(), NO_BOX) : feed_all(tokens))) : feed_all(tokens);
     });
     deps.hold_keys(answered);
@@ -406,16 +406,16 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
   }
 
   // The first block key loads its bundle, and the keys after it wait for it. `<` and `>` in a visual mode need it too, for the rows they shift. A failed load leaves the mode as it was.
-  function load_then(tokens: readonly string[], reads: string | undefined): Outcome | Promise<Outcome> {
+  function load_then(tokens: readonly string[], reads: string | undefined, puts: boolean): Outcome | Promise<Outcome> {
     const shifts = state.mode.startsWith("visual") && !state.parse.wait && tokens.some((token) => token === "<" || token === ">");
     const loading = tokens.includes("<C-v>") || shifts ? deps.load_block() : undefined;
-    if (!loading) return read_then(tokens, reads);
+    if (!loading) return read_then(tokens, reads, puts);
     // The answer finds the session ended or another box focused, as for a register, and replays nothing then.
     const asked = epoch;
     const target = deps.as_box(deps.focused());
     const loaded = loading.then((outcome) => {
       if (!outcome.ok) return (deps.drop_held(), outcome);
-      return asked !== epoch || deps.as_box(deps.focused()) !== target ? (deps.drop_held(), NO_BOX) : read_then(tokens, reads);
+      return asked !== epoch || deps.as_box(deps.focused()) !== target ? (deps.drop_held(), NO_BOX) : read_then(tokens, reads, puts);
     });
     deps.hold_keys(loaded);
     return loaded;
@@ -478,9 +478,11 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       if (register !== undefined && !ENGINE_REGISTER.test(register)) return { ok: false, message: `Register ${register} is not available in a text box` };
       const tokens = [...(register === undefined ? [] : ['"', register]), ...(count ? [...String(count)] : []), ...keys];
       // `.` after a put puts its register again, so it reads the store as the put did. A host that stores the session keeps no register to replay.
+      // A put is the whole command: the `p` of `rp` or `dfp` is an argument.
       const change = keys[0] === "." ? state.last_change : undefined;
-      const puts = /^[pP]$/.test((change?.keys ?? keys).at(-1) ?? "");
-      return load_then(tokens, register?.toLowerCase() ?? (puts ? (change?.register?.toLowerCase() ?? '"') : undefined));
+      const command = change?.keys ?? keys;
+      const puts = command.length === 1 && /^[pP]$/.test(command[0]!);
+      return load_then(tokens, register?.toLowerCase() ?? (puts ? (change?.register?.toLowerCase() ?? '"') : undefined), puts);
     },
     // The sink of the mode: a key after an operator, a text object or a find goes to the engine. With nothing half-typed the keymap reads it.
     on_token: (token: string): "handled" | "pass" => {
@@ -489,7 +491,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       if ((state.parse.typed.length === 0 && state.mode === "normal") || PAGE_KEYS.test(token) || (is_chord(token) && !ENGINE_CHORDS.test(token) && !(token === "<C-h>" && state.mode === "replace"))) return "pass";
       // Visual mode reads every key itself. A put there reads its register first.
       const reads = state.mode.startsWith("visual") && !state.parse.wait && /^[pP]$/.test(token) ? (state.parse.register ?? '"').toLowerCase() : undefined;
-      void Promise.resolve(load_then([token], reads)).then((outcome) => outcome.ok || deps.show_toast(outcome.message));
+      void Promise.resolve(load_then([token], reads, reads !== undefined)).then((outcome) => outcome.ok || deps.show_toast(outcome.message));
       return "handled";
     },
   };
