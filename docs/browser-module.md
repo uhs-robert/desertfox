@@ -101,7 +101,7 @@ The settings page and `:set` show the full help text of each one.
 | Setting                  | Default                          | What it does                                                                                                                 |
 | ------------------------ | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `browser_module`         | `false`                          | Lets DesertFox share state with the module and lets the module take keys on locked pages.                                    |
-| `browser_module_pages`   | `true`                           | Needs `browser_module`. Runs DesertFox page code in the PDF viewer, Reader View, view-source, JSON viewer and `blob:` pages. |
+| `browser_module_pages`   | `true`                           | Needs `browser_module`. Runs DesertFox page code in the PDF viewer, Reader View, view-source, JSON viewer and `blob:` pages, and loads hints, caret and vim mode into the AI chatbot sidebar. |
 | `browser_module_addons`  | `true`                           | Needs `browser_module` and `browser_module_pages`. Runs DesertFox page code on the tab page, sidebar panel and toolbar popup of another add-on, and in DesertFox's own toolbar popup. |
 | `browser_bar`            | `true`                           | The status bar in the Firefox window. Needs the module.                                                                      |
 | `browser_bar_left`       | `["mode","pending","recording"]` | Items at the left. Choices: mode, pending, recording, container, scroll, tabs, url.                                          |

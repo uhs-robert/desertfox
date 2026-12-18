@@ -34,6 +34,13 @@ test("a failed leaf shows its toast and still reports the failure", async () => 
   assert.deepEqual(sent, [{ type: "record_step", invocations: [{ id: "page.follow" }], outcome: { ok: false, message: "no" } }]);
 });
 
+test("a failure with no message shows no toast and still reports the failure", async () => {
+  const { sent, toasts, run_leaf } = setup({ ok: false, message: "" });
+  await run_leaf(leaf_of(step("hint.run", "content")), undefined, false);
+  assert.deepEqual(toasts, []);
+  assert.deepEqual(sent, [{ type: "record_step", invocations: [{ id: "hint.run" }], outcome: { ok: false, message: "" } }]);
+});
+
 test("a leaf with a background step goes to the router whole and records nothing from the page", async () => {
   const { sent, run_leaf } = setup();
   await run_leaf(leaf_of(step("scroll.lines", "content"), step("tab.next", "background")), 2, false);

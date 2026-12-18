@@ -68,6 +68,8 @@ export type LeaveTabInsert = {
 export type LoadBundle = {
   type: "load_bundle";
   name: BundleName;
+  // The AI chatbot's page asks again when an answer with `check` left the bundle unregistered: Firefox skips a script whose document entered the back-forward cache while it compiled, and still resolves the injection.
+  retry?: true;
 };
 
 
@@ -488,7 +490,8 @@ export type RecordTiming = { type: "record_timing"; name: string; ms: number };
 // Cancelled means the user left a waiting step (Escape, an unrelated key, a page change), so the rest of a sequence does not run and nothing is shown.
 export type Outcome = { ok: true; cancelled?: true } | { ok: false; message: string };
 
-export type RunResponse = { ok: true; cancelled?: true } | { ok: false; refusal: Refusal };
+// `check`: the answer of a load that Firefox may have skipped without an error (see `LoadBundle`), so the page confirms that the bundle registered what it was loaded for.
+export type RunResponse = { ok: true; cancelled?: true; check?: true } | { ok: false; refusal: Refusal };
 
 // Sent by `desertfox.run` inside a snippet. `depth` is the level of the calling snippet.
 export type SnippetCall = { type: "snippet_run"; command_text: string; depth: number };

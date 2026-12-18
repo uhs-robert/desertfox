@@ -57,3 +57,12 @@ test("the add-on of a text is the origin of the sender's own address, for a surf
   assert.deepEqual(text_origin_of({ url: WEB, frameId: -44, tab: { url: VAULT, incognito: false } }, OWN), ADDON, "a surface whose address is no add-on's names none");
   assert.deepEqual(text_origin_of({ url: OWN, frameId: -44, tab: { url: WEB, incognito: false } }, OWN), ADDON, "DesertFox's own popup has no register of its own");
 });
+
+test("the chatbot's page is a web page: its text follows its own address, whatever its negative frame id and its context tab say", () => {
+  const chat = { url: WEB, frameId: -44, surface_kind: "chat" };
+  for (const tab_url of [WEB, `${OWN}help.html`, "moz-extension://vault/list.html"]) {
+    assert.deepEqual(text_origin_of({ ...chat, tab: { url: tab_url, incognito: false } }, OWN), { is_private: false, from_addon: false }, tab_url);
+    assert.deepEqual(text_origin_of({ ...chat, tab: { url: tab_url, incognito: true } }, OWN), { is_private: true, from_addon: false });
+  }
+  assert.deepEqual(text_origin_of({ url: WEB, frameId: -44, surface_kind: "sidebar", tab: { url: WEB, incognito: false } }, OWN), ADDON, "a panel of another add-on is unchanged");
+});

@@ -87,6 +87,8 @@ export const CHAT_PROMPTS = ["summarize", "explain", "quiz", "proofread"] as con
 export const DEFAULT_CHAT_PROMPT = "explain";
 // The most selected characters one ask carries. The extension refuses a longer selection, and the module checks again.
 export const MAX_CHAT_TEXT_CHARS = 8192;
+// What `chat_page.find` answers for a document that is not the chatbot's. The module's copy is in browser_module/desertfox-chat-page.js, which test/browser_module/chat_page.test.ts keeps equal.
+export const CHAT_PAGE_NOT_THE_CHAT = "This is not the AI chatbot's page";
 // What the module says when it refuses an ask from its own visual mode, in the order of CHAT_REFUSALS in browser_module/desertfox-panes.js, which test/browser_module/core.test.ts keeps equal. The last one stands for any other refusal.
 export const CHAT_REFUSAL_TEXTS: readonly string[] = [
   "The chatbot is still starting",
@@ -1417,7 +1419,7 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   // The reply value of `find` is JSON text: `surface` (the <browser>'s `browserId`), `window_id` (the extension's id of its window) and `private`.
   "chat_page.find": { args: { document: "document_uuid" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // The module builds the file's address from the extension's own base address. A second load of a bundle into the same document answers as the first did and runs nothing.
-  "chat_page.load": { args: { document: "document_uuid", bundle: "bundle" }, reply: true, max_bytes: PANE_CALL_BYTES },
+  "chat_page.load": { args: { document: "document_uuid", bundle: "bundle", retry: "optional_int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // `hidden` is 1 to hide the browser's caret in a focused email or number field, where vim mode draws its own, and 0 to show it again. The style sheet is the module's own.
   "chat_page.caret": { args: { document: "document_uuid", hidden: "int" }, reply: true, max_bytes: PANE_CALL_BYTES },
   // A key asks for a value and the tab has no command line: the module opens the address bar of the active window with `df ` and `text` typed in. The text is the printed command, which the user reads and edits there. The module only puts it in the field.

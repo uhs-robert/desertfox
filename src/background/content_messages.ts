@@ -19,6 +19,9 @@ import { list_keys } from "./list_keys.ts";
 import { is_scan_request } from "./find_scan.ts";
 import { answer_register_request, browser_register_store } from "./register_store.ts";
 import { is_surface_frame, own_keys_of, place_of, surface_kind_of_sender, surface_of_frame } from "./surfaces.ts";
+import { CHAT_PAGE_KEYS, chat_leaf_in_place } from "../shared/key_sets.ts";
+import type { TreeLeaf } from "../shared/prefix_tree.ts";
+import type { BoundInvocation } from "../shared/invocation.ts";
 import { text_origin_of } from "./text_origin.ts";
 import { answer_mark_request, answer_mark_step, browser_mark_store } from "./mark_store.ts";
 import { browser_quickmark_store } from "./quickmark_store.ts";
@@ -223,7 +226,7 @@ export const content_handlers = (deps: ContentDeps) => {
       },
     },
     leave_tab_insert: { from: "tab", run: (_request, { tab_id }) => tab_insert.leave(tab_id) },
-    load_bundle: { from: "any", run: (request, sender) => bundle_loader.answer(sender, request.name) },
+    load_bundle: { from: "any", run: (request, sender) => bundle_loader.answer(sender, request.name, request.retry) },
     list_keys: {
       from: "any",
       run: (request, sender) => {
@@ -231,7 +234,8 @@ export const content_handlers = (deps: ContentDeps) => {
         const page = tab?.url ? { url: tab.url, ...(tab.title ? { title: tab.title } : {}) } : undefined;
         const located = sender_at(sender, request.url);
         // The route table keeps a panel's ask from here. Rows of the stores and the tab must never reach a panel that another add-on reads.
-        if (is_surface_frame(sender.frameId)) return Promise.resolve({ title: [], rows: [], border: "square" as const });
+        const in_chat = surface_kind_of_sender(sender) === "chat";
+        if (is_surface_frame(sender.frameId) && !in_chat) return Promise.resolve({ title: [], rows: [], border: "square" as const });
         // The tab page of another add-on reads the closed roots DesertFox draws, so it gets no row of a store, as a panel gets none.
         const withheld = text_origin_of(sender, browser.runtime.getURL(""))?.from_addon === true;
         return get_config().then((config) =>
@@ -242,7 +246,9 @@ export const content_handlers = (deps: ContentDeps) => {
               site_engine_label_of: (invocation) => config.search_engines[site_engine_for(config.search_engines, invocation.site_search?.engines ?? [], page) ?? ""]?.label,
             },
             addresses: rule_addresses_of(located),
-            ...(withheld
+            // The chatbot's page lists the keys that work there, and no row of a store.
+            ...(in_chat && { own: CHAT_PAGE_KEYS, walks: (invocations: readonly BoundInvocation[]) => place_of(invocations, (id) => registry.get(id), "chat") === "tab" }),
+            ...(withheld || in_chat
               ? { withheld: true }
               : {
                   registers: () => browser_register_store.items(tab?.incognito === true),
@@ -320,6 +326,8 @@ export const content_handlers = (deps: ContentDeps) => {
     read_keymap: {
       from: "any",
       run: (request, sender) => {
+        // The chatbot's page has the stored keymap cut to its own keys, so every other key reaches the background, which runs it on the tab or refuses it with a toast. It shares no mode with the tab and draws its own badge.
+        const in_chat = surface_kind_of_sender(sender) === "chat";
         const reply = () =>
           browser_macro_recorder
             .register_of(sender.tab?.incognito === true)
@@ -329,13 +337,14 @@ export const content_handlers = (deps: ContentDeps) => {
                 browser.storage.local,
                 rule_addresses_of(sender_at(sender, request.url)),
                 recording,
-                sender.tab?.id === undefined || sender.frameId === undefined
+                in_chat || sender.tab?.id === undefined || sender.frameId === undefined
                   ? undefined
                   : () => join_mode(request.join, () => tab_insert.join(sender.tab!.id!, sender.frameId!), () => tab_media.join(sender.tab!.id!, sender.frameId!, (sender as LoadSender).documentId), () => tab_item.join(sender.tab!.id!, sender.frameId!, (sender as LoadSender).documentId)),
-                await deps.browser_module.bar_active(),
+                !in_chat && (await deps.browser_module.bar_active()),
+                in_chat ? (_key, value) => ((value as TreeLeaf | null)?.kind === "leaf" ? chat_leaf_in_place(CHAT_PAGE_KEYS, value as TreeLeaf) : value) : undefined,
               ),
             );
-        return reply_after_hold(macro_replay, (tab_id, frame_id) => send_to_tab(tab_id, { type: "replay_hold" }, frame_id), sender.tab?.id, sender.frameId, reply);
+        return reply_after_hold(macro_replay, (tab_id, frame_id) => send_to_tab(tab_id, { type: "replay_hold" }, frame_id), in_chat ? undefined : sender.tab?.id, sender.frameId, reply);
       },
     },
     // The part of the page's keymap that a locked page cannot read from its snapshot. The address is the browser's own for the tab. Only the insert join is exact, because the call has no document id to ask the media and item holds with.
@@ -345,7 +354,7 @@ export const content_handlers = (deps: ContentDeps) => {
         // `bar` is said whatever the bar does, so the panel draws no badge and reports its mode and keys, and it learns nothing of the bar. The holds and the recording are the tab's. The kind tells the page code whether Escape leaves to the page.
         if (is_surface_frame(sender.frameId)) {
           const kind = surface_kind_of_sender(sender);
-          return sender.url === undefined ? undefined : { address: sender.url, own: own_keys_of(kind), bar: true as const, ...(kind && { kind }) };
+          return sender.url === undefined ? undefined : { address: sender.url, own: own_keys_of(kind), bar: true as const, ...(kind && kind !== "chat" && { kind }) };
         }
         const tab_id = sender.tab?.id;
         const address = sender.tab?.url;

@@ -471,6 +471,15 @@ function closed_sender_refusal(sender_private: boolean, active_private: boolean)
   return { log, run: () => create_router(deps).run({ invocations: [{ id: "scroll.lines" }], mode: "normal", sender_tab_id: 1 }) };
 }
 
+test("a content failure with no message shows no refusal, and one with a message still does", async () => {
+  for (const message of ["", "No match"]) {
+    const log: string[] = [];
+    const { deps } = make_fake({ "scroll.lines": { label: "Scroll", intent: "x", runs_in: "content" } }, { send_to_tab: async () => ({ ok: false, message }), show_refusal: async (_tab_id, refusal) => void log.push(refusal.message) });
+    assert.equal((await create_router(deps).run({ invocations: [{ id: "scroll.lines" }], mode: "normal", sender_tab_id: 1 })).ok, false);
+    assert.deepEqual(log, message ? [message] : []);
+  }
+});
+
 test("a refusal for a private tab that closed mid-command is dropped when the active tab is normal", async () => {
   const { log, run } = closed_sender_refusal(true, false);
   assert.equal((await run()).ok, false);
@@ -1483,4 +1492,25 @@ test("no recorder takes a step of a panel, whether the request ends, fails or is
     for (const id of ["open.search", "scroll.lines"]) await run({ invocations: [{ id }], skip_repeat: false, from_addon: undefined as never });
     assert.deepEqual(origins, [[true, true], [true, true]], JSON.stringify(result));
   }
+});
+
+test("a key of the chatbot's page that is no key of its own says so with a toast, and a panel's stays silent", async () => {
+  const { run, refusals, sends } = walk_fake({ "cmdline.open": { label: "Open", intent: "x", runs_in: "content" }, "mark.set": { label: "Mark", intent: "x", runs_in: "content" }, "scroll.lines": SCROLL });
+  assert.deepEqual(await run({ invocations: [{ id: "cmdline.open", args: {} }], surface_kind: "chat" }), { ok: true });
+  assert.deepEqual(refusals, [["This key does not work in the AI chat sidebar", SURFACE_FRAME]]);
+  assert.deepEqual(await run({ invocations: [{ id: "mark.set", args: {} }], surface_kind: "sidebar" }), { ok: true });
+  assert.equal(refusals.length, 1, "a panel's refusal is silent");
+  assert.deepEqual(await run({ invocations: [{ id: "scroll.lines" }], surface_kind: "chat" }), { ok: true });
+  assert.deepEqual(sends, [[7, SURFACE_FRAME]], "its own key runs in the page");
+});
+
+test("a background command from the chatbot's page walks to the tab its window shows, and its steps count as a web page's text", async () => {
+  const seen: unknown[] = [];
+  const records: unknown[] = [];
+  const { run } = walk_fake({ "tab.next": { label: "Next", intent: "x", runs_in: "background", run: (ctx) => void seen.push([ctx.tab_id, ctx.frame_id]) } }, { record_step: async (_steps, _outcome, origin) => void records.push(origin) });
+  assert.deepEqual(await run({ invocations: [{ id: "tab.next" }], surface_kind: "chat", from_addon: undefined as never }), { ok: true });
+  assert.deepEqual(seen, [[7, 0]]);
+  assert.equal((records[0] as { from_addon: boolean }).from_addon, false, "text of the chatbot's page is no add-on's text");
+  await run({ invocations: [{ id: "tab.next" }], surface_kind: "sidebar", from_addon: undefined as never });
+  assert.equal((records[1] as { from_addon: boolean }).from_addon, true, "a panel's is");
 });

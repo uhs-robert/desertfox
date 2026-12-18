@@ -3,7 +3,7 @@
 
 export type TextOrigin = { is_private: boolean; from_addon: boolean; addon?: string };
 
-type TextSender = { url?: string | undefined; frameId?: number | undefined; tab?: { url?: string | undefined; incognito: boolean } | undefined };
+type TextSender = { url?: string | undefined; frameId?: number | undefined; surface_kind?: string | undefined; tab?: { url?: string | undefined; incognito: boolean } | undefined };
 
 const ADDON_ADDRESS = /^moz-extension:/i;
 
@@ -32,10 +32,12 @@ export function is_other_addon_page(address: string | undefined, own_base: strin
 // A negative frame id is a panel or popup of another add-on (`surfaces.ts`), so neither its address nor its tab can say otherwise.
 // A negative frame id takes its add-on from the address the module named for the surface, and a frame takes it from its own address.
 // The top frame counts by its own address only: its tab can show the next page by the time the message is read.
+// The AI chatbot's page is the exception to the negative frame id: it is a web page, so its text follows the web page rule by its own address, and the context tab it is sent as says nothing of it.
 export function text_origin_of(sender: TextSender, own_base: string): TextOrigin | undefined {
   if (!sender.tab) return undefined;
-  const is_surface = (sender.frameId ?? 0) < 0;
-  const from_addon = is_surface || is_other_addon_page(sender.url, own_base) || (sender.frameId !== 0 && is_other_addon_page(sender.tab.url, own_base));
+  const is_chat = sender.surface_kind === "chat";
+  const is_surface = (sender.frameId ?? 0) < 0 && !is_chat;
+  const from_addon = is_surface || is_other_addon_page(sender.url, own_base) || (sender.frameId !== 0 && !is_chat && is_other_addon_page(sender.tab.url, own_base));
   const addon = other_addon_origin_of(sender.url, own_base);
   return { is_private: sender.tab.incognito, from_addon, ...(addon !== undefined && { addon }) };
 }

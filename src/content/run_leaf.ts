@@ -20,7 +20,8 @@ export async function run_leaf(
     return;
   }
   const outcome = await run_steps(steps, count, repeat);
-  if (!outcome.ok) show_toast(outcome.message);
+  // A failure with no message is no fault to show, such as a load the page left behind (`page_hidden_`).
+  if (!outcome.ok && outcome.message) show_toast(outcome.message);
   // A held key sends its first press only.
   if (!repeat) void send({ type: "record_step", invocations, outcome });
 }

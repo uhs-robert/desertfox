@@ -33,6 +33,9 @@ const without = (own: OwnKeys, ids: readonly string[]): OwnKeys => Object.fromEn
 // `F` and `;B` open a background tab, which the popup gate refuses, so no hint pick of a popup does that.
 export const ADDON_POPUP_KEYS: OwnKeys = /* @__PURE__ */ (() => ({ ...without(ADDON_PANEL_KEYS, ["cmdline.open", "pane.focus", "pane.focus_side"]), "hint.run": { ...ADDON_PANEL_KEYS["hint.run"], action: ADDON_PANEL_KEYS["hint.run"]!.action!.filter((action) => action !== "background") } }))();
 
+// The AI chatbot's page: a web page where Firefox runs `content.js` itself. The panel's keys, with `visual.act` for every action but `ask` (it would ask the chatbot about its own page), less the keys that draw the line over the page (`:`, `/`, `?`), which the chat has no frame to host.
+export const CHAT_PAGE_KEYS: OwnKeys = /* @__PURE__ */ (() => ({ ...without(ADDON_PANEL_KEYS, ["cmdline.open", "find.open"]), "visual.act": { action: ["yank", "swap", "search", "menu"] } }))();
+
 // An arg that the table limits counts as empty text when it is not there (the bare `:` has no `text`), so a default the table does not know never passes. A value that is no plain one is a context source, whose text can be the tab's.
 export const is_own_key = (own: OwnKeys, { id, args = {}, prompt }: Pick<BoundInvocation, "id" | "args" | "prompt">): boolean =>
   Object.hasOwn(own, id) && !prompt && Object.entries(own[id]!).every(([name, values]) => values.includes((args[name] ?? "") as string)) && Object.values(args).every((value) => typeof value !== "object");
@@ -54,9 +57,16 @@ export function only_leaves(keep: (leaf: TreeLeaf) => boolean, node: TreeBranch)
 // The tree with the place's own keys alone, for a list. Undefined when none is left.
 export const only_own_keys = (own: OwnKeys, node: TreeBranch): TreeBranch | undefined => only_leaves((leaf) => is_own_leaf(own, leaf), node);
 
+// A leaf as the chatbot's page code runs it. Its own keys stay. Any other one goes to the background whole, which runs it on the tab when every step may go there (`Ea`, `Ex`) and refuses it with a toast otherwise, so a sequence never runs half and no key is silent.
+export const chat_leaf_in_place = (own: OwnKeys, leaf: TreeLeaf): TreeLeaf => (is_own_leaf(own, leaf) ? leaf : { ...leaf, steps: leaf.steps.map((step) => ({ ...step, runs_in: "background" as const })) });
+
 // A leaf of `sidebar_panel` commands in every arm of its guards, which the router sends to the tab.
 const runs_on_tab_from_panel = (leaf: TreeLeaf, runs_on_tab: (invocations: readonly BoundInvocation[]) => boolean): boolean =>
   leaf.steps.every(({ invocation }) => invocation.id.startsWith("sidebar_panel.")) && runs_on_tab(leaf.steps.map(({ invocation }) => invocation)) && (!leaf.otherwise || runs_on_tab_from_panel(leaf.otherwise, runs_on_tab));
+
+// The keys of the chatbot page's list: its own keys, and every key whose steps `walks` says run on the tab its window shows (`Ea`, `Ex`, `J`). A guarded key counts only when each arm of its guards does.
+const walks_leaf = (leaf: TreeLeaf, walks: (invocations: readonly BoundInvocation[]) => boolean): boolean => leaf.steps.length > 0 && walks(leaf.steps.map(({ invocation }) => invocation)) && (!leaf.otherwise || walks_leaf(leaf.otherwise, walks));
+export const only_walked_keys = (own: OwnKeys, walks: (invocations: readonly BoundInvocation[]) => boolean, node: TreeBranch): TreeBranch | undefined => only_leaves((leaf) => is_own_leaf(own, leaf) || walks_leaf(leaf, walks), node);
 
 // The keys of a sidebar panel's list: its own keys, and the keys of `sidebar_panel` commands that run on the tab its window shows (`Eb`, `Ex`). Picked by command and by the router's answer, so a rebound key shows and `EE`, which asks for a value in the line, does not. A guarded key counts only when each arm of its guards does.
 export const only_panel_list_keys = (own: OwnKeys, runs_on_tab: (invocations: readonly BoundInvocation[]) => boolean, node: TreeBranch): TreeBranch | undefined =>
