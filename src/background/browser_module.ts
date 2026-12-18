@@ -1167,8 +1167,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
 
   const sync_now = async (): Promise<void> => {
     if (!start_scrubbed && (await deps.is_on())) {
-      start_scrubbed = true;
       await scrub_outbox(true);
+      start_scrubbed = true;
     }
     if (!(await deps.is_on())) {
       hello_bar = false;
