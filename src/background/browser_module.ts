@@ -14,7 +14,7 @@ import type { CommandPlace } from "./surfaces.ts";
 import type { OwnKeys } from "../shared/key_sets.ts";
 import type { WhichKeyPanel } from "../shared/messages/content.ts";
 import { CONFIG_STATUS_STORAGE_KEY, DISABLED_STORAGE_KEY, MACRO_RECORDING_PRIVATE_STORAGE_KEY, MACRO_RECORDING_STORAGE_KEY, TAB_MODE_STORAGE_PREFIX } from "../shared/config/storage_keys.ts";
-import type { DevtoolsAction, DevtoolsKeyRow, WhichKeyRootMode, ItemKeys, ItemKeyMode, GrabKeyRow, AddressTree, BarConfig, ModuleNoticeId, CaretKeyMode, CaretKeyOp, CaretKeyRow, CaretKeys, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, HintModeKeyRow, KeyRow, KindTable, SidebarKeyRow, TabRangeKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeNode, ScopeTree, TabState, WhichKeyModeSource, WhichKeyTable, WhichKeyTablePanel, WhichKeyLimits, KeymapModeName, KeymapModes, ModuleHello, ReplayField } from "../shared/browser_module_protocol.ts";
+import type { DevtoolsAction, DevtoolsKeyRow, WhichKeyRootMode, ItemKeys, ItemKeyMode, GrabKeyRow, AddressTree, BarConfig, ModuleNoticeId, CaretKeyMode, CaretKeyOp, CaretKeyRow, CaretKeys, BarFields, BarToast, InsertKeyCommandId, InsertKeyRow, HintModeKeyRow, VimFieldKeys, KeyRow, KindTable, SidebarKeyRow, TabRangeKeyRow, ModuleArgs, ModuleMessage, ModuleReply, ModuleRequest, ModuleState, ModuleStatus, ScopeNode, ScopeTree, TabState, WhichKeyModeSource, WhichKeyTable, WhichKeyTablePanel, WhichKeyLimits, KeymapModeName, KeymapModes, ModuleHello, ReplayField } from "../shared/browser_module_protocol.ts";
 import {
   BROWSER_MODULE_HELLO_STORAGE_KEY,
   BROWSER_MODULE_PROTOCOL_VERSION,
@@ -68,6 +68,7 @@ import {
   MAX_NORMAL_ONCE_KEYS,
   MAX_FOCUS_KEYS,
   insert_keys_of,
+  vim_field_keys_of,
   INSERT_SEQUENCE_COMMAND_IDS,
   MAX_INSERT_SEQUENCE_KEYS,
   INSERT_KEY_COMMAND_IDS,
@@ -133,6 +134,7 @@ import { is_reply, MAX_ERROR_CHARS } from "../shared/browser_module_protocol.ts"
 import { UI_STYLE_NAMES } from "../shared/ui_style_names.ts";
 import { touches_settings } from "../shared/storage_watch.ts";
 import { keep_chain, warn_and_go } from "../shared/swallow.ts";
+import { is_chord } from "../shared/keys/token.ts";
 import { badge_of_record, mode_of_record } from "./tab_modes.ts";
 import type { TabModeRecord } from "./tab_modes.ts";
 
@@ -199,6 +201,18 @@ export function insert_rows_of(keymap: CompiledKeymap | undefined, check_args: C
   };
   for (const [key, node] of Object.entries(insert_tree.children)) walk(node, [key]);
   return insert_keys_of(rows.sort((a, b) => (insert_path_of(a) < insert_path_of(b) ? -1 : 1)).slice(0, MAX_INSERT_KEY_ROWS)) ?? [];
+}
+
+// The keys of a vim session in a search box of the history or bookmarks sidebar: the one-key leaves of insert mode that run `vim.enter`, those of vim mode that run `mode.escape`, and the chords of vim mode that begin a `vim.*` binding. Any other chord stays Firefox's there.
+export function vim_field_keys_of_keymap(keymap: CompiledKeymap | undefined, escape: boolean): VimFieldKeys | undefined {
+  const current = current_keymap(keymap);
+  const modes = current?.modes as Record<string, TreeNode | undefined> | undefined;
+  const leaf_id = (node: TreeNode | undefined): string | undefined => (node?.kind === "leaf" && node.steps.length === 1 ? node.steps[0]!.invocation.id : undefined);
+  const keys_of = (tree: TreeNode | undefined, wanted: (node: TreeNode) => boolean): string[] => (tree?.kind === "branch" ? Object.entries(tree.children).flatMap(([key, node]) => (key !== "" && wanted(node) ? [key] : [])) : []);
+  const runs_vim = (node: TreeNode): boolean => (node.kind === "leaf" ? node.steps.every((step) => step.invocation.id.startsWith("vim.")) : Object.values(node.children).some(runs_vim));
+  const enter = keys_of(modes?.insert, (node) => leaf_id(node) === "vim.enter");
+  if (enter.length === 0 && !escape) return undefined;
+  return vim_field_keys_of({ escape, enter, leave: keys_of(modes?.vim, (node) => leaf_id(node) === "mode.escape"), chords: keys_of(modes?.vim, runs_vim).filter(is_chord) });
 }
 
 // The key that closed the focused tab in an older module's sidebar.
@@ -698,7 +712,7 @@ export const tab_state_of = (record: TabModeRecord, with_vim = false, with_repla
 export const tab_id_of_key = (key: string): string | undefined => (key.startsWith(TAB_MODE_STORAGE_PREFIX) && /^\d{1,10}$/.test(key.slice(TAB_MODE_STORAGE_PREFIX.length)) ? key.slice(TAB_MODE_STORAGE_PREFIX.length) : undefined);
 
 // Whether a boolean setting is on in the stored config status, which holds the settings in force. The status is written in the same `set` as the change event that asks, while `get_config` updates after it.
-export async function stored_setting_on(storage: Pick<typeof browser.storage.local, "get">, name: "browser_module" | "blur_on_load"): Promise<boolean> {
+export async function stored_setting_on(storage: Pick<typeof browser.storage.local, "get">, name: "browser_module" | "blur_on_load" | "vim_on_escape"): Promise<boolean> {
   const status = (await storage.get(CONFIG_STATUS_STORAGE_KEY))[CONFIG_STATUS_STORAGE_KEY] as { settings?: Record<string, unknown> } | undefined;
   return status?.settings?.[name] === true;
 }
@@ -723,6 +737,8 @@ export type BrowserModuleDeps = {
   read_disabled: () => Promise<boolean>;
   // The global `blur_on_load`. Locked pages match no site rule, so the global value is the one in force there.
   read_blur_on_load?: () => Promise<boolean>;
+  // The `vim_on_escape` setting, which lets Escape start vim mode in a sidebar search box too.
+  read_vim_on_escape?: () => Promise<boolean>;
   read_keymap: () => Promise<CompiledKeymap | undefined>;
   // Whether a macro records in any window. The tree then holds the stop key in place of the record key. A tab of the other privacy gets the swap too, and the run check judges it by the tab's own recording.
   read_recording?: () => Promise<boolean>;
@@ -827,6 +843,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   let hello_block = false;
   // Whether that hello says the module holds the keys of an insert mode sequence in a text field.
   let hello_insert_seq = false;
+  let hello_vim_field = false;
   // Whether that hello says the module defines the mode commands, so the tree may carry them.
   let hello_mode_keys = false;
   // The hello features that change which page hint keys the module runs: `hb`, `hf`, `hx`, `ht`, `hint_frames`, the visual picks, `hint_media`, `hint_inspect`, `hint_grab`, `hint_media_mode`, `hint_grab_move`, `item_mode` and `hint_context_menu`.
@@ -938,6 +955,9 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   const handled = new Set<string>();
   // Ids of requests whose handler has not settled. Kept apart from `handled`, whose oldest ids drop, so a rewrite never starts a running request again.
   const running = new Set<string>();
+  // Ids of requests of a `scrub` kind whose answer in the extension's list still holds its value, which the next write takes out.
+  const scrubbed_next = new Set<string>();
+  let start_scrubbed = false;
   let sent = 0;
 
   const read_outbox = async (): Promise<ModuleMessage[]> => {
@@ -945,11 +965,30 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     return list.ok ? list.value.messages : [];
   };
 
+  // The answers of a `scrub` kind that `goes` names, with their value taken out. The bare `reply_to` stays, so the request still counts as answered.
+  const without_values = (messages: ModuleMessage[], goes: (id: string) => boolean): ModuleMessage[] => messages.map((message) => ("reply_to" in message && message.value !== undefined && goes(message.reply_to) ? (({ value: _, ...bare }) => bare)(message) : message));
+
   // The newest messages that fit both caps. The list is rewritten whole, and a message that falls off the front is one the module has had time to read.
-  const write_outbox = async (messages: ModuleMessage[]): Promise<void> => {
-    let kept = messages.slice(-MAX_MESSAGES);
+  // Each write takes the value out of the scrub answers written before it, but not out of `fresh`, the answer it adds: the module heard each earlier write with the value in it.
+  const write_outbox = async (messages: ModuleMessage[], fresh?: string): Promise<void> => {
+    const stale = [...scrubbed_next].filter((id) => id !== fresh);
+    for (const id of stale) scrubbed_next.delete(id);
+    let kept = without_values(messages, (id) => stale.includes(id)).slice(-MAX_MESSAGES);
     while (kept.length > 0 && new TextEncoder().encode(JSON.stringify(kept)).length > message_list_bytes(kinds.from_extension)) kept = kept.slice(1);
     if (validate_message_list(kept, kinds.from_extension).ok) await deps.session.set({ [BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY]: kept });
+  };
+
+  const add_reply = async (reply: ModuleReply, scrub: boolean): Promise<void> => {
+    if (scrub && reply.value !== undefined) scrubbed_next.add(reply.reply_to);
+    await write_outbox([...(await read_outbox()), reply], reply.reply_to);
+  };
+
+  // A session that holds field text ended, so its answers lose their value now. With `every`, every answer loses it: at a background start no memory says which answers held text, and the module heard each one when it was written.
+  const scrub_outbox = async (every: boolean): Promise<void> => {
+    const outbox = await read_outbox();
+    const scrubbed = without_values(outbox, (id) => every || scrubbed_next.has(id));
+    scrubbed_next.clear();
+    if (scrubbed.some((message, index) => message !== outbox[index])) await write_outbox(scrubbed);
   };
 
   // The module says a tab entered or left caret or visual mode. On a page in the parent process only the badge reads it. On any other page a stale or forged claim can keep the module's normal keys off that tab, but it cannot make a key run. It counts only while the module said it runs the modes, and never past the state's tab cap.
@@ -1025,10 +1064,11 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       } else if (!seen(message.id)) {
         handled.add(message.id);
         running.add(message.id);
+        const scrub = kinds.from_module[message.kind]!.scrub === true;
         void run_request(message)
           .finally(() => running.delete(message.id))
           // A reply that settles after the setting went off is dropped: the off sync removed the list, and the reply can hold page text.
-          .then((reply) => reply && enqueue(async () => (await deps.is_on()) && write_outbox([...(await read_outbox()), reply])))
+          .then((reply) => (reply ? enqueue(async () => (await deps.is_on()) && add_reply(reply, scrub)) : scrub && enqueue(async () => (await deps.is_on()) && scrub_outbox(false))))
           .catch(warn_and_go("browser_module.reply"));
       }
     }
@@ -1081,6 +1121,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     hello_strip_tab_keys = checked_hello.ok && has_hello_feature(checked_hello.value, "strip_tab_keys");
     const had_insert_seq = hello_insert_seq;
     hello_insert_seq = checked_hello.ok && has_hello_feature(checked_hello.value, "insert_seq");
+    const had_vim_field = hello_vim_field;
+    hello_vim_field = checked_hello.ok && has_hello_feature(checked_hello.value, "vim_field");
     const had_strip_drop = hello_strip_drop;
     hello_strip_drop = checked_hello.ok && has_hello_feature(checked_hello.value, "strip_drop");
     const had_media_info = hello_media_info;
@@ -1111,7 +1153,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     hello_cmdline_hints = checked_hello.ok && has_hello_feature(checked_hello.value, "cmdline_hints");
     hello_replay_stop = checked_hello.ok && has_hello_feature(checked_hello.value, "macro_replay_stop");
     const bar_changed = set_bar_seen(!!(await deps.read_bar_config?.()) && hello_bar);
-    if (bar_changed || `${hello_vim}${hello_replace}${hello_block}` !== had_vim_labels || root_list_changed || JSON.stringify(hello_devtools_table) !== JSON.stringify(had_devtools_table) || hello_mode_keys !== had_mode_keys || JSON.stringify(hello_hints) !== had_hint_features || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_strip_tab_keys !== had_strip_tab_keys || hello_strip_drop !== had_strip_drop || hello_which_key_256 !== had_which_key_256 || hello_media_which_key !== had_media_which_key || hello_media_which_key_root !== had_media_which_key_root || hello_media_info !== had_media_info || hello_item_keys_2 !== had_item_keys_2 || hello_keymap_modes.join(" ") !== had_keymap_modes || hello_caret_keys !== had_caret_keys || caret_rows_changed || which_key_limits_changed || hello_tab_range_rows !== had_tab_range_rows || hello_ui_styles.join(" ") !== had_ui_styles || hello_cmdline_hints !== had_cmdline_hints || visual_changed || hello_insert_seq !== had_insert_seq) await sync_now();
+    if (bar_changed || `${hello_vim}${hello_replace}${hello_block}` !== had_vim_labels || root_list_changed || JSON.stringify(hello_devtools_table) !== JSON.stringify(had_devtools_table) || hello_mode_keys !== had_mode_keys || JSON.stringify(hello_hints) !== had_hint_features || hello_strip_find !== had_strip_find || hello_strip_marks !== had_strip_marks || hello_strip_tab_keys !== had_strip_tab_keys || hello_strip_drop !== had_strip_drop || hello_which_key_256 !== had_which_key_256 || hello_media_which_key !== had_media_which_key || hello_media_which_key_root !== had_media_which_key_root || hello_media_info !== had_media_info || hello_item_keys_2 !== had_item_keys_2 || hello_keymap_modes.join(" ") !== had_keymap_modes || hello_caret_keys !== had_caret_keys || caret_rows_changed || which_key_limits_changed || hello_tab_range_rows !== had_tab_range_rows || hello_ui_styles.join(" ") !== had_ui_styles || hello_cmdline_hints !== had_cmdline_hints || visual_changed || hello_insert_seq !== had_insert_seq || hello_vim_field !== had_vim_field) await sync_now();
   };
 
   const read_messages = async (): Promise<void> => {
@@ -1122,6 +1164,10 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   const request_messages_read = limited(MESSAGE_MIN_GAP_MS, read_messages);
 
   const sync_now = async (): Promise<void> => {
+    if (!start_scrubbed && (await deps.is_on())) {
+      start_scrubbed = true;
+      await scrub_outbox(true);
+    }
     if (!(await deps.is_on())) {
       hello_bar = false;
       hello_root_list = false;
@@ -1138,6 +1184,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       hello_strip_tab_keys = false;
       hello_strip_drop = false;
       hello_insert_seq = false;
+      hello_vim_field = false;
       hello_which_key_256 = false;
       hello_media_which_key = false;
       hello_media_which_key_root = false;
@@ -1228,11 +1275,13 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const pane_groups = pane_groups_of_keymap(keymap);
     const sidebar_groups = sidebar_groups_of_keymap(keymap, sidebar_keys);
     const insert_keys = insert_rows_of(keymap, deps.check_args, hello_insert_seq);
+    // Only with a handler for its keys, so a module never enters a mode where no key acts.
+    const vim_field = hello_vim_field && Object.hasOwn(handlers, "vim_field.keys") ? vim_field_keys_of_keymap(keymap, (await deps.read_vim_on_escape?.()) === true) : undefined;
     // A module reads the wait only beside sequence rows, which only a module with `insert_seq` gets.
     const insert_timeout_ms = insert_keys?.some((row) => "keys" in row) && keymap?.timeoutlen !== undefined ? keymap.timeoutlen : undefined;
     const hint_mode_keys = hint_mode_keys_of_keymap(keymap);
     const { media_keys } = locked;
-    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(sidebar_groups.length > 0 && { sidebar_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(ui_style && hello_ui_styles.includes(ui_style) && { ui_style }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: recorded(fits) }), ...(address_trees.length > 0 && { address_trees: address_trees.map((entry) => ({ ...entry, tree: recorded(entry.tree) })) }), page_hints: true, hint_reload: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), ...(insert_timeout_ms !== undefined && { insert_timeout_ms }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(hello_hints.grab_moves && keymap?.grab_step_px !== undefined && { grab_step_px: keymap.grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(window_keys.length > 0 && { window_keys }), ...replay_part(published_replay), ...(surfaces && { surfaces }) });
+    await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(sidebar_groups.length > 0 && { sidebar_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(ui_style && hello_ui_styles.includes(ui_style) && { ui_style }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: recorded(fits) }), ...(address_trees.length > 0 && { address_trees: address_trees.map((entry) => ({ ...entry, tree: recorded(entry.tree) })) }), page_hints: true, hint_reload: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), ...(insert_timeout_ms !== undefined && { insert_timeout_ms }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(hello_hints.grab_moves && keymap?.grab_step_px !== undefined && { grab_step_px: keymap.grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(window_keys.length > 0 && { window_keys }), ...replay_part(published_replay), ...(surfaces && { surfaces }), ...(vim_field && { vim_field }) });
     request_hello_read();
     request_messages_read();
   };

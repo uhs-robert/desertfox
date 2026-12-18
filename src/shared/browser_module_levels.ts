@@ -27,6 +27,7 @@ export const MODULE_LEVELS: readonly string[] = [
   "The which-key panel sizes each key box to its own key and shows a > on the selected row in the terminal look. A module of an older level fetches the same style file and draws the > too, but keeps the boxes at the 3ch minimum with ragged labels.",
   "The module finds the page of Firefox's AI chatbot sidebar, loads DesertFox's bundles into it by name and hides the browser's caret there. The page code of a locked page hides that caret too, in an email or number field in vim mode. A module of an older level shows two carets in such a field, and refuses the three chatbot page requests.",
   "The command line panel over a locked page or DevTools keeps Firefox from closing it on Escape once its page is alive, so the line's own Escape runs, and vim mode works in the line. A module of an older level closes the panel on Escape, and the line has no vim mode.",
+  "Vim mode works in the search boxes of the history and bookmarks sidebars: the module sends the keys with the box's text to the extension and lands the edit it answers. A module of an older level has no vim mode there.",
 ];
 // The computed constants here are marked pure, so a bundle that imports the protocol but reads no level, such as locked_shim.js under its size guard, drops this file.
 export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
@@ -73,6 +74,7 @@ export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
 // `addon_panels`: the module answers `sidebar_panel.toggle_addon` and `sidebar_panel.list`, so `sidebar_panel.toggle` takes an add-on id and the command line completes over the add-ons that have a sidebar panel.
 // `chat_ask`: the module answers `ai_chat.ask`, so the visual-mode key `ga` sends the selected text to the chatbot Firefox has set.
 // `cmdline_escape`: the module sets `ignorekeys` on the command line panel when its page first reports its size, so Escape reaches the page and the page closes the panel itself. Vim mode in the line needs it.
+// `vim_field`: the module sends `vim_field.keys` and `vim_field.end` for a vim session in a search box of the history or bookmarks sidebar, and shows its mode.
 // `chat_page`: the module answers `chat_page.find`, `chat_page.load` and `chat_page.caret` for the page of the AI chatbot sidebar.
 // `firefox_page_cache`: the module opens `cache` from the page list. A module without it refuses the name as a wrong shape, so the extension keeps the request from it.
 // `which_key_ui_style_terminal`: the which-key panel knows the `terminal` ui style. A module without it would read that name as unknown and draw Reticle, so the extension leaves `ui_style` out of the state for it when the style is `terminal`.
@@ -100,6 +102,7 @@ export const MODULE_FEATURES = {
   sidebar: { strip_marks: 1, strip_tab_keys: 1, strip_find: 1, strip_range_rows: 3, strip_drop: 6 },
   statusbar: { bar: 1, bar_message: 1, bar_vim: 14, bar_vim_replace: 15, bar_vim_block: 18, bar_strip: 22 },
   visual: { visual_mode: 1, caret_keys: 1, caret_keep: 16 },
+  "vim-field": { vim_field: 26 },
   whichkey: { which_key_root: 1, which_key_256: 1, which_key_ui_style: 5, which_key_ui_style_terminal: 10, which_key_ui_style_modern: 11, which_key_key_box: 23 },
   zoom: { pdf_zoom: 13 },
 } as const satisfies Record<string, Record<string, number>>;

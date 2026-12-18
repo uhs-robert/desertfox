@@ -6,6 +6,7 @@
 // `<A-o>` (`mode.normal_once`) there holds the window's keys for one key sequence of the locked-page tree, which runs as on a locked page. The extension asks for it with `sidebar.normal_once`. The pane group key (`e` by default) there starts the same hold inside the group, so eH, eL and eJ run from the sidebar.
 // A key the sidebar table does not bind falls through to that walk when it begins a path of the tree, so `gt`, `J`, `t`, `:` and the scrolls run as on a locked page, with the focus left in the sidebar. A mode key (`i`, `V`) stays Firefox's. In the AI chat's start page the keys only fall through.
 // Digits before a key are a count, read here and not by the extension: before j, k, h or l it repeats the move, up to 100 times. Before G, gg and the other rows it is dropped. Before a key that falls through, the digits go into the walk, so `3gt` and `3:` run as on a page. Digits typed in a search box stay text.
+// In the search box of the history and bookmarks panels the vim field feature (`desertfox-vim-field.js`) gets each key first, through the core's `vim_field`.
 // `/` in the strip opens the extension's command line as a find of the strip's tabs (`strip_find.ask`). Each key, Enter and Escape reach this file as `strip_find.search`, which matches tab titles and addresses and highlights them. n and N move between the matches.
 // `v` in the strip starts a tab range at the focused tab, and the range's keys go back to the extension, which runs them.
 // Space in the strip selects the focused tab in Firefox's own tab selection, so the tab keys of the range (d, yy, p and the rest) act on the selected tabs with no range, and J and K move the focused tab or the selected tabs. The first Escape clears the selection.
@@ -1414,6 +1415,12 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       }
       // The sidebar stops the keys it takes, so the which-key panel's own close on the window never hears them. A key that opens the list shows it again below.
       if (lists_up.delete(win)) core.hide_root_list(win);
+      // A vim session in the search box of the history or bookmarks panel takes its keys first, the field's Escape and <A-n> among them.
+      if (place.kind === "panel" && place.field && core.vim_field?.()?.key(win, event, token) === true) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (place.kind === "panel" && place.field && field_key(win, place, token)) {
         event.preventDefault();
         event.stopPropagation();
