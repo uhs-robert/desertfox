@@ -3,8 +3,14 @@
 
 export const areas = ["keys", "tabs", "bundles"];
 
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { make_pdf, module_steps } from "./browser_module_steps.mjs";
 import { evaluate_in_chrome } from "./rdp.mjs";
-export async function run_cases({ rdp, events, wait_event, badge_is, run_case, open_page, press_keys, poll_until, settle_focus, in_background, in_active_tab, expect, url_of }) {
+export async function run_cases(context) {
+  const { rdp, events, wait_event, badge_is, run_case, setup, open_page, press_keys, poll_until, settle_focus, in_background, in_active_tab, expect, url_of } = context;
   const RECORDER = "desertfox_key_test_history_starts";
   const install_recorder = () =>
     in_background(`(() => {
@@ -162,5 +168,77 @@ export async function run_cases({ rdp, events, wait_event, badge_is, run_case, o
     await expect_only([p2], "3H through the prompt");
     expect((await in_active_tab(`sessionStorage.bu`)) === "1", "the page saw more than one beforeunload event");
     expect((await prompts_open()) === 0, "a second prompt is open");
+  });
+
+  // The cases above run with the browser module idle, so the page code of the tab jumps. From here the module is on and answers `page_history.go`. Only the module goes past an end of the history: the page route does nothing there, so a count past an end that lands on the end shows the module ran.
+  const steps = module_steps(context);
+  const { chrome, turn_on_module, selected_spec, wait_loaded, focus_page, in_selected_page } = steps;
+  const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
+  const files_dir = mkdtempSync(join(tmpdir(), "desertfox-count-history-"));
+  writeFileSync(join(files_dir, "long.pdf"), make_pdf(2), "latin1");
+  const pdf_url = pathToFileURL(join(files_dir, "long.pdf")).href;
+
+  await setup("turn the browser module on", () => turn_on_module());
+
+  const load_in_tab = async (url) => {
+    await chrome(`(async () => ${W}.gBrowser.selectedBrowser.fixupAndLoadURIString(${JSON.stringify(url)}, { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() }))()`);
+    await wait_loaded((spec) => spec.startsWith(url.split("?")[0]));
+    await poll_until(`${url} to draw its content`, () => in_selected_page(`(win) => win.document.readyState === "complete"`), { timeout_ms: 8000 });
+    await focus_page();
+  };
+  const lands_on = (spec_start) =>
+    poll_until(`the tab to show ${spec_start}`, async () => (await selected_spec()).startsWith(spec_start), { timeout_ms: 8000 }).catch(async (error) => {
+      throw new Error(`${error.message}: it shows ${await selected_spec()}`, { cause: error });
+    });
+
+  await run_case("with the module on, a count past either end of an ordinary page's history lands on that end", async () => {
+    const [p1, p2, , , p5] = await build_history("ch_m");
+    await press_keys("3H");
+    await landed_on(p2);
+    await expect_only([p2], "3H with the module on");
+    await press_keys("9L");
+    await landed_on(p5);
+    await expect_only([p5], "9L from the second page, past the newest");
+    await press_keys("9H");
+    await landed_on(p1);
+    await expect_only([p1], "9H past the oldest");
+  });
+
+  await run_case("with the module on, a counted jump over a page that asks before it unloads asks once", async () => {
+    const [, p2] = await build_history("ch_n");
+    await hold_page_with_beforeunload();
+    await press_keys("3H");
+    await poll_until("the beforeunload prompt", async () => (await prompts_open()) >= 1, { timeout_ms: 8000 });
+    await answer_prompt("acceptDialog");
+    await landed_on(p2);
+    expect((await in_active_tab(`sessionStorage.bu`)) === "1", "the page saw more than one beforeunload event");
+    expect((await prompts_open()) === 0, "a second prompt is open");
+  });
+
+  // The second count is pressed before the first jump has committed. The tab must end four entries back, not two.
+  await run_case("with the module on, a second count pressed at once starts from where the first one goes", async () => {
+    const [p1] = await build_history("ch_p");
+    await press_keys("2H", "2H");
+    await landed_on(p1);
+  });
+
+  // An about: page and the PDF viewer have no content script of DesertFox here, so the module's keys and the module's jump are the only route.
+  await run_case("on about: pages and the PDF viewer, a count goes exactly that far and a count past the ends lands on them", async () => {
+    const [first] = await build_history("ch_o");
+    for (const url of ["about:robots", "about:about", pdf_url, "about:buildconfig"]) await load_in_tab(url);
+    await press_keys("2H");
+    await lands_on("about:about");
+    await focus_page();
+    await press_keys("1", "0", "L");
+    await lands_on("about:buildconfig");
+    await focus_page();
+    await press_keys("3H");
+    await lands_on("about:robots");
+    await focus_page();
+    await press_keys("9L");
+    await lands_on("about:buildconfig");
+    await focus_page();
+    await press_keys("9H");
+    await landed_on(first);
   });
 }

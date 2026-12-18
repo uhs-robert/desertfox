@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
 import { MAX_COUNT } from "../../src/shared/browser_module_protocol.ts";
-import { MAX_STEPPED_HISTORY, make_page_history_handlers } from "../../src/commands/page.ts";
+import { MAX_STEPPED_HISTORY, MODULE_HISTORY_UNANSWERED, make_page_history_handlers } from "../../src/commands/page.ts";
 import type { PageHistoryDeps } from "../../src/commands/page.ts";
 import type { CommandContext } from "../../src/shared/command.ts";
 import { RuntimeRefusal } from "../../src/shared/command.ts";
@@ -15,7 +15,7 @@ function fake(over: Partial<PageHistoryDeps> = {}) {
   const log: string[] = [];
   const deps: PageHistoryDeps = {
     module_can_jump: async () => false,
-    module_jump: async (tab_id, steps) => (log.push(`module ${steps} ${tab_id}`), true),
+    module_jump: async (tab_id, steps) => (log.push(`module ${steps} ${tab_id}`), "done" as const),
     step: async (tab_id, direction) => void log.push(`step ${direction} ${tab_id}`),
     can_jump: async () => true,
     jump: async (tab_id, direction, steps) => (log.push(`jump ${direction} ${steps} ${tab_id}`), { ok: true }),
@@ -131,13 +131,19 @@ test("a count past MAX_COUNT asks the module for MAX_COUNT, which it clamps to t
   assert.deepEqual(log, [`module -${MAX_COUNT} 7`]);
 });
 
-test("a module that refuses or does not answer leaves the count to the page route, then to stepping", async () => {
-  const refused = fake({ module_can_jump: async () => true, module_jump: async () => false });
+test("a module that refuses leaves the count to the page route, then to stepping", async () => {
+  const refused = fake({ module_can_jump: async () => true, module_jump: async () => "refused" });
   await refused.handlers.back(counted(3));
   assert.deepEqual(refused.log, ["jump back 3 7"]);
-  const locked = fake({ module_can_jump: async () => true, module_jump: async () => false, can_jump: async () => false });
+  const locked = fake({ module_can_jump: async () => true, module_jump: async () => "refused", can_jump: async () => false });
   await locked.handlers.forward(counted(2));
   assert.deepEqual(locked.log, ["step forward 7", "step forward 7"]);
+});
+
+test("a module that does not answer ends the count with a refusal and moves nothing else, since its jump may have happened", async () => {
+  const { log, handlers } = fake({ module_can_jump: async () => true, module_jump: async () => "unanswered", can_jump: async () => assert.fail("asked the page"), step: async () => assert.fail("stepped") });
+  await assert.rejects(() => handlers.back(counted(3)), (error: unknown) => error instanceof RuntimeRefusal && error.message === MODULE_HISTORY_UNANSWERED);
+  assert.deepEqual(log, []);
 });
 
 test("without the feature in the hello the module is never asked", async () => {
@@ -146,16 +152,18 @@ test("without the feature in the hello the module is never asked", async () => {
   assert.deepEqual(log, ["jump back 2 7"]);
 });
 
-test("the browser deps ask the module with a signed step count and read only its ok", async () => {
+test("the browser deps ask the module with a signed step count and tell done, refused and unanswered apart", async () => {
   const { browser_page_history_deps: deps } = await import("../../src/commands/page.ts");
   const { browser_module_call } = await import("../../src/background/browser_module_call.ts");
   const calls: unknown[] = [];
   const original = browser_module_call.call;
   try {
     browser_module_call.call = async (kind, args) => (calls.push([kind, args]), { ok: true });
-    assert.equal(await deps.module_jump(7, -3), true);
-    browser_module_call.call = async () => ({ ok: false, error: "The tab that asked is gone", unanswered: true });
-    assert.equal(await deps.module_jump(7, 2), false);
+    assert.equal(await deps.module_jump(7, -3), "done");
+    browser_module_call.call = async () => ({ ok: false, error: "The tab that asked is gone" });
+    assert.equal(await deps.module_jump(7, 2), "refused");
+    browser_module_call.call = async () => ({ ok: false, error: "Needs the browser module", unanswered: true });
+    assert.equal(await deps.module_jump(7, 2), "unanswered");
   } finally {
     browser_module_call.call = original;
   }
