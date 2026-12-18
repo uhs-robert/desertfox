@@ -1064,6 +1064,10 @@ def draft_fields(request):
     if BODY_CONTROL_PATTERN.search(body):
         return "body holds a control character other than tab, newline and carriage return"
     fields["body"] = body
+    if "format" in request:
+        if request["format"] != "markdown":
+            return 'format is "markdown" or left out'
+        fields["format"] = "markdown"
     return fields
 
 
