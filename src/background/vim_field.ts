@@ -1,0 +1,351 @@
+// Vim mode in a search box of Firefox's history or bookmarks sidebar. The browser module sends the keys with the box's text, and the session runs here on a mirror of the box. Design: `docs/design/keys.md`, "Vim mode", the bullets on the search boxes.
+// Nothing stays in memory between two requests: each one reads the session from `storage.session` and writes it back before it answers, so a restart of the background between any two keys loses nothing.
+
+import { RuntimeRefusal } from "../shared/command.ts";
+import { VIM_FIELD_STORAGE_KEY } from "../shared/config/storage_keys.ts";
+import { create_matcher } from "../shared/keys/index.ts";
+import type { CompiledKeymap } from "../shared/prefix_tree.ts";
+import { best_effort } from "../shared/swallow.ts";
+import type { Register, RegisterWrite } from "../shared/vim_edit/index.ts";
+import type { Exec, TextBox } from "../shared/vim_session/direct_adapter.ts";
+import { create_key_loop } from "../shared/vim_session/key_loop.ts";
+import type { SavedSession } from "../shared/vim_session/session.ts";
+import type { RegisterStore } from "./register_store.ts";
+import { create_write_queue } from "./store_turns.ts";
+
+export type VimFieldPlace = "history" | "bookmarks";
+
+// `op` `back` is Escape in an insert of the session, which brings no keys. The text, the selection and the length limit are the box's as the module read them.
+export type VimFieldRequest = { tab_id: number; place: VimFieldPlace; session: number; seq: number; op: "keys" | "back"; keys: string; text: string; start: number; end: number; backward: number; max_length: number };
+
+export type VimFieldMode = "vim" | "vim_insert" | "vim_visual" | "vim_visual_line" | "vim_replace" | "end";
+
+// `used` keys of the request ran. The module types the rest into the box, because the key after them entered an insert. `edit` is the net edit of them all, over the text the request sent.
+export type VimFieldAnswer = { seq: number; used: number; edit?: [start: number, end: number, insert: string]; start: number; end: number; backward: number; mode: VimFieldMode; pending: string[] };
+
+// One step of the mirror's own undo: the text at `at` that the step replaced and the text it put there.
+type UndoStep = { at: number; removed: string; inserted: string };
+type MirrorState = { text: string; start: number; end: number; backward: boolean; undo: UndoStep[]; redo: UndoStep[] };
+
+// The shape in `storage.session`. `v` changes with any change of the shape, and a record of another `v` counts as none.
+export type VimFieldRecord = {
+  v: number;
+  session: number;
+  seq: number;
+  answer: string;
+  place: VimFieldPlace;
+  window_id: number;
+  is_private: boolean;
+  touched_at: number;
+  box: MirrorState;
+  typed_keys: string[];
+  session_state: SavedSession;
+};
+
+export type VimFieldDeps = {
+  session: () => Pick<typeof browser.storage.session, "get" | "set" | "remove">;
+  keymap: () => Promise<CompiledKeymap | undefined>;
+  registers: Pick<RegisterStore, "read" | "yank">;
+  // The window of the tab the module names, and whether it is private. Rejects for a tab that is gone.
+  tab_window: (tab_id: number) => Promise<{ window_id: number; is_private: boolean }>;
+  now: () => number;
+};
+
+const RECORD_VERSION = 1;
+// A session with no request for this long is dropped. The next key starts fresh from the box's text.
+export const VIM_FIELD_IDLE_MS = 10 * 60 * 1000;
+// A Replace run is one undo group with a step per character, so the steps are bounded by the box's longest text (1000 characters) and the record's size, not by the 20 groups.
+const MAX_UNDO_STEPS = 1000;
+// A record over this drops its undo history before it is written.
+const MAX_RECORD_CHARS = 128 * 1024;
+const MAX_REQUESTS_PER_SECOND = 40;
+const MAX_PENDING_KEYS = 8;
+const PARTS: Record<string, VimFieldMode> = { visual: "vim_visual", visual_line: "vim_visual_line", replace: "vim_replace" };
+
+const is_int = (value: unknown): value is number => Number.isSafeInteger(value);
+const is_text_list = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
+const is_step = (step: unknown): step is UndoStep => is_int((step as UndoStep | null)?.at) && typeof (step as UndoStep).removed === "string" && typeof (step as UndoStep).inserted === "string";
+const is_group = (group: unknown): boolean => is_int(group) || (typeof (group as { before?: unknown } | null)?.before === "string" && typeof (group as { after?: unknown }).after === "string" && is_int((group as { cap?: unknown }).cap));
+
+// The session's state comes back into the engine, so a record of any other shape counts as none and never reaches it.
+function is_saved_session(saved: unknown): saved is SavedSession {
+  const value = saved as Partial<SavedSession> | null;
+  const state = value?.state;
+  return (
+    typeof state === "object" &&
+    state !== null &&
+    typeof state.mode === "string" &&
+    typeof state.registers === "object" &&
+    is_text_list(state.parse?.keys) &&
+    is_text_list(state.parse.typed) &&
+    is_int(value!.ends?.anchor) &&
+    is_int(value!.ends.caret) &&
+    Array.isArray(value!.groups) &&
+    value!.groups.every(is_group) &&
+    Array.isArray(value!.redo_groups) &&
+    value!.redo_groups.every(is_group) &&
+    typeof value!.run_open === "boolean" &&
+    typeof value!.mouse_selected === "boolean"
+  );
+}
+
+function is_mirror(box: unknown): box is MirrorState {
+  const value = box as Partial<MirrorState> | null;
+  return typeof value?.text === "string" && is_int(value.start) && is_int(value.end) && 0 <= value.start && value.start <= value.end && value.end <= value.text.length && typeof value.backward === "boolean" && Array.isArray(value.undo) && value.undo.every(is_step) && Array.isArray(value.redo) && value.redo.every(is_step);
+}
+
+// What an ended session leaves: its number and no text. A request of that session that comes after its end, or of an older one, is refused instead of storing the box's text again.
+type EndedSession = { v: number; session: number; ended: true };
+const is_ended_session = (stored: unknown): stored is EndedSession => (stored as EndedSession | null)?.v === RECORD_VERSION && is_int((stored as EndedSession).session) && (stored as EndedSession).ended === true;
+
+export function is_vim_field_record(stored: unknown): stored is VimFieldRecord {
+  const value = stored as Partial<VimFieldRecord> | null;
+  return (
+    value?.v === RECORD_VERSION &&
+    is_int(value.session) &&
+    is_int(value.seq) &&
+    typeof value.answer === "string" &&
+    (value.place === "history" || value.place === "bookmarks") &&
+    is_int(value.window_id) &&
+    typeof value.is_private === "boolean" &&
+    is_int(value.touched_at) &&
+    is_mirror(value.box) &&
+    is_text_list(value.typed_keys) &&
+    is_saved_session(value.session_state)
+  );
+}
+
+// The one span where two texts differ, as one edit of the first.
+function net_edit(before: string, after: string): [number, number, string] | undefined {
+  if (before === after) return undefined;
+  let start = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) start++;
+  let tail = 0;
+  while (tail < before.length - start && tail < after.length - start && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+  return [start, before.length - tail, after.slice(start, after.length - tail)];
+}
+
+// The box as the session sees it: a one-line input that keeps its own undo steps, as Firefox keeps them for the real box. Edits land here, and the answer carries their net result to the module.
+function create_mirror(saved: MirrorState, max_length: number) {
+  let { text, undo, redo } = saved;
+  const box: TextBox = {
+    localName: "input",
+    readOnly: false,
+    maxLength: max_length,
+    selectionStart: saved.start,
+    selectionEnd: saved.end,
+    selectionDirection: saved.backward ? "backward" : "forward",
+    get value() {
+      return text;
+    },
+    setSelectionRange(start, end, direction) {
+      box.selectionStart = Math.min(start, text.length);
+      box.selectionEnd = Math.min(Math.max(start, end), text.length);
+      box.selectionDirection = direction ?? "forward";
+    },
+  };
+  const replace = ({ at, removed, inserted }: UndoStep): void => {
+    text = text.slice(0, at) + inserted + text.slice(at + removed.length);
+  };
+  const push = (step: UndoStep): void => {
+    undo = [...undo.slice(1 - MAX_UNDO_STEPS), step];
+    redo = [];
+  };
+  // An undo puts back what a step removed, and a redo does the step again. Firefox selects the text that either puts there.
+  const walk = (from: UndoStep[], to: UndoStep[], again: boolean): boolean => {
+    const step = from.pop();
+    if (!step) return false;
+    const [removed, inserted] = again ? [step.removed, step.inserted] : [step.inserted, step.removed];
+    replace({ at: step.at, removed, inserted });
+    to.push(step);
+    box.setSelectionRange(step.at, step.at + inserted.length);
+    return true;
+  };
+  const exec: Exec = (command, insert = "") => {
+    if (command === "undo" || command === "redo") return command === "undo" ? walk(undo, redo, false) : walk(redo, undo, true);
+    let [start, end] = [box.selectionStart!, box.selectionEnd!];
+    if (start === end && command === "delete") start = Math.max(0, start - 1);
+    const step = { at: start, removed: text.slice(start, end), inserted: command === "insertText" ? insert : "" };
+    replace(step);
+    push(step);
+    box.setSelectionRange(start + step.inserted.length, start + step.inserted.length);
+    return true;
+  };
+  return {
+    box,
+    exec,
+    // Text the user typed in the box: an undo step of its own, as typing is in Firefox.
+    typed: (next: string): void => {
+      const edit = net_edit(text, next);
+      if (edit) push({ at: edit[0], removed: text.slice(edit[0], edit[1]), inserted: edit[2] });
+      text = next;
+    },
+    // Text that changed some other way (a paste, the box's own undo, a page script). Its undo steps no longer fit, so they go, as a write to `value` clears them.
+    changed: (next: string): void => {
+      if (next !== text) [text, undo, redo] = [next, [], []];
+    },
+    select: (start: number, end: number, backward: boolean): void => box.setSelectionRange(start, end, backward ? "backward" : "forward"),
+    save: (): MirrorState => ({ text, start: box.selectionStart!, end: box.selectionEnd!, backward: box.selectionDirection === "backward", undo, redo }),
+  };
+}
+
+// A register that a put can read: a macro or an empty text puts nothing.
+const as_put_register = (value: unknown): Register | undefined => (value && !Array.isArray(value) && ((value as Register).text !== "" || (value as Register).linewise) ? (value as Register) : undefined);
+
+export function create_vim_field(deps: VimFieldDeps) {
+  const in_turn = create_write_queue();
+  // Only to refuse a request that overlaps another or comes too fast. Neither is state of a session.
+  let running = false;
+  let recent: number[] = [];
+
+  const read_stored = async (): Promise<unknown> => (await deps.session().get(VIM_FIELD_STORAGE_KEY))[VIM_FIELD_STORAGE_KEY];
+  const drop = (): Promise<void> => deps.session().remove(VIM_FIELD_STORAGE_KEY);
+
+  // Removes the record when `goes` says so. A broken record goes too, as it can hold search text that no check would ever reach, and so does the mark of an ended session.
+  const drop_when = (goes: (record: VimFieldRecord) => boolean | Promise<boolean>) =>
+    in_turn(async () => {
+      const stored = await read_stored();
+      if (stored === undefined) return;
+      if (!is_vim_field_record(stored) || (await goes(stored))) await drop();
+    });
+
+  // Which stored record the request goes on from. A lower `seq` or session is a request the module gave up on, so it is refused, never run.
+  function resume_point(record: VimFieldRecord | EndedSession | undefined, request: VimFieldRequest): VimFieldRecord | "repeat" | undefined {
+    if (!record || record.session < request.session) return undefined;
+    if ("ended" in record) throw new RuntimeRefusal("This vim session has ended");
+    if (record.session > request.session || request.seq < record.seq) throw new RuntimeRefusal("This vim request is older than the session");
+    if (request.seq === record.seq) return "repeat";
+    return request.seq === record.seq + 1 ? record : undefined;
+  }
+
+  async function run(request: VimFieldRequest): Promise<string> {
+    const stored = await read_stored();
+    // A record that fails its check counts as none, and this request's write replaces it.
+    const record = is_vim_field_record(stored) || is_ended_session(stored) ? stored : undefined;
+    const from = resume_point(record, request);
+    if (from === "repeat") return (record as VimFieldRecord).answer;
+    const { window_id, is_private } = await deps.tab_window(request.tab_id).catch(() => {
+      throw new RuntimeRefusal("The tab of the search box is gone");
+    });
+    const keymap = await deps.keymap();
+    if (!keymap) throw new RuntimeRefusal("The keymap is not ready");
+
+    const mirror = create_mirror(from?.box ?? { text: request.text, start: request.start, end: request.end, backward: request.backward === 1, undo: [], redo: [] }, request.max_length);
+    const last_selection = `${mirror.box.selectionStart} ${mirror.box.selectionEnd}`;
+    if (request.op === "back") mirror.typed(request.text);
+    else mirror.changed(request.text);
+    mirror.select(request.start, request.end, request.backward === 1);
+
+    // The keys of a half-typed binding go to a fresh matcher. They only lead to a pending state, so nothing runs twice. Under a keymap where they no longer do, they are dropped.
+    const matcher = create_matcher(keymap);
+    let typed_keys = from?.typed_keys ?? [];
+    if (!typed_keys.every((key) => matcher.feed("vim", key).kind_ === "pending")) {
+      matcher.reset();
+      typed_keys = [];
+    }
+
+    const origin = { is_private, from_addon: false };
+    let writing: Promise<unknown> = Promise.resolve();
+    let ended = false;
+    const loop = create_key_loop<TextBox>(
+      {
+        matcher,
+        focused: () => mirror.box,
+        as_box: () => mirror.box,
+        is_secret: () => false,
+        show_toast: () => {},
+        // `normal` comes when the session gives up after an error, and the box then types.
+        set_mode: (mode) => void (ended ||= mode === "normal"),
+        set_part: () => {},
+        // A put in the same request as its yank reads what the yank wrote.
+        read_register: async (name) => {
+          await writing;
+          return as_put_register(await deps.registers.read(name, is_private));
+        },
+        write_registers: (wrote: readonly RegisterWrite[]) => {
+          const unnamed = wrote.find(({ name }) => name === '"');
+          if (!unnamed) return;
+          const name = wrote.find((write) => /^[a-z]$/.test(write.name))?.name ?? "";
+          writing = best_effort(deps.registers.yank(name, { text: unnamed.register.text, linewise: unnamed.register.linewise }, origin));
+        },
+        exec: mirror.exec,
+      },
+      from && { typed_keys, session: from.session_state },
+    );
+    const { session } = loop;
+    if (!from) session.start();
+    // A selection that the last answer did not leave is the user's mouse, which starts visual mode, as in a page field.
+    if (from && request.op === "keys" && `${request.start} ${request.end}` !== last_selection) session.mouse_up();
+
+    const in_insert = () => session.save().insert !== undefined;
+    let used = 0;
+    if (request.op === "back") session.start(true);
+    else
+      for (const token of request.keys.split(" ").filter(Boolean)) {
+        const answer = loop.press(token);
+        // A key that vim mode leaves to Firefox (Tab, a function key, a chord) ends the batch unused, so the module hands it and the keys after it on.
+        if (answer === "pass") break;
+        used++;
+        await loop.reading();
+        if (answer === "leave") ended = true;
+        if (ended || in_insert()) break;
+      }
+    await writing;
+
+    const saved = session.save();
+    const mode: VimFieldMode = ended ? "end" : saved.insert ? "vim_insert" : (PARTS[saved.state.mode] ?? "vim");
+    const half_typed_keys = [...loop.typed_keys()];
+    const box = mirror.save();
+    const edit = net_edit(request.text, box.text);
+    const answer: VimFieldAnswer = {
+      seq: request.seq,
+      used,
+      ...(edit && { edit }),
+      start: box.start,
+      end: box.end,
+      backward: Number(box.backward),
+      mode,
+      pending: (half_typed_keys.length ? half_typed_keys : saved.state.parse.typed).slice(-MAX_PENDING_KEYS),
+    };
+    const answer_text = JSON.stringify(answer);
+    let next: VimFieldRecord = { v: RECORD_VERSION, session: request.session, seq: request.seq, answer: answer_text, place: request.place, window_id, is_private, touched_at: deps.now(), box, typed_keys: half_typed_keys, session_state: saved };
+    if (JSON.stringify(next).length > MAX_RECORD_CHARS) next = { ...next, box: { ...box, undo: [], redo: [] }, session_state: { ...saved, groups: [], redo_groups: [] } };
+    // The answer waits for the write, so it never gets ahead of the stored session. A failed write lands nothing, and the module ends the session.
+    try {
+      await deps.session().set({ [VIM_FIELD_STORAGE_KEY]: next });
+    } catch (error) {
+      throw new RuntimeRefusal(`The vim session could not be stored (${error instanceof Error ? error.message : String(error)})`);
+    }
+    return answer_text;
+  }
+
+  return {
+    // The `vim_field.keys` request. Answers the JSON text of a `VimFieldAnswer`, or throws a refusal.
+    keys(request: VimFieldRequest): Promise<string> {
+      const now = deps.now();
+      recent = [...recent.filter((at) => now - at < 1000), now];
+      if (running) return Promise.reject(new RuntimeRefusal("A vim request is still running"));
+      if (recent.length > MAX_REQUESTS_PER_SECOND) return Promise.reject(new RuntimeRefusal("Too many vim requests"));
+      running = true;
+      return in_turn(() => run(request)).finally(() => {
+        running = false;
+      });
+    },
+    // The `vim_field.end` push. Running it twice changes nothing, and an old one never removes a newer session.
+    end: (session: number): Promise<void> =>
+      in_turn(async () => {
+        const stored = await read_stored();
+        const newer = (is_vim_field_record(stored) || is_ended_session(stored)) && stored.session > session;
+        if (!newer) await deps.session().set({ [VIM_FIELD_STORAGE_KEY]: { v: RECORD_VERSION, session, ended: true } satisfies EndedSession });
+      }),
+    window_removed: (window_id: number): Promise<void> => drop_when((record) => record.window_id === window_id),
+    // The window check runs in the queue, so a session that a new private window just started is never dropped.
+    clear_private_without_window: (has_private_window: () => Promise<boolean>): Promise<void> => drop_when(async (record) => record.is_private && !(await has_private_window())),
+    // The setting went off.
+    clear: (): Promise<void> => drop_when(() => true),
+    // At each background start and on a timer.
+    drop_idle: (): Promise<void> => drop_when((record) => deps.now() - record.touched_at >= VIM_FIELD_IDLE_MS),
+  };
+}
+
+export type VimField = ReturnType<typeof create_vim_field>;

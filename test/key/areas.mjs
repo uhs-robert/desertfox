@@ -122,6 +122,7 @@ export const area_rules = [
   { globs: ["src/shared/vim_edit/**"], areas: ["keys", "bundles", "vim", "cmdline"] },
   // The vim session of one text box, shared by the `vim` bundle and the command line.
   { globs: ["src/shared/vim_session/**"], areas: ["keys", "bundles", "vim", "cmdline"] },
+  { globs: ["src/background/vim_field.ts"], areas: ["vim"] },
   // The `vim` bundle: vim mode in a textarea or an input.
   { globs: ["src/content/vim/**"], areas: ["keys", "bundles", "vim"] },
   // The `vim_virtual` bundle: the virtual caret of vim mode in an email or a number input.

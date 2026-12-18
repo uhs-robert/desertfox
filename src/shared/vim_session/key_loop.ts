@@ -7,7 +7,7 @@ import type { LeafStep } from "../prefix_tree.ts";
 import { EDIT_KEYS, find_keys, INSERT_KEYS, move_keys, OPERATOR_KEYS, search_keys, VISUAL_KEYS } from "./command_keys.ts";
 import type { Args } from "./command_keys.ts";
 import { create_session } from "./session.ts";
-import type { SessionDeps } from "./session.ts";
+import type { SavedSession, SessionDeps } from "./session.ts";
 
 // `pass` is a key that vim mode leaves to the host, and `leave` is Escape with nothing half typed.
 export type KeyAnswer = "handled" | "pass" | "leave";
@@ -38,9 +38,10 @@ export const COMMAND_KEYS: Record<string, (args: Args) => string[]> = {
 // The plain keys that a field keeps in vim mode: focus moves, function keys and the keys that move the caret or the page.
 const FIELD_KEYS = /^<(?:S-)?(?:Tab|F\d+|PageUp|PageDown|Home|End)>$/;
 
-export function create_key_loop<Field>(deps: KeyLoopDeps<Field>) {
+// `saved` resumes a stored loop: the session's state, and the keys of a half-typed binding, which the host has already fed to the matcher.
+export function create_key_loop<Field>(deps: KeyLoopDeps<Field>, saved?: { typed_keys: string[]; session: SavedSession }) {
   let reading: Promise<unknown> | undefined;
-  let half_typed = false;
+  let typed_keys = saved?.typed_keys ?? [];
   const hold_keys = (until: Promise<unknown>): void => {
     const held = (reading = until.finally(() => {
       if (reading === held) reading = undefined;
@@ -54,7 +55,7 @@ export function create_key_loop<Field>(deps: KeyLoopDeps<Field>) {
     indent: () => ({ width: 2, expand: true }),
     hold_keys,
     drop_held: () => {},
-  });
+  }, saved?.session);
 
   const report = (outcome: Outcome): void => {
     if (!outcome.ok) deps.show_toast(outcome.message);
@@ -76,14 +77,16 @@ export function create_key_loop<Field>(deps: KeyLoopDeps<Field>) {
 
   return {
     session,
+    // The keys of a binding typed so far, for a host that shows them or stores them.
+    typed_keys: (): readonly string[] => typed_keys,
     // Set while a command waits for a register. The host must feed no key before it settles, or the key would overtake the command.
     reading: (): Promise<unknown> | undefined => reading,
     press(token: string): KeyAnswer {
       if (session.on_token(token) === "handled") return "handled";
-      const was_half_typed = half_typed;
+      const was_half_typed = typed_keys.length > 0;
       const result = deps.matcher.feed("vim", token);
-      half_typed = result.kind_ === "pending";
-      if (half_typed) return "handled";
+      typed_keys = result.kind_ === "pending" ? result.keys : [];
+      if (typed_keys.length) return "handled";
       let answer: KeyAnswer = "pass";
       if (result.kind_ === "match")
         for (const step of result.leaf.steps) {
@@ -99,7 +102,7 @@ export function create_key_loop<Field>(deps: KeyLoopDeps<Field>) {
     },
     // Ends a half-typed command or a visual selection, for a key that goes to the host.
     cancel(): void {
-      half_typed = false;
+      typed_keys = [];
       deps.matcher.reset();
       session.on_token("<Escape>");
     },

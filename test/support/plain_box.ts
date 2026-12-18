@@ -1,4 +1,4 @@
-// A one-line text box with the editing commands vim mode uses: an undo stack that each edit fills and a write to `value` from outside empties, as Firefox does.
+// A one-line text box with the editing commands vim mode uses: an undo stack that each edit fills and a write to `value` from outside empties, as Firefox does. An undo or a redo selects the text it puts back, also as Firefox does.
 
 import type { Exec, TextBox } from "../../src/shared/vim_session/direct_adapter.ts";
 
@@ -35,12 +35,20 @@ export function plain_box(text: string, caret = 0, on_input: () => void = () => 
     const next = from.pop();
     if (!next) return false;
     to.push(snapshot());
+    const was = value;
     value = next.text;
-    box.setSelectionRange(next.start, next.end);
+    let start = 0;
+    while (start < was.length && start < value.length && was[start] === value[start]) start++;
+    let tail = 0;
+    while (tail < was.length - start && tail < value.length - start && was.at(-1 - tail) === value.at(-1 - tail)) tail++;
+    box.setSelectionRange(start, value.length - tail);
     on_input();
     return true;
   };
+  // Where the user's typing ended, while nothing else has edited the box since.
+  let typing_at: number | undefined;
   const exec = (command: Parameters<Exec>[0] | "forwardDelete", insert = ""): boolean => {
+    typing_at = undefined;
     if (command === "undo") return walk(undo, redo);
     if (command === "redo") return walk(redo, undo);
     let [start, end] = [box.selectionStart!, box.selectionEnd!];
@@ -54,5 +62,13 @@ export function plain_box(text: string, caret = 0, on_input: () => void = () => 
     on_input();
     return true;
   };
-  return { box, exec };
+  // The user's typing. Characters typed in a row at one place are one undo step, as Firefox makes them.
+  const type = (text: string): void => {
+    const merges = typing_at !== undefined && typing_at === box.selectionStart && typing_at === box.selectionEnd;
+    const kept = undo.at(-1);
+    exec("insertText", text);
+    if (merges) undo.splice(-2, 2, kept!);
+    typing_at = box.selectionStart!;
+  };
+  return { box, exec, type };
 }
