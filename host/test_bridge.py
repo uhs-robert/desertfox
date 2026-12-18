@@ -1325,6 +1325,18 @@ class MailReadTest(BridgeTestCase):
                 self.assertEqual(sent, dict(fields, verb=request["verb"], request_id=sent["request_id"]))
                 self.assertEqual(result, reply)
 
+    def test_a_compose_read_sends_no_fields_and_the_reply_comes_back_as_it_was(self):
+        host = self.start(argv=THUNDERBIRD_ARGV)
+        cases = [
+            ({"verb": "compose", "extra": 1}, {}, {"ok": True, "compose": {"identity": "Me <me@example.org>", "to": ["a@b"], "cc": [], "subject": "Hi", "format": "plain", "own_text": "t", "quoted_text": "q",
+                                                                            "untrusted_fields": ["to", "cc", "subject", "quoted_text"], "truncated": False, "revision": "0" * 32}}),
+            ({"verb": "compose"}, {}, {"ok": False, "message": "no compose window is open"}),
+        ]
+        for request, fields, reply in cases:
+            sent, result = self.read(host, request, reply)
+            self.assertEqual(sent, dict(fields, verb="compose", request_id=sent["request_id"]))
+            self.assertEqual(result, reply)
+
     def test_a_read_of_the_wrong_shape_is_refused_and_never_reaches_the_add_on(self):
         host = self.start(argv=THUNDERBIRD_ARGV)
         for request in (
@@ -1348,7 +1360,7 @@ class MailReadTest(BridgeTestCase):
 
     def test_the_firefox_socket_refuses_every_read(self):
         host = self.start(argv=FIREFOX_ARGV)
-        for request in ({"verb": "folders"}, {"verb": "messages", "folder": "f1"}, {"verb": "message", "id": 4}, {"verb": "attachments", "id": 4}, {"verb": "contacts", "query": "ann"}):
+        for request in ({"verb": "folders"}, {"verb": "messages", "folder": "f1"}, {"verb": "message", "id": 4}, {"verb": "attachments", "id": 4}, {"verb": "contacts", "query": "ann"}, {"verb": "compose"}):
             self.assertEqual(self.ask(request), {"ok": False, "message": "mail reads need --app thunderbird"})
         with self.assertRaises(AssertionError):
             host.read_request(timeout=0.3)

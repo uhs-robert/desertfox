@@ -26,6 +26,9 @@ The mail reads need --app thunderbird and the DesertBird share settings, all off
                                                                          needs bridge_share_headers and bridge_share_folders
   desertfox --app thunderbird mail read <id> [--json]                    needs bridge_share_headers and bridge_share_bodies
   desertfox --app thunderbird mail attachments <id> [--json]             needs bridge_share_attachments
+  desertfox --app thunderbird mail compose                                needs bridge_share_bodies and bridge_allow_drafts
+                                       print the one open compose window: identity, format, a revision token, your own text,
+                                       and inside the envelope the recipients, subject and quoted text
   desertfox --app thunderbird mail contacts <query> [--limit N] [--json] needs bridge_share_contacts and the addressBooks permission
                                        name and email only. Each word of the query has 2 characters or more, at most 5 words
                                        and 100 characters. The limit is 1 to 20 (20 without it).
@@ -43,7 +46,7 @@ The mail writes need --app thunderbird and `bridge`. They print a short line and
                                        Each act needs bridge_allow_actions and waits up to 70 s for a person to press y or n
                                        in Thunderbird. A second act while one waits is refused as busy.
 
-Outside text (folder names and paths, from, to, subject, content type, the body, attachment names and types) prints only between
+Outside text (folder names and paths, from, to, subject, content type, the body, attachment names and types, the recipients, subject and quoted text of a compose window) prints only between
 `<<<UNTRUSTED mail <what> nonce=<n>>>>` and `<<<END <n>>>>`, with a new random nonce for each print, so a reader can
 tell where text from outside starts and ends. With --json the envelope lines wrap the JSON. A reply that dropped rows or cut the body says `truncated`.
 
@@ -109,6 +112,7 @@ USAGE = """usage: desertfox [--app firefox|thunderbird] <verb> ...
                                                                    needs bridge_share_headers and bridge_share_folders
        desertfox --app thunderbird mail read <id> [--json]         needs bridge_share_headers and bridge_share_bodies
        desertfox --app thunderbird mail attachments <id> [--json]  needs bridge_share_attachments
+       desertfox --app thunderbird mail compose                    needs bridge_share_bodies and bridge_allow_drafts
        desertfox --app thunderbird mail contacts <query> [--limit N] [--json]
                                                                    needs bridge_share_contacts and the addressBooks permission
        desertfox --app thunderbird mail draft --to A [--to B ...] [--cc C ...] --subject S [--from EMAIL] [--reply-to ID] [--markdown] --body-file PATH|-
@@ -482,6 +486,55 @@ def mail_read(words):
     return EXIT_DONE
 
 
+COMPOSE_REVISION_PATTERN = re.compile(r"[0-9a-f]{32}")
+
+
+def compose_problem(compose):
+    """Why a compose reply is not the agreed shape, or None. Anything else is refused whole, so no field prints on trust."""
+    if not isinstance(compose, dict):
+        return "no compose window in the reply"
+    for name in ("identity", "subject", "own_text", "quoted_text"):
+        if not isinstance(compose.get(name), str):
+            return "%s is not text" % name
+    for name in ("to", "cc"):
+        if not (isinstance(compose.get(name), list) and all(isinstance(item, str) for item in compose[name])):
+            return "%s is not a list of text" % name
+    if compose.get("format") not in ("plain", "html"):
+        return "format is not plain or html"
+    if not (isinstance(compose.get("untrusted_fields"), list) and all(isinstance(item, str) for item in compose["untrusted_fields"])):
+        return "untrusted_fields is not a list of text"
+    if not isinstance(compose.get("truncated"), bool):
+        return "truncated is not true or false"
+    revision = compose.get("revision")
+    if not (isinstance(revision, str) and COMPOSE_REVISION_PATTERN.fullmatch(revision)):
+        return "revision is not 32 lowercase hex digits"
+    return None
+
+
+def mail_compose(words):
+    if words:
+        raise Usage("mail compose takes no arguments")
+    reply = ask({"verb": "compose"})
+    if reply.get("ok") is not True:
+        return fail(reply.get("message") or "the bridge did not read the compose window")
+    compose = reply.get("compose")
+    problem = compose_problem(compose)
+    if problem:
+        return fail("the bridge sent a compose reply that is not valid: %s" % problem)
+    # The contract names to, cc, subject and quoted_text as untrusted. They stay inside even when a reply leaves one
+    # off its list; the list is checked for shape only.
+    print("identity: %s\nformat: %s\ntruncated: %s\nrevision: %s\nown_text:" % (
+        one_line(compose["identity"]), compose["format"], json.dumps(compose["truncated"]), compose["revision"]))
+    own_text = compose["own_text"]
+    sys.stdout.write(own_text if own_text.endswith("\n") or not own_text else own_text + "\n")
+    if compose["truncated"]:
+        sys.stderr.write("desertfox: truncated: the compose text was cut; what prints is not all of it\n")
+    rows = "".join("%s: %s\n" % (name, ", ".join(one_line(item) for item in compose[name]) if isinstance(compose[name], list) else one_line(compose[name]))
+                   for name in ("to", "cc", "subject"))
+    print_untrusted("compose", rows + "\nquoted_text:\n" + compose["quoted_text"])
+    return EXIT_DONE
+
+
 def mail_attachments(words):
     message_id, as_json = taken_message_id(words, "attachments")
     reply = ask({"verb": "attachments", "id": message_id})
@@ -662,9 +715,9 @@ def do_mail(words):
     verb = words[0] if words else None
     if verb in ACT_DONE:
         return mail_act(verb, words[1:])
-    handler = {"folders": mail_folders, "list": mail_list, "read": mail_read, "attachments": mail_attachments, "contacts": mail_contacts, "draft": mail_draft}.get(verb)
+    handler = {"folders": mail_folders, "list": mail_list, "read": mail_read, "attachments": mail_attachments, "contacts": mail_contacts, "draft": mail_draft, "compose": mail_compose}.get(verb)
     if not handler:
-        raise Usage("mail takes folders, list, read, attachments, contacts, draft, archive, trash or move")
+        raise Usage("mail takes folders, list, read, attachments, compose, contacts, draft, archive, trash or move")
     return handler(words[1:])
 
 
