@@ -376,6 +376,56 @@ test("a put reads the register from the store first and holds the keys until it 
   assert.equal(s.box.value, "aXYb");
 });
 
+test(". after a put reads the register of the put again, and puts what the store holds now", async () => {
+  const s = setup("ab", 0);
+  s.store.set("a", { text: "X", linewise: false });
+  await s.session.run(["p"], "a", undefined);
+  assert.equal(s.box.value, "aXb");
+  s.store.set("a", { text: "Y", linewise: false });
+  await s.session.run(["."], undefined, undefined);
+  assert.deepEqual(s.reads, ["a", "a"]);
+  assert.equal(s.box.value, "aXYb");
+});
+
+test(". after a change whose last key is a p argument (rp, dfp) reads no register", async () => {
+  const s = setup("abcpd", 0);
+  await type(s, "r", "p");
+  await s.session.run(["."], undefined, undefined);
+  await type(s, "d", "f", "p");
+  await s.session.run(["."], undefined, undefined);
+  assert.deepEqual(s.reads, []);
+  assert.equal(s.holds.length, 0);
+});
+
+test(". after a visual put reads the unnamed register again, which the put swapped for the text it replaced", async () => {
+  const s = setup("ab cd", 0);
+  s.store.set('"', { text: "ZZ", linewise: false });
+  await type(s, "v", "l");
+  s.session.on_token("p");
+  await Promise.all(s.holds);
+  assert.equal(s.box.value, "ZZ cd");
+  const swapped = s.written.at(-1)!.find((write) => write.name === '"')!.register;
+  assert.equal(swapped.text, "ab");
+  s.store.set('"', swapped);
+  s.box.setSelectionRange(3, 3);
+  await s.session.run(["."], undefined, undefined);
+  await Promise.all(s.holds);
+  assert.deepEqual(s.reads, ['"', '"']);
+  assert.equal(s.box.value, "ZZ ab", ". puts over as many characters as the visual put replaced");
+});
+
+test(". after a put of a block register loads the block bundle, as the put did", async () => {
+  const s = setup("ab", 0, { block: true });
+  const loads: string[] = [];
+  s.deps.load_block = () => (loads.push("load"), Promise.resolve({ ok: true }));
+  s.store.set('"', { text: "X", linewise: false, block: 1 });
+  await s.session.run(["p"], undefined, undefined);
+  await Promise.all(s.holds);
+  await s.session.run(["."], undefined, undefined);
+  await Promise.all(s.holds);
+  assert.deepEqual(loads, ["load", "load"]);
+});
+
 test("a put of an empty register edits nothing", async () => {
   const s = setup("ab", 0);
   await s.session.run(["p"], undefined, undefined);
