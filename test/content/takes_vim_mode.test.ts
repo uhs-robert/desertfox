@@ -1,4 +1,4 @@
-// Which focused elements take vim mode: a contenteditable host (`true` or `plaintext-only`) does, a child of one and a `contenteditable=false` element do not, and a code editor takes the mode unless it is CodeMirror 6 or runs its own vim.
+// Which focused elements take vim mode: a contenteditable host (`true` or `plaintext-only`) does, a child of one and a `contenteditable=false` element do not, and a code editor takes the mode unless it runs its own vim.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -34,9 +34,8 @@ test("a child inside an editing host and a contenteditable=false element do not"
   assert.equal(takes_vim_mode(host({ editable: false })), false);
 });
 
-test("a host inside the root of CodeMirror 6 does not, and one inside a CodeMirror 5, Ace or Monaco root does", () => {
-  assert.equal(takes_vim_mode(host({ roots: [".cm-editor"] })), false);
-  for (const root of [".CodeMirror", ".ace_editor", ".monaco-editor"]) assert.equal(takes_vim_mode(host({ roots: [root] })), true, root);
+test("a host inside the root of a code editor does", () => {
+  for (const root of [".CodeMirror", ".ace_editor", ".monaco-editor", ".cm-content"]) assert.equal(takes_vim_mode(host({ roots: [root] })), true, root);
 });
 
 test("a CodeMirror 5 editor with its own vim key map does not, whatever the vim map is called, and one with another map does", () => {
@@ -57,6 +56,11 @@ test("a Monaco editor does not take the mode while the page shows the status bar
   assert.equal(takes_vim_mode(host({ roots: [".monaco-editor"] })), false);
   assert.equal(takes_vim_mode(host({ roots: [".ace_editor"] })), true, "the status bar says nothing about another editor kind");
   page_document.vim_status_bar = false;
+});
+
+test("a CodeMirror 6 editor in which the vim add-on draws its caret does not, in the text and in the add-on's prompt", () => {
+  assert.equal(takes_vim_mode(host({ roots: [".cm-content", ":has(>*>.cm-vimCursorLayer)"] })), false);
+  assert.equal(takes_vim_mode(host({ roots: [":has(>*>.cm-vimCursorLayer)"] })), false);
 });
 
 test("nothing focused takes no vim mode", () => {

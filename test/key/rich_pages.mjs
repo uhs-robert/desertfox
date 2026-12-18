@@ -1,7 +1,7 @@
 // The /rich page: a contenteditable box for the vim_rich pieces. The id names the host, each as a word of the id:
 //   plain:  a bare editing host of paragraphs, as the browser edits it with its own undo.
 //   model:  a small stand-in for a framework editor such as ProseMirror, with its class. It keeps the text as a list of paragraphs, rebuilds all its DOM from that list after each input, puts the caret back, and keeps its own history on Ctrl+Z and Ctrl+Y, grouping inputs within five seconds. The browser's undo does nothing in it.
-//   wrapped: the host sits in a `.cm-editor` element, which vim mode leaves alone.
+//   wrapped: the host is the `.cm-content` of a CodeMirror 6 editor that shows no view, which vim mode leaves alone.
 // More words change either kind:
 //   marks:    (bare host) the rows hold a `<b>` run and a `<span contenteditable="false" data-chip>` chip, and `data-marks` publishes the bold runs and the chip count as JSON.
 //   split:    (stand-in) the history groups only inputs in the same paragraph, as ProseMirror groups only adjacent edits, so an edit that lands row by row is one history entry per row.
@@ -17,7 +17,7 @@ export function rich_page(id) {
   const model = words.includes("model");
   const marks = words.includes("marks") && !model;
   const rows = words.includes("scroll") ? Array.from({ length: 12 }, (_, at) => `row ${String(at + 1).padStart(2, "0")} abcdef`) : ["one two", "three four", "five"];
-  const host_html = `<div id="box" ${model ? 'class="ProseMirror" ' : ""}contenteditable="true" style="white-space:${words.includes("collapse") ? "normal" : words.includes("nl") ? "break-spaces" : "pre-wrap"};border:1px solid;min-height:3em;width:400px${words.includes("scroll") ? ";height:4.5em;overflow:auto" : ""}"></div>`;
+  const host_html = `<div id="box" ${model ? 'class="ProseMirror" ' : words.includes("wrapped") ? 'class="cm-content" ' : ""}contenteditable="true" style="white-space:${words.includes("collapse") ? "normal" : words.includes("nl") ? "break-spaces" : "pre-wrap"};border:1px solid;min-height:3em;width:400px${words.includes("scroll") ? ";height:4.5em;overflow:auto" : ""}"></div>`;
   const script = `<script>
     const SHADOW = ${words.includes("shadow")};
     if (SHADOW) document.getElementById("shadow_host").attachShadow({ mode: "open" }).innerHTML = ${JSON.stringify(host_html)};

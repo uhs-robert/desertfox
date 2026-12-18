@@ -1,4 +1,4 @@
-// The code editors whose hidden input stands in for its editor: which element gives which root. The fakes answer `matches` and `closest` from the selector parts they are given.
+// The code editors: which hidden input stands in for its editor, and which element gives which root. The fakes answer `matches` and `closest` from the selector parts they are given.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -12,7 +12,7 @@ const root = { name: "root" };
 const input_of = (matching: string[], in_root: unknown = root): Fake => ({
   localName: "textarea",
   matches: (selector) => parts_of(selector).some((part) => matching.includes(part)),
-  closest: (selector) => (parts_of(selector).some((part) => [".CodeMirror", ".ace_editor", ".monaco-editor"].includes(part)) ? in_root : null),
+  closest: (selector) => (parts_of(selector).some((part) => [".CodeMirror", ".ace_editor", ".monaco-editor", ".cm-content"].includes(part)) ? in_root : null),
 });
 const as_element = (fake: Fake) => fake as unknown as Element;
 
@@ -29,4 +29,10 @@ test("a find box, a plain textarea and a CodeMirror 6 content give no stand-in",
 test("editor_root_of gives the closest root, or null outside an editor", () => {
   assert.equal(editor_root_of(as_element(input_of([]))), root);
   assert.equal(editor_root_of(as_element(input_of([], null))), null);
+});
+
+test("the content of CodeMirror 6 is a root, and the search box beside it in `.cm-editor` is in no editor", () => {
+  const inside = (name: string) => ({ closest: (selector: string) => (parts_of(selector).includes(name) ? root : null) }) as unknown as Element;
+  assert.equal(editor_root_of(inside(".cm-content")), root);
+  assert.equal(editor_root_of(inside(".cm-editor")), null);
 });

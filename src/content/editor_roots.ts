@@ -1,7 +1,7 @@
-// The code editors that keep their own text model and take the typing through a hidden input: where their roots and those inputs are named. The vim entry, the hints and `gi` all read them from here.
+// The code editors that keep their own text model: where their roots and the hidden inputs that take their typing are named. The vim entry, the hints and `gi` all read them from here.
 
-// The roots of CodeMirror 5, Ace and Monaco. CodeMirror 6 types into a contenteditable and has no hidden input.
-export const EDITOR_ROOTS = ".CodeMirror,.ace_editor,.monaco-editor";
+// The roots of CodeMirror 5, Ace, Monaco and CodeMirror 6. CodeMirror 6 has no hidden input: the contenteditable `.cm-content` takes the focus and the typing. It is the root in place of the `.cm-editor` around it, so the search panel in there stays a field of its own.
+export const EDITOR_ROOTS = ".CodeMirror,.ace_editor,.monaco-editor,.cm-content";
 
 // The root of a code editor, or null. `closest` stops at a shadow root, and the hidden input of an editor sits in the same tree as its root.
 export const editor_root_of = (element: Element | null): Element | null => element!.closest(EDITOR_ROOTS);

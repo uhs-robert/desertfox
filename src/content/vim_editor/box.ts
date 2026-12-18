@@ -19,7 +19,8 @@ export type Adapter<Editor> = {
   selection_: (editor: Editor) => { anchor_: number; head_: number };
   select_: (editor: Editor, anchor: number, head: number) => void;
   replace_: (editor: Editor, start: number, end: number, text: string) => void;
-  history_: (editor: Editor, direction: "undo" | "redo") => void;
+  // False when the editor took no step. An adapter that cannot tell answers nothing, and the caller compares the text.
+  history_: (editor: Editor, direction: "undo" | "redo") => boolean | void;
   read_only_: (editor: Editor) => boolean;
 };
 
@@ -81,12 +82,10 @@ export function create_editor_box<Editor>(adapter: Adapter<Editor>, root: Elemen
 export function run_editor_command<Editor>(adapter: Adapter<Editor>, root: Element, command: "insertText" | "delete" | "undo" | "redo", text = ""): boolean {
   const editor = adapter.find_(root);
   if (!editor) return false;
-  if (command === "undo" || command === "redo") adapter.history_(editor, command);
-  else {
-    const { start_, end_ } = range_of(adapter, editor);
-    const insert = command === "insertText" ? text : "";
-    adapter.replace_(editor, start_, end_, insert);
-    adapter.select_(editor, start_ + insert.length, start_ + insert.length);
-  }
+  if (command === "undo" || command === "redo") return adapter.history_(editor, command) !== false;
+  const { start_, end_ } = range_of(adapter, editor);
+  const insert = command === "insertText" ? text : "";
+  adapter.replace_(editor, start_, end_, insert);
+  adapter.select_(editor, start_ + insert.length, start_ + insert.length);
   return true;
 }
