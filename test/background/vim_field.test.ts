@@ -675,3 +675,26 @@ test("a clean-up says when it dropped search text, and scrub_answers then takes 
   await field.end(1);
   assert.equal(await field.drop_idle(), false, "a mark holds no text");
 });
+
+test("an answer passes the module's check for a put of any text, and for an undo that brings back a joined emoji", async () => {
+  const emoji = "\u{1F469}\u200D\u{1F4BB}";
+  for (const [register, text, landed] of [
+    ["a\tb", "", "a\tb"],
+    [emoji, "", emoji],
+    ["\u001b[1mbold\u0000", "", "[1mbold"],
+    ["w".repeat(1200), "abc", undefined],
+  ] as const) {
+    const here = world();
+    here.registers.values.set('"', { text: register, linewise: false });
+    const answer = vim_field_answer_of(await here.restart().keys(request({ seq: 1, keys: "P", text })), { seq: 1, keys: 1, text });
+    assert.ok(answer, JSON.stringify(register.slice(0, 20)));
+    assert.equal(answer.edit?.[2], landed);
+    assert.equal(answer.note, landed === undefined ? "The field is full" : undefined);
+    assert.equal(answer.mode, "vim");
+  }
+  const here = world();
+  const cut = vim_field_answer_of(await here.restart().keys(request({ seq: 1, keys: "D", text: emoji })), { seq: 1, keys: 1, text: emoji });
+  assert.deepEqual(cut?.edit, [0, emoji.length, ""]);
+  const undone = vim_field_answer_of(await here.restart().keys(request({ seq: 2, keys: "u", text: "" })), { seq: 2, keys: 1, text: "" });
+  assert.deepEqual(undone?.edit, [0, 0, emoji]);
+});

@@ -1,7 +1,7 @@
 // Vim mode in a search box of Firefox's history or bookmarks sidebar. The browser module sends the keys with the box's text, and the session runs here on a mirror of the box. Design: `docs/design/keys.md`, "Vim mode", the bullets on the search boxes.
 // Nothing stays in memory between two requests: each one reads the session from `storage.session` and writes it back before it answers, so a restart of the background between any two keys loses nothing.
 
-import { MAX_VIM_FIELD_NOTE_CHARS, vim_field_request_of } from "../shared/browser_module_protocol.ts";
+import { MAX_VIM_FIELD_NOTE_CHARS, MAX_VIM_FIELD_TEXT, vim_field_request_of } from "../shared/browser_module_protocol.ts";
 import type { ModuleArgs, VimFieldAnswer, VimFieldMode, VimFieldPlace, VimFieldRequest } from "../shared/browser_module_protocol.ts";
 import { RuntimeRefusal } from "../shared/command.ts";
 import { VIM_FIELD_STORAGE_KEY } from "../shared/config/storage_keys.ts";
@@ -255,14 +255,14 @@ export function create_vim_field(deps: VimFieldDeps) {
     const { window_id, is_private } = await deps.tab_window(request.tab_id).catch(() => {
       throw new RuntimeRefusal("The tab of the search box is gone");
     });
-    // Each window keeps its own session, so going back to a window whose box kept the focus goes on where it was.
+    // Each window has its own entry, so a session that starts in one window never replaces or refuses that of another. The module ends a session when its box loses the focus, also to another window.
     const record = entries.find((entry) => "ended" in entry && entry.session === request.session) ?? entries.find((entry) => entry.window_id === window_id);
     const from = resume_point(record, request);
     if (from === "repeat") return (record as VimFieldRecord).answer;
     const keymap = await deps.keymap();
     if (!keymap) throw new RuntimeRefusal("The keymap is not ready");
 
-    const mirror = create_mirror(from?.box ?? { text: request.text, start: request.start, end: request.end, backward: request.backward === 1, undo: [], redo: [] }, request.max_length);
+    const mirror = create_mirror(from?.box ?? { text: request.text, start: request.start, end: request.end, backward: request.backward === 1, undo: [], redo: [] }, request.max_length < 0 ? MAX_VIM_FIELD_TEXT : Math.min(request.max_length, MAX_VIM_FIELD_TEXT));
     const last_selection = `${mirror.box.selectionStart} ${mirror.box.selectionEnd}`;
     if (request.op === "back") mirror.typed(request.text);
     else mirror.changed(request.text);
@@ -296,7 +296,9 @@ export function create_vim_field(deps: VimFieldDeps) {
         // A put in the same request as its yank reads what the yank wrote.
         read_register: async (name) => {
           await writing;
-          return as_put_register(await deps.registers.read(name, is_private));
+          const register = as_put_register(await deps.registers.read(name, is_private));
+          // The module refuses a control character in an answer, so a put leaves it out, as it leaves out a line break.
+          return register && { ...register, text: register.text.replace(/[^\P{Cc}\t\r\n]/gu, "") };
         },
         write_registers: (wrote: readonly RegisterWrite[]) => {
           const unnamed = wrote.find(({ name }) => name === '"');

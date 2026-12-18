@@ -685,8 +685,8 @@ export const VIM_FIELD_ANSWER_MS = 1000;
 const MAX_VIM_FIELD_STATE_KEYS = 16;
 const is_vim_field_keys = (value: unknown): value is string => typeof value === "string" && (value === "" || (value.split(" ").length <= MAX_VIM_FIELD_KEYS && value.split(" ").every(is_key_token)));
 const is_vim_field_text = (value: unknown): value is string => typeof value === "string" && value.length <= MAX_VIM_FIELD_TEXT && !/[\r\n]/.test(value);
-// What the answer may type: no line break and no control or format character, as a search box takes none.
-const is_vim_field_insert = (value: unknown): value is string => typeof value === "string" && value.length <= MAX_VIM_FIELD_TEXT && !/[\p{Cc}\p{Cf}]/u.test(value);
+// What the answer may type: no line break and no control character but a tab. Format characters pass, because joined emoji and some scripts need them.
+const is_vim_field_insert = (value: unknown): value is string => typeof value === "string" && value.length <= MAX_VIM_FIELD_TEXT && !/[^\P{Cc}\t]/u.test(value);
 
 export type VimFieldRequest = { tab_id: number; place: VimFieldPlace; session: number; seq: number; op: (typeof VIM_FIELD_OPS)[number]; keys: string; text: string; start: number; end: number; backward: number; max_length: number };
 

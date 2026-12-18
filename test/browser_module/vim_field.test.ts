@@ -63,6 +63,7 @@ function make_panel(url: string) {
       if (event.defaultPrevented) return false;
       let [start, end] = [input.selectionStart, input.selectionEnd];
       if (command === "delete" && start === end) start = Math.max(0, start - 1);
+      if (command === "forwardDelete" && start === end) end = Math.min(input.value.length, end + 1);
       input.value = input.value.slice(0, start) + (command === "insertText" ? text : "") + input.value.slice(end);
       input.setSelectionRange(start + (command === "insertText" ? text.length : 0), start + (command === "insertText" ? text.length : 0));
       edits.push(`${command} ${text}`.trim());
@@ -206,7 +207,7 @@ test("a box whose text changed while the request was out keeps its text, and the
 test("an answer that fails any check lands nothing and ends the session, and each check agrees with the protocol's", () => {
   const text = "abc";
   const good = { seq: 1, used: 1, start: 0, end: 0, backward: 0, mode: "vim", pending: [] };
-  const cases: unknown[] = [good, { ...good, edit: [0, 1, "X"] }, { ...good, note: "Nothing to undo" }, "not json", { ...good, seq: 2 }, { ...good, used: 2 }, { ...good, mode: "insert" }, { ...good, end: 9 }, { ...good, edit: [2, 1, ""] }, { ...good, edit: [0, 4, ""] }, { ...good, edit: [0, 0, "a\nb"] }, { ...good, edit: [0, 0, "x".repeat(999)] }, { ...good, pending: ["x".repeat(17)] }, { ...good, note: "" }, { ...good, backward: 2 }, { ...good, start: 2, end: 1 }];
+  const cases: unknown[] = [good, { ...good, edit: [0, 1, "X"] }, { ...good, note: "Nothing to undo" }, "not json", { ...good, seq: 2 }, { ...good, used: 2 }, { ...good, mode: "insert" }, { ...good, end: 9 }, { ...good, edit: [2, 1, ""] }, { ...good, edit: [0, 4, ""] }, { ...good, edit: [0, 0, "a\nb"] }, { ...good, edit: [0, 0, "a\u0007b"] }, { ...good, edit: [0, 0, "a\tb\u200D"] }, { ...good, edit: [0, 0, "x".repeat(999)] }, { ...good, pending: ["x".repeat(17)] }, { ...good, note: "" }, { ...good, backward: 2 }, { ...good, start: 2, end: 1 }];
   for (const value of cases) {
     const world = setup();
     world.panel.input.value = text;
@@ -455,4 +456,66 @@ test("a held key while a request is out stops queueing at one full batch", () =>
   assert.equal(String(second!.args.keys).split(" ").length, protocol.MAX_VIM_FIELD_KEYS);
   world.answer(second!.id, reply_for(second!.args));
   assert.deepEqual(world.next_request(), [], "nothing more waited");
+});
+
+test("DesertFox switched off or emptied in VIM [N] frees the box, though the sidebar hands over no key", () => {
+  const type = (world: World) => {
+    const typed = { defaultPrevented: false, preventDefault: () => void (typed.defaultPrevented = true) };
+    world.panel.doc.fire("beforeinput", typed);
+    return typed.defaultPrevented;
+  };
+  const switched_off = setup();
+  switched_off.press("<A-n>");
+  assert.equal(type(switched_off), true);
+  switched_off.firefox.write_state({ ...state(), enabled: false });
+  assert.equal(switched_off.shown(), undefined, "the mode mark goes at once");
+  assert.equal(type(switched_off), false);
+  // A reload empties the state with no change the module hears.
+  const reloaded = setup();
+  reloaded.press("<A-n>");
+  reloaded.firefox.start_extension();
+  assert.equal(type(reloaded), false);
+  assert.equal(reloaded.shown(), undefined);
+});
+
+test("queued keys that edit text do so in the insert they were typed for", () => {
+  for (const [keys, text] of [
+    ["a b <Backspace> c", "ac two"],
+    ["a b <S-Backspace> c", "ac two"],
+    ["a <S-Space> b <Space> c", "a b c two"],
+    ["a <Delete> b", "abtwo"],
+  ] as const) {
+    const world = setup();
+    world.panel.input.value = "one two";
+    world.press("<A-n>");
+    world.press("c");
+    const [first] = world.next_request();
+    for (const token of ["w", ...keys.split(" ")]) assert.equal(world.press(token), true, token);
+    world.answer(first!.id, reply_for(first!.args, { pending: ["c"] }));
+    const [second] = world.next_request();
+    world.answer(second!.id, reply_for(second!.args, { used: 1, edit: [0, 3, ""], mode: "vim_insert" }));
+    assert.equal(world.panel.input.value, text, keys);
+  }
+});
+
+test("an edit with a tab or a joined emoji lands", () => {
+  const world = setup();
+  world.press("<A-n>");
+  world.press("p");
+  const [request] = world.next_request();
+  const text = "a\tb \u{1F469}\u200D\u{1F4BB}";
+  world.answer(request!.id, reply_for(request!.args, { edit: [0, 0, text] }));
+  assert.equal(world.panel.input.value, text);
+  assert.equal(world.shown()?.mode, "vim");
+});
+
+test("the module's pref going off takes the search text out of its list and still tells the extension of the end", () => {
+  const world = setup();
+  world.panel.input.value = "secret words";
+  world.press("<A-n>");
+  world.press("x");
+  assert.equal(JSON.stringify(world.own()).includes("secret"), true);
+  world.firefox.set_pref(false);
+  assert.equal(JSON.stringify(world.own()).includes("secret"), false);
+  assert.equal(world.ends().length, 1);
 });
