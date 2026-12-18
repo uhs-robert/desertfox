@@ -59,8 +59,8 @@ test("a Monaco editor does not take the mode while the page shows the status bar
 });
 
 test("a CodeMirror 6 editor in which the vim add-on draws its caret does not, in the text and in the add-on's prompt", () => {
-  assert.equal(takes_vim_mode(host({ roots: [".cm-content", ":has(>*>.cm-vimCursorLayer)"] })), false);
-  assert.equal(takes_vim_mode(host({ roots: [":has(>*>.cm-vimCursorLayer)"] })), false);
+  assert.equal(takes_vim_mode(host({ roots: [".cm-content", ".cm-editor:has(.cm-vimCursorLayer)"] })), false);
+  assert.equal(takes_vim_mode(host({ roots: [".cm-editor:has(.cm-vimCursorLayer)"] })), false);
 });
 
 test("nothing focused takes no vim mode", () => {
