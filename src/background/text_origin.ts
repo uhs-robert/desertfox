@@ -42,5 +42,8 @@ export function text_origin_of(sender: TextSender, own_base: string): TextOrigin
   return { is_private: sender.tab.incognito, from_addon, ...(addon !== undefined && { addon }) };
 }
 
+// The origin of the command line panel over a locked page, which has no tab of its own. The background recorded who it opened over, and that record is the only word on it.
+export const panel_text_origin = (asker: { incognito: boolean; from_addon?: true | undefined; addon?: string | undefined }): TextOrigin => ({ is_private: asker.incognito, from_addon: asker.from_addon === true, ...(asker.addon !== undefined && { addon: asker.addon }) });
+
 // Asks the browser at use, so the command modules load in Node.
 export const in_browser_is_other_addon_page = (address: string | undefined): boolean => is_other_addon_page(address, browser.runtime.getURL(""));

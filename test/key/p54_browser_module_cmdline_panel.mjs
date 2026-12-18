@@ -2,6 +2,7 @@
 // On about:preferences `:` opens it with DesertFox's principal, Enter runs the line and closes it, Escape closes it and gives the focus back, closing the tab under it closes it, and the module's keys stay out of it.
 // A prompt key opens it with the command typed in, and a private window gets a private line.
 import { createServer as create_http_server } from "node:http";
+import { ALT } from "./harness.mjs";
 import { module_steps, NO_EFFECT_MS, panel_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["cmdline", "tabs", "keys"];
@@ -21,13 +22,9 @@ export async function run_cases(context) {
   const page_has_focus = () => chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser; return Services.focus.focusedElement === b || b.contentDocument?.hasFocus?.() === true; })()`);
   const closes = (what) => poll_until(`${what} to close the panel`, async () => (await panel.state()).state === "none", { timeout_ms: 5000 });
   // Escape first closes the completion list, then the line, as on a web page.
-  async function escape_until_closed() {
-    for (let press = 0; press < 3 && (await panel.state()).state !== "none"; press++) {
-      await press_keys("-k", "Escape");
-      await sleep(300);
-    }
-    await closes("Escape");
-  }
+  const panel_open = async () => (await panel.state()).state !== "none";
+  const escape_until_closed = () => panel.escape_to_close("Escape", panel_open);
+  const escape_from_normal_mode = () => panel.escape_to_close("Escape from VIM [N]", panel_open, { in_normal_mode: true });
   // A case that failed with the panel open must not leave it holding the focus for the next case.
   const close_panel = () => chrome(`(async () => { for (const w of Services.wm.getEnumerator("navigator:browser")) w.document.getElementById("desertfox-cmdline-panel")?.hidePopup?.(); })()`);
   async function prefs_with_tab_after() {
@@ -184,15 +181,87 @@ export async function run_cases(context) {
     await close_others();
   });
 
-  await run_case("Alt+N in the panel says that vim mode does not work there yet, and the line goes on typing", async () => {
+  const label = () => panel.in_panel(`(win) => win.document.querySelector("#vim")?.textContent`);
+  const wait_label = (expected) => poll_until(`the panel label ${expected}`, async () => (await label()) === expected, { timeout_ms: 8000 }).catch(async (error) => {
+    throw new Error(`${error.message}: it shows ${JSON.stringify(await label())}`, { cause: error });
+  });
+  const set_vim_on_escape = async (on) => {
+    await press_keys(":");
+    await panel.wait_open(":set");
+    await panel.type_in_line(`set -t vim_on_escape ${on}`);
+    await press_keys("-k", "Return");
+    await closes("the set command");
+  };
+
+  await run_case("Alt+N in the panel enters VIM [N], the edits land and the panel closes on Escape with the focus back on the page", async () => {
     await prefs_with_tab_after();
     await press_keys(":");
     await panel.wait_open(": on about:preferences");
-    await press_keys("a", "-M", "alt", "n", "-m", "alt");
-    await poll_until("the note", async () => (await panel.in_panel(`(win) => win.document.querySelector("#note")?.textContent`)) === "Vim mode does not work in this line yet");
-    await press_keys("b");
-    await panel.line_holds("ab");
+    await panel.type_in_line("wrong tab.next");
+    await press_keys(...ALT("n"));
+    await wait_label("VIM [N]");
+    await press_keys("0", "d", "w");
+    await panel.line_holds("tab.next");
+    expect((await panel.state()).state === "open", "the panel closed while vim mode edited");
+    await escape_from_normal_mode();
+    await poll_until("the focus to return to the page", page_has_focus);
+    await close_others();
+  });
+
+  await run_case("a yank and a put in the panel go through the register store, which the panel's page reaches with no tab of its own", async () => {
+    await prefs_with_tab_after();
+    await press_keys(":");
+    await panel.wait_open(": on about:preferences");
+    await panel.type_in_line("abc");
+    await press_keys(...ALT("n"));
+    await wait_label("VIM [N]");
+    await press_keys("0", "y", "l", "$", "p");
+    await panel.line_holds("abca");
+    await escape_from_normal_mode();
+    await close_others();
+  });
+
+  await run_case("with vim_on_escape on, Escape in the panel enters VIM [N] and keeps the panel, and the second Escape closes it", async () => {
+    on_teardown(async () => {
+      await close_panel();
+      await close_others();
+      await focus_page();
+      await run_line(":set -t vim_on_escape false", {});
+    });
+    await prefs_with_tab_after();
+    await set_vim_on_escape("true");
+    await press_keys(":");
+    await panel.wait_open(": with vim_on_escape");
+    await panel.type_in_line("tab.next");
+    await press_keys("-k", "Escape");
+    await wait_label("VIM [N]");
+    expect((await panel.state()).state === "open", "the first Escape closed the panel");
+    await escape_from_normal_mode();
+    await poll_until("the focus to return to the page", page_has_focus);
+    // The panel opened again starts as a fresh line: VIM [I], and Escape works the same.
+    await press_keys(":");
+    await panel.wait_open(": again");
+    await wait_label("VIM [I]");
+    await press_keys("-k", "Escape");
+    await wait_label("VIM [N]");
+    await escape_from_normal_mode();
+    await set_vim_on_escape("false");
+    await close_others();
+  });
+
+  await run_case("with vim_on_escape off, the first Escape in the panel still closes it once the list is closed, and an Escape on a panel that has not let keys through closes it too", async () => {
+    await prefs_with_tab_after();
+    await press_keys(":");
+    await panel.wait_open(": plain");
     await escape_until_closed();
+    await poll_until("the focus to return to the page", page_has_focus);
+    // Before the page says its line started, the panel has no `ignorekeys` and Firefox closes it on Escape. The attribute is taken off a started panel, so the state is the same every run.
+    await press_keys(":");
+    await panel.wait_open(": early Escape");
+    await panel.line_started("early Escape");
+    await chrome(`(async () => ${W}.document.getElementById("desertfox-cmdline-panel").removeAttribute("ignorekeys"))()`);
+    await press_keys("-k", "Escape");
+    await closes("an Escape on a panel that has not let keys through");
     await close_others();
   });
 

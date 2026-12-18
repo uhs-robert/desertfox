@@ -4,7 +4,7 @@
 // And f in docked DevTools labels the tool tabs and the markup lines, and a label picks, also in a DevTools window of its own.
 // And the command line key in a docked toolbox and in a DevTools window of its own.
 import { ALT } from "./harness.mjs";
-import { module_steps, NO_EFFECT_MS } from "./browser_module_steps.mjs";
+import { module_steps, NO_EFFECT_MS, panel_steps } from "./browser_module_steps.mjs";
 
 export const areas = ["tabs", "keys"];
 
@@ -766,6 +766,11 @@ export async function run_cases(context) {
       }
       return null;
     })()`);
+  // The first Escape closes the completion list, as on a web page, and the second ends the line.
+  async function escape_closes_panel(what) {
+    const page = panel_steps(context, module_steps(context));
+    await page.escape_to_close(what, async () => (await panel_now()) !== null);
+  }
   const panel_closed = (what) => poll_until(`${what} to close the command line panel`, async () => (await panel_now()) === null, { timeout_ms: 5000 });
   const marked_markup_element = () => chrome(`(async () => { ${TOOLBOX} const doc = tb.getPanel("inspector").markup.doc; Services.desertfox_key_test_focus = doc.activeElement; return !!doc.activeElement; })()`);
   const markup_element_has_focus = () => chrome(`(async () => { ${TOOLBOX} const doc = tb.getPanel("inspector").markup.doc; return !!Services.desertfox_key_test_focus && doc.activeElement === Services.desertfox_key_test_focus && Services.focus.focusedWindow === doc.defaultView; })()`);
@@ -784,8 +789,7 @@ export async function run_cases(context) {
     expect(shown.window === window_type, `${where}: the panel is in a window of type ${shown.window}, not ${window_type}`);
     // The panel sits below the page area, over the docked toolbox, and near the window's bottom (the module's status bar takes a strip there).
     expect(shown.bottom > shown.page_bottom + 20 * shown.scale && shown.window_bottom - shown.bottom <= 40 * shown.scale, `${where}: the panel ends at ${shown.bottom}, the page at ${shown.page_bottom}, the window at ${shown.window_bottom}`);
-    await press_keys("-k", "Escape");
-    await panel_closed(`${where}: Escape`);
+    await escape_closes_panel(`${where}: Escape`);
     await poll_until(`${where}: the focus to return to the element that had it`, markup_element_has_focus, { timeout_ms: 3000 });
   }
 
@@ -922,8 +926,7 @@ export async function run_cases(context) {
           expect((await chrome(`(async () => ${tab_id_of_selected})()`)) === inspected_tab_id, "the inspected tab is not in front");
           const asks = ((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => message.kind === "devtools_cmdline.ask");
           expect(asks.length === asks_before + 1 && asks.at(-1).args.tab_id === inspected_tab_id, `the ask names tab ${asks.at(-1)?.args.tab_id}, not the inspected tab ${inspected_tab_id}`);
-          await press_keys("-k", "Escape");
-          await panel_closed("Escape from a DevTools window's line");
+          await escape_closes_panel("Escape from a DevTools window's line");
           await poll_until("the focus to return to the DevTools window's markup element", async () => (await devtools_window_active()) && (await marked_element_focused()), { timeout_ms: 3000 }).catch(async (error) => {
             throw new Error(`${error.message} (focus ${await focus_now()})`);
           });
@@ -970,8 +973,7 @@ export async function run_cases(context) {
       expect((await panel_now()).window === "navigator:browser", "the panel is not in the browser window");
       const asks = ((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => message.kind === "devtools_cmdline.ask");
       expect(asks.length === asks_before + 1 && asks.at(-1).args.tab_id === inspected_tab_id, `the ask names tab ${asks.at(-1)?.args.tab_id}, not the inspected tab ${inspected_tab_id}`);
-      await press_keys("-k", "Escape");
-      await panel_closed("Escape");
+      await escape_closes_panel("Escape");
     } finally {
       await chrome(`(async () => { ${DT} const w = ${W}; for (const tb of gDevTools.getToolboxes()) await tb.destroy(); w.gBrowser.selectedTab = w.gBrowser.tabs[0]; for (const tab of [...w.gBrowser.tabs].slice(1)) w.gBrowser.removeTab(tab); w.focus(); w.gBrowser.selectedBrowser.focus(); for (const win of Services.wm.getEnumerator(null)) win.document.getElementById("desertfox-cmdline-panel")?.hidePopup?.(); })()`);
     }

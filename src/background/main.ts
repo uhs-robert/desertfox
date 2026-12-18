@@ -42,7 +42,7 @@ import { wire_private_cleanup } from "./store_turns.ts";
 import { answer_mark_request, answer_mark_step, browser_mark_store } from "./mark_store.ts";
 import { browser_quickmark_store } from "./quickmark_store.ts";
 import { browser_register_store } from "./register_store.ts";
-import { in_browser_is_other_addon_page } from "./text_origin.ts";
+import { in_browser_is_other_addon_page, other_addon_origin_of } from "./text_origin.ts";
 import { create_repeat_memory } from "./repeat_memory.ts";
 import { create_step_recorder } from "./record_step.ts";
 import type { RecordStep } from "./record_step.ts";
@@ -167,6 +167,7 @@ const cmdline_panel = create_cmdline_panel({
   extension_id: browser.runtime.id,
   page_url: browser.runtime.getURL("cmdline.html"),
   is_other_addon_page: in_browser_is_other_addon_page,
+  addon_origin_of: (address) => other_addon_origin_of(address, browser.runtime.getURL("")),
   get_tab: async (tab_id) => {
     const tab = await ignore_refusal(browser.tabs.get(tab_id));
     return tab?.id === undefined || tab.windowId === undefined ? undefined : { tab_id: tab.id, window_id: tab.windowId, incognito: tab.incognito, url: tab.url, index: tab.index, cookieStoreId: tab.cookieStoreId };
@@ -177,6 +178,7 @@ const cmdline_panel = create_cmdline_panel({
     return resolve_placement(theme?.cmdline_position, theme?.ui_style?.name);
   },
   module_takes_place: async () => has_hello_feature(await read_module_hello(), "cmdline_place"),
+  module_keeps_escape: async () => has_hello_feature(await read_module_hello(), "cmdline_escape"),
   open_line: async (tab, frame_id, mode) => {
     await get_config();
     return cmdline.open(await cmdline.issue_ticket(tab.tab_id), tab.tab_id, frame_id, tab.window_id, tab, tab.incognito, mode);

@@ -22,7 +22,7 @@ import { is_surface_frame, own_keys_of, place_of, surface_kind_of_sender, surfac
 import { CHAT_PAGE_KEYS, chat_leaf_in_place } from "../shared/key_sets.ts";
 import type { TreeLeaf } from "../shared/prefix_tree.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
-import { text_origin_of } from "./text_origin.ts";
+import { panel_text_origin, text_origin_of } from "./text_origin.ts";
 import { answer_mark_request, answer_mark_step, browser_mark_store } from "./mark_store.ts";
 import { browser_quickmark_store } from "./quickmark_store.ts";
 import { browser_workspaces } from "./workspace_browser.ts";
@@ -128,6 +128,11 @@ export const content_handlers = (deps: ContentDeps) => {
   // The origin of a line's text: where the line is, by its sender, and the page it opened over, which its tab can have left by now.
   const line_is_from_addon = async (sender: browser.runtime.MessageSender, asker: Awaited<ReturnType<typeof asker_of>>): Promise<boolean> =>
     asker?.from_addon === true || text_origin_of(sender, browser.runtime.getURL(""))?.from_addon === true || (asker !== undefined && (await cmdline.opened_on_addon_page(asker.tab_id, asker.frame_id)));
+  // The origin of a register message from the command line panel over a locked page, which has no tab. Undefined for a sender with a tab and for any page the background did not record as the panel.
+  const panel_origin_of = async (sender: browser.runtime.MessageSender) => {
+    const asker = sender.tab === undefined ? await asker_of(sender) : undefined;
+    return asker && panel_text_origin(asker);
+  };
   // A tab frame's mode: the holds of the tab, the bridge and the top frame's badge.
   const tab_mode_changed = (request: ModeChanged, { tab_id, tab, frame_id, sender }: Frame) => {
     // The top frame leaving insert by any route ends the hold.
@@ -275,7 +280,7 @@ export const content_handlers = (deps: ContentDeps) => {
           const surface = surface_of_frame(sender.frameId!);
           if (request.id === "help.whichkey" && surface !== undefined) return deps.browser_module.surface_report(surface, { list: true }).then(() => undefined);
           const may_open = request.id === "cmdline.open" && (surface_kind_of_sender(sender) === "sidebar" || request.args.search === "forward" || request.args.search === "backward");
-          return may_open && sender.tab?.id !== undefined ? deps.cmdline_panel.open_for_surface(sender.tab.id, sender.frameId!, request.args) : Promise.resolve(undefined);
+          return may_open && sender.tab?.id !== undefined ? deps.cmdline_panel.open_for_surface(sender.tab.id, sender.frameId!, request.args, text_origin_of(sender, browser.runtime.getURL(""))?.addon) : Promise.resolve(undefined);
         }
         const refused = { ok: false as const, message: "relay refused" };
         if (sender.tab === undefined) return deps.cmdline_panel.line_step(sender, request.id, request.args).then((sent) => (sent ? { ok: true as const } : refused));
@@ -379,9 +384,9 @@ export const content_handlers = (deps: ContentDeps) => {
     inspect_pick: { from: "any", run: (_request, sender) => (sender.tab?.id === undefined ? Promise.resolve({ ok: false as const, message: "No tab to inspect" }) : inspect_relay.pick(sender.tab.id)) },
     read_hint_selectors: { from: "any", run: (request, sender) => hint_selectors_reply(browser.storage.local, sender_at(sender, request.url).url) },
     read_strip_patterns: { from: "any", run: (request) => strip_patterns_for(browser.storage.local, request.address) },
-    register_read: { from: "any", run: (request, sender) => answer_register_request(browser_register_store, request, sender, browser.runtime.getURL("")) },
-    register_write: { from: "any", run: (request, sender) => answer_register_request(browser_register_store, request, sender, browser.runtime.getURL("")) },
-    register_yank: { from: "any", run: (request, sender) => answer_register_request(browser_register_store, request, sender, browser.runtime.getURL("")) },
+    register_read: { from: "any", run: async (request, sender) => answer_register_request(browser_register_store, request, sender, browser.runtime.getURL(""), await panel_origin_of(sender)) },
+    register_write: { from: "any", run: async (request, sender) => answer_register_request(browser_register_store, request, sender, browser.runtime.getURL(""), await panel_origin_of(sender)) },
+    register_yank: { from: "any", run: async (request, sender) => answer_register_request(browser_register_store, request, sender, browser.runtime.getURL(""), await panel_origin_of(sender)) },
     mark_set: { from: "any", run: (request, sender) => answer_mark_request(browser_mark_store, request, marked_tab(sender), deps.global_mark_jump) },
     mark_jump: { from: "any", run: (request, sender) => answer_mark_request(browser_mark_store, request, marked_tab(sender), deps.global_mark_jump) },
     mark_step: { from: "any", run: (request, sender) => answer_mark_step(browser_mark_store, request, sender.tab && { incognito: sender.tab.incognito }) },
