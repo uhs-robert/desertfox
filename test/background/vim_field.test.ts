@@ -1,0 +1,426 @@
+// The background half of vim mode in the history and bookmarks search boxes: the session on a mirror box, kept in `storage.session` between any two requests.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { create_matcher } from "../../src/shared/keys/index.ts";
+import type { Register, RegisterWrite } from "../../src/shared/vim_edit/index.ts";
+import { create_key_loop } from "../../src/shared/vim_session/key_loop.ts";
+import { VIM_FIELD_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
+import { create_vim_field, VIM_FIELD_IDLE_MS } from "../../src/background/vim_field.ts";
+import type { VimField, VimFieldAnswer, VimFieldDeps, VimFieldRecord, VimFieldRequest } from "../../src/background/vim_field.ts";
+import type { TextOrigin } from "../../src/background/text_origin.ts";
+import { plain_box } from "../support/plain_box.ts";
+import { compiled_default_keymap } from "../support/default_keymap_tree.ts";
+
+const KEYMAP = compiled_default_keymap();
+
+// `storage.session` as JSON, so only plain data survives a write, as it does across a restart.
+function fake_session() {
+  let data: Record<string, string> = {};
+  const fake = {
+    fail_writes: false,
+    // Set to hold every write until the test lets it go.
+    hold: undefined as Promise<void> | undefined,
+    writes: 0,
+    peek: (): unknown => (VIM_FIELD_STORAGE_KEY in data ? JSON.parse(data[VIM_FIELD_STORAGE_KEY]!) : undefined),
+    put: (value: unknown) => void (data[VIM_FIELD_STORAGE_KEY] = JSON.stringify(value)),
+    area: {
+      get: async (key: string) => (key in data ? { [key]: JSON.parse(data[key]!) as unknown } : {}),
+      set: async (items: Record<string, unknown>) => {
+        await fake.hold;
+        if (fake.fail_writes) throw new Error("quota");
+        fake.writes++;
+        data = { ...data, ...Object.fromEntries(Object.entries(items).map(([key, value]) => [key, JSON.stringify(value)])) };
+      },
+      remove: async (key: string) => {
+        const { [key]: _, ...rest } = data;
+        data = rest;
+      },
+    },
+  };
+  return fake;
+}
+
+// The register store as the session sees it: a yank fills its named register and the unnamed one.
+function fake_registers() {
+  const values = new Map<string, Register>();
+  const origins: TextOrigin[] = [];
+  return {
+    values,
+    origins,
+    read: async (name: string) => values.get(name),
+    yank: async (name: string, text: Register, origin: TextOrigin) => {
+      origins.push(origin);
+      if (name !== "") values.set(name, text);
+      values.set('"', text);
+    },
+  };
+}
+
+type World = ReturnType<typeof world>;
+
+function world({ is_private = false } = {}) {
+  const storage = fake_session();
+  const registers = fake_registers();
+  const clock = { now: 1_000_000 };
+  const deps: VimFieldDeps = {
+    session: () => storage.area as unknown as ReturnType<VimFieldDeps["session"]>,
+    keymap: async () => KEYMAP,
+    registers: registers as unknown as VimFieldDeps["registers"],
+    tab_window: async (tab_id) => ({ window_id: tab_id * 10, is_private }),
+    now: () => clock.now,
+  };
+  // A new handler is a background that restarted: it shares nothing with the last one but storage.
+  const restart = (): VimField => create_vim_field(deps);
+  return { storage, registers, clock, deps, restart };
+}
+
+const request = (over: Partial<VimFieldRequest> & Pick<VimFieldRequest, "seq">): VimFieldRequest => ({ tab_id: 1, place: "history", session: 1, op: "keys", keys: "", text: "", start: 0, end: 0, backward: 0, max_length: -1, ...over });
+const parsed = (text: string): VimFieldAnswer => JSON.parse(text) as VimFieldAnswer;
+// Nothing in `storage.session` holds the box's text: no record, or only the mark of an ended session.
+const holds_no_text = (stored: unknown): boolean => stored === undefined || (stored as { ended?: unknown }).ended === true;
+
+// The module's side of a session over a real box: a queue of keys, one request at a time, the edit of each answer landed in the box, and the keys after an insert typed as text.
+function module_over(world: World, text: string, caret: number, { batch, restart_each }: { batch: number; restart_each: boolean }) {
+  const { box, exec, type: type_text } = plain_box(text, caret);
+  let handler = world.restart();
+  let mode: string = "vim";
+  let seq = 0;
+  const send = async (op: "keys" | "back", keys: string[]): Promise<VimFieldAnswer> => {
+    if (restart_each) handler = world.restart();
+    // A request each 30 ms, as fast typing sends them, so a long script stays under the rate limit.
+    world.clock.now += 30;
+    const answer = parsed(await handler.keys(request({ seq: ++seq, op, keys: keys.join(" "), text: box.value, start: box.selectionStart!, end: box.selectionEnd!, backward: Number(box.selectionDirection === "backward") })));
+    assert.equal(answer.seq, seq);
+    if (answer.edit) {
+      box.setSelectionRange(answer.edit[0], answer.edit[1]);
+      exec(answer.edit[2] === "" ? "forwardDelete" : "insertText", answer.edit[2]);
+    }
+    box.setSelectionRange(answer.start, answer.end, answer.backward ? "backward" : "forward");
+    mode = answer.mode;
+    return answer;
+  };
+  const type = (token: string): void => {
+    if (token === "<Backspace>") exec("delete");
+    else type_text(token === "<Space>" ? " " : token);
+  };
+  return {
+    box,
+    mode: () => mode,
+    async keys(tokens: string[]) {
+      let at = 0;
+      while (at < tokens.length && mode !== "end") {
+        if (mode === "vim_insert") {
+          const token = tokens[at++]!;
+          if (token === "<Escape>") await send("back", []);
+          else type(token);
+          continue;
+        }
+        const answer = await send("keys", tokens.slice(at, at + batch));
+        at += answer.used;
+      }
+    },
+  };
+}
+
+// The same keys through the shared key loop on a real box, as the command line runs them.
+async function real_box(text: string, caret: number, tokens: string[]) {
+  const { box, exec, type } = plain_box(text, caret);
+  const registers = fake_registers();
+  let mode = "vim";
+  let writing: Promise<unknown> = Promise.resolve();
+  const loop = create_key_loop<object>({
+    matcher: create_matcher(KEYMAP),
+    focused: () => box,
+    as_box: () => box,
+    is_secret: () => false,
+    show_toast: () => {},
+    set_mode: (next) => void (mode = next === "insert" ? "insert" : "end"),
+    set_part: () => {},
+    read_register: async (name) => (await writing, registers.values.get(name)),
+    write_registers: (wrote: readonly RegisterWrite[]) => {
+      const unnamed = wrote.find(({ name }) => name === '"');
+      if (unnamed) writing = registers.yank(wrote.find((write) => /^[a-z]$/.test(write.name))?.name ?? "", unnamed.register, { is_private: false, from_addon: false });
+    },
+    exec,
+  });
+  loop.session.start();
+  for (const token of tokens) {
+    if (mode === "end") break;
+    if (mode === "insert") {
+      if (token === "<Escape>") {
+        loop.session.start(true);
+        mode = "vim";
+      } else {
+        if (token === "<Backspace>") exec("delete");
+        else type(token === "<Space>" ? " " : token);
+        loop.session.count_input();
+      }
+      continue;
+    }
+    if (loop.press(token) === "leave") mode = "end";
+    await loop.reading();
+  }
+  return { text: box.value, start: box.selectionStart, end: box.selectionEnd, registers: Object.fromEntries(registers.values) };
+}
+
+const SCRIPTS: [text: string, caret: number, keys: string][] = [
+  ["one two three four", 0, "2 d w"],
+  ["one two three", 0, "c w n e w <Escape> w ."],
+  ["one two three", 4, "x . . u u <C-r>"],
+  ["alpha beta gamma", 0, "y i w w w P"],
+  ['alpha beta gamma', 0, '" a y i w w " a P u'],
+  ["find the o here", 0, "f o ; x"],
+  ["replace me", 0, "R a b c <Escape> w ."],
+  ["start", 0, "A <Space> t a i l <Escape> u <C-r>"],
+  ["abc def ghi", 0, "v e d $ p"],
+  ["one two three", 0, "i x y <Backspace> z <Escape> w . 0 u"],
+  ["one two", 0, "3 i a b <Escape> u"],
+  ["mixed Case", 0, "~ ~ ~ w g U i w"],
+  ["one two three four five", 0, "d 2 w . u u <C-r>"],
+  ["keep", 0, "d d i n e w <Escape>"],
+  ["one two three", 8, "c i w X <Escape> b . u"],
+  ["a".repeat(60), 0, `R ${"b ".repeat(45)}<Escape> u`],
+];
+
+for (const [text, caret, script] of SCRIPTS) {
+  test(`"${script}" on "${text}" ends the same through the stored mirror as in a real box, with any batch and a restart between any two requests`, async () => {
+    const tokens = script.split(" ");
+    const expected = await real_box(text, caret, tokens);
+    for (const [batch, restart_each] of [[1, false], [1, true], [3, true], [16, false]] as const) {
+      const here = world();
+      const module = module_over(here, text, caret, { batch, restart_each });
+      await module.keys(tokens);
+      const got = { text: module.box.value, start: module.box.selectionStart, end: module.box.selectionEnd, registers: Object.fromEntries(here.registers.values) };
+      assert.deepEqual(got, expected, `batch ${batch}, restart ${restart_each}`);
+    }
+  });
+}
+
+test("a half-typed binding, register name and operator survive a restart and still need their last key", async () => {
+  const here = world();
+  const text = "one two three four";
+  let answer = parsed(await here.restart().keys(request({ seq: 1, keys: '" a 2', text })));
+  assert.deepEqual([answer.edit, answer.pending], [undefined, ['"', "a", "2"]]);
+  answer = parsed(await here.restart().keys(request({ seq: 2, keys: "d", text })));
+  assert.equal(answer.edit, undefined, "an operator alone edits nothing");
+  answer = parsed(await here.restart().keys(request({ seq: 3, keys: "w", text })));
+  assert.deepEqual(answer.edit, [0, 8, ""]);
+  assert.equal(here.registers.values.get("a")?.text, "one two ");
+});
+
+test("half-typed keys that the keymap no longer leads on from are dropped, and run nothing", async () => {
+  const here = world();
+  await here.restart().keys(request({ seq: 1, keys: "g", text: "one two" }));
+  const record = here.storage.peek() as VimFieldRecord;
+  here.storage.put({ ...record, typed_keys: ["d"] });
+  const answer = parsed(await here.restart().keys(request({ seq: 2, keys: "x", text: "one two" })));
+  assert.deepEqual([answer.edit, answer.pending], [[0, 1, ""], []]);
+});
+
+test("no answer goes out before its record is stored", async () => {
+  const here = world();
+  let release: () => void = () => {};
+  here.storage.hold = new Promise((resolve) => void (release = resolve));
+  let answered = false;
+  const pending = here.restart().keys(request({ seq: 1, keys: "x", text: "abc" })).then((text) => ((answered = true), text));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(answered, false);
+  assert.equal(here.storage.peek(), undefined);
+  release();
+  const answer = parsed(await pending);
+  assert.equal((here.storage.peek() as VimFieldRecord).answer, JSON.stringify(answer));
+});
+
+test("a failed write refuses the request and leaves the stored session as it was", async () => {
+  const here = world();
+  const field = here.restart();
+  await field.keys(request({ seq: 1, keys: "x", text: "abc" }));
+  const before = here.storage.peek();
+  here.storage.fail_writes = true;
+  await assert.rejects(field.keys(request({ seq: 2, keys: "x", text: "bc" })), /could not be stored/);
+  assert.deepEqual(here.storage.peek(), before);
+});
+
+test("a repeated request number answers the stored answer and runs nothing, a lower one is refused, a skipped one starts fresh", async () => {
+  const here = world();
+  const first = await here.restart().keys(request({ seq: 1, keys: "x", text: "abcd" }));
+  const writes = here.storage.writes;
+  assert.equal(await here.restart().keys(request({ seq: 1, keys: "x", text: "bcd" })), first);
+  assert.equal(here.storage.writes, writes, "the repeat wrote nothing");
+  await here.restart().keys(request({ seq: 2, keys: "x", text: "bcd" }));
+  await assert.rejects(here.restart().keys(request({ seq: 1, keys: "x", text: "cd" })), /older/);
+  // `u` after a skipped number has no history to walk: the session started again from the box's text.
+  const skipped = parsed(await here.restart().keys(request({ seq: 5, keys: "u", text: "cd" })));
+  assert.equal(skipped.edit, undefined);
+  assert.equal((here.storage.peek() as VimFieldRecord).seq, 5);
+});
+
+test("a late request of an older session is refused, and a newer session replaces the record", async () => {
+  const here = world();
+  await here.restart().keys(request({ session: 2, seq: 1, keys: "x", text: "abc" }));
+  await assert.rejects(here.restart().keys(request({ session: 1, seq: 9, keys: "x", text: "bc" })), /older/);
+  await here.restart().keys(request({ session: 3, seq: 1, keys: "l", text: "new text" }));
+  const record = here.storage.peek() as VimFieldRecord;
+  assert.deepEqual([record.session, record.box.text, record.box.undo], [3, "new text", []]);
+});
+
+test("a broken record counts as none: the request starts fresh and replaces it", async () => {
+  for (const broken of [{ v: 1, session: 1, seq: 1 }, "text", { ...{ v: 99 } }, null]) {
+    const here = world();
+    await here.restart().keys(request({ seq: 1, keys: "x", text: "abc" }));
+    const record = here.storage.peek() as VimFieldRecord;
+    here.storage.put(broken === null ? { ...record, session_state: { ...record.session_state, state: null } } : broken);
+    const answer = parsed(await here.restart().keys(request({ seq: 2, keys: "x", text: "bc" })));
+    assert.deepEqual(answer.edit, [0, 1, ""]);
+    assert.equal((here.storage.peek() as VimFieldRecord).seq, 2);
+  }
+});
+
+test("text the user changed outside the session is taken as it is, and the session's undo no longer walks into it", async () => {
+  const here = world();
+  await here.restart().keys(request({ seq: 1, keys: "x", text: "abc" }));
+  const answer = parsed(await here.restart().keys(request({ seq: 2, keys: "u", text: "pasted" })));
+  assert.equal(answer.edit, undefined);
+});
+
+test("a selection the last answer did not leave becomes visual mode", async () => {
+  const here = world();
+  await here.restart().keys(request({ seq: 1, keys: "l", text: "one two" }));
+  const answer = parsed(await here.restart().keys(request({ seq: 2, keys: "d", text: "one two", start: 4, end: 7 })));
+  assert.deepEqual([answer.edit, answer.mode], [[4, 7, ""], "vim"]);
+});
+
+test("the answer stops at the key that enters an insert, and Escape from it comes back as one undo step", async () => {
+  const here = world();
+  const first = parsed(await here.restart().keys(request({ seq: 1, keys: "c w X Y", text: "one two" })));
+  assert.deepEqual([first.used, first.mode, first.edit], [2, "vim_insert", [0, 3, ""]]);
+  const back = parsed(await here.restart().keys(request({ seq: 2, op: "back", text: "XY two", start: 2, end: 2 })));
+  assert.deepEqual([back.mode, back.start], ["vim", 1]);
+  const undone = parsed(await here.restart().keys(request({ seq: 3, keys: "u", text: "XY two", start: 1, end: 1 })));
+  assert.deepEqual(undone.edit, [0, 2, "one"]);
+});
+
+test("Escape with nothing half typed ends the session", async () => {
+  const here = world();
+  assert.equal(parsed(await here.restart().keys(request({ seq: 1, keys: "<Escape>", text: "a" }))).mode, "end");
+});
+
+test("visual and Replace modes come back in the answer, with the half-typed keys", async () => {
+  const here = world();
+  assert.equal(parsed(await here.restart().keys(request({ seq: 1, keys: "v", text: "abc" }))).mode, "vim_visual");
+  assert.equal(parsed(await here.restart().keys(request({ seq: 2, keys: "<Escape> R", text: "abc" }))).mode, "vim_replace");
+  assert.deepEqual(parsed(await here.restart().keys(request({ seq: 3, keys: "<Escape> d i", text: "abc" }))).pending, ["d", "i"]);
+});
+
+test("a yank in a private window goes to the private registers, never as add-on text", async () => {
+  const here = world({ is_private: true });
+  await here.restart().keys(request({ seq: 1, keys: "y i w", text: "secret" }));
+  assert.deepEqual(here.registers.origins, [{ is_private: true, from_addon: false }]);
+});
+
+test("a second request while one runs is refused, and so is a flood", async () => {
+  const here = world();
+  const field = here.restart();
+  let release: () => void = () => {};
+  here.storage.hold = new Promise((resolve) => void (release = resolve));
+  const first = field.keys(request({ seq: 1, keys: "x", text: "abc" }));
+  await assert.rejects(field.keys(request({ seq: 2, keys: "x", text: "bc" })), /still running/);
+  release();
+  await first;
+  here.storage.hold = undefined;
+  let refused = 0;
+  for (let seq = 2; seq < 50; seq++) await field.keys(request({ seq, keys: "l", text: "bc" })).catch(() => refused++);
+  assert.ok(refused > 0);
+});
+
+test("an old vim_field.end never removes a newer session, and running it twice changes nothing", async () => {
+  const here = world();
+  await here.restart().keys(request({ session: 2, seq: 1, keys: "x", text: "abc" }));
+  await here.restart().end(1);
+  assert.equal((here.storage.peek() as VimFieldRecord).session, 2);
+  await here.restart().end(2);
+  const ended = here.storage.peek();
+  await here.restart().end(2);
+  assert.deepEqual(here.storage.peek(), ended);
+  assert.ok(holds_no_text(ended));
+});
+
+test("an end that comes while a request runs waits for it, so the request never stores the ended session again", async () => {
+  const here = world();
+  const field = here.restart();
+  let release: () => void = () => {};
+  here.storage.hold = new Promise((resolve) => void (release = resolve));
+  const running = field.keys(request({ seq: 1, keys: "x", text: "abc" }));
+  const ending = field.end(1);
+  release();
+  await Promise.all([running, ending]);
+  assert.ok(holds_no_text(here.storage.peek()));
+});
+
+test("every clean-up of the search text removes the record, private windows included", async () => {
+  const cases: [string, (field: VimField, here: World) => Promise<void>, boolean][] = [
+    ["its window closes", (field) => field.window_removed(10), true],
+    ["another window closes", (field) => field.window_removed(20), false],
+    ["the setting goes off", (field) => field.clear(), true],
+    ["10 minutes pass", (field, here) => ((here.clock.now += VIM_FIELD_IDLE_MS), field.drop_idle()), true],
+    ["less time passes", (field, here) => ((here.clock.now += VIM_FIELD_IDLE_MS - 1), field.drop_idle()), false],
+    ["the session ends", (field) => field.end(1), true],
+  ];
+  for (const is_private of [false, true])
+    for (const [when, clean, goes] of cases) {
+      const here = world({ is_private });
+      await here.restart().keys(request({ seq: 1, keys: "x", text: "search text" }));
+      await clean(here.restart(), here);
+      assert.equal(holds_no_text(here.storage.peek()), goes, `${when}, private ${is_private}`);
+    }
+});
+
+test("the last private window closing removes a private record, and leaves a normal one", async () => {
+  for (const [is_private, has_private_window, goes] of [[true, false, true], [true, true, false], [false, false, false]] as const) {
+    const here = world({ is_private });
+    await here.restart().keys(request({ seq: 1, keys: "x", text: "search text" }));
+    await here.restart().clear_private_without_window(async () => has_private_window);
+    assert.equal(here.storage.peek() === undefined, goes, `private ${is_private}, private window open ${has_private_window}`);
+  }
+});
+
+test("a broken record is removed by any clean-up, since no check could reach its text", async () => {
+  const here = world();
+  here.storage.put({ v: 1, box: { text: "search text" } });
+  await here.restart().window_removed(99);
+  assert.equal(here.storage.peek(), undefined);
+});
+
+test("a record over its size drops its undo history before the write", async () => {
+  const here = world();
+  const text = "w".repeat(1000);
+  await here.restart().keys(request({ seq: 1, keys: "x", text }));
+  const record = here.storage.peek() as VimFieldRecord;
+  const big = { before: text, after: text.slice(1), cap: 9 };
+  here.storage.put({ ...record, box: { ...record.box, undo: Array.from({ length: 40 }, () => ({ at: 0, removed: text, inserted: text })), redo: Array.from({ length: 40 }, () => ({ at: 0, removed: text, inserted: text })) }, session_state: { ...record.session_state, groups: Array(20).fill(big) } });
+  await here.restart().keys(request({ seq: 2, keys: "l", text: text.slice(1) }));
+  const kept = here.storage.peek() as VimFieldRecord;
+  assert.ok(JSON.stringify(kept).length <= 128 * 1024);
+  assert.deepEqual([kept.box.undo, kept.session_state.groups], [[], []]);
+});
+
+test("a request of a session that the background read after its end is refused and stores no text, and a newer session starts", async () => {
+  const here = world();
+  await here.restart().end(1);
+  await assert.rejects(here.restart().keys(request({ seq: 2, keys: "x", text: "search text" })), /ended/);
+  assert.ok(holds_no_text(here.storage.peek()));
+  await here.restart().keys(request({ session: 2, seq: 1, keys: "x", text: "search text" }));
+  assert.equal((here.storage.peek() as VimFieldRecord).session, 2);
+  await here.restart().window_removed(10);
+  assert.equal(here.storage.peek(), undefined);
+});
+
+test("a key that vim mode leaves to Firefox ends the batch unused, so the module hands it and the keys after it on", async () => {
+  for (const passed of ["<Tab>", "<F5>", "<C-t>", "<A-x>"]) {
+    const here = world();
+    const answer = parsed(await here.restart().keys(request({ seq: 1, keys: `x ${passed} x`, text: "abc" })));
+    assert.deepEqual([answer.used, answer.edit], [1, [0, 1, ""]], passed);
+  }
+  const here = world();
+  assert.equal(parsed(await here.restart().keys(request({ seq: 1, keys: "<Tab> x", text: "abc" }))).used, 0);
+});

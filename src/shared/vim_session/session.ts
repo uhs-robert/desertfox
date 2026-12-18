@@ -54,11 +54,16 @@ type Group = number | { before: string; after: string; cap: number };
 type Typed = { text: string; secret: boolean };
 type Failed = Extract<Landing, { ok: false }>;
 
+// What `save` gives a host that keeps nothing in memory between keys, for the next `create_session`. It leaves out the box, which the insert and the counted text refer to by identity, and the registers, which the store holds. Every part is plain data.
+export type SavedSession = { state: VimState; ends: typeof ENDS; insert: (Omit<Insert, "box"> & { box?: undefined }) | undefined; typed: Typed | undefined; groups: Group[]; redo_groups: Group[]; run_open: boolean; counted: string | undefined; mouse_selected: boolean; drawn: string | undefined };
+
+const ENDS = { anchor: 0, caret: 0 };
+
 const repeated = (text: string, line: boolean, times: number): string => ((line ? "\n" : "") + text).repeat(times);
 
 let last_failure = "";
 
-export function create_session<Field = Element>(deps: SessionDeps<Field>) {
+export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?: SavedSession) {
   const page_exec = deps.exec ?? real_exec;
   // The page's undo entries the edits of the current command can make, counted high: a rich box lands a text one command per row, or a line and a line break for each line.
   let landed = 0;
@@ -73,7 +78,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>) {
   let state: VimState = initial_state();
   let box: TextBox | undefined;
   // The selection of visual mode: the engine keeps the ends, the box only draws them.
-  let ends = { anchor: 0, caret: 0 };
+  let ends = ENDS;
   let insert: Insert | undefined;
   let typed: Typed | undefined;
   // The mouse just made a selection in the box. Only such a selection starts visual mode: a page undo, a refused edit, a focus by Tab or a page's `select()` leave one too, and none of those is the user's choice.
@@ -90,6 +95,13 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>) {
   // The box and its text after the last edit or undo the session counted. A text that differs was changed by something else (a paste, the page's own undo, a script), and the groups no longer fit it. A password box keeps no text here, so it keeps no groups.
   let counted_box: TextBox | undefined;
   let counted_value: string | undefined;
+  if (saved) {
+    let rest: Omit<Insert, "box"> | undefined;
+    ({ state, ends, insert: rest, typed, groups, redo_groups, run_open, counted: counted_value, mouse_selected, drawn } = saved);
+    // The saved state is the host's one box, so the next key finds it again and keeps what it holds.
+    box = counted_box = deps.as_box(deps.focused());
+    insert = rest && box && { ...rest, box };
+  }
 
   // A new command starts clean. The registers, the last find, the last search and the last change stay for the next one.
   const fresh = (): VimState => ({ ...initial_state(), registers: state.registers, last_find: state.last_find, last_search: state.last_search, last_change: state.last_change });
@@ -410,6 +422,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>) {
   }
 
   return {
+    save: (): SavedSession => ({ state: { ...state, registers: {} }, ends, insert: insert && { ...insert, box: undefined }, typed, groups, redo_groups, run_open, counted: counted_value, mouse_selected, drawn }),
     // The mode began or the box changed. The engine starts clean. `back` is the return from an insert: the caret steps left of where the insert ended, but not past the start of its row.
     start: (back?: boolean): void =>
       guard_key(undefined, () => {

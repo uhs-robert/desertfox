@@ -103,6 +103,7 @@ The detail of the long entries moved to the "Background files" section of the `d
 - `page_ready.ts`: `watch_page_ready(deps, tab_id)` waits for a tab to complete and its content script to answer, in at most 10 s. Start it before the step that navigates.
 - `register_store.ts`: the registers, with an unnamed one per other add-on. Every tab reaches them by message. Names come from `src/shared/register_names.ts`.
 - `text_origin.ts`: which page, and which other add-on, a text came from, by its sender. The stores that write to disk ask it.
+- `vim_field.ts`: vim mode in a history or bookmarks search box: the session on a mirror of the box, read from and written to `storage.session` for every request, and its clean-ups.
 - `sessions_transfer.ts`: answers the page messages `export_sessions` and `import_sessions` from the session store.
 - `history_cache.ts`: the 20000 newest history rows, newest first, kept for history completion.
 - `complete_items.ts`: `complete_items` answers the command line page with the lists it asks for (bookmarks, windows, folders, sessions, registers, engines).

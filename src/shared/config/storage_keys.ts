@@ -236,3 +236,5 @@ export const BROWSER_MODULE_SURFACES_STORAGE_KEY = "desertfox_browser_module_sur
 export const BROWSER_MODULE_CHAT_PAGES_STORAGE_KEY = "desertfox_browser_module_chat_pages";
 // Whether the desktop notice for the chatbot's page without the module went out in this Firefox session.
 export const BROWSER_MODULE_CHAT_NOTICE_STORAGE_KEY = "desertfox_browser_module_chat_notice";
+// The vim session of a history or bookmarks search box (`background/vim_field.ts`), in `storage.session`: at most one record, with the box's text, its undo history and the last answer. Dropped when the session ends, its window closes, the last private window closes, the setting goes off, or after 10 minutes with no key.
+export const VIM_FIELD_STORAGE_KEY = "desertfox_vim_field";
