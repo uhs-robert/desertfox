@@ -35,11 +35,12 @@ test("only_panel_list_keys keeps the place's own keys", () => {
   assert.deepEqual(Object.keys(only_panel_list_keys({ "scroll.lines": {} }, walks, tree)!.children), ["j"]);
 });
 
-test("the chatbot's keys are the panel's with every visual action but ask, and without the keys that draw the line over the page", () => {
+test("the chatbot's keys are the panel's with every visual action but ask and menu, and without the keys that draw the line over the page", () => {
   for (const id of ["cmdline.open", "find.open"]) assert.ok(Object.hasOwn(ADDON_PANEL_KEYS, id) && !Object.hasOwn(CHAT_PAGE_KEYS, id), id);
   for (const id of ["vim.enter", "vim.move", "hint.run", "caret.move", "mode.escape", "help.whichkey"]) assert.ok(Object.hasOwn(CHAT_PAGE_KEYS, id), id);
-  for (const action of ["yank", "swap", "search", "menu"]) assert.ok(is_own_key(CHAT_PAGE_KEYS, { id: "visual.act", args: { action } }), action);
+  for (const action of ["yank", "swap", "search"]) assert.ok(is_own_key(CHAT_PAGE_KEYS, { id: "visual.act", args: { action } }), action);
   assert.ok(!is_own_key(CHAT_PAGE_KEYS, { id: "visual.act", args: { action: "ask" } }), "ga would ask the chatbot about its own page");
+  assert.ok(!is_own_key(CHAT_PAGE_KEYS, { id: "visual.act", args: { action: "menu" } }), "m would leave visual mode, then be refused");
   assert.ok(!is_own_key(ADDON_PANEL_KEYS, { id: "visual.act", args: { action: "search" } }), "the panel's set is unchanged");
 });
 

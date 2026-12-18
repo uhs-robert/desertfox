@@ -33,8 +33,8 @@ const without = (own: OwnKeys, ids: readonly string[]): OwnKeys => Object.fromEn
 // `F` and `;B` open a background tab, which the popup gate refuses, so no hint pick of a popup does that.
 export const ADDON_POPUP_KEYS: OwnKeys = /* @__PURE__ */ (() => ({ ...without(ADDON_PANEL_KEYS, ["cmdline.open", "pane.focus", "pane.focus_side"]), "hint.run": { ...ADDON_PANEL_KEYS["hint.run"], action: ADDON_PANEL_KEYS["hint.run"]!.action!.filter((action) => action !== "background") } }))();
 
-// The AI chatbot's page: a web page where Firefox runs `content.js` itself. The panel's keys, with `visual.act` for every action but `ask` (it would ask the chatbot about its own page), less the keys that draw the line over the page (`:`, `/`, `?`), which the chat has no frame to host.
-export const CHAT_PAGE_KEYS: OwnKeys = /* @__PURE__ */ (() => ({ ...without(ADDON_PANEL_KEYS, ["cmdline.open", "find.open"]), "visual.act": { action: ["yank", "swap", "search", "menu"] } }))();
+// The AI chatbot's page: a web page where Firefox runs `content.js` itself. The panel's keys, with `visual.act` for every action but `ask` (it would ask the chatbot about its own page) and `menu` (the chat has no context menu to open, and the key would leave visual mode before it refused), less the keys that draw the line over the page (`:`, `/`, `?`), which the chat has no frame to host.
+export const CHAT_PAGE_KEYS: OwnKeys = /* @__PURE__ */ (() => ({ ...without(ADDON_PANEL_KEYS, ["cmdline.open", "find.open"]), "visual.act": { action: ["yank", "swap", "search"] } }))();
 
 // An arg that the table limits counts as empty text when it is not there (the bare `:` has no `text`), so a default the table does not know never passes. A value that is no plain one is a context source, whose text can be the tab's.
 export const is_own_key = (own: OwnKeys, { id, args = {}, prompt }: Pick<BoundInvocation, "id" | "args" | "prompt">): boolean =>
