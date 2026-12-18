@@ -51,6 +51,13 @@ class DraftTest(WriteTestCase):
         self.assertEqual(sent, dict(fields, verb="draft", request_id=sent["request_id"]))
         self.assertEqual(result, {"ok": True, "message": "saved"})
 
+    def test_a_markdown_format_is_forwarded_and_without_it_the_frame_has_no_format(self):
+        host = self.start_bird()
+        sent, _ = self.answer(host, dict(DRAFT, format="markdown"), {"ok": True})
+        self.assertEqual(sent["format"], "markdown")
+        sent, _ = self.answer(host, dict(DRAFT), {"ok": True})
+        self.assertNotIn("format", sent)
+
     def test_a_reply_draft_may_leave_out_to_and_a_refusal_keeps_its_message(self):
         host = self.start_bird()
         sent, result = self.answer(host, dict(DRAFT, to=[], reply_to_id=7), {"ok": False, "message": "no such identity"})
@@ -68,6 +75,7 @@ class DraftTest(WriteTestCase):
             {"subject": None}, {"subject": "s" * 999}, {"subject": "Hi\nBcc: eve@example.org"}, {"subject": "\ud800"},
             {"body": None}, {"body": 5}, {"body": "b" * (64 * 1024 + 1)}, {"body": "\ud800"},
             {"body": "colour \x1b[31mred"}, {"body": "a\x00b"}, {"body": "form\x0cfeed"}, {"body": "del\x7f"},
+            {"format": "html"}, {"format": ["markdown"]}, {"format": "Markdown"},
             {"reply_to_id": "7"}, {"reply_to_id": True}, {"reply_to_id": 1.5},
         ):
             with self.subTest(change=change):

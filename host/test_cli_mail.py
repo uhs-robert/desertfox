@@ -281,6 +281,19 @@ class MailWriteCliTest(MailCliCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(bridge.requests, [{"verb": "draft", "to": ["a@x.org", "b@x.org"], "cc": ["c@x.org"], "subject": "Re: plan", "from": "me@x.org", "reply_to_id": 42, "body": "line one\nline two"}])
 
+    def test_markdown_flag_adds_the_format_field_and_its_absence_leaves_the_frame_alone(self):
+        bridge = self.serve({"ok": True}, {"ok": True})
+        self.assertEqual(self.mail("draft", "--to", "a@x.org", "--subject", "s", "--markdown", "--body-file", "-", stdin="**hi**").returncode, 0)
+        self.assertEqual(self.mail("draft", "--to", "a@x.org", "--subject", "s", "--body-file", "-", stdin="**hi**").returncode, 0)
+        self.assertEqual(bridge.requests[0], {"verb": "draft", "to": ["a@x.org"], "subject": "s", "body": "**hi**", "format": "markdown"})
+        self.assertNotIn("format", bridge.requests[1])
+
+    def test_markdown_flag_given_twice_or_with_a_value_is_a_usage_error(self):
+        self.serve({"ok": True})
+        for extra in (("--markdown", "--markdown"), ("--markdown=yes",)):
+            done = self.mail("draft", "--to", "a@x.org", "--subject", "s", *extra, "--body-file", "-", stdin="x")
+            self.assertEqual(done.returncode, 2, extra)
+
     def test_a_reply_draft_may_leave_out_to(self):
         bridge = self.serve({"ok": True})
         self.assertEqual(self.mail("draft", "--reply-to", "42", "--subject", "Re: Lunch", "--body-file", "-", stdin="yes").returncode, 0)
@@ -363,7 +376,7 @@ class MailWriteCliTest(MailCliCase):
     def test_help_names_the_write_gates(self):
         done = self.mail("draft", "--help")
         self.assertEqual(done.returncode, 0)
-        for gate in ("bridge_allow_drafts", "bridge_allow_actions", "--body-file"):
+        for gate in ("bridge_allow_drafts", "bridge_allow_actions", "--body-file", "--markdown"):
             self.assertIn(gate, done.stdout)
 
     def test_the_cli_caps_match_the_host_and_its_act_wait_outlasts_the_host_one(self):

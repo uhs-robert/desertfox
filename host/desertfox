@@ -32,10 +32,11 @@ The mail reads need --app thunderbird and the DesertBird share settings, all off
 
 The mail writes need --app thunderbird and `bridge`. They print a short line and never any mail text:
 
-  desertfox --app thunderbird mail draft --to A [--to B ...] [--cc C ...] --subject S [--from EMAIL] [--reply-to ID] --body-file PATH|-
+  desertfox --app thunderbird mail draft --to A [--to B ...] [--cc C ...] --subject S [--from EMAIL] [--reply-to ID] [--markdown] --body-file PATH|-
                                        save a draft, never send it. Needs bridge_allow_drafts. The body comes from the file
                                        or, with -, from stdin, never from the arguments, so the shell and `ps` never hold it.
-                                       --to may be left out with --reply-to. --from must name one of your identities exactly
+                                       --to may be left out with --reply-to. --from must name one of your identities exactly.
+                                       --markdown sends the body as Markdown for DesertBird to render as HTML (default: plain text)
   desertfox --app thunderbird mail archive <id>...             archive the messages
   desertfox --app thunderbird mail trash <id>...               move the messages to their account's Trash
   desertfox --app thunderbird mail move <folder id> <id>...    move the messages, also needs bridge_share_folders
@@ -110,7 +111,7 @@ USAGE = """usage: desertfox [--app firefox|thunderbird] <verb> ...
        desertfox --app thunderbird mail attachments <id> [--json]  needs bridge_share_attachments
        desertfox --app thunderbird mail contacts <query> [--limit N] [--json]
                                                                    needs bridge_share_contacts and the addressBooks permission
-       desertfox --app thunderbird mail draft --to A [--to B ...] [--cc C ...] --subject S [--from EMAIL] [--reply-to ID] --body-file PATH|-
+       desertfox --app thunderbird mail draft --to A [--to B ...] [--cc C ...] --subject S [--from EMAIL] [--reply-to ID] [--markdown] --body-file PATH|-
                                                                    needs bridge_allow_drafts; the body comes from the file or stdin (-)
        desertfox --app thunderbird mail archive <id>...            needs bridge_allow_actions
        desertfox --app thunderbird mail trash <id>...              needs bridge_allow_actions
@@ -600,6 +601,10 @@ def mail_draft(words):
     sender, words = take_single_option(words, "--from")
     reply_to, words = take_single_option(words, "--reply-to")
     body_path, words = take_single_option(words, "--body-file")
+    markdown = words.count("--markdown")
+    if markdown > 1:
+        raise Usage("--markdown is given once")
+    words = [word for word in words if word != "--markdown"]
     if words:
         raise Usage("mail draft takes no '%s'; the body comes from --body-file PATH or --body-file -" % words[0])
     if subject is None or body_path is None:
@@ -613,6 +618,8 @@ def mail_draft(words):
         request["from"] = sender
     if reply_to is not None:
         request["reply_to_id"] = whole_number(reply_to, "the message id after --reply-to")
+    if markdown:
+        request["format"] = "markdown"
     try:
         request["body"] = read_body(body_path)
     except OSError as error:
