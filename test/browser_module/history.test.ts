@@ -16,7 +16,7 @@ function world({ private_window = false } = {}) {
   const a = window.add_tab();
   const b = window.add_tab();
   const jumps: string[] = [];
-  const history = { index: 3, count: 6 };
+  const history: { index: number; count: number; requestedIndex?: number } = { index: 3, count: 6 };
   for (const [name, tab] of [["a", a], ["b", b]] as const) {
     Object.assign(tab.browser as object, { gotoIndex: (index: number) => jumps.push(`${name}:${index}`) });
   }
@@ -121,4 +121,35 @@ test("a Firefox that throws in gotoIndex gives a failed reply and leaves the mod
   Object.assign(a.browser as object, { gotoIndex: () => { throw new Error("gone"); } });
   assert.equal((await ask({ tab_id: ids.a, steps: -1 })).ok, false);
   assert.equal((firefox.hello() as { v?: number }).v, BROWSER_MODULE_PROTOCOL_VERSION);
+});
+
+// While a jump is pending, Firefox keeps `index` at the committed entry and names the pending one in `requestedIndex`. A distance given to `gotoIndex` is applied to the pending entry, so the clamp has to start there too.
+test("a count asked while a jump is pending is clamped from the pending entry, and sent as a distance from the committed one", async () => {
+  const { ids, ask, jumps, history } = world();
+  Object.assign(history, { index: 4, count: 6, requestedIndex: 1 });
+  assert.deepEqual(await ask({ tab_id: ids.a, steps: -3 }), { ok: true });
+  assert.deepEqual(jumps, ["a:3"], "a distance of -1 from the pending entry 1 reaches 0");
+});
+
+test("a count that would pass the end from the pending entry, and one that lands on it, move nothing", async () => {
+  const { ids, ask, jumps, history } = world();
+  Object.assign(history, { index: 4, count: 6, requestedIndex: 0 });
+  assert.deepEqual(await ask({ tab_id: ids.a, steps: -9 }), { ok: true });
+  Object.assign(history, { requestedIndex: 5 });
+  assert.deepEqual(await ask({ tab_id: ids.a, steps: 9 }), { ok: true });
+  assert.deepEqual(jumps, []);
+});
+
+test("a forward count against a pending back jump goes from the pending entry", async () => {
+  const { ids, ask, jumps, history } = world();
+  Object.assign(history, { index: 4, count: 6, requestedIndex: 0 });
+  assert.deepEqual(await ask({ tab_id: ids.a, steps: 2 }), { ok: true });
+  assert.deepEqual(jumps, ["a:6"], "2 from the pending entry 0 is a distance of 2 from the committed 4");
+});
+
+test("with nothing pending, requestedIndex is -1 and the committed entry starts the count", async () => {
+  const { ids, ask, jumps, history } = world();
+  Object.assign(history, { requestedIndex: -1 });
+  assert.deepEqual(await ask({ tab_id: ids.a, steps: -9 }), { ok: true });
+  assert.deepEqual(jumps, ["a:0"]);
 });

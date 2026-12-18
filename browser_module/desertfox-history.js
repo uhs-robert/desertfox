@@ -50,8 +50,10 @@
       const history = browser.browsingContext?.sessionHistory;
       if (!history || !Number.isInteger(history.index) || !Number.isInteger(history.count) || history.count < 1) return refuse("The tab has no session history to read");
       // The clamp is here, not in the extension: only this side reads the index and count that hold at the moment of the jump.
-      const target = Math.min(Math.max(history.index + steps, 0), history.count - 1);
-      if (target !== history.index) browser.gotoIndex(target);
+      // While an earlier jump is pending, `index` is still the committed entry and `requestedIndex` names the pending one. Firefox applies the number it is given to the pending entry as a distance from the committed one, so the clamp starts at the pending entry and the call carries the distance. A bare target index would drop both jumps when it overshoots.
+      const from = history.requestedIndex >= 0 ? history.requestedIndex : history.index;
+      const distance = Math.min(Math.max(from + steps, 0), history.count - 1) - from;
+      if (distance !== 0) browser.gotoIndex(history.index + distance);
       return { ok: true };
     });
     core.set_hello_flag("history", true);
