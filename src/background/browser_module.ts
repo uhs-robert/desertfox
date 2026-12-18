@@ -970,12 +970,14 @@ export function create_browser_module(deps: BrowserModuleDeps) {
 
   // The newest messages that fit both caps. The list is rewritten whole, and a message that falls off the front is one the module has had time to read.
   // Each write takes the value out of the scrub answers written before it, but not out of `fresh`, the answer it adds: the module heard each earlier write with the value in it.
+  // An id leaves `scrubbed_next` only once a write without its value landed, so a failed write leaves it for the next one.
   const write_outbox = async (messages: ModuleMessage[], fresh?: string): Promise<void> => {
     const stale = [...scrubbed_next].filter((id) => id !== fresh);
-    for (const id of stale) scrubbed_next.delete(id);
     let kept = without_values(messages, (id) => stale.includes(id)).slice(-MAX_MESSAGES);
     while (kept.length > 0 && new TextEncoder().encode(JSON.stringify(kept)).length > message_list_bytes(kinds.from_extension)) kept = kept.slice(1);
-    if (validate_message_list(kept, kinds.from_extension).ok) await deps.session.set({ [BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY]: kept });
+    if (!validate_message_list(kept, kinds.from_extension).ok) return;
+    await deps.session.set({ [BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY]: kept });
+    for (const id of stale) scrubbed_next.delete(id);
   };
 
   const add_reply = async (reply: ModuleReply, scrub: boolean): Promise<void> => {
@@ -987,8 +989,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   const scrub_outbox = async (every: boolean): Promise<void> => {
     const outbox = await read_outbox();
     const scrubbed = without_values(outbox, (id) => every || scrubbed_next.has(id));
-    scrubbed_next.clear();
     if (scrubbed.some((message, index) => message !== outbox[index])) await write_outbox(scrubbed);
+    else scrubbed_next.clear();
   };
 
   // The module says a tab entered or left caret or visual mode. On a page in the parent process only the badge reads it. On any other page a stale or forged claim can keep the module's normal keys off that tab, but it cannot make a key run. It counts only while the module said it runs the modes, and never past the state's tab cap.
@@ -1435,6 +1437,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     show_toast: (tab_id: number, is_private: boolean, allow_private: boolean, text: string, kind: ToastKind) => (is_private && !allow_private ? Promise.resolve(false) : enqueue(() => toast_now(String(tab_id), text, kind))),
     send: (kind: string, args: ModuleArgs = {}, on_id?: (id: string) => boolean | void) => enqueue(() => send_now(kind, args, on_id)),
     withdraw: (id: string) => enqueue(() => withdraw_now(id)),
+    // A vim session in a sidebar search box went with a clean-up, so its answers lose the box's text now.
+    scrub_answers: () => enqueue(async () => void ((await deps.is_on()) && (await scrub_outbox(false)))),
     // Ask for a read. Each has its own limiter, which decides when it runs.
     read_hello: request_hello_read,
     read_messages: request_messages_read,

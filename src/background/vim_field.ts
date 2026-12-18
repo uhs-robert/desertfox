@@ -21,7 +21,7 @@ export type { VimFieldRequest, VimFieldAnswer } from "../shared/browser_module_p
 type UndoStep = { at: number; removed: string; inserted: string };
 type MirrorState = { text: string; start: number; end: number; backward: boolean; undo: UndoStep[]; redo: UndoStep[] };
 
-// The shape in `storage.session`. `v` changes with any change of the shape, and a record of another `v` counts as none.
+// The shape of one window's session in `storage.session`, where a list holds one entry per window. `v` changes with any change of the shape, and a record of another `v` counts as none.
 export type VimFieldRecord = {
   v: number;
   session: number;
@@ -56,6 +56,8 @@ const MAX_UNDO_STEPS = 1000;
 const MAX_RECORD_CHARS = 128 * 1024;
 const MAX_REQUESTS_PER_SECOND = 40;
 const MAX_PENDING_KEYS = 8;
+// A turn of the queue that has not settled by then fails, so a stalled storage call holds neither the guard nor the clean-ups behind it for good.
+export const VIM_FIELD_TURN_MS = 5000;
 const PARTS: Record<string, VimFieldMode> = { visual: "vim_visual", visual_line: "vim_visual_line", replace: "vim_replace" };
 
 const is_int = (value: unknown): value is number => Number.isSafeInteger(value);
@@ -97,6 +99,9 @@ const is_ended_session = (stored: unknown): stored is EndedSession => {
   const value = stored as Partial<EndedSession> | null;
   return value?.v === RECORD_VERSION && is_int(value.session) && value.ended === true && (value.window_id === undefined || is_int(value.window_id)) && typeof value.is_private === "boolean" && is_int(value.touched_at);
 };
+
+type Entry = VimFieldRecord | EndedSession;
+const is_entry = (stored: unknown): stored is Entry => is_vim_field_record(stored) || is_ended_session(stored);
 
 export function is_vim_field_record(stored: unknown): stored is VimFieldRecord {
   const value = stored as Partial<VimFieldRecord> | null;
@@ -193,21 +198,46 @@ function create_mirror(saved: MirrorState, max_length: number) {
 // A register that a put can read: a macro or an empty text puts nothing.
 const as_put_register = (value: unknown): Register | undefined => (value && !Array.isArray(value) && ((value as Register).text !== "" || (value as Register).linewise) ? (value as Register) : undefined);
 
+type Turn = { over: boolean };
+
 export function create_vim_field(deps: VimFieldDeps) {
-  const in_turn = create_write_queue();
+  const queue = create_write_queue();
+  const in_turn = <Result>(job: (turn: Turn) => Promise<Result>): Promise<Result> =>
+    queue(() => {
+      const turn: Turn = { over: false };
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          turn.over = true;
+          reject(new RuntimeRefusal("The vim session's storage did not answer"));
+        }, VIM_FIELD_TURN_MS);
+      });
+      return Promise.race([job(turn), deadline]).finally(() => clearTimeout(timer));
+    });
   // Only to refuse a request that overlaps another or comes too fast. Neither is state of a session.
   let running = false;
   let recent: number[] = [];
 
-  const read_stored = async (): Promise<unknown> => (await deps.session().get(VIM_FIELD_STORAGE_KEY))[VIM_FIELD_STORAGE_KEY];
-  const drop = (): Promise<void> => deps.session().remove(VIM_FIELD_STORAGE_KEY);
+  // The stored list, one entry per window, and the mark of an ended session whose window no entry named. A single stored entry reads as a list of one.
+  const read_stored = async (): Promise<unknown[]> => {
+    const stored: unknown = (await deps.session().get(VIM_FIELD_STORAGE_KEY))[VIM_FIELD_STORAGE_KEY];
+    return stored === undefined ? [] : Array.isArray(stored) ? stored : [stored];
+  };
+  // A turn past its deadline writes nothing: a later turn may already have written the list.
+  const write_entries = async (turn: Turn, entries: Entry[]): Promise<void> => {
+    if (turn.over) return;
+    await (entries.length > 0 ? deps.session().set({ [VIM_FIELD_STORAGE_KEY]: entries }) : deps.session().remove(VIM_FIELD_STORAGE_KEY));
+  };
 
-  // Removes the record or the mark of an ended session when `goes` says so. A broken record goes at once, as it can hold search text that no check would ever reach.
-  const drop_when = (goes: (record: VimFieldRecord | EndedSession) => boolean | Promise<boolean>) =>
-    in_turn(async () => {
+  // Removes each record or mark of an ended session that `goes` names. A broken entry goes at once, as it can hold search text that no check would ever reach. True when text went, so the caller scrubs the message list too.
+  const drop_when = (goes: (entry: Entry) => boolean | Promise<boolean>): Promise<boolean> =>
+    in_turn(async (turn) => {
       const stored = await read_stored();
-      if (stored === undefined) return;
-      if (!(is_vim_field_record(stored) || is_ended_session(stored)) || (await goes(stored))) await drop();
+      const kept: Entry[] = [];
+      for (const item of stored) if (is_entry(item) && !(await goes(item))) kept.push(item);
+      if (kept.length === stored.length) return false;
+      await write_entries(turn, kept);
+      return stored.some((item) => !is_ended_session(item) && !kept.includes(item as Entry));
     });
 
   // Which stored record the request goes on from. A lower `seq` or session is a request the module gave up on, so it is refused, never run.
@@ -219,15 +249,16 @@ export function create_vim_field(deps: VimFieldDeps) {
     return request.seq === record.seq + 1 ? record : undefined;
   }
 
-  async function run(request: VimFieldRequest): Promise<string> {
-    const stored = await read_stored();
-    // A record that fails its check counts as none, and this request's write replaces it.
-    const record = is_vim_field_record(stored) || is_ended_session(stored) ? stored : undefined;
-    const from = resume_point(record, request);
-    if (from === "repeat") return (record as VimFieldRecord).answer;
+  async function run(request: VimFieldRequest, turn: Turn): Promise<string> {
+    // An entry that fails its check counts as none, and this request's write drops it.
+    const entries = (await read_stored()).filter(is_entry);
     const { window_id, is_private } = await deps.tab_window(request.tab_id).catch(() => {
       throw new RuntimeRefusal("The tab of the search box is gone");
     });
+    // Each window keeps its own session, so going back to a window whose box kept the focus goes on where it was.
+    const record = entries.find((entry) => "ended" in entry && entry.session === request.session) ?? entries.find((entry) => entry.window_id === window_id);
+    const from = resume_point(record, request);
+    if (from === "repeat") return (record as VimFieldRecord).answer;
     const keymap = await deps.keymap();
     if (!keymap) throw new RuntimeRefusal("The keymap is not ready");
 
@@ -288,7 +319,7 @@ export function create_vim_field(deps: VimFieldDeps) {
     else
       for (const token of request.keys.split(" ").filter(Boolean)) {
         const answer = loop.press(token);
-        // A key that vim mode leaves to Firefox (Tab, a function key, a chord) ends the batch unused, so the module hands it and the keys after it on.
+        // A key that vim mode leaves to Firefox (Tab, a function key, a chord) ends the batch unused. Firefox can no longer get it, so the module drops it and sends the keys after it again.
         if (answer === "pass") break;
         used++;
         await loop.reading();
@@ -318,7 +349,7 @@ export function create_vim_field(deps: VimFieldDeps) {
     if (JSON.stringify(next).length > MAX_RECORD_CHARS) next = { ...next, box: { ...box, undo: [], redo: [] }, session_state: { ...saved, groups: [], redo_groups: [] } };
     // The answer waits for the write, so it never gets ahead of the stored session. A failed write lands nothing, and the module ends the session.
     try {
-      await deps.session().set({ [VIM_FIELD_STORAGE_KEY]: next });
+      await write_entries(turn, [...entries.filter((entry) => entry.window_id !== window_id), next]);
     } catch (error) {
       throw new RuntimeRefusal(`The vim session could not be stored (${error instanceof Error ? error.message : String(error)})`);
     }
@@ -333,26 +364,27 @@ export function create_vim_field(deps: VimFieldDeps) {
       if (running) return Promise.reject(new RuntimeRefusal("A vim request is still running"));
       if (recent.length > MAX_REQUESTS_PER_SECOND) return Promise.reject(new RuntimeRefusal("Too many vim requests"));
       running = true;
-      return in_turn(() => run(request)).finally(() => {
+      return in_turn((turn) => run(request, turn)).finally(() => {
         running = false;
       });
     },
     // The `vim_field.end` push. Running it twice changes nothing, and an old one never removes a newer session.
     end: (session: number): Promise<void> =>
-      in_turn(async () => {
-        const stored = await read_stored();
-        const known = is_vim_field_record(stored) || is_ended_session(stored) ? stored : undefined;
-        if (known && known.session > session) return;
+      in_turn(async (turn) => {
+        const entries = (await read_stored()).filter(is_entry);
+        const known = entries.find((entry) => entry.session === session);
+        if (!known && entries.some((entry) => entry.session > session)) return;
         const mark: EndedSession = { v: RECORD_VERSION, session, ended: true, ...(known?.window_id !== undefined && { window_id: known.window_id }), is_private: known?.is_private ?? false, touched_at: known?.touched_at ?? deps.now() };
-        await deps.session().set({ [VIM_FIELD_STORAGE_KEY]: mark });
+        // A mark with no window replaces the last one, which is of an older session.
+        await write_entries(turn, [...entries.filter((entry) => entry !== known && (mark.window_id !== undefined || entry.window_id !== undefined)), mark]);
       }),
-    window_removed: (window_id: number): Promise<void> => drop_when((record) => record.window_id === window_id),
+    window_removed: (window_id: number): Promise<boolean> => drop_when((record) => record.window_id === window_id),
     // The window check runs in the queue, so a session that a new private window just started is never dropped.
-    clear_private_without_window: (has_private_window: () => Promise<boolean>): Promise<void> => drop_when(async (record) => record.is_private && !(await has_private_window())),
+    clear_private_without_window: (has_private_window: () => Promise<boolean>): Promise<boolean> => drop_when(async (record) => record.is_private && !(await has_private_window())),
     // The setting went off.
-    clear: (): Promise<void> => drop_when(() => true),
+    clear: (): Promise<boolean> => drop_when(() => true),
     // At each background start and on a timer.
-    drop_idle: (): Promise<void> => drop_when((record) => deps.now() - record.touched_at >= VIM_FIELD_IDLE_MS),
+    drop_idle: (): Promise<boolean> => drop_when((record) => deps.now() - record.touched_at >= VIM_FIELD_IDLE_MS),
   };
 }
 

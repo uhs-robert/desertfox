@@ -1,11 +1,12 @@
 // The background half of vim mode in the history and bookmarks search boxes: the session on a mirror box, kept in `storage.session` between any two requests.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { create_matcher } from "../../src/shared/keys/index.ts";
 import type { Register, RegisterWrite } from "../../src/shared/vim_edit/index.ts";
 import { create_key_loop } from "../../src/shared/vim_session/key_loop.ts";
 import { VIM_FIELD_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
-import { create_vim_field, is_vim_field_record, VIM_FIELD_IDLE_MS, vim_field_handlers } from "../../src/background/vim_field.ts";
+import { create_vim_field, is_vim_field_record, VIM_FIELD_IDLE_MS, VIM_FIELD_TURN_MS, vim_field_handlers } from "../../src/background/vim_field.ts";
 import { create_browser_module, vim_field_keys_of_keymap } from "../../src/background/browser_module.ts";
 import { MESSAGE_MIN_GAP_MS, vim_field_answer_of } from "../../src/shared/browser_module_protocol.ts";
 import type { ModuleArgs } from "../../src/shared/browser_module_protocol.ts";
@@ -26,8 +27,10 @@ function fake_session() {
     // Set to hold every write until the test lets it go.
     hold: undefined as Promise<void> | undefined,
     writes: 0,
-    peek: (): unknown => (VIM_FIELD_STORAGE_KEY in data ? JSON.parse(data[VIM_FIELD_STORAGE_KEY]!) : undefined),
-    put: (value: unknown) => void (data[VIM_FIELD_STORAGE_KEY] = JSON.stringify(value)),
+    // The stored list, one entry per window: `peek` gives a lone entry as itself, and `put` stores one entry as the whole list.
+    entries: (): unknown[] => (VIM_FIELD_STORAGE_KEY in data ? (JSON.parse(data[VIM_FIELD_STORAGE_KEY]!) as unknown[]) : []),
+    peek: (): unknown => (VIM_FIELD_STORAGE_KEY in data ? ((list: unknown[]) => (list.length === 1 ? list[0] : list))(JSON.parse(data[VIM_FIELD_STORAGE_KEY]!) as unknown[]) : undefined),
+    put: (value: unknown) => void (data[VIM_FIELD_STORAGE_KEY] = JSON.stringify([value])),
     area: {
       get: async (key: string) => (key in data ? { [key]: JSON.parse(data[key]!) as unknown } : {}),
       set: async (items: Record<string, unknown>) => {
@@ -366,7 +369,7 @@ test("an end that comes while a request runs waits for it, so the request never 
 });
 
 test("every clean-up of the search text removes the record, private windows included", async () => {
-  const cases: [string, (field: VimField, here: World) => Promise<void>, boolean][] = [
+  const cases: [string, (field: VimField, here: World) => Promise<unknown>, boolean][] = [
     ["its window closes", (field) => field.window_removed(10), true],
     ["another window closes", (field) => field.window_removed(20), false],
     ["the setting goes off", (field) => field.clear(), true],
@@ -418,9 +421,9 @@ test("a request of a session that the background read after its end is refused a
   await assert.rejects(here.restart().keys(request({ seq: 2, keys: "x", text: "search text" })), /ended/);
   assert.ok(holds_no_text(here.storage.peek()));
   await here.restart().keys(request({ session: 2, seq: 1, keys: "x", text: "search text" }));
-  assert.equal((here.storage.peek() as VimFieldRecord).session, 2);
+  assert.deepEqual(here.storage.entries().map((entry) => (entry as VimFieldRecord).session), [1, 2]);
   await here.restart().window_removed(10);
-  assert.equal(here.storage.peek(), undefined);
+  assert.ok(holds_no_text(here.storage.peek()), "the mark of the ended session stays until its idle time");
 });
 
 test("a key that vim mode leaves to Firefox ends the batch unused, so the module hands it and the keys after it on", async () => {
@@ -483,9 +486,14 @@ function channel(here: World) {
   const data = new Map<string, unknown>();
   const clock = { now: 50_000 };
   const timers: (() => void)[] = [];
+  // How many of the next writes fail, as a full `storage.session` refuses them.
+  const failing = { writes: 0 };
   const area = {
     get: async (key: string | string[]) => Object.fromEntries([key].flat().filter((name) => data.has(name)).map((name) => [name, structuredClone(data.get(name))])),
-    set: async (items: Record<string, unknown>) => void Object.entries(items).forEach(([key, value]) => data.set(key, structuredClone(value))),
+    set: async (items: Record<string, unknown>) => {
+      if (failing.writes > 0 && failing.writes--) throw new Error("quota");
+      Object.entries(items).forEach(([key, value]) => data.set(key, structuredClone(value)));
+    },
     remove: async (keys: string | string[]) => void [keys].flat().forEach((key) => data.delete(key)),
   };
   const field = here.restart();
@@ -512,7 +520,7 @@ function channel(here: World) {
     await settle();
   };
   const outbox = () => (data.get(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY) ?? []) as { reply_to: string; ok: boolean; value?: string; error?: string }[];
-  return { data, clock, module, deliver, settle, outbox };
+  return { data, clock, module, field, failing, deliver, settle, outbox };
 }
 
 const keys_message = (id: string, seq: number, keys: string, text: string, session = 1) => ({ v: 1, id, kind: "vim_field.keys", sent_at: 50_000, args: { tab_id: 1, place: "history", session, seq, op: "keys", keys, text, start: 0, end: 0, backward: 0, max_length: -1 } });
@@ -593,4 +601,77 @@ test("the vim field keys reach the state only with the hello feature and a handl
   await no_handler.sync();
   await no_handler.sync();
   assert.equal(state().vim_field, undefined, "an extension with no handler writes none, so no key leads into a dead mode");
+});
+
+test("sessions in two windows each keep their record, so going back and forth refuses nothing and each ends alone", async () => {
+  const here = world();
+  const field = here.restart();
+  // Tab 1 is in window 10 and tab 2 in window 20.
+  const step = async (tab_id: number, seq: number, keys: string, text: string) => {
+    here.clock.now += 100;
+    return parsed(await field.keys(request({ tab_id, session: tab_id, seq, keys, text })));
+  };
+  await step(1, 1, "x", "abc");
+  await step(2, 1, "x", "def");
+  assert.deepEqual((await step(1, 2, "u", "bc")).edit, [0, 0, "a"], "window 10 goes on with its own undo");
+  assert.deepEqual((await step(2, 2, "u", "ef")).edit, [0, 0, "d"]);
+  await field.end(1);
+  assert.deepEqual(here.storage.entries().map((entry) => [(entry as VimFieldRecord).window_id, "ended" in (entry as object)]), [[20, false], [10, true]]);
+  await field.window_removed(20);
+  assert.ok(holds_no_text(here.storage.peek()));
+});
+
+const flush = async (): Promise<void> => {
+  for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve));
+};
+
+test("a storage call that never settles fails its turn at the deadline, so an end and the next session go on", async (t: TestContext) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const here = world();
+  const field = here.restart();
+  here.storage.hold = new Promise(() => {});
+  let outcome = "pending";
+  const stalled = field.keys(request({ seq: 1, keys: "x", text: "search text" })).then(
+    () => void (outcome = "answered"),
+    (error: Error) => void (outcome = error.message),
+  );
+  const ending = field.end(1);
+  await flush();
+  t.mock.timers.tick(VIM_FIELD_TURN_MS - 1);
+  await flush();
+  assert.equal(outcome, "pending");
+  here.storage.hold = undefined;
+  t.mock.timers.tick(1);
+  await flush();
+  await stalled;
+  assert.match(outcome, /did not answer/);
+  await ending;
+  assert.ok(holds_no_text(here.storage.peek()), "the end ran after the stalled turn");
+  here.clock.now += 1000;
+  const fresh = parsed(await field.keys(request({ session: 2, seq: 1, keys: "x", text: "search text" })));
+  assert.deepEqual(fresh.edit, [0, 1, ""], "the next session's first request is not refused as still running");
+});
+
+test("an answer list write that fails keeps the scrub marks, so the end still takes the text out", async () => {
+  const here = world();
+  const { deliver, outbox, failing } = channel(here);
+  await deliver([keys_message("k1", 1, "x", "secret words")]);
+  assert.ok(outbox().find((reply) => reply.reply_to === "k1")?.value);
+  failing.writes = 1;
+  await deliver([keys_message("k1", 1, "x", "secret words"), keys_message("k2", 2, "x", "ecret words")]);
+  assert.ok(outbox().find((reply) => reply.reply_to === "k1")?.value, "the failed write left the list as it was");
+  await deliver([keys_message("k1", 1, "x", "secret words"), keys_message("k2", 2, "x", "ecret words"), end_message("e1")]);
+  assert.deepEqual(outbox().map((reply) => [reply.reply_to, reply.value]), [["k1", undefined]]);
+});
+
+test("a clean-up says when it dropped search text, and scrub_answers then takes it out of the answer list", async () => {
+  const here = world();
+  const { deliver, outbox, field, module } = channel(here);
+  await deliver([keys_message("k1", 1, "x", "secret words")]);
+  assert.equal(await field.window_removed(20), false);
+  assert.equal(await field.window_removed(10), true);
+  await module.scrub_answers();
+  assert.deepEqual(outbox().map((reply) => [reply.reply_to, reply.value]), [["k1", undefined]]);
+  await field.end(1);
+  assert.equal(await field.drop_idle(), false, "a mark holds no text");
 });

@@ -495,12 +495,14 @@ const vim_field = create_vim_field({
   },
   now: Date.now,
 });
+// A clean-up that dropped a session's text also takes it out of the answers in the message list.
+const scrub_after_vim_field = (label: string, dropped: Promise<boolean>): void => void dropped.then((went) => went && browser_module.scrub_answers()).catch(warn_and_go(label));
 browser.windows.onRemoved.addListener((window_id) => {
-  void vim_field.window_removed(window_id).catch(warn_and_go("vim_field.window_removed"));
-  void vim_field.clear_private_without_window(has_private_window).catch(warn_and_go("vim_field.clear_private_without_window"));
+  scrub_after_vim_field("vim_field.window_removed", vim_field.window_removed(window_id));
+  scrub_after_vim_field("vim_field.clear_private_without_window", vim_field.clear_private_without_window(has_private_window));
 });
-void vim_field.drop_idle().catch(warn_and_go("vim_field.drop_idle"));
-setInterval(() => void vim_field.drop_idle().catch(warn_and_go("vim_field.drop_idle")), 60_000);
+scrub_after_vim_field("vim_field.drop_idle", vim_field.drop_idle());
+setInterval(() => scrub_after_vim_field("vim_field.drop_idle", vim_field.drop_idle()), 60_000);
 const browser_module = create_browser_module({
   session: browser.storage.session,
   is_on: () => module_setting_on(browser.storage.local),
@@ -544,7 +546,7 @@ const browser_module = create_browser_module({
     browser_module_call.hear(reply);
   },
   on_status: (status) => {
-    if (status === undefined) void vim_field.clear().catch(warn_and_go("vim_field.clear"));
+    if (status === undefined) scrub_after_vim_field("vim_field.clear", vim_field.clear());
     browser_module_call.status_changed(status);
     void module_notice.status_changed(status).catch(warn_and_go("browser_module_notice.status_changed"));
     void browser_module_rpc.module_status_changed(status)?.catch(warn_and_go("browser_module_rpc.module_status_changed"));
