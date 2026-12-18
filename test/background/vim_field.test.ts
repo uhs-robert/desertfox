@@ -698,3 +698,13 @@ test("an answer passes the module's check for a put of any text, and for an undo
   const undone = vim_field_answer_of(await here.restart().keys(request({ seq: 2, keys: "u", text: "" })), { seq: 2, keys: 1, text: "" });
   assert.deepEqual(undone?.edit, [0, 0, emoji]);
 });
+
+test("a start scrub that fails runs again at the next sync", async () => {
+  const { data, module, failing, outbox } = channel(world());
+  data.set(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, reply_to: "k1", ok: true, value: "secret words" }]);
+  failing.writes = 1;
+  await assert.rejects(module.sync(), /quota/);
+  assert.equal(outbox()[0]?.value, "secret words");
+  await module.sync();
+  assert.deepEqual(outbox().map((reply) => [reply.reply_to, reply.value]), [["k1", undefined]]);
+});
