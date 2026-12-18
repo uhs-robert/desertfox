@@ -229,6 +229,22 @@ export async function run_cases({ config_copy, load_config_dir, setup, open_page
     await wait_lines(["e two", "three four", "five"]);
   });
 
+  // The page reporter listens on the window, as an app with an undo of its own does.
+  await run_case("cm6: the undo and redo keys stay on the editor, so a key listener of the page hears neither", async () => {
+    const page_id = "editor_cm6_page_keys";
+    await enter(page_id);
+    await press_keys("x");
+    await wait_lines(["ne two", "three four", "five"]);
+    const mark = events.length;
+    await press_keys("u");
+    await wait_lines(START);
+    await press_keys(...CTRL("r"));
+    await wait_lines(["ne two", "three four", "five"]);
+    await sleep(300);
+    const heard = events.slice(mark).filter((event) => event.type === "keydown" && event.page_id === page_id && /^[zy]$/.test(event.key)).map((event) => event.key);
+    expect(heard.length === 0, `the page heard ${heard.join(" ")}`);
+  });
+
   await run_case("cm6: u past the start of the history says so and changes nothing", async () => {
     const page_id = "editor_cm6_empty_history";
     await enter(page_id);
