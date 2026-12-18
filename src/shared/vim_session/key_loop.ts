@@ -38,10 +38,11 @@ export const COMMAND_KEYS: Record<string, (args: Args) => string[]> = {
 // The plain keys that a field keeps in vim mode: focus moves, function keys and the keys that move the caret or the page.
 const FIELD_KEYS = /^<(?:S-)?(?:Tab|F\d+|PageUp|PageDown|Home|End)>$/;
 
-// `saved` resumes a stored loop: the session's state, and the keys of a half-typed binding, which the host has already fed to the matcher.
-export function create_key_loop<Field>(deps: KeyLoopDeps<Field>, saved?: { typed_keys: string[]; session: SavedSession }) {
+// `saved` resumes a stored loop: the session's state, the keys of a half-typed binding and the keys of an open hold, which the host has already fed to the matcher.
+export function create_key_loop<Field>(deps: KeyLoopDeps<Field>, saved?: { typed_keys: string[]; held_keys: string[]; session: SavedSession }) {
   let reading: Promise<unknown> | undefined;
   let typed_keys = saved?.typed_keys ?? [];
+  let held_keys = saved?.held_keys ?? [];
   const hold_keys = (until: Promise<unknown>): void => {
     const held = (reading = until.finally(() => {
       if (reading === held) reading = undefined;
@@ -79,6 +80,8 @@ export function create_key_loop<Field>(deps: KeyLoopDeps<Field>, saved?: { typed
     session,
     // The keys of a binding typed so far, for a host that shows them or stores them.
     typed_keys: (): readonly string[] => typed_keys,
+    // The keys before the Space of a hold that is open, for a host that stores the loop.
+    held_keys: (): readonly string[] => held_keys,
     // Set while a command waits for a register. The host must feed no key before it settles, or the key would overtake the command.
     reading: (): Promise<unknown> | undefined => reading,
     press(token: string): KeyAnswer {
@@ -86,6 +89,7 @@ export function create_key_loop<Field>(deps: KeyLoopDeps<Field>, saved?: { typed
       const was_half_typed = typed_keys.length > 0;
       const result = deps.matcher.feed("vim", token);
       typed_keys = result.kind_ === "pending" ? result.keys : [];
+      held_keys = (result.kind_ !== "no_match" && result.held_) || [];
       if (typed_keys.length) return "handled";
       let answer: KeyAnswer = "pass";
       if (result.kind_ === "match")
@@ -102,7 +106,7 @@ export function create_key_loop<Field>(deps: KeyLoopDeps<Field>, saved?: { typed
     },
     // Ends a half-typed command or a visual selection, for a key that goes to the host.
     cancel(): void {
-      typed_keys = [];
+      typed_keys = held_keys = [];
       deps.matcher.reset();
       session.on_token("<Escape>");
     },
