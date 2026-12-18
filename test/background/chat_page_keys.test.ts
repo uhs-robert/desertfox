@@ -15,6 +15,7 @@ const { DEFAULT_KEYMAP } = await import("../../src/shared/keys/default_keymap.ts
 const { COMPILED_KEYMAP_STORAGE_KEY } = await import("../../src/shared/prefix_tree.ts");
 const { registry } = await import("../../src/shared/registry/builtin.ts");
 const { browser_mark_store } = await import("../../src/background/mark_store.ts");
+const { browser_macro_recorder } = await import("../../src/background/macro_recorder.ts");
 
 const config = empty_config();
 local.set(COMPILED_KEYMAP_STORAGE_KEY, compile_config({ config: config as never, default_keymap: DEFAULT_KEYMAP, get_command: (id) => registry.get(id), enum_sources: { search_engines: [], containers: [] } }).compiled);
@@ -69,4 +70,15 @@ test("the chatbot's key list also shows the keys that run on the tab its window 
 test("a panel's key list is still empty", async () => {
   const answer = await handlers.list_keys.run({ type: "list_keys", mode: "normal", prefix: [], url: "moz-extension://vault/panel.html" } as never, { url: "moz-extension://vault/panel.html", frameId: surface_frame_of(42), tab, surface_kind: "sidebar" } as never);
   assert.deepEqual(answer.rows, []);
+});
+
+test("a macro being recorded on a tab is not sent to the chatbot's page, which would draw a badge it cannot clear, but is sent to the tab's frame", async () => {
+  Object.assign(browser_macro_recorder, { register_of: async () => "a" });
+  try {
+    const keymap_of = async (from: unknown) => JSON.parse((await handlers.read_keymap.run({ type: "read_keymap", url: CHAT } as never, from as never)) as string) as { recording?: string };
+    assert.equal((await keymap_of(sender)).recording, undefined);
+    assert.equal((await keymap_of({ url: CHAT, frameId: 0, tab: { ...tab, url: CHAT } })).recording, "a");
+  } finally {
+    delete (browser_macro_recorder as { register_of?: unknown }).register_of;
+  }
 });

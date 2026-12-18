@@ -336,7 +336,7 @@ export const content_handlers = (deps: ContentDeps) => {
               read_keymap_reply(
                 browser.storage.local,
                 rule_addresses_of(sender_at(sender, request.url)),
-                recording,
+                in_chat ? undefined : recording,
                 in_chat || sender.tab?.id === undefined || sender.frameId === undefined
                   ? undefined
                   : () => join_mode(request.join, () => tab_insert.join(sender.tab!.id!, sender.frameId!), () => tab_media.join(sender.tab!.id!, sender.frameId!, (sender as LoadSender).documentId), () => tab_item.join(sender.tab!.id!, sender.frameId!, (sender as LoadSender).documentId)),
