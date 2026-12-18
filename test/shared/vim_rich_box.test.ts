@@ -218,3 +218,16 @@ test("an undo the editor takes that changes no text (a bold) is a step it took, 
   const none = editor_host([], keys);
   assert.equal(run_command(win, none.host, none.box, "undo"), false);
 });
+
+test("the history key follows the window's platform, not the global navigator", () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "navigator")!;
+  Object.defineProperty(globalThis, "navigator", { value: { platform: "MacIntel" }, configurable: true });
+  try {
+    const keys: string[] = [];
+    const prose = editor_host(["C-y"], keys);
+    assert.equal(run_command(win, prose.host, prose.box, "redo"), true);
+    assert.deepEqual(keys, ["C-y"], "the fake window says Linux, so redo is Ctrl+Y");
+  } finally {
+    Object.defineProperty(globalThis, "navigator", original);
+  }
+});
