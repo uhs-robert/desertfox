@@ -713,7 +713,7 @@ class ComposeSetCliTest(MailCliCase):
         listener.listen(1)
         body = self.body_file(b"x")
         err = io.StringIO()
-        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": self.runtime}), mock.patch.object(cli, "TIMEOUT_S", 0.3), mock.patch.object(sys, "stderr", err):
+        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": self.runtime}), mock.patch.object(cli, "COMPOSE_SET_TIMEOUT_S", 0.3), mock.patch.object(sys, "stderr", err):
             code = cli.main(["--app", "thunderbird", "mail", "compose-set", "--revision", self.REVISION, "--body-file", body])
         self.assertEqual(code, 1)
         self.assertIn("did not answer in time", err.getvalue())
@@ -722,10 +722,43 @@ class ComposeSetCliTest(MailCliCase):
     def test_no_bridge_exits_three_with_nothing_sent(self):
         self.assertEqual(self.set_text().returncode, 3)
 
+    def test_a_single_empty_to_or_cc_sends_a_present_empty_list_and_an_omitted_flag_stays_absent(self):
+        bridge = self.serve(*[self.ok_reply()] * 4)
+        for flags in (("--to=",), ("--to", ""), ("--cc", ""), ("--to=", "--cc=")):
+            self.assertEqual(self.set_text(*flags).returncode, 0, flags)
+        base = {"verb": "compose_set", "revision": self.REVISION, "body": "new text"}
+        self.assertEqual(bridge.requests, [dict(base, to=[]), dict(base, to=[]), dict(base, cc=[]), dict(base, to=[], cc=[])])
+
+    def test_an_empty_address_mixed_with_real_ones_or_repeated_is_a_usage_error(self):
+        bridge = self.serve()
+        for flags in (("--to", "", "--to", "a@x.org"), ("--cc", "a@x.org", "--cc="), ("--to=", "--to=")):
+            done = self.set_text(*flags)
+            self.assertEqual(done.returncode, 2, flags)
+            self.assertIn("usage:", done.stderr)
+        self.assertEqual(bridge.requests, [])
+
+    def test_mail_draft_sends_an_empty_to_as_before_for_the_add_on_to_refuse(self):
+        bridge = self.serve({"ok": False, "message": "bad address"})
+        done = self.mail("draft", "--to", "", "--subject", "s", "--body-file", "-", stdin="x")
+        self.assertEqual((done.returncode, done.stderr), (1, "desertfox: bad address\n"))
+        self.assertEqual(bridge.requests[0]["to"], [""])
+
+    def test_a_reply_through_the_real_host_whose_ok_is_not_a_boolean_says_the_window_may_have_changed(self):
+        host = test_bridge.Host(self.runtime, argv=test_bridge.THUNDERBIRD_ARGV)
+        self.addCleanup(host.kill)
+        done = {}
+        thread = threading.Thread(target=lambda: done.update(result=self.set_text()))
+        thread.start()
+        request = host.read_request()
+        host.send({"verb": "reply", "request_id": request["request_id"], "ok": "yes", "revision": self.NEW_REVISION, "previous_own_text": "old"})
+        thread.join(20)
+        self.assertEqual((done["result"].returncode, done["result"].stdout), (1, ""))
+        self.assertIn("may have been replaced", done["result"].stderr)
+
     def test_the_cli_revision_pattern_and_wait_match_the_host(self):
         cli, host = load_script("desertfox"), load_script("desertfox-bridge")
         self.assertEqual(cli.COMPOSE_REVISION_PATTERN.pattern, host.COMPOSE_REVISION_PATTERN.pattern)
-        self.assertGreater(cli.TIMEOUT_S, host.COMPOSE_SET_TIMEOUT_S)
+        self.assertEqual((host.COMPOSE_SET_TIMEOUT_S, cli.COMPOSE_SET_TIMEOUT_S), (20, 25))
         for name in ("verb", "revision", "body", "to", "cc", "subject", "format"):
             self.assertIn(name, host.COMPOSE_SET_FIELDS)
 

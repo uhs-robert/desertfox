@@ -45,7 +45,8 @@ The mail writes need --app thunderbird and `bridge`. They print a short line and
                                        still matches. Needs bridge_allow_drafts. A --to, --cc or --subject you leave out stays as the
                                        window has it, and one you give replaces it. The text it replaces is saved to a private file
                                        (mode 0600, under the bridge's runtime folder). It prints that path and the new `revision:`
-                                       line. Feed the file to --body-file to undo.
+                                       line. Feed the file to --body-file to undo (it holds the text as `mail compose` printed it).
+                                       One empty --to or --cc ('' or --to=) clears that field.
   desertfox --app thunderbird mail archive <id>...             archive the messages
   desertfox --app thunderbird mail trash <id>...               move the messages to their account's Trash
   desertfox --app thunderbird mail move <folder id> <id>...    move the messages, also needs bridge_share_folders
@@ -86,6 +87,8 @@ EXIT_NO_BRIDGE = 3
 TIMEOUT_S = 15
 # The host waits DRAFT_TIMEOUT_S, 40 s, for the add-on to save a draft.
 DRAFT_TIMEOUT_S = 45
+# The host waits COMPOSE_SET_TIMEOUT_S, 20 s, for the add-on to set the compose window.
+COMPOSE_SET_TIMEOUT_S = 25
 # The host waits ACT_TIMEOUT_S, 70 s, for the person who answers an act.
 ACT_TIMEOUT_S = 75
 # The host waits 10 s for the tab list, then up to 5 s for each of 64 tabs.
@@ -693,7 +696,7 @@ def mail_draft(words):
 
 
 # What the host answers when it lost the extension after it sent the request: the window may already have changed.
-COMPOSE_SET_UNKNOWN_OUTCOME = ("the extension did not answer in time", "the extension disconnected", "the client left")
+COMPOSE_SET_UNKNOWN_OUTCOME = ("the extension did not answer in time", "the extension disconnected", "the client left", "the extension sent a reply that is not valid")
 COMPOSE_SET_CHANGED_NOTE = "the text in the compose window may have been replaced. Run `mail compose` to read what it holds now"
 
 
@@ -737,7 +740,7 @@ def compose_set_sent(request):
     window may have changed, and the caller must not say that nothing happened. Never retried."""
     socket_path()
     try:
-        connection = connected(request, TIMEOUT_S)
+        connection = connected(request, COMPOSE_SET_TIMEOUT_S)
     except NoListener:
         raise
     except BridgeDown as error:
@@ -759,10 +762,22 @@ class SentUnknown(Exception):
     pass
 
 
+def take_address_list(words, name):
+    """(None for an omitted flag, else the addresses, with [] for one empty value, which clears the field; the other words)."""
+    values, words = take_repeated_option(words, name)
+    if not values:
+        return None, words
+    if "" in values:
+        if len(values) > 1:
+            raise Usage("%s takes addresses, or one empty value to clear the field, not both" % name)
+        return [], words
+    return values, words
+
+
 def mail_compose_set(words):
     revision, words = take_single_option(words, "--revision")
-    to, words = take_repeated_option(words, "--to")
-    cc, words = take_repeated_option(words, "--cc")
+    to, words = take_address_list(words, "--to")
+    cc, words = take_address_list(words, "--cc")
     subject, words = take_single_option(words, "--subject")
     body_path, words = take_single_option(words, "--body-file")
     markdown = words.count("--markdown")
@@ -777,9 +792,9 @@ def mail_compose_set(words):
         raise Usage("--revision is the 32 lowercase hex digits that mail compose printed")
     # A field left out stays out of the frame: a field that is present replaces the one in the compose window.
     request = {"verb": "compose_set", "revision": revision}
-    if to:
+    if to is not None:
         request["to"] = to
-    if cc:
+    if cc is not None:
         request["cc"] = cc
     if subject is not None:
         request["subject"] = subject

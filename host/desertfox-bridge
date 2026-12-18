@@ -1010,8 +1010,8 @@ MAX_BODY_BYTES = 64 * 1024
 BODY_CONTROL_PATTERN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 MAX_ACT_IDS = 50
 ACT_ACTIONS = ("archive", "trash", "move")
-# The compose window is set in one step, so a compose_set waits like a read.
-COMPOSE_SET_TIMEOUT_S = REQUEST_TIMEOUT_S
+# A late reply is dropped with the only copy of the replaced text, so a compose_set waits longer than a read.
+COMPOSE_SET_TIMEOUT_S = 20
 COMPOSE_REVISION_PATTERN = re.compile(r"[0-9a-f]{32}")
 COMPOSE_SET_FIELDS = ("verb", "revision", "body", "to", "cc", "subject", "format")
 # The add-on gives up saving a draft after 30 s and answers "timed out", which comes back inside this wait.
@@ -1107,6 +1107,9 @@ def compose_set_fields(request):
 def compose_set_result(reply):
     """`ok`, a short `message`, and on success the new revision and the replaced text, each only in its agreed shape. The
     host checks the shape so a reader of the reply never sees an arbitrary field, and the command line still checks it."""
+    if not isinstance(reply.get("ok"), bool):
+        # run_result would read it as a refusal, but the window may already hold the new text.
+        return {"ok": False, "message": "the extension sent a reply that is not valid"}
     result = run_result(reply)
     if result["ok"]:
         revision = reply.get("revision")
