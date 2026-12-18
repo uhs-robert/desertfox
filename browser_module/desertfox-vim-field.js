@@ -115,8 +115,12 @@
       const browser = sidebar_browser(session.win);
       const shown = { mode: session.mode, pending: session.pending, ...(session.note && { toast: session.note }) };
       browser?.setAttribute(MODE_ATTRIBUTE, JSON.stringify(shown));
-      const bar = session.win.document?.getElementById?.(BAR_ID);
-      if (bar?.hasAttribute?.("data-on")) session.input.style.removeProperty("outline");
+      show_outline(session);
+    }
+
+    const status_bar = (win) => win.document?.getElementById?.(BAR_ID);
+    function show_outline(session) {
+      if (status_bar(session.win)?.hasAttribute?.("data-on")) session.input.style.removeProperty("outline");
       else session.input.style.setProperty("outline", `2px solid ${OUTLINES[session.mode] ?? OUTLINES.vim}`);
     }
 
@@ -149,6 +153,12 @@
         if (!still_on(session)) end(session, "the box or DesertFox changed");
         else if (session.mode !== "vim_insert") event.preventDefault();
       });
+      const bar = status_bar(win);
+      if (bar && typeof win.MutationObserver === "function") {
+        const bar_switch = new win.MutationObserver(() => show_outline(session));
+        bar_switch.observe(bar, { attributeFilter: ["data-on"] });
+        session.unlisten.push(() => bar_switch.disconnect());
+      }
       show(session);
       return session;
     }
@@ -177,9 +187,9 @@
       const text = input.value;
       if (text.length > MAX_VIM_FIELD_TEXT || /[\r\n]/.test(text)) return end(session, "the text is too long for vim mode");
       const tab_id = ExtensionParent.apiManager.global.tabTracker.getId(win.gBrowser.selectedTab);
-      const sent = { seq: ++session.seq, tokens, text };
+      const sent = { seq: ++session.seq, tokens, text, start: input.selectionStart, end: input.selectionEnd };
       session.in_flight = sent;
-      const args = { tab_id, place: session.place, session: session.id, seq: sent.seq, op: back ? "back" : "keys", keys: tokens.join(" "), text, start: input.selectionStart, end: input.selectionEnd, backward: input.selectionDirection === "backward" ? 1 : 0, max_length: input.maxLength >= 0 ? input.maxLength : -1 };
+      const args = { tab_id, place: session.place, session: session.id, seq: sent.seq, op: back ? "back" : "keys", keys: tokens.join(" "), text, start: sent.start, end: sent.end, backward: input.selectionDirection === "backward" ? 1 : 0, max_length: input.maxLength >= 0 ? input.maxLength : -1 };
       const result = core.send("vim_field.keys", args, (reply) => answered(session, sent, reply));
       if (!result.ok) return end(session, result.problem);
       session.timer = win.setTimeout(() => session.in_flight === sent && end(session, "DesertFox did not answer within a second"), VIM_FIELD_ANSWER_MS);
@@ -194,7 +204,7 @@
       if (!answer) return end(session, "DesertFox's answer failed its check");
       if (!still_on(session)) return end(session, "the box or DesertFox changed");
       // A box that changed while the request was out keeps its text, and the next request carries it.
-      if (session.input.value === sent.text) land(session, answer);
+      if (session.input.value === sent.text) land(session, sent, answer);
       session.pending = answer.pending;
       if (answer.note) session.note = { id: sent.seq, text: answer.note, kind: "error", until: Date.now() + NOTE_MS };
       // A leave key that ended the session behind queued keys goes on to the list, as it does when it ends the session here.
@@ -211,8 +221,11 @@
       pump(session);
     }
 
-    function land(session, answer) {
+    function land(session, sent, answer) {
       const { input, doc } = session;
+      const { selectionStart, selectionEnd, selectionDirection } = input;
+      // A selection the user moved while the request was out stays on its text, and the next request carries it.
+      const moved = selectionStart !== sent.start || selectionEnd !== sent.end;
       if (answer.edit) {
         const [from, to, text] = answer.edit;
         input.setSelectionRange(from, to);
@@ -223,7 +236,11 @@
           session.own_edit = false;
         }
       }
-      if (answer.end <= input.value.length) input.setSelectionRange(answer.start, answer.end, answer.backward === 1 ? "backward" : "forward");
+      if (moved) {
+        const [from, to, text] = answer.edit ?? [0, 0, ""];
+        const after_edit = (at) => (at <= from ? at : at >= to ? at + text.length - (to - from) : from + text.length);
+        input.setSelectionRange(after_edit(selectionStart), after_edit(selectionEnd), selectionDirection);
+      } else if (answer.end <= input.value.length) input.setSelectionRange(answer.start, answer.end, answer.backward === 1 ? "backward" : "forward");
     }
 
     // In an insert the queued keys that edit text do so, up to a key that leaves it. Any other queued key (an arrow, Enter, a chord) is dropped, as no command here replays it.
@@ -250,13 +267,12 @@
       }
       const leaves = session.keys.leave.includes(token);
       const busy = session.in_flight !== undefined || session.queue.length > 0;
-      // A held key while a full batch already waits is dropped, so the queue stays bounded until the answer or the timeout.
-      if (busy && event.repeat && session.queue.length >= MAX_VIM_FIELD_KEYS) return true;
       if (session.mode === "vim_insert" && !busy) {
         if (!leaves) return false;
         session.queue.push(BACK);
         pump(session);
-        return true;
+        // A text past the limit ends the session with nothing sent, so the key stays the sidebar's and goes on to the list.
+        return sessions.get(session.win) === session;
       }
       if (event.isComposing || event.keyCode === 229) return false;
       // With nothing half typed and nothing on its way, Escape ends the session here, and the sidebar's own Escape goes on to the list.
@@ -267,6 +283,8 @@
       // An AltGr character is the key it types, as on Linux, where AltGr sets no Ctrl or Alt. While keys wait it queues behind them, which keeps the order when they are typed into an insert.
       const altgr_character = event.getModifierState?.("AltGraph") === true && KEY_TOKEN.test(event.key) && [...event.key].length === 1 ? event.key : undefined;
       if (!altgr_character && !leaves && (is_chord(token) ? !session.keys.chords.includes(token) : FIELD_KEYS.test(token))) return false;
+      // A held key of the session while a full batch already waits is dropped, so the queue stays bounded until the answer or the timeout.
+      if (event.repeat && session.queue.length >= MAX_VIM_FIELD_KEYS) return true;
       session.queue.push(altgr_character ?? token);
       pump(session);
       return true;

@@ -273,6 +273,18 @@ test("in the search box only Escape is taken, and it moves the focus to the list
   assert.equal(row.focused, 1);
 });
 
+test("an Escape that an input method holds (keyCode 229) reaches neither a vim session nor the list", () => {
+  const { firefox, panel_doc, focus, press } = setup();
+  const row = panel_row(panel_doc);
+  const heard: string[] = [];
+  (firefox.Services.desertfox_browser_module as { share_vim_field(field: object): void }).share_vim_field({ key: (_win: unknown, _event: unknown, token: string) => heard.push(token) > 0 });
+  focus(make_node(panel_doc, "input", { type: "search" }));
+  assert.equal(press("Escape", { keyCode: 229 }).prevented, false);
+  assert.deepEqual([heard, row.focused], [[], 0]);
+  assert.ok(press("Escape").prevented);
+  assert.deepEqual(heard, ["<Escape>"]);
+});
+
 test("Escape in the search box goes to the page when the list has no row that takes the focus", () => {
   const empty = setup();
   empty.focus(make_node(empty.panel_doc, "input", { type: "search" }));

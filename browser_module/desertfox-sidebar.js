@@ -1381,7 +1381,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     }
 
     function on_key(win, record, event) {
-      if (typing || !event.isTrusted || event.defaultPrevented || event.isComposing) return;
+      if (typing || !event.isTrusted || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (!event.repeat) {
         record.held_close = undefined;
         record.spent_key = undefined;
