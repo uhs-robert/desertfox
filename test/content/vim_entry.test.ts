@@ -164,7 +164,7 @@ test("the hidden textarea of CodeMirror 5, Ace and Monaco qualifies, and a field
     assert.equal(page_mode.get_mode_(), "vim", root);
   }
   const cm6 = new FakeTextArea();
-  cm6.roots = [":has(>*>.cm-vimCursorLayer)"];
+  cm6.roots = [".cm-editor:has(.cm-vimCursorLayer)"];
   focus(cm6);
   assert.equal((vim_enter.run({}, false) as { ok: boolean }).ok, false);
   assert.equal(page_mode.get_mode_(), "insert");
@@ -387,7 +387,7 @@ test("a fresh field shows the insert of a session only where vim mode takes it a
   assert.equal(shown_after_focus(new FakeInput("date")), "insert", "a field vim mode refuses");
   assert.equal(shown_after_focus(Object.assign(new FakeInput("number"), { validity: { badInput: true } })), "insert", "a number field that shows no number");
   const editor = new FakeTextArea();
-  editor.roots = [":has(>*>.cm-vimCursorLayer)"];
+  editor.roots = [".cm-editor:has(.cm-vimCursorLayer)"];
   assert.equal(shown_after_focus(editor), "insert", "a field in an editor that runs its own vim");
   for (const root of [".CodeMirror", ".ace_editor", ".monaco-editor"]) {
     editor.roots = [root];
