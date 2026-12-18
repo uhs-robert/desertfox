@@ -892,6 +892,19 @@ Status: built. The module side is `desertfox-zoom.js`. The extension side is `zo
 - With no module, or one that does not know the kind, a zoom of a PDF that stayed shows a refusal toast. `z=` shows none there: the browser's zoom of a PDF reads 1, so the reset looks done. The kind is optional and `v` stays 1. The part `zoom` says in the hello that it runs, and level 13 is the module that works on Firefox 163, so a module of an older level gets the update notice.
 - A zoom sent before the viewer has loaded is lost, and the module does not send it again.
 
+## Counted back and forward in the module
+
+Status: built, level 26, hello feature `history_jump`. The module side is `desertfox-history.js`. The extension side is `page.back` and `page.forward` in `src/commands/page.ts`.
+
+The page route does nothing for a count past an end of the history, and a locked page can only step. The parent process reads the session history's index and count, so the module jumps exactly and clamps.
+
+- The request is `page_history.go { tab_id, steps }`. `steps` is a signed whole number, never 0, at most `MAX_HISTORY_STEPS` (`MAX_COUNT`) either way. The core's checker refuses anything else before the handler runs, so the handler reads a valid number. The extension sends at most `MAX_COUNT`, so a count past that still reaches an end.
+- The module finds the tab by id, needs `may_act` for its window, reads `browsingContext.sessionHistory` for `index` and `count`, clamps `index + steps` to the first and last entry and calls `gotoIndex` on the tab's browser. A jump that lands on the current entry moves nothing and answers ok. The index is read when the request is handled, so a navigation between the request and the answer changes the start entry, not the clamp.
+- The tab need not be selected. The module refuses a tab that is gone or closing, a window `may_act` refuses (a private window it may not act in), and a tab with no `browsingContext` or no readable index and count, which is what a discarded or lazy tab has. Loading such a tab would do more than a count asks.
+- The extension asks only when the hello says `history_jump` and the count is above 1. A refusal falls through to today's routes: the page bundle's jump, then single steps. No answer in time ends the command with a refusal and moves nothing else, because the module may have jumped already. An older module has no feature, so the old routes run with no compatibility code. Count 1 stays `tabs.goBack` or `tabs.goForward`.
+- One traversal asks `beforeunload` once, as `gotoIndex` gives. Counted macros and `.` replay the count as for any command that counts itself.
+- Tests: `test/browser_module/history.test.ts` (the clamp at both ends, the refusals, a tab that closes or navigates between the request and the answer, an unselected tab, a private window), `test/commands/page_history.test.ts` (the route choice and the fallbacks) and `test/shared/browser_module_protocol.test.ts` (the arguments).
+
 ## Selection in the strip
 
 Space, `J` and `K` with the focus in the vertical strip select tabs and move them. They are the rows `sidebar.select`, `sidebar.move_down` and `sidebar.move_up` of the sidebar table, so a user rebinds them like any row. In a panel they stay unbound and fall through, so `J` there is still the next tab.
