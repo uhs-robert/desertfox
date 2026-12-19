@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { initial_state, vim_key } from "../../src/shared/vim_edit/index.ts";
+import { land_edit } from "../../src/shared/vim_session/direct_adapter.ts";
 import { create_rich_box, run_command } from "../../src/shared/vim_rich/box.ts";
 import type { RichBox } from "../../src/shared/vim_rich/box.ts";
 
@@ -127,7 +128,7 @@ function block_editor(rows: [tag: string, text: string, chip?: "chip"][], on_com
     },
   } as unknown as Window & typeof globalThis;
   const box: RichBox = create_rich_box(win, host);
-  return { box, log, reads: () => reads, tags: () => held.map((row) => row.localName), run: (start: number, end: number, insert: string) => (box.setSelectionRange(start, end), run_command(win, host, box, insert ? "insertText" : "delete", insert)) };
+  return { box, win, host, log, reads: () => reads, tags: () => held.map((row) => row.localName), run: (start: number, end: number, insert: string) => (box.setSelectionRange(start, end), run_command(win, host, box, insert ? "insertText" : "delete", insert)) };
 }
 
 // The engine's edit for the keys on a text, landed in the editor.
@@ -195,9 +196,32 @@ test("a join that would block the app for seconds stops after its first rows, wi
     const { box, log, run } = block_editor(texts.map((text) => ["p", text]), () => (now += ms));
     return { landed: run(0, box.value.length, texts.join(" ")), joins: log.length, why: box.refusal_ };
   };
-  assert.deepEqual(join_all(200, 20), { landed: false, joins: 6, why: "The selection is too large" });
+  assert.deepEqual(join_all(200, 20), { landed: false, joins: 26, why: "The selection is too large" });
   assert.deepEqual(join_all(200, 5), { landed: true, joins: 199, why: "" });
   assert.deepEqual(join_all(3, 200), { landed: true, joins: 2, why: "" }, "a slow machine still joins a few rows");
+});
+
+test("one slow first join does not make an ordinary 10J or 20J give up", (t) => {
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
+  for (const rows of [10, 20]) {
+    const texts = Array.from({ length: rows }, (_, row) => `row ${row}`);
+    let first = true;
+    const { box, run } = block_editor(texts.map((text) => ["p", text]), () => ((now += first ? 170 : 2), (first = false)));
+    assert.equal(run(0, box.value.length, texts.join(" ")), true, `${rows} rows`);
+    assert.equal(box.refusal_, "");
+    assert.equal(box.value, texts.join(" "));
+  }
+});
+
+test("with accept_changed a join that gives up is refused with the reason, not taken as the editor's own result", (t) => {
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
+  const texts = Array.from({ length: 200 }, (_, row) => `row ${row}`);
+  const { box, win, host } = block_editor(texts.map((text) => ["p", text]), () => (now += 20));
+  const exec = (command: "insertText" | "delete" | "undo" | "redo", text?: string) => run_command(win, host, box, command, text);
+  const landing = land_edit(box, { start: 0, end: box.value.length, insert: texts.join(" ") }, exec, true);
+  assert.deepEqual(landing, { ok: false, why: "refused", message: "The selection is too large" });
 });
 
 test("a join that Firefox would cut short is refused before its first edit, with the reason", () => {

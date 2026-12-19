@@ -60,7 +60,7 @@ export function land_edit(box: TextBox, edit: Edit, exec: Exec = real_exec, acce
   as_own_edit(() => (insert === "" ? exec("delete") : exec("insertText", insert)));
   const after = box.value;
   if (after === expected) return LANDED;
-  if (accept_changed && after !== before && with_one_blank(after) === with_one_blank(expected)) return { ok: true, changed_: true };
+  if (accept_changed && !box.refusal_ && after !== before && with_one_blank(after) === with_one_blank(expected)) return { ok: true, changed_: true };
   // `insertText` answers true when the page cancels, so only the value says what happened.
   return { ok: false, why: "refused", message: box.refusal_ || (after === before ? "The field did not take the edit" : "The field changed the edit") };
 }
