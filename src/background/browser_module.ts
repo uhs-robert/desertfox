@@ -130,7 +130,7 @@ import { media_rows_of } from "./browser_module_media_keys.ts";
 import { item_rows_of } from "./browser_module_item_keys.ts";
 import { keymap_mode_rows_of } from "./browser_module_keymap_modes.ts";
 import { window_rows_of } from "./window_keys.ts";
-import { is_reply, MAX_ERROR_CHARS } from "../shared/browser_module_protocol.ts";
+import { is_reply, is_too_old, MAX_ERROR_CHARS } from "../shared/browser_module_protocol.ts";
 import { UI_STYLE_NAMES } from "../shared/ui_style_names.ts";
 import { touches_settings } from "../shared/storage_watch.ts";
 import { keep_chain, warn_and_go } from "../shared/swallow.ts";
@@ -764,6 +764,8 @@ export type BrowserModuleDeps = {
   // `notice.show`: a toast on the tab, through the path a refusal takes to a locked page, and whether a tab id names an open tab. Without both, a notice shows nothing.
   show_notice?: (tab_id: number, id: string, text: string, kind: ToastKind) => Promise<void>;
   tab_exists?: (tab_id: number) => Promise<boolean>;
+  // The tab the user is on, for the notice of a key that came too late.
+  active_tab?: () => Promise<number | undefined>;
   // Whether the page code of the panel of this surface id still runs there (`surfaces.ts`), so a late report writes no entry.
   is_live_surface?: (surface: number) => Promise<boolean>;
   // Hears each change of the status the settings page shows: `undefined` when the setting turns off, else the result of the last hello check.
@@ -777,9 +779,22 @@ export type BrowserModuleDeps = {
 
 export type SurfaceReport = { mode: Mode; badge?: VimBadgeMode } | { bar: Record<string, unknown> } | { list: true };
 
+// After a write of tab changes failed, the wait before the state is written again.
+const TAB_REPAIR_DELAY_MS = 1000;
+
+// A key the module forwarded waited past its age limit (`is_too_old`), so it did not run. The gap makes a burst of them, or a held key, one notice.
+export const LATE_KEY_NOTICE_ID = "browser_module.late_key";
+export const LATE_KEY_NOTICE_TEXT = "DesertFox was busy, so your key did not run. Press it again";
+export const LATE_KEY_NOTICE_GAP_MS = 2000;
+
 export function create_browser_module(deps: BrowserModuleDeps) {
   let queue: Promise<unknown> = Promise.resolve();
+  // The tab changes of the last step in the queue, while that step waits. A change joins them, so a burst of tabs takes one write of the state and a key the module forwards does not wait behind one per tab.
+  // Any other work put in the queue ends the batch. A close that joined a batch ahead of a toast or bar report of its tab would let that report write the closed tab back.
+  type TabChange = { tab_id: string; record: TabModeRecord | undefined };
+  let open_batch: { changes: TabChange[]; written: Promise<void> } | undefined;
   const enqueue = <T>(step: () => Promise<T>): Promise<T> => {
+    open_batch = undefined;
     const run = queue.then(step);
     queue = keep_chain(run);
     return run;
@@ -1034,6 +1049,24 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     await deps.show_notice(tab_id, `module_notice.${notice}`, text, kind);
   };
 
+  const started_at = deps.now();
+  let late_key_notice_at = Number.NEGATIVE_INFINITY;
+  // Whether an entry of the module's list is a key the user pressed that waited too long here. After a restart nothing tells a key the last background ran from one it dropped, so a key from before the start counts as neither.
+  const is_late_key = (item: unknown): boolean => {
+    const checked = validate_message(item, kinds.from_module);
+    if (!checked.ok || is_reply(checked.value)) return false;
+    const { kind, sent_at } = checked.value;
+    return kind === "run" && sent_at !== undefined && sent_at >= started_at && is_too_old(checked.value, kinds.from_module, deps.now());
+  };
+  // Runs outside the queue, because the toast takes a turn in it.
+  const show_late_key_notice = async (): Promise<void> => {
+    const now = deps.now();
+    if (now - late_key_notice_at < LATE_KEY_NOTICE_GAP_MS) return;
+    late_key_notice_at = now;
+    const tab_id = await deps.active_tab?.();
+    if (tab_id !== undefined) await deps.show_notice?.(tab_id, LATE_KEY_NOTICE_ID, LATE_KEY_NOTICE_TEXT, "warning");
+  };
+
   const handlers: BrowserModuleDeps["handlers"] = { ...deps.handlers, "visual.report": report_visual_mode, "notice.show": show_module_notice };
 
   const run_request = async (request: ModuleRequest): Promise<ModuleReply | undefined> => {
@@ -1053,7 +1086,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
 
   // Handles each message of the module list that is new. Refusals go out in one rewrite of the extension's list, and each handler's reply when it settles.
   const answer_module_messages = async (): Promise<void> => {
-    const checked = validate_message_list((await deps.session.get(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY))[BROWSER_MODULE_FROM_MODULE_STORAGE_KEY], kinds.from_module, deps.now());
+    const list = (await deps.session.get(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY))[BROWSER_MODULE_FROM_MODULE_STORAGE_KEY];
+    const checked = validate_message_list(list, kinds.from_module, deps.now());
     if (!checked.ok) return;
     const outbox = await read_outbox();
     const answered = new Set(outbox.flatMap((message) => ("reply_to" in message ? [message.reply_to] : [])));
@@ -1076,6 +1110,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     }
     for (const { id, error } of checked.value.refused) {
       if (seen(id)) continue;
+      // A refusal carries no kind, so the request itself says whether it was a key.
+      if (is_late_key((list as ({ id?: unknown } | null)[]).find((item) => item?.id === id))) void show_late_key_notice().catch(warn_and_go("browser_module.late_key_notice"));
       handled.add(id);
       replies.push({ v: BROWSER_MODULE_PROTOCOL_VERSION, reply_to: id, ok: false, error });
     }
@@ -1204,6 +1240,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       devtools_keys_sent = false;
       hello_generation++;
       set_bar_seen(false);
+      repair_due = false;
       await deps.session.remove([BROWSER_MODULE_STATE_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY, BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY]);
       deps.on_status?.(undefined);
       return;
@@ -1284,23 +1321,83 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const hint_mode_keys = hint_mode_keys_of_keymap(keymap);
     const { media_keys } = locked;
     await write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: !disabled, keys: key_rows_of(keymap, locked.check_args), tabs, ...(sidebar_keys.length > 0 && { sidebar_keys }), ...(normal_once_keys.length > 0 && { normal_once_keys }), ...(focus_keys.length > 0 && { focus_keys }), ...(pane_groups.length > 0 && { pane_groups }), ...(sidebar_groups.length > 0 && { sidebar_groups }), ...(chrome_hint_keys.length > 0 && { chrome_hint_keys }), ...(bar_theme && { bar_theme }), ...(ui_style && hello_ui_styles.includes(ui_style) && { ui_style }), ...(bar && { bar }), ...(blur_on_load ? { blur_on_load } : {}), ...(fits && { tree: recorded(fits) }), ...(address_trees.length > 0 && { address_trees: address_trees.map((entry) => ({ ...entry, tree: recorded(entry.tree) })) }), page_hints: true, hint_reload: true, ...(which_key && { which_key }), ...(insert_keys && { insert_keys }), ...(insert_timeout_ms !== undefined && { insert_timeout_ms }), hint_mode_keys, ...(tab_range_keys.length > 0 && { tab_range_keys }), ...(caret_keys && { caret_keys }), ...(media_keys && { media_keys }), ...(hello_hints.grab_moves && keymap?.grab_step_px !== undefined && { grab_step_px: keymap.grab_step_px }), ...(grab_keys && { grab_keys }), ...(item_keys && { item_keys }), ...(keymap_modes && { keymap_modes }), ...(window_keys.length > 0 && { window_keys }), ...replay_part(published_replay), ...(surfaces && { surfaces }), ...(vim_field && { vim_field }) });
+    repair_due = false;
     request_hello_read();
     request_messages_read();
   };
 
-  const tab_changed_now = async (tab_id: string, record: TabModeRecord | undefined): Promise<void> => {
+  // A write of tab changes failed, so the state lacks them. A full sync makes it good: the records are in storage, and the rest of a tab's entry is in the maps above, which hold the changes already.
+  let repair_due = false;
+  let repair_timer = false;
+  const repair_now = async (): Promise<void> => {
+    if (!repair_due) return;
+    try {
+      await sync_now();
+    } catch (error) {
+      repair_later();
+      throw error;
+    }
+  };
+  const repair_later = (): void => {
+    repair_due = true;
+    if (repair_timer) return;
+    repair_timer = true;
+    deps.later(() => {
+      repair_timer = false;
+      void enqueue(repair_now).catch(warn_and_go("browser_module.repair_tabs"));
+    }, TAB_REPAIR_DELAY_MS);
+  };
+
+  const forget_tab = (tab_id: string): void => {
+    for (const kept of [bars, toasts, visual_modes, child_keys, frame_keys, loading]) kept.delete(tab_id);
+  };
+
+  const write_tab_changes = async (changes: readonly TabChange[]): Promise<void> => {
     if (!(await deps.is_on())) return;
     const state = await read_state();
     // No state yet: a full sync is on its way or the setting just turned off.
     if (state === undefined) return;
-    // A tab with no entry has nothing to clear, so a close need not rewrite the whole state.
-    if (record === undefined && !(tab_id in state.tabs)) return void (bars.delete(tab_id), toasts.delete(tab_id), visual_modes.delete(tab_id), child_keys.delete(tab_id), frame_keys.delete(tab_id), loading.delete(tab_id));
     const tabs = { ...state.tabs };
-    // A tab that closed, or whose new page took over, has nothing half-typed any more.
-    if (record === undefined) (bars.delete(tab_id), toasts.delete(tab_id), visual_modes.delete(tab_id), child_keys.delete(tab_id), frame_keys.delete(tab_id), loading.delete(tab_id));
-    if (record === undefined) delete tabs[tab_id];
-    else if (tab_id in tabs || Object.keys(tabs).length < MAX_STATE_TABS) tabs[tab_id] = tab_of_record(tab_id, record);
-    await write_state({ ...state, tabs });
+    let changed = false;
+    // In order, not only the last per tab: a page that took over in between took the old page's half-typed keys with it.
+    for (const { tab_id, record } of changes) {
+      // A tab that closed, or whose new page took over, has nothing half-typed any more.
+      if (record === undefined) forget_tab(tab_id);
+      // A tab with no entry has nothing to clear, so a close need not rewrite the whole state.
+      if (record === undefined && !(tab_id in tabs)) continue;
+      changed = true;
+      if (record === undefined) delete tabs[tab_id];
+      else if (tab_id in tabs || Object.keys(tabs).length < MAX_STATE_TABS) tabs[tab_id] = tab_of_record(tab_id, record);
+    }
+    if (repair_due) await sync_now();
+    else if (changed) await write_state({ ...state, tabs });
+  };
+
+  const tabs_changed_now = async (changes: readonly TabChange[]): Promise<void> => {
+    try {
+      await write_tab_changes(changes);
+    } catch (error) {
+      // A step that failed before it reached the maps leaves a closed tab in them, and the repair would write it back.
+      for (const { tab_id, record } of changes) if (record === undefined) forget_tab(tab_id);
+      repair_later();
+      throw error;
+    }
+  };
+
+  // Resolves once the write that holds the change landed, and rejects when that write failed.
+  const tab_changed = (tab_id: string, record: TabModeRecord | undefined): Promise<void> => {
+    if (open_batch) {
+      open_batch.changes.push({ tab_id, record });
+      return open_batch.written;
+    }
+    const changes: TabChange[] = [{ tab_id, record }];
+    const written = enqueue(() => {
+      // A change that comes from here on waits for the next write.
+      if (open_batch?.changes === changes) open_batch = undefined;
+      return tabs_changed_now(changes);
+    });
+    open_batch = { changes, written };
+    return written;
   };
 
   // A content frame reports what the bar shows. The top frame's report replaces the tab's entry and ends the child's keys, unless it is marked `child`: then a child frame holds the focus, the report has no keys of its own, and the child's keys stay. A child frame says only what it has half-typed. `site` never reaches a private tab.
@@ -1418,7 +1515,6 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   };
 
   const sync = (): Promise<void> => enqueue(sync_now);
-  const tab_changed = (tab_id: string, record: TabModeRecord | undefined): Promise<void> => enqueue(() => tab_changed_now(tab_id, record));
 
   return {
     // Run at each background start, and after anything that changes the setting, the keymap or the switch.
@@ -1459,7 +1555,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
       if (COMPILED_KEYMAP_STORAGE_KEY in changes || THEME_STORAGE_KEY in changes || DISABLED_STORAGE_KEY in changes || touches_settings(changes, area)) void sync();
       for (const [key, change] of Object.entries(changes)) {
         const id = tab_id_of_key(key);
-        if (id !== undefined) void tab_changed(id, change.newValue as TabModeRecord | undefined);
+        if (id !== undefined) void tab_changed(id, change.newValue as TabModeRecord | undefined).catch(warn_and_go("browser_module.tab_changed"));
       }
     },
   };
