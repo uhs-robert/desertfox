@@ -44,7 +44,7 @@ export const payload_port =
 
     // The put needs the whole text of its register, with the characters that stand for images. The session runs the key again where the text has to be filtered, so the user hears only then that a part stays out.
     let is_filtered = false;
-    const whole = vim_key(state, token, { ...view, writable_: (text) => ((is_filtered = true), text) });
+    const whole = vim_key(state, token, { ...view, puts_payload_: true, writable_: (text) => ((is_filtered = true), text) });
     const { took_, put_, wrote } = whole;
     let steps_ = 0;
 

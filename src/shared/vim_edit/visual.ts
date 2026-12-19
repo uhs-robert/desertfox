@@ -50,7 +50,7 @@ export function shape_selection(text: string, caret: number, shape: VisualShape)
 const selection_home = (text: string, mode: VimMode, { anchor, caret }: VisualEnds, span: Span) => (mode === "visual_line" && row_of(text, caret) < row_of(text, anchor) ? caret : span.start);
 
 // `char` is the character that `r` puts in place of every character of the selection.
-export type VisualContext = OperatorContext & { mode: VimMode; ends: VisualEnds; count: number; break_at: number | undefined; char?: string | undefined; want: VimState["want"]; block?: BlockOps | undefined; indent?: Indent | undefined; writable_?: VimView["writable_"] };
+export type VisualContext = OperatorContext & { mode: VimMode; ends: VisualEnds; count: number; break_at: number | undefined; char?: string | undefined; want: VimState["want"]; block?: BlockOps | undefined; indent?: Indent | undefined; writable_?: VimView["writable_"]; puts_payload_?: VimView["puts_payload_"] };
 
 // The block operations of the `vim_block` bundle, which the engine reaches only through the view. `operate_` runs a key in block mode, `shape_` selects a recorded block again from the caret for `.`, `fill_` is the edit that copies the typed text into the other rows, and `put_` puts a block register. `draw_` and `clear_` show the block in the box.
 export type BlockOps = {
@@ -77,8 +77,7 @@ function replace_selection(key: "p" | "P", span: Span, c: VisualContext): Done {
   const after = apply_edit(c.text, edit);
   const whole_rows = register.linewise || span.linewise;
   const caret = whole_rows ? first_non_blank_in_row(after, span.start + around.length) : edit.insert.includes("\n") ? span.start : span.start + edit.insert.length - 1;
-  // A payload can change more than the text, such as a word that becomes a link.
-  return { ...put, caret: clamp_caret(after, caret), ...written, repeatable: true, counts_without_edit: register.payload !== undefined };
+  return { ...put, caret: clamp_caret(after, caret), ...written, repeatable: true, counts_without_edit: c.puts_payload_ };
 }
 
 // The caret is clamped against the text after the edit, which can be shorter or longer than before.

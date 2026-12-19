@@ -62,7 +62,8 @@ export type Indent = { width: number; expand: boolean };
 
 // What the adapter read from the field. `anchor` matters only in visual mode. A secret field (a password) never reads or writes a register.
 // `writable_` gives the part of a text that the field can take as typed text. Set it where a character of the field's text stands for something else (an image), and every put and every restored character goes through it. A text for a block keeps its columns.
-export type VimView = { text: string; caret: number; anchor: number; secret?: boolean | undefined; block?: BlockOps | undefined; indent?: Indent | undefined; writable_?: ((text: string, in_block?: boolean) => string) | undefined };
+// `puts_payload_` makes a put over the same text a change for `.`, since a payload can change more than the text, such as a word that becomes a link.
+export type VimView = { text: string; caret: number; anchor: number; secret?: boolean | undefined; block?: BlockOps | undefined; indent?: Indent | undefined; writable_?: ((text: string, in_block?: boolean) => string) | undefined; puts_payload_?: boolean | undefined };
 
 export type VimResult = {
   state: VimState;
