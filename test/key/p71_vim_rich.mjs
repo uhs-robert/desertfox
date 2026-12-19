@@ -369,6 +369,37 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
       await poll_until(`the markup back after ${name}`, async () => (await html()) === before);
     });
 
+  // A mail editor leaves a padding `<br>` that Firefox made out of the saved text, so the last `<br>` of a quote has to be the one that was there.
+  const without_ids = (html) => html.replace(/ id="\w+"/g, "");
+  for (const [name, rows, keys, after, seen = (html) => html] of [
+    ["2dd over two blank rows below a quote", "blanks", ["3", "j", "2", "d", "d"], (html) => html.replace('<br id="b1"><br id="b2">', "")],
+    ["dd on a row with text right below a quote", "answer", ["j", "d", "d"], (html) => html.replace('answer<br id="b1">', "")],
+    ["v j j d from a blank row", "blanks", ["3", "j", "v", "j", "j", "d"], (html) => html.replace('<br id="b1"><br id="b2">', "").replace("Body", "ody")],
+    // The quote goes whole here, so it has no `<br>` to keep. The second blank row stays.
+    ["3dd from the first row of a quote to a blank row", "blanks", ["j", "3", "d", "d"], (html) => without_ids(html).replace(/:<br>.*<br>(?=<span)/, ":</div><br>"), without_ids],
+  ])
+    await run_case(`plain: ${name} leaves the rows around it whole, and one u brings all back`, async () => {
+      await enter(`rich_plain_mail_${rows}_${keys.join("")}`);
+      const html = async () => seen(await in_active_tab(`document.getElementById("box").innerHTML`));
+      const before = await html();
+      const wait_html = (what, expected) => poll_until(what, async () => (await html()) === expected).catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
+      await press_keys(...keys);
+      await wait_html(`the rows after ${name}`, after(before));
+      await press_keys("u");
+      await wait_html(`the markup back after ${name}`, before);
+    });
+
+  await run_case("plain: dG that Firefox lands otherwise before a preformatted line feed at the end says so and stays in vim mode", async () => {
+    const page_id = "rich_plain_mail_feed";
+    await enter(page_id);
+    const html = () => in_active_tab(`document.getElementById("box").innerHTML`);
+    const before = await html();
+    const mark = events.length;
+    await press_keys("d", "G");
+    await wait_event(mark, (event) => event.type === "toast" && event.page_id === page_id, "the toast of the refused delete");
+    expect((await html()) === before && label_of(page_id) === "VIM [N]", `badge ${label_of(page_id)}, markup ${await html()}`);
+  });
+
   // `document.activeElement` is the shadow host while the focus sits in the box, so a register write that reads it alone keeps the chip placeholder.
   await run_case("shadow: a yank over a chip and a put leave no chip placeholder in the text", async () => {
     const page_id = "rich_marks_shadow";
