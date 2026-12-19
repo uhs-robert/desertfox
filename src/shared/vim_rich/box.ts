@@ -179,11 +179,11 @@ function join_kind(above: DomPoint | undefined, below: DomPoint | undefined): "w
 function is_bare_text(from: DomPoint | undefined, to: DomPoint | undefined): boolean {
   let node: Node | null | undefined = from?.node;
   if (node?.nodeType !== 3 || node.parentNode !== to?.node.parentNode) return false;
-  while (node && node !== to!.node) {
-    node = node.nextSibling;
-    if (node && node.nodeType !== 3 && (node as Element).localName !== "br") return false;
+  while (node !== to!.node) {
+    node = node!.nextSibling;
+    if (node?.nodeType !== 3 && (node as Element | null)?.localName !== "br") return false;
   }
-  return !!node;
+  return true;
 }
 
 // Joins of neighboring rows that hold only bare text become one, which types the rows between them again. The page then makes one edit and one undo step for thousands of rows.
@@ -194,7 +194,7 @@ function merge_bare_joins(win: RichWindow, value: string, cuts: PlacedCut[]): Pl
   for (const cut of cuts) {
     const above = merged.at(-1);
     cut.is_bare_ = is_bare_text(cut.from_, cut.to_);
-    if (above?.is_bare_ && cut.is_bare_ && is_bare_text(above.to_, cut.from_)) {
+    if (above?.is_bare_ && is_bare_text(above.to_, cut.to_)) {
       between.setStart(above.to_!.node, above.to_!.offset);
       between.setEnd(cut.from_!.node, cut.from_!.offset);
       const row = between.toString();
@@ -232,18 +232,26 @@ export function run_command(win: RichWindow, host: HTMLElement, box: RichBox, co
   };
   const begins_row = (index: number, of = value): boolean => !index || of[index - 1] === "\n";
   const is_whole_row = (start: number, end: number, of = value): boolean => begins_row(start, of) && (of[end] ?? "\n") === "\n";
-  // Deletes over a border.
-  const cut_rows = (start: number, end: number): boolean => {
-    if (!is_whole_row(end, end)) return replace(start, end);
-    // An empty row that is a `<br>` beside other content goes by itself. A delete that begins in the block above would take the last break of that block too, and Firefox then draws one that a mail editor leaves out of the saved text.
-    const row = box.edge_at_(end);
-    // Not the only row of its block, such as an empty paragraph, and not a list item, whose marker would stay.
-    if (end > start && row?.block?.textContent && !row.block.closest("li,dt,dd")) {
-      select(win, row, { node: row.node, offset: row.offset + 1 });
-      return execute(win, "delete") && (end - start === 1 || replace(start, end - 1));
+  // Deletes from `start` to the end of a row, over the border above that row. `empties_below` says that the row below has just lost its text.
+  const cut_rows = (start: number, end: number, empties_below = false): boolean => {
+    const row = value.indexOf("\n", start) + 1;
+    const [above, first, last, below] = [start, row, end, end + 1].map(box.edge_at_);
+    const block = last?.block;
+    // The `<br>` of the last row stands after its text, or is its point where it has none.
+    const own_break = last && ((last.node.childNodes[last.offset] ?? last.node.nextSibling) as Element | null);
+    // Rows that stand beside the block above them go with their own `<br>`, not with the break before them. That one is the last of the block above, and Firefox would draw one in its place that a mail editor leaves out of the saved text.
+    // Not where the row of `start` goes whole too or the rows end their block, since an empty block would stay. Not below a table cell, where Firefox deletes no lone `<br>`, nor above an emptied row, whose `<br>` it would move out of its block.
+    const ends_in_own_break = own_break?.localName === "br" && !(last!.node as Text).data?.[last!.offset];
+    const stands_beside_block_above = first?.block === block && above?.block !== block && !above?.block?.closest("td,th");
+    const leaves_no_empty_block = (row === start + 1 || !begins_row(start)) && block?.contains(below?.block as Node);
+    if (ends_in_own_break && stands_beside_block_above && leaves_no_empty_block && !empties_below) {
+      select(win, first!, first!);
+      win.getSelection()!.getRangeAt(0).setEndAfter(own_break);
+      // Two deletes at the most, and each changes the text, so the undo walk passes both.
+      return execute(win, "delete") && (row === start + 1 || replace(start, row - 1));
     }
     // Firefox changes the block of an empty last row with no change of the text, where the undo walk would stop, so a guard fills the row first.
-    return replace(end, end, GUARD) && replace(start, end + 1);
+    return is_whole_row(end, end) ? replace(end, end, GUARD) && replace(start, end + 1) : replace(start, end);
   };
   // Every point comes from the one model of the text before the edit. A new model for each cut would read the whole host again, which takes minutes over thousands of rows.
   const placed = (joins ?? cuts_of(was, text, selectionStart)).map((cut): PlacedCut => {
@@ -264,16 +272,16 @@ export function run_command(win: RichWindow, host: HTMLElement, box: RichBox, co
     if (is_join && done && spent > 500 && spent * cuts.length > MAX_JOIN_MS * done) {
       box.refusal_ = "The selection is too large";
       // Each join is one step of the page's undo or more. Only the text shows that all of them landed, since `insertText` answers true also when the page cancels it.
+      const now = box.value;
       const landed_from = cuts[done - 1]!.start_;
-      const landed_length = cuts.slice(0, done).reduce((length, cut) => length - (cut.end_ - cut.start_) + cut.insert_.length, value.length - landed_from);
-      if (box.value === value.slice(0, landed_from) + expected.slice(expected.length - landed_length)) box.sure_steps_ = done;
+      if (now === value.slice(0, landed_from) + expected.slice(landed_from - now.length)) box.sure_steps_ = done;
     }
     if (box.refusal_) return false;
     const is_item_row = from?.block?.closest("li,dt,dd");
     // Whole rows go with the break before them, and what the cut takes of the row below them goes by itself, so that row stays in its block. In a list item Firefox would leave a line break beside the marker of Quill.
     if (!text && (kind_ !== "whole" || (is_item_row && begins_row(end))) && start && begins_row(start)) {
       const last_row = value.lastIndexOf("\n", end - 1) + 1;
-      return (last_row === end || replace(last_row, end)) && cut_rows(start - 1, last_row - 1);
+      return (last_row === end || replace(last_row, end)) && cut_rows(start - 1, last_row - 1, last_row < end && is_whole_row(last_row, end));
     }
     const kept = writable_text(insert_);
     if (kind_ === "part") {
@@ -303,8 +311,7 @@ export function run_command(win: RichWindow, host: HTMLElement, box: RichBox, co
     const at = cuts_of(now, expected, 0)[0]!.start_;
     const row = begins_row(at, now) ? at : at + 1;
     if (!row || !is_whole_row(row, row, now)) break;
-    box.setSelectionRange(row, row);
-    execute(win, "delete");
+    replace(row, row);
   }
   return landed;
 }
