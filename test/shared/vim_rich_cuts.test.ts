@@ -286,6 +286,8 @@ function quote_editor(parts: string[], cancels: (nth: number) => boolean = () =>
   const selection = { anchorNode: first, anchorOffset: 0, focusNode: first, focusOffset: 0, setBaseAndExtent: (anchorNode: Leaf, anchorOffset: number, focusNode: Leaf, focusOffset: number) => void Object.assign(selection, { anchorNode, anchorOffset, focusNode, focusOffset }) };
   const win = {
     MutationObserver: class { observe() {} takeRecords() { return records.splice(0); } },
+    KeyboardEvent: class extends Event { constructor(type: string) { super(type, { cancelable: true }); } },
+    navigator: { platform: "Linux" },
     getSelection: () => selection,
     getComputedStyle: (element: { localName: string }) => ((element as unknown) === host && reads++, { display: element.localName === "div" ? "block" : "inline", whiteSpace: "pre-wrap" }),
     document: {
@@ -337,7 +339,7 @@ function quote_editor(parts: string[], cancels: (nth: number) => boolean = () =>
   const exec = (command: "insertText" | "delete" | "undo" | "redo", text?: string) => (command === "undo" ? win.document.execCommand("undo") : run_command(win, host, box, command, text));
   // The rows as `parts` writes them, with each link and image where it stands.
   const markup = () => kept.map((leaf) => (leaf.localName === "br" ? "\n" : leaf.localName ? "![]" : leaf.parentNode === host ? leaf.data : `[${leaf.data}]`)).join("");
-  return { box, exec, log, reads: () => reads, undo_steps: () => undo_stack.length, markup };
+  return { win, box, exec, log, reads: () => reads, undo_steps: () => undo_stack.length, markup };
 }
 
 const in_rows = (rows: string[]): string[] => rows.flatMap((row, at) => (at ? ["\n", row] : [row]));
@@ -430,17 +432,39 @@ test("a J that gives up restores every row, reads the text a few times only and 
   }
 });
 
-test("a J that gives up takes no unread undo step when the page cancelled some joins, or the editor keeps its own history", async (t) => {
+test("a J that gives up takes no unread undo step when the page cancelled some joins", async (t) => {
   let now = 0;
   t.mock.method(Date, "now", () => (now += 10));
-  for (const editor of [quote_editor(LINKED, (nth) => nth % 2 === 0), quote_editor(LINKED, undefined, ".ProseMirror")]) {
-    const was = editor.markup();
-    const joins = () => editor.log.length;
-    await join_all_rows(editor);
-    assert.ok(joins() > 40);
-    assert.equal(editor.box.sure_steps_, 0);
-    assert.equal(editor.markup(), was);
-  }
+  const editor = quote_editor(LINKED, (nth) => nth % 2 === 0);
+  const was = editor.markup();
+  await join_all_rows(editor);
+  assert.ok(editor.log.length > 40);
+  assert.equal(editor.box.sure_steps_, 0);
+  assert.equal(editor.markup(), was);
+});
+
+test("a J that gives up leaves the typing before it in an editor that takes the undo key and walks several edits in one step", async (t) => {
+  let now = 0;
+  t.mock.method(Date, "now", () => (now += 10));
+  const editor = quote_editor(LINKED);
+  editor.box.setSelectionRange(0, 0);
+  for (const word of ["older ", "newer "]) editor.exec("insertText", word);
+  const was = editor.markup();
+  const typed_steps = editor.undo_steps();
+  const browser_undo = () => editor.win.document.execCommand("undo");
+  // Five joins in a step. The typing is a step of its own.
+  const take_key = (event: Event) => {
+    if (editor.undo_steps() <= typed_steps) browser_undo();
+    else for (let nth = 0; nth < 5 && editor.undo_steps() > typed_steps; nth++) browser_undo();
+    event.preventDefault();
+    return false;
+  };
+  Object.assign(editor.box.host_, { dispatchEvent: take_key });
+  const { toasts } = await join_all_rows({ ...editor, exec: (command, text) => run_command(editor.win, editor.box.host_, editor.box, command, text) });
+  assert.ok(editor.log.length > 40);
+  assert.deepEqual(toasts, ["The selection is too large"]);
+  assert.equal(editor.markup(), was);
+  assert.equal(editor.undo_steps(), typed_steps);
 });
 
 test("a delete of the empty row below a split quote takes that row's own break and leaves the quote's last one", () => {
