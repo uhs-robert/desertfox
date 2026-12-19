@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import vm from "node:vm";
 import { create_browser_module } from "../../src/background/browser_module.ts";
 import { BROWSER_MODULE_PROTOCOL_VERSION, EXTENSION_TO_MODULE_KINDS, MODULE_TO_EXTENSION_KINDS, SIDEBAR_ONCE_KIND, sidebar_keys_of, tab_range_keys_of, validate_message_list, validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
@@ -100,7 +101,8 @@ function make_target() {
   };
 }
 
-function setup({ written = state() as unknown, vertical = false, panel_url = HISTORY_URL, core_patch = (source: string) => source, sidebar_patch = (source: string) => source } = {}) {
+// `one_window_object`: the window list gives the window as its own files see it, as in Firefox, so what two features keep per window meets.
+function setup({ one_window_object = false, written = state() as unknown, vertical = false, panel_url = HISTORY_URL, core_patch = (source: string) => source, sidebar_patch = (source: string) => source } = {}) {
   const firefox = create_firefox({ extra_files: { [SIDEBAR_FILE]: sidebar_patch(source_of(SIDEBAR_FILE)), [COMMANDS_FILE]: source_of(COMMANDS_FILE) }, patch_source: (name, source) => (name === "desertfox-browser.js" ? core_patch(source) : source) });
   const watchers = new Set<{ observe(subject: unknown, topic: string): void }>();
   const typed: string[] = [];
@@ -187,7 +189,8 @@ function setup({ written = state() as unknown, vertical = false, panel_url = HIS
     },
     getBrowserContainer: (each: unknown) => containers.get(each),
   });
-  firefox.Services.wm = { getEnumerator: () => [win] };
+  const own_window = (): typeof win => vm.runInContext("globalThis", fake.win.context!);
+  firefox.Services.wm = { getEnumerator: () => [one_window_object && fake.win.context ? own_window() : win] };
   fake.load();
 
   // The focus in the main document's view: the deepest element, with `commandDispatcher` naming the element the window holds.
@@ -214,7 +217,7 @@ function setup({ written = state() as unknown, vertical = false, panel_url = HIS
   const run_timers = () => {
     while (timers.length > 0) timers.splice(0).forEach((run) => run());
   };
-  return { firefox, win, fake, main_doc, panel_doc, page, tab, container_of, strip_tabs, label, group, tab_container, strip_events, removed, group_saving, all_tabs_panel, typed, timers, run_timers, focus, press, root, own, watchers };
+  return { own_window, firefox, win, fake, main_doc, panel_doc, page, tab, container_of, strip_tabs, label, group, tab_container, strip_events, removed, group_saving, all_tabs_panel, typed, timers, run_timers, focus, press, root, own, watchers };
 }
 
 // A tab that the window's tabbrowser knows, so a panel row's close finds its window.
@@ -1595,15 +1598,15 @@ test("in the sidebar's search box a key that binds nothing after the chord is ea
   assert.deepEqual(runs(), [{ keys: "g t", count: 0 }]);
 });
 
-test("keys typed after a line key go to the line's text once: the panel's take_held_keys, or the extension's held_keys.take", async () => {
+test("keys typed after a line key go to the line's text once: the opener of the panel, or the extension's held_keys.take", async () => {
   const { firefox, win, panel_doc, focus, press, write, answer_runs } = once_setup({ written: chord_state() });
-  const core = firefox.Services.desertfox_browser_module as { take_held_keys(win: unknown, end?: boolean): string };
+  const core = firefox.Services.desertfox_browser_module as { claim_line_keys(win: unknown): { take(): string[] } };
   focus(panel_row(panel_doc));
   press("o", alt_o);
   press(":");
   for (const key of ["b", "d", "Backspace", "e"]) assert.ok(press(key).prevented, key);
-  assert.equal(core.take_held_keys(win, false), "be");
-  assert.equal(core.take_held_keys(win, false), "", "the text was given twice");
+  assert.deepEqual(plain(core.claim_line_keys(win).take()), ["b", "d", "<Backspace>", "e"]);
+  assert.deepEqual(plain(core.claim_line_keys(win).take()), [], "the keys were given twice");
   answer_runs();
   await settle();
   press("o", alt_o);
@@ -2249,13 +2252,13 @@ test("a forwarded key goes out as a run, a prefix holds for its next key, and no
 
 test(": falls through to the line, and the keys typed fast go to its text until the extension answers", async () => {
   const { firefox, win, panel_doc, focus, press, runs, held, answer_runs } = fall_setup();
-  const core = firefox.Services.desertfox_browser_module as { take_held_keys(win: unknown, end?: boolean): string };
+  const core = firefox.Services.desertfox_browser_module as { claim_line_keys(win: unknown): { take(): string[] } };
   focus(panel_row(panel_doc));
   assert.ok(press(":").prevented);
   assert.deepEqual(runs(), [{ keys: ":", count: 0 }]);
   for (const key of ["b", "d"]) assert.ok(press(key).prevented, key);
   assert.equal(held(), "sidebar_once");
-  assert.equal(core.take_held_keys(win, false), "bd");
+  assert.equal(core.claim_line_keys(win).take().join(""), "bd");
   answer_runs();
   await settle();
   assert.equal(held(), undefined);
@@ -3272,6 +3275,19 @@ test("/ in the strip asks the extension for the find line over the selected tab 
   await settle();
   assert.deepEqual(sent("strip_find.ask").map((message) => message.args), [{ tab_id }]);
   assert.deepEqual(all_tabs_panel, []);
+});
+
+test("keys typed behind / in the strip are held for the line, and an ask the extension refuses gives them back to the strip", async () => {
+  const env = find_setup({ one_window_object: true });
+  const core = env.firefox.Services.desertfox_browser_module as { claim_line_keys(win: unknown): { take(): string[] } };
+  env.press("/");
+  for (const key of ["j", "x"]) assert.ok(env.press(key).prevented, key);
+  assert.deepEqual(plain(core.claim_line_keys(env.own_window()).take()), ["j", "x"]);
+  env.press("/");
+  env.press("j");
+  await settle();
+  await answer_ask(env, "The tab that asked is gone");
+  assert.deepEqual(plain(core.claim_line_keys(env.own_window()).take()), []);
 });
 
 test("an extension that does not know the strip find, by either real text, gets the all tabs panel", async () => {

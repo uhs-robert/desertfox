@@ -96,7 +96,7 @@ export type ContentDeps = {
   browser_module: Pick<ReturnType<typeof create_browser_module>, "bar_report" | "bar_active" | "bar_focus" | "surface_report">;
   is_locked_tab: (tab_id: number) => Promise<boolean>;
   context_menu_pick: ContextMenuPickDeps;
-  cmdline_panel: Pick<CmdlinePanel, "opened" | "asker_of" | "closed" | "open_for_surface" | "line_step">;
+  cmdline_panel: Pick<CmdlinePanel, "opened" | "take_keys" | "asker_of" | "closed" | "open_for_surface" | "line_step">;
 };
 
 // The caret of a field where vim mode draws its own (`field_caret`). Only the focused field has it, so a field the mode left keeps its caret even before the sheet is removed.
@@ -296,6 +296,7 @@ export const content_handlers = (deps: ContentDeps) => {
     },
     open_cmdline: { from: "any", run: (request, sender) => get_config().then(() => cmdline.open(request.ticket, sender.tab?.id, sender.frameId, sender.tab?.windowId, sender.tab, sender.tab?.incognito === true, request.mode)) },
     open_panel_cmdline: { from: "any", run: (_request, sender) => get_config().then(() => deps.cmdline_panel.opened(sender)) },
+    take_panel_keys: { from: "any", run: (_request, sender) => deps.cmdline_panel.take_keys(sender) },
     close_panel_cmdline: { from: "any", run: (_request, sender) => deps.cmdline_panel.closed(sender) },
     record_cmdline: {
       from: "any",

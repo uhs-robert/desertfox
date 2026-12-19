@@ -1,7 +1,7 @@
 // DesertFox browser module, the command line panel: DesertFox's own command line page in a panel over a locked page (about: pages, the PDF viewer, Reader View). See docs/design/browser_module.md, "The command line panel".
 // It answers `cmdline_panel.open { tab_id, strip?, place? }`. `place` is `bottom`, `top` or `center` and anything else means the bottom. The panel holds a remote <browser> that loads the fixed page `cmdline.html` of DesertFox, built as Firefox builds an extension's toolbar popup (ExtensionPopups.sys.mjs),
 // so the page runs in DesertFox's own process with DesertFox's principal, never the system principal. The extension names only the tab. The address is a constant here, with a random key this file makes.
-// The reply carries the key and the keys typed since the line was asked for, as JSON text. The page does the rest through the extension's own messages: the background admits it by its address, key included,
+// The reply carries the key as JSON text. The keys typed since the line was asked for stay in the core's hold until the page can take keys itself, and it asks for them once (`cmdline_panel.take_keys`). The page does the rest through the extension's own messages: the background admits it by its address, key included,
 // so no other copy of the page can act as the panel.
 // Over DevTools it opens for the tab the toolbox inspects, in the browser window of a docked toolbox or of a toolbox in a tab, anchored to the tab's whole browser container. A toolbox in a tab names the tab in its address, which the core reads (`tab_of_toolbox_address`).
 // From a DevTools window of its own it opens over the inspected tab's page, in that tab's browser window, and the focus goes back to the DevTools window when the line closes.
@@ -47,7 +47,7 @@
     const READY_TITLE = "1";
     const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
 
-    // Each window's open panel, by its close function.
+    // Each window's open panel, as { key, close, held }: the key of its page's address, its close function and the hold of the keys typed while it opens.
     const open_panels = new Map();
     // A page that failed to load once fails again, so later requests are refused and the extension opens the address bar instead.
     let load_failed = false;
@@ -197,11 +197,19 @@
       win.gBrowser.addTabsProgressListener(on_location);
       browser.addEventListener("DOMWindowClose", on_window_close, true);
       browser.addEventListener("pagetitlechanged", on_title);
-      open_panels.set(win, close);
+      // Firefox gives a new page no key for its first 100 ms and 3 frames, and the panel loads a new page each time, so the hold goes on over the shown panel until the page asks.
+      let shown = false;
+      const is_for_line = ({ originalTarget, target }) => {
+        const element = originalTarget ?? target;
+        return !shown || element === browser || element === doc.documentElement || element?.ownerDocument?.defaultView?.browsingContext?.embedderElement === browser;
+      };
+      const held = core.claim_line_keys(win, { from: devtools_window, on_escape: close, keeps: is_for_line });
+      open_panels.set(win, { key, close, held });
       panel.addEventListener(
         "popuphidden",
         () => {
           open_panels.delete(win);
+          held.end();
           win.gBrowser.tabContainer.removeEventListener("TabSelect", on_tab_select);
           win.gBrowser.removeTabsProgressListener(on_location);
           browser.removeEventListener("DOMWindowClose", on_window_close, true);
@@ -250,13 +258,12 @@
           if (!extension.remote) load_or_close();
           // The page's input takes the focus from the browser, which must have it first.
           browser.focus();
-          // The keys now reach the panel, so the page under it needs no hold. Keys typed since the reply below are dropped.
-          core.take_held_keys(win, true);
+          shown = true;
         },
         { once: true },
       );
       panel.openPopup(anchor, { position: "overlap", x: first.left, y: first.top });
-      return { ok: true, value: JSON.stringify({ key, typed: core.take_held_keys(win, false) }) };
+      return { ok: true, value: JSON.stringify({ key }) };
     }
 
     // A window raised from another one turns active a moment later (measured), and the line's input takes the focus only in the active window. False when it never did.
@@ -299,15 +306,23 @@
       const extension = ExtensionParent.GlobalManager.getExtension(EXTENSION_ID);
       if (!extension) return { ok: false, error: "DesertFox is not running" };
       if (!devtools_window) return open(win, extension, devtools, undefined, strip === 1, place_name);
+      // The keys still go to the DevTools window until the browser window is active, and its own hold would end as it loses the focus.
+      const held = core.claim_line_keys(win, { from: devtools_window });
       const active = await bring_forward(win);
       // The wait gave the user time to close the DevTools window, switch the tab or turn the module off.
       const still_asked = !devtools_window.closed && !win.closed && win.gBrowser.selectedTab === tab && core.may_act(win);
       const opened = !active ? { ok: false, error: "The browser window did not take the focus" } : still_asked ? open(win, extension, devtools, devtools_window, false, place_name) : { ok: false, error: "The tab that asked is no longer selected" };
+      if (!opened.ok) held.end();
       if (!opened.ok && !devtools_window.closed) devtools_window.focus();
       return opened;
     });
+    // Only the page of an open panel knows the panel's key, and the hold gives its keys once.
+    core.register_kind("cmdline_panel.take_keys", ({ panel }) => {
+      const asked = [...open_panels.values()].find(({ key }) => key === panel);
+      return asked ? { ok: true, value: asked.held.take().join(" ") } : { ok: false, error: "That command line is not open" };
+    });
     core.on_shut_down(() => {
-      for (const close of [...open_panels.values()]) close();
+      for (const { close } of [...open_panels.values()]) close();
     });
   }
 })(this);

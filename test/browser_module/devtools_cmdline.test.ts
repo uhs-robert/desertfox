@@ -5,7 +5,7 @@ import { test } from "node:test";
 import * as protocol from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { Node } from "./chrome_dom.ts";
-import { create_firefox, key_event } from "./fake_firefox.ts";
+import { COMMANDS_FILE, create_firefox, key_event, source_of } from "./fake_firefox.ts";
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const STATE = { v: 1, enabled: true, keys: [], tabs: {} };
@@ -28,7 +28,7 @@ function toolbox_document(host: Host, win: { document: unknown }, address: strin
 // `shim_maps: false` stands for a DevTools window whose toolbox is no tab's, as for a closed tab or a remote target.
 function world({ host = "docked" as Host, address = undefined as string | undefined, mapped = true, shim_maps = true, private_window = false, table = TABLE as unknown } = {}) {
   address ??= host === "tab" ? toolbox_address(INSPECTED_BROWSER_ID) : BARE;
-  const firefox = create_firefox();
+  const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE) } });
   firefox.start_extension();
   const inspected = { linkedBrowser: { browsingContext: { browserId: INSPECTED_BROWSER_ID } } };
   const other_tab = { linkedBrowser: { browsingContext: { browserId: 99 } } };
@@ -119,4 +119,17 @@ test("a table without the row, as from an older extension, leaves : to DevTools"
   await settle();
   assert.equal(env.press(":"), false);
   assert.deepEqual(env.asks(), []);
+});
+
+test("keys typed behind : in DevTools are held for the line, and an ask the extension refuses gives them back to DevTools", async () => {
+  for (const host of ["docked", "window"] as const) {
+    const env = world({ host });
+    await settle();
+    env.press(":");
+    assert.ok(["a", "Enter"].every((key) => env.press(key)), host);
+    assert.equal(env.press("b", env.field), true, `${host}: a field is no way around the hold`);
+    const ask = (env.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) as { id: string; kind?: string }[]).find(({ kind }) => kind === "devtools_cmdline.ask")!;
+    env.firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, reply_to: ask.id, ok: false, error: "no" }]);
+    assert.equal(env.press("b", env.field), false, host);
+  }
 });

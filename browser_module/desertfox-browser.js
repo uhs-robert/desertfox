@@ -37,7 +37,7 @@
 //   log_once(text)             One line in the browser console per distinct text.
 //   set_hello_flag(part, on)   Anywhere: say whether a part on MODULE_PARTS below runs. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean, and never throws. The name stays: a window opened between an update and the restart calls the old core from the new status bar and which-key files.
 //   watch_commands(fn)         In the sandbox: fn(id, args, context) runs before each command a key ran, with the args checked, and a throw is logged. A feature that has to act first (the jump list notes the place a jump leaves) uses it.
-//   take_keys(taker)           In the sandbox: the one feature that matches keys itself (desertfox-commands.js). taker = { key(context), field_key(context)?, reset(win?), pending(win), take_held(win, end)?, ignores(browser)?, passes_next(browser)?, holds_line(win)?, replays(win)?, walk(context, options)? }. walk backs key_walk below. passes_next says the tab's next key goes to the page, and holds_line that the window's keys wait for a command line: a window key leaves both alone. replays says a macro replay holds the selected tab's keys, and then a window key is spent. ignores says the tab passes every key to the page, so a taker with no field_key leaves Escape alone there.
+//   take_keys(taker)           In the sandbox: the one feature that matches keys itself (desertfox-commands.js). taker = { key(context), field_key(context)?, reset(win?), pending(win), claim_line_keys(win, options)?, line_key(win, event)?, ignores(browser)?, passes_next(browser)?, holds_line(win)?, replays(win)?, walk(context, options)? }. walk backs key_walk below. claim_line_keys backs the call of that name, and line_key takes a key of a window with a claimed hold and returns whether it did. passes_next says the tab's next key goes to the page, and holds_line that the window's keys wait for a command line: a window key leaves both alone. replays says a macro replay holds the selected tab's keys, and then a window key is spent. ignores says the tab passes every key to the page, so a taker with no field_key leaves Escape alone there.
 //                              key gets every key the module may take on a page, after the guards, while no text field has the focus: context = { window, browser, tab, event, tree, row_runs, in_field, insert_keys }, `tree` the state's raw tree or undefined,
 //                              `row_runs` whether a single-key row would run the key, `in_field` false here, `insert_keys` the state's insert table as a Map of key token to command id, or undefined. It returns true when it took the key (the core then stops it), false to leave it to the page, undefined to let the rows decide.
 //                              field_key gets the same context, with `in_field` true, for a key typed while a text field has the focus (the one predicate is in_field below). It is the one place that decides which keys a field does not give the page. It returns true to take the key and anything else to leave it to the page, and the rows never run in a field.
@@ -58,7 +58,8 @@
 //                              `hint_leaves: true` makes the hint keys act as they do on the tab's page, for a walk the page's own keys started. `return_focus_to` is the element that had the focus: the focus goes back to it after the leaf, by the one rule every one-shot shares.
 //                              `run_native`, `forward`, `hint_start` and `hint_paths` let a caller outside the page run the native, forward and hint leaves on its own target, and `modes` lets the tab's modes take a key first (see `once_walk`). The print dialog feature uses them. It also sets `covers_page`: its walk keeps the commands that `skips_live_page` leaves out, because it runs `page.follow` on its own preview.
 //                              The which-key panels follow it: the root list shows at once when there is no group, until the first key or the end.
-//   take_held_keys(win, end)   In the sandbox: after a key that opens the command line the taker holds the window's keys until the line has the focus. This gives the text typed meanwhile, once, and with `end` true ends the hold. "" with no hold.
+//   claim_line_keys(win, { from?, on_escape?, keeps? })  In the sandbox: every key of `win` is now held for the command line that opens, as a list of key tokens, with the keys held since the key that asked for it. `from` is the window that key was typed in, when it is another one.
+//                              Returns { take(), end() }: take gives the tokens once and ends the hold, end drops them. The hold also ends on its time limit, a tab switch, the window losing the focus, Escape (on_escape() runs then) and a key for which keeps(event) is false.
 //   tab_of_toolbox_address(address, win)  In the sandbox: the tab of `win` that a toolbox opened as a tab inspects, from its address `about:devtools-toolbox?type=tab&id=<browser id>`, or undefined. Only the parameters `type` and `id` count, so a remote target (`remoteId`) maps to nothing, and only a tab of `win` itself.
 //   may_act(win)               In the sandbox: whether the module may act in `win` at all (the pref, DesertFox running, private access, a valid state with the switch on), short of a page.
 //   on_shut_down(fn)           In the sandbox: run `fn` when the module turns off for the session, so a feature takes its own listeners down.
@@ -278,6 +279,7 @@
       "chat_page.caret": { args: { document: "document_uuid", hidden: "int" }, reply: true, max_bytes: 256 },
       "address_bar.open": { args: { text: "text", tab_id: "optional_int" }, reply: true, max_bytes: 4096 },
       "cmdline_panel.open": { args: { tab_id: "int", strip: "optional_int", place: "optional_text" }, reply: true, max_bytes: 256 },
+      "cmdline_panel.take_keys": { args: { panel: "document_uuid" }, reply: true, max_bytes: 2048, scrub: true },
       "chrome_hints.collect": { args: { session: "int", window_id: "int", colors: "text" }, reply: true, max_bytes: 1024 },
       "chrome_hints.collect_here": { args: { session: "int", start: "int", colors: "text" }, reply: true, max_bytes: 1024 },
       "chrome_hints.draw": { args: { session: "int", gen: "int", part: "int", parts: "int", typed: "text", labels: "text", query: "optional_text", active: "optional_int", key_line: "optional_int", rapid: "optional_int", read: "optional_int", reload: "optional_int" }, reply: false, max_bytes: 4096 },
@@ -342,7 +344,7 @@
     };
     const MODULE_VERSION = "1.0.0";
     // The hello's `level`, MODULE_LEVEL in src/shared/browser_module_levels.ts. test/browser_module/core.test.ts keeps them equal.
-    const MODULE_LEVEL = 27;
+    const MODULE_LEVEL = 28;
     // The kill switch. The module takes keys only while it is true, so a broken extension or module can be turned off from about:config.
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     const REPORT_MESSAGE = "desertfox-browser-module:report";
@@ -997,6 +999,15 @@
       return records === true ? tab_id_of(win.gBrowser.getTabForBrowser(browser)) : undefined;
     }
 
+    // While a command line opens, every key of the window goes to the taker's claimed hold, wherever the focus is: the page under the line, DevTools, the strip or the line's panel. A window chord is spent before this.
+    // A chord with Alt goes on with its default prevented, for the menu bar (see on_window_key).
+    function on_line_key(win, event) {
+      if (!event.isTrusted || event.defaultPrevented || event.isComposing || event.keyCode === 229 || MODIFIER_KEYS.has(event.key)) return;
+      if (key_taker?.line_key?.(win, event) !== true) return;
+      event.preventDefault();
+      if (!event.altKey) event.stopPropagation();
+    }
+
     // The listener sits on the window root, which hears a key before the window, and it must come before the features' listeners there: a sequence the sidebar holds would take the chord. They attach as a window loads, and the loader runs this file in a window only later, so the core watches for windows itself.
     const window_key_roots = new Map();
     function listen_window_keys(win) {
@@ -1005,6 +1016,7 @@
       const keydown = (event) => {
         try {
           on_window_key(win, event);
+          on_line_key(win, event);
         } catch (error) {
           log_once(`a window key was left alone after an error: ${error}`);
         }
@@ -1671,8 +1683,21 @@
       return fits_bytes(reply, kind_bytes(EXTENSION_TO_MODULE_KINDS[request.kind])) ? reply : reply_to(request.id, false, "the answer is too large");
     }
 
+    // The answers to a `scrub` kind hold keys the user typed. Each leaves the list once its request left the extension's list, which says that the extension read it.
+    const scrub_answers = new Set();
+    function drop_read_answers(extension, requests) {
+      const asked = new Set(requests.map(({ id }) => id));
+      const own = own_lists.get(extension) ?? [];
+      const kept = own.filter(({ reply_to }) => reply_to === undefined || !scrub_answers.has(reply_to) || asked.has(reply_to));
+      if (kept.length === own.length) return;
+      for (const { reply_to } of own) if (!asked.has(reply_to)) scrub_answers.delete(reply_to);
+      own_lists.set(extension, kept);
+      write_session(extension, FROM_MODULE_STORAGE_KEY, kept);
+    }
+
     function run_request(extension, request) {
       const wants_reply = EXTENSION_TO_MODULE_KINDS[request.kind].reply;
+      if (EXTENSION_TO_MODULE_KINDS[request.kind].scrub) scrub_answers.add(request.id);
       const handler = kind_handlers.get(request.kind);
       if (!handler) {
         if (wants_reply) append_own(extension, [reply_to(request.id, false, "no handler for this kind")]);
@@ -1711,6 +1736,7 @@
         if (holder === undefined) return;
         const list = checked_list(deserialized(holder), EXTENSION_TO_MODULE_KINDS, Date.now());
         if (!list) return;
+        drop_read_answers(extension, list.messages);
         const refusals = list.refused.filter(({ id }) => first_time(extension, id)).map(({ id, error }) => reply_to(id, false, error));
         if (refusals.length > 0) append_own(extension, refusals);
         for (const message of list.messages) {
@@ -2050,9 +2076,8 @@
         return handle;
       },
       module_once: (win) => once_walks.has(win),
-      take_held_keys(win, end) {
-        if (typeof key_taker?.take_held !== "function") return "";
-        return key_taker.take_held(win, end === true);
+      claim_line_keys(win, options) {
+        return typeof key_taker?.claim_line_keys === "function" ? key_taker.claim_line_keys(win, options) : { take: () => [], end: () => undefined };
       },
       tab_of_toolbox_address(address, win) {
         const match = /^about:devtools-toolbox\?([^#]*)(?:#.*)?$/.exec(String(address));

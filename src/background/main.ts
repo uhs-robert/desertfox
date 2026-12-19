@@ -180,6 +180,7 @@ const cmdline_panel = create_cmdline_panel({
   },
   module_takes_place: async () => has_hello_feature(await read_module_hello(), "cmdline_place"),
   module_keeps_escape: async () => has_hello_feature(await read_module_hello(), "cmdline_escape"),
+  module_holds_keys: async () => has_hello_feature(await read_module_hello(), "cmdline_keys"),
   open_line: async (tab, frame_id, mode) => {
     await get_config();
     return cmdline.open(await cmdline.issue_ticket(tab.tab_id), tab.tab_id, frame_id, tab.window_id, tab, tab.incognito, mode);

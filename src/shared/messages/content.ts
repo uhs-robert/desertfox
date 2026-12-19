@@ -143,11 +143,14 @@ export type OpenCmdline = {
 // From the command line page when the browser module opened it in a panel over a locked page, with no tab of its own. The background answers only its own top-level `cmdline.html` with no sender tab, and only for the panel it recorded before it asked the module.
 export type OpenPanelCmdline = { type: "open_panel_cmdline" };
 
+// From the panel's page, once, when Firefox gives it keys: the keys typed until then, as tokens, which the browser module held. Only the page at the panel's own address gets them.
+export type TakePanelKeys = { type: "take_panel_keys" };
+
 // From the panel's page as its line ends on Enter or Escape: the background forgets the panel. Only the page at the panel's own address is heard.
 export type ClosePanelCmdline = { type: "close_panel_cmdline" };
 
-// The panel line's data, and what the line starts with: `text` typed in, and `mode` the mode it opened from. `surface`: the line is for the keys of another add-on's panel, which a find line searches. `place`: where the module put the panel, which the page draws for.
-export type PanelCmdlineOpened = CmdlineOpened & { text: string; mode: string; place: Placement; surface?: true };
+// The panel line's data, and what the line starts with: `text` typed in, and `mode` the mode it opened from. `surface`: the line is for the keys of another add-on's panel, which a find line searches. `place`: where the module put the panel, which the page draws for. `holds_keys`: the module holds the keys typed meanwhile, and the page asks for them.
+export type PanelCmdlineOpened = CmdlineOpened & { text: string; mode: string; place: Placement; surface?: true; holds_keys?: true };
 
 // A container by name and cookie store id. The page lists the names and sends the id, because names can repeat.
 export type ContainerStore = { name: string; cookie_store_id: string };

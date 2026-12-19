@@ -1,6 +1,7 @@
 // The command line on a locked page: DesertFox's own `cmdline.html` in a panel the browser module opens over the tab (see docs/design/browser_module.md, "The command line panel").
 // The panel's page has no tab of its own, so the background records the panel the module opened, and every message of that page reads the tab from the record.
 
+import { LINE_KEYS_TAKE_KIND, line_keys_of } from "../shared/browser_module_protocol.ts";
 import type { ModuleArgs } from "../shared/browser_module_protocol.ts";
 import { cleaned_find_text, find_direction_of, find_mode_of, STRIP_FIND_MODE } from "../shared/find_line.ts";
 import { CMDLINE_PANEL_STORAGE_KEY } from "../shared/config/storage_keys.ts";
@@ -42,6 +43,8 @@ export type CmdlinePanelDeps = {
   module_takes_place: () => Promise<boolean>;
   // Whether the module's hello says `cmdline_escape`: it keeps Firefox from closing the panel on Escape, so the page sees the key. Without it vim mode stays off in the panel.
   module_keeps_escape: () => Promise<boolean>;
+  // Whether the module's hello says `cmdline_keys`: it holds the keys typed while the panel opens until the page asks for them.
+  module_holds_keys: () => Promise<boolean>;
   // The command line service's data for a line of this tab, after a ticket it issues and redeems itself.
   open_line: (tab: PanelTab, frame_id: number, mode: string) => Promise<CmdlineOpened | undefined>;
   // Runs a handler of the `cmdline` bundle in the frame of a surface.
@@ -58,7 +61,7 @@ export const NO_VIM_NEEDS_MODULE = "Vim mode here needs a newer browser module";
 export const NO_VIM_IN_FIND_LINE = "Vim mode does not work in the search of a panel or the tab strip";
 const MAX_PREFILL_CHARS = 1024;
 
-// The module's reply to `cmdline_panel.open`, foreign input: the key of the page it loads and the keys typed while the line opened.
+// The module's reply to `cmdline_panel.open`, foreign input: the key of the page it loads and, from a module without `cmdline_keys`, the text typed while the line opened.
 const PANEL_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_TYPED_CHARS = 64;
 function panel_reply_of(value: string | undefined): { key: string; typed: string } | undefined {
@@ -192,7 +195,15 @@ export function create_cmdline_panel(deps: CmdlinePanelDeps) {
       if (!opened) return undefined;
       // Escape reaches the page only through a module that says so, and not in a find line that Escape ends.
       const no_vim = !(await refused_as(deps.module_keeps_escape(), false)) ? NO_VIM_NEEDS_MODULE : record.mode === STRIP_FIND_MODE || (record.surface_line && find_direction_of(record.mode)) ? NO_VIM_IN_FIND_LINE : undefined;
-      return { ...opened, text: record.text, mode: record.mode, place: record.place ?? "bottom", ...(record.surface_line && { surface: true as const }), ...(no_vim !== undefined && { no_vim, vim_on_escape: false }) };
+      const holds_keys = await refused_as(deps.module_holds_keys(), false);
+      return { ...opened, text: record.text, mode: record.mode, place: record.place ?? "bottom", ...(holds_keys && { holds_keys: true as const }), ...(record.surface_line && { surface: true as const }), ...(no_vim !== undefined && { no_vim, vim_on_escape: false }) };
+    },
+    // The answer to `take_panel_keys`: the keys typed while the panel of this page opened, as tokens. None for any other page, and none the second time.
+    take_keys: async (sender: PanelSender): Promise<string[]> => {
+      const record = await read();
+      if (!record?.opened || !is_panel_page(sender, record)) return [];
+      const answer = await deps.call(LINE_KEYS_TAKE_KIND, { panel: record.url.slice(`${deps.page_url}?panel=`.length) });
+      return answer.ok ? line_keys_of(answer.value) : [];
     },
     // Who asks: a frame of a tab, or the panel page for the tab it was opened over. Undefined for anyone else.
     asker_of: async (sender: PanelSender): Promise<(Asker & { from_addon?: true; addon?: string }) | undefined> => {

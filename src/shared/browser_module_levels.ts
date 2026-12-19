@@ -29,6 +29,7 @@ export const MODULE_LEVELS: readonly string[] = [
   "The command line panel over a locked page or DevTools keeps Firefox from closing it on Escape once its page is alive, so the line's own Escape runs, and vim mode works in the line. A module of an older level closes the panel on Escape, and the line has no vim mode.",
   "Vim mode works in the search boxes of the history and bookmarks sidebars: the module sends the keys with the box's text to the extension and lands the edit it answers. A module of an older level has no vim mode there.",
   "The module jumps a tab's session history by a counted back or forward, clamped to its first and last entry, on every page. A module of an older level leaves the count to the page code, which does nothing past the end, or to single steps.",
+  "The module holds every key typed while the command line panel opens, and the line's page asks for them once it can take keys itself. A module of an older level hands over only the text typed before the panel shows, and the keys typed until the page takes keys are lost.",
 ];
 // The computed constants here are marked pure, so a bundle that imports the protocol but reads no level, such as locked_shim.js under its size guard, drops this file.
 export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
@@ -75,6 +76,7 @@ export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
 // `addon_panels`: the module answers `sidebar_panel.toggle_addon` and `sidebar_panel.list`, so `sidebar_panel.toggle` takes an add-on id and the command line completes over the add-ons that have a sidebar panel.
 // `chat_ask`: the module answers `ai_chat.ask`, so the visual-mode key `ga` sends the selected text to the chatbot Firefox has set.
 // `cmdline_escape`: the module sets `ignorekeys` on the command line panel when its page first reports its size, so Escape reaches the page and the page closes the panel itself. Vim mode in the line needs it.
+// `cmdline_keys`: the module answers `cmdline_panel.take_keys` with the keys typed while the command line panel opened, so the page of the line asks for them.
 // `vim_field`: the module sends `vim_field.keys` and `vim_field.end` for a vim session in a search box of the history or bookmarks sidebar, and shows its mode.
 // `chat_page`: the module answers `chat_page.find`, `chat_page.load` and `chat_page.caret` for the page of the AI chatbot sidebar.
 // `firefox_page_cache`: the module opens `cache` from the page list. A module without it refuses the name as a wrong shape, so the extension keeps the request from it.
@@ -92,7 +94,7 @@ export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
 export const MODULE_FEATURES = {
   "chat-page": { chat_page: 24 },
   "chrome-hints": { page_hints: 1, cmdline_hints: 1, hint_mode_keys: 1, hint_links: 1, hint_filters: 1, hint_states: 1, hint_texts: 1, hint_frames: 1, hint_inspect: 1, hint_media: 1, rapid_toggle: 1, hint_reload: 1, visual_hints: 1, hint_context_menu: 12 },
-  commands: { mode_keys: 1, macro_replay: 1, macro_mode_keys: 1, macro_replay_stop: 1, mode_start: 17, insert_seq: 19, cmdline_place: 20, cmdline_escape: 25 },
+  commands: { mode_keys: 1, macro_replay: 1, macro_mode_keys: 1, macro_replay_stop: 1, mode_start: 17, insert_seq: 19, cmdline_place: 20, cmdline_escape: 25, cmdline_keys: 28 },
   "context-menu": { context_menu: 12 },
   devtools: { devtools_tools: 1, devtools_cmdline: 1, devtools_search: 1, devtools_hints: 1, devtools_visual: 1 },
   "firefox-pages": { firefox_pages: 1, firefox_page_cache: 9 },

@@ -944,6 +944,11 @@ Not answered: the page's own script making the frame, and what real password man
 
 ## The first key after the command line panel opens (cmdline-panel)
 
-- Over a locked page or DevTools, the first key typed after the panel's page took the focus can be lost: it reaches the panel's `<browser>` in the parent process and never reaches the page. Seen with Escape in the DevTools cases of `p54_browser_module_devtools` (a DevTools window of its own, a toolbox opened as a tab) in 3 of about 12 runs, after the page had set its title and the module had set `ignorekeys`. The probe key that `wait_open` types for the same reason avoids it.
-- Measured with capture listeners on the browser window and in the page: the window saw the Escape with the panel's `<browser>` as its target and as `Services.focus.focusedElement`, in the `navigator:browser` window, `defaultPrevented` false and `ignorekeys` `true`, and the page saw no Escape, also 1.5 s later. The module's key claims (`desertfox-commands.js`, `desertfox-devtools.js`) run later and cancelled nothing.
-- Not measured: why the parent does not forward the key. It is assumed to be the focus change between two remote browsers that has not reached the page's process yet. Not measured either: whether a key other than Escape is lost the same way, or whether a user typing within the first moments after the panel opens hits it.
+Measured on Firefox 162.0.1 and 163.0b6, which behave the same.
+
+- Firefox drops every key and click to a new page until the page is 100 ms old and has drawn 3 frames (the prefs `dom.input_events.security.minTimeElapsedInMS` and `minNumTicks`). The parent process sends the key to the `<browser>`, and the content process drops it before any listener of the page runs. The parent process and blank first pages are exempt. With both prefs at 0 no key was lost this way in 79 tries.
+- The command line panel loads a new page at each opening, so it meets that rule each time. The youngest line page that saw a key was 85 ms old, and nearly always 98 ms or more.
+- A key typed between the panel showing and the line's page existing (about 30 ms) goes to the panel's blank first page, or to no page while that one is replaced.
+- So a page cannot get back the keys typed in its first moments. The module holds them in the parent process until the page is past the rule ([The command line panel](design/browser_module.md#the-command-line-panel)).
+- An Escape typed over DevTools just after the line had started was lost in 3 of about 12 runs. The time of it fits the same rule, but that one was not traced.
+

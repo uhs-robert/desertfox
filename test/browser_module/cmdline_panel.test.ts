@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import vm from "node:vm";
 import { BROWSER_MODULE_PROTOCOL_VERSION } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
-import { create_firefox, source_of } from "./fake_firefox.ts";
+import { COMMANDS_FILE, create_firefox, key_event, source_of } from "./fake_firefox.ts";
+import type { FakeEvent } from "./fake_firefox.ts";
 
 const PANEL_FILE = "desertfox-cmdline-panel.js";
 const BASE_URI = "moz-extension://uuid/";
 const KEY = "0f8fad5b-d9cb-469f-a165-70867728950e";
-const OPENED = { ok: true, value: JSON.stringify({ key: KEY, typed: "" }) };
+const OPENED = { ok: true, value: JSON.stringify({ key: KEY }) };
 type Reply = { reply_to: string; ok: boolean; error?: string; value?: string };
 type Listener = (event: { preventDefault(): void; data?: unknown }) => void;
 
@@ -41,7 +43,7 @@ function fake_element(local_name: string, log: string[]) {
 }
 
 function panel_world({ private_window = false, private_access = false, enabled = true, popup_set = true, content_part = true } = {}) {
-  const firefox = create_firefox({ extra_files: { [PANEL_FILE]: source_of(PANEL_FILE) } });
+  const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE), [PANEL_FILE]: source_of(PANEL_FILE) } });
   const extension = Object.assign(firefox.start_extension({ private_access }), {
     remote: true,
     remoteType: "extension",
@@ -122,12 +124,14 @@ function panel_world({ private_window = false, private_access = false, enabled =
     },
   });
   const services = firefox.Services as Record<string, unknown>;
-  services.focus = { activeWindow: window.win };
+  // The window as the module's files see it, which the holds are kept by.
+  const global: typeof window.win = vm.runInContext("globalThis", window.win.context!);
+  services.focus = { activeWindow: global };
   services.uuid = { generateUUID: () => ({ toString: () => `{${KEY}}` }) };
   let next_id = 0;
-  async function ask(args: Record<string, unknown>): Promise<Omit<Reply, "reply_to">> {
+  async function ask(args: Record<string, unknown>, kind = "cmdline_panel.open"): Promise<Omit<Reply, "reply_to">> {
     const id = `r${next_id++}`;
-    firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, id, kind: "cmdline_panel.open", args, sent_at: Date.now() }]);
+    firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, id, kind, args, sent_at: Date.now() }]);
     for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve));
     const reply = ((firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) ?? []) as Reply[]).find((each) => each.reply_to === id);
     assert.ok(reply, "no reply");
@@ -136,7 +140,7 @@ function panel_world({ private_window = false, private_access = false, enabled =
   }
   const panel = () => created.find((element) => element.localName === "panel");
   const browser = () => created.find((element) => element.localName === "browser") as (ReturnType<typeof fake_element> & { resized(height: unknown): void }) | undefined;
-  return { content_styles, firefox, extension, window, tab_a, tab_b, anchors, offsets, popups, ask, log, loaded, messages, emitted, panel, browser, tab_container, select_b: () => void (selected = tab_b), created, opener, other_browser: tab_b.linkedBrowser, location_change, progress_listeners };
+  return { global, content_styles, firefox, extension, window, tab_a, tab_b, anchors, offsets, popups, ask, log, loaded, messages, emitted, panel, browser, tab_container, select_b: () => void (selected = tab_b), created, opener, other_browser: tab_b.linkedBrowser, location_change, progress_listeners };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -302,7 +306,7 @@ const toolbox_address = (id = INSPECTED_BROWSER_ID) => `about:devtools-toolbox?t
 // The browser window lists both tabs and tab A is the one the toolbox inspects.
 function devtools_world() {
   const world = panel_world();
-  const win = world.window.win as unknown as Record<string, unknown> & { gBrowser: Record<string, unknown>; document: Record<string, unknown> };
+  const win = world.global as unknown as Record<string, unknown> & { gBrowser: Record<string, unknown>; document: Record<string, unknown> };
   (world.tab_a.linkedBrowser as Record<string, unknown>).browsingContext = { browserId: INSPECTED_BROWSER_ID };
   win.gBrowser.tabs = [world.tab_a, world.tab_b];
   const container = { name: "browser container", querySelector: (selector: string) => (selector === ".devtools-toolbox-iframe" && container.docked ? {} : null), docked: false, getBoundingClientRect: () => ({ width: 800, height: 700 }) };
@@ -545,4 +549,116 @@ test("the center card sizes match the in-page host and the shared constants", as
   const { readFileSync } = await import("node:fs");
   const host_source = readFileSync(new URL("../../src/cmdline/host.ts", import.meta.url), "utf8");
   assert.ok(host_source.includes(`top:${CENTER_CARD.top_vh}vh;margin:0 auto;width:min(${CENTER_CARD.width_px}px,${CENTER_CARD.width_vw}vw)`));
+});
+
+// ---- The keys typed while the line opens. The holds are the commands feature's own (commands.test.ts).
+
+const take = (world: ReturnType<typeof panel_world>, panel = KEY) => world.ask({ panel }, "cmdline_panel.take_keys");
+const press_on = (world: ReturnType<typeof panel_world>, key: string, target: unknown, patch: Partial<FakeEvent> = {}) => world.window.press(key_event(key, { target, originalTarget: target, ...patch }));
+
+test("every key from the panel's opening until its page asks goes to the page once, with no gap as the panel shows", async () => {
+  const world = panel_world();
+  // Firefox shows the panel a moment after openPopup returns.
+  let show = () => {};
+  const create = world.window.win.document as unknown as { createXULElement(name: string): ReturnType<typeof fake_element> & { openPopup?: unknown } };
+  const create_element = create.createXULElement;
+  create.createXULElement = (name) => {
+    const element = create_element(name);
+    if (name === "panel") element.openPopup = () => ((element.state = "showing"), (show = () => ((element.state = "open"), element.fire("popupshown"))));
+    return element;
+  };
+  assert.deepEqual(await world.ask({ tab_id: 7 }), OPENED);
+  assert.equal(press_on(world, "a", world.opener).prevented, true, "before the panel shows the focus is still under it");
+  show();
+  const browser = world.browser()!;
+  assert.equal(press_on(world, "b", browser).prevented, true);
+  assert.equal(press_on(world, "Enter", browser).prevented, true);
+  assert.deepEqual(await take(world), { ok: true, value: "a b <Enter>" });
+  assert.equal(press_on(world, "c", browser).prevented, false, "the page takes its keys itself now");
+  assert.deepEqual(await take(world), { ok: true, value: "" }, "a page that asks twice got keys twice");
+});
+
+test("the held keys go only to the page of the open panel", async () => {
+  const world = panel_world();
+  await world.ask({ tab_id: 7 });
+  press_on(world, "a", world.browser());
+  const refused = { ok: false, error: "That command line is not open" };
+  assert.deepEqual(await take(world, "7c9e6679-7425-40de-944b-e07fc1f90ae7"), refused);
+  assert.equal((await world.ask({ tab_id: 7 })).ok, false, "a second panel opened");
+  press_on(world, "b", world.browser());
+  assert.deepEqual(await take(world), { ok: true, value: "a b" }, "the refused second panel ended the first one's hold");
+  world.browser()!.fire("DOMWindowClose");
+  assert.deepEqual(await take(world), refused);
+});
+
+test("a page that never asks holds the keyboard for the hold's time only, and one that asks after it gets nothing", async () => {
+  const world = panel_world();
+  await world.ask({ tab_id: 7 });
+  press_on(world, "a", world.browser());
+  world.window.run_timers();
+  assert.equal(world.panel()!.state, "open", "the line stays");
+  assert.equal(press_on(world, "b", world.browser()).prevented, false);
+  assert.deepEqual(await take(world), { ok: true, value: "" });
+});
+
+test("Escape while the line opens closes the panel at once and drops the keys before it", async () => {
+  const world = panel_world();
+  await world.ask({ tab_id: 7 });
+  press_on(world, "a", world.browser());
+  assert.equal(press_on(world, "Escape", world.browser()).prevented, true);
+  assert.equal(world.panel()!.state, "closed");
+  assert.equal(world.log.at(-1), "focus opener");
+  assert.equal(world.window.timer_count(), 0);
+  assert.equal(press_on(world, "j", world.opener).prevented, false, "a key after it is the page's");
+  // The next line starts empty.
+  await world.ask({ tab_id: 7 });
+  assert.deepEqual(await take(world), { ok: true, value: "" });
+});
+
+test("a close, a tab switch, a load and a focus move while the line opens drop the keys", async () => {
+  const field = { localName: "input" };
+  const ends: [string, (world: ReturnType<typeof panel_world>) => void][] = [
+    ["a close", (world) => world.browser()!.fire("DOMWindowClose")],
+    ["a tab switch", (world) => (world.select_b(), world.tab_container.fire("TabSelect"))],
+    ["a load in the tab", (world) => world.location_change(world.opener)],
+    ["a focus move", (world) => assert.equal(press_on(world, "x", field).prevented, false, "the field lost its key")],
+    ["leaving the window", (world) => world.window.fire("deactivate")],
+  ];
+  for (const [what, end] of ends) {
+    const world = panel_world();
+    await world.ask({ tab_id: 7 });
+    press_on(world, "a", world.browser());
+    end(world);
+    const taken = await take(world);
+    assert.ok(!taken.value, `${what}: ${taken.value}`);
+    assert.equal(world.window.timer_count(), 0, what);
+  }
+});
+
+test("the answer with the held keys leaves the module's stored list once the extension took its request back", async () => {
+  const world = panel_world();
+  await world.ask({ tab_id: 7 });
+  press_on(world, "s", world.browser());
+  assert.deepEqual(await take(world), { ok: true, value: "s" });
+  const stored = () => JSON.stringify(world.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY));
+  assert.ok(stored().includes('"value":"s"'), "dropped before the extension could read it");
+  world.firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, []);
+  assert.equal(stored().includes('"value":"s"'), false);
+  assert.ok(stored().includes(KEY), "the other answers stay");
+});
+
+test("from a DevTools window the keys typed until the browser window has the focus reach the line, and a line that does not open drops them", async () => {
+  const opened = devtools_window_world();
+  const answer = opened.ask({ tab_id: 7 });
+  assert.deepEqual(await answer, OPENED);
+  press_on(opened, "a", opened.browser());
+  assert.deepEqual(await take(opened), { ok: true, value: "a" });
+  const stuck = devtools_window_world();
+  stuck.win.focus = () => undefined;
+  const refused = stuck.ask({ tab_id: 7 });
+  await settle();
+  press_on(stuck, "a", stuck.opener);
+  stuck.window.run_timers();
+  assert.equal((await refused).ok, false);
+  assert.equal(press_on(stuck, "b", stuck.opener).prevented, false);
 });

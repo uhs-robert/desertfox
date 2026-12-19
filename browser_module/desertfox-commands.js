@@ -309,6 +309,8 @@
   var MAX_KIND_BYTES = 64 * 1024;
   var MESSAGE_ENVELOPE_BYTES = 512;
   var CHAT_ASK_BYTES = MAX_CHAT_TEXT_CHARS * 4 + MESSAGE_ENVELOPE_BYTES + 512;
+  var MAX_HELD_KEY_CHARS = 32;
+  var MAX_LINE_KEYS = 64;
   function json_bytes(value) {
     try {
       const text = JSON.stringify(value);
@@ -476,7 +478,6 @@
     const OMNIBOX_PREFIX = "df ";
     const MAX_NATIVE_REPEAT = 100;
     const LINE_HOLD_MS = 1500;
-    const MAX_HELD_CHARS = 32;
     let walks = /* @__PURE__ */ new WeakMap();
     let mode_walks = /* @__PURE__ */ new WeakMap();
     const tree_texts = /* @__PURE__ */ new WeakMap();
@@ -546,40 +547,80 @@
       return tree;
     }
     function end_hold(win) {
-      holds.get(win)?.stop();
-      holds.delete(win);
+      const hold = holds.get(win);
+      if (!hold) return;
+      hold.stop();
+      for (const [each, held] of [...holds]) if (held === hold) holds.delete(each);
     }
-    function start_hold(win, browser2) {
+    function end_unclaimed_hold(win) {
+      if (!holds.get(win)?.claimed) end_hold(win);
+    }
+    function start_hold(win, browser2, before) {
       end_hold(win);
       const end = () => end_hold(win);
-      const timer = win.setTimeout(end, LINE_HOLD_MS);
-      win.gBrowser.tabContainer.addEventListener("TabSelect", end);
+      const ends_at = before?.ends_at ?? Date.now() + LINE_HOLD_MS;
+      const timer = win.setTimeout(end, Math.max(0, ends_at - Date.now()));
+      const tabs = win.gBrowser?.tabContainer;
+      tabs?.addEventListener("TabSelect", end);
       win.addEventListener("deactivate", end);
-      holds.set(win, {
+      const hold = {
         browser: browser2,
-        inner: browser2.innerWindowID,
-        typed: "",
-        collecting: true,
+        inner: browser2?.innerWindowID,
+        tokens: before?.tokens ?? [],
+        ends_at,
+        claimed: false,
         stop: () => {
           win.clearTimeout(timer);
-          win.gBrowser.tabContainer.removeEventListener("TabSelect", end);
+          tabs?.removeEventListener("TabSelect", end);
           win.removeEventListener("deactivate", end);
         }
-      });
+      };
+      holds.set(win, hold);
+      return hold;
     }
+    const SHIFTED_TEXT_KEYS = { "<S-Space>": "<Space>", "<S-Backspace>": "<Backspace>" };
     function hold_key(hold, event) {
-      if (!hold.collecting || event.ctrlKey || event.altKey || event.metaKey) return;
-      if (event.key === "Backspace") hold.typed = [...hold.typed].slice(0, -1).join("");
-      else if ([...event.key].length === 1 && [...hold.typed].length < MAX_HELD_CHARS) hold.typed += event.key.replace(/[\p{Cc}\p{Cf}]/gu, "");
+      const typed = event_to_token(event);
+      const token = Object.hasOwn(SHIFTED_TEXT_KEYS, typed) ? SHIFTED_TEXT_KEYS[typed] : typed;
+      if (hold.tokens.length < MAX_LINE_KEYS && is_key_token(token)) hold.tokens.push(token);
     }
-    function take_held(win, end) {
+    function take_line_keys(win) {
       const hold = holds.get(win);
-      if (!hold) return "";
-      const typed = hold.collecting ? hold.typed : "";
-      hold.collecting = false;
+      if (!hold) return [];
       hold.taken = true;
-      if (end) end_hold(win);
-      return typed;
+      end_hold(win);
+      return hold.tokens;
+    }
+    function take_line_text(win) {
+      const text = [];
+      for (const token of take_line_keys(win)) {
+        if (token === "<Backspace>") text.pop();
+        else if (text.length < MAX_HELD_KEY_CHARS && (token === "<Space>" || [...token].length === 1)) text.push(token === "<Space>" ? " " : token);
+      }
+      return text.join("");
+    }
+    function claim_line_keys(win, { from, on_escape, keeps } = {}) {
+      const before = holds.get(win) ?? holds.get(from);
+      if (before) {
+        end_hold(holds.get(win) === before ? win : from);
+        before.taken = true;
+      }
+      const hold = Object.assign(start_hold(win, win.gBrowser?.selectedBrowser, before), { claimed: true, on_escape, keeps });
+      if (from !== void 0) holds.set(from, hold);
+      const is_on = () => holds.get(win) === hold;
+      return { take: () => is_on() ? take_line_keys(win) : [], end: () => void (is_on() && end_hold(win)) };
+    }
+    function line_key(win, event) {
+      const hold = holds.get(win);
+      if (!hold?.claimed) return false;
+      const is_ours = hold.keeps?.(event) !== false;
+      if (is_ours && event.key !== "Escape") {
+        hold_key(hold, event);
+        return true;
+      }
+      end_hold(win);
+      if (is_ours) hold.on_escape?.();
+      return is_ours;
     }
     function tree_text(tree) {
       let text = tree_texts.get(tree);
@@ -773,7 +814,7 @@
     }
     function reset_normal_walk(win) {
       walks.delete(win);
-      end_hold(win);
+      end_unclaimed_hold(win);
     }
     function insert_key(context, token) {
       const row = insert_row_of(context, token);
@@ -1177,7 +1218,7 @@
       const bar = win?.gURLBar;
       if (!bar || typeof bar.focus !== "function") return { ok: false, error: "This Firefox has no address bar to open" };
       bar.focus();
-      bar.value = (text + take_held(win, true)).replace(/[\p{Cc}\p{Cf}]/gu, "");
+      bar.value = (text + take_line_text(win)).replace(/[\p{Cc}\p{Cf}]/gu, "");
       return { ok: true };
     }
     function focused_window() {
@@ -1230,7 +1271,7 @@
       const win = focused_window();
       if (!win) return { ok: true, value: "" };
       const hold = holds.get(win);
-      const typed = take_held(win, true);
+      const typed = take_line_text(win);
       hold?.on_taken?.();
       return { ok: true, value: typed };
     });
@@ -1400,11 +1441,13 @@
           paste_armed = /* @__PURE__ */ new WeakMap();
           mode_walks = /* @__PURE__ */ new WeakMap();
         }
-        for (const held_win of win ? [win] : [...holds.keys()]) end_hold(held_win);
+        if (win) end_unclaimed_hold(win);
+        else for (const held_win of [...holds.keys()]) end_hold(held_win);
         if (!win) replay_holds.clear();
       },
       pending: pending_in,
-      take_held,
+      claim_line_keys,
+      line_key,
       walk: once_walk,
       ignores: is_ignored,
       passes_next: is_pass_armed,
