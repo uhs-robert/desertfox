@@ -71,9 +71,9 @@ test("a surface holds its built-in style, the ui style, then the theme sheet, th
   assert.equal(user_sheet!.textContent, "b {}");
 });
 
-// A document whose root records its inline visibility, and a storage whose first read the test settles by hand.
+// A document whose root records its inline opacity, and a storage whose first read the test settles by hand.
 function fake_page_with_storage(read: (key: string) => Promise<Record<string, unknown>>) {
-  const style = { visibility: "" };
+  const style = { opacity: "" };
   Object.assign(globalThis, {
     document: { createElement: () => ({ textContent: "" }), head: { append: () => {} }, documentElement: { style } },
     browser: { storage: { local: { get: read }, onChanged: { addListener: () => {} } } },
@@ -84,34 +84,34 @@ function fake_page_with_storage(read: (key: string) => Promise<Record<string, un
 test("follow_theme hides the page until the first read returns", async () => {
   const style = fake_page_with_storage(async () => ({ [THEME_STORAGE_KEY]: stored }));
   follow_theme(".x");
-  assert.equal(style.visibility, "hidden");
+  assert.equal(style.opacity, "0");
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(style.visibility, "");
+  assert.equal(style.opacity, "");
 });
 
 test("follow_theme shows the page when the read returns nothing or fails", async () => {
   const empty = fake_page_with_storage(async () => ({}));
   follow_theme(".x");
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(empty.visibility, "");
+  assert.equal(empty.opacity, "");
   const failed = fake_page_with_storage(() => Promise.reject(new Error("storage closed")));
   follow_theme(".x");
-  assert.equal(failed.visibility, "hidden");
+  assert.equal(failed.opacity, "0");
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(failed.visibility, "");
+  assert.equal(failed.opacity, "");
 });
 
 test("follow_theme hides nothing when storage is unavailable", () => {
   const style = fake_page_with_storage(async () => ({}));
   Object.assign(globalThis, { browser: undefined });
   follow_theme(".x");
-  assert.equal(style.visibility, "");
+  assert.equal(style.opacity, "");
 });
 
 test("a page with the theme and user CSS stays hidden until both reads return, and the user sheet follows the theme sheet and changes", async () => {
   const settle: Record<string, () => void> = {};
   const sheets: { textContent: string }[] = [];
-  const style = { visibility: "" };
+  const style = { opacity: "" };
   const listeners: Listener[] = [];
   Object.assign(globalThis, {
     document: { createElement: () => { const sheet = { textContent: "" }; sheets.push(sheet); return sheet; }, head: { append: () => {} }, documentElement: { style } },
@@ -121,10 +121,10 @@ test("a page with the theme and user CSS stays hidden until both reads return, a
   follow_user_css();
   settle[THEME_STORAGE_KEY]!();
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(style.visibility, "hidden");
+  assert.equal(style.opacity, "0");
   settle[USER_CSS_STORAGE_KEY]!();
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(style.visibility, "");
+  assert.equal(style.opacity, "");
   assert.equal(sheets[1]!.textContent, ".x { color: red }");
   listeners.forEach((listener) => listener({ [USER_CSS_STORAGE_KEY]: { newValue: "b {}" } }, "local"));
   assert.equal(sheets[1]!.textContent, "b {}");
@@ -133,9 +133,9 @@ test("a page with the theme and user CSS stays hidden until both reads return, a
 test("a failed or empty user CSS read still shows the page", async () => {
   const style = fake_page_with_storage(() => Promise.reject(new Error("storage closed")));
   follow_user_css();
-  assert.equal(style.visibility, "hidden");
+  assert.equal(style.opacity, "0");
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(style.visibility, "");
+  assert.equal(style.opacity, "");
 });
 
 test("a hung read shows the page at the deadline, and a late read still applies and leaves the count at zero", async (t) => {
@@ -143,19 +143,19 @@ test("a hung read shows the page at the deadline, and a late read still applies 
   let settle = () => {};
   const style = fake_page_with_storage(() => new Promise((resolve) => (settle = () => resolve({ [THEME_STORAGE_KEY]: stored }))));
   const sheet = follow_theme(".x");
-  assert.equal(style.visibility, "hidden");
+  assert.equal(style.opacity, "0");
   t.mock.timers.tick(FIRST_READ_DEADLINE_MS);
-  assert.equal(style.visibility, "");
+  assert.equal(style.opacity, "");
   settle();
   await Promise.resolve();
   await Promise.resolve();
   assert.match(sheet.textContent, /--desertfox-bg-core/);
-  assert.equal(style.visibility, "");
+  assert.equal(style.opacity, "");
   const next = fake_page_with_storage(async () => ({}));
   follow_theme(".x");
-  assert.equal(next.visibility, "hidden");
+  assert.equal(next.opacity, "0");
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(next.visibility, "");
+  assert.equal(next.opacity, "");
 });
 
 test("theme_css emits the font variables once in the base block and nothing while they are unset", () => {

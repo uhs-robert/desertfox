@@ -939,6 +939,8 @@ export async function create_session({ name: session_name, timings, sweep = true
       value: line.value,
       caret: line.selectionStart,
       focused: document.hasFocus(),
+      // The document can hold the focus while the input does not: a page held hidden refuses the input's focus call.
+      input_active: document.activeElement === line,
       prompt: text(document.querySelector(".desertfox-cmdline-prompt")),
       list_open: !document.getElementById("list").hidden,
       rows: items.length,
@@ -976,7 +978,7 @@ export async function create_session({ name: session_name, timings, sweep = true
     return state;
   }
 
-  const line_takes_keys = (line) => line.open && line.focused;
+  const line_takes_keys = (line) => line.open && line.focused && line.input_active;
   // Keys typed while the focus moves into the line's frame can be lost, so this waits until the line holds the focus. It presses ":" only when no line is open.
   async function open_cmdline() {
     if (!(await read_cmdline_state()).open) await press_keys(":");

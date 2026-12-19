@@ -276,12 +276,21 @@ export function panel_steps({ rdp, poll_until, press_keys }, { chrome }) {
     for (let probe = 0; probe < probes; probe++) await press_keys("-k", "BackSpace");
     await poll_until(`${what}: the probe key to leave the line`, async () => (await line_text()) === before);
   }
-  // Open, on DesertFox's own page with its principal, and the line's input holds the focus.
+  // Open, on DesertFox's own page with its principal, and the line's input holds the focus. The page focuses the input before it has its start text, so the probe key waits for the line to start, or it would race the text the line starts with.
   async function wait_open(what) {
-    await poll_until(`${what} to open the command line panel`, async () => {
-      const shown = await state();
-      return shown.state === "open" && /\/cmdline\.html\?panel=[0-9a-f-]{36}$/.test(shown.url ?? "") && shown.focused && (await in_panel(`(win) => win.document.hasFocus() && win.document.activeElement?.id === "line"`)) === true;
-    }, { timeout_ms: 8000 });
+    // The last state a poll saw, which the timeout error names.
+    let saw;
+    try {
+      await poll_until(`${what} to open the command line panel`, async () => {
+        const shown = await state();
+        const input = shown.state === "open" ? await in_panel(`(win) => ({ has_focus: win.document.hasFocus(), active: win.document.activeElement?.id || win.document.activeElement?.localName || null })`) : null;
+        saw = { ...shown, input };
+        return /\/cmdline\.html\?panel=[0-9a-f-]{36}$/.test(shown.url ?? "") && shown.focused && input?.has_focus === true && input.active === "line";
+      }, { timeout_ms: 8000 });
+    } catch (error) {
+      throw new Error(`${error.message} (panel: ${JSON.stringify(saw)})`, { cause: error });
+    }
+    await line_started(what);
     await keys_arrive(what);
     return state();
   }
