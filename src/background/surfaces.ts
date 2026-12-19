@@ -55,6 +55,7 @@ export const SURFACE_ROUTES = {
   frame_cue: "silent",
   open_cmdline: "silent",
   open_panel_cmdline: "refuse",
+  take_panel_keys: "refuse",
   close_panel_cmdline: "refuse",
   record_cmdline: "refuse",
   complete_items: "refuse",

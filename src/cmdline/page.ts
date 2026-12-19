@@ -104,6 +104,10 @@ function show_prompt(prompt: HTMLElement, setting: string): void {
 
 const FALLBACK_ROW_HEIGHT_PX = 24;
 
+// Firefox drops the keys of a new page for its first 100 ms and 3 frames (dom.input_events.security.*).
+const KEYS_REACH_PAGE_MS = 110;
+const KEYS_REACH_PAGE_FRAMES = 4;
+
 // How long a key that acts on the list waits for rows on their way before it runs anyway, so a lost answer never stalls the line.
 const HOLD_LIMIT_MS = 1000;
 const KEYS_UNAVAILABLE = "keys unavailable";
@@ -159,10 +163,19 @@ async function panel_line(): Promise<void> {
   // Firefox sizes the panel to the page's height, so the page takes only the height of its line and list.
   for (const element of [document.documentElement, document.body]) element.style.height = "auto";
   let to_line: ((message: HostToPage) => void) | undefined;
+  // The module holds the keys typed until this page gets keys itself. They run first, and a key that already reached the page waits behind them until `focused`.
+  const take_keys = async () => {
+    if (opened.holds_keys) {
+      for (let frame = 0; frame < KEYS_REACH_PAGE_FRAMES || performance.now() + performance.timeOrigin - performance.timing.domLoading < KEYS_REACH_PAGE_MS; frame++) await new Promise(requestAnimationFrame);
+      for (const token of (await refused_as(ask_background<string[]>({ type: "take_panel_keys" }), [])) ?? []) to_line?.({ kind: "token", token });
+    }
+    to_line?.({ kind: "focused" });
+    // The module reads it as "the line takes keys", and from then on leaves Escape to the page.
+    document.title = "1";
+  };
   const close_window = () => window.close();
   tell_host = (message) => {
-    // The keys go straight to this page, so the line takes them as soon as it opened.
-    if (message.kind === "opened") to_line?.({ kind: "focused" });
+    if (message.kind === "opened") void take_keys();
     // The line closes whether or not the background heard it. Escape in the strip find clears the highlight first.
     else if (message.kind === "close") void (strip_find ? strip_step("end", "") : strip_steps).then(() => ask_background({ type: "close_panel_cmdline" })).then(close_window, close_window);
     else if (message.kind === "find_text" && strip_find) void strip_step("type", message.text);
@@ -186,7 +199,6 @@ async function panel_line(): Promise<void> {
   start_line({ kind: "start", ticket: "", text: opened.text + input.value, tokens: [], mode: opened.mode, ...(search && { search }) }, opened, stored[COMPILED_KEYMAP_STORAGE_KEY] as CompiledKeymap | undefined, (on_message) => {
     to_line = on_message;
   });
-  document.title = "1";
 }
 
 function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap | undefined, listen: (on_message: (message: HostToPage) => void) => void): void {

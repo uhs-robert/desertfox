@@ -55,7 +55,7 @@ const MAX_BYTES = {
   // Vim mode in a code editor that keeps its own text: the editor box and the CodeMirror 5, CodeMirror 6, Ace and Monaco adapters. Loads on entry to the mode in such an editor.
   "vim_editor.js": 4 * 1024,
   // The command line page: the registry validator, the completion sources and the key-capture matcher. Opened by the first `:`. Setting completion, the finder and the list operations are separate chunks.
-  "cmdline_page.js": 61.5 * 1024,
+  "cmdline_page.js": 62 * 1024,
   // The which-key panel inside the command line page: the shared panel code, the row builder and a small glue. Loads on the first `?` in list mode.
   "cmdline_keys.js": 7.25 * 1024,
   // The setting completion rows of the command line page, generated from the settings. Loads on the first `set`, `toggle` or `unset` completion.

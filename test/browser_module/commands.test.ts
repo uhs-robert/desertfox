@@ -4,7 +4,7 @@ import vm from "node:vm";
 import "../../src/background/command_modules.ts";
 import { compile_config } from "../../src/background/compile.ts";
 import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
-import { BROWSER_MODULE_PROTOCOL_VERSION, has_hello_feature, MODULE_COMMAND_ARGS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, has_hello_feature, MAX_LINE_KEYS, MODULE_COMMAND_ARGS, validate_module_hello } from "../../src/shared/browser_module_protocol.ts";
 import type { ScopeTree } from "../../src/shared/browser_module_protocol.ts";
 import { locked_page_command_ids, scope_tree_of } from "../../src/shared/browser_module_scope.ts";
 import { empty_config } from "../../src/shared/config/config_load.ts";
@@ -33,7 +33,7 @@ const ROWS = [{ key: "J", id: "tab.next", args: {} }];
 const state = (patch: Record<string, unknown> = {}) => ({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: ROWS, tabs: {}, tree: DEFAULT_TREE, ...patch });
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 
-type Core = { share_locked_page_rule(rule: { hint_notice(browser: unknown): string | undefined }): void; take_held_keys(win: unknown, end?: boolean): string; module_pending(win: unknown): unknown; set_hello_flag(name: unknown, on: unknown): boolean; status(): { commands: string[] } };
+type Core = { share_locked_page_rule(rule: { hint_notice(browser: unknown): string | undefined }): void; claim_line_keys(win: unknown, options?: { from?: unknown; on_escape?: () => void; keeps?: (event: unknown) => boolean }): { take(): string[]; end(): void }; module_pending(win: unknown): unknown; set_hello_flag(name: unknown, on: unknown): boolean; status(): { commands: string[] } };
 
 // One window with two tabs, the core, the tab and scroll feature and the commands feature loaded, and the state written.
 function started({ written = state() as unknown, private_window = false, private_access = false, with_visual = false } = {}) {
@@ -540,24 +540,24 @@ test(": opens the address bar with df, unless the tree binds it", () => {
   assert.deepEqual(bound.runs(), [{ keys: ":", count: 0 }]);
 });
 
-test("after a key that opens the line, the keys typed before the line has the focus run nothing, and the line gets their text once", () => {
+test("after a key that opens the line, the keys typed before the line has the focus run nothing, and the line gets them once, in order", () => {
   const { type, press, runs, core, window } = started();
   const win = vm.runInContext("globalThis", window.win.context!);
   press(":", { shiftKey: true });
   const held = type("u", "x", "x", "Backspace", "!");
   assert.ok(held.every((event) => event.prevented && event.stopped));
   assert.deepEqual(runs(), [{ keys: ":", count: 0 }]);
-  assert.equal(core.take_held_keys(win), "ux!");
-  // Still held, but no longer kept: the reply that carried the text has gone.
-  assert.equal(press("u").prevented, true);
-  assert.equal(core.take_held_keys(win, true), "");
+  const held_keys = core.claim_line_keys(win);
+  assert.equal(press("<").prevented, true, "the opener's hold goes on from the key's");
+  assert.deepEqual(plain(held_keys.take()), ["u", "x", "x", "<Backspace>", "!", "<"]);
+  assert.deepEqual(plain(held_keys.take()), [], "the keys were given twice");
   assert.equal(window.timer_count(), 0, "the hold's timer outlived it");
   type("u");
   assert.deepEqual(runs(), [{ keys: ":", count: 0 }, { keys: "u", count: 0 }]);
   // A prompt key (`o`) opens the line too. A key that runs at once does not hold.
   press("o");
   assert.equal(press("u").prevented, true);
-  core.take_held_keys(win, true);
+  core.claim_line_keys(win).take();
   type("x", "x", "u");
   assert.deepEqual(runs().slice(2), [{ keys: "o", count: 0 }, { keys: "x x", count: 0 }, { keys: "u", count: 0 }]);
 });
@@ -575,9 +575,140 @@ test("the hold ends on Escape, a tab switch, leaving the window and its time lim
     end(world);
     world.type("u");
     assert.deepEqual(world.runs(), [{ keys: ":", count: 0 }, { keys: "u", count: 0 }], what);
-    assert.equal(world.core.take_held_keys(vm.runInContext("globalThis", world.window.win.context!)), "", what);
     assert.equal(world.window.timer_count(), 0, what);
+    assert.deepEqual(plain(world.core.claim_line_keys(vm.runInContext("globalThis", world.window.win.context!)).take()), [], what);
   }
+});
+
+// A world whose `:` was pressed and whose line's opener took the hold over.
+function claimed(options: { keeps?: (event: unknown) => boolean } = {}) {
+  const world = started();
+  const win = vm.runInContext("globalThis", world.window.win.context!);
+  world.press(":", { shiftKey: true });
+  world.type("a");
+  let escapes = 0;
+  const held = world.core.claim_line_keys(win, { on_escape: () => void escapes++, ...options });
+  return { ...world, win, held, escapes: () => escapes };
+}
+
+test("a claimed hold takes every key of the window, also one in a field, in DevTools or in the panel, and keeps Enter, Backspace and Ctrl keys in order", () => {
+  const { press, held, runs } = claimed();
+  const elsewhere = { localName: "browser", id: "the panel's" };
+  const events = [press("Enter"), press("Backspace", { target: elsewhere, originalTarget: elsewhere }), press("w", { ctrlKey: true }), press(" ", { shiftKey: true }), press("B")];
+  assert.ok(events.every((event) => event.prevented && event.stopped));
+  // A chord with Alt goes on with its default prevented, or the menu bar reads Alt as pressed alone.
+  const alt = press("n", { altKey: true });
+  assert.deepEqual([alt.prevented, alt.stopped], [true, false]);
+  // A modifier alone and a key of an input method are no keys of the line.
+  assert.equal(press("Shift").prevented, false);
+  assert.equal(press("k", { isComposing: true }).prevented, false);
+  assert.equal(press("k", { isTrusted: false }).prevented, false);
+  assert.deepEqual(plain(held.take()), ["a", "<Enter>", "<Backspace>", "<C-w>", "<Space>", "B", "<A-n>"]);
+  press("u");
+  assert.deepEqual(runs(), [{ keys: ":", count: 0 }, { keys: "u", count: 0 }], "the keys are the page's again");
+});
+
+test("a claimed hold ends with its keys dropped: on Escape, which it tells its opener, a tab switch, leaving the window, its time limit, the opener's end and the module going off", () => {
+  const ends: [string, number, (world: ReturnType<typeof claimed>) => void][] = [
+    ["Escape", 1, (world) => assert.equal(world.press("Escape").prevented, true)],
+    ["a tab switch", 0, (world) => world.window.fire_tab_select()],
+    ["leaving the window", 0, (world) => world.window.fire("deactivate")],
+    ["the time limit", 0, (world) => world.window.run_timers()],
+    ["the opener", 0, (world) => world.held.end()],
+    ["the kill switch", 0, (world) => world.firefox.write_state(state({ enabled: false }))],
+  ];
+  for (const [what, escapes, end] of ends) {
+    const world = claimed();
+    end(world);
+    assert.deepEqual(plain(world.held.take()), [], what);
+    assert.equal(world.escapes(), escapes, what);
+    assert.equal(world.window.timer_count(), 0, what);
+    assert.deepEqual(world.runs(), [{ keys: ":", count: 0 }], `${what}: a held key ran on the page`);
+  }
+});
+
+test("a key typed where the user moved the focus to ends a claimed hold and stays there", () => {
+  const search_box = { localName: "input" };
+  const { press, held, escapes } = claimed({ keeps: (event) => (event as { target?: unknown }).target !== search_box });
+  press("b");
+  assert.equal(press("c", { target: search_box, originalTarget: search_box }).prevented, false);
+  assert.equal(escapes(), 0);
+  assert.deepEqual(plain(held.take()), []);
+});
+
+test("a full hold drops the later keys, never the earlier ones", () => {
+  const { press, held } = claimed();
+  const typed = ["a", ...Array.from({ length: MAX_LINE_KEYS + 5 }, (_, index) => String(index % 10))];
+  for (const key of typed.slice(1)) assert.equal(press(key).prevented, true);
+  assert.equal(press("Enter").prevented, true);
+  assert.deepEqual(plain(held.take()), typed.slice(0, MAX_LINE_KEYS));
+});
+
+test("a claim keeps the end of the hold it takes over, and a claim with none before it starts one", async () => {
+  const { core, press, window } = started();
+  const win = vm.runInContext("globalThis", window.win.context!);
+  const delays: number[] = [];
+  const set_timeout = window.win.setTimeout;
+  (window.win as { setTimeout: unknown }).setTimeout = (run: () => void, ms: number) => (delays.push(ms), set_timeout(run));
+  press(":", { shiftKey: true });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  core.claim_line_keys(win).end();
+  core.claim_line_keys(win);
+  const [from_key, from_claim, alone] = delays as [number, number, number];
+  assert.equal(from_key, 1500);
+  assert.ok(from_claim > 0 && from_claim <= 1451, `the claim gave the keys ${from_claim} ms more`);
+  assert.equal(alone, 1500);
+});
+
+test("a newer claim carries the keys on, and the older one can neither take nor end them", () => {
+  const { core, win, press, held } = claimed();
+  const newer = core.claim_line_keys(win);
+  press("b");
+  held.end();
+  assert.deepEqual(plain(held.take()), []);
+  assert.deepEqual(plain(newer.take()), ["a", "b"]);
+});
+
+test("a line that opens in another window gets the keys of both windows, and no key of a third", () => {
+  const { firefox, core, win, held, press, window, first } = claimed();
+  held.end();
+  const devtools = firefox.make_window({ devtools_window: true });
+  devtools.open();
+  const devtools_win = devtools.win;
+  const other = firefox.make_window();
+  other.load();
+  other.add_tab();
+  core.claim_line_keys(devtools_win);
+  const in_devtools = (key: string) => devtools.press(key_event(key, { target: devtools.win, originalTarget: devtools.win }));
+  assert.equal(in_devtools("a").prevented, true);
+  const moved = core.claim_line_keys(win, { from: devtools_win });
+  // The DevTools window loses the focus while the browser window comes to the front.
+  assert.equal(in_devtools("b").prevented, true);
+  devtools.fire("deactivate");
+  press("c");
+  other.press(key_event("z", { target: first.browser, originalTarget: first.browser }));
+  assert.deepEqual(plain(moved.take()), ["a", "b", "c"]);
+  assert.equal(in_devtools("d").prevented, false);
+  assert.deepEqual([window.timer_count(), devtools.timer_count()], [0, 0]);
+});
+
+test("a private window's hold and a normal window's keep their own keys", () => {
+  const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE) } });
+  firefox.start_extension({ private_access: true });
+  const [normal, secret] = [false, true].map((private_window) => {
+    const window = firefox.make_window({ private_window });
+    window.load();
+    const { browser } = window.add_tab();
+    return { window, press: (key: string) => window.press(key_event(key, { target: browser, originalTarget: browser })) };
+  }) as [{ window: ReturnType<typeof firefox.make_window>; press: (key: string) => FakeEvent }, { window: ReturnType<typeof firefox.make_window>; press: (key: string) => FakeEvent }];
+  firefox.write_state(state());
+  const core = firefox.Services.desertfox_browser_module as Core;
+  const [normal_keys, secret_keys] = [normal, secret].map(({ window }) => core.claim_line_keys(vm.runInContext("globalThis", window.win.context!))) as [ReturnType<Core["claim_line_keys"]>, ReturnType<Core["claim_line_keys"]>];
+  normal.press("n");
+  secret.press("s");
+  assert.deepEqual(plain(normal_keys.take()), ["n"]);
+  secret.press("t");
+  assert.deepEqual(plain(secret_keys.take()), ["s", "t"]);
 });
 
 test("a tree from before the line keys holds nothing", () => {
@@ -1447,7 +1578,7 @@ test("after a one-shot line key the walk holds the typed text for the line, and 
   assert.equal(walk.feed(key_event(":")).kind, "line");
   assert.deepEqual(["a", "b"].map((key) => walk.feed(key_event(key)).kind), ["held", "held"]);
   walk.end();
-  assert.equal(core.take_held_keys(window.win, true), "ab", "the end of the walk dropped the line's text");
+  assert.equal(core.claim_line_keys(window.win).take().join(""), "ab", "the end of the walk dropped the line's text");
   const reset = walk_of(core, window.win)!;
   reset.feed(key_event("g"));
   // A key on the page starts the page's own walk.
@@ -1661,7 +1792,7 @@ test("after <A-o> : in a field the keys typed while the line opens go to the lin
   in_field(":");
   assert.deepEqual(runs(), [{ keys: ":", count: 0 }]);
   assert.ok(["a", "b"].map((key) => in_field(key)).every((event) => event.prevented));
-  assert.equal(core.take_held_keys(vm.runInContext("globalThis", window.win.context!), true), "ab");
+  assert.equal(core.claim_line_keys(vm.runInContext("globalThis", window.win.context!)).take().join(""), "ab");
   assert.equal(in_field("c").prevented, false, "the line took its text, so the field types again");
 });
 
@@ -1897,7 +2028,7 @@ test("a line key's hold ends when the tab loads another document, so the new pag
   assert.equal(in_field("a").prevented, true, "the old document's key goes to the line");
   (first.browser as { innerWindowID: number }).innerWindowID = 11;
   assert.equal(in_field("b").prevented, false, "the new document's field types its key");
-  assert.equal(core.take_held_keys(vm.runInContext("globalThis", window.win.context!), true), "", "the hold is over");
+  assert.equal(core.claim_line_keys(vm.runInContext("globalThis", window.win.context!)).take().join(""), "", "the hold is over");
 });
 
 test("the keymap mode matcher walks the state's popup rows, reports its half-typed keys under the mode and starts again on new rows", () => {
@@ -1978,7 +2109,7 @@ test("with the mode claims loaded, the keys typed after a key that opens the lin
   const win = vm.runInContext("globalThis", window.win.context!);
   press(":", { shiftKey: true });
   type("a", "b");
-  assert.equal(core.take_held_keys(win, true), "ab");
+  assert.equal(core.claim_line_keys(win).take().join(""), "ab");
   assert.deepEqual(runs(), [{ keys: ":", count: 0 }]);
 });
 

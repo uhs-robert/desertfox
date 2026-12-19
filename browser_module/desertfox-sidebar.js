@@ -574,11 +574,14 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     function strip_filter(win) {
       if (find_missing) return all_tabs_panel(win);
       const tab_id = ExtensionParent.apiManager.global.tabTracker.getId(win.gBrowser.selectedTab);
+      let held;
       const sent = core.send("strip_find.ask", { tab_id }, (reply) => {
         if (reply.ok) return;
+        held?.end();
         if (KIND_UNKNOWN.has(reply.error)) all_tabs_panel(win);
         else core.log_once(`the strip find was refused: ${reply.error}`);
       });
+      if (sent.ok) held = core.claim_line_keys(win);
       return sent.ok || all_tabs_panel(win);
     }
 

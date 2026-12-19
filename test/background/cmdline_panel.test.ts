@@ -16,7 +16,7 @@ const LOCKED_TAB: PanelTab = { tab_id: 7, window_id: 2, incognito: false, url: "
 type Answer = { ok: true; value?: string } | { ok: false; error: string };
 const opened_with = (key: string, typed = ""): Answer => ({ ok: true, value: JSON.stringify({ key, typed }) });
 
-function make(options: { answers?: (Answer | Promise<Answer>)[]; tabs?: PanelTab[]; push_fails?: boolean; place?: Placement; takes_place?: boolean; read_fails?: boolean; keeps_escape?: boolean | Error } = {}) {
+function make(options: { answers?: (Answer | Promise<Answer>)[]; tabs?: PanelTab[]; push_fails?: boolean; place?: Placement; takes_place?: boolean; read_fails?: boolean; keeps_escape?: boolean | Error; holds_keys?: boolean | Error } = {}) {
   const store = new Map<string, unknown>();
   const calls: unknown[] = [];
   // What reached the frame of a surface, in order.
@@ -39,6 +39,10 @@ function make(options: { answers?: (Answer | Promise<Answer>)[]; tabs?: PanelTab
     module_keeps_escape: async () => {
       if (options.keeps_escape instanceof Error) throw options.keeps_escape;
       return options.keeps_escape ?? true;
+    },
+    module_holds_keys: async () => {
+      if (options.holds_keys instanceof Error) throw options.holds_keys;
+      return options.holds_keys ?? true;
     },
     get_tab: async (tab_id) => tabs.find((tab) => tab.tab_id === tab_id),
     read_place: async () => {
@@ -468,4 +472,36 @@ test("a line over a tab that shows an add-on's page records that add-on, and a s
   await opening;
   assert.deepEqual(await panel.asker_of(PANEL), { tab_id: 7, frame_id: PANEL_FRAME_ID, window_id: 2, incognito: false, from_addon: true, addon: "moz-extension://vault" });
   assert.equal((store.get(CMDLINE_PANEL_STORAGE_KEY) as { addon?: string }).addon, "moz-extension://vault");
+});
+
+test("the panel's page gets the held keys of its own panel, asked for by that panel's key, and no other page gets any", async () => {
+  const { panel, calls } = make({ answers: [opened_with(KEY), { ok: true, value: "a <Enter> <C-w>" }, { ok: true, value: "" }] });
+  await panel.open(7, "");
+  assert.deepEqual(await panel.take_keys(PANEL), [], "before the page took its line");
+  assert.equal((await panel.opened(PANEL))?.holds_keys, true);
+  for (const other of [{ id: ID, url: `${PAGE}?panel=${OTHER_KEY}` }, { ...PANEL, id: "other@addon" }, { ...PANEL, tab: { id: 7, windowId: 2 } }]) assert.deepEqual(await panel.take_keys(other), []);
+  assert.equal(calls.length, 1, "a page that is not the panel's reached the module");
+  assert.deepEqual(await panel.take_keys(PANEL), ["a", "<Enter>", "<C-w>"]);
+  assert.deepEqual(calls[1], ["cmdline_panel.take_keys", { panel: KEY }]);
+  assert.deepEqual(await panel.take_keys(PANEL), [], "the module gives the keys once");
+});
+
+test("a refusal, a bad token or too many tokens give the line no held keys", async () => {
+  const bad: Answer[] = [{ ok: false, error: "That command line is not open" }, { ok: true }, { ok: true, value: "a  b" }, { ok: true, value: "a \u0007" }, { ok: true, value: Array(65).fill("a").join(" ") }];
+  for (const answer of bad) {
+    const { panel } = make({ answers: [opened_with(KEY), answer] });
+    await panel.open(7, "");
+    await panel.opened(PANEL);
+    assert.deepEqual(await panel.take_keys(PANEL), [], JSON.stringify(answer).slice(0, 60));
+  }
+});
+
+test("the page is told to ask for held keys only with a module that holds them", async () => {
+  for (const holds_keys of [false, new Error("no hello")]) {
+    const { panel } = make({ answers: [opened_with(KEY, "ab")], holds_keys });
+    await panel.open(7, "");
+    const opened = await panel.opened(PANEL);
+    assert.equal(opened?.holds_keys, undefined);
+    assert.equal(opened?.text, "ab", "an older module's text still starts the line");
+  }
 });

@@ -307,6 +307,33 @@ export async function run_cases(context) {
     await close_others();
   });
 
+  // 60 ms between keys is fast typing, and each opening loads a new page that takes no key for its first 100 ms or more. No wait between the opening key and the rest: that gap is what the case is about.
+  const TYPING_PACE_MS = 60;
+  const paced = (...keys) => keys.flatMap((key) => ["-s", String(TYPING_PACE_MS), ...[key].flat()]);
+  await run_case("letters typed 60 ms apart right after tM all reach the line, in order", async () => {
+    await prefs_with_tab_after();
+    for (let round = 0; round < 3; round++) {
+      await press_keys("tM", ...paced(..."abcdefghijklmnop"));
+      await panel.line_holds("tab.move --offset=abcdefghijklmnop");
+      await close_panel();
+      await closes("the round's end");
+      await focus_page();
+    }
+    await close_others();
+  });
+
+  await run_case("a : command typed 60 ms apart with a Backspace in it and ended with Enter runs once", async () => {
+    await prefs_with_tab_after();
+    await steps.watch_switches();
+    await press_keys(":", ...paced(..."tab.nexx", ["-k", "BackSpace"], "t", ["-k", "Return"]));
+    await poll_until("the command to switch the tab", async () => (await steps.switch_count()) === 1, { timeout_ms: 5000 });
+    await closes("Enter");
+    await sleep(NO_EFFECT_MS);
+    expect((await steps.switch_count()) === 1, "the command ran more than once");
+    expect((await chrome(`(async () => ${W}.gBrowser.selectedBrowser.currentURI.spec)()`)) === "about:robots", "tab.next went elsewhere");
+    await close_others();
+  });
+
   await run_case("w1 on about:preferences switches the window's workspace", async () => {
     const shown_workspace = () =>
       in_background(`(async () => {

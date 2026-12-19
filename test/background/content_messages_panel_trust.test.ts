@@ -29,6 +29,7 @@ function make(is_opener = false) {
     is_other_addon_page: () => false,
     addon_origin_of: () => undefined,
     module_keeps_escape: async () => true,
+    module_holds_keys: async () => true,
     get_tab: async () => ({ tab_id: PANEL_TAB, window_id: 1, incognito: false, url: "about:preferences" }),
     read_place: async () => "bottom",
     module_takes_place: async () => false,

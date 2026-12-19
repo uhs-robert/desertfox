@@ -1362,7 +1362,7 @@ export function status_of_hello(hello: unknown): ModuleStatus {
 // A kind row gives the shape of its args and whether the sender expects a reply. A push has `reply: false`: the receiver runs it and says nothing.
 // `max_bytes` is the size limit of one message of the kind, as JSON. A kind without it keeps the size of a whole default list. No kind goes past MAX_KIND_BYTES: bulk data goes in a snapshot (below), and a chunked message is refused.
 // `max_age_ms` bounds how old a request of the kind may be when it is read (DEFAULT_MAX_AGE_MS when absent), so a key the user pressed long ago never runs late.
-// `scrub` marks a kind whose request and answer carry the text of a field. The module drops such a request from its list once it has the answer, in its next write. The extension takes the `value` out of such an answer in its next write and keeps the bare `reply_to`, so the request still counts as answered. A push of the kind ends the field's session: the extension then takes the value out of every such answer at once.
+// `scrub` marks a kind whose request and answer carry the text of a field. The module drops such a request from its list once it has the answer, in its next write. The extension takes the `value` out of such an answer in its next write and keeps the bare `reply_to`, so the request still counts as answered. A push of the kind ends the field's session: the extension then takes the value out of every such answer at once. On a request of the extension it marks an answer that holds typed keys: the extension takes the request back once it read the answer, and the module then drops the answer from its list.
 export type KindRow = { args: Record<string, ArgKind>; reply: boolean; max_bytes?: number; max_age_ms?: number; scrub?: true };
 export type KindTable = Record<string, KindRow>;
 export const MAX_KIND_BYTES = 64 * 1024;
@@ -1467,8 +1467,19 @@ export const MODULE_TO_EXTENSION_KINDS: KindTable = {
 };
 export const SIDEBAR_ONCE_KIND = "sidebar.normal_once";
 export const HELD_KEYS_TAKE_KIND = "held_keys.take";
-// MAX_HELD_CHARS of browser_module/sources/commands.js: the text a line key's hold keeps.
+// The text a line key's hold gives a line that opens without the module's panel.
 export const MAX_HELD_KEY_CHARS = 32;
+
+// The keys typed while the command line panel opens, as key tokens joined by one space. Sent only to a module whose hello says `cmdline_keys`, and only for the page of the open panel that `panel` names by its key. The module gives them once.
+export const LINE_KEYS_TAKE_KIND = "cmdline_panel.take_keys";
+// More than a fast typist reaches in the 1.5 s the module holds the keys. A longer hold drops its later keys.
+export const MAX_LINE_KEYS = 64;
+const LINE_KEYS_BYTES = 2048;
+// The module's answer, foreign input. One bad token drops them all, because a line that runs the rest would run something the user did not type.
+export function line_keys_of(value: string | undefined): string[] {
+  const tokens = value ? value.split(" ") : [];
+  return tokens.length <= MAX_LINE_KEYS && tokens.every(is_key_token) ? tokens : [];
+}
 export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   // A message of the background for the page, in place of `tabs.sendMessage`. `document_id` is the attach the tab's lock names, and the module refuses the push when another document holds the tab, so a push sent before a reload never reaches the next document. It is optional, so an older extension that sends none still reaches the tab's page.
   // With `surface`, `tab_id` is -1 and `document_id` is set, so a module that does not know the arg finds no tab.
@@ -1512,6 +1523,7 @@ export const EXTENSION_TO_MODULE_KINDS: KindTable = {
   // The command line on a locked page: the module opens DesertFox's own `cmdline.html` in a panel over the tab, at a fixed address with the extension's principal. It refuses when `tab_id` is no longer the selected tab of its window, so a late request never opens over another page.
   // `place` is `bottom`, `top` or `center` (PLACEMENTS), sent only to a module whose hello says `cmdline_place`: an older module refuses an arg it does not know. The module reads it as foreign input, and anything else means the bottom.
   "cmdline_panel.open": { args: { tab_id: "int", strip: "optional_int", place: "optional_text" }, reply: true, max_bytes: PANEL_CALL_BYTES },
+  "cmdline_panel.take_keys": { args: { panel: "document_uuid" }, reply: true, max_bytes: LINE_KEYS_BYTES, scrub: true },
   // Starts a session in the window, which must be in front. `colors` is JSON text of the theme's dark and light hex colors, or "". The reply refuses when there is nothing to hint.
   "chrome_hints.collect": { args: { session: "int", window_id: "int", colors: "text" }, reply: true, max_bytes: 1024 },
   // Starts a session where the user typed the binding, for a `chrome_hints.want`. The module takes its own `start` token once, while fresh, and only in the window that made it, so this names no window.
@@ -1681,6 +1693,7 @@ export const LOCKED_PAGE_ROUTES = {
   frame_cue: "background",
   open_cmdline: "background",
   open_panel_cmdline: "refused",
+  take_panel_keys: "refused",
   close_panel_cmdline: "refused",
   record_cmdline: "refused",
   complete_items: "refused",

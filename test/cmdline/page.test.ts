@@ -67,8 +67,9 @@ function fake_element() {
 type StorageListener = (changes: Record<string, { newValue?: unknown }>, area: string) => void;
 // `keys_chunk`: whether the keys panel script loads (the default) or fails. `keys_opens_on_prefix`: whether the stand-in panel shows for a held prefix at once, as the real one does after its delay.
 // `theme`: the stored theme record, which carries the style name and `cmdline_position`. Absent reads as no record.
+// `panel_start.held`: the answers to the page's ask for the keys the browser module held. Absent stands for a module that holds none.
 // `list_chunk`: whether the list script loads at once (the default), fails, or waits for `land_list` or `fail_list`.
-type PageSetup = { list_chunk?: "loads" | "fails" | "waits"; keys_chunk?: "loads" | "fails" | "fails_once"; keys_opens_on_prefix?: boolean; keymap?: unknown; panel_start?: { prefill: string }; with_tab_command?: boolean; without_prompt?: boolean; prompt?: string; widgets?: string[]; extra_commands?: unknown[]; list_modes?: unknown; run_answer?: (message: unknown) => Promise<unknown>; theme?: unknown };
+type PageSetup = { list_chunk?: "loads" | "fails" | "waits"; keys_chunk?: "loads" | "fails" | "fails_once"; keys_opens_on_prefix?: boolean; keymap?: unknown; panel_start?: { prefill: string; held?: () => Promise<string[]> }; with_tab_command?: boolean; without_prompt?: boolean; prompt?: string; widgets?: string[]; extra_commands?: unknown[]; list_modes?: unknown; run_answer?: (message: unknown) => Promise<unknown>; theme?: unknown };
 
 async function load_page(t: TestContext, tag: string, { panel_start, list_chunk = "loads", keys_chunk = "loads", keys_opens_on_prefix = true, keymap = KEYMAP, with_tab_command = false, without_prompt = false, prompt: configured, widgets, extra_commands = [], list_modes, run_answer, theme }: PageSetup = {}) {
   // The classes on the body, as `toggle` left them.
@@ -158,15 +159,20 @@ async function load_page(t: TestContext, tag: string, { panel_start, list_chunk 
   // Starts with the default that cmdline.html holds.
   const prompt = Object.assign(fake_element(), { textContent: "> " });
   // The panel page is its own top window and asks the background for its data. `release_panel_answer` lets that answer through, so a test can type first.
+  let closes = 0;
+  // Firefox draws a frame only when the test says so.
+  const frames: (() => void)[] = [];
+  const draw_frame = () => frames.splice(0).forEach((run) => run());
   let release_panel_answer = () => {};
   const panel_answer_gate = new Promise<void>((resolve) => void (release_panel_answer = resolve));
   const page_window = {
-    close: () => {},
+    close: () => void closes++,
     parent: { postMessage: (message: unknown) => void to_parent.push(message) },
     addEventListener: (type: string, listener: (event: unknown) => void) => void (type === "message" ? window_listeners.push(listener) : (other_window_listeners[type] = listener as () => void)),
   };
   if (panel_start) page_window.parent = page_window as never;
   Object.assign(globalThis, {
+    requestAnimationFrame: (run: () => void) => void frames.push(run),
     window: page_window,
     document: {
       querySelector: (selector: string) => (selector === "#line" ? input : selector === "#list" ? list : selector === "#note" ? note : selector === ".desertfox-cmdline" ? panel : selector === ".desertfox-cmdline-prompt" ? prompt : selector === "#status" ? status : { textContent: "", hidden: true }),
@@ -221,8 +227,9 @@ async function load_page(t: TestContext, tag: string, { panel_start, list_chunk 
           sent.push(message);
           if (message.type === "open_panel_cmdline") {
             await panel_answer_gate;
-            return { ...opened_answer, text: panel_start?.prefill ?? "", mode: "normal", place: "bottom" };
+            return { ...opened_answer, text: panel_start?.prefill ?? "", mode: "normal", place: "bottom", ...(panel_start?.held && { holds_keys: true }) };
           }
+          if (message.type === "take_panel_keys") return panel_start?.held?.();
           if (message.type === "run" && run_answer) return run_answer(message);
           if (message.type === "complete_items") return new Promise((resolve) => void item_asks.push((items) => resolve({ items })));
           if (message.type === "open_cmdline" && message.ticket === TICKET && (with_tab_command || extra_commands.length > 0)) return { ...opened_answer, commands: [...OPENED.commands, ...(with_tab_command ? [TAB_COMMAND] : []), ...extra_commands] };
@@ -265,7 +272,7 @@ async function load_page(t: TestContext, tag: string, { panel_start, list_chunk 
     has_focus = focused;
     if (!focused) other_window_listeners.blur?.();
   };
-  return { release_panel_answer, root_style, body_classes, body_data, set_focus, input, input_listeners, list, panel, note, prompt, status, to_parent, to_background, sent, item_asks, model_ports, head, storage_listeners, post_start, press_enter, press, script_tags, list_tags, land_list, fail_list, keys_log, keys_is_open: () => keys_shown !== undefined };
+  return { draw_frame, frames, close_count: () => closes, release_panel_answer, root_style, body_classes, body_data, set_focus, input, input_listeners, list, panel, note, prompt, status, to_parent, to_background, sent, item_asks, model_ports, head, storage_listeners, post_start, press_enter, press, script_tags, list_tags, land_list, fail_list, keys_log, keys_is_open: () => keys_shown !== undefined };
 }
 
 // Port messages arrive on a later turn, and later still on a busy machine.
@@ -673,6 +680,70 @@ test("text typed in the panel before its line starts is kept after the start tex
   release_panel_answer();
   await until(() => input.value === "tab ab");
   assert.equal(input.value, "tab ab");
+});
+
+// The panel page with the module's held keys: `answer` settles the page's ask. The page's own age is past Firefox's limit unless a test says otherwise.
+async function held_panel(t: TestContext, tag: string, { prefill = "", young = false } = {}) {
+  let answer!: (tokens: string[]) => void;
+  const answered = new Promise<string[]>((resolve) => void (answer = resolve));
+  Object.defineProperty(performance, "timing", { configurable: true, value: { domLoading: performance.timeOrigin + (young ? performance.now() : -1000) } });
+  t.after(() => void Reflect.deleteProperty(performance, "timing"));
+  const page = await load_page(t, tag, { panel_start: { prefill, held: () => answered } });
+  page.release_panel_answer();
+  await until(() => page.frames.length > 0);
+  const asks = () => page.to_background.filter((type) => type === "take_panel_keys").length;
+  const draw = async (count: number) => {
+    for (let drawn = 0; drawn < count; drawn++) {
+      page.draw_frame();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  return { ...page, answer, asks, draw };
+}
+
+test("the panel's page asks for the held keys once, after 4 frames, and runs them before a key that reached it meanwhile", async (t) => {
+  const { input, press, asks, draw, answer, frames } = await held_panel(t, "held_order", { prefill: "tab " });
+  await draw(3);
+  assert.equal(asks(), 0, "Firefox may still drop the page's keys");
+  await draw(1);
+  assert.equal(asks(), 1);
+  assert.equal((globalThis as unknown as { document: { title?: string } }).document.title, undefined, "Escape is still Firefox's");
+  assert.equal(press("c"), true, "a key that overtook the held ones waits");
+  assert.equal(input.value, "tab ");
+  answer(["a", "x", "<Backspace>", "b"]);
+  await until(() => input.value === "tab abc");
+  assert.equal(input.value, "tab abc");
+  assert.equal((globalThis as unknown as { document: { title?: string } }).document.title, "1");
+  assert.equal(press("d"), false, "the line takes its keys itself now");
+  assert.deepEqual([asks(), frames.length], [1, 0]);
+});
+
+test("a page younger than Firefox's limit asks for the held keys only once it is old enough", async (t) => {
+  const { asks, draw } = await held_panel(t, "held_young", { young: true });
+  await draw(6);
+  assert.equal(asks(), 0);
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  await draw(1);
+  assert.equal(asks(), 1);
+});
+
+test("a held command with its Enter runs once, and a key behind the Enter runs nothing", async (t) => {
+  const { sent, press, draw, answer, close_count } = await held_panel(t, "held_enter");
+  await draw(4);
+  press("z");
+  answer([..."jira", "<Enter>", "q"]);
+  await until(() => close_count() > 0);
+  await settle();
+  const runs = sent.filter(({ type }) => type === "run") as unknown as { invocations: { id: string }[] }[];
+  assert.deepEqual(runs.map(({ invocations }) => invocations.map(({ id }) => id)), [["my.jira"]]);
+});
+
+test("a module that holds no keys leaves the page as it was: it asks for none and takes keys at once", async (t) => {
+  const { release_panel_answer, press, to_background, frames, input } = await load_page(t, "held_none", { panel_start: { prefill: "tab " } });
+  release_panel_answer();
+  await until(() => input.value === "tab ");
+  assert.equal(press("a"), false);
+  assert.deepEqual([to_background.includes("take_panel_keys"), frames.length], [false, 0]);
 });
 
 // A click target the way the page reads it: the name cell with a help id, or an item with its index.

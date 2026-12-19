@@ -33,6 +33,7 @@ export type ContentRequests = Checked<{
   frame_cue: Entry<content.FrameCue, Void>;
   open_cmdline: Entry<content.OpenCmdline, content.CmdlineOpened | undefined>;
   open_panel_cmdline: Entry<content.OpenPanelCmdline, content.PanelCmdlineOpened | undefined>;
+  take_panel_keys: Entry<content.TakePanelKeys, string[]>;
   close_panel_cmdline: Entry<content.ClosePanelCmdline, Void>;
   record_cmdline: Entry<content.RecordCmdline, Void>;
   complete_items: Entry<content.CompleteItems, content.CompleteItemsAnswer | undefined>;

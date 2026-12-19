@@ -406,7 +406,7 @@ const CHORD = { altKey: true };
 function walk_world(written: unknown = ONCE_STATE) {
   const env = started({ written, with_walk: true });
   const key = (name: string, patch: Partial<FakeEvent> = {}, target: Node = env.tree) => env.window.press(key_event(name, { target, originalTarget: target, ...patch }));
-  const core = env.firefox.Services.desertfox_browser_module as { watch_root_list(fn: (win: unknown, shown: boolean) => boolean): void; module_pending(win: unknown): unknown; take_held_keys(win: unknown, end: boolean): string; keys_held_by(win: unknown): unknown };
+  const core = env.firefox.Services.desertfox_browser_module as { watch_root_list(fn: (win: unknown, shown: boolean) => boolean): void; module_pending(win: unknown): unknown; claim_line_keys(win: unknown): { take(): string[] }; keys_held_by(win: unknown): unknown };
   const root_lists: boolean[] = [];
   core.watch_root_list((_win, shown) => (root_lists.push(shown), true));
   const global = vm.runInContext("globalThis", (env.window.win as { context: vm.Context }).context);
@@ -554,7 +554,7 @@ test("after <A-o> : in DevTools the keys typed while the line opens go to the li
   world.key(":", { shiftKey: true });
   assert.deepEqual(world.runs(), [{ keys: ":", count: 0 }]);
   assert.ok(["a", "b"].every((name) => world.key(name).prevented));
-  assert.equal(world.core.take_held_keys(world.global, true), "ab");
+  assert.equal(world.core.claim_line_keys(world.global).take().join(""), "ab");
 });
 
 test("e in docked DevTools starts the walk inside the group: e H forwards, e S runs the module's own leaf, e<Space> holds the group, and a key it lacks is refused", async () => {

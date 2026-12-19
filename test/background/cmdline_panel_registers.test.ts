@@ -47,6 +47,7 @@ async function panel_over(tab: PanelTab) {
     read_place: async () => "bottom",
     module_takes_place: async () => false,
     module_keeps_escape: async () => true,
+    module_holds_keys: async () => true,
     call: async () => ({ ok: true, value: JSON.stringify({ key: KEY, typed: "" }) }),
     open_line: async () => ({}) as never,
     push: async () => undefined,
