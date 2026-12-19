@@ -321,6 +321,20 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
       await poll_until(`the markup back after ${name}`, async () => (await html()) === before);
     });
 
+  await run_case("plain: J over rows of text with line breaks keeps the link and the image between them, and one u and one Ctrl+R walk it", async () => {
+    await enter("rich_plain_breaks");
+    const html = () => in_active_tab(`document.getElementById("box").innerHTML`);
+    const before = await html();
+    const link = before.match(/w4.*t4/)[0];
+    const joined = async () => (await html()).replace(/<br>$/, "") === `one two three ${link} five six seven`;
+    await press_keys("V", "G", "J");
+    await poll_until("the joined rows", joined).catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
+    await press_keys("u");
+    await poll_until("the markup back after J", async () => (await html()) === before);
+    await press_keys(...CTRL("r"));
+    await poll_until("the joined rows after Ctrl+R", joined);
+  });
+
   // Enter in an empty list item leaves the list and adds no row, so the new row has to come some other way, or the typed letters would run as commands.
   for (const [key, rows] of [["o", "<li><br></li><li>dd</li>"], ["O", "<li>dd</li><li><br></li>"], ["cc", "<li>dd</li>"]])
     await run_case(`plain: ${key} in an empty list item opens a row in the list, the typed letters land there, and one u takes it back`, async () => {

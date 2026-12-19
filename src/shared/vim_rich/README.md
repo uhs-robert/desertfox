@@ -19,5 +19,5 @@ For a host with a box of its own in place of `create_rich_box`:
 - Return the point of `edge_at_` as `build_rich_text` gives it: `J` reads its `block`.
 - Every line of `build_rich_text` has a point. It leaves out the line feed that ends a `pre` before another block, so do not take that one out again.
 - Keep the text model until the DOM changes. `run_command` asks for every point before its first edit.
-- `run_command` writes `refusal_` on the box, the reason when it refuses a join before its first edit.
+- `run_command` writes `refusal_` on the box, the reason when it refuses a join or gives one up, and `sure_steps_`, the undo steps that surely take back the joins it made.
 - Set `writable_: writable_text` on the box, and on each box that shares its registers, such as a subject line.

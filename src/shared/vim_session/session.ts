@@ -89,7 +89,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     if (!landing.ok && (deps.accept_changed || target.writable_)) {
       // An edit that moved the focus must not send the walk into the field it moved to.
       walking = target;
-      const steps = walk_history(target, "undo", before, exec, landed + 9, false);
+      const steps = walk_history(target, "undo", before, exec, landed + 9, false, target.sure_steps_);
       // An editor that merged the edit into the typing before it never shows the old text again, and that typing must not go.
       if (target.value !== before) walk_history(target, "redo", after, exec, steps, false);
       walking = undefined;
