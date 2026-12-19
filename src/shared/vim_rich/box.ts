@@ -240,11 +240,12 @@ export function run_command(win: RichWindow, host: HTMLElement, box: RichBox, co
     // The `<br>` of the last row stands after its text, or is its point where it has none.
     const own_break = last && ((last.node.childNodes[last.offset] ?? last.node.nextSibling) as Element | null);
     // Rows that stand beside the block above them go with their own `<br>`, not with the break before them. That one is the last of the block above, and Firefox would draw one in its place that a mail editor leaves out of the saved text.
-    // Not where the row of `start` goes whole too or the rows end their block, since an empty block would stay. Not below a table cell, where Firefox deletes no lone `<br>`, nor above an emptied row, whose `<br>` it would move out of its block.
+    // Not where the row of `start` goes whole too or the rows end their block, since an empty block would stay. Not below a table cell, where Firefox deletes no lone `<br>`, and not above a table or an empty row of another block, which it would change too: it moves the `<br>` of such a row out of its block.
     const ends_in_own_break = own_break?.localName === "br" && !(last!.node as Text).data?.[last!.offset];
     const stands_beside_block_above = first?.block === block && above?.block !== block && !above?.block?.closest("td,th");
     const leaves_no_empty_block = (row === start + 1 || !begins_row(start)) && block?.contains(below?.block as Node);
-    if (ends_in_own_break && stands_beside_block_above && leaves_no_empty_block && !empties_below) {
+    const keeps_row_below = !empties_below && (below?.block === block || !(is_whole_row(end + 1, end + 1) || below?.block?.closest("td,th")));
+    if (ends_in_own_break && stands_beside_block_above && leaves_no_empty_block && keeps_row_below) {
       select(win, first!, first!);
       win.getSelection()!.getRangeAt(0).setEndAfter(own_break);
       // Two deletes at the most, and each changes the text, so the undo walk passes both.

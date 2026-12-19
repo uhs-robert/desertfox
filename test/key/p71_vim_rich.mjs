@@ -377,6 +377,9 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     ["v j j d from a blank row", "blanks", ["3", "j", "v", "j", "j", "d"], (html) => html.replace('<br id="b1"><br id="b2">', "").replace("Body", "ody")],
     // The quote goes whole here, so it has no `<br>` to keep. The second blank row stays.
     ["3dd from the first row of a quote to a blank row", "blanks", ["j", "3", "d", "d"], (html) => without_ids(html).replace(/:<br>.*<br>(?=<span)/, ":</div><br>"), without_ids],
+    // Firefox leaves or moves a row when the `<br>` right above one of these goes by itself.
+    ["dd on a row with text right above a table", "table", ["j", "d", "d"], (html) => html.replace("text<br>", "")],
+    ["dd on a blank row above a block that begins with a blank row", "block", ["j", "d", "d"], (html) => html.replace("</ul><br>", "</ul>")],
   ])
     await run_case(`plain: ${name} leaves the rows around it whole, and one u brings all back`, async () => {
       await enter(`rich_plain_mail_${rows}_${keys.join("")}`);
