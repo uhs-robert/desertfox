@@ -33,7 +33,7 @@
   }
 
   function start(core) {
-    const missing = ["may_act", "on_shut_down", "sidebar_row", "type_key", "token_of", "is_field", "deep_active", "focused_element", "keys_held_by", "walking_panel"].find((name) => typeof core[name] !== "function");
+    const missing = ["may_act", "on_shut_down", "sidebar_row", "type_key", "token_of", "is_field", "deep_active", "focused_element", "keys_held_by", "walking_panel", "open_focus_turn", "end_focus_turn"].find((name) => typeof core[name] !== "function");
     if (missing) {
       core.log_once(`the core has no ${missing}, so the sidebar keys stay off`);
       return;
@@ -769,6 +769,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const remembered = last_page_focus.get(win)?.deref();
       const target = still_shown(win, remembered) ? remembered : win.gBrowser.selectedBrowser;
       if (!has_function(target, "focus")) return false;
+      core.end_focus_turn(win);
       target.focus();
       return true;
     }
@@ -814,6 +815,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     const ONCE_CONFIRM_MS = 1000;
 
     // Per window: the walk of the one sequence, the element that had the focus and the chords that end it. `waiting` marks the hold after a key that opens the command line.
+    // `open_turns` holds the close of the focus turn of each leaf the extension still runs, in the order sent.
     // The walk brings the focus back to that element after the leaf (`return_focus_to`).
     const onces = new Map();
     // Per window, when a chord was last typed here.
@@ -879,6 +881,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     }
 
     function after_reply(win, once) {
+      once.open_turns.shift()?.();
       if (onces.get(win) === once && once.waiting) end_once(win);
     }
 
@@ -920,7 +923,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       // A second ask starts the sequence again.
       end_once(win);
       const chords = chords_in(win);
-      const once = { element, chords: chords.length > 0 ? chords : [ONCE_KEY], waiting: false, walk: undefined };
+      const once = { element, chords: chords.length > 0 ? chords : [ONCE_KEY], waiting: false, walk: undefined, open_turns: [] };
       once.walk = core.key_walk(win, { group, once: group === undefined, ...(quiet && { root_list: false }), return_focus_to: element, on_reply: () => after_reply(win, once), on_line_taken: () => line_taken(win, once) });
       if (!once.walk) return { ok: false, error: "DesertFox sent no keys for here" };
       // A key typed before the chord is not the start of a row or a binding typed after the sequence.
@@ -1047,17 +1050,10 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       return true;
     }
 
-    // Firefox's tab switch is async: it blurs the sidebar and focuses the new tab's page when the new page can show, which can come after the walk gave the focus back. It fires TabSwitchDone after that focus.
-    // So a leaf's own switch takes the focus back at that event, only from the page of the tab it switched to. A key, a click or a blur in between is the user's move and drops it, and so does this much time, a bound for a switch that never finishes.
-    const SWITCH_DONE_MS = 5000;
-    const focus_after_switch = new Map();
-    function switch_done(win) {
-      const back = focus_after_switch.get(win);
-      if (!back) return;
-      focus_after_switch.delete(win);
-      const browser = win.gBrowser.selectedBrowser;
-      if (Date.now() > back.until || win.gBrowser.selectedTab !== back.tab || core.focused_element(win) !== browser) return;
-      if (back.element.isConnected && Services.focus?.activeWindow === win && core.may_act(win)) back.element.focus();
+    // A leaf that switches the tab keeps the focus in the place it was typed in, through the core's focus turn.
+    function open_turn(win, once, event) {
+      const place = place_key(win, once.element);
+      return core.open_focus_turn(win, { place, owns: (element) => place !== null && place_key(win, element) === place, event });
     }
 
     // Every key goes nowhere but the sequence. A key that binds nothing ends it, as in a page, so it never types into a search box.
@@ -1077,14 +1073,20 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       if (once.chords.includes(token) && event.repeat) return;
       if (once.chords.includes(token)) chord_at.set(win, Date.now());
       if (token === ESCAPE || once.chords.includes(token)) return end_once(win);
-      // A leaf that switches the tab (`J`, `gt`) fires TabSelect inside the feed, and that switch must not cancel the walk, which then gives the focus back.
+      // A leaf that switches the tab (`J`) fires TabSelect inside the feed and can move the focus there too, and that must not cancel the walk.
+      const close_turn = open_turn(win, once, event);
       once.feeding = true;
       let step;
+      let waits_for_reply = false;
       try {
         step = once.walk.feed(event);
+        waits_for_reply = step.kind === "line" || (step.kind === "ran" && step.forward);
       } finally {
         once.feeding = false;
+        if (waits_for_reply) once.open_turns.push(close_turn);
+        else close_turn();
       }
+      if (step.kind === "line" || (step.kind === "ran" && core.focus_keys(win).includes(step.keys))) core.end_focus_turn(win);
       if (step.kind === "pending") {
         once.fell?.typed.push(token);
         return once_timer(win, once);
@@ -1390,8 +1392,6 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         event.stopPropagation();
         return;
       }
-      // A key after the switch is the user's next move, such as an Escape to the page, which no pull back must undo.
-      focus_after_switch.delete(win);
       const once = onces.get(win);
       // The hold owns every key, so a key the sidebar held before it no longer begins a row.
       if (once) {
@@ -1552,7 +1552,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         // The focus left the place the prefix was typed in: the sequence ends there.
         const once = onces.get(win);
         const here = once && place_key(win, core.focused_element(win));
-        if (once && (here === null || here !== place_key(win, once.element))) {
+        if (once && !once.feeding && (here === null || here !== place_key(win, once.element))) {
           // The user moved the focus on purpose, so the tab choice stays.
           once.restore = undefined;
           end_once(win);
@@ -1572,12 +1572,10 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         const content = win.SidebarController?.browser?.contentWindow;
         if (has_function(content, "addEventListener")) content.addEventListener("SidebarFocused", sidebar_focused);
       });
-      const pointer_down = (event) => event.isTrusted && focus_after_switch.delete(win);
-      const tab_switch_done = guarded(() => switch_done(win));
-      const blur = guarded(() => {
+      // Not the window's "blur", which it also gets while the focus moves between it and the sidebar's document.
+      const deactivate = guarded(() => {
         drop_held(record);
         alt_up_owed.delete(win);
-        focus_after_switch.delete(win);
         end_once(win);
       });
       const unload = () => detach(win);
@@ -1587,9 +1585,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         ranges.delete(win);
         drop_held(record);
         const once = onces.get(win);
-        // Firefox can finish the switch inside the leaf, so the pull back is armed here, before TabSwitchDone.
-        if (once?.feeding) focus_after_switch.set(win, { element: once.element, tab: win.gBrowser.selectedTab, until: Date.now() + SWITCH_DONE_MS });
-        else if (once && !once.waiting) {
+        if (once && !once.feeding && !once.waiting) {
           // The user's own switch stays.
           once.restore = undefined;
           end_once(win);
@@ -1605,11 +1601,9 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const root = win.windowRoot;
       root.addEventListener("keydown", keydown, true);
       root.addEventListener("keyup", keyup, true);
-      for (const type of ["mousedown", "pointerdown"]) root.addEventListener(type, pointer_down, true);
-      win.addEventListener("TabSwitchDone", tab_switch_done);
       win.addEventListener("SidebarShown", sidebar_shown);
       win.addEventListener("focus", focus, true);
-      win.addEventListener("blur", blur);
+      win.addEventListener("deactivate", deactivate);
       win.addEventListener("unload", unload, { once: true });
       if (has_function(strip, "addEventListener")) {
         strip.addEventListener("TabSelect", tab_select);
@@ -1620,13 +1614,11 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         tell_pending(win, record);
         root.removeEventListener("keydown", keydown, true);
         root.removeEventListener("keyup", keyup, true);
-        for (const type of ["mousedown", "pointerdown"]) root.removeEventListener(type, pointer_down, true);
-        win.removeEventListener("TabSwitchDone", tab_switch_done);
         win.removeEventListener("SidebarShown", sidebar_shown);
         const content = win.SidebarController?.browser?.contentWindow;
         if (has_function(content, "removeEventListener")) content.removeEventListener("SidebarFocused", sidebar_focused);
         win.removeEventListener("focus", focus, true);
-        win.removeEventListener("blur", blur);
+        win.removeEventListener("deactivate", deactivate);
         win.removeEventListener("unload", unload);
         if (has_function(strip, "removeEventListener")) {
           strip.removeEventListener("TabSelect", tab_select);
@@ -1640,7 +1632,6 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       finds.delete(win);
       end_once(win);
       drop_list_wait(win);
-      focus_after_switch.delete(win);
       ranges.delete(win);
       attached.get(win)?.();
       attached.delete(win);
