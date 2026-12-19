@@ -6,6 +6,7 @@ import { create_rich_box, run_command } from "../../src/shared/vim_rich/box.ts";
 
 const commands: string[] = [];
 const selected: unknown[][] = [];
+let selected_by: (from: number, to: number) => void = () => {};
 const refuse: string[] = [];
 // A keydown as the page sees it: the init fields and the page's `preventDefault`.
 class FakeKey {
@@ -26,7 +27,7 @@ const win = {
       return [];
     }
   },
-  getSelection: () => ({ anchorNode: null, focusNode: null, setBaseAndExtent: (...args: unknown[]) => selected.push(args) }),
+  getSelection: () => ({ anchorNode: null, focusNode: null, setBaseAndExtent: (...args: unknown[]) => (selected.push(args), selected_by(args[1] as number, args[3] as number)) }),
   getComputedStyle: () => ({ display: "block", whiteSpace: "pre-wrap" }),
   document: { execCommand: (name: string) => (commands.push(name), !refuse.includes(name)) },
   // The Ctrl key tests run as on Linux, whatever the host: on a Mac the redo key is Cmd+Shift+Z.
@@ -37,7 +38,7 @@ const win = {
 const text_node = (data: string) => ({ nodeType: 3, data });
 const host_with = (data: string) => {
   const text = text_node(data);
-  return { host: { nodeType: 1, localName: "div", childNodes: [text], contains: () => true, getAttribute: () => null } as unknown as HTMLElement, text };
+  return { host: { nodeType: 1, localName: "div", childNodes: [text], contains: (node: unknown) => !!node, closest: () => null, getAttribute: () => null } as unknown as HTMLElement, text };
 };
 
 test("a range with no DOM point throws nothing and the edit runs no command", () => {
@@ -72,9 +73,12 @@ test("a multiline insert stops at the first command the page refuses", () => {
   assert.deepEqual(commands, ["insertText"]);
 });
 
-// A box whose selection the test sets, and a log of each selection and command in order.
+// A box whose selection the test sets, and a log of each selection and command in order. A DOM point is a flat index in one text node that no command changes.
 function span_box(value: string, start: number, end: number, log: string[]) {
-  return { value, selectionStart: start, selectionEnd: end, stale_: false, setSelectionRange: (from: number, to: number) => log.push(`select ${from}-${to}`) } as unknown as ReturnType<typeof create_rich_box>;
+  const node = { nodeType: 3, data: value, length: value.length };
+  const setSelectionRange = (from: number, to: number) => log.push(`select ${from}-${to}`);
+  selected_by = (from, to) => log.push(`select ${from}-${to}`);
+  return { value, selectionStart: start, selectionEnd: end, stale_: false, edge_at_: (offset: number) => ({ node, offset }), setSelectionRange } as unknown as ReturnType<typeof create_rich_box>;
 }
 
 // `refuse_at` is the 1-based command the page refuses, none by default.
@@ -84,7 +88,7 @@ function run_logged(box: ReturnType<typeof create_rich_box>, text: string, log: 
   let ran = 0;
   document_.execCommand = (name, _ui, data) => (log.push(data === undefined ? `${name}` : `${name} ${JSON.stringify(data)}`), ++ran !== refuse_at);
   try {
-    return run_command(win, {} as HTMLElement, box, "insertText", text);
+    return run_command(win, { contains: () => true } as unknown as HTMLElement, box, "insertText", text);
   } finally {
     document_.execCommand = original;
   }
@@ -95,7 +99,7 @@ test("an edit over rows that keeps the row count lands one command per changed r
   // Block over columns 1-2 of three rows: "abcd", "efgh", "ijkl".
   const box = span_box("abcd\nefgh\nijkl", 0, 14, log);
   assert.equal(run_logged(box, "ad\neh\nil", log), true);
-  assert.deepEqual(log, ["select 11-13", 'delete ""', "select 6-8", 'delete ""', "select 1-3", 'delete ""']);
+  assert.deepEqual(log, ["select 11-13", "delete", "select 6-8", "delete", "select 1-3", "delete"]);
 });
 
 test("a row that does not change gets no command, and a pure insertion selects nothing to replace", () => {
@@ -109,22 +113,24 @@ test("an edit that changes the row count keeps the one spanning insert", () => {
   const log: string[] = [];
   const box = span_box("ab\ncd", 0, 5, log);
   assert.equal(run_logged(box, "x\ny\nz", log), true);
-  assert.deepEqual(log, ['insertText "x"', "insertParagraph", 'insertText "y"', "insertParagraph", 'insertText "z"']);
+  assert.deepEqual(log, ["select 0-5", 'insertText "x"', "insertParagraph", 'insertText "y"', "insertParagraph", 'insertText "z"']);
 });
 
 test("a row the page refuses stops the walk: the rows below stay edited and the rows above are not touched", () => {
   const log: string[] = [];
   const box = span_box("abcd\nefgh\nijkl", 0, 14, log);
   assert.equal(run_logged(box, "ad\neh\nil", log, 2), false);
-  assert.deepEqual(log, ["select 11-13", 'delete ""', "select 6-8", 'delete ""']);
+  assert.deepEqual(log, ["select 11-13", "delete", "select 6-8", "delete"]);
 });
 
 test("a stale selection on a later row stops the walk before its command", () => {
   const log: string[] = [];
   const box = span_box("abcd\nefgh", 0, 9, log);
+  // No point stands for the second row, so the box is asked, and it finds none either.
+  box.edge_at_ = () => undefined;
   box.setSelectionRange = (from: number, to: number) => (log.push(`select ${from}-${to}`), Object.assign(box, { stale_: log.length > 2 }), undefined);
   assert.equal(run_logged(box, "ad\neh", log), false);
-  assert.deepEqual(log, ["select 6-8", 'delete ""', "select 1-3"]);
+  assert.deepEqual(log, ["select 6-8", "delete", "select 1-3"]);
 });
 
 test("a row cut never lands inside a surrogate pair: one emoji over another that shares its high surrogate replaces the whole pair", () => {
@@ -147,7 +153,7 @@ test("rows with bold ab then italic cd, and a chip then efg: deleting column 1 s
   // The flat text of the two rows. The chip is one placeholder character, and a mark boundary is no character.
   const box = span_box("abcd\n\uFFFCefg", 0, 9, log);
   assert.equal(run_logged(box, "acd\n\uFFFCfg", log), true);
-  assert.deepEqual(log, ["select 6-7", 'delete ""', "select 1-2", 'delete ""'], "no range holds the chip, or the edge of the bold and italic runs");
+  assert.deepEqual(log, ["select 6-7", "delete", "select 1-2", "delete"], "no range holds the chip, or the edge of the bold and italic runs");
 });
 
 test("a shift of one row that holds a chip inserts only the new blanks and leaves the chip alone", () => {
@@ -167,7 +173,7 @@ test("an edit that only prefixes each row (the same row count) inserts at each r
 test("edge_at_ gives the DOM point of a flat index, and none past the text", () => {
   const { host, text } = host_with("abcd");
   const box = create_rich_box(win, host);
-  assert.deepEqual(box.edge_at_(2), { node: text, offset: 2 });
+  assert.deepEqual(box.edge_at_(2), { node: text, offset: 2, block: host });
   assert.equal(box.edge_at_(9), undefined);
 });
 
