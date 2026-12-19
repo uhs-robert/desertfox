@@ -40,11 +40,13 @@ export async function run_cases({ rdp, run_case, setup, expect, send_keys, press
       const document = frame_window.document;
       const link = document.querySelector('link[rel="stylesheet"]');
       const line = frame_window.getComputedStyle(document.querySelector(".desertfox-cmdline"));
-      return { loaded: !!link?.sheet, href: link?.getAttribute("href"), border: line.borderTopWidth, background: line.backgroundColor, visible: document.documentElement.style.visibility };
+      return { loaded: !!link?.sheet, href: link?.getAttribute("href"), border: line.borderTopWidth, background: line.backgroundColor, opacity: frame_window.getComputedStyle(document.documentElement).opacity };
     };
-    const [state] = await evaluate_in_page_frames(rdp, "cmdline.html", look.toString());
+    let state;
+    // The reveal can come a moment after the line opens.
+    await poll_until("the command line page to be revealed", async () => ((state = (await evaluate_in_page_frames(rdp, "cmdline.html", look.toString()))[0]).opacity === "1"), { timeout_ms: 3000, expected_timeout: true }).catch(() => {});
     expect(state.loaded && state.href === "ui_styles/reticle/cmdline.css", `the look link: ${JSON.stringify(state)}`);
-    expect(state.border === "1px" && state.background !== "rgba(0, 0, 0, 0)" && state.visible !== "hidden", `the page is not dressed: ${JSON.stringify(state)}`);
+    expect(state.border === "1px" && state.background !== "rgba(0, 0, 0, 0)" && state.opacity === "1", `the page is not dressed: ${JSON.stringify(state)}`);
     await close_cmdline();
   });
 

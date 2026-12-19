@@ -26,7 +26,7 @@ export function theme_css(theme: StoredTheme, selector: string): string {
   return `${selector} { ${base} }\n@media (prefers-color-scheme: light) { ${selector} { ${block(theme.light)} } }`;
 }
 
-// How long a surface or page stays hidden for its first reads. A hung read must not hide it for good. A read that returns later still applies.
+// How long a surface or page stays hidden (a page transparent) for its first reads. A hung read must not hide it for good. A read that returns later still applies.
 export const FIRST_READ_DEADLINE_MS = 1000;
 
 // DesertFox's own pages declare --desertfox-font and --desertfox-radius on :root for the page, and a custom property inherits into a shadow root that `all: initial` does not reset. A panel host resets both to the guaranteed-invalid value, so each panel takes its own var() fallback, on every page. The theme and user sheets sit on the panel's own class and still win.
@@ -80,7 +80,7 @@ export function follow_user_css(): HTMLStyleElement {
 }
 
 // Links one file of the chosen ui style, named by the stored record. The link goes before the theme sheet, so the theme still wins at equal
-// specificity. The page stays hidden until the file loads or fails, so it never shows a frame without its look. `live` false links once, so
+// specificity. The page stays transparent until the file loads or fails, so it never shows a frame without its look. `live` false links once, so
 // a page that is open keeps its style until it is opened again. `on_switch` runs once the new file has replaced a loaded one, so a page can redo what depends on the look.
 export function follow_ui_style_file(file: "cmdline.css" | "pages.css", live: boolean, theme_sheet: HTMLStyleElement, on_switch?: () => void): void {
   const release = hold_page_for_first_read();
