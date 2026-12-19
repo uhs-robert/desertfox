@@ -16,7 +16,7 @@ export type PayloadHooks = {
   // Runs before the edit of a yank or delete lands. `appends_to` is the register an uppercase name adds to. That write keeps no payload, so the hook has only the notice to give.
   capture?: (box: TextBox, taken: Taken, appends_to: Register | undefined) => Captured | undefined;
   // Puts the payload in place of the text, over the range that is now selected, and answers whether it did. Every edit goes through `step`.
-  // The undo walk knows the steps by their text, and cannot see one that changes the structure alone, as Enter in an empty list item does. So make the line breaks with the box's own guarded insert, and a put over the same text in one native edit, or answer no.
+  // The undo walk knows the steps by their text, and cannot see one that changes the structure alone, as Enter in an empty list item does. So make the line breaks with the box's own guarded insert, and a put over the same text in one native edit, all copies of a count included, or answer no before the first edit.
   put?: (box: TextBox, put: Put, step: Step) => boolean;
 };
 
