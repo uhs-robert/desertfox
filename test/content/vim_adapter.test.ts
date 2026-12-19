@@ -1171,9 +1171,9 @@ test("a merged x in a box with a long history walks at most the steps its group 
   s.log.length = 0;
   await s.session.run(["u"], undefined, undefined);
   const kinds = s.log.map((entry) => entry.split(" ")[0]);
-  // The delete may make 2 entries, the typed text 1, and 8 more: 11 steps of the walk, then the single step.
-  assert.equal(kinds.filter((kind) => kind === "undo").length, 11 + 1);
-  assert.equal(kinds.filter((kind) => kind === "redo").length, 11);
+  // The delete may make 3 entries, and 9 more: 12 steps of the walk, then the single step.
+  assert.equal(kinds.filter((kind) => kind === "undo").length, 12 + 1);
+  assert.equal(kinds.filter((kind) => kind === "redo").length, 12);
   assert.equal(s.box.value, "z\n".repeat(199) + "a");
 });
 
