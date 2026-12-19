@@ -442,3 +442,51 @@ test("a J that gives up takes no unread undo step when the page cancelled some j
     assert.equal(editor.markup(), was);
   }
 });
+
+test("a delete of the empty row below a split quote takes that row's own break and leaves the quote's last one", () => {
+  type Item = { nodeType: number; localName?: string; data?: string; parentNode?: Item; childNodes: Item[]; textContent?: string };
+  const inside = (outer: Item, node: unknown): boolean => outer === node || outer.childNodes.some((child) => inside(child, node));
+  const item = (localName: string | undefined, childNodes: Item[], data?: string): Item => {
+    const made: Item = { nodeType: localName ? 1 : 3, ...(localName ? { localName } : {}), ...(data === undefined ? {} : { data }), childNodes, get textContent() { return data ?? childNodes.map((child) => child.textContent).join(""); } };
+    for (const child of childNodes) child.parentNode = made;
+    return Object.assign(made, { contains: (node: unknown) => inside(made, node), closest: () => null, querySelector: () => null });
+  };
+  const text = (data: string) => item(undefined, [], data);
+  // What Enter in a plain-text reply quote leaves: two halves with a `<br>` of their own between them.
+  const split_quote = (rows: string[], start: number, end: number) => {
+    const quote_break = item("br", []);
+    const row_break = item("br", []);
+    const quote = item("span", [...rows.slice(0, -1).flatMap((row) => [text(row), item("br", [])]), text(rows.at(-1)!), quote_break]);
+    const host = item("body", [quote, row_break, item("span", [text("Body"), item("br", [])])]);
+    const selection = { anchorNode: host, anchorOffset: 0, focusNode: host, focusOffset: 0, setBaseAndExtent: (anchorNode: Item, anchorOffset: number, focusNode: Item, focusOffset: number) => void Object.assign(selection, { anchorNode, anchorOffset, focusNode, focusOffset }) };
+    const win = {
+      MutationObserver: class { observe() {} takeRecords() { return [{}]; } },
+      getSelection: () => selection,
+      getComputedStyle: (element: Item) => ({ display: element.localName === "br" ? "inline" : "block", whiteSpace: "pre-wrap" }),
+      document: {
+        createRange: () => ({ setStart() {}, comparePoint: () => 1 }),
+        execCommand: (command: string) => {
+          const { anchorNode: from, anchorOffset, focusNode: to, focusOffset } = selection;
+          if (command !== "delete") return false;
+          if (from === host && to === host) host.childNodes.splice(anchorOffset, focusOffset - anchorOffset);
+          else {
+            assert.equal(from.parentNode, to.parentNode, "a delete over the border of the quote takes its last break");
+            const { childNodes } = from.parentNode!;
+            from.data = from.data!.slice(0, anchorOffset) + to.data!.slice(focusOffset);
+            childNodes.splice(childNodes.indexOf(from) + 1, childNodes.indexOf(to) - childNodes.indexOf(from));
+          }
+          return true;
+        },
+      },
+    } as unknown as Window & typeof globalThis;
+    const element = host as unknown as HTMLElement;
+    const box = create_rich_box(win, element);
+    const was = box.value;
+    Object.defineProperties(box, { selectionStart: { value: start }, selectionEnd: { value: end } });
+    assert.equal(run_command(win, element, box, "delete"), true);
+    assert.ok(quote.childNodes.includes(quote_break) && !host.childNodes.includes(row_break));
+    return [was, box.value];
+  };
+  assert.deepEqual(split_quote(["ab"], 2, 3), ["ab\n\nBody", "ab\nBody"]);
+  assert.deepEqual(split_quote(["ab", "cd"], 2, 6), ["ab\ncd\n\nBody", "ab\nBody"]);
+});

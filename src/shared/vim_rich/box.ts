@@ -230,8 +230,19 @@ export function run_command(win: RichWindow, host: HTMLElement, box: RichBox, co
   };
   const begins_row = (index: number, of = value): boolean => !index || of[index - 1] === "\n";
   const is_whole_row = (start: number, end: number, of = value): boolean => begins_row(start, of) && (of[end] ?? "\n") === "\n";
-  // Deletes over a border. Firefox changes the block of an empty last row with no change of the text, where the undo walk would stop, so a guard fills the row first.
-  const cut_rows = (start: number, end: number): boolean => (is_whole_row(end, end) ? replace(end, end, GUARD) && replace(start, end + 1) : replace(start, end));
+  // Deletes over a border.
+  const cut_rows = (start: number, end: number): boolean => {
+    if (!is_whole_row(end, end)) return replace(start, end);
+    // An empty row that is a `<br>` beside other content goes by itself. A delete that begins in the block above would take the last break of that block too, and Firefox then draws one that a mail editor leaves out of the saved text.
+    const row = box.edge_at_(end);
+    // Not the only row of its block, such as an empty paragraph, and not a list item, whose marker would stay.
+    if (end > start && row?.block?.textContent && !row.block.closest("li,dt,dd")) {
+      select(win, row, { node: row.node, offset: row.offset + 1 });
+      return execute(win, "delete") && (end - start === 1 || replace(start, end - 1));
+    }
+    // Firefox changes the block of an empty last row with no change of the text, where the undo walk would stop, so a guard fills the row first.
+    return replace(end, end, GUARD) && replace(start, end + 1);
+  };
   // Every point comes from the one model of the text before the edit. A new model for each cut would read the whole host again, which takes minutes over thousands of rows.
   const placed = (joins ?? cuts_of(was, text, selectionStart)).map((cut): PlacedCut => {
     const from_ = box.edge_at_(cut.start_);
