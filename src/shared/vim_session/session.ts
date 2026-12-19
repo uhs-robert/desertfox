@@ -87,9 +87,12 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     // A refused edit leaves nothing behind where the editor can change what was asked or land it in steps. A rich box has `writable_`.
     const after = target.value;
     if (!landing.ok && (deps.accept_changed || target.writable_)) {
+      // An edit that moved the focus must not send the walk into the field it moved to.
+      walking = target;
       const steps = walk_history(target, "undo", before, exec, landed + 9, false);
       // An editor that merged the edit into the typing before it never shows the old text again, and that typing must not go.
       if (target.value !== before) walk_history(target, "redo", after, exec, steps, false);
+      walking = undefined;
     }
     return landing;
   };
@@ -354,7 +357,8 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       return { ok: false, message: "The field has no cursor to place" };
     }
     // The run goes on over the text the editor left, or the next key would take it for a paste and start another run.
-    if (changed && state.replace) Object.assign(state.replace, { at: caret_of(target), text: target.value });
+    // One cell for each break the editor added before its caret to an Enter, so Backspace takes them back one by one.
+    if (changed && state.replace) Object.assign(state.replace, { at: caret_of(target), text: target.value, cells: state.replace.cells.concat(Array.from(target.value.slice(result.caret, caret_of(target)), () => ["", ""])) });
     const refused = result.insert && replay ? type_again(target, result.insert.count, result.insert.fill, secret) : undefined;
     if (result.insert && !replay && focused_box() === target) {
       // The page can blur the box while the edit runs, and insert mode with no field would end only on Escape.
