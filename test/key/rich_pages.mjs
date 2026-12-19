@@ -64,6 +64,8 @@ const quote_half = (rows) => `<span style="display:block">${rows}</span>`;
 const MAIL_ROWS = {
   blanks: `<div>On x wrote:<br id="p1"></div>${quote_half('aa<br id="q1">ab<br id="q2">')}<br id="b1"><br id="b2">${quote_half('Body<br id="q3">')}`,
   answer: `${quote_half('ab<br id="q1">')}answer<br id="b1">${quote_half('cd<br id="q2">')}`,
+  table: "<p>a</p>text<br><table><tbody><tr><td>x</td><td>y</td></tr></tbody></table><p>b</p>",
+  block: "<ul><li>a</li></ul><br><div><br>Body</div><p>b</p>",
   feed: "<p>a</p><pre>b\n</pre>",
 };
 
