@@ -172,8 +172,9 @@ const MAX_JOIN_MS = 1500;
 
 // One engine edit is one `delete`, or the cuts between the old text and the new. The page's undo takes a step or more per cut, and the session walks them as one group. A placeholder that no cut could go around is left out of the typed text.
 export function run_command(win: RichWindow, host: HTMLElement, box: RichBox, command: RichCommand, text = ""): boolean {
-  if (/do$/.test(command)) return walk_history(win, host, box, command as "undo" | "redo");
+  // Cleared first, so a reason from an earlier command never reaches the adapter's check of this one.
   box.refusal_ = "";
+  if (/do$/.test(command)) return walk_history(win, host, box, command as "undo" | "redo");
   // The adapter reads the unchanged text as an edit the field did not take.
   if (box.stale_) return false;
   const { value, selectionStart, selectionEnd } = box;
@@ -199,9 +200,9 @@ export function run_command(win: RichWindow, host: HTMLElement, box: RichBox, co
   const began = Date.now();
   // The last cut lands first, so the indexes and the points of the cuts above stay valid.
   const landed = cuts.reverse().every(({ start_: start, end_: end, insert_, from_: from, to_: to, kind_ }, done) => {
-    // A join costs a multiple in a mail editor of what it costs in a page, and Firefox cannot be stopped in one. So the joins made so far tell how long all will take. Where that is too long the session takes them back, which is why the limit is below two seconds. A join gets slower with the rows below it, so the estimate only grows.
+    // A join costs a multiple in a mail editor of what it costs in a page, and Firefox cannot be stopped in one. So the joins made so far tell how long all will take. Where that is too long the session takes them back, which is why the limit is below two seconds. One slow first join is no sample, so nothing is judged before 500 ms. A join gets slower with the rows below it, so the estimate only grows.
     const spent = Date.now() - began;
-    if (is_join && spent > 100 && spent * cuts.length > MAX_JOIN_MS * done) box.refusal_ = "The selection is too large";
+    if (is_join && spent > 500 && spent * cuts.length > MAX_JOIN_MS * done) box.refusal_ = "The selection is too large";
     if (box.refusal_) return false;
     const is_item_row = from?.block?.closest("li,dt,dd");
     // Whole rows go with the break before them, and what the cut takes of the row below them goes by itself, so that row stays in its block. In a list item Firefox would leave a line break beside the marker of Quill.
