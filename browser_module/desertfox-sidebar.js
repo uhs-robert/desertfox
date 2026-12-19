@@ -231,6 +231,8 @@
     function strip_open(win) {
       const where = strip_items(win);
       if (!where) return false;
+      // Before the selection: the turn's own key listener runs after this one, and the turn could take the focus back in between.
+      core.end_focus_turn(win);
       if (is_tab(where.current)) win.gBrowser.selectedTab = where.current;
       else if (has_function(where.current, "click")) where.current.click();
       else return false;
