@@ -21,6 +21,8 @@ export type RichBox = {
   writable_: (text: string, in_block?: boolean) => string;
   // Why the last command was refused before it changed anything, or "" (see `TextBox`).
   refusal_?: string;
+  // How many undo steps a command that stopped halfway takes at the least (see `TextBox`).
+  sure_steps_?: number;
 };
 
 export type RichCommand = "insertText" | "delete" | "undo" | "redo";
@@ -84,11 +86,13 @@ export function create_rich_box(win: RichWindow, host: HTMLElement): RichBox {
   };
 }
 
+// The roots of editors that keep their own history and bind it to a key. A short list, not every editor: an editor that takes its history from the browser's own undo (Slate) is left off, and so is one with no marker here. The browser's undo would run their DOM back, and they record that as one more edit.
+const has_own_history = (host: HTMLElement): boolean => !!host.closest(".ProseMirror,[data-lexical-editor],.ql-editor,.DraftEditor-root");
+
 // The page's own undo or redo keeps a framework's history right, because the framework hears its key. So the key goes first. The browser's undo runs only on a bare host: an editor with its own history answers a key with nothing to undo by not taking it, and the browser's undo would then rewrite its DOM. An answer is true when the page took a step, also one that changed no text, such as a bold.
 // On a Mac the redo key is Cmd+Shift+Z, which Quill binds too.
 // Quill binds redo to Ctrl+Shift+Z and adds Ctrl+Y only on Windows, so a Ctrl+Y that changed nothing is followed by Ctrl+Shift+Z, also when a handler took it.
 function walk_history(win: RichWindow, host: HTMLElement, box: RichBox, command: "undo" | "redo"): boolean {
-  const before = box.value;
   const metaKey = /Mac/.test(win.navigator.platform);
   // Mod-z, Shift-Mod-z or Mod-y, the shortcuts a framework binds, as ProseMirror does. True when a handler took it.
   const press = (key: "z" | "y", shiftKey: boolean): boolean => {
@@ -98,14 +102,18 @@ function walk_history(win: RichWindow, host: HTMLElement, box: RichBox, command:
   };
   const redo = command === "redo";
   const has_redo_key = redo && !metaKey;
+  // Only a redo needs the text. Reading a long one at each step of an undo takes seconds.
+  const before = has_redo_key && box.value;
   let taken = has_redo_key && press("y", false);
   if (!has_redo_key || box.value === before) taken = press("z", redo) || taken;
-  // The roots of editors that keep their own history and bind it to a key. A short list, not every editor: an editor that takes its history from the browser's own undo (Slate) is left off, and so is one with no marker here. The browser's undo would run their DOM back, and they record that as one more edit.
-  return taken || (!host.closest(".ProseMirror,[data-lexical-editor],.ql-editor,.DraftEditor-root") && execute(win, command));
+  return taken || (!has_own_history(host) && execute(win, command));
 }
 
 // A change of the text from `start` to `end`, small enough for one selection.
 type Cut = { start_: number; end_: number; insert_: string };
+
+// A cut with its DOM points, and how its rows join.
+type PlacedCut = Cut & { from_: DomPoint | undefined; to_: DomPoint | undefined; kind_: "whole" | "part" | undefined; is_bare_?: boolean };
 
 // `J` removes each line break with the blanks after it, or puts one space there. Undefined when `now` is no such join of `was`.
 function join_cuts(was: string, now: string, at: number): Cut[] | undefined {
@@ -165,6 +173,41 @@ function join_kind(above: DomPoint | undefined, below: DomPoint | undefined): "w
   return (one_kind && kind === "li" && !first.contains(second)) || second.querySelector("[contenteditable=false]:not(.ql-ui)") ? undefined : "part";
 }
 
+// True when both points are in text of one parent with nothing but text and line breaks between them, so typing that text again loses no link, image or style.
+function is_bare_text(from: DomPoint | undefined, to: DomPoint | undefined): boolean {
+  let node: Node | null | undefined = from?.node;
+  if (node?.nodeType !== 3 || node.parentNode !== to?.node.parentNode) return false;
+  while (node && node !== to!.node) {
+    node = node.nextSibling;
+    if (node && node.nodeType !== 3 && (node as Element).localName !== "br") return false;
+  }
+  return !!node;
+}
+
+// Joins of neighboring rows that hold only bare text become one, which types the rows between them again. The page then makes one edit and one undo step for thousands of rows.
+// A row is typed as the DOM has it, so a no-break space stays one. A row whose blanks the page collapses, or that holds a placeholder character of its own, keeps its own joins.
+function merge_bare_joins(win: RichWindow, value: string, cuts: PlacedCut[]): PlacedCut[] {
+  const merged: PlacedCut[] = [];
+  const between = win.document.createRange();
+  for (const cut of cuts) {
+    const above = merged.at(-1);
+    cut.is_bare_ = is_bare_text(cut.from_, cut.to_);
+    if (above?.is_bare_ && cut.is_bare_ && is_bare_text(above.to_, cut.from_)) {
+      between.setStart(above.to_!.node, above.to_!.offset);
+      between.setEnd(cut.from_!.node, cut.from_!.offset);
+      const row = between.toString();
+      if (writable_text(row).replaceAll("\u00a0", " ") === value.slice(above.end_, cut.start_)) {
+        above.insert_ += row + cut.insert_;
+        above.end_ = cut.end_;
+        above.to_ = cut.to_;
+        continue;
+      }
+    }
+    merged.push(cut);
+  }
+  return merged;
+}
+
 // Stands in a row for the time of an edit. It is no blank, so it never collapses, each step shows in the text for the undo walk, and the session sees one that stayed.
 const GUARD = "\u2060";
 
@@ -174,6 +217,7 @@ const MAX_JOIN_MS = 1500;
 export function run_command(win: RichWindow, host: HTMLElement, box: RichBox, command: RichCommand, text = ""): boolean {
   // Cleared first, so a reason from an earlier command never reaches the adapter's check of this one.
   box.refusal_ = "";
+  box.sure_steps_ = 0;
   if (/do$/.test(command)) return walk_history(win, host, box, command as "undo" | "redo");
   // The adapter reads the unchanged text as an edit the field did not take.
   if (box.stale_) return false;
@@ -189,20 +233,28 @@ export function run_command(win: RichWindow, host: HTMLElement, box: RichBox, co
   // Deletes over a border. Firefox changes the block of an empty last row with no change of the text, where the undo walk would stop, so a guard fills the row first.
   const cut_rows = (start: number, end: number): boolean => (is_whole_row(end, end) ? replace(end, end, GUARD) && replace(start, end + 1) : replace(start, end));
   // Every point comes from the one model of the text before the edit. A new model for each cut would read the whole host again, which takes minutes over thousands of rows.
-  const cuts = (joins ?? cuts_of(was, text, selectionStart)).map((cut) => {
+  const placed = (joins ?? cuts_of(was, text, selectionStart)).map((cut): PlacedCut => {
     const from_ = box.edge_at_(cut.start_);
     const to_ = box.edge_at_(cut.end_);
     return { ...cut, from_, to_, kind_: join_kind(from_, to_) };
   });
-  const has_split_border = cuts.some(({ kind_ }) => !kind_);
+  const has_split_border = placed.some(({ kind_ }) => !kind_);
   const is_join = !!(text && joins);
+  const cuts = is_join ? merge_bare_joins(win, value, placed) : placed;
   if (is_join && has_split_border) box.refusal_ = "Cannot join these rows";
+  const expected = value.slice(0, selectionStart) + text + value.slice(selectionEnd);
   const began = Date.now();
   // The last cut lands first, so the indexes and the points of the cuts above stay valid.
   const landed = cuts.reverse().every(({ start_: start, end_: end, insert_, from_: from, to_: to, kind_ }, done) => {
     // A join costs a multiple in a mail editor of what it costs in a page, and Firefox cannot be stopped in one. So the joins made so far tell how long all will take. Where that is too long the session takes them back, which is why the limit is below two seconds. One slow first join is no sample, so nothing is judged before 500 ms. A join gets slower with the rows below it, so the estimate only grows.
     const spent = Date.now() - began;
-    if (is_join && spent > 500 && spent * cuts.length > MAX_JOIN_MS * done) box.refusal_ = "The selection is too large";
+    if (is_join && done && spent > 500 && spent * cuts.length > MAX_JOIN_MS * done) {
+      box.refusal_ = "The selection is too large";
+      // Each join is one step of the page's undo or more. Only the text shows that all of them landed, since `insertText` answers true also when the page cancels it. An editor with its own history can make one step of several.
+      const landed_from = cuts[done - 1]!.start_;
+      const landed_length = cuts.slice(0, done).reduce((length, cut) => length - (cut.end_ - cut.start_) + cut.insert_.length, value.length - landed_from);
+      if (!has_own_history(host) && box.value === value.slice(0, landed_from) + expected.slice(expected.length - landed_length)) box.sure_steps_ = done;
+    }
     if (box.refusal_) return false;
     const is_item_row = from?.block?.closest("li,dt,dd");
     // Whole rows go with the break before them, and what the cut takes of the row below them goes by itself, so that row stays in its block. In a list item Firefox would leave a line break beside the marker of Quill.
@@ -233,7 +285,6 @@ export function run_command(win: RichWindow, host: HTMLElement, box: RichBox, co
     return true;
   });
   // Firefox leaves an empty row where the last item of a list went. Backspace there takes it. At the start of the text, and where whole rows of two lists or table cells went, it would only change the block.
-  const expected = value.slice(0, selectionStart) + text + value.slice(selectionEnd);
   for (let left = !landed || (has_split_border && begins_row(selectionStart)) || text.includes("\n") ? 0 : cuts.length; left-- && box.value.length > expected.length; ) {
     const now = box.value;
     const at = cuts_of(now, expected, 0)[0]!.start_;

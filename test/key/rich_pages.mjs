@@ -5,6 +5,7 @@
 // More words change either kind:
 //   item:     (bare host) a list whose second item is empty, then a paragraph.
 //   inner:    (bare host) a list whose items each hold a paragraph, between two paragraphs.
+//   breaks:   (bare host) rows in one block with a `<br>` between them, as a mail quote has, the fourth with a link and an image. `data-kept` publishes their ids.
 //   marks:    (bare host) the rows hold a `<b>` run and a `<span contenteditable="false" data-chip>` chip, and `data-marks` publishes the bold runs and the chip count as JSON.
 //   kinds:    (with marks) the second row is a heading, so the rows stand in blocks of two kinds.
 //   list:     (bare host) a list of two items between two paragraphs, every row with a link and an image. `data-kept` publishes the ids of the links and images.
@@ -41,7 +42,7 @@ export function rich_page(id) {
     };
     ${model ? STAND_IN : 'window.rich_lines = () => (NL ? box.firstElementChild.textContent.split("\\n") : [...box.children].map((paragraph) => paragraph.textContent)); new MutationObserver(publish).observe(box, { subtree: true, childList: true, characterData: true });'}
     window.rich_set = (lines) => {
-      ${words.includes("inner") ? `box.innerHTML = '${INNER_LIST}'` : words.includes("item") ? `box.innerHTML = '${EMPTY_ITEM}'` : words.includes("list") ? `box.innerHTML = '${LIST}'` : marks ? `box.innerHTML = '<p>one <b>two</b></p><${second}>three <span contenteditable="false" data-chip>X</span>four</${second}><p>five</p>'` : model ? "set_model(lines)" : 'if (NL) return box.replaceChildren(Object.assign(document.createElement("p"), { textContent: lines.join("\\n") })); box.replaceChildren(...lines.map((line) => { const paragraph = document.createElement("p"); if (line) paragraph.textContent = line; else paragraph.append(Object.assign(document.createElement("br"), { className: PM ? "ProseMirror-trailingBreak" : "" })); return paragraph; }))'};
+      ${words.includes("inner") ? `box.innerHTML = '${INNER_LIST}'` : words.includes("item") ? `box.innerHTML = '${EMPTY_ITEM}'` : words.includes("breaks") ? `box.innerHTML = '${BREAK_ROWS}'` : words.includes("list") ? `box.innerHTML = '${LIST}'` : marks ? `box.innerHTML = '<p>one <b>two</b></p><${second}>three <span contenteditable="false" data-chip>X</span>four</${second}><p>five</p>'` : model ? "set_model(lines)" : 'if (NL) return box.replaceChildren(Object.assign(document.createElement("p"), { textContent: lines.join("\\n") })); box.replaceChildren(...lines.map((line) => { const paragraph = document.createElement("p"); if (line) paragraph.textContent = line; else paragraph.append(Object.assign(document.createElement("br"), { className: PM ? "ProseMirror-trailingBreak" : "" })); return paragraph; }))'};
     };
     window.rich_set(${JSON.stringify(rows)});
     box.focus();
@@ -54,6 +55,8 @@ const linked_row = (n) => `w${n} <a href="#" id="a${n}">l${n}</a> <img id="i${n}
 const LIST = `<p>${linked_row(1)}</p><ul><li>${linked_row(2)}</li><li>${linked_row(3)}</li></ul><p>${linked_row(4)}</p>`;
 
 const EMPTY_ITEM = "<ul><li>one</li><li><br></li></ul><p>after</p>";
+
+const BREAK_ROWS = `one<br>two<br>three<br>${linked_row(4)}<br>five<br>six<br>seven`;
 
 const INNER_LIST = `<p>top</p><ul><li><p>one</p></li><li><p>${linked_row(2)}</p></li></ul><p>end</p>`;
 
