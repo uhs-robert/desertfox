@@ -329,6 +329,8 @@ export function vim_key(state: VimState, key: string, view: VimView): VimResult 
     leave: done.leave,
     refused: done.refused,
     wrote: done.wrote ?? [],
+    took_: done.took_,
+    put_: done.put_,
     status: "",
   };
 }

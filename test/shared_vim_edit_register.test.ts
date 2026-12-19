@@ -139,3 +139,28 @@ test("a block register put without the block operations goes in as its text", ()
   assert.equal(shown(bare), "x|ab\nefy");
   assert.equal(press({ ...field("|xy", true), state: f.state }, "p").text, "xy");
 });
+
+test("a payload goes with its register through the numbered registers, and an append drops it", () => {
+  const f = press(field("|one\ntwo\nthree"), "dd");
+  const first = f.results.at(-1)!.took_!;
+  first.register.payload = "held";
+  press(f, "dd");
+  assert.deepEqual([f.state.registers["2"], f.state.registers["1"]], [{ text: "one", linewise: true, payload: "held" }, { text: "two", linewise: true }]);
+  const g = press(field("|one\ntwo"), '"ayy');
+  g.results.at(-1)!.took_!.register.payload = "held";
+  assert.equal(g.state.registers.a!.payload, "held");
+  press(g, 'j"Ayy');
+  assert.deepEqual(g.state.registers.a, { text: "one\ntwo", linewise: true });
+});
+
+test("a put reports its register, count, place and the line breaks it needs", () => {
+  const put_of = (start: string, keys: string) => {
+    const { count_, edit_, lead_, tail_, register } = press(field(start), keys).results.at(-1)!.put_!;
+    return [register.text, count_, edit_.start, edit_.end, lead_, tail_];
+  };
+  assert.deepEqual(put_of("a|b", "x2p"), ["b", 2, 1, 1, "", ""]);
+  assert.deepEqual(put_of("|one\ntwo", "yyp"), ["one", 1, 3, 3, "\n", ""]);
+  assert.deepEqual(put_of("one\n|two", "yyP"), ["two", 1, 4, 4, "", "\n"]);
+  assert.deepEqual(put_of("one\n|two", "yylvp"), ["two", 1, 5, 6, "\n", "\n"]);
+  assert.deepEqual(put_of("one\n|two", "yykVp"), ["two", 1, 0, 3, "", ""]);
+});
