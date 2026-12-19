@@ -164,3 +164,67 @@ test("break-spaces, which ProseMirror's own sheet sets, keeps spaces and line fe
   const { model } = host_of([el("p", [txt("a  b\nc")], { white_space: "break-spaces" })], "break-spaces");
   assert.equal(model.text, "a  b\nc");
 });
+
+// Each row of the model has a caret point at its start, and that point reads back as the same row.
+function expect_points(model: ReturnType<typeof host_of>["model"]): void {
+  for (let row = 0; row >= 0; row = model.text.indexOf("\n", row) + 1 || -1) {
+    const found = model.edge_at_(row);
+    assert.ok(found, `row at ${row} of ${JSON.stringify(model.text)} has no point`);
+    assert.equal(model.index_of_(found.node, found.offset), row, `row at ${row} of ${JSON.stringify(model.text)}`);
+  }
+}
+
+test("a break right before a block ends its row and makes no other: the rows above a plain-text signature all have a point", () => {
+  // The body of a plain-text mail reply: the quote in a span, two breaks and the signature block.
+  const body = [txt("On Monday, Ann wrote:"), br(), el("span", [txt("> one"), br(), txt("> two"), br()]), br(), el("div", [txt("-- "), br(), txt("Sig")])];
+  const { model } = host_of(body, "pre-wrap");
+  assert.equal(model.text, "On Monday, Ann wrote:\n> one\n> two\n\n-- \nSig");
+  expect_points(model);
+});
+
+test("every row has a point where breaks, blanks, line feeds and blocks meet", () => {
+  const pre = { white_space: "pre-wrap" };
+  const cases: [Fake[], string][] = [
+    [[txt("a"), br(), el("p", [txt("b")])], "a\nb"],
+    [[txt("a"), br(), br(), el("p", [txt("b")])], "a\n\nb"],
+    [[txt("a"), br(), txt("\n  "), el("p", [txt("b")])], "a\nb"],
+    [[el("p", [txt("a"), br(), txt("\n")])], "a"],
+    [[br(), el("p", [txt("b")])], "\nb"],
+    [[el("pre", [txt("a\n")], pre), el("p", [txt("b")])], "a\nb"],
+    [[el("pre", [txt("a\n\n")], pre), el("p", [txt("b")])], "a\n\nb"],
+    [[el("pre", [txt("a\n"), br()], pre), el("p", [txt("b")])], "a\n\nb"],
+    [[el("p", [br()]), el("p", [br()]), txt("b")], "\n\nb"],
+  ];
+  for (const [children, text] of cases) {
+    const { model } = host_of(children);
+    assert.equal(model.text, text);
+    expect_points(model);
+  }
+});
+
+test("a lookup of a place among many siblings scans no siblings", () => {
+  const { host, model } = host_of(Array.from({ length: 900 }, (_, at) => (at % 3 ? br() : txt(`row ${at}`))));
+  const { childNodes } = host;
+  let scans = 0;
+  Object.defineProperty(host, "childNodes", { get: () => (scans++, childNodes) });
+  const empty_row = model.text.lastIndexOf("\n\n") + 1;
+  const { node: found, offset } = point(model, empty_row)!;
+  assert.equal(found, host);
+  assert.equal(childNodes[offset]!.localName, "br");
+  assert.equal(scans, 0);
+  assert.equal(model.index_of_(host as unknown as Node, offset), empty_row);
+});
+
+test("the blank that ends a block is no part of its line, and one before a break is", () => {
+  const word = txt("\n  hello\n  ");
+  const { model } = host_of([el("div", [word]), txt("\n  "), el("p", [el("b", [txt("bold")]), txt(" \n")]), el("p", [txt("-- "), br(), txt("Sig")])]);
+  assert.equal(model.text, "hello\nbold\n-- \nSig");
+  assert.deepEqual(point(model, 5), { node: word, offset: 8 });
+  assert.equal(model.index_of_(word as unknown as Node, 10), 5);
+  assert.equal(host_of([el("p", [txt("a ")], { white_space: "pre-wrap" })]).model.text, "a ");
+});
+
+test("the marker that Quill puts in a list item is no text", () => {
+  const marker = Object.assign(el("span", [], { isContentEditable: false }), { className: "ql-ui" });
+  assert.equal(host_of([el("ol", [el("li", [marker, txt("one")]), el("li", [Object.assign(el("span", [], { isContentEditable: false }), { className: "chip" }), txt("two")])])]).model.text, `one\n${ATOMIC_PLACEHOLDER}two`);
+});
