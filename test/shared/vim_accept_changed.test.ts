@@ -9,13 +9,13 @@ import { create_session } from "../../src/shared/vim_session/session.ts";
 import { writable_text } from "../../src/shared/vim_rich/text.ts";
 import { plain_box } from "../support/plain_box.ts";
 
-type Options = { accept_changed?: boolean; own_way?: boolean; cancels?: boolean; rich?: boolean };
+type Options = { accept_changed?: boolean; own_way?: boolean; cancels?: boolean; rich?: boolean; strays?: boolean };
 
 // An editor with `own_way` makes two line breaks of each one it inserts, and leaves one behind where a delete takes whole rows.
-function open_editor(text: string, caret = 0, { accept_changed = true, own_way = true, cancels = false, rich = false }: Options = {}) {
+function open_editor(text: string, caret = 0, { accept_changed = true, own_way = true, cancels = false, rich = false, strays = false }: Options = {}) {
   const { box: field, exec: plain_exec, type: type_text } = plain_box(text, caret);
   const box: TextBox = Object.assign(field, { localName: "textarea", ...(rich && { writable_: writable_text }) });
-  const editor = { own_way, breaks_every_delete: false, eats_next: false, steps: 0, merges: false, lands: "" };
+  const editor = { mid: false, own_way, breaks_every_delete: false, eats_next: false, steps: 0, merges: false, lands: "" };
   const toasts: string[] = [];
   const store = new Map<string, Register>();
   let mode: "insert" | "normal" = "normal";
@@ -27,7 +27,13 @@ function open_editor(text: string, caret = 0, { accept_changed = true, own_way =
     box.setSelectionRange(0, box.value.length);
     return plain_exec("insertText", changed);
   };
+  // With `strays` the first edit moves the focus to another field, and `ran_away` lists what the session ran there.
+  const other: TextBox = plain_box("other").box;
+  let away = false;
+  const ran_away: string[] = [];
   const exec: Exec = (command, insert = "") => {
+    if (away) ran_away.push(command);
+    if (strays && command !== "undo" && command !== "redo") away = true;
     if (cancels) return true;
     if (!editor.own_way || command === "undo" || command === "redo") return plain_exec(command, insert);
     if (editor.lands) {
@@ -39,10 +45,13 @@ function open_editor(text: string, caret = 0, { accept_changed = true, own_way =
     const selected = box.value.slice(box.selectionStart!, box.selectionEnd!);
     if (editor.eats_next) box.setSelectionRange(box.selectionStart!, box.selectionEnd! + 1);
     if (command === "delete") return editor.breaks_every_delete || selected.includes("\n") ? plain_exec("insertText", "\n") : plain_exec("delete");
-    return plain_exec("insertText", insert.replaceAll("\n", "\n\n"));
+    const done = plain_exec("insertText", insert.replaceAll("\n", "\n\n"));
+    // The caret on the empty row between the two breaks.
+    if (editor.mid) box.setSelectionRange(box.selectionStart! - 1, box.selectionStart! - 1);
+    return done;
   };
   const session = create_session<TextBox>({
-    focused: () => box,
+    focused: () => (away ? other : box),
     as_box: (found) => found ?? undefined,
     is_secret: () => false,
     show_toast: (message) => toasts.push(message),
@@ -76,7 +85,7 @@ function open_editor(text: string, caret = 0, { accept_changed = true, own_way =
       } else await new Promise((resolve) => setTimeout(resolve));
     }
   };
-  return { box, editor, toasts, store, press, type_text, mode: () => (mode === "insert" ? "insert" : (part ?? "normal")) };
+  return { box, editor, ran_away, toasts, store, press, type_text, mode: () => (mode === "insert" ? "insert" : (part ?? "normal")) };
 }
 
 test("a dd the editor lands with a line more still fills the register, so p puts that line and not an older yank", async () => {
@@ -310,4 +319,34 @@ test("a box with no placeholders puts a real U+FFFC back", async () => {
   await e.press("yyp");
   assert.equal(e.box.value, "a\ufffcb\na\ufffcb");
   assert.deepEqual(e.toasts, []);
+});
+
+test("a rollback never runs a command in a field the edit moved the focus to", async () => {
+  for (const accept_changed of [true, false]) {
+    const e = open_editor("aaa\nbbb\nccc", 0, { accept_changed, rich: true, strays: true });
+    e.editor.steps = 3;
+    await e.press("jdd");
+    assert.deepEqual(e.ran_away, [], `accept_changed ${accept_changed}`);
+  }
+});
+
+test("Backspace in Replace mode takes back each line break the editor made of an Enter", async () => {
+  const e = open_editor("ab", 1);
+  await e.press("RX<Enter>");
+  assert.equal(e.box.value, "aX\n\n");
+  e.editor.own_way = false;
+  await e.press("<Backspace><Backspace><Backspace>");
+  assert.equal(e.box.value, "ab");
+  assert.equal(e.mode(), "vim_replace");
+});
+
+test("Backspace in Replace mode gives back the overwritten letters when the editor leaves its caret between the two breaks", async () => {
+  const e = open_editor("abcdef", 0);
+  e.editor.mid = true;
+  await e.press("RXY<Enter>");
+  assert.equal(e.box.value, "XY\n\ncdef");
+  assert.equal(e.box.selectionStart, 3);
+  e.editor.own_way = false;
+  await e.press("<Backspace><Backspace><Backspace><Backspace>");
+  assert.equal(e.box.value.split("\n")[0], "ab");
 });
