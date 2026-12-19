@@ -3,7 +3,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { evaluate_in_background, evaluate_in_browsing_context, install_temporary_addon } from "./rdp.mjs";
-import { module_steps, NO_EFFECT_MS, panel_steps } from "./browser_module_steps.mjs";
+import { module_steps, NO_EFFECT_MS, panel_steps, TARGET_STATES } from "./browser_module_steps.mjs";
 import { FIELD_KINDS, vim_steps } from "./addon_vim_steps.mjs";
 
 export const areas = ["hints", "caret", "find", "bundles", "ui", "module", "cmdline", "tabs", "vim"];
@@ -343,6 +343,22 @@ export async function run_cases(context) {
     }
     await poll_until("the panel to take the focus back after the pair", panel_focused, { timeout_ms: 5000 });
   });
+
+  for (const state of TARGET_STATES) {
+    await panel_case(`J, 3J and gt from the panel onto a ${state} tab keep the focus in the panel`, async () => {
+      await home("ap_state");
+      await add_web_tab("ap_state_b");
+      await show_panel();
+      const left = [];
+      for (const keys of [["J"], ["3", "J"], ["g", "t"]]) {
+        await steps.leave_tab_in_state(state, { target: 1 });
+        await focus_panel();
+        await steps.press_to_tab(state, 1, keys);
+        if (!(await panel_focused())) left.push(`${keys.join("")} left the panel${(await page_focused()) ? " for the page" : ""}`);
+      }
+      expect(left.length === 0, left.join("; "));
+    });
+  }
 
   await panel_case("J from the panel onto Firefox's own pages keeps the focus in the panel", async () => {
     await home("ap_own");
