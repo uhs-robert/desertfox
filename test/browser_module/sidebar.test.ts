@@ -2576,6 +2576,62 @@ test("a leaf that throws leaves no wait behind, and the next switch is the user'
   assert.equal(env.focused(), env.page);
 });
 
+// On a text key, which ends no wait by itself. In Firefox a wait can also end too late on Enter or Escape, because microtasks run between two listeners of one key.
+const TEXT_KEY_ROWS = [...SIDEBAR_KEYS, { keys: ["o"], id: "sidebar.open" }, { keys: ["q"], id: "sidebar.leave" }];
+
+test("a tab opened from the strip during a switch keeps the focus on its page", async () => {
+  const env = fall_setup({ written: state({ tree: FALL_TREE, sidebar_keys: TEXT_KEY_ROWS }), vertical: true });
+  const [first, second] = env.strip_tabs as [FakeNode, FakeNode];
+  for (const tab of [first, second]) tab.focus = () => env.focus(tab);
+  env.focus(first);
+  env.press("J");
+  env.tab_container.ariaFocusedItem = second;
+  let selected: unknown = env.tab;
+  // As for a tab that is still rendered: its page has the focus before TabSelect.
+  Object.defineProperty(env.win.gBrowser, "selectedTab", { get: () => selected, set: (tab) => ((selected = tab), env.focus(env.page), env.own.fire("TabSelect", key_event("TabSelect"))) });
+  assert.ok(env.press("o").prevented);
+  await settle();
+  env.own.fire("TabSwitchDone", key_event("TabSwitchDone"));
+  assert.equal(selected, second);
+  assert.equal((env.main_doc.commandDispatcher as { focusedElement: unknown }).focusedElement, env.page);
+});
+
+test("leaving to the page during a switch keeps the focus there", async () => {
+  const env = forwarded_switch_setup({ written: state({ tree: FALL_TREE, sidebar_keys: TEXT_KEY_ROWS }) });
+  env.page.focus = () => env.focus(env.page);
+  env.press("J");
+  assert.ok(env.press("q").prevented);
+  await settle();
+  env.switch_done();
+  assert.equal(env.focused(), env.page);
+});
+
+test("a tab that a command from Firefox's sidebar opens leaves the focus on the row", async () => {
+  const env = forwarded_switch_setup();
+  env.press("g");
+  env.press("t");
+  env.own.fire("TabOpen", key_event("TabOpen", { target: env.win.gBrowser.selectedTab }));
+  env.select_event();
+  await env.page_focus();
+  assert.equal(env.focused(), env.row);
+});
+
+test("a Space hold goes on after a leaf that moved the focus to the page inside the key", async () => {
+  const tree = { children: { z: { children: { J: { native: "tab.next", args: {} } } } } };
+  const env = forwarded_switch_setup({ written: state({ tree }) });
+  const advance = env.tab_container as unknown as { advanceSelectedTab(step: number): void };
+  const select = advance.advanceSelectedTab;
+  advance.advanceSelectedTab = (step) => (env.focus(env.page), select(step));
+  env.press("z");
+  env.press(" ");
+  env.press("J");
+  await settle();
+  assert.equal(env.focused(), env.row);
+  assert.equal(env.held(), "sidebar_once");
+  env.press("J");
+  assert.deepEqual(env.advanced, [1, 1]);
+});
+
 test("a held g and a key that begins no path with it drop the g, and the key falls through alone", () => {
   const { panel_doc, focus, press, advanced, held } = fall_setup();
   focus(panel_row(panel_doc));
