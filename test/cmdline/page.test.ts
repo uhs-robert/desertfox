@@ -122,6 +122,8 @@ async function load_page(t: TestContext, tag: string, { list_chunk = "loads", ke
   const model_ports: { name: string; disconnected: boolean; posted: unknown[]; deliver: (message: unknown) => void; drop: () => void }[] = [];
   // Setting the value puts the caret at the end, as Firefox does.
   let value = "";
+  // The page's root style, which the look hold sets while the theme and the style file load.
+  const root_style = { visibility: "", opacity: "" };
   const input = {
     get value() {
       return value;
@@ -133,7 +135,12 @@ async function load_page(t: TestContext, tag: string, { list_chunk = "loads", ke
     selectionStart: 0,
     selectionEnd: 0,
     focus_count: 0,
-    focus: () => void input.focus_count++,
+    // Firefox gives a hidden element no focus and throws nothing.
+    is_active: false,
+    focus: () => {
+      input.focus_count++;
+      if (root_style.visibility !== "hidden") input.is_active = true;
+    },
     setSelectionRange(start: number, end: number) {
       input.selectionStart = start;
       input.selectionEnd = end;
@@ -162,7 +169,7 @@ async function load_page(t: TestContext, tag: string, { list_chunk = "loads", ke
       addEventListener: (type: string, listener: (event: unknown) => void) => void (input_listeners[type] = listener),
       body: { dataset: body_data, classList: { toggle: (name: string, on: boolean) => void (on ? body_classes.add(name) : body_classes.delete(name)) } },
       hasFocus: () => has_focus,
-      documentElement: { style: { visibility: "" } },
+      documentElement: { style: root_style },
       head: {
         append: (element: { textContent: string; src?: string; onload?: () => void; onerror?: () => void }) => {
           if (element.src === undefined) return void head.push(element);
@@ -249,7 +256,7 @@ async function load_page(t: TestContext, tag: string, { list_chunk = "loads", ke
     has_focus = focused;
     if (!focused) other_window_listeners.blur?.();
   };
-  return { body_classes, body_data, set_focus, input, input_listeners, list, panel, note, prompt, status, to_parent, to_background, sent, item_asks, model_ports, head, storage_listeners, post_start, press_enter, press, script_tags, list_tags, land_list, fail_list, keys_log, keys_is_open: () => keys_shown !== undefined };
+  return { root_style, body_classes, body_data, set_focus, input, input_listeners, list, panel, note, prompt, status, to_parent, to_background, sent, item_asks, model_ports, head, storage_listeners, post_start, press_enter, press, script_tags, list_tags, land_list, fail_list, keys_log, keys_is_open: () => keys_shown !== undefined };
 }
 
 // Port messages arrive on a later turn, and later still on a busy machine.
@@ -638,6 +645,17 @@ test("a refocus from the host focuses the input and leaves the caret and selecti
   host.port.postMessage({ desertfox_cmdline: { kind: "refocus" } });
   await until(() => input.focus_count === before + 1);
   assert.deepEqual([input.focus_count, input.value, input.selectionStart, input.selectionEnd], [before + 1, "open here", 2, 6]);
+});
+
+test("the input takes the focus while the style file is still loading, because the page is held transparent and not hidden", async (t) => {
+  const { input, root_style, post_start } = await load_page(t, "focus_while_held");
+  const host = post_start(TICKET, "open here");
+  await host.opened();
+  host.port.postMessage({ desertfox_cmdline: { kind: "focused" } });
+  await until(() => input.focus_count >= 2);
+  assert.equal(root_style.visibility, "", "a hidden page takes no focus in Firefox");
+  assert.equal(root_style.opacity, "0", "the page is still held");
+  assert.equal(input.is_active, true);
 });
 
 // A click target the way the page reads it: the name cell with a help id, or an item with its index.
