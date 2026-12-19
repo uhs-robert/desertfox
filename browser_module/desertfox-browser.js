@@ -96,7 +96,9 @@
 //   walking_panel(panel)       In the sandbox: whether the popup walk takes the keys of this open panel (the multi-view panels, the downloads list, the sidebar's More tools). The sidebar feature reads the same rule, so the two cannot differ.
 //   share_hint_drawing(drawing)  In the sandbox: chrome hints lend their label drawing (the layer, the label checks, a whole draw from its parts) and their reads (the target numbers, the reload on `r`), so other hints draw and reload alike. The first one stays.
 //   hint_drawing()             In the sandbox: that drawing, or undefined while no feature lent one.
-//   share_locked_page_rule(rule)  In the sandbox: the locked pages feature lends its page rule, rule = { hint_notice(browser, win), leave_panel(win) }, so the key taker knows where hints cannot run now or run as page hints, and a focus of a page ends an add-on panel's wait to take the focus back. The first one stays.
+//   open_focus_turn(win, { place, owns, opened_tabs_keep_focus?, event? })  In the sandbox: a command typed in the sidebar started. A tab switch before the returned function runs (the command's answer) gives the focus back to the element that had it. `place` names the place, `owns(element)` says whether an element is in it. `event` is the key now in hand, which is the command's own and ends nothing.
+//   end_focus_turn(win)        In the sandbox: the focus moves on purpose now, so no tab switch takes it back.
+//   share_locked_page_rule(rule)  In the sandbox: the locked pages feature lends its page rule, rule = { hint_notice(browser, win) }, so the key taker knows where hints cannot run now or run as page hints. The first one stays.
 //   locked_page_rule()         In the sandbox: that rule, or undefined while no feature lent one.
 //   share_page_hints(entry)    In the sandbox: chrome hints lend their start on Firefox's own pages, entry = { handles(browser), start({ window, browser, event, keys, count }), start_sidebar({ window, event, keys }), match_binding(bindings, held, event), press(win, element), open_link(win, element, where), grants(win, element), press_content(win, browser, box, remote), open_content_link(win, browser, address, where) }, so the key taker can start hints there and the sidebar feature can start them from its panels and the strip. `press` lets item mode click an element of its item as a pick does, an element that grants waiting for the user's Enter. `open_link` opens the web link `element` in a background tab or here, and `grants` says whether a pick of the element waits for the user's Enter, for item mode's range keys. `press_content` and `open_content_link` do the same for a restricted host's row, which its frame script holds. The first one stays.
 //   page_hints()               In the sandbox: that entry, or undefined while no feature lent one.
@@ -354,6 +356,7 @@
     const { ExtensionStorage, extensionStorageSession } = ChromeUtils.importESModule("resource://gre/modules/ExtensionStorage.sys.mjs");
     const { Management } = ChromeUtils.importESModule("resource://gre/modules/Extension.sys.mjs");
     const { PrivateBrowsingUtils } = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
+    const { setTimeout, clearTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
 
     const own_dir_url = own_file_url().replace(/[^/]*$/, "");
     const windows = new Map();
@@ -1149,6 +1152,8 @@
       return false;
     }
 
+    // True while a key the module types itself goes through the window's listeners.
+    let typing_key = false;
     // A text input processor refuses to start inside a key's dispatch, so the key goes out after the current event. The focus can move before then, so the guards run again.
     function type_key(win, key, still_holds, options) {
       if (!Object.hasOwn(TYPED_KEY_CODES, key)) return false;
@@ -1169,14 +1174,127 @@
             return;
           }
           const event = new win.KeyboardEvent("", { key, code: key, keyCode: TYPED_KEY_CODES[key] });
-          processor.keydown(event);
-          processor.keyup(event);
+          typing_key = true;
+          try {
+            processor.keydown(event);
+            processor.keyup(event);
+          } finally {
+            typing_key = false;
+          }
         } catch (error) {
           log_once(`a typed ${key} was dropped after an error: ${error}`);
         }
       }, 0);
       return true;
     }
+
+    // ---- The focus turn: a command typed in the sidebar that switches the tab leaves the focus in the sidebar. The sidebar feature and the locked pages feature (an add-on's panel) both open turns here.
+    // Firefox blurs the sidebar in a tab switch and focuses the new tab's page, before TabSelect when that page can show at once and later when it cannot. Then it fires TabSwitchDone.
+    // So a switch while a command of the turn runs counts as that command's, and the element that had the focus takes it back as soon as the page of that tab gets it, or else at TabSwitchDone. It takes it once per switch.
+    // A click, a chord, a named key, a key typed elsewhere, the window going to the back and a command that focuses a page (`end_focus_turn`) are the user's own move and end the turn. Typed text does not: the next `J` of a fast pair can come before the switch ends.
+    const SWITCH_DONE_MS = 5000;
+    // Per window, its one turn. `armed_tab` is the tab a command's switch went to, until the focus is back or the switch ended.
+    const focus_turns = new Map();
+    // A page of the parent process, such as about:addons, holds the focus and the keys in an element of its own and not in its <browser>.
+    const is_in_browser = (element, browser) => element === browser || element?.ownerDocument?.defaultView?.browsingContext?.top?.embedderElement === browser;
+    const end_focus_turn = (win) => focus_turns.get(win)?.end();
+
+    function open_focus_turn(win, { place, owns, opened_tabs_keep_focus = false, event }) {
+      const focused = focused_element(win);
+      if (shut || !win.gBrowser || !owns(focused)) return () => {};
+      if (focus_turns.get(win)?.place !== place) end_focus_turn(win);
+      const turn = focus_turns.get(win) ?? start_focus_turn(win, place, owns, opened_tabs_keep_focus);
+      turn.element = focused;
+      turn.running_commands += 1;
+      turn.own_event = event;
+      let open = true;
+      return () => {
+        if (!open) return;
+        open = false;
+        turn.running_commands -= 1;
+        if (turn.running_commands === 0 && !turn.armed_tab) turn.end();
+      };
+    }
+
+    function start_focus_turn(win, place, owns, opened_tabs_keep_focus) {
+      const opened = new WeakSet();
+      const turn = { place, element: undefined, running_commands: 0, armed_tab: undefined, timer: 0, own_event: undefined, end: undefined };
+      const on_key = (event) => {
+        // A modifier's own keydown says nothing yet: the Shift of a `J` comes before the `J`.
+        if (event === turn.own_event || MODIFIER_KEYS.has(event.key) || !event.isTrusted) return;
+        // The module types an arrow for a list move. Its Enter opens a row, which can move the focus on purpose.
+        if (typing_key && event.key !== "Enter") return;
+        const is_text = event.key?.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey;
+        if (!is_text || !(owns(event.target) || is_in_browser(event.target, win.gBrowser.selectedBrowser))) turn.end();
+      };
+      const on_open = ({ target }) => opened.add(target);
+      const disarm = () => {
+        turn.armed_tab = undefined;
+        clearTimeout(turn.timer);
+        if (turn.running_commands === 0) turn.end();
+      };
+      const take_back = () => {
+        const browser = win.gBrowser.selectedBrowser;
+        if (!turn.armed_tab || turn.armed_tab !== win.gBrowser.selectedTab || !is_in_browser(focused_element(win), browser)) return;
+        if (Services.focus?.activeWindow !== win || !core.may_act(win) || turn.element.isConnected === false || !owns(turn.element)) return;
+        turn.element.focus();
+        disarm();
+      };
+      const on_select = () => {
+        const tab = win.gBrowser.selectedTab;
+        clearTimeout(turn.timer);
+        turn.armed_tab = opened_tabs_keep_focus && opened.has(tab) ? undefined : tab;
+        if (!turn.armed_tab) return turn.end();
+        turn.timer = setTimeout(() => turn.end(), SWITCH_DONE_MS);
+        // A page that can show at once has the focus before Firefox fires TabSelect.
+        void Promise.resolve().then(guarded_take_back);
+      };
+      const on_focus = () => {
+        const focused = focused_element(win);
+        // A list move while the switch is under way: the focus goes back to the row it reached.
+        if (owns(focused)) turn.element = focused;
+        // After Firefox's own focus call has returned.
+        else if (turn.armed_tab) void Promise.resolve().then(guarded_take_back);
+      };
+      const on_done = () => {
+        take_back();
+        if (turn.armed_tab) disarm();
+      };
+      const guarded = (fn) => (event) => {
+        try {
+          fn(event);
+        } catch (error) {
+          turn.end();
+          log_once(`the focus stayed where a tab switch put it after an error: ${error}`);
+        }
+      };
+      const guarded_take_back = guarded(take_back);
+      const on_user_move = (event) => event.isTrusted && turn.end();
+      const hooks = [
+        [win.windowRoot, "keydown", guarded(on_key), true],
+        [win.windowRoot, "mousedown", on_user_move, true],
+        [win.windowRoot, "pointerdown", on_user_move, true],
+        [win, "TabOpen", on_open, false],
+        [win, "TabSelect", guarded(on_select), false],
+        [win, "focus", guarded(on_focus), true],
+        [win, "TabSwitchDone", guarded(on_done), false],
+        // Not "blur", which the window also gets while the focus moves between it and the sidebar's document.
+        [win, "deactivate", on_user_move, false],
+        [win, "unload", () => turn.end(), false],
+      ];
+      for (const [target, type, listener, capture] of hooks) target.addEventListener(type, listener, capture);
+      turn.end = () => {
+        clearTimeout(turn.timer);
+        turn.armed_tab = undefined;
+        if (focus_turns.get(win) === turn) focus_turns.delete(win);
+        for (const [target, type, listener, capture] of hooks.splice(0)) target.removeEventListener(type, listener, capture);
+      };
+      focus_turns.set(win, turn);
+      return turn;
+    }
+    const end_focus_turns = () => [...focus_turns.keys()].forEach(end_focus_turn);
+    // A new DesertFox knows nothing of a command typed for the one before.
+    hello_listeners.push(end_focus_turns);
 
     // ---- The frame script: per document, whether DesertFox's content script listens and whether the focus is in a field.
 
@@ -1995,6 +2113,8 @@
         return page !== null && send_escape_to_page(page);
       },
       type_key,
+      open_focus_turn,
+      end_focus_turn,
       on_shut_down(fn) {
         shut_down_steps.push(fn);
       },
@@ -2099,6 +2219,7 @@
         return taken;
       },
       shut_down() {
+        end_focus_turns();
         fail_awaited("the module shut down");
         key_taker?.reset();
         drop_outside_pending();

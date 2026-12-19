@@ -2,7 +2,7 @@
 
 The browser module: plain scripts that Firefox loads with browser privileges from `chrome.d` in its install folder. It takes DesertFox's tab and scroll keys on pages a content script misses. Behavior: [docs/design/browser_module.md](../docs/design/browser_module.md). The channel it reads: `src/shared/browser_module_protocol.ts`.
 
-- `desertfox-browser.js`: the core. The state, the hello, the message lists, the guards (fields, DevTools, modes, liveness, private windows), the window keys, the report frame script and the surface feature files use. Start here.
+- `desertfox-browser.js`: the core. The state, the hello, the message lists, the guards (fields, DevTools, modes, liveness, private windows), the window keys, the focus turn, the report frame script and the surface feature files use. Start here.
 - `desertfox-tabs-scroll.js`: the tab and scroll feature. It defines `tab.next`, `tab.prev` and the four scroll commands, and holds the scroll frame script.
 - `desertfox-page-keys.js`: the page keys (`]i ]l ]h } zt gi ,b`), the heading list of `sh`, the paste of `<C-r>` and the marks and jumps (`m ' ]' <C-o>`). Its frame script runs in every tab.
 - `desertfox-devtools.js`: the DevTools feature, docked, in a DevTools window or in a toolbox tab: the keymap's `devtools` mode (tree keys as arrow keys, first and last row), hints from its own target table, visual mode with copy, and the one-shot walk for `<A-o>` and `e`.

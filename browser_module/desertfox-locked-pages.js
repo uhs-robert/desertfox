@@ -17,6 +17,10 @@
     }
     return;
   }
+  if (typeof core.open_focus_turn !== "function") {
+    core.log_once("the core has no open_focus_turn, so the locked pages feature stays off");
+    return;
+  }
   // In the sandbox an error goes on to the core's `adopt`, which turns the module off for the session.
   define(core, scope);
 
@@ -321,86 +325,11 @@
     };
     Services.obs.addObserver(context_observer, "browsing-context-discarded");
 
-    // ---- A tab command keeps the focus in its panel. Firefox blurs the sidebar in a tab switch and focuses the page of the new tab when that page can show, then fires TabSwitchDone.
-    // Chrome never reads what a panel's call asks for. So a switch while a call of the focused panel is open counts as that panel's, and the panel takes the focus back as soon as that page gets it, before a next key can reach the page, or else at TabSwitchDone. It takes it once, and only from the page of the tab it switched to.
-    // A click, a chord or a named key, a key outside the panel and the page, and the window going to the back are the user's own move and end this. Typed text does not: the next `J` of a fast pair can come before the switch ends. A tab that opens keeps the focus Firefox gives it, and so does a command that focuses a page itself (`leave_panel`).
-    const SWITCH_DONE_MS = 5000;
-    // Their own keydown says nothing yet. The Shift of a `J` comes before the `J`.
-    const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "AltGraph", "Meta"]);
-    // Per window: the newest panel call that can move the focus.
-    const focus_turns = new Map();
-    // A page of the parent process, such as about:addons, holds the focus and the keys in an element of its own and not in its <browser>.
-    const is_in = (element, browser) => element === browser || element?.ownerDocument?.defaultView?.browsingContext?.top?.embedderElement === browser;
-    const focus_in = (win, browser) => !!browser && is_in(core.focused_element(win), browser);
+    // ---- A tab command keeps the focus in its panel, through the core's focus turn. Chrome never reads what a panel's call asks for, so a switch while any call of the focused panel is open counts as that panel's. A tab that opens keeps the focus Firefox gives it.
     function open_focus_turn(browser, browser_id) {
       const win = window_of(browser);
-      if (!win || !focus_in(win, browser)) return () => {};
-      if (focus_turns.get(win)?.browser_id !== browser_id) end_focus_turn(win);
-      const turn = focus_turns.get(win) ?? start_focus_turn(win, browser_id);
-      turn.calls += 1;
-      return () => {
-        turn.calls -= 1;
-        if (turn.calls === 0 && !turn.tab) turn.end();
-      };
-    }
-    const end_focus_turn = (win) => focus_turns.get(win)?.end();
-    function start_focus_turn(win, browser_id) {
-      const opened = new WeakSet();
-      const turn = { browser_id, calls: 0, tab: undefined, timer: 0, end: undefined };
-      const on_key = (event) => {
-        const is_text = event.key?.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey;
-        const is_ours = event.target === surface_element(browser_id) || is_in(event.target, win.gBrowser.selectedBrowser);
-        if (event.isTrusted && !MODIFIER_KEYS.has(event.key) && !(is_text && is_ours)) turn.end();
-      };
-      const on_open = ({ target }) => opened.add(target);
-      const take_back = () => {
-        const { tab } = turn;
-        const may_take = tab && tab === win.gBrowser.selectedTab && focus_in(win, win.gBrowser.selectedBrowser) && Services.focus?.activeWindow === win && core.may_act(win);
-        if (!may_take) return;
-        surface_element(browser_id)?.focus();
-        turn.tab = undefined;
-        clearTimeout(turn.timer);
-        if (turn.calls === 0) turn.end();
-      };
-      const on_select = () => {
-        const tab = win.gBrowser.selectedTab;
-        clearTimeout(turn.timer);
-        turn.tab = opened.has(tab) ? undefined : tab;
-        if (!turn.tab) return turn.end();
-        turn.timer = setTimeout(turn.end, SWITCH_DONE_MS);
-        // A page that can show at once has the focus before Firefox fires TabSelect.
-        void Promise.resolve().then(take_back);
-      };
-      // After Firefox's own focus call has returned.
-      const on_focus = ({ target }) => target === win.gBrowser.selectedBrowser && void Promise.resolve().then(take_back);
-      const on_done = () => {
-        take_back();
-        turn.tab = undefined;
-        clearTimeout(turn.timer);
-        if (turn.calls === 0) turn.end();
-      };
-      const on_move = (event) => event.isTrusted && turn.end();
-      const hooks = [
-        [win.windowRoot, "keydown", on_key, true],
-        [win.windowRoot, "mousedown", on_move, true],
-        [win.windowRoot, "pointerdown", on_move, true],
-        [win, "TabOpen", on_open, false],
-        [win, "TabSelect", on_select, false],
-        [win, "focus", on_focus, true],
-        [win, "TabSwitchDone", on_done, false],
-        // Not "blur", which the window also gets while the focus moves between it and the sidebar's document.
-        [win, "deactivate", on_move, false],
-        [win, "unload", () => turn.end(), false],
-      ];
-      for (const [target, type, listener, capture] of hooks) target.addEventListener(type, listener, capture);
-      turn.end = () => {
-        clearTimeout(turn.timer);
-        turn.tab = undefined;
-        if (focus_turns.get(win) === turn) focus_turns.delete(win);
-        for (const [target, type, listener, capture] of hooks.splice(0)) target.removeEventListener(type, listener, capture);
-      };
-      focus_turns.set(win, turn);
-      return turn;
+      if (!win) return () => {};
+      return core.open_focus_turn(win, { place: browser_id, owns: (element) => element !== undefined && element === surface_element(browser_id), opened_tabs_keep_focus: true });
     }
 
     // ---- A popup of another add-on. Firefox loads it in a hidden panel and then moves it into the one it shows, and the move looks like a page that left, so it gets page code only once its panel shows, when chrome asks it again.
@@ -653,13 +582,12 @@
       Services.prefs.removeObserver(ENABLED_PREF, on_pref_change);
       ExtensionParent.apiManager.off("shutdown", on_addon_shutdown);
       Services.obs.removeObserver(context_observer, "browsing-context-discarded");
-      for (const win of [...focus_turns.keys()]) end_focus_turn(win);
       for (const win of [...popup_hooks.keys()]) unhook_popups(win);
       detach_all();
       stop_watching_keys();
     });
 
-    if (typeof core.share_locked_page_rule === "function") core.share_locked_page_rule({ hint_notice: hint_notice_of, leave_panel: end_focus_turn });
+    if (typeof core.share_locked_page_rule === "function") core.share_locked_page_rule({ hint_notice: hint_notice_of });
     core.add_frame_script(locked_pages_frame_script);
   }
 
