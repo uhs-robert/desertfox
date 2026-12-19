@@ -1,6 +1,6 @@
 // Shared steps of the browser module pieces (p54_*). The module runs in chrome, and most of its pages run no content script, so these steps read Firefox from chrome code.
 // Every run's Firefox is the private copy with the module in chrome.d (firefox_copy.mjs). The pieces turn the module on for their own cases and leave it off.
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { evaluate_in_browsing_context, evaluate_in_chrome } from "./rdp.mjs";
 
@@ -10,6 +10,8 @@ const STATUS_KEY = "desertfox_browser_module_status";
 const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 // A key the module must not take shows no effect, so the check sits out this long. A taken key switches the tab in about 10 ms.
 export const NO_EFFECT_MS = 500;
+// The states in which a tab switch can find the tab it goes to. Firefox focuses the page of a tab that is still rendered before it fires TabSelect, and the page of a slow tab long after the key.
+export const TARGET_STATES = ["slow", "still rendered"];
 
 export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_teardown, open_page, expect }) {
   const chrome = async (code) => {
@@ -196,7 +198,47 @@ export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_
     }
   }
 
-  return { hold_key, without_devtools_rows, turn_vertical_tabs_off, wait_main_window_focus, bar_message, chrome, close_private_windows, session_value, set_session_value, module_status, set_pref, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, switches_one, switches_none, scrolls, close_selected_tab, home };
+  // Selects the tab at `target` and goes back to the tab at `from`, which leaves the target in `state` for the next switch to it.
+  // "still rendered": Firefox keeps a tab it left for 300 ms, which is shorter than a panel takes to open, so the pref keeps it for 4 s.
+  const UNLOAD_DELAY_PREF = "browser.tabs.remote.unloadDelayMs";
+  const UNLOAD_DELAY_MS = 4000;
+  const has_layers = (index) => chrome(`(async () => ${W}.gBrowser.tabs[${index}].linkedBrowser.hasLayers)()`);
+  const show_tab = async (index) => {
+    await chrome(`(async () => { const g = ${W}.gBrowser; g.selectedTab = g.tabs[${index}]; })()`);
+    // Firefox moves the focus as it shows the tab, and its switcher lives on until the tab it left unloads.
+    await poll_until(`Firefox to show the tab at ${index}`, () => chrome(`(async () => { const g = ${W}.gBrowser; const tab = g.tabs[${index}]; return tab.linkedBrowser.hasLayers && (!g._switcher || g._switcher.visibleTab === tab); })()`), { timeout_ms: 8000 });
+  };
+  async function leave_tab_in_state(state, { target, from = 0 }) {
+    on_teardown(() => chrome(`(async () => Services.prefs.clearUserPref("${UNLOAD_DELAY_PREF}"))()`));
+    await chrome(`(async () => Services.prefs.${state === "still rendered" ? `setIntPref("${UNLOAD_DELAY_PREF}", ${UNLOAD_DELAY_MS})` : `clearUserPref("${UNLOAD_DELAY_PREF}")`})()`);
+    await show_tab(target);
+    await show_tab(from);
+    if (state === "slow") await poll_until("the target tab to unload", async () => !(await has_layers(target)) && (await chrome(`(async () => !${W}.gBrowser._switcher)()`)), { timeout_ms: 8000 });
+  }
+  // Presses the keys that switch to the tab at `target`, in the state leave_tab_in_state gave it, and waits for the switch and for Firefox's page focus after it.
+  // "slow": the page's own content process stands still for this long, so the tab cannot render at once, as on a loaded machine.
+  const SLOW_TAB_MS = 150;
+  async function press_to_tab(state, target, keys) {
+    if ((await has_layers(target)) !== (state === "still rendered")) throw new Error(`the target tab is not ${state} before ${keys.join("")}`);
+    const pid = state === "slow" ? await content_pid(target) : undefined;
+    if (pid !== undefined) process.kill(pid, "SIGSTOP");
+    try {
+      await press_keys(...keys);
+      if (pid !== undefined) await sleep(SLOW_TAB_MS);
+    } finally {
+      if (pid !== undefined) process.kill(pid, "SIGCONT");
+    }
+    await poll_until(`${keys.join("")} to select the ${state} tab`, () => chrome(`(async () => { const g = ${W}.gBrowser; return g.selectedTab === g.tabs[${target}]; })()`), { timeout_ms: 5000 });
+    await sleep(NO_EFFECT_MS);
+  }
+  // Only a content process of this key-test session is ever signalled.
+  async function content_pid(index) {
+    const pid = Number(await chrome(`(async () => ${W}.gBrowser.tabs[${index}].linkedBrowser.browsingContext.currentWindowGlobal.osPid)()`));
+    if (!(pid > 1) || !/contentproc/.test(readFileSync(`/proc/${pid}/cmdline`, "utf8")) || !/dfk-/.test(readFileSync(`/proc/${pid}/environ`, "utf8"))) throw new Error(`not a content process of this session: ${pid}`);
+    return pid;
+  }
+
+  return { leave_tab_in_state, press_to_tab, hold_key, without_devtools_rows, turn_vertical_tabs_off, wait_main_window_focus, bar_message, chrome, close_private_windows, session_value, set_session_value, module_status, set_pref, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, switches_one, switches_none, scrolls, close_selected_tab, home };
 }
 
 // The command line panel (browser_module/desertfox-cmdline-panel.js) of the most recent window, read from chrome, and its page read in its own process.
