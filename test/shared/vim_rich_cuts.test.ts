@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { initial_state, vim_key } from "../../src/shared/vim_edit/index.ts";
 import { land_edit } from "../../src/shared/vim_session/direct_adapter.ts";
+import type { TextBox } from "../../src/shared/vim_session/direct_adapter.ts";
+import { create_session } from "../../src/shared/vim_session/session.ts";
 import { create_rich_box, run_command } from "../../src/shared/vim_rich/box.ts";
 import type { RichBox } from "../../src/shared/vim_rich/box.ts";
 
@@ -41,6 +43,10 @@ function text_editor(text: string, redraws = false) {
     getSelection: () => selection,
     getComputedStyle: (element: unknown) => (element === host && reads++, { display: "block", whiteSpace: "pre-wrap" }),
     document: {
+      createRange: () => {
+        let [start, end] = [0, 0];
+        return { setStart: (_node: unknown, offset: number) => (start = offset), setEnd: (_node: unknown, offset: number) => (end = offset), toString: () => node.data.slice(start, end) };
+      },
       execCommand: (command: string, _ui: boolean, typed = "") => {
         assert.equal(selection.anchorNode, node, "the selection is in a node that is gone");
         const insert = command === "insertParagraph" ? "\n" : typed;
@@ -152,10 +158,10 @@ test("J replaces only the line break and the indent, so an image and a link on b
   assert.deepEqual(log, ['"\\n  " -> " "']);
 });
 
-test("4J makes one edit for each run of line breaks, last row first", () => {
+test("4J over rows of bare text is one edit and keeps the image above them", () => {
   const { box, log } = land_keys("a\ufffc\n\n  b\n)c", "4J");
   assert.equal(box.value, "a\ufffc b)c");
-  assert.deepEqual(log, ['"\\n" -> ""', '"\\n\\n  " -> " "']);
+  assert.deepEqual(log, ['"\\n\\n  b\\n" -> " b"'], "one edit, as the row between holds only text");
 });
 
 test("a case change goes around an image in the row and never types its placeholder", () => {
@@ -247,4 +253,192 @@ test("a new row in an empty list item stays in the list, and its guard is gone",
 test("an editor that draws its nodes again after each edit still lands every row", () => {
   assert.equal(land_keys("ab\ncd\nef", "VG~", true).box.value, "AB\nCD\nEF");
   assert.equal(land_keys("ab\ncd\n ef", "3J", true).box.value, "ab cd ef");
+});
+
+type Leaf = { nodeType: number; localName?: string; data: string; parentNode: unknown; readonly nextSibling: unknown };
+
+// An editor of one preformatted block of rows, as a mail editor has for a plain-text quote: a string is a text, "\n" a `<br>`, `[text]` a link and `![]` an image. It lands a command on the leaves it selects, keeps a step of undo for each, and answers true to a command that `cancels` drops, as Firefox does.
+function quote_editor(parts: string[], cancels: (nth: number) => boolean = () => false, class_name = "") {
+  let reads = 0;
+  let edits = 0;
+  let records: unknown[] = [];
+  const log: string[] = [];
+  const undo_stack: [Leaf[], string[]][] = [];
+  const host = { nodeType: 1, localName: "div", contains: (node: unknown) => node === host || kept.includes(node as Leaf), closest: (selector: string) => (class_name && selector.includes(class_name) ? host : null), get childNodes() { return tops(); } } as unknown as HTMLElement;
+  // The child of the host that holds a leaf: the leaf, or the link around it.
+  const top_of = (leaf: Leaf): unknown => (leaf.parentNode === host ? leaf : leaf.parentNode);
+  const tops = () => [...new Set(kept.map(top_of))];
+  const leaf_of = (part: string): Leaf => {
+    const leaf: Leaf = { nodeType: 3, data: part, parentNode: host, get nextSibling() { return leaf.parentNode === host ? nexts.get(leaf) : null; } };
+    if (part === "\n" || part === "![]") return Object.assign(leaf, { nodeType: 1, localName: part === "\n" ? "br" : "img", data: "", childNodes: [] });
+    if (part.startsWith("[")) {
+      leaf.data = part.slice(1, -1);
+      leaf.parentNode = { nodeType: 1, localName: "a", childNodes: [leaf], get nextSibling() { return nexts.get(leaf.parentNode); } };
+    }
+    return leaf;
+  };
+  // Looked up once per change, since a scan for each sibling would make a long test slow.
+  let nexts = new Map<unknown, unknown>();
+  let kept: Leaf[] = parts.map(leaf_of);
+  const link_siblings = () => { const all = tops(); nexts = new Map(all.map((top, at) => [top, all[at + 1] ?? null])); };
+  link_siblings();
+  const first = kept[0]!;
+  const selection = { anchorNode: first, anchorOffset: 0, focusNode: first, focusOffset: 0, setBaseAndExtent: (anchorNode: Leaf, anchorOffset: number, focusNode: Leaf, focusOffset: number) => void Object.assign(selection, { anchorNode, anchorOffset, focusNode, focusOffset }) };
+  const win = {
+    MutationObserver: class { observe() {} takeRecords() { return records.splice(0); } },
+    getSelection: () => selection,
+    getComputedStyle: (element: { localName: string }) => ((element as unknown) === host && reads++, { display: element.localName === "div" ? "block" : "inline", whiteSpace: "pre-wrap" }),
+    document: {
+      createRange: () => {
+        let [from, start, to, end] = [first, 0, first, 0];
+        const text = () => (from === to ? from.data.slice(start, end) : kept.slice(kept.indexOf(from), kept.indexOf(to) + 1).map((leaf) => (leaf === from ? leaf.data.slice(start) : leaf === to ? leaf.data.slice(0, end) : leaf.data)).join(""));
+        return { setStart: (node: Leaf, offset: number) => ([from, start] = [node, offset]), setEnd: (node: Leaf, offset: number) => ([to, end] = [node, offset]), toString: text };
+      },
+      execCommand: (command: string, _ui: boolean, typed = "") => {
+        records = [{}];
+        if (command === "undo") {
+          const step = undo_stack.pop();
+          if (!step) return false;
+          kept = step[0];
+          step[1].forEach((data, at) => (kept[at]!.data = data));
+          link_siblings();
+          return true;
+        }
+        log.push(typed);
+        if (cancels(edits++)) return true;
+        undo_stack.push([kept, kept.map(({ data }) => data)]);
+        // A point beside an image is in the host, and Firefox types there into a new text.
+        const text_at = (node: unknown, offset: number): [Leaf, number] => {
+          if (node !== host) return [node as Leaf, offset];
+          const made = leaf_of("");
+          const at = kept.findIndex((leaf) => top_of(leaf) === tops()[offset]);
+          kept = at < 0 ? [...kept, made] : [...kept.slice(0, at), made, ...kept.slice(at)];
+          return [made, 0];
+        };
+        // The end first, so the index of the start still fits.
+        const [to, end] = text_at(selection.focusNode, selection.focusOffset);
+        const [from, start] = text_at(selection.anchorNode, selection.anchorOffset);
+        link_siblings();
+        const tail = to.data.slice(end);
+        if (from === to) from.data = from.data.slice(0, start) + typed + tail;
+        else {
+          const [first_gone, last] = [kept.indexOf(from) + 1, kept.indexOf(to)];
+          from.data = from.data.slice(0, start) + typed;
+          to.data = tail;
+          kept = kept.filter((_, at) => at < first_gone || at >= last);
+          link_siblings();
+        }
+        selection.setBaseAndExtent(from, start + typed.length, from, start + typed.length);
+        return true;
+      },
+    },
+  } as unknown as Window & typeof globalThis;
+  const box: RichBox = create_rich_box(win, host);
+  const exec = (command: "insertText" | "delete" | "undo" | "redo", text?: string) => (command === "undo" ? win.document.execCommand("undo") : run_command(win, host, box, command, text));
+  // The rows as `parts` writes them, with each link and image where it stands.
+  const markup = () => kept.map((leaf) => (leaf.localName === "br" ? "\n" : leaf.localName ? "![]" : leaf.parentNode === host ? leaf.data : `[${leaf.data}]`)).join("");
+  return { box, exec, log, reads: () => reads, undo_steps: () => undo_stack.length, markup };
+}
+
+const in_rows = (rows: string[]): string[] => rows.flatMap((row, at) => (at ? ["\n", row] : [row]));
+
+// `VGJ` through the session, as a host runs it.
+async function join_all_rows(editor: ReturnType<typeof quote_editor>, accept_changed = true) {
+  const toasts: string[] = [];
+  const session = create_session<object>({
+    focused: () => editor.box,
+    as_box: () => editor.box as unknown as TextBox,
+    is_secret: () => false,
+    show_toast: (message) => void toasts.push(message),
+    accept_changed,
+    set_mode: () => {},
+    set_part: () => {},
+    block: () => undefined,
+    load_block: () => Promise.resolve({ ok: true }),
+    indent: () => ({ width: 2, expand: true }),
+    hold_keys: () => {},
+    drop_held: () => {},
+    read_register: () => Promise.resolve(undefined),
+    write_registers: () => {},
+    exec: editor.exec,
+  });
+  const press = (key: string) => {
+    const outcome = session.run([key], undefined, undefined);
+    if (!(outcome instanceof Promise) && !outcome.ok && outcome.message) toasts.push(outcome.message);
+  };
+  session.start();
+  editor.box.setSelectionRange(0, 0);
+  for (const key of "VGJ") if (session.on_token(key) === "pass") press(key);
+  // A key read in visual mode tells its refusal a moment later.
+  await Promise.resolve();
+  return { toasts, press };
+}
+
+test("J over thousands of rows of bare text is one edit and one undo step", async () => {
+  const rows = Array.from({ length: 5000 }, (_, row) => `> row ${row}`);
+  for (const editor of [quote_editor(in_rows(rows)), quote_editor([rows.join("\n")])]) {
+    const was = editor.markup();
+    const { toasts, press } = await join_all_rows(editor);
+    assert.equal(editor.markup(), rows.join(" "));
+    assert.equal(editor.log.length, 1);
+    assert.ok(editor.reads() <= 3, `${editor.reads()} reads`);
+    press("u");
+    assert.equal(editor.markup(), was);
+    assert.deepEqual(toasts, []);
+  }
+});
+
+test("J keeps the links and images of the rows between rows of bare text", async () => {
+  const editor = quote_editor(["one", "\n", "two", "\n", "three ", "[link]", " end", "\n", "four", "\n", "![]", "\n", "five", "\n", "six", "\n", "seven"]);
+  const { toasts } = await join_all_rows(editor);
+  assert.equal(editor.markup(), "one two three [link] end four ![] five six seven");
+  assert.ok(editor.log.every((typed) => !/link|\ufffc/.test(typed)), editor.log.join("|"));
+  assert.deepEqual(toasts, []);
+});
+
+test("J types the no-break spaces and tabs of a row as they were", async () => {
+  const editor = quote_editor(in_rows(["one", "10\u00a0km\tfar", "three"]));
+  await join_all_rows(editor);
+  assert.equal(editor.markup(), "one 10\u00a0km\tfar three");
+  assert.equal(editor.log.length, 1);
+});
+
+test("J joins a row with a placeholder character of its own without typing it", async () => {
+  const editor = quote_editor(in_rows(["one", "a\ufffcb", "three"]));
+  await join_all_rows(editor);
+  assert.equal(editor.markup(), "one a\ufffcb three");
+});
+
+const LINKED = Array.from({ length: 400 }, (_, row) => [...(row ? ["\n"] : []), `[link ${row}]`, " end"]).flat();
+
+test("a J that gives up restores every row, reads the text a few times only and leaves the typing before it", async (t) => {
+  let now = 0;
+  t.mock.method(Date, "now", () => (now += 10));
+  for (const accept_changed of [true, false]) {
+    const editor = quote_editor(LINKED);
+    const earlier = quote_editor(LINKED).markup();
+    editor.box.setSelectionRange(0, 0);
+    editor.exec("insertText", "typed ");
+    const was = editor.markup();
+    assert.notEqual(was, earlier);
+    const { toasts } = await join_all_rows(editor, accept_changed);
+    assert.ok(editor.log.length > 40, `${editor.log.length} joins before it gave up`);
+    assert.deepEqual(toasts, ["The selection is too large"]);
+    assert.equal(editor.markup(), was);
+    assert.equal(editor.undo_steps(), 1, "only the step of the typing is left");
+    assert.ok(editor.reads() < 8, `${editor.reads()} reads`);
+  }
+});
+
+test("a J that gives up takes no unread undo step when the page cancelled some joins, or the editor keeps its own history", async (t) => {
+  let now = 0;
+  t.mock.method(Date, "now", () => (now += 10));
+  for (const editor of [quote_editor(LINKED, (nth) => nth % 2 === 0), quote_editor(LINKED, undefined, ".ProseMirror")]) {
+    const was = editor.markup();
+    const joins = () => editor.log.length;
+    await join_all_rows(editor);
+    assert.ok(joins() > 40);
+    assert.equal(editor.box.sure_steps_, 0);
+    assert.equal(editor.markup(), was);
+  }
 });
