@@ -358,3 +358,15 @@ test("a bold made after a put is undone alone, and the next u takes the put", as
   await e.press("u");
   assert.deepEqual([e.box.value, e.toasts], ["ab", []]);
 });
+
+test("without the hooks, a put of a payload register over the same text leaves . alone", async () => {
+  const e = open_editor("xlink word", { store: plain_link(), with_payloads: false });
+  await e.press('"_xvePw.');
+  assert.equal(e.box.value, "link ord");
+});
+
+test("a put over the same text that the hook declines leaves . alone too", async () => {
+  const e = open_editor("xlink word", { store: plain_link(), hooks: { put: () => false } });
+  await e.press('"_xvePw.');
+  assert.equal(e.box.value, "link ord");
+});
