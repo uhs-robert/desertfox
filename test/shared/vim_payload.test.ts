@@ -370,3 +370,63 @@ test("a put over the same text that the hook declines leaves . alone too", async
   await e.press('"_xvePw.');
   assert.equal(e.box.value, "link ord");
 });
+
+// Counts the native steps that stand, the ones that change no text included.
+const count_steps = () => {
+  const native = { standing: 0 };
+  const exec = (run: Exec): Exec => (command, text) => {
+    const did = run(command, text);
+    if (did) native.standing += command === "undo" ? -1 : 1;
+    return did;
+  };
+  return { native, exec };
+};
+
+test("a put over the same text that fails after its paste takes the paste back", async () => {
+  for (const ends of [() => assert.fail("lost the clipboard"), () => false]) {
+    for (const edits of [["link"], ["", "link"], ["link", "linkX"]]) {
+      await quietly(async () => {
+        const { native, exec } = count_steps();
+        const e: ReturnType<typeof open_editor> = open_editor("", {
+          store: plain_link(),
+          exec,
+          hooks: {
+            put: (box, _put, step) => {
+              for (const text of edits) step(() => (box.setSelectionRange(0, box.value.length), exec(e.plain_exec)("insertText", text)));
+              return ends();
+            },
+          },
+        });
+        e.type_text("link");
+        await e.press("0veP");
+        assert.deepEqual([e.box.value, native.standing], ["link", 0], edits.join());
+      });
+    }
+  }
+});
+
+test("a put over the same text that edited nothing takes back nothing older", async () => {
+  const nothing: Required<PayloadHooks>["put"][] = [
+    () => false,
+    () => assert.fail("lost the clipboard"),
+    // The editor says that it did nothing, or fails.
+    (_box, _put, step) => step(() => false),
+    (_box, _put, step) => step(() => assert.fail("no paste")),
+  ];
+  for (const put of nothing) {
+    await quietly(async () => {
+      const { native, exec } = count_steps();
+      const e = open_editor("", { store: plain_link(), exec, hooks: { put } });
+      e.type_text("link");
+      // A bold, which changes no text.
+      exec(e.plain_exec)("insertText", "");
+      await e.press("0veP");
+      assert.deepEqual([e.box.value, native.standing], ["link", 1]);
+    });
+  }
+  // An editor that does nothing and does not say so: the typing before it comes back.
+  const e = open_editor("", { store: plain_link(), hooks: { put: (_box, _put, step) => (step(() => true), false) } });
+  e.type_text("link");
+  await e.press("0veP");
+  assert.equal(e.box.value, "link");
+});
