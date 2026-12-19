@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../../src/background/command_modules.ts";
-import { create_browser_module, LATE_KEY_NOTICE_GAP_MS, LATE_KEY_NOTICE_ID, LATE_KEY_NOTICE_TEXT } from "../../src/background/browser_module.ts";
+import { create_browser_module, LATE_KEY_NOTICE_GAP_MS, LATE_KEY_NOTICE_ID, LATE_KEY_NOTICE_TEXT, PRESSED_KEY_KINDS } from "../../src/background/browser_module.ts";
 import type { BrowserModuleDeps } from "../../src/background/browser_module.ts";
 import type { TabModeRecord } from "../../src/background/tab_modes.ts";
-import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, DEFAULT_MAX_AGE_MS, HELLO_MIN_INTERVAL_MS, MODULE_TO_EXTENSION_KINDS } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_HELLO_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, DEFAULT_MAX_AGE_MS, HELLO_MIN_INTERVAL_MS, MODULE_TO_EXTENSION_KINDS, validate_message } from "../../src/shared/browser_module_protocol.ts";
 import type { KindTable } from "../../src/shared/browser_module_protocol.ts";
 import { TAB_MODE_STORAGE_PREFIX } from "../../src/shared/config/storage_keys.ts";
 import { hello_with } from "../support/module_hello.ts";
@@ -21,8 +21,8 @@ type Tabs = Record<string, { mode: string; live: boolean; pending?: string[]; to
 
 // A background whose storage yields on each call, so work that does not wait its turn interleaves. `hold_write` keeps the next state write open until it is released, and `fail_writes` makes that many state writes fail.
 // `data` is the session storage and `records` the stored tab mode records, so a second world over both is the background after a restart.
-function burst_world({ data = new Map<string, unknown>(), records = {} as Record<string, TabModeRecord>, write_ms = 0, more = {} as Partial<BrowserModuleDeps> } = {}) {
-  const control = { on: true, clock: 1_000_000, state_writes: 0, fail_writes: 0, fail_reads: 0, hold: undefined as Promise<void> | undefined };
+function burst_world({ kinds = KINDS, data = new Map<string, unknown>(), records = {} as Record<string, TabModeRecord>, write_ms = 0, more = {} as Partial<BrowserModuleDeps> } = {}) {
+  const control = { on: true, clock: 1_000_000, state_writes: 0, fail_writes: 0, fail_reads: 0, full_syncs: 0, hold: undefined as Promise<void> | undefined };
   const runs: string[] = [];
   const timers: (() => void)[] = [];
   const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -56,10 +56,10 @@ function burst_world({ data = new Map<string, unknown>(), records = {} as Record
     is_on: async () => control.on,
     read_disabled: async () => false,
     read_keymap: async () => undefined,
-    read_tab_records: async () => Object.fromEntries(Object.entries(records).map(([id, record]) => [TAB_MODE_STORAGE_PREFIX + id, record])),
+    read_tab_records: async () => (control.full_syncs++, Object.fromEntries(Object.entries(records).map(([id, record]) => [TAB_MODE_STORAGE_PREFIX + id, record]))),
     read_bar_config: async () => BAR,
     check_args: () => undefined,
-    kinds: KINDS,
+    kinds,
     handlers: { run: async (args) => void runs.push(String(args.keys)) },
     now: () => control.clock,
     later: (run) => void timers.push(run),
@@ -116,6 +116,25 @@ test("a key the module forwards behind 50 tab changes still runs in time, becaus
   assert.deepEqual(world.runs, ["J"], "the key was dropped as too old");
   assert.equal(world.control.state_writes, 1);
   assert.equal(Object.keys(world.tabs()!).length, 50);
+});
+
+test("a key still runs in time behind 50 tabs whose pages each send their first bar report", async () => {
+  const world = burst_world({ write_ms: 15 });
+  await world.start();
+  await world.raise_bar();
+  const work = Array.from({ length: 50 }, (_, index) => index + 1).flatMap((id) => [
+    world.record_changed(String(id), LOADING),
+    world.record_changed(String(id), undefined),
+    world.record_changed(String(id), LIVE),
+    // An empty report writes nothing, but it ends the batch.
+    world.module.bar_report(id, 0, false, {}),
+  ]);
+  world.deliver([run_of("key", world.control.clock)]);
+  await Promise.all(work);
+  await world.settle();
+  assert.deepEqual(world.runs, ["J"]);
+  assert.equal(Object.keys(world.tabs()!).length, 50);
+  assert.ok(world.control.state_writes <= 50, `at most one write per tab, not ${world.control.state_writes}`);
 });
 
 test("a tab change that arrives while a rewrite runs lands in the next one", async () => {
@@ -210,6 +229,10 @@ test("a failed rewrite with no later change is made good by a timer, which tries
   const { state_writes } = world.control;
   await world.fire_timers();
   assert.equal(world.control.state_writes, state_writes, "a write that landed ends the retries");
+  const { full_syncs } = world.control;
+  await world.record_changed("2", LIVE);
+  assert.deepEqual(Object.keys(world.tabs()!), ["1", "2"]);
+  assert.equal(world.control.full_syncs, full_syncs, "a later tab change is a patch again, not a full sync");
 });
 
 test("a close whose step fails on its read still forgets the tab, so the repair does not bring its toast back", async () => {
@@ -292,10 +315,10 @@ test("a background that ends with changes waiting loses nothing: the next start 
   assert.deepEqual(next.tabs(), { "1": { mode: "insert", live: true }, "2": { mode: "normal", live: true } });
 });
 
-// A world whose notices land in `shown`, with tab 7 active.
-function notice_world(options: { data?: Map<string, unknown>; active?: () => Promise<number | undefined> } = {}) {
-  const shown: unknown[][] = [];
-  const world = burst_world({ ...(options.data && { data: options.data }), more: { active_tab: options.active ?? (async () => 7), show_notice: async (...args) => void shown.push(args) } });
+// A world whose notices land in `shown`.
+function notice_world(options: { data?: Map<string, unknown>; kinds?: typeof KINDS; refuse?: () => Promise<void> } = {}) {
+  const shown: unknown[] = [];
+  const world = burst_world({ ...(options.data && { data: options.data }), ...(options.kinds && { kinds: options.kinds }), more: { refuse_late_key: async (refusal) => (await options.refuse?.(), void shown.push(refusal)) } });
   const read = async (list: unknown[]) => {
     world.control.clock += HELLO_MIN_INTERVAL_MS;
     world.deliver(list);
@@ -308,9 +331,9 @@ function notice_world(options: { data?: Map<string, unknown>; active?: () => Pro
   };
   return { ...world, shown, read, start };
 }
-const NOTICE = [7, LATE_KEY_NOTICE_ID, LATE_KEY_NOTICE_TEXT, "warning"];
+const NOTICE = { id: LATE_KEY_NOTICE_ID, message: LATE_KEY_NOTICE_TEXT };
 
-test("a forwarded key refused as too old shows one notice on the active tab, and a burst of them still one", async () => {
+test("a forwarded key refused as too old shows one notice, and a burst of them still one", async () => {
   const world = notice_world();
   await world.start();
   const pressed = world.control.clock - DEFAULT_MAX_AGE_MS;
@@ -349,13 +372,68 @@ test("a restarted background shows no notice for a key sent before it started, w
   assert.deepEqual(world.shown, []);
 });
 
-test("with no active tab, or a lookup that fails, the late key is refused with no notice and the queue goes on", async () => {
-  for (const active of [async () => undefined, async () => Promise.reject(new Error("no window"))]) {
-    const world = notice_world({ active });
-    await world.start();
-    await world.read([run_of("late", world.control.clock - DEFAULT_MAX_AGE_MS)]);
-    assert.deepEqual(world.shown, []);
-    await world.read([run_of("next", world.control.clock + HELLO_MIN_INTERVAL_MS)]);
-    assert.deepEqual(world.runs, ["J"]);
-  }
+test("a notice that fails leaves the queue going", async () => {
+  const world = notice_world({ refuse: async () => Promise.reject(new Error("no window")) });
+  await world.start();
+  await world.read([run_of("late", world.control.clock - DEFAULT_MAX_AGE_MS)]);
+  assert.deepEqual(world.shown, []);
+  await world.read([run_of("next", world.control.clock + HELLO_MIN_INTERVAL_MS)]);
+  assert.deepEqual(world.runs, ["J"]);
 });
+
+// Valid args of every kind the module may send, so a late one is refused for its age alone.
+const KEY_REQUESTS: Record<string, Record<string, unknown>> = {
+  run: { keys: "J", count: 4 },
+  "chrome_hints.want": { start: 1 },
+  "chrome_hints.key": { session: 1, seq: 1, key: "a" },
+  "devtools_hints.ask": { ask: 1 },
+  "devtools_cmdline.ask": { tab_id: 3 },
+  "strip_find.ask": { tab_id: 3 },
+  "tab_close.ask": { tab_id: 3 },
+  "page_hints.want": { start: 1, keys: "f", count: 0 },
+  "tab_range.start": { keys: "v" },
+  "tab_range.key": { keys: "d" },
+  "register.read": { tab_id: 3, name: "a" },
+  page_position: { tab_id: 3, op: "mark.set", key: "a", left: 0, top: 0 },
+  "macro.replay_stop": { tab_id: 3 },
+  "vim_field.keys": { tab_id: 3, place: "history", session: 1, seq: 1, op: "keys", keys: "w", text: "ab", start: 0, end: 0, backward: 0, max_length: -1 },
+};
+const SILENT_REQUESTS: Record<string, Record<string, unknown>> = {
+  page_call: { tab_id: 3, document_id: 1, message: "{}" },
+  page_gone: { tab_id: 3, document_id: 1 },
+  "chrome_hints.targets": { session: 1, part: 0, parts: 1, targets: "[]" },
+  "chrome_hints.texts": { session: 1, part: 0, parts: 1, texts: "[]" },
+  "chrome_hints.end": { session: 1 },
+  "strip_find.report": { tab_id: 3, result: 0, current: 1, total: 1 },
+  "visual.report": { tab_id: 3, mode: "normal" },
+  "notice.show": { tab_id: 3, notice: "media_none" },
+  "macro.step": { keys: "J", count: 0, tab_id: 3 },
+  "macro.mode_step": { mode: "caret", keys: "l", count: 0, tab_id: 3 },
+  "workspaces.read": { tab_id: 3 },
+  "vim_field.end": { session: 1 },
+};
+const REAL_KINDS = { from_module: MODULE_TO_EXTENSION_KINDS, from_extension: KINDS.from_extension };
+
+test("every kind of the module is either a pressed key or silent, so a new kind has to choose", () => {
+  assert.deepEqual([...Object.keys(KEY_REQUESTS), ...Object.keys(SILENT_REQUESTS)].sort(), Object.keys(MODULE_TO_EXTENSION_KINDS).sort());
+  assert.deepEqual([...PRESSED_KEY_KINDS].sort(), Object.keys(KEY_REQUESTS).sort());
+});
+
+for (const [kind, args, notices] of [
+  ...Object.entries(KEY_REQUESTS).map(([kind, args]) => [kind, args, 1] as const),
+  ...Object.entries(SILENT_REQUESTS).map(([kind, args]) => [kind, args, 0] as const),
+  ["page_position", { tab_id: 3, op: "jump.push", left: 0, top: 0 }, 0] as const,
+]) {
+  test(`a late ${kind}${"op" in args ? ` (${String(args["op"])})` : ""} shows ${notices === 1 ? "the notice once" : "no notice"}`, async () => {
+    assert.ok(validate_message({ v: 1, id: "late", kind, args }, MODULE_TO_EXTENSION_KINDS).ok, "the args are valid");
+    const world = notice_world({ kinds: REAL_KINDS });
+    await world.start();
+    const sent_at = world.control.clock;
+    world.control.clock += 2 * 86_400_000;
+    const late = [{ v: 1, id: "late", kind, args, sent_at }];
+    await world.read(late);
+    world.control.clock += LATE_KEY_NOTICE_GAP_MS;
+    await world.read(late);
+    assert.deepEqual(world.shown, Array.from({ length: notices }, () => NOTICE));
+  });
+}

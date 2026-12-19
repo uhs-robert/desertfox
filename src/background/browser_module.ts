@@ -764,8 +764,8 @@ export type BrowserModuleDeps = {
   // `notice.show`: a toast on the tab, through the path a refusal takes to a locked page, and whether a tab id names an open tab. Without both, a notice shows nothing.
   show_notice?: (tab_id: number, id: string, text: string, kind: ToastKind) => Promise<void>;
   tab_exists?: (tab_id: number) => Promise<boolean>;
-  // The tab the user is on, for the notice of a key that came too late.
-  active_tab?: () => Promise<number | undefined>;
+  // Tells the user, on the tab they are on, that a key came too late to run.
+  refuse_late_key?: (refusal: { id: string; message: string }) => Promise<unknown>;
   // Whether the page code of the panel of this surface id still runs there (`surfaces.ts`), so a late report writes no entry.
   is_live_surface?: (surface: number) => Promise<boolean>;
   // Hears each change of the status the settings page shows: `undefined` when the setting turns off, else the result of the last hello check.
@@ -782,7 +782,12 @@ export type SurfaceReport = { mode: Mode; badge?: VimBadgeMode } | { bar: Record
 // After a write of tab changes failed, the wait before the state is written again.
 const TAB_REPAIR_DELAY_MS = 1000;
 
-// A key the module forwarded waited past its age limit (`is_too_old`), so it did not run. The gap makes a burst of them, or a held key, one notice.
+// The requests that carry a key the user pressed. One that waited past its age limit (`is_too_old`) did nothing, and the user hears of it. Every other kind is a report, a page's own call or a read that only draws a list.
+export const PRESSED_KEY_KINDS: ReadonlySet<string> = new Set(["run", "chrome_hints.want", "chrome_hints.key", "devtools_hints.ask", "devtools_cmdline.ask", "strip_find.ask", "tab_close.ask", "page_hints.want", "tab_range.start", "tab_range.key", "register.read", "page_position", "macro.replay_stop", "vim_field.keys"]);
+// The module notes the place before a jump on its own, after a key that ran.
+const presses_key = ({ kind, args }: ModuleRequest): boolean => PRESSED_KEY_KINDS.has(kind) && !(kind === "page_position" && args["op"] === "jump.push");
+
+// The gap makes a burst of late keys, or a held key, one notice.
 export const LATE_KEY_NOTICE_ID = "browser_module.late_key";
 export const LATE_KEY_NOTICE_TEXT = "DesertFox was busy, so your key did not run. Press it again";
 export const LATE_KEY_NOTICE_GAP_MS = 2000;
@@ -1051,20 +1056,19 @@ export function create_browser_module(deps: BrowserModuleDeps) {
 
   const started_at = deps.now();
   let late_key_notice_at = Number.NEGATIVE_INFINITY;
-  // Whether an entry of the module's list is a key the user pressed that waited too long here. After a restart nothing tells a key the last background ran from one it dropped, so a key from before the start counts as neither.
-  const is_late_key = (item: unknown): boolean => {
+  // The id of an entry of the module's list that is a key the user pressed and waited too long here. After a restart nothing tells a key the last background ran from one it dropped, so a key from before the start counts as neither.
+  const late_key_id = (item: unknown): string | undefined => {
     const checked = validate_message(item, kinds.from_module);
-    if (!checked.ok || is_reply(checked.value)) return false;
-    const { kind, sent_at } = checked.value;
-    return kind === "run" && sent_at !== undefined && sent_at >= started_at && is_too_old(checked.value, kinds.from_module, deps.now());
+    if (!checked.ok || is_reply(checked.value)) return undefined;
+    const { id, sent_at } = checked.value;
+    return presses_key(checked.value) && sent_at !== undefined && sent_at >= started_at && is_too_old(checked.value, kinds.from_module, deps.now()) ? id : undefined;
   };
   // Runs outside the queue, because the toast takes a turn in it.
   const show_late_key_notice = async (): Promise<void> => {
     const now = deps.now();
     if (now - late_key_notice_at < LATE_KEY_NOTICE_GAP_MS) return;
     late_key_notice_at = now;
-    const tab_id = await deps.active_tab?.();
-    if (tab_id !== undefined) await deps.show_notice?.(tab_id, LATE_KEY_NOTICE_ID, LATE_KEY_NOTICE_TEXT, "warning");
+    await deps.refuse_late_key?.({ id: LATE_KEY_NOTICE_ID, message: LATE_KEY_NOTICE_TEXT });
   };
 
   const handlers: BrowserModuleDeps["handlers"] = { ...deps.handlers, "visual.report": report_visual_mode, "notice.show": show_module_notice };
@@ -1108,13 +1112,15 @@ export function create_browser_module(deps: BrowserModuleDeps) {
           .catch(warn_and_go("browser_module.reply"));
       }
     }
+    // Read from the list itself: a refusal names no kind, and a late push is in neither part of the checked list.
+    const late_keys = (list as unknown[]).map(late_key_id).filter((id) => id !== undefined && !seen(id)) as string[];
+    if (late_keys.length > 0) void show_late_key_notice().catch(warn_and_go("browser_module.late_key_notice"));
     for (const { id, error } of checked.value.refused) {
       if (seen(id)) continue;
-      // A refusal carries no kind, so the request itself says whether it was a key.
-      if (is_late_key((list as ({ id?: unknown } | null)[]).find((item) => item?.id === id))) void show_late_key_notice().catch(warn_and_go("browser_module.late_key_notice"));
       handled.add(id);
       replies.push({ v: BROWSER_MODULE_PROTOCOL_VERSION, reply_to: id, ok: false, error });
     }
+    for (const id of late_keys) handled.add(id);
     // A bounded memory: the oldest ids go first.
     for (const id of handled) if (handled.size > 4 * MAX_MESSAGES) handled.delete(id);
     if (replies.length > 0) await write_outbox([...outbox, ...replies]);

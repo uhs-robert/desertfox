@@ -554,7 +554,7 @@ const browser_module = create_browser_module({
   // A web page's yank never raises a desktop notification, so a module notice that no page or bar can show is dropped.
   show_notice: (tab_id, id, text, kind) => show_toast_on_tab({ tab_id }, id, text, kind, { desktop_fallback: false }),
   tab_exists: async (tab_id) => (await ignore_refusal(browser.tabs.get(tab_id))) !== undefined,
-  active_tab: async () => (await router_deps.active_tab())?.tab_id,
+  refuse_late_key: async (refusal) => router_deps.show_refusal((await router_deps.active_tab())?.tab_id, refusal),
   is_live_surface: async (surface) => (await chat_page.owns(surface_frame_of(surface))) || browser_module_rpc.is_live_surface(surface_frame_of(surface)),
   read_disabled,
   read_blur_on_load: () => stored_setting_on(browser.storage.local, "blur_on_load"),
