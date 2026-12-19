@@ -68,9 +68,9 @@ type StorageListener = (changes: Record<string, { newValue?: unknown }>, area: s
 // `keys_chunk`: whether the keys panel script loads (the default) or fails. `keys_opens_on_prefix`: whether the stand-in panel shows for a held prefix at once, as the real one does after its delay.
 // `theme`: the stored theme record, which carries the style name and `cmdline_position`. Absent reads as no record.
 // `list_chunk`: whether the list script loads at once (the default), fails, or waits for `land_list` or `fail_list`.
-type PageSetup = { list_chunk?: "loads" | "fails" | "waits"; keys_chunk?: "loads" | "fails" | "fails_once"; keys_opens_on_prefix?: boolean; keymap?: unknown; with_tab_command?: boolean; without_prompt?: boolean; prompt?: string; widgets?: string[]; extra_commands?: unknown[]; list_modes?: unknown; run_answer?: (message: unknown) => Promise<unknown>; theme?: unknown };
+type PageSetup = { list_chunk?: "loads" | "fails" | "waits"; keys_chunk?: "loads" | "fails" | "fails_once"; keys_opens_on_prefix?: boolean; keymap?: unknown; panel_start?: { prefill: string }; with_tab_command?: boolean; without_prompt?: boolean; prompt?: string; widgets?: string[]; extra_commands?: unknown[]; list_modes?: unknown; run_answer?: (message: unknown) => Promise<unknown>; theme?: unknown };
 
-async function load_page(t: TestContext, tag: string, { list_chunk = "loads", keys_chunk = "loads", keys_opens_on_prefix = true, keymap = KEYMAP, with_tab_command = false, without_prompt = false, prompt: configured, widgets, extra_commands = [], list_modes, run_answer, theme }: PageSetup = {}) {
+async function load_page(t: TestContext, tag: string, { panel_start, list_chunk = "loads", keys_chunk = "loads", keys_opens_on_prefix = true, keymap = KEYMAP, with_tab_command = false, without_prompt = false, prompt: configured, widgets, extra_commands = [], list_modes, run_answer, theme }: PageSetup = {}) {
   // The classes on the body, as `toggle` left them.
   const body_classes = new Set<string>();
   // The body's data attributes: the place the page read, and `placed` once the host moved the frame.
@@ -157,17 +157,22 @@ async function load_page(t: TestContext, tag: string, { list_chunk = "loads", ke
   const status = fake_element();
   // Starts with the default that cmdline.html holds.
   const prompt = Object.assign(fake_element(), { textContent: "> " });
+  // The panel page is its own top window and asks the background for its data. `release_panel_answer` lets that answer through, so a test can type first.
+  let release_panel_answer = () => {};
+  const panel_answer_gate = new Promise<void>((resolve) => void (release_panel_answer = resolve));
   const page_window = {
+    close: () => {},
     parent: { postMessage: (message: unknown) => void to_parent.push(message) },
     addEventListener: (type: string, listener: (event: unknown) => void) => void (type === "message" ? window_listeners.push(listener) : (other_window_listeners[type] = listener as () => void)),
   };
+  if (panel_start) page_window.parent = page_window as never;
   Object.assign(globalThis, {
     window: page_window,
     document: {
       querySelector: (selector: string) => (selector === "#line" ? input : selector === "#list" ? list : selector === "#note" ? note : selector === ".desertfox-cmdline" ? panel : selector === ".desertfox-cmdline-prompt" ? prompt : selector === "#status" ? status : { textContent: "", hidden: true }),
       // The page listens for keys on the document. The fake sends them through the input's table.
       addEventListener: (type: string, listener: (event: unknown) => void) => void (input_listeners[type] = listener),
-      body: { dataset: body_data, classList: { toggle: (name: string, on: boolean) => void (on ? body_classes.add(name) : body_classes.delete(name)) } },
+      body: { dataset: body_data, style: {}, classList: { toggle: (name: string, on: boolean) => void (on ? body_classes.add(name) : body_classes.delete(name)) } },
       hasFocus: () => has_focus,
       documentElement: { style: root_style },
       head: {
@@ -214,6 +219,10 @@ async function load_page(t: TestContext, tag: string, { list_chunk = "loads", ke
         sendMessage: async (message: { type: string; ticket?: string }) => {
           to_background.push(message.type);
           sent.push(message);
+          if (message.type === "open_panel_cmdline") {
+            await panel_answer_gate;
+            return { ...opened_answer, text: panel_start?.prefill ?? "", mode: "normal", place: "bottom" };
+          }
           if (message.type === "run" && run_answer) return run_answer(message);
           if (message.type === "complete_items") return new Promise((resolve) => void item_asks.push((items) => resolve({ items })));
           if (message.type === "open_cmdline" && message.ticket === TICKET && (with_tab_command || extra_commands.length > 0)) return { ...opened_answer, commands: [...OPENED.commands, ...(with_tab_command ? [TAB_COMMAND] : []), ...extra_commands] };
@@ -227,7 +236,7 @@ async function load_page(t: TestContext, tag: string, { list_chunk = "loads", ke
   });
   const page_url = new URL("../../src/cmdline/page.ts", import.meta.url).href;
   await import(`${page_url}?${tag}`);
-  await until(() => to_parent.length === 1);
+  if (!panel_start) await until(() => to_parent.length === 1);
 
   const ports: MessagePort[] = [];
   t.after(() => ports.forEach((port) => port.close()));
@@ -256,7 +265,7 @@ async function load_page(t: TestContext, tag: string, { list_chunk = "loads", ke
     has_focus = focused;
     if (!focused) other_window_listeners.blur?.();
   };
-  return { root_style, body_classes, body_data, set_focus, input, input_listeners, list, panel, note, prompt, status, to_parent, to_background, sent, item_asks, model_ports, head, storage_listeners, post_start, press_enter, press, script_tags, list_tags, land_list, fail_list, keys_log, keys_is_open: () => keys_shown !== undefined };
+  return { release_panel_answer, root_style, body_classes, body_data, set_focus, input, input_listeners, list, panel, note, prompt, status, to_parent, to_background, sent, item_asks, model_ports, head, storage_listeners, post_start, press_enter, press, script_tags, list_tags, land_list, fail_list, keys_log, keys_is_open: () => keys_shown !== undefined };
 }
 
 // Port messages arrive on a later turn, and later still on a busy machine.
@@ -653,9 +662,17 @@ test("the input takes the focus while the style file is still loading, because t
   await host.opened();
   host.port.postMessage({ desertfox_cmdline: { kind: "focused" } });
   await until(() => input.focus_count >= 2);
+  assert.equal(input.is_active, true, "the input is not the active element");
   assert.equal(root_style.visibility, "", "a hidden page takes no focus in Firefox");
   assert.equal(root_style.opacity, "0", "the page is still held");
-  assert.equal(input.is_active, true);
+});
+
+test("text typed in the panel before its line starts is kept after the start text the line opens with", async (t) => {
+  const { input, release_panel_answer } = await load_page(t, "panel_early_text", { panel_start: { prefill: "tab " } });
+  input.value = "ab";
+  release_panel_answer();
+  await until(() => input.value === "tab ab");
+  assert.equal(input.value, "tab ab");
 });
 
 // A click target the way the page reads it: the name cell with a help id, or an item with its index.
