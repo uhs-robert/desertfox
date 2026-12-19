@@ -11,12 +11,17 @@ const W = `Services.wm.getMostRecentWindow("navigator:browser")`;
 const EXTENSION_ID = "desertfox@uhs-robert";
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, run_line, in_background, take_shot } = context;
+  const { run_case: run_case_of_harness, setup, expect, poll_until, press_keys, sleep, on_teardown, run_line, in_background, take_shot } = context;
   const steps = module_steps(context);
   const panel = panel_steps(context, steps);
   const { chrome, close_private_windows, open_tab, focus_page, home, close_selected_tab, in_selected_page } = steps;
   const tab_count = () => chrome(`(async () => ${W}.gBrowser.tabs.length)()`);
   const close_others = () => chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = w.gBrowser.tabs[0]; for (const tab of [...w.gBrowser.tabs].slice(1)) w.gBrowser.removeTab(tab); })()`);
+  // A failed case leaves its tabs behind, and the next one would start on the wrong tab; so every case starts with the one tab.
+  const run_case = (name, body) => run_case_of_harness(name, async () => {
+    await close_others();
+    return body();
+  });
   const bar_state = () => chrome(`(async () => { const bar = ${W}.gURLBar; return { focused: bar.focused, value: bar.value }; })()`);
   // Where the focus is once the panel closed: on the page of the selected tab, not in the browser UI.
   const page_has_focus = () => chrome(`(async () => { const b = ${W}.gBrowser.selectedBrowser; return Services.focus.focusedElement === b || b.contentDocument?.hasFocus?.() === true; })()`);
@@ -323,12 +328,16 @@ export async function run_cases(context) {
     await run_line(":workspace.new b");
     // The module has answered Firefox's hidden tabs notice, so no panel waits for a click.
     await poll_until("workspace b to show", async () => (await shown_workspace()) === "b");
+    // The stored value comes before the tab (so a crash between the two heals), so wait for what the user sees: the new tab on top.
+    await poll_until("the tab of workspace b", async () => (await steps.selected_spec()).endsWith("/newtab.html"), { timeout_ms: 8000 });
     await open_tab("about:preferences");
     await focus_page();
     await press_keys("w1");
     await poll_until("w1 to show workspace 1 from about:preferences", async () => (await shown_workspace()) === "1", { timeout_ms: 8000 });
+    await poll_until("the page of workspace 1", async () => (await steps.selected_spec()).includes("bmp_ws"), { timeout_ms: 8000 });
     await press_keys("wl");
     await poll_until("wl to go back to workspace b from about:preferences", async () => (await shown_workspace()) === "b", { timeout_ms: 8000 });
+    await poll_until("about:preferences again", async () => (await steps.selected_spec()) === "about:preferences", { timeout_ms: 8000 });
     await press_keys("ws");
     await panel.wait_open("ws");
     await poll_until("the line to start with workspace.number", async () => (await panel.line_text())?.startsWith("workspace.number ") === true);
