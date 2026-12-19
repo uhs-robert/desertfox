@@ -1336,6 +1336,16 @@ test("after the core shuts down the panel's end is heard by nobody, and nothing 
 
 // ---- The focus after a tab command from the panel.
 
+test("an older core with no open_focus_turn leaves the module on, the locked pages feature off and one line in the log", () => {
+  const firefox = create_firefox({ extra_files: { [LOCKED_FILE]: source }, patch_source: (name, text) => (name === "desertfox-browser.js" ? text.replace("      open_focus_turn,\n", "") : text) });
+  firefox.start_extension();
+  firefox.make_window().load();
+  const core = firefox.Services.desertfox_browser_module as { status(): { active: boolean; errors: string[] }; locked_page_rule(): unknown };
+  assert.equal(core.status().active, true);
+  assert.equal(core.locked_page_rule(), undefined);
+  assert.deepEqual(plain(core.status().errors), ["the core has no open_focus_turn, so the locked pages feature stays off"]);
+});
+
 // The panel's frame sends a call with the focus in the panel, and Firefox then switches the tab: it focuses the new tab's page and fires TabSwitchDone.
 async function focus_env() {
   const env = with_panel();
@@ -1443,7 +1453,7 @@ test("the panel takes no focus back from the user's own move, another element, a
     "a key in the browser's own UI": ({ window }) => void window.press(key_event("a", { target: { localName: "input" } })),
     "the window going to the back": ({ window }) => void window.fire("deactivate"),
     "a click": ({ window }) => void window.fire_root("mousedown"),
-    "a command that focuses the page": ({ firefox, win }) => (firefox.Services.desertfox_browser_module as { locked_page_rule(): { leave_panel(win: unknown): void } }).locked_page_rule().leave_panel(win),
+    "a command that focuses the page": ({ firefox, win }) => (firefox.Services.desertfox_browser_module as { end_focus_turn(win: unknown): void }).end_focus_turn(win),
   };
   for (const [name, move] of Object.entries(moves)) {
     for (const when of ["before", "during"]) {
