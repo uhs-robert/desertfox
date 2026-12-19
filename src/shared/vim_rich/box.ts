@@ -21,7 +21,7 @@ export type RichBox = {
   writable_: (text: string, in_block?: boolean) => string;
   // Why the last command was refused before it changed anything, or "" (see `TextBox`).
   refusal_?: string;
-  // How many undo steps a command that stopped halfway takes at the least (see `TextBox`).
+  // How many steps of the browser's undo a command that stopped halfway takes at the least (see `TextBox`).
   sure_steps_?: number;
 };
 
@@ -106,6 +106,8 @@ function walk_history(win: RichWindow, host: HTMLElement, box: RichBox, command:
   const before = has_redo_key && box.value;
   let taken = has_redo_key && press("y", false);
   if (!has_redo_key || box.value === before) taken = press("z", redo) || taken;
+  // An editor that takes the key walks a history of its own, where one step can be several edits.
+  if (taken) box.sure_steps_ = 0;
   return taken || (!has_own_history(host) && execute(win, command));
 }
 
@@ -217,8 +219,8 @@ const MAX_JOIN_MS = 1500;
 export function run_command(win: RichWindow, host: HTMLElement, box: RichBox, command: RichCommand, text = ""): boolean {
   // Cleared first, so a reason from an earlier command never reaches the adapter's check of this one.
   box.refusal_ = "";
-  box.sure_steps_ = 0;
   if (/do$/.test(command)) return walk_history(win, host, box, command as "undo" | "redo");
+  box.sure_steps_ = 0;
   // The adapter reads the unchanged text as an edit the field did not take.
   if (box.stale_) return false;
   const { value, selectionStart, selectionEnd } = box;
@@ -261,10 +263,10 @@ export function run_command(win: RichWindow, host: HTMLElement, box: RichBox, co
     const spent = Date.now() - began;
     if (is_join && done && spent > 500 && spent * cuts.length > MAX_JOIN_MS * done) {
       box.refusal_ = "The selection is too large";
-      // Each join is one step of the page's undo or more. Only the text shows that all of them landed, since `insertText` answers true also when the page cancels it. An editor with its own history can make one step of several.
+      // Each join is one step of the page's undo or more. Only the text shows that all of them landed, since `insertText` answers true also when the page cancels it.
       const landed_from = cuts[done - 1]!.start_;
       const landed_length = cuts.slice(0, done).reduce((length, cut) => length - (cut.end_ - cut.start_) + cut.insert_.length, value.length - landed_from);
-      if (!has_own_history(host) && box.value === value.slice(0, landed_from) + expected.slice(expected.length - landed_length)) box.sure_steps_ = done;
+      if (box.value === value.slice(0, landed_from) + expected.slice(expected.length - landed_length)) box.sure_steps_ = done;
     }
     if (box.refusal_) return false;
     const is_item_row = from?.block?.closest("li,dt,dd");
