@@ -266,6 +266,95 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     expect(marks === JSON.stringify([["two"], 1]), `the bold runs and the chip count are ${marks}`);
   });
 
+  await run_case("plain: J and a visual ~ keep the bold run and the chip of the rows, and one u takes each back", async () => {
+    const page_id = "rich_plain_marks_join";
+    await enter(page_id);
+    const expect_marks = async (bold) => {
+      const marks = await in_active_tab(`document.body.dataset.marks`);
+      const [bolds, chips] = JSON.parse(marks);
+      // The space of a join takes the style of the text before it, as a typed one does.
+      expect(bolds.length === 1 && bolds[0].trim() === bold && chips === 1, `the bold runs and the chip count are ${marks}`);
+    };
+    await press_keys("J");
+    await wait_lines(["one two three Xfour", "five"]);
+    await expect_marks("two");
+    await press_keys("u");
+    await wait_lines(["one two", "three Xfour", "five"]);
+    await press_keys("j", "V", "~");
+    await wait_lines(["one two", "THREE XFOUR", "five"]);
+    await expect_marks("two");
+    await press_keys("u");
+    await wait_lines(["one two", "three Xfour", "five"]);
+  });
+
+  await run_case("plain: J refuses to join a heading that holds a chip to a paragraph, which Firefox would drop, and changes nothing", async () => {
+    const page_id = "rich_plain_marks_kinds_join";
+    await enter(page_id);
+    const mark = events.length;
+    await press_keys("J");
+    await wait_event(mark, (event) => event.type === "toast" && event.page_id === page_id, "the toast of the refused join");
+    expect((await lines_of()) === JSON.stringify(["one two", "three Xfour", "five"]), `the lines are ${await lines_of()}`);
+    expect((await in_active_tab(`document.body.dataset.marks`)) === JSON.stringify([["two"], 1]), "the chip stayed");
+  });
+
+  // Firefox's own delete at the end of a list takes the link and the image of the paragraph after it, and its own join of a paragraph and an item those of the item.
+  const rows_of_list = { dd: ["G", "k", "d", "d"], "2dd": ["j", "2", "d", "d"], dj: ["j", "d", "j"], "V d": ["G", "k", "V", "d"], cc: ["G", "k", "c", "c"], J: ["J"], "J out of the list": ["G", "k", "J"] };
+  const kept_rows = { dd: [1, 2, 4], "2dd": [1, 4], dj: [1, 4], "V d": [1, 2, 4], cc: [1, 2, 4], J: [1, 2, 3, 4], "J out of the list": [1, 2, 3, 4] };
+  for (const [name, keys] of Object.entries(rows_of_list))
+    await run_case(`list: ${name} keeps the link and the image of every other row, and one u brings all back`, async () => {
+      const page_id = `rich_plain_list_${name.replace(/ /g, "")}`;
+      const kept = () => in_active_tab(`document.body.dataset.kept`);
+      const ids = (rows) => rows.map((row) => `a${row} i${row}`).join(" ");
+      await enter(page_id);
+      const html = () => in_active_tab(`document.getElementById("box").innerHTML`);
+      const before = await html();
+      await press_keys(...keys);
+      await poll_until(`an edit by ${name}`, async () => (await html()) !== before);
+      if (name === "cc") {
+        await wait_label(page_id, "VIM [I]");
+        await escape();
+        await wait_label(page_id, "VIM [N]");
+      }
+      await sleep(200);
+      expect((await kept()) === ids(kept_rows[name]), `kept ${await kept()} in ${await html()}`);
+      await press_keys("u");
+      await poll_until(`the markup back after ${name}`, async () => (await html()) === before);
+    });
+
+  // Enter in an empty list item leaves the list and adds no row, so the new row has to come some other way, or the typed letters would run as commands.
+  for (const [key, rows] of [["o", "<li><br></li><li>dd</li>"], ["O", "<li>dd</li><li><br></li>"], ["cc", "<li>dd</li>"]])
+    await run_case(`plain: ${key} in an empty list item opens a row in the list, the typed letters land there, and one u takes it back`, async () => {
+      const page_id = `rich_plain_item_${key === "O" ? "above" : key}`;
+      await enter(page_id);
+      const html = () => in_active_tab(`document.getElementById("box").innerHTML`);
+      const before = await html();
+      await press_keys("j", ...key);
+      await wait_label(page_id, "VIM [I]");
+      await press_keys("d", "d");
+      await poll_until(`the new row of ${key}`, async () => (await html()) === `<ul><li>one</li>${rows}</ul><p>after</p>`);
+      await escape();
+      await wait_label(page_id, "VIM [N]");
+      await press_keys("u");
+      await poll_until(`the markup back after ${key}`, async () => (await html()) === before);
+    });
+
+  // Firefox itself leaves the emptied list item behind, as a bullet with no row.
+  const linked = 'w2 <a href="#" id="a2">l2</a> <img id="i2" alt=""> t2';
+  for (const [name, keys, after] of [
+    ["J into the list", ["J"], `<p>top one</p><ul><li><p>${linked}</p></li></ul><p>end</p>`],
+    ["J of two items", ["j", "J"], `<p>top</p><ul><li><p>one ${linked}</p></li></ul><p>end</p>`],
+    ["dd of the last item", ["2", "j", "d", "d"], "<p>top</p><ul><li><p>one</p></li></ul><p>end</p>"],
+  ])
+    await run_case(`plain: ${name} leaves no empty item, and one u brings all back`, async () => {
+      await enter(`rich_plain_inner_${name.replace(/ /g, "")}`);
+      const html = () => in_active_tab(`document.getElementById("box").innerHTML`);
+      const before = await html();
+      await press_keys(...keys);
+      await poll_until(`the rows after ${name}`, async () => (await html()) === after).catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
+      await press_keys("u");
+      await poll_until(`the markup back after ${name}`, async () => (await html()) === before);
+    });
+
   // `document.activeElement` is the shadow host while the focus sits in the box, so a register write that reads it alone keeps the chip placeholder.
   await run_case("shadow: a yank over a chip and a put leave no chip placeholder in the text", async () => {
     const page_id = "rich_marks_shadow";

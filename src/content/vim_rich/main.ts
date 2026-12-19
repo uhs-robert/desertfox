@@ -4,12 +4,11 @@ import type { PageHostApi } from "../bundle_host.ts";
 import { create_rich_box, run_command } from "../../shared/vim_rich/box.ts";
 import type { RichBox, RichCommand } from "../../shared/vim_rich/box.ts";
 
-type RichWindow = { desertfox_host?: PageHostApi; desertfox_rich?: { box_: (host: Element) => RichBox | undefined; exec_: (command: RichCommand, text?: string) => boolean | undefined } };
+type RichWindow = { desertfox_host?: PageHostApi; desertfox_rich?: { box_: (host: Element) => RichBox | undefined; exec_: (command: RichCommand, text?: string) => boolean | null | undefined } };
 const page = window as unknown as RichWindow;
 
 function start(host: PageHostApi): void {
   const boxes = new WeakMap<Element, RichBox>();
-  const open_box = (element: Element | null): RichBox | undefined => (element && boxes.get(element)) || undefined;
   page.desertfox_rich = {
     // A box for an editing host, the same object for each call on it. Undefined for anything else, so the `vim` bundle asks the other box providers.
     box_: (element) => {
@@ -21,7 +20,7 @@ function start(host: PageHostApi): void {
     // Undefined when the focus is in no open host, so the `vim` bundle runs the page's own command.
     exec_: (command, text) => {
       const element = host.focused_();
-      const box = open_box(element);
+      const box = element && boxes.get(element);
       return box && run_command(window, element as HTMLElement, box, command, text);
     },
   };

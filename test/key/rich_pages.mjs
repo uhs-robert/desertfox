@@ -3,7 +3,11 @@
 //   model:  a small stand-in for a framework editor such as ProseMirror, with its class. It keeps the text as a list of paragraphs, rebuilds all its DOM from that list after each input, puts the caret back, and keeps its own history on Ctrl+Z and Ctrl+Y, grouping inputs within five seconds. The browser's undo does nothing in it.
 //   wrapped: the host is the `.cm-content` of a CodeMirror 6 editor that shows no view, which vim mode leaves alone.
 // More words change either kind:
+//   item:     (bare host) a list whose second item is empty, then a paragraph.
+//   inner:    (bare host) a list whose items each hold a paragraph, between two paragraphs.
 //   marks:    (bare host) the rows hold a `<b>` run and a `<span contenteditable="false" data-chip>` chip, and `data-marks` publishes the bold runs and the chip count as JSON.
+//   kinds:    (with marks) the second row is a heading, so the rows stand in blocks of two kinds.
+//   list:     (bare host) a list of two items between two paragraphs, every row with a link and an image. `data-kept` publishes the ids of the links and images.
 //   split:    (stand-in) the history groups only inputs in the same paragraph, as ProseMirror groups only adjacent edits, so an edit that lands row by row is one history entry per row.
 //   collapse: the host collapses blanks (`white-space: normal`) in place of `pre-wrap`, so spaces that `A` pads a short row with do not show in the text.
 //   pm:       (stand-in) the empty line is `<p><br class="ProseMirror-trailingBreak"></p>`, and on each `selectionchange` the stand-in reads the DOM selection and writes it back the way ProseMirror does: both ends as text positions (a text node and an offset), with the focus end last.
@@ -16,6 +20,7 @@ export function rich_page(id) {
   const words = id.split("_");
   const model = words.includes("model");
   const marks = words.includes("marks") && !model;
+  const second = words.includes("kinds") ? "h2" : "p";
   const rows = words.includes("scroll") ? Array.from({ length: 12 }, (_, at) => `row ${String(at + 1).padStart(2, "0")} abcdef`) : ["one two", "three four", "five"];
   const host_html = `<div id="box" ${model ? 'class="ProseMirror" ' : words.includes("wrapped") ? 'class="cm-content" ' : ""}contenteditable="true" style="white-space:${words.includes("collapse") ? "normal" : words.includes("nl") ? "break-spaces" : "pre-wrap"};border:1px solid;min-height:3em;width:400px${words.includes("scroll") ? ";height:4.5em;overflow:auto" : ""}"></div>`;
   const script = `<script>
@@ -31,11 +36,12 @@ export function rich_page(id) {
     addEventListener("beforeinput", (event) => event.inputType.startsWith("history") && count("nativeUndo"), true);
     const publish = () => {
       document.body.dataset.doc = JSON.stringify(window.rich_lines());
+      document.body.dataset.kept = [...box.querySelectorAll("a,img")].map((element) => element.id).join(" ");
       document.body.dataset.marks = JSON.stringify([[...box.querySelectorAll("b")].map((bold) => bold.textContent), box.querySelectorAll("[data-chip]").length]);
     };
     ${model ? STAND_IN : 'window.rich_lines = () => (NL ? box.firstElementChild.textContent.split("\\n") : [...box.children].map((paragraph) => paragraph.textContent)); new MutationObserver(publish).observe(box, { subtree: true, childList: true, characterData: true });'}
     window.rich_set = (lines) => {
-      ${marks ? 'box.innerHTML = \'<p>one <b>two</b></p><p>three <span contenteditable="false" data-chip>X</span>four</p><p>five</p>\'' : model ? "set_model(lines)" : 'if (NL) return box.replaceChildren(Object.assign(document.createElement("p"), { textContent: lines.join("\\n") })); box.replaceChildren(...lines.map((line) => { const paragraph = document.createElement("p"); if (line) paragraph.textContent = line; else paragraph.append(Object.assign(document.createElement("br"), { className: PM ? "ProseMirror-trailingBreak" : "" })); return paragraph; }))'};
+      ${words.includes("inner") ? `box.innerHTML = '${INNER_LIST}'` : words.includes("item") ? `box.innerHTML = '${EMPTY_ITEM}'` : words.includes("list") ? `box.innerHTML = '${LIST}'` : marks ? `box.innerHTML = '<p>one <b>two</b></p><${second}>three <span contenteditable="false" data-chip>X</span>four</${second}><p>five</p>'` : model ? "set_model(lines)" : 'if (NL) return box.replaceChildren(Object.assign(document.createElement("p"), { textContent: lines.join("\\n") })); box.replaceChildren(...lines.map((line) => { const paragraph = document.createElement("p"); if (line) paragraph.textContent = line; else paragraph.append(Object.assign(document.createElement("br"), { className: PM ? "ProseMirror-trailingBreak" : "" })); return paragraph; }))'};
     };
     window.rich_set(${JSON.stringify(rows)});
     box.focus();
@@ -43,6 +49,13 @@ export function rich_page(id) {
   const host = words.includes("shadow") ? '<div id="shadow_host"></div>' : host_html;
   return { body: words.includes("wrapped") ? `<div class="cm-editor">${host}</div>${script}` : `${host}${script}` };
 }
+
+const linked_row = (n) => `w${n} <a href="#" id="a${n}">l${n}</a> <img id="i${n}" alt=""> t${n}`;
+const LIST = `<p>${linked_row(1)}</p><ul><li>${linked_row(2)}</li><li>${linked_row(3)}</li></ul><p>${linked_row(4)}</p>`;
+
+const EMPTY_ITEM = "<ul><li>one</li><li><br></li></ul><p>after</p>";
+
+const INNER_LIST = `<p>top</p><ul><li><p>one</p></li><li><p>${linked_row(2)}</p></li></ul><p>end</p>`;
 
 const STAND_IN = `
   let doc = [""];
