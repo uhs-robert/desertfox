@@ -247,7 +247,7 @@ test("a tab switch or a navigation ends the session, and a step in flight then f
 });
 
 // R10: the search line holds the session. Enter or Escape paints it before the mode comes back, so entering the mode adopts no stale page selection.
-test("the search line keeps the session, and its end paints before the mode comes back", () => {
+test("the search line keeps the session, and its end paints before the mode comes back", async () => {
   const { sessions, set_mode, mode, log } = setup();
   set_mode("visual");
   sessions.current_();
@@ -259,7 +259,7 @@ test("the search line keeps the session, and its end paints before the mode come
     "the search line ended the session",
   );
   log.length = 0;
-  sessions.release_search_((open) => {
+  await sessions.end_search_(Promise.resolve(), (open) => {
     open.cursor = { anchor: open.cursor.anchor, caret: 7 };
     log.push("follow");
   });
@@ -273,6 +273,108 @@ test("the search line keeps the session, and its end paints before the mode come
   );
 });
 
+// The search line as the host runs it: `/` holds the session and takes the mode, and Enter or Escape leaves the line before the search is stored. `store` and `fail` settle that store.
+function search_lines(mode: CaretMode) {
+  const session = setup();
+  session.set_mode(mode);
+  session.sessions.current_();
+  const open_line = () => {
+    session.sessions.hold_for_search_();
+    session.set_mode("cmdline");
+  };
+  const close_line = (match?: number) => {
+    let store!: () => void;
+    let fail!: (error: Error) => void;
+    const stored = new Promise<void>((resolve, reject) => {
+      store = resolve;
+      fail = reject;
+    });
+    session.set_mode("normal");
+    const ended = session.sessions.end_search_(stored, (open) => {
+      if (match !== undefined) open.cursor = { anchor: open.cursor.anchor, caret: match };
+    });
+    return { store: () => (store(), ended), fail: (error: Error) => (fail(error), ended) };
+  };
+  return { ...session, open_line, close_line };
+}
+
+for (const session_mode of ["caret", "visual", "visual_line"] as const) {
+  // Covers `/` and `?` alike: both open the line through the same hold.
+  test(`${session_mode}: a search opened before the last one is stored keeps its line, and its own end brings the mode back`, async () => {
+    const { open_line, close_line, mode, sessions } = search_lines(session_mode);
+    open_line();
+    const first = close_line();
+    open_line();
+    await first.store();
+    assert.equal(mode(), "cmdline", "the ended search closed the new line");
+    await close_line().store();
+    assert.equal(mode(), session_mode);
+    assert.equal(sessions.open_()?.mode, session_mode);
+  });
+
+  test(`${session_mode}: Escape with no new search brings the mode back once the search is stored`, async () => {
+    const { open_line, close_line, mode } = search_lines(session_mode);
+    open_line();
+    const search = close_line();
+    assert.equal(mode(), "normal");
+    await search.store();
+    assert.equal(mode(), session_mode);
+  });
+}
+
+test("two quick rounds of Escape and a new search: only the end of the last search sets the mode, in either order", async () => {
+  for (const last_stored_first of [false, true]) {
+    const { open_line, close_line, mode, log } = search_lines("visual");
+    open_line();
+    const first = close_line();
+    open_line();
+    const second = close_line();
+    open_line();
+    await first.store();
+    await second.store();
+    assert.equal(mode(), "cmdline", "an ended search closed the third line");
+    const third = close_line();
+    log.length = 0;
+    await third.store();
+    assert.deepEqual(log.filter((entry) => entry === "mode visual"), ["mode visual"]);
+
+    open_line();
+    const early = close_line();
+    open_line();
+    const late = close_line();
+    log.length = 0;
+    for (const search of last_stored_first ? [late, early] : [early, late]) await search.store();
+    assert.equal(mode(), "visual");
+    assert.deepEqual(log.filter((entry) => entry === "mode visual"), ["mode visual"]);
+  }
+});
+
+test("Enter takes the match with the mode, and leaves both alone once a new search is open", async () => {
+  const { open_line, close_line, mode, sessions } = search_lines("visual");
+  open_line();
+  await close_line(7).store();
+  assert.equal(mode(), "visual");
+  assert.equal(sessions.open_()!.cursor.caret, 7);
+  open_line();
+  const entered = close_line(3);
+  open_line();
+  await entered.store();
+  assert.equal(mode(), "cmdline", "the entered search closed the new line");
+  assert.equal(sessions.open_()!.cursor.caret, 7);
+});
+
+test("a search that could not be stored reports it and still brings the mode back, but not over a new line", async () => {
+  const { open_line, close_line, mode } = search_lines("visual");
+  open_line();
+  await assert.rejects(close_line().fail(new Error("no storage")), /no storage/);
+  assert.equal(mode(), "visual");
+  open_line();
+  const failing = close_line();
+  open_line();
+  await assert.rejects(failing.fail(new Error("no storage")), /no storage/);
+  assert.equal(mode(), "cmdline", "the failed search closed the new line");
+});
+
 test("a command line that no search opened ends the session", () => {
   const { sessions, set_mode } = setup();
   set_mode("caret");
@@ -280,11 +382,11 @@ test("a command line that no search opened ends the session", () => {
   assert.equal(sessions.open_(), undefined);
 });
 
-test("a search line from normal mode holds nothing and brings back no mode", () => {
+test("a search line from normal mode holds nothing and brings back no mode", async () => {
   const { sessions, set_mode, mode } = setup();
   sessions.hold_for_search_();
   set_mode("cmdline");
-  sessions.release_search_(() =>
+  await sessions.end_search_(Promise.resolve(), () =>
     assert.fail("followed a session that was never held"),
   );
   assert.equal(mode(), "cmdline");

@@ -30,8 +30,9 @@ export const SESSION_MODES: readonly ExitDestination[] = ["caret", "visual", "vi
 export function create_sessions({ host, page_text, start_, foreign_move_, first_visible_, paint_, set_mode_colors_, ended_ }: SessionDeps) {
   let session: Session | undefined;
   let generation = 0;
-  // The generation of the session a `/` or `?` started from. The command line takes the mode while it is open, and the session waits for the end of the search.
-  let searching_from: number | undefined;
+  // Held by the latest `/` or `?` that a session started, with the generation it started from. The command line takes the mode while it is open, and the session waits for the end of the search.
+  // A new object for each search, because two searches of one session share its generation.
+  let search_hold: { run_: number } | undefined;
 
   const is_run = (run: number | undefined) => run !== undefined && session?.generation_ === run;
 
@@ -96,7 +97,7 @@ export function create_sessions({ host, page_text, start_, foreign_move_, first_
     },
     // Between caret and the visual modes the session stays, and so does it for the search line it opened. Every other way out ends it.
     exit_(destination: ExitDestination): void {
-      const is_search_line = destination === "cmdline" && is_run(searching_from);
+      const is_search_line = destination === "cmdline" && is_run(search_hold?.run_);
       if (!SESSION_MODES.includes(destination) && !is_search_line) end();
     },
     take_click_,
@@ -115,15 +116,24 @@ export function create_sessions({ host, page_text, start_, foreign_move_, first_
     },
     is_run_: is_run,
     hold_for_search_(): void {
-      searching_from = session?.generation_;
+      search_hold = session && { run_: session.generation_ };
     },
-    // The search line closed. The held session takes the match, and paints, before its mode comes back: entering the mode adopts any page selection that differs from the last paint.
-    release_search_(follow: (open: Session) => void): void {
-      const from = searching_from;
-      searching_from = undefined;
-      if (!is_run(from)) return;
-      follow(session!);
-      if (is_run(from)) host.set_mode_(session!.mode);
+    // The search line closed, and `search_ended` settles once its search has been stored. The held session then takes the match, and paints, before its mode comes back: entering the mode adopts any page selection that differs from the last paint.
+    // A search opened meanwhile holds the session now and its line has the mode, so setting the mode here would close that line. Its own end brings the mode back.
+    // A search that could not be stored still gives the mode back.
+    async end_search_(search_ended: Promise<void>, follow: (open: Session) => void): Promise<void> {
+      const ending = search_hold;
+      try {
+        await search_ended;
+      } finally {
+        if (ending && search_hold === ending) {
+          search_hold = undefined;
+          if (is_run(ending.run_)) {
+            follow(session!);
+            if (is_run(ending.run_)) host.set_mode_(session!.mode);
+          }
+        }
+      }
     },
     // No caret can show on a page that lost all its text, so the session ends, as an entry on such a page does.
     end_empty_(): void {
