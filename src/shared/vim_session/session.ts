@@ -541,8 +541,9 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     },
     // An input event in the page, during an insert of the session: typing, Enter, a paste.
     count_input: (event?: Event): void => {
-      if (insert) insert.inputs++;
-      if (!(event as InputEvent | undefined)?.inputType?.startsWith("history")) refused_at.delete(focused_box()!);
+      if (!insert) return;
+      insert.inputs++;
+      if (!(event as InputEvent | undefined)?.inputType?.startsWith("history")) refused_at.delete(insert.box);
     },
     // A mouse button went up. A selection in the box is the user's, and the next key reads it as visual. In an insert, the click moved the caret.
     mouse_up: (): void =>

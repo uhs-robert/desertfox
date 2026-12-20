@@ -316,6 +316,21 @@ export async function run_cases({ config_copy, load_config_dir, setup, run_case,
     await wait_value("box", "3.5");
   });
 
+  await run_case("number: u takes back the insert that typed -3.5", async () => {
+    await page_with("vv_negative_undo", "number", "");
+    await press_keys(...ALT("n"));
+    await wait_label("vv_negative_undo", "VIM [N]");
+    await session_ready("vv_negative_undo");
+    await press_keys("i");
+    await wait_label("vv_negative_undo", "VIM [I]");
+    await press_keys("-k", "minus", "3", ".", "5");
+    await wait_value("box", "-3.5");
+    await escape();
+    await wait_label("vv_negative_undo", "VIM [N]");
+    await press_keys("u");
+    await wait_value("box", "");
+  });
+
   await run_case("a number field in an open shadow root: vim edits and an insert at the start land in the field", async () => {
     await open_page("field", "vv_shadow", { new_tab: true });
     await wait_label("vv_shadow", "INSERT");
