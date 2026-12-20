@@ -1,9 +1,19 @@
 // Vim mode in the command line of a web page, with real keys: <A-n> and Escape with `vim_on_escape`, the order of keys typed while the chunk loads, list mode, undo, registers and the page search.
 // DESERTFOX_SHOT_DIR set takes a screenshot of each mode label in each ui style.
-import { evaluate_in_page_frames } from "./rdp.mjs";
+import { evaluate_in_chrome, evaluate_in_page_frames } from "./rdp.mjs";
 import { ALT, CTRL } from "./harness.mjs";
 
 export const areas = ["cmdline"];
+
+const clipboard_text = `(async () => {
+  const transferable = Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable);
+  transferable.init(null);
+  transferable.addDataFlavor("text/plain");
+  Services.clipboard.getData(transferable, Services.clipboard.kGlobalClipboard, null);
+  const data = {};
+  try { transferable.getTransferData("text/plain", data); } catch { return ""; }
+  return data.value.QueryInterface(Ci.nsISupportsString).data;
+})()`;
 
 const STYLES = ["reticle", "neovim", "modern", "terminal"];
 
@@ -110,6 +120,21 @@ export async function run_cases({ rdp, run_case, setup, expect, open_page, press
     await wait_label("VIM [N]");
     await press_keys("0", "y", "i", "w", "$", "p", "x", "0", "P");
     await wait_text("bab cda");
+    await escape();
+    await wait_closed();
+  });
+
+  await run_case('"+yiw writes the system clipboard from the line, and "*p puts what another program copied', async () => {
+    await open_cmdline();
+    await type_in_line("ab cd");
+    await press_keys(...ALT("n"));
+    await wait_label("VIM [N]");
+    await press_keys("0", '"', "+", "y", "i", "w");
+    await poll_until("the clipboard to hold ab", async () => (await evaluate_in_chrome(rdp, clipboard_text)) === "ab");
+    await evaluate_in_chrome(rdp, `(async () => { Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString("XY"); })()`);
+    await poll_until("the clipboard to hold XY", async () => (await evaluate_in_chrome(rdp, clipboard_text)) === "XY");
+    await press_keys("$", '"', "*", "p", "x", "0", "P");
+    await wait_text("Yab cdX", "VIM [N]");
     await escape();
     await wait_closed();
   });

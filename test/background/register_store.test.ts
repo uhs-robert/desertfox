@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { answer_register_request, create_register_store, describe_value } from "../../src/background/register_store.ts";
 import { wire_private_cleanup } from "../../src/background/store_turns.ts";
 import type { RegisterArea } from "../../src/background/register_store.ts";
-import { ADDON_UNNAMED_REGISTERS_PRIVATE_STORAGE_KEY, ADDON_UNNAMED_REGISTERS_STORAGE_KEY, REGISTER_MEMORY_STORAGE_PREFIX, REGISTER_PRIVATE_STORAGE_PREFIX, REGISTER_STORAGE_PREFIX, UNNAMED_REGISTER_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
+import { ADDON_UNNAMED_REGISTERS_PRIVATE_STORAGE_KEY, ADDON_UNNAMED_REGISTERS_STORAGE_KEY, CLIPBOARD_REGISTER_STORAGE_KEY, REGISTER_MEMORY_STORAGE_PREFIX, REGISTER_PRIVATE_STORAGE_PREFIX, REGISTER_STORAGE_PREFIX, UNNAMED_REGISTER_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import type { BoundInvocation } from "../../src/shared/invocation.ts";
 import { charwise } from "../../src/shared/register_names.ts";
 import type { RegisterText } from "../../src/shared/register_names.ts";
@@ -81,7 +81,7 @@ test("the black hole keeps nothing and reads as nothing", async () => {
   assert.equal(local.values.size, 0);
 });
 
-test("the plus register reads and writes the system clipboard and stores nothing", async () => {
+test("the plus register reads and writes the system clipboard and keeps no register, only the kind of its last write in memory", async () => {
   const { store, local, session, clipboard } = make_browser();
   await store.write("+", charwise("from a register"), NORMAL);
   assert.equal(clipboard.text, "from a register");
@@ -89,7 +89,8 @@ test("the plus register reads and writes the system clipboard and stores nothing
   assert.deepEqual(await store.read("+", false), charwise("typed elsewhere"));
   await store.write("+", charwise("private text"), PRIVATE);
   assert.equal(clipboard.text, "private text");
-  assert.equal(local.values.size + session.values.size, 0);
+  assert.equal(local.values.size, 0);
+  assert.deepEqual([...session.values.keys()], [CLIPBOARD_REGISTER_STORAGE_KEY]);
   await assert.rejects(store.write("+", [step("tab.next")], NORMAL), /text only/);
 });
 
@@ -437,11 +438,13 @@ test("a block width goes through a yank and a read, an append keeps it, and the 
   assert.deepEqual(await store.read("a", false), { text: "ab\nef\nx", linewise: false, block: 2 });
   await store.write("A", lines("w"), NORMAL);
   assert.deepEqual(await store.read("a", false), lines("ab\nef\nx\nw"), "whole lines make it plain lines");
-  await answer_register_request(store, { type: "register_yank", name: "+", text: "ab\nef", linewise: false, block: 2 }, WEB, OWN_BASE);
-  assert.equal(clipboard.text, "", "the content script writes the clipboard, the store only the unnamed register");
+  await answer_register_request(store, { type: "register_yank", name: "+", text: "ab\nef", linewise: false, block: 2, written: true }, WEB, OWN_BASE);
+  assert.equal(clipboard.text, "", "a sender that wrote the clipboard leaves it alone");
   await store.write("+", block, NORMAL);
   assert.equal(clipboard.text, "ab\nef");
-  assert.deepEqual(await store.read("+", false), charwise("ab\nef"));
+  assert.deepEqual(await store.read("+", false), block, "the clipboard still holds the text it wrote, so the block comes back");
+  clipboard.text = "ab\nef\n";
+  assert.deepEqual(await store.read("+", false), lines("ab\nef"), "another program's text has no kind but its line break");
 });
 
 test("a block width that is no width, or on whole lines, is dropped, and a stored value without one still reads", async () => {

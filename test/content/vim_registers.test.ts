@@ -21,6 +21,9 @@ Object.assign(globalThis, {
     },
   },
 });
+// A write goes out after the one before it, so it is sent a turn after the call.
+const flush = () => new Promise((resolve) => setTimeout(resolve));
+const release = async () => (await flush(), releases.shift()!());
 const { read_stored, write_stored } = await import("../../src/content/vim/registers.ts");
 
 test("a read right after a write waits for the write, so yyp puts the new text", async () => {
@@ -29,7 +32,7 @@ test("a read right after a write waits for the write, so yyp puts the new text",
   const read = read_stored('"');
   await new Promise((resolve) => setTimeout(resolve));
   assert.deepEqual(sent.map((message) => message.type), ["register_yank"], "the read is not sent before the write is answered");
-  releases.shift()!();
+  await release();
   assert.deepEqual(await read, { text: "one", linewise: true });
   assert.deepEqual(sent.map((message) => message.type), ["register_yank", "register_read"]);
 });
@@ -37,11 +40,11 @@ test("a read right after a write waits for the write, so yyp puts the new text",
 test("a yank sends its kind with the text, so a charwise register that ends in a line break stays charwise", async () => {
   sent.length = 0;
   write_stored([{ name: '"', register: { text: "ab\n", linewise: false } }, { name: "a", register: { text: "ab\n", linewise: false } }]);
-  releases.shift()!();
+  await release();
   assert.deepEqual(sent, [{ type: "register_yank", name: "a", text: "ab\n", linewise: false }]);
   assert.deepEqual(await read_stored("a"), { text: "ab\n", linewise: false });
   write_stored([{ name: '"', register: { text: "ab", linewise: true } }]);
-  releases.shift()!();
+  await release();
   assert.deepEqual(await read_stored('"'), { text: "ab", linewise: true });
 });
 
@@ -62,44 +65,44 @@ test("an empty register and a macro read as nothing", async () => {
   assert.equal(await read_stored("z"), undefined);
 });
 
-test("the placeholder of an inline in a contenteditable box is not yanked, and a real U+FFFC in a text field is", () => {
-  const yank = (text: string) => {
+test("the placeholder of an inline in a contenteditable box is not yanked, and a real U+FFFC in a text field is", async () => {
+  const yank = async (text: string) => {
     sent.length = 0;
     write_stored([{ name: '"', register: { text, linewise: false } }]);
-    releases.shift()!();
+    await release();
     return sent[0]!.text;
   };
   page.activeElement = { isContentEditable: true };
-  assert.equal(yank("a\ufffcb"), "ab");
+  assert.equal(await yank("a\ufffcb"), "ab");
   page.activeElement = { isContentEditable: false };
-  assert.equal(yank("a\ufffcb"), "a\ufffcb");
+  assert.equal(await yank("a\ufffcb"), "a\ufffcb");
 });
 
-test("the placeholder is dropped when the contenteditable box sits inside a shadow root", () => {
+test("the placeholder is dropped when the contenteditable box sits inside a shadow root", async () => {
   page.activeElement = { shadowRoot: { activeElement: { isContentEditable: true } } };
   sent.length = 0;
   write_stored([{ name: '"', register: { text: "a\ufffcb", linewise: false } }]);
-  releases.shift()!();
+  await release();
   assert.equal(sent[0]!.text, "ab");
   page.activeElement = { isContentEditable: false };
 });
 
-test("a text field inside a contenteditable host keeps a real U+FFFC, though Firefox reports it contenteditable", () => {
+test("a text field inside a contenteditable host keeps a real U+FFFC, though Firefox reports it contenteditable", async () => {
   for (const localName of ["input", "textarea"]) {
     page.activeElement = { shadowRoot: { activeElement: { isContentEditable: true, localName } } };
     sent.length = 0;
     write_stored([{ name: '"', register: { text: "a\ufffcb", linewise: false } }]);
-    releases.shift()!();
+    await release();
     assert.equal(sent[0]!.text, "a\ufffcb");
   }
   page.activeElement = { isContentEditable: false };
 });
 
-test("a block yank in a contenteditable box keeps the column of a chip as a space", () => {
+test("a block yank in a contenteditable box keeps the column of a chip as a space", async () => {
   page.activeElement = { isContentEditable: true };
   sent.length = 0;
   write_stored([{ name: '"', register: { text: "\ufffcb\nxy", linewise: false, block: 2 } }]);
-  releases.shift()!();
+  await release();
   assert.equal(sent[0]!.text, " b\nxy");
   page.activeElement = { isContentEditable: false };
 });
@@ -107,11 +110,31 @@ test("a block yank in a contenteditable box keeps the column of a chip as a spac
 test("a block yank sends its width, and a read gives it back to any frame", async () => {
   sent.length = 0;
   write_stored([{ name: '"', register: { text: "ab\ncd", linewise: false, block: 2 } }, { name: "a", register: { text: "ab\ncd", linewise: false, block: 2 } }]);
-  releases.shift()!();
+  await release();
   assert.deepEqual(sent, [{ type: "register_yank", name: "a", text: "ab\ncd", linewise: false, block: 2 }]);
   assert.deepEqual(await read_stored("a"), { text: "ab\ncd", linewise: false, block: 2 });
   sent.length = 0;
   write_stored([{ name: '"', register: { text: "x", linewise: false } }]);
-  releases.shift()!();
+  await release();
   assert.equal("block" in sent[0]!, false, "a plain yank sends no width");
+});
+
+test("a yank into + names it in the message, so the store writes the clipboard, and a read of + is the store's", async () => {
+  sent.length = 0;
+  write_stored([{ name: '"', register: { text: "ab\ncd", linewise: false, block: 2 } }, { name: "+", register: { text: "ab\ncd", linewise: false, block: 2 } }]);
+  await release();
+  assert.deepEqual(sent, [{ type: "register_yank", name: "+", text: "ab\ncd", linewise: false, block: 2 }]);
+});
+
+test("two quick writes reach the store in the order they were made, the second only after the first was answered", async () => {
+  sent.length = 0;
+  write_stored([{ name: '"', register: { text: "first", linewise: false } }, { name: "+", register: { text: "first", linewise: false } }]);
+  write_stored([{ name: '"', register: { text: "second", linewise: true } }, { name: "+", register: { text: "second", linewise: true } }]);
+  await flush();
+  assert.deepEqual(sent.map(({ text }) => text), ["first"]);
+  releases.shift()!();
+  await flush();
+  assert.deepEqual(sent.map(({ text }) => text), ["first", "second"]);
+  releases.shift()!();
+  assert.deepEqual(await read_stored("+"), { text: "second", linewise: true });
 });

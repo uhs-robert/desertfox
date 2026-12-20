@@ -7,7 +7,7 @@ import { BUILT_IN_PAGE } from "../shared/config.ts";
 import type { BoundInvocation, KeyBinding } from "../shared/invocation.ts";
 import type { ImportReach, KeyGroup, KeyRow, ReachRow, ReachList } from "../shared/messages/page.ts";
 import { bind_tables_of } from "../shared/match_pattern.ts";
-import { CLIPBOARD_REGISTER } from "../shared/register_names.ts";
+import { CLIPBOARD_ALIAS, CLIPBOARD_REGISTER } from "../shared/register_names.ts";
 import { is_context_source } from "../shared/registry/params.ts";
 import { print_command } from "../shared/registry/print_command.ts";
 
@@ -57,7 +57,7 @@ function split_at_cap<T>(ranked: Ranked<T>): ReachList<T> {
 }
 
 // A param that takes a register name, which reads the system clipboard for `+`.
-const takes_clipboard_register = (param: ParamDef | undefined, value: unknown): boolean => value === CLIPBOARD_REGISTER && param?.pattern !== undefined && new RegExp(param.pattern).test(CLIPBOARD_REGISTER);
+const takes_clipboard_register = (param: ParamDef | undefined, value: unknown): boolean => (value === CLIPBOARD_REGISTER || value === CLIPBOARD_ALIAS) && param?.pattern !== undefined && new RegExp(param.pattern).test(value);
 
 // A step that is not an object cannot come out of the build, but the walk skips it instead of trusting that. A site bind's choice list holds a list of steps per choice, so it flattens one more level, and every choice is listed.
 const steps_of = (binding: unknown): BoundInvocation[] => [binding].flat(2).filter((step): step is BoundInvocation => typeof step === "object" && step !== null && typeof (step as BoundInvocation).id === "string");
@@ -68,7 +68,7 @@ export const no_reach = (): ImportReach => ({ addresses: { rows: [], rest: [] },
 // What a set of args reaches, for a key step and for a modifier, which overrides a step's args. A modifier knows no command, so a `register` or `name` arg of `+` counts there.
 function args_reach(args: Record<string, unknown>, command: CommandMeta | undefined, prefill?: ContextSource) {
   const params = new Map((command?.params ?? []).map((param) => [param.name, param]));
-  const clipboard_register = Object.entries(args).some(([name, value]) => (command === undefined ? (name === "register" || name === "name") && value === CLIPBOARD_REGISTER : takes_clipboard_register(params.get(name), value)));
+  const clipboard_register = Object.entries(args).some(([name, value]) => (command === undefined ? (name === "register" || name === "name") && (value === CLIPBOARD_REGISTER || value === CLIPBOARD_ALIAS) : takes_clipboard_register(params.get(name), value)));
   return {
     clipboard: Object.values(args).some(reads_clipboard) || (prefill !== undefined && is_clipboard(prefill)) || clipboard_register,
     consent: Object.values(args).some((value) => CONSENT_SETTINGS.some((setting) => setting === value)),

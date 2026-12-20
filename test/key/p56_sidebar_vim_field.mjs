@@ -83,6 +83,34 @@ export async function run_cases(context) {
     await hide_panel();
   });
 
+  await run_case('history: "+yw writes the system clipboard from the box, and "*P puts what another program copied', async () => {
+    const clipboard_text = () =>
+      chrome(`(async () => {
+        const transferable = Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable);
+        transferable.init(null);
+        transferable.addDataFlavor("text/plain");
+        Services.clipboard.getData(transferable, Services.clipboard.kGlobalClipboard, null);
+        const data = {};
+        try { transferable.getTransferData("text/plain", data); } catch { return ""; }
+        return data.value.QueryInterface(Ci.nsISupportsString).data;
+      })()`);
+    await show_panel("viewHistorySidebar");
+    await set_text("alpha beta");
+    await press_keys(...ALT("n"));
+    await wait_box((now) => now.mode === "vim", "VIM [N] on the box");
+    await press_keys("0", '"', "+", "y", "w");
+    await explain(poll_until("the clipboard to hold the word", async () => (await clipboard_text()) === "alpha ", { timeout_ms: 5000 }));
+    await chrome(`(async () => { Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString("from outside "); })()`);
+    await explain(poll_until("the clipboard to hold the other text", async () => (await clipboard_text()) === "from outside ", { timeout_ms: 5000 }));
+    await press_keys('"', "*", "P");
+    await wait_box((now) => now.value === "from outside alpha beta", "the other program's text before the word");
+    await press_keys("-k", "Escape");
+    await wait_box((now) => now.mode === null && !now.in_box && now.in_panel, "Escape to end the session");
+    await press_keys("-k", "Escape");
+    await wait_box((now) => now.page, "Escape in the list to go to the page");
+    await hide_panel();
+  });
+
   await run_case("history: an edit filters the list again", async () => {
     await show_panel("viewHistorySidebar");
     await set_text("zzzz p56_vf_beta");

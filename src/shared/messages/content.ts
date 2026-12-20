@@ -325,7 +325,8 @@ export type JumpAnswer = MarkAnswer;
 export type RegisterRead = { type: "register_read"; name: string };
 export type RegisterWrite = { type: "register_write"; name: string; text: string; linewise?: boolean };
 // A yank: the text goes to the named register, if any (`""` names none), and to the unnamed one. A black hole name drops it. `block` is the width of a block yank (`Register`), and the store keeps it only for text that is not linewise.
-export type RegisterYank = { type: "register_yank"; name: string; text: string; linewise?: boolean; block?: number };
+// A yank into `+` makes the store write the clipboard, with the kind and width the clipboard cannot hold. `written` is a sender that wrote it already, such as a copy command.
+export type RegisterYank = { type: "register_yank"; name: string; text: string; linewise?: boolean; block?: number; written?: boolean };
 export type RegisterRequest = RegisterRead | RegisterWrite | RegisterYank;
 
 // From the `editor` bundle: the focused field's text to edit outside the browser. `token` names this page's pending edit, `ext` is the command's own extension (else the background resolves the site's `editor_ext`). The answer is `EditorAnswer`.

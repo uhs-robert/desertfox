@@ -1,13 +1,14 @@
 // The `cmdline_vim.js` chunk: vim mode in the command line's own input. The shared key loop reads the keys, and this file joins it to the line: its list, its history, its note and its mode.
 
 import type { Register, RegisterWrite } from "../shared/vim_edit/index.ts";
-import type { RegisterRead, RegisterYank } from "../shared/messages/content.ts";
+import type { RegisterRead } from "../shared/messages/content.ts";
 import { best_effort, refused_as } from "../shared/swallow.ts";
 import { VIM_LABELS } from "../shared/ui/mode_label.ts";
 import { step_left } from "../shared/vim_session/direct_adapter.ts";
 import { create_key_loop } from "../shared/vim_session/key_loop.ts";
 import type { SessionDeps } from "../shared/vim_session/session.ts";
 import { is_own_edit } from "../shared/vim_session/own_edit.ts";
+import { yank_message } from "../shared/vim_session/yank_message.ts";
 import { VIM_CHUNK } from "./vim_types.ts";
 import type { LineStep, LineVim, LineVimDeps, VimChunkApi } from "./vim_types.ts";
 
@@ -27,12 +28,10 @@ async function read_register(name: string): Promise<Register | undefined> {
   return value && !Array.isArray(value) && (value.text !== "" || value.linewise) ? value : undefined;
 }
 
+// Each write goes after the one before it, so two quick writes reach the store in order.
 function write_registers(wrote: readonly RegisterWrite[]): void {
-  const unnamed = wrote.find(({ name }) => name === '"');
-  if (!unnamed) return;
-  const name = wrote.find((write) => /^[a-z]$/.test(write.name))?.name ?? "";
-  const { text, linewise } = unnamed.register;
-  writing = best_effort(browser.runtime.sendMessage({ type: "register_yank", name, text, linewise } satisfies RegisterYank));
+  const message = yank_message(wrote);
+  if (message) writing = best_effort(writing.then(() => browser.runtime.sendMessage(message)));
 }
 
 const within_limit = <Value>(answer: Promise<Value>): Promise<Value | undefined> => Promise.race([answer, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), REGISTER_LIMIT_MS))]);

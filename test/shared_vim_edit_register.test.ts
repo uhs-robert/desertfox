@@ -164,3 +164,40 @@ test("a put reports its register, count, place and the line breaks it needs", ()
   assert.deepEqual(put_of("one\n|two", "yylvp"), ["two", 1, 5, 6, "\n", "\n"]);
   assert.deepEqual(put_of("one\n|two", "yykVp"), ["two", 1, 0, 3, "", ""]);
 });
+
+// The engine knows the clipboard registers by name only. A host fills `+` before a put and writes it from `wrote`.
+test("+ and * are the clipboard register: a yank or delete writes + and the unnamed register, never 0, 1 or -", () => {
+  for (const keys of ['"+yw', '"*yw', '"+dw', '"*x']) {
+    const f = press(field("|ab cd"), keys);
+    assert.deepEqual(f.results.at(-1)!.wrote.map(({ name }) => name), ["+", '"'], keys);
+  }
+});
+
+test("a put from + or * reads the register the host put in +, and a plain put never does", () => {
+  const with_clipboard = (): ReturnType<typeof field> => {
+    const f = field("|ab");
+    f.state = { ...f.state, registers: { "+": { text: "XY", linewise: false } } };
+    return f;
+  };
+  for (const name of ["+", "*"]) {
+    assert.equal(shown(press(with_clipboard(), `"${name}p`)), "aX|Yb", name);
+    assert.equal(shown(press(with_clipboard(), `"${name}P`)), "X|Yab", name);
+    assert.equal(shown(press(with_clipboard(), `v"${name}p`)), "X|Y" + "b", name);
+  }
+  const plain = press(with_clipboard(), "p");
+  assert.equal(plain.results.at(-1)!.refused, true, "the unnamed register is empty");
+});
+
+test("a yank into + points the unnamed register at the same text, and a delete with no name leaves + alone", () => {
+  assert.equal(run("|ab cd", '"+ywwp'), "ab cab| d");
+  const f = press(field("|ab cd"), "dw");
+  assert.equal(f.state.registers["+"], undefined);
+});
+
+test("a count and a dot repeat keep the clipboard register", () => {
+  const f = field("|ab");
+  f.state = { ...f.state, registers: { "+": { text: "X", linewise: false } } };
+  assert.equal(shown(press(f, '"+3p')), "aXX|Xb");
+  assert.equal(f.state.last_change?.register, "+");
+  assert.equal(press(f, ".").text, "aXXXXXXb", "the dot puts the clipboard register again");
+});

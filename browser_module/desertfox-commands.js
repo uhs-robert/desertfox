@@ -349,7 +349,7 @@
   var ANY_KEY = "";
 
   // src/shared/register_names.ts
-  var REGISTER_KEY = /^[A-Za-z"+_/]$/;
+  var REGISTER_KEY = /^[A-Za-z"*+_/]$/;
 
   // src/shared/keys/matcher.ts
   var MAX_COUNT_DIGITS = 6;

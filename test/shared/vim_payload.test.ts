@@ -41,7 +41,7 @@ function open_editor(text: string, { hooks = capture_images, store = new Map(), 
     return true;
   };
   const ports: PayloadHooks = {
-    capture: (target, taken, appends_to) => (editor.taken.push(taken), hooks.capture?.(target, taken, appends_to)),
+    capture: (target, taken, appends_to, to) => (editor.taken.push(taken), hooks.capture?.(target, taken, appends_to, to)),
     put: (target, put, step) => (editor.puts.push(put), (hooks.put ?? put_copies)(target, put, step)),
   };
   const toasts: string[] = [];
@@ -73,8 +73,8 @@ function open_editor(text: string, { hooks = capture_images, store = new Map(), 
   const press = async (keys: string): Promise<void> => {
     let register: string | undefined;
     let count = "";
-    for (const key of keys.match(/"[a-zA-Z_]|<[^>]+>|./gs)!) {
-      if (/^"[a-zA-Z_]$/.test(key)) register = key[1];
+    for (const key of keys.match(/"[a-zA-Z_+*]|<[^>]+>|./gs)!) {
+      if (/^"[a-zA-Z_+*]$/.test(key)) register = key[1];
       else if (/^[1-9]$/.test(key)) count += key;
       else if (register === undefined && !count && session.on_token(key) === "handled") await new Promise((resolve) => setTimeout(resolve));
       else {
@@ -429,4 +429,26 @@ test("a put over the same text that edited nothing takes back nothing older", as
   e.type_text("link");
   await e.press("0veP");
   assert.equal(e.box.value, "link");
+});
+
+test("the capture hook is told every register the key writes, so a host can fill the clipboard before the edit", async () => {
+  const seen: string[][] = [];
+  const e = open_editor(`a${IMAGE}\nb`, { hooks: { capture: (_box, _taken, _appends_to, to) => (seen.push([...to]), { payload: { copied: to.includes("+") ? "for the clipboard" : "no" } }) } });
+  await e.press('"+yy');
+  await e.press('"*yy');
+  await e.press('"ayy');
+  await e.press("yy");
+  await e.press("dd");
+  await e.press("lx");
+  assert.deepEqual(seen, [["+", '"'], ["+", '"'], ["a", '"'], ["0", '"'], ["1", '"'], ["-", '"']]);
+  assert.equal(payload_of(e.store.get("+")), "for the clipboard");
+  assert.equal(payload_of(e.store.get("a")), "no");
+});
+
+test('a put from the clipboard register hands the put hook the payload the register carries, and "+ never reads the unnamed one', async () => {
+  const e = open_editor(`a${IMAGE}\nb`, { hooks: { capture: () => ({ payload: { copied: "rich" } }) } });
+  await e.press('"+yy');
+  e.store.set('"', { text: "plain", linewise: false });
+  await e.press('"+p');
+  assert.equal(e.editor.puts.at(-1)!.register.text, `a${IMAGE}`);
 });

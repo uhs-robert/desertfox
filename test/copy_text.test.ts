@@ -27,8 +27,8 @@ test("copy_yank copies to the clipboard, then asks the background to fill the re
   assert.deepEqual(await copy_yank(clipboard, "def", undefined), { ok: true });
   assert.deepEqual(written, ["abc", "def"]);
   assert.deepEqual(sent, [
-    { type: "register_yank", name: "a", text: "abc", linewise: false },
-    { type: "register_yank", name: "", text: "def", linewise: false },
+    { type: "register_yank", name: "a", text: "abc", linewise: false, written: true },
+    { type: "register_yank", name: "", text: "def", linewise: false, written: true },
   ]);
 });
 
@@ -40,8 +40,8 @@ test("a yank of whole lines keeps the clipboard text and stores lines without th
   await yank_text(clipboard, "three", undefined, { is_same_session_: () => false, toast: () => {}, leave_visual_: () => {} }, true);
   assert.deepEqual(written, ["one\ntwo\n", "three"]);
   assert.deepEqual(sent, [
-    { type: "register_yank", name: "a", text: "one\ntwo", linewise: true },
-    { type: "register_yank", name: "", text: "three", linewise: true },
+    { type: "register_yank", name: "a", text: "one\ntwo", linewise: true, written: true },
+    { type: "register_yank", name: "", text: "three", linewise: true, written: true },
   ]);
 });
 

@@ -136,6 +136,9 @@ export const REGISTER_MEMORY_STORAGE_PREFIX = "desertfox_memory_register_";
 export const ADDON_UNNAMED_REGISTERS_STORAGE_KEY = "desertfox_addon_unnamed_registers";
 export const ADDON_UNNAMED_REGISTERS_PRIVATE_STORAGE_KEY = "desertfox_private_addon_unnamed_registers";
 
+// The register last written to the clipboard, in `storage.session`: its text, kind and block width, which the clipboard itself cannot hold. It stands for the clipboard register while the clipboard still holds that text. Only `register_store.ts` reads and writes it.
+export const CLIPBOARD_REGISTER_STORAGE_KEY = "desertfox_clipboard_register";
+
 // Prefix of one `storage.session` key per register of the private windows. Cleared when the last private window closes.
 export const REGISTER_PRIVATE_STORAGE_PREFIX = "desertfox_private_register_";
 

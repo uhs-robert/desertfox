@@ -1,8 +1,8 @@
 import { define } from "../shared/registry/builtin.ts";
 import { REGISTER_PARAM } from "./register_param.ts";
 
-// The names the vim session takes: a letter, the unnamed register and the black hole. `+` and the search registers are refused there.
-const USE_REGISTER = { ...REGISTER_PARAM, pattern: '^\\s*[A-Za-z"_]\\s*$', description: "Use this register instead of the unnamed one." } as const;
+// The names the vim session takes: a letter, the unnamed register, the black hole and the clipboard (`+`, and `*` for the same). The search registers are refused there.
+const USE_REGISTER = { ...REGISTER_PARAM, pattern: '^\\s*[A-Za-z"_+*]\\s*$', description: "Use this register instead of the unnamed one." } as const;
 
 // A typed count goes to the engine as digits, so `3G` is line 3 and `G` is the last line. A count of 0 stands for none.
 const COUNT_PARAM = { name: "count", type: "int", default: 0, min: 0, description: "Repeat this many times. 0 means no count." } as const;
