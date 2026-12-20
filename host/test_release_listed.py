@@ -131,13 +131,13 @@ class ReleaseFlowCase(unittest.TestCase):
             env["RELEASE_DRY_RUN"] = "1"
         else:
             env.update(WEB_EXT_API_KEY="user:1:1", WEB_EXT_API_SECRET="secret")
-        return subprocess.run(["just", "release", *([bump] if bump else [])], cwd=self.work, env=env, capture_output=True, text=True, timeout=120)
+        return subprocess.run(["just", "--yes", "release", *([bump] if bump else [])], cwd=self.work, env=env, capture_output=True, text=True, timeout=120)
 
     def sign_listed(self, **extra):
         env = dict(os.environ, **GIT_ENV, PATH=self.stubs + os.pathsep + os.environ["PATH"], CALL_LOG=self.log, RELEASE_NOTES_FILE=self.release_md, TMPDIR=self.tmp.name, WEB_EXT_API_KEY="user:1:1", WEB_EXT_API_SECRET="secret")
         env.pop("CI", None)
         env.update(extra)
-        return subprocess.run(["just", "sign_listed"], cwd=self.work, env=env, capture_output=True, text=True, timeout=120)
+        return subprocess.run(["just", "--yes", "sign_listed"], cwd=self.work, env=env, capture_output=True, text=True, timeout=120)
 
     def calls(self):
         if not os.path.exists(self.log):
@@ -214,12 +214,12 @@ class ReleaseFlowCase(unittest.TestCase):
         self.assertIn("just amo_listing", done.stderr)
 
     def test_the_standalone_recipe_refuses_ci_and_passes_the_key_only_to_the_tool(self):
-        refused = subprocess.run(["just", "amo_listing"], cwd=REPO, env=dict(os.environ, CI="true"), capture_output=True, text=True)
+        refused = subprocess.run(["just", "--yes", "amo_listing"], cwd=REPO, env=dict(os.environ, CI="true"), capture_output=True, text=True)
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("never runs in CI", refused.stderr)
         env = dict(os.environ, **GIT_ENV, PATH=self.stubs + os.pathsep + os.environ["PATH"], CALL_LOG=self.log, WEB_EXT_API_KEY="user:1:1", WEB_EXT_API_SECRET="secret")
         env.pop("CI", None)
-        done = subprocess.run(["just", "amo_listing"], cwd=self.work, env=env, capture_output=True, text=True, timeout=60)
+        done = subprocess.run(["just", "--yes", "amo_listing"], cwd=self.work, env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.calls(), ["amo_listing key=yes secret=yes"])
 

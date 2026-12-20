@@ -570,7 +570,7 @@ class ReleaseStepTest(InstallCase):
 
     def just(self, recipe, *args, cwd=None, **extra_env):
         env = dict(os.environ, PATH=self.stub_bin + os.pathsep + os.environ["PATH"], GH_LOG=self.gh_log, GH_OUT=self.gh_out, RELEASE_ASSETS_DIR=self.assets, **extra_env)
-        return subprocess.run(["just", recipe, *args], cwd=cwd or os.path.dirname(HOST_DIR), env=env, capture_output=True, text=True, timeout=60)
+        return subprocess.run(["just", "--yes", recipe, *args], cwd=cwd or os.path.dirname(HOST_DIR), env=env, capture_output=True, text=True, timeout=60)
 
     def publish(self, **extra_env):
         stamp = self.just("release_stamp", self.package_version())

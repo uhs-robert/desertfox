@@ -1,3 +1,4 @@
+# List the recipes.
 default:
     @just --list
 
@@ -126,6 +127,7 @@ compare-close:
     node --no-warnings tools/measure/rivals/compare.mjs close
 
 # Build main as pushed and publish it as a beta, by starting the CI beta workflow and watching its run. The watch polls once a minute to spare the GitHub API limit. A failed run is not rerun: start `just beta` again. Needs gh, logged in.
+[confirm]
 beta:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -376,6 +378,7 @@ sign_only channel="unlisted" metadata="" source="":
     if [ "$channel" = "unlisted" ]; then ls web-ext-artifacts/*.xpi; fi
 
 # Copy the signed add-on into a Firefox profile. Firefox loads it at the next start. No sudo.
+[confirm]
 install-profile profile_dir:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -582,6 +585,7 @@ release_notes_reset version:
     node tools/release_notes.mjs reset "$(just release_notes_file)" "$RELEASE_ASSETS_DIR/release-notes-{{version}}.source.md"
 
 # Release the next stable version (x.y.z) to the AMO listing: bump the patch version (`just release minor` bumps the middle number and resets the last to 0, so 1.0.3 becomes 1.1.0; any other argument is refused before anything else runs), stamp the hosts, write the module tar, hash both into host_sha256.json, commit and push the bump, create the GitHub release with the hosts, the module tar and the notes of RELEASE.md as its body, then submit the same build to the listed channel with the intro paragraph of the notes (the text before the first heading) plus a link to that GitHub release as plain text (tools/amo_notes.mjs) and the source archive (release_submit_listed). It signs nothing unlisted and installs nothing: Mozilla reviews the listed version for days, and you install it from AMO after approval. The nightly attach-listed workflow adds the approved xpi to the release (amo/README.md). After the submit and the reset it syncs the privacy policy and the previews of the listing (release_sync_listing), and a failed sync only prints the step and `just amo_listing`. The matching beta comes after the release PR merges: the nightly builds it because main changed, or run `just beta` for it at once. Fills the AMO key from rbw when either variable is empty. Needs a clean release branch and the release text under "# Next release" in RELEASE.md of the main checkout (git-ignored, see tools/release_notes.mjs), which must be non-empty and have an intro that fits the AMO cap before anything else runs (the full notes have no cap). RELEASE.md is reset after the listed submit succeeds, not after the publish, so a failed submit keeps the text for the recovery: `just sign_listed` (it takes the notes kept in RELEASE_ASSETS_DIR), then `just release_notes_reset <version>`. Refuses first, before anything changes, when the version on the branch differs from the one on main (release_version_guard), so a rerun after a release cannot bump a second version. RELEASE_DRY_RUN=1 rehearses it: it bumps the version and commits the bump locally, builds and lints, pushes nothing, creates no GitHub release, submits nothing to AMO, needs no AMO key and leaves RELEASE.md alone, and at the end it takes its own bump commit back (`git reset --keep`, so local edits are never discarded), so a real run can follow.
+[confirm]
 release bump="patch":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -731,6 +735,7 @@ source_archive:
     echo "$archive"
 
 # Submit the version in src/manifest.json to the listed channel on addons.mozilla.org: the manual entry and the recovery after a failed submit of `release` (release_submit_listed does the work). PUBLIC and one-way: AMO signs a version number once, and the listing page exists afterwards. The release notes come from RELEASE_ASSETS_DIR/release-notes-<version>.md when `release` kept them there, and otherwise amo/metadata.json keeps its neutral line. Mozilla then reviews it. Publish the GitHub release with the hosts first (`just release_publish <version>`), because the install command of the add-on points at it. Needs a clean release branch with the version bump committed. CI never runs it. After the submit it runs the listing sync (release_sync_listing), and a failed sync only prints the step and `just amo_listing`.
+[confirm]
 sign_listed:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -756,6 +761,7 @@ sign_listed:
     echo "Submitted $version for review. Publish the GitHub release with the hosts now if you have not: 'just release_publish $version' (push the commit first, since the tag targets HEAD). After a recovery of 'just release', run 'just release_notes_reset $version'."
 
 # Sync the privacy policy (docs/privacy.md) and the previews (amo/previews.json) of the AMO listing, in the checkout you run it from (tools/amo_listing.ts). Each step reads the live listing and writes only when it differs, so it is safe to rerun and it fixes a sync that failed after a submit. The edits need no approved version. Reads the AMO key from rbw when the variables are empty, keeps it in unexported shell variables and gives it to the one node command. PUBLIC: it edits the live listing. CI never runs it.
+[confirm]
 amo_listing:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -804,6 +810,7 @@ release_beta_build:
     fi
 
 # Build the beta in the workspace as stamped in src/manifest.json (see tools/stamp_beta_manifest.ts): release_beta_build, then sign dist/ and wait for the approval, then create the prerelease v<version> with the signed xpi attached. CI runs the same recipes as separate jobs, each with only the secret it needs, and does not wait: its upload job runs `sign_only unlisted_nowait`, and a later fetch job downloads the approved xpi (tools/amo_signed.ts). Never bumps, never writes package.json, never installs and never commits. RELEASE_DRY_RUN=1 skips the signing and the release and runs the rest. Reads the AMO key from the environment only.
+[confirm]
 release_beta:
     #!/usr/bin/env bash
     set -euo pipefail
