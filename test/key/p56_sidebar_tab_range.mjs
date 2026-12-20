@@ -73,11 +73,12 @@ export async function run_cases(context) {
 
   let web_url;
   await setup("turn the module on, open five pages and turn the strip vertical", async () => {
+    // The mark tells the strip's window from the ones WD opens. It comes first: close_other_windows runs even when this setup fails, and a window without the mark is one it closes, which here is the only window and ends Firefox.
+    await chrome(`(async () => { ${W}.p56r_main = true; })()`);
     await steps.turn_on_module();
     expect((await module_status()).features.includes("desertfox-sidebar.js"), `the sidebar feature is not loaded: ${JSON.stringify(await module_status())}`);
     await open_page("page", "p56r_a", { new_tab: false });
-    // The mark tells the strip's window from the ones WD opens.
-    web_url = await chrome(`(async () => { const w = ${W}; w.p56r_main = true; return w.gBrowser.tabs[0].linkedBrowser.currentURI.spec; })()`);
+    web_url = await chrome(`(async () => ${W}.gBrowser.tabs[0].linkedBrowser.currentURI.spec)()`);
     for (const page of ["p56r_b", "p56r_c", "p56r_d", "p56r_e"]) await open_page("page", page, { new_tab: true });
     await chrome(`(async () => { Services.prefs.setBoolPref("sidebar.verticalTabs", true); })()`);
     on_teardown(turn_vertical_tabs_off);
