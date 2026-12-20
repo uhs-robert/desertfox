@@ -1278,3 +1278,16 @@ test("the key of help.whichkey shows the list of the mode the tab is in and keep
   assert.equal(list_key(), false, "a list nothing drew took the key");
   assert.equal(w.type("?"), false, "? is no key of the list here");
 });
+
+test("in item mode a key typed right after : goes to the line and runs no row of the mode", () => {
+  const w = world({ macro: true });
+  w.run();
+  w.paint();
+  const before = w.cursor();
+  assert.equal(w.type(":"), true);
+  assert.deepEqual(w.typed("j", "x"), [true, true]);
+  w.paint();
+  assert.equal(w.cursor(), before, "j moved the item cursor");
+  const core = w.core as unknown as { claim_line_keys(win: unknown): { take(): string[] } };
+  assert.deepEqual(plain(core.claim_line_keys(w.key_window).take()), ["j", "x"]);
+});

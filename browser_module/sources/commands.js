@@ -66,8 +66,8 @@ function define(core) {
   const MODE_ATTRIBUTE = "desertfox-module-mode";
   const MODE_DOCUMENT_ATTRIBUTE = "desertfox-module-document";
 
-  // Per window, the hold after a key that opens the command line: the tab browser it was typed on and the keys typed since, as tokens.
-  // A claimed hold (`claim_line_keys`) belongs to the line's opener: every key of its windows goes to it (`line_key`), and no guard's reset ends it. It can stand for two windows, while the focus moves from a DevTools window to the browser window.
+  // Per window, the hold after a key that opens the command line: the tab browser shown then and the keys typed since, as tokens.
+  // Every key of its windows goes to it (`line_key`) ahead of the guards and the modes, so no guard's reset ends it. The key that asks for the line owns it (`hold_line_keys`) until the line's opener takes it over (`claim_line_keys`). It can stand for two windows, while the focus moves from a DevTools window to the browser window.
   const holds = new Map();
   // Per window, the holds that Escape ended while no line was open. The request of each is still on its way, so the line it asks for must not open (`take_cancelled_line`).
   const cancelled_holds = new WeakMap();
@@ -169,10 +169,6 @@ function define(core) {
     if (holds.get(win) === hold) end_hold(win);
     cancelled_holds.set(win, (cancelled_holds.get(win) ?? []).filter((each) => each !== hold));
   }
-  // For a key or a walk that only leaves the page's own sequence behind.
-  function end_unclaimed_hold(win) {
-    if (!holds.get(win)?.claimed) end_hold(win);
-  }
 
   // It ends when the line takes the keys, when the user leaves the tab or the window, on Escape, and LINE_HOLD_MS after the key that opened it. The keys of a hold that ends without a line go nowhere.
   // `before` is a hold that this one carries on, with its keys and its end.
@@ -184,16 +180,17 @@ function define(core) {
     const tabs = win.gBrowser?.tabContainer;
     tabs?.addEventListener("TabSelect", end);
     win.addEventListener("deactivate", end);
+    win.addEventListener("unload", end);
     const hold = {
       browser,
       inner: browser?.innerWindowID,
       tokens: before?.tokens ?? [],
       ends_at,
-      claimed: false,
       stop: () => {
         win.clearTimeout(timer);
         tabs?.removeEventListener("TabSelect", end);
         win.removeEventListener("deactivate", end);
+        win.removeEventListener("unload", end);
       },
     };
     holds.set(win, hold);
@@ -239,16 +236,31 @@ function define(core) {
       // The walk that started it goes on as it does once a line took its keys.
       before.taken = true;
     }
-    const hold = Object.assign(start_hold(win, win.gBrowser?.selectedBrowser, before), { claimed: true, on_escape, keeps });
+    const hold = Object.assign(start_hold(win, win.gBrowser?.selectedBrowser, before), { on_escape, keeps, opener_is_down: before?.opener_is_down === true });
     if (from !== undefined) holds.set(from, hold);
     const is_on = () => holds.get(win) === hold;
     return { take: () => (is_on() ? take_line_keys(win) : []), end: () => settle_hold(win, hold) };
   }
 
-  // A key of a window with a claimed hold, wherever its focus is. True when the hold took it.
+  // The hold of a key that asks for a line, from before its request goes out. `end` settles the request, and does nothing to a hold that the line's opener took over.
+  // `page` is the tab browser the key was typed in, or undefined for a key typed elsewhere. `on_end(why)` runs when a line in the page took the text ("taken") and on Escape ("escape").
+  function hold_line_keys(win, { page, keeps, on_end } = {}) {
+    const hold = Object.assign(start_hold(win, win.gBrowser?.selectedBrowser), { page, keeps, on_end, opener_is_down: true });
+    return { end: () => settle_hold(win, hold) };
+  }
+
+  // A key of a window with a hold, wherever its focus is. True when the hold took it.
   function line_key(win, event) {
     const hold = holds.get(win);
-    if (!hold?.claimed) return false;
+    if (!hold) return false;
+    // A load in the page the key was typed in made a new document: its keys are its own.
+    if (hold.page !== undefined && hold.inner !== hold.page.innerWindowID) {
+      end_hold(win);
+      return false;
+    }
+    // Only the key pressed last repeats, so until another key comes a repeat is the opening key's, also when a released Shift changed its token.
+    if (!event.repeat) hold.opener_is_down = false;
+    else if (hold.opener_is_down) return true;
     const is_ours = hold.keeps?.(event) !== false;
     if (is_ours && event.key !== "Escape") {
       hold_key(hold, event);
@@ -256,7 +268,10 @@ function define(core) {
     }
     if (is_ours && !hold.on_escape) cancel_line(win, hold);
     else end_hold(win);
-    if (is_ours) hold.on_escape?.();
+    if (is_ours) {
+      hold.on_escape?.();
+      hold.on_end?.("escape");
+    }
     return is_ours;
   }
 
@@ -316,18 +331,13 @@ function define(core) {
   }
 
   // The register tokens go first in `keys`: the extension matches the whole text again and fills the register into the steps that take one.
-  function forward(result, path, walk, win, on_reply, repeat) {
+  function forward(result, path, walk, win, on_reply, event) {
+    const repeat = event.repeat === true;
     const keys = path.join(" ");
     const register_tokens = result.register_keys_ === undefined ? [] : [REGISTER_PREFIX, ...result.register_keys_.slice(REGISTER_PREFIX.length)];
-    let hold;
-    const on_line_reply = (reply) => {
-      if (hold) settle_hold(win, hold);
-      on_reply?.(reply);
-    };
     const opens_line = walk.line_keys.has(keys);
-    const sent = core.send("run", { keys: [...register_tokens, ...path].join(" "), count: result.count ?? 0, ...(repeat && { repeat: 1 }) }, opens_line ? on_line_reply : on_reply);
+    const sent = core.send_key(win, "run", { keys: [...register_tokens, ...path].join(" "), count: result.count ?? 0, ...(repeat && { repeat: 1 }) }, { opens_line, event, on_reply, on_line_end: walk.caller?.on_line_end });
     if (!sent.ok) core.log_once(`a key was not sent to DesertFox: ${sent.problem}`);
-    else if (opens_line) hold = start_hold(win, walk.browser);
     return sent.ok;
   }
 
@@ -507,10 +517,9 @@ function define(core) {
     drop_held(win);
   }
 
-  // The normal-mode walk and a line key's hold only. A key in a field goes on from here with the keys of an insert sequence still held.
+  // The normal-mode walk only. A key in a field goes on from here with the keys of an insert sequence still held.
   function reset_normal_walk(win) {
     walks.delete(win);
-    end_unclaimed_hold(win);
   }
 
   // A key in insert mode, with or without a field. A leave key ends the mode and drops the focus from a field, and the key is consumed, as in a web page. Every other key goes to the page.
@@ -551,27 +560,6 @@ function define(core) {
     return true;
   }
 
-  // A key while a line key's hold is on: it goes to the line's text, and Escape ends the hold. Undefined when no hold takes the key.
-  function line_hold_key(win, browser, event) {
-    const hold = holds.get(win);
-    if (!hold) return undefined;
-    // A load in the tab made a new document: its keys are its own, not the old line's.
-    if (hold.browser === browser && hold.inner !== browser.innerWindowID) {
-      end_hold(win);
-      return undefined;
-    }
-    if (hold.browser === browser && event.key !== "Escape") {
-      hold_key(hold, event);
-      return true;
-    }
-    if (event.key === "Escape") {
-      cancel_line(win, hold);
-      return true;
-    }
-    end_hold(win);
-    return undefined;
-  }
-
   // The key goes to Firefox when nothing draws the list. A user who binds a plain character here loses that character in a field, as on a web page.
   function show_which_key(context) {
     return core.show_root_list(context.window) === true;
@@ -585,8 +573,6 @@ function define(core) {
     // A key outside a field ends the wait: the user left the field.
     paste_armed.delete(browser);
     drop_held(win);
-    const held = line_hold_key(win, browser, event);
-    if (held !== undefined) return held;
     // <C-v>: the next key goes to the page, and a count or half-typed sequence before it is dropped. The one-shot chord too, as on a web page.
     if (is_pass_armed(browser)) {
       end_once(win);
@@ -647,14 +633,14 @@ function define(core) {
   // Returns whether the leaf ran, or was spent on purpose.
   function run_leaf(result, path, walk, context, token, on_reply) {
     const leaf = result.leaf.scope;
-    if (forwards_count(leaf, result, walk)) return forward(result, path, walk, context.window, on_reply, context.event.repeat === true);
+    if (forwards_count(leaf, result, walk)) return forward(result, path, walk, context.window, on_reply, context.event);
     if (leaf === "forward") {
       if (walk.caller?.forward?.(path.join(" "), result.count ?? 0, result.register_keys_ !== undefined) === true) return true;
       // Find is refused in private tabs, so Firefox keeps the key and its quick find works there.
       if (walk.find_keys.has(path.join(" ")) && PrivateBrowsingUtils.isWindowPrivate(context.window)) return false;
       // Without the tree's flag the extension takes no register, so the keys do nothing as before.
       if (result.register_keys_ !== undefined && !walk.sends_register) return true;
-      return forward(result, path, walk, context.window, on_reply, context.event.repeat === true);
+      return forward(result, path, walk, context.window, on_reply, context.event);
     }
     // A hint key with a register does nothing, as before: a hint yank takes no register on a locked page.
     if (result.register_keys_ !== undefined && (leaf === NOTICE_LEAF || leaf === PAGE_HINT_LEAF)) return true;
@@ -717,15 +703,15 @@ function define(core) {
   // One key sequence of the selected tab's tree, fed from a place that holds the window's keys itself: the sidebar's one-shot prefix and its e group. The core's `key_walk` hands it out.
   // It is the page's walk, so counts, registers, Space holds and the which-key prefix panels work as on a locked page. Hint keys are no leaves here unless `hint_leaves` asks: they bind nothing, and the caller says why.
   // With `hint_leaves` they act as on the page, for the locked page's own one-shot.
-  // `on_line_taken` runs when the extension takes the text of the walk's line hold for a line it opens in the page (`held_keys.take`).
+  // `on_line_end(why)` runs when the walk's line hold ends for its caller: "taken" when the extension took the text for a line it opens in the page (`held_keys.take`), and "escape".
   // A caller that runs the walk outside the tab's page (the print dialog) can take over three of its leaves. `run_native(id, args, context)` runs a native leaf in place of the core's `run_command`.
   // `modes: true` lets the tab's insert, ignore and pass-next modes take the first key, as on the page, so a feed in such a mode gives "mode" (with `taken`) and runs no leaf.
   // `forward(keys, count, has_register)` sees a forward leaf before it goes to the extension, with a register typed before it too, and returns true when it ran the leaf itself or spent it. `hint_start(keys, count, event)` makes the hint keys leaves that call it, with `hint_paths` as more such key paths, and the key stays claimed.
   // `return_focus_to` is the element that had the focus as the sequence began. After the leaf the focus goes back to it (`return_focus`): a native leaf at once, a forwarded one when the extension answers.
   // A leaf on the state's `focus_keys` or one that opens the line leaves the focus where it went, and so does an answer that comes once the sequence was cancelled or a newer one started.
   // feed(event) gives { kind }: "pending" for a key that goes on, "ran" (with `keys`, `forward` for a leaf the extension runs, and `held` while a hold keeps the group open), "line" after a key that opens the command line,
-  // "held" for a key typed while the line opens, which goes to the line's text, "none" (with `keys`, the binding's tokens typed) for a key that binds nothing, and "ended" once the walk is over without a leaf: a Space that ended a hold, or a reset, a tab switch or a load since.
-  function once_walk({ window: win, browser, tree }, { group, on_reply, on_line_taken, hint_leaves, return_focus_to, run_native: native_runner, forward: forward_hook, hint_start, hint_paths, modes } = {}) {
+  // "held" for a key that comes once the line took its text, "none" (with `keys`, the binding's tokens typed) for a key that binds nothing, and "ended" once the walk is over without a leaf: a Space that ended a hold, or a reset, a tab switch or a load since.
+  function once_walk({ window: win, browser, tree }, { group, on_reply, on_line_end, hint_leaves, return_focus_to, run_native: native_runner, forward: forward_hook, hint_start, hint_paths, modes } = {}) {
     const text = tree === undefined ? "" : tree_text(tree);
     if (text === "") return undefined;
     reset_walk(win);
@@ -733,6 +719,7 @@ function define(core) {
     const walk = new_walk(win, browser, text, caller_hints ? PAGE_HINTS : hint_leaves === true ? hint_notice_of(browser, win) : undefined, caller_hints ? hint_paths : undefined);
     walk.once = true;
     walk.caller = {
+      on_line_end,
       ...(typeof native_runner === "function" && { run_native: native_runner }),
       ...(typeof forward_hook === "function" && { forward: forward_hook }),
       ...(caller_hints && { hint_start }),
@@ -775,12 +762,8 @@ function define(core) {
     const still_on_its_page = () => walks.get(win) === walk && win.gBrowser.selectedBrowser === browser && browser.innerWindowID === walk.inner;
     function feed(event) {
       if (line_hold !== undefined) {
-        // Once the line took its text, keys still wait for it. A reset, a tab switch or the hold's time ends the wait.
-        const holding = holds.get(win) === line_hold;
-        if (!still_on_its_page() || (!holding && !line_hold.taken)) return { kind: "ended" };
-        if (holding && event.key === "Escape") cancel_line(win, line_hold);
-        else if (holding) hold_key(line_hold, event);
-        return { kind: "held" };
+        // The hold takes the keys before any caller sees them, so a key here comes after it. Once the line took its text, keys still wait for it. A reset, a tab switch or the hold's time ends the wait.
+        return { kind: still_on_its_page() && line_hold.taken ? "held" : "ended" };
       }
       const token = event_to_token(event);
       if (token === null) return { kind: "pending" };
@@ -808,7 +791,6 @@ function define(core) {
       }
       if (forward && walk.line_keys.has(keys) && holds.get(win)?.browser === browser) {
         line_hold = holds.get(win);
-        line_hold.on_taken = on_line_taken;
         finished = true;
         return { kind: "line", keys };
       }
@@ -950,7 +932,7 @@ function define(core) {
   }
 
   // Keys in a field. The core calls this, not `key`, while a text field has the focus, because the page types there. It returns true for a key it took, and false to leave the key to the page, which is the default for every key.
-  // Only the insert table's rows, a line key's hold and the one-shot are taken here: the leave key blurs the field and a send key sends the page a plain Escape. The walk resets, as a key the guards refuse resets it, so a half-typed sequence never ends in a field.
+  // Only the insert table's rows and the one-shot are taken here: the leave key blurs the field and a send key sends the page a plain Escape. The walk resets, as a key the guards refuse resets it, so a half-typed sequence never ends in a field.
   function field_key(context) {
     const { window: win, browser, event } = context;
     const token = event_to_token(event);
@@ -963,8 +945,6 @@ function define(core) {
       end_once(win);
       return false;
     }
-    const held = line_hold_key(win, browser, event);
-    if (held !== undefined) return held;
     // The key that ends pass-next goes to the page, as every key does here, the one-shot chord too.
     if (is_pass_armed(browser)) {
       reset_walk(win);
@@ -1078,13 +1058,13 @@ function define(core) {
     return visual && core.mode_owner(win) === undefined ? { ok: false, error: "The mode did not start on this page" } : { ok: true };
   });
   // The extension asks for it after a one-shot key that opens the command line in a page with DesertFox's page code, where the line opens without the module. Only the window in front, and only the text a line key's hold kept.
-  // The line then opens in the page, so the one-shot walk that held the keys lets the window go (`on_line_taken`).
+  // The line then opens in the page, so the one-shot walk that held the keys lets the window go (`on_line_end`).
   core.register_kind("held_keys.take", () => {
     const win = focused_window();
     if (!win) return { ok: true, value: "" };
     const hold = holds.get(win);
     const typed = take_line_text(win);
-    hold?.on_taken?.();
+    hold?.on_end?.("taken");
     return { ok: true, value: typed };
   });
   core.register_kind("address_bar.open", ({ text, tab_id }) => {
@@ -1280,12 +1260,12 @@ function define(core) {
         paste_armed = new WeakMap();
         mode_walks = new WeakMap();
       }
-      if (win) end_unclaimed_hold(win);
-      else for (const held_win of [...holds.keys()]) end_hold(held_win);
+      if (!win) for (const held_win of [...holds.keys()]) end_hold(held_win);
       // The module or its switch went off: what a replay held is dropped, as a page drops it when the background goes.
       if (!win) replay_holds.clear();
     },
     pending: pending_in,
+    hold_line_keys,
     claim_line_keys,
     take_cancelled_line,
     line_key,

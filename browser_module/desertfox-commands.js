@@ -567,9 +567,6 @@
       if (holds.get(win) === hold) end_hold(win);
       cancelled_holds.set(win, (cancelled_holds.get(win) ?? []).filter((each) => each !== hold));
     }
-    function end_unclaimed_hold(win) {
-      if (!holds.get(win)?.claimed) end_hold(win);
-    }
     function start_hold(win, browser2, before) {
       end_hold(win);
       const end = () => end_hold(win);
@@ -578,16 +575,17 @@
       const tabs = win.gBrowser?.tabContainer;
       tabs?.addEventListener("TabSelect", end);
       win.addEventListener("deactivate", end);
+      win.addEventListener("unload", end);
       const hold = {
         browser: browser2,
         inner: browser2?.innerWindowID,
         tokens: before?.tokens ?? [],
         ends_at,
-        claimed: false,
         stop: () => {
           win.clearTimeout(timer);
           tabs?.removeEventListener("TabSelect", end);
           win.removeEventListener("deactivate", end);
+          win.removeEventListener("unload", end);
         }
       };
       holds.set(win, hold);
@@ -621,14 +619,24 @@
         end_hold(holds.get(win) === before ? win : from);
         before.taken = true;
       }
-      const hold = Object.assign(start_hold(win, win.gBrowser?.selectedBrowser, before), { claimed: true, on_escape, keeps });
+      const hold = Object.assign(start_hold(win, win.gBrowser?.selectedBrowser, before), { on_escape, keeps, opener_is_down: before?.opener_is_down === true });
       if (from !== void 0) holds.set(from, hold);
       const is_on = () => holds.get(win) === hold;
       return { take: () => is_on() ? take_line_keys(win) : [], end: () => settle_hold(win, hold) };
     }
+    function hold_line_keys(win, { page, keeps, on_end } = {}) {
+      const hold = Object.assign(start_hold(win, win.gBrowser?.selectedBrowser), { page, keeps, on_end, opener_is_down: true });
+      return { end: () => settle_hold(win, hold) };
+    }
     function line_key(win, event) {
       const hold = holds.get(win);
-      if (!hold?.claimed) return false;
+      if (!hold) return false;
+      if (hold.page !== void 0 && hold.inner !== hold.page.innerWindowID) {
+        end_hold(win);
+        return false;
+      }
+      if (!event.repeat) hold.opener_is_down = false;
+      else if (hold.opener_is_down) return true;
       const is_ours = hold.keeps?.(event) !== false;
       if (is_ours && event.key !== "Escape") {
         hold_key(hold, event);
@@ -636,7 +644,10 @@
       }
       if (is_ours && !hold.on_escape) cancel_line(win, hold);
       else end_hold(win);
-      if (is_ours) hold.on_escape?.();
+      if (is_ours) {
+        hold.on_escape?.();
+        hold.on_end?.("escape");
+      }
       return is_ours;
     }
     function tree_text(tree) {
@@ -680,18 +691,13 @@
       const counted = count !== void 0 && typeof count_rule === "object" ? { ...args, [count_rule.param]: count } : args;
       return { native, args: counted, times: count !== void 0 && count_rule === "repeat" ? Math.min(count, MAX_NATIVE_REPEAT) : 1 };
     }
-    function forward(result, path, walk, win, on_reply, repeat) {
+    function forward(result, path, walk, win, on_reply, event) {
+      const repeat = event.repeat === true;
       const keys = path.join(" ");
       const register_tokens = result.register_keys_ === void 0 ? [] : [REGISTER_PREFIX, ...result.register_keys_.slice(REGISTER_PREFIX.length)];
-      let hold;
-      const on_line_reply = (reply) => {
-        if (hold) settle_hold(win, hold);
-        on_reply?.(reply);
-      };
       const opens_line = walk.line_keys.has(keys);
-      const sent = core2.send("run", { keys: [...register_tokens, ...path].join(" "), count: result.count ?? 0, ...repeat && { repeat: 1 } }, opens_line ? on_line_reply : on_reply);
+      const sent = core2.send_key(win, "run", { keys: [...register_tokens, ...path].join(" "), count: result.count ?? 0, ...repeat && { repeat: 1 } }, { opens_line, event, on_reply, on_line_end: walk.caller?.on_line_end });
       if (!sent.ok) core2.log_once(`a key was not sent to DesertFox: ${sent.problem}`);
-      else if (opens_line) hold = start_hold(win, walk.browser);
       return sent.ok;
     }
     function start_page_hints(result, path, context) {
@@ -837,7 +843,6 @@
     }
     function reset_normal_walk(win) {
       walks.delete(win);
-      end_unclaimed_hold(win);
     }
     function insert_key(context, token) {
       const row = insert_row_of(context, token);
@@ -870,24 +875,6 @@
       set_flag(ignored, browser2, false);
       return true;
     }
-    function line_hold_key(win, browser2, event) {
-      const hold = holds.get(win);
-      if (!hold) return void 0;
-      if (hold.browser === browser2 && hold.inner !== browser2.innerWindowID) {
-        end_hold(win);
-        return void 0;
-      }
-      if (hold.browser === browser2 && event.key !== "Escape") {
-        hold_key(hold, event);
-        return true;
-      }
-      if (event.key === "Escape") {
-        cancel_line(win, hold);
-        return true;
-      }
-      end_hold(win);
-      return void 0;
-    }
     function show_which_key(context) {
       return core2.show_root_list(context.window) === true;
     }
@@ -898,8 +885,6 @@
       if (token === "<Escape>" && stop_replay(win, browser2, event)) return true;
       paste_armed.delete(browser2);
       drop_held(win);
-      const held = line_hold_key(win, browser2, event);
-      if (held !== void 0) return held;
       if (is_pass_armed(browser2)) {
         end_once(win);
         set_flag(pass_armed, browser2, false);
@@ -945,12 +930,12 @@
     const forwards_count = (leaf, result, walk) => typeof leaf === "object" && leaf !== null && FORWARDED_COUNT_KEYS.has(leaf.native) && result.count > 1 && result.register_keys_ === void 0 && walk.caller?.run_native === void 0;
     function run_leaf(result, path, walk, context, token, on_reply) {
       const leaf = result.leaf.scope;
-      if (forwards_count(leaf, result, walk)) return forward(result, path, walk, context.window, on_reply, context.event.repeat === true);
+      if (forwards_count(leaf, result, walk)) return forward(result, path, walk, context.window, on_reply, context.event);
       if (leaf === "forward") {
         if (walk.caller?.forward?.(path.join(" "), result.count ?? 0, result.register_keys_ !== void 0) === true) return true;
         if (walk.find_keys.has(path.join(" ")) && PrivateBrowsingUtils.isWindowPrivate(context.window)) return false;
         if (result.register_keys_ !== void 0 && !walk.sends_register) return true;
-        return forward(result, path, walk, context.window, on_reply, context.event.repeat === true);
+        return forward(result, path, walk, context.window, on_reply, context.event);
       }
       if (result.register_keys_ !== void 0 && (leaf === NOTICE_LEAF || leaf === PAGE_HINT_LEAF)) return true;
       if (leaf === NOTICE_LEAF) return notice_once(path, context.browser);
@@ -999,7 +984,7 @@
       if (!sent.ok) core2.log_once(`a mode key was not recorded in the macro: ${sent.problem}`);
     }
     core2.share_macro_report?.(report_mode_step);
-    function once_walk({ window: win, browser: browser2, tree }, { group, on_reply, on_line_taken, hint_leaves, return_focus_to, run_native: native_runner, forward: forward_hook, hint_start, hint_paths, modes } = {}) {
+    function once_walk({ window: win, browser: browser2, tree }, { group, on_reply, on_line_end, hint_leaves, return_focus_to, run_native: native_runner, forward: forward_hook, hint_start, hint_paths, modes } = {}) {
       const text = tree === void 0 ? "" : tree_text(tree);
       if (text === "") return void 0;
       reset_walk(win);
@@ -1007,6 +992,7 @@
       const walk = new_walk(win, browser2, text, caller_hints ? PAGE_HINTS : hint_leaves === true ? hint_notice_of(browser2, win) : void 0, caller_hints ? hint_paths : void 0);
       walk.once = true;
       walk.caller = {
+        on_line_end,
         ...typeof native_runner === "function" && { run_native: native_runner },
         ...typeof forward_hook === "function" && { forward: forward_hook },
         ...caller_hints && { hint_start }
@@ -1043,11 +1029,7 @@
       const still_on_its_page = () => walks.get(win) === walk && win.gBrowser.selectedBrowser === browser2 && browser2.innerWindowID === walk.inner;
       function feed(event) {
         if (line_hold !== void 0) {
-          const holding = holds.get(win) === line_hold;
-          if (!still_on_its_page() || !holding && !line_hold.taken) return { kind: "ended" };
-          if (holding && event.key === "Escape") cancel_line(win, line_hold);
-          else if (holding) hold_key(line_hold, event);
-          return { kind: "held" };
+          return { kind: still_on_its_page() && line_hold.taken ? "held" : "ended" };
         }
         const token = event_to_token(event);
         if (token === null) return { kind: "pending" };
@@ -1074,7 +1056,6 @@
         }
         if (forward2 && walk.line_keys.has(keys) && holds.get(win)?.browser === browser2) {
           line_hold = holds.get(win);
-          line_hold.on_taken = on_line_taken;
           finished = true;
           return { kind: "line", keys };
         }
@@ -1201,8 +1182,6 @@
         end_once(win);
         return false;
       }
-      const held = line_hold_key(win, browser2, event);
-      if (held !== void 0) return held;
       if (is_pass_armed(browser2)) {
         reset_walk(win);
         end_once(win);
@@ -1300,7 +1279,7 @@
       if (!win) return { ok: true, value: "" };
       const hold = holds.get(win);
       const typed = take_line_text(win);
-      hold?.on_taken?.();
+      hold?.on_end?.("taken");
       return { ok: true, value: typed };
     });
     core2.register_kind("address_bar.open", ({ text, tab_id }) => {
@@ -1469,11 +1448,11 @@
           paste_armed = /* @__PURE__ */ new WeakMap();
           mode_walks = /* @__PURE__ */ new WeakMap();
         }
-        if (win) end_unclaimed_hold(win);
-        else for (const held_win of [...holds.keys()]) end_hold(held_win);
+        if (!win) for (const held_win of [...holds.keys()]) end_hold(held_win);
         if (!win) replay_holds.clear();
       },
       pending: pending_in,
+      hold_line_keys,
       claim_line_keys,
       take_cancelled_line,
       line_key,

@@ -385,6 +385,22 @@ test("e starts in a DevTools window of its own, which has no tab browser, and se
   assert.deepEqual(runs_of(firefox), [{ keys: "e J", count: 0 }]);
 });
 
+test("a line key in the pane group of a DevTools window holds the keys typed behind it, and another key of the group holds nothing", async () => {
+  const tree = { children: { e: { children: { J: "forward", o: "forward" } } }, line_keys: ["e o"] };
+  for (const [key, holds] of [["o", true], ["J", false]] as const) {
+    const { window, press, firefox } = started({ written: { ...STATE, tree }, with_walk: true });
+    await settle();
+    (window.win as { gBrowser?: unknown }).gBrowser = undefined;
+    press("e", {});
+    assert.equal(press(key, key === "J" ? E_SIDE : {}), true);
+    assert.equal(press("q"), holds, `q behind e ${key}`);
+    assert.deepEqual(runs_of(firefox), [{ keys: `e ${key}`, count: 0 }]);
+    if (!holds) continue;
+    const win = vm.runInContext("globalThis", window.win.context!);
+    assert.deepEqual(JSON.parse(JSON.stringify((firefox.Services.desertfox_browser_module as { claim_line_keys(win: unknown): { take(): string[] } }).claim_line_keys(win).take())), ["q"]);
+  }
+});
+
 test("toolbox_place names a docked toolbox even under its own about:devtools-toolbox document, and a toolbox tab and the page apart", async () => {
   const { firefox, window, dom, tree } = started();
   await settle();

@@ -591,7 +591,7 @@ function claimed(options: { keeps?: (event: unknown) => boolean } = {}) {
   return { ...world, win, held, escapes: () => escapes };
 }
 
-test("a claimed hold takes every key of the window, also one in a field, in DevTools or in the panel, and keeps Enter, Backspace and Ctrl keys in order", () => {
+test("the opener's hold takes every key of the window, also one in a field, in DevTools or in the panel, and keeps Enter, Backspace and Ctrl keys in order", () => {
   const { press, held, runs } = claimed();
   const elsewhere = { localName: "browser", id: "the panel's" };
   const events = [press("Enter"), press("Backspace", { target: elsewhere, originalTarget: elsewhere }), press("w", { ctrlKey: true }), press(" ", { shiftKey: true }), press("B")];
@@ -608,7 +608,7 @@ test("a claimed hold takes every key of the window, also one in a field, in DevT
   assert.deepEqual(runs(), [{ keys: ":", count: 0 }, { keys: "u", count: 0 }], "the keys are the page's again");
 });
 
-test("a claimed hold ends with its keys dropped: on Escape, which it tells its opener, a tab switch, leaving the window, its time limit, the opener's end and the module going off", () => {
+test("the opener's hold ends with its keys dropped: on Escape, which it tells its opener, a tab switch, leaving the window, its time limit, the opener's end and the module going off", () => {
   const ends: [string, number, (world: ReturnType<typeof claimed>) => void][] = [
     ["Escape", 1, (world) => assert.equal(world.press("Escape").prevented, true)],
     ["a tab switch", 0, (world) => world.window.fire_tab_select()],
@@ -627,7 +627,7 @@ test("a claimed hold ends with its keys dropped: on Escape, which it tells its o
   }
 });
 
-test("a key typed where the user moved the focus to ends a claimed hold and stays there", () => {
+test("a key typed where the user moved the focus to ends the opener's hold and stays there", () => {
   const search_box = { localName: "input" };
   const { press, held, escapes } = claimed({ keeps: (event) => (event as { target?: unknown }).target !== search_box });
   press("b");
@@ -1596,11 +1596,11 @@ test("a one-shot walk runs one sequence of the tree with its count, starts insid
 
 test("after a one-shot line key the walk holds the typed text for the line, and a reset or a tab switch ends a walk under way", () => {
   const tree: ScopeTree = { children: { g: { children: { t: "forward" } }, ":": "forward" }, line_keys: [":"] };
-  const { core, window: fake, second, press, on_tab } = started({ written: state({ tree }) });
+  const { core, window: fake, first, second, press, on_tab } = started({ written: state({ tree }) });
   const window = { win: vm.runInContext("globalThis", fake.win.context!) };
   const walk = walk_of(core, window.win)!;
-  assert.equal(walk.feed(key_event(":")).kind, "line");
-  assert.deepEqual(["a", "b"].map((key) => walk.feed(key_event(key)).kind), ["held", "held"]);
+  assert.equal(walk.feed(key_event(":", { target: first.browser, originalTarget: first.browser })).kind, "line");
+  assert.ok(["a", "b"].every((key) => press(key).prevented));
   walk.end();
   assert.equal(core.claim_line_keys(window.win).take().join(""), "ab", "the end of the walk dropped the line's text");
   const reset = walk_of(core, window.win)!;

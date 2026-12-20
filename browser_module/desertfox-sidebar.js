@@ -571,18 +571,15 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     const KIND_UNKNOWN = new Set(["the kind is not on the allow list", "no handler for this kind"]);
 
     // `/`: the extension opens the line. Only an extension that does not know the kind gets the all tabs panel, since a panel would show beside a command line the extension may have opened. Any other failed reply opens nothing here and the console log holds its error. A send that reached nothing opens the panel too.
-    function strip_filter(win) {
+    function strip_filter(win, _place, _keys, event) {
       if (find_missing) return all_tabs_panel(win);
       const tab_id = ExtensionParent.apiManager.global.tabTracker.getId(win.gBrowser.selectedTab);
-      let held;
-      const sent = core.send("strip_find.ask", { tab_id }, (reply) => {
-        // The reply is ok also when no line opened, and an open panel holds the keys itself by then.
-        held?.end();
+      const on_reply = (reply) => {
         if (reply.ok) return;
         if (KIND_UNKNOWN.has(reply.error)) all_tabs_panel(win);
         else core.log_once(`the strip find was refused: ${reply.error}`);
-      });
-      if (sent.ok) held = core.claim_line_keys(win);
+      };
+      const sent = core.send_key(win, "strip_find.ask", { tab_id }, { opens_line: true, event, on_reply });
       return sent.ok || all_tabs_panel(win);
     }
 
@@ -930,7 +927,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       end_once(win);
       const chords = chords_in(win);
       const once = { element, chords: chords.length > 0 ? chords : [ONCE_KEY], waiting: false, walk: undefined, open_turns: [] };
-      once.walk = core.key_walk(win, { group, once: group === undefined, ...(quiet && { root_list: false }), return_focus_to: element, on_reply: () => after_reply(win, once), on_line_taken: () => line_taken(win, once) });
+      once.walk = core.key_walk(win, { group, once: group === undefined, ...(quiet && { root_list: false }), return_focus_to: element, on_reply: () => after_reply(win, once), on_line_end: (why) => (why === "taken" ? line_taken(win, once) : onces.get(win) === once && end_once(win)) });
       if (!once.walk) return { ok: false, error: "DesertFox sent no keys for here" };
       // A key typed before the chord is not the start of a row or a binding typed after the sequence.
       forget_held_keys(win);
@@ -1078,8 +1075,6 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       // The auto-repeat of the chord that armed the hold ends nothing.
       if (once.chords.includes(token) && event.repeat) return;
       if (once.chords.includes(token)) chord_at.set(win, Date.now());
-      // The walk cancels the line that is on its way.
-      if (token === ESCAPE && once.waiting) once.walk.feed(event);
       if (token === ESCAPE || once.chords.includes(token)) return end_once(win);
       // A leaf that switches the tab (`J`) fires TabSelect inside the feed and can move the focus there too, and that must not cancel the walk.
       const close_turn = open_turn(win, once, event);
@@ -1371,11 +1366,11 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
 
     // A count repeats the moves of a row. The others drop it: `5G` has no page meaning, and `x` must never close many tabs on one key.
     // The first run decides whether the key is taken. A later one that refuses (the focus left) stops the repeat.
-    function run_counted(win, place, choice, count) {
+    function run_counted(win, place, choice, count, event) {
       const repeats = count.length === 0 || !REPEATED.has(choice.id) ? 1 : Math.min(Number(count.map((digit) => digit.key).join("")), MAX_REPEAT);
       const act = ACTIONS[choice.id][place.kind];
       for (let done = 0; done < repeats; done++) {
-        if (act(win, place, choice.keys) === false) return done > 0;
+        if (act(win, place, choice.keys, event) === false) return done > 0;
       }
       return true;
     }
@@ -1519,7 +1514,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         return;
       }
       // The action runs first, so one that refuses or throws leaves the key to Firefox.
-      if (choice.id && !run_counted(win, place, choice, count)) return;
+      if (choice.id && !run_counted(win, place, choice, count, event)) return;
       event.preventDefault();
       event.stopPropagation();
     }
