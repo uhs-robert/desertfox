@@ -193,6 +193,14 @@ test("releases below 1.0.3, prereleases, drafts and betas are left alone", () =>
   assert.deepEqual(versions_to_attach(releases), ["1.0.3", "1.0.5"]);
 });
 
+test("a stable release after a middle-number bump is attached like any other", () => {
+  const releases = [
+    { tag_name: "v1.0.9", prerelease: false, draft: false, assets: ["desertfox-1.0.9.xpi"] },
+    { tag_name: "v1.1.0", prerelease: false, draft: false, assets: [] },
+  ];
+  assert.deepEqual(versions_to_attach(releases), ["1.1.0"]);
+});
+
 test("v1.0.2 gets no AMO request and no upload", async (t) => {
   const world = await make_world(t, [{ tag_name: "v1.0.2" }], { "1.0.2": { status: 200, xpi: make_xpi(good_manifest("1.0.2")) } });
   const done = await world.run();

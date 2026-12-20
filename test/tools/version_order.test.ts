@@ -15,7 +15,7 @@ function firefox_compare(a: string, b: string): number {
 }
 
 // Oldest to newest. Betas count up from the release before them.
-const ascending = ["0.1.21", "0.1.23", "0.1.23.1", "0.1.23.2", "0.1.23.10", "0.1.24", "0.1.24.1", "0.2.0", "1.0.0"];
+const ascending = ["0.1.21", "0.1.23", "0.1.23.1", "0.1.23.2", "0.1.23.10", "0.1.24", "0.1.24.1", "0.2.0", "1.0.0", "1.0.3", "1.0.3.1", "1.0.3.130", "1.0.4", "1.1.0", "1.1.0.1", "1.1.0.130", "1.1.1", "1.2.0"];
 
 const host_order = (a: string, b: string): number | undefined => {
   const script = [

@@ -143,6 +143,16 @@ test("versions compare by number across a base bump", () => {
   assert.deepEqual(decision.pending.map((marker) => marker.version), ["1.0.3.5"]);
 });
 
+test("betas of a bumped middle number sort above every beta of the old base", () => {
+  const old_base = { version: "1.0.3.900", run_id: 900, sha: OLD };
+  const first_minor = { version: "1.1.0.5", run_id: 5, sha: OLD };
+  const decision = plan_beta({ ...settled, channel_version: old_base.version, prereleases: [], markers: [first_minor, old_base], builds: [] });
+  assert.deepEqual(decision.pending.map((marker) => marker.version), ["1.1.0.5"]);
+  // Once 1.1.0.5 is published, an older base's upload is superseded and waits for nothing.
+  const published = plan_beta({ ...settled, channel_version: "1.1.0.5", prereleases: [{ version: "1.1.0.5", target_sha: OLD }], markers: [first_minor, { version: "1.0.3.901", run_id: 901, sha: OLDER }], builds: [] });
+  assert.deepEqual(published.pending, []);
+});
+
 test("the API rows keep only beta prereleases and live main artifacts", () => {
   assert.deepEqual(
     parse_prereleases([
@@ -184,6 +194,9 @@ test("the command writes the outputs the workflow reads and refuses a bad base v
     "builds=[]",
     "channel_version=1.0.2.10",
   ]);
+  const bumped = spawnSync(process.execPath, ["--no-warnings", script, ...args, "--base", "1.1.0"], { encoding: "utf8", env: { ...process.env, GITHUB_OUTPUT: join(dir, "output_bumped") } });
+  assert.equal(bumped.status, 0, bumped.stderr);
+  assert.match(readFileSync(join(dir, "output_bumped"), "utf8"), /^version=1\.1\.0\.12$/m);
   const bad = spawnSync(process.execPath, ["--no-warnings", script, ...args, "--base", "1.0.2-rc"], { encoding: "utf8" });
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /not a stable x\.y\.z/);
