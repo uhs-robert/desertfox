@@ -8,16 +8,22 @@ import { RuntimeRefusal } from "../shared/command.ts";
 import type { CommandContext } from "../shared/command.ts";
 import type { BoundInvocation } from "../shared/invocation.ts";
 import type { Outcome, RegisterItem, RegisterRead, RegisterRequest, RegisterWrite, RegisterYank } from "../shared/messages/content.ts";
-import { BLACK_HOLE_REGISTER, CLIPBOARD_REGISTER, register_kind, register_text, SEARCH_DIRECTION_REGISTER, SEARCH_QUERY_REGISTER, storage_name, text_with_guessed_kind, UNNAMED_REFUSES_ADDON_TEXT, UNNAMED_REGISTER } from "../shared/register_names.ts";
+import { BLACK_HOLE_REGISTER, CLIPBOARD_REGISTER, clipboard_register, register_kind, register_text, SEARCH_DIRECTION_REGISTER, SEARCH_QUERY_REGISTER, storage_name, text_with_guessed_kind, UNNAMED_REFUSES_ADDON_TEXT, UNNAMED_REGISTER } from "../shared/register_names.ts";
 import type { RegisterText } from "../shared/register_names.ts";
 import { create_write_queue } from "./store_turns.ts";
 import { appended } from "../shared/vim_edit/registers.ts";
-import { ADDON_UNNAMED_REGISTERS_PRIVATE_STORAGE_KEY, ADDON_UNNAMED_REGISTERS_STORAGE_KEY, REGISTER_MEMORY_STORAGE_PREFIX, REGISTER_PRIVATE_STORAGE_PREFIX, REGISTER_STORAGE_PREFIX, UNNAMED_REGISTER_STORAGE_KEY } from "../shared/config/storage_keys.ts";
+import { ADDON_UNNAMED_REGISTERS_PRIVATE_STORAGE_KEY, ADDON_UNNAMED_REGISTERS_STORAGE_KEY, CLIPBOARD_REGISTER_STORAGE_KEY, REGISTER_MEMORY_STORAGE_PREFIX, REGISTER_PRIVATE_STORAGE_PREFIX, REGISTER_STORAGE_PREFIX, UNNAMED_REGISTER_STORAGE_KEY } from "../shared/config/storage_keys.ts";
 import { refused_as, warn_and_go } from "../shared/swallow.ts";
 import { text_origin_of } from "./text_origin.ts";
 import type { TextOrigin } from "./text_origin.ts";
 
 export type RegisterValue = RegisterText | BoundInvocation[];
+
+function within_limit<Value>(job: Promise<Value>, limit_ms = CLIPBOARD_LIMIT_MS): Promise<Value> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => void (timer = setTimeout(() => reject(new RuntimeRefusal("The clipboard did not answer")), limit_ms)));
+  return Promise.race([job, late]).finally(() => clearTimeout(timer));
+}
 
 export type StoredMacro = { steps: BoundInvocation[]; from_addon: boolean };
 
@@ -27,7 +33,11 @@ export type RegisterStoreDeps = {
   local: () => RegisterArea;
   session: () => RegisterArea;
   clipboard: { read: () => Promise<string>; write: (text: string) => Promise<void> };
+  // How long a clipboard read or write may take. A program that owns the clipboard and never answers must not hold the registers, so the call fails after it.
+  clipboard_limit_ms?: number;
 };
+
+const CLIPBOARD_LIMIT_MS = 900;
 
 // A value from before block registers has no `block`. A `block` that is no width leaves the value to the readers, which skip it.
 const is_block_width = (block: unknown): boolean => Number.isSafeInteger(block) && (block as number) > 0;
@@ -62,6 +72,10 @@ export function describe_value(value: RegisterValue): string {
 }
 
 export function create_register_store(deps: RegisterStoreDeps) {
+  const clipboard = {
+    read: () => within_limit(deps.clipboard.read(), deps.clipboard_limit_ms),
+    write: (text: string) => within_limit(deps.clipboard.write(text), deps.clipboard_limit_ms),
+  };
 
   const refuse_unknown = (name: string): never => {
     throw new RuntimeRefusal(`No register named ${name}`);
@@ -107,6 +121,11 @@ export function create_register_store(deps: RegisterStoreDeps) {
     }));
   }
 
+  async function last_clipboard_write(): Promise<RegisterText | undefined> {
+    const value: unknown = (await deps.session().get(CLIPBOARD_REGISTER_STORAGE_KEY))[CLIPBOARD_REGISTER_STORAGE_KEY];
+    return is_register_text(value) ? value : undefined;
+  }
+
   const read_stored = async (name: string, is_private: boolean) => (await stored_values([name], is_private)).get(name)?.value;
 
   const in_turn = create_write_queue();
@@ -141,7 +160,8 @@ export function create_register_store(deps: RegisterStoreDeps) {
     const kind = register_kind(name);
     if (kind === undefined) return refuse_unknown(name);
     if (kind === "black_hole") return undefined;
-    if (kind === "clipboard") return text_with_guessed_kind(await deps.clipboard.read());
+    // In the write queue, so a read sees the text of a write that is still on its way together with its kind.
+    if (kind === "clipboard") return in_turn(async () => clipboard_register(await clipboard.read(), await last_clipboard_write()));
     if (kind === "unnamed" && addon !== undefined) return unnamed_for_addon(addon, is_private);
     return read_stored(name, is_private);
   }
@@ -153,12 +173,20 @@ export function create_register_store(deps: RegisterStoreDeps) {
   }
 
   // The named register first, so a refused one leaves the unnamed register as it was.
-  async function yank_now(name: string, text: RegisterText, origin: TextOrigin): Promise<void> {
+  // `writes_clipboard`: the sender has not written the clipboard, as a copy command has. A direct caller of the store has. A clipboard that refuses still leaves the text in the unnamed register, and the refusal comes after.
+  async function yank_now(name: string, text: RegisterText, origin: TextOrigin, writes_clipboard: boolean): Promise<void> {
     if (name === BLACK_HOLE_REGISTER) return;
-    // The content script wrote the clipboard already.
-    if (name !== "" && name !== UNNAMED_REGISTER && name !== CLIPBOARD_REGISTER) await write_now(name, text, origin);
+    let clipboard_refusal: unknown;
+    if (register_kind(name) === "clipboard") {
+      try {
+        if (writes_clipboard) await write_now(name, text, origin);
+      } catch (error) {
+        clipboard_refusal = error;
+      }
+    } else if (name !== "" && name !== UNNAMED_REGISTER) await write_now(name, text, origin);
     if (!origin.from_addon) await write_now(UNNAMED_REGISTER, text, origin);
     else if (origin.addon !== undefined) await write_addon_unnamed(origin.addon, text, origin.is_private);
+    if (clipboard_refusal !== undefined) throw clipboard_refusal;
   }
 
   // The add-on's own text goes in its entry. The newest yank is the last key, and the oldest one leaves at the cap.
@@ -177,7 +205,8 @@ export function create_register_store(deps: RegisterStoreDeps) {
     if (kind === "black_hole") return;
     if (kind === "clipboard") {
       if (Array.isArray(value)) throw new RuntimeRefusal("The clipboard register holds text only");
-      return deps.clipboard.write(register_text(value));
+      await clipboard.write(register_text(value));
+      return deps.session().set({ [CLIPBOARD_REGISTER_STORAGE_KEY]: value });
     }
     // Only a yank fills an add-on's own register. A plain write is the external editor's refused text, which goes to the clipboard.
     if (from_addon && kind === "unnamed") throw new RuntimeRefusal(UNNAMED_REFUSES_ADDON_TEXT);
@@ -202,8 +231,8 @@ export function create_register_store(deps: RegisterStoreDeps) {
   // Every name listed and offered for completion, with a short preview. `+` shows the clipboard and `_` never has a value, so it is left out.
   async function items(is_private: boolean): Promise<RegisterItem[]> {
     const rows: RegisterItem[] = [...(await stored_values(LISTED_ORDER, is_private))].map(([name, { value }]) => ({ name, description: describe_value(value) }));
-    const clipboard = await refused_as(deps.clipboard.read(), "");
-    return clipboard === "" ? rows : [...rows, { name: CLIPBOARD_REGISTER, description: describe_value(text_with_guessed_kind(clipboard)) }];
+    const text = await refused_as(clipboard.read(), "");
+    return text === "" ? rows : [...rows, { name: CLIPBOARD_REGISTER, description: describe_value(clipboard_register(text, undefined)) }];
   }
 
   // The letters that hold a macro, for which-key under the macro keys. A text register is not listed.
@@ -217,7 +246,7 @@ export function create_register_store(deps: RegisterStoreDeps) {
     read_macro: after_migration(read_macro),
     macro_items: after_migration(macro_items),
     write: after_migration((name: string, value: RegisterValue, origin: TextOrigin) => in_turn(() => write_now(name, value, origin))),
-    yank: after_migration((name: string, text: RegisterText, origin: TextOrigin) => in_turn(() => yank_now(name, text, origin))),
+    yank: after_migration((name: string, text: RegisterText, origin: TextOrigin, writes_clipboard?: boolean) => in_turn(() => yank_now(name, text, origin, writes_clipboard === true))),
     items: after_migration(items),
     // Called at each start, so a stored value takes the new shape even before anything reads it.
     kind_migrated,
@@ -258,7 +287,7 @@ export async function answer_register_request(store: RegisterStore, request: Reg
   if (typeof request.text !== "string") return { ok: false, message: "A register write needs text" };
   const block = request.type === "register_yank" && request.linewise !== true && is_block_width(request.block) ? { block: request.block } : {};
   const text = { text: request.text, linewise: request.linewise === true, ...block };
-  const writing = request.type === "register_yank" ? store.yank(request.name, text, origin) : store.write(request.name, text, origin);
+  const writing = request.type === "register_yank" ? store.yank(request.name, text, origin, request.written !== true) : store.write(request.name, text, origin);
   return writing.then(
     () => ({ ok: true }),
     (error: unknown) => ({ ok: false, message: error instanceof Error ? error.message : String(error) }),

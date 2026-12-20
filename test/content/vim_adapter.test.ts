@@ -433,9 +433,9 @@ test("a put of an empty register edits nothing", async () => {
   assert.equal(s.log.length, 0);
 });
 
-test("a register the engine does not take is refused before any key reaches it", async () => {
+test("a register the engine does not take (the search register) is refused before any key reaches it", async () => {
   const s = setup("ab", 0);
-  const outcome = (await s.session.run(["p"], "+", undefined)) as { ok: boolean; message: string };
+  const outcome = (await s.session.run(["p"], "/", undefined)) as { ok: boolean; message: string };
   assert.equal(outcome.ok, false);
   assert.match(outcome.message, /not available/);
   assert.equal(s.log.length, 0);
@@ -1827,4 +1827,83 @@ test("a block load that finishes after the session restarted replays nothing", a
   loads[0]!({ ok: true });
   assert.equal((await stale).cancelled, true);
   assert.equal(s.parts.at(-1), undefined, "no block mode started");
+});
+
+// The clipboard registers: the session reads and writes `+`, and `*` is `+` everywhere below the key layer.
+test('"+p and "*p read the clipboard register, and a yank writes it beside the unnamed one', async () => {
+  for (const name of ["+", "*"]) {
+    const s = setup("ab", 0);
+    s.store.set("+", { text: "XY", linewise: false });
+    await s.session.run(["p"], name, undefined);
+    assert.equal(s.box.value, "aXYb", name);
+    assert.deepEqual(s.reads, ["+"], `${name} reads the register the store knows as +`);
+    await s.session.run(["y", "y"], name, undefined);
+    assert.deepEqual(s.written.at(-1)!.map((wrote) => wrote.name), ["+", '"'], name);
+  }
+});
+
+test("a visual put and a dot repeat of a put read the clipboard register too", async () => {
+  const s = setup("ab cd", 0);
+  s.store.set("+", { text: "ZZ", linewise: false });
+  await type(s, "v", "l", '"', "*");
+  s.session.on_token("p");
+  await Promise.all(s.holds);
+  assert.equal(s.box.value, "ZZ cd");
+  assert.deepEqual(s.reads, ["+"]);
+  s.store.set("+", { text: "Q", linewise: false });
+  await s.session.run(["."], undefined, undefined);
+  assert.deepEqual(s.reads, ["+", "+"], "the dot reads the clipboard again, as vim does");
+});
+
+test("a clipboard register that the host says is lines puts them on their own lines below the cursor, and one line goes in at the cursor", async () => {
+  const lines = setup("ab\ncd", 1);
+  lines.store.set("+", { text: "one\ntwo", linewise: true });
+  await lines.session.run(["p"], "+", undefined);
+  assert.equal(lines.box.value, "ab\none\ntwo\ncd");
+  const one = setup("ab\ncd", 0);
+  one.store.set("+", { text: "X", linewise: false });
+  await one.session.run(["p"], "+", undefined);
+  assert.equal(one.box.value, "aXb\ncd");
+});
+
+test("a put from + keeps the keys after it held until the read answers, and holds them the moment it is asked", async () => {
+  const s = setup("ab", 0);
+  const read = hold_reads(s);
+  const outcome = s.session.run(["p"], "+", undefined);
+  assert.equal(s.holds.length, 1, "the keys are held before the read could answer");
+  read.answer({ text: "XY", linewise: false });
+  await s.holds[0];
+  assert.equal(s.box.value, "aXYb");
+  assert.deepEqual(await outcome, { ok: true });
+});
+
+test("an empty clipboard puts nothing and releases the keys", async () => {
+  const s = setup("ab", 0);
+  const read = hold_reads(s);
+  const outcome = s.session.run(["p"], "+", undefined);
+  read.answer(undefined);
+  await outcome;
+  assert.deepEqual([s.box.value, s.log], ["ab", []]);
+});
+
+test("a clipboard read that resolves after the session ended, the focus moved or the box went away edits nothing, and the held keys are released", async () => {
+  for (const leave of [(s: Setup) => s.session.exit(), (s: Setup) => void (s.focus.element = box_with("alpha", 0)), (s: Setup) => void (s.box.isConnected = false)]) {
+    const s = setup("ab", 0);
+    const read = hold_reads(s);
+    const outcome = s.session.run(["p"], "+", undefined);
+    leave(s);
+    read.answer({ text: "XY", linewise: false });
+    assert.deepEqual(await outcome, { ok: true, cancelled: true });
+    assert.equal(s.box.value, "ab");
+    assert.deepEqual(s.log, []);
+    await s.holds[0];
+  }
+});
+
+test("two puts from + and * in a row land one after the other", async () => {
+  const s = setup("one two", 0);
+  s.store.set("+", { text: "X", linewise: false });
+  await s.session.run(["p"], "+", undefined);
+  await s.session.run(["p"], "*", undefined);
+  assert.equal(s.box.value, "oXXne two");
 });

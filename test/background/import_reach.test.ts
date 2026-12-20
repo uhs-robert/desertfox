@@ -257,3 +257,10 @@ test("a site bind's choice list is walked, so a key press or host verb inside an
   assert.deepEqual(runs(reach, "clipboard_or_page").map((line) => line.split(" | ").slice(0, 2).join(" | ")), ["zc | site a.test"]);
   assert.deepEqual(reach.keys.host.rows.map((row) => row.keys), ["zn"]);
 });
+
+test('a vim key that names the clipboard register, as + or as *, is listed with the clipboard keys', () => {
+  const plain = reach_of({ "keymap.toml": '[vim]\nzy = "vim.operator --operator=yank --register=a"\n' });
+  const starred = reach_of({ "keymap.toml": '[vim]\nzy = "vim.operator --operator=yank --register=*"\nzp = "vim.put --register=+"\n' });
+  assert.deepEqual(plain.keys.clipboard_or_page.rows.map((row) => row.keys), []);
+  assert.deepEqual(starred.keys.clipboard_or_page.rows.map((row) => row.keys).sort(), ["zp", "zy"]);
+});

@@ -425,6 +425,43 @@ test("a yank reaches the register store and p puts it back", async (t) => {
   await until(() => line.input.value === "twoone two", "the put");
 });
 
+test('a yank into + and a yank into * both name + in the message, so the store writes the clipboard', async (t) => {
+  const line = await open_line(t);
+  line.press(..."one two", "Escape", '"', "+", "y", "i", "w");
+  await until(() => line.sent.some(({ type }) => type === "register_yank"), "the yank");
+  line.press('"', "*", "y", "y");
+  await until(() => line.sent.filter(({ type }) => type === "register_yank").length === 2, "the second yank");
+  assert.deepEqual(
+    line.sent.filter(({ type }) => type === "register_yank"),
+    [
+      { type: "register_yank", name: "+", text: "two", linewise: false },
+      { type: "register_yank", name: "+", text: "one two", linewise: true },
+    ],
+  );
+  assert.equal(line.sent.some((message) => message.type === "register_read" && message.name === "*"), false);
+});
+
+test("keys typed while the clipboard is read stay queued and land in order after the put", async (t) => {
+  const line = await open_line(t, { registers: { "+": { text: "XY", linewise: false } }, slow_registers: true });
+  line.press(..."ab", "Escape", '"', "*", "p", "x", "0", "x");
+  await settle();
+  assert.equal(line.input.value, "ab", "nothing ran before the clipboard answered");
+  assert.deepEqual(line.sent.filter(({ type }) => type === "register_read").map(({ name }) => name), ["+"], "* is read as +");
+  line.answer_registers();
+  await until(() => line.input.value === "bX", "the put and both deletes to land in order");
+});
+
+test("a clipboard owner that never answers releases the keys at the limit, and the put does nothing", async (t) => {
+  const line = await open_line(t, { registers: { "+": { text: "XY", linewise: false } }, slow_registers: true });
+  line.press(..."ab", "Escape", '"', "+", "p", "x");
+  await settle();
+  assert.equal(line.input.value, "ab");
+  await until(() => line.input.value === "a", "the limit to release the key");
+  line.answer_registers();
+  await settle();
+  assert.equal(line.input.value, "a", "the late answer puts nothing");
+});
+
 test("a search line sends each vim edit to the page, and Enter keeps the match", async (t) => {
   const line = await open_line(t, { search: "forward" });
   line.press(..."foo bar", "Escape", "d", "i", "w");

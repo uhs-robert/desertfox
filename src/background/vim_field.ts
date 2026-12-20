@@ -12,6 +12,7 @@ import type { Register, RegisterWrite } from "../shared/vim_edit/index.ts";
 import type { Exec, TextBox } from "../shared/vim_session/direct_adapter.ts";
 import { create_key_loop } from "../shared/vim_session/key_loop.ts";
 import type { SavedSession } from "../shared/vim_session/session.ts";
+import { yank_message } from "../shared/vim_session/yank_message.ts";
 import type { RegisterStore } from "./register_store.ts";
 import { create_write_queue } from "./store_turns.ts";
 
@@ -301,10 +302,8 @@ export function create_vim_field(deps: VimFieldDeps) {
           return register && { ...register, text: register.text.replace(/[^\P{Cc}\t\r\n]/gu, "") };
         },
         write_registers: (wrote: readonly RegisterWrite[]) => {
-          const unnamed = wrote.find(({ name }) => name === '"');
-          if (!unnamed) return;
-          const name = wrote.find((write) => /^[a-z]$/.test(write.name))?.name ?? "";
-          writing = best_effort(deps.registers.yank(name, { text: unnamed.register.text, linewise: unnamed.register.linewise }, origin));
+          const message = yank_message(wrote);
+          if (message) writing = best_effort(deps.registers.yank(message.name, { text: message.text, linewise: message.linewise === true }, origin, true));
         },
         exec: mirror.exec,
       },

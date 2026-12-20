@@ -52,12 +52,17 @@ function fake_session() {
 function fake_registers() {
   const values = new Map<string, Register>();
   const origins: TextOrigin[] = [];
+  const reads: string[] = [];
+  const yanks: { name: string; text: string; writes_clipboard: boolean | undefined }[] = [];
   return {
     values,
     origins,
-    read: async (name: string) => values.get(name),
-    yank: async (name: string, text: Register, origin: TextOrigin) => {
+    reads,
+    yanks,
+    read: async (name: string) => (reads.push(name), values.get(name)),
+    yank: async (name: string, text: Register, origin: TextOrigin, writes_clipboard?: boolean) => {
       origins.push(origin);
+      yanks.push({ name, text: text.text, writes_clipboard });
       if (name !== "") values.set(name, text);
       values.set('"', text);
     },
@@ -327,6 +332,23 @@ test("a yank in a private window goes to the private registers, never as add-on 
   const here = world({ is_private: true });
   await here.restart().keys(request({ seq: 1, keys: "y i w", text: "secret" }));
   assert.deepEqual(here.registers.origins, [{ is_private: true, from_addon: false }]);
+});
+
+test('"+ and "* in a field of the page go to the clipboard register: a yank asks the store to write it, and a put reads it as +', async () => {
+  const here = world();
+  await here.restart().keys(request({ seq: 1, keys: '" + y i w', text: "secret" }));
+  await here.restart().keys(request({ seq: 2, keys: '" * y i w', text: "secret", session: 1 }));
+  assert.deepEqual(here.registers.yanks, [
+    { name: "+", text: "secret", writes_clipboard: true },
+    { name: "+", text: "secret", writes_clipboard: true },
+  ]);
+  here.registers.values.set("+", { text: "from outside", linewise: false });
+  const put = vim_field_answer_of(await here.restart().keys(request({ seq: 3, keys: '" * P', text: "abc", session: 1 })), { seq: 3, keys: 3, text: "abc" });
+  assert.equal(put?.edit?.[2], "from outside");
+  assert.deepEqual(here.registers.reads.slice(-1), ["+"]);
+  const plain = vim_field_answer_of(await here.restart().keys(request({ seq: 4, keys: "x", text: "abc", session: 1 })), { seq: 4, keys: 1, text: "abc" });
+  assert.deepEqual(here.registers.yanks.at(-1), { name: "", text: "a", writes_clipboard: true }, "a plain delete names no register, so the store leaves the clipboard alone");
+  assert.equal(plain?.mode, "vim");
 });
 
 test("a second request while one runs is refused, and so is a flood", async () => {

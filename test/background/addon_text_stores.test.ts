@@ -119,7 +119,7 @@ const record_macro = async (reg: string, work: () => Promise<unknown>) => {
   await work();
   await macros.stop(CTX);
 };
-const yank = (name: string, sender = on_vault, text = SECRET) => handlers.register_yank.run({ type: "register_yank", name, text }, sender as never);
+const yank = (name: string, sender = on_vault, text = SECRET) => handlers.register_yank.run({ type: "register_yank", name, text, written: true }, sender as never);
 const write = (name: string, sender = on_vault, text = SECRET) => handlers.register_write.run({ type: "register_write", name, text }, sender as never);
 // The text of a text register: these tests write runs of characters only, so the kind adds nothing.
 const read = async (name: string, sender = on_vault) => {
