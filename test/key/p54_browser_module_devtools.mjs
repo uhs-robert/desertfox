@@ -59,7 +59,7 @@ const TREE_PAGE = `data:text/html,${encodeURIComponent("<!doctype html><title>tr
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, on_teardown, run_line, sleep, take_shot, in_background, clear_notices, spawn_client } = context;
   const steps = module_steps(context);
-  const { chrome, fire_from_other_toolboxes, keep_firing, stop_firing, session_value, set_session_value, module_status, home, open_tab, in_selected_page, page_scroll, switches_one, focus_page } = steps;
+  const { chrome, fire_from_other_toolboxes, keep_firing, session_value, set_session_value, module_status, home, open_tab, in_selected_page, page_scroll, switches_one, focus_page } = steps;
 
   await setup("turn the module on", () => steps.turn_on_module());
   // Moving a toolbox saves its docked height (83 px after the window cases) and its previous host. Later pieces open toolboxes in that panel and miss their clicks.
@@ -455,17 +455,20 @@ export async function run_cases(context) {
 
   await run_case("docked hints stay up while a toolbox docked in another tab reports a resize or an inner frame's unload: before the first draw, after it and after r", async () => {
     await two_docked_toolboxes("bm_dt_hints_other_resize");
-    await keep_firing(["resize", "unload"]);
-    await start_hints("with events from another tab's toolbox");
-    await expect_hints_stay("after the first draw");
-    await fire_from_other_toolboxes(["resize", "unload"]);
-    await expect_hints_stay("after one more of each");
-    await press_keys("-k", "Escape");
-    await expect_no_layer("Escape");
-    await sleep(NO_EFFECT_MS);
-    expect(!(await chrome(`(async () => { ${TOOLBOX} return tb.splitConsole; })()`)), "Escape opened the split console");
-    await r_labels_a_late_line("r with events from another tab's toolbox");
-    await stop_firing();
+    const stop_firing = await keep_firing(["resize", "unload"]);
+    try {
+      await start_hints("with events from another tab's toolbox");
+      await expect_hints_stay("after the first draw");
+      await fire_from_other_toolboxes(["resize", "unload"]);
+      await expect_hints_stay("after one more of each");
+      await press_keys("-k", "Escape");
+      await expect_no_layer("Escape");
+      await sleep(NO_EFFECT_MS);
+      expect(!(await chrome(`(async () => { ${TOOLBOX} return tb.splitConsole; })()`)), "Escape opened the split console");
+      await r_labels_a_late_line("r with events from another tab's toolbox");
+    } finally {
+      await stop_firing();
+    }
   });
 
   await run_case("docked hints stay up through the resize of the Console's frame right after a tool switch, and an unload of it", async () => {
@@ -524,13 +527,22 @@ export async function run_cases(context) {
     await expect_no_layer("a resize of the toolbox document");
     await markup_on_section();
     await focus_in_devtools();
-    // Before the first draw, a collected document counts: events of the selected toolbox keep arriving while f is pressed.
-    await chrome(`(async () => { ${TOOLBOX} Services.desertfox_key_test_ticker = ${W}.setInterval(() => { const view = tb.getPanel("inspector").markup.doc.defaultView; view.dispatchEvent(new view.Event("resize")); }, 5); })()`);
-    on_teardown(() => stop_firing());
-    await press_keys("f");
-    await sleep(1200);
-    expect((await layers()) === 0 && (await session_value("desertfox_chrome_hints")) === null, "hints stayed up while a collected document kept reporting a resize");
-    await stop_firing();
+    // Before the first draw, a collected document counts. The stub keeps the targets from the extension, so nothing can draw. The resize comes after the collect, and the session must be over well before the 2 s timer of the first draw would end it.
+    const sent_kinds = () => chrome(`(async () => Services.desertfox_key_test_sent)()`);
+    await chrome(`(async () => { const core = Services.desertfox_browser_module; const send = core.send; Services.desertfox_key_test_send = send; Services.desertfox_key_test_sent = []; core.send = (kind, ...rest) => { Services.desertfox_key_test_sent.push([kind, Date.now()]); return kind === "chrome_hints.targets" || kind === "chrome_hints.texts" ? { ok: true } : send(kind, ...rest); }; })()`);
+    try {
+      await press_keys("f");
+      await poll_until("the collect to send its targets", async () => (await sent_kinds()).some(([kind]) => kind === "chrome_hints.targets"), { timeout_ms: 4000, step_ms: 5 });
+      await resize_of(`tb.getPanel("inspector").markup.doc.defaultView`);
+      await poll_until("the session to end", async () => (await sent_kinds()).some(([kind]) => kind === "chrome_hints.end"), { timeout_ms: 1500, step_ms: 5 });
+      const sent = await sent_kinds();
+      const gap = sent.find(([kind]) => kind === "chrome_hints.end")[1] - sent.find(([kind]) => kind === "chrome_hints.targets")[1];
+      expect(gap < 1000, `the session ended ${gap} ms after the collect, which is the timer of the first draw and not the resize`);
+      expect((await layers()) === 0, "a layer was drawn before the session ended");
+    } finally {
+      await chrome(`(async () => { Services.desertfox_browser_module.send = Services.desertfox_key_test_send; delete Services.desertfox_key_test_send; delete Services.desertfox_key_test_sent; })()`);
+    }
+    await expect_no_layer("a resize of a collected document before the first draw");
     await markup_on_section();
     await focus_in_devtools();
     await start_hints("labelled panel closes");

@@ -36,7 +36,7 @@ const layer_count = `(async () => ${W}.document.querySelectorAll(".desertfox-chr
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, take_shot, url_of } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, open_tab, close_selected_tab, home, in_selected_page, focus_page, hide_a_toolbox, keep_firing, stop_firing } = steps;
+  const { chrome, session_value, open_tab, close_selected_tab, home, in_selected_page, focus_page, hide_a_toolbox, keep_firing } = steps;
   const label_for = (labels, name) => labels.find((label) => label.target === name)?.text;
 
   async function expect_ended(what) {
@@ -125,16 +125,19 @@ export async function run_cases(context) {
   await prompt_case("with a toolbox docked in another tab reporting resizes and unloads, the prompt's labels and the confirm mark of Allow stay up, and Enter still allows", async () => {
     await hide_a_toolbox();
     await ask_for_location("gh_geo_other_toolbox");
-    await keep_firing(["resize", "unload"]);
-    await press_keys(";", "C");
-    const labels = await wait_labels(PROMPT_TARGETS, ["allow"], "the prompt");
-    await sleep(LABELS_SEEN_MS);
-    await press_keys(...label_for(labels, "allow").split(""));
-    await poll_until("the confirm mark to show", () => chrome(confirm_shown), { timeout_ms: 3000 });
-    await sleep(700);
-    expect(await chrome(confirm_shown), "the resize of another tab's toolbox ended the confirm");
-    expect((await chrome(held_by)) === "chrome_hints", "the window's keys are free while Allow waits");
-    await stop_firing();
+    const stop_firing = await keep_firing(["resize", "unload"]);
+    try {
+      await press_keys(";", "C");
+      const labels = await wait_labels(PROMPT_TARGETS, ["allow"], "the prompt");
+      await sleep(LABELS_SEEN_MS);
+      await press_keys(...label_for(labels, "allow").split(""));
+      await poll_until("the confirm mark to show", () => chrome(confirm_shown), { timeout_ms: 3000 });
+      await sleep(700);
+      expect(await chrome(confirm_shown), "the resize of another tab's toolbox ended the confirm");
+      expect((await chrome(held_by)) === "chrome_hints", "the window's keys are free while Allow waits");
+    } finally {
+      await stop_firing();
+    }
     await press_keys("-k", "Return");
     await poll_until("the page to be allowed", async () => (await geo_answer()) === "geo:allowed", { timeout_ms: 5000 });
     await expect_ended("an Allow confirmed");

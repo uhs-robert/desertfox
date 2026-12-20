@@ -308,12 +308,13 @@ export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_
     return sent;
   };`;
   const fire_from_other_toolboxes = (types) => chrome(`(async () => { ${DT} ${FIRE_FROM_OTHER_TOOLBOXES(types)} return fire(); })()`);
-  // Repeats the events every 5 ms, so one lands between the ask and the first draw, and more after it.
+  // Repeats the events every 5 ms, so one lands between the ask and the first draw, and more after it. Each call keeps its own window and interval, and returns the function that stops it, which a case calls in a `finally` so a failed case leaves no interval for the next one. Stopping twice is harmless.
+  let last_ticker = 0;
   async function keep_firing(types = ["resize"]) {
-    await chrome(`(async () => { ${DT} ${FIRE_FROM_OTHER_TOOLBOXES(types)} if (fire() === 0) throw new Error("no toolbox in another tab"); Services.desertfox_key_test_ticker = ${W}.setInterval(fire, 5); })()`);
-    on_teardown(() => stop_firing());
+    const slot = ++last_ticker;
+    await chrome(`(async () => { ${DT} ${FIRE_FROM_OTHER_TOOLBOXES(types)} if (fire() === 0) throw new Error("no toolbox in another tab"); const w = ${W}; (Services.desertfox_key_test_tickers ??= {})[${slot}] = { w, id: w.setInterval(fire, 5) }; })()`);
+    return () => chrome(`(async () => { const ticker = Services.desertfox_key_test_tickers?.[${slot}]; ticker?.w.clearInterval(ticker.id); delete Services.desertfox_key_test_tickers?.[${slot}]; })()`);
   }
-  const stop_firing = () => chrome(`(async () => { ${W}.clearInterval(Services.desertfox_key_test_ticker); delete Services.desertfox_key_test_ticker; })()`);
   // Opens a toolbox docked in a tab of its own and selects the tab that was selected before, so the toolbox is hidden.
   async function hide_a_toolbox() {
     on_teardown(() => chrome(`(async () => { ${DT} const w = ${W}; for (const tab of w.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); delete Services.desertfox_key_test_toolbox; })()`));
@@ -322,7 +323,7 @@ export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_
     await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = Services.desertfox_key_test_home_tab; delete Services.desertfox_key_test_home_tab; })()`);
   }
 
-  return { fire_from_other_toolboxes, keep_firing, stop_firing, hide_a_toolbox, leave_tab_in_state, press_to_tab, hold_key, without_devtools_rows, turn_vertical_tabs_off, wait_main_window_focus, bar_message, chrome, close_private_windows, session_value, set_session_value, module_status, set_pref, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, focus_state, cmdline_failure_state, trace_keys, key_trace, switches_one, switches_none, scrolls, close_selected_tab, home };
+  return { fire_from_other_toolboxes, keep_firing, hide_a_toolbox, leave_tab_in_state, press_to_tab, hold_key, without_devtools_rows, turn_vertical_tabs_off, wait_main_window_focus, bar_message, chrome, close_private_windows, session_value, set_session_value, module_status, set_pref, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, focus_state, cmdline_failure_state, trace_keys, key_trace, switches_one, switches_none, scrolls, close_selected_tab, home };
 }
 
 // The command line panel (browser_module/desertfox-cmdline-panel.js) of the most recent window, read from chrome, and its page read in its own process.

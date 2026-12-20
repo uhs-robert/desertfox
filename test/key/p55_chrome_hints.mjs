@@ -38,7 +38,7 @@ const LAYER_COUNT = `(async () => ${W}.document.querySelectorAll(".desertfox-chr
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, take_shot, spawn_client } = context;
   const steps = module_steps(context);
-  const { chrome, turn_vertical_tabs_off, session_value, focus_page, home, hide_a_toolbox, keep_firing, stop_firing } = steps;
+  const { chrome, turn_vertical_tabs_off, session_value, focus_page, home, hide_a_toolbox, keep_firing } = steps;
   const labels_now = () => chrome(LABELS);
   const layers = () => chrome(LAYER_COUNT);
   // The page's blocked pop-up count goes to Firefox's own handler as the content process would send it, so Firefox builds the popup-blocked bar and its Options menu itself. A real window.open from the test page is not blocked here: the debugger's script counts as allowed.
@@ -145,12 +145,15 @@ export async function run_cases(context) {
   await run_case(";C hints stay up while a toolbox docked in another tab reports a resize or an inner frame's unload, from before the first draw on, and a real resize of the window still ends them", async () => {
     await home("ch_other_toolbox");
     await hide_a_toolbox();
-    await keep_firing(["resize", "unload"]);
-    const labels = await start_hints(";C with resizes from another tab's toolbox");
-    expect(labels.length > 0, "no labels");
-    await sleep(700);
-    expect((await layers()) > 0 && (await session_value(SESSION_KEY)) !== null, "the resize of another tab's toolbox ended the hints");
-    await stop_firing();
+    const stop_firing = await keep_firing(["resize", "unload"]);
+    try {
+      const labels = await start_hints(";C with resizes from another tab's toolbox");
+      expect(labels.length > 0, "no labels");
+      await sleep(700);
+      expect((await layers()) > 0 && (await session_value(SESSION_KEY)) !== null, "the resize of another tab's toolbox ended the hints");
+    } finally {
+      await stop_firing();
+    }
     // A real resize: the window floats and shrinks by 100 px, then goes back.
     const window_size = () => chrome(`(async () => ${W}.innerWidth + "x" + ${W}.innerHeight)()`);
     const hyprctl = (script) => new Promise((resolve, reject) => spawn_client(["sh", "-c", `out=$(${script}); echo "$out"; case "$out" in *ok*) exit 0 ;; *) exit 1 ;; esac`], "hyprctl.log").once("exit", (code) => (code === 0 ? resolve() : reject(new Error("hyprctl failed")))));
