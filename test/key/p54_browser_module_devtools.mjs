@@ -805,7 +805,6 @@ export async function run_cases(context) {
           await poll_until("the Console input to take the focus", () => chrome(`(async () => { ${TOOLBOX} return !!tb.getPanel("webconsole")?.hud && !!Services.focus.focusedElement?.closest?.(".jsterm-input-container"); })()`), { timeout_ms: 5000 });
           await chrome(`(async () => { ${TOOLBOX} Services.focus.setFocus(tb.doc.getElementById("toolbox-tab-webconsole"), Services.focus.FLAG_NOSCROLL); })()`);
           await poll_until("the focus to leave the Console input", () => chrome(`(async () => { ${TOOLBOX} return !Services.focus.focusedElement?.closest?.(".jsterm-input-container"); })()`), { timeout_ms: 3000 });
-          await poll_until("the focus to leave the Console input", () => chrome(`(async () => { ${TOOLBOX} return !Services.focus.focusedElement?.closest?.(".jsterm-input-container"); })()`), { timeout_ms: 3000 });
         }
         await moves(["g", "T"], async () => (await tools_now())[0], ids[0], "gT in a DevTools window");
         // The window has no tab browser, so J acts on the newest browser window, which then selects another tab. K comes back before the next step reads the toolbox through the selected tab.
