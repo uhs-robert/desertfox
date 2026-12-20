@@ -31,6 +31,8 @@ test("the clipboard register is the one last written while the clipboard still h
   const lines = { text: "one", linewise: true };
   assert.deepEqual(clipboard_register("one\n", lines), lines);
   assert.deepEqual(clipboard_register("one", lines), { text: "one", linewise: false }, "the line break is part of the written text");
+  assert.deepEqual(clipboard_register("ab\r\ncd\r\n", undefined), { text: "ab\ncd", linewise: true }, "CRLF is a line break");
+  assert.deepEqual(clipboard_register("ab\r\ncd", block), block, "the compare ignores the kind of line break");
   assert.deepEqual(clipboard_register("", undefined), { text: "", linewise: false });
 });
 

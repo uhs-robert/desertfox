@@ -123,8 +123,13 @@ export function create_register_store(deps: RegisterStoreDeps) {
 
   async function last_clipboard_write(): Promise<RegisterText | undefined> {
     const value: unknown = (await deps.session().get(CLIPBOARD_REGISTER_STORAGE_KEY))[CLIPBOARD_REGISTER_STORAGE_KEY];
-    return is_register_text(value) ? value : undefined;
+    if (!is_register_text(value)) return undefined;
+    const { is_private: _, ...register } = value as RegisterText & { is_private?: true };
+    return register;
   }
+
+  // The clipboard now holds this text, so the record of an older write must not stand for it. A private window's record goes with its last window, as its registers do.
+  const remember_clipboard_write = (value: RegisterText, is_private: boolean) => deps.session().set({ [CLIPBOARD_REGISTER_STORAGE_KEY]: { ...value, ...(is_private && { is_private: true }) } });
 
   const read_stored = async (name: string, is_private: boolean) => (await stored_values([name], is_private)).get(name)?.value;
 
@@ -173,9 +178,10 @@ export function create_register_store(deps: RegisterStoreDeps) {
   }
 
   // The named register first, so a refused one leaves the unnamed register as it was.
-  // `writes_clipboard`: the sender has not written the clipboard, as a copy command has. A direct caller of the store has. A clipboard that refuses still leaves the text in the unnamed register, and the refusal comes after.
+  // `writes_clipboard` is false for a sender that wrote the clipboard itself, as every copy command does, whatever register it names. A clipboard that refuses still leaves the text in the unnamed register, and the refusal comes after.
   async function yank_now(name: string, text: RegisterText, origin: TextOrigin, writes_clipboard: boolean): Promise<void> {
     if (name === BLACK_HOLE_REGISTER) return;
+    if (!writes_clipboard) await remember_clipboard_write(text, origin.is_private);
     let clipboard_refusal: unknown;
     if (register_kind(name) === "clipboard") {
       try {
@@ -206,7 +212,7 @@ export function create_register_store(deps: RegisterStoreDeps) {
     if (kind === "clipboard") {
       if (Array.isArray(value)) throw new RuntimeRefusal("The clipboard register holds text only");
       await clipboard.write(register_text(value));
-      return deps.session().set({ [CLIPBOARD_REGISTER_STORAGE_KEY]: value });
+      return remember_clipboard_write(value, is_private);
     }
     // Only a yank fills an add-on's own register. A plain write is the external editor's refused text, which goes to the clipboard.
     if (from_addon && kind === "unnamed") throw new RuntimeRefusal(UNNAMED_REFUSES_ADDON_TEXT);
@@ -258,6 +264,8 @@ export function create_register_store(deps: RegisterStoreDeps) {
         if (await has_private_window()) return;
         const area = deps.session();
         const private_keys = Object.keys(await area.get(null)).filter((key) => key.startsWith(REGISTER_PRIVATE_STORAGE_PREFIX) || key === ADDON_UNNAMED_REGISTERS_PRIVATE_STORAGE_KEY);
+        const record: unknown = (await area.get(CLIPBOARD_REGISTER_STORAGE_KEY))[CLIPBOARD_REGISTER_STORAGE_KEY];
+        if ((record as { is_private?: unknown } | undefined)?.is_private === true) private_keys.push(CLIPBOARD_REGISTER_STORAGE_KEY);
         if (private_keys.length > 0) await area.remove(private_keys);
       }),
   };

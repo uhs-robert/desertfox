@@ -350,7 +350,7 @@ function define(core) {
   const insert_row_of = (context, token) => (context.insert_keys === undefined ? (token === "<Escape>" ? "mode.escape" : undefined) : context.insert_keys.get(token));
 
   // The key after `<C-r>`: one key names a register, as in vim, and any other key ends the wait and is consumed. The extension answers with the text of a text register only, and the page's frame script writes it into the field that still has the focus.
-  const REGISTER_NAME = /^[A-Za-z"+_/]$/;
+  const REGISTER_NAME = /^[A-Za-z"*+_/]$/;
   // The same cap as REGISTER_TEXT_CHARS in the protocol: the extension cuts the text, and a longer one is dropped here.
   const MAX_REGISTER_CHARS = 2000;
   const PASTE_MESSAGE = "desertfox-browser-module:paste";

@@ -706,7 +706,7 @@
       return true;
     }
     const insert_row_of = (context, token) => context.insert_keys === void 0 ? token === "<Escape>" ? "mode.escape" : void 0 : context.insert_keys.get(token);
-    const REGISTER_NAME = /^[A-Za-z"+_/]$/;
+    const REGISTER_NAME = /^[A-Za-z"*+_/]$/;
     const MAX_REGISTER_CHARS = 2e3;
     const PASTE_MESSAGE = "desertfox-browser-module:paste";
     const PASTE_ARM_MESSAGE = "desertfox-browser-module:paste-arm";

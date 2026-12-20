@@ -41,7 +41,11 @@ export const register_text = ({ text, linewise }: RegisterText): string => (line
 export const text_with_guessed_kind = (text: string): RegisterText => (text.endsWith("\n") ? { text: text.slice(0, -1), linewise: true } : charwise(text));
 
 // What the clipboard register holds: the register last written to it while the clipboard still holds that text, with the kind (and block width) the text itself cannot tell. Otherwise another program wrote it, and a trailing line break means whole lines. Each app keeps `last_written` in its own storage.
-export const clipboard_register = (clipboard: string, last_written: RegisterText | undefined): RegisterText => (last_written && register_text(last_written) === clipboard ? last_written : text_with_guessed_kind(clipboard));
+// Line breaks of another program (CRLF, a lone CR) are `\n` here, on both sides of the compare, because a text box stores them so.
+export const clipboard_register = (clipboard: string, last_written: RegisterText | undefined): RegisterText => {
+  const text = clipboard.replace(/\r\n?/g, "\n");
+  return last_written && register_text(last_written).replace(/\r\n?/g, "\n") === text ? last_written : text_with_guessed_kind(text);
+};
 
 // The only names a macro may record into. The special registers are reserved, and so is `@`, which only a play takes, for the last macro played.
 export const is_macro_register = (name: string): boolean => /^[a-zA-Z]$/.test(name);

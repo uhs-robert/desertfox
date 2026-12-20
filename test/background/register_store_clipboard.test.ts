@@ -8,6 +8,8 @@ import { CLIPBOARD_REGISTER_STORAGE_KEY } from "../../src/shared/config/storage_
 import { charwise } from "../../src/shared/register_names.ts";
 import { NORMAL } from "../support/text_origins.ts";
 
+const WEB_PRIVATE = { ...{ url: "https://example.org/", frameId: 0 }, tab: { url: "https://example.org/", incognito: true } };
+
 const WEB = { url: "https://example.org/", frameId: 0, tab: { url: "https://example.org/", incognito: false } };
 const OWN_BASE = "moz-extension://own/";
 
@@ -161,4 +163,48 @@ test("a plain yank, a named yank and a put from the unnamed or a named register 
   await store.read('"', false);
   await store.read("a", false);
   assert.deepEqual([clipboard.writes, clipboard.reads], [[], 0]);
+});
+
+test("a sender that wrote the clipboard replaces the record, so the same text copied later reads with its new kind", async () => {
+  const { store, clipboard } = make_browser();
+  await yank(store, "+", "ab\ncd", { block: 2 });
+  clipboard.text = "ab\ncd";
+  await answer_register_request(store, { type: "register_yank", name: "", text: "ab\ncd", linewise: false, written: true }, WEB, OWN_BASE);
+  assert.deepEqual(await store.read("+", false), charwise("ab\ncd"), "the copy command's kind, not the older block");
+  await yank(store, "+", "one", { linewise: true });
+  clipboard.text = "one\n";
+  await store.yank("a", charwise("one\n"), NORMAL);
+  assert.deepEqual(await store.read("+", false), charwise("one\n"), "a direct yank of a command that copied replaces it too");
+});
+
+test("the record of a yank in a private window goes with the last private window, and a normal one stays", async () => {
+  const { store, values } = make_browser();
+  await answer_register_request(store, { type: "register_yank", name: "+", text: "secret" }, WEB_PRIVATE, OWN_BASE);
+  assert.ok(values.has(CLIPBOARD_REGISTER_STORAGE_KEY));
+  await store.clear_private_without_window(async () => true);
+  assert.ok(values.has(CLIPBOARD_REGISTER_STORAGE_KEY), "a private window is still open");
+  await store.clear_private_without_window(async () => false);
+  assert.equal(values.has(CLIPBOARD_REGISTER_STORAGE_KEY), false);
+  await yank(store, "+", "public", { linewise: true });
+  await store.clear_private_without_window(async () => false);
+  assert.deepEqual(await store.read("+", false), { text: "public", linewise: true });
+});
+
+test("a clipboard with CRLF line breaks reads with plain ones, and still matches the register it wrote", async () => {
+  const { store, clipboard } = make_browser();
+  clipboard.text = "a\r\nb\r\n";
+  assert.deepEqual(await store.read("+", false), { text: "a\nb", linewise: true });
+  await yank(store, "+", "ab\ncd", { block: 2 });
+  clipboard.text = "ab\r\ncd";
+  assert.deepEqual(await store.read("+", false), { text: "ab\ncd", linewise: false, block: 2 });
+  clipboard.text = "x\ry";
+  assert.deepEqual(await store.read("+", false), charwise("x\ny"));
+});
+
+test("the browser module's <C-r> register keys are the ones the page side takes", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { REGISTER_KEY } = await import("../../src/shared/register_names.ts");
+  const source = readFileSync(new URL("../../browser_module/sources/commands.js", import.meta.url), "utf8");
+  const pattern = /const REGISTER_NAME = \/(.+)\/;/.exec(source)![1];
+  assert.equal(pattern, REGISTER_KEY.source);
 });
