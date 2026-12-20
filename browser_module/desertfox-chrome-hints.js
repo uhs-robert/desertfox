@@ -1356,6 +1356,11 @@
       owner.undo.push(() => target.removeEventListener(type, handler, capture));
     }
 
+    // The labels sit in the window's own document. Capture also hears the resize of a DevTools document docked in another tab, which moves none of them.
+    function listen_for_own_resize(owner, win, end) {
+      listen(owner, win, "resize", (event) => (event.target.document ?? event.target) === win.document && end());
+    }
+
     // `frame_win`: the window of the dialog the targets are in, whose close ends the session.
     // `keyed`: a key of the user's began the session, so a pick may mark a control that grants.
     // `page`: the page of Firefox's own the targets are on, and the session's action there.
@@ -1428,7 +1433,7 @@
       }
       listen(session, win, "mousedown", end_told);
       listen(session, win, "deactivate", end_told);
-      listen(session, win, "resize", end_told);
+      listen_for_own_resize(session, win, end_told);
       listen(session, win, "unload", end_told);
       const timer = win.setTimeout(() => session?.drawn_gen === 0 && end_session(true), FIRST_DRAW_MS);
       session.undo.push(() => win.clearTimeout(timer));
@@ -2270,7 +2275,8 @@
       layer.box.replaceChildren(frame, note);
 
       const ends = () => end_confirm();
-      for (const type of ["mousedown", "deactivate", "resize", "unload", "TabSelect"]) listen(confirming, win, type, ends);
+      for (const type of ["mousedown", "deactivate", "unload", "TabSelect"]) listen(confirming, win, type, ends);
+      listen_for_own_resize(confirming, win, ends);
       if (frame_win) for (const type of ["mousedown", "unload"]) listen(confirming, frame_win, type, ends);
       // A click in the page lands in its own document, as in a dialog.
       if (page?.doc) for (const type of ["mousedown", "pagehide"]) listen(confirming, page.doc.defaultView, type, ends);

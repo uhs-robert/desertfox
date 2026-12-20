@@ -34,7 +34,7 @@ const held_by = `(async () => Services.desertfox_browser_module.keys_held_by(${W
 const layer_count = `(async () => ${W}.document.querySelectorAll(".desertfox-chrome-hints").length)()`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, take_shot, url_of } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, take_shot, url_of, on_teardown } = context;
   const steps = module_steps(context);
   const { chrome, session_value, open_tab, close_selected_tab, home, in_selected_page, focus_page } = steps;
   const label_for = (labels, name) => labels.find((label) => label.target === name)?.text;
@@ -63,6 +63,35 @@ export async function run_cases(context) {
     await steps.turn_on_module();
     await poll_until("the state to list the ;C binding", async () => JSON.stringify((await session_value("desertfox_browser_module_state"))?.chrome_hint_keys) === JSON.stringify([[";", "C"]]), { timeout_ms: 5000 });
   });
+
+  // A tab that is not selected reports the resize of its docked toolbox late (1 to 3 s after a change of the window), so a case sends the events itself: `resize` to every document window of each toolbox in a tab that is not selected, every 5 ms while the case runs.
+  const DT = `const { require } = ChromeUtils.importESModule("resource://devtools/shared/loader/Loader.sys.mjs"); const { gDevTools } = require("devtools/client/framework/devtools");`;
+  const FIRE_FROM_OTHER_TOOLBOXES = `const fire = () => {
+    const w = ${W};
+    let sent = 0;
+    const walk = (doc) => {
+      doc.defaultView.dispatchEvent(new doc.defaultView.Event("resize"));
+      sent++;
+      for (const frame of doc.querySelectorAll("iframe")) if (frame.contentDocument) walk(frame.contentDocument);
+    };
+    for (const tab of w.gBrowser.tabs) {
+      const other = tab !== w.gBrowser.selectedTab && gDevTools.getToolboxForTab(tab);
+      if (other) walk(other.doc);
+    }
+    return sent;
+  };`;
+  const stop_firing = () => chrome(`(async () => { ${W}.clearInterval(Services.desertfox_key_test_ticker); delete Services.desertfox_key_test_ticker; })()`);
+  // Opens a toolbox docked in a tab of its own and selects the tab that was selected before, so the toolbox is hidden.
+  async function hide_a_toolbox() {
+    on_teardown(() => chrome(`(async () => { ${DT} const w = ${W}; for (const tab of w.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); delete Services.desertfox_key_test_toolbox; })()`));
+    await chrome(`(async () => { ${DT} const w = ${W}; const home = w.gBrowser.selectedTab; w.gBrowser.selectedTab = w.gBrowser.addTrustedTab("about:blank"); Services.desertfox_key_test_toolbox = gDevTools.showToolboxForTab(w.gBrowser.selectedTab, { toolId: "inspector" }).then(() => "open", (error) => String(error)); Services.desertfox_key_test_home_tab = home; })()`);
+    await poll_until("the toolbox in the other tab to open", () => chrome(`(async () => { ${DT} const tb = gDevTools.getToolboxForTab(${W}.gBrowser.selectedTab); return tb?.currentToolId === "inspector" && !!tb.getPanel("inspector"); })()`), { timeout_ms: 15000 });
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = Services.desertfox_key_test_home_tab; delete Services.desertfox_key_test_home_tab; })()`);
+  }
+  async function keep_firing() {
+    await chrome(`(async () => { ${DT} ${FIRE_FROM_OTHER_TOOLBOXES} if (fire() === 0) throw new Error("no toolbox in another tab"); Services.desertfox_key_test_ticker = ${W}.setInterval(fire, 5); })()`);
+    on_teardown(() => stop_firing());
+  }
 
   // ---- The geolocation prompt.
 
@@ -119,6 +148,24 @@ export async function run_cases(context) {
     await press_keys("-k", "Return");
     await poll_until("the page to be allowed", async () => (await geo_answer()) === "geo:allowed", { timeout_ms: 5000 });
     expect(!(await chrome(confirm_shown)), "the mark stayed after Enter");
+    await expect_ended("an Allow confirmed");
+  });
+
+  await prompt_case("with a toolbox docked in another tab reporting resizes, the prompt's labels and the confirm mark of Allow stay up, and Enter still allows", async () => {
+    await hide_a_toolbox();
+    await ask_for_location("gh_geo_other_toolbox");
+    await keep_firing();
+    await press_keys(";", "C");
+    const labels = await wait_labels(PROMPT_TARGETS, ["allow"], "the prompt");
+    await sleep(LABELS_SEEN_MS);
+    await press_keys(...label_for(labels, "allow").split(""));
+    await poll_until("the confirm mark to show", () => chrome(confirm_shown), { timeout_ms: 3000 });
+    await sleep(700);
+    expect(await chrome(confirm_shown), "the resize of another tab's toolbox ended the confirm");
+    expect((await chrome(held_by)) === "chrome_hints", "the window's keys are free while Allow waits");
+    await stop_firing();
+    await press_keys("-k", "Return");
+    await poll_until("the page to be allowed", async () => (await geo_answer()) === "geo:allowed", { timeout_ms: 5000 });
     await expect_ended("an Allow confirmed");
   });
 
