@@ -372,6 +372,9 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     let { caret } = result;
     let changed = false;
     if (edit) {
+      // An edit that changes nothing runs no command of the box, so the count of the edit before it must not stay.
+      // An edit that changes nothing runs no command of the box, so the count of the edit before it must not stay.
+      target.landed_cuts_ = 0;
       const landing = payload?.landing_ ?? land(target, edit);
       if (payload?.landing_ && target.value !== before) refused_at.delete(target);
       if (!landing.ok) return refuse(landing, target, result, before_key, replay);
