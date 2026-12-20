@@ -48,7 +48,8 @@ export type VimFieldDeps = {
   now: () => number;
 };
 
-const RECORD_VERSION = 1;
+// Version 2 added the optional `sure` to an undo group of the session.
+const RECORD_VERSION = 2;
 // A session with no request for this long is dropped. The next key starts fresh from the box's text.
 export const VIM_FIELD_IDLE_MS = 10 * 60 * 1000;
 // A Replace run is one undo group with a step per character, so the steps are bounded by the box's longest text (1000 characters) and the record's size, not by the 20 groups.

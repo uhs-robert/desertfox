@@ -684,3 +684,18 @@ test("a stored group with a missing or bad sure walks as one with none", async (
     assert.equal(editor.markup(), original, String(sure));
   }
 });
+
+test("u after a changed landing, where some cuts made no undo entry, still restores exactly", async () => {
+  // A join the page cancels leaves its line break, which differs from the asked text in blanks only, so accept_changed takes the landing.
+  const editor = quote_editor(LINKED, (nth) => nth % 20 === 1);
+  // Older typing, which a walk that goes too far would take.
+  editor.box.setSelectionRange(0, 0);
+  editor.exec("insertText", "typed ");
+  const original = editor.markup();
+  const { press, toasts } = await join_all_rows(editor, true);
+  assert.deepEqual(toasts, []);
+  assert.notEqual(editor.markup(), original);
+  assert.ok(editor.undo_steps() > 300 && editor.undo_steps() < 391, `${editor.undo_steps()} steps`);
+  press("u");
+  assert.equal(editor.markup(), original);
+});

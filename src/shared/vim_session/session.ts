@@ -237,8 +237,12 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     const [goal, start] = kind === "undo" ? [group.before, group.after] : [group.after, group.before];
     // A missing or bad count from a stored record is 0. The box takes the count back when the page's own history takes a step.
     target.sure_steps_ = Number.isSafeInteger(group.sure) ? Math.max(0, Math.min(group.sure!, group.cap)) : 0;
-    let steps = walk_history(target, kind, goal, exec, group.idle ? 1 : group.cap, undefined, true);
-    target.sure_steps_ = 0;
+    let steps: number;
+    try {
+      steps = walk_history(target, kind, goal, exec, group.idle ? 1 : group.cap, undefined, true);
+    } finally {
+      target.sure_steps_ = 0;
+    }
     // A first step that changed no text is no part of the put, whose last edit changes the text.
     if (group.idle && target.value !== start) steps += walk_history(target, kind, goal, exec, group.cap, false);
     if (target.value === goal) return steps ? group : undefined;
