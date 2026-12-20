@@ -682,11 +682,13 @@ test("text typed in the panel before its line starts is kept after the start tex
   assert.equal(input.value, "tab ab");
 });
 
-// The panel page with the module's held keys: `answer` settles the page's ask. The page's own age is past Firefox's limit unless a test says otherwise.
+// The panel page with the module's held keys: `answer` settles the page's ask. The page's age moves only by `grow_to`, and starts past Firefox's limit unless it is `young`.
 async function held_panel(t: TestContext, tag: string, { prefill = "", young = false } = {}) {
   let answer!: (tokens: string[]) => void;
   const answered = new Promise<string[]>((resolve) => void (answer = resolve));
-  Object.defineProperty(performance, "timing", { configurable: true, value: { domLoading: performance.timeOrigin + (young ? performance.now() : -1000) } });
+  Object.defineProperty(performance, "timing", { configurable: true, value: { domLoading: performance.timeOrigin } });
+  let age_ms = young ? 0 : 1000;
+  t.mock.method(performance, "now", () => age_ms);
   t.after(() => void Reflect.deleteProperty(performance, "timing"));
   const page = await load_page(t, tag, { panel_start: { prefill, held: () => answered } });
   page.release_panel_answer();
@@ -698,7 +700,7 @@ async function held_panel(t: TestContext, tag: string, { prefill = "", young = f
       await new Promise((resolve) => setImmediate(resolve));
     }
   };
-  return { ...page, answer, asks, draw };
+  return { ...page, answer, asks, draw, grow_to: (ms: number) => void (age_ms = ms) };
 }
 
 test("the panel's page asks for the held keys once, after 4 frames, and runs them before a key that reached it meanwhile", async (t) => {
@@ -719,10 +721,13 @@ test("the panel's page asks for the held keys once, after 4 frames, and runs the
 });
 
 test("a page younger than Firefox's limit asks for the held keys only once it is old enough", async (t) => {
-  const { asks, draw } = await held_panel(t, "held_young", { young: true });
+  const { asks, draw, grow_to } = await held_panel(t, "held_young", { young: true });
   await draw(6);
   assert.equal(asks(), 0);
-  await new Promise((resolve) => setTimeout(resolve, 120));
+  grow_to(100);
+  await draw(1);
+  assert.equal(asks(), 0);
+  grow_to(120);
   await draw(1);
   assert.equal(asks(), 1);
 });

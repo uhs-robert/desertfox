@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { BROWSER_MODULE_PROTOCOL_VERSION } from "../../src/shared/browser_module_protocol.ts";
-import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
+import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY, BROWSER_MODULE_STATE_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { COMMANDS_FILE, create_firefox, key_event, source_of } from "./fake_firefox.ts";
 import type { FakeEvent } from "./fake_firefox.ts";
 
@@ -674,6 +674,18 @@ test("a page that says it is ready without asking for its keys gets the next key
   line_started(browser);
   assert.equal(press_on(world, "c", browser).prevented, false);
   assert.equal(world.window.timer_count(), 0);
+});
+
+test("the setting turned off before the extension took its request back, which deletes the extension's list, still drops the answer with the held keys", async () => {
+  const world = panel_world();
+  await world.ask({ tab_id: 7 });
+  press_on(world, "s", world.browser());
+  assert.deepEqual(await take(world), { ok: true, value: "s" });
+  const { extensionStorageSession } = world.firefox.ChromeUtils.importESModule("x") as unknown as { extensionStorageSession: { remove(extension: unknown, keys: string[]): void } };
+  extensionStorageSession.remove(world.extension, [BROWSER_MODULE_STATE_STORAGE_KEY, BROWSER_MODULE_STATUS_STORAGE_KEY, BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY]);
+  const stored = JSON.stringify(world.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY));
+  assert.equal(stored.includes('"value":"s"'), false);
+  assert.ok(stored.includes(KEY), "the other answers stay");
 });
 
 test("the module turned off or shut down before the extension took its request back still drops the answer with the held keys", async () => {
