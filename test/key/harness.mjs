@@ -950,6 +950,8 @@ export async function create_session({ name: session_name, timings, sweep = true
     const note = document.getElementById("note");
     return {
       open: true,
+      // Names this line from chrome code, also after another tab is selected or another line opened.
+      context_id: frame_window.browsingContext.id,
       // The page has taken its start message when the list shows or the line holds text. Before that it drops an Escape.
       ready: !document.getElementById("list").hidden || line.value !== "",
       value: line.value,
@@ -1025,11 +1027,25 @@ export async function create_session({ name: session_name, timings, sweep = true
     await press_keys(text);
     await poll_until(`the address bar to hold "${text}"`, async () => (await evaluate_in_chrome(rdp, `Services.wm.getMostRecentWindow("navigator:browser").gURLBar.value`)) === text);
   }
-  // Opens the line, types the command and presses Enter once the line holds it. A leading ":" is the key that opens the line.
+  // Waits until the line whose frame is `context_id` is gone: closed, or its page closed, unloaded or kept for the back button.
+  async function wait_line_gone(context_id, text) {
+    try {
+      await poll_until(`the line "${text}" to close after Enter`, () => evaluate_in_chrome(rdp, `(async () => {
+        const chrome_global = Components.utils.getGlobalForObject(ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs"));
+        const context = chrome_global.BrowsingContext.get(${context_id});
+        return !context || context.isDiscarded || context.top.isInBFCache;
+      })()`), { timeout_ms: 3000, step_ms: 10 });
+    } catch (error) {
+      throw new Error(`${error.message} (command line: ${JSON.stringify(await read_state(read_cmdline_state))})`, { cause: error });
+    }
+  }
+  // Opens the line, types the command, presses Enter once the line holds it and waits until that line is gone. A leading ":" is the key that opens the line.
+  // A closing line still reads as open for some milliseconds, so without the wait the next `open_cmdline` would press no ":". The command itself may still be running.
   async function run_line(text, options) {
     await open_cmdline();
-    await type_in_line(text.replace(/^:/, ""), options);
+    const { context_id } = await type_in_line(text.replace(/^:/, ""), options);
     await press_keys("-k", "Return");
+    await wait_line_gone(context_id, text);
   }
 
   // Presses a key with no binding after the key under test and waits for the page to see it, so every earlier key has reached the page by then.
