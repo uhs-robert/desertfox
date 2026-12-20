@@ -28,11 +28,15 @@ function open_editor(text: string, caret = 0, { accept_changed = true, own_way =
     return plain_exec("insertText", changed);
   };
   // With `strays` the first edit moves the focus to another field, and `ran_away` lists what the session ran there.
-  const other: TextBox = plain_box("other").box;
+  const { box: other_field, exec: other_exec } = plain_box("other");
+  const other: TextBox = other_field;
   let away = false;
   const ran_away: string[] = [];
   const exec: Exec = (command, insert = "") => {
-    if (away) ran_away.push(command);
+    if (away) {
+      ran_away.push(command);
+      return other_exec(command, insert);
+    }
     if (strays && command !== "undo" && command !== "redo") away = true;
     if (cancels) return true;
     if (!editor.own_way || command === "undo" || command === "redo") return plain_exec(command, insert);
@@ -85,7 +89,9 @@ function open_editor(text: string, caret = 0, { accept_changed = true, own_way =
       } else await new Promise((resolve) => setTimeout(resolve));
     }
   };
-  return { box, editor, ran_away, toasts, store, press, type_text, mode: () => (mode === "insert" ? "insert" : (part ?? "normal")) };
+  // The user moves the focus to the other field, or back.
+  const focus_other = (to_other: boolean): void => void (away = to_other);
+  return { box, other, editor, plain_exec, focus_other, caret_key: (key: string) => session.caret_key({ key } as KeyboardEvent), ran_away, toasts, store, press, type_text, mode: () => (mode === "insert" ? "insert" : (part ?? "normal")) };
 }
 
 test("a dd the editor lands with a line more still fills the register, so p puts that line and not an older yank", async () => {
@@ -410,4 +416,57 @@ test("an edit after a refused one can be undone and redone", async () => {
   e.editor.own_way = false;
   await e.press("xu<C-r>");
   assert.equal(e.box.value, "aa\nbbb");
+});
+
+// A command `x`, and then an edit that the editor changes and the session takes back.
+async function refused_after_x() {
+  const e = open_editor("aaa\nbbb", 0, { rich: true });
+  e.editor.own_way = false;
+  await e.press("x");
+  e.editor.own_way = true;
+  e.editor.lands = "broken";
+  await e.press("jdd");
+  assert.deepEqual([e.box.value, e.toasts.splice(0)], ["aa\nbbb", ["The field changed the edit"]]);
+  return e;
+}
+
+test("Ctrl+R does not land a refused edit after a motion or an edit in another field", async () => {
+  for (const keys of ["l", "x"]) {
+    const e = await refused_after_x();
+    e.focus_other(true);
+    await e.press(keys);
+    assert.equal(e.other.value, keys === "x" ? "ther" : "other");
+    e.focus_other(false);
+    await e.press("<C-r>");
+    assert.deepEqual([e.box.value, e.toasts], ["aa\nbbb", ["Nothing to redo"]], keys);
+  }
+});
+
+test("Ctrl+R after the page's own undo redoes the older command and stops before the refused edit", async () => {
+  const e = await refused_after_x();
+  e.plain_exec("undo");
+  assert.equal(e.box.value, "aaa\nbbb");
+  await e.press("<C-r>");
+  assert.equal(e.box.value, "aa\nbbb");
+  await e.press("<C-r>");
+  assert.deepEqual([e.box.value, e.toasts], ["aa\nbbb", ["Nothing to redo"]]);
+});
+
+test("a command after a refused edit can be redone, also one whose u the page ran and an insert that a caret key split", async () => {
+  for (const splits of [false, true]) {
+    const e = await refused_after_x();
+    e.editor.own_way = false;
+    if (splits) {
+      await e.press("i");
+      e.type_text("Z");
+      e.caret_key("ArrowLeft");
+      await e.press("<Escape>");
+    } else await e.press("x");
+    const text = e.box.value;
+    assert.notEqual(text, "aa\nbbb");
+    e.plain_exec("undo");
+    assert.equal(e.box.value, "aa\nbbb");
+    await e.press("<C-r>");
+    assert.equal(e.box.value, text, `splits ${splits}`);
+  }
 });

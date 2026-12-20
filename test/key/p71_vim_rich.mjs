@@ -408,6 +408,51 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     expect((await html()) === before, `Ctrl+R landed the refused delete: ${await html()}`);
   });
 
+  for (const [name, word, leave_and_return] of [
+    ["the page's own undo", "undo", async ({ page_id, html, typed, before }) => {
+      await press_keys(...CTRL("z"));
+      await poll_until("the typed letter gone after Ctrl+Z", async () => (await html()) === before);
+      await press_keys(...CTRL("r"));
+      await poll_until("the typed letter back after Ctrl+R", async () => (await html()) === typed);
+      expect(label_of(page_id) === "VIM [N]", `badge ${label_of(page_id)}`);
+    }],
+    ["an edit in a textarea", "textarea", async ({ page_id }) => {
+      for (const [id, keys] of [["ta", ["x"]], ["box", []]]) {
+        await escape();
+        await poll_until("vim mode left", async () => label_of(page_id) !== "VIM [N]");
+        await in_active_tab(`document.getElementById("ta") ?? document.body.insertAdjacentHTML("beforeend", '<textarea id="ta">abc</textarea>'); document.activeElement.blur(); document.getElementById("${id}").focus(); 0`);
+        await wait_label(page_id, "INSERT");
+        await press_keys(...ALT("n"));
+        await wait_label(page_id, "VIM [N]");
+        if (keys.length) {
+          await press_keys(...keys);
+          await poll_until("the edit in the textarea", async () => (await in_active_tab(`document.getElementById("ta").value`)).length === 2);
+        }
+      }
+    }],
+  ])
+    await run_case(`plain: Ctrl+R after ${name} does not land a delete that was refused before it`, async () => {
+      const page_id = `rich_plain_mail_feed_${word}`;
+      await enter(page_id);
+      const html = () => in_active_tab(`document.getElementById("box").innerHTML`);
+      const before = await html();
+      await press_keys("A");
+      await wait_label(page_id, "VIM [I]");
+      await press_keys("z");
+      await escape();
+      await wait_label(page_id, "VIM [N]");
+      const typed = await html();
+      const mark = events.length;
+      await press_keys("d", "G");
+      await wait_event(mark, (event) => event.type === "toast" && event.page_id === page_id, "the toast of the refused delete");
+      expect(typed !== before && (await html()) === typed, `the refused delete left ${await html()}`);
+      await leave_and_return({ page_id, html, typed, before });
+      const toast_text = () => in_active_tab(`[...document.documentElement.children].find((child) => child.style.zIndex === "2147483645")?.openOrClosedShadowRoot?.querySelector(".desertfox-toast")?.textContent ?? ""`);
+      await press_keys(...CTRL("r"));
+      await poll_until("the toast of a redo with nothing to redo", async () => (await toast_text()).includes("Nothing to redo")).catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
+      expect((await html()) === typed, `Ctrl+R landed the refused delete: ${await html()}`);
+    });
+
   // The caret is the node of the selection and the offset in it.
   for (const [name, rows, keys, after, caret] of [
     ["Vrx on the last row", "last", ["G", "V", "r", "x"], "one<br>xxx", "xxx:0"],
@@ -415,6 +460,9 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     ["Vrx on the last row below a blank one", "gap", ["G", "V", "r", "x"], "one<br><br>xxx", "xxx:0"],
     ["yy G V p over the last row", "last", ["y", "y", "G", "V", "p"], "one<br>one", "one:0"],
     ["Vrx on a paragraph that is a link", "link", ["G", "V", "r", "x"], '<p>one</p><p><a href="#" id="a1">xxx</a></p>', "xxx:0"],
+    ["Vrx on a last row that is a link with a break after it", "ended", ["G", "V", "r", "x"], 'one<br><a href="#" id="a1">xxx</a><br>', "xxx:0"],
+    ["VU on a link with a break after it above a signature", "above", ["j", "V", "U"], 'one<br><a href="#" id="a1">TWO</a><br><div>-- <br>me</div>', "TWO:0"],
+    ["yy j V j p over rows of two paragraphs", "span", ["y", "y", "j", "V", "j", "p"], "<p>one<br>one<br>y</p>", "one:0"],
   ])
     await run_case(`plain: ${name} keeps the row apart, and u and Ctrl+R walk it with the typing before it`, async () => {
       await enter(`rich_plain_mail_${rows}_${keys.join("")}`);
@@ -425,7 +473,7 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
       await press_keys("x");
       const typed = before.replace("one", "ne");
       await wait_seen("the x on the first row", `${typed} @ ne:0`);
-      const landed = after.replace(/^((?:<p>)?)one/, "$1ne").replace(/<br>one$/, "<br>ne");
+      const landed = after.replace(/^((?:<p>)?)one/, "$1ne").replace(/<br>one(?=$|<br>y)/, "<br>ne");
       const at = caret.replace("one", "ne");
       await press_keys(...keys);
       await wait_seen(`the row after ${name}`, `${landed} @ ${at}`);

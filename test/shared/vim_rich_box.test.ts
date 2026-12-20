@@ -7,6 +7,9 @@ import { create_rich_box, run_command } from "../../src/shared/vim_rich/box.ts";
 const commands: string[] = [];
 const selected: unknown[][] = [];
 let selected_by: (from: number, to: number) => void = () => {};
+// The flat index of each `<br>` of the host in `run_logged`, and whether the last selection holds one.
+let breaks: number[] = [];
+let holds_break: (at: number) => boolean = () => false;
 const refuse: string[] = [];
 // A keydown as the page sees it: the init fields and the page's `preventDefault`.
 class FakeKey {
@@ -27,7 +30,7 @@ const win = {
       return [];
     }
   },
-  getSelection: () => ({ anchorNode: null, focusNode: null, setBaseAndExtent: (...args: unknown[]) => (selected.push(args), selected_by(args[1] as number, args[3] as number)) }),
+  getSelection: () => ({ anchorNode: null, focusNode: null, setBaseAndExtent: (...args: unknown[]) => (selected.push(args), selected_by(args[1] as number, args[3] as number)), containsNode: ({ at }: { at: number }) => holds_break(at) }),
   getComputedStyle: () => ({ display: "block", whiteSpace: "pre-wrap" }),
   document: { execCommand: (name: string) => (commands.push(name), !refuse.includes(name)) },
   // The Ctrl key tests run as on Linux, whatever the host: on a Mac the redo key is Cmd+Shift+Z.
@@ -77,7 +80,10 @@ test("a multiline insert stops at the first command the page refuses", () => {
 function span_box(value: string, start: number, end: number, log: string[]) {
   const node = { nodeType: 3, data: value, length: value.length };
   const setSelectionRange = (from: number, to: number) => log.push(`select ${from}-${to}`);
-  selected_by = (from, to) => log.push(`select ${from}-${to}`);
+  selected_by = (from, to) => {
+    log.push(`select ${from}-${to}`);
+    holds_break = (at) => at >= from && at < to;
+  };
   return { value, selectionStart: start, selectionEnd: end, stale_: false, edge_at_: (offset: number) => ({ node, offset }), setSelectionRange } as unknown as ReturnType<typeof create_rich_box>;
 }
 
@@ -88,7 +94,7 @@ function run_logged(box: ReturnType<typeof create_rich_box>, text: string, log: 
   let ran = 0;
   document_.execCommand = (name, _ui, data) => (log.push(data === undefined ? `${name}` : `${name} ${JSON.stringify(data)}`), ++ran !== refuse_at);
   try {
-    return run_command(win, { contains: () => true } as unknown as HTMLElement, box, "insertText", text);
+    return run_command(win, { contains: () => true, childNodes: { length: box.value.length + 1 }, querySelectorAll: () => breaks.map((at) => ({ at })) } as unknown as HTMLElement, box, "insertText", text);
   } finally {
     document_.execCommand = original;
   }
@@ -255,4 +261,22 @@ test("the last row of a block is emptied before its new text goes in, and any ot
   assert.deepEqual(lands("one\ntwo", 4, 7, "---", (at) => (at < 4 ? other : block)), ['insertText "---"']);
   assert.deepEqual(lands("two", 0, 3, "---", () => block), ['insertText "---"']);
   assert.deepEqual(lands("one\n", 4, 4, "---", () => block), ['insertText "---"']);
+  // The row above ends in a `<br>` in each of these, and the last row has one of its own.
+  breaks = [3, 7];
+  assert.deepEqual(lands("one\ntwo", 4, 7, "---", () => block), ['insertText "---"']);
+  assert.deepEqual(lands("one\ntwo\nz", 4, 7, "---", (at) => (at < 8 ? block : other)), ['insertText "---"']);
+  breaks = [3];
+  assert.deepEqual(lands("one\ntwo", 4, 7, "---", () => block), ["delete", 'insertText "---"']);
+  breaks = [];
+});
+
+test("rows that run from the last row of one block into the next block are typed over in one edit", () => {
+  const block = { localName: "p", closest: () => null, parentNode: null };
+  const next = { ...block };
+  const value = "one\ntwo\nx\ny";
+  const log: string[] = [];
+  const box = span_box(value, 4, 9, log);
+  box.edge_at_ = ((offset: number) => ({ node: { nodeType: 3, data: value, length: value.length }, offset, block: offset < 8 ? block : next })) as never;
+  assert.equal(run_logged(box, "one", log), true);
+  assert.deepEqual(log, ["select 4-9", 'insertText "one"']);
 });

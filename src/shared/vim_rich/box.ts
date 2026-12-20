@@ -114,7 +114,7 @@ function walk_history(win: RichWindow, host: HTMLElement, box: RichBox, command:
 // A change of the text from `start` to `end`, small enough for one selection.
 type Cut = { start_: number; end_: number; insert_: string };
 
-// A cut with its DOM points, and how its rows join. `ends_block_` marks the whole text of the last row of a block, where a `<br>` parts it from the row above.
+// A cut with its DOM points, and how its rows join. `ends_block_` marks the whole text of the last row of a block, where a `<br>` parts it from the row above and none stands after it.
 type PlacedCut = Cut & { from_: DomPoint | undefined; to_: DomPoint | undefined; kind_: "whole" | "part" | undefined; is_bare_?: boolean; ends_block_?: boolean };
 
 // `J` removes each line break with the blanks after it, or puts one space there. Undefined when `now` is no such join of `was`.
@@ -254,11 +254,16 @@ export function run_command(win: RichWindow, host: HTMLElement, box: RichBox, co
     // Firefox changes the block of an empty last row with no change of the text, where the undo walk would stop, so a guard fills the row first.
     return is_whole_row(end, end) ? replace(end, end, GUARD) && replace(start, end + 1) : replace(start, end);
   };
+  // Whether the row that ends at `end` has a `<br>` of its own, which the text model leaves out where it ends a block. `below` is the start of the next row. The selection is free here, since every edit sets its own.
+  const has_break_between = (end: DomPoint, below: DomPoint = { node: host, offset: host.childNodes.length }): boolean => {
+    select(win, end, below);
+    return Array.from(host.querySelectorAll("br")).some((br) => win.getSelection()!.containsNode(br));
+  };
   // Every point comes from the one model of the text before the edit. A new model for each cut would read the whole host again, which takes minutes over thousands of rows.
   const placed = (joins ?? cuts_of(was, text, selectionStart)).map((cut): PlacedCut => {
-    const from_ = box.edge_at_(cut.start_);
-    const to_ = box.edge_at_(cut.end_);
-    const ends_block_ = cut.end_ > cut.start_ && is_whole_row(cut.start_, cut.end_) && from_?.block === box.edge_at_(cut.start_ - 1)?.block && from_?.block !== box.edge_at_(cut.end_ + 1)?.block;
+    const [above, from_, to_, below] = [cut.start_ - 1, cut.start_, cut.end_, cut.end_ + 1].map(box.edge_at_);
+    const block = from_?.block;
+    const ends_block_ = cut.end_ > cut.start_ && is_whole_row(cut.start_, cut.end_) && block === above?.block && block === to_?.block && block !== below?.block && !has_break_between(to_!, below);
     return { ...cut, from_, to_, kind_: join_kind(from_, to_), ends_block_ };
   });
   const has_split_border = placed.some(({ kind_ }) => !kind_);
@@ -303,7 +308,7 @@ export function run_command(win: RichWindow, host: HTMLElement, box: RichBox, co
     // An edit leaves the points above it where they were, as long as their nodes stay. A framework that draws its DOM again has new nodes.
     if ([from, to].every((point) => point && host.contains(point.node))) select(win, from!, to!);
     else box.setSelectionRange(start, end);
-    // `insertText` over the last row of a block takes the `<br>` above it too, so the row is emptied first. Any other row is typed over in one edit: emptied first, it would lose a link around its text.
+    // `insertText` over the last row of a block takes the `<br>` above it too, unless the row has one of its own, so the row is emptied first. Any other row is typed over in one edit: emptied first, it would lose a link around its text.
     if (box.stale_ || (typed && ends_block_ && !execute(win, "delete")) || !write_over_selection(win, typed)) return false;
     for (let at = typed.length; typed !== kept && at--; ) if (typed[at] === GUARD && !replace(start + at, start + at + 1)) return false;
     return true;
