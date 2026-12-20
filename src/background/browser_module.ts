@@ -978,7 +978,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   // Ids of requests of a `scrub` kind whose answer in the extension's list still holds its value, which the next write takes out.
   const scrubbed_next = new Set<string>();
   let start_scrubbed = false;
-  // Ids of the requests this background instance wrote. The start scrub keeps them: a call queued before the first sync is still waiting for its answer.
+  // Ids of the requests this background instance wrote before its start scrub landed, which the scrub keeps: a call queued before the first sync is still waiting for its answer.
   const own_request_ids = new Set<string>();
   let sent = 0;
 
@@ -1214,6 +1214,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     if (!start_scrubbed && (await deps.is_on())) {
       await scrub_outbox(true);
       start_scrubbed = true;
+      own_request_ids.clear();
     }
     if (!(await deps.is_on())) {
       hello_bar = false;
@@ -1478,7 +1479,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const checked = validate_message(request, kinds.from_extension);
     if (!checked.ok) return checked;
     if (on_id?.(request.id) === false) return { ok: false, problem: "the caller took the request back" };
-    own_request_ids.add(request.id);
+    if (!start_scrubbed) own_request_ids.add(request.id);
     await write_outbox([...(await read_outbox()), checked.value]);
     return { ok: true, id: request.id };
   };
