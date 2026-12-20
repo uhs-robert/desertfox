@@ -277,13 +277,18 @@ test("of the default tree's forwarded keys, those whose command opens a line go 
   const marks = new Map<string, boolean>();
   const send_key = core.send_key;
   core.send_key = (win, kind, args, options) => (marks.set((args as { keys: string }).keys, options?.opens_line === true), send_key(win, kind, args, options));
-  // A capture leaf has the empty token, and a chord or a named key needs more than its token to press.
-  const pressable = paths(tree).filter((path) => path.every((token) => Object.hasOwn(named, token) || [...token].length === 1));
+  const ctrl_letter = (token: string) => /^<C-([a-z])>$/.exec(token)?.[1];
+  // A capture leaf has the empty token, and another chord or a named key needs more than its token to press.
+  const pressable = paths(tree).filter((path) => path.every((token) => Object.hasOwn(named, token) || [...token].length === 1 || ctrl_letter(token) !== undefined));
   for (const path of pressable) {
-    for (const token of path) on_page(named[token] ?? token);
+    for (const token of path) {
+      const letter = ctrl_letter(token);
+      if (letter === undefined) on_page(named[token] ?? token);
+      else on_page(letter, { ctrlKey: true });
+    }
     window.run_timers();
   }
   assert.deepEqual(Object.fromEntries([...marks].sort()), Object.fromEntries(pressable.map((path) => [path.join(" "), opens_line(path)] as const).sort()));
   const marked = [...marks].filter(([, mark]) => mark).map(([keys]) => keys);
-  assert.ok([":", "/", "o", "t M"].every((keys) => marked.includes(keys)), marked.join(", "));
+  assert.ok([":", "/", "o", "t M", "<C-f>"].every((keys) => marked.includes(keys)), marked.join(", "));
 });

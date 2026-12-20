@@ -1117,7 +1117,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     }
 
     // ---- The tab range in the strip. Firefox keeps the active tab in every multiselection, so `v` first makes the focused tab the active one, and the range's anchor is that tab.
-    // The extension runs every key of the range with its own range commands. The module takes only the keys of the state's range table, and only with the focus in the strip, so it holds no key of the window.
+    // The extension runs every key of the range with its own range commands. The module takes only the keys of the state's range table, and only with the focus in the strip. After a row marked `line` it also holds the window's keys for the line, 1.5 s at most.
 
     // Per window while a range runs: { pending }, the first key of a two-key row of the range table, and { sidebar_held }, the first key of a two-key sidebar row that keeps the range.
     const ranges = new Map();

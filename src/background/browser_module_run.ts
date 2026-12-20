@@ -104,7 +104,7 @@ export function create_tab_range_run(deps: TabRangeRunDeps, wait_ms = ACTION_WAI
   let queue: Promise<unknown> = Promise.resolve();
   // The runs past their wait that have not finished. The queue has moved on from them, so a later move or action would overlap one.
   let late_runs = 0;
-  // Keys typed after `wn` and before its line has the focus are text for the line, but the strip still reads them. The range is over with its tabs selected, so a tab key among them starts a range from those tabs and acts on it.
+  // A module of level 29 holds the keys typed after `wn` for the line. The strip still reads them after the hold timed out (1.5 s) and with a module below level 29. The range is over with its tabs selected, so a tab key among them starts a range from those tabs and acts on it.
   // So a start that arrived while a line key ran never runs. The end of the run writes the number of the newest key, and a later key has a higher one, so no exit of the run can leave the strip blocked.
   let arrivals = 0;
   let newest_under_line = 0;
