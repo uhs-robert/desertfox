@@ -128,7 +128,9 @@ export function create_register_store(deps: RegisterStoreDeps) {
     return register;
   }
 
-  // The clipboard now holds this text, so the record of an older write must not stand for it. A private window's record goes with its last window, as its registers do.
+  // A record is kept only for a vim write to the clipboard. A private window's record goes with its last window, as its registers do.
+  // The clipboard now holds the text of a sender that wrote it itself, so the record of an older write must not stand for it. It is dropped, not replaced, so a copy keeps no text here.
+  const forget_clipboard_write = () => deps.session().remove(CLIPBOARD_REGISTER_STORAGE_KEY);
   const remember_clipboard_write = (value: RegisterText, is_private: boolean) => deps.session().set({ [CLIPBOARD_REGISTER_STORAGE_KEY]: { ...value, ...(is_private && { is_private: true }) } });
 
   const read_stored = async (name: string, is_private: boolean) => (await stored_values([name], is_private)).get(name)?.value;
@@ -181,7 +183,7 @@ export function create_register_store(deps: RegisterStoreDeps) {
   // `writes_clipboard` is false for a sender that wrote the clipboard itself, as every copy command does, whatever register it names. A clipboard that refuses still leaves the text in the unnamed register, and the refusal comes after.
   async function yank_now(name: string, text: RegisterText, origin: TextOrigin, writes_clipboard: boolean): Promise<void> {
     if (name === BLACK_HOLE_REGISTER) return;
-    if (!writes_clipboard) await remember_clipboard_write(text, origin.is_private);
+    if (!writes_clipboard) await forget_clipboard_write();
     let clipboard_refusal: unknown;
     if (register_kind(name) === "clipboard") {
       try {
