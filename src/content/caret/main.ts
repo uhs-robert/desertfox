@@ -405,10 +405,12 @@ if (!page.desertfox_caret_ready) {
   page.desertfox_host.register_handler_("find.line_box", (args) => find.place_line(args));
   page.desertfox_host.register_handler_("find.end", async (args) => {
     const keep = args.keep === true;
-    await find.end(keep);
-    // The search line closed on a session. Enter takes the caret to the match, and either way the mode goes back to the session's.
-    sessions.release_search_((open) => follow_search(open, keep));
-    release_if_idle();
+    // Enter takes the caret to the match, and either way the mode goes back to the session's.
+    try {
+      await sessions.end_search_(find.end(keep), (open) => follow_search(open, keep));
+    } finally {
+      release_if_idle();
+    }
   });
   page.desertfox_host.register_handler_("find.clear", () => find.clear());
 }
