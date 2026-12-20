@@ -288,7 +288,41 @@ export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_
     return pid;
   }
 
-  return { leave_tab_in_state, press_to_tab, hold_key, without_devtools_rows, turn_vertical_tabs_off, wait_main_window_focus, bar_message, chrome, close_private_windows, session_value, set_session_value, module_status, set_pref, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, focus_state, cmdline_failure_state, trace_keys, key_trace, switches_one, switches_none, scrolls, close_selected_tab, home };
+
+  // ---- Events of toolboxes docked in other tabs.
+
+  const DT = `const { require } = ChromeUtils.importESModule("resource://devtools/shared/loader/Loader.sys.mjs"); const { gDevTools } = require("devtools/client/framework/devtools");`;
+  // A hidden tab reports the resize of its toolbox 1 to 3 s after the window or a sidebar changed (measured), so a case cannot wait for it. This sends the events itself: `resize` to every document window of each toolbox docked in a tab that is not selected, and `unload` to the frames inside them, which is what an inner frame's unload looks like from the browser window.
+  const FIRE_FROM_OTHER_TOOLBOXES = (types) => `const fire = () => {
+    const w = ${W};
+    let sent = 0;
+    const walk = (doc, top) => {
+      const view = doc.defaultView;
+      for (const type of ${JSON.stringify(types)}) if (type === "resize" || !top) { view.dispatchEvent(new view.Event(type)); sent++; }
+      for (const frame of doc.querySelectorAll("iframe")) if (frame.contentDocument) walk(frame.contentDocument, false);
+    };
+    for (const tab of w.gBrowser.tabs) {
+      const other = tab !== w.gBrowser.selectedTab && gDevTools.getToolboxForTab(tab);
+      if (other) walk(other.doc, true);
+    }
+    return sent;
+  };`;
+  const fire_from_other_toolboxes = (types) => chrome(`(async () => { ${DT} ${FIRE_FROM_OTHER_TOOLBOXES(types)} return fire(); })()`);
+  // Repeats the events every 5 ms, so one lands between the ask and the first draw, and more after it.
+  async function keep_firing(types = ["resize"]) {
+    await chrome(`(async () => { ${DT} ${FIRE_FROM_OTHER_TOOLBOXES(types)} if (fire() === 0) throw new Error("no toolbox in another tab"); Services.desertfox_key_test_ticker = ${W}.setInterval(fire, 5); })()`);
+    on_teardown(() => stop_firing());
+  }
+  const stop_firing = () => chrome(`(async () => { ${W}.clearInterval(Services.desertfox_key_test_ticker); delete Services.desertfox_key_test_ticker; })()`);
+  // Opens a toolbox docked in a tab of its own and selects the tab that was selected before, so the toolbox is hidden.
+  async function hide_a_toolbox() {
+    on_teardown(() => chrome(`(async () => { ${DT} const w = ${W}; for (const tab of w.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); delete Services.desertfox_key_test_toolbox; })()`));
+    await chrome(`(async () => { ${DT} const w = ${W}; const home = w.gBrowser.selectedTab; w.gBrowser.selectedTab = w.gBrowser.addTrustedTab("about:blank"); Services.desertfox_key_test_toolbox = gDevTools.showToolboxForTab(w.gBrowser.selectedTab, { toolId: "inspector" }).then(() => "open", (error) => String(error)); Services.desertfox_key_test_home_tab = home; })()`);
+    await poll_until("the toolbox in the other tab to open", () => chrome(`(async () => { ${DT} const tb = gDevTools.getToolboxForTab(${W}.gBrowser.selectedTab); return tb?.currentToolId === "inspector" && !!tb.getPanel("inspector"); })()`), { timeout_ms: 15000 });
+    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = Services.desertfox_key_test_home_tab; delete Services.desertfox_key_test_home_tab; })()`);
+  }
+
+  return { fire_from_other_toolboxes, keep_firing, stop_firing, hide_a_toolbox, leave_tab_in_state, press_to_tab, hold_key, without_devtools_rows, turn_vertical_tabs_off, wait_main_window_focus, bar_message, chrome, close_private_windows, session_value, set_session_value, module_status, set_pref, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, focus_state, cmdline_failure_state, trace_keys, key_trace, switches_one, switches_none, scrolls, close_selected_tab, home };
 }
 
 // The command line panel (browser_module/desertfox-cmdline-panel.js) of the most recent window, read from chrome, and its page read in its own process.
