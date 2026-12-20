@@ -782,8 +782,7 @@ export async function run_cases(context) {
       const shown = await panel_now();
       return shown?.state === "open" && /\/cmdline\.html\?panel=[0-9a-f-]{36}$/.test(shown.url ?? "") && shown.focused;
     }, { timeout_ms: 8000 }).catch(async (error) => {
-      const asked = ((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => /devtools_cmdline|cmdline_panel/.test(message.kind ?? "") || "reply_to" in message).slice(-4);
-            throw new Error(`${error.message} (panel ${JSON.stringify(await panel_now())}, messages ${JSON.stringify(asked)}, module ${JSON.stringify((await module_status())?.errors)})`);
+      throw new Error(`${error.message} ${await steps.cmdline_failure_state(panel_now)}`);
     });
     const shown = await panel_now();
     expect(shown.window === window_type, `${where}: the panel is in a window of type ${shown.window}, not ${window_type}`);
@@ -916,8 +915,7 @@ export async function run_cases(context) {
             const shown = await panel_now();
             return shown?.state === "open" && /\/cmdline\.html\?panel=[0-9a-f-]{36}$/.test(shown.url ?? "") && shown.focused;
           }, { timeout_ms: 8000 }).catch(async (error) => {
-            const asked = ((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => /devtools_cmdline|cmdline_panel/.test(message.kind ?? "") || "reply_to" in message).slice(-4);
-            throw new Error(`${error.message} (panel ${JSON.stringify(await panel_now())}, messages ${JSON.stringify(asked)}, module ${JSON.stringify((await module_status())?.errors)})`);
+            throw new Error(`${error.message} ${await steps.cmdline_failure_state(panel_now)}`);
           });
           const shown = await panel_now();
           expect(shown.window === "navigator:browser", `the panel is in a window of type ${shown.window}`);
@@ -925,7 +923,7 @@ export async function run_cases(context) {
           expect(Math.abs(shown.bottom - shown.page_bottom) <= 20 * shown.scale, `the panel ends at ${shown.bottom}, the page at ${shown.page_bottom}`);
           expect((await chrome(`(async () => ${tab_id_of_selected})()`)) === inspected_tab_id, "the inspected tab is not in front");
           const asks = ((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => message.kind === "devtools_cmdline.ask");
-          expect(asks.length === asks_before + 1 && asks.at(-1).args.tab_id === inspected_tab_id, `the ask names tab ${asks.at(-1)?.args.tab_id}, not the inspected tab ${inspected_tab_id}`);
+          expect(asks.length === asks_before + 1 && asks.at(-1).args.tab_id === inspected_tab_id, `the ask names tab ${asks.at(-1)?.args.tab_id}, not the inspected tab ${inspected_tab_id} (${asks.length} asks, ${asks_before} before the key)`);
           await escape_closes_panel("Escape from a DevTools window's line");
           await poll_until("the focus to return to the DevTools window's markup element", async () => (await devtools_window_active()) && (await marked_element_focused()), { timeout_ms: 3000 }).catch(async (error) => {
             throw new Error(`${error.message} (focus ${await focus_now()})`);
@@ -969,10 +967,12 @@ export async function run_cases(context) {
       await poll_until(": in the toolbox tab to open the command line panel", async () => {
         const shown = await panel_now();
         return shown?.state === "open" && /\/cmdline\.html\?panel=[0-9a-f-]{36}$/.test(shown.url ?? "") && shown.focused;
-      }, { timeout_ms: 8000 });
+      }, { timeout_ms: 8000 }).catch(async (error) => {
+        throw new Error(`${error.message} ${await steps.cmdline_failure_state(panel_now)}`);
+      });
       expect((await panel_now()).window === "navigator:browser", "the panel is not in the browser window");
       const asks = ((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => message.kind === "devtools_cmdline.ask");
-      expect(asks.length === asks_before + 1 && asks.at(-1).args.tab_id === inspected_tab_id, `the ask names tab ${asks.at(-1)?.args.tab_id}, not the inspected tab ${inspected_tab_id}`);
+      expect(asks.length === asks_before + 1 && asks.at(-1).args.tab_id === inspected_tab_id, `the ask names tab ${asks.at(-1)?.args.tab_id}, not the inspected tab ${inspected_tab_id} (${asks.length} asks, ${asks_before} before the key)`);
       await escape_closes_panel("Escape");
     } finally {
       await chrome(`(async () => { ${DT} const w = ${W}; for (const tb of gDevTools.getToolboxes()) await tb.destroy(); w.gBrowser.selectedTab = w.gBrowser.tabs[0]; for (const tab of [...w.gBrowser.tabs].slice(1)) w.gBrowser.removeTab(tab); w.focus(); w.gBrowser.selectedBrowser.focus(); for (const win of Services.wm.getEnumerator(null)) win.document.getElementById("desertfox-cmdline-panel")?.hidePopup?.(); })()`);

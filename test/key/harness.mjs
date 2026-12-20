@@ -2,12 +2,13 @@
 // session.mjs starts the nested session and its keyboard.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connect_rdp, evaluate_in_background, evaluate_in_chrome, evaluate_in_page_frames, install_temporary_addon } from "./rdp.mjs";
+import { read_state } from "./browser_module_steps.mjs";
 import { start_server } from "./server.mjs";
 import { start_session, stop_session_named, sweep_dead_sessions } from "./session.mjs";
 import { create_stall_capture, stall_capture_mode } from "./stall_capture.mjs";
@@ -600,6 +601,7 @@ export async function create_session({ name: session_name, timings, sweep = true
   async function reload_in_place() {
     // A failed marking would leave the old values in place, and they read as a finished reload.
     expect((await in_background(`(${mark_reload_pending})(browser.storage.local)`)) === true, "the stored config could not be marked before ,r");
+    const events_before_keys = events.length;
     await send_keys(",r");
     waiting_for = ",r to store the files config and publish the config status";
     for (let attempt = 0; attempt < 200; attempt++) {
@@ -607,8 +609,17 @@ export async function create_session({ name: session_name, timings, sweep = true
       if ((await in_background(`(${reload_stored})(browser.storage.local)`)) === true) return;
     }
     // The host call made by hand tells a missing permission or host from a refused build.
-    const probe = await in_background(`(async () => ({ granted: await browser.permissions.contains({ permissions: ["nativeMessaging"] }), host: await browser.runtime.sendNativeMessage("desertfox_host", { cmd: "read_config" }).then((reply) => ({ ok: reply.ok, error: reply.error, files: Object.keys(reply.files ?? {}).length }), (error) => String(error)) }))()`);
-    throw new Error(`,r stored no files config after 10 s: ${JSON.stringify(probe)}`);
+    const probe = await read_state(async () => (await in_background(`(async () => ({ granted: await browser.permissions.contains({ permissions: ["nativeMessaging"] }), host: await browser.runtime.sendNativeMessage("desertfox_host", { cmd: "read_config" }).then((reply) => ({ ok: reply.ok, error: reply.error, files: Object.keys(reply.files ?? {}).length }), (error) => String(error)) }))()`)) ?? { unreadable: "the background did not answer" }, 5000);
+    // Whether the keys reached a test page, what the host and the config held, and where the focus was.
+    const state = {
+      probe,
+      keydowns_on_pages: events.slice(events_before_keys).filter((event) => event.type === "keydown").map((event) => `${event.key}@${event.page_id}`),
+      stored: await read_state(() => in_background(`(async () => { const { desertfox_files_config: files, desertfox_config_status: status } = await browser.storage.local.get(["desertfox_files_config", "desertfox_config_status"]); return { files_config: files != null, status: status == null ? null : { source: status.source, reload_pending: status.key_test_reload_pending === true, temp: status.temp?.length, saved: status.saved?.length } }; })()`).then((value) => value ?? { unreadable: "the background did not answer" })),
+      link: await read_state(() => ({ loaded: linked_config_dir === null ? null : linked_config_dir === config_dir ? "config_dir" : "other", points_at_config_dir: readlinkSync(active_config) === config_dir })),
+      focus: await read_state(() => evaluate_in_chrome(rdp, `(async () => ({ window: String(Services.focus.activeWindow?.location?.href ?? null), element: Services.focus.focusedElement?.localName ?? null, page: String(Services.focus.focusedWindow?.location?.href ?? null) }))()`)),
+      command_line: await read_state(() => read_cmdline_state()),
+    };
+    throw new Error(`,r stored no files config after 10 s: ${JSON.stringify(state)}`);
   }
   // Waits for the restart that debug.restart starts: the new background writes its tab repair report.
   async function wait_reinject_report() {
