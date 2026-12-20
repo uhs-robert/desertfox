@@ -237,3 +237,22 @@ test("the history key follows the window's platform, not the global navigator", 
     Object.defineProperty(globalThis, "navigator", original);
   }
 });
+
+test("the last row of a block is emptied before its new text goes in, and any other row is not", () => {
+  const block = { localName: "div", closest: () => null };
+  const other = { ...block };
+  const lands = (value: string, start: number, end: number, text: string, block_at: (offset: number) => unknown) => {
+    const log: string[] = [];
+    const box = span_box(value, start, end, log);
+    const node = { nodeType: 3, data: value, length: value.length };
+    box.edge_at_ = ((offset: number) => (offset < 0 || offset > value.length ? undefined : { node, offset, block: block_at(offset) })) as never;
+    assert.equal(run_logged(box, text, log), true);
+    return log.filter((line) => !line.startsWith("select"));
+  };
+  assert.deepEqual(lands("one\ntwo", 4, 7, "---", () => block), ["delete", 'insertText "---"']);
+  assert.deepEqual(lands("one\ntwo\nz", 4, 7, "---", (at) => (at < 8 ? block : other)), ["delete", 'insertText "---"']);
+  assert.deepEqual(lands("one\ntwo\nz", 4, 7, "---", () => block), ['insertText "---"']);
+  assert.deepEqual(lands("one\ntwo", 4, 7, "---", (at) => (at < 4 ? other : block)), ['insertText "---"']);
+  assert.deepEqual(lands("two", 0, 3, "---", () => block), ['insertText "---"']);
+  assert.deepEqual(lands("one\n", 4, 4, "---", () => block), ['insertText "---"']);
+});

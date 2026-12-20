@@ -350,3 +350,64 @@ test("Backspace in Replace mode gives back the overwritten letters when the edit
   await e.press("<Backspace><Backspace><Backspace><Backspace>");
   assert.equal(e.box.value.split("\n")[0], "ab");
 });
+
+test("Ctrl+R after a refused edit does not land it, with an edit before it or without", async () => {
+  for (const first of ["", "x"]) {
+    const e = open_editor("aaa\nbbb\nccc", 0, { rich: true });
+    e.editor.own_way = false;
+    if (first) await e.press(first);
+    const text = e.box.value;
+    e.editor.own_way = true;
+    e.editor.lands = "broken";
+    await e.press("jdd<C-r>");
+    assert.equal(e.box.value, text);
+    assert.deepEqual(e.toasts, ["The field changed the edit", "Nothing to redo"]);
+    if (!first) continue;
+    await e.press("u");
+    assert.equal(e.box.value, "aaa\nbbb\nccc");
+    await e.press("<C-r><C-r>");
+    assert.equal(e.box.value, text);
+  }
+});
+
+test("Ctrl+R after a refused repeat of an insert brings back the typed text only", async () => {
+  const e = open_editor("aaa", 0, { rich: true });
+  await e.press("2ix");
+  e.editor.lands = "broken";
+  await e.press("<Escape>");
+  assert.equal(e.box.value, "xaaa");
+  await e.press("<C-r>");
+  assert.equal(e.box.value, "xaaa");
+  await e.press("u");
+  assert.equal(e.box.value, "aaa");
+  await e.press("<C-r><C-r>");
+  assert.equal(e.box.value, "xaaa");
+  assert.deepEqual(e.toasts, ["The field changed the edit", "Nothing to redo", "Nothing to redo"]);
+});
+
+test("Ctrl+R stops before a refused edit also when the u before it took an edit merged with the typing", async () => {
+  const e = open_editor("bbb", 0, { rich: true });
+  e.type_text("a");
+  e.editor.merges = true;
+  e.editor.own_way = true;
+  // The editor lands this one as `X` in the undo entry of the typing.
+  await e.press("rX");
+  e.editor.merges = false;
+  const text = e.box.value;
+  e.editor.lands = "broken";
+  await e.press("x");
+  assert.equal(e.box.value, text);
+  await e.press("u");
+  assert.equal(e.box.value, "bbb");
+  await e.press("<C-r><C-r>");
+  assert.equal(e.box.value, text);
+});
+
+test("an edit after a refused one can be undone and redone", async () => {
+  const e = open_editor("aaa\nbbb", 0, { rich: true });
+  e.editor.lands = "broken";
+  await e.press("dd");
+  e.editor.own_way = false;
+  await e.press("xu<C-r>");
+  assert.equal(e.box.value, "aa\nbbb");
+});

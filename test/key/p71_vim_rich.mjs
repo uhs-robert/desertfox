@@ -401,7 +401,45 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     await press_keys("d", "G");
     await wait_event(mark, (event) => event.type === "toast" && event.page_id === page_id, "the toast of the refused delete");
     expect((await html()) === before && label_of(page_id) === "VIM [N]", `badge ${label_of(page_id)}, markup ${await html()}`);
+    // The first toast can still show, and a new text in it reports no event.
+    const toast_text = () => in_active_tab(`[...document.documentElement.children].find((child) => child.style.zIndex === "2147483645")?.openOrClosedShadowRoot?.querySelector(".desertfox-toast")?.textContent ?? ""`);
+    await press_keys(...CTRL("r"));
+    await poll_until("the toast of a redo with nothing to redo", async () => (await toast_text()).includes("Nothing to redo"));
+    expect((await html()) === before, `Ctrl+R landed the refused delete: ${await html()}`);
   });
+
+  // The caret is the node of the selection and the offset in it.
+  for (const [name, rows, keys, after, caret] of [
+    ["Vrx on the last row", "last", ["G", "V", "r", "x"], "one<br>xxx", "xxx:0"],
+    ["VU on the last row", "last", ["G", "V", "U"], "one<br>TWO", "TWO:0"],
+    ["Vrx on the last row below a blank one", "gap", ["G", "V", "r", "x"], "one<br><br>xxx", "xxx:0"],
+    ["yy G V p over the last row", "last", ["y", "y", "G", "V", "p"], "one<br>one", "one:0"],
+    ["Vrx on a paragraph that is a link", "link", ["G", "V", "r", "x"], '<p>one</p><p><a href="#" id="a1">xxx</a></p>', "xxx:0"],
+  ])
+    await run_case(`plain: ${name} keeps the row apart, and u and Ctrl+R walk it with the typing before it`, async () => {
+      await enter(`rich_plain_mail_${rows}_${keys.join("")}`);
+      const seen = () => in_active_tab(`((s) => document.getElementById("box").innerHTML + " @ " + s.focusNode.textContent + ":" + s.focusOffset + (s.isCollapsed ? "" : " selected"))(getSelection())`);
+      const wait_seen = (what, expected) => poll_until(what, async () => (await seen()) === expected).catch(async (error) => { throw new Error(`${error.message}: ${await seen()} in place of ${expected}`); });
+      const html = () => in_active_tab(`document.getElementById("box").innerHTML`);
+      const before = await html();
+      await press_keys("x");
+      const typed = before.replace("one", "ne");
+      await wait_seen("the x on the first row", `${typed} @ ne:0`);
+      const landed = after.replace(/^((?:<p>)?)one/, "$1ne").replace(/<br>one$/, "<br>ne");
+      const at = caret.replace("one", "ne");
+      await press_keys(...keys);
+      await wait_seen(`the row after ${name}`, `${landed} @ ${at}`);
+      await press_keys("u");
+      await wait_seen("the row back after u", `${typed} @ two:0`);
+      await press_keys("u");
+      await poll_until("the first row back after the second u", async () => (await html()) === before);
+      await press_keys(...CTRL("r"));
+      await poll_until("the x again after Ctrl+R", async () => (await html()) === typed);
+      await press_keys(...CTRL("r"));
+      // Firefox leaves the caret after the text a redo brings back, and normal mode steps back onto its last character.
+      const row = at.split(":")[0];
+      await wait_seen("the row after the second Ctrl+R", `${landed} @ ${row}:${row.length - 1}`);
+    });
 
   // `document.activeElement` is the shadow host while the focus sits in the box, so a register write that reads it alone keeps the chip placeholder.
   await run_case("shadow: a yank over a chip and a put leave no chip placeholder in the text", async () => {
