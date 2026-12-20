@@ -435,6 +435,142 @@ export async function run_cases(context) {
     });
   });
 
+  // ---- Events of toolboxes docked in other tabs.
+
+  // A hidden tab reports the resize of its toolbox 1 to 3 s after the window or a sidebar changed (measured), so a case cannot wait for it. This sends the events itself: `resize` to every document window of each toolbox docked in a tab that is not selected, and `unload` to the frames inside them, which is what an inner frame's unload looks like from the browser window.
+  const FIRE_FROM_OTHER_TOOLBOXES = (types) => `const fire = () => {
+    const w = ${W};
+    let sent = 0;
+    const walk = (doc, top) => {
+      const view = doc.defaultView;
+      for (const type of ${JSON.stringify(types)}) if (type === "resize" || !top) { view.dispatchEvent(new view.Event(type)); sent++; }
+      for (const frame of doc.querySelectorAll("iframe")) if (frame.contentDocument) walk(frame.contentDocument, false);
+    };
+    for (const tab of w.gBrowser.tabs) {
+      const other = tab !== w.gBrowser.selectedTab && gDevTools.getToolboxForTab(tab);
+      if (other) walk(other.doc, true);
+    }
+    return sent;
+  };`;
+  const fire_from_other_toolboxes = (types) => chrome(`(async () => { ${DT} ${FIRE_FROM_OTHER_TOOLBOXES(types)} return fire(); })()`);
+  // Repeats the events every 5 ms, so one lands between the ask and the first draw, and more after it.
+  async function keep_firing(types) {
+    await chrome(`(async () => { ${DT} ${FIRE_FROM_OTHER_TOOLBOXES(types)} Services.desertfox_key_test_ticker = ${W}.setInterval(fire, 5); })()`);
+    on_teardown(() => stop_firing());
+  }
+  const stop_firing = () => chrome(`(async () => { ${W}.clearInterval(Services.desertfox_key_test_ticker); delete Services.desertfox_key_test_ticker; })()`);
+  async function two_docked_toolboxes(name) {
+    await home(name);
+    await open_tab(TREE_PAGE);
+    await show_tool("inspector");
+    await open_tab(TREE_PAGE);
+    await show_tool("inspector");
+    await markup_on_section();
+    await focus_in_devtools();
+    expect((await fire_from_other_toolboxes(["resize"])) > 0, "no toolbox is docked in another tab");
+  }
+  const session_alive = async () => (await layers()) > 0 && (await session_value("desertfox_chrome_hints")) !== null;
+  async function expect_hints_stay(what) {
+    await sleep(700);
+    expect(await session_alive(), `${what}: the hints ended (layers ${await layers()}, session ${JSON.stringify(await session_value("desertfox_chrome_hints"))})`);
+  }
+
+  await run_case("docked hints stay up while a toolbox docked in another tab reports a resize or an inner frame's unload: before the first draw, after it and after r", async () => {
+    await two_docked_toolboxes("bm_dt_hints_other_resize");
+    await keep_firing(["resize", "unload"]);
+    await start_hints("with events from another tab's toolbox");
+    await expect_hints_stay("after the first draw");
+    await fire_from_other_toolboxes(["resize", "unload"]);
+    await expect_hints_stay("after one more of each");
+    await press_keys("-k", "Escape");
+    await expect_no_layer("Escape");
+    await sleep(NO_EFFECT_MS);
+    expect(!(await chrome(`(async () => { ${TOOLBOX} return tb.splitConsole; })()`)), "Escape opened the split console");
+    await r_labels_a_late_line("r with events from another tab's toolbox");
+    await stop_firing();
+  });
+
+  await run_case("docked hints stay up through the resize of the Console's frame right after a tool switch, and an unload of it", async () => {
+    await two_docked_toolboxes("bm_dt_hints_console_frame");
+    const console_windows = (fire) => `(async () => { ${TOOLBOX} const hit = []; const walk = (doc) => { if (/webconsole/.test(doc.documentURI)) hit.push(doc.defaultView); for (const frame of doc.querySelectorAll("iframe")) if (frame.contentDocument) walk(frame.contentDocument); }; walk(tb.doc); for (const view of hit) for (const type of ${JSON.stringify(fire)}) view.dispatchEvent(new view.Event(type)); return hit.length; })()`;
+    await show_tool("webconsole");
+    await show_tool("inspector");
+    await markup_on_section();
+    await focus_in_devtools();
+    await start_hints("after the tool switch");
+    expect((await chrome(console_windows(["resize"]))) > 0, "no Console frame to resize");
+    await expect_hints_stay("after the Console's resize");
+    await chrome(console_windows(["unload"]));
+    await expect_hints_stay("after the Console's unload");
+    await press_keys("-k", "Escape");
+    await expect_no_layer("Escape");
+  });
+
+  await run_case("docked hints end on a resize of the browser window, of a document that carries labels and, before the first draw, of a collected one, and on the labelled panel closing", async () => {
+    await two_docked_toolboxes("bm_dt_hints_own_resize");
+    const resize_of = (what) => chrome(`(async () => { ${TOOLBOX} const view = ${what}; view.dispatchEvent(new view.Event("resize")); return true; })()`);
+    // The window floats at its own size, then shrinks by 100 px: a real resize of the browser window, which the toolbox in the other tab reports late as well.
+    const window_size = () => chrome(`(async () => ${W}.innerWidth + "x" + ${W}.innerHeight)()`);
+    const hyprctl = (script) => new Promise((resolve, reject) => spawn_client(["sh", "-c", `out=$(${script}); echo "$out"; case "$out" in *ok*) exit 0 ;; *) exit 1 ;; esac`], "hyprctl.log").once("exit", (code) => (code === 0 ? resolve() : reject(new Error("hyprctl failed")))));
+    const width_before = await chrome(`(async () => ${W}.outerWidth)()`);
+    const height_before = await chrome(`(async () => ${W}.outerHeight)()`);
+    const size_before = await window_size();
+    await hyprctl(`hyprctl dispatch 'hl.dsp.window.float({ action = "enable" })'`);
+    on_teardown(() => hyprctl(`hyprctl dispatch 'hl.dsp.window.float({ action = "disable" })'`));
+    await start_hints("window resize");
+    await hyprctl(`hyprctl dispatch 'hl.dsp.window.resize({ x = ${width_before - 100}, y = ${height_before}, exact = true })'`);
+    await poll_until("the window to change its size", async () => (await window_size()) !== size_before, { timeout_ms: 3000, step_ms: 20 });
+    await expect_no_layer("a real resize of the browser window");
+    await hyprctl(`hyprctl dispatch 'hl.dsp.window.resize({ x = ${width_before}, y = ${height_before}, exact = true })'`);
+    await poll_until("the window to get its size back", async () => (await window_size()) === size_before, { timeout_ms: 3000, step_ms: 20 });
+    // The resize events of the change come a frame later, and they must not meet the next labels.
+    await sleep(500);
+    await markup_on_section();
+    await focus_in_devtools();
+    await start_hints("window resize event");
+    await resize_of(W);
+    await expect_no_layer("a resize event of the browser window");
+    await markup_on_section();
+    await focus_in_devtools();
+    await start_hints("labelled document resize");
+    // The markup view's frame carries a label for every line, and a width change is a real resize of it.
+    await chrome(`(async () => { ${TOOLBOX} const frame = tb.getPanel("inspector").markup.doc.defaultView.frameElement; frame.style.width = frame.getBoundingClientRect().width - 20 + "px"; })()`);
+    await expect_no_layer("a real resize of the labelled markup frame");
+    await chrome(`(async () => { ${TOOLBOX} const frame = tb.getPanel("inspector").markup.doc.defaultView.frameElement; frame.style.width = ""; })()`);
+    await sleep(500);
+    await markup_on_section();
+    await focus_in_devtools();
+    // A resize event of the toolbox's own document: the tool tabs are labelled in it.
+    await start_hints("toolbox document resize");
+    await resize_of(`tb.win`);
+    await expect_no_layer("a resize of the toolbox document");
+    await markup_on_section();
+    await focus_in_devtools();
+    // Before the first draw, a collected document counts: events of the selected toolbox keep arriving while f is pressed.
+    await chrome(`(async () => { ${TOOLBOX} Services.desertfox_key_test_ticker = ${W}.setInterval(() => { const view = tb.getPanel("inspector").markup.doc.defaultView; view.dispatchEvent(new view.Event("resize")); }, 5); })()`);
+    on_teardown(() => stop_firing());
+    await press_keys("f");
+    await sleep(1200);
+    expect((await layers()) === 0 && (await session_value("desertfox_chrome_hints")) === null, "hints stayed up while a collected document kept reporting a resize");
+    await stop_firing();
+    await markup_on_section();
+    await focus_in_devtools();
+    await start_hints("labelled panel closes");
+    await close_docked_toolbox();
+    await poll_until("the session to end with the toolbox", async () => (await session_value("desertfox_chrome_hints")) === null, { timeout_ms: 3000 });
+  });
+
+  await run_case("hints in a DevTools window of its own end when the window closes, and stay through a resize of another tab's toolbox", async () => {
+    await two_docked_toolboxes("bm_dt_hints_window_close");
+    await in_devtools_window(async () => {
+      await start_hints("DevTools window");
+      await fire_from_other_toolboxes(["resize"]);
+      await expect_hints_stay("a resize of another tab's toolbox");
+      await chrome(`(async () => { ${TOOLBOX} tb.win.top.close(); })()`);
+      await poll_until("the session to end with the window", async () => (await session_value("desertfox_chrome_hints")) === null, { timeout_ms: 5000 });
+    });
+  });
+
   await run_case("with no devtools rows, a module whose hello lists the devtools part as off gets no hint key, so f stays DevTools' and the tree keys stay", async () => {
     try {
       await home("bm_dt_hints_flag");

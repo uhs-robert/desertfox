@@ -970,6 +970,9 @@
       undo_all(ended);
     }
 
+    // A resize is aimed at a window and an unload at its document.
+    const document_of = (event) => event.target.document ?? event.target;
+
     function ask(win) {
       end_ask();
       end_session(true);
@@ -978,7 +981,8 @@
         asking = null;
         return false;
       }
-      for (const type of ["mousedown", "deactivate", "unload"]) listen(asking, win, type, end_ask);
+      for (const type of ["mousedown", "deactivate"]) listen(asking, win, type, end_ask);
+      listen(asking, win, "unload", (event) => document_of(event) === win.document && end_ask());
       const timer = win.setTimeout(end_ask, ASK_MS);
       asking.undo.push(() => win.clearTimeout(timer));
       if (!send("devtools_hints.ask", { ask: asking.ask })) end_ask();
@@ -1138,7 +1142,13 @@
       session.undo.push(() => drawing.drop_reading(owner));
       session.targets = targets_of_read(session, found);
       const end_told = () => end_session(true);
-      for (const type of ["mousedown", "deactivate", "resize", "unload"]) listen(session, win, type, end_told);
+      // Capture hears the events of every DevTools document docked under the window, also the late resize of a toolbox in a tab that is not selected. Only the window itself or a document of this session ends it.
+      const end_if_ours = (event) => {
+        const doc = document_of(event);
+        if (doc === win.document || session?.watched.has(doc) || session?.layers.has(doc)) end_session(true);
+      };
+      for (const type of ["mousedown", "deactivate"]) listen(session, win, type, end_told);
+      for (const type of ["resize", "unload"]) listen(session, win, type, end_if_ours);
       const timer = win.setTimeout(() => session?.drawn_gen === 0 && end_session(true), FIRST_DRAW_MS);
       session.undo.push(() => win.clearTimeout(timer));
       const { layers } = session;
