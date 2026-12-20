@@ -38,6 +38,7 @@ if [ "$1" = "sign" ]; then
 fi
 # Stands in for a commit that lands on the branch while the release runs, before the bump commit.
 if [ "$1" = "lint" ] && [ -n "${EXTRA_COMMIT_DURING_LINT:-}" ]; then git commit -q --allow-empty --no-gpg-sign -m extra; fi
+if [ "$1" = "lint" ] && [ -n "${EXTRA_FILE_STAGED_DURING_LINT:-}" ]; then echo x > extra.txt && git add extra.txt; fi
 exit 0
 """
 # A call to rbw would read the real vault on a machine that has one, so the stub fails and logs it.
@@ -344,6 +345,20 @@ class ReleaseFlowCase(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertEqual(self.git("log", "--format=%s").stdout.splitlines(), ["chore(release): bump version to 1.0.2", "extra", "base"])
         self.assertIn("git reset", done.stderr)
+
+    def test_the_dry_run_cleanup_removes_nothing_when_the_commit_has_the_wrong_subject(self):
+        hook = os.path.join(self.work, ".git", "hooks", "commit-msg")
+        write_executable(hook, '#!/bin/sh\necho "something else" > "$1"\n')
+        done = self.release(dry_run=True)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(self.git("log", "--format=%s").stdout.splitlines(), ["something else", "base"])
+        self.assertIn("git reset --keep", done.stderr)
+
+    def test_the_dry_run_cleanup_removes_nothing_when_the_bump_commit_touches_another_file(self):
+        done = self.release(dry_run=True, EXTRA_FILE_STAGED_DURING_LINT="1")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(self.git("log", "--format=%s").stdout.splitlines(), ["chore(release): bump version to 1.0.2", "base"])
+        self.assertIn("extra.txt", self.git("show", "--name-only", "--format=", "HEAD").stdout)
 
     def test_sign_listed_still_works_after_a_bump_commit(self):
         self.commit_bump_by_hand()

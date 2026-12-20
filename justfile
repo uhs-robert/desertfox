@@ -432,7 +432,7 @@ release_version_guard:
         main_version=$(git show "FETCH_HEAD:$file" | versions_of)
         branch_version=$(versions_of < "$file")
         if [ "$main_version" != "$branch_version" ]; then
-            echo "release refuses to run: $file has version $branch_version on this branch and $main_version on main. Nothing was changed. If the branch holds a bump from a dry run, undo that commit with 'git reset --keep HEAD~1' (check 'git log -1' first). If a real release of this bump failed part way, do not rerun: resume with the Recovery steps in amo/README.md. If main has moved on, update this branch from main. For a version Mozilla rejected, merge its bump into main first, then release from a fresh branch." >&2
+            echo "release refuses to run: $file has version $branch_version on this branch and $main_version on main. Nothing was changed. Find out which case this is. If the bump was pushed or the GitHub release or the AMO submit happened (check 'git status -sb' and 'gh release view v<version>'), do not undo anything and do not rerun: follow Recovery in amo/README.md. If main holds a newer version than this branch, update the branch from main and never reset it. Only when HEAD is the unpushed bump commit of a dry run and 'gh release view v<version>' finds no release, undo it with 'git reset --keep HEAD~1'. For a version Mozilla rejected, merge its bump into main first, then release from a fresh branch." >&2
             exit 1
         fi
     done
