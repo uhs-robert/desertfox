@@ -34,7 +34,7 @@ const held_by = `(async () => Services.desertfox_browser_module.keys_held_by(${W
 const layer_count = `(async () => ${W}.document.querySelectorAll(".desertfox-chrome-hints").length)()`;
 
 export async function run_cases(context) {
-  const { run_case, setup, expect, poll_until, press_keys, sleep, take_shot, url_of, on_teardown } = context;
+  const { run_case, setup, expect, poll_until, press_keys, sleep, take_shot, url_of } = context;
   const steps = module_steps(context);
   const { chrome, session_value, open_tab, close_selected_tab, home, in_selected_page, focus_page, hide_a_toolbox, keep_firing, stop_firing } = steps;
   const label_for = (labels, name) => labels.find((label) => label.target === name)?.text;
