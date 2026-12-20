@@ -115,32 +115,35 @@ export function create_sessions({ host, page_text, start_, foreign_move_, first_
       return current();
     },
     is_run_: is_run,
-    hold_for_search_(): void {
-      search_hold = session && { run_: session.generation_ };
+    hold_for_search_() {
+      return (search_hold = session && { run_: session.generation_ });
     },
+    // The search of `hold` holds the session still, and no line of it holds the mode: its line was refused, unless a subframe's line holds the mode until the line's end ends the search.
+    is_refused_search_: (hold: { run_: number } | undefined) => search_hold === hold && host.get_mode() !== "cmdline",
     // The search line closed, and `search_ended` settles once its search has been stored. The held session then takes the match, and paints, before its mode comes back: entering the mode adopts any page selection that differs from the last paint.
     // A search opened meanwhile holds the session now and its line has the mode, so setting the mode here would close that line. Its own end brings the mode back.
     // Any other mode change meanwhile (a `:` line, hints, `i`) is newer too, so the mode comes back only while the page is still in the mode the search left it in.
     // A search that could not be stored still gives the mode back.
-    async end_search_(search_ended: Promise<void>, follow: (open: Session) => void): Promise<void> {
+    async end_search_(search_ended: Promise<void>, follow: (open: Session) => void, line_holds_mode?: () => boolean): Promise<void> {
       const ending = search_hold;
       const mode_at_end = host.get_mode();
-      // A subframe's search ends while the top frame's line still holds the subframe's mode, and the line's own end brings normal mode.
+      // A subframe's search ends while the top frame's line still holds the subframe's mode, and the line's own end brings normal mode. A `:` line opened after that end takes the same mode, so only `line_holds_mode` tells the two apart.
       const is_mode_as_search_left_it = () => {
         const now = host.get_mode();
-        return now === mode_at_end || (mode_at_end === "cmdline" && now === "normal");
+        return mode_at_end === "cmdline" ? now === "normal" || (now === mode_at_end && line_holds_mode?.()) : now === mode_at_end;
       };
       try {
         await search_ended;
       } finally {
         if (ending && search_hold === ending) {
           search_hold = undefined;
-          if (is_run(ending.run_) && !is_mode_as_search_left_it()) {
+          if (is_run(ending.run_)) {
+            if (is_mode_as_search_left_it()) {
+              follow(session!);
+              if (is_run(ending.run_)) host.set_mode_(session!.mode);
+            }
             // The newer mode left the session modes, and that ends the session as any other way out does. A `v` meanwhile kept the session in its new mode.
-            if (!SESSION_MODES.includes(host.get_mode())) end();
-          } else if (is_run(ending.run_)) {
-            follow(session!);
-            if (is_run(ending.run_)) host.set_mode_(session!.mode);
+            else if (!SESSION_MODES.includes(host.get_mode())) end();
           }
         }
       }

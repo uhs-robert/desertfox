@@ -820,7 +820,10 @@ test("a subframe's search runs in the subframe, sends its status up, and ends th
   await handlers.get("cmdline.find_text")!({ remote_id, text: "ab" });
   assert.deepEqual(relays.at(-1), { type: "relay", to: "top", id: "cmdline.find_status", args: { text: "1 of 3" } });
   await handlers.get("cmdline.find_end")!({ remote_id, keep: true });
+  const line_holds_mode = calls.at(-1)!.args.line_holds_mode_ as () => boolean;
+  assert.equal(line_holds_mode(), true, "the search's line still holds the frame's mode");
   handlers.get("cmdline.end")!({ remote_id, tokens: [] });
+  assert.equal(line_holds_mode(), false, "the line ended, so a later cmdline mode is a newer line's");
   assert.deepEqual(
     calls.map((call) => [call.id, call.args.keep ?? call.args.text]),
     [
@@ -915,7 +918,8 @@ test("a subframe whose mode left a search line first still ends that search when
   sink.exit();
   assert.deepEqual(handlers.get("cmdline.find_end")!({ remote_id: "an older line", keep: false }), NO_LINE);
   await handlers.get("cmdline.find_end")!({ remote_id, keep: false });
-  assert.deepEqual(calls, [{ id: "find.end", args: { keep: false } }]);
+  assert.deepEqual(calls.map((call) => [call.id, call.args.keep]), [["find.end", false]]);
+  assert.equal((calls[0]!.args.line_holds_mode_ as () => boolean)(), false, "the frame's mode already left the line");
 });
 
 // A popup that closes on blur, focusout or a window blur would close when the top frame's line takes the focus. The subframe hides those events from the page for as long as it is the line's remote end.

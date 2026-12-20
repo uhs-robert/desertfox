@@ -3,6 +3,7 @@
 
 import type { Outcome, RunResponse } from "../../shared/messages/content.ts";
 import type { BundleHostApi, ExitDestination } from "../bundle_host.ts";
+import type { ArgsOf } from "../bundle_calls.ts";
 import { find_char_hit, find_char_matches, is_screen_unit, move_once, repeated_find } from "../../shared/text_motion.ts";
 import type { CharFind, Direction, MotionUnit, ScreenMotion } from "../../shared/text_motion.ts";
 import { yank_text } from "../../shared/copy/copy_text.ts";
@@ -375,6 +376,15 @@ async function find_word(direction: "forward" | "backward", count: number): Prom
   }
 }
 
+// Enter takes the caret to the match, and either way the mode goes back to the session's. A search that a newer one replaced does neither.
+async function end_search({ keep, line_holds_mode_ }: ArgsOf<"find.end">): Promise<void> {
+  try {
+    await sessions.end_search_(find.end(keep), (open) => follow_search(open, keep), line_holds_mode_);
+  } finally {
+    release_if_idle();
+  }
+}
+
 // A bundle may run twice, and a second run would hold fresh state next to the first.
 if (!page.desertfox_caret_ready) {
   page.desertfox_caret_ready = true;
@@ -394,23 +404,19 @@ if (!page.desertfox_caret_ready) {
     if (args.source === "word") return find_word(direction, counted(args));
     const started = sessions.current_();
     if (typeof started === "string") return { ok: false, message: started };
-    sessions.hold_for_search_();
+    const hold = sessions.hold_for_search_();
     find.begin(direction, started?.model_.point_at_(started.cursor.caret));
-    return page.desertfox_host.run_command_("cmdline.open", "cmdline", { search: direction });
+    return page.desertfox_host.run_command_("cmdline.open", "cmdline", { search: direction }).then((opened) => {
+      // A line that never opened never ends its search, which would leave the session held under normal mode.
+      if (!opened.ok && sessions.is_refused_search_(hold)) void end_search({ keep: false });
+      return opened;
+    });
   });
   page.desertfox_host.register_handler_("find.next", (args) => find_step(false, counted(args)));
   page.desertfox_host.register_handler_("find.prev", (args) => find_step(true, counted(args)));
   // Called by the command line while it is open, and not by any key.
   page.desertfox_host.register_handler_("find.live", (args) => find.update(args.text, args.report));
   page.desertfox_host.register_handler_("find.line_box", (args) => find.place_line(args));
-  page.desertfox_host.register_handler_("find.end", async (args) => {
-    const keep = args.keep === true;
-    // Enter takes the caret to the match, and either way the mode goes back to the session's. A search that a newer one replaced does neither.
-    try {
-      await sessions.end_search_(find.end(keep), (open) => follow_search(open, keep));
-    } finally {
-      release_if_idle();
-    }
-  });
+  page.desertfox_host.register_handler_("find.end", end_search);
   page.desertfox_host.register_handler_("find.clear", () => find.clear());
 }
