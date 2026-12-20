@@ -36,7 +36,8 @@ type BundleCalls = {
   // `Mode`, not `CaretMode`: `is_caret_mode` is a boolean, so a caller cannot narrow to the caret modes. The handler narrows.
   "caret.mode": { bundle: "caret"; args: { mode: Mode } };
   "find.live": { bundle: "caret"; args: { text: string; report: (status: string) => void } };
-  "find.end": { bundle: "caret"; args: { keep: boolean } };
+  // `line_holds_mode_`: from a subframe, whether the top frame's line of this search still holds the subframe's mode, which tells it from a newer `:` line.
+  "find.end": { bundle: "caret"; args: { keep: boolean; line_holds_mode_?: (() => boolean) | undefined } };
   // Where the open search line sits in the frame's window, in pixels from the top, after each change of its size.
   "find.line_box": { bundle: "caret"; args: { top: number; bottom: number } };
   "find.clear": { bundle: "caret"; args: Record<string, never> };

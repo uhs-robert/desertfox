@@ -259,10 +259,14 @@ test("the search line keeps the session, and its end paints before the mode come
     "the search line ended the session",
   );
   log.length = 0;
-  await sessions.end_search_(Promise.resolve(), (open) => {
-    open.cursor = { anchor: open.cursor.anchor, caret: 7 };
-    log.push("follow");
-  });
+  await sessions.end_search_(
+    Promise.resolve(),
+    (open) => {
+      open.cursor = { anchor: open.cursor.anchor, caret: 7 };
+      log.push("follow");
+    },
+    () => true,
+  );
   assert.equal(mode(), "visual");
   assert.equal(log[0], "follow");
   assert.equal(log[1], "mode visual");
@@ -415,14 +419,19 @@ test("v in the gap takes the session into caret mode, and the ended search leave
   assert.equal(ended(), 0);
 });
 
-// A subframe's line is drawn by the top frame. The search there ends while the line still holds the subframe's mode, and the line's own end, which can come before or after the store, brings normal mode.
+// A subframe's line is drawn by the top frame. The search there ends while the line still holds the subframe's mode, and the line's own end, which can come before or after the store, brings normal mode. `line_holds_mode` is the command line's answer whether that line still holds the mode.
 function subframe_line(session_mode: CaretMode) {
   const session = search_lines(session_mode);
   session.open_line();
+  let line_open = true;
   let store!: () => void;
   const stored = new Promise<void>((resolve) => (store = resolve));
-  const ended = session.sessions.end_search_(stored, () => {});
-  return { ...session, store: () => (store(), ended), line_end: () => session.set_mode("normal") };
+  const ended = session.sessions.end_search_(stored, () => {}, () => line_open);
+  const line_end = () => {
+    line_open = false;
+    session.set_mode("normal");
+  };
+  return { ...session, store: () => (store(), ended), line_end };
 }
 
 test("a subframe search brings the mode back whether its line ends before or after the store", async () => {
@@ -434,23 +443,39 @@ test("a subframe search brings the mode back whether its line ends before or aft
   }
 });
 
-test("a subframe search leaves hints or insert alone that came after its line ended", async () => {
-  for (const gap_mode of ["hint", "insert"] as const) {
-    const { store, line_end, set_mode, mode, sessions } = subframe_line("caret");
+test("a subframe search leaves a : line, hints or insert alone that came after its line ended", async () => {
+  for (const gap_mode of GAP_MODES) {
+    const { store, line_end, set_mode, mode, sessions, ended } = subframe_line("caret");
     line_end();
     set_mode(gap_mode);
     await store();
-    assert.equal(mode(), gap_mode);
+    assert.equal(mode(), gap_mode, `the ended search undid ${gap_mode}`);
     assert.equal(sessions.open_(), undefined);
+    assert.equal(ended(), 1);
   }
 });
 
-test("a session that ends or is replaced during the store gets no mode and no match from the ended search", async () => {
-  for (const way_out of ["page_hidden", "replaced"] as const) {
+// The subframe's line can also end without the top frame's word, after a grace time or in another add-on's panel: the search ends there with no answer about the line, and normal mode follows at once.
+test("a subframe search that ends with its line brings the mode back, and leaves a later : line alone", async () => {
+  for (const later_line of [false, true]) {
+    const { open_line, set_mode, mode, sessions } = search_lines("visual");
+    open_line();
+    let store!: () => void;
+    const ended = sessions.end_search_(new Promise<void>((resolve) => (store = resolve)), () => {});
+    set_mode("normal");
+    if (later_line) set_mode("cmdline");
+    store();
+    await ended;
+    assert.equal(mode(), later_line ? "cmdline" : "visual");
+  }
+});
+
+test("a session that ended or was replaced during the store gets no mode and no match from the ended search", async () => {
+  for (const way_out of ["ended", "replaced"] as const) {
     const { open_line, close_line, set_mode, mode, sessions, log } = search_lines("visual");
     open_line();
     const search = close_line(7);
-    sessions.exit_("page_hidden");
+    sessions.exit_("insert");
     if (way_out === "replaced") set_mode("caret");
     const mode_before = mode();
     log.length = 0;
@@ -460,15 +485,44 @@ test("a session that ends or is replaced during the store gets no mode and no ma
   }
 });
 
-test("a page that goes away during the store: the write fails and the ended search sets nothing", async () => {
+test("a session that ended during a store that then fails: the error goes on and the ended search sets nothing", async () => {
   const { open_line, close_line, mode, sessions, log } = search_lines("caret");
   open_line();
   const search = close_line();
-  sessions.exit_("page_hidden");
+  sessions.exit_("insert");
   log.length = 0;
-  await assert.rejects(search.fail(new Error("page gone")), /page gone/);
+  await assert.rejects(search.fail(new Error("no storage")), /no storage/);
   assert.equal(mode(), "normal");
   assert.deepEqual(log, []);
+});
+
+// A `/` in the gap whose line is refused: the caret bundle ends that search itself, as Escape would (main.ts, `find.open`), once `is_refused_search_` says so.
+for (const session_mode of ["caret", "visual"] as const) {
+  test(`${session_mode}: a refused / before the last search is stored ends its own search, and the mode comes back in either order`, async () => {
+    for (const refusal_first of [true, false]) {
+      const { open_line, close_line, sessions, mode } = search_lines(session_mode);
+      open_line();
+      const first = close_line();
+      const refused = sessions.hold_for_search_();
+      assert.equal(sessions.is_refused_search_(refused), true);
+      if (!refusal_first) await first.store();
+      await sessions.end_search_(Promise.resolve(), () => {});
+      if (refusal_first) await first.store();
+      assert.equal(mode(), session_mode, refusal_first ? "refusal first" : "store first");
+      assert.equal(sessions.open_()?.mode, session_mode);
+    }
+  });
+}
+
+test("a search is not refused once its line opened, a newer search took the session, or its end ran", async () => {
+  const { close_line, sessions, set_mode } = search_lines("visual");
+  const opened = sessions.hold_for_search_();
+  set_mode("cmdline");
+  assert.equal(sessions.is_refused_search_(opened), false, "a line that holds the mode");
+  const newer = sessions.hold_for_search_();
+  assert.equal(sessions.is_refused_search_(opened), false, "a newer search");
+  await close_line().store();
+  assert.equal(sessions.is_refused_search_(newer), false, "an ended search");
 });
 
 test("a command line that no search opened ends the session", () => {
