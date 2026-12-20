@@ -1,7 +1,7 @@
 // Macro recording on a page the browser module serves (about:preferences): qa starts the recording through the module's key path, the steps the router runs are kept, q stops it, and @a replays them.
 // A key the module takes itself (J, a native command) reaches the macro through the module's `macro.step`, in the order typed, and a held key records once.
 // A replay on such a page runs the module's steps through its `macro.replay_step`, in order with the router's steps.
-import { module_steps } from "./browser_module_steps.mjs";
+import { module_steps, read_state } from "./browser_module_steps.mjs";
 
 export const areas = ["keys", "tabs"];
 
@@ -106,12 +106,17 @@ export async function run_cases(context) {
     await focus_page();
     await start_recording("a");
     await watch_switches();
+    await steps.trace_keys();
     await send_keys("-M", "shift", "-P", "J", "-s", "800", "-p", "J", "-m", "shift");
     await poll_until("the held J to repeat", async () => (await switch_count()) > 1, { timeout_ms: 3000 });
     const switches = await switch_count();
     expect(switches < module_tabs, `the held J switched ${switches} times, past the module pages`);
     await focus_page();
     const kept = await stop_recording();
-    expect(kept.length === 1 && kept[0].id === "tab.next", `the held key recorded ${JSON.stringify(kept)} over ${switches} switches, not one J`);
+    if (!(kept.length === 1 && kept[0].id === "tab.next")) {
+      // The keydowns the window saw with their repeat mark, and the steps the module sent the extension. The module's own count of the keys it took is private to it.
+      const sent = await read_state(async () => ((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => message.kind === "macro.step").map(({ args }) => args));
+      throw new Error(`the held key recorded ${JSON.stringify(kept)} over ${switches} switches, not one J (keydowns ${JSON.stringify(await steps.key_trace())}, macro.step messages ${JSON.stringify(sent)})`);
+    }
   });
 }

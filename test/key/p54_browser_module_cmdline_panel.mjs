@@ -231,7 +231,10 @@ export async function run_cases(context) {
       await close_panel();
       await close_others();
       await focus_page();
-      await run_line(":set -t vim_on_escape false", {});
+      // The line opens as a page frame here. When it does not, the panel and the focus show where the key went.
+      await run_line(":set -t vim_on_escape false", {}).catch(async (error) => {
+        throw new Error(`${error.message} ${await steps.cmdline_failure_state(panel.state)}`, { cause: error });
+      });
     });
     await prefs_with_tab_after();
     await set_vim_on_escape("true");

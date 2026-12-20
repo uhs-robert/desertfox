@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { make_article, make_pdf, module_steps } from "./browser_module_steps.mjs";
+import { make_article, make_pdf, module_steps, read_state } from "./browser_module_steps.mjs";
 
 export const areas = ["tabs", "scroll"];
 
@@ -15,6 +15,29 @@ export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, url_of, sleep, in_background, run_line } = context;
   const steps = module_steps(context);
   const { chrome, module_status, open_tab, focus_page, switches_one, switches_none, scrolls, page_scroll, in_selected_page, close_selected_tab, home } = steps;
+  // What the page and the window held when a scroll or a switch went wrong. Read after the fact, so it shows the state that outlived the key.
+  const scroll_state = () =>
+    in_selected_page(`(win) => {
+      const doc = win.document;
+      const boxes = [...doc.querySelectorAll("*")].filter((node) => node.scrollTop > 0 || node.scrollHeight > node.clientHeight + 200).slice(0, 6).map((node) => ({ node: node.localName + (node.id ? "#" + node.id : ""), top: node.scrollTop, height: node.scrollHeight, client: node.clientHeight }));
+      const spacers = [...doc.querySelectorAll("div")].filter((node) => node.style.height === "4000px").map((node) => ({ connected: node.isConnected, offset_height: node.offsetHeight }));
+      const scrolling = doc.scrollingElement;
+      return { spec: String(win.location), ready: doc.readyState, scroll_y: win.scrollY, scrolling: scrolling ? { top: scrolling.scrollTop, height: scrolling.scrollHeight, client: scrolling.clientHeight } : null, boxes, spacers, active: doc.activeElement?.localName ?? null };
+    }`);
+  const field_state = async () => ({
+    window: await read_state(() => chrome(`(async () => { const w = Services.wm.getMostRecentWindow("navigator:browser"); const b = w.gBrowser.selectedBrowser; return { ime: w.windowUtils.IMEStatus, module_sees_field: Services.desertfox_browser_module?.ime_in_field?.(w) ?? null, selected: b.currentURI.spec, inner_window_id: b.innerWindowID, remote: b.isRemoteBrowser, focused_element: Services.focus.focusedElement?.localName ?? null, focused_window: String(Services.focus.focusedWindow?.location ?? null) }; })()`)),
+    page: await read_state(() => in_selected_page(`(win) => ({ active: win.document.activeElement?.id || win.document.activeElement?.localName || null, has_focus: win.document.hasFocus(), value: win.document.getElementById("f")?.value ?? null })`)),
+    keys: await steps.key_trace(),
+  });
+  // A scroll key that did nothing: the offsets before the key and now.
+  const scrolls_or_say = async (key, what, options) => {
+    const before = await read_state(page_scroll);
+    try {
+      await scrolls(key, what, options);
+    } catch (error) {
+      throw new Error(`${error.message} (scroll sum ${JSON.stringify(before)} before the key, ${JSON.stringify(await read_state(page_scroll))} now, ${JSON.stringify(await read_state(scroll_state))})`, { cause: error });
+    }
+  };
   const files_dir = mkdtempSync(join(tmpdir(), "desertfox-module-pages-"));
   writeFileSync(join(files_dir, "long.pdf"), make_pdf(6), "latin1");
   const file_url = (name) => pathToFileURL(join(files_dir, name)).href;
@@ -63,9 +86,9 @@ export async function run_cases(context) {
       if (scroll) await poll_until(`${page} to have room to scroll`, () => in_selected_page(`(win) => [win.document.scrollingElement, ...win.document.querySelectorAll("*")].some((node) => node && node.scrollHeight > node.clientHeight + 200 && (node === win.document.scrollingElement || /auto|scroll/.test(win.getComputedStyle(node).overflowY)))`), { timeout_ms: 8000 });
       await focus_page();
       if (scroll) {
-        await scrolls("j", page);
-        await scrolls("k", page, { down: false });
-        await scrolls("G", page);
+        await scrolls_or_say("j", page);
+        await scrolls_or_say("k", page, { down: false });
+        await scrolls_or_say("G", page);
       }
       await switches_one(`J on ${page}`);
       await switches_one(`K back to ${page}`, ["K"]);
@@ -130,7 +153,12 @@ export async function run_cases(context) {
     await open_tab(`data:text/html,${encodeURIComponent('<!doctype html><input id="f"><div style="height:4000px"></div>')}`);
     await focus_page();
     await in_selected_page(`(win) => { win.document.getElementById("f").focus(); return true; }`);
-    await switches_none("J in the field", ["Jjk"]);
+    await steps.trace_keys();
+    try {
+      await switches_none("J in the field", ["Jjk"]);
+    } catch (error) {
+      throw new Error(`${error.message} (${JSON.stringify(await field_state())})`, { cause: error });
+    }
     const typed = await in_selected_page(`(win) => win.document.getElementById("f").value`);
     expect(typed === "Jjk", `the field holds ${JSON.stringify(typed)}`);
     expect((await page_scroll()) === 0, "j or k scrolled the page from the field");

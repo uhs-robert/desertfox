@@ -13,6 +13,18 @@ export const NO_EFFECT_MS = 500;
 // The states in which a tab switch can find the tab it goes to. Firefox focuses the page of a tab that is still rendered before it fires TabSelect, and the page of a slow tab long after the key.
 export const TARGET_STATES = ["slow", "still rendered"];
 
+// Reads a state for an error message. It never throws and never waits past `ms`: the error it joins can come from a Firefox or a page that is gone.
+export async function read_state(read, ms = 3000) {
+  let timer;
+  try {
+    return await Promise.race([Promise.resolve().then(read), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer after ${ms} ms`)), ms); })]);
+  } catch (error) {
+    return { unreadable: String(error?.message ?? error) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_teardown, open_page, expect }) {
   const chrome = async (code) => {
     const value = await evaluate_in_chrome(rdp, code);
@@ -188,6 +200,37 @@ export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_
       if (!win.closed) processor.keyup(event(false));
       return true;
     })()`);
+  // Where the focus is: the active window, the focused element and the selected tab.
+  const focus_state = () =>
+    chrome(`(async () => {
+      const w = ${W};
+      const b = w.gBrowser?.selectedBrowser;
+      return { active_window: String(Services.focus.activeWindow?.location?.href ?? null), focused_window: String(Services.focus.focusedWindow?.location?.href ?? null), focused_element: Services.focus.focusedElement?.localName ?? null, ime: w.windowUtils.IMEStatus, selected: b?.currentURI?.spec ?? null, tabs: w.gBrowser?.tabs?.length ?? null };
+    })()`);
+  // For an error where the command line did not open: the panel as `read_panel` reads it, the focus, the module's last asks and its errors.
+  async function cmdline_failure_state(read_panel) {
+    const asked = await read_state(async () => ((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => /devtools_cmdline|cmdline_panel/.test(message.kind ?? "") || "reply_to" in message).slice(-4));
+    return `(panel ${JSON.stringify(await read_state(read_panel))}, focus ${JSON.stringify(await read_state(focus_state))}, messages ${JSON.stringify(asked)}, module ${JSON.stringify(await read_state(async () => (await module_status())?.errors))})`;
+  }
+
+  // Records the keydowns and tab selections of every browser window from now on, for an error message. The listener only reads, in the capture phase as the module's own does.
+  // The module's last frame script report and its inner window id are private to it, so they are not here.
+  async function trace_keys() {
+    await chrome(`(async () => {
+      Services.desertfox_key_test_untrace?.();
+      const trace = { keys: [], selects: [] };
+      const start = Date.now();
+      const on_key = (event) => trace.keys.length < 60 && trace.keys.push({ key: event.key, repeat: event.repeat, trusted: event.isTrusted, prevented: event.defaultPrevented, ms: Date.now() - start });
+      const on_select = () => trace.selects.push(Date.now() - start);
+      const windows = [...Services.wm.getEnumerator("navigator:browser")];
+      for (const w of windows) { w.addEventListener("keydown", on_key, true); w.gBrowser.tabContainer.addEventListener("TabSelect", on_select); }
+      Services.desertfox_key_test_trace = () => trace;
+      Services.desertfox_key_test_untrace = () => { for (const w of windows) if (!w.closed) { w.removeEventListener("keydown", on_key, true); w.gBrowser.tabContainer.removeEventListener("TabSelect", on_select); } delete Services.desertfox_key_test_trace; delete Services.desertfox_key_test_untrace; };
+    })()`);
+    on_teardown(() => chrome(`(async () => Services.desertfox_key_test_untrace?.())()`));
+  }
+  const key_trace = () => read_state(() => chrome(`(async () => Services.desertfox_key_test_trace?.() ?? null)()`));
+
   // Runs `body` with the module blind to the state's devtools rows, as with an extension that sends none, so the pushed table runs. The extension writes the rows back on any sync, so the read is cut and not the state.
   async function without_devtools_rows(body) {
     await chrome(`(async () => { const core = Services.desertfox_browser_module; const read = core.keymap_mode_rows; Services.desertfox_key_test_rows = read; core.keymap_mode_rows = (win, mode) => (mode === "devtools" ? undefined : read(win, mode)); })()`);
@@ -238,7 +281,7 @@ export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_
     return pid;
   }
 
-  return { leave_tab_in_state, press_to_tab, hold_key, without_devtools_rows, turn_vertical_tabs_off, wait_main_window_focus, bar_message, chrome, close_private_windows, session_value, set_session_value, module_status, set_pref, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, switches_one, switches_none, scrolls, close_selected_tab, home };
+  return { leave_tab_in_state, press_to_tab, hold_key, without_devtools_rows, turn_vertical_tabs_off, wait_main_window_focus, bar_message, chrome, close_private_windows, session_value, set_session_value, module_status, set_pref, turn_on_module, open_tab, wait_loaded, selected_spec, in_selected_page, focus_page, page_scroll, watch_switches, switch_count, focus_state, cmdline_failure_state, trace_keys, key_trace, switches_one, switches_none, scrolls, close_selected_tab, home };
 }
 
 // The command line panel (browser_module/desertfox-cmdline-panel.js) of the most recent window, read from chrome, and its page read in its own process.
