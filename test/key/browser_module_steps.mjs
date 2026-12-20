@@ -216,18 +216,25 @@ export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_
   // Records the keydowns and tab selections of every browser window from now on, for an error message. The listener only reads, in the capture phase as the module's own does.
   // The module's last frame script report and its inner window id are private to it, so they are not here.
   async function trace_keys() {
+    // Registered first: the teardown must find the listeners even when the attach below throws part way.
+    on_teardown(() => chrome(`(async () => Services.desertfox_key_test_untrace?.())()`));
     await chrome(`(async () => {
       Services.desertfox_key_test_untrace?.();
       const trace = { keys: [], selects: [] };
       const start = Date.now();
       const on_key = (event) => trace.keys.length < 60 && trace.keys.push({ key: event.key, repeat: event.repeat, trusted: event.isTrusted, prevented: event.defaultPrevented, ms: Date.now() - start });
       const on_select = () => trace.selects.push(Date.now() - start);
-      const windows = [...Services.wm.getEnumerator("navigator:browser")];
-      for (const w of windows) { w.addEventListener("keydown", on_key, true); w.gBrowser.tabContainer.addEventListener("TabSelect", on_select); }
+      const attached = [];
       Services.desertfox_key_test_trace = () => trace;
-      Services.desertfox_key_test_untrace = () => { for (const w of windows) if (!w.closed) { w.removeEventListener("keydown", on_key, true); w.gBrowser.tabContainer.removeEventListener("TabSelect", on_select); } delete Services.desertfox_key_test_trace; delete Services.desertfox_key_test_untrace; };
+      Services.desertfox_key_test_untrace = () => { for (const w of attached) if (!w.closed) { w.removeEventListener("keydown", on_key, true); w.gBrowser.tabContainer.removeEventListener("TabSelect", on_select); } delete Services.desertfox_key_test_trace; delete Services.desertfox_key_test_untrace; };
+      // A window that is still opening has no gBrowser yet.
+      for (const w of Services.wm.getEnumerator("navigator:browser")) {
+        if (!w.gBrowser) continue;
+        attached.push(w);
+        w.addEventListener("keydown", on_key, true);
+        w.gBrowser.tabContainer.addEventListener("TabSelect", on_select);
+      }
     })()`);
-    on_teardown(() => chrome(`(async () => Services.desertfox_key_test_untrace?.())()`));
   }
   const key_trace = () => read_state(() => chrome(`(async () => Services.desertfox_key_test_trace?.() ?? null)()`));
 
