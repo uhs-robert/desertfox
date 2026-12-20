@@ -642,8 +642,11 @@ class ReleaseStepTest(InstallCase):
         # Reads the recipe instead of running it: a run would bump, sign and push.
         body = self.just("--show", "release").stdout
         guard = body.index("release_notes.mjs next")
-        for step in ("just release_guard", "just install_deps", "just release_bump", "gh auth", "just release_submit_listed", "just release_commit_push"):
+        for step in ("just release_guard", "just release_version_guard", "just install_deps", "just release_bump", "gh auth", "just release_submit_listed", "just release_commit_push"):
             self.assertLess(guard, body.index(step), step)
+        self.assertLess(body.index("just release_guard"), body.index("just release_version_guard"))
+        self.assertLess(body.index("just release_version_guard"), body.index("just install_deps"), "the version guard runs before anything changes")
+        self.assertLess(body.index("just release_version_guard"), body.index("head_before_bump=$("))
         reset_line = body.index('then just release_notes_reset "$version"; fi')
         self.assertIn('[ "${RELEASE_DRY_RUN:-}" != "1" ]', body[reset_line - 60 : reset_line], "a dry run publishes nothing, so it must not reset")
         self.assertLess(body.index('cp "$notes_source" "$notes_snapshot"'), body.index('text "$notes_snapshot"'), "the notes come from the snapshot")
