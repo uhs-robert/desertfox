@@ -986,7 +986,7 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   const hello = checked_hello({ level: 1 });
   assert.equal(hello.off, undefined);
   const said = every_feature.filter((feature) => has_hello_feature(hello, feature));
-  assert.deepEqual(said, every_feature.filter((feature) => feature !== "cmdline_place" && feature !== "cmdline_escape" && feature !== "cmdline_keys" && feature !== "media_which_key_root" && feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "pdf_zoom" && feature !== "history_jump" && feature !== "bar_vim" && feature !== "bar_vim_replace" && feature !== "bar_vim_block" && feature !== "bar_strip" && feature !== "which_key_key_box" && feature !== "which_key_ui_style_terminal" && feature !== "which_key_ui_style_modern" && feature !== "context_menu" && feature !== "hint_context_menu" && feature !== "caret_keep" && feature !== "mode_start" && feature !== "insert_seq" && feature !== "chat_page" && feature !== "vim_field"));
+  assert.deepEqual(said, every_feature.filter((feature) => feature !== "cmdline_place" && feature !== "cmdline_escape" && feature !== "cmdline_keys" && feature !== "strip_line_hold" && feature !== "media_which_key_root" && feature !== "strip_range_rows" && feature !== "which_key_ui_style" && feature !== "strip_drop" && feature !== "addon_panels" && feature !== "chat_ask" && feature !== "firefox_page_cache" && feature !== "pdf_zoom" && feature !== "history_jump" && feature !== "bar_vim" && feature !== "bar_vim_replace" && feature !== "bar_vim_block" && feature !== "bar_strip" && feature !== "which_key_key_box" && feature !== "which_key_ui_style_terminal" && feature !== "which_key_ui_style_modern" && feature !== "context_menu" && feature !== "hint_context_menu" && feature !== "caret_keep" && feature !== "mode_start" && feature !== "insert_seq" && feature !== "chat_page" && feature !== "vim_field"));
   assert.equal(has_hello_feature(checked_hello({ level: 25 }), "vim_field"), false, "level 26 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 26 }), "vim_field"), true);
   assert.equal(has_hello_feature(checked_hello({ level: 26, off: ["vim-field"] }), "vim_field"), false, "a failed vim field part turns it off");
@@ -995,6 +995,8 @@ test("a level 1 hello with no off says every feature of minimum 1 and none above
   assert.equal(has_hello_feature(checked_hello({ level: 25, off: ["devtools"] }), "cmdline_escape"), true, "a failed DevTools part leaves it on");
   assert.equal(has_hello_feature(checked_hello({ level: 27 }), "cmdline_keys"), false, "level 28 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 28 }), "cmdline_keys"), true);
+  assert.equal(has_hello_feature(checked_hello({ level: 28 }), "strip_line_hold"), false, "level 29 is its minimum");
+  assert.equal(has_hello_feature(checked_hello({ level: 29 }), "strip_line_hold"), true);
   assert.equal(has_hello_feature(checked_hello({ level: 26 }), "history_jump"), false, "level 27 is its minimum");
   assert.equal(has_hello_feature(checked_hello({ level: 27 }), "history_jump"), true);
   assert.equal(has_hello_feature(checked_hello({ level: 2 }), "strip_range_rows"), false, "level 3 is its minimum");
@@ -1115,6 +1117,9 @@ test("the range table takes key rows of a known kind, and a bad row, a kind it d
   for (const bad of ["j", [{ keys: ["j"], kind: "jump" }], [{ keys: ["j"] }], [{ keys: [], kind: "move" }], [{ keys: ["g", "g", "g"], kind: "move" }], [{ keys: ["two words"], kind: "move" }], [{ keys: ["g"], kind: "move" }, { keys: ["g", "g"], kind: "move" }], Array.from({ length: MAX_TAB_RANGE_ROWS + 1 }, (_, index) => ({ keys: [`<F${index + 1}>`], kind: "move" }))]) {
     assert.equal(tab_range_keys_of(bad), undefined, JSON.stringify(bad).slice(0, 60));
   }
+  const marked = [{ keys: ["g", "a"], kind: "act", line: true }];
+  assert.deepEqual(tab_range_keys_of(marked), marked);
+  for (const line of [false, 1, "true", null]) assert.deepEqual(tab_range_keys_of([{ ...marked[0], line }]), [{ keys: ["g", "a"], kind: "act" }], `a line of ${JSON.stringify(line)} is no mark and costs no row`);
   const kept = validate_module_state(state({ tab_range_keys: rows }));
   assert.deepEqual(kept.ok && kept.value.tab_range_keys, rows);
   const without = validate_module_state(state({ tab_range_keys: [{ keys: ["j"], kind: "jump" }] }));

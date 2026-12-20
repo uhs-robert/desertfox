@@ -68,7 +68,7 @@
 //   on_shut_down(fn)           In the sandbox: run `fn` when the module turns off for the session, so a feature takes its own listeners down.
 //   sidebar_row(win, keys)     In the sandbox: the sidebar table's row for `keys` (one or two key tokens) as { id }, { prefix: true } when they begin a longer row, else undefined. Undefined too whenever may_act(win) is false.
 //   insert_row(win, token)     In the sandbox: the command id the state's insert table binds to the key `token` (as the taker's field_key reads it), else undefined. Undefined with no insert table, and whenever may_act(win) is false.
-//   tab_range_row(win, keys)   In the sandbox: the strip's tab range table's row for `keys`, as sidebar_row gives it, with { kind } in place of { id }.
+//   tab_range_row(win, keys)   In the sandbox: the strip's tab range table's row for `keys`, as sidebar_row gives it, with { kind } in place of { id }, and `line: true` for a key that opens the command line.
 //   keymap_mode_rows(win, mode)  In the sandbox: the state's frozen rows [{ keys, op }] of the keymap mode `mode` (KEYMAP_MODE_OPS below), each op one of that mode's list. Undefined when the state has no good table for it, and whenever may_act(win) is false: the surface then keeps its fixed keys.
 //   sidebar_keys_for(win, id)  In the sandbox: the keys of the sidebar table's first row that runs the command `id`, or undefined, and undefined whenever may_act(win) is false.
 //   tab_range_end(win)         In the sandbox: the keys of the range table's first `end` row, or undefined, and undefined whenever may_act(win) is false.
@@ -347,7 +347,7 @@
     };
     const MODULE_VERSION = "1.0.0";
     // The hello's `level`, MODULE_LEVEL in src/shared/browser_module_levels.ts. test/browser_module/core.test.ts keeps them equal.
-    const MODULE_LEVEL = 28;
+    const MODULE_LEVEL = 29;
     // The kill switch. The module takes keys only while it is true, so a broken extension or module can be turned off from about:config.
     const ENABLED_PREF = "desertfox.browser_module.enabled";
     const REPORT_MESSAGE = "desertfox-browser-module:report";
@@ -439,7 +439,7 @@
         if (!/^\d{1,10}$/.test(id) || !is_record(tab) || typeof tab.mode !== "string" || typeof tab.live !== "boolean") return undefined;
         tabs.set(id, { mode: tab.mode, live: tab.live });
       }
-      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, hint_reload: value.hint_reload === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), pane_groups: read_key_list(value.pane_groups, MAX_PANE_GROUPS, 1), sidebar_groups: read_key_list(value.sidebar_groups, MAX_SIDEBAR_GROUPS, 1), ...insert_fields(value), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind } : undefined), MAX_TAB_RANGE_ROWS), keymap_modes: read_keymap_modes(value.keymap_modes), window_keys: read_window_keys(value.window_keys), vim_field: read_vim_field(value.vim_field) };
+      return { enabled: value.enabled, keys, tabs, blur_on_load: value.blur_on_load === true, tree, address_trees: read_address_trees(value.address_trees), sidebar_keys: read_sidebar_keys(value.sidebar_keys), chrome_hint_keys: read_chrome_hint_keys(value.chrome_hint_keys), page_hints: value.page_hints === true, hint_reload: value.hint_reload === true, normal_once_keys: read_key_list(value.normal_once_keys, MAX_NORMAL_ONCE_KEYS, 1), focus_keys: read_key_list(value.focus_keys, MAX_FOCUS_KEYS, MAX_SEQUENCE_KEYS), pane_groups: read_key_list(value.pane_groups, MAX_PANE_GROUPS, 1), sidebar_groups: read_key_list(value.sidebar_groups, MAX_SIDEBAR_GROUPS, 1), ...insert_fields(value), hint_mode_keys: read_hint_mode_keys(value.hint_mode_keys), tab_range_keys: read_key_rows(value.tab_range_keys, (row) => (TAB_RANGE_KEY_KINDS.includes(row.kind) ? { kind: row.kind, ...(row.line === true && { line: true }) } : undefined), MAX_TAB_RANGE_ROWS), keymap_modes: read_keymap_modes(value.keymap_modes), window_keys: read_window_keys(value.window_keys), vim_field: read_vim_field(value.vim_field) };
     }
 
     // keymap_modes_of: per mode, rows of 1 to MAX_SEQUENCE_KEYS key tokens with an op of that mode's own list, frozen, so a feature that gets them cannot change the state. A row with an op this version does not know is skipped. A bad table leaves that mode out, and its surface keeps the fixed keys. A name not on the list is ignored.

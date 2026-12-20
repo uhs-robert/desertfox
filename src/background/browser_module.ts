@@ -261,7 +261,7 @@ export function tab_range_rows_of(keymap: CompiledKeymap | undefined, check_args
     // The prompted step's args are checked once the line has its text.
     if (!run || node?.kind !== "leaf" || !node.steps.every(({ invocation }) => invocation === run.line || check_args(invocation.id, invocation.args))) return;
     const reopens = node.steps.some(({ invocation }) => invocation.id === "tab.act" && invocation.args?.["action"] === "reopen");
-    (reopens ? container_rows : rows).push({ keys, kind: run.kind });
+    (reopens ? container_rows : rows).push({ keys, kind: run.kind, ...(run.line && { line: true as const }) });
   };
   walk(range_tree, []);
   const by_keys = (a: TabRangeKeyRow, b: TabRangeKeyRow) => (a.keys.join(" ") < b.keys.join(" ") ? -1 : 1);

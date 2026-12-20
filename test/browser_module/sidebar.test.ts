@@ -1879,6 +1879,63 @@ test("v takes nothing in a panel, on a group label or without a range table, and
   assert.deepEqual([panel.runs(), on_label.runs(), no_table.runs()], [[], [], []]);
 });
 
+// `g a` opens the command line.
+const LINE_RANGE_KEYS = RANGE_KEYS.map((row) => (row.keys.join(" ") === "g a" ? { ...row, line: true } : row));
+const held_for_line = (env: { firefox: ReturnType<typeof setup>["firefox"]; own_window: () => unknown }) => plain((env.firefox.Services.desertfox_browser_module as { claim_line_keys(win: unknown): { take(): string[] } }).claim_line_keys(env.own_window()).take());
+
+test("the keys typed behind a range key that opens the line go to the line and run nothing in the strip, on a range and on a selection, and its repeats are dropped", async () => {
+  const range = range_setup({ one_window_object: true, written: range_state({ tab_range_keys: LINE_RANGE_KEYS }) });
+  await range.start();
+  const selection = selection_setup({ one_window_object: true, written: range_state({ sidebar_keys: [...SELECT_ROWS, { keys: ["v"], id: "sidebar.visual" }], tab_range_keys: LINE_RANGE_KEYS }) });
+  selection.at("t1", "t3");
+  selection.press("Space");
+  for (const [what, env] of Object.entries({ range, selection })) {
+    const focused = env.tab_container.ariaFocusedItem;
+    env.press("g");
+    env.press("a");
+    assert.ok(env.press("a", { repeat: true }).prevented, what);
+    for (const key of ["a", "d", "j", "x", ":", "Space", "J", "v"]) assert.ok(env.press(key).prevented, `${what}: ${key}`);
+    await settle();
+    assert.deepEqual(env.runs(), [{ keys: "v" }, { keys: "g a" }], what);
+    assert.deepEqual([env.removed, env.tab_container.ariaFocusedItem === focused], [[], true], what);
+    assert.deepEqual(held_for_line(env), ["a", "d", "j", "x", ":", "<Space>", "J", "v"], what);
+  }
+});
+
+test("a range key that opens no line holds nothing, and any reply to one that does gives the strip its keys back", async () => {
+  const env = range_setup({ one_window_object: true, written: range_state({ tab_range_keys: LINE_RANGE_KEYS }) });
+  await env.start();
+  env.press("p");
+  await settle();
+  env.press("j");
+  await settle();
+  assert.deepEqual(env.runs(), [{ keys: "v" }, { keys: "p" }, { keys: "j" }]);
+  for (const [ok, next] of [[false, "the refused line key kept the range"], [true, "the range went on"]] as const) {
+    env.press("g");
+    env.press("a");
+    env.press("d");
+    await settle();
+    await env.answer(ok, ok ? "on" : undefined);
+    const before = env.runs().length;
+    env.press("k");
+    await settle();
+    assert.deepEqual(env.runs().slice(before - 1), [{ keys: "g a" }, { keys: "k" }], next);
+  }
+});
+
+test("Escape behind a range key that opens the line cancels the line and leaves the range to the reply", async () => {
+  const env = range_setup({ one_window_object: true, written: range_state({ tab_range_keys: LINE_RANGE_KEYS }) });
+  await env.start();
+  env.press("g");
+  env.press("a");
+  assert.ok(env.press("Escape").prevented);
+  await settle();
+  assert.deepEqual(env.runs(), [{ keys: "v" }, { keys: "g a" }], "Escape went out as the range's end");
+  assert.equal((env.firefox.Services.desertfox_browser_module as { take_cancelled_line(win: unknown): boolean }).take_cancelled_line(env.own_window()), true);
+  await env.answer(true, "off");
+  assert.equal(env.page.focused, 0);
+});
+
 test("the core's range table takes what tab_range_keys_of takes, and names its first end row", () => {
   for (const table of [RANGE_KEYS, "j", [{ keys: ["j"], kind: "jump" }], [{ keys: ["g"], kind: "move" }, { keys: ["g", "g"], kind: "move" }], [{ keys: ["j"], kind: "move" }, { keys: ["j"], kind: "end" }]]) {
     const { firefox, win } = setup({ written: range_state({ tab_range_keys: table }) });
@@ -1889,6 +1946,9 @@ test("the core's range table takes what tab_range_keys_of takes, and names its f
   const { firefox, win } = setup({ written: range_state() });
   const core = firefox.Services.desertfox_browser_module as { tab_range_row(win: unknown, keys: string[]): unknown; tab_range_end(win: unknown): unknown };
   assert.deepEqual(plain(core.tab_range_row(win, ["g"])), { prefix: true });
+  const marked = setup({ written: range_state({ tab_range_keys: [{ keys: ["a"], kind: "act", line: true }, { keys: ["b"], kind: "act", line: 1 }] }) });
+  const marked_core = marked.firefox.Services.desertfox_browser_module as { tab_range_row(win: unknown, keys: string[]): unknown };
+  assert.deepEqual(["a", "b"].map((key) => plain(marked_core.tab_range_row(marked.win, [key]))), [{ kind: "act", line: true }, { kind: "act" }]);
   assert.deepEqual(plain(core.tab_range_end(win)), ["<Escape>"]);
   const off = setup({ written: range_state({ enabled: false }) });
   assert.equal((off.firefox.Services.desertfox_browser_module as { tab_range_end(win: unknown): unknown }).tab_range_end(off.win), undefined);

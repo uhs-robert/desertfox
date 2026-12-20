@@ -179,6 +179,7 @@ test("the default keymap gives the strip's range table, and the sidebar table th
   assert.deepEqual(by_kind("move"), ["G", "g g", "j", "k"]);
   assert.deepEqual(by_kind("act"), ["R", "U", "W D", "W a", "b A", "b a", "b d", "d", "g A", "g a", "g d", "g w", "m", "p", "r", "u", "w m", "w n", "x", "y m", "y o", "y t", "y y"]);
   assert.deepEqual(by_kind("end"), ["<C-[>", "<Escape>"]);
+  assert.deepEqual(rows.filter((row) => row.line).map((row) => row.keys.join(" ")), ["W a", "b A", "g a", "g w", "w m", "w n"], "the rows that open the command line");
   // The keys of normal mode that end the range first, and the key panel, need a page.
   assert.ok(!rows.some((row) => ["g t", "?", "<A-?>"].includes(row.keys.join(" "))));
   assert.deepEqual(tab_range_keys_of(rows), rows);
@@ -191,8 +192,8 @@ test("a row that keeps the range and ends in one prompted tab.act is an act row,
   const ask = step("tab.act", { action: "workspace" }, "workspace");
   const leave = step("mode.set", { mode: "normal" });
   const rows_of = (steps: TreeLeaf["steps"], check = any_args, more: Partial<TreeLeaf> = {}) => tab_range_rows_of({ ...keymap({}), modes: { normal: branch({}), tab_visual: branch({ x: { kind: "leaf", steps, ...more } as TreeLeaf }) } } as unknown as CompiledKeymap, check);
-  assert.deepEqual(rows_of([keep, leave, ask]), [{ keys: ["x"], kind: "act" }]);
-  assert.deepEqual(rows_of([keep, ask]), [{ keys: ["x"], kind: "act" }]);
+  assert.deepEqual(rows_of([keep, leave, ask]), [{ keys: ["x"], kind: "act", line: true }]);
+  assert.deepEqual(rows_of([keep, ask]), [{ keys: ["x"], kind: "act", line: true }]);
   for (const [why, steps] of Object.entries({ "no keep": [ask], "only a leave": [leave, ask], "a prompt that is not last": [ask, keep], "two keeps": [keep, keep, ask], "a range end": [step("tab.visual", { action: "end" }), ask], "an action before it": [keep, step("tab.act", { action: "pin" }), ask], "another command": [keep, step("workspace.open", {}, "name")], "two prompts": [keep, ask, ask] })) assert.deepEqual(rows_of(steps as TreeLeaf["steps"]), [], why);
   assert.deepEqual(rows_of([keep, ask], () => undefined), [], "the steps before the prompt are checked");
   assert.deepEqual(rows_of([keep, ask], any_args, { when_focus: "input" }), [], "a guard");
