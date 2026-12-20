@@ -405,7 +405,7 @@ if (!page.desertfox_caret_ready) {
   page.desertfox_host.register_handler_("find.line_box", (args) => find.place_line(args));
   page.desertfox_host.register_handler_("find.end", async (args) => {
     const keep = args.keep === true;
-    // Enter takes the caret to the match, and either way the mode goes back to the session's.
+    // Enter takes the caret to the match, and either way the mode goes back to the session's. A search that a newer one replaced does neither.
     try {
       await sessions.end_search_(find.end(keep), (open) => follow_search(open, keep));
     } finally {
