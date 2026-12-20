@@ -420,6 +420,23 @@ release_guard:
     echo "release refuses to run with uncommitted changes. Commit or stash them first." >&2
     exit 1
 
+# Refuse a release when the version on this branch already differs from the one on main (package.json, package-lock.json or src/manifest.json), so a rerun cannot bump and publish a second version on top of a bump that is already committed. `release` calls it before it changes anything. It cannot live in release_guard, which `sign_listed` shares: a recovery run has the bump committed on purpose. The fetch must succeed: a stale ref could pass a branch that main has outrun.
+[private]
+release_version_guard:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    git fetch -q origin main || { echo "release could not fetch main from origin, so it cannot tell whether this branch already holds a bump. Nothing was changed. Fix the connection, then rerun." >&2; exit 1; }
+    # FETCH_HEAD is the commit this fetch just read, never an older origin/main.
+    versions_of() { jq -r '[.version, (.packages[""].version // empty)] | join(" / ")'; }
+    for file in package.json package-lock.json src/manifest.json; do
+        main_version=$(git show "FETCH_HEAD:$file" | versions_of)
+        branch_version=$(versions_of < "$file")
+        if [ "$main_version" != "$branch_version" ]; then
+            echo "release refuses to run: $file has version $branch_version on this branch and $main_version on main. Nothing was changed. If the branch holds a bump from a dry run, undo that commit with 'git reset --keep HEAD~1' (check 'git log -1' first). If a real release of this bump failed part way, do not rerun: resume with the Recovery steps in amo/README.md. If main has moved on, update this branch from main. For a version Mozilla rejected, merge its bump into main first, then release from a fresh branch." >&2
+            exit 1
+        fi
+    done
+
 # Print the version `release_bump <bump>` will write, from package.json, and refuse any bump but patch (x.y.z to x.y.(z+1)) or minor (x.y.z to x.(y+1).0). `release` calls it first for the release text check, and `release_bump` checks its own result against it, so the two cannot drift apart.
 [private]
 release_next_version bump="patch":
@@ -564,7 +581,7 @@ release_notes_file:
 release_notes_reset version:
     node tools/release_notes.mjs reset "$(just release_notes_file)" "$RELEASE_ASSETS_DIR/release-notes-{{version}}.source.md"
 
-# Release the next stable version (x.y.z) to the AMO listing: bump the patch version (`just release minor` bumps the middle number and resets the last to 0, so 1.0.3 becomes 1.1.0; any other argument is refused before anything else runs), stamp the hosts, write the module tar, hash both into host_sha256.json, commit and push the bump, create the GitHub release with the hosts, the module tar and the notes of RELEASE.md as its body, then submit the same build to the listed channel with the intro paragraph of the notes (the text before the first heading) plus a link to that GitHub release as plain text (tools/amo_notes.mjs) and the source archive (release_submit_listed). It signs nothing unlisted and installs nothing: Mozilla reviews the listed version for days, and you install it from AMO after approval. The nightly attach-listed workflow adds the approved xpi to the release (amo/README.md). After the submit and the reset it syncs the privacy policy and the previews of the listing (release_sync_listing), and a failed sync only prints the step and `just amo_listing`. The matching beta comes after the release PR merges: the nightly builds it because main changed, or run `just beta` for it at once. Fills the AMO key from rbw when either variable is empty. Needs a clean release branch and the release text under "# Next release" in RELEASE.md of the main checkout (git-ignored, see tools/release_notes.mjs), which must be non-empty and have an intro that fits the AMO cap before anything else runs (the full notes have no cap). RELEASE.md is reset after the listed submit succeeds, not after the publish, so a failed submit keeps the text for the recovery: `just sign_listed` (it takes the notes kept in RELEASE_ASSETS_DIR), then `just release_notes_reset <version>`. RELEASE_DRY_RUN=1 rehearses it: it still bumps the version and commits the bump locally (undo with `git reset --hard HEAD~1`), and it builds and lints, but it pushes nothing, creates no GitHub release, submits nothing to AMO, needs no AMO key and leaves RELEASE.md alone.
+# Release the next stable version (x.y.z) to the AMO listing: bump the patch version (`just release minor` bumps the middle number and resets the last to 0, so 1.0.3 becomes 1.1.0; any other argument is refused before anything else runs), stamp the hosts, write the module tar, hash both into host_sha256.json, commit and push the bump, create the GitHub release with the hosts, the module tar and the notes of RELEASE.md as its body, then submit the same build to the listed channel with the intro paragraph of the notes (the text before the first heading) plus a link to that GitHub release as plain text (tools/amo_notes.mjs) and the source archive (release_submit_listed). It signs nothing unlisted and installs nothing: Mozilla reviews the listed version for days, and you install it from AMO after approval. The nightly attach-listed workflow adds the approved xpi to the release (amo/README.md). After the submit and the reset it syncs the privacy policy and the previews of the listing (release_sync_listing), and a failed sync only prints the step and `just amo_listing`. The matching beta comes after the release PR merges: the nightly builds it because main changed, or run `just beta` for it at once. Fills the AMO key from rbw when either variable is empty. Needs a clean release branch and the release text under "# Next release" in RELEASE.md of the main checkout (git-ignored, see tools/release_notes.mjs), which must be non-empty and have an intro that fits the AMO cap before anything else runs (the full notes have no cap). RELEASE.md is reset after the listed submit succeeds, not after the publish, so a failed submit keeps the text for the recovery: `just sign_listed` (it takes the notes kept in RELEASE_ASSETS_DIR), then `just release_notes_reset <version>`. Refuses first, before anything changes, when the version on the branch differs from the one on main (release_version_guard), so a rerun after a release cannot bump a second version. RELEASE_DRY_RUN=1 rehearses it: it bumps the version and commits the bump locally, builds and lints, pushes nothing, creates no GitHub release, submits nothing to AMO, needs no AMO key and leaves RELEASE.md alone, and at the end it takes its own bump commit back (`git reset --keep`, so local edits are never discarded), so a real run can follow.
 release bump="patch":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -580,6 +597,10 @@ release bump="patch":
     amo_secret="${WEB_EXT_API_SECRET:-}"
     unset WEB_EXT_API_KEY WEB_EXT_API_SECRET
     just release_guard
+    # Before anything changes: a branch that already holds a bump must not get a second one.
+    just release_version_guard
+    # Taken before the bump so a dry run can take back exactly its own commit.
+    head_before_bump=$(git rev-parse HEAD)
     # Before the bump, so a missing dependency never leaves a bump behind.
     just install_deps
     # Fail before the bump, so a missing gh login does not leave a bump with no host release.
@@ -614,7 +635,19 @@ release bump="patch":
     WEB_EXT_API_KEY="$amo_key" WEB_EXT_API_SECRET="$amo_secret" just release_submit_listed "$version" "$notes_file" || { echo "The GitHub release v$version is published, but the listed submit failed. First look at the AMO developer hub: if it lists $version, the number is burned, so do not submit again. Otherwise fix the cause and run 'just sign_listed' (it submits $version with the notes in $notes_file). Then run 'just release_notes_reset $version'. RELEASE.md is unchanged until then. Do not rerun 'just release': it bumps a second version." >&2; exit 1; }
     # A dry run publishes nothing, so the notes are still unpublished.
     if [ "${RELEASE_DRY_RUN:-}" != "1" ]; then just release_notes_reset "$version"; fi
-    if [ "${RELEASE_DRY_RUN:-}" = "1" ]; then echo "Dry run done. The bump is committed locally only."; exit 0; fi
+    if [ "${RELEASE_DRY_RUN:-}" = "1" ]; then
+        # Only the one bump commit this run made goes: HEAD must sit exactly one commit above where the run began, and that commit must be the bump and touch only the three version files. `reset --keep` then refuses rather than discards a local edit.
+        bump_files=$(git diff --name-only HEAD~1 HEAD | LC_ALL=C sort | tr '\n' ' ')
+        if [ "$(git rev-parse HEAD~1 2>/dev/null)" = "$head_before_bump" ] \
+            && [ "$(git log -1 --format=%s)" = "chore(release): bump version to $version" ] \
+            && [ "$bump_files" = "package-lock.json package.json src/manifest.json " ] \
+            && git reset -q --keep "$head_before_bump"; then
+            echo "Dry run done. The local bump commit is taken back, so a real run can follow."
+            exit 0
+        fi
+        echo "Dry run done, but the branch is not exactly the bump commit above $head_before_bump, so nothing was taken back. Check 'git log' and 'git status'. If the top commit is the bump, undo it with 'git reset --keep $head_before_bump'. The next real run refuses until the version matches main." >&2
+        exit 1
+    fi
     # The submit is done and cannot be undone, so a failed sync never fails the release. It names its step on stderr and the rerun command here.
     WEB_EXT_API_KEY="$amo_key" WEB_EXT_API_SECRET="$amo_secret" just release_sync_listing || echo "The listing sync did not finish (the step is named above). The submit itself is done. Run 'just amo_listing' to sync the privacy policy and the previews again." >&2
     echo "Submitted $(jq -r .version package.json) for review and published the GitHub release with the hosts. The bump is committed and pushed on this branch. Open a PR. The nightly attach-listed workflow adds the approved xpi to the release after Mozilla approves."
