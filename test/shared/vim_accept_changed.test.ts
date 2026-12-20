@@ -13,7 +13,7 @@ type Options = { accept_changed?: boolean; own_way?: boolean; cancels?: boolean;
 
 // An editor with `own_way` makes two line breaks of each one it inserts, and leaves one behind where a delete takes whole rows.
 function open_editor(text: string, caret = 0, { accept_changed = true, own_way = true, cancels = false, rich = false, strays = false }: Options = {}) {
-  const { box: field, exec: plain_exec, type: type_text } = plain_box(text, caret);
+  const { box: field, exec: plain_exec, type: type_plain } = plain_box(text, caret);
   const box: TextBox = Object.assign(field, { localName: "textarea", ...(rich && { writable_: writable_text }) });
   const editor = { mid: false, own_way, breaks_every_delete: false, eats_next: false, steps: 0, merges: false, lands: "" };
   const toasts: string[] = [];
@@ -75,6 +75,11 @@ function open_editor(text: string, caret = 0, { accept_changed = true, own_way =
     accept_changed,
   });
   session.start();
+  // Typing as the page reports it: an input event follows each insertion, and the session counts it as the real host does.
+  const type_text = (text: string): void => {
+    type_plain(text);
+    session.count_input({ inputType: "insertText" } as InputEvent);
+  };
   // Keys as a host sends them: in an insert they type, and Escape comes back to the session.
   const press = async (keys: string): Promise<void> => {
     for (const key of keys.match(/<[^>]+>|./gs)!) {
@@ -468,5 +473,22 @@ test("a command after a refused edit can be redone, also one whose u the page ra
     assert.equal(e.box.value, "aa\nbbb");
     await e.press("<C-r>");
     assert.equal(e.box.value, text, `splits ${splits}`);
+  }
+});
+
+test("Ctrl+R lands no refused edit after the page's own undo ran inside an insert, with or without a caret key", async () => {
+  for (const splits of [false, true]) {
+    const e = await refused_after_x();
+    e.editor.own_way = false;
+    await e.press("i");
+    if (splits) e.caret_key("ArrowLeft");
+    e.plain_exec("undo");
+    assert.equal(e.box.value, "aaa\nbbb");
+    await e.press("<Escape>");
+    e.toasts.length = 0;
+    await e.press("<C-r>");
+    assert.equal(e.box.value, "aa\nbbb");
+    await e.press("<C-r>");
+    assert.deepEqual([e.box.value, e.toasts.at(-1)], ["aa\nbbb", "Nothing to redo"], `splits ${splits}`);
   }
 });
