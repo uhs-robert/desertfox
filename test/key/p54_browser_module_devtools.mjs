@@ -800,6 +800,13 @@ export async function run_cases(context) {
       await in_devtools_window(async () => {
         const [, ids] = await tools_now();
         await moves(["g", "t"], async () => (await tools_now())[0], ids[1 % ids.length], "gt in a DevTools window");
+        // The Console takes the focus for its input as its panel finishes opening, and a letter typed there stays a letter. The panel is registered with the toolbox only after its last focus, so the case waits for both, then moves the focus out before gT.
+        if (ids[1 % ids.length] === "webconsole") {
+          await poll_until("the Console input to take the focus", () => chrome(`(async () => { ${TOOLBOX} return !!tb.getPanel("webconsole")?.hud && !!Services.focus.focusedElement?.closest?.(".jsterm-input-container"); })()`), { timeout_ms: 5000 });
+          await chrome(`(async () => { ${TOOLBOX} Services.focus.setFocus(tb.doc.getElementById("toolbox-tab-webconsole"), Services.focus.FLAG_NOSCROLL); })()`);
+          await poll_until("the focus to leave the Console input", () => chrome(`(async () => { ${TOOLBOX} return !Services.focus.focusedElement?.closest?.(".jsterm-input-container"); })()`), { timeout_ms: 3000 });
+          await poll_until("the focus to leave the Console input", () => chrome(`(async () => { ${TOOLBOX} return !Services.focus.focusedElement?.closest?.(".jsterm-input-container"); })()`), { timeout_ms: 3000 });
+        }
         await moves(["g", "T"], async () => (await tools_now())[0], ids[0], "gT in a DevTools window");
         // The window has no tab browser, so J acts on the newest browser window, which then selects another tab. K comes back before the next step reads the toolbox through the selected tab.
         await switches_one("J in a DevTools window");
@@ -945,7 +952,8 @@ export async function run_cases(context) {
       const inspected_tab_id = await chrome(`(async () => { const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs"); return ExtensionParent.apiManager.global.tabTracker.getId(${W}.gBrowser.selectedTab); })()`);
       const asks_before = (((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => message.kind === "devtools_cmdline.ask")).length;
       await open_tab(`about:devtools-toolbox?type=tab&id=${target_id}`, { wait_load: false });
-      const TAB_TOOLBOX = `${DT} const tb = gDevTools.getToolboxes().find((one) => one.hostType === "page");`;
+      // An earlier case leaves its toolbox tab open, so the toolbox is found by the id in its address.
+      const TAB_TOOLBOX = `${DT} const tb = gDevTools.getToolboxes().find((one) => one.hostType === "page" && String(one.doc?.documentURI).endsWith("id=${target_id}"));`;
       await poll_until("the toolbox in its own tab to show the Inspector", () => chrome(`(async () => { ${TAB_TOOLBOX} if (!tb?.isReady) return false; if (tb.currentToolId !== "inspector") { tb.selectTool("inspector"); return false; } return !!tb.getPanel("inspector")?.markup; })()`), { timeout_ms: 20000 });
       await poll_until("the section to have a markup container", () =>
         chrome(`(async () => {
