@@ -452,3 +452,40 @@ test('a put from the clipboard register hands the put hook the payload the regis
   await e.press('"+p');
   assert.equal(e.editor.puts.at(-1)!.register.text, `a${IMAGE}`);
 });
+
+test("Ctrl+R does not land a put that was taken back, when the text after it changes nothing or the page refuses it", async () => {
+  for (const [keys, cancels] of [["veP", false], ["P", true]] as const) {
+    let cancelled = false;
+    const e: ReturnType<typeof open_editor> = open_editor("link", {
+      store: new Map([['"', { text: "link", linewise: false, payload: { copied: "link" } }]]),
+      hooks: { put: (_box, _put, step) => (step(() => e.plain_exec("insertText", "half")), (cancelled = cancels), false) },
+      exec: (run) => (command, text) => (cancelled && command === "insertText") || run(command, text),
+    });
+    await e.press(keys);
+    assert.equal(e.box.value, "link", keys);
+    await e.press("<C-r>");
+    assert.equal(e.box.value, "link", keys);
+    assert.equal(e.toasts.at(-1), "Nothing to redo", keys);
+  }
+});
+
+test("a put over the same text that is taken back leaves nothing to redo", async () => {
+  const e: ReturnType<typeof open_editor> = open_editor("link", {
+    store: new Map([['"', { text: "link", linewise: false, payload: { copied: "link" } }]]),
+    hooks: { put: (_box, _put, step) => (step(() => e.plain_exec("insertText", "half")), step(() => (e.box.setSelectionRange(0, 4), e.plain_exec("insertText", "link"))), false) },
+  });
+  await e.press("veP<C-r>");
+  assert.equal(e.box.value, "link");
+  assert.equal(e.toasts.at(-1), "Nothing to redo");
+});
+
+test("an edit the page cancels leaves the redo of the command before it", async () => {
+  let cancels = false;
+  const e = open_editor("abc", { exec: (run) => (command, text) => (cancels && command === "delete") || run(command, text) });
+  await e.press("xu");
+  cancels = true;
+  await e.press("x");
+  assert.deepEqual(e.toasts, ["The field did not take the edit"]);
+  await e.press("<C-r>");
+  assert.equal(e.box.value, "bc");
+});
