@@ -27,15 +27,13 @@ test("a row that ends before the block has no part, and a block of one row still
   assert.equal(one.painted[0]?.parts.length, 1);
 });
 
-test("a block of 2,000 rows calls the painter once and hands over the parts with no per-row callback or range", () => {
+test("a block of 2,000 rows is one painter call with a part for every row, and the caret row is the only native selection", () => {
   const text = Array.from({ length: 2000 }, () => "abcdef").join("\n");
-  let calls = 0;
-  let seen = 0;
-  draw_block({ value: text, setSelectionRange: () => {} }, { anchor: 1, caret: 1999 * 7 + 3, want: undefined }, (rows) => {
-    calls++;
-    // A painter that draws 30 visible rows looks at 30 entries.
-    for (let row = 100; row < 130; row++) if (rows.parts[row - rows.first_row]) seen++;
-  });
-  assert.equal(calls, 1);
-  assert.equal(seen, 30);
+  const selections: [number, number][] = [];
+  const painted: BlockRows[] = [];
+  draw_block({ value: text, setSelectionRange: (start, end) => selections.push([start, end]) }, { anchor: 1, caret: 1999 * 7 + 3, want: undefined }, (rows) => painted.push(rows));
+  assert.equal(painted.length, 1);
+  assert.deepEqual(selections, [[1999 * 7 + 1, 1999 * 7 + 4]]);
+  assert.equal(painted[0]?.parts.length, 2000);
+  assert.deepEqual(painted[0]?.parts[1500], [1500 * 7 + 1, 1500 * 7 + 4]);
 });
