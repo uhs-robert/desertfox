@@ -200,17 +200,23 @@ export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_
       if (!win.closed) processor.keyup(event(false));
       return true;
     })()`);
-  // Where the focus is: the active window, the focused element and the selected tab.
+  // Where the focus is: the active window, the focused element and the selected tab. Also the text of each notice window, which holds the focus while it shows.
   const focus_state = () =>
     chrome(`(async () => {
       const w = ${W};
       const b = w.gBrowser?.selectedBrowser;
-      return { active_window: String(Services.focus.activeWindow?.location?.href ?? null), focused_window: String(Services.focus.focusedWindow?.location?.href ?? null), focused_element: Services.focus.focusedElement?.localName ?? null, ime: w.windowUtils.IMEStatus, selected: b?.currentURI?.spec ?? null, tabs: w.gBrowser?.tabs?.length ?? null };
+      return { active_window: String(Services.focus.activeWindow?.location?.href ?? null), focused_window: String(Services.focus.focusedWindow?.location?.href ?? null), focused_element: Services.focus.focusedElement?.localName ?? null, ime: w.windowUtils.IMEStatus, selected: b?.currentURI?.spec ?? null, tabs: w.gBrowser?.tabs?.length ?? null, notices: [...Services.wm.getEnumerator("alert:alert")].map((notice) => notice.document.getElementById("alertTextLabel")?.textContent ?? null) };
     })()`);
-  // For an error where the command line did not open: the panel as `read_panel` reads it, the focus, the module's last asks and its errors.
+  // The selected tab's page where a line did not open: its mode labels (none in normal mode), where its focus is and the frames in it. A line whose page never loaded shows here as a holder with a frame at another address.
+  async function line_page_state() {
+    const frames = await read_state(() => chrome(`(async () => ${W}.gBrowser.selectedBrowser.browsingContext.children.map((child) => child.currentWindowGlobal?.documentURI?.spec ?? null))()`));
+    const page = await read_state(() => in_selected_page(`(win) => { const doc = win.document; return { ready: doc.readyState, has_focus: doc.hasFocus(), active: doc.activeElement?.localName ?? null, modes: [...doc.querySelectorAll("[data-desertfox-mode]")].map((badge) => badge.getAttribute("data-desertfox-mode")), holders: [...doc.querySelectorAll("[data-desertfox-layer]")].map((holder) => holder.getAttribute("data-desertfox-layer")) }; }`));
+    return { page, frames };
+  }
+  // For an error where the command line did not open: the panel as `read_panel` reads it, the focus, the page, the last keydowns that reached a browser window (null without `trace_keys`), the module's last asks and its errors.
   async function cmdline_failure_state(read_panel) {
     const asked = await read_state(async () => ((await session_value("desertfox_browser_module_from_module")) ?? []).filter((message) => /devtools_cmdline|cmdline_panel/.test(message.kind ?? "") || "reply_to" in message).slice(-4));
-    return `(panel ${JSON.stringify(await read_state(read_panel))}, focus ${JSON.stringify(await read_state(focus_state))}, messages ${JSON.stringify(asked)}, module ${JSON.stringify(await read_state(async () => (await module_status())?.errors))})`;
+    return `(panel ${JSON.stringify(await read_state(read_panel))}, focus ${JSON.stringify(await read_state(focus_state))}, page ${JSON.stringify(await line_page_state())}, keydowns ${JSON.stringify(await last_keydowns())}, messages ${JSON.stringify(asked)}, module ${JSON.stringify(await read_state(async () => (await module_status())?.errors))})`;
   }
 
   // Records the keydowns and tab selections of every browser window from now on, for an error message. The listener only reads, in the capture phase as the module's own does.
@@ -222,7 +228,8 @@ export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_
       Services.desertfox_key_test_untrace?.();
       const trace = { keys: [], selects: [] };
       const start = Date.now();
-      const on_key = (event) => trace.keys.length < 60 && trace.keys.push({ key: event.key, repeat: event.repeat, trusted: event.isTrusted, prevented: event.defaultPrevented, ms: Date.now() - start });
+      // The latest 60, so a failure after many keys still shows the ones before it.
+      const on_key = (event) => trace.keys.push({ key: event.key, repeat: event.repeat, trusted: event.isTrusted, prevented: event.defaultPrevented, ms: Date.now() - start }) > 60 && trace.keys.shift();
       const on_select = () => trace.selects.push(Date.now() - start);
       const attached = [];
       Services.desertfox_key_test_trace = () => trace;
@@ -236,6 +243,7 @@ export function module_steps({ rdp, poll_until, run_line, press_keys, sleep, on_
       }
     })()`);
   }
+  const last_keydowns = () => read_state(() => chrome(`(async () => Services.desertfox_key_test_trace?.().keys.slice(-8).map(({ key, ms }) => [key, ms]) ?? null)()`));
   const key_trace = () => read_state(() => chrome(`(async () => Services.desertfox_key_test_trace?.() ?? null)()`));
 
   // Runs `body` with the module blind to the state's devtools rows, as with an extension that sends none, so the pushed table runs. The extension writes the rows back on any sync, so the read is cut and not the state.
