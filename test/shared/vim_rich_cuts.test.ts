@@ -298,7 +298,18 @@ function quote_editor(parts: string[], cancels: (nth: number) => boolean = () =>
       createRange: () => {
         let [from, start, to, end] = [first, 0, first, 0];
         const text = () => (from === to ? from.data.slice(start, end) : kept.slice(kept.indexOf(from), kept.indexOf(to) + 1).map((leaf) => (leaf === from ? leaf.data.slice(start) : leaf === to ? leaf.data.slice(0, end) : leaf.data)).join(""));
-        return { setStart: (node: Leaf, offset: number) => ([from, start] = [node, offset]), setEnd: (node: Leaf, offset: number) => ([to, end] = [node, offset]), toString: text };
+        // Where a point stands in the order of the leaves, a point in the host standing before the leaf of its child.
+        const order = (node: unknown, offset: number): [number, number] => {
+          if (node !== host) return [kept.findIndex((leaf) => leaf === node || leaf.parentNode === node), offset];
+          const at = kept.findIndex((leaf) => top_of(leaf) === tops()[offset]);
+          return [at < 0 ? kept.length : at, 0];
+        };
+        const compare_point = (node: unknown, offset: number): number => {
+          const [leaf, at] = order(node, offset);
+          const [from_leaf, from_at] = order(from, start);
+          return leaf - from_leaf || at - from_at;
+        };
+        return { setStart: (node: Leaf, offset: number) => ([from, start] = [node, offset]), setEnd: (node: Leaf, offset: number) => ([to, end] = [node, offset]), toString: text, comparePoint: compare_point };
       },
       execCommand: (command: string, _ui: boolean, typed = "") => {
         records = [{}];
@@ -696,6 +707,27 @@ test("u after a changed landing, where some cuts made no undo entry, still resto
   assert.deepEqual(toasts, []);
   assert.notEqual(editor.markup(), original);
   assert.ok(editor.undo_steps() > 300 && editor.undo_steps() < 391, `${editor.undo_steps()} steps`);
+  press("u");
+  assert.equal(editor.markup(), original);
+});
+
+test("u after cc on an empty row that follows a large edit takes only the typing, not the older edit's steps", async () => {
+  const rows = Array.from({ length: 310 }, (_, row) => (row === 300 ? [""] : [`[link ${row}]`, " word"]));
+  const parts = rows.flatMap((row, at) => (at ? ["\n", ...row] : row));
+  const editor = quote_editor(parts);
+  const original = editor.markup();
+  const { press, type, session } = await edit_session(editor, "V299j~");
+  const large = editor.markup();
+  // The engine gives `cc` on an empty row no edit, and the count of the large edit must not reach this group either way.
+  type("301Gcc");
+  editor.exec("insertText", "x");
+  const typed = editor.markup();
+  assert.notEqual(typed, large);
+  // Escape from the insert is a start with `back`.
+  session.count_input();
+  session.start(true);
+  press("u");
+  assert.equal(editor.markup(), large, "the typing only");
   press("u");
   assert.equal(editor.markup(), original);
 });
