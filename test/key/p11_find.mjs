@@ -7,7 +7,7 @@ import { mkdirSync } from "node:fs";
 import { module_steps, panel_steps } from "./browser_module_steps.mjs";
 import { evaluate_in_background } from "./rdp.mjs";
 
-export const areas = ["find"];
+export const areas = ["find", "module"];
 
 export async function run_cases(context) {
   const { rdp, extension_id, run_case, expect, expect_absent, open_page, press_keys, poll_until, barrier, wait_cmdline, read_cmdline_state, scroll_of, scroll_report_wait_ms, sleep, events, wait_event, take_shot, in_active_tab, shown_range_in, badge_is, is_selection_of, press_and_wait_for_move, escape_to_normal, type_in_line } = context;
