@@ -488,6 +488,7 @@
     const MODE_ATTRIBUTE = "desertfox-module-mode";
     const MODE_DOCUMENT_ATTRIBUTE = "desertfox-module-document";
     const holds = /* @__PURE__ */ new Map();
+    const cancelled_holds = /* @__PURE__ */ new WeakMap();
     const is_set = (flags, browser2) => flags.get(browser2) === browser2.innerWindowID;
     const is_ignored = (browser2) => is_set(ignored, browser2);
     const is_inserted = (browser2) => is_set(inserted, browser2);
@@ -552,6 +553,20 @@
       hold.stop();
       for (const [each, held] of [...holds]) if (held === hold) holds.delete(each);
     }
+    function cancel_line(win, hold) {
+      end_hold(win);
+      cancelled_holds.set(win, [...cancelled_holds.get(win) ?? [], hold]);
+    }
+    function take_cancelled_line(win) {
+      const browser2 = win.gBrowser?.selectedBrowser;
+      const [cancelled, ...later] = (cancelled_holds.get(win) ?? []).filter((hold) => hold.ends_at > Date.now() && hold.browser === browser2);
+      cancelled_holds.set(win, later);
+      return cancelled !== void 0;
+    }
+    function settle_hold(win, hold) {
+      if (holds.get(win) === hold) end_hold(win);
+      cancelled_holds.set(win, (cancelled_holds.get(win) ?? []).filter((each) => each !== hold));
+    }
     function end_unclaimed_hold(win) {
       if (!holds.get(win)?.claimed) end_hold(win);
     }
@@ -592,6 +607,7 @@
       return hold.tokens;
     }
     function take_line_text(win) {
+      cancelled_holds.delete(win);
       const text = [];
       for (const token of take_line_keys(win)) {
         if (token === "<Backspace>") text.pop();
@@ -608,7 +624,7 @@
       const hold = Object.assign(start_hold(win, win.gBrowser?.selectedBrowser, before), { claimed: true, on_escape, keeps });
       if (from !== void 0) holds.set(from, hold);
       const is_on = () => holds.get(win) === hold;
-      return { take: () => is_on() ? take_line_keys(win) : [], end: () => void (is_on() && end_hold(win)) };
+      return { take: () => is_on() ? take_line_keys(win) : [], end: () => settle_hold(win, hold) };
     }
     function line_key(win, event) {
       const hold = holds.get(win);
@@ -618,7 +634,8 @@
         hold_key(hold, event);
         return true;
       }
-      end_hold(win);
+      if (is_ours && !hold.on_escape) cancel_line(win, hold);
+      else end_hold(win);
       if (is_ours) hold.on_escape?.();
       return is_ours;
     }
@@ -666,9 +683,15 @@
     function forward(result, path, walk, win, on_reply, repeat) {
       const keys = path.join(" ");
       const register_tokens = result.register_keys_ === void 0 ? [] : [REGISTER_PREFIX, ...result.register_keys_.slice(REGISTER_PREFIX.length)];
-      const sent = core2.send("run", { keys: [...register_tokens, ...path].join(" "), count: result.count ?? 0, ...repeat && { repeat: 1 } }, on_reply);
+      let hold;
+      const on_line_reply = (reply) => {
+        if (hold) settle_hold(win, hold);
+        on_reply?.(reply);
+      };
+      const opens_line = walk.line_keys.has(keys);
+      const sent = core2.send("run", { keys: [...register_tokens, ...path].join(" "), count: result.count ?? 0, ...repeat && { repeat: 1 } }, opens_line ? on_line_reply : on_reply);
       if (!sent.ok) core2.log_once(`a key was not sent to DesertFox: ${sent.problem}`);
-      else if (walk.line_keys.has(keys)) start_hold(win, walk.browser);
+      else if (opens_line) hold = start_hold(win, walk.browser);
       return sent.ok;
     }
     function start_page_hints(result, path, context) {
@@ -858,8 +881,12 @@
         hold_key(hold, event);
         return true;
       }
+      if (event.key === "Escape") {
+        cancel_line(win, hold);
+        return true;
+      }
       end_hold(win);
-      return event.key === "Escape" ? true : void 0;
+      return void 0;
     }
     function show_which_key(context) {
       return core2.show_root_list(context.window) === true;
@@ -1018,7 +1045,8 @@
         if (line_hold !== void 0) {
           const holding = holds.get(win) === line_hold;
           if (!still_on_its_page() || !holding && !line_hold.taken) return { kind: "ended" };
-          if (holding) hold_key(line_hold, event);
+          if (holding && event.key === "Escape") cancel_line(win, line_hold);
+          else if (holding) hold_key(line_hold, event);
           return { kind: "held" };
         }
         const token = event_to_token(event);
@@ -1447,6 +1475,7 @@
       },
       pending: pending_in,
       claim_line_keys,
+      take_cancelled_line,
       line_key,
       walk: once_walk,
       ignores: is_ignored,

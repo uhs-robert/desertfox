@@ -45,7 +45,7 @@ function define(core) {
   const OMNIBOX_PREFIX = "df ";
   // A count repeats a native command at most this often, so a typed 999999 cannot hold the window.
   const MAX_NATIVE_REPEAT = 100;
-  // The line takes the focus in a few hundred milliseconds. A hold that outlives this gives the keys back to the page.
+  // The line takes the focus in a few hundred milliseconds. A hold that outlives this drops its keys, and the keys after it go where the focus is.
   const LINE_HOLD_MS = 1500;
 
   // The matcher of each window and what it was fed on. A key on another tab or document, or a new tree, starts a fresh one, so a half-typed sequence never finishes elsewhere.
@@ -69,6 +69,8 @@ function define(core) {
   // Per window, the hold after a key that opens the command line: the tab browser it was typed on and the keys typed since, as tokens.
   // A claimed hold (`claim_line_keys`) belongs to the line's opener: every key of its windows goes to it (`line_key`), and no guard's reset ends it. It can stand for two windows, while the focus moves from a DevTools window to the browser window.
   const holds = new Map();
+  // Per window, the holds that Escape ended while no line was open. The request of each is still on its way, so the line it asks for must not open (`take_cancelled_line`).
+  const cancelled_holds = new WeakMap();
 
   const is_set = (flags, browser) => flags.get(browser) === browser.innerWindowID;
   const is_ignored = (browser) => is_set(ignored, browser);
@@ -150,6 +152,23 @@ function define(core) {
     hold.stop();
     for (const [each, held] of [...holds]) if (held === hold) holds.delete(each);
   }
+  // Escape before the line exists.
+  function cancel_line(win, hold) {
+    end_hold(win);
+    cancelled_holds.set(win, [...(cancelled_holds.get(win) ?? []), hold]);
+  }
+  // One cancelled line, once: true when the line that asks to open now is one the user gave up on the same tab. Each request uses up one, so in `:` Escape `:` the second line opens.
+  function take_cancelled_line(win) {
+    const browser = win.gBrowser?.selectedBrowser;
+    const [cancelled, ...later] = (cancelled_holds.get(win) ?? []).filter((hold) => hold.ends_at > Date.now() && hold.browser === browser);
+    cancelled_holds.set(win, later);
+    return cancelled !== undefined;
+  }
+  // The request that `hold` waited for is over. A panel or an address bar that opened took the keys before this, so a hold still on has no line, and a cancel not used up has no line left to stop.
+  function settle_hold(win, hold) {
+    if (holds.get(win) === hold) end_hold(win);
+    cancelled_holds.set(win, (cancelled_holds.get(win) ?? []).filter((each) => each !== hold));
+  }
   // For a key or a walk that only leaves the page's own sequence behind.
   function end_unclaimed_hold(win) {
     if (!holds.get(win)?.claimed) end_hold(win);
@@ -202,6 +221,7 @@ function define(core) {
 
   // The same as text, for a line that opens without the module and for the address bar: only a key that types a character counts, and Backspace takes one back.
   function take_line_text(win) {
+    cancelled_holds.delete(win);
     const text = [];
     for (const token of take_line_keys(win)) {
       if (token === "<Backspace>") text.pop();
@@ -211,7 +231,7 @@ function define(core) {
   }
 
   // The opener of a line takes over the hold of the key that asked for it, or starts one where the page's walk saw no such key. `from` is the window the key was typed in when the line opens in another one: the keys of both then go to the one hold.
-  // `on_escape` runs when Escape ends the hold. `keeps(event)` says whether a key is still the line's: one typed where the user moved the focus to is not, and it ends the hold.
+  // `on_escape` runs when Escape ends the hold. A claim without it comes before the line exists, and Escape then cancels the line. `keeps(event)` says whether a key is still the line's: one typed where the user moved the focus to is not, and it ends the hold.
   function claim_line_keys(win, { from, on_escape, keeps } = {}) {
     const before = holds.get(win) ?? holds.get(from);
     if (before) {
@@ -222,7 +242,7 @@ function define(core) {
     const hold = Object.assign(start_hold(win, win.gBrowser?.selectedBrowser, before), { claimed: true, on_escape, keeps });
     if (from !== undefined) holds.set(from, hold);
     const is_on = () => holds.get(win) === hold;
-    return { take: () => (is_on() ? take_line_keys(win) : []), end: () => void (is_on() && end_hold(win)) };
+    return { take: () => (is_on() ? take_line_keys(win) : []), end: () => settle_hold(win, hold) };
   }
 
   // A key of a window with a claimed hold, wherever its focus is. True when the hold took it.
@@ -234,7 +254,8 @@ function define(core) {
       hold_key(hold, event);
       return true;
     }
-    end_hold(win);
+    if (is_ours && !hold.on_escape) cancel_line(win, hold);
+    else end_hold(win);
     if (is_ours) hold.on_escape?.();
     return is_ours;
   }
@@ -298,9 +319,15 @@ function define(core) {
   function forward(result, path, walk, win, on_reply, repeat) {
     const keys = path.join(" ");
     const register_tokens = result.register_keys_ === undefined ? [] : [REGISTER_PREFIX, ...result.register_keys_.slice(REGISTER_PREFIX.length)];
-    const sent = core.send("run", { keys: [...register_tokens, ...path].join(" "), count: result.count ?? 0, ...(repeat && { repeat: 1 }) }, on_reply);
+    let hold;
+    const on_line_reply = (reply) => {
+      if (hold) settle_hold(win, hold);
+      on_reply?.(reply);
+    };
+    const opens_line = walk.line_keys.has(keys);
+    const sent = core.send("run", { keys: [...register_tokens, ...path].join(" "), count: result.count ?? 0, ...(repeat && { repeat: 1 }) }, opens_line ? on_line_reply : on_reply);
     if (!sent.ok) core.log_once(`a key was not sent to DesertFox: ${sent.problem}`);
-    else if (walk.line_keys.has(keys)) start_hold(win, walk.browser);
+    else if (opens_line) hold = start_hold(win, walk.browser);
     return sent.ok;
   }
 
@@ -537,8 +564,12 @@ function define(core) {
       hold_key(hold, event);
       return true;
     }
+    if (event.key === "Escape") {
+      cancel_line(win, hold);
+      return true;
+    }
     end_hold(win);
-    return event.key === "Escape" ? true : undefined;
+    return undefined;
   }
 
   // The key goes to Firefox when nothing draws the list. A user who binds a plain character here loses that character in a field, as on a web page.
@@ -747,7 +778,8 @@ function define(core) {
         // Once the line took its text, keys still wait for it. A reset, a tab switch or the hold's time ends the wait.
         const holding = holds.get(win) === line_hold;
         if (!still_on_its_page() || (!holding && !line_hold.taken)) return { kind: "ended" };
-        if (holding) hold_key(line_hold, event);
+        if (holding && event.key === "Escape") cancel_line(win, line_hold);
+        else if (holding) hold_key(line_hold, event);
         return { kind: "held" };
       }
       const token = event_to_token(event);
@@ -1255,6 +1287,7 @@ function define(core) {
     },
     pending: pending_in,
     claim_line_keys,
+    take_cancelled_line,
     line_key,
     walk: once_walk,
     ignores: is_ignored,

@@ -2,6 +2,7 @@
 // A docked toolbox sits in the browser container of that tab. A toolbox opened as a tab names the tab in its address. A DevTools window of its own has neither (measured), so DevToolsShim maps it: its toolbox, then the tab whose toolbox that is.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import vm from "node:vm";
 import * as protocol from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { Node } from "./chrome_dom.ts";
@@ -58,7 +59,14 @@ function world({ host = "docked" as Host, address = undefined as string | undefi
   if (table !== null) firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, id: "t0", kind: "devtools.keys", args: { keys: table }, sent_at: Date.now() }]);
   const press = (key: string, target: Node = area, patch = {}) => host_window.press(key_event(key, { target, originalTarget: target, ...patch })).prevented;
   const asks = () => (firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) as { kind?: string; args?: Record<string, unknown> }[] | undefined ?? []).map((message) => JSON.parse(JSON.stringify(message)) as { kind?: string; args?: Record<string, unknown> }).filter((message) => message.kind === "devtools_cmdline.ask").map((message) => message.args);
-  return { firefox, press, asks, field, area, tab_id, selected: () => selected, inspected };
+  const core = firefox.Services.desertfox_browser_module as { take_cancelled_line(win: unknown): boolean };
+  // The extension's reply to the newest ask.
+  const answer = (reply: Record<string, unknown>) => {
+    const ask = (firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) as { id: string; kind?: string }[]).filter(({ kind }) => kind === "devtools_cmdline.ask").at(-1)!;
+    firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, reply_to: ask.id, ...reply }]);
+  };
+  const cancelled = () => core.take_cancelled_line(devtools_window ? host_window.win : vm.runInContext("globalThis", host_window.win.context!));
+  return { firefox, press, asks, answer, cancelled, field, area, tab_id, selected: () => selected, inspected };
 }
 
 // A toolbox opened as a tab reaches this claim only once the core treats its document as DevTools (a change of the core's guard that is not in yet). The stand-in gives its frame the toolbox class so the key arrives, and only the address then names the tab.
@@ -121,15 +129,29 @@ test("a table without the row, as from an older extension, leaves : to DevTools"
   assert.deepEqual(env.asks(), []);
 });
 
-test("keys typed behind : in DevTools are held for the line, and an ask the extension refuses gives them back to DevTools", async () => {
-  for (const host of ["docked", "window"] as const) {
+test("keys typed behind : in DevTools are held for the line, and an ask that opened no line gives them back to DevTools", async () => {
+  // The extension's handler shows its own notice when no line opens, so its reply is ok then too.
+  for (const [host, reply] of [["docked", { ok: true }], ["window", { ok: true }], ["docked", { ok: false, error: "no" }]] as const) {
     const env = world({ host });
     await settle();
     env.press(":");
     assert.ok(["a", "Enter"].every((key) => env.press(key)), host);
     assert.equal(env.press("b", env.field), true, `${host}: a field is no way around the hold`);
-    const ask = (env.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) as { id: string; kind?: string }[]).find(({ kind }) => kind === "devtools_cmdline.ask")!;
-    env.firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, reply_to: ask.id, ok: false, error: "no" }]);
+    env.answer(reply);
     assert.equal(env.press("b", env.field), false, host);
+  }
+});
+
+test(": Escape in DevTools cancels the line on its way, until the extension answered the ask", async () => {
+  for (const host of ["docked", "window"] as const) {
+    const env = world({ host });
+    await settle();
+    env.press(":");
+    assert.equal(env.press("Escape"), true, host);
+    assert.deepEqual([env.cancelled(), env.cancelled()], [true, false], host);
+    env.press(":");
+    env.press("Escape");
+    env.answer({ ok: true });
+    assert.equal(env.cancelled(), false, host);
   }
 });

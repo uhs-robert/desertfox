@@ -629,6 +629,8 @@
       }
       // Escape stays out of DevTools, which would open its split console.
       if (token === ESCAPE) {
+        // The walk cancels the line that is on its way.
+        if (current.waiting) current.walk.feed(event);
         end();
         return true;
       }
@@ -717,8 +719,9 @@
       // The line opens over the page, so the tab comes to the front of its window now, before the ask: the extension drops its line record on a tab switch in the line's window,
       // and a switch made while it waits for the panel would drop this line's record as it is written.
       if (tab_id >= 0 && found.from_devtools_window) found.win.gBrowser.selectedTab = found.tab;
+      // The reply is ok also when no line opened, and an open panel holds the keys itself by then.
       let held;
-      const sent = core.send("devtools_cmdline.ask", tab_id >= 0 ? { tab_id } : {}, (reply) => void (!reply.ok && held?.end()));
+      const sent = core.send("devtools_cmdline.ask", tab_id >= 0 ? { tab_id } : {}, () => held?.end());
       if (sent.ok && tab_id >= 0) held = core.claim_line_keys(win);
       if (!sent.ok) core.log_once(`devtools_cmdline.ask was not sent: ${sent.problem}`);
       return sent.ok;
