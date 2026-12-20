@@ -264,6 +264,9 @@ function quote_editor(parts: string[], cancels: (nth: number) => boolean = () =>
   let records: unknown[] = [];
   const log: string[] = [];
   const undo_stack: [Leaf[], string[]][] = [];
+  const redo_stack: [Leaf[], string[]][] = [];
+  let value_reads = 0;
+  let merges_next = false;
   const host = { nodeType: 1, localName: "div", contains: (node: unknown) => node === host || kept.includes(node as Leaf), closest: (selector: string) => (class_name && selector.includes(class_name) ? host : null), get childNodes() { return tops(); } } as unknown as HTMLElement;
   // The child of the host that holds a leaf: the leaf, or the link around it.
   const top_of = (leaf: Leaf): unknown => (leaf.parentNode === host ? leaf : leaf.parentNode);
@@ -298,9 +301,11 @@ function quote_editor(parts: string[], cancels: (nth: number) => boolean = () =>
       },
       execCommand: (command: string, _ui: boolean, typed = "") => {
         records = [{}];
-        if (command === "undo") {
-          const step = undo_stack.pop();
+        if (command === "undo" || command === "redo") {
+          const [from, to] = command === "undo" ? [undo_stack, redo_stack] : [redo_stack, undo_stack];
+          const step = from.pop();
           if (!step) return false;
+          to.push([kept, kept.map(({ data }) => data)]);
           kept = step[0];
           step[1].forEach((data, at) => (kept[at]!.data = data));
           link_siblings();
@@ -308,7 +313,10 @@ function quote_editor(parts: string[], cancels: (nth: number) => boolean = () =>
         }
         log.push(typed);
         if (cancels(edits++)) return true;
-        undo_stack.push([kept, kept.map(({ data }) => data)]);
+        redo_stack.length = 0;
+        // An editor that merges the first edit into the typing before it, as ProseMirror does, gives it no step of its own.
+        if (!merges_next) undo_stack.push([kept, kept.map(({ data }) => data)]);
+        merges_next = false;
         // A point beside an image is in the host, and Firefox types there into a new text.
         const text_at = (node: unknown, offset: number): [Leaf, number] => {
           if (node !== host) return [node as Leaf, offset];
@@ -335,17 +343,19 @@ function quote_editor(parts: string[], cancels: (nth: number) => boolean = () =>
       },
     },
   } as unknown as Window & typeof globalThis;
-  const box: RichBox = create_rich_box(win, host);
-  const exec = (command: "insertText" | "delete" | "undo" | "redo", text?: string) => (command === "undo" ? win.document.execCommand("undo") : run_command(win, host, box, command, text));
+  const inner: RichBox = create_rich_box(win, host);
+  // The session reads the text through this box, so the reads of a walk are counted.
+  const box = new Proxy(inner, { get: (target, key) => (key === "value" && value_reads++, Reflect.get(target, key, target)) });
+  const exec = (command: "insertText" | "delete" | "undo" | "redo", text?: string) => (command === "undo" || command === "redo" ? win.document.execCommand(command) : run_command(win, host, inner, command, text));
   // The rows as `parts` writes them, with each link and image where it stands.
   const markup = () => kept.map((leaf) => (leaf.localName === "br" ? "\n" : leaf.localName ? "![]" : leaf.parentNode === host ? leaf.data : `[${leaf.data}]`)).join("");
-  return { win, box, exec, log, reads: () => reads, undo_steps: () => undo_stack.length, markup };
+  return { win, box, exec, log, reads: () => reads, undo_steps: () => undo_stack.length, markup, value_reads: () => value_reads, merge_next_edit: () => void (merges_next = true) };
 }
 
 const in_rows = (rows: string[]): string[] => rows.flatMap((row, at) => (at ? ["\n", row] : [row]));
 
 // `VGJ` through the session, as a host runs it.
-async function join_all_rows(editor: ReturnType<typeof quote_editor>, accept_changed = true) {
+async function join_all_rows(editor: ReturnType<typeof quote_editor>, accept_changed = true, keys = "VGJ") {
   const toasts: string[] = [];
   const session = create_session<object>({
     focused: () => editor.box,
@@ -370,10 +380,13 @@ async function join_all_rows(editor: ReturnType<typeof quote_editor>, accept_cha
   };
   session.start();
   editor.box.setSelectionRange(0, 0);
-  for (const key of "VGJ") if (session.on_token(key) === "pass") press(key);
+  const type = (typed: string) => {
+    for (const key of typed) if (session.on_token(key) === "pass") press(key);
+  };
+  type(keys);
   // A key read in visual mode tells its refusal a moment later.
   await Promise.resolve();
-  return { toasts, press };
+  return { toasts, press, type };
 }
 
 test("J over thousands of rows of bare text is one edit and one undo step", async () => {
@@ -513,4 +526,74 @@ test("a delete of the empty row below a split quote takes that row's own break a
   };
   assert.deepEqual(split_quote(["ab"], 2, 3), ["ab\n\nBody", "ab\nBody"]);
   assert.deepEqual(split_quote(["ab", "cd"], 4, 6), ["ab\ncd\n\nBody", "ab\nc\nBody"]);
+});
+
+// A body of rows, each a link and a word, so a case change over them is one cut for each row.
+const BODY = Array.from({ length: 500 }, (_, row) => [...(row ? ["\n"] : []), `[link ${row}]`, " word"]).flat();
+
+const edit_session = (editor: ReturnType<typeof quote_editor>, keys: string) => join_all_rows(editor, true, keys);
+
+test("u after an edit over 300 rows of 500 reads the text a constant number of times, not once for each undo step", async () => {
+  const editor = quote_editor(BODY);
+  const was = editor.markup();
+  const { press } = await edit_session(editor, "V299j~");
+  assert.notEqual(editor.markup(), was);
+  assert.ok(editor.undo_steps() >= 300, `${editor.undo_steps()} undo steps`);
+  const before = editor.value_reads();
+  press("u");
+  assert.equal(editor.markup(), was);
+  assert.equal(editor.undo_steps(), 0);
+  assert.ok(editor.value_reads() - before <= 40, `${editor.value_reads() - before} reads for one u`);
+});
+
+test("redo of an edit over 300 rows reads the text a constant number of times too", async () => {
+  const editor = quote_editor(BODY);
+  const { press } = await edit_session(editor, "V299j~");
+  const edited = editor.markup();
+  press("u");
+  const before = editor.value_reads();
+  press("<C-r>");
+  assert.equal(editor.markup(), edited);
+  assert.ok(editor.value_reads() - before <= 40, `${editor.value_reads() - before} reads for one redo`);
+});
+
+test("u takes only the last edit and leaves an older large edit, and each u and redo keeps its own bound", async () => {
+  const editor = quote_editor(BODY);
+  const original = editor.markup();
+  const { press, type } = await edit_session(editor, "V299j~");
+  const large = editor.markup();
+  type("V30j~");
+  const small = editor.markup();
+  assert.notEqual(small, large);
+  press("u");
+  assert.equal(editor.markup(), large, "the small edit only");
+  press("u");
+  assert.equal(editor.markup(), original);
+  press("<C-r>");
+  assert.equal(editor.markup(), large);
+  press("<C-r>");
+  assert.equal(editor.markup(), small);
+});
+
+test("u after an edit that follows recent typing, also one merged into it, leaves the typing", async () => {
+  for (const merges of [false, true]) {
+    const editor = quote_editor(BODY);
+    editor.box.setSelectionRange(0, 0);
+    editor.exec("insertText", "typed ");
+    const typed = editor.markup();
+    if (merges) editor.merge_next_edit();
+    const { press } = await edit_session(editor, "V299j~");
+    press("u");
+    // Where the page merged the first cut into the typing, no step shows the text between them. The walk then takes its one step of history and still leaves the typing.
+    if (merges) assert.ok(editor.markup().startsWith("[typed link 0] word\n"), "the typing stays");
+    else assert.equal(editor.markup(), typed);
+  }
+});
+
+test("an editor with a history of its own reports no landed cuts, so no undo step is skipped unread", async () => {
+  for (const [class_name, skips] of [["", true], [".ProseMirror", false]] as const) {
+    const editor = quote_editor(BODY, () => false, class_name);
+    await edit_session(editor, "V299j~");
+    assert.equal(editor.box.landed_cuts_! > 9, skips, class_name);
+  }
 });
