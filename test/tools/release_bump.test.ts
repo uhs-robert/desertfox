@@ -21,7 +21,7 @@ function make_project(t: import("node:test").TestContext, version: string): stri
 }
 
 function run_recipe(dir: string, ...recipe: string[]) {
-  return spawnSync("just", ["--justfile", join(dir, "justfile"), "--working-directory", dir, ...recipe], { encoding: "utf8" });
+  return spawnSync("just", ["--yes", "--justfile", join(dir, "justfile"), "--working-directory", dir, ...recipe], { encoding: "utf8" });
 }
 
 const read_version = (dir: string, file: string) => (JSON.parse(readFileSync(join(dir, file), "utf8")) as { version: string }).version;
