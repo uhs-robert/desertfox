@@ -130,13 +130,16 @@ export async function run_cases(context) {
   // The prompt of a page that holds beforeunload is a dialog of the tab's own dialog box, in the browser window. The page counts its beforeunload events in sessionStorage, which the next page of the same site reads too.
   const PROMPT_DIALOG = `(() => { const window = Services.wm.getMostRecentWindow("navigator:browser"); const box = window.gBrowser.getTabDialogBox(window.gBrowser.selectedBrowser); return box._contentDialogManager._dialogs.map((dialog) => dialog._frame?.contentDocument?.querySelector("dialog")).filter((dialog) => dialog?.cancelDialog)`;
   const prompts_open = async () => Number(await evaluate_in_chrome(rdp, `${PROMPT_DIALOG}.length })()`));
-  // What the last call on the prompt's button answered. Chrome code that throws answers { error }, and nothing fails on it here.
-  let prompt_answer;
-  const answer_prompt = async (button) => (prompt_answer = await evaluate_in_chrome(rdp, `${PROMPT_DIALOG}[0].${button}(); return 1; })()`));
-  // Adds to an error after a prompt was answered: what the answer gave and the prompts still open. Firefox builds a prompt's buttons late in its load, so a call before that does not close it.
+  // The dialog has its `cancelDialog` method before Firefox builds its buttons, and a call in between throws and closes nothing. So a prompt takes an answer only once its document has loaded.
+  const wait_prompt_loaded = () => poll_until("the beforeunload prompt to load", async () => (await evaluate_in_chrome(rdp, `${PROMPT_DIALOG}.some((dialog) => dialog.ownerDocument.readyState === "complete") })()`)) === true, { timeout_ms: 8000 });
+  const answer_prompt = async (button) => {
+    const answer = await evaluate_in_chrome(rdp, `${PROMPT_DIALOG}[0].${button}() })()`);
+    if (answer !== true) throw new Error(`answering the prompt with ${button} failed: ${JSON.stringify(answer)}`);
+  };
+  // Adds the prompts still open to an error after a prompt was answered.
   const rethrow_with_prompt_state = async (error) => {
     const prompts = await read_state(() => evaluate_in_chrome(rdp, `${PROMPT_DIALOG}.map((dialog) => ({ ready: dialog.ownerDocument.readyState, has_buttons: Boolean(dialog._buttons), cancel_disabled: dialog._buttons?.cancel?.disabled ?? null })) })()`));
-    throw new Error(`${error.message} (the prompt's button call answered ${JSON.stringify(prompt_answer)}, prompts open now ${JSON.stringify(prompts)})`, { cause: error });
+    throw new Error(`${error.message} (prompts open now ${JSON.stringify(prompts)})`, { cause: error });
   };
   const hold_page_with_beforeunload = () =>
     in_active_tab(`(() => {
@@ -151,7 +154,7 @@ export async function run_cases(context) {
     const [, p2, , , p5] = await build_history("ch_g");
     await hold_page_with_beforeunload();
     await press_keys("3H");
-    await poll_until("the beforeunload prompt", async () => (await prompts_open()) >= 1, { timeout_ms: 8000 });
+    await wait_prompt_loaded();
     expect((await prompts_open()) === 1, "a counted jump opened more than one prompt");
     await answer_prompt("cancelDialog");
     await poll_until("the prompt to close", async () => (await prompts_open()) === 0).catch(rethrow_with_prompt_state);
@@ -170,7 +173,7 @@ export async function run_cases(context) {
     const [, p2] = await build_history("ch_h");
     await hold_page_with_beforeunload();
     await press_keys("3H");
-    await poll_until("the beforeunload prompt", async () => (await prompts_open()) >= 1, { timeout_ms: 8000 });
+    await wait_prompt_loaded();
     await answer_prompt("acceptDialog");
     await landed_on(p2).catch(rethrow_with_prompt_state);
     await expect_only([p2], "3H through the prompt");
@@ -217,7 +220,7 @@ export async function run_cases(context) {
     const [, p2] = await build_history("ch_n");
     await hold_page_with_beforeunload();
     await press_keys("3H");
-    await poll_until("the beforeunload prompt", async () => (await prompts_open()) >= 1, { timeout_ms: 8000 });
+    await wait_prompt_loaded();
     await answer_prompt("acceptDialog");
     await landed_on(p2).catch(rethrow_with_prompt_state);
     expect((await in_active_tab(`sessionStorage.bu`)) === "1", "the page saw more than one beforeunload event");
