@@ -404,13 +404,11 @@ if (!page.desertfox_caret_ready) {
     if (args.source === "word") return find_word(direction, counted(args));
     const started = sessions.current_();
     if (typeof started === "string") return { ok: false, message: started };
-    const hold = sessions.hold_for_search_();
-    find.begin(direction, started?.model_.point_at_(started.cursor.caret));
-    return page.desertfox_host.run_command_("cmdline.open", "cmdline", { search: direction }).then((opened) => {
-      // A line that never opened never ends its search, which would leave the session held under normal mode.
-      if (!opened.ok && sessions.is_refused_search_(hold)) void end_search({ keep: false });
-      return opened;
-    });
+    return sessions.open_search_(
+      () => find.begin(direction, started?.model_.point_at_(started.cursor.caret)),
+      () => page.desertfox_host.run_command_("cmdline.open", "cmdline", { search: direction }),
+      () => end_search({ keep: false }),
+    );
   });
   page.desertfox_host.register_handler_("find.next", (args) => find_step(false, counted(args)));
   page.desertfox_host.register_handler_("find.prev", (args) => find_step(true, counted(args)));

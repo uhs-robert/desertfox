@@ -6,6 +6,7 @@ import type { PageText } from "./page_text.ts";
 import { is_visual } from "./selection_state.ts";
 import type { CaretMode, Cursor, Span } from "./selection_state.ts";
 import type { TextModel } from "./text_model.ts";
+import type { Outcome } from "../../shared/messages/content.ts";
 
 // `span_` is the text the last paint drew, which `y`, `p`, `*` and `#` act on.
 export type Session = { model_: TextModel; cursor: Cursor; mode: CaretMode; goal_x_: number | undefined; span_: Span; generation_: number };
@@ -35,6 +36,7 @@ export function create_sessions({ host, page_text, start_, foreign_move_, first_
   let search_hold: { run_: number } | undefined;
 
   const is_run = (run: number | undefined) => run !== undefined && session?.generation_ === run;
+  const is_line_mode = () => host.get_mode() === "cmdline";
 
   const end = () => {
     session = undefined;
@@ -115,11 +117,17 @@ export function create_sessions({ host, page_text, start_, foreign_move_, first_
       return current();
     },
     is_run_: is_run,
-    hold_for_search_() {
-      return (search_hold = session && { run_: session.generation_ });
+    // `/` or `?`: the session is held for the search line before `open_line` gives the line the mode, so that mode keeps the session. `begin` starts the search.
+    // Another line that holds the mode refuses this one, so nothing begins and the hold stays with that line's search.
+    // A line that never opened never ends its search, which would leave the session held under normal mode, so `end_refused` ends it as Escape would. A subframe's refused line holds the mode until its end, which ends the search.
+    async open_search_(begin: () => void, open_line: () => Promise<Outcome>, end_refused: () => unknown): Promise<Outcome> {
+      if (is_line_mode()) return open_line();
+      const hold = (search_hold = session && { run_: session.generation_ });
+      begin();
+      const opened = await open_line();
+      if (!opened.ok && search_hold === hold && !is_line_mode()) void end_refused();
+      return opened;
     },
-    // The search of `hold` holds the session still, and no line of it holds the mode: its line was refused, unless a subframe's line holds the mode until the line's end ends the search.
-    is_refused_search_: (hold: { run_: number } | undefined) => search_hold === hold && host.get_mode() !== "cmdline",
     // The search line closed, and `search_ended` settles once its search has been stored. The held session then takes the match, and paints, before its mode comes back: entering the mode adopts any page selection that differs from the last paint.
     // A search opened meanwhile holds the session now and its line has the mode, so setting the mode here would close that line. Its own end brings the mode back.
     // Any other mode change meanwhile (a `:` line, hints, `i`) is newer too, so the mode comes back only while the page is still in the mode the search left it in.
