@@ -37,7 +37,7 @@
 //   log_once(text)             One line in the browser console per distinct text.
 //   set_hello_flag(part, on)   Anywhere: say whether a part on MODULE_PARTS below runs. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean, and never throws. The name stays: a window opened between an update and the restart calls the old core from the new status bar and which-key files.
 //   watch_commands(fn)         In the sandbox: fn(id, args, context) runs before each command a key ran, with the args checked, and a throw is logged. A feature that has to act first (the jump list notes the place a jump leaves) uses it.
-//   take_keys(taker)           In the sandbox: the one feature that matches keys itself (desertfox-commands.js). taker = { key(context), field_key(context)?, reset(win?), pending(win), claim_line_keys(win, options)?, take_cancelled_line(win)?, line_key(win, event)?, ignores(browser)?, passes_next(browser)?, holds_line(win)?, replays(win)?, walk(context, options)? }. walk backs key_walk below. claim_line_keys and take_cancelled_line back the calls of those names, and line_key takes a key of a window with a claimed hold and returns whether it did. passes_next says the tab's next key goes to the page, and holds_line that the window's keys wait for a command line: a window key leaves both alone. replays says a macro replay holds the selected tab's keys, and then a window key is spent. ignores says the tab passes every key to the page, so a taker with no field_key leaves Escape alone there.
+//   take_keys(taker)           In the sandbox: the one feature that matches keys itself (desertfox-commands.js). taker = { key(context), field_key(context)?, reset(win?), pending(win), claim_line_keys(win, options)?, take_cancelled_line(win)?, hold_line_keys(win, options)?, line_key(win, event)?, ignores(browser)?, passes_next(browser)?, holds_line(win)?, replays(win)?, walk(context, options)? }. walk backs key_walk below. claim_line_keys and take_cancelled_line back the calls of those names, hold_line_keys backs send_key, and line_key takes a key of a window with a hold and returns whether it did. passes_next says the tab's next key goes to the page, and holds_line that the window's keys wait for a command line: a window key leaves both alone. replays says a macro replay holds the selected tab's keys, and then a window key is spent. ignores says the tab passes every key to the page, so a taker with no field_key leaves Escape alone there.
 //                              key gets every key the module may take on a page, after the guards, while no text field has the focus: context = { window, browser, tab, event, tree, row_runs, in_field, insert_keys }, `tree` the state's raw tree or undefined,
 //                              `row_runs` whether a single-key row would run the key, `in_field` false here, `insert_keys` the state's insert table as a Map of key token to command id, or undefined. It returns true when it took the key (the core then stops it), false to leave it to the page, undefined to let the rows decide.
 //                              field_key gets the same context, with `in_field` true, for a key typed while a text field has the focus (the one predicate is in_field below). It is the one place that decides which keys a field does not give the page. It returns true to take the key and anything else to leave it to the page, and the rows never run in a field.
@@ -53,13 +53,15 @@
 //   watch_root_list(fn)        Anywhere: fn(win, shown, which) when `win` should show the which-key root list (`shown` true) or hide it (false), and returns true when it drew the list (show_root_list returns whether any watcher did). A key that ran `help.whichkey` shows it. The core defines that command itself for the which-key feature to answer. Returns the call that stops it.
 //   show_root_list(win, which) In the sandbox: show the root list in `win` (with `which` "hint", the hint mode key list, `keymap:<mode>` that keymap mode's root list), as the key does, for a feature that opens it outside the key walk (a hint session, a one-shot prefix). The next keydown in `win` closes it.
 //   hide_root_list(win)        In the sandbox: hide it again, for a caller that closes it before a key does.
-//   key_walk(win, { group?, on_reply?, on_line_taken?, hint_leaves?, once?, return_focus_to?, run_native?, forward?, hint_start?, hint_paths?, modes?, root_list?, covers_page? })  In the sandbox: one key sequence of the selected tab's tree (its site rules' tree first), for a feature that holds the window's keys itself. It shows the which-key root list until the first key, unless `group` is set or `root_list` is false. Undefined when the module may not act, DesertFox is off there or the taker has no walk.
-//                              Returns the taker's { feed(event), end() } (see `once_walk` in browser_module/sources/commands.js). `group` is a prefix the walk starts inside, `on_reply` hears the reply to a forwarded leaf, `on_line_taken` hears the extension take a line key's held text.
+//   key_walk(win, { group?, on_reply?, on_line_end?, hint_leaves?, once?, return_focus_to?, run_native?, forward?, hint_start?, hint_paths?, modes?, root_list?, covers_page? })  In the sandbox: one key sequence of the selected tab's tree (its site rules' tree first), for a feature that holds the window's keys itself. It shows the which-key root list until the first key, unless `group` is set or `root_list` is false. Undefined when the module may not act, DesertFox is off there or the taker has no walk.
+//                              Returns the taker's { feed(event), end() } (see `once_walk` in browser_module/sources/commands.js). `group` is a prefix the walk starts inside, `on_reply` hears the reply to a forwarded leaf, `on_line_end` is send_key's, for a line key.
 //                              `hint_leaves: true` makes the hint keys act as they do on the tab's page, for a walk the page's own keys started. `return_focus_to` is the element that had the focus: the focus goes back to it after the leaf, by the one rule every one-shot shares.
 //                              `run_native`, `forward`, `hint_start` and `hint_paths` let a caller outside the page run the native, forward and hint leaves on its own target, and `modes` lets the tab's modes take a key first (see `once_walk`). The print dialog feature uses them. It also sets `covers_page`: its walk keeps the commands that `skips_live_page` leaves out, because it runs `page.follow` on its own preview.
 //                              The which-key panels follow it: the root list shows at once when there is no group, until the first key or the end.
-//   claim_line_keys(win, { from?, on_escape?, keeps? })  In the sandbox: every key of `win` is now held for the command line that opens, as a list of key tokens, with the keys held since the key that asked for it. `from` is the window that key was typed in, when it is another one.
-//                              Returns { take(), end() }: take gives the tokens once and ends the hold, end drops them. The hold also ends on its time limit, a tab switch, the window losing the focus, Escape (on_escape() runs then) and a key for which keeps(event) is false. Without on_escape, Escape cancels the line that was asked for. The asker calls end once its request was answered, whatever the answer.
+//   send_key(win, kind, args, { opens_line?, event?, on_reply?, on_line_end? })  In the sandbox: `send` for a key typed in `win`, and the one way to send a key that can open the command line. With `opens_line` true every later key of `win` is held for the line, from before the send until the reply, so none runs as a command. `event` is the key's own keydown, which such a key must have: the hold drops its auto-repeats, and a key typed in another place the user moved the focus to ends the hold and goes there.
+//                              The hold ends as claim_line_keys says, and at once when the send fails. The opener of the line takes it over. `on_reply` runs after it is settled. `on_line_end(why)` is for a caller that holds the window's keys itself: "taken" when a line in the page took the text, "escape" when Escape cancelled the line. Returns what `send` returns.
+//   claim_line_keys(win, { from?, on_escape?, keeps? })  In the sandbox: for the opener of the line. Every key of `win` is now held for it, as a list of key tokens, with the keys held since the key that asked for it (send_key). `from` is the window that key was typed in, when it is another one.
+//                              Returns { take(), end() }: take gives the tokens once and ends the hold, end drops them. The hold also ends on its time limit, a tab switch, the window closing or losing the focus, Escape (on_escape() runs then) and a key for which keeps(event) is false. Without on_escape, Escape cancels the line that was asked for.
 //   take_cancelled_line(win)   In the sandbox: the opener of a line asks it first. True, once for each, when Escape cancelled a line that `win` asked for, so the opener opens none.
 //   tab_of_toolbox_address(address, win)  In the sandbox: the tab of `win` that a toolbox opened as a tab inspects, from its address `about:devtools-toolbox?type=tab&id=<browser id>`, or undefined. Only the parameters `type` and `id` count, so a remote target (`remoteId`) maps to nothing, and only a tab of `win` itself.
 //   may_act(win)               In the sandbox: whether the module may act in `win` at all (the pref, DesertFox running, private access, a valid state with the switch on), short of a page.
@@ -1000,7 +1002,15 @@
       return records === true ? tab_id_of(win.gBrowser.getTabForBrowser(browser)) : undefined;
     }
 
-    // While a command line opens, every key of the window goes to the taker's claimed hold, wherever the focus is: the page under the line, DevTools, the strip or the line's panel. A window chord is spent before this.
+    // Where a key was typed, as far as a line that opens cares: the browser or frame in the window's own document, a text field of the window, or the rest of the window.
+    function line_place(win, target) {
+      const page = win.gBrowser && page_of(win, target);
+      if (page) return page.browser;
+      const own = [...nodes_around(target)].find((node) => node.ownerDocument === win.document);
+      return own && (own.localName === "browser" || own.localName === "iframe" || is_field(own)) ? own : win.document;
+    }
+
+    // While a command line opens, every key of the window goes to the taker's hold, wherever the focus is: the page under the line, DevTools, the strip or the line's panel. A window chord is spent before this.
     // A chord with Alt goes on with its default prevented, for the menu bar (see on_window_key).
     function on_line_key(win, event) {
       if (!event.isTrusted || event.defaultPrevented || event.isComposing || event.keyCode === 229 || MODIFIER_KEYS.has(event.key)) return;
@@ -1962,6 +1972,20 @@
         for (const id of awaited_replies.keys()) if (awaited_replies.size > MAX_AWAITED_REPLIES) hand_reply(reply_to(id, false, "too many calls wait for a reply"));
         return { ok: true, id: message.id };
       },
+      send_key(win, kind, args, { opens_line, event, on_reply, on_line_end } = {}) {
+        if (opens_line !== true) return core.send(kind, args, on_reply);
+        const place_of_key = ({ originalTarget, target }) => line_place(win, originalTarget ?? target);
+        const place = place_of_key(event);
+        // Before the send, so no key and no reply comes ahead of the hold.
+        const hold = key_taker?.hold_line_keys?.(win, { page: win.gBrowser?.getTabForBrowser(place) ? place : undefined, keeps: (next) => place_of_key(next) === place, on_end: on_line_end });
+        // The reply is ok also when no line opened. An open panel owns the hold by then, and this end does nothing to it.
+        const sent = core.send(kind, args, (reply) => {
+          hold?.end();
+          on_reply?.(reply);
+        });
+        if (!sent.ok) hold?.end();
+        return sent;
+      },
       watch_session(keys, watcher) {
         for (const key of keys) session_watchers.set(key, [...(session_watchers.get(key) ?? []), watcher]);
       },
@@ -2047,7 +2071,7 @@
         if (address?.off) return undefined;
         const { run_native, forward, hint_start, hint_paths, modes } = options ?? {};
         const tree = options?.covers_page === true ? (address?.tree ?? state.tree) : outside_tree(state, address, win, browser);
-        const walk = key_taker.walk({ window: win, browser, tree }, { group: options?.group, on_reply: options?.on_reply, on_line_taken: options?.on_line_taken, hint_leaves: options?.hint_leaves === true, return_focus_to: options?.return_focus_to, run_native, forward, hint_start, hint_paths, modes: modes === true });
+        const walk = key_taker.walk({ window: win, browser, tree }, { group: options?.group, on_reply: options?.on_reply, on_line_end: options?.on_line_end, hint_leaves: options?.hint_leaves === true, return_focus_to: options?.return_focus_to, run_native, forward, hint_start, hint_paths, modes: modes === true });
         if (!walk) return undefined;
         // The holder stops the keydown before the which-key feature's own listener hears it, so the list closes here.
         let root_shown = options?.group === undefined && options?.root_list !== false;

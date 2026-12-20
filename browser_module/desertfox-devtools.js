@@ -250,14 +250,15 @@
     }
 
     // The target is no field or frame here: the claim checked that before it called this. True when the key is taken.
-    function run(action, win, target, repeat = false) {
+    function run(action, win, target, event) {
+      const repeat = event?.repeat === true;
       if (action === HINTS_START) return hints.ask(win);
       if (action === "which_key") return core.show_root_list?.(win, "keymap:devtools") === true;
       if (action === "tool.prefix" || action === "list.prefix") return hold_g(action, win, target);
       if (Object.hasOwn(LIST_ENDS, action)) return go_to_end(action, win, target);
       if (search.ACTIONS.has(action)) return search.run(action, target);
       if (tools.runs(action)) return tools.run(action, win, target);
-      if (cmdline.ACTIONS.has(action)) return cmdline.start(win, target);
+      if (cmdline.ACTIONS.has(action)) return cmdline.start(win, target, event);
       // Chrome code makes this arrow, so Gecko marks it trusted, and it reaches the core's listener again. No row takes an arrow there, so it moves the tree once.
       const { key, keyCode } = ARROWS[action];
       return type_in(target, { key, code: key, keyCode, repeat });
@@ -301,7 +302,7 @@
       // Hints and visual mode hold the window's keys themselves, which an open Space hold would refuse them.
       if (action === HINTS_START || action === VISUAL_START) row_walk.forget();
       if (action === VISUAL_START) return visual.start(win, target);
-      if (action) return run(action, win, target, event.repeat);
+      if (action) return run(action, win, target, event);
       // A group key has no row unless the keymap binds one on it, and then the row wins. A pushed table is the sign of a DesertFox that answers the forwarded keys.
       // With a tab browser the group starts a one-shot walk inside it. Without one, or with no walk to be had, it keeps the prefix hold.
       return pane_keys.groups(win).includes(token) && actions.size > 0 && (once_walk.start(win, target, token) || pane_keys.start(win, target, token));
@@ -507,7 +508,7 @@
       if (ended.pending_keys) core.set_pending_keys(ended.win, "devtools", undefined);
     }
 
-    // `on_second(token)` gets the next key's token and returns true when it took the key, or undefined to let the key go on.
+    // `on_second(token, event)` gets the next key's token and its keydown and returns true when it took the key, or undefined to let the key go on.
     // `pending_keys` are the typed keys the which-key panel of the "devtools" set lists the second keys of, for as long as the hold lasts. A DevTools window of its own runs no which-key file, so it draws nothing there.
     function start(win, target, on_second, pending_keys) {
       forget();
@@ -524,7 +525,7 @@
       forget();
       const target = event.originalTarget ?? event.target;
       if (ended.win !== win || ended.target !== target || event.ctrlKey || event.altKey || event.metaKey) return undefined;
-      return ended.on_second(token);
+      return ended.on_second(token, event);
     }
 
     const on_pref = () => enabled_by_pref() || forget();
@@ -588,7 +589,7 @@
         once: group === undefined,
         return_focus_to: core.focused_element(win) ?? target,
         on_reply: () => once === started && started.waiting && end(),
-        on_line_taken: () => line_taken(started),
+        on_line_end: (why) => (why === "taken" ? line_taken(started) : once === started && end()),
       });
       if (!started.walk) {
         undo_all(started);
@@ -629,8 +630,6 @@
       }
       // Escape stays out of DevTools, which would open its split console.
       if (token === ESCAPE) {
-        // The walk cancels the line that is on its way.
-        if (current.waiting) current.walk.feed(event);
         end();
         return true;
       }
@@ -712,17 +711,14 @@
     }
 
     // The target is no field or frame here: the claim checked that before it called this.
-    function start(win, target) {
+    function start(win, target, event) {
       const found = inspected_tab(toolbox_of(target), win);
       const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
       const tab_id = found && core.may_act(found.win) ? ExtensionParent.apiManager.global.tabTracker.getId(found.tab) : -1;
       // The line opens over the page, so the tab comes to the front of its window now, before the ask: the extension drops its line record on a tab switch in the line's window,
       // and a switch made while it waits for the panel would drop this line's record as it is written.
       if (tab_id >= 0 && found.from_devtools_window) found.win.gBrowser.selectedTab = found.tab;
-      // The reply is ok also when no line opened, and an open panel holds the keys itself by then.
-      let held;
-      const sent = core.send("devtools_cmdline.ask", tab_id >= 0 ? { tab_id } : {}, () => held?.end());
-      if (sent.ok && tab_id >= 0) held = core.claim_line_keys(win);
+      const sent = core.send_key(win, "devtools_cmdline.ask", tab_id >= 0 ? { tab_id } : {}, { opens_line: tab_id >= 0, event });
       if (!sent.ok) core.log_once(`devtools_cmdline.ask was not sent: ${sent.problem}`);
       return sent.ok;
     }
@@ -750,12 +746,14 @@
 
     // The target is no field or frame here: the claim checked that before it called this.
     function start(win, target, key) {
-      if (!core.may_act?.(win) || typeof core.send !== "function" || group_of(win, key) === undefined) return false;
-      return prefix_hold.start(win, target, (token) => {
+      if (!core.may_act?.(win) || typeof core.send_key !== "function" || group_of(win, key) === undefined) return false;
+      return prefix_hold.start(win, target, (token, event) => {
         // Escape cancels the group and stays out of DevTools, which would open its split console.
         if (token === "<Escape>") return true;
         if (!forwards(win, key, token)) return undefined;
-        const sent = core.send("run", { keys: `${key} ${token}`, count: 0 });
+        const keys = `${key} ${token}`;
+        const line_keys = core.scope_tree(win)?.line_keys;
+        const sent = core.send_key(win, "run", { keys, count: 0 }, { opens_line: Array.isArray(line_keys) && line_keys.includes(keys), event });
         if (!sent.ok) core.log_once(`a key was not sent to DesertFox: ${sent.problem}`);
         return true;
       });
