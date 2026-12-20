@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { create_browser_module } from "../../src/background/browser_module.ts";
+import { create_strip_find_handlers, FIND_PRIVATE_REFUSAL } from "../../src/commands/find.ts";
 import { BROWSER_MODULE_PROTOCOL_VERSION, EXTENSION_TO_MODULE_KINDS, MODULE_TO_EXTENSION_KINDS, SIDEBAR_ONCE_KIND, sidebar_keys_of, tab_range_keys_of, validate_message_list, validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { COMMANDS_FILE, create_firefox, IME_ENABLED, key_event, source_of } from "./fake_firefox.ts";
@@ -3260,11 +3261,11 @@ async function unknown_kind_texts(asked = "strip_find.ask"): Promise<[string, st
 }
 
 // The module's reply to the ask, written as the extension would.
-async function answer_ask(setup_result: ReturnType<typeof find_setup>, error: string) {
+async function answer_ask(setup_result: ReturnType<typeof find_setup>, error?: string) {
   const { sent, firefox } = setup_result;
   const ask = sent("strip_find.ask").at(-1)!;
   const list = (plain(firefox.read_holder(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY) ?? []) as unknown[]).slice(-10);
-  firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [...list, { v: 1, sent_at: Date.now(), reply_to: ask.id, ok: false, error }]);
+  firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [...list, { v: 1, sent_at: Date.now(), reply_to: ask.id, ...(error === undefined ? { ok: true } : { ok: false, error }) }]);
   await settle();
   await settle();
 }
@@ -3288,6 +3289,31 @@ test("keys typed behind / in the strip are held for the line, and an ask the ext
   await settle();
   await answer_ask(env, "The tab that asked is gone");
   assert.deepEqual(plain(core.claim_line_keys(env.own_window()).take()), []);
+});
+
+test("/ in the strip of a private window opens no line, and the strip has its keys back once the extension answered", async () => {
+  const env = find_setup({ one_window_object: true });
+  const notices: string[] = [];
+  const extension = create_strip_find_handlers({ is_private: async () => true, open_line: async () => assert.fail("a line opened"), refuse: async (_tab, message) => notices.push(message), toast: async () => undefined });
+  env.press("/");
+  assert.ok(env.press("x").prevented);
+  await settle();
+  // The handler settles after its notice, so the reply is ok.
+  await extension["strip_find.ask"](env.sent("strip_find.ask")[0]!.args as never);
+  assert.deepEqual(notices, [FIND_PRIVATE_REFUSAL]);
+  await answer_ask(env);
+  assert.equal(env.press("x").prevented, false);
+});
+
+test("/ Escape in the strip, and : Escape that falls through from it, cancel the line on its way", async () => {
+  const env = find_setup({ one_window_object: true, written: state({ sidebar_keys: FIND_ROWS, tree: FALL_TREE }) });
+  (env.firefox.Services.focus as { activeWindow: unknown }).activeWindow = env.own_window();
+  const core = env.firefox.Services.desertfox_browser_module as { take_cancelled_line(win: unknown): boolean };
+  for (const key of ["/", ":"]) {
+    assert.ok(env.press(key).prevented, key);
+    assert.ok(env.press("Escape").prevented, key);
+    assert.deepEqual([core.take_cancelled_line(env.own_window()), core.take_cancelled_line(env.own_window())], [true, false], key);
+  }
 });
 
 test("an extension that does not know the strip find, by either real text, gets the all tabs panel", async () => {

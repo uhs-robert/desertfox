@@ -334,6 +334,32 @@ export async function run_cases(context) {
     await close_others();
   });
 
+  // At these paces the Escape comes before the panel exists on some rounds and after it on others.
+  await run_case(": Escape : and letters typed fast open one line with the letters, and : Escape alone opens none", async () => {
+    await prefs_with_tab_after();
+    await steps.watch_switches();
+    for (const pace of [10, 20, 40, 60]) {
+      const fast = (...keys) => keys.flatMap((key) => ["-s", String(pace), ...[key].flat()]);
+      await press_keys(":", ...fast(["-k", "Escape"], ":", ..."abcdefgh"));
+      try {
+        await panel.line_holds("abcdefgh");
+      } catch (error) {
+        throw new Error(`${pace} ms apart: ${error.message}, address bar ${JSON.stringify(await bar_state())}`, { cause: error });
+      }
+      expect((await bar_state()).focused === false, `${pace} ms apart: the address bar took the focus`);
+      await close_panel();
+      await closes("the round's end");
+      await focus_page();
+      await press_keys(":", ...fast(["-k", "Escape"]));
+      await sleep(NO_EFFECT_MS);
+      expect(!(await panel_open()), `${pace} ms apart: : Escape left a line open`);
+    }
+    // The keys are the page's again.
+    await press_keys("J");
+    await poll_until("J to switch the tab", async () => (await steps.switch_count()) === 1, { timeout_ms: 5000 });
+    await close_others();
+  });
+
   await run_case("w1 on about:preferences switches the window's workspace", async () => {
     const shown_workspace = () =>
       in_background(`(async () => {

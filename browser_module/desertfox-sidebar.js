@@ -576,8 +576,9 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       const tab_id = ExtensionParent.apiManager.global.tabTracker.getId(win.gBrowser.selectedTab);
       let held;
       const sent = core.send("strip_find.ask", { tab_id }, (reply) => {
-        if (reply.ok) return;
+        // The reply is ok also when no line opened, and an open panel holds the keys itself by then.
         held?.end();
+        if (reply.ok) return;
         if (KIND_UNKNOWN.has(reply.error)) all_tabs_panel(win);
         else core.log_once(`the strip find was refused: ${reply.error}`);
       });
@@ -1077,6 +1078,8 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       // The auto-repeat of the chord that armed the hold ends nothing.
       if (once.chords.includes(token) && event.repeat) return;
       if (once.chords.includes(token)) chord_at.set(win, Date.now());
+      // The walk cancels the line that is on its way.
+      if (token === ESCAPE && once.waiting) once.walk.feed(event);
       if (token === ESCAPE || once.chords.includes(token)) return end_once(win);
       // A leaf that switches the tab (`J`) fires TabSelect inside the feed and can move the focus there too, and that must not cancel the walk.
       const close_turn = open_turn(win, once, event);

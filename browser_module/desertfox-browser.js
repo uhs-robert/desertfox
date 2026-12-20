@@ -37,7 +37,7 @@
 //   log_once(text)             One line in the browser console per distinct text.
 //   set_hello_flag(part, on)   Anywhere: say whether a part on MODULE_PARTS below runs. The core writes the hello, so it keeps one writer. Returns false for another name or a value that is not a boolean, and never throws. The name stays: a window opened between an update and the restart calls the old core from the new status bar and which-key files.
 //   watch_commands(fn)         In the sandbox: fn(id, args, context) runs before each command a key ran, with the args checked, and a throw is logged. A feature that has to act first (the jump list notes the place a jump leaves) uses it.
-//   take_keys(taker)           In the sandbox: the one feature that matches keys itself (desertfox-commands.js). taker = { key(context), field_key(context)?, reset(win?), pending(win), claim_line_keys(win, options)?, line_key(win, event)?, ignores(browser)?, passes_next(browser)?, holds_line(win)?, replays(win)?, walk(context, options)? }. walk backs key_walk below. claim_line_keys backs the call of that name, and line_key takes a key of a window with a claimed hold and returns whether it did. passes_next says the tab's next key goes to the page, and holds_line that the window's keys wait for a command line: a window key leaves both alone. replays says a macro replay holds the selected tab's keys, and then a window key is spent. ignores says the tab passes every key to the page, so a taker with no field_key leaves Escape alone there.
+//   take_keys(taker)           In the sandbox: the one feature that matches keys itself (desertfox-commands.js). taker = { key(context), field_key(context)?, reset(win?), pending(win), claim_line_keys(win, options)?, take_cancelled_line(win)?, line_key(win, event)?, ignores(browser)?, passes_next(browser)?, holds_line(win)?, replays(win)?, walk(context, options)? }. walk backs key_walk below. claim_line_keys and take_cancelled_line back the calls of those names, and line_key takes a key of a window with a claimed hold and returns whether it did. passes_next says the tab's next key goes to the page, and holds_line that the window's keys wait for a command line: a window key leaves both alone. replays says a macro replay holds the selected tab's keys, and then a window key is spent. ignores says the tab passes every key to the page, so a taker with no field_key leaves Escape alone there.
 //                              key gets every key the module may take on a page, after the guards, while no text field has the focus: context = { window, browser, tab, event, tree, row_runs, in_field, insert_keys }, `tree` the state's raw tree or undefined,
 //                              `row_runs` whether a single-key row would run the key, `in_field` false here, `insert_keys` the state's insert table as a Map of key token to command id, or undefined. It returns true when it took the key (the core then stops it), false to leave it to the page, undefined to let the rows decide.
 //                              field_key gets the same context, with `in_field` true, for a key typed while a text field has the focus (the one predicate is in_field below). It is the one place that decides which keys a field does not give the page. It returns true to take the key and anything else to leave it to the page, and the rows never run in a field.
@@ -59,7 +59,8 @@
 //                              `run_native`, `forward`, `hint_start` and `hint_paths` let a caller outside the page run the native, forward and hint leaves on its own target, and `modes` lets the tab's modes take a key first (see `once_walk`). The print dialog feature uses them. It also sets `covers_page`: its walk keeps the commands that `skips_live_page` leaves out, because it runs `page.follow` on its own preview.
 //                              The which-key panels follow it: the root list shows at once when there is no group, until the first key or the end.
 //   claim_line_keys(win, { from?, on_escape?, keeps? })  In the sandbox: every key of `win` is now held for the command line that opens, as a list of key tokens, with the keys held since the key that asked for it. `from` is the window that key was typed in, when it is another one.
-//                              Returns { take(), end() }: take gives the tokens once and ends the hold, end drops them. The hold also ends on its time limit, a tab switch, the window losing the focus, Escape (on_escape() runs then) and a key for which keeps(event) is false.
+//                              Returns { take(), end() }: take gives the tokens once and ends the hold, end drops them. The hold also ends on its time limit, a tab switch, the window losing the focus, Escape (on_escape() runs then) and a key for which keeps(event) is false. Without on_escape, Escape cancels the line that was asked for. The asker calls end once its request was answered, whatever the answer.
+//   take_cancelled_line(win)   In the sandbox: the opener of a line asks it first. True, once for each, when Escape cancelled a line that `win` asked for, so the opener opens none.
 //   tab_of_toolbox_address(address, win)  In the sandbox: the tab of `win` that a toolbox opened as a tab inspects, from its address `about:devtools-toolbox?type=tab&id=<browser id>`, or undefined. Only the parameters `type` and `id` count, so a remote target (`remoteId`) maps to nothing, and only a tab of `win` itself.
 //   may_act(win)               In the sandbox: whether the module may act in `win` at all (the pref, DesertFox running, private access, a valid state with the switch on), short of a page.
 //   on_shut_down(fn)           In the sandbox: run `fn` when the module turns off for the session, so a feature takes its own listeners down.
@@ -1458,6 +1459,8 @@
           say_hello(desertfox());
           if (was_active) Services.mm.broadcastAsyncMessage(REPORT_NOW_MESSAGE);
         } else if (active) {
+          // The reader stops here, so it would miss the withdrawal that drops an answer with typed keys.
+          drop_read_answers(desertfox(), []);
           take_back_hello();
           reports = new WeakMap();
           fail_awaited("the module turned off");
@@ -2079,6 +2082,7 @@
       claim_line_keys(win, options) {
         return typeof key_taker?.claim_line_keys === "function" ? key_taker.claim_line_keys(win, options) : { take: () => [], end: () => undefined };
       },
+      take_cancelled_line: (win) => key_taker?.take_cancelled_line?.(win) === true,
       tab_of_toolbox_address(address, win) {
         const match = /^about:devtools-toolbox\?([^#]*)(?:#.*)?$/.exec(String(address));
         if (!match) return undefined;
@@ -2251,6 +2255,7 @@
         pending_watchers.clear();
         root_list_watchers.clear();
         try {
+          drop_read_answers(desertfox(), []);
           take_back_hello();
         } catch (error) {
           log_once(`the hello was not taken back: ${error}`);

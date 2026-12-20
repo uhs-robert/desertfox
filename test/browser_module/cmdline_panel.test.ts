@@ -42,8 +42,8 @@ function fake_element(local_name: string, log: string[]) {
   return element;
 }
 
-function panel_world({ private_window = false, private_access = false, enabled = true, popup_set = true, content_part = true } = {}) {
-  const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE), [PANEL_FILE]: source_of(PANEL_FILE) } });
+function panel_world({ private_window = false, private_access = false, enabled = true, popup_set = true, content_part = true, hold_ms = 1500 } = {}) {
+  const firefox = create_firefox({ extra_files: { [COMMANDS_FILE]: source_of(COMMANDS_FILE).replace("LINE_HOLD_MS = 1500", `LINE_HOLD_MS = ${hold_ms}`), [PANEL_FILE]: source_of(PANEL_FILE) } });
   const extension = Object.assign(firefox.start_extension({ private_access }), {
     remote: true,
     remoteType: "extension",
@@ -51,9 +51,9 @@ function panel_world({ private_window = false, private_access = false, enabled =
     principal: { name: "the extension principal" },
     baseURI: { resolve: (path: string) => BASE_URI + path },
   });
-  firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled, keys: [], tabs: {} });
+  firefox.write_state({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled, keys: [], tabs: {}, tree: { children: { ":": "forward" }, line_keys: [":"] } });
   const log: string[] = [];
-  const opener = { localName: "browser", focus: () => log.push("focus opener"), getBoundingClientRect: () => ({ width: 800, height: 600 }) };
+  const opener = { localName: "browser", innerWindowID: 10, focus: () => log.push("focus opener"), getBoundingClientRect: () => ({ width: 800, height: 600 }) };
   const tab_a = { linkedBrowser: opener, closing: false };
   const tab_b = { linkedBrowser: { localName: "browser" }, closing: false };
   const emitted: unknown[] = [];
@@ -78,6 +78,7 @@ function panel_world({ private_window = false, private_access = false, enabled =
   const gBrowser = window.win.gBrowser as Record<string, unknown>;
   Object.defineProperty(gBrowser, "selectedTab", { get: () => selected });
   Object.defineProperty(gBrowser, "selectedBrowser", { get: () => selected.linkedBrowser });
+  gBrowser.getTabForBrowser = (browser: unknown) => [tab_a, tab_b].find((tab) => tab.linkedBrowser === browser) ?? null;
   gBrowser.tabContainer = tab_container;
   const progress_listeners = new Set<{ onLocationChange(browser: unknown, progress: { isTopLevel: boolean }, request: unknown, location: unknown, flags: number): void }>();
   gBrowser.addTabsProgressListener = (listener: never) => void progress_listeners.add(listener);
@@ -661,4 +662,110 @@ test("from a DevTools window the keys typed until the browser window has the foc
   stuck.window.run_timers();
   assert.equal((await refused).ok, false);
   assert.equal(press_on(stuck, "b", stuck.opener).prevented, false);
+});
+
+test("a page that says it is ready without asking for its keys gets the next key itself", async () => {
+  const world = panel_world();
+  await world.ask({ tab_id: 7 });
+  const browser = world.browser()!;
+  assert.equal(press_on(world, "a", browser).prevented, true);
+  line_started(browser, "DesertFox command line");
+  assert.equal(press_on(world, "b", browser).prevented, true, "another title is no signal");
+  line_started(browser);
+  assert.equal(press_on(world, "c", browser).prevented, false);
+  assert.equal(world.window.timer_count(), 0);
+});
+
+test("the module turned off or shut down before the extension took its request back still drops the answer with the held keys", async () => {
+  const core_of = (world: ReturnType<typeof panel_world>) => world.firefox.Services.desertfox_browser_module as { shut_down(): void };
+  const ends: [string, (world: ReturnType<typeof panel_world>) => void][] = [
+    ["the pref", (world) => world.firefox.set_pref(false)],
+    ["the shut down", (world) => core_of(world).shut_down()],
+  ];
+  for (const [what, end] of ends) {
+    const world = panel_world();
+    await world.ask({ tab_id: 7 });
+    press_on(world, "s", world.browser());
+    assert.deepEqual(await take(world), { ok: true, value: "s" });
+    end(world);
+    world.firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, []);
+    const stored = JSON.stringify(world.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY));
+    assert.equal(stored.includes('"value":"s"'), false, what);
+    assert.ok(stored.includes(KEY), `${what}: the other answers stay`);
+  }
+});
+
+// ---- Escape before the panel exists. `:` sends its request, and the extension's `cmdline_panel.open` comes a moment later.
+
+const type_on_page = (world: ReturnType<typeof panel_world>, ...keys: string[]) => keys.map((key) => press_on(world, key, world.opener).prevented);
+const panels = (world: ReturnType<typeof panel_world>) => world.created.filter(({ localName }) => localName === "panel").length;
+// The extension's answer to the newest `:`.
+const answer_line_key = (world: ReturnType<typeof panel_world>) => {
+  const asked = (world.firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY) as { id: string; kind?: string }[]).filter(({ kind }) => kind === "run").at(-1)!;
+  world.firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, reply_to: asked.id, ok: true }]);
+};
+
+test(": Escape opens no line and says ok, so the extension opens no address bar, and the next key is the page's", async () => {
+  const world = panel_world();
+  assert.deepEqual(type_on_page(world, ":", "a", "Escape"), [true, true, true]);
+  assert.deepEqual(await world.ask({ tab_id: 7 }), OPENED);
+  assert.equal(panels(world), 0);
+  assert.equal(world.window.timer_count(), 0);
+  assert.deepEqual(type_on_page(world, "j"), [false]);
+});
+
+test(": Escape : opens the second line only, with the letters typed behind it", async () => {
+  const world = panel_world();
+  type_on_page(world, ":", "x", "Escape", ":", "a", "b");
+  assert.equal((await world.ask({ tab_id: 7 })).ok, true);
+  assert.equal(panels(world), 0, "the first line opened");
+  type_on_page(world, "c");
+  assert.deepEqual(await world.ask({ tab_id: 7 }), OPENED);
+  assert.equal(panels(world), 1);
+  assert.deepEqual(await take(world), { ok: true, value: "a b c" });
+});
+
+test("two cancelled lines in a row open nothing, and the third line opens", async () => {
+  const world = panel_world();
+  type_on_page(world, ":", "Escape", ":", "Escape", ":", "a");
+  for (const _ of [1, 2]) assert.equal((await world.ask({ tab_id: 7 })).ok, true);
+  assert.equal(panels(world), 0);
+  await world.ask({ tab_id: 7 });
+  assert.equal(panels(world), 1);
+  assert.deepEqual(await take(world), { ok: true, value: "a" });
+});
+
+test("a cancelled line whose open request never comes stops no later line: once the extension answered the key, once the hold's time is over, or on another tab", async () => {
+  const ends: [string, (world: ReturnType<typeof panel_world>) => unknown, number][] = [
+    ["the answer", answer_line_key, 7],
+    ["the time", () => new Promise((resolve) => setTimeout(resolve, 60)), 7],
+    ["another tab", (world) => world.select_b(), 8],
+  ];
+  for (const [what, end, tab_id] of ends) {
+    const world = panel_world({ hold_ms: what === "the time" ? 30 : 1500 });
+    Object.assign(world.tab_b.linkedBrowser, { getBoundingClientRect: () => ({ width: 800, height: 600 }) });
+    type_on_page(world, ":", "Escape");
+    await end(world);
+    assert.deepEqual(await world.ask({ tab_id }), OPENED, what);
+    assert.equal(panels(world), 1, what);
+  }
+});
+
+test("Escape while a DevTools window gives way to the browser window opens no line and gives the focus back, and the next line opens", async () => {
+  const world = devtools_window_world();
+  const bring_forward = world.win.focus;
+  world.win.focus = () => void world.log.push("focus browser window");
+  const reply = world.ask({ tab_id: 7 });
+  await settle();
+  press_on(world, "a", world.opener);
+  assert.equal(press_on(world, "Escape", world.opener).prevented, true);
+  world.services.focus.activeWindow = world.win;
+  world.window.fire("activate");
+  assert.deepEqual(await reply, OPENED);
+  assert.equal(panels(world), 0);
+  assert.equal(world.log.at(-1), "focus DevTools window");
+  world.win.focus = bring_forward;
+  await world.ask({ tab_id: 7 });
+  assert.equal(panels(world), 1);
+  assert.deepEqual(await take(world), { ok: true, value: "" });
 });

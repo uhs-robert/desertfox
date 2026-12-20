@@ -52,6 +52,7 @@
     // A page that failed to load once fails again, so later requests are refused and the extension opens the address bar instead.
     let load_failed = false;
 
+    const new_panel_key = () => Services.uuid.generateUUID().toString().slice(1, -1);
     const tab_id_of = (tab) => ExtensionParent.apiManager.global.tabTracker.getId(tab);
 
     // Whether the key's focus is in a docked toolbox of the selected tab: the toolbox frame is in the tab's browser container and the focused element is in a DevTools document.
@@ -135,7 +136,7 @@
       const anchor = anchor_of(win, devtools);
       // Escape gives the focus back to the DevTools element that had it, not to the page.
       const focus_before = devtools || from_strip ? core.focused_element(win) : devtools_window ? core.focused_element(devtools_window) : null;
-      const key = Services.uuid.generateUUID().toString().slice(1, -1);
+      const key = new_panel_key();
       const panel = doc.createXULElement("panel");
       panel.id = PANEL_ID;
       panel.setAttribute("noautofocus", "true");
@@ -176,7 +177,10 @@
       };
       // The page sets this title once its line holds its key handler. Only then does Escape go to the page, which closes the panel itself (vim mode needs the key). Before that Escape closes the panel, so a page that never starts cannot trap the user.
       const on_title = () => {
-        if (browser.contentTitle === READY_TITLE) panel.setAttribute("ignorekeys", "true");
+        if (browser.contentTitle !== READY_TITLE) return;
+        panel.setAttribute("ignorekeys", "true");
+        // No hold outlives a ready page: a page that got no keys to run, as when the background lost its record, would otherwise miss the keys typed until the time limit.
+        held.end();
       };
       const close = () => {
         if (panel.state !== "closed") panel.hidePopup();
@@ -305,10 +309,18 @@
       if (!core.may_act(win)) return { ok: false, error: "The browser module may not act in this window" };
       const extension = ExtensionParent.GlobalManager.getExtension(EXTENSION_ID);
       if (!extension) return { ok: false, error: "DesertFox is not running" };
+      // An ok with the key of a page that never loads: a refusal would make the extension open the address bar or show a notice.
+      const cancelled_reply = () => ({ ok: true, value: JSON.stringify({ key: new_panel_key() }) });
+      if (core.take_cancelled_line(devtools_window ?? win)) return cancelled_reply();
       if (!devtools_window) return open(win, extension, devtools, undefined, strip === 1, place_name);
       // The keys still go to the DevTools window until the browser window is active, and its own hold would end as it loses the focus.
-      const held = core.claim_line_keys(win, { from: devtools_window });
+      let cancelled = false;
+      const held = core.claim_line_keys(win, { from: devtools_window, on_escape: () => (cancelled = true) });
       const active = await bring_forward(win);
+      if (cancelled) {
+        if (!devtools_window.closed) devtools_window.focus();
+        return cancelled_reply();
+      }
       // The wait gave the user time to close the DevTools window, switch the tab or turn the module off.
       const still_asked = !devtools_window.closed && !win.closed && win.gBrowser.selectedTab === tab && core.may_act(win);
       const opened = !active ? { ok: false, error: "The browser window did not take the focus" } : still_asked ? open(win, extension, devtools, devtools_window, false, place_name) : { ok: false, error: "The tab that asked is no longer selected" };

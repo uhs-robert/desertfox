@@ -33,7 +33,7 @@ const ROWS = [{ key: "J", id: "tab.next", args: {} }];
 const state = (patch: Record<string, unknown> = {}) => ({ v: BROWSER_MODULE_PROTOCOL_VERSION, enabled: true, keys: ROWS, tabs: {}, tree: DEFAULT_TREE, ...patch });
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 
-type Core = { share_locked_page_rule(rule: { hint_notice(browser: unknown): string | undefined }): void; claim_line_keys(win: unknown, options?: { from?: unknown; on_escape?: () => void; keeps?: (event: unknown) => boolean }): { take(): string[]; end(): void }; module_pending(win: unknown): unknown; set_hello_flag(name: unknown, on: unknown): boolean; status(): { commands: string[] } };
+type Core = { share_locked_page_rule(rule: { hint_notice(browser: unknown): string | undefined }): void; claim_line_keys(win: unknown, options?: { from?: unknown; on_escape?: () => void; keeps?: (event: unknown) => boolean }): { take(): string[]; end(): void }; take_cancelled_line(win: unknown): boolean; module_pending(win: unknown): unknown; set_hello_flag(name: unknown, on: unknown): boolean; status(): { commands: string[] } };
 
 // One window with two tabs, the core, the tab and scroll feature and the commands feature loaded, and the state written.
 function started({ written = state() as unknown, private_window = false, private_access = false, with_visual = false } = {}) {
@@ -709,6 +709,30 @@ test("a private window's hold and a normal window's keep their own keys", () => 
   assert.deepEqual(plain(normal_keys.take()), ["n"]);
   secret.press("t");
   assert.deepEqual(plain(secret_keys.take()), ["s", "t"]);
+});
+
+test("a line cancelled in one window stops no line of another", () => {
+  const { firefox, core, press, window } = started();
+  const other = firefox.make_window();
+  other.load();
+  other.add_tab();
+  press(":", { shiftKey: true });
+  press("Escape");
+  const [win, other_win] = [window, other].map((each) => vm.runInContext("globalThis", each.win.context!));
+  assert.equal(core.take_cancelled_line(other_win), false);
+  assert.equal(core.take_cancelled_line(win), true);
+  assert.equal(core.take_cancelled_line(win), false, "one Escape cancelled two lines");
+});
+
+test("a line key whose answer comes with no line open gives the keys back to the page", () => {
+  const { firefox, press, runs, window } = started();
+  press(":", { shiftKey: true });
+  press("u");
+  assert.deepEqual(runs(), [{ keys: ":", count: 0 }], "the key is held");
+  answer_run(firefox, 0);
+  assert.equal(window.timer_count(), 0);
+  press("u");
+  assert.deepEqual(runs(), [{ keys: ":", count: 0 }, { keys: "u", count: 0 }]);
 });
 
 test("a tree from before the line keys holds nothing", () => {
