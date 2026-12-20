@@ -140,6 +140,8 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
 
   const put = (next: VimState): void => {
     state = next;
+    // Every state change runs here before the edit that goes with it lands, so no host can leave a block drawn over text it no longer matches.
+    if (next.mode !== "visual_block") deps.block()?.clear_();
     deps.set_part(next.mode === "normal" ? undefined : `vim_${next.mode}`);
   };
 

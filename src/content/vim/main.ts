@@ -58,10 +58,7 @@ function commands(host: PageHostApi): void {
       own_insert = mode === "insert";
       host.set_mode_(mode);
     },
-    set_part: (part) => {
-      host.vim_part_(part);
-      if (part !== "vim_visual_block") page.desertfox_block?.clear_();
-    },
+    set_part: host.vim_part_,
     block: () => page.desertfox_block,
     indent: () => indent,
     load_block: () => (page.desertfox_block ? undefined : host.run_command_("vim_block.ready", "vim_block", {})),

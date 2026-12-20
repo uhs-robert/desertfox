@@ -23,5 +23,6 @@ Start in `index.ts`: `initial_state`, `vim_key(state, key, view)` and `repeat_la
 - `put.ts`: `p` and `P`.
 - `visual.ts`: the visual selection span, the visual operators and the shape `.` replays.
 - `block.ts`: block visual mode (Ctrl-V): the block keys, the insert copy, `<` `>` in `v` and `V`, and the put of a block register. The `vim_block` bundle holds it, via `VimView.block`.
+- `block_draw.ts`: the part of drawing a block that hosts share: the caret's row as the native selection, then one call of the host's painter with the parts of every row.
 - `registers.ts`: the register file and its write rules.
 - `lines.ts`: rows of the text, caret clamping and the text edit helper.
