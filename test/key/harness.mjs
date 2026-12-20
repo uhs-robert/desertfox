@@ -1030,11 +1030,16 @@ export async function create_session({ name: session_name, timings, sweep = true
   // Waits until the line whose frame is `context_id` is gone: closed, or its page closed, unloaded or kept for the back button.
   async function wait_line_gone(context_id, text) {
     try {
-      await poll_until(`the line "${text}" to close after Enter`, () => evaluate_in_chrome(rdp, `(async () => {
-        const chrome_global = Components.utils.getGlobalForObject(ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs"));
-        const context = chrome_global.BrowsingContext.get(${context_id});
-        return !context || context.isDiscarded || context.top.isInBFCache;
-      })()`), { timeout_ms: 3000, step_ms: 10 });
+      await poll_until(`the line "${text}" to close after Enter`, async () => {
+        const gone = await evaluate_in_chrome(rdp, `(async () => {
+          const chrome_global = Components.utils.getGlobalForObject(ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs"));
+          const context = chrome_global.BrowsingContext.get(${context_id});
+          return !context || context.isDiscarded || context.top.isInBFCache;
+        })()`);
+        // Chrome code that throws answers an object, which would pass for a line that is gone.
+        if (gone?.error) throw new Error(`reading whether the line "${text}" is gone failed: ${gone.error}`);
+        return gone;
+      }, { timeout_ms: 3000, step_ms: 10 });
     } catch (error) {
       throw new Error(`${error.message} (command line: ${JSON.stringify(await read_state(read_cmdline_state))})`, { cause: error });
     }
