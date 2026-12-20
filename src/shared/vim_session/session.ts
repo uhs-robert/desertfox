@@ -86,8 +86,12 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
   };
   // An answer that comes late finds the session ended, or another box focused, and then edits nothing.
   const moved = (asked: number, target: TextBox | undefined): boolean => asked !== epoch || focused_box() !== target;
-  // An edit of this key was taken back and no edit landed after it, so it stands on the redo side of the page.
-  let rolled_back = false;
+  // The text each box showed when an edit was taken back. That edit stands on the redo side of the page, next after this text, and `<C-r>` must not land it. Kept by box, since the groups go when the focus moves to another box and at the page's own undo.
+  const refused_at = new WeakMap<TextBox, string>();
+  const bar_redo = (target: TextBox): void => {
+    redo_groups = [];
+    refused_at.set(target, target.value);
+  };
   const land = (target: TextBox, edit: Edit): Landing => {
     const before = target.value;
     const landing = land_edit(target, edit, exec, deps.accept_changed);
@@ -99,10 +103,9 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       const steps = walk_history(target, "undo", before, exec, landed + 9, false, true);
       // An editor that merged the edit into the typing before it never shows the old text again, and that typing must not go.
       if (target.value !== before) walk_history(target, "redo", after, exec, steps, false);
+      else if (steps) bar_redo(target);
       walking = undefined;
-      if (steps && target.value === before) rolled_back = true;
     }
-    if (landing.ok && target.value !== before) rolled_back = false;
     return landing;
   };
   // `text` as the box can take it. The user hears when a part of it stays out.
@@ -165,15 +168,6 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
   // Drops the groups when `text`, the box's text before the step at hand, is not the one the session left there.
   const check_history = (target: TextBox, text: string | undefined): void => {
     if (target !== counted_box || text !== counted_value) lose_history();
-  };
-
-  // A group of no steps at the bottom of the redo side: `<C-r>` ends there and does not land the edit that was taken back. The groups that `u` takes off later go above it.
-  const bar_redo = (target: TextBox): void => {
-    if (!rolled_back) return;
-    rolled_back = false;
-    check_history(target, target.value);
-    redo_groups = [0];
-    counted(target, deps.is_secret(target));
   };
 
   // Nothing typed in a password outlives the session, and no insert is left half-counted.
@@ -244,12 +238,8 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     // An editor that takes the key at the end of its history (Quill) counts a step there, so the walk back stops at its text, not after all the steps.
     walk_history(target, kind === "undo" ? "redo" : "undo", start, exec, steps, false);
     if (target.value !== start) return start;
-    const redo_before = redo_groups;
     lose_history();
-    const step = walk_history(target, kind, 1, exec);
-    // The redo side still ends at an edit that was taken back.
-    if (kind === "undo" && redo_before[0] === 0) redo_groups = [...redo_before, step];
-    return step || undefined;
+    return walk_history(target, kind, 1, exec) || undefined;
   }
 
   function walk(target: TextBox, result: VimResult, secret: boolean): Outcome {
@@ -260,6 +250,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     let took: Group | string | undefined;
     strayed = false;
     for (let left = count; left > 0; left--) {
+      if (kind === "redo" && !from.length && refused_at.get(target) === target.value) break;
       const wanted = from.at(-1) ?? 1;
       const was = target.value;
       walking = target;
@@ -284,8 +275,10 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
   // The end of an insert closes its command's group, with an undo entry allowed for each input event of the insert.
   function close_insert(began: Insert): void {
     landed += began.inputs;
-    if (began.moved) lose_history();
-    else record(began.box, began.before, began.secret);
+    if (began.moved) {
+      lose_history();
+      drop_redo(began.box);
+    } else record(began.box, began.before, began.secret);
   }
 
   const opens_line = (): boolean => /^[oO]$/.test(state.last_change?.keys.at(-1) ?? "");
@@ -317,9 +310,15 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     return true;
   }
 
-  // An edit of a Replace run is one undo step, and the edits of one run, up to the key that ends it, are one group.
-  function count_step(): void {
+  // A new edit empties the redo side of the page. At the text of the refusal the refused edit came after it, as with the repeat of a count, so the mark stays.
+  const drop_redo = (target: TextBox): void => {
     redo_groups = [];
+    if (refused_at.get(target) !== target.value) refused_at.delete(target);
+  };
+
+  // An edit of a Replace run is one undo step, and the edits of one run, up to the key that ends it, are one group.
+  function count_step(target: TextBox): void {
+    drop_redo(target);
     groups.push(run_open ? (groups.pop() as number) + 1 : 1);
     run_open = true;
   }
@@ -330,7 +329,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     const after = target.value;
     if (after === before && !idle) return;
     check_history(target, before);
-    redo_groups = [];
+    drop_redo(target);
     run_open = false;
     groups = [...groups.slice(-19), before === undefined || secret || after === before ? 1 : { before, after, cap: landed + 9, idle }];
     counted(target, secret);
@@ -367,7 +366,7 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
       if (changed && (result.insert || state.replace || !target.value.startsWith(apply_edit(before, edit).slice(0, caret)))) caret = caret_of(target);
       if (in_run && target.value !== before) {
         check_history(target, before);
-        count_step();
+        count_step(target);
         counted(target, secret);
       }
     }
@@ -442,13 +441,11 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
     if (state.replace && (view.caret !== state.replace.at || view.text !== state.replace.text)) run_open = false;
     const before_key = state;
     const payload = deps.payloads?.(deps, target, state, token, view);
-    rolled_back = !!payload?.rolled_back_;
+    if (payload?.steps_ && !payload.landing_?.ok) bar_redo(target);
     const result = payload?.result_ ?? vim_key(state, token, view);
     put(result.state);
     ends = { anchor: result.anchor, caret: result.caret };
-    const outcome = result.request ? walk(target, result, secret) : apply(target, result, view, replay, before_key, secret, payload);
-    bar_redo(target);
-    return outcome;
+    return result.request ? walk(target, result, secret) : apply(target, result, view, replay, before_key, secret, payload);
   }
 
   function feed_all(tokens: readonly string[]): Outcome {
@@ -520,7 +517,6 @@ export function create_session<Field = Element>(deps: SessionDeps<Field>, saved?
           const grown = text && began.count > 1 ? land(box, { start: end, end, insert: repeated(text, began.line, began.count - 1) }) : undefined;
           const copied = grown && !grown.ok ? grown : copy_to_rows(box, began.fill, text.repeat(began.count));
           close_insert(began);
-          bar_redo(box);
           if (typeof copied === "object") deps.show_toast(copied.message);
           else if (copied) return;
         }

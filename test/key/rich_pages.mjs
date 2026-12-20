@@ -70,6 +70,9 @@ const MAIL_ROWS = {
   last: "one<br>two",
   gap: "one<br><br>two",
   link: '<p>one</p><p><a href="#" id="a1">two</a></p>',
+  ended: 'one<br><a href="#" id="a1">two</a><br>',
+  above: 'one<br><a href="#" id="a1">two</a><br><div>-- <br>me</div>',
+  span: "<p>one<br>two</p><p>x<br>y</p>",
 };
 
 const INNER_LIST = `<p>top</p><ul><li><p>one</p></li><li><p>${linked_row(2)}</p></li></ul><p>end</p>`;

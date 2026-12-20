@@ -20,8 +20,8 @@ export type PayloadHooks = {
   put?: (box: TextBox, put: Put, step: Step) => boolean;
 };
 
-// What the payloads of one key came to. `result_` is the engine's result where it holds as it is, and `landing_` is the put that already landed, or the reason why the command cannot go on. `rolled_back_` is a put that was taken back, so its steps stand on the redo side of the page. `keep_` hands the captured payload to the registers, once the edit has landed.
-export type PayloadRun = { result_: VimResult | undefined; landing_: Landing | undefined; steps_: number; rolled_back_: boolean; keep_: (result: VimResult) => void };
+// What the payloads of one key came to. `result_` is the engine's result where it holds as it is, and `landing_` is the put that already landed, or the reason why the command cannot go on. `steps_` is 0 when the put made no edit, and with no `landing_` that is ok its edits were taken back. `keep_` hands the captured payload to the registers, once the edit has landed.
+export type PayloadRun = { result_: VimResult | undefined; landing_: Landing | undefined; steps_: number; keep_: (result: VimResult) => void };
 export type PayloadPort = <Field>(deps: SessionDeps<Field>, box: TextBox, state: VimState, token: string, view: VimView) => PayloadRun;
 
 const TEXT_ONLY = "Only the text was kept";
@@ -47,8 +47,6 @@ export const payload_port =
     const whole = vim_key(state, token, { ...view, puts_payload_: true, writable_: (text) => ((is_filtered = true), text) });
     const { took_, put_, wrote } = whole;
     let steps_ = 0;
-    let rolled_back_ = false;
-    let edits = 0;
 
     function capture(): Captured | undefined {
       // A read-only box refuses the delete, so nothing is read for it.
@@ -68,10 +66,9 @@ export const payload_port =
       const expected = apply_edit(before, edit_);
       box.setSelectionRange(edit_.start, edit_.end);
       const step: Step = (edit) => {
-        // Counted high, as the session does: an editor can take a guard character in and out for one edit.
-        steps_ += 3;
         const answer = edit();
-        if (answer !== false) edits++;
+        // Counted high, as the session does: an editor can take a guard character in and out for one edit.
+        if (answer !== false) steps_ += 3;
         return answer;
       };
       const did_put = as_own_edit(() => ask(() => hooks.put!(box, put_!, step)));
@@ -84,13 +81,9 @@ export const payload_port =
       // Over the same text the old text can show while an edit of the hook still stands. So the walk goes on for the edits left, and comes back to the last step that showed the old text: what is older than the put stays.
       if (!whole.edit && box.value === before) {
         let too_far = 0;
-        for (let left = edits - steps; left > 0 && walk_history(box, "undo", 1, exec_here); left--) {
-          too_far = box.value === before ? 0 : too_far + 1;
-          rolled_back_ ||= !too_far;
-        }
+        for (let left = steps_ / 3 - steps; left > 0 && walk_history(box, "undo", 1, exec_here); left--) too_far = box.value === before ? 0 : too_far + 1;
         walk_history(box, "redo", too_far, exec_here);
       }
-      rolled_back_ = box.value === before && (rolled_back_ || steps > 0);
       if (box.value === before && has_focus()) {
         // The hook knows why it answered no. A put that the box changed on the way is news to the host too.
         if (did_put) deps.show_toast(TEXT_ONLY);
@@ -109,7 +102,6 @@ export const payload_port =
       result_: landing_ ? { ...whole, edit: whole.edit ?? put_?.edit_ } : is_filtered ? undefined : whole,
       landing_,
       steps_,
-      rolled_back_,
       keep_: ({ took_ }) => {
         if (took_ && captured?.payload !== undefined) took_.register.payload = captured.payload;
         if (captured?.notice) deps.show_toast(captured.notice);
