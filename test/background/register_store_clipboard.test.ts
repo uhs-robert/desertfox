@@ -165,16 +165,22 @@ test("a plain yank, a named yank and a put from the unnamed or a named register 
   assert.deepEqual([clipboard.writes, clipboard.reads], [[], 0]);
 });
 
-test("a sender that wrote the clipboard replaces the record, so the same text copied later reads with its new kind", async () => {
-  const { store, clipboard } = make_browser();
+test("a sender that wrote the clipboard drops the record, so the same text copied later reads by its line break and no copy is kept", async () => {
+  const { store, clipboard, values } = make_browser();
   await yank(store, "+", "ab\ncd", { block: 2 });
   clipboard.text = "ab\ncd";
   await answer_register_request(store, { type: "register_yank", name: "", text: "ab\ncd", linewise: false, written: true }, WEB, OWN_BASE);
-  assert.deepEqual(await store.read("+", false), charwise("ab\ncd"), "the copy command's kind, not the older block");
+  assert.equal(values.has(CLIPBOARD_REGISTER_STORAGE_KEY), false);
+  assert.deepEqual(await store.read("+", false), charwise("ab\ncd"), "the block record is gone");
   await yank(store, "+", "one", { linewise: true });
-  clipboard.text = "one\n";
-  await store.yank("a", charwise("one\n"), NORMAL);
-  assert.deepEqual(await store.read("+", false), charwise("one\n"), "a direct yank of a command that copied replaces it too");
+  clipboard.text = "one";
+  await store.yank("a", charwise("one"), NORMAL);
+  assert.deepEqual(await store.read("+", false), charwise("one"), "a direct yank of a command that copied drops it too");
+  const copied = "from a password manager";
+  clipboard.text = copied;
+  await answer_register_request(store, { type: "register_yank", name: "", text: copied, linewise: false, written: true }, WEB, OWN_BASE);
+  assert.equal(values.has(CLIPBOARD_REGISTER_STORAGE_KEY), false, "the copied text is kept in no record");
+  assert.equal(JSON.stringify([...values].filter(([key]) => key === CLIPBOARD_REGISTER_STORAGE_KEY)).includes(copied), false);
 });
 
 test("the record of a yank in a private window goes with the last private window, and a normal one stays", async () => {
