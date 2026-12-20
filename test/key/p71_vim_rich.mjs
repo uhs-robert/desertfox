@@ -453,6 +453,35 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
       expect((await html()) === typed, `Ctrl+R landed the refused delete: ${await html()}`);
     });
 
+  // `yyjVjp` over `two` and `x` is a put that Firefox refuses. Ctrl+Z in an insert then takes the page back past that refusal, and Ctrl+R twice must not land the put.
+  await run_case("plain: Ctrl+R twice after a Ctrl+Z inside an insert does not land a put that was refused before it", async () => {
+    const page_id = "rich_plain_mail_refused_put";
+    await enter(page_id);
+    const html = () => in_active_tab(`document.getElementById("box").innerHTML`);
+    const start = "<p>one<br>two</p><p>x</p><p>y</p>";
+    await in_active_tab(`document.getElementById("box").innerHTML = ${JSON.stringify(start)}; getSelection().collapse(document.getElementById("box").firstChild.firstChild, 0); 0`);
+    const wait_html = (what, expected) => poll_until(what, async () => (await html()) === expected).catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
+    await press_keys("x");
+    const typed = "<p>ne<br>two</p><p>x</p><p>y</p>";
+    await wait_html("the x on the first row", typed);
+    const mark = events.length;
+    await press_keys("y", "y", "j", "V", "j", "p");
+    await wait_event(mark, (event) => event.type === "toast" && event.page_id === page_id, "the toast of the refused put");
+    expect((await html()) === typed, `the refused put left ${await html()}`);
+    await press_keys("i");
+    await wait_label(page_id, "VIM [I]");
+    await press_keys(...CTRL("z"));
+    await wait_html("the x taken back by Ctrl+Z", start);
+    await escape();
+    await wait_label(page_id, "VIM [N]");
+    await press_keys(...CTRL("r"));
+    await wait_html("the x back after Ctrl+R", typed);
+    const toast_text = () => in_active_tab(`[...document.documentElement.children].find((child) => child.style.zIndex === "2147483645")?.openOrClosedShadowRoot?.querySelector(".desertfox-toast")?.textContent ?? ""`);
+    await press_keys(...CTRL("r"));
+    await poll_until("the toast of a redo with nothing to redo", async () => (await toast_text()).includes("Nothing to redo")).catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
+    expect((await html()) === typed, `Ctrl+R landed the refused put: ${await html()}`);
+  });
+
   // The caret is the node of the selection and the offset in it.
   for (const [name, rows, keys, after, caret] of [
     ["Vrx on the last row", "last", ["G", "V", "r", "x"], "one<br>xxx", "xxx:0"],
