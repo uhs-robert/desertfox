@@ -69,6 +69,7 @@ beforeEach(() => {
 });
 
 const clipboard: string[] = [];
+const refusals: unknown[][] = [];
 const make_handlers = (cmdline_panel: unknown) => {
   const repeat_memory = create_repeat_memory(session as never);
   const fake = make_fake({ "open.search": { label: "Search", intent: "x", name: "search", params: [{ name: "query", type: "string" }], runs_in: "background", run: () => undefined }, "scroll.lines": { label: "Scroll", intent: "x", runs_in: "background", run: () => undefined } });
@@ -99,6 +100,7 @@ const make_handlers = (cmdline_panel: unknown) => {
   return content_handlers({
     cmdline, cmdline_panel, router, repeat_memory, external_editor,
     is_own_page: () => false,
+    router_deps: { show_refusal: async (...args: unknown[]) => void refusals.push(args) },
     editor_ext_for: async () => undefined,
     get_search_engine_names: async () => [],
     get_config: async () => ({ search_engines: {}, settings: {} }),
@@ -419,4 +421,14 @@ test("sweep: every message type with the panel's text in each field leaves nothi
     assert.ok(written.every((key) => /register/.test(key)), `only the registers in memory: ${written.join()}`);
     assert.ok(written.length > 0, "the calls reached the handlers");
   }
+});
+
+test('a "+ yank that the clipboard refuses is told to the tab from the background, and a copy command that wrote it itself is not', async () => {
+  refusals.length = 0;
+  const answer = await handlers.register_yank.run({ type: "register_yank", name: "+", text: "x" }, on_web as never);
+  assert.equal(answer?.ok, false);
+  assert.deepEqual(refusals.map(([tab, refusal, frame]) => [tab, (refusal as { message: string }).message === answer?.message, frame]), [[7, true, 0]]);
+  refusals.length = 0;
+  await handlers.register_yank.run({ type: "register_yank", name: "a", text: "x" }, on_web as never);
+  assert.deepEqual(refusals, []);
 });

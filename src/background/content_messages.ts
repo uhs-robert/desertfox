@@ -4,6 +4,7 @@ import type { ContentRequests, MessagingBrowser } from "../shared/messages/map.t
 import type { FocusedFrameMode, FocusPage } from "../shared/messages/tab.ts";
 import type { ModeChanged } from "../shared/messages/content.ts";
 import { best_effort, ignore_refusal, warn_and_go } from "../shared/swallow.ts";
+import { register_kind } from "../shared/register_names.ts";
 import { effective_settings } from "../shared/config.ts";
 import { relay_plan } from "../shared/relay.ts";
 import { registry } from "../shared/registry/builtin.ts";
@@ -387,7 +388,15 @@ export const content_handlers = (deps: ContentDeps) => {
     read_strip_patterns: { from: "any", run: (request) => strip_patterns_for(browser.storage.local, request.address) },
     register_read: { from: "any", run: async (request, sender) => answer_register_request(browser_register_store, request, sender, browser.runtime.getURL(""), await panel_origin_of(sender)) },
     register_write: { from: "any", run: async (request, sender) => answer_register_request(browser_register_store, request, sender, browser.runtime.getURL(""), await panel_origin_of(sender)) },
-    register_yank: { from: "any", run: async (request, sender) => answer_register_request(browser_register_store, request, sender, browser.runtime.getURL(""), await panel_origin_of(sender)) },
+    register_yank: {
+      from: "any",
+      run: async (request, sender) => {
+        const answer = await answer_register_request(browser_register_store, request, sender, browser.runtime.getURL(""), await panel_origin_of(sender));
+        // A `"+` yank that the clipboard refused: the page hosts drop the answer, so the user hears it from here.
+        if (answer?.ok === false && request.written !== true && register_kind(request.name) === "clipboard" && sender.tab?.id !== undefined) await best_effort(router_deps.show_refusal(sender.tab.id, { id: "vim.operator", message: answer.message ?? "Could not copy to the clipboard" }, sender.frameId));
+        return answer;
+      },
+    },
     mark_set: { from: "any", run: (request, sender) => answer_mark_request(browser_mark_store, request, marked_tab(sender), deps.global_mark_jump) },
     mark_jump: { from: "any", run: (request, sender) => answer_mark_request(browser_mark_store, request, marked_tab(sender), deps.global_mark_jump) },
     mark_step: { from: "any", run: (request, sender) => answer_mark_step(browser_mark_store, request, sender.tab && { incognito: sender.tab.incognito }) },
