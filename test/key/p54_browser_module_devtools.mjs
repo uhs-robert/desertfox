@@ -59,7 +59,7 @@ const TREE_PAGE = `data:text/html,${encodeURIComponent("<!doctype html><title>tr
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, on_teardown, run_line, sleep, take_shot, in_background, clear_notices, spawn_client } = context;
   const steps = module_steps(context);
-  const { chrome, session_value, set_session_value, module_status, home, open_tab, in_selected_page, page_scroll, switches_one, focus_page } = steps;
+  const { chrome, fire_from_other_toolboxes, keep_firing, stop_firing, session_value, set_session_value, module_status, home, open_tab, in_selected_page, page_scroll, switches_one, focus_page } = steps;
 
   await setup("turn the module on", () => steps.turn_on_module());
   // Moving a toolbox saves its docked height (83 px after the window cases) and its previous host. Later pieces open toolboxes in that panel and miss their clicks.
@@ -437,28 +437,6 @@ export async function run_cases(context) {
 
   // ---- Events of toolboxes docked in other tabs.
 
-  // A hidden tab reports the resize of its toolbox 1 to 3 s after the window or a sidebar changed (measured), so a case cannot wait for it. This sends the events itself: `resize` to every document window of each toolbox docked in a tab that is not selected, and `unload` to the frames inside them, which is what an inner frame's unload looks like from the browser window.
-  const FIRE_FROM_OTHER_TOOLBOXES = (types) => `const fire = () => {
-    const w = ${W};
-    let sent = 0;
-    const walk = (doc, top) => {
-      const view = doc.defaultView;
-      for (const type of ${JSON.stringify(types)}) if (type === "resize" || !top) { view.dispatchEvent(new view.Event(type)); sent++; }
-      for (const frame of doc.querySelectorAll("iframe")) if (frame.contentDocument) walk(frame.contentDocument, false);
-    };
-    for (const tab of w.gBrowser.tabs) {
-      const other = tab !== w.gBrowser.selectedTab && gDevTools.getToolboxForTab(tab);
-      if (other) walk(other.doc, true);
-    }
-    return sent;
-  };`;
-  const fire_from_other_toolboxes = (types) => chrome(`(async () => { ${DT} ${FIRE_FROM_OTHER_TOOLBOXES(types)} return fire(); })()`);
-  // Repeats the events every 5 ms, so one lands between the ask and the first draw, and more after it.
-  async function keep_firing(types) {
-    await chrome(`(async () => { ${DT} ${FIRE_FROM_OTHER_TOOLBOXES(types)} Services.desertfox_key_test_ticker = ${W}.setInterval(fire, 5); })()`);
-    on_teardown(() => stop_firing());
-  }
-  const stop_firing = () => chrome(`(async () => { ${W}.clearInterval(Services.desertfox_key_test_ticker); delete Services.desertfox_key_test_ticker; })()`);
   async function two_docked_toolboxes(name) {
     await home(name);
     await open_tab(TREE_PAGE);

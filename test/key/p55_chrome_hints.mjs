@@ -38,7 +38,7 @@ const LAYER_COUNT = `(async () => ${W}.document.querySelectorAll(".desertfox-chr
 export async function run_cases(context) {
   const { run_case, setup, expect, poll_until, press_keys, sleep, on_teardown, take_shot, spawn_client } = context;
   const steps = module_steps(context);
-  const { chrome, turn_vertical_tabs_off, session_value, focus_page, home } = steps;
+  const { chrome, turn_vertical_tabs_off, session_value, focus_page, home, hide_a_toolbox, keep_firing, stop_firing } = steps;
   const labels_now = () => chrome(LABELS);
   const layers = () => chrome(LAYER_COUNT);
   // The page's blocked pop-up count goes to Firefox's own handler as the content process would send it, so Firefox builds the popup-blocked bar and its Options menu itself. A real window.open from the test page is not blocked here: the debugger's script counts as allowed.
@@ -95,36 +95,6 @@ export async function run_cases(context) {
     await poll_until(`${what}: j to scroll the page`, async () => (await steps.page_scroll()) > before, { timeout_ms: 3000 });
   }
 
-  // ---- Resizes of a toolbox docked in another tab.
-
-  // A tab that is not selected reports the resize of its docked toolbox late (1 to 3 s after a change of the window), so a case sends the events itself: `resize` to every document window of each toolbox in a tab that is not selected, every 5 ms while the case runs.
-  const DT = `const { require } = ChromeUtils.importESModule("resource://devtools/shared/loader/Loader.sys.mjs"); const { gDevTools } = require("devtools/client/framework/devtools");`;
-  const FIRE_FROM_OTHER_TOOLBOXES = `const fire = () => {
-    const w = ${W};
-    let sent = 0;
-    const walk = (doc) => {
-      doc.defaultView.dispatchEvent(new doc.defaultView.Event("resize"));
-      sent++;
-      for (const frame of doc.querySelectorAll("iframe")) if (frame.contentDocument) walk(frame.contentDocument);
-    };
-    for (const tab of w.gBrowser.tabs) {
-      const other = tab !== w.gBrowser.selectedTab && gDevTools.getToolboxForTab(tab);
-      if (other) walk(other.doc);
-    }
-    return sent;
-  };`;
-  const stop_firing = () => chrome(`(async () => { ${W}.clearInterval(Services.desertfox_key_test_ticker); delete Services.desertfox_key_test_ticker; })()`);
-  // Opens a toolbox docked in a tab of its own and selects the tab that was selected before, so the toolbox is hidden.
-  async function hide_a_toolbox() {
-    on_teardown(() => chrome(`(async () => { ${DT} const w = ${W}; for (const tab of w.gBrowser.tabs) await gDevTools.closeToolboxForTab(tab); delete Services.desertfox_key_test_toolbox; })()`));
-    await chrome(`(async () => { ${DT} const w = ${W}; const home = w.gBrowser.selectedTab; w.gBrowser.selectedTab = w.gBrowser.addTrustedTab("about:blank"); Services.desertfox_key_test_toolbox = gDevTools.showToolboxForTab(w.gBrowser.selectedTab, { toolId: "inspector" }).then(() => "open", (error) => String(error)); Services.desertfox_key_test_home_tab = home; })()`);
-    await poll_until("the toolbox in the other tab to open", () => chrome(`(async () => { ${DT} const tb = gDevTools.getToolboxForTab(${W}.gBrowser.selectedTab); return tb?.currentToolId === "inspector" && !!tb.getPanel("inspector"); })()`), { timeout_ms: 15000 });
-    await chrome(`(async () => { const w = ${W}; w.gBrowser.selectedTab = Services.desertfox_key_test_home_tab; delete Services.desertfox_key_test_home_tab; })()`);
-  }
-  async function keep_firing() {
-    await chrome(`(async () => { ${DT} ${FIRE_FROM_OTHER_TOOLBOXES} if (fire() === 0) throw new Error("no toolbox in another tab"); Services.desertfox_key_test_ticker = ${W}.setInterval(fire, 5); })()`);
-    on_teardown(() => stop_firing());
-  }
 
   await setup("turn the module on and show the bookmarks toolbar and the menu bar", async () => {
     await steps.turn_on_module();
@@ -172,10 +142,10 @@ export async function run_cases(context) {
     await keys_reach_page("after Escape");
   });
 
-  await run_case(";C hints stay up while a toolbox docked in another tab reports a resize, from before the first draw on, and a real resize of the window still ends them", async () => {
+  await run_case(";C hints stay up while a toolbox docked in another tab reports a resize or an inner frame's unload, from before the first draw on, and a real resize of the window still ends them", async () => {
     await home("ch_other_toolbox");
     await hide_a_toolbox();
-    await keep_firing();
+    await keep_firing(["resize", "unload"]);
     const labels = await start_hints(";C with resizes from another tab's toolbox");
     expect(labels.length > 0, "no labels");
     await sleep(700);
