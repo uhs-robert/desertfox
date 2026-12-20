@@ -420,14 +420,31 @@ release_guard:
     echo "release refuses to run with uncommitted changes. Commit or stash them first." >&2
     exit 1
 
-# Raise the patch version in package.json, package-lock.json and src/manifest.json. AMO rejects a version it has already signed. Runs no git.
+# Print the version `release_bump <bump>` will write, from package.json, and refuse any bump but patch (x.y.z to x.y.(z+1)) or minor (x.y.z to x.(y+1).0). `release` calls it first for the release text check, and `release_bump` checks its own result against it, so the two cannot drift apart.
 [private]
-release_bump:
+release_next_version bump="patch":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    bump={{quote(bump)}}
+    case "$bump" in
+        patch|minor) ;;
+        *) echo "release takes 'patch' or 'minor', not '$bump'. Nothing was changed." >&2; exit 1 ;;
+    esac
+    jq -r --arg bump "$bump" '.version | split(".") | map(tonumber) | if $bump == "minor" then [.[0], (.[1] + 1), 0] else [.[0], .[1], (.[2] + 1)] end | map(tostring) | join(".")' package.json
+
+# Raise the version in package.json, package-lock.json and src/manifest.json by the given bump (patch or minor, see release_next_version). AMO rejects a version it has already signed. Runs no git.
+[private]
+release_bump bump="patch":
     #!/usr/bin/env bash
     set -euo pipefail
     command -v jq >/dev/null || { echo "release needs jq to edit src/manifest.json." >&2; exit 1; }
-    npm version patch --no-git-tag-version >/dev/null
+    expected=$(just release_next_version {{quote(bump)}})
+    npm version {{quote(bump)}} --no-git-tag-version >/dev/null
     new_version=$(jq -r .version package.json)
+    if [ "$new_version" != "$expected" ]; then
+        echo "npm wrote $new_version, but the release text was checked against $expected. Undo with 'git checkout -- package.json package-lock.json src/manifest.json'." >&2
+        exit 1
+    fi
     manifest_tmp=$(mktemp)
     jq --arg version "$new_version" '.version = $version' src/manifest.json > "$manifest_tmp"
     mv "$manifest_tmp" src/manifest.json
@@ -547,15 +564,16 @@ release_notes_file:
 release_notes_reset version:
     node tools/release_notes.mjs reset "$(just release_notes_file)" "$RELEASE_ASSETS_DIR/release-notes-{{version}}.source.md"
 
-# Release the next stable version (x.y.z) to the AMO listing: bump the patch version, stamp the hosts, write the module tar, hash both into host_sha256.json, commit and push the bump, create the GitHub release with the hosts, the module tar and the notes of RELEASE.md as its body, then submit the same build to the listed channel with the intro paragraph of the notes (the text before the first heading) plus a link to that GitHub release as plain text (tools/amo_notes.mjs) and the source archive (release_submit_listed). It signs nothing unlisted and installs nothing: Mozilla reviews the listed version for days, and you install it from AMO after approval. The nightly attach-listed workflow adds the approved xpi to the release (amo/README.md). After the submit and the reset it syncs the privacy policy and the previews of the listing (release_sync_listing), and a failed sync only prints the step and `just amo_listing`. The matching beta comes after the release PR merges: the nightly builds it because main changed, or run `just beta` for it at once. Fills the AMO key from rbw when either variable is empty. Needs a clean release branch and the release text under "# Next release" in RELEASE.md of the main checkout (git-ignored, see tools/release_notes.mjs), which must be non-empty and have an intro that fits the AMO cap before anything else runs (the full notes have no cap). RELEASE.md is reset after the listed submit succeeds, not after the publish, so a failed submit keeps the text for the recovery: `just sign_listed` (it takes the notes kept in RELEASE_ASSETS_DIR), then `just release_notes_reset <version>`. RELEASE_DRY_RUN=1 rehearses it: it still bumps the version and commits the bump locally (undo with `git reset --hard HEAD~1`), and it builds and lints, but it pushes nothing, creates no GitHub release, submits nothing to AMO, needs no AMO key and leaves RELEASE.md alone.
-release:
+# Release the next stable version (x.y.z) to the AMO listing: bump the patch version (`just release minor` bumps the middle number and resets the last to 0, so 1.0.3 becomes 1.1.0; any other argument is refused before anything else runs), stamp the hosts, write the module tar, hash both into host_sha256.json, commit and push the bump, create the GitHub release with the hosts, the module tar and the notes of RELEASE.md as its body, then submit the same build to the listed channel with the intro paragraph of the notes (the text before the first heading) plus a link to that GitHub release as plain text (tools/amo_notes.mjs) and the source archive (release_submit_listed). It signs nothing unlisted and installs nothing: Mozilla reviews the listed version for days, and you install it from AMO after approval. The nightly attach-listed workflow adds the approved xpi to the release (amo/README.md). After the submit and the reset it syncs the privacy policy and the previews of the listing (release_sync_listing), and a failed sync only prints the step and `just amo_listing`. The matching beta comes after the release PR merges: the nightly builds it because main changed, or run `just beta` for it at once. Fills the AMO key from rbw when either variable is empty. Needs a clean release branch and the release text under "# Next release" in RELEASE.md of the main checkout (git-ignored, see tools/release_notes.mjs), which must be non-empty and have an intro that fits the AMO cap before anything else runs (the full notes have no cap). RELEASE.md is reset after the listed submit succeeds, not after the publish, so a failed submit keeps the text for the recovery: `just sign_listed` (it takes the notes kept in RELEASE_ASSETS_DIR), then `just release_notes_reset <version>`. RELEASE_DRY_RUN=1 rehearses it: it still bumps the version and commits the bump locally (undo with `git reset --hard HEAD~1`), and it builds and lints, but it pushes nothing, creates no GitHub release, submits nothing to AMO, needs no AMO key and leaves RELEASE.md alone.
+release bump="patch":
     #!/usr/bin/env bash
     set -euo pipefail
+    # The bump is checked before everything else, so a typo never reaches the release text check, a build or a bump.
+    next_version=$(just release_next_version {{quote(bump)}})
     # First, before any bump, sign, commit, push or gh call: the release body is hand-written, never a default.
     notes_source=$(just release_notes_file)
     node tools/release_notes.mjs next "$notes_source" >/dev/null
-    # The listed submit reads the same text, so a missing intro or an intro AMO cannot take stops here and not after the GitHub release is public. The version is the one `npm version patch` will write, so the link has its real length.
-    next_version=$(jq -r '.version | split(".") | .[2] = ((.[2] | tonumber) + 1 | tostring) | join(".")' package.json)
+    # The listed submit reads the same text, so a missing intro or an intro AMO cannot take stops here and not after the GitHub release is public. The version is the one `release_bump` will write, so the link has its real length.
     node tools/release_notes.mjs text "$notes_source" "$next_version" | node tools/amo_notes.mjs >/dev/null
     # The key lives in shell variables that are never exported, so the build and install steps cannot read it. Only the submit command gets it. A key already in the environment moves into those variables before any child command runs. Build code on this machine stays trusted: it can still reach node_modules and an unlocked rbw.
     amo_key="${WEB_EXT_API_KEY:-}"
@@ -573,7 +591,7 @@ release:
         source tools/amo_key.sh
         load_amo_key
     fi
-    just release_bump
+    just release_bump {{quote(bump)}}
     version=$(jq -r .version src/manifest.json)
     just release_stamp "$version"
     # Kept with the stamped files so a recovery run of release_publish and sign_listed sends the same text, even though RELEASE.md changes only after the submit.
@@ -585,11 +603,11 @@ release:
     # Check before the push and the submit: AMO signs a version once, so a build without the hashes must never reach it.
     just build
     if ! cmp -s "$RELEASE_ASSETS_DIR/host_sha256.json" dist/host_sha256.json; then
-        echo "The build does not carry the host hashes in $RELEASE_ASSETS_DIR/host_sha256.json, so its hosts could not update. Nothing was published or submitted. Fix the build, undo the bump with 'git checkout -- package.json package-lock.json src/manifest.json', then rerun 'just release'." >&2
+        echo "The build does not carry the host hashes in $RELEASE_ASSETS_DIR/host_sha256.json, so its hosts could not update. Nothing was published or submitted. Fix the build, undo the bump with 'git checkout -- package.json package-lock.json src/manifest.json', then rerun 'just release {{bump}}'." >&2
         exit 1
     fi
     # AMO validates the same way, so a validation error shows here and not after the GitHub release is public.
-    node_modules/.bin/web-ext lint --source-dir dist --ignore-files "**/*.map" || { echo "web-ext lint found errors in dist/. Nothing was pushed or published. Fix them, undo the bump with 'git checkout -- package.json package-lock.json src/manifest.json', then rerun 'just release'." >&2; exit 1; }
+    node_modules/.bin/web-ext lint --source-dir dist --ignore-files "**/*.map" || { echo "web-ext lint found errors in dist/. Nothing was pushed or published. Fix them, undo the bump with 'git checkout -- package.json package-lock.json src/manifest.json', then rerun 'just release {{bump}}'." >&2; exit 1; }
     just release_commit_push
     # The host release comes before the submit: the add-on's install command points at it, and Mozilla may approve fast. It has no xpi: the nightly attach-listed workflow adds it after approval.
     just release_publish "$version" "" "$notes_file" || { echo "The bump is pushed, but the GitHub release failed and nothing was submitted to AMO. After fixing gh, run 'just release_publish $version \"\" $notes_file', then 'just sign_listed' and 'just release_notes_reset $version'. RELEASE.md is unchanged until then." >&2; exit 1; }
