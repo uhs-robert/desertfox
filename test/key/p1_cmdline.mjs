@@ -108,6 +108,14 @@ export async function run_cases({ rdp, run_case, setup, expect, send_keys, press
     await wait_cmdline((line) => !line.open, "the line to close after Enter");
   });
 
+  // Race: the first line's frame outlives its Enter by some milliseconds, and a second `run_line` that took it for an open line would press no ":".
+  await run_case("commands run back to back each get a line of their own", async () => {
+    const mark = events.length;
+    const before = last_scroll_y("cmd");
+    for (let round = 0; round < 3; round++) await run_line(":scroll.pixels --dy=20");
+    await wait_event(mark, (event) => scroll_of("cmd")(event) && event.y >= before + 60, "all three commands to scroll the page");
+  });
+
   // Race: as above, after the Escape the frame takes as its own key.
   await run_case("Escape and the next key in one press: the key acts on the page", async () => {
     await open_cmdline();
