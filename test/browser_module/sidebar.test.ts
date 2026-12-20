@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
-import { create_browser_module } from "../../src/background/browser_module.ts";
+import "../../src/background/command_modules.ts";
+import { create_browser_module, tab_range_rows_of } from "../../src/background/browser_module.ts";
+import { compile_config } from "../../src/background/compile.ts";
+import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { create_strip_find_handlers, FIND_PRIVATE_REFUSAL } from "../../src/commands/find.ts";
-import { BROWSER_MODULE_PROTOCOL_VERSION, EXTENSION_TO_MODULE_KINDS, MODULE_TO_EXTENSION_KINDS, SIDEBAR_ONCE_KIND, sidebar_keys_of, tab_range_keys_of, validate_message_list, validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
+import { BROWSER_MODULE_PROTOCOL_VERSION, EXTENSION_TO_MODULE_KINDS, MODULE_TO_EXTENSION_KINDS, SIDEBAR_COMMAND_IDS, SIDEBAR_ONCE_KIND, sidebar_keys_of, tab_range_keys_of, validate_message_list, validate_scope_tree } from "../../src/shared/browser_module_protocol.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
+import { empty_config } from "../../src/shared/config/config_load.ts";
+import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
+import { registry } from "../../src/shared/registry/builtin.ts";
+import { check_args } from "../../src/shared/registry/check_args.ts";
 import { COMMANDS_FILE, create_firefox, IME_ENABLED, key_event, source_of } from "./fake_firefox.ts";
 import type { FakeEvent } from "./fake_firefox.ts";
 
@@ -4713,4 +4720,44 @@ test("the Alt chord that starts a fall-through group owes its Alt keyup", () => 
   const run = alt_panel_run({ tree });
   assert.ok(run.press("e", { altKey: true }).prevented, "the Alt+e group start was left to Firefox");
   assert_alt_up_owed(run, "a fall-through group start");
+});
+
+// ---- The line mark of the strip's two tables, with the default keymap. line_hold.test.ts checks the key tree.
+
+type SendKey = (win: unknown, kind: string, args: { keys?: string }, options?: { opens_line?: boolean }) => { ok: boolean };
+// Records what each key goes out with, and whether it carries the line mark.
+function line_marks(env: { firefox: ReturnType<typeof setup>["firefox"] }) {
+  const core = env.firefox.Services.desertfox_browser_module as { send_key: SendKey };
+  const { send_key } = core;
+  const marks: [sent: string, opens_line: boolean][] = [];
+  core.send_key = (win, kind, args, options) => (marks.push([args.keys ?? kind, options?.opens_line === true]), send_key(win, kind, args, options));
+  return marks;
+}
+const pressed_as = (token: string): [string, Partial<FakeEvent>] => (token === "<Escape>" ? ["Escape", {}] : token === "<C-[>" ? ["[", { ctrlKey: true }] : token === "<Space>" ? [" ", {}] : [token, {}]);
+
+test("of the default range keys, those whose command asks for a value go out with the line mark, and no other does", async () => {
+  const { compiled } = compile_config({ config: empty_config(), default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => registry.get(id), enum_sources: {} });
+  const rows = tab_range_rows_of(compiled, (id, args) => {
+    const command = registry.get(id);
+    const checked = command && check_args(command, args);
+    return checked?.ok ? checked.args : undefined;
+  });
+  const asks = (keys: string[]) => JSON.stringify(keys.reduce<unknown>((node, token) => (node as { children: Record<string, unknown> }).children[token], (compiled.modes as Record<string, unknown>)["tab_visual"])).includes('"prompt"');
+  assert.ok(rows.length > 20);
+  for (const { keys } of rows) {
+    const env = range_setup({ one_window_object: true, written: range_state({ tab_range_keys: rows }) });
+    await env.start();
+    const marks = line_marks(env);
+    for (const token of keys) env.press(...pressed_as(token));
+    assert.deepEqual(marks, [[keys.join(" "), asks(keys)]]);
+  }
+});
+
+test("of the strip's commands only / goes out with the line mark", () => {
+  for (const id of SIDEBAR_COMMAND_IDS) {
+    const env = find_setup({ one_window_object: true, written: state({ sidebar_keys: [{ keys: ["q"], id }] }) });
+    const marks = line_marks(env);
+    env.press("q");
+    assert.deepEqual(marks.filter(([, opens_line]) => opens_line), id === "sidebar.filter" ? [["strip_find.ask", true]] : [], id);
+  }
 });

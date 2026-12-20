@@ -155,3 +155,16 @@ test(": Escape in DevTools cancels the line on its way, until the extension answ
     assert.equal(env.cancelled(), false, host);
   }
 });
+
+test("of the DevTools table only : goes out with the line mark", async () => {
+  for (const { key, action } of TABLE) {
+    const env = world();
+    await settle();
+    const core = env.firefox.Services.desertfox_browser_module as { send_key(...args: unknown[]): unknown };
+    const { send_key } = core;
+    const marked: unknown[] = [];
+    core.send_key = (...args) => ((args[3] as { opens_line?: boolean } | undefined)?.opens_line === true && marked.push(args[1]), send_key(...args));
+    env.press(key);
+    assert.deepEqual(marked, action === "cmdline.open" ? ["devtools_cmdline.ask"] : [], key);
+  }
+});
