@@ -3,8 +3,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
+import "../../src/background/command_modules.ts";
+import { compile_config } from "../../src/background/compile.ts";
+import { DEFAULT_SITE_ROWS } from "../../src/background/default_site_rows.ts";
 import { BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, BROWSER_MODULE_FROM_MODULE_STORAGE_KEY } from "../../src/shared/config/storage_keys.ts";
 import { BROWSER_MODULE_PROTOCOL_VERSION } from "../../src/shared/browser_module_protocol.ts";
+import type { ScopeNode } from "../../src/shared/browser_module_protocol.ts";
+import { locked_page_command_ids, scope_tree_of, without_list_guard } from "../../src/shared/browser_module_scope.ts";
+import { empty_config } from "../../src/shared/config/config_load.ts";
+import { DEFAULT_KEYMAP } from "../../src/shared/keys/default_keymap.ts";
+import type { TreeNode } from "../../src/shared/prefix_tree.ts";
+import { registry } from "../../src/shared/registry/builtin.ts";
+import { check_args } from "../../src/shared/registry/check_args.ts";
 import { COMMANDS_FILE, create_firefox, key_event, source_of } from "./fake_firefox.ts";
 import type { FakeEvent } from "./fake_firefox.ts";
 
@@ -243,4 +253,37 @@ test("a macro replay that starts behind a line key leaves the typed keys to the 
   on_page("Escape");
   assert.equal(stops(), 1, "the second Escape stops the replay");
   assert.deepEqual(ran(), [":"]);
+});
+
+// ---- The line mark of the key tree. The other tables have the same check beside their own stand-ins: the strip's tables in sidebar.test.ts, the DevTools table in devtools_cmdline.test.ts.
+
+test("of the default tree's forwarded keys, those whose command opens a line go out with the line mark, and no other does", () => {
+  const { compiled } = compile_config({ config: empty_config(), default_keymap: DEFAULT_KEYMAP, default_site_rows: DEFAULT_SITE_ROWS, get_command: (id) => registry.get(id), enum_sources: {} });
+  const tree = scope_tree_of(compiled, locked_page_command_ids(registry.list()), (id, args) => {
+    const command = registry.get(id);
+    const checked = command && check_args(command, args);
+    return checked?.ok ? checked.args : undefined;
+  });
+  const paths = (node: ScopeNode, path: string[] = []): string[][] => (node === "forward" ? [path] : "children" in node ? Object.entries(node.children).flatMap(([token, child]) => paths(child, [...path, token])) : []);
+  // Read from the commands and not from `line_keys`, which is what the test checks.
+  const opens_line = (path: string[]) => {
+    const node = path.reduce<TreeNode | undefined>((at, token) => (at?.kind === "branch" ? at.children[token] : undefined), compiled.modes.normal);
+    assert.equal(node?.kind, "leaf", path.join(" "));
+    return without_list_guard(node as TreeNode & { kind: "leaf" }).steps.some(({ invocation: { id, args, prompt } }) => id === "cmdline.open" || prompt !== undefined || (id === "find.open" && args?.["source"] !== "word"));
+  };
+  const named: Record<string, string> = { "<Space>": " " };
+  const { firefox, window, core, on_page } = world();
+  firefox.write_state(state({ tree }));
+  const marks = new Map<string, boolean>();
+  const send_key = core.send_key;
+  core.send_key = (win, kind, args, options) => (marks.set((args as { keys: string }).keys, options?.opens_line === true), send_key(win, kind, args, options));
+  // A capture leaf has the empty token, and a chord or a named key needs more than its token to press.
+  const pressable = paths(tree).filter((path) => path.every((token) => Object.hasOwn(named, token) || [...token].length === 1));
+  for (const path of pressable) {
+    for (const token of path) on_page(named[token] ?? token);
+    window.run_timers();
+  }
+  assert.deepEqual(Object.fromEntries([...marks].sort()), Object.fromEntries(pressable.map((path) => [path.join(" "), opens_line(path)] as const).sort()));
+  const marked = [...marks].filter(([, mark]) => mark).map(([keys]) => keys);
+  assert.ok([":", "/", "o", "t M"].every((keys) => marked.includes(keys)), marked.join(", "));
 });
