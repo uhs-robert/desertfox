@@ -32,6 +32,10 @@ export async function run_cases(context) {
   const escape_from_normal_mode = () => panel.escape_to_close("Escape from VIM [N]", panel_open, { in_normal_mode: true });
   // A case that failed with the panel open must not leave it holding the focus for the next case.
   const close_panel = () => chrome(`(async () => { for (const w of Services.wm.getEnumerator("navigator:browser")) w.document.getElementById("desertfox-cmdline-panel")?.hidePopup?.(); })()`);
+  // A cleanup step that opens the command line. Its error names the step and shows where the key went.
+  const on_teardown_with_line = (step, body) => on_teardown(() => body().catch(async (error) => {
+    throw new Error(`${step}: ${error.message} ${await steps.cmdline_failure_state(panel.state)}`, { cause: error });
+  }));
   async function prefs_with_tab_after() {
     await close_panel();
     await home("bmp_home");
@@ -113,7 +117,7 @@ export async function run_cases(context) {
 
   for (const position of ["top", "center", "bottom"]) {
     await run_case(`with cmdline_position ${position} the panel over about:preferences sits at the ${position}, draws for it, and a find line stays at the bottom`, async () => {
-      on_teardown(async () => {
+      on_teardown_with_line(`cmdline_position back from ${position}`, async () => {
         await close_panel();
         await set_theme("cmdline_position", "style");
       });
@@ -151,7 +155,7 @@ export async function run_cases(context) {
     for (const style of ["reticle", "neovim", "terminal", "modern"]) {
       for (const position of ["top", "center", "bottom"]) {
         await run_case(`screenshot of the panel at the ${position} in the ${style} style`, async () => {
-          on_teardown(async () => {
+          on_teardown_with_line(`cmdline_position back from ${position} and ui_style back from ${style}`, async () => {
             await close_panel();
             await set_theme("cmdline_position", "style");
             await set_theme("ui_style", "reticle");
@@ -227,14 +231,11 @@ export async function run_cases(context) {
   });
 
   await run_case("with vim_on_escape on, Escape in the panel enters VIM [N] and keeps the panel, and the second Escape closes it", async () => {
-    on_teardown(async () => {
+    on_teardown_with_line("vim_on_escape back to false", async () => {
       await close_panel();
       await close_others();
       await focus_page();
-      // The line opens as a page frame here. When it does not, the panel and the focus show where the key went.
-      await run_line(":set -t vim_on_escape false", {}).catch(async (error) => {
-        throw new Error(`${error.message} ${await steps.cmdline_failure_state(panel.state)}`, { cause: error });
-      });
+      await run_line(":set -t vim_on_escape false", {});
     });
     await prefs_with_tab_after();
     await set_vim_on_escape("true");
@@ -557,4 +558,7 @@ export async function run_cases(context) {
     await close_selected_tab();
     await closes("closing the tab");
   });
+
+  // Registered last, so it runs first in the cleanup. One trace serves every step: a call to Firefox between two steps would change the timing that a failure depends on.
+  on_teardown(() => steps.trace_keys());
 }

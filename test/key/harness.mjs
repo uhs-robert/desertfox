@@ -8,7 +8,7 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connect_rdp, evaluate_in_background, evaluate_in_chrome, evaluate_in_page_frames, install_temporary_addon } from "./rdp.mjs";
-import { read_state } from "./browser_module_steps.mjs";
+import { module_steps, panel_steps, read_state } from "./browser_module_steps.mjs";
 import { start_server } from "./server.mjs";
 import { start_session, stop_session_named, sweep_dead_sessions } from "./session.mjs";
 import { create_stall_capture, stall_capture_mode } from "./stall_capture.mjs";
@@ -893,7 +893,7 @@ export async function create_session({ name: session_name, timings, sweep = true
   }
 
   // Runs after the cases, pass or fail. The teardown callbacks each report their own failure. Close, focus, config restore and setting unset each run in their own try, so a failed close does not skip the config restore.
-  async function clean_up_piece(file, state, snapshot) {
+  async function clean_up_piece(file, state, snapshot, context) {
     const failed_step = (step, error) => {
       // After a signal the steps fail on the closed debugger, as the cases do in run_case.
       if (teardown_started) return;
@@ -931,7 +931,12 @@ export async function create_session({ name: session_name, timings, sweep = true
     // The page must take keys before ,r and :unset, as in the reset. A lost ,r after this probe is a real fault of the page, not a young page.
     if (restore_pending || unset_pending) await attempt("cleanup focus", async () => wait_takes_keys(await refocus_any_tab()));
     if (restore_pending) await attempt("cleanup config restore", restore_config);
-    if (unset_pending) await attempt("cleanup setting unset", clear_setting_edits);
+    if (unset_pending) {
+      await attempt("cleanup setting unset", () => clear_setting_edits().catch(async (error) => {
+        const steps = module_steps(context);
+        throw new Error(`${error.message} ${await steps.cmdline_failure_state(panel_steps(context, steps).state)}`, { cause: error });
+      }));
+    }
   }
 
   // The command line is an extension iframe in the page. This reads its text, rows and note from the frame of the selected tab, or answers { open: false } when none is there.
@@ -992,8 +997,14 @@ export async function create_session({ name: session_name, timings, sweep = true
   const line_takes_keys = (line) => line.open && line.focused && line.input_active;
   // Keys typed while the focus moves into the line's frame can be lost, so this waits until the line holds the focus. It presses ":" only when no line is open.
   async function open_cmdline() {
-    if (!(await read_cmdline_state()).open) await press_keys(":");
-    return wait_cmdline(line_takes_keys, "the command line to open and take the focus");
+    const was_open = (await read_cmdline_state()).open;
+    if (!was_open) await press_keys(":");
+    try {
+      return await wait_cmdline(line_takes_keys, "the command line to open and take the focus");
+    } catch (error) {
+      // A line that is still closing after its Enter reads as open. Then no ":" goes out, and the wait fails although no key was lost.
+      throw new Error(`${error.message} (${was_open ? 'a line was already open, so ":" was not pressed' : '":" was pressed'})`, { cause: error });
+    }
   }
   // Types text at the caret of the open line and waits until the line holds it, so the key pressed next acts on that text and not on a part of it.
   // `until` adds a check on the same state, such as the rows the list must show first: the list of tabs or bookmarks fills in after the text.
@@ -1101,7 +1112,7 @@ export async function create_session({ name: session_name, timings, sweep = true
           results.push({ name: `${file} setup ${state.setup_failure.name}`, pass: false, reason: state.setup_failure.reason, setup: false });
         }
       } finally {
-        await clean_up_piece(file, state, snapshot);
+        await clean_up_piece(file, state, snapshot, context);
         await sample_tabs(`after ${file}`);
       }
     });
