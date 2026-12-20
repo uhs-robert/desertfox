@@ -21,5 +21,5 @@ For a host with a box of its own in place of `create_rich_box`:
 - Keep the text model until the DOM changes. `run_command` asks for every point before its first edit.
 - `run_command` writes `refusal_` on the box, the reason when it refuses a join or gives one up.
 - It also writes `sure_steps_`, the browser's undo steps that surely take back the joins it made. The session reads it at each step, so hand it the live value.
-- It writes `landed_cuts_` too, the cuts of the last command, each one undo step or more, and 0 for an editor with a history of its own. The session keeps it in the group of the edit, so a walk skips the steps it surely owns without reading the text.
+- It writes `landed_cuts_` too, the cuts of the last command. The session's undo reads it (see the design, "Vim mode").
 - Set `writable_: writable_text` on the box, and on each box that shares its registers, such as a subject line.
