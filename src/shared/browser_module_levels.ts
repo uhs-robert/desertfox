@@ -30,6 +30,7 @@ export const MODULE_LEVELS: readonly string[] = [
   "Vim mode works in the search boxes of the history and bookmarks sidebars: the module sends the keys with the box's text to the extension and lands the edit it answers. A module of an older level has no vim mode there.",
   "The module jumps a tab's session history by a counted back or forward, clamped to its first and last entry, on every page. A module of an older level leaves the count to the page code, which does nothing past the end, or to single steps.",
   "The module holds every key typed while the command line panel opens, and the line's page asks for them once it can take keys itself. A module of an older level hands over only the text typed before the panel shows, and the keys typed until the page takes keys are lost.",
+  "The module holds the keys typed right after a key of the strip's tab range that opens the command line. A module of an older level runs them in the strip or loses them.",
 ];
 // The computed constants here are marked pure, so a bundle that imports the protocol but reads no level, such as locked_shim.js under its size guard, drops this file.
 export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
@@ -65,6 +66,7 @@ export const MODULE_LEVEL = /* @__PURE__ */ (() => MODULE_LEVELS.length)();
 // `strip_tab_keys`: in the vertical tab strip `sidebar.duplicate` copies the focused tab in the background, next to it, and `sidebar.inert` takes its key and does nothing there and in the panels. In a tab range a key bound to `sidebar.move_down`, `sidebar.move_up` or `sidebar.inert` keeps the range. The extension sends the `sidebar.duplicate` rows only to a module with this feature. An older module gets the default `d` as `sidebar.close_item`, the meaning it had there, and no other duplicate row.
 // `strip_marks`: in the vertical tab strip Space selects the focused tab in Firefox's own tab selection, and J and K move the focused tab or the selected tabs (`sidebar.select`, `sidebar.move_down`, `sidebar.move_up`). The extension sends those rows only to a module with this feature.
 // `strip_drop`: in the vertical tab strip `sidebar.drop` moves the tabs selected with Space beside the focused row, through `tab_range.start` with the focused tab's id (`focus_tab_id`). The extension sends the `sidebar.drop` row only to a module with this feature, so an older module keeps `M` as `quickmark.add`.
+// `strip_line_hold`: the module holds the keys typed after a tab range row marked `line`. Nothing gates on it: an older module skips the mark, and the extension sends it either way.
 // `cmdline_hints`: the module answers `page_hints.start_line`, so the typed line `hint` (`;;`) starts a page hint session on a locked page.
 // `item_mode`: the module runs item mode on its own about: pages: the `item` page hint action on the `lists` filter (`I`), `mode.item`, the state's `item_keys` tables and the `item` and `item_visual` modes of `visual.report`.
 // `item_keys_2`: the module takes the item mode key rows of the tree keys (`za`, `zc`, `zo`) as dead keys, aligns downloads rows on `zt`, `zz` and `zb`, and redraws the box when the browser moves. The extension sends the tree key rows only to a module with this feature.
@@ -104,7 +106,7 @@ export const MODULE_FEATURES = {
   media: { hint_media_mode: 1, media_which_key: 1, media_info: 1, media_which_key_root: 21 },
   panes: { pane_moves: 1, pane_focus_down: 1, addon_panels: 7, chat_ask: 8 },
   "popup-walk": { popup_keymap: 1 },
-  sidebar: { strip_marks: 1, strip_tab_keys: 1, strip_find: 1, strip_range_rows: 3, strip_drop: 6 },
+  sidebar: { strip_marks: 1, strip_tab_keys: 1, strip_find: 1, strip_range_rows: 3, strip_drop: 6, strip_line_hold: 29 },
   statusbar: { bar: 1, bar_message: 1, bar_vim: 14, bar_vim_replace: 15, bar_vim_block: 18, bar_strip: 22 },
   visual: { visual_mode: 1, caret_keys: 1, caret_keep: 16 },
   "vim-field": { vim_field: 26 },

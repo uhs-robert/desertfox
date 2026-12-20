@@ -286,6 +286,32 @@ export async function run_cases(context) {
     await explain(poll_until("ga to start a group of the typed name with both tabs", async () => JSON.stringify([await group_of(0), await group_of(1), await group_of(2)]) === JSON.stringify(["Read later", "Read later", null]), { timeout_ms: 5000 }));
   });
 
+  // No pause between the keys: the panel takes tens of milliseconds to open, and a slower pace passes even when the keys typed meanwhile are lost.
+  await run_case("ga and the letters a to z typed at once put every letter in the line, in order, on a range and on tabs selected with Space, and none runs in the strip", async () => {
+    const letters = "abcdefghijklmnopqrstuvwxyz";
+    const select = {
+      "a range": () => range_of("j", [0, 1]),
+      "a selection": async () => {
+        await fresh();
+        await focus_moves(0);
+        await press_keys("-k", "space");
+        await expect_selected([0, 1], "Space to select the second tab beside the active one");
+      },
+    };
+    await web_strip("p56gk");
+    const order = JSON.stringify(await ids_in(W));
+    for (const [what, select_tabs] of Object.entries(select)) {
+      await select_tabs();
+      await press_keys(`ga${letters}`);
+      await explain(poll_until(`ga on ${what} to open the line`, async () => (await panel.in_panel(`(win) => win.document.title === "1"`)) === true, { timeout_ms: 8000 }));
+      await panel.line_holds(`tab.act --group --group="${letters}`);
+      await expect_selected([0, 1], `${what} to stay selected under the line`);
+      expect(JSON.stringify(await ids_in(W)) === order, `a letter moved or closed a tab of ${what}: ${JSON.stringify(await ids_in(W))}`);
+      await press_keys("-k", "Escape");
+      await explain(poll_until("the line to close", async () => (await panel.state()).state !== "open"));
+    }
+  });
+
   await run_case("WD of two tabs of a group takes them out of it and the rest stays grouped, and WD and Wa of one tab of a split view move the pair whole", async () => {
     await close_other_windows();
     const shape = (code) => chrome(`(async () => (${code}).gBrowser.tabs.map((tab) => [/id=([^&]*)/.exec(tab.linkedBrowser.currentURI.spec)?.[1] ?? "-", tab.group?.label ?? "", tab.splitview ? "split" : ""].filter(Boolean).join(" ")))()`);

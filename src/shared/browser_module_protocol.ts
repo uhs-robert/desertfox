@@ -443,10 +443,10 @@ export const is_sidebar_command_id = (id: unknown): id is SidebarCommandId => (S
 // `gg` needs two keys. The module holds one pending key, so no row is longer.
 export const MAX_SIDEBAR_KEY_TOKENS = 2;
 export type SidebarKeyRow = { keys: string[]; id: SidebarCommandId };
-// The keys of a tab range started in the vertical strip (`sidebar.visual`), from the keymap's `tab_visual` mode. The module sends each as a `tab_range.key`, and the background matches it again. `move` keeps the range, `act` ends it once the run succeeds, and `end` only ends it. The module sends the first `end` row itself when another key or a focus move ends the range.
+// The keys of a tab range started in the vertical strip (`sidebar.visual`), from the keymap's `tab_visual` mode. The module sends each as a `tab_range.key`, and the background matches it again. `move` keeps the range, `act` ends it once the run succeeds, and `end` only ends it. The module sends the first `end` row itself when another key or a focus move ends the range. `line` marks a key that opens the command line, so the module holds the keys typed behind it.
 export const TAB_RANGE_KEY_KINDS = ["move", "act", "end"] as const;
 export type TabRangeKeyKind = (typeof TAB_RANGE_KEY_KINDS)[number];
-export type TabRangeKeyRow = { keys: string[]; kind: TabRangeKeyKind };
+export type TabRangeKeyRow = { keys: string[]; kind: TabRangeKeyKind; line?: true };
 // The keys of caret and visual mode on a parent-process about: page, from the keymap's `caret`, `visual` and `visual_line` modes, one table per mode. Each op is a move or act the module runs itself: the `char`, `line`, `word`, `big_word` (W B), `word_end` (e ge) and `big_word_end` (E gE) moves go back or forward, `line_start` and `line_end` are 0 and $, `line_first` is ^, `text_start` and `text_end` are gg and G, the `find_char` and `find_till` ops are f F t T, which take the key typed after the row's keys as the character, `find_repeat` and `find_repeat_back` are ; and , (the module keeps the last find), `swap` (o), `yank` (y) and `menu` (m, Firefox's own context menu at the end of the selection) run in a visual mode only, as do the text objects `object_word` (aw), `object_word_inner` (iw), `object_sentence` (as) and `object_sentence_inner` (is), and `to_caret`, `to_visual` and `to_visual_line` are the `mode.set` switches (v and V). Rows of one or two key tokens, as in the sidebar table. Counts stay with the module: a digit from 1 to 9, and a 0 after one, is always a count.
 export const CARET_KEY_OPS = ["char_back", "char_forward", "line_up", "line_down", "word_back", "word_forward", "line_start", "line_end", "text_start", "text_end", "swap", "yank", "to_caret", "to_visual", "to_visual_line", "big_word_back", "big_word_forward", "word_end_back", "word_end_forward", "big_word_end_back", "big_word_end_forward", "line_first", "find_char_forward", "find_char_back", "find_till_forward", "find_till_back", "find_repeat", "find_repeat_back", "object_word", "object_word_inner", "object_sentence", "object_sentence_inner", "which_key", "ask_summarize", "ask_explain", "ask_quiz", "ask_proofread", "menu"] as const;
 export type CaretKeyOp = (typeof CARET_KEY_OPS)[number];
@@ -980,7 +980,7 @@ export function tab_range_keys_of(value: unknown): TabRangeKeyRow[] | undefined 
   const rows: TabRangeKeyRow[] = [];
   for (const row of value) {
     if (!is_record(row) || !(TAB_RANGE_KEY_KINDS as readonly unknown[]).includes(row.kind) || !Array.isArray(row.keys) || row.keys.length === 0 || row.keys.length > MAX_SIDEBAR_KEY_TOKENS || !row.keys.every(is_key_token)) return undefined;
-    rows.push({ keys: [...(row.keys as string[])], kind: row.kind as TabRangeKeyKind });
+    rows.push({ keys: [...(row.keys as string[])], kind: row.kind as TabRangeKeyKind, ...(row.line === true && { line: true as const }) });
   }
   const joined = rows.map((row) => row.keys.join(" "));
   if (one_begins_another(joined)) return undefined;

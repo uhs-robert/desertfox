@@ -42,7 +42,7 @@
     // An older core lacks the calls of the one-shot prefix: the sidebar keys stay, and the prefix stays off.
     const once_missing = ["register_kind", "on_hello", "hold_keys", "release_keys", "key_walk", "normal_once_keys", "focus_keys", "send", "ime_in_field"].find((name) => typeof core[name] !== "function");
     if (once_missing) core.log_once(`the core has no ${once_missing}, so <A-o> stays off in the sidebar`);
-    const range_missing = ["tab_range_row", "tab_range_end", "send"].find((name) => typeof core[name] !== "function");
+    const range_missing = ["tab_range_row", "tab_range_end", "send_key"].find((name) => typeof core[name] !== "function");
     if (range_missing) core.log_once(`the core has no ${range_missing}, so v starts no tab range in the strip`);
     // The tab keys act on the selected tabs through a range the module starts itself, which needs the keys of the `v` row.
     const selection_route_missing = range_missing || typeof core.sidebar_keys_for !== "function";
@@ -1131,14 +1131,16 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
     const DROPPED = "dropped";
 
     // An `implicit` range is one the module starts for a tab key typed with a selection and no range. It ends with the reply to that key, whether the action ran or not.
-    function send_range_key(win, range, request, keys) {
-      const sent = core.send(request, { keys: keys.join(" ") }, (reply) => {
+    // `line_event` is the keydown of a key whose row opens the command line, and undefined for every other key.
+    function send_range_key(win, range, request, keys, line_event) {
+      const on_reply = (reply) => {
         if (range === undefined || ranges.get(win) !== range) return;
         if (reply.value === RANGE_OFF || (!reply.ok && request === RANGE_START) || (range.implicit && request === RANGE_KEY)) {
           ranges.delete(win);
           retell_pending(win);
         }
-      });
+      };
+      const sent = core.send_key(win, request, { keys: keys.join(" ") }, { opens_line: line_event !== undefined, event: line_event, on_reply });
       if (sent.ok) return;
       core.log_once(`a tab range key was not sent to DesertFox: ${sent.problem}`);
       if (range !== undefined && ranges.get(win) === range) ranges.delete(win);
@@ -1200,7 +1202,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
         const range = { pending: undefined, implicit: true };
         ranges.set(win, range);
         send_range_key(win, range, RANGE_START, start_keys);
-        send_range_key(win, range, RANGE_KEY, keys);
+        send_range_key(win, range, RANGE_KEY, keys, row.line === true ? event : undefined);
         return true;
       }
       if (row?.prefix && !core.sidebar_row(win, [token])) {
@@ -1283,7 +1285,7 @@ tab[${FIND_ATTRIBUTE}="current"] .tab-background { box-shadow: inset 0 0 0 2px H
       if (row.kind === "end") ranges.delete(win);
       // The range is over once the action runs, and a repeat must not run the key's normal meaning then (u reopens a closed tab).
       if (row.kind === "act") records.get(win).spent_key = token;
-      send_range_key(win, row.kind === "end" ? undefined : range, RANGE_KEY, keys);
+      send_range_key(win, row.kind === "end" ? undefined : range, RANGE_KEY, keys, row.line === true ? event : undefined);
       return true;
     }
 
