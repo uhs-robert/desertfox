@@ -4,11 +4,15 @@
 // The cases read the highlights from the content script's own world, with tabs.executeScript.
 
 import { mkdirSync } from "node:fs";
+import { module_steps, panel_steps } from "./browser_module_steps.mjs";
 import { evaluate_in_background } from "./rdp.mjs";
 
 export const areas = ["find"];
 
-export async function run_cases({ rdp, extension_id, run_case, expect, expect_absent, open_page, press_keys, poll_until, barrier, wait_cmdline, read_cmdline_state, scroll_of, scroll_report_wait_ms, sleep, events, wait_event, take_shot, in_active_tab, shown_range_in, badge_is, is_selection_of, press_and_wait_for_move, escape_to_normal, type_in_line }) {
+export async function run_cases(context) {
+  const { rdp, extension_id, run_case, expect, expect_absent, open_page, press_keys, poll_until, barrier, wait_cmdline, read_cmdline_state, scroll_of, scroll_report_wait_ms, sleep, events, wait_event, take_shot, in_active_tab, shown_range_in, badge_is, is_selection_of, press_and_wait_for_move, escape_to_normal, type_in_line } = context;
+  const steps = module_steps(context);
+  await steps.trace_keys();
   // Read in the page's own world: ranges and sheets that the content script made are not readable from the script that tabs.executeScript runs. The closed root has no sheet count here, since only the content script can reach it.
   const READ_HIGHLIGHTS = `JSON.parse(window.wrappedJSObject.eval(${JSON.stringify(`JSON.stringify((() => {
     const texts = (owner, name) => { const highlight = owner?.defaultView.CSS.highlights.get(name); const found = []; highlight?.forEach((range) => found.push(range.startContainer.data.slice(0, 40))); return found; };
@@ -42,11 +46,22 @@ export async function run_cases({ rdp, extension_id, run_case, expect, expect_ab
   }
   const wait_highlights = (predicate, what, timeout_ms) => poll_reads(() => in_active_tab(READ_HIGHLIGHTS), predicate, what, timeout_ms);
   const last_scroll_y = (page_id) => events.filter((event) => event.type === "scroll" && event.page_id === page_id).at(-1)?.y ?? 0;
-  // Types a search into the line and waits until the line holds the text.
-  async function type_search(typed) {
+  // Types a search into the line and waits until the line holds the text. `step` names the search in the error, for a case that types the same one twice.
+  // A line that never opened and one that opened and closed both end as a closed line, so the error lists each state the line and the mode badge went through.
+  async function type_search(typed, step = "") {
+    const mark = events.length;
+    const started = Date.now();
+    const line_states = [];
     await press_keys(typed);
     const [, text] = /^[/?]?(.*)$/s.exec(typed);
-    await wait_cmdline((line) => line.open && line.value === text, `the search line to hold ${JSON.stringify(text)}`);
+    await wait_cmdline((line) => {
+      const state = line.open ? `open ${JSON.stringify(line.value)}` : line.building ? "building" : "closed";
+      if (line_states.at(-1)?.[1] !== state) line_states.push([Date.now() - started, state]);
+      return line.open && line.value === text;
+    }, `the search line to hold ${JSON.stringify(text)}${step}`).catch(async (error) => {
+      const badges = events.slice(mark).filter((event) => event.type === "indicator").map((event) => [event.page_id, event.label]);
+      throw new Error(`${error.message} (line states by ms ${JSON.stringify(line_states)}, badges since the keys ${JSON.stringify(badges)}) ${await steps.cmdline_failure_state(panel_steps(context, steps).state)}`, { cause: error });
+    });
   }
   async function press_enter_and_wait_for_close() {
     await press_keys(...ENTER);
@@ -294,7 +309,7 @@ export async function run_cases({ rdp, extension_id, run_case, expect, expect_ab
     await wait_event(mark, selection_is(page_id, "c"), "the selection on the first character");
     const before = await in_active_tab(READ_SELECTION);
     // Escape first: the line closes, the selection and the mode stay.
-    await type_search("/foo");
+    await type_search("/foo", ", the search before Escape");
     await press_keys(...ESCAPE);
     await wait_cmdline((line) => !line.open, "the search line to close after Escape");
     await poll_until("the VISUAL badge to return after Escape", () => mode_badge(page_id) === "VISUAL");
@@ -302,7 +317,7 @@ export async function run_cases({ rdp, extension_id, run_case, expect, expect_ab
     const after_escape = await in_active_tab(READ_SELECTION);
     expect(JSON.stringify(after_escape) === JSON.stringify(before), `Escape changed the selection from ${JSON.stringify(before)} to ${JSON.stringify(after_escape)}`);
     // Enter: the caret end goes to the match, the anchor stays.
-    await type_search("/foo");
+    await type_search("/foo", ", the search after Escape");
     mark = events.length;
     await press_enter_and_wait_for_close();
     await wait_event(mark, (event) => is_selection_of(page_id)(event) && event.text.startsWith("caret ") && event.text.endsWith("f"), "the selection to grow to the match foo");
