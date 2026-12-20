@@ -368,6 +368,53 @@ test("the extension starts a call: a listed kind is written, an unlisted one is 
   assert.equal((await module.send("note")).ok, false, "nothing is sent while the setting is off");
 });
 
+const REAL_KINDS = { from_module: MODULE_TO_EXTENSION_KINDS, from_extension: EXTENSION_TO_MODULE_KINDS };
+const PANEL_UUID = "0b9f6a52-3c1d-4f5e-8a7b-1c2d3e4f5a6b";
+const SCRUB_REQUESTS: [string, Record<string, unknown>][] = [["cmdline_panel.take_keys", { panel: PANEL_UUID }], ["held_keys.take", {}]];
+
+for (const [kind, args] of SCRUB_REQUESTS) {
+  test(`the first sync after a start removes a leftover ${kind} request, and keeps a bare reply and a request of another kind`, async () => {
+    const { data, module } = setup({ kinds: REAL_KINDS });
+    const reply = { v: 1, reply_to: "k1", ok: true };
+    const other = { v: 1, id: "xold-1", kind: "devtools.keys", args: { keys: DEVTOOLS_TREE_KEYS }, sent_at: 10_000 };
+    data.set(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, id: "xold-0", kind, args, sent_at: 10_000 }, reply, other]);
+    await module.sync();
+    assert.deepEqual(outbox_of(data).map((message) => message.reply_to ?? message.id), ["k1", "xold-1"]);
+  });
+}
+
+test("a scrub request this background sent before its first sync stays and gets its answer", async () => {
+  const { data, module, flush, replies } = setup({ kinds: REAL_KINDS });
+  const sent = await module.send("cmdline_panel.take_keys", { panel: PANEL_UUID });
+  assert.ok(sent.ok);
+  const id = sent.ok ? sent.id : "";
+  data.set(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, id: "xold-0", kind: "held_keys.take", args: {}, sent_at: 10_000 }, ...outbox_of(data)]);
+  await module.sync();
+  assert.deepEqual(outbox_of(data).map((message) => message.id), [id]);
+  from_module(data, [{ v: 1, reply_to: id, ok: true, value: "abc" }]);
+  module.storage_changed({ [BROWSER_MODULE_FROM_MODULE_STORAGE_KEY]: {} }, "session");
+  await flush();
+  assert.deepEqual(replies, [{ v: 1, reply_to: id, ok: true, value: "abc" }]);
+});
+
+test("a start write that fails removes the leftover scrub request at the next sync", async () => {
+  const data = new Map<string, unknown>([[BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, [{ v: 1, id: "xold-0", kind: "held_keys.take", args: {}, sent_at: 10_000 }]]]);
+  let failing = 1;
+  const session = {
+    get: async (key: string) => ({ [key]: data.get(key) }),
+    set: async (items: Record<string, unknown>) => {
+      if (failing-- > 0) throw new Error("quota");
+      Object.entries(items).forEach(([key, value]) => data.set(key, structuredClone(value)));
+    },
+    remove: async () => {},
+  };
+  const module = create_browser_module({ session: session as never, is_on: async () => true, read_disabled: async () => false, read_keymap: async () => keymap({ J: leaf("tab.next") }), read_tab_records: async () => ({}), check_args: real_check, kinds: REAL_KINDS, handlers: {}, now: () => 10_000, later: () => {} });
+  await assert.rejects(module.sync(), /quota/);
+  assert.equal(outbox_of(data).length, 1);
+  await module.sync();
+  assert.deepEqual(outbox_of(data), []);
+});
+
 test("the extension's list keeps at most 16 messages, newest last", async () => {
   const { data, module } = setup();
   for (let index = 0; index < 20; index++) await module.send("nudge", { n: index });

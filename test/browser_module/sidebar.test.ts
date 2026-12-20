@@ -1627,6 +1627,24 @@ test("keys typed after a line key go to the line's text once: the opener of the 
   assert.deepEqual(from_module.find((message) => message.reply_to === "h0"), { v: 1, reply_to: "h0", ok: true, value: "x" });
 });
 
+test("the answer of held_keys.take leaves the module's list once the extension took its request back", async () => {
+  const { firefox, panel_doc, focus, press, write, answer_runs } = once_setup({ one_window_object: true, written: chord_state() });
+  focus(panel_row(panel_doc));
+  press("o", alt_o);
+  press(":");
+  answer_runs();
+  await settle();
+  press("o", alt_o);
+  press(":");
+  press("x");
+  write({ id: "h0", kind: "held_keys.take", args: {} });
+  await settle();
+  const stored = () => JSON.stringify(firefox.read_holder(BROWSER_MODULE_FROM_MODULE_STORAGE_KEY));
+  assert.ok(stored().includes('"value":"x"'), "the answer is in the list while its request is");
+  firefox.extension_writes(BROWSER_MODULE_FROM_EXTENSION_STORAGE_KEY, []);
+  assert.equal(stored().includes('"value":"x"'), false);
+});
+
 test("on an about: page with site rules the walk reads the tree of its address, and an off page arms nothing", () => {
   const page_tree = { children: { Q: "forward" } };
   const ruled = once_setup({ written: chord_state({ address_trees: [{ sites: ["about:config"], tree: page_tree }] }) });
