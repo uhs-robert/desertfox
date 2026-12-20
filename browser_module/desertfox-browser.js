@@ -1736,8 +1736,8 @@
         for (const [key, watchers] of session_watchers) if (Object.hasOwn(changes, key)) for (const watcher of watchers) tell_watcher(watcher, key, changes[key].newValue);
         if (!Object.hasOwn(changes, FROM_EXTENSION_STORAGE_KEY)) return;
         const holder = changes[FROM_EXTENSION_STORAGE_KEY].newValue;
-        if (holder === undefined) return;
-        const list = checked_list(deserialized(holder), EXTENSION_TO_MODULE_KINDS, Date.now());
+        // The extension deletes its list as the setting browser_module turns off, which takes back every request.
+        const list = checked_list(holder === undefined ? [] : deserialized(holder), EXTENSION_TO_MODULE_KINDS, Date.now());
         if (!list) return;
         drop_read_answers(extension, list.messages);
         const refusals = list.refused.filter(({ id }) => first_time(extension, id)).map(({ id, error }) => reply_to(id, false, error));
