@@ -120,15 +120,25 @@ export function create_sessions({ host, page_text, start_, foreign_move_, first_
     },
     // The search line closed, and `search_ended` settles once its search has been stored. The held session then takes the match, and paints, before its mode comes back: entering the mode adopts any page selection that differs from the last paint.
     // A search opened meanwhile holds the session now and its line has the mode, so setting the mode here would close that line. Its own end brings the mode back.
+    // Any other mode change meanwhile (a `:` line, hints, `i`) is newer too, so the mode comes back only while the page is still in the mode the search left it in.
     // A search that could not be stored still gives the mode back.
     async end_search_(search_ended: Promise<void>, follow: (open: Session) => void): Promise<void> {
       const ending = search_hold;
+      const mode_at_end = host.get_mode();
+      // A subframe's search ends while the top frame's line still holds the subframe's mode, and the line's own end brings normal mode.
+      const is_mode_as_search_left_it = () => {
+        const now = host.get_mode();
+        return now === mode_at_end || (mode_at_end === "cmdline" && now === "normal");
+      };
       try {
         await search_ended;
       } finally {
         if (ending && search_hold === ending) {
           search_hold = undefined;
-          if (is_run(ending.run_)) {
+          if (is_run(ending.run_) && !is_mode_as_search_left_it()) {
+            // The newer mode left the session modes, and that ends the session as any other way out does. A `v` meanwhile kept the session in its new mode.
+            if (!SESSION_MODES.includes(host.get_mode())) end();
+          } else if (is_run(ending.run_)) {
             follow(session!);
             if (is_run(ending.run_)) host.set_mode_(session!.mode);
           }

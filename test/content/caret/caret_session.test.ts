@@ -375,6 +375,102 @@ test("a search that could not be stored reports it and still brings the mode bac
   assert.equal(mode(), "cmdline", "the failed search closed the new line");
 });
 
+// A mode change in the gap between the end of a search and its store: a `:` line, hints, `i`. Each is newer than the search, so the late end leaves it alone.
+const GAP_MODES = ["cmdline", "hint", "insert"] as const;
+
+for (const session_mode of ["caret", "visual", "visual_line"] as const) {
+  for (const gap_mode of GAP_MODES) {
+    for (const end_key of ["Escape", "Enter"] as const) {
+      test(`${session_mode}: ${end_key} then ${gap_mode} before the search is stored keeps ${gap_mode}, and the session ends`, async () => {
+        const { open_line, close_line, set_mode, mode, sessions, ended } = search_lines(session_mode);
+        open_line();
+        const search = close_line(end_key === "Enter" ? 7 : undefined);
+        set_mode(gap_mode);
+        await search.store();
+        assert.equal(mode(), gap_mode, `the ended search undid ${gap_mode}`);
+        assert.equal(sessions.open_(), undefined, "the session outlived the way out");
+        assert.equal(ended(), 1);
+      });
+    }
+  }
+
+  test(`${session_mode}: a mode change before a store that fails is kept too`, async () => {
+    const { open_line, close_line, set_mode, mode } = search_lines(session_mode);
+    open_line();
+    const failing = close_line();
+    set_mode("hint");
+    await assert.rejects(failing.fail(new Error("no storage")), /no storage/);
+    assert.equal(mode(), "hint");
+  });
+}
+
+test("v in the gap takes the session into caret mode, and the ended search leaves it there with the session open", async () => {
+  const { open_line, close_line, set_mode, mode, sessions, ended } = search_lines("visual");
+  open_line();
+  const search = close_line(7);
+  set_mode("caret");
+  await search.store();
+  assert.equal(mode(), "caret");
+  assert.equal(sessions.open_()?.mode, "caret");
+  assert.equal(ended(), 0);
+});
+
+// A subframe's line is drawn by the top frame. The search there ends while the line still holds the subframe's mode, and the line's own end, which can come before or after the store, brings normal mode.
+function subframe_line(session_mode: CaretMode) {
+  const session = search_lines(session_mode);
+  session.open_line();
+  let store!: () => void;
+  const stored = new Promise<void>((resolve) => (store = resolve));
+  const ended = session.sessions.end_search_(stored, () => {});
+  return { ...session, store: () => (store(), ended), line_end: () => session.set_mode("normal") };
+}
+
+test("a subframe search brings the mode back whether its line ends before or after the store", async () => {
+  for (const line_ends_first of [true, false]) {
+    const { store, line_end, mode } = subframe_line("visual");
+    if (line_ends_first) line_end();
+    await store();
+    assert.equal(mode(), "visual", `line ended ${line_ends_first ? "before" : "after"} the store`);
+  }
+});
+
+test("a subframe search leaves hints or insert alone that came after its line ended", async () => {
+  for (const gap_mode of ["hint", "insert"] as const) {
+    const { store, line_end, set_mode, mode, sessions } = subframe_line("caret");
+    line_end();
+    set_mode(gap_mode);
+    await store();
+    assert.equal(mode(), gap_mode);
+    assert.equal(sessions.open_(), undefined);
+  }
+});
+
+test("a session that ends or is replaced during the store gets no mode and no match from the ended search", async () => {
+  for (const way_out of ["page_hidden", "replaced"] as const) {
+    const { open_line, close_line, set_mode, mode, sessions, log } = search_lines("visual");
+    open_line();
+    const search = close_line(7);
+    sessions.exit_("page_hidden");
+    if (way_out === "replaced") set_mode("caret");
+    const mode_before = mode();
+    log.length = 0;
+    await search.store();
+    assert.equal(mode(), mode_before, way_out);
+    assert.deepEqual(log, [], `${way_out}: the ended search acted`);
+  }
+});
+
+test("a page that goes away during the store: the write fails and the ended search sets nothing", async () => {
+  const { open_line, close_line, mode, sessions, log } = search_lines("caret");
+  open_line();
+  const search = close_line();
+  sessions.exit_("page_hidden");
+  log.length = 0;
+  await assert.rejects(search.fail(new Error("page gone")), /page gone/);
+  assert.equal(mode(), "normal");
+  assert.deepEqual(log, []);
+});
+
 test("a command line that no search opened ends the session", () => {
   const { sessions, set_mode } = setup();
   set_mode("caret");
