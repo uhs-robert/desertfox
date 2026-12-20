@@ -724,7 +724,8 @@ const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 function once_setup(options: Parameters<typeof setup>[0] = {}) {
-  const env = setup({ written: state({ tree: ONCE_TREE }), ...options });
+  const made = setup({ written: state({ tree: ONCE_TREE }), ...options });
+  const env = options.one_window_object ? { ...made, win: made.own_window() } : made;
   (env.firefox.Services.focus as { activeWindow: unknown }).activeWindow = env.win;
   const core = env.firefox.Services.desertfox_browser_module as { keys_held_by(win: unknown): unknown; hold_keys(win: unknown, owner: string): boolean; shut_down(): void };
   let sent = 0;
@@ -1127,7 +1128,7 @@ test("in the vertical strip the chord holds, j scrolls the page and leaves the s
 });
 
 test("after a key that opens the line the hold eats the keys typed fast until the extension answers or the focus leaves", async () => {
-  const { strip_tabs, removed, focus, press, runs, held, answer_runs, page } = once_setup({ written: chord_state(), vertical: true });
+  const { strip_tabs, removed, focus, press, runs, held, answer_runs, page } = once_setup({ one_window_object: true, written: chord_state(), vertical: true });
   focus(strip_tabs[0]!);
   press("o", alt_o);
   press(":");
@@ -1600,7 +1601,7 @@ test("in the sidebar's search box a key that binds nothing after the chord is ea
 });
 
 test("keys typed after a line key go to the line's text once: the opener of the panel, or the extension's held_keys.take", async () => {
-  const { firefox, win, panel_doc, focus, press, write, answer_runs } = once_setup({ written: chord_state() });
+  const { firefox, win, panel_doc, focus, press, write, answer_runs } = once_setup({ one_window_object: true, written: chord_state() });
   const core = firefox.Services.desertfox_browser_module as { claim_line_keys(win: unknown): { take(): string[] } };
   focus(panel_row(panel_doc));
   press("o", alt_o);
@@ -1712,14 +1713,14 @@ test("held_keys.take moves no focus when the focus already left the sidebar plac
 });
 
 test("after a line key a reset ends the wait at the next key, and the extension's held_keys.take ends the hold and moves the window's focus to the page line", async () => {
-  const reset = once_setup({ written: chord_state() });
+  const reset = once_setup({ one_window_object: true, written: chord_state() });
   reset.focus(panel_row(reset.panel_doc));
   reset.press("o", alt_o);
   reset.press(":");
   reset.firefox.write_state(chord_state({ tree: { ...ONCE_TREE, children: { ...ONCE_TREE.children, q: "forward" } } }));
   reset.press("x");
   assert.equal(reset.held(), undefined, "the sidebar kept eating keys after the reset");
-  const { page, panel_doc, focus, press, write, held } = once_setup({ written: chord_state() });
+  const { page, panel_doc, focus, press, write, held } = once_setup({ one_window_object: true, written: chord_state() });
   focus(panel_row(panel_doc));
   press("o", alt_o);
   press(":");
@@ -2252,7 +2253,7 @@ test("a forwarded key goes out as a run, a prefix holds for its next key, and no
 });
 
 test(": falls through to the line, and the keys typed fast go to its text until the extension answers", async () => {
-  const { firefox, win, panel_doc, focus, press, runs, held, answer_runs } = fall_setup();
+  const { firefox, win, panel_doc, focus, press, runs, held, answer_runs } = fall_setup({ one_window_object: true });
   const core = firefox.Services.desertfox_browser_module as { claim_line_keys(win: unknown): { take(): string[] } };
   focus(panel_row(panel_doc));
   assert.ok(press(":").prevented);
