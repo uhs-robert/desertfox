@@ -978,6 +978,8 @@ export function create_browser_module(deps: BrowserModuleDeps) {
   // Ids of requests of a `scrub` kind whose answer in the extension's list still holds its value, which the next write takes out.
   const scrubbed_next = new Set<string>();
   let start_scrubbed = false;
+  // Ids of the requests this background instance wrote. The start scrub keeps them: a call queued before the first sync is still waiting for its answer.
+  const own_request_ids = new Set<string>();
   let sent = 0;
 
   const read_outbox = async (): Promise<ModuleMessage[]> => {
@@ -1005,11 +1007,12 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     await write_outbox([...(await read_outbox()), reply], reply.reply_to);
   };
 
-  // A session that holds field text ended, so its answers lose their value now. With `every`, every answer loses it: at a background start no memory says which answers held text, and the module heard each one when it was written.
+  // A session that holds field text ended, so its answers lose their value now. With `every` (a background start), every answer loses it, because no memory says which answers held text and the module heard each one when it was written. A start also drops the requests of a `scrub` kind that an earlier background left: the module keeps the answer to such a request, which holds typed keys, until the request leaves the list, and no waiting call is left to take it back.
   const scrub_outbox = async (every: boolean): Promise<void> => {
     const outbox = await read_outbox();
-    const scrubbed = without_values(outbox, (id) => every || scrubbed_next.has(id));
-    if (scrubbed.some((message, index) => message !== outbox[index])) await write_outbox(scrubbed);
+    const left_over = (message: ModuleMessage): boolean => every && !is_reply(message) && kinds.from_extension[message.kind]?.scrub === true && !own_request_ids.has(message.id);
+    const scrubbed = without_values(outbox, (id) => every || scrubbed_next.has(id)).filter((message) => !left_over(message));
+    if (scrubbed.length !== outbox.length || scrubbed.some((message, index) => message !== outbox[index])) await write_outbox(scrubbed);
     else scrubbed_next.clear();
   };
 
@@ -1475,6 +1478,7 @@ export function create_browser_module(deps: BrowserModuleDeps) {
     const checked = validate_message(request, kinds.from_extension);
     if (!checked.ok) return checked;
     if (on_id?.(request.id) === false) return { ok: false, problem: "the caller took the request back" };
+    own_request_ids.add(request.id);
     await write_outbox([...(await read_outbox()), checked.value]);
     return { ok: true, id: request.id };
   };

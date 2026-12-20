@@ -302,7 +302,7 @@
       "firefox_page.open": { args: { page: "firefox_page", where: "optional_open_where", tab_id: "optional_int" }, reply: true, max_bytes: 256 },
       "selection.read": { args: { tab_id: "int" }, reply: true, max_bytes: 8192 },
       "sidebar.normal_once": { args: {}, reply: true, max_bytes: 256 },
-      "held_keys.take": { args: {}, reply: true, max_bytes: 256 },
+      "held_keys.take": { args: {}, reply: true, max_bytes: 256, scrub: true },
       "page_links.read": { args: { tab_id: "int", scope: "text" }, reply: true, max_bytes: 65536 },
       "page_box.read": { args: { tab_id: "int", session: "optional_int", id: "optional_int" }, reply: true, max_bytes: 256 },
       "context_menu.open": { args: { tab_id: "int", frame_id: "int", x: "number", y: "number" }, reply: true, max_bytes: 256, max_age_ms: 1000 },
