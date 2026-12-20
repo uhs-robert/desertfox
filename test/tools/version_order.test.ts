@@ -17,19 +17,20 @@ function firefox_compare(a: string, b: string): number {
 // Oldest to newest. Betas count up from the release before them.
 const ascending = ["0.1.21", "0.1.23", "0.1.23.1", "0.1.23.2", "0.1.23.10", "0.1.24", "0.1.24.1", "0.2.0", "1.0.0", "1.0.3", "1.0.3.1", "1.0.3.130", "1.0.4", "1.1.0", "1.1.0.1", "1.1.0.130", "1.1.1", "1.2.0"];
 
-const host_order = (a: string, b: string): number | undefined => {
+// One python process orders every pair, since a process per pair made this file the slowest of the version tests.
+const host_order_matrix = (versions: string[]): number[][] => {
   const script = [
-    "import sys",
+    "import json, sys",
     "sys.path.insert(0, sys.argv[1])",
     "from host_under_test import load_host",
     "host = load_host()",
-    "a, b = host.parse_version(sys.argv[2]), host.parse_version(sys.argv[3])",
-    "print((a > b) - (a < b))",
+    "parsed = [host.parse_version(v) for v in json.loads(sys.argv[2])]",
+    "print(json.dumps([[(a > b) - (a < b) for b in parsed] for a in parsed]))",
   ].join("\n");
   const host_dir = new URL("../../host", import.meta.url).pathname;
-  const done = spawnSync("python3", ["-c", script, host_dir, a, b], { encoding: "utf8" });
+  const done = spawnSync("python3", ["-c", script, host_dir, JSON.stringify(versions)], { encoding: "utf8" });
   assert.equal(done.status, 0, done.stderr);
-  return Number(done.stdout.trim());
+  return JSON.parse(done.stdout) as number[][];
 };
 
 test("Firefox orders versions as the extension code does", () => {
@@ -43,7 +44,8 @@ test("Firefox orders versions as the extension code does", () => {
 });
 
 test("Firefox orders versions as the host does", { skip: !process.env.CI && spawnSync("python3", ["--version"]).error !== undefined }, () => {
+  const matrix = host_order_matrix(ascending);
   for (const [i, a] of ascending.entries()) {
-    for (const [j, b] of ascending.entries()) assert.equal(host_order(a, b), Math.sign(i - j), `host ${a} vs ${b}`);
+    for (const [j, b] of ascending.entries()) assert.equal(matrix[i]![j], Math.sign(i - j), `host ${a} vs ${b}`);
   }
 });

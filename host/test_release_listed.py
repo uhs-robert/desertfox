@@ -116,7 +116,7 @@ class ReleaseFlowCase(unittest.TestCase):
         self.git("commit", "-q", "--no-gpg-sign", "-m", "base", cwd=work)
         return work
 
-    def release(self, dry_run=False, **extra):
+    def release(self, dry_run=False, bump=None, **extra):
         env = dict(os.environ, **GIT_ENV, PATH=self.stubs + os.pathsep + os.environ["PATH"], CALL_LOG=self.log, RELEASE_NOTES_FILE=self.release_md, TMPDIR=self.tmp.name)
         env.update(extra)
         env.pop("RELEASE_DRY_RUN", None)
@@ -126,7 +126,7 @@ class ReleaseFlowCase(unittest.TestCase):
             env["RELEASE_DRY_RUN"] = "1"
         else:
             env.update(WEB_EXT_API_KEY="user:1:1", WEB_EXT_API_SECRET="secret")
-        return subprocess.run(["just", "release"], cwd=self.work, env=env, capture_output=True, text=True, timeout=120)
+        return subprocess.run(["just", "release", *([bump] if bump else [])], cwd=self.work, env=env, capture_output=True, text=True, timeout=120)
 
     def sign_listed(self, **extra):
         env = dict(os.environ, **GIT_ENV, PATH=self.stubs + os.pathsep + os.environ["PATH"], CALL_LOG=self.log, RELEASE_NOTES_FILE=self.release_md, TMPDIR=self.tmp.name, WEB_EXT_API_KEY="user:1:1", WEB_EXT_API_SECRET="secret")
@@ -161,6 +161,17 @@ class ReleaseFlowCase(unittest.TestCase):
         builds = self.read(self.log + ".build_env").splitlines()
         self.assertEqual(builds, ["build key vars: 0"] * len(builds), "the AMO key never reaches the build")
         self.assertTrue(builds, "the stub build ran")
+
+    def test_release_minor_bumps_the_middle_number_through_the_whole_flow(self):
+        done = self.release(bump="minor")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        calls = self.calls()
+        self.assertTrue([call for call in calls if call.startswith("gh release create v1.1.0 ")], "the GitHub release is v1.1.0")
+        self.assertFalse([call for call in calls if "v1.0.2" in call], "no call names the patch version")
+        self.assertEqual(self.read(self.log + ".submitted_notes").splitlines()[-1], "Full release notes: https://github.com/uhs-robert/desertfox/releases/tag/v1.1.0")
+        for name in ("package.json", "package-lock.json", "src/manifest.json"):
+            self.assertEqual(json.loads(self.read(os.path.join(self.work, name)))["version"], "1.1.0", name)
+        self.assertIn("bump version to 1.1.0", self.git("log", "-1", "--format=%s").stdout)
 
     def test_the_listing_sync_runs_after_the_submit_with_the_key_and_the_reset_does_not_wait_for_it(self):
         done = self.release()
