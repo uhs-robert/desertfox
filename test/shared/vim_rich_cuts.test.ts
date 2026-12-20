@@ -7,6 +7,7 @@ import { land_edit } from "../../src/shared/vim_session/direct_adapter.ts";
 import type { TextBox } from "../../src/shared/vim_session/direct_adapter.ts";
 import { create_session } from "../../src/shared/vim_session/session.ts";
 import { create_rich_box, run_command } from "../../src/shared/vim_rich/box.ts";
+import type { SavedSession } from "../../src/shared/vim_session/session.ts";
 import type { RichBox } from "../../src/shared/vim_rich/box.ts";
 
 // An editor of one preformatted text node that lands each command, with a log of the text each one replaced and typed. `redraws` gives it a new node after each edit, as a framework does.
@@ -349,13 +350,13 @@ function quote_editor(parts: string[], cancels: (nth: number) => boolean = () =>
   const exec = (command: "insertText" | "delete" | "undo" | "redo", text?: string) => (command === "undo" || command === "redo" ? win.document.execCommand(command) : run_command(win, host, inner, command, text));
   // The rows as `parts` writes them, with each link and image where it stands.
   const markup = () => kept.map((leaf) => (leaf.localName === "br" ? "\n" : leaf.localName ? "![]" : leaf.parentNode === host ? leaf.data : `[${leaf.data}]`)).join("");
-  return { win, box, exec, log, reads: () => reads, undo_steps: () => undo_stack.length, markup, value_reads: () => value_reads, merge_next_edit: () => void (merges_next = true) };
+  return { win, box, exec, log, reads: () => reads, undo_steps: () => undo_stack.length, markup, value_reads: () => value_reads, merge_next_edit: () => void (merges_next = true), add_text_neutral_step: () => void undo_stack.push([kept, kept.map(({ data }) => data)]) };
 }
 
 const in_rows = (rows: string[]): string[] => rows.flatMap((row, at) => (at ? ["\n", row] : [row]));
 
 // `VGJ` through the session, as a host runs it.
-async function join_all_rows(editor: ReturnType<typeof quote_editor>, accept_changed = true, keys = "VGJ") {
+async function join_all_rows(editor: ReturnType<typeof quote_editor>, accept_changed = true, keys = "VGJ", saved?: SavedSession) {
   const toasts: string[] = [];
   const session = create_session<object>({
     focused: () => editor.box,
@@ -373,7 +374,7 @@ async function join_all_rows(editor: ReturnType<typeof quote_editor>, accept_cha
     read_register: () => Promise.resolve(undefined),
     write_registers: () => {},
     exec: editor.exec,
-  });
+  }, saved);
   const press = (key: string) => {
     const outcome = session.run([key], undefined, undefined);
     if (!(outcome instanceof Promise) && !outcome.ok && outcome.message) toasts.push(outcome.message);
@@ -386,7 +387,7 @@ async function join_all_rows(editor: ReturnType<typeof quote_editor>, accept_cha
   type(keys);
   // A key read in visual mode tells its refusal a moment later.
   await Promise.resolve();
-  return { toasts, press, type };
+  return { toasts, press, type, session };
 }
 
 test("J over thousands of rows of bare text is one edit and one undo step", async () => {
@@ -595,5 +596,91 @@ test("an editor with a history of its own reports no landed cuts, so no undo ste
     const editor = quote_editor(BODY, () => false, class_name);
     await edit_session(editor, "V299j~");
     assert.equal(editor.box.landed_cuts_! > 9, skips, class_name);
+  }
+});
+
+test("an editor that takes the undo key and merges the cuts into two steps undoes exactly the last group", async () => {
+  const editor = quote_editor(BODY);
+  const original = editor.markup();
+  const via_box = { ...editor, exec: (command: "insertText" | "delete" | "undo" | "redo", text?: string) => run_command(editor.win, editor.box.host_, editor.box, command, text) };
+  const { type, press } = await join_all_rows(via_box, true, "V2j~");
+  const small = editor.markup();
+  const base = editor.undo_steps();
+  // The page's own history takes the key: one press undoes half of the steps the large edit made.
+  Object.assign(editor.box.host_, {
+    dispatchEvent: (event: Event) => {
+      const group = editor.undo_steps() - (editor.undo_steps() > base ? base : 0);
+      for (let left = Math.ceil(group / 2); left > 0; left--) editor.win.document.execCommand("undo");
+      event.preventDefault();
+      return false;
+    },
+  });
+  type("V299j~");
+  assert.ok(editor.undo_steps() - base >= 300);
+  press("u");
+  assert.equal(editor.markup(), small, "the large group, and no step of the older one");
+  press("u");
+  assert.equal(editor.markup(), original);
+});
+
+test("a step that changed no text after a large edit ends the u before the edit's steps, as it does without the skipping", async () => {
+  const editor = quote_editor(BODY);
+  const original = editor.markup();
+  const { press } = await edit_session(editor, "V299j~");
+  const edited = editor.markup();
+  editor.add_text_neutral_step();
+  const steps = editor.undo_steps();
+  press("u");
+  assert.equal(editor.markup(), edited);
+  assert.equal(editor.undo_steps(), steps - 1, "only the formatting step");
+  press("u");
+  assert.equal(editor.markup(), original);
+});
+
+test("u after an edit the page refused in part leaves the typing before it", async (t) => {
+  let now = 0;
+  t.mock.method(Date, "now", () => (now += 10));
+  for (const accept_changed of [true, false]) {
+    const editor = quote_editor(BODY, (nth) => nth >= 1 && nth % 3 === 0);
+    editor.box.setSelectionRange(0, 0);
+    editor.exec("insertText", "typed ");
+    const typed = editor.markup();
+    const { press } = await join_all_rows(editor, accept_changed, "V299j~");
+    assert.equal(editor.markup(), typed, `the refused edit left nothing, accept_changed ${accept_changed}`);
+    const steps = editor.undo_steps();
+    press("u");
+    // No group of the session is left, so the one step of the page's history is the typing.
+    assert.equal(editor.undo_steps(), steps - 1);
+  }
+});
+
+test("u after . over a large edit takes only the repeat, and 2u takes a large and a small group", async () => {
+  const editor = quote_editor(BODY);
+  const original = editor.markup();
+  const { press, type } = await edit_session(editor, "V299j~");
+  const edited = editor.markup();
+  type(".");
+  const repeated = editor.markup();
+  assert.notEqual(repeated, edited);
+  const before = editor.value_reads();
+  press("u");
+  assert.equal(editor.markup(), edited);
+  assert.ok(editor.value_reads() - before <= 40, `${editor.value_reads() - before} reads`);
+  type("V4j~");
+  type("2u");
+  assert.equal(editor.markup(), original);
+});
+
+test("a stored group with a missing or bad sure walks as one with none", async () => {
+  for (const sure of [undefined, "many", -5, 1.5, 1e9, null]) {
+    const editor = quote_editor(BODY);
+    const original = editor.markup();
+    const { session } = await edit_session(editor, "V299j~");
+    const saved = session.save();
+    const bad = JSON.parse(JSON.stringify(saved)) as SavedSession;
+    bad.groups = bad.groups.map((group) => (typeof group === "number" ? group : { ...group, sure: sure as number }));
+    const { press } = await join_all_rows(editor, true, "", bad);
+    press("u");
+    assert.equal(editor.markup(), original, String(sure));
   }
 });
