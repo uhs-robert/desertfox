@@ -105,7 +105,7 @@ function make_exec(box: FakeBox, log: string[], on_call?: () => void): Exec {
   };
 }
 
-type Setup = { parts: (string | undefined)[]; box: FakeBox; deps: SessionDeps; log: string[]; modes: string[]; toasts: string[]; written: RegisterWrite[][]; reads: string[]; draws: string[]; drops: string[]; holds: Promise<unknown>[]; store: Map<string, Register>; focus: { element: FakeBox | null }; session: ReturnType<typeof create_session> };
+type Setup = { parts: (string | undefined)[]; box: FakeBox; deps: SessionDeps; log: string[]; modes: string[]; toasts: string[]; written: RegisterWrite[][]; reads: string[]; draws: string[]; block_events: string[]; drops: string[]; holds: Promise<unknown>[]; store: Map<string, Register>; focus: { element: FakeBox | null }; session: ReturnType<typeof create_session> };
 
 function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean; block?: boolean } = {}): Setup {
   const box = box_with(text, caret, options.page);
@@ -117,6 +117,7 @@ function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean
   const holds: Promise<unknown>[] = [];
   const parts: (string | undefined)[] = [];
   const draws: string[] = [];
+  const block_events: string[] = [];
   const drops: string[] = [];
   const store = new Map<string, Register>();
   const focus = { element: box as FakeBox | null };
@@ -130,7 +131,7 @@ function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean
       session.exit(mode);
     },
     set_part: (part) => parts.push(part),
-    block: () => (options.block ? { ...BLOCK_OPS, draw_: (_box, ends) => draws.push(`${ends.anchor} ${ends.caret}`), clear_: () => {} } : undefined),
+    block: () => (options.block ? { ...BLOCK_OPS, draw_: (_box, ends) => (draws.push(`${ends.anchor} ${ends.caret}`), block_events.push("draw")), clear_: () => void block_events.push(`clear after ${log.length} edits`) } : undefined),
     indent: () => ({ width: 4, expand: true }),
     load_block: () => undefined,
     hold_keys: (until) => holds.push(until),
@@ -141,7 +142,7 @@ function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean
   };
   const session = create_session(deps);
   session.start();
-  return { draws, drops, parts, box, deps, log, modes, toasts, written, reads, holds, store, focus, session };
+  return { draws, block_events, drops, parts, box, deps, log, modes, toasts, written, reads, holds, store, focus, session };
 }
 
 // Types keys as the key layer hands them over: the first key through a command, the rest through the sink.
@@ -1906,4 +1907,23 @@ test("two puts from + and * in a row land one after the other", async () => {
   await s.session.run(["p"], "+", undefined);
   await s.session.run(["p"], "*", undefined);
   assert.equal(s.box.value, "oXXne two");
+});
+
+test("the drawn block is cleared by the session: before the edit of a block key lands, on Escape and when the session exits, and not between block keys", async () => {
+  const edited = setup("abcd\nabcd\nabcd", 1, { block: true });
+  await type(edited, "<C-v>", "j", "l");
+  const after_draws = edited.block_events.lastIndexOf("draw") + 1;
+  assert.ok(edited.block_events.slice(edited.block_events.indexOf("draw")).every((event) => event === "draw"), "no clear while the block stays");
+  await type(edited, "d");
+  assert.equal(edited.block_events[after_draws], "clear after 0 edits", "the clear comes before the delete lands");
+  assert.equal(edited.log.length, 1);
+
+  const escaped = setup("abcd\nabcd", 1, { block: true });
+  await type(escaped, "<C-v>", "j", "<Escape>");
+  assert.equal(escaped.block_events.at(-1), "clear after 0 edits");
+
+  const left = setup("abcd\nabcd", 1, { block: true });
+  await type(left, "<C-v>", "j");
+  left.session.exit();
+  assert.equal(left.block_events.at(-1), "clear after 0 edits");
 });
