@@ -144,12 +144,17 @@ export async function run_cases(context) {
       // The command line opens from a DesertFox page.
       await home("bm_prefs_blur_end");
       await run_line(":set blur_on_load false");
+      // The next case opens a page whose field takes the focus as it loads, and that page still blurs it while the setting counts as on. The state leaves the field out once the setting is off.
+      await poll_until("the module state to drop blur_on_load", async () => {
+        const state = await steps.session_value("desertfox_browser_module_state");
+        return state !== null && state !== undefined && state.blur_on_load !== true;
+      });
     }
   });
 
   await run_case("a field on a page in a content process types, even for a key that comes right after the focus", async () => {
     await home("bm_remote_field");
-    // A data: page runs no content script, so the module is the only one that could take the key.
+    // DesertFox's content script runs on this data: page too, and the module leaves a key to it while it is live, so the key reaches the page whichever way the module reads the field. The case tests that a key typed into a just focused field stays in it.
     await open_tab(`data:text/html,${encodeURIComponent('<!doctype html><input id="f"><div style="height:4000px"></div>')}`);
     await focus_page();
     await in_selected_page(`(win) => { win.document.getElementById("f").focus(); return true; }`);
