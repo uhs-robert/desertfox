@@ -406,7 +406,7 @@ export async function run_cases(context) {
     await open_tab(`http://127.0.0.1:${closed_port}/`, { loaded: (spec) => spec.includes(String(closed_port)) });
     await poll_until("the error page", () => in_selected_page(`(win) => win.document.documentURI.startsWith("about:neterror")`));
     // The error page keeps its text in the open shadow root of net-error-card. The code has no comment: it travels as one line.
-    const picked_json = await in_selected_page(`(win) => {
+    const pick_text = () => in_selected_page(`(win) => {
       const doc = win.document;
       const root = doc.querySelector("net-error-card")?.shadowRoot ?? doc.body;
       const walker = doc.createTreeWalker(root, win.NodeFilter.SHOW_TEXT);
@@ -421,7 +421,17 @@ export async function run_cases(context) {
       }
       return JSON.stringify({ problem: "no text on the page" });
     }`);
-    const picked = typeof picked_json === "string" ? JSON.parse(picked_json) : { problem: `unexpected result ${JSON.stringify(picked_json)}` };
+    // The address comes before the card's text.
+    let picked;
+    try {
+      await poll_until("the error page to hold text", async () => {
+        const picked_json = await pick_text();
+        picked = typeof picked_json === "string" ? JSON.parse(picked_json) : { problem: `unexpected result ${JSON.stringify(picked_json)}` };
+        return picked.word?.length > 0;
+      });
+    } catch (error) {
+      throw new Error(`${error.message} (last read ${JSON.stringify(picked)})`, { cause: error });
+    }
     // Count the frame script's replies from the chrome side, so the case passes only when that path answered.
     await chrome(`(async () => { const core = Services.desertfox_key_test_selection ??= { replies: 0 }; core.replies = 0; core.listener ??= () => core.replies++; Services.mm.addMessageListener("desertfox-browser-module:selection-text", core.listener); })()`);
     on_teardown(() => chrome(`(async () => { const spy = Services.desertfox_key_test_selection; if (spy) Services.mm.removeMessageListener("desertfox-browser-module:selection-text", spy.listener); })()`));
