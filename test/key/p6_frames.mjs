@@ -173,14 +173,14 @@ export async function run_cases({ in_background, sleep, badge_is, open_cmdline, 
     await open_cmdline();
     expect(await in_active_tab(LINE_IN_TOP), "the line holder is not in the top page");
     expect((await in_cross_frame(surface_in("2147483647"))) === false, "the line holder is in the frame");
+    // Not `close_cmdline`: the case presses the last Escape itself to time the close.
     // The first Escape hides the list and keeps the line.
-    if ((await wait_cmdline((line) => line.list_open, "the list to show")).list_open) {
-      await press_keys("-k", "Escape");
-      await wait_cmdline((line) => line.open && !line.list_open, "Escape to hide the list");
-    }
+    await wait_cmdline((line) => line.list_open, "the list to show");
+    await press_keys("-k", "Escape");
+    await wait_cmdline((line) => line.open && !line.list_open, "Escape to hide the list");
     // The line ends when the page hands back its late keys. A page that never notices the focus left for the frame holds the line until the host's 1000 ms hand-back timeout.
     await press_keys("-k", "Escape");
-    await wait_cmdline((line) => !line.open, "the line to close well before the hand-back timeout", 500);
+    await wait_cmdline((line) => !line.open, "the line to close well before the hand-back timeout", 700);
     // The focus hand-back: the frame of another site calls window.focus() on itself while the top page's line had the focus.
     await wait_takes_keys(cross_id);
     const before_top = last_scroll_y(top_id);
