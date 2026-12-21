@@ -491,11 +491,11 @@ test("a delete of the empty row below a split quote takes that row's own break a
   };
   const text = (data: string) => item(undefined, [], data);
   // What Enter in a plain-text reply quote leaves: two halves with a `<br>` of their own between them.
-  const split_quote = (rows: string[], start: number, end: number) => {
+  const split_quote = (rows: string[], start: number, end: number, tail = "span") => {
     const quote_break = item("br", []);
     const row_break = item("br", []);
     const quote = item("span", [...rows.slice(0, -1).flatMap((row) => [text(row), item("br", [])]), text(rows.at(-1)!), quote_break]);
-    const host = item("body", [quote, row_break, item("span", [text("Body"), item("br", [])])]);
+    const host = item("body", [quote, row_break, item(tail, [text("Body"), item("br", [])])]);
     const selection = { anchorNode: host, anchorOffset: 0, focusNode: host, focusOffset: 0, setBaseAndExtent: (anchorNode: Item, anchorOffset: number, focusNode: Item, focusOffset: number) => void Object.assign(selection, { anchorNode, anchorOffset, focusNode, focusOffset }), getRangeAt: () => ({ setEndAfter: (node: Item) => void Object.assign(selection, { focusNode: node.parentNode, focusOffset: node.parentNode!.childNodes.indexOf(node) + 1 }) }) };
     const win = {
       MutationObserver: class { observe() {} takeRecords() { return [{}]; } },
@@ -527,6 +527,7 @@ test("a delete of the empty row below a split quote takes that row's own break a
   };
   assert.deepEqual(split_quote(["ab"], 2, 3), ["ab\n\nBody", "ab\nBody"]);
   assert.deepEqual(split_quote(["ab", "cd"], 4, 6), ["ab\ncd\n\nBody", "ab\nc\nBody"]);
+  assert.deepEqual(split_quote(["ab", "cd"], 3, 7, "div"), ["ab\ncd\n\nBody", "ab\nBody"]);
 });
 
 // A body of rows, each a link and a word, so a case change over them is one cut for each row.

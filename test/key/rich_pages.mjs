@@ -67,6 +67,7 @@ const MAIL_ROWS = {
   table: "<p>a</p>text<br><table><tbody><tr><td>x</td><td>y</td></tr></tbody></table><p>b</p>",
   block: "<ul><li>a</li></ul><br><div><br>Body</div><p>b</p>",
   feed: "<p>a</p><pre>b\n</pre>",
+  tail: "<p>Intro</p><pre>a\n\nb\n</pre>",
   last: "one<br>two",
   gap: "one<br><br>two",
   link: '<p>one</p><p><a href="#" id="a1">two</a></p>',
