@@ -954,3 +954,17 @@ test("a hidden id is not trusted before the tree names its parent: a sibling's w
   hung.fire_timers();
   assert.ok((await held).ok);
 });
+
+test("a parked frame its parent reports hidden leaves the wait, and a tree that hangs leaves it at the deadline with the labels kept", async () => {
+  const fake = harness({ 0: { count: 2 }, 3: { count: 5, silent: true } }, { parked: 3 });
+  const answer = await ended_early(fake, fake.hints.start(TAB, 0, { ...PARKED_START, hidden_frames: [3] }));
+  assert.ok(answer.ok && answer.labels.length === 2);
+  const hung = harness({ 0: { count: 2 }, 3: { count: 5, silent: true } }, { parked: 3, tree: () => new Promise(() => {}) });
+  const held = hung.hints.start(TAB, 0, { ...PARKED_START, hidden_frames: [3] });
+  await flush();
+  await flush();
+  assert.equal(hung.timers.size, 1, "the hidden word waits for the tree");
+  hung.fire_timers();
+  const late = await held;
+  assert.ok(late.ok && late.labels.length === 2);
+});

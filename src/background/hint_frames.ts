@@ -143,12 +143,11 @@ export function create_hint_frames(deps: HintFramesDeps) {
           void join_loaded_frame(tab_id, session_id, args, frame_id, wait);
         })
       : undefined;
-    // The tree only serves to find the frames inside a hidden frame, so nothing on the wait waits for it.
-    if (targets.every)
-      void refused_as(deps.frame_tree(tab_id), []).then((edges) => {
-        for (const { frame_id, parent_frame_id } of edges) if (parent_frame_id >= 0 && !wait.parents.has(String(frame_id))) wait.parents.set(String(frame_id), String(parent_frame_id));
-        wake_if_all_reported(tab_id, session_id);
-      });
+    // The tree confirms who named a hidden frame, and a parked run needs that too: its one frame can be the hidden one. Nothing on the wait waits for it.
+    void refused_as(deps.frame_tree(tab_id), []).then((edges) => {
+      for (const { frame_id, parent_frame_id } of edges) if (parent_frame_id >= 0 && !wait.parents.has(String(frame_id))) wait.parents.set(String(frame_id), String(parent_frame_id));
+      wake_if_all_reported(tab_id, session_id);
+    });
     // The bundle must run before the ask, or a frame that loads it now misses the ask. An injection that rejects leaves the count unknown, and the deadline ends the wait.
     if (!targets.every && targets.parked === undefined) wake();
     else
