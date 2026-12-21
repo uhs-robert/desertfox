@@ -482,6 +482,37 @@ test("a subframe search that ends with its line brings the mode back, and leaves
   }
 });
 
+// A command from outside the keys (the native host, the bridge, the popup) sets a mode while the search line is open. That mode closes the line itself, so the search ends with the newer mode already in place.
+test("an outside command that starts hints or insert while the search line is open keeps its mode, and the session ends", async () => {
+  for (const outside_mode of ["hint", "insert"] as const) {
+    const { open_line, set_mode, mode, sessions, ended } = search_lines("visual");
+    open_line();
+    set_mode(outside_mode);
+    let store!: () => void;
+    const search_end = sessions.end_search_(new Promise<void>((resolve) => (store = resolve)), () => {});
+    store();
+    await search_end;
+    assert.equal(mode(), outside_mode, `the ended search undid ${outside_mode}`);
+    assert.equal(sessions.open_(), undefined);
+    assert.equal(ended(), 1);
+  }
+});
+
+test("in a subframe, an outside command that starts hints or insert leaves the line first, and the late search end keeps that mode", async () => {
+  for (const outside_mode of ["hint", "insert"] as const) {
+    const { open_line, set_mode, mode, sessions } = search_lines("caret");
+    open_line();
+    set_mode(outside_mode);
+    let store!: () => void;
+    // The top frame's word comes after the frame left its line, so the line no longer holds the frame's mode.
+    const search_end = sessions.end_search_(new Promise<void>((resolve) => (store = resolve)), () => {}, () => false);
+    store();
+    await search_end;
+    assert.equal(mode(), outside_mode, `the ended search undid ${outside_mode}`);
+    assert.equal(sessions.open_(), undefined);
+  }
+});
+
 test("a session that ended or was replaced during the store gets no mode and no match from the ended search", async () => {
   for (const way_out of ["ended", "replaced"] as const) {
     const { open_line, close_line, set_mode, mode, sessions, log } = search_lines("visual");
