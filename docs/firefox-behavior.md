@@ -335,6 +335,7 @@ Measured in the key test (`test/key/p15_frame_mode.mjs`, Firefox 160) and on a p
 - `element instanceof HTMLElement` is false in a content script for an element of a same-origin child frame's document.
 - A focused child frame of another origin that gets `display: none` or `visibility: hidden` loses the focus: Firefox moves it to the top document, which gets a window `focus` event. A frame that gets `opacity: 0`, or a height of 0 with no border, keeps the focus and the keys. Measured in `test/key/p6_frames.mjs` (Firefox 160).
 - A child frame of another origin can call `window.focus()` on itself from a message handler while an extension iframe in the top document holds the focus. The focus moves into the child and its keys work. Measured in `test/key/p6_frames.mjs`, where the command line of the top document hands the focus back.
+- While an extension iframe in the top document holds the focus, a `window.focus()` in a child frame of another origin sends the iframe's window no `blur`. The iframe's `document.hasFocus()` turns false within about 15 ms. Measured in `test/key/p6_frames.mjs` (Firefox 162).
 
 ## The Google Sheets cell editor (sheets-cell-editor)
 
