@@ -830,7 +830,8 @@ function answer_across(end_keyboard_session: (session_id: string) => void): void
     const message = raw as HintFramesMessage;
     if (message.type === "hint_frames_end") end_keyboard_session(message.session_id);
     if (message.type === "hint_frames_collect") {
-      if (starting > 0) return undefined;
+      // A frame that loaded during the wait can be asked twice for one session, and a second collect would recount after the first report fixed its labels.
+      if (starting > 0 || across?.session_id === message.session_id) return undefined;
       clear();
       across = { session_id: message.session_id, args: message.args, typed: "" };
       void collect_here(across);
