@@ -268,9 +268,10 @@ async function load_page(t: TestContext, tag: string, { panel_start, list_chunk 
     input_listeners.keydown!({ isTrusted: true, isComposing: false, key, code: key, ...modifiers, preventDefault: () => void (cancelled = true) });
     return cancelled;
   };
-  const set_focus = (focused: boolean) => {
+  // `blur: false` is a focus move that Firefox reports with no blur: a frame of another site taking the focus.
+  const set_focus = (focused: boolean, { blur = true } = {}) => {
     has_focus = focused;
-    if (!focused) other_window_listeners.blur?.();
+    if (!focused && blur) other_window_listeners.blur?.();
   };
   return { draw_frame, frames, close_count: () => closes, release_panel_answer, root_style, body_classes, body_data, set_focus, input, input_listeners, list, panel, note, prompt, status, to_parent, to_background, sent, item_asks, model_ports, head, storage_listeners, post_start, press_enter, press, script_tags, list_tags, land_list, fail_list, keys_log, keys_is_open: () => keys_shown !== undefined };
 }
@@ -431,6 +432,28 @@ test("keys that reach the frame after Enter are typed nowhere and go back to the
   set_focus(false);
   await until(() => late_keys_of(host.received) !== undefined);
   assert.deepEqual([host.submits(), late_keys_of(host.received)], [submit_of("my.jira"), ["j", "x", "k"]]);
+});
+
+test("a frame of another site that takes the focus with no blur still gets the late keys back once the page lost the focus", async (t) => {
+  const { post_start, press_enter, press, set_focus } = await load_page(t, "late_keys_no_blur");
+  const host = post_start(TICKET, "jira");
+  await host.opened();
+  host.port.postMessage({ desertfox_cmdline: { kind: "focused" } });
+  set_focus(true);
+  await settle();
+  press_enter();
+  press("j");
+  host.port.postMessage({ desertfox_cmdline: { kind: "drain" } });
+  await settle();
+  assert.equal(late_keys_of(host.received), undefined);
+  press("k");
+  set_focus(false, { blur: false });
+  await until(() => late_keys_of(host.received) !== undefined);
+  assert.deepEqual(late_keys_of(host.received), ["j", "k"]);
+  // The blur that may still come later answers nothing a second time.
+  set_focus(false);
+  await settle();
+  assert.equal(host.received.filter((data) => (data as { desertfox_cmdline: { kind: string } }).desertfox_cmdline.kind === "drained").length, 1);
 });
 
 test("a forwarded Enter ends the line, so keys typed in the frame before the host said focused go back as late keys", async (t) => {
