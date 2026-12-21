@@ -1577,6 +1577,22 @@ test("another frame reports its count, takes a prefix before its labels, and run
   assert.equal(page.active_listeners.size, 0);
 });
 
+test("a second ask for the session a frame holds sends the same count again and keeps its candidates, and an ask for a newer session recounts", async () => {
+  const page = await page_with(["one", "two"]);
+  page.deliver({ type: "hint_frames_collect", session_id: "s1", args: { action: "background", filter: "links" } });
+  await settle();
+  page.links.pop();
+  page.deliver({ type: "hint_frames_collect", session_id: "s1", args: { action: "background", filter: "links" } });
+  await settle();
+  const report = (session_id: string, texts: string[]) => ({ type: "hint_frames_report", session_id, count: texts.length, texts });
+  assert.deepEqual(page.sent, [report("s1", ["one", "two"]), report("s1", ["one", "two"])]);
+  page.deliver({ type: "hint_frames_labels", session_id: "s1", labels: ["a", "s"] });
+  assert.deepEqual(page.labels(), ["a", "s"]);
+  page.deliver({ type: "hint_frames_collect", session_id: "s2", args: { action: "background", filter: "links" } });
+  await settle();
+  assert.deepEqual(page.sent.at(-1), report("s2", ["one"]));
+});
+
 test("another frame copies with the stored strip_tracking_params, not the shipped list", async () => {
   const page = await page_with(["one?utm_source=x"], { strip_tracking_params: [] });
   page.deliver({ type: "hint_frames_collect", session_id: "s1", args: { action: "copy", filter: "links" } });

@@ -693,3 +693,48 @@ test("a run that asks only the parked frame does not listen for loading frames",
   assert.equal(fake.load_listeners.size, 0);
   await pending;
 });
+
+test("a frame that reported and then loads a page that refuses scripts loses its old count and gets no labels", async () => {
+  const fake = harness({ 0: { count: 1 }, 3: { count: 2 }, 4: { count: 1, silent: true } });
+  const pending = fake.hints.start(TAB, 0, START);
+  await flush();
+  fake.load_frame(3, { count: 2, gone: true });
+  await flush();
+  await flush();
+  fake.fire_timers();
+  const answer = await pending;
+  assert.ok(answer.ok && answer.labels.length === 1);
+  assert.deepEqual(Object.keys((fake.data[KEY] as { labels: object }).labels), ["0"]);
+});
+
+test("hint mode ended after a reloaded frame's old count was dropped takes no report from its new page", async () => {
+  const fake = harness({ 0: { count: 1 }, 3: { count: 1 } , 4: { count: 1, silent: true } });
+  const pending = fake.hints.start(TAB, 0, START);
+  await flush();
+  fake.load_frame(3, { count: 2, silent: true });
+  await flush();
+  await flush();
+  await fake.hints.end(TAB, 0, "s1");
+  assert.deepEqual(await pending, { ok: false, reason: "ended" });
+  await fake.hints.report(TAB, 3, "s1", 2, ["x", "y"]);
+  assert.equal(fake.data[KEY], undefined);
+  assert.equal(fake.load_listeners.size, 0);
+});
+
+test("a second run after a reloaded frame's old count was dropped asks that frame in the new session, and the first session's late report counts nowhere", async () => {
+  const fake = harness({ 0: { count: 1 }, 3: { count: 1 }, 4: { count: 1, silent: true } });
+  const first = fake.hints.start(TAB, 0, START);
+  await flush();
+  const reloaded: FakeFrame = { count: 2, silent: true };
+  fake.load_frame(3, reloaded);
+  await flush();
+  await flush();
+  reloaded.silent = false;
+  const second = fake.hints.start(TAB, 0, START);
+  assert.deepEqual(await first, { ok: false, reason: "ended" });
+  await fake.hints.report(TAB, 3, "s1", 9);
+  await flush();
+  fake.fire_timers();
+  const answer = await second;
+  assert.ok(answer.ok && answer.session_id === "s2" && answer.labels.length === 3);
+});
