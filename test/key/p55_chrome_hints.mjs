@@ -13,6 +13,11 @@ const LABELS = `(async () => {
   const doc = w.document;
   const candidates = [...doc.querySelectorAll("toolbarbutton, tab.tabbrowser-tab, menubar > menu, richlistitem, button, moz-button, .tab-group-label")];
   for (const host of doc.querySelectorAll("sidebar-main")) if (host.shadowRoot) candidates.push(...host.shadowRoot.querySelectorAll("moz-button, button"));
+  // The module labels an infobar's close button (in the bar's shadow root) and its link, which the list above cannot see.
+  for (const bar of doc.querySelectorAll("notification-message")) {
+    candidates.push(...bar.querySelectorAll(".notification-link"));
+    if (bar.openOrClosedShadowRoot) candidates.push(...bar.openOrClosedShadowRoot.querySelectorAll("moz-button.close, .notification-link"));
+  }
   const describe = (el) => el.id || (el.classList.contains("tab-group-label") ? "group-label" : "") || (el.localName === "tab" ? "tab:" + [...w.gBrowser.tabs].indexOf(el) : el.localName + ":" + (el.getAttribute("label") ?? el.textContent.trim().slice(0, 20)));
   const out = [];
   for (const host of doc.querySelectorAll(".desertfox-chrome-hints")) {
