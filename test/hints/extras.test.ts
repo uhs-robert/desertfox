@@ -119,7 +119,9 @@ async function page_with(texts: string[], settings: Record<string, unknown> = {}
   const document_root = new FakeNode();
   const links: Link[] = [];
   // The page's frame elements: the box each has and the id `runtime.getFrameId` answers for it.
-  const frames: { box: { left: number; top: number; right: number; bottom: number; width: number; height: number }; frame_id: number }[] = [];
+  // `inner` are the frame elements of a frame the page can read.
+  type FakeFrameElement = { box: { left: number; top: number; right: number; bottom: number; width: number; height: number }; frame_id: number; inner?: FakeFrameElement[] };
+  const frames: FakeFrameElement[] = [];
   // Frame elements inside a closed shadow root of the page.
   const shadow_frames: typeof frames = [];
   const active_listeners = new Set<string>();
@@ -248,7 +250,14 @@ async function page_with(texts: string[], settings: Record<string, unknown> = {}
     return node;
   };
   // Only the walk for child frames matches a frame element, and no hint filter does.
-  const frame_element = (frame: (typeof frames)[number]) => ({ localName: "iframe", ownerDocument: doc, matches: (selector: string) => selector === FRAME_SELECTOR, getBoundingClientRect: () => frame.box, frame_id_: frame.frame_id });
+  const frame_element = (frame: FakeFrameElement): unknown => ({
+    localName: "iframe",
+    ownerDocument: doc,
+    matches: (selector: string) => selector === FRAME_SELECTOR,
+    getBoundingClientRect: () => frame.box,
+    frame_id_: frame.frame_id,
+    contentDocument: frame.inner && { defaultView: win, documentElement: document_root, querySelectorAll: () => frame.inner!.map(frame_element) },
+  });
   const shadow_host = { localName: "div", ownerDocument: doc, matches: () => false, getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }), openOrClosedShadowRoot: { ownerDocument: doc, querySelectorAll: () => shadow_frames.map(frame_element) } };
   links.push(...texts.map(make_link));
   end_page_before = () => set_mode("normal");
@@ -1568,7 +1577,7 @@ test("across frames a start the background never answers gives up after its wait
 // The fake window is 800 by 600.
 const box = (left: number, top: number, width: number, height: number) => ({ left, top, right: left + width, bottom: top + height, width, height });
 
-test("the report and the start name the child frames with no part in view: below, beside, with no area or with no box, and leave out one in view, one partly in view and one not made yet, also inside a shadow root", async () => {
+test("the report and the start name the child frames with no part in view: below, beside, with no area or with no box, and leave out one in view, one partly in view and one not made yet, also inside a shadow root, and none inside a readable frame", async () => {
   const frames = [
     { box: box(0, 0, 300, 200), frame_id: 11 },
     { box: box(0, 3200, 300, 200), frame_id: 12 },
@@ -1581,6 +1590,8 @@ test("the report and the start name the child frames with no part in view: below
   const collected = await page_with(["one"]);
   collected.frames.push(...frames);
   collected.shadow_frames.push({ box: box(0, 3200, 300, 200), frame_id: 21 }, { box: box(0, 0, 300, 200), frame_id: 22 });
+  // A readable frame in view whose own off-screen child is left to that frame's report.
+  collected.frames.push({ box: box(0, 300, 300, 200), frame_id: 31, inner: [{ box: box(0, 3200, 300, 200), frame_id: 32 }] });
   collected.deliver({ type: "hint_frames_collect", session_id: "s1", args: { action: "here", filter: "links" } });
   await settle();
   assert.deepEqual((collected.sent.at(-1) as { hidden_frames: number[] }).hidden_frames, [12, 13, 14, 15, 21]);

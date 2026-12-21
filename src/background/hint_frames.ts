@@ -64,13 +64,13 @@ const whole_count = (count: unknown): count is number => Number.isInteger(count)
 // More than any page puts in one frame. The list comes from a frame of any site, so it is cut there.
 const MAX_HIDDEN_FRAMES = 256;
 
-// A frame counts as hidden only when its own parent named it, once the parent is known: a frame cannot take a sibling or another frame's child out of the wait. A frame inside a hidden frame shows nothing either. The walk stops after as many steps as there are frames, so a bad parent record cannot loop it.
+// A frame counts as hidden only once the frame tree or its load event shows that its own parent named it: a frame cannot take a sibling or another frame's child out of the wait. Until then it is waited for. A frame inside a hidden frame shows nothing either. The walk stops after as many steps as there are frames, so a bad parent record cannot loop it.
 const is_hidden = (wait: Wait, frame_id: string): boolean => {
   let id: string | undefined = frame_id;
   for (let steps = 0; id !== undefined && steps <= wait.parents.size; steps++, id = wait.parents.get(id)) {
     const named_by = wait.hidden.get(id);
     const parent = wait.parents.get(id);
-    if (named_by && (parent === undefined || named_by.has(parent))) return true;
+    if (named_by && parent !== undefined && named_by.has(parent)) return true;
   }
   return false;
 };
