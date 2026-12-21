@@ -38,8 +38,14 @@ export async function run_cases({ run_case, press_keys, poll_until, open_page, w
     return last;
   };
   const wait_for_no_labels = (what) => poll_until(what, async () => total_of(await labels_by_frame()) === 0);
+  // A frame that commits after the 500 ms wait for frame counts gets no labels (docs/design/interfaces_hints.md), so each case starts once every frame of another origin has run its page script.
+  const open_frames_page = async (fixture, page_id) => {
+    const mark = events.length;
+    await open_page(fixture, page_id, { new_tab: true });
+    for (const name of fixture === "frames_hints" ? ["cross", "below"] : ["cross"]) await wait_event(mark, on_page(`${page_id}_${name}`, "visibility"), `the ${name} frame of ${page_id} to load`);
+  };
   const start_across_frames = async (page_id) => {
-    await open_page("frames_hints", page_id, { new_tab: true });
+    await open_frames_page("frames_hints", page_id);
     await run_line("hint --links --all-frames");
     return wait_for_labels("the labels of the top page and the cross-origin frame", 6);
   };
@@ -104,7 +110,7 @@ export async function run_cases({ run_case, press_keys, poll_until, open_page, w
   });
 
   await run_case("a rapid copy of text joins the picks of the cross-origin frame and the top page into one clipboard list", async () => {
-    await open_page("frames_hints", "fh_rapid", { new_tab: true });
+    await open_frames_page("frames_hints", "fh_rapid");
     await in_background(`navigator.clipboard.writeText("seed").then(() => true)`);
     await run_line("hint --links --all-frames --rapid --copy-text");
     let labels = await wait_for_labels("the labels of every frame", 6);
@@ -120,7 +126,7 @@ export async function run_cases({ run_case, press_keys, poll_until, open_page, w
   });
 
   await run_case("Space in the keyboard frame turns rapid on while the other frames hold labels, and the copy list takes picks from both", async () => {
-    await open_page("frames_hints", "fh_space_rapid", { new_tab: true });
+    await open_frames_page("frames_hints", "fh_space_rapid");
     await in_background(`navigator.clipboard.writeText("seed").then(() => true)`);
     await run_line("hint --links --all-frames --copy-text");
     let labels = await wait_for_labels("the labels of every frame", 6);
@@ -136,7 +142,7 @@ export async function run_cases({ run_case, press_keys, poll_until, open_page, w
   });
 
   await run_case("a pick of a field in the cross-origin frame focuses it there, and the keys typed after it reach the field", async () => {
-    await open_page("frames_field", "fh_field", { new_tab: true });
+    await open_frames_page("frames_field", "fh_field");
     await run_line("hint --inputs --all-frames");
     const labels = await wait_for_labels("the label of the field in the cross-origin frame", 1);
     const mark = events.length;
@@ -148,7 +154,7 @@ export async function run_cases({ run_case, press_keys, poll_until, open_page, w
   });
 
   await run_case("hint --caret across frames starts the caret in the cross-origin frame, and its keys move it there", async () => {
-    await open_page("frames_field", "fh_caret", { new_tab: true });
+    await open_frames_page("frames_field", "fh_caret");
     await run_line("hint --caret --all-frames --custom --selector=#cross_text");
     const labels = await wait_for_labels("the label of the text in the cross-origin frame", 1);
     const mark = events.length;
