@@ -482,6 +482,58 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     expect((await html()) === typed, `Ctrl+R landed the refused put: ${await html()}`);
   });
 
+  // `J` from the blank row of a preformatted block to its last row joins the rows that end the text, which Firefox lands only as two separate edits.
+  await run_case("plain: V j j J from the blank row of a trailing pre joins the rows, and one u brings all back", async () => {
+    const page_id = "rich_plain_collapse_mail_tail";
+    await enter(page_id);
+    const html = () => in_active_tab(`document.getElementById("box").innerHTML`);
+    const before = await html();
+    const mark = events.length;
+    await press_keys("g", "g", "2", "j", "V", "j", "j", "J");
+    await poll_until("the rows joined", async () => (await html()) === "<p>Intro</p><pre>a\nb</pre>").catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
+    expect(!events.slice(mark).some((event) => event.type === "toast" && event.page_id === page_id), "a toast says the edit was refused");
+    await press_keys("u");
+    await poll_until("the pre back after u", async () => (await html()) === before).catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
+  });
+
+  // A delete from the last row of a preformatted block into the paragraph below is cut in two as a quote is, and the block keeps its first row.
+  await run_case("plain: dj from the last row of a pre into the paragraph below keeps the first row, and one u brings all back", async () => {
+    const page_id = "rich_plain_collapse_pre_split";
+    await enter(page_id);
+    const html = () => in_active_tab(`document.getElementById("box").innerHTML`);
+    await in_active_tab(`document.getElementById("box").innerHTML = "<pre>a\\nb</pre><p>c</p><p>d</p>"; getSelection().collapse(document.getElementById("box").querySelector("pre").firstChild, 0); 0`);
+    const before = await html();
+    await press_keys("j", "d", "j");
+    await poll_until("the rows after dj", async () => (await in_active_tab(`document.getElementById("box").textContent`)) === "ad").catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
+    await press_keys("u");
+    await poll_until("the markup back after u", async () => (await html()) === before).catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
+  });
+
+  // Firefox drops a blank beside a blank typed over the edge of a style run, so the Replace run types it again and counts that edit as a step of the run.
+  for (const [name, start, keys, text] of [
+    ["R Space Backspace at the end of a bold run", "<p><b>b</b> c</p><p>zz</p>", ["R", "-k", "space", "-k", "BackSpace"], "b cz"],
+    ["3l R Space Space Backspace Backspace before a bold run", "<p>a b <b>c</b></p><p>zz</p>", ["3", "l", "R", "-k", "space", "-k", "space", "-k", "BackSpace", "-k", "BackSpace"], "a b cz"],
+  ])
+    await run_case(`plain: ${name} keeps the text, and one u brings back the text before the run but not the edit before it`, async () => {
+      const page_id = `rich_plain_collapse_replace_${keys.length}`;
+      await enter(page_id);
+      const html = () => in_active_tab(`document.getElementById("box").innerHTML`);
+      const text_now = () => in_active_tab(`document.getElementById("box").textContent.replace(/\\u00a0/g, " ")`);
+      await in_active_tab(`document.getElementById("box").innerHTML = ${JSON.stringify(start)}; getSelection().collapse(document.getElementById("box").querySelector("p").firstChild.firstChild ?? document.getElementById("box").querySelector("p").firstChild, 0); 0`);
+      // An edit before the run, so a u that walks one step too far takes it back and shows.
+      await press_keys("j", "x", "g", "g");
+      await poll_until("the edit before the run", async () => (await html()).endsWith("<p>z</p>")).catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
+      const before = await html();
+      const mark = events.length;
+      await press_keys(...keys);
+      await press_keys("-k", "Escape");
+      await wait_label(page_id, "VIM [N]");
+      await poll_until("the text after the run", async () => (await text_now()) === text).catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
+      expect(!events.slice(mark).some((event) => event.type === "toast" && event.page_id === page_id), "a toast says the edit was refused");
+      await press_keys("u");
+      await poll_until("the markup back after u", async () => (await html()) === before).catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
+    });
+
   // The caret is the node of the selection and the offset in it.
   for (const [name, rows, keys, after, caret] of [
     ["Vrx on the last row", "last", ["G", "V", "r", "x"], "one<br>xxx", "xxx:0"],
