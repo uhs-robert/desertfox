@@ -553,16 +553,61 @@ test("a frame that loads a new page after the injection is injected and asked ag
   assert.deepEqual(fake.of_type("hint_frames_collect").map((entry) => entry.frame_id), [undefined, 3]);
 });
 
-test("a frame that loads after it reported is not asked again", async () => {
+test("a frame that reported and then loads a new page drops its old count, and the new page's count gets the labels", async () => {
   const fake = harness({ 0: { count: 1 }, 3: { count: 1 }, 4: { count: 1, silent: true } });
   const pending = fake.hints.start(TAB, 0, START);
   await flush();
-  fake.load_frame(3, { count: 5 });
+  fake.load_frame(3, { count: 5, texts: texts_of(30, 5) });
+  await flush();
   await flush();
   fake.fire_timers();
   const answer = await pending;
-  assert.deepEqual(fake.of_type("hint_frames_collect").map((entry) => entry.frame_id), [undefined]);
-  assert.ok(answer.ok && answer.labels.length === 2);
+  assert.deepEqual(fake.of_type("hint_frames_collect").map((entry) => entry.frame_id), [undefined, 3]);
+  assert.ok(answer.ok && answer.labels.length === 6);
+  assert.deepEqual(answer.ok && answer.texts.slice(1), texts_of(30, 5));
+});
+
+test("the keyboard frame's own page finishing its parse keeps its count and is not asked", async () => {
+  const fake = harness({ 0: { count: 2 }, 3: { count: 1 } }, { inject: (frame_id) => (frame_id === undefined ? Promise.resolve([{ frame_id: 0, registered: true }, { frame_id: 3, registered: true }, { frame_id: 4, registered: false }]) : Promise.resolve([{ frame_id: frame_id, registered: true }])) });
+  const pending = fake.hints.start(TAB, 0, START);
+  await flush();
+  fake.load_frame(0, { count: 2 });
+  fake.fire_timers();
+  const answer = await pending;
+  assert.ok(answer.ok && answer.own_labels.length === 2);
+  assert.ok(!fake.of_type("hint_frames_collect").some((entry) => entry.frame_id === 0));
+});
+
+test("a page that loads before the first injection answers, and joins first, is not held for as still loading", async () => {
+  let first!: (frames: InjectedFrame[]) => void;
+  const fake = harness({ 0: { count: 1 }, 3: { count: 2, bare: true } }, { inject: (frame_id) => (frame_id === undefined ? new Promise<InjectedFrame[]>((resolve) => (first = resolve)) : Promise.resolve([{ frame_id: 3, registered: true }])) });
+  const pending = fake.hints.start(TAB, 0, START);
+  await flush();
+  fake.load_frame(3, { count: 2 });
+  await flush();
+  await flush();
+  first([{ frame_id: 0, registered: true }, { frame_id: 3, registered: false }]);
+  const answer = await pending;
+  assert.ok(answer.ok && answer.labels.length === 3);
+  assert.equal(fake.timers.size, 0, "the wait ended on the reports, not the deadline");
+});
+
+test("a page whose join is still out when the first injection answers holds the wait until the join is in", async () => {
+  let first!: (frames: InjectedFrame[]) => void;
+  let joined!: (frames: InjectedFrame[]) => void;
+  const fake = harness({ 0: { count: 1 }, 3: { count: 2, bare: true } }, { inject: (frame_id) => new Promise<InjectedFrame[]>((resolve) => (frame_id === undefined ? (first = resolve) : (joined = resolve))) });
+  const pending = fake.hints.start(TAB, 0, START);
+  await flush();
+  fake.load_frame(3, { count: 2 });
+  await flush();
+  first([{ frame_id: 0, registered: true }, { frame_id: 3, registered: false }]);
+  await flush();
+  await flush();
+  assert.equal(fake.timers.size, 1, "still waiting for the loading frame");
+  joined([{ frame_id: 3, registered: true }]);
+  const answer = await pending;
+  assert.ok(answer.ok && answer.labels.length === 3);
+  assert.equal(fake.timers.size, 0);
 });
 
 test("a frame that loads after the labels are out adds nothing, because the wait stopped listening", async () => {

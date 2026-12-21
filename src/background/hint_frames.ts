@@ -136,7 +136,7 @@ export function create_hint_frames(deps: HintFramesDeps) {
     return wait.texts;
   }
 
-  // A frame that commits its page after the first injection, or that navigated since, has no bundle in its new document and never heard the ask. The wait holds while its injection is out, and the deadline still ends it. A frame that holds the session already ignores the second ask.
+  // A frame that finished parsing a document may hold a new page: one that committed after the first injection, or one it navigated to since. That page has no bundle and never heard the ask, and a count from the frame's old page would buy labels the new one cannot draw. So the old count goes, and the frame is injected and asked again. A frame whose document is still the one that reported answers the second ask with its count again. The wait holds while the injection is out, and the deadline still ends it.
   async function join_loaded_frame(tab_id: number, session_id: string, args: Record<string, unknown>, frame_id: number, wait: Wait): Promise<void> {
     if (waits.get(session_id) !== wait) return;
     wait.joining++;
@@ -147,9 +147,19 @@ export function create_hint_frames(deps: HintFramesDeps) {
       wait.joining--;
     }
     if (registered) wait.late.add(String(frame_id));
-    const session = await in_turn(() => read(tab_id));
-    if (waits.get(session_id) !== wait || session?.session_id !== session_id) return;
-    if (registered && !(String(frame_id) in (session.reports ?? {}))) void send_quietly(tab_id, { type: "hint_frames_collect", session_id, args }, frame_id);
+    const session = await in_turn(async () => {
+      const current = await read(tab_id);
+      if (waits.get(session_id) !== wait || current?.session_id !== session_id || !current.reports) return undefined;
+      // The keyboard frame's count came with the start, and it answers no collect.
+      if (!registered || current.keyboard_frame === frame_id || !(String(frame_id) in current.reports)) return current;
+      const { [String(frame_id)]: _old, ...reports } = current.reports;
+      delete wait.texts[frame_id];
+      const next = { ...current, reports };
+      await write(tab_id, next);
+      return next;
+    });
+    if (!session) return;
+    if (registered && session.keyboard_frame !== frame_id) void send_quietly(tab_id, { type: "hint_frames_collect", session_id, args }, frame_id);
     wake_when_all_reported(session);
   }
 
