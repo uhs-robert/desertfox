@@ -708,7 +708,7 @@ test("a frame that reported and then loads a page that refuses scripts loses its
 });
 
 test("hint mode ended after a reloaded frame's old count was dropped takes no report from its new page", async () => {
-  const fake = harness({ 0: { count: 1 }, 3: { count: 1 } , 4: { count: 1, silent: true } });
+  const fake = harness({ 0: { count: 1 }, 3: { count: 1 }, 4: { count: 1, silent: true } });
   const pending = fake.hints.start(TAB, 0, START);
   await flush();
   fake.load_frame(3, { count: 2, silent: true });
@@ -737,4 +737,23 @@ test("a second run after a reloaded frame's old count was dropped asks that fram
   fake.fire_timers();
   const answer = await second;
   assert.ok(answer.ok && answer.session_id === "s2" && answer.labels.length === 3);
+});
+
+test("a frame refused on one page while it already moves to the next holds the wait, and the next page's count gets the labels", async () => {
+  const fake = harness({ 0: { count: 1 }, 3: { count: 1 }, 4: { count: 1, bare: true } });
+  const pending = fake.hints.start(TAB, 0, START);
+  await flush();
+  // Page A finished parsing, but the frame is navigating to page B, which Firefox answers as a refusal.
+  fake.load_frame(3, { count: 1, gone: true });
+  await flush();
+  await flush();
+  // Every other frame is in, which ended the wait before page B could join.
+  fake.load_frame(4, { count: 1 });
+  await flush();
+  await flush();
+  assert.equal(fake.timers.size, 1, "the wait still holds for the frame on its way to page B");
+  fake.load_frame(3, { count: 2 });
+  const answer = await pending;
+  assert.ok(answer.ok && answer.labels.length === 4);
+  assert.deepEqual(Object.keys((fake.data[KEY] as { labels: object }).labels), ["0", "3", "4"]);
 });

@@ -152,8 +152,8 @@ export function create_hint_frames(deps: HintFramesDeps) {
       if (waits.get(session_id) !== wait || current?.session_id !== session_id || !current.reports) return undefined;
       // The keyboard frame's count came with the start, and it answers no collect.
       if (current.keyboard_frame === frame_id) return current;
-      // A new page that refuses scripts never answers, so the wait stops counting on the frame.
-      if (!registered) (wait.expected?.delete(String(frame_id)), wait.loading.delete(String(frame_id)));
+      // A refusal can come from a frame already on its way to another page, so the frame holds the wait like a loading one, until that page joins or the deadline.
+      if (!registered) (wait.expected?.delete(String(frame_id)), wait.late.delete(String(frame_id)), wait.loading.add(String(frame_id)));
       if (!(String(frame_id) in current.reports)) return current;
       const { [String(frame_id)]: _old, ...reports } = current.reports;
       delete wait.texts[frame_id];
