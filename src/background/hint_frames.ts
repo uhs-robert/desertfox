@@ -54,23 +54,31 @@ export type HintFramesSession = {
 // Which frames a run asks. Every frame for `frames=all_frames`. Otherwise only the parked frame, or none when no frame is parked, so the keyboard frame's own labels come out at once.
 type Targets = { parked: number | undefined; every: boolean };
 
-// The in-memory side of a wait: the frames the first injection registered in, the frames it found still without a page, the frames that loaded later and registered, the frames whose late injection is still out (once per injection), the frames a parent reported hidden and each frame's parent, the call that ends the wait, and the candidate texts of the frames that reported. The texts stay out of storage.session: they can be hundreds of KB, and a restart ends the wait anyway.
-type Wait = { expected?: Set<string>; loading: Set<string>; late: Set<string>; joining: string[]; hidden: Set<string>; parents: Map<string, string>; wake: () => void; texts: Record<string, string[]> };
+// The in-memory side of a wait: the frames the first injection registered in, the frames it found still without a page, the frames that loaded later and registered, the frames whose late injection is still out (once per injection), the frames reported hidden with the frames that named them, each frame's parent, the call that ends the wait, and the candidate texts of the frames that reported. The texts stay out of storage.session: they can be hundreds of KB, and a restart ends the wait anyway.
+type Wait = { expected?: Set<string>; loading: Set<string>; late: Set<string>; joining: string[]; hidden: Map<string, Set<string>>; parents: Map<string, string>; wake: () => void; texts: Record<string, string[]> };
 
 const key_of = (tab_id: number): string => HINT_FRAMES_STORAGE_PREFIX + tab_id;
 
 const whole_count = (count: unknown): count is number => Number.isInteger(count) && (count as number) >= 0;
 
-// A frame inside a hidden frame shows nothing either. The walk stops after as many steps as there are frames, so a bad parent record cannot loop it.
+// More than any page puts in one frame. The list comes from a frame of any site, so it is cut there.
+const MAX_HIDDEN_FRAMES = 256;
+
+// A frame counts as hidden only when its own parent named it, once the parent is known: a frame cannot take a sibling or another frame's child out of the wait. A frame inside a hidden frame shows nothing either. The walk stops after as many steps as there are frames, so a bad parent record cannot loop it.
 const is_hidden = (wait: Wait, frame_id: string): boolean => {
   let id: string | undefined = frame_id;
-  for (let steps = 0; id !== undefined && steps <= wait.parents.size; steps++, id = wait.parents.get(id)) if (wait.hidden.has(id)) return true;
+  for (let steps = 0; id !== undefined && steps <= wait.parents.size; steps++, id = wait.parents.get(id)) {
+    const named_by = wait.hidden.get(id);
+    const parent = wait.parents.get(id);
+    if (named_by && (parent === undefined || named_by.has(parent))) return true;
+  }
   return false;
 };
 
-// The ids of the child frames that a frame found with no part in its view. Anything else in the list is dropped.
-const hide_frames = (wait: Wait, frame_ids: unknown) => {
-  if (Array.isArray(frame_ids)) for (const frame_id of frame_ids) if (Number.isInteger(frame_id) && frame_id > 0) wait.hidden.add(String(frame_id));
+// The ids of the child frames that `named_by` found with no part in its view. Anything else in the list is dropped.
+const hide_frames = (wait: Wait, frame_ids: unknown, named_by: number) => {
+  if (!Array.isArray(frame_ids)) return;
+  for (const frame_id of frame_ids.slice(0, MAX_HIDDEN_FRAMES)) if (Number.isInteger(frame_id) && frame_id > 0) wait.hidden.set(String(frame_id), (wait.hidden.get(String(frame_id)) ?? new Set()).add(String(named_by)));
 };
 
 // One text per candidate: a report that sends none, or too few, leaves "" for the rest.
@@ -122,11 +130,11 @@ export function create_hint_frames(deps: HintFramesDeps) {
   const send_quietly = (tab_id: number, message: HintFramesMessage, frame_id?: number) => best_effort(deps.send(tab_id, message, frame_id));
 
   // The keyboard frame's own count is in already, so only the other frames race the deadline.
-  async function collect(tab_id: number, session_id: string, args: Record<string, unknown>, own: Wait["texts"], targets: Targets, hidden_frames: unknown): Promise<Wait["texts"]> {
+  async function collect(tab_id: number, session_id: string, args: Record<string, unknown>, own: Wait["texts"], targets: Targets, keyboard_frame: number, hidden_frames: unknown): Promise<Wait["texts"]> {
     let wake!: () => void;
     const woken = new Promise<void>((resolve) => (wake = resolve));
-    const wait: Wait = { loading: new Set(), late: new Set(), joining: [], hidden: new Set(), parents: new Map(), wake, texts: own };
-    hide_frames(wait, hidden_frames);
+    const wait: Wait = { loading: new Set(), late: new Set(), joining: [], hidden: new Map(), parents: new Map(), wake, texts: own };
+    hide_frames(wait, hidden_frames, keyboard_frame);
     waits.set(session_id, wait);
     const timer = deps.set_timer(wake, deps.wait_ms);
     const stop_watching = targets.every
@@ -170,7 +178,9 @@ export function create_hint_frames(deps: HintFramesDeps) {
 
   // A frame that finished parsing a document may hold a new page: one that committed after the first injection, or one it navigated to since. That page has no bundle and never heard the ask, and a count from the frame's old page would buy labels the new one cannot draw. So the old count goes, and the frame is injected again and asked if the bundle registers there. A frame whose document is still the one that reported answers the second ask with its count again. The wait holds while the injection is out, and the deadline still ends it.
   async function join_loaded_frame(tab_id: number, session_id: string, args: Record<string, unknown>, frame_id: number, wait: Wait): Promise<void> {
-    if (waits.get(session_id) !== wait || is_hidden(wait, String(frame_id))) return;
+    if (waits.get(session_id) !== wait) return;
+    // Its load event can be what names its parent, so the frame may have been the last one the wait held for.
+    if (is_hidden(wait, String(frame_id))) return wake_if_all_reported(tab_id, session_id);
     wait.joining.push(String(frame_id));
     let registered = false;
     try {
@@ -219,7 +229,7 @@ export function create_hint_frames(deps: HintFramesDeps) {
       if (replaced) void send_quietly(tab_id, { type: "hint_frames_end", session_id: replaced.session_id });
       const every = request.args.frames === "all_frames";
       const targets = { every, parked: every ? undefined : await deps.parked_frame(tab_id) };
-      const texts = await collect(tab_id, session_id, request.args, whole_count(request.count) ? { [frame_id]: texts_for(request.count, request.texts) } : {}, targets, request.hidden_frames);
+      const texts = await collect(tab_id, session_id, request.args, whole_count(request.count) ? { [frame_id]: texts_for(request.count, request.texts) } : {}, targets, frame_id, request.hidden_frames);
       const labeled = await in_turn(async () => {
         const session = await read(tab_id);
         if (session?.session_id !== session_id) return undefined;
@@ -242,7 +252,7 @@ export function create_hint_frames(deps: HintFramesDeps) {
         if (!whole_count(count) || !wait) return;
         const session = await read(tab_id);
         if (session?.session_id !== session_id || !session.reports) return;
-        hide_frames(wait, hidden_frames);
+        hide_frames(wait, hidden_frames, frame_id);
         if (String(frame_id) in session.reports) return wake_when_all_reported(session);
         const next = { ...session, reports: { ...session.reports, [frame_id]: count } };
         await write(tab_id, next);

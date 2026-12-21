@@ -130,11 +130,11 @@ function observe_intersecting(elements: Element[]): Promise<Set<Element>> {
   });
 }
 
-// Firefox paints an off-screen frame of another process about once a second, so the count of such a child would come late and hold every frame's labels. Nothing of a child outside this frame's view can show, so the background stops waiting for it. `is_element_off_screen` places a box with no area on screen, hence the area test. A frame not made yet has the id -1.
+// Firefox paints an off-screen frame of another process about once a second, so the count of such a child would come late and hold every frame's labels. Nothing of a child outside this frame's view can show, so the background stops waiting for it. `is_element_off_screen` places a box with no area on screen, hence the area test. A frame not made yet has the id -1. `collect` also finds frames in shadow roots, and the ones inside a readable child frame are left to that frame's own report.
 const hidden_frames = (): number[] =>
-  Array.from(document.querySelectorAll("iframe,frame,embed,object")).flatMap((frame) => {
+  collect(document, { selector: "iframe,frame,embed,object" }).flatMap(({ element: frame, frames }) => {
     const { width, height } = frame.getBoundingClientRect();
-    const frame_id = width > 0 && height > 0 && !is_element_off_screen(frame) ? 0 : browser.runtime.getFrameId(frame);
+    const frame_id = frames.length || (width > 0 && height > 0 && !is_element_off_screen(frame)) ? 0 : browser.runtime.getFrameId(frame);
     return frame_id > 0 ? [frame_id] : [];
   });
 

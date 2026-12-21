@@ -883,3 +883,50 @@ test("a report that names hidden frames after the wait ended changes nothing", a
   assert.ok(answer.ok && answer.labels.length === 2);
   assert.deepEqual(Object.keys((fake.data[KEY] as { labels: object }).labels), ["0", "2"]);
 });
+
+test("a loading frame that its load event first places inside a hidden frame ends the wait when it was the last one held for", async () => {
+  // Frame 8 is missing from the tree, which was read before it existed.
+  const fake = harness({ 0: { count: 1 }, 4: { count: 0, silent: true }, 8: { count: 1, bare: true } }, { tree: async () => [{ frame_id: 4, parent_frame_id: 0 }] });
+  const pending = fake.hints.start(TAB, 0, { ...START, hidden_frames: [4] });
+  await flush();
+  await flush();
+  assert.equal(fake.timers.size, 1, "the loading frame holds the wait");
+  fake.load_frame(8, { count: 1 }, 4);
+  const answer = await ended_early(fake, pending);
+  assert.ok(answer.ok && answer.labels.length === 1);
+  assert.deepEqual(fake.injected, [undefined]);
+});
+
+test("a frame named hidden by a frame that is not its parent still holds the wait, once the tree names its parent", async () => {
+  for (const [named_by, hidden] of [[5, 2], [0, 9]] as const) {
+    // 2 and 5 are siblings under the top frame, and 9 is inside 2.
+    const fake = harness({ 0: { count: 1 }, 2: { count: 1 }, 5: { count: 1 }, 9: { count: 1, silent: true }, ...(hidden === 2 && { 2: { count: 1, silent: true } }) }, {
+      tree: async () => [{ frame_id: 2, parent_frame_id: 0 }, { frame_id: 5, parent_frame_id: 0 }, { frame_id: 9, parent_frame_id: 2 }],
+      hidden: named_by === 5 ? { 5: [hidden] } : {},
+    });
+    const pending = fake.hints.start(TAB, 0, { ...START, ...(named_by === 0 && { hidden_frames: [hidden] }) });
+    await flush();
+    await flush();
+    await flush();
+    assert.equal(fake.timers.size, 1, `frame ${hidden} named by ${named_by} was let go`);
+    fake.fire_timers();
+    assert.ok((await pending).ok);
+  }
+});
+
+test("a hidden list past its cap is cut, so an id beyond it still holds the wait", async () => {
+  const filler = Array.from({ length: 256 }, (_, index) => 1000 + index);
+  for (const [list, held] of [[[...filler, 4], true], [[4, ...filler], false]] as const) {
+    const fake = harness({ 0: { count: 1 }, 4: { count: 1, silent: true } });
+    const pending = fake.hints.start(TAB, 0, { ...START, hidden_frames: [...list] });
+    if (!held) {
+      await ended_early(fake, pending);
+      continue;
+    }
+    await flush();
+    await flush();
+    assert.equal(fake.timers.size, 1);
+    fake.fire_timers();
+    await pending;
+  }
+});

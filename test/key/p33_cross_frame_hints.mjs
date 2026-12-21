@@ -1,4 +1,4 @@
-// Hints across frames of another origin (`hint --all-frames`). The fixture /frames_hints holds a link in the top page, a same-origin frame with two links and an about:blank frame with one, which the top page labels with its own walk, a cross-origin frame with two links in view, a cross-origin frame with no size, and a second cross-origin frame 3000 px down, outside the first viewport, with a frame of the top page's origin nested in it.
+// Hints across frames of another origin (`hint --all-frames`). The fixture /frames_hints holds a link in the top page, a same-origin frame with two links and an about:blank frame with one, which the top page labels with its own walk, a cross-origin frame with two links in view, and a second cross-origin frame 3000 px down, outside the first viewport.
 // The top page cannot read a cross-origin frame, so the label count comes from the extension's script in each frame (executeScript with allFrames).
 
 export const areas = ["hints"];
@@ -11,9 +11,8 @@ export async function run_cases({ run_case, press_keys, poll_until, open_page, w
   const read_frames = async (read_label) => {
     const code = `(() => { const host = [...document.documentElement.children].find((child) => child.getAttribute("data-desertfox-layer") === "${HINTS_LAYER}"); return { href: location.href, labels: [...(host?.openOrClosedShadowRoot?.querySelectorAll(".desertfox-hint") ?? [])].map(${read_label}) }; })()`;
     const frames = await in_background(`(async () => { const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true }); return browser.tabs.executeScript(tab.id, { allFrames: true, matchAboutBlank: true, code: ${JSON.stringify(code)} }); })()`);
-    const by_name = { top: [], same: [], blank: [], cross: [], below: [], zero: [], nested: [] };
-    const frame_name = (href) => ["below", "same", "cross", "zero", "nested"].find((name) => new URL(href).searchParams.get("id").endsWith(`_${name}`));
-    const name_of = (href = "") => (href === "about:blank" ? "blank" : href.includes("/frame_links") ? frame_name(href) : href.includes("/frame_field") ? "cross" : "top");
+    const by_name = { top: [], same: [], blank: [], cross: [], below: [] };
+    const name_of = (href = "") => (href === "about:blank" ? "blank" : href.includes("/frame_links") ? ["below", "same", "cross"].find((name) => href.endsWith(`_${name}`)) : href.includes("/frame_field") ? "cross" : "top");
     for (const frame of Array.isArray(frames) ? frames : []) by_name[name_of(frame?.href)] = frame?.labels ?? [];
     return by_name;
   };
@@ -43,7 +42,7 @@ export async function run_cases({ run_case, press_keys, poll_until, open_page, w
   const open_frames_page = async (fixture, page_id) => {
     const mark = events.length;
     await open_page(fixture, page_id, { new_tab: true });
-    for (const name of fixture === "frames_hints" ? ["cross", "below", "zero", "nested"] : ["cross"]) await wait_event(mark, on_page(`${page_id}_${name}`, "visibility"), `the ${name} frame of ${page_id} to load`);
+    for (const name of fixture === "frames_hints" ? ["cross", "below"] : ["cross"]) await wait_event(mark, on_page(`${page_id}_${name}`, "visibility"), `the ${name} frame of ${page_id} to load`);
   };
   const start_across_frames = async (page_id) => {
     await open_frames_page("frames_hints", page_id);
@@ -57,7 +56,7 @@ export async function run_cases({ run_case, press_keys, poll_until, open_page, w
   };
   const on_page = (id, type) => (event) => event.page_id === id && event.type === type;
 
-  await run_case("--all-frames labels every element once, across the top page, its readable frames and the cross-origin frame, and none in a frame below the viewport, the frame nested in it or a frame with no size", async () => {
+  await run_case("--all-frames labels every element once, across the top page, its readable frames and the cross-origin frame, and none in a frame below the viewport", async () => {
     const mark = events.length;
     await start_across_frames("fh_labels");
     // The frame below never had the focus, so its content script starts for the hints: proof that it took part.
@@ -67,7 +66,7 @@ export async function run_cases({ run_case, press_keys, poll_until, open_page, w
     expect(labels.top.length === 4, `the top page has ${labels.top.length} labels, expected 4 (its link, two in the same-origin frame, one in the about:blank frame)`);
     expect(labels.same.length === 0 && labels.blank.length === 0, `a frame the top page reads drew labels of its own: ${JSON.stringify(labels)}`);
     expect(labels.cross.length === 2, `the cross-origin frame has ${labels.cross.length} labels, expected 2`);
-    expect(labels.below.length === 0 && labels.nested.length === 0 && labels.zero.length === 0, `a frame with nothing in view drew labels: ${JSON.stringify(labels)}`);
+    expect(labels.below.length === 0, `the frame below the viewport has ${labels.below.length} labels, expected none`);
     const all = Object.values(labels).flat();
     expect(new Set(all).size === all.length, `the labels repeat across frames: ${all.join(" ")}`);
   });

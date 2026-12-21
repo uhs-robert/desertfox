@@ -99,6 +99,8 @@ const settle = async () => {
   for (let turn = 0; turn < 6; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
+const FRAME_SELECTOR = "iframe,frame,embed,object";
+
 class FakeHtmlElement {}
 class FakeHtmlInputElement extends FakeHtmlElement {}
 
@@ -118,6 +120,8 @@ async function page_with(texts: string[], settings: Record<string, unknown> = {}
   const links: Link[] = [];
   // The page's frame elements: the box each has and the id `runtime.getFrameId` answers for it.
   const frames: { box: { left: number; top: number; right: number; bottom: number; width: number; height: number }; frame_id: number }[] = [];
+  // Frame elements inside a closed shadow root of the page.
+  const shadow_frames: typeof frames = [];
   const active_listeners = new Set<string>();
   const sent: unknown[] = [];
   const timings: unknown[] = [];
@@ -216,7 +220,7 @@ async function page_with(texts: string[], settings: Record<string, unknown> = {}
     createElement: () => new FakeNode(),
     addEventListener: () => {},
     elementFromPoint: () => null,
-    querySelectorAll: (selector: string) => (selector === "iframe,frame,embed,object" ? frames.map((frame) => ({ ownerDocument: doc, getBoundingClientRect: () => frame.box, frame_id_: frame.frame_id })) : [...links]),
+    querySelectorAll: () => [...links, ...frames.map(frame_element), ...(shadow_frames.length > 0 ? [shadow_host] : [])],
     // Only an unclosed bracket fails to parse here.
     createDocumentFragment: () => ({ querySelector: (selector: string) => { if (selector.includes("[") && !selector.includes("]")) throw new SyntaxError("bad selector"); } }),
   };
@@ -232,7 +236,7 @@ async function page_with(texts: string[], settings: Record<string, unknown> = {}
       click: () => node.on_click(),
       matches: (selector: string) => {
         if (selector === "a[") throw new SyntaxError("bad selector");
-        return true;
+        return selector !== FRAME_SELECTOR;
       },
       getBoundingClientRect: () => ({ left: 0, top: node.rect_top, right: 50, bottom: node.rect_top + 10 }),
       getClientRects: () => [{ left: 0, top: node.rect_top, right: 50, bottom: node.rect_top + 10 }],
@@ -243,6 +247,9 @@ async function page_with(texts: string[], settings: Record<string, unknown> = {}
     });
     return node;
   };
+  // Only the walk for child frames matches a frame element, and no hint filter does.
+  const frame_element = (frame: (typeof frames)[number]) => ({ localName: "iframe", ownerDocument: doc, matches: (selector: string) => selector === FRAME_SELECTOR, getBoundingClientRect: () => frame.box, frame_id_: frame.frame_id });
+  const shadow_host = { localName: "div", ownerDocument: doc, matches: () => false, getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }), openOrClosedShadowRoot: { ownerDocument: doc, querySelectorAll: () => shadow_frames.map(frame_element) } };
   links.push(...texts.map(make_link));
   end_page_before = () => set_mode("normal");
   const globals = globalThis as Record<string, unknown>;
@@ -307,6 +314,7 @@ async function page_with(texts: string[], settings: Record<string, unknown> = {}
   return {
     links,
     frames,
+    shadow_frames,
     sent,
     timings,
     repeat_records,
@@ -1560,7 +1568,7 @@ test("across frames a start the background never answers gives up after its wait
 // The fake window is 800 by 600.
 const box = (left: number, top: number, width: number, height: number) => ({ left, top, right: left + width, bottom: top + height, width, height });
 
-test("the report and the start name the child frames with no part in view: below, beside, with no area or with no box, and leave out one in view, one partly in view and one not made yet", async () => {
+test("the report and the start name the child frames with no part in view: below, beside, with no area or with no box, and leave out one in view, one partly in view and one not made yet, also inside a shadow root", async () => {
   const frames = [
     { box: box(0, 0, 300, 200), frame_id: 11 },
     { box: box(0, 3200, 300, 200), frame_id: 12 },
@@ -1572,9 +1580,10 @@ test("the report and the start name the child frames with no part in view: below
   ];
   const collected = await page_with(["one"]);
   collected.frames.push(...frames);
+  collected.shadow_frames.push({ box: box(0, 3200, 300, 200), frame_id: 21 }, { box: box(0, 0, 300, 200), frame_id: 22 });
   collected.deliver({ type: "hint_frames_collect", session_id: "s1", args: { action: "here", filter: "links" } });
   await settle();
-  assert.deepEqual((collected.sent.at(-1) as { hidden_frames: number[] }).hidden_frames, [12, 13, 14, 15]);
+  assert.deepEqual((collected.sent.at(-1) as { hidden_frames: number[] }).hidden_frames, [12, 13, 14, 15, 21]);
   const keyboard = await page_with(["one"]);
   keyboard.frames.push(...frames);
   keyboard.answer_start(across_answer(["a"], ["a"]));
