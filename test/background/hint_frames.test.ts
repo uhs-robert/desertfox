@@ -688,10 +688,15 @@ test("a nested frame that loads with its parent joins too, and the wait ends onc
 });
 
 test("a run that asks only the parked frame does not listen for loading frames", async () => {
-  const fake = harness({ 0: { count: 1 }, 3: { count: 1 } }, { parked: 3 });
+  // A silent parked frame keeps the wait open, so the check runs while the run collects.
+  const fake = harness({ 0: { count: 1 }, 3: { count: 1, silent: true } }, { parked: 3 });
   const pending = fake.hints.start(TAB, 0, { ...START, args: { ...START.args, frames: "same_origin" } });
+  await flush();
+  assert.equal(fake.timers.size, 1, "the run is still collecting");
   assert.equal(fake.load_listeners.size, 0);
+  fake.fire_timers();
   await pending;
+  assert.equal(fake.load_listeners.size, 0);
 });
 
 test("a frame that reported and then loads a page that refuses scripts loses its old count and gets no labels", async () => {
