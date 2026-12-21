@@ -19,8 +19,10 @@ type SessionStorage = Pick<typeof browser.storage.session, "get" | "set" | "remo
 
 export type HintFramesDeps = {
   storage: SessionStorage;
-  // Runs the hints bundle in every frame of the tab that takes scripts, or only in `frame_id`, and resolves with how many ran it. Rejects when one frame refuses, while the others still run it. A frame that is gone is a refusal. May never settle.
-  inject_all: (tab_id: number, frame_id?: number) => Promise<number>;
+  // Runs the hints bundle in every frame of the tab that takes scripts, or only in `frame_id`, and resolves with each frame that ran it and whether the bundle registered there. A frame without a content script, the blank document a frame shows until its first page commits, runs the bundle but cannot register, so it cannot answer until its page loads. Rejects when one frame refuses, while the others still run it. A frame that is gone is a refusal. May never settle.
+  inject_all: (tab_id: number, frame_id?: number) => Promise<InjectedFrame[]>;
+  // Calls `on_loaded` with each frame of the tab whose document finishes parsing, until the returned stop runs. A frame that commits its page after the first injection is reached this way.
+  watch_loaded_frames: (tab_id: number, on_loaded: (frame_id: number) => void) => () => void;
   // The cross-origin frame that took the focus on load and was handed back to the top page, if one is still recorded. See `tab_modes.ts`.
   parked_frame: (tab_id: number) => Promise<number | undefined>;
   // The parked frame is gone: end its record and tell the top page.
@@ -34,6 +36,8 @@ export type HintFramesDeps = {
   pick_ms: number;
 };
 
+export type InjectedFrame = { frame_id: number; registered: boolean };
+
 // Frame ids are object keys here, because the session goes through storage.
 // `reports` fills while the session collects. `labels` replaces it once the labels are out, and from then on the session takes no report.
 export type HintFramesSession = {
@@ -46,8 +50,8 @@ export type HintFramesSession = {
 // Which frames a run asks. Every frame for `frames=all_frames`. Otherwise only the parked frame, or none when no frame is parked, so the keyboard frame's own labels come out at once.
 type Targets = { parked: number | undefined; every: boolean };
 
-// The in-memory side of a wait: how many frames ran the bundle, the call that ends the wait, and the candidate texts of the frames that reported. The texts stay out of storage.session: they can be hundreds of KB, and a restart ends the wait anyway.
-type Wait = { expected?: number; wake: () => void; texts: Record<string, string[]> };
+// The in-memory side of a wait: the frames the first injection registered in, the frames it found still without a page, the frames that loaded later and registered, how many late injections are still out, the call that ends the wait, and the candidate texts of the frames that reported. The texts stay out of storage.session: they can be hundreds of KB, and a restart ends the wait anyway.
+type Wait = { expected?: Set<string>; loading: Set<string>; late: Set<string>; joining: number; wake: () => void; texts: Record<string, string[]> };
 
 const key_of = (tab_id: number): string => HINT_FRAMES_STORAGE_PREFIX + tab_id;
 
@@ -84,7 +88,10 @@ export function create_hint_frames(deps: HintFramesDeps) {
   const end_wait = (session: HintFramesSession | undefined) => session && waits.get(session.session_id)?.wake();
   const wake_when_all_reported = (session: HintFramesSession) => {
     const wait = waits.get(session.session_id);
-    if (wait?.expected !== undefined && Object.keys(session.reports ?? {}).length >= wait.expected) wait.wake();
+    if (!wait?.expected || wait.joining > 0) return;
+    const reported = session.reports ?? {};
+    const loaded = [...wait.loading].every((frame_id) => wait.late.has(frame_id));
+    if (loaded && [...wait.expected, ...wait.late].every((frame_id) => frame_id in reported)) wait.wake();
   };
   // The session the frame may act on: the tab's current one, with its labels out, and only for the frame that started it.
   const labeled_for = async (tab_id: number, frame_id: number, session_id: string): Promise<HintFramesSession | undefined> => {
@@ -98,16 +105,18 @@ export function create_hint_frames(deps: HintFramesDeps) {
   async function collect(tab_id: number, session_id: string, args: Record<string, unknown>, own: Wait["texts"], targets: Targets): Promise<Wait["texts"]> {
     let wake!: () => void;
     const woken = new Promise<void>((resolve) => (wake = resolve));
-    const wait: Wait = { wake, texts: own };
+    const wait: Wait = { loading: new Set(), late: new Set(), joining: 0, wake, texts: own };
     waits.set(session_id, wait);
     const timer = deps.set_timer(wake, deps.wait_ms);
+    const stop_watching = targets.every ? deps.watch_loaded_frames(tab_id, (frame_id) => void join_loaded_frame(tab_id, session_id, args, frame_id, wait)) : undefined;
     // The bundle must run before the ask, or a frame that loads it now misses the ask. A frame that refuses scripts rejects the count, and the deadline ends the wait.
     if (!targets.every && targets.parked === undefined) wake();
     else
       void deps.inject_all(tab_id, targets.every ? undefined : targets.parked).then(
         (injected) => {
-          // The keyboard frame's own count is in the reports already, and its frame is not among the injected ones unless every frame was.
-          wait.expected = targets.every ? injected : injected + 1;
+          wait.expected = new Set(injected.filter((frame) => frame.registered).map((frame) => String(frame.frame_id)));
+          // A frame still without its page holds the wait until it loads and joins, or until the deadline.
+          if (targets.every) for (const frame of injected) if (!frame.registered && !wait.late.has(String(frame.frame_id))) wait.loading.add(String(frame.frame_id));
           return ask_frames(tab_id, session_id, args, targets);
         },
         // A parked frame that refuses is gone: nothing else is coming, so the wait ends and the record goes with it.
@@ -121,9 +130,27 @@ export function create_hint_frames(deps: HintFramesDeps) {
       await woken;
     } finally {
       deps.clear_timer(timer);
+      stop_watching?.();
       waits.delete(session_id);
     }
     return wait.texts;
+  }
+
+  // A frame that commits its page after the first injection, or that navigated since, has no bundle in its new document and never heard the ask. The wait holds while its injection is out, and the deadline still ends it. A frame that holds the session already ignores the second ask.
+  async function join_loaded_frame(tab_id: number, session_id: string, args: Record<string, unknown>, frame_id: number, wait: Wait): Promise<void> {
+    if (waits.get(session_id) !== wait) return;
+    wait.joining++;
+    let registered = false;
+    try {
+      registered = (await refused_as(deps.inject_all(tab_id, frame_id), [])).some((frame) => frame.frame_id === frame_id && frame.registered);
+    } finally {
+      wait.joining--;
+    }
+    if (registered) wait.late.add(String(frame_id));
+    const session = await in_turn(() => read(tab_id));
+    if (waits.get(session_id) !== wait || session?.session_id !== session_id) return;
+    if (registered && !(String(frame_id) in (session.reports ?? {}))) void send_quietly(tab_id, { type: "hint_frames_collect", session_id, args }, frame_id);
+    wake_when_all_reported(session);
   }
 
   // A newer run can start while this one's injection runs. Its frames keep the latest ask only, so an ask for a session that has ended must not go out after the newer one. An injection that answers after the deadline asks nobody, because the labels are out.
@@ -238,7 +265,13 @@ export function browser_hint_frames_deps(): Omit<HintFramesDeps, "parked_frame" 
     storage: browser.storage.session,
     // Document start runs the bundle at once, so a frame that still loads reports instead of holding the labels until it is idle. The bundle registers once per page, so a frame that has it already only counts.
     // This skips the bundle host's load map. In a frame the user never entered, the bundle starts the waiting content script first, so the frame answers too.
-    inject_all: async (tab_id, frame_id) => (await browser.tabs.executeScript(tab_id, { file: "hints.js", runAt: "document_start", ...(frame_id === undefined ? { allFrames: true, matchAboutBlank: true } : { frameId: frame_id }) })).length,
+    // The bundle's last statement answers the frame's id and whether it registered there (the footer of hints.js in tools/build.mjs).
+    inject_all: async (tab_id, frame_id) => (await browser.tabs.executeScript(tab_id, { file: "hints.js", runAt: "document_start", ...(frame_id === undefined ? { allFrames: true, matchAboutBlank: true } : { frameId: frame_id }) })).filter((answer): answer is InjectedFrame => typeof (answer as InjectedFrame | undefined)?.frame_id === "number"),
+    watch_loaded_frames: (tab_id, on_loaded) => {
+      const listener = ({ tabId, frameId }: { tabId: number; frameId: number }) => void (tabId === tab_id && on_loaded(frameId));
+      browser.webNavigation.onDOMContentLoaded.addListener(listener);
+      return () => browser.webNavigation.onDOMContentLoaded.removeListener(listener);
+    },
     send: (tab_id, message, frame_id) => browser.tabs.sendMessage(tab_id, message, frame_id === undefined ? {} : { frameId: frame_id }),
     new_session_id: () => crypto.randomUUID(),
     set_timer: (callback, delay_ms) => setTimeout(callback, delay_ms),

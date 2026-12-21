@@ -134,8 +134,10 @@ const minified_entries = {
   // Not injected by the extension: the browser module loads it into a locked page's sandbox before content.js (src/content/locked_shim.ts). Last, so it moves no other bundle's names.
   locked_shim: "src/content/locked_shim.ts",
 };
+// The background injects hints.js into every frame for hints across frames and counts only the frames where it registered (background/hint_frames.ts). The script's last statement is what `executeScript` answers for a frame, and the bundle's own code ends inside its wrapper.
+const footers = { hints: "try{({frame_id:browser.runtime.getFrameId(window),registered:!!window.desertfox_hints_ready})}catch{}" };
 for (const [name, entry] of Object.entries(minified_entries)) {
-  await build_with_cache({ entryPoints: { [name]: entry }, outdir: out_dir, minify: true });
+  await build_with_cache({ entryPoints: { [name]: entry }, outdir: out_dir, minify: true, ...(footers[name] && { footer: { js: footers[name] } }) });
 }
 
 for (const file of ["manifest.json", "help/home.html", "newtab/newtab.html", "popup/popup.html", "cmdline/cmdline.html", "devtools/devtools.html"]) {

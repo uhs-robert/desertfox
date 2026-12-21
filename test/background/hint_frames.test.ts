@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assign_labels, create_hint_frames, HINT_FRAMES_PICK_MS, HINT_FRAMES_WAIT_MS, type HintFrames, type HintFramesDeps } from "../../src/background/hint_frames.ts";
+import { assign_labels, create_hint_frames, HINT_FRAMES_PICK_MS, HINT_FRAMES_WAIT_MS, type HintFrames, type HintFramesDeps, type InjectedFrame } from "../../src/background/hint_frames.ts";
 import type { HintFramesMessage } from "../../src/shared/messages/content.ts";
 import { make_labels } from "../../src/shared/hints/labels.ts";
 import { HINT_FRAMES_STORAGE_PREFIX } from "../../src/shared/config/storage_keys.ts";
@@ -9,8 +9,8 @@ const TAB = 7;
 const KEY = HINT_FRAMES_STORAGE_PREFIX + TAB;
 const LETTERS = "asdfghjkl";
 
-// A fake frame. `count` is what it reports to a collect, `silent` never reports, `gone` rejects every message (removed or navigated with no script), and `pick` answers a pick.
-type FakeFrame = { late?: boolean; count: number; texts?: string[]; silent?: boolean; gone?: boolean; pick?: (label: string, keys?: string[]) => unknown };
+// A fake frame. `count` is what it reports to a collect, `silent` never reports, `gone` rejects every message (removed or navigated with no script), `bare` runs the bundle without a content script (the blank document before a frame's first page commits), so the bundle does not register and the frame never hears a collect, and `pick` answers a pick.
+type FakeFrame = { late?: boolean; count: number; texts?: string[]; silent?: boolean; gone?: boolean; bare?: boolean; pick?: (label: string, keys?: string[]) => unknown };
 type StartRequest = { letters: string; args: Record<string, unknown>; count?: number; texts?: string[] };
 type Sent = { frame_id: number | undefined; message: HintFramesMessage & { session_id?: string } };
 
@@ -18,7 +18,7 @@ const flush = () => new Promise((resume) => setImmediate(resume));
 
 // One storage object stands for `storage.session`, so a second `create_hint_frames` on it is a restarted background.
 // `parked` is the frame the tab's record names as parked. `unparked` lists the frames the code ended the record of.
-function harness(frames: Record<number, FakeFrame>, options: { inject?: (frame_id?: number) => Promise<number>; parked?: number } = {}) {
+function harness(frames: Record<number, FakeFrame>, options: { inject?: (frame_id?: number) => Promise<InjectedFrame[]>; parked?: number } = {}) {
   const data: Record<string, unknown> = {};
   const timers = new Map<number, () => void>();
   let next_timer = 1;
@@ -31,6 +31,8 @@ function harness(frames: Record<number, FakeFrame>, options: { inject?: (frame_i
   const unparked: number[] = [];
   const injected: (number | undefined)[] = [];
   let parked = options.parked;
+  // The listeners `watch_loaded_frames` holds, so a test sees one end with its wait.
+  const load_listeners = new Set<(frame_id: number) => void>();
   let current: HintFrames;
   const deps: HintFramesDeps = {
     storage: {
@@ -42,7 +44,12 @@ function harness(frames: Record<number, FakeFrame>, options: { inject?: (frame_i
       injected.push(frame_id);
       if (options.inject) return options.inject(frame_id);
       if (frame_id !== undefined && (frames[frame_id] === undefined || frames[frame_id]!.gone)) throw new Error("No matching message handler");
-      return frame_id === undefined ? Object.keys(frames).length : 1;
+      return Object.keys(frames).map(Number).filter((id) => (frame_id === undefined || id === frame_id) && !frames[id]!.gone).map((id) => ({ frame_id: id, registered: !frames[id]!.bare }));
+    },
+    watch_loaded_frames: (tab_id, on_loaded) => {
+      assert.equal(tab_id, TAB);
+      load_listeners.add(on_loaded);
+      return () => void load_listeners.delete(on_loaded);
     },
     parked_frame: async () => parked,
     unpark: async (_tab_id, frame_id) => void (parked === frame_id && ((parked = undefined), unparked.push(frame_id))),
@@ -52,7 +59,7 @@ function harness(frames: Record<number, FakeFrame>, options: { inject?: (frame_i
       if (sends_hang) return new Promise(() => {});
       if (frame_id !== undefined && frames[frame_id]?.gone) throw new Error("Could not establish connection. Receiving end does not exist.");
       if (message.type === "hint_frames_collect") {
-        for (const [id, frame] of Object.entries(frames)) if ((frame_id === undefined || Number(id) === frame_id) && !frame.silent && !frame.gone && Number(id) !== keyboard_frame) void (frame.late ? flush() : Promise.resolve()).then(() => current.report(TAB, Number(id), message.session_id, frame.count, frame.texts ?? Array.from({ length: frame.count }, (_, index) => `${id}:${index}`)));
+        for (const [id, frame] of Object.entries(frames)) if ((frame_id === undefined || Number(id) === frame_id) && !frame.silent && !frame.gone && !frame.bare && Number(id) !== keyboard_frame) void (frame.late ? flush() : Promise.resolve()).then(() => current.report(TAB, Number(id), message.session_id, frame.count, frame.texts ?? Array.from({ length: frame.count }, (_, index) => `${id}:${index}`)));
       }
       if (message.type === "hint_frames_pick") return frames[frame_id!]?.pick?.(message.label, message.keys);
       return undefined;
@@ -81,6 +88,12 @@ function harness(frames: Record<number, FakeFrame>, options: { inject?: (frame_i
       };
     },
     restart: () => (current = create_hint_frames(deps)),
+    load_listeners,
+    // A frame finishes parsing a new document: it has a content script now, and the old one's bundle is gone.
+    load_frame: (frame_id: number, frame: FakeFrame) => {
+      frames[frame_id] = frame;
+      for (const listener of load_listeners) listener(frame_id);
+    },
     hang_sends: () => void (sends_hang = true),
     fire_timers: () => [...timers.values()].forEach((fire) => fire()),
     of_type: (type: HintFramesMessage["type"]) => sent.filter((entry) => entry.message.type === type),
@@ -88,6 +101,8 @@ function harness(frames: Record<number, FakeFrame>, options: { inject?: (frame_i
 }
 
 const texts_of = (frame_id: number, count: number) => Array.from({ length: count }, (_, index) => `${frame_id}:${index}`);
+
+const both_registered: InjectedFrame[] = [{ frame_id: 0, registered: true }, { frame_id: 2, registered: true }];
 
 // The harness adds the keyboard frame's own count.
 const START: StartRequest = { letters: LETTERS, args: { action: "here", filter: "clickable", frames: "all_frames" } };
@@ -305,7 +320,7 @@ test("a report with a count that is not a whole number is dropped", async () => 
 
 test("an injection that never answers still ends the wait at the deadline", async () => {
   // Firefox can leave an injection into a navigating frame unanswered.
-  const fake = harness({ 0: { count: 2 } }, { inject: () => new Promise<number>(() => {}) });
+  const fake = harness({ 0: { count: 2 } }, { inject: () => new Promise<InjectedFrame[]>(() => {}) });
   const pending = fake.hints.start(TAB, 0, START);
   await flush();
   fake.fire_timers();
@@ -315,15 +330,15 @@ test("an injection that never answers still ends the wait at the deadline", asyn
 });
 
 test("a run whose injection answers after a newer run's sends no collect for its dead session", async () => {
-  const injections: Array<(count: number) => void> = [];
-  const fake = harness({ 0: { count: 1 }, 2: { count: 1 } }, { inject: () => new Promise<number>((resolve) => injections.push(resolve)) });
+  const injections: Array<(frames: InjectedFrame[]) => void> = [];
+  const fake = harness({ 0: { count: 1 }, 2: { count: 1 } }, { inject: () => new Promise<InjectedFrame[]>((resolve) => injections.push(resolve)) });
   const first = fake.hints.start(TAB, 0, START);
   await flush();
   const second = fake.hints.start(TAB, 0, START);
   await flush();
-  injections[1]!(2);
+  injections[1]!(both_registered);
   await second;
-  injections[0]!(2);
+  injections[0]!(both_registered);
   await first;
   await flush();
   assert.deepEqual(fake.of_type("hint_frames_collect").map((entry) => entry.message.session_id), ["s2"]);
@@ -339,13 +354,13 @@ test("the keyboard frame's own count is in before the wait, so a slow top page k
 });
 
 test("an injection that answers after the deadline sends no collect, because the labels are out", async () => {
-  let injected!: (count: number) => void;
-  const fake = harness({ 0: { count: 1 }, 2: { count: 1 } }, { inject: () => new Promise<number>((resolve) => (injected = resolve)) });
+  let injected!: (frames: InjectedFrame[]) => void;
+  const fake = harness({ 0: { count: 1 }, 2: { count: 1 } }, { inject: () => new Promise<InjectedFrame[]>((resolve) => (injected = resolve)) });
   const pending = fake.hints.start(TAB, 0, START);
   await flush();
   fake.fire_timers();
   assert.deepEqual(await pending, { ok: true, session_id: "s1", labels: ["a"], own_labels: ["a"], texts: ["0:0"] });
-  injected(2);
+  injected(both_registered);
   await flush();
   assert.deepEqual(fake.of_type("hint_frames_collect"), []);
 });
@@ -499,4 +514,137 @@ test("a collect aimed at the parked frame is answered by that frame only: a sile
   const answer = await started;
   assert.deepEqual(fake.of_type("hint_frames_collect").map((entry) => entry.frame_id), [3]);
   assert.equal(answer.ok && answer.labels.length, 2, "only the top page's labels: frame 5 added none");
+});
+
+test("a frame still on its blank document at the injection holds the wait, joins when its page loads, and gets labels", async () => {
+  const fake = harness({ 0: { count: 1 }, 3: { count: 2, bare: true } });
+  const pending = fake.hints.start(TAB, 0, START);
+  await flush();
+  assert.equal(fake.timers.size, 1, "the wait holds for the loading frame");
+  fake.load_frame(3, { count: 2 });
+  const answer = await pending;
+  assert.deepEqual(fake.injected, [undefined, 3]);
+  assert.deepEqual(fake.of_type("hint_frames_collect").map((entry) => entry.frame_id), [undefined, 3]);
+  assert.ok(answer.ok && answer.labels.length === 3);
+  assert.deepEqual(fake.of_type("hint_frames_labels").map((entry) => entry.frame_id), [3]);
+  assert.equal(fake.load_listeners.size, 0);
+  assert.equal(fake.timers.size, 0);
+});
+
+test("a frame whose page never loads ends the wait at the deadline, and the others get labels", async () => {
+  const fake = harness({ 0: { count: 1 }, 2: { count: 1 }, 3: { count: 2, bare: true } });
+  const pending = fake.hints.start(TAB, 0, START);
+  await flush();
+  assert.equal(fake.timers.size, 1);
+  fake.fire_timers();
+  const answer = await pending;
+  assert.ok(answer.ok && answer.labels.length === 2);
+  assert.equal(fake.load_listeners.size, 0);
+});
+
+test("a frame that loads a new page after the injection is injected and asked again, and its new count gets the labels", async () => {
+  // The first document took the bundle and the ask, then navigated before it reported.
+  const fake = harness({ 0: { count: 1 }, 3: { count: 1, silent: true } });
+  const pending = fake.hints.start(TAB, 0, START);
+  await flush();
+  fake.load_frame(3, { count: 2 });
+  const answer = await pending;
+  assert.ok(answer.ok && answer.labels.length === 3);
+  assert.deepEqual(fake.of_type("hint_frames_collect").map((entry) => entry.frame_id), [undefined, 3]);
+});
+
+test("a frame that loads after it reported is not asked again", async () => {
+  const fake = harness({ 0: { count: 1 }, 3: { count: 1 }, 4: { count: 1, silent: true } });
+  const pending = fake.hints.start(TAB, 0, START);
+  await flush();
+  fake.load_frame(3, { count: 5 });
+  await flush();
+  fake.fire_timers();
+  const answer = await pending;
+  assert.deepEqual(fake.of_type("hint_frames_collect").map((entry) => entry.frame_id), [undefined]);
+  assert.ok(answer.ok && answer.labels.length === 2);
+});
+
+test("a frame that loads after the labels are out adds nothing, because the wait stopped listening", async () => {
+  const fake = harness({ 0: { count: 1 }, 3: { count: 1 } });
+  const answer = await fake.hints.start(TAB, 0, START);
+  assert.equal(fake.load_listeners.size, 0);
+  fake.load_frame(5, { count: 2 });
+  await flush();
+  assert.deepEqual(fake.injected, [undefined]);
+  assert.ok(answer.ok && answer.labels.length === 2);
+  assert.deepEqual(Object.keys((fake.data[KEY] as { labels: object }).labels), ["0", "3"]);
+});
+
+test("a late injection that answers after the deadline asks nobody and adds no labels", async () => {
+  let late_injected!: (frames: InjectedFrame[]) => void;
+  const fake = harness({ 0: { count: 1 }, 3: { count: 2, bare: true } }, { inject: (frame_id) => (frame_id === undefined ? Promise.resolve([{ frame_id: 0, registered: true }, { frame_id: 3, registered: false }]) : new Promise<InjectedFrame[]>((resolve) => (late_injected = resolve))) });
+  const pending = fake.hints.start(TAB, 0, START);
+  await flush();
+  fake.load_frame(3, { count: 2 });
+  await flush();
+  fake.fire_timers();
+  const answer = await pending;
+  late_injected([{ frame_id: 3, registered: true }]);
+  await flush();
+  await flush();
+  assert.ok(answer.ok && answer.labels.length === 1);
+  assert.deepEqual(fake.of_type("hint_frames_collect").map((entry) => entry.frame_id), [undefined]);
+});
+
+test("a frame removed during the wait ends it only at the deadline, and the listener goes with the wait", async () => {
+  const fake = harness({ 0: { count: 1 }, 3: { count: 1, silent: true } });
+  const pending = fake.hints.start(TAB, 0, START);
+  await flush();
+  assert.equal(fake.load_listeners.size, 1);
+  fake.fire_timers();
+  const answer = await pending;
+  assert.ok(answer.ok && answer.labels.length === 1);
+  assert.equal(fake.load_listeners.size, 0);
+});
+
+test("hint mode ended during the wait stops the listener, and a frame that loads then is not injected", async () => {
+  const fake = harness({ 0: { count: 1 }, 3: { count: 2, bare: true } });
+  const pending = fake.hints.start(TAB, 0, START);
+  await flush();
+  await fake.hints.end(TAB, 0, "s1");
+  assert.deepEqual(await pending, { ok: false, reason: "ended" });
+  assert.equal(fake.load_listeners.size, 0);
+  fake.load_frame(3, { count: 2 });
+  await flush();
+  assert.deepEqual(fake.injected, [undefined]);
+});
+
+test("back to back runs: a frame that loads during the second wait joins only the second session", async () => {
+  const fake = harness({ 0: { count: 1 }, 3: { count: 2, bare: true } });
+  const first = fake.hints.start(TAB, 0, START);
+  await flush();
+  const second = fake.hints.start(TAB, 0, START);
+  assert.deepEqual(await first, { ok: false, reason: "ended" });
+  await flush();
+  assert.equal(fake.load_listeners.size, 1);
+  fake.load_frame(3, { count: 2 });
+  const answer = await second;
+  assert.ok(answer.ok && answer.session_id === "s2" && answer.labels.length === 3);
+  const late_collects = fake.of_type("hint_frames_collect").filter((entry) => entry.frame_id === 3);
+  assert.deepEqual(late_collects.map((entry) => entry.message.session_id), ["s2"]);
+});
+
+test("a nested frame that loads with its parent joins too, and the wait ends once both reported", async () => {
+  const fake = harness({ 0: { count: 1 }, 3: { count: 1, bare: true } });
+  const pending = fake.hints.start(TAB, 0, START);
+  await flush();
+  // The parent's page holds a frame of its own that was not there at the injection.
+  fake.load_frame(3, { count: 1 });
+  fake.load_frame(8, { count: 2 });
+  const answer = await pending;
+  assert.ok(answer.ok && answer.labels.length === 4);
+  assert.deepEqual(fake.injected, [undefined, 3, 8]);
+});
+
+test("a run that asks only the parked frame does not listen for loading frames", async () => {
+  const fake = harness({ 0: { count: 1 }, 3: { count: 1 } }, { parked: 3 });
+  const pending = fake.hints.start(TAB, 0, { ...START, args: { ...START.args, frames: "same_origin" } });
+  assert.equal(fake.load_listeners.size, 0);
+  await pending;
 });
