@@ -796,6 +796,10 @@ function answer_across(end_keyboard_session: (session_id: string) => void): void
     }
     if (across !== current) return;
     current.found = found;
+    report_found(current, found);
+  }
+
+  function report_found(current: Across, found: Found[]): void {
     void best_effort(browser.runtime.sendMessage({ type: "hint_frames_report", session_id: current.session_id, count: found.length, texts: texts_of(found) } satisfies HintFramesReport));
   }
 
@@ -830,8 +834,12 @@ function answer_across(end_keyboard_session: (session_id: string) => void): void
     const message = raw as HintFramesMessage;
     if (message.type === "hint_frames_end") end_keyboard_session(message.session_id);
     if (message.type === "hint_frames_collect") {
-      // A frame that loaded during the wait can be asked twice for one session, and a second collect would recount after the first report fixed its labels.
-      if (starting > 0 || across?.session_id === message.session_id) return undefined;
+      if (starting > 0) return undefined;
+      // The background asks again when this frame's document finishes parsing during the wait, and drops the count it had, so the same document sends that count again instead of recounting.
+      if (across?.session_id === message.session_id) {
+        if (across.found) report_found(across, across.found);
+        return undefined;
+      }
       clear();
       across = { session_id: message.session_id, args: message.args, typed: "" };
       void collect_here(across);
