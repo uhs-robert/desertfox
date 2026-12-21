@@ -11,7 +11,7 @@ import type { SavedSession } from "../../src/shared/vim_session/session.ts";
 import type { RichBox } from "../../src/shared/vim_rich/box.ts";
 
 // An editor of one preformatted text node that lands each command, with a log of the text each one replaced and typed. `redraws` gives it a new node after each edit, as a framework does.
-function text_editor(text: string, redraws = false) {
+function text_editor(text: string, redraws = false, white_space = "pre-wrap") {
   let node = { nodeType: 3, data: text, length: Infinity };
   let reads = 0;
   let records: unknown[] = [];
@@ -42,7 +42,7 @@ function text_editor(text: string, redraws = false) {
       }
     },
     getSelection: () => selection,
-    getComputedStyle: (element: unknown) => (element === host && reads++, { display: "block", whiteSpace: "pre-wrap" }),
+    getComputedStyle: (element: unknown) => (element === host && reads++, { display: "block", whiteSpace: white_space }),
     document: {
       createRange: () => {
         let [start, end] = [0, 0];
@@ -709,4 +709,14 @@ test("an edit that lands without a command of the box takes no count from the ed
   const { session } = await join_all_rows(direct, true, "V~");
   const [group] = session.save().groups;
   assert.equal(typeof group === "object" && group.sure, 0);
+});
+
+test("a put or a delete that leaves a blank the page collapses is not typed again", () => {
+  for (const [insert, start, end] of [["", 4, 5], ["x ", 4, 4]] as const) {
+    const editor = text_editor("a  b  c", false, "normal");
+    assert.equal(editor.box.value, "a b c");
+    assert.equal(editor.run(start, end, insert), true);
+    assert.equal(editor.log.length, 1, `${JSON.stringify(insert)} is one edit`);
+    assert.equal(editor.box.landed_cuts_, 1);
+  }
 });
