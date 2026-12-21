@@ -135,10 +135,11 @@ export function create_sessions({ host, page_text, start_, foreign_move_, first_
     async end_search_(search_ended: Promise<void>, follow: (open: Session) => void, line_holds_mode?: () => boolean): Promise<void> {
       const ending = search_hold;
       const mode_at_end = host.get_mode();
-      // A subframe's search ends while the top frame's line still holds the subframe's mode, and the line's own end brings normal mode. A `:` line opened after that end takes the same mode, so only `line_holds_mode` tells the two apart.
+      // The line's own end leaves normal mode. A subframe's search ends while the top frame's line still holds the subframe's mode, and the line's own end brings normal mode. A `:` line opened after that end takes the same mode, so only `line_holds_mode` tells the two apart.
+      // Any other mode here took the line's place itself, as a command from outside the keys can, so it is newer.
       const is_mode_as_search_left_it = () => {
         const now = host.get_mode();
-        return mode_at_end === "cmdline" ? now === "normal" || (now === mode_at_end && line_holds_mode?.()) : now === mode_at_end;
+        return mode_at_end === "cmdline" ? now === "normal" || (now === mode_at_end && line_holds_mode?.()) : now === mode_at_end && now === "normal";
       };
       try {
         await search_ended;
