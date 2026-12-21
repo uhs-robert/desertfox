@@ -504,7 +504,7 @@ export async function run_cases({ open_page, press_keys, in_active_tab, poll_unt
     await in_active_tab(`document.getElementById("box").innerHTML = "<pre>a\\nb</pre><p>c</p><p>d</p>"; getSelection().collapse(document.getElementById("box").querySelector("pre").firstChild, 0); 0`);
     const before = await html();
     await press_keys("j", "d", "j");
-    await poll_until("the rows after dj", async () => (await in_active_tab(`document.getElementById("box").textContent`)) === "ad").catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
+    await poll_until("the rows after dj", async () => (await html()) === "<pre>a</pre><p>d</p>").catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
     await press_keys("u");
     await poll_until("the markup back after u", async () => (await html()) === before).catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
   });
