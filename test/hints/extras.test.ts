@@ -116,6 +116,8 @@ async function page_with(texts: string[], settings: Record<string, unknown> = {}
   let parked_frame = false;
   const document_root = new FakeNode();
   const links: Link[] = [];
+  // The page's frame elements: the box each has and the id `runtime.getFrameId` answers for it.
+  const frames: { box: { left: number; top: number; right: number; bottom: number; width: number; height: number }; frame_id: number }[] = [];
   const active_listeners = new Set<string>();
   const sent: unknown[] = [];
   const timings: unknown[] = [];
@@ -214,7 +216,7 @@ async function page_with(texts: string[], settings: Record<string, unknown> = {}
     createElement: () => new FakeNode(),
     addEventListener: () => {},
     elementFromPoint: () => null,
-    querySelectorAll: () => [...links],
+    querySelectorAll: (selector: string) => (selector === "iframe,frame,embed,object" ? frames.map((frame) => ({ ownerDocument: doc, getBoundingClientRect: () => frame.box, frame_id_: frame.frame_id })) : [...links]),
     // Only an unclosed bracket fails to parse here.
     createDocumentFragment: () => ({ querySelector: (selector: string) => { if (selector.includes("[") && !selector.includes("]")) throw new SyntaxError("bad selector"); } }),
   };
@@ -276,7 +278,10 @@ async function page_with(texts: string[], settings: Record<string, unknown> = {}
     };
     disconnect = () => {};
   };
-  globals.browser = { storage: { local: { get: async () => ({ desertfox_config_status: { settings } }) }, onChanged: { addListener: () => {} } }, runtime: { onMessage: { addListener: (listener: (message: unknown) => unknown) => void message_listeners.push(listener) }, sendMessage: async (message: unknown) => {
+  globals.browser = { storage: { local: { get: async () => ({ desertfox_config_status: { settings } }) }, onChanged: { addListener: () => {} } }, runtime: { getFrameId: (target: { frame_id_?: number }) => {
+    if (target.frame_id_ === undefined) throw new Error("Invalid argument: target is not a valid window or frame element.");
+    return target.frame_id_;
+  }, onMessage: { addListener: (listener: (message: unknown) => unknown) => void message_listeners.push(listener) }, sendMessage: async (message: unknown) => {
     if ((message as { type?: string }).type === "hint_frames_start") return sent.push(message), start_answer(message);
     if ((message as { type?: string }).type === "register_yank") return void yanked.push(message), { ok: true };
     if ((message as { type?: string }).type === "record_timing") return void timings.push(message);
@@ -301,6 +306,7 @@ async function page_with(texts: string[], settings: Record<string, unknown> = {}
   };
   return {
     links,
+    frames,
     sent,
     timings,
     repeat_records,
@@ -1318,7 +1324,7 @@ test("across frames the keyboard frame sends its count, draws its own share and 
   page.answer_start(across_answer(["a", "s", "d", "f", "g"], ["s", "d", "f"]));
   void page.run({ action: "background", frames: "all_frames" });
   await settle();
-  assert.deepEqual(page.sent[0], { type: "hint_frames_start", letters: "asdfghjkl", args: { action: "background", filter: "links", rapid: false, frames: "all_frames" }, count: 3, texts: ["one", "two", "three"] });
+  assert.deepEqual(page.sent[0], { type: "hint_frames_start", letters: "asdfghjkl", args: { action: "background", filter: "links", rapid: false, frames: "all_frames" }, count: 3, texts: ["one", "two", "three"], hidden_frames: [] });
   assert.deepEqual(page.labels(), ["s", "d", "f"]);
   page.type("d");
   await settle();
@@ -1522,7 +1528,7 @@ test("across frames a frame with no hints of its own still asks the other frames
   page.answer_start(across_answer(["a", "s"], []));
   const answer = page.run({ frames: "all_frames" });
   await settle();
-  assert.deepEqual(page.sent[0], { type: "hint_frames_start", letters: "asdfghjkl", args: { action: "here", filter: "links", rapid: false, frames: "all_frames" }, count: 0, texts: [] });
+  assert.deepEqual(page.sent[0], { type: "hint_frames_start", letters: "asdfghjkl", args: { action: "here", filter: "links", rapid: false, frames: "all_frames" }, count: 0, texts: [], hidden_frames: [] });
   assert.equal(page.mode(), "hint");
   page.type("s");
   await settle();
@@ -1548,14 +1554,40 @@ test("across frames a start the background never answers gives up after its wait
   page.escape();
   page.deliver({ type: "hint_frames_collect", session_id: "s9", args: { action: "here", filter: "links" } });
   await settle();
-  assert.deepEqual(page.sent.at(-1), { type: "hint_frames_report", session_id: "s9", count: 2, texts: ["one", "two"] });
+  assert.deepEqual(page.sent.at(-1), { type: "hint_frames_report", session_id: "s9", count: 2, texts: ["one", "two"], hidden_frames: [] });
+});
+
+// The fake window is 800 by 600.
+const box = (left: number, top: number, width: number, height: number) => ({ left, top, right: left + width, bottom: top + height, width, height });
+
+test("the report and the start name the child frames with no part in view: below, beside, with no area or with no box, and leave out one in view, one partly in view and one not made yet", async () => {
+  const frames = [
+    { box: box(0, 0, 300, 200), frame_id: 11 },
+    { box: box(0, 3200, 300, 200), frame_id: 12 },
+    { box: box(900, 0, 300, 200), frame_id: 13 },
+    { box: box(0, 0, 0, 0), frame_id: 14 },
+    { box: box(10, 10, 300, 0), frame_id: 15 },
+    { box: box(0, 550, 300, 200), frame_id: 16 },
+    { box: box(0, 3200, 300, 200), frame_id: -1 },
+  ];
+  const collected = await page_with(["one"]);
+  collected.frames.push(...frames);
+  collected.deliver({ type: "hint_frames_collect", session_id: "s1", args: { action: "here", filter: "links" } });
+  await settle();
+  assert.deepEqual((collected.sent.at(-1) as { hidden_frames: number[] }).hidden_frames, [12, 13, 14, 15]);
+  const keyboard = await page_with(["one"]);
+  keyboard.frames.push(...frames);
+  keyboard.answer_start(across_answer(["a"], ["a"]));
+  void keyboard.run({ action: "background", frames: "all_frames" });
+  await settle();
+  assert.deepEqual((keyboard.sent[0] as { hidden_frames: number[] }).hidden_frames, [12, 13, 14, 15]);
 });
 
 test("a frame the user never entered starts its content script for the bundle, and draws its labels", async () => {
   const page = await page_with(["one", "two"], {}, { unfocused: true });
   page.deliver({ type: "hint_frames_collect", session_id: "s1", args: { action: "here", filter: "links" } });
   await settle();
-  assert.deepEqual(page.sent, [{ type: "hint_frames_report", session_id: "s1", count: 2, texts: ["one", "two"] }]);
+  assert.deepEqual(page.sent, [{ type: "hint_frames_report", session_id: "s1", count: 2, texts: ["one", "two"], hidden_frames: [] }]);
   page.deliver({ type: "hint_frames_labels", session_id: "s1", labels: ["d", "f"] });
   assert.deepEqual(page.labels(), ["d", "f"]);
 });
@@ -1564,7 +1596,7 @@ test("another frame reports its count, takes a prefix before its labels, and run
   const page = await page_with(["one", "two", "three"]);
   page.deliver({ type: "hint_frames_collect", session_id: "s1", args: { action: "background", filter: "links" } });
   await settle();
-  assert.deepEqual(page.sent, [{ type: "hint_frames_report", session_id: "s1", count: 3, texts: ["one", "two", "three"] }]);
+  assert.deepEqual(page.sent, [{ type: "hint_frames_report", session_id: "s1", count: 3, texts: ["one", "two", "three"], hidden_frames: [] }]);
   page.deliver({ type: "hint_frames_typed", session_id: "s1", typed: "k" });
   page.deliver({ type: "hint_frames_labels", session_id: "s1", labels: ["j", "kj", "kk"] });
   assert.deepEqual(page.labels(), ["kj", "kk"]);
@@ -1584,7 +1616,7 @@ test("a second ask for the session a frame holds sends the same count again and 
   page.links.pop();
   page.deliver({ type: "hint_frames_collect", session_id: "s1", args: { action: "background", filter: "links" } });
   await settle();
-  const report = (session_id: string, texts: string[]) => ({ type: "hint_frames_report", session_id, count: texts.length, texts });
+  const report = (session_id: string, texts: string[]) => ({ type: "hint_frames_report", session_id, count: texts.length, texts, hidden_frames: [] });
   assert.deepEqual(page.sent, [report("s1", ["one", "two"]), report("s1", ["one", "two"])]);
   page.deliver({ type: "hint_frames_labels", session_id: "s1", labels: ["a", "s"] });
   assert.deepEqual(page.labels(), ["a", "s"]);
@@ -1646,14 +1678,14 @@ test("across frames a frame its parent can read labels nothing itself, because t
   const page = await page_with(["one", "two"], {}, { in_readable_frame: true });
   page.deliver({ type: "hint_frames_collect", session_id: "s1", args: { action: "here", filter: "links", frames: "all_frames" } });
   await settle();
-  assert.deepEqual(page.sent, [{ type: "hint_frames_report", session_id: "s1", count: 0, texts: [] }]);
+  assert.deepEqual(page.sent, [{ type: "hint_frames_report", session_id: "s1", count: 0, texts: [], hidden_frames: [] }]);
 });
 
 test("a frame its parent can read labels its own targets when it alone is asked, as a parked frame inside a frame of the same origin is", async () => {
   const page = await page_with(["one", "two"], {}, { in_readable_frame: true });
   page.deliver({ type: "hint_frames_collect", session_id: "s1", args: { action: "here", filter: "links", frames: "same_origin" } });
   await settle();
-  assert.deepEqual(page.sent, [{ type: "hint_frames_report", session_id: "s1", count: 2, texts: ["one", "two"] }]);
+  assert.deepEqual(page.sent, [{ type: "hint_frames_report", session_id: "s1", count: 2, texts: ["one", "two"], hidden_frames: [] }]);
 });
 
 test("across frames a keyboard frame its parent can read sends no count of its own", async () => {

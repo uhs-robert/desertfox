@@ -954,3 +954,9 @@ Measured on Firefox 162.0.1 and 163.0b6, which behave the same.
 - So a page cannot get back the keys typed in its first moments. The module holds them in the parent process until the page is past the rule ([The command line panel](design/browser_module.md#the-command-line-panel)).
 - An Escape typed over DevTools just after the line had started was lost in 3 of about 12 runs. The time of it fits the same rule, but that one was not traced.
 
+## Off-screen frames and the hint wait (offscreen-frame-hint-delay)
+
+Firefox 161, the key-test copy, the `frames_hints` fixture of `test/key/p33_cross_frame_hints.mjs`:
+- A frame of another process that lies wholly outside the top viewport runs its refresh driver at `layout.throttled_frame_rate` (1 per second by default). Its first IntersectionObserver callback, and so its hint count, comes 0 to about 1000 ms after the ask. With the pref at 60 the count came in 57 to 290 ms.
+- `tabs.executeScript` with `allFrames` leaves out a frame it cannot run in and answers for the others: a frame on a host of `extensions.webextensions.restrictedDomains`, a sandboxed `srcdoc` frame, a `data:` frame, and a frame that reloads during the call. None of them rejects the call. Read from Firefox's `ext-tabs-base.js`: the call rejects only when no frame at all took the script, or when the script throws in one frame.
+- Read from Firefox's `ext-runtime.js`, not measured: `runtime.getFrameId` on an `iframe`, `frame`, `embed` or `object` element answers the id of its browsing context, which exists before the first page commits, and -1 for an element with none.

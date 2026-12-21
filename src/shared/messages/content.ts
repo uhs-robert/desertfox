@@ -439,6 +439,8 @@ export type HintFramesStart = {
   count: number;
   // The text of each of those candidates, same order and length as `count`, "" for none. Text mode ranks them, and they go no further than the background's wait.
   texts: string[];
+  // The ids of this frame's child frames with no part in its view: wholly outside it, or with no area. The background does not wait for them or the frames inside them.
+  hidden_frames?: number[];
 };
 
 // `labels` is every label of the session in label order, for the keyboard frame to narrow, and `texts` the candidate texts of every frame, aligned with `labels`. `own_labels` are the keyboard frame's own, for its first candidates. Every other frame gets its share in a `HintFramesLabels`. An ended answer means a newer run, a navigation or a closed tab ended the session first.
@@ -451,6 +453,8 @@ export type HintFramesReport = {
   count: number;
   // The text of each candidate, aligned with the count, "" for none.
   texts: string[];
+  // As in `HintFramesStart`.
+  hidden_frames?: number[];
 };
 
 // The keyboard frame's typed prefix, which the background passes on to every other labeled frame.

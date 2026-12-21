@@ -16,7 +16,7 @@ import { prompt_pick } from "./prompt_line.ts";
 import { collect_pick } from "./collect_copy.ts";
 import { copy_yank } from "../../shared/copy/copy_text.ts";
 import { keeps_narrowing, drop_targets_of } from "../lib/drop_targets.ts";
-import { box_of, list_targets, pick_target_of, collect, drop_off_screen, keep_text_matches, text_of, keep_visible_deduplicated, query_for, scroll_clips_in_page, weak_test_for, window_of, with_site_selectors } from "../lib/candidates.ts";
+import { box_of, list_targets, pick_target_of, collect, drop_off_screen, is_element_off_screen, keep_text_matches, text_of, keep_visible_deduplicated, query_for, scroll_clips_in_page, weak_test_for, window_of, with_site_selectors } from "../lib/candidates.ts";
 import type { Found, HintFilter, SiteSelectors } from "../lib/candidates.ts";
 import { clean_letters, item_first, keep_labels, narrow } from "../../shared/hints/labels.ts";
 import { create_picker, is_text_key } from "../../shared/hints/pick.ts";
@@ -129,6 +129,14 @@ function observe_intersecting(elements: Element[]): Promise<Set<Element>> {
     for (const element of elements) observer.observe(element);
   });
 }
+
+// Firefox paints an off-screen frame of another process about once a second, so the count of such a child would come late and hold every frame's labels. Nothing of a child outside this frame's view can show, so the background stops waiting for it. `is_element_off_screen` places a box with no area on screen, hence the area test. A frame not made yet has the id -1.
+const hidden_frames = (): number[] =>
+  Array.from(document.querySelectorAll("iframe,frame,embed,object")).flatMap((frame) => {
+    const { width, height } = frame.getBoundingClientRect();
+    const frame_id = width > 0 && height > 0 && !is_element_off_screen(frame) ? 0 : browser.runtime.getFrameId(frame);
+    return frame_id > 0 ? [frame_id] : [];
+  });
 
 // The top window plus every same-origin frame window that holds a candidate: a scroll inside a frame moves its labels too.
 function windows_of(found: Found[]): Window[] {
@@ -435,7 +443,7 @@ function register(host: PageHostApi): void {
     starting++;
     let answer: HintFramesStartAnswer | undefined;
     try {
-      const asked = ignore_refusal(browser.runtime.sendMessage({ type: "hint_frames_start", letters: letters.join(""), args: current.args, count: found.length, texts: texts_of(found) } satisfies HintFramesStart));
+      const asked = ignore_refusal(browser.runtime.sendMessage({ type: "hint_frames_start", letters: letters.join(""), args: current.args, count: found.length, texts: texts_of(found), hidden_frames: hidden_frames() } satisfies HintFramesStart));
       answer = (await Promise.race([asked, new Promise((resolve) => setTimeout(resolve, ACROSS_START_WAIT_MS))])) as HintFramesStartAnswer | undefined;
       // A late answer drew labels in the other frames, which this frame no longer picks from.
       if (!answer) void asked.then((late: HintFramesStartAnswer | undefined) => late?.ok && send_across({ type: "hint_frames_end", session_id: late.session_id }));
@@ -800,7 +808,7 @@ function answer_across(end_keyboard_session: (session_id: string) => void): void
   }
 
   function report_found(current: Across, found: Found[]): void {
-    void best_effort(browser.runtime.sendMessage({ type: "hint_frames_report", session_id: current.session_id, count: found.length, texts: texts_of(found) } satisfies HintFramesReport));
+    void best_effort(browser.runtime.sendMessage({ type: "hint_frames_report", session_id: current.session_id, count: found.length, texts: texts_of(found), hidden_frames: hidden_frames() } satisfies HintFramesReport));
   }
 
   // The answer of a pick is the action's outcome, which the keyboard frame shows. A copy or a prompt answers with its text, which the keyboard frame copies or opens.
