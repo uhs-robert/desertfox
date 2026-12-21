@@ -110,6 +110,8 @@ const KEYS_REACH_PAGE_FRAMES = 4;
 
 // How long a key that acts on the list waits for rows on their way before it runs anyway, so a lost answer never stalls the line.
 const HOLD_LIMIT_MS = 1000;
+// How often a page that the host asked to drain checks whether it lost the focus, about once a frame.
+const FOCUS_POLL_MS = 16;
 const KEYS_UNAVAILABLE = "keys unavailable";
 
 // Page scripts can post a `start` too, to this frame or to a copy they embed. Only the background knows whether the
@@ -720,10 +722,21 @@ function start_line(start: Start, opened: CmdlineOpened, keymap: CompiledKeymap 
     else if (message?.kind === "drain") {
       // Firefox sends this page its keys and its loss of focus in order. Every key that left for this page before the
       // focus moved has arrived by the blur, so the answer waits for it.
+      // A frame of another site that takes the focus with `window.focus()` sends this page no blur: only `hasFocus()`
+      // turns false, so the page checks that too. Without it the host waits out its whole hand-back timeout.
       const late = take_late_keys();
       const answer = () => tell_host({ kind: "drained", tokens: late });
-      if (document.hasFocus()) window.addEventListener("blur", answer, { once: true });
-      else answer();
+      if (document.hasFocus()) {
+        let focus_poll: ReturnType<typeof setInterval> | undefined;
+        const answer_once = () => {
+          if (!focus_poll) return;
+          clearInterval(focus_poll);
+          focus_poll = undefined;
+          answer();
+        };
+        focus_poll = setInterval(() => document.hasFocus() || answer_once(), FOCUS_POLL_MS);
+        window.addEventListener("blur", answer_once, { once: true });
+      } else answer();
     }
     else if (message?.kind === "focused" && typed_before_focused) {
       // Again now that the frame has focus. The first call ran while the host still held it.
