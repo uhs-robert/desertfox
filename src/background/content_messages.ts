@@ -411,7 +411,7 @@ export const content_handlers = (deps: ContentDeps) => {
       },
     },
     hint_frames_start: { from: "frame", run: (request, { tab_id, frame_id }) => hint_frames.start(tab_id, frame_id, request) },
-    hint_frames_report: { from: "frame", run: (request, { tab_id, frame_id }) => hint_frames.report(tab_id, frame_id, request.session_id, request.count, request.texts) },
+    hint_frames_report: { from: "frame", run: (request, { tab_id, frame_id }) => hint_frames.report(tab_id, frame_id, request.session_id, request.count, request.texts, request.hidden_frames) },
     hint_frames_typed: { from: "frame", run: (request, { tab_id, frame_id }) => hint_frames.typed(tab_id, frame_id, request.session_id, request.typed, request.matches && { matches: request.matches, active: request.active }) },
     hint_frames_pick: { from: "frame", run: (request, { tab_id, frame_id }) => hint_frames.pick(tab_id, frame_id, request.session_id, request.label, request.keys) },
     hint_frames_end: { from: "frame", run: (request, { tab_id, frame_id }) => hint_frames.end(tab_id, frame_id, request.session_id) },
