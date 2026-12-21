@@ -18,8 +18,8 @@ const flush = () => new Promise((resume) => setImmediate(resume));
 
 // One storage object stands for `storage.session`, so a second `create_hint_frames` on it is a restarted background.
 // `parked` is the frame the tab's record names as parked. `unparked` lists the frames the code ended the record of.
-// `tree` answers the frame tree, none by default. `hidden` maps a frame to the child frames it reports hidden.
-function harness(frames: Record<number, FakeFrame>, options: { inject?: (frame_id?: number) => Promise<InjectedFrame[]>; parked?: number; tree?: () => Promise<FrameEdge[]>; hidden?: Record<number, number[]> } = {}) {
+// `tree` answers the frame tree, by default every frame under the top frame, or under the frame `parents` names. `hidden` maps a frame to the child frames it reports hidden.
+function harness(frames: Record<number, FakeFrame>, options: { inject?: (frame_id?: number) => Promise<InjectedFrame[]>; parked?: number; tree?: () => Promise<FrameEdge[]>; parents?: Record<number, number>; hidden?: Record<number, number[]> } = {}) {
   const data: Record<string, unknown> = {};
   const timers = new Map<number, () => void>();
   let next_timer = 1;
@@ -52,7 +52,7 @@ function harness(frames: Record<number, FakeFrame>, options: { inject?: (frame_i
       load_listeners.add(on_loaded);
       return () => void load_listeners.delete(on_loaded);
     },
-    frame_tree: () => (options.tree ? options.tree() : Promise.resolve([])),
+    frame_tree: () => (options.tree ? options.tree() : Promise.resolve(Object.keys(frames).map(Number).filter((id) => id !== 0).map((id) => ({ frame_id: id, parent_frame_id: options.parents?.[id] ?? 0 })))),
     parked_frame: async () => parked,
     unpark: async (_tab_id, frame_id) => void (parked === frame_id && ((parked = undefined), unparked.push(frame_id))),
     send: async (tab_id, message, frame_id) => {
@@ -783,7 +783,7 @@ test("a silent frame the keyboard frame reports hidden does not hold the wait, a
 });
 
 test("a frame hidden by a parent that is not the keyboard frame leaves the wait once the parent reports", async () => {
-  const fake = harness({ 0: { count: 1 }, 2: { count: 2, silent: true }, 5: { count: 1 } }, { hidden: { 5: [2] } });
+  const fake = harness({ 0: { count: 1 }, 2: { count: 2, silent: true }, 5: { count: 1 } }, { hidden: { 5: [2] }, parents: { 2: 5 } });
   const answer = await ended_early(fake, fake.hints.start(TAB, 0, START));
   assert.ok(answer.ok && answer.labels.length === 2);
 });
@@ -843,6 +843,7 @@ test("a frame found hidden while its late injection is out stops holding the wai
   // Frame 5 reports by hand, after frame 3 loaded a document and its late injection went out.
   const fake = harness({ 0: { count: 1 }, 3: { count: 2 }, 5: { count: 1, silent: true } }, {
     inject: (frame_id) => (frame_id === undefined ? Promise.resolve([{ frame_id: 0, registered: true }, { frame_id: 3, registered: true }, { frame_id: 5, registered: true }]) : new Promise<InjectedFrame[]>((resolve) => (joined = resolve))),
+    parents: { 3: 5 },
   });
   const pending = fake.hints.start(TAB, 0, START);
   await flush();
@@ -860,7 +861,7 @@ test("a frame found hidden while its late injection is out stops holding the wai
 });
 
 test("a hidden frame that reported candidates before it was named keeps its labels", async () => {
-  const fake = harness({ 0: { count: 1 }, 3: { count: 2 }, 5: { count: 1, late: true } }, { hidden: { 5: [3] } });
+  const fake = harness({ 0: { count: 1 }, 3: { count: 2 }, 5: { count: 1, late: true } }, { hidden: { 5: [3] }, parents: { 3: 5 } });
   const answer = await fake.hints.start(TAB, 0, START);
   assert.ok(answer.ok && answer.labels.length === 4);
   assert.deepEqual(fake.of_type("hint_frames_labels").map((entry) => entry.frame_id), [3, 5]);
@@ -929,4 +930,27 @@ test("a hidden list past its cap is cut, so an id beyond it still holds the wait
     fake.fire_timers();
     await pending;
   }
+});
+
+test("a hidden id is not trusted before the tree names its parent: a sibling's word holds the wait, and so does any word while the tree hangs", async () => {
+  let answer_tree!: (edges: FrameEdge[]) => void;
+  const fake = harness({ 0: { count: 1 }, 2: { count: 1, silent: true }, 5: { count: 1 } }, { tree: () => new Promise((resolve) => (answer_tree = resolve)), hidden: { 5: [2] } });
+  const pending = fake.hints.start(TAB, 0, START);
+  await flush();
+  await flush();
+  await flush();
+  assert.equal(fake.timers.size, 1, "every report is in, and the sibling's word alone ended the wait");
+  answer_tree([{ frame_id: 2, parent_frame_id: 0 }, { frame_id: 5, parent_frame_id: 0 }]);
+  await flush();
+  await flush();
+  assert.equal(fake.timers.size, 1, "the tree shows frame 2 is not frame 5's child");
+  fake.fire_timers();
+  assert.ok((await pending).ok);
+  const hung = harness({ 0: { count: 1 }, 4: { count: 1, silent: true } }, { tree: () => new Promise(() => {}) });
+  const held = hung.hints.start(TAB, 0, { ...START, hidden_frames: [4] });
+  await flush();
+  await flush();
+  assert.equal(hung.timers.size, 1, "the keyboard frame's word waits for the tree too");
+  hung.fire_timers();
+  assert.ok((await held).ok);
 });
