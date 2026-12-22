@@ -1313,6 +1313,7 @@ class MailReadTest(BridgeTestCase):
             ({"verb": "message", "id": 4}, {"id": 4},
              {"ok": True, "message": {"id": 4, "from": "a@b", "to": ["c@d"], "subject": "Hi", "date": "2026-11-17T08:00:00Z", "content_type": "text/html", "body": "text", "untrusted": True, "html_stripped": True, "truncated": False}}),
             ({"verb": "attachments", "id": 4}, {"id": 4}, {"ok": True, "attachments": [{"part": "1.2", "name": "a.pdf", "size": 10, "content_type": "application/pdf"}]}),
+            ({"verb": "linked_document", "id": 4, "ref": "a" * 32, "url": "https://files.example/x"}, {"id": 4, "ref": "a" * 32}, {"ok": True, "url": "https://files.example/r/abc", "name": "Offer 12.pdf"}),
             ({"verb": "message", "id": 5}, {"id": 5}, {"ok": False, "message": "the body is encrypted"}),
             ({"verb": "contacts", "query": "ann", "limit": 20, "path": "/etc"}, {"query": "ann", "limit": 20},
              {"ok": True, "contacts": [{"name": "Ann", "emails": ["ann@example.org"]}], "untrusted": True, "truncated": False}),
@@ -1349,6 +1350,8 @@ class MailReadTest(BridgeTestCase):
             {"verb": "attachment", "part": "1.2", "ref": "a" * 32}, {"verb": "attachment", "id": 4, "ref": "a" * 32}, {"verb": "attachment", "id": 4, "part": "1.2"},
             {"verb": "attachment", "id": 4, "part": "../1", "ref": "a" * 32}, {"verb": "attachment", "id": 4, "part": "1" * 65, "ref": "a" * 32},
             {"verb": "attachment", "id": 4, "part": 1, "ref": "a" * 32}, {"verb": "attachment", "id": 4, "part": "1.2", "ref": "A" * 32}, {"verb": "attachment", "id": 4, "part": "1.2", "ref": ""},
+            {"verb": "linked_document", "ref": "a" * 32}, {"verb": "linked_document", "id": "4", "ref": "a" * 32}, {"verb": "linked_document", "id": True, "ref": "a" * 32},
+            {"verb": "linked_document", "id": 4}, {"verb": "linked_document", "id": 4, "ref": "A" * 32}, {"verb": "linked_document", "id": 4, "ref": "a" * 33}, {"verb": "linked_document", "id": 4, "ref": 3},
             {"verb": "contacts"}, {"verb": "contacts", "query": ""}, {"verb": "contacts", "query": 5}, {"verb": "contacts", "query": "x" * 101},
             {"verb": "contacts", "query": "\U0001F600" * 51}, {"verb": "contacts", "query": "an\nn"}, {"verb": "contacts", "query": "an\x00"},
             {"verb": "contacts", "query": "ann", "limit": 0}, {"verb": "contacts", "query": "ann", "limit": 21},
@@ -1363,7 +1366,7 @@ class MailReadTest(BridgeTestCase):
 
     def test_the_firefox_socket_refuses_every_read(self):
         host = self.start(argv=FIREFOX_ARGV)
-        for request in ({"verb": "folders"}, {"verb": "messages", "folder": "f1"}, {"verb": "message", "id": 4}, {"verb": "attachments", "id": 4}, {"verb": "attachment", "id": 4, "part": "1.2", "ref": "a" * 32}, {"verb": "contacts", "query": "ann"}, {"verb": "compose"}):
+        for request in ({"verb": "folders"}, {"verb": "messages", "folder": "f1"}, {"verb": "message", "id": 4}, {"verb": "attachments", "id": 4}, {"verb": "attachment", "id": 4, "part": "1.2", "ref": "a" * 32}, {"verb": "linked_document", "id": 4, "ref": "a" * 32}, {"verb": "contacts", "query": "ann"}, {"verb": "compose"}):
             self.assertEqual(self.ask(request), {"ok": False, "message": "mail reads need --app thunderbird"})
         with self.assertRaises(AssertionError):
             host.read_request(timeout=0.3)

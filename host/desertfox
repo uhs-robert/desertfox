@@ -38,6 +38,16 @@ The mail reads need --app thunderbird and the DesertBird share settings, all off
                                        `saved_file:` with the path and `size:`, then the sender's file name and content type inside
                                        the envelope. The file is called attachment-<id>-<part>.<ext>, with only the extension from
                                        the sender, or NAME. It never overwrites a file, never makes the folder and never opens the file.
+  desertfox --app thunderbird mail download <id> <ref> <folder> [--name NAME]
+                                       fetch one document that the message links to, with the ref `mail read` printed on its row, and
+                                       save it as save-attachment does. Needs bridge_share_headers, bridge_share_bodies and
+                                       bridge_allow_link_downloads. This command makes the
+                                       request itself, so the sender's server learns that the mail was opened, when, and from which
+                                       IP address. It takes no address, only follows https to public addresses, and stops at 25 MiB
+                                       or 60 s. The file is called linked-<id>-<first 8 of ref>.<ext>, with the extension from the
+                                       content, or NAME. It prints `saved_file:` and `size:`, then the document's name, the content
+                                       type and host the server gave inside the envelope. A failure says whether the sender's server
+                                       was contacted. It never tries again by itself.
   desertfox --app thunderbird mail compose                                needs bridge_share_bodies and bridge_allow_drafts
                                        print the one open compose window: identity, format, a revision token, your own text,
                                        and inside the envelope the recipients, subject and quoted text
@@ -83,6 +93,8 @@ behind, so a caller that wants the stream for good runs it again.
 """
 import base64
 import fcntl
+import http.client
+import ipaddress
 import json
 import os
 import re
@@ -90,10 +102,14 @@ import secrets
 import shlex
 import signal
 import socket
+import ssl
+import string
 import sys
 import tempfile
 import time
 import unicodedata
+import urllib.parse
+from collections import namedtuple
 
 EXIT_DONE = 0
 EXIT_FAILED = 1
@@ -149,6 +165,10 @@ USAGE = """usage: desertfox [--app firefox|thunderbird] <verb> ...
        desertfox --app thunderbird mail save-attachment <id> <part> <ref> <folder> [--name NAME]
                                                                    needs bridge_share_attachments and bridge_share_attachment_files;
                                                                    takes the part and ref that mail attachments printed
+       desertfox --app thunderbird mail download <id> <ref> <folder> [--name NAME]
+                                                                   needs bridge_share_headers, bridge_share_bodies and
+                                                                   bridge_allow_link_downloads; contacts the sender's server;
+                                                                   takes the ref that mail read printed for a linked document
        desertfox --app thunderbird mail compose                    needs bridge_share_bodies and bridge_allow_drafts
        desertfox --app thunderbird mail contacts <query> [--limit N] [--json]
                                                                    needs bridge_share_contacts and the addressBooks permission
@@ -716,6 +736,13 @@ def open_folder(folder):
         raise SaveRefused("cannot open the folder %s: %s" % (folder, error.strerror))
 
 
+def printable_real_path(folder):
+    folder_path = os.path.realpath(folder)
+    if one_line(folder_path) != folder_path:
+        raise SaveRefused("the folder's real path holds a control character, so the saved path could not be printed on one line")
+    return folder_path
+
+
 def already_exists(name):
     return SaveRefused("%s already exists in the folder and is not overwritten; choose another name with --name" % name)
 
@@ -818,6 +845,23 @@ def save_new_file(folder_fd, name, content, new_file):
         signal.pthread_sigmask(signal.SIG_UNBLOCK, STOP_SIGNALS)
 
 
+def save_in_folder(folder_fd, folder_path, name, content, new_file):
+    new_file.path = os.path.join(folder_path, name)
+    try:
+        save_new_file(folder_fd, name, content, new_file)
+    except FileExistsError:
+        raise already_exists(name)
+    except OSError as error:
+        raise SaveRefused("could not save %s: %s; %s" % (name, error.strerror or error, new_file.left_behind()))
+
+
+def print_saved_file(new_file, size):
+    # As bytes, because a folder name need not be UTF-8.
+    sys.stdout.flush()
+    sys.stdout.buffer.write(b"saved_file: " + os.fsencode(new_file.path) + b"\nsize: %d\n" % size)
+    sys.stdout.buffer.flush()
+
+
 def attachment_refusal(reply):
     message = reply.get("message")
     message = one_line(message) if isinstance(message, str) and message else "the bridge did not read the attachment"
@@ -832,29 +876,25 @@ def save_attachment(message_id, part, ref, folder, chosen_name, new_file):
     default_stem = "attachment-%d-%s" % (message_id, part)
     folder_fd = open_folder(folder)
     try:
-        folder_path = os.path.realpath(folder)
-        if one_line(folder_path) != folder_path:
-            raise SaveRefused("the folder's real path holds a control character, so the saved path could not be printed on one line")
+        folder_path = printable_real_path(folder)
         refuse_taken_name(folder_fd, chosen_name, default_stem)
         reply = ask({"verb": "attachment", "id": message_id, "part": part, "ref": ref}, ATTACHMENT_TIMEOUT_S)
         if reply.get("ok") is not True:
             raise SaveRefused(attachment_refusal(reply))
         content = attachment_content(reply)
         name = chosen_name or "%s.%s" % (default_stem, extension_from(reply["name"]))
-        new_file.path = os.path.join(folder_path, name)
-        try:
-            save_new_file(folder_fd, name, content, new_file)
-        except FileExistsError:
-            raise already_exists(name)
-        except OSError as error:
-            raise SaveRefused("could not save %s: %s; %s" % (name, error.strerror or error, new_file.left_behind()))
+        save_in_folder(folder_fd, folder_path, name, content, new_file)
     finally:
         os.close(folder_fd)
-    # As bytes, because a folder name need not be UTF-8.
-    sys.stdout.flush()
-    sys.stdout.buffer.write(b"saved_file: " + os.fsencode(new_file.path) + b"\nsize: %d\n" % len(content))
-    sys.stdout.buffer.flush()
+    print_saved_file(new_file, len(content))
     print_untrusted("attachment id=%d part=%s" % (message_id, part), "name: %s\ncontent_type: %s\n" % (one_line(reply["name"]), one_line(reply["content_type"])))
+
+
+def check_target_words(folder, chosen_name):
+    if chosen_name is not None and not FILE_NAME_PATTERN.fullmatch(chosen_name):
+        raise Usage("--name takes 1 to 100 of the characters A-Z a-z 0-9 . _ and -, and does not start with a dot or a dash")
+    if one_line(folder) != folder:
+        raise Usage("the folder path holds a control character, so the saved path could not be printed on one line")
 
 
 def mail_save_attachment(words):
@@ -869,10 +909,7 @@ def mail_save_attachment(words):
         raise Usage("the ref is empty. When mail attachments prints none, DesertBird is too old to save attachments and needs an update")
     if not ATTACHMENT_REF_PATTERN.fullmatch(ref):
         raise Usage("the ref is the 32 lowercase hex digits that mail attachments printed last on the row")
-    if chosen_name is not None and not FILE_NAME_PATTERN.fullmatch(chosen_name):
-        raise Usage("--name takes 1 to 100 of the characters A-Z a-z 0-9 . _ and -, and does not start with a dot or a dash")
-    if one_line(folder) != folder:
-        raise Usage("the folder path holds a control character, so the saved path could not be printed on one line")
+    check_target_words(folder, chosen_name)
     new_file = NewFile()
     try:
         save_attachment(message_id, part, ref, folder, chosen_name, new_file)
@@ -880,6 +917,302 @@ def mail_save_attachment(words):
         return fail(str(error))
     except KeyboardInterrupt:
         return fail("interrupted; %s" % new_file.left_behind())
+    return EXIT_DONE
+
+
+MAX_DOCUMENT_BYTES = 25 * 1024 * 1024
+DOWNLOAD_TIMEOUT_S = 60
+# One address that swallows packets must not use up the time of the others.
+CONNECT_TIMEOUT_S = 10
+MAX_REDIRECTS = 5
+REDIRECT_STATUSES = (301, 302, 303, 307, 308)
+DOWNLOAD_HEADERS = {"User-Agent": "desertfox", "Accept": "*/*", "Accept-Encoding": "identity", "Connection": "close"}
+# OpenSSL and ssl read these to replace the trusted roots and to write down the session keys.
+TLS_ENVIRONMENT = ("SSL_CERT_FILE", "SSL_CERT_DIR", "SSLKEYLOGFILE")
+URL_PATTERN = re.compile(r"[!-~]+")
+# A name, an IPv4 address or an IPv6 address without its brackets. An IPv6 zone does not match.
+URL_HOST_PATTERN = re.compile(r"[0-9a-z._:-]+")
+NAT64_NETWORK = ipaddress.ip_network("64:ff9b::/96")
+IPV6_GLOBAL_UNICAST = ipaddress.ip_network("2000::/3")
+# The types that share a signature are told apart by the extension the link claimed.
+DOCUMENT_SIGNATURES = (
+    (b"%PDF-", ("pdf",)),
+    (b"{\\rtf", ("rtf",)),
+    (b"PK\x03\x04", ("docx", "xlsx", "pptx", "odt", "ods")),
+    (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", ("doc", "xls", "ppt")),
+)
+WEB_PAGE_OPENING = re.compile(rb"(?:\xef\xbb\xbf)?\s*<(?:!doctype\s+html|!--|html|head|body|title|meta|script)", re.IGNORECASE)
+
+UrlTarget = namedtuple("UrlTarget", "host port path_and_query")
+LinkedDocument = namedtuple("LinkedDocument", "content content_type host")
+
+
+class SenderContact:
+    """Whether the sender's server may know of this download. It counts from the first connection attempt, not from the request."""
+
+    def __init__(self):
+        self.made = False
+
+    def __str__(self):
+        return "the sender's server was contacted" if self.made else "no request was sent"
+
+
+def is_public_address(text):
+    """An IPv6 address that carries an IPv4 one is as public as that one, because a gateway or the kernel connects to it."""
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    if address.version == 6:
+        carried = address.ipv4_mapped or address.sixtofour
+        if address in NAT64_NETWORK:
+            carried = ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+        if carried is not None:
+            return is_public_address(str(carried))
+        # is_global alone also accepts old forms such as ::127.0.0.1 and fec0::/10.
+        if address not in IPV6_GLOBAL_UNICAST:
+            return False
+    return address.is_global and not address.is_multicast
+
+
+def url_target(url):
+    """What to connect to and ask for. No refusal names any part of the address, because the sender wrote it."""
+    not_valid = SaveRefused("the link or a redirect has an address that is not valid")
+    if not URL_PATTERN.fullmatch(url):
+        raise not_valid
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        raise not_valid from None
+    if parts.scheme != "https":
+        raise SaveRefused("the link or a redirect does not use https")
+    if "@" in parts.netloc:
+        raise SaveRefused("the link or a redirect has a user name in its address")
+    if not host or not URL_HOST_PATTERN.fullmatch(host) or port == 0:
+        raise not_valid
+    return UrlTarget(host, port or 443, (parts.path or "/") + ("?" + parts.query if parts.query else ""))
+
+
+def redirect_url(url, response):
+    location = response.getheader("Location")
+    if not location:
+        raise SaveRefused("the server sent a redirect without an address")
+    # Servers put raw spaces and UTF-8 in Location. http.client decoded it as Latin-1, so this gives back its bytes.
+    escaped = urllib.parse.quote(location.encode("latin-1"), safe=string.punctuation)
+    try:
+        return urllib.parse.urljoin(url, escaped)
+    except ValueError:
+        raise SaveRefused("the link or a redirect has an address that is not valid") from None
+
+
+def public_addresses(target, resolve, is_public):
+    """The (family, socket address) pairs of the host. One address that is not public refuses them all."""
+    try:
+        found = resolve(target.host, target.port, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        found = []
+    if not found:
+        raise SaveRefused("the server's name could not be looked up")
+    if not all(is_public(socket_address[0]) for *_, socket_address in found):
+        raise SaveRefused("the link or a redirect leads to an address that is not public")
+    return [(family, socket_address) for family, _, _, _, socket_address in found]
+
+
+def connect_to_one_of(addresses, contact):
+    for family, socket_address in addresses:
+        try:
+            connection = socket.socket(family, socket.SOCK_STREAM)
+        except OSError:
+            continue
+        try:
+            connection.settimeout(CONNECT_TIMEOUT_S)
+            contact.made = True
+            connection.connect(socket_address)
+            connection.settimeout(DOWNLOAD_TIMEOUT_S)
+            return connection
+        except OSError:
+            connection.close()
+        except BaseException:
+            connection.close()
+            raise
+    raise SaveRefused("could not connect to the server")
+
+
+def checked_connection(target, contact, resolve, is_public, context):
+    """An HTTPS connection to an address that passed the check. http.client gets the open socket, because by itself it
+    would look the name up again and could get another address."""
+    plain = connect_to_one_of(public_addresses(target, resolve, is_public), contact)
+    try:
+        encrypted = context.wrap_socket(plain, server_hostname=target.host)
+    except BaseException:
+        plain.close()
+        raise
+    connection = http.client.HTTPSConnection(target.host, target.port, context=context)
+    connection.sock = encrypted
+    connection.auto_open = 0
+    return connection
+
+
+def document_content(response):
+    """The whole body of a 200 answer, held to the size limit and to the length the server announced."""
+    if response.status != 200:
+        raise SaveRefused("the server answered with status %d and no document" % response.status)
+    if response.getheader("Content-Encoding", "identity").strip().lower() not in ("", "identity"):
+        raise SaveRefused("the server sent a compressed answer, which is not accepted")
+    if not response.chunked and (response.getheader("Transfer-Encoding") or (response.getheader("Content-Length") and response.length is None)):
+        raise SaveRefused("the server's answer is not valid HTTP")
+    too_large = SaveRefused("the document is too large: the limit is %d bytes" % MAX_DOCUMENT_BYTES)
+    announced = response.length
+    if announced is not None and announced > MAX_DOCUMENT_BYTES:
+        raise too_large
+    chunks = []
+    received = 0
+    while announced is None or received < announced:
+        # Not read(), which for a chunk of size -1 reads to the end of the stream without a limit.
+        chunk = response.read1(65536)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        received += len(chunk)
+        if received > MAX_DOCUMENT_BYTES:
+            raise too_large
+    # http.client ends a short body like a whole one.
+    if announced is not None and received != announced:
+        raise SaveRefused("the document was cut short")
+    return b"".join(chunks)
+
+
+def follow_to_document(url, contact, resolve, is_public, context):
+    for _ in range(MAX_REDIRECTS + 1):
+        target = url_target(url)
+        connection = checked_connection(target, contact, resolve, is_public, context)
+        try:
+            connection.request("GET", target.path_and_query, headers=DOWNLOAD_HEADERS)
+            with connection.getresponse() as response:
+                if response.status not in REDIRECT_STATUSES:
+                    return LinkedDocument(document_content(response), response.getheader("Content-Type", ""), target.host)
+                url = redirect_url(url, response)
+        finally:
+            connection.close()
+    raise SaveRefused("the link has more than %d redirects" % MAX_REDIRECTS)
+
+
+def system_tls_context():
+    """Trusts the system's roots whatever the environment says."""
+    for name in TLS_ENVIRONMENT:
+        os.environ.pop(name, None)
+    context = ssl.create_default_context()
+    context.set_alpn_protocols(["http/1.1"])
+    return context
+
+
+def raise_out_of_time(_signal_number, _frame):
+    raise SaveRefused("the download took longer than %d s" % DOWNLOAD_TIMEOUT_S)
+
+
+def fetch_linked_document(url, contact, resolve=socket.getaddrinfo, is_public=is_public_address, context=None):
+    """The document behind the link. Every failure is a SaveRefused with a fixed text, because the exceptions of ssl and
+    http.client quote the host and what the server sent. Only tests pass the last three arguments.
+
+    A timer signal limits the whole download, because a socket timeout starts again with each byte. Python acts on the
+    signal only when a name lookup returns, so a slow lookup can overrun it."""
+    previous_handler = signal.signal(signal.SIGALRM, raise_out_of_time)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, DOWNLOAD_TIMEOUT_S)
+        try:
+            return follow_to_document(url, contact, resolve, is_public, context or system_tls_context())
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+    except ssl.SSLCertVerificationError:
+        raise SaveRefused("the server's certificate could not be verified") from None
+    except ssl.SSLError:
+        raise SaveRefused("the encrypted connection to the server failed") from None
+    except OSError:
+        raise SaveRefused("the connection to the server failed") from None
+    except (http.client.HTTPException, ValueError):
+        raise SaveRefused("the server's answer is not valid HTTP") from None
+    finally:
+        signal.signal(signal.SIGALRM, previous_handler)
+
+
+def claimed_extension(name):
+    """The add-on ends the name in the document extension the link claims, so a name without one is refused before the request."""
+    extension = extension_from(name).lower()
+    if not any(extension in extensions for _, extensions in DOCUMENT_SIGNATURES):
+        raise SaveRefused("the link names no document type that can be saved")
+    return extension
+
+
+def document_extension(document, claimed):
+    """The extension for the saved file, from the content. The Content-Type header never makes a file acceptable."""
+    for signature, extensions in DOCUMENT_SIGNATURES:
+        if document.content.startswith(signature):
+            if len(extensions) == 1:
+                return extensions[0]
+            if claimed in extensions:
+                return claimed
+            raise SaveRefused("the content of the file does not fit the type that the link names")
+    is_web_page_type = document.content_type.partition(";")[0].strip().lower() in ("text/html", "application/xhtml+xml")
+    if is_web_page_type or WEB_PAGE_OPENING.match(document.content):
+        raise SaveRefused("the server returned a web page, not a document; open the link in a browser")
+    raise SaveRefused("the file is not a PDF, RTF, Word, Excel, PowerPoint or OpenDocument document")
+
+
+def linked_document_refusal(reply):
+    message = reply.get("message")
+    message = one_line(message) if isinstance(message, str) and message else "the bridge did not find the linked document"
+    if message == "unknown verb":
+        return "the installed bridge host is too old to download linked documents; update it with host/install.sh or :native.update, then restart Thunderbird"
+    if message == "the extension did not answer in time":
+        return message + "; DesertBird may be too old to download linked documents and need an update, or Thunderbird may still be fetching the message from the mail server"
+    return message
+
+
+def download_document(message_id, ref, folder, chosen_name, new_file, contact, fetch):
+    """The folder and the name are checked first, because a request tells the sender that the mail was opened, and a link may work only once."""
+    default_stem = "linked-%d-%s" % (message_id, ref[:8])
+    folder_fd = open_folder(folder)
+    try:
+        folder_path = printable_real_path(folder)
+        if not os.access(".", os.W_OK | os.X_OK, dir_fd=folder_fd):
+            raise SaveRefused("cannot write in the folder %s" % folder_path)
+        refuse_taken_name(folder_fd, chosen_name, default_stem)
+        reply = ask({"verb": "linked_document", "id": message_id, "ref": ref})
+        if reply.get("ok") is not True:
+            raise SaveRefused(linked_document_refusal(reply))
+        url, claimed_name = reply.get("url"), reply.get("name")
+        if not (isinstance(url, str) and isinstance(claimed_name, str)):
+            raise SaveRefused("the bridge sent a linked document reply that is not valid")
+        claimed = claimed_extension(claimed_name)
+        document = fetch(url, contact)
+        name = "%s.%s" % (default_stem, document_extension(document, claimed))
+        save_in_folder(folder_fd, folder_path, chosen_name or name, document.content, new_file)
+    finally:
+        os.close(folder_fd)
+    print_saved_file(new_file, len(document.content))
+    print_untrusted("download id=%d" % message_id, "".join("%s: %s\n" % (label, link_field(value)) for label, value in (
+        ("name", claimed_name), ("content_type", document.content_type), ("host", document.host))))
+
+
+def mail_download(words, fetch=fetch_linked_document):
+    chosen_name, words = take_single_option(words, "--name")
+    unknown = [word for word in words if word.startswith("--")]
+    if unknown or len(words) != 3:
+        raise Usage("mail download takes a message id, a ref and a folder, then --name NAME")
+    message_id, ref, folder = whole_number(words[0], "the message id"), *words[1:]
+    if not ATTACHMENT_REF_PATTERN.fullmatch(ref):
+        raise Usage("the ref is the 32 lowercase hex digits that mail read printed on the row of a linked document. A row without one cannot be downloaded")
+    check_target_words(folder, chosen_name)
+    new_file, contact = NewFile(), SenderContact()
+    try:
+        download_document(message_id, ref, folder, chosen_name, new_file, contact, fetch)
+    except SaveRefused as error:
+        return fail("%s; %s" % (error, contact))
+    except BridgeDown as error:
+        return fail("%s; %s" % (error, contact), EXIT_NO_BRIDGE)
+    except KeyboardInterrupt:
+        return fail("interrupted; %s; %s" % (new_file.left_behind(), contact))
     return EXIT_DONE
 
 
@@ -1199,9 +1532,9 @@ def do_mail(words):
     verb = words[0] if words else None
     if verb in ACT_DONE:
         return mail_act(verb, words[1:])
-    handler = {"folders": mail_folders, "list": mail_list, "read": mail_read, "attachments": mail_attachments, "save-attachment": mail_save_attachment, "contacts": mail_contacts, "draft": mail_draft, "compose": mail_compose, "compose-set": mail_compose_set}.get(verb)
+    handler = {"folders": mail_folders, "list": mail_list, "read": mail_read, "attachments": mail_attachments, "save-attachment": mail_save_attachment, "download": mail_download, "contacts": mail_contacts, "draft": mail_draft, "compose": mail_compose, "compose-set": mail_compose_set}.get(verb)
     if not handler:
-        raise Usage("mail takes folders, list, read, attachments, save-attachment, compose, compose-set, contacts, draft, archive, trash or move")
+        raise Usage("mail takes folders, list, read, attachments, save-attachment, download, compose, compose-set, contacts, draft, archive, trash or move")
     return handler(words[1:])
 
 
