@@ -193,6 +193,7 @@ class DownloadTest(DownloadCase):
             (response(b"MZ\x90", headers=["Content-Type: application/pdf"]), "not a PDF"), (response(b""), "not a PDF"),
             (response(html, "404 Not secret.example"), "status 404"), (response(PDF, "206 Partial Content"), "status 206"),
             (response(PDF, length=len(PDF) + 1), "cut short"), (chunked + b"10\r\n%PDF", "not valid HTTP"), (chunked + b"5\r\n%PDF-\r\n", "not valid HTTP"),
+            (chunked + b"-10000000000000000\r\n%PDF-", "not valid HTTP"), (chunked + b"secret.example\r\n%PDF-", "not valid HTTP"),
             (response(PDF, headers=["Content-Encoding: gzip"]), "compressed"), (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n" + PDF, "not valid HTTP"),
             (b"HTTP/1.1 200 OK\r\nContent-Length: secret.example\r\n\r\n" + PDF, "not valid HTTP"), (b"secret.example\r\n\r\n", "not valid HTTP"), (b"", "the connection to the server failed"),
         ):

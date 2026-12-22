@@ -1129,7 +1129,8 @@ def fetch_linked_document(url, contact, resolve=socket.getaddrinfo, is_public=is
         raise SaveRefused("the encrypted connection to the server failed") from None
     except OSError:
         raise SaveRefused("the connection to the server failed") from None
-    except (http.client.HTTPException, ValueError):
+    except (http.client.HTTPException, ValueError, OverflowError):
+        # http.client passes a chunk size on to the read unchecked, and a huge negative one overflows there.
         raise SaveRefused("the server's answer is not valid HTTP") from None
     finally:
         signal.signal(signal.SIGALRM, previous_handler)
