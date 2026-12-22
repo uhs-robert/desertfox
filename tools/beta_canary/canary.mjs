@@ -197,7 +197,7 @@ export function key_test_env({ pieces, firefox_src, report_path, lock_wait_s = D
   env.KEY_TEST_LOCK_WAIT_S = String(lock_wait_s);
   env.KEY_TEST_PIECES = pieces.join(",");
   env.KEY_TEST_TIMINGS_FILE = report_path;
-  // The default deadline leaves little room over an idle full run. A scheduled run may share the machine with agent sessions, and a deadline stop would read as a break of the module.
+  // A scheduled run may share the machine with agent sessions, so it gets more time than the default: a deadline stop would read as a break of the module.
   env.KEY_TEST_DEADLINE_S = process.env.BETA_CANARY_DEADLINE_S || "900";
   if (firefox_src) env.KEY_TEST_FIREFOX_SRC = firefox_src;
   return env;
