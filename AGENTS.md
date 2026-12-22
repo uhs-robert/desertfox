@@ -94,7 +94,7 @@ just docs-gen    # regenerate the tables in docs/keymap.md
 just themes      # regenerate src/shared/themes.ts from themes/*.toml, then src/shared/setting_completion.ts
 just settings-defaults  # regenerate src/shared/default_settings.ts from src/shared/settings_table.ts and src/shared/setting_completion.ts from src/shared/settings_schema.ts
 just host-test   # Python unit tests of the native host and install.sh, with a temporary HOME and a stubbed curl
-just key-test    # real key presses in a nested Hyprland, about 8 minutes on 8 shards, one run at a time (the recipe takes /tmp/desertfox-key-test.lock itself, so never wrap it in `flock`)
+just key-test    # real key presses in a nested Hyprland, about 6 to 8 minutes on 8 shards, one run at a time (the recipe takes /tmp/desertfox-key-test.lock itself, so never wrap it in `flock`)
 just key-test-flakes [n=10]    # loop key-test n times and append one line to ~/.local/state/desertfox/key-test-flakes.jsonl; run it when you suspect a flaky test
 just readme-demo    # record the README demo GIF and stills into docs/images (needs wf-recorder, ffmpeg and grim; takes the key-test lock)
 just test-all    # `just test` and `just key-test` at once, about as long as key-test alone; exit 1 if either fails

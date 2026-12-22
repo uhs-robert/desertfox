@@ -165,7 +165,7 @@ beta_dispatch:
 host-test:
     python3 -m unittest discover -s host -p 'test_*.py'
 
-# Real key presses in a nested session. A full run takes about 8 minutes on 8 shards. `just test-all` runs the unit tests beside it. One run at a time per machine: a second waits up to 900 s for the lock. Needs labwc, Hyprland, dbus-daemon and python3 (test/key/session.mjs).
+# Real key presses in a nested session. A full run takes about 6 to 8 minutes on 8 shards. `just test-all` runs the unit tests beside it. One run at a time per machine: a second waits up to 900 s for the lock. Needs labwc, Hyprland, dbus-daemon and python3 (test/key/session.mjs).
 key-test: build build-key-test
     #!/usr/bin/env bash
     set -euo pipefail
@@ -195,7 +195,7 @@ key-test: build build-key-test
     fi
     exec flock -o -w "$lock_wait_s" "$lock_file" "${run_cmd[@]}"
 
-# Run `just test` and `just key-test` at the same time, so one command takes about as long as the key test alone (about 8 minutes). The unit tests start with the build and end before the shards start. Both always run to the end. The unit-test output prints only if it fails. Exit 1 if either failed. The environment (KEY_TEST_PIECES and the rest) goes to both unchanged.
+# Run `just test` and `just key-test` at the same time, so one command takes about as long as the key test alone (about 6 to 8 minutes). The unit tests start with the build and end before the shards start. Both always run to the end. The unit-test output prints only if it fails. Exit 1 if either failed. The environment (KEY_TEST_PIECES and the rest) goes to both unchanged.
 test-all: install_deps
     #!/usr/bin/env bash
     set -uo pipefail

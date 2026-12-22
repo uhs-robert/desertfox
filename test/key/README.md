@@ -14,7 +14,7 @@ just key-test-changed [base] [head]
 just key-test-weights [timings file]
 ```
 
-A full run takes about 8 minutes on 8 shards. It needs labwc, Hyprland, dbus-daemon and python3, grim for the screenshot cases, and wl-paste (the wl-clipboard package) for the private copy case of `p55_text_hints`.
+A full run takes about 6 to 8 minutes on 8 shards. It needs labwc, Hyprland, dbus-daemon and python3, grim for the screenshot cases, and wl-paste (the wl-clipboard package) for the private copy case of `p55_text_hints`.
 
 - `KEY_TEST_ONLY` runs only the cases whose name matches. It also runs the cases marked `{ setup: true }` and every `h.setup` step of a piece, which leave state that later cases read. The output tags those as `SETUP`.
 - `KEY_TEST_PIECES` is a comma-separated list of piece names (the file name without `.mjs`). Only those pieces run, and an unknown name or an empty list aborts the run. Each piece must pass alone.
@@ -187,7 +187,7 @@ A piece reads the running Firefox's major version from `firefox_major` in its co
 ## Traps
 
 - Run key tests only in your own worktree. Never run two from one worktree: each `just key-test` rebuilds and clears that worktree's `dist/` and `dist-key-test/`.
-- Do not wrap `just key-test` in `timeout`. The recipe already runs in a systemd scope with a memory cap of 16 GB (throttled from 14 GB), no swap and CPU limited to 14 cores, and a time limit of the deadline plus 70 seconds (300 by default). Without a systemd user session it runs uncapped and says so.
+- Do not wrap `just key-test` in `timeout`. The recipe already runs in a systemd scope with a memory cap of 16 GB (throttled from 14 GB), no swap and CPU limited to 14 cores, and a time limit of the deadline plus 70 seconds (670 by default). Without a systemd user session it runs uncapped and says so.
 - On the first run after a build, an early setup case can fail. Rerun once before you debug.
 - Add-ons force-installed through the Firefox policy file can eat modifier chords in the nested session. Disable them before you trust a chord result.
 - The first-install Quick Start tab opens beside the first tab and shifts the tab order. That was the cause of #123: Alt+J wrapped to an empty tab instead of page a. The harness now closes that tab during setup, and `expect_exactly_one_visible` also checks the active tab URL, so an empty tab fails the case (#155).
