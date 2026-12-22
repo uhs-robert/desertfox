@@ -26,7 +26,8 @@ The mail reads need --app thunderbird and the DesertBird share settings, all off
                                                                          needs bridge_share_headers and bridge_share_folders
   desertfox --app thunderbird mail read <id> [--json]                    needs bridge_share_headers and bridge_share_bodies
                                        also the count of links and of pictures (none is fetched), and inside the envelope,
-                                       before the body, one row per link: kind, ref, host, text and address
+                                       before the body, one row per link: kind, ref, host, text and address. `not reported` means
+                                       unknown, never none, here and in `mail attachments`
   desertfox --app thunderbird mail attachments <id> [--json]             needs bridge_share_attachments
                                        part, size, content type, name, `inline` or `attached`, and the ref that save-attachment
                                        takes (empty from an older DesertBird). `linked_documents:` counts the documents the
@@ -451,7 +452,8 @@ def one_line(value):
     return "".join(" " if ord(char) < 32 or 127 <= ord(char) < 160 else char for char in str(value))
 
 
-NOT_REPORTED = "not reported by this DesertBird version"
+# Unknown, never none: DesertBird is too old to send the field, could not read the message's links, or has only its headers.
+NOT_REPORTED = "not reported"
 NOT_VALID = "not valid in this reply"
 PICTURE_KINDS = ("remote", "remote_tiny", "data", "embedded")
 LINK_COLUMNS = ("kind", "ref", "host", "text", "url")
@@ -497,7 +499,8 @@ def picture_summary(message):
     pictures = message["pictures"]
     if not (isinstance(pictures, dict) and all(is_count(pictures.get(kind)) for kind in PICTURE_KINDS)):
         return NOT_VALID
-    return ", ".join("%s %d" % (kind, pictures[kind]) for kind in PICTURE_KINDS)
+    # remote counts the tiny ones too, so they print as a share of it and not as a count beside it.
+    return "remote %(remote)d (%(remote_tiny)d of them tiny), data %(data)d, embedded %(embedded)d" % pictures
 
 
 def note_truncated(reply):
