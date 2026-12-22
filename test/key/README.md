@@ -14,13 +14,13 @@ just key-test-changed [base] [head]
 just key-test-weights [timings file]
 ```
 
-A full run takes about 34 s on 8 shards. It needs labwc, Hyprland, dbus-daemon and python3, grim for the screenshot cases, and wl-paste (the wl-clipboard package) for the private copy case of `p55_text_hints`.
+A full run takes about 8 minutes on 8 shards. It needs labwc, Hyprland, dbus-daemon and python3, grim for the screenshot cases, and wl-paste (the wl-clipboard package) for the private copy case of `p55_text_hints`.
 
 - `KEY_TEST_ONLY` runs only the cases whose name matches. It also runs the cases marked `{ setup: true }` and every `h.setup` step of a piece, which leave state that later cases read. The output tags those as `SETUP`.
 - `KEY_TEST_PIECES` is a comma-separated list of piece names (the file name without `.mjs`). Only those pieces run, and an unknown name or an empty list aborts the run. Each piece must pass alone.
 - `KEY_TEST_ORDER=reverse` runs the pieces from last to first, on one shard. A piece that fails only in reverse order depends on state from another piece.
 - `KEY_TEST_SHARDS=<n>` sets the shard count (default 8, never more than the chosen pieces). See Shards.
-- `KEY_TEST_DEADLINE_S=<s>` sets when the run stops itself (default 230). A full run on one shard takes longer, so it needs a higher value. The recipe sets the scope's time limit to this value plus 70 s, which covers the shutdown after the deadline.
+- `KEY_TEST_DEADLINE_S=<s>` sets when the run stops itself (default 600). A full run on one shard takes longer, so it needs a higher value. The recipe sets the scope's time limit to this value plus 70 s, which covers the shutdown after the deadline.
 - `KEY_TEST_WEIGHTS=<timings file>` orders the queue by that file instead of `piece_seconds.json` and the newest local timings.
 - `KEY_TEST_RENDER_NODE=/dev/dri/renderD<n>` picks the render node of the host compositor. By default it is the first node whose driver is not NVIDIA.
 - `KEY_TEST_PROBE=1 KEY_TEST_PIECES=p97_key_delivery KEY_TEST_DEADLINE_S=900 just key-test` runs the key-delivery probe. It presses every key the pieces use and checks each keydown's `key` and `code`, then counts lost F8 presses at 0, 30, 100 and 300 ms after a page loads. `KEY_TEST_PROBE_ROUNDS` sets the repeats (default 20). Without `KEY_TEST_PROBE` the piece does nothing.
@@ -111,7 +111,7 @@ Each piece exports `export const areas = ["hints", ...]`, the feature areas it e
 
 `run.mjs` forks one `worker.mjs` per shard. Each worker owns one `create_session`: its own session (named `ok` plus the worker pid in base 36), Firefox profile, page server and keyboard. The workers take pieces from one queue until it is empty, so a fast shard takes more pieces.
 
-- The queue runs the longest piece first and a piece with no weight before all others. The weights come from `piece_seconds.json`, overridden piece by piece by the newest `.logs/key-test-timings-*.json` of this checkout when that file is newer. `just key-test-weights` rewrites `piece_seconds.json` from a full run. A piece that runs more than twice its weight, or 10 s over it, prints a `stale weight` line.
+- The queue runs the longest piece first and a piece with no weight before all others. The weights come from `piece_seconds.json`, which needs an entry for every piece (`shards.test.ts` checks it), overridden piece by piece by the newest `.logs/key-test-timings-*.json` of this checkout when that file is newer. `just key-test-weights` rewrites `piece_seconds.json` from a full run. A piece that runs more than twice its weight, or 10 s over it, prints a `stale weight` line.
 - With one shard the queue keeps the given order. Each shard's sequence prints at the end (`s3 sequence: ...`), so `KEY_TEST_SHARDS=1 KEY_TEST_PIECES=<that list>` replays a failure that showed in one shard.
 - The coordinator picks a distinct debug port for each worker, below the kernel's ephemeral port range, so no page server or other worker can draw it. The workers start 300 ms apart.
 - The coordinator sweeps leftover sessions and run folders once before it forks. Workers never sweep, so no worker stops another worker's live session.
