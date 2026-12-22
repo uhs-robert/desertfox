@@ -118,7 +118,7 @@ class MailCliTest(MailCliCase):
         done = self.mail("read", "42")
         self.assertEqual((done.returncode, done.stderr), (0, ""))
         self.assertEqual(done.stdout.split("\n")[:6], ["id: 42", "date: 2026-11-17T12:00:00Z", "html_stripped: true", "truncated: false",
-                                                       "links: not reported by this DesertBird version", "pictures: not reported by this DesertBird version"])
+                                                       "links: not reported", "pictures: not reported"])
         what, text, _ = envelope(done.stdout)
         self.assertEqual(what, "body id=42")
         self.assertEqual(text, "from: Ann <ann@example.org>\nto: me@example.org, you@example.org\nsubject: Lunch\ncontent_type: multipart/alternative\n\nHi,\nlunch at noon?")
@@ -129,7 +129,7 @@ class MailCliTest(MailCliCase):
         self.serve(*[{"ok": True, "message": message}] * 2)
         done = self.mail("read", "42")
         self.assertEqual((done.returncode, done.stderr), (0, ""))
-        self.assertEqual(done.stdout.split("\n")[4:6], ["links: 2", "pictures: remote 3, remote_tiny 1, data 0, embedded 2"])
+        self.assertEqual(done.stdout.split("\n")[4:6], ["links: 2", "pictures: remote 3 (1 of them tiny), data 0, embedded 2"])
         self.assertEqual(envelope(done.stdout)[1].split("content_type: multipart/alternative\n")[1],
                          "links:\ndocument\t%s\tfiles.example\tOffer 12.pdf\thttps://files.example/r/abc\nother\t\tnews.example\tUnsubscribe\t\n\nHi,\nlunch at noon?" % DOCUMENT_LINK["ref"])
         self.assertEqual(json.loads(envelope(self.mail("read", "42", "--json").stdout)[1]), message)
@@ -137,8 +137,16 @@ class MailCliTest(MailCliCase):
     def test_read_of_a_message_without_links_prints_zero_and_no_rows(self):
         self.serve({"ok": True, "message": dict(MESSAGE, links=[], links_truncated=False, pictures=dict.fromkeys(PICTURES, 0))})
         done = self.mail("read", "42")
-        self.assertIn("links: 0\npictures: remote 0, remote_tiny 0, data 0, embedded 0\n", done.stdout)
+        self.assertIn("links: 0\npictures: remote 0 (0 of them tiny), data 0, embedded 0\n", done.stdout)
         self.assertNotIn("links:", envelope(done.stdout)[1])
+
+    def test_document_rows_without_a_ref_or_address_still_list(self):
+        no_ref = {"kind": "document", "text": "", "host": "files.example:8080", "url": "http://files.example:8080/a.pdf", "matched_by": "address"}
+        no_address = {"kind": "document", "text": "Long.pdf", "host": "files.example", "matched_by": "text"}
+        self.serve({"ok": True, "message": dict(MESSAGE, links=[no_ref, no_address], links_truncated=False, pictures=PICTURES)})
+        done = self.mail("read", "42")
+        self.assertIn("links: 2\n", done.stdout)
+        self.assertIn("links:\ndocument\t\tfiles.example:8080\t\thttp://files.example:8080/a.pdf\ndocument\t\tfiles.example\tLong.pdf\t\n\n", envelope(done.stdout)[1])
 
     def test_truncated_links_say_so_on_stdout_and_stderr(self):
         self.serve({"ok": True, "message": dict(MESSAGE, links=[DOCUMENT_LINK], links_truncated=True, pictures=PICTURES)})
@@ -197,21 +205,21 @@ class MailCliTest(MailCliCase):
     def test_attachments_print_their_rows_inside_the_envelope(self):
         attachments = [{"part": "1.2", "name": "report.pdf", "size": 1234, "content_type": "application/pdf", "ref": "0a" * 16, "inline": False},
                        {"part": "1.3", "name": "car.png", "size": 9, "content_type": "image/png", "ref": "0b" * 16, "inline": True}]
-        reply = {"ok": True, "attachments": attachments, "linked_documents": 2}
+        reply = {"ok": True, "attachments": attachments, "linked_documents": 73}
         bridge = self.serve(dict(reply, truncated=True), dict(reply, truncated=False))
         done = self.mail("attachments", "42")
         what, text, _ = envelope(done.stdout)
-        self.assertEqual(done.stdout.split("\n")[0], "linked_documents: 2")
+        self.assertEqual(done.stdout.split("\n")[0], "linked_documents: 73")
         self.assertEqual((what, text), ("attachments id=42", "1.2\t1234\tapplication/pdf\treport.pdf\tattached\t%s\n1.3\t9\timage/png\tcar.png\tinline\t%s" % ("0a" * 16, "0b" * 16)))
         self.assertIn("truncated", done.stderr)
-        self.assertEqual(json.loads(envelope(self.mail("attachments", "42", "--json").stdout)[1]), {"attachments": attachments, "linked_documents": 2, "truncated": False})
+        self.assertEqual(json.loads(envelope(self.mail("attachments", "42", "--json").stdout)[1]), {"attachments": attachments, "linked_documents": 73, "truncated": False})
         self.assertEqual(bridge.requests, [{"verb": "attachments", "id": 42}] * 2)
 
     def test_attachments_of_an_old_add_on_list_with_an_empty_ref(self):
         self.serve({"ok": True, "attachments": [{"part": "1.2", "name": "report.pdf", "size": 1234, "content_type": "application/pdf"}], "truncated": False})
         done = self.mail("attachments", "42")
         self.assertEqual((done.returncode, envelope(done.stdout)[1]), (0, "1.2\t1234\tapplication/pdf\treport.pdf\tinline not reported\t"))
-        self.assertEqual(done.stdout.split("\n")[0], "linked_documents: not reported by this DesertBird version")
+        self.assertEqual(done.stdout.split("\n")[0], "linked_documents: not reported")
 
     def test_malformed_attachment_fields_say_so_and_still_list_the_rows(self):
         row = {"part": "1.2", "name": "a.pdf", "size": 1, "content_type": "application/pdf", "ref": "0a" * 16}
