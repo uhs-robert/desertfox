@@ -1066,21 +1066,20 @@ def document_content(response):
     announced = response.length
     if announced is not None and announced > MAX_DOCUMENT_BYTES:
         raise too_large
-    chunks = []
-    received = 0
-    while announced is None or received < announced:
+    # One buffer, because a server can send tiny chunks, and an object for each takes far more memory than its bytes.
+    content = bytearray()
+    while announced is None or len(content) < announced:
         # Not read(), which for a chunk of size -1 reads to the end of the stream without a limit.
         chunk = response.read1(65536)
         if not chunk:
             break
-        chunks.append(chunk)
-        received += len(chunk)
-        if received > MAX_DOCUMENT_BYTES:
+        content += chunk
+        if len(content) > MAX_DOCUMENT_BYTES:
             raise too_large
     # http.client ends a short body like a whole one.
-    if announced is not None and received != announced:
+    if announced is not None and len(content) != announced:
         raise SaveRefused("the document was cut short")
-    return b"".join(chunks)
+    return bytes(content)
 
 
 def follow_to_document(url, contact, resolve, is_public, context):
