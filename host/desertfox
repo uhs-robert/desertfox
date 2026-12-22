@@ -26,6 +26,13 @@ The mail reads need --app thunderbird and the DesertBird share settings, all off
                                                                          needs bridge_share_headers and bridge_share_folders
   desertfox --app thunderbird mail read <id> [--json]                    needs bridge_share_headers and bridge_share_bodies
   desertfox --app thunderbird mail attachments <id> [--json]             needs bridge_share_attachments
+                                       part, size, content type, name and the ref that save-attachment takes (empty from an older DesertBird)
+  desertfox --app thunderbird mail save-attachment <id> <part> <ref> <folder> [--name NAME]
+                                       save one listed attachment, of at most 25 MiB, as a new private file (mode 0600) in a folder
+                                       that exists. Needs bridge_share_attachments and bridge_share_attachment_files. It prints
+                                       `saved_file:` with the path and `size:`, then the sender's file name and content type inside
+                                       the envelope. The file is called attachment-<id>-<part>.<ext>, with only the extension from
+                                       the sender, or NAME. It never overwrites a file, never makes the folder and never opens the file.
   desertfox --app thunderbird mail compose                                needs bridge_share_bodies and bridge_allow_drafts
                                        print the one open compose window: identity, format, a revision token, your own text,
                                        and inside the envelope the recipients, subject and quoted text
@@ -67,12 +74,14 @@ Firefox. `theme` is Firefox's alone. It prints plain text, errors to stderr. Exi
 `-h` or `--help` after a verb prints the usage and sends nothing. `events` exits 0 when the bridge ends the stream, which it also does to a reader that falls
 behind, so a caller that wants the stream for good runs it again.
 """
+import base64
 import fcntl
 import json
 import os
 import re
 import secrets
 import shlex
+import signal
 import socket
 import sys
 import tempfile
@@ -89,6 +98,8 @@ TIMEOUT_S = 15
 DRAFT_TIMEOUT_S = 45
 # The host waits COMPOSE_SET_TIMEOUT_S, 20 s, for the add-on to set the compose window.
 COMPOSE_SET_TIMEOUT_S = 25
+# The host waits ATTACHMENT_TIMEOUT_S, 40 s, for the add-on to read an attachment.
+ATTACHMENT_TIMEOUT_S = 45
 # The host waits ACT_TIMEOUT_S, 70 s, for the person who answers an act.
 ACT_TIMEOUT_S = 75
 # The host waits 10 s for the tab list, then up to 5 s for each of 64 tabs.
@@ -98,6 +109,12 @@ MAX_MESSAGES_LIMIT = 200
 # The same caps as MAX_BODY_BYTES and MAX_ACT_IDS in desertfox-bridge, checked here so the body is read no further than the cap.
 MAX_BODY_BYTES = 64 * 1024
 MAX_ACT_IDS = 50
+# The largest attachment, decoded, the same as MAX_ATTACHMENT_BYTES in desertfox-bridge.
+MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+MAX_ATTACHMENT_BASE64_CHARS = (MAX_ATTACHMENT_BYTES + 2) // 3 * 4
+# No line of the bridge is longer: an attachment is the largest reply, and the rest is room for the fields beside it,
+# which the host escapes to at most three times their size in the add-on's frame.
+MAX_LINE_BYTES = MAX_ATTACHMENT_BASE64_CHARS + 256 * 1024
 # The same characters as BODY_CONTROL_PATTERN in desertfox-bridge, which refuses a body that holds one.
 BODY_CONTROL_PATTERN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 # Longer than the 3 s a starting host waits for the lock, so a host that is starting has bound its socket before this gives up.
@@ -121,6 +138,9 @@ USAGE = """usage: desertfox [--app firefox|thunderbird] <verb> ...
                                                                    needs bridge_share_headers and bridge_share_folders
        desertfox --app thunderbird mail read <id> [--json]         needs bridge_share_headers and bridge_share_bodies
        desertfox --app thunderbird mail attachments <id> [--json]  needs bridge_share_attachments
+       desertfox --app thunderbird mail save-attachment <id> <part> <ref> <folder> [--name NAME]
+                                                                   needs bridge_share_attachments and bridge_share_attachment_files;
+                                                                   takes the part and ref that mail attachments printed
        desertfox --app thunderbird mail compose                    needs bridge_share_bodies and bridge_allow_drafts
        desertfox --app thunderbird mail contacts <query> [--limit N] [--json]
                                                                    needs bridge_share_contacts and the addressBooks permission
@@ -202,14 +222,22 @@ def connected(request, timeout_s):
 
 
 def read_line(connection, data):
-    """(the next line, what follows it). The line is empty when the bridge closed the connection first."""
-    while b"\n" not in data:
+    """(the next line, what follows it). The line is empty when the bridge closed the connection first. Raises OSError
+    for a line over MAX_LINE_BYTES. Only the new chunk is searched and the chunks are joined once, because a line can
+    hold a whole attachment."""
+    chunks = []
+    held = 0
+    chunk = data
+    while b"\n" not in chunk:
+        chunks.append(chunk)
+        held += len(chunk)
+        if held > MAX_LINE_BYTES:
+            raise OSError("its answer is over %d bytes" % MAX_LINE_BYTES)
         chunk = connection.recv(65536)
         if not chunk:
             return b"", b""
-        data += chunk
-    line, _, rest = data.partition(b"\n")
-    return line, rest
+    end, _, rest = chunk.partition(b"\n")
+    return b"".join(chunks) + end, rest
 
 
 def decoded(line):
@@ -554,9 +582,194 @@ def mail_attachments(words):
     if as_json:
         print_untrusted("attachments id=%d" % message_id, json.dumps(without_ok(reply), indent=2))
         return EXIT_DONE
-    rows = ("\t".join(one_line(part.get(name, "")) for name in ("part", "size", "content_type", "name")) + "\n" for part in reply.get("attachments", []))
+    rows = ("\t".join(one_line(part.get(name, "")) for name in ("part", "size", "content_type", "name", "ref")) + "\n" for part in reply.get("attachments", []))
     print_untrusted("attachments id=%d" % message_id, "".join(rows))
     note_truncated(reply)
+    return EXIT_DONE
+
+
+# The same shapes as PART_PATTERN, MAX_PART_CHARS and ATTACHMENT_REF_PATTERN in desertfox-bridge.
+PART_PATTERN = re.compile(r"[0-9]+(?:\.[0-9]+)*")
+MAX_PART_CHARS = 64
+ATTACHMENT_REF_PATTERN = re.compile(r"[0-9a-f]{32}")
+# Safe as one path segment and as a bare word in a shell command: no separator, space or quote, and no leading dot or dash.
+FILE_NAME_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")
+EXTENSION_PATTERN = re.compile(r"[A-Za-z0-9]{1,10}")
+# The signals that end a run and would leave half a file. SIGKILL cannot be caught.
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+class SaveRefused(Exception):
+    pass
+
+
+def open_folder(folder):
+    try:
+        return os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except FileNotFoundError:
+        raise SaveRefused("the folder does not exist and is not created: %s" % folder)
+    except OSError as error:
+        raise SaveRefused("cannot open the folder %s: %s" % (folder, error.strerror))
+
+
+def already_exists(name):
+    return SaveRefused("%s already exists in the folder and is not overwritten; choose another name with --name" % name)
+
+
+def refuse_taken_name(folder_fd, chosen_name, default_stem):
+    """Refuses before the add-on reads anything when the file could not be saved. Without --name the extension is known
+    only from the reply, so a default name with any extension counts as taken. A file that appears later is still
+    safe, because the create itself never overwrites."""
+    try:
+        if chosen_name is None:
+            default_name = re.compile(re.escape(default_stem + ".") + EXTENSION_PATTERN.pattern)
+            taken = next((name for name in sorted(os.listdir(folder_fd)) if default_name.fullmatch(name)), None)
+        else:
+            os.stat(chosen_name, dir_fd=folder_fd, follow_symlinks=False)
+            taken = chosen_name
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        raise SaveRefused("cannot look in the folder: %s" % error.strerror)
+    if taken is not None:
+        raise already_exists(taken)
+
+
+def attachment_content(reply):
+    """The decoded bytes of an attachment reply. Raises SaveRefused unless the reply has the agreed shape and its size is right."""
+    size, data = reply.get("size"), reply.get("data")
+    if not (isinstance(reply.get("name"), str) and isinstance(reply.get("content_type"), str) and isinstance(data, str) and type(size) is int and size >= 0):
+        raise SaveRefused("the bridge sent an attachment reply that is not valid, so nothing was saved")
+    if size > MAX_ATTACHMENT_BYTES or len(data) > MAX_ATTACHMENT_BASE64_CHARS:
+        raise SaveRefused("the attachment is too large: the limit is %d bytes" % MAX_ATTACHMENT_BYTES)
+    try:
+        content = base64.b64decode(data, validate=True)
+    except ValueError:
+        content = None
+    # How strict `validate` is about padding differs between Python versions, so the text must also encode back to itself.
+    if content is None or base64.b64encode(content) != data.encode("ascii"):
+        raise SaveRefused("the attachment content is not valid base64, so nothing was saved")
+    if len(content) != size:
+        raise SaveRefused("the attachment has %d bytes but was announced with %d, so nothing was saved" % (len(content), size))
+    return content
+
+
+def extension_from(sender_name):
+    _, dot, extension = sender_name.rpartition(".")
+    return extension if dot and EXTENSION_PATTERN.fullmatch(extension) else "bin"
+
+
+def raise_interrupt(_signal_number, _frame):
+    raise KeyboardInterrupt()
+
+
+def unlink_own_file(folder_fd, name, descriptor):
+    """Removes the file behind `descriptor`, but not another one that has taken its name since."""
+    try:
+        if os.path.samestat(os.fstat(descriptor), os.stat(name, dir_fd=folder_fd, follow_symlinks=False)):
+            os.unlink(name, dir_fd=folder_fd)
+    except OSError:
+        pass
+
+
+def write_fully(descriptor, content):
+    left = memoryview(content)
+    while left:
+        written = os.write(descriptor, left)
+        if written == 0:
+            raise OSError("the disk took no more data")
+        left = left[written:]
+
+
+def save_new_file(folder_fd, name, content):
+    """Writes `content` to a new file in the folder, or leaves none. O_EXCL refuses any existing name, a symlink
+    included. The stop signals are held back while the file exists outside the `try` that removes it."""
+    handlers = {number: signal.signal(number, raise_interrupt) for number in STOP_SIGNALS if signal.getsignal(number) is not signal.SIG_IGN}
+    try:
+        signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+        descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=folder_fd)
+        try:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, STOP_SIGNALS)
+            write_fully(descriptor, content)
+            os.fsync(descriptor)
+            signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+        except BaseException:
+            try:
+                signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+            finally:
+                unlink_own_file(folder_fd, name, descriptor)
+            raise
+        finally:
+            os.close(descriptor)
+    finally:
+        for number, handler in handlers.items():
+            signal.signal(number, handler)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, STOP_SIGNALS)
+
+
+def attachment_refusal(reply):
+    message = reply.get("message")
+    message = one_line(message) if isinstance(message, str) and message else "the bridge did not read the attachment"
+    if message == "unknown verb":
+        return "the installed bridge host is too old to save attachments; update it with host/install.sh or :native.update, then restart Thunderbird"
+    if message == "the extension did not answer in time":
+        return message + "; a DesertBird that is too old to save attachments does not answer at all"
+    return message
+
+
+def printable(sender_text):
+    """One line that stdout can always encode: a lone surrogate would fail the print after the file is saved."""
+    return one_line(sender_text).encode("utf-8", "replace").decode("utf-8")
+
+
+def save_attachment(message_id, part, ref, folder, chosen_name):
+    default_stem = "attachment-%d-%s" % (message_id, part)
+    folder_fd = open_folder(folder)
+    try:
+        folder_path = os.path.realpath(folder)
+        refuse_taken_name(folder_fd, chosen_name, default_stem)
+        reply = ask({"verb": "attachment", "id": message_id, "part": part, "ref": ref}, ATTACHMENT_TIMEOUT_S)
+        if reply.get("ok") is not True:
+            raise SaveRefused(attachment_refusal(reply))
+        content = attachment_content(reply)
+        name = chosen_name or "%s.%s" % (default_stem, extension_from(reply["name"]))
+        try:
+            save_new_file(folder_fd, name, content)
+        except FileExistsError:
+            raise already_exists(name)
+        except OSError as error:
+            raise SaveRefused("could not save %s: %s. No partial file is left" % (name, error.strerror or error))
+    finally:
+        os.close(folder_fd)
+    # As bytes, because a folder name need not be UTF-8.
+    sys.stdout.flush()
+    sys.stdout.buffer.write(b"saved_file: " + os.fsencode(os.path.join(folder_path, name)) + b"\nsize: %d\n" % len(content))
+    sys.stdout.buffer.flush()
+    print_untrusted("attachment id=%d part=%s" % (message_id, part), "name: %s\ncontent_type: %s\n" % (printable(reply["name"]), printable(reply["content_type"])))
+
+
+def mail_save_attachment(words):
+    chosen_name, words = take_single_option(words, "--name")
+    unknown = [word for word in words if word.startswith("--")]
+    if unknown or len(words) != 4:
+        raise Usage("mail save-attachment takes a message id, a part, a ref and a folder, then --name NAME")
+    message_id, part, ref, folder = whole_number(words[0], "the message id"), *words[1:]
+    if len(part) > MAX_PART_CHARS or not PART_PATTERN.fullmatch(part):
+        raise Usage("the part is numbers joined by dots, as mail attachments printed it")
+    if not ref:
+        raise Usage("the ref is empty. When mail attachments prints none, DesertBird is too old to save attachments and needs an update")
+    if not ATTACHMENT_REF_PATTERN.fullmatch(ref):
+        raise Usage("the ref is the 32 lowercase hex digits that mail attachments printed last on the row")
+    if chosen_name is not None and not FILE_NAME_PATTERN.fullmatch(chosen_name):
+        raise Usage("--name takes 1 to 100 of the characters A-Z a-z 0-9 . _ and -, and does not start with a dot or a dash")
+    if any(ord(char) < 32 or ord(char) == 127 for char in folder):
+        raise Usage("the folder path holds a control character, so the saved path could not be printed on one line")
+    try:
+        save_attachment(message_id, part, ref, folder, chosen_name)
+    except SaveRefused as error:
+        return fail(str(error))
+    except KeyboardInterrupt:
+        return fail("interrupted, no partial file is left")
     return EXIT_DONE
 
 
@@ -876,9 +1089,9 @@ def do_mail(words):
     verb = words[0] if words else None
     if verb in ACT_DONE:
         return mail_act(verb, words[1:])
-    handler = {"folders": mail_folders, "list": mail_list, "read": mail_read, "attachments": mail_attachments, "contacts": mail_contacts, "draft": mail_draft, "compose": mail_compose, "compose-set": mail_compose_set}.get(verb)
+    handler = {"folders": mail_folders, "list": mail_list, "read": mail_read, "attachments": mail_attachments, "save-attachment": mail_save_attachment, "contacts": mail_contacts, "draft": mail_draft, "compose": mail_compose, "compose-set": mail_compose_set}.get(verb)
     if not handler:
-        raise Usage("mail takes folders, list, read, attachments, compose, compose-set, contacts, draft, archive, trash or move")
+        raise Usage("mail takes folders, list, read, attachments, save-attachment, compose, compose-set, contacts, draft, archive, trash or move")
     return handler(words[1:])
 
 

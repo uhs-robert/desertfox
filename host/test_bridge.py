@@ -1346,6 +1346,9 @@ class MailReadTest(BridgeTestCase):
             {"verb": "messages", "folder": "f1", "unread_only": "yes"},
             {"verb": "message"}, {"verb": "message", "id": "4"}, {"verb": "message", "id": True}, {"verb": "message", "id": 1.5},
             {"verb": "attachments", "id": None},
+            {"verb": "attachment", "part": "1.2", "ref": "a" * 32}, {"verb": "attachment", "id": 4, "ref": "a" * 32}, {"verb": "attachment", "id": 4, "part": "1.2"},
+            {"verb": "attachment", "id": 4, "part": "../1", "ref": "a" * 32}, {"verb": "attachment", "id": 4, "part": "1" * 65, "ref": "a" * 32},
+            {"verb": "attachment", "id": 4, "part": 1, "ref": "a" * 32}, {"verb": "attachment", "id": 4, "part": "1.2", "ref": "A" * 32}, {"verb": "attachment", "id": 4, "part": "1.2", "ref": ""},
             {"verb": "contacts"}, {"verb": "contacts", "query": ""}, {"verb": "contacts", "query": 5}, {"verb": "contacts", "query": "x" * 101},
             {"verb": "contacts", "query": "\U0001F600" * 51}, {"verb": "contacts", "query": "an\nn"}, {"verb": "contacts", "query": "an\x00"},
             {"verb": "contacts", "query": "ann", "limit": 0}, {"verb": "contacts", "query": "ann", "limit": 21},
@@ -1360,7 +1363,7 @@ class MailReadTest(BridgeTestCase):
 
     def test_the_firefox_socket_refuses_every_read(self):
         host = self.start(argv=FIREFOX_ARGV)
-        for request in ({"verb": "folders"}, {"verb": "messages", "folder": "f1"}, {"verb": "message", "id": 4}, {"verb": "attachments", "id": 4}, {"verb": "contacts", "query": "ann"}, {"verb": "compose"}):
+        for request in ({"verb": "folders"}, {"verb": "messages", "folder": "f1"}, {"verb": "message", "id": 4}, {"verb": "attachments", "id": 4}, {"verb": "attachment", "id": 4, "part": "1.2", "ref": "a" * 32}, {"verb": "contacts", "query": "ann"}, {"verb": "compose"}):
             self.assertEqual(self.ask(request), {"ok": False, "message": "mail reads need --app thunderbird"})
         with self.assertRaises(AssertionError):
             host.read_request(timeout=0.3)
@@ -1384,6 +1387,130 @@ class MailReadTest(BridgeTestCase):
         # The host skipped the oversized frame unread, so the request still waits and the next reply answers it.
         host.send({"verb": "reply", "request_id": request_id, "ok": False, "message": "too large"})
         self.assertEqual(client.result(), {"ok": False, "message": "too large"})
+
+
+class AttachmentTest(BridgeTestCase):
+    """The one read whose reply may pass 1 MiB: which frames get the larger cap, and how many replies the host holds."""
+
+    LARGE = "QUJD" * (512 * 1024)
+
+    def setUp(self):
+        super().setUp()
+        self.bird_socket = os.path.join(self.runtime, "desertbird", "bridge.sock")
+        self.module = load_host("desertfox-bridge")
+        self.host = self.start(argv=THUNDERBIRD_ARGV)
+
+    def request(self, message_id=4):
+        """A client that asked for an attachment, and the id of its request at the add-on."""
+        client = Client(self.bird_socket, {"verb": "attachment", "id": message_id, "part": "1.2", "ref": "a" * 32, "folder": "/etc"})
+        sent = self.host.read_request(what="attachment")
+        self.assertEqual(sent, {"verb": "attachment", "request_id": sent["request_id"], "id": message_id, "part": "1.2", "ref": "a" * 32})
+        return client, sent["request_id"]
+
+    def answer(self, request_id, data):
+        self.host.send({"data": data, "ok": True, "name": "a.pdf", "size": 3, "content_type": "application/pdf", "verb": "reply", "request_id": request_id})
+
+    def assert_no_request(self):
+        with self.assertRaises(AssertionError):
+            self.host.read_request(timeout=0.3)
+
+    def test_two_large_replies_at_once_each_reach_their_own_caller_in_reverse_order(self):
+        first, first_id = self.request(1)
+        second, second_id = self.request(2)
+        self.answer(second_id, self.LARGE + "Mg==")
+        self.answer(first_id, self.LARGE + "MQ==")
+        self.assertEqual(first.result(), {"ok": True, "name": "a.pdf", "size": 3, "content_type": "application/pdf", "data": self.LARGE + "MQ=="})
+        self.assertEqual(second.result()["data"], self.LARGE + "Mg==")
+
+    def test_a_third_attachment_is_busy_until_a_slot_frees(self):
+        first, first_id = self.request(1)
+        second, second_id = self.request(2)
+        third = {"verb": "attachment", "id": 3, "part": "1.2", "ref": "a" * 32}
+        self.assertEqual(self.ask(third, socket_path=self.bird_socket), {"ok": False, "message": "busy with other attachments, try again in a moment"})
+        self.assert_no_request()
+        self.answer(first_id, "QUJD")
+        self.assertIs(first.result()["ok"], True)
+        later, later_id = self.request(3)
+        for client, request_id in ((second, second_id), (later, later_id)):
+            self.answer(request_id, "QUJD")
+            self.assertIs(client.result()["ok"], True)
+
+    def test_an_oversize_frame_for_another_verb_is_refused_while_an_attachment_waits(self):
+        attachment, attachment_id = self.request()
+        read = Client(self.bird_socket, {"verb": "message", "id": 5})
+        read_id = self.host.read_request(what="message")["request_id"]
+        self.host.send({"verb": "reply", "request_id": read_id, "ok": True, "message": {"body": self.LARGE}})
+        self.host.send({"verb": "reply", "request_id": read_id, "ok": False, "message": "the small one"})
+        self.assertEqual(read.result(), {"ok": False, "message": "the small one"})
+        self.answer(attachment_id, self.LARGE)
+        self.assertEqual(attachment.result()["data"], self.LARGE)
+
+    def test_a_large_frame_is_skipped_again_once_no_attachment_waits(self):
+        client, request_id = self.request()
+        self.answer(request_id, "QUJD")
+        self.assertIs(client.result()["ok"], True)
+        # Not JSON: a host that read it would log another line than the one for a frame skipped unread.
+        self.host.send_raw(struct.pack("=I", 2 * 1024 * 1024) + b"x" * (2 * 1024 * 1024))
+        self.assertEqual(self.ask({"verb": "ping"}, socket_path=self.bird_socket), {"ok": True})
+        self.host.close_stdin()
+        logged = self.host.process.stderr.read()
+        self.assertIn(b"skipped a message of 2097152 bytes", logged)
+        self.assertNotIn(b"not JSON", logged)
+
+    def test_a_reply_over_the_attachment_cap_fails_the_one_waiting_request_at_once(self):
+        client, _ = self.request()
+        length = self.module.MAX_ATTACHMENT_FRAME_BYTES + 1
+        self.host.send_raw(struct.pack("=I", length) + b"x" * length)
+        self.assertEqual(client.result(), {"ok": False, "message": "the attachment is too large for the bridge"})
+        self.assertEqual(self.ask({"verb": "ping"}, socket_path=self.bird_socket), {"ok": True})
+
+    def test_a_caller_that_does_not_read_blocks_neither_the_other_callers_nor_the_port(self):
+        stuck = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(stuck.close)
+        stuck.connect(self.bird_socket)
+        stuck.sendall(json.dumps({"verb": "attachment", "id": 1, "part": "1.2", "ref": "a" * 32}).encode() + b"\n")
+        self.answer(self.host.read_request(what="attachment")["request_id"], self.LARGE)
+        # The first bytes show that the host is now writing the large reply, which does not fit the socket buffer.
+        self.assertEqual(len(stuck.recv(1)), 1)
+        read = Client(self.bird_socket, {"verb": "message", "id": 5})
+        self.host.send({"verb": "reply", "request_id": self.host.read_request(what="message")["request_id"], "ok": True, "message": {"body": "b"}})
+        self.assertEqual(read.result(), {"ok": True, "message": {"body": "b"}})
+        other, other_id = self.request(2)
+        self.answer(other_id, self.LARGE)
+        self.assertEqual(other.result()["data"], self.LARGE)
+
+    def test_a_caller_that_leaves_frees_its_slot(self):
+        for message_id in (1, 2):
+            leaving = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            leaving.connect(self.bird_socket)
+            leaving.sendall(json.dumps({"verb": "attachment", "id": message_id, "part": "1.2", "ref": "a" * 32}).encode() + b"\n")
+            self.host.read_request(what="attachment")
+            leaving.close()
+        deadline = time.monotonic() + liveness_s()
+        # A bad part takes a slot and never reaches the add-on, so it probes for a free one.
+        probe = {"verb": "attachment", "id": 3, "part": "x", "ref": "a" * 32}
+        while "busy" in self.ask(probe, socket_path=self.bird_socket)["message"]:
+            self.assertLess(time.monotonic(), deadline, "the slots never freed")
+            time.sleep(0.05)
+
+    def test_only_an_attachment_waits_longer_than_the_other_reads(self):
+        class Link:
+            waits = []
+
+            def start(self, verb, fields):
+                return verb
+
+            def wait(self, verb, timeout_s, client_left=None):
+                self.waits.append((verb, timeout_s))
+                return {"ok": False, "message": "x"}
+
+            def ask(self, verb, fields, timeout_s):
+                return self.wait(verb, timeout_s)
+
+        state = unittest.mock.Mock(app="thunderbird")
+        for request in ({"verb": "attachment", "id": 4, "part": "1.2", "ref": "a" * 32}, {"verb": "attachments", "id": 4}):
+            self.module.answer(request, state, Link(), self.module.RateLimiter(10, 1))
+        self.assertEqual(Link.waits, [("attachment", 40), ("attachments", 10)])
 
 
 class AcceptErrorTest(BridgeTestCase):
