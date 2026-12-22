@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+import tracemalloc
 import unittest
 from unittest import mock
 
@@ -208,6 +209,16 @@ class DownloadTest(DownloadCase):
             self.tls_server(response(exact))
             self.serve_link()
             self.assertEqual(self.download()[0], 0)
+
+    def test_a_body_in_tiny_chunks_takes_about_the_memory_of_its_bytes(self):
+        tiny_chunks = mock.NonCallableMock(status=200, chunked=True, length=None, getheader=lambda name, default=None: default, read1=lambda size: bytes(bytearray(b"xy")))
+        limit = 200000
+        with mock.patch.object(self.cli, "MAX_DOCUMENT_BYTES", limit):
+            tracemalloc.start()
+            self.addCleanup(tracemalloc.stop)
+            with self.assertRaisesRegex(self.cli.SaveRefused, "too large"):
+                self.cli.document_content(tiny_chunks)
+            self.assertLess(tracemalloc.get_traced_memory()[1], 4 * limit)
 
     def test_a_server_that_drips_stops_at_the_total_deadline(self):
         def drip(head):
