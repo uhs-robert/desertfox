@@ -148,6 +148,14 @@ class MailCliTest(MailCliCase):
         self.assertIn("links: 2\n", done.stdout)
         self.assertIn("links:\ndocument\t\tfiles.example:8080\t\thttp://files.example:8080/a.pdf\ndocument\t\tfiles.example\tLong.pdf\t\n\n", envelope(done.stdout)[1])
 
+    def test_links_that_do_not_say_whether_they_are_all_of_them_are_not_shown_as_complete(self):
+        message = dict(MESSAGE, links=[DOCUMENT_LINK], pictures=PICTURES)
+        self.serve(*[{"ok": True, "message": reply} for reply in (message, dict(message, links_truncated="no"), dict(message, links_truncated=None))])
+        for _ in range(3):
+            done = self.mail("read", "42")
+            self.assertEqual(done.stdout.split("\n")[4], "links: 1, unknown if complete")
+            self.assertIn("\ndocument\t", envelope(done.stdout)[1])
+
     def test_truncated_links_say_so_on_stdout_and_stderr(self):
         self.serve({"ok": True, "message": dict(MESSAGE, links=[DOCUMENT_LINK], links_truncated=True, pictures=PICTURES)})
         done = self.mail("read", "42")
@@ -172,7 +180,7 @@ class MailCliTest(MailCliCase):
             ([None, "x", 5, {"kind": "forged"}, dict(OTHER_LINK, text=None), dict(OTHER_LINK, host=["x"]), OTHER_LINK], dict(PICTURES, data=True),
              "1, 6 left out as not valid", "not valid in this reply"),
         )
-        self.serve(*[{"ok": True, "message": dict(MESSAGE, links=links, pictures=pictures)} for links, pictures, _, _ in cases])
+        self.serve(*[{"ok": True, "message": dict(MESSAGE, links=links, links_truncated=False, pictures=pictures)} for links, pictures, _, _ in cases])
         for _, _, link_line, picture_line in cases:
             done = self.mail("read", "42")
             self.assertEqual(done.returncode, 0, done.stderr)
@@ -220,6 +228,11 @@ class MailCliTest(MailCliCase):
         done = self.mail("attachments", "42")
         self.assertEqual((done.returncode, envelope(done.stdout)[1]), (0, "1.2\t1234\tapplication/pdf\treport.pdf\tinline not reported\t"))
         self.assertEqual(done.stdout.split("\n")[0], "linked_documents: not reported")
+
+    def test_a_row_with_a_ref_and_no_inline_mark_keeps_the_ref_last(self):
+        row = {"part": "1.2", "name": "a.pdf", "size": 1, "content_type": "application/pdf", "ref": "0a" * 16}
+        self.serve({"ok": True, "attachments": [row], "truncated": False})
+        self.assertEqual(envelope(self.mail("attachments", "42").stdout)[1], "1.2\t1\tapplication/pdf\ta.pdf\tinline not reported\t" + "0a" * 16)
 
     def test_malformed_attachment_fields_say_so_and_still_list_the_rows(self):
         row = {"part": "1.2", "name": "a.pdf", "size": 1, "content_type": "application/pdf", "ref": "0a" * 16}
