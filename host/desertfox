@@ -57,8 +57,10 @@ The mail writes need --app thunderbird and `bridge`. They print a short line and
   desertfox --app thunderbird mail archive <id>...             archive the messages
   desertfox --app thunderbird mail trash <id>...               move the messages to their account's Trash
   desertfox --app thunderbird mail move <folder id> <id>...    move the messages, also needs bridge_share_folders
-                                       Each act needs bridge_allow_actions and waits up to 70 s for a person to press y or n
-                                       in Thunderbird. A second act while one waits is refused as busy.
+                                       Each act needs bridge_allow_actions. DesertBird may ask a person to press y or n in
+                                       Thunderbird first, and the act then waits up to 70 s for the answer. With DesertBird's
+                                       setting bridge_confirm_actions off, it asks only for a message with no Message-ID or a
+                                       move to another account. A second act while one waits is refused as busy.
 
 Outside text (folder names and paths, from, to, subject, content type, the body, attachment names and types, the recipients, subject and quoted text of a compose window) prints only between
 `<<<UNTRUSTED mail <what> nonce=<n>>>>` and `<<<END <n>>>>`, with a new random nonce for each print, so a reader can
@@ -100,7 +102,7 @@ DRAFT_TIMEOUT_S = 45
 COMPOSE_SET_TIMEOUT_S = 25
 # The host waits ATTACHMENT_TIMEOUT_S, 40 s, for the add-on to read an attachment.
 ATTACHMENT_TIMEOUT_S = 45
-# The host waits ACT_TIMEOUT_S, 70 s, for the person who answers an act.
+# The host waits ACT_TIMEOUT_S, 70 s, for an act, which a person may have to answer.
 ACT_TIMEOUT_S = 75
 # The host waits 10 s for the tab list, then up to 5 s for each of 64 tabs.
 CAPTURE_TIMEOUT_S = 345
@@ -151,7 +153,7 @@ USAGE = """usage: desertfox [--app firefox|thunderbird] <verb> ...
        desertfox --app thunderbird mail archive <id>...            needs bridge_allow_actions
        desertfox --app thunderbird mail trash <id>...              needs bridge_allow_actions
        desertfox --app thunderbird mail move <folder id> <id>...   needs bridge_allow_actions and bridge_share_folders
-       Every mail verb also needs bridge. An act waits up to 70 s for y or n in Thunderbird."""
+       Every mail verb also needs bridge. An act may wait up to 70 s for y or n in Thunderbird."""
 
 
 class BridgeDown(Exception):
