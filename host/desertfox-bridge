@@ -21,7 +21,7 @@ It also owns a Unix socket, $XDG_RUNTIME_DIR/desertfox/bridge.sock, mode 0600. W
 owns the socket and the state file: the first host wins, and a second one waits LOCK_WAIT_S for the lock, then exits
 without saying ready. The socket speaks one JSON object per line, one reply line per request. It answers `ping`,
 `state`, `run`, `list`, `theme`, the Firefox tab verbs `tabs`, `activate`, `clear_preface`, `close` and `capture`, the
-Thunderbird mail reads `folders`, `messages`, `message`, `attachments`, `contacts` and `compose`, and the Thunderbird mail writes `draft`,
+Thunderbird mail reads `folders`, `messages`, `message`, `attachments`, `attachment`, `contacts` and `compose`, and the Thunderbird mail writes `draft`,
 `compose_set` and `act` (see MAIL_WRITE_VERBS). Each but `ping` and `state` goes to the
 extension as {"verb", "request_id", ...fields}, and the extension decides what runs: it holds the bridge field, the
 never-list, the argument validator, the bridge_share_tabs opt-in and the private-window filter. The host only
@@ -66,8 +66,15 @@ HOST_VERSION = 1
 # file. The bridge never replaces its own file.
 RELEASE_VERSION = "dev"
 STATE_VERSION = 2
-# A message above this size is skipped, not parsed.
+# A message above this size is skipped, not parsed, unless it can be the reply to a waiting `attachment` request (see read_message).
 MAX_MESSAGE_BYTES = 1024 * 1024
+# The largest mail attachment, decoded. The same limit as in desertfox, which checks the decoded bytes. The add-on refuses a larger one before it reads it.
+MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+# The attachment as base64, plus room for the sender's file name, the content type and the JSON around them.
+MAX_ATTACHMENT_FRAME_BYTES = (MAX_ATTACHMENT_BYTES + 2) // 3 * 4 + 64 * 1024
+# Attachment requests served at once, each until its reply is written to the client, so at most this many large replies
+# are held at a time, plus the one frame the port thread is reading.
+MAX_ATTACHMENT_REQUESTS = 2
 # A frame that claims more than this cannot be skipped in reasonable time, so the host ends instead.
 MAX_SKIPPED_BYTES = 256 * 1024 * 1024
 MAX_TEXT_CHARS = 64
@@ -525,7 +532,8 @@ class RateLimiter:
 
 
 class Waiting:
-    def __init__(self):
+    def __init__(self, verb=None):
+        self.verb = verb
         self.done = threading.Event()
         self.reply = None
         # None for a request that never went out.
@@ -568,6 +576,7 @@ class ExtensionLink:
         self.next_id = 1
         # A human answers an act, so only one waits at a time. A second one is refused as busy and never reaches the extension.
         self.act_slot = threading.Lock()
+        self.attachment_slots = threading.BoundedSemaphore(MAX_ATTACHMENT_REQUESTS)
         # False until say_ready, so a request before it is refused and never reaches the extension.
         self.open = False
 
@@ -580,7 +589,7 @@ class ExtensionLink:
 
     def start(self, verb, fields):
         """Sends one request and returns its Waiting, which `wait` turns into the reply. A request that cannot go out comes back already failed."""
-        waiting = Waiting()
+        waiting = Waiting(verb)
         with self.pending_guard:
             if not self.open:
                 return Waiting.failed("the extension is not connected")
@@ -633,6 +642,10 @@ class ExtensionLink:
         if waiting is not None and waiting.reply is None:
             waiting.reply = message
             waiting.done.set()
+
+    def unanswered_attachment_ids(self):
+        with self.pending_guard:
+            return [request_id for request_id, waiting in self.pending.items() if waiting.verb == "attachment" and waiting.reply is None]
 
     def working(self):
         return Working(self)
@@ -949,8 +962,13 @@ def answer_tab_verb(verb, request, link):
 TAB_VERBS = ("tabs", "activate", "clear_preface", "close", "capture")
 # The mail reads. The add-on checks its share settings and builds each reply. The host checks the request fields, sends
 # only those, and passes the reply on as it came. A reply frame over MAX_MESSAGE_BYTES is skipped unread, so a read
-# whose answer passes 1 MiB fails as unanswered.
-MAIL_READ_VERBS = ("folders", "messages", "message", "attachments", "contacts", "compose")
+# whose answer passes 1 MiB fails as unanswered. Only `attachment`, which carries a whole file, may answer with more.
+MAIL_READ_VERBS = ("folders", "messages", "message", "attachments", "attachment", "contacts", "compose")
+# Thunderbird may first fetch the message from the mail server, so this read waits longer than the others.
+ATTACHMENT_TIMEOUT_S = 40
+MAX_PART_CHARS = 64
+PART_PATTERN = re.compile(r"[0-9]+(?:\.[0-9]+)*")
+ATTACHMENT_REF_PATTERN = re.compile(r"[0-9a-f]{32}")
 MAX_FOLDER_ID_CHARS = 1024
 MAX_MESSAGES_LIMIT = 200
 # The add-on counts a query in UTF-16 units and owns the per word rules (2 characters each, 5 words at most), so the
@@ -975,6 +993,8 @@ def mail_read_fields(verb, request):
         return fields
     if verb in ("message", "attachments"):
         return {"id": request["id"]} if is_int(request.get("id")) else "%s needs a whole message id" % verb
+    if verb == "attachment":
+        return attachment_fields(request)
     folder = request.get("folder")
     if not (isinstance(folder, str) and 0 < len(folder) <= MAX_FOLDER_ID_CHARS):
         return "messages needs a folder id of 1 to %d characters" % MAX_FOLDER_ID_CHARS
@@ -988,6 +1008,17 @@ def mail_read_fields(verb, request):
             return "unread_only is true or false"
         fields["unread_only"] = request["unread_only"]
     return fields
+
+
+def attachment_fields(request):
+    if not is_int(request.get("id")):
+        return "attachment needs a whole message id"
+    part, ref = request.get("part"), request.get("ref")
+    if not (is_text(part, MAX_PART_CHARS) and PART_PATTERN.fullmatch(part)):
+        return "part is numbers joined by dots, as mail attachments printed it"
+    if not (isinstance(ref, str) and ATTACHMENT_REF_PATTERN.fullmatch(ref)):
+        return "ref is 32 lowercase hex digits, as mail attachments printed it"
+    return {"id": request["id"], "part": part, "ref": ref}
 
 
 def mail_read_result(reply):
@@ -1195,6 +1226,8 @@ def answer(request, state, link, limiter, client_left=None):
             return {"ok": False, "message": fields}
         if not limiter.admit():
             return RATE_LIMITED
+        if verb == "attachment":
+            return mail_read_result(link.wait(link.start(verb, fields), ATTACHMENT_TIMEOUT_S, client_left))
         return mail_read_result(link.ask(verb, fields, REQUEST_TIMEOUT_S))
     if verb in MAIL_WRITE_VERBS:
         if not APPS[state.app]["serves_mail"]:
@@ -1244,6 +1277,22 @@ def client_has_left(connection):
     return any(events & (select.POLLHUP | select.POLLERR) for _, events in poller.poll(0))
 
 
+def answer_and_send(connection, request, state, link, limiter):
+    reply(connection, answer(request, state, link, limiter, lambda: client_has_left(connection)))
+
+
+def answer_attachment_and_send(connection, request, state, link, limiter):
+    """The slot stays taken until the reply is written, not only until it came, because a client that reads slowly keeps
+    the whole file in this host's memory."""
+    if not link.attachment_slots.acquire(blocking=False):
+        reply(connection, {"ok": False, "message": "busy with other attachments, try again in a moment"})
+        return
+    try:
+        answer_and_send(connection, request, state, link, limiter)
+    finally:
+        link.attachment_slots.release()
+
+
 def serve_connection(connection, state, link, hub, limiter, release_slot):
     try:
         if not peer_is_me(connection):
@@ -1268,8 +1317,9 @@ def serve_connection(connection, state, link, hub, limiter, release_slot):
             if isinstance(request, dict) and request.get("verb") == "subscribe":
                 subscribe(connection, hub, limiter)
                 return
+            asks_for_attachment = isinstance(request, dict) and request.get("verb") == "attachment"
             with link.working():
-                reply(connection, answer(request, state, link, limiter, lambda: client_has_left(connection)))
+                (answer_attachment_and_send if asks_for_attachment else answer_and_send)(connection, request, state, link, limiter)
     except OSError:
         pass
     finally:
@@ -1322,20 +1372,35 @@ def skip(stream, count):
         count -= len(chunk)
 
 
-def read_message(stream):
-    """The next decoded message, None for a frame that is too large or not JSON. Raises StopHost at end of input."""
+def read_message(stream, link):
+    """The next decoded message, None for a frame that is too large or not JSON. Raises StopHost at end of input.
+
+    The length comes before the content, so it cannot say which request a large frame answers. A frame over
+    MAX_MESSAGE_BYTES is therefore read only while an `attachment` request waits, up to MAX_ATTACHMENT_FRAME_BYTES, and
+    then dropped unless it carries the id of such a request. The id is not sought in the first bytes, because the
+    add-on may write its fields in any order. With no attachment waiting, every large frame is skipped unread."""
     (length,) = struct.unpack("=I", read_exactly(stream, 4))
-    if length > MAX_MESSAGE_BYTES:
+    is_large = length > MAX_MESSAGE_BYTES
+    attachment_ids = link.unanswered_attachment_ids() if is_large else []
+    if length > (MAX_ATTACHMENT_FRAME_BYTES if attachment_ids else MAX_MESSAGE_BYTES):
         if length > MAX_SKIPPED_BYTES:
             raise StopHost()
         skip(stream, length)
         log("skipped a message of %d bytes" % length)
+        if len(attachment_ids) == 1:
+            # Only an attachment reply gets this large, so the one request it can belong to fails now and not after its
+            # whole wait. With two waiting the host cannot tell whose it was, and both keep waiting.
+            link.answered({"request_id": attachment_ids[0], "ok": False, "message": "the attachment is too large for the bridge"})
         return None
     try:
-        return json.loads(read_exactly(stream, length).decode("utf-8"))
+        message = json.loads(read_exactly(stream, length).decode("utf-8"))
     except (ValueError, RecursionError):
         log("skipped a message that is not JSON")
         return None
+    if is_large and not (isinstance(message, dict) and message.get("request_id") in attachment_ids):
+        log("dropped a message of %d bytes that answers no attachment request" % length)
+        return None
+    return message
 
 
 def send_message(stream, message):
@@ -1370,7 +1435,9 @@ def serve(stdin, link, state, hub):
     else:
         link.say_ready()
     while True:
-        message = read_message(stdin)
+        # Unset first: the wait for the next frame can be long, and the last one may hold a whole attachment.
+        message = None
+        message = read_message(stdin, link)
         verb = message.get("verb") if isinstance(message, dict) else None
         if verb == "reply":
             link.answered(message)
