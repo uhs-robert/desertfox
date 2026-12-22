@@ -25,8 +25,12 @@ The mail reads need --app thunderbird and the DesertBird share settings, all off
   desertfox --app thunderbird mail list <folder id> [--limit N] [--unread] [--json]
                                                                          needs bridge_share_headers and bridge_share_folders
   desertfox --app thunderbird mail read <id> [--json]                    needs bridge_share_headers and bridge_share_bodies
+                                       also the count of links and of pictures (none is fetched), and inside the envelope,
+                                       before the body, one row per link: kind, ref, host, text and address
   desertfox --app thunderbird mail attachments <id> [--json]             needs bridge_share_attachments
-                                       part, size, content type, name and the ref that save-attachment takes (empty from an older DesertBird)
+                                       part, size, content type, name, `inline` or `attached`, and the ref that save-attachment
+                                       takes (empty from an older DesertBird). `linked_documents:` counts the documents the
+                                       message links to and does not hold, which `mail read` lists
   desertfox --app thunderbird mail save-attachment <id> <part> <ref> <folder> [--name NAME]
                                        save one listed attachment, of at most 25 MiB, as a new private file (mode 0600) in a folder
                                        that exists. Needs bridge_share_attachments and bridge_share_attachment_files. It prints
@@ -62,7 +66,7 @@ The mail writes need --app thunderbird and `bridge`. They print a short line and
                                        setting bridge_confirm_actions off, it asks only for a message with no Message-ID or a
                                        move to another account. A second act while one waits is refused as busy.
 
-Outside text (folder names and paths, from, to, subject, content type, the body, attachment names and types, the recipients, subject and quoted text of a compose window) prints only between
+Outside text (folder names and paths, from, to, subject, content type, the body, link text, hosts and addresses, attachment names and types, the recipients, subject and quoted text of a compose window) prints only between
 `<<<UNTRUSTED mail <what> nonce=<n>>>>` and `<<<END <n>>>>`, with a new random nonce for each print, so a reader can
 tell where text from outside starts and ends. With --json the envelope lines wrap the JSON. A reply that dropped rows or cut the body says `truncated`.
 
@@ -138,7 +142,8 @@ USAGE = """usage: desertfox [--app firefox|thunderbird] <verb> ...
        desertfox --app thunderbird mail folders [--json]           needs bridge_share_folders
        desertfox --app thunderbird mail list <folder id> [--limit N] [--unread] [--json]
                                                                    needs bridge_share_headers and bridge_share_folders
-       desertfox --app thunderbird mail read <id> [--json]         needs bridge_share_headers and bridge_share_bodies
+       desertfox --app thunderbird mail read <id> [--json]         needs bridge_share_headers and bridge_share_bodies;
+                                                                   also lists the links and counts the pictures
        desertfox --app thunderbird mail attachments <id> [--json]  needs bridge_share_attachments
        desertfox --app thunderbird mail save-attachment <id> <part> <ref> <folder> [--name NAME]
                                                                    needs bridge_share_attachments and bridge_share_attachment_files;
@@ -446,6 +451,55 @@ def one_line(value):
     return "".join(" " if ord(char) < 32 or 127 <= ord(char) < 160 else char for char in str(value))
 
 
+NOT_REPORTED = "not reported by this DesertBird version"
+NOT_VALID = "not valid in this reply"
+PICTURE_KINDS = ("remote", "remote_tiny", "data", "embedded")
+LINK_COLUMNS = ("kind", "ref", "host", "text", "url")
+
+
+def is_count(value):
+    return type(value) is int and value >= 0
+
+
+def link_field(value):
+    """one_line, and also without the characters that reorder, hide or break a line in a link's text or address."""
+    return "".join(" " if unicodedata.category(char) in ("Cf", "Zl", "Zp") else char for char in one_line(value))
+
+
+def link_row(link):
+    """The row of one link, or None for a link that is not the agreed shape."""
+    if not (isinstance(link, dict) and link.get("kind") in ("document", "other")):
+        return None
+    if not all(isinstance(link.get(name, ""), str) for name in LINK_COLUMNS):
+        return None
+    return "\t".join(link_field(link.get(name, "")) for name in LINK_COLUMNS) + "\n"
+
+
+def link_summary_and_rows(message):
+    """(the `links:` line, which holds no sender text, and the rows, which hold nothing else)."""
+    if "links" not in message:
+        return NOT_REPORTED, []
+    links = message["links"]
+    if not isinstance(links, list):
+        return NOT_VALID, []
+    rows = [row for row in map(link_row, links) if row is not None]
+    notes = []
+    if len(rows) < len(links):
+        notes.append("%d left out as not valid" % (len(links) - len(rows)))
+    if message.get("links_truncated") is True:
+        notes.append("truncated")
+    return ", ".join([str(len(rows)), *notes]), rows
+
+
+def picture_summary(message):
+    if "pictures" not in message:
+        return NOT_REPORTED
+    pictures = message["pictures"]
+    if not (isinstance(pictures, dict) and all(is_count(pictures.get(kind)) for kind in PICTURE_KINDS)):
+        return NOT_VALID
+    return ", ".join("%s %d" % (kind, pictures[kind]) for kind in PICTURE_KINDS)
+
+
 def note_truncated(reply):
     if reply.get("truncated") is True:
         sys.stderr.write("desertfox: truncated: more rows match than this reply holds; narrow the request to see the rest\n")
@@ -520,6 +574,9 @@ def mail_read(words):
     for name in ("id", "date", "html_stripped", "truncated"):
         value = message.get(name, "")
         print("%s: %s" % (name, json.dumps(value) if isinstance(value, bool) else one_line(value)))
+    # The count outside tells a reader how many rows are links, so a body that imitates a row is not taken for one.
+    link_summary, link_rows = link_summary_and_rows(message)
+    print("links: %s\npictures: %s" % (link_summary, picture_summary(message)))
     # content_type is the sender's own header, so it goes inside with the other sender text.
     to = message.get("to")
     headers = "".join("%s: %s\n" % (name, one_line(value)) for name, value in (
@@ -528,7 +585,10 @@ def mail_read(words):
         ("subject", message.get("subject", "")),
         ("content_type", message.get("content_type", "")),
     ))
-    print_untrusted("body id=%d" % message_id, headers + "\n" + str(message.get("body", "")))
+    links = "links:\n" + "".join(link_rows) if link_rows else ""
+    print_untrusted("body id=%d" % message_id, headers + links + "\n" + str(message.get("body", "")))
+    if message.get("links_truncated") is True:
+        sys.stderr.write("desertfox: truncated: the message has more links than this reply holds\n")
     return EXIT_DONE
 
 
@@ -581,6 +641,16 @@ def mail_compose(words):
     return EXIT_DONE
 
 
+def attachment_row(part):
+    """The ref stays last on the row."""
+    if "inline" not in part:
+        inline = "inline not reported"
+    else:
+        inline = {True: "inline", False: "attached"}[part["inline"]] if isinstance(part["inline"], bool) else "inline not valid"
+    fields = [one_line(part.get(name, "")) for name in ("part", "size", "content_type", "name")]
+    return "\t".join((*fields, inline, one_line(part.get("ref", "")))) + "\n"
+
+
 def mail_attachments(words):
     message_id, as_json = taken_message_id(words, "attachments")
     reply = ask({"verb": "attachments", "id": message_id})
@@ -589,7 +659,13 @@ def mail_attachments(words):
     if as_json:
         print_untrusted("attachments id=%d" % message_id, json.dumps(without_ok(reply), indent=2))
         return EXIT_DONE
-    rows = ("\t".join(one_line(part.get(name, "")) for name in ("part", "size", "content_type", "name", "ref")) + "\n" for part in reply.get("attachments", []))
+    linked = reply.get("linked_documents")
+    if "linked_documents" not in reply:
+        linked = NOT_REPORTED
+    elif not is_count(linked):
+        linked = NOT_VALID
+    print("linked_documents: %s" % linked)
+    rows = (attachment_row(part) for part in reply.get("attachments", []))
     print_untrusted("attachments id=%d" % message_id, "".join(rows))
     note_truncated(reply)
     return EXIT_DONE
