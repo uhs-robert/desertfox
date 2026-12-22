@@ -574,7 +574,7 @@ class ExtensionLink:
         # Requests being answered, from the start of the answer to the end of the write to the client. Shutdown waits for these, not for `pending`, which empties before the write.
         self.busy = 0
         self.next_id = 1
-        # A human answers an act, so only one waits at a time. A second one is refused as busy and never reaches the extension.
+        # A human may have to answer an act, so only one waits at a time. A second one is refused as busy and never reaches the extension.
         self.act_slot = threading.Lock()
         self.attachment_slots = threading.BoundedSemaphore(MAX_ATTACHMENT_REQUESTS)
         # False until say_ready, so a request before it is refused and never reaches the extension.
@@ -1026,7 +1026,7 @@ def mail_read_result(reply):
     return {name: value for name, value in reply.items() if name not in ("verb", "request_id")}
 
 
-# The mail writes. The add-on checks the settings, the address shapes and the identity, and asks a human before an act.
+# The mail writes. The add-on checks the settings, the address shapes and the identity, and may ask a human before an act.
 # The host checks the field types and sizes, sends only the known fields, and cuts the reply to `ok`, a short `message`
 # and an act's `count`, so no draft id or mail data leaves through it.
 MAIL_WRITE_VERBS = ("draft", "compose_set", "act")
@@ -1176,7 +1176,7 @@ def act_result(reply):
 
 
 def answer_act(fields, link, client_left):
-    """Waits up to ACT_TIMEOUT_S for the human's answer. The slot frees on the reply, the timeout, the client leaving
+    """Waits up to ACT_TIMEOUT_S for the act's reply, which a human's answer may hold back. The slot frees on the reply, the timeout, the client leaving
     and the port closing (which fails every waiting request), so no act can hold it for good."""
     if not link.act_slot.acquire(blocking=False):
         return {"ok": False, "message": "busy"}
