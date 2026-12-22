@@ -21,7 +21,7 @@ It also owns a Unix socket, $XDG_RUNTIME_DIR/desertfox/bridge.sock, mode 0600. W
 owns the socket and the state file: the first host wins, and a second one waits LOCK_WAIT_S for the lock, then exits
 without saying ready. The socket speaks one JSON object per line, one reply line per request. It answers `ping`,
 `state`, `run`, `list`, `theme`, the Firefox tab verbs `tabs`, `activate`, `clear_preface`, `close` and `capture`, the
-Thunderbird mail reads `folders`, `messages`, `message`, `attachments`, `attachment`, `contacts` and `compose`, and the Thunderbird mail writes `draft`,
+Thunderbird mail reads `folders`, `messages`, `message`, `attachments`, `attachment`, `linked_document`, `contacts` and `compose`, and the Thunderbird mail writes `draft`,
 `compose_set` and `act` (see MAIL_WRITE_VERBS). Each but `ping` and `state` goes to the
 extension as {"verb", "request_id", ...fields}, and the extension decides what runs: it holds the bridge field, the
 never-list, the argument validator, the bridge_share_tabs opt-in and the private-window filter. The host only
@@ -963,7 +963,8 @@ TAB_VERBS = ("tabs", "activate", "clear_preface", "close", "capture")
 # The mail reads. The add-on checks its share settings and builds each reply. The host checks the request fields, sends
 # only those, and passes the reply on as it came. A reply frame over MAX_MESSAGE_BYTES is skipped unread, so a read
 # whose answer passes 1 MiB fails as unanswered. Only `attachment`, which carries a whole file, may answer with more.
-MAIL_READ_VERBS = ("folders", "messages", "message", "attachments", "attachment", "contacts", "compose")
+# `linked_document` answers with the address of one linked document. The caller fetches it: this host makes no request.
+MAIL_READ_VERBS = ("folders", "messages", "message", "attachments", "attachment", "linked_document", "contacts", "compose")
 # Thunderbird may first fetch the message from the mail server, so this read waits longer than the others.
 ATTACHMENT_TIMEOUT_S = 40
 MAX_PART_CHARS = 64
@@ -995,6 +996,8 @@ def mail_read_fields(verb, request):
         return {"id": request["id"]} if is_int(request.get("id")) else "%s needs a whole message id" % verb
     if verb == "attachment":
         return attachment_fields(request)
+    if verb == "linked_document":
+        return linked_document_fields(request)
     folder = request.get("folder")
     if not (isinstance(folder, str) and 0 < len(folder) <= MAX_FOLDER_ID_CHARS):
         return "messages needs a folder id of 1 to %d characters" % MAX_FOLDER_ID_CHARS
@@ -1019,6 +1022,15 @@ def attachment_fields(request):
     if not (isinstance(ref, str) and ATTACHMENT_REF_PATTERN.fullmatch(ref)):
         return "ref is 32 lowercase hex digits, as mail attachments printed it"
     return {"id": request["id"], "part": part, "ref": ref}
+
+
+def linked_document_fields(request):
+    if not is_int(request.get("id")):
+        return "linked_document needs a whole message id"
+    ref = request.get("ref")
+    if not (isinstance(ref, str) and ATTACHMENT_REF_PATTERN.fullmatch(ref)):
+        return "ref is 32 lowercase hex digits, as mail read printed it"
+    return {"id": request["id"], "ref": ref}
 
 
 def mail_read_result(reply):
