@@ -639,7 +639,7 @@ class SaveAttachmentCliTest(MailCliCase):
             "attachment file sharing is off, set bridge_share_attachment_files to true": "bridge_share_attachment_files",
             "the message or attachment changed since it was listed, list the attachments again": "list the attachments again",
             "unknown verb": "bridge host is too old",
-            "the extension did not answer in time": "DesertBird that is too old",
+            "the extension did not answer in time": "fetching the message from the mail server",
             "bad\x1b[2J": "bad [2J",
         }
         self.serve(*[{"ok": False, "message": message} for message in cases], {"ok": False})
@@ -670,7 +670,65 @@ class SaveAttachmentCliTest(MailCliCase):
         folder_fd = os.open(self.folder, os.O_RDONLY)
         self.addCleanup(os.close, folder_fd)
         with mock.patch.object(cli.os, "write", write):
-            cli.save_new_file(folder_fd, "x.bin", self.CONTENT)
+            cli.save_new_file(folder_fd, "x.bin", self.CONTENT, cli.NewFile())
+
+    def save_in_process(self, cli):
+        """(exit code, stderr) of one save run inside this process, so a test can replace what it calls."""
+        self.serve(self.ok_reply())
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": self.runtime}), mock.patch.object(sys, "stderr", err):
+            code = cli.main(["--app", "thunderbird", "mail", "save-attachment", "42", "1.2", self.REF, self.folder])
+        return code, err.getvalue()
+
+    def test_an_interrupt_after_the_write_says_where_the_complete_file_is(self):
+        cli = load_script("desertfox")
+        real_close = os.close
+        path = os.path.join(self.folder, "attachment-42-1.2.pdf")
+
+        def interrupted_close(descriptor):
+            is_saved_file = stat.S_ISREG(os.fstat(descriptor).st_mode)
+            real_close(descriptor)
+            if is_saved_file:
+                os.kill(os.getpid(), signal.SIGINT)
+
+        with mock.patch.object(cli.os, "close", interrupted_close):
+            code, err = self.save_in_process(cli)
+        self.assertEqual((code, err), (1, "desertfox: interrupted; the complete file was already saved at %s\n" % path))
+        self.assertEqual(self.saved(), self.CONTENT)
+
+    def test_a_partial_file_that_cannot_be_removed_is_named(self):
+        real_write = os.write
+        path = os.path.join(self.folder, "attachment-42-1.2.pdf")
+        for stop, reason in ((OSError(28, "No space left on device"), "could not save attachment-42-1.2.pdf: No space left on device"), (KeyboardInterrupt(), "interrupted")):
+            cli = load_script("desertfox")
+
+            def failing_write(descriptor, data):
+                real_write(descriptor, data[:3])
+                raise stop
+
+            with mock.patch.object(cli.os, "write", failing_write), mock.patch.object(cli.os, "unlink", side_effect=OSError(1, "Operation not permitted")):
+                code, err = self.save_in_process(cli)
+            self.assertEqual((code, err), (1, "desertfox: %s; an incomplete file could not be removed and is still at %s\n" % (reason, path)))
+            self.assertEqual(self.saved(), self.CONTENT[:3])
+            os.unlink(path)
+            os.unlink(os.path.join(self.runtime, "desertbird", "bridge.sock"))
+
+    def test_a_sender_name_that_stdout_cannot_encode_prints_escaped(self):
+        self.serve(self.ok_reply(name="r\u00e9sum\u00e9.pdf"))
+        with mock.patch.dict(os.environ, {"PYTHONIOENCODING": "ascii"}):
+            done = self.save()
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertIn("name: r\\xe9sum\\xe9.pdf\n", done.stdout)
+        self.assertEqual(self.saved(), self.CONTENT)
+
+    def test_a_link_to_a_folder_with_a_control_character_is_refused_before_asking(self):
+        bridge = self.serve()
+        hostile = os.path.join(self.runtime, "x\nsaved_file: y")
+        link = os.path.join(self.runtime, "link")
+        os.mkdir(hostile)
+        os.symlink(hostile, link)
+        self.assert_refused(self.save(folder=link), "control character")
+        self.assertEqual((bridge.requests, os.listdir(hostile)), ([], []))
 
     def test_short_writes_still_write_the_whole_file(self):
         real_write = os.write
@@ -733,9 +791,12 @@ class SaveAttachmentCliTest(MailCliCase):
                 self.assertEqual(cli.read_line(near, held)[0], b"ab")
         near, far = socket.socketpair()
         with near, far, mock.patch.object(cli, "MAX_LINE_BYTES", 10):
-            far.sendall(b"x" * 11)
-            with self.assertRaisesRegex(OSError, "over 10 bytes"):
-                cli.read_line(near, b"")
+            far.sendall(b"x" * 10 + b"\n")
+            self.assertEqual(cli.read_line(near, b""), (b"x" * 10, b""))
+            for too_long in (b"x" * 11, b"x" * 11 + b"\n"):
+                far.sendall(too_long)
+                with self.assertRaisesRegex(OSError, "over 10 bytes"):
+                    cli.read_line(near, b"")
 
     def test_the_limits_shapes_and_waits_match_the_host(self):
         cli, host = load_script("desertfox"), load_script("desertfox-bridge")

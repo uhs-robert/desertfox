@@ -237,6 +237,8 @@ def read_line(connection, data):
         if not chunk:
             return b"", b""
     end, _, rest = chunk.partition(b"\n")
+    if held + len(end) > MAX_LINE_BYTES:
+        raise OSError("its answer is over %d bytes" % MAX_LINE_BYTES)
     return b"".join(chunks) + end, rest
 
 
@@ -424,7 +426,10 @@ def do_capture(words):
 
 def print_untrusted(what, text):
     """Prints text from outside between nonce lines. The nonce is drawn after the text is known and drawn again while
-    the text holds it, so no line of the text can close the envelope, a guessed or an old END line included."""
+    the text holds it, so no line of the text can close the envelope, a guessed or an old END line included. A character
+    that stdout cannot encode prints as a backslash escape."""
+    encoding = sys.stdout.encoding or "utf-8"
+    text = text.encode(encoding, "backslashreplace").decode(encoding)
     nonce = secrets.token_hex(16)
     while nonce in text:
         nonce = secrets.token_hex(16)
@@ -603,6 +608,21 @@ class SaveRefused(Exception):
     pass
 
 
+class NewFile:
+    """The file a save creates and what of it is on disk now, so a failed or interrupted save can say what it left."""
+
+    def __init__(self):
+        self.path = None
+        self.on_disk = None
+
+    def left_behind(self):
+        return {
+            None: "no partial file is left",
+            "partial": "an incomplete file could not be removed and is still at %s" % self.path,
+            "complete": "the complete file was already saved at %s" % self.path,
+        }[self.on_disk]
+
+
 def open_folder(folder):
     try:
         return os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
@@ -664,12 +684,15 @@ def raise_interrupt(_signal_number, _frame):
 
 
 def unlink_own_file(folder_fd, name, descriptor):
-    """Removes the file behind `descriptor`, but not another one that has taken its name since."""
+    """Removes the file behind `descriptor` and says whether its name is free of it. A file seen to have taken the name since is left alone."""
     try:
         if os.path.samestat(os.fstat(descriptor), os.stat(name, dir_fd=folder_fd, follow_symlinks=False)):
             os.unlink(name, dir_fd=folder_fd)
-    except OSError:
+    except FileNotFoundError:
         pass
+    except OSError:
+        return False
+    return True
 
 
 def write_fully(descriptor, content):
@@ -681,23 +704,27 @@ def write_fully(descriptor, content):
         left = left[written:]
 
 
-def save_new_file(folder_fd, name, content):
-    """Writes `content` to a new file in the folder, or leaves none. O_EXCL refuses any existing name, a symlink
-    included. The stop signals are held back while the file exists outside the `try` that removes it."""
+def save_new_file(folder_fd, name, content, new_file):
+    """Writes `content` to a new file in the folder and removes it again when that fails. `new_file` says what is on disk
+    afterwards. O_EXCL refuses any existing name, a symlink included. The stop signals are held back while the file
+    exists outside the `try` that removes it."""
     handlers = {number: signal.signal(number, raise_interrupt) for number in STOP_SIGNALS if signal.getsignal(number) is not signal.SIG_IGN}
     try:
         signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
         descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=folder_fd)
+        new_file.on_disk = "partial"
         try:
             signal.pthread_sigmask(signal.SIG_UNBLOCK, STOP_SIGNALS)
             write_fully(descriptor, content)
             os.fsync(descriptor)
             signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+            new_file.on_disk = "complete"
         except BaseException:
             try:
                 signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
             finally:
-                unlink_own_file(folder_fd, name, descriptor)
+                if unlink_own_file(folder_fd, name, descriptor):
+                    new_file.on_disk = None
             raise
         finally:
             os.close(descriptor)
@@ -713,39 +740,37 @@ def attachment_refusal(reply):
     if message == "unknown verb":
         return "the installed bridge host is too old to save attachments; update it with host/install.sh or :native.update, then restart Thunderbird"
     if message == "the extension did not answer in time":
-        return message + "; a DesertBird that is too old to save attachments does not answer at all"
+        return message + "; Thunderbird may still be fetching the message from the mail server, as it does for one not stored offline. Try again in a moment"
     return message
 
 
-def printable(sender_text):
-    """One line that stdout can always encode: a lone surrogate would fail the print after the file is saved."""
-    return one_line(sender_text).encode("utf-8", "replace").decode("utf-8")
-
-
-def save_attachment(message_id, part, ref, folder, chosen_name):
+def save_attachment(message_id, part, ref, folder, chosen_name, new_file):
     default_stem = "attachment-%d-%s" % (message_id, part)
     folder_fd = open_folder(folder)
     try:
         folder_path = os.path.realpath(folder)
+        if one_line(folder_path) != folder_path:
+            raise SaveRefused("the folder's real path holds a control character, so the saved path could not be printed on one line")
         refuse_taken_name(folder_fd, chosen_name, default_stem)
         reply = ask({"verb": "attachment", "id": message_id, "part": part, "ref": ref}, ATTACHMENT_TIMEOUT_S)
         if reply.get("ok") is not True:
             raise SaveRefused(attachment_refusal(reply))
         content = attachment_content(reply)
         name = chosen_name or "%s.%s" % (default_stem, extension_from(reply["name"]))
+        new_file.path = os.path.join(folder_path, name)
         try:
-            save_new_file(folder_fd, name, content)
+            save_new_file(folder_fd, name, content, new_file)
         except FileExistsError:
             raise already_exists(name)
         except OSError as error:
-            raise SaveRefused("could not save %s: %s. No partial file is left" % (name, error.strerror or error))
+            raise SaveRefused("could not save %s: %s; %s" % (name, error.strerror or error, new_file.left_behind()))
     finally:
         os.close(folder_fd)
     # As bytes, because a folder name need not be UTF-8.
     sys.stdout.flush()
-    sys.stdout.buffer.write(b"saved_file: " + os.fsencode(os.path.join(folder_path, name)) + b"\nsize: %d\n" % len(content))
+    sys.stdout.buffer.write(b"saved_file: " + os.fsencode(new_file.path) + b"\nsize: %d\n" % len(content))
     sys.stdout.buffer.flush()
-    print_untrusted("attachment id=%d part=%s" % (message_id, part), "name: %s\ncontent_type: %s\n" % (printable(reply["name"]), printable(reply["content_type"])))
+    print_untrusted("attachment id=%d part=%s" % (message_id, part), "name: %s\ncontent_type: %s\n" % (one_line(reply["name"]), one_line(reply["content_type"])))
 
 
 def mail_save_attachment(words):
@@ -762,14 +787,15 @@ def mail_save_attachment(words):
         raise Usage("the ref is the 32 lowercase hex digits that mail attachments printed last on the row")
     if chosen_name is not None and not FILE_NAME_PATTERN.fullmatch(chosen_name):
         raise Usage("--name takes 1 to 100 of the characters A-Z a-z 0-9 . _ and -, and does not start with a dot or a dash")
-    if any(ord(char) < 32 or ord(char) == 127 for char in folder):
+    if one_line(folder) != folder:
         raise Usage("the folder path holds a control character, so the saved path could not be printed on one line")
+    new_file = NewFile()
     try:
-        save_attachment(message_id, part, ref, folder, chosen_name)
+        save_attachment(message_id, part, ref, folder, chosen_name, new_file)
     except SaveRefused as error:
         return fail(str(error))
     except KeyboardInterrupt:
-        return fail("interrupted, no partial file is left")
+        return fail("interrupted; %s" % new_file.left_behind())
     return EXIT_DONE
 
 
