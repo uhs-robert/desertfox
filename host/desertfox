@@ -488,8 +488,11 @@ def link_summary_and_rows(message):
     notes = []
     if len(rows) < len(links):
         notes.append("%d left out as not valid" % (len(links) - len(rows)))
-    if message.get("links_truncated") is True:
+    truncated = message.get("links_truncated")
+    if truncated is True:
         notes.append("truncated")
+    elif truncated is not False:
+        notes.append("unknown if complete")
     return ", ".join([str(len(rows)), *notes]), rows
 
 
