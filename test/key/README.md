@@ -9,7 +9,7 @@ just key-test
 KEY_TEST_ONLY=<regex> just key-test
 KEY_TEST_PIECES=p7_caret,p11_find just key-test
 KEY_TEST_ORDER=reverse just key-test
-KEY_TEST_SHARDS=1 KEY_TEST_DEADLINE_S=900 just key-test  # serial
+KEY_TEST_SHARDS=1 KEY_TEST_DEADLINE_S=4500 just key-test  # serial
 just key-test-changed [base] [head]
 just key-test-weights [timings file]
 ```
