@@ -109,7 +109,7 @@ export function create_replay_undo<Field extends object>(deps: ReplayUndoDeps<Fi
           const secret = deps.is_secret_(field);
           const before = secret ? undefined : before_;
           const after_ = secret ? undefined : box_.value;
-          kept.set(field, { after_, undo_: steps_ > 0 || after_ !== before ? older_.concat(group_of(field, before, after_, steps_)) : older_, redo_: [] });
+          kept.set(field, { after_, undo_: steps_ || after_ !== before ? older_.concat(group_of(field, before, after_, steps_)) : older_, redo_: [] });
           deps.session_().end_replay_();
         } catch {
           // The editor of this field is gone, and its history with it.

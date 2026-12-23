@@ -137,6 +137,22 @@ export async function run_cases({ run_case, open_page, press_keys, in_active_tab
       await wait_lines(start);
     });
 
+  await run_case("an Enter that the page turns into a list item, as the macro's first edit, goes with the same u", async () => {
+    await store_macro("a", [vim("A"), insert("<Enter> b"), ESCAPE]);
+    // In the page's own world: an edit that the extension's world makes would fire `beforeinput`.
+    await vim_on("vu_page_enter", TEXTAREA, "- one", `window.eval('document.getElementById("f").addEventListener("keydown", (event) => { if (event.key !== "Enter") return; event.preventDefault(); document.execCommand("insertText", false, "\\\\n- "); })')`);
+    await press_keys("x");
+    await wait_text(" one");
+    await press_keys("@", "a");
+    await wait_text(" one\n- b");
+    await wait_label("vu_page_enter", "VIM [N]");
+    await sleep(200);
+    await press_keys("u");
+    await wait_text(" one");
+    await press_keys("u");
+    await wait_text("- one");
+  });
+
   await run_case("macros started right after each other are one undo each", async () => {
     await store_macro("a", [vim("x x")]);
     await vim_on("vu_fast", TEXTAREA, "abcdefghi");
