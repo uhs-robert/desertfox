@@ -37,7 +37,7 @@ class FakeInputEvent extends Event {
 
 // Every message the page sends the background, such as a yank to the register store.
 const sent: { type: string }[] = [];
-Object.assign(globalThis, { document: { activeElement: null }, getComputedStyle: () => ({ direction: "ltr" }), HTMLInputElement: FakeInput, HTMLTextAreaElement: class {}, InputEvent: FakeInputEvent, browser: { runtime: { id: "x", sendMessage: async (message: { type: string }) => void sent.push(message) } } });
+Object.assign(globalThis, { document: { activeElement: null }, getComputedStyle: () => ({ direction: "ltr" }), HTMLInputElement: FakeInput, HTMLTextAreaElement: class {}, InputEvent: FakeInputEvent, browser: { runtime: { id: "x", onMessage: { addListener: () => {} }, sendMessage: async (message: { type: string }) => void sent.push(message) } } });
 
 let pages = 0;
 

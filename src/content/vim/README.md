@@ -3,7 +3,7 @@
 The `vim` bundle (`vim.js`): vim mode in a textarea or an input. Behavior is in `docs/design/keys.md`.
 The key grammar is the engine in `src/shared/vim_edit/`. The session that joins the engine to a box, and the table from a command's args to engine keys, are in `src/shared/vim_session/`.
 
-- `main.ts`: registers the `vim.*` handlers and the mode's sink, gives the session its box, toast, mode, register and macro hooks, and holds keys typed into an insert while a macro plays.
+- `main.ts`: the `vim.*` handlers, the mode's sink and the session's hooks. While a macro plays it holds the keys typed into an insert, and it marks the replay's start and end for its one undo.
 - `registers.ts`: reads and writes the register store by message.
 - `typed_text.ts`: the block on typed characters, which lets the mode's own edit (`as_own_edit`, in `src/shared/vim_session/own_edit.ts`) past it.
 

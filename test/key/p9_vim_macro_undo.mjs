@@ -1,0 +1,330 @@
+// One u after a macro replay takes back all that the replay did in a field, and one Ctrl+R brings it back, in every kind of field. Also the ends of a replay: failed, stopped, or left with the page, and the keys the user types right after it.
+import { createServer } from "node:http";
+import { ALT, CTRL } from "./harness.mjs";
+
+export const areas = ["keys", "bundles", "vim"];
+
+export async function run_cases({ run_case, open_page, press_keys, in_active_tab, in_background, url_of, wait_event, wait_takes_keys, poll_until, events, sleep, settle_focus, expect, on_teardown }) {
+  const label_of = (page_id) => events.filter((event) => event.type === "indicator" && event.page_id === page_id).at(-1)?.label;
+  const wait_label = (page_id, label) => poll_until(`${label} on ${page_id}`, async () => label_of(page_id) === label).catch(async (error) => { throw new Error(`${error.message}, label ${label_of(page_id)}, toast ${await toast_text()}`); });
+  const text_of = (id = "f") => in_active_tab(`(() => { const el = document.getElementById(${JSON.stringify(id)}); return el.value ?? el.innerText; })()`);
+  const wait_text = (expected, id = "f") => poll_until(`${id} to hold ${JSON.stringify(expected)}`, async () => (await text_of(id)) === expected).catch(async (error) => { throw new Error(`${error.message}, it holds ${JSON.stringify(await text_of(id))}, toast ${await toast_text()}`); });
+  const lines_of = () => in_active_tab("document.body.dataset.doc");
+  const wait_lines = (expected) => poll_until(`lines ${expected}`, async () => (await lines_of()) === expected).catch(async (error) => { throw new Error(`${error.message}, they are ${await lines_of()}, toast ${await toast_text()}`); });
+  // The toast text sits in a closed shadow root, which the extension's own world can read.
+  const toast_text = () => in_active_tab(`[...document.documentElement.children].map((child) => child.openOrClosedShadowRoot?.querySelector(".desertfox-toast")?.textContent).find(Boolean) ?? ""`);
+  const wait_toast = (text) => poll_until(`the toast ${text}`, async () => (await toast_text()).includes(text));
+  const vim = (keys) => ({ id: "vim.keys", args: { mode: "vim", keys } });
+  const insert = (keys) => ({ id: "vim.keys", args: { mode: "insert", keys } });
+  const ESCAPE = { id: "mode.escape", args: {} };
+  const FOCUS_INPUT = { id: "page.focus_input", args: {} };
+  const play = (reg, count) => ({ id: "macro.play", args: { reg, count } });
+  const store_macro = (name, steps) => in_background(`browser.storage.local.set({ ${JSON.stringify(`desertfox_register_${name}`)}: ${JSON.stringify(steps)} })`);
+  const key = (name) => ["-k", name];
+  const redo = () => press_keys(...CTRL("r"));
+  const TEXTAREA = '<textarea id="f" rows="6" cols="40"></textarea>';
+
+  // Keeps a replay waiting: the load answers 204 after a pause, so the page stays.
+  let nothing_ms = 800;
+  const slow_server = createServer((request, response) => {
+    if (request.url === "/next") return void (response.writeHead(200, { "content-type": "text/html" }), response.end("<!doctype html><title>next</title><p>next</p>"));
+    setTimeout(() => (response.writeHead(204), response.end()), nothing_ms);
+  });
+  await new Promise((resolve) => slow_server.listen(0, "127.0.0.1", resolve));
+  on_teardown(() => new Promise((resolve) => (slow_server.closeAllConnections(), slow_server.close(resolve))));
+  const open_url = (path) => ({ id: "open.url", args: { url: `http://127.0.0.1:${slow_server.address().port}${path}`, where: "here" } });
+  const PAUSE = open_url("/nothing");
+
+  const enter_vim = async (page_id) => {
+    await wait_label(page_id, "INSERT");
+    await press_keys(...ALT("n"));
+    await wait_label(page_id, "VIM [N]");
+  };
+  const open_new_tab = (page_id) => open_page("page", page_id, { new_tab: true });
+  // A page with the field `f`, in vim mode with the caret at the start of its text.
+  async function vim_on(page_id, html, value = "", script = "", open = open_new_tab) {
+    await open(page_id);
+    await settle_focus();
+    await wait_takes_keys(page_id);
+    await in_active_tab(`document.body.innerHTML = ${JSON.stringify(html)}; { const el = document.getElementById("f"); if ("value" in el) el.value = ${JSON.stringify(value)}; else el.innerHTML = ${JSON.stringify(value)}; el.focus(); } ${script}; 0`);
+    await enter_vim(page_id);
+    await press_keys("0");
+  }
+
+  for (const [kind, html, start, cut] of [
+    ["textarea", TEXTAREA, "one two three", "ne two three"],
+    ["input", '<input id="f">', "one two three", "ne two three"],
+    ["email", '<input id="f" type="email">', "one@two.three", "ne@two.three"],
+    ["rich", '<div id="f" contenteditable="true"></div>', "one two three", "ne two three"],
+  ])
+    await run_case(`${kind}: one u takes back a macro with its count and its insert keys, one Ctrl+R brings it back, and the edit before it stays apart`, async () => {
+      const page = `vu_${kind}`;
+      await store_macro("a", [vim("x i"), insert("a b <Backspace> <ArrowLeft> x"), ESCAPE]);
+      await vim_on(page, html, start);
+      await press_keys("x");
+      await wait_text(cut);
+      await press_keys("2", "@", "a");
+      const text = `xaa${cut.slice(1)}`;
+      await wait_text(text);
+      await wait_label(page, "VIM [N]");
+      await sleep(200);
+      for (const _ of [1, 2]) {
+        await press_keys("u");
+        await wait_text(cut);
+        await redo();
+        await wait_text(text);
+      }
+      await press_keys("u", "u");
+      await wait_text(start);
+    });
+
+  await run_case("number: one u and one Ctrl+R walk a macro that types through text that is no number", async () => {
+    await store_macro("a", [vim("$ x i"), insert("7 <Backspace> 3 5"), ESCAPE]);
+    await vim_on("vu_number", '<input id="f" type="number">', "120");
+    await press_keys("@", "a");
+    await wait_text("1352");
+    await sleep(200);
+    await press_keys("u");
+    await wait_text("120");
+    await redo();
+    await wait_text("1352");
+  });
+
+  await run_case("rich: a macro that breaks lines goes back to the same markup, and the user's bold stays", async () => {
+    await store_macro("a", [vim("$ i"), insert("a <Enter> b <S-Enter> c"), ESCAPE, vim("x")]);
+    await vim_on("vu_rich_lines", '<div id="f" contenteditable="true"></div>', "<p>one <b>two</b> end</p>");
+    const html = () => in_active_tab(`document.getElementById("f").innerHTML`);
+    await press_keys("$");
+    await press_keys("@", "a");
+    await poll_until("the lines", async () => (await html()).split("<p>").length === 3);
+    await wait_label("vu_rich_lines", "VIM [N]");
+    await sleep(300);
+    const made = await html();
+    await press_keys("u");
+    await poll_until("the markup from before", async () => (await html()) === "<p>one <b>two</b> end</p>").catch(async (error) => { throw new Error(`${error.message}: ${await html()}`); });
+    await redo();
+    await poll_until("the markup of the macro", async () => (await html()) === made).catch(async (error) => { throw new Error(`${error.message}: ${await html()} and not ${made}`); });
+  });
+
+  // The rich stand-in keeps edits close in time as one entry, as ProseMirror does within 500 ms, so there the edit before the macro would join it. `split` starts an entry for each paragraph.
+  for (const page of ["rich_model_macro", "rich_model_split_merged_macro", "vi_editor_cm5", "vi_editor_cm6", "vi_editor_ace", "vi_editor_monaco"])
+    await run_case(`${page}: one u and one Ctrl+R walk a macro in the history of the editor`, async () => {
+      const is_editor = page.startsWith("vi_editor");
+      await store_macro("a", [vim("x i"), insert("a b <Backspace> <ArrowLeft> x"), ESCAPE, vim("j x")]);
+      await open_page(is_editor ? "editor" : "rich", page, { new_tab: true });
+      await wait_label(page, "INSERT");
+      await wait_takes_keys(page);
+      await in_active_tab(`document.getElementById("${is_editor ? "input" : "box"}").focus(); 0`);
+      await enter_vim(page);
+      const start = await lines_of();
+      if (page !== "rich_model_macro") {
+        await press_keys("G", "x");
+        await wait_lines(JSON.stringify(["one two", "three four", "ive"]));
+      }
+      const before = await lines_of();
+      await press_keys("g", "g", "0", "@", "a");
+      await poll_until("the macro to end", async () => (await lines_of()).includes('"xane two","'));
+      await wait_label(page, "VIM [N]");
+      await sleep(300);
+      const made = await lines_of();
+      for (const _ of [1, 2]) {
+        await press_keys("u");
+        await wait_lines(before);
+        await redo();
+        await wait_lines(made);
+      }
+      await press_keys("u", "u");
+      await wait_lines(start);
+    });
+
+  await run_case("macros started right after each other are one undo each", async () => {
+    await store_macro("a", [vim("x x")]);
+    await vim_on("vu_fast", TEXTAREA, "abcdefghi");
+    await press_keys("@", "a", "@", "a", "@", "@", "x");
+    await wait_text("hi");
+    for (const text of ["ghi", "efghi", "cdefghi", "abcdefghi"]) {
+      await press_keys("u");
+      await wait_text(text);
+    }
+  });
+
+  await run_case("a nested macro and a u in the macro are part of the one undo", async () => {
+    await store_macro("b", [vim("x x u")]);
+    await store_macro("a", [vim("A"), insert("!"), ESCAPE, vim("0"), play("b", 2), vim("x")]);
+    await vim_on("vu_nested", TEXTAREA, "abcdefgh");
+    await press_keys("x", "@", "a");
+    await wait_text("efgh!");
+    await sleep(200);
+    await press_keys("u");
+    await wait_text("bcdefgh");
+    await redo();
+    await wait_text("efgh!");
+    await press_keys("u", "u");
+    await wait_text("abcdefgh");
+  });
+
+  await run_case("a macro that only presses u is taken back too", async () => {
+    await store_macro("a", [vim("u")]);
+    await vim_on("vu_only_undo", TEXTAREA, "abcd");
+    await press_keys("x", "x");
+    await wait_text("cd");
+    await press_keys("@", "a");
+    await wait_text("bcd");
+    await sleep(200);
+    await press_keys("u");
+    await wait_text("cd");
+    await press_keys("u", "u");
+    await wait_text("abcd");
+  });
+
+  await run_case("text that shows again in the middle of the macro does not stop the undo", async () => {
+    await store_macro("a", [vim("i"), insert("a <Backspace> b"), ESCAPE]);
+    await vim_on("vu_same", TEXTAREA, "abcd");
+    await press_keys("x", "@", "a");
+    await wait_text("bbcd");
+    await sleep(200);
+    await press_keys("u");
+    await wait_text("bcd");
+    await press_keys("u");
+    await wait_text("abcd");
+  });
+
+  await run_case("a macro that fails, and one that Escape stops, are one undo for the part they did", async () => {
+    await store_macro("a", [vim("x x f Q x")]);
+    await vim_on("vu_failed", TEXTAREA, "abcdef");
+    await press_keys("@", "a");
+    await wait_text("cdef");
+    await sleep(200);
+    await press_keys("u");
+    await wait_text("abcdef");
+    await store_macro("a", [vim("x x"), PAUSE, vim("x")]);
+    await press_keys("@", "a");
+    await wait_text("cdef");
+    await press_keys(...key("Escape"));
+    await sleep(nothing_ms + 300);
+    await wait_text("cdef");
+    await press_keys("u");
+    await wait_text("abcdef");
+  });
+
+  await run_case("keys typed while the macro plays are the user's own undo, in vim mode and in an insert the macro leaves open", async () => {
+    await store_macro("a", [vim("x x"), PAUSE, vim("x")]);
+    await vim_on("vu_held", TEXTAREA, "abcdefgh");
+    await press_keys("@", "a");
+    await wait_text("cdefgh");
+    await press_keys("x", "x");
+    await wait_text("fgh");
+    await press_keys("u");
+    await wait_text("efgh");
+    await press_keys("u");
+    await wait_text("defgh");
+    await press_keys("u");
+    await wait_text("abcdefgh");
+    await store_macro("a", [vim("x i"), insert("1 <ArrowLeft> 2"), PAUSE, insert("3")]);
+    await press_keys("@", "a");
+    await wait_text("21bcdefgh");
+    await press_keys("4", ...key("BackSpace"), "5");
+    await wait_text("2351bcdefgh");
+    await press_keys("6", ...key("Escape"));
+    await wait_label("vu_held", "VIM [N]");
+    await wait_text("23561bcdefgh");
+    await press_keys("u");
+    await wait_text("231bcdefgh");
+    await press_keys("u");
+    await wait_text("abcdefgh");
+  });
+
+  await run_case("a macro that moves through two fields leaves one undo in each, in an email field too", async () => {
+    // `page.focus_input` takes the first field, so the page puts the other one first as the macro leaves this one.
+    await store_macro("a", [vim("x x"), ESCAPE, FOCUS_INPUT, { id: "vim.enter", args: {} }, vim("0 x x x")]);
+    await vim_on("vu_fields", '<input id="f" type="email"><textarea id="g">abcdef</textarea>', "one@two.org", `document.getElementById("f").addEventListener("blur", () => document.body.prepend(document.getElementById("g")), { once: true })`);
+    await press_keys("@", "a");
+    await wait_text("def", "g");
+    await wait_text("e@two.org");
+    await sleep(200);
+    await press_keys("u");
+    await wait_text("abcdef", "g");
+    await wait_text("e@two.org");
+    await in_active_tab(`document.getElementById("f").focus(); 0`);
+    await enter_vim("vu_fields");
+    await press_keys("u");
+    await wait_text("one@two.org");
+    await redo();
+    await wait_text("e@two.org");
+    await wait_text("abcdef", "g");
+  });
+
+  await run_case("text that the macro typed before vim mode goes with the same u", async () => {
+    await store_macro("a", [FOCUS_INPUT, { id: "text.insert", args: { text: "hey " } }, { id: "vim.enter", args: {} }, vim("0 x")]);
+    await vim_on("vu_plain_text", TEXTAREA, "");
+    await press_keys(...key("Escape"));
+    await wait_label("vu_plain_text", "NORMAL");
+    await press_keys("@", "a");
+    await wait_text("ey ");
+    await wait_label("vu_plain_text", "VIM [N]");
+    await sleep(200);
+    await press_keys("u");
+    await wait_text("");
+    await redo();
+    await wait_text("ey ");
+  });
+
+  await run_case("a page that writes the value during the macro gets the text from before it", async () => {
+    await store_macro("a", [vim("x i"), insert("a b"), ESCAPE, vim("$ x")]);
+    await vim_on("vu_rewrite", TEXTAREA, "ONE TWO", `document.getElementById("f").addEventListener("input", (event) => { const el = event.target; const at = el.selectionStart; const text = el.value.toUpperCase(); if (text !== el.value) { el.value = text; el.setSelectionRange(at, at); } })`);
+    await press_keys("@", "a");
+    await wait_text("ABNE TW");
+    await sleep(200);
+    await press_keys("u");
+    await wait_text("ONE TWO");
+    await press_keys("u");
+    await wait_toast("Nothing to undo");
+    await wait_text("ONE TWO");
+    await redo();
+    await wait_text("ABNE TW");
+  });
+
+  await run_case("a password field takes the macro back in one u, and an edit after it ends that", async () => {
+    await store_macro("a", [vim("x x x")]);
+    await vim_on("vu_secret", '<input id="f" type="password">', "abcdefgh");
+    await press_keys("@", "a");
+    await wait_text("defgh");
+    await sleep(200);
+    await press_keys("u");
+    await wait_text("abcdefgh");
+    await redo();
+    await wait_text("defgh");
+    await press_keys("x");
+    await wait_text("efgh");
+    await press_keys("u");
+    await wait_text("defgh");
+    await press_keys("u");
+    await wait_text("cdefgh");
+  });
+
+  await run_case("Back to a page that the macro left starts no undo of the replay, and the user's edits there are their own", async () => {
+    await store_macro("a", [vim("x x"), open_url("/next")]);
+    await vim_on("vu_back", TEXTAREA, "abcdefgh", "", async (page_id) => {
+      const mark = events.length;
+      await in_background(`browser.tabs.create({ url: ${JSON.stringify(`${url_of("page", page_id)}&cacheable`)}, active: true }).then(() => true)`);
+      await wait_event(mark, (event) => event.type === "tree_read" && event.page_id === page_id, `the content script on ${page_id}`, 6000);
+    });
+    await in_active_tab(`addEventListener("pageshow", (event) => { document.body.dataset.back = event.persisted; }); 0`);
+    await press_keys("@", "a");
+    await poll_until("the next page", async () => (await in_active_tab("document.title")) === "next");
+    await sleep(300);
+    await in_background(`(async () => { const [tab] = await browser.tabs.query({ active: true, currentWindow: true }); await browser.tabs.goBack(tab.id); })()`);
+    await poll_until("the page from the back-forward cache", async () => (await in_active_tab("document.body.dataset.back")) === "true");
+    await settle_focus();
+    await in_active_tab(`document.getElementById("f").blur(); document.getElementById("f").focus(); 0`);
+    await enter_vim("vu_back");
+    await press_keys("0", "x", "x");
+    await wait_text("efgh");
+    await press_keys("u");
+    await wait_text("defgh");
+    await press_keys("u");
+    await wait_text("cdefgh");
+    await press_keys("u");
+    await wait_text("abcdefgh");
+  });
+}

@@ -28,7 +28,7 @@ class FakeTextarea {
 }
 
 install_page_globals();
-Object.assign(globalThis, { document: { activeElement: null }, getComputedStyle: () => ({ direction: "ltr" }), HTMLTextAreaElement: FakeTextarea, HTMLInputElement: class {}, browser: { runtime: { id: "x", sendMessage: async () => undefined } } });
+Object.assign(globalThis, { document: { activeElement: null }, getComputedStyle: () => ({ direction: "ltr" }), HTMLTextAreaElement: FakeTextarea, HTMLInputElement: class {}, browser: { runtime: { id: "x", onMessage: { addListener: () => {} }, sendMessage: async () => undefined } } });
 
 let pages = 0;
 

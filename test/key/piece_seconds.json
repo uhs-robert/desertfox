@@ -190,5 +190,6 @@
   "p9_snippets": 2,
   "p9_tabs_bookmarks": 23,
   "p9_vim_insert_macros": 40,
+  "p9_vim_macro_undo": 40,
   "p9_vim_macros": 20
 }
