@@ -60,8 +60,8 @@ export function create_insert_record(view: () => InsertView | undefined, record:
   // What the box showed before the key or the edit at hand. A change that nothing announced, such as one of a page script, finds none and is not the user's.
   let pending: { box_: TextBox; was_: Shown; key_: string; event_: Event } | undefined;
 
-  // Records what came of the pending key, once it shows.
-  const settle_ = (): void => {
+  // Records what came of the pending key, once it shows. `leaves` is true as the focus leaves the box, after which nothing more can come of a click.
+  const settle_ = (leaves = false): void => {
     if (!pending) return;
     const { box_, was_, key_ } = pending;
     const page_took_it = pending.event_.defaultPrevented;
@@ -71,7 +71,7 @@ export function create_insert_record(view: () => InsertView | undefined, record:
     const changed = now.text_ !== was_.text_;
     const is_exact = !changed
       ? // A key that did nothing is still the user's, unless the page took it for its own use, such as an arrow in a list of suggestions.
-        moved || (key_ !== CLICK_KEY && !page_took_it)
+        moved || (key_ === CLICK_KEY ? leaves : !page_took_it)
       : /Enter/.test(key_)
         ? // The page took the text away, as a chat box does, or the line broke with no indent.
           !now.text_.trim() || `${keys}` === "\n"
@@ -95,7 +95,7 @@ export function create_insert_record(view: () => InsertView | undefined, record:
       if ((event as KeyboardEvent).isComposing || !(event.isTrusted || kind === "i")) return;
       const is_before = /[bpc]/.test(kind);
       // At `input` the box has the user's edit and not yet what the page makes of it. A page that rewrites the text does so again on replay. A code editor takes the edit over later, and then the next event finds it.
-      if (!is_before) settle_();
+      if (!is_before) settle_(kind === "f");
       const is_key = kind === "k";
       if (is_key) pending = undefined;
       if (!is_before && !/down/.test(type)) return;
