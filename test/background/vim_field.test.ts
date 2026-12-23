@@ -143,14 +143,14 @@ async function real_box(text: string, caret: number, tokens: string[]) {
   let writing: Promise<unknown> = Promise.resolve();
   const loop = create_key_loop<object>({
     matcher: create_matcher(KEYMAP),
-    focused: () => box,
-    as_box: () => box,
-    is_secret: () => false,
-    show_toast: () => {},
-    set_mode: (next) => void (mode = next === "insert" ? "insert" : "end"),
-    set_part: () => {},
-    read_register: async (name) => (await writing, registers.values.get(name)),
-    write_registers: (wrote: readonly RegisterWrite[]) => {
+    focused_: () => box,
+    as_box_: () => box,
+    is_secret_: () => false,
+    show_toast_: () => {},
+    set_mode_: (next) => void (mode = next === "insert" ? "insert" : "end"),
+    set_part_: () => {},
+    read_register_: async (name) => (await writing, registers.values.get(name)),
+    write_registers_: (wrote: readonly RegisterWrite[]) => {
       const unnamed = wrote.find(({ name }) => name === '"');
       if (unnamed) writing = registers.yank(wrote.find((write) => /^[a-z]$/.test(write.name))?.name ?? "", unnamed.register, { is_private: false, from_addon: false });
     },
@@ -166,7 +166,7 @@ async function real_box(text: string, caret: number, tokens: string[]) {
       } else {
         if (token === "<Backspace>") exec("delete");
         else type(token === "<Space>" ? " " : token);
-        loop.session.count_input();
+        loop.session.count_input_();
       }
       continue;
     }

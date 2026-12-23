@@ -122,22 +122,22 @@ function setup(text: string, caret = 0, options: { page?: Page; secret?: boolean
   const store = new Map<string, Register>();
   const focus = { element: box as FakeBox | null };
   const deps: SessionDeps = {
-    focused: () => focus.element as unknown as Element | null,
-    as_box: (element) => (element && (element as unknown as FakeBox).isConnected && !(element as unknown as FakeBox).disabled ? (element as unknown as Element & TextBox) : undefined),
-    is_secret: () => options.secret === true,
-    show_toast: (message) => toasts.push(message),
-    set_mode: (mode) => {
+    focused_: () => focus.element as unknown as Element | null,
+    as_box_: (element) => (element && (element as unknown as FakeBox).isConnected && !(element as unknown as FakeBox).disabled ? (element as unknown as Element & TextBox) : undefined),
+    is_secret_: () => options.secret === true,
+    show_toast_: (message) => toasts.push(message),
+    set_mode_: (mode) => {
       modes.push(mode);
       session.exit(mode);
     },
-    set_part: (part) => parts.push(part),
+    set_part_: (part) => parts.push(part),
     block: () => (options.block ? { ...BLOCK_OPS, draw_: (_box, ends) => (draws.push(`${ends.anchor} ${ends.caret}`), block_events.push("draw")), clear_: () => void block_events.push(`clear after ${log.length} edits`) } : undefined),
     indent: () => ({ width: 4, expand: true }),
-    load_block: () => undefined,
-    hold_keys: (until) => holds.push(until),
-    drop_held: () => void drops.push("dropped"),
-    read_register: async (name) => (reads.push(name), store.get(name)),
-    write_registers: (wrote) => written.push([...wrote]),
+    load_block_: () => undefined,
+    hold_keys_: (until) => holds.push(until),
+    drop_held_: () => void drops.push("dropped"),
+    read_register_: async (name) => (reads.push(name), store.get(name)),
+    write_registers_: (wrote) => written.push([...wrote]),
     exec: (command, text) => make_exec(focus.element ?? box, log)(command, text),
   };
   const session = create_session(deps);
@@ -418,7 +418,7 @@ test(". after a visual put reads the unnamed register again, which the put swapp
 test(". after a put of a block register loads the block bundle, as the put did", async () => {
   const s = setup("ab", 0, { block: true });
   const loads: string[] = [];
-  s.deps.load_block = () => (loads.push("load"), Promise.resolve({ ok: true }));
+  s.deps.load_block_ = () => (loads.push("load"), Promise.resolve({ ok: true }));
   s.store.set('"', { text: "X", linewise: false, block: 1 });
   await s.session.run(["p"], undefined, undefined);
   await Promise.all(s.holds);
@@ -488,7 +488,7 @@ test("a put that does not fit the maxlength lands nothing, not a part of it", as
 test("a selection the mouse made is a visual selection, so i is the start of a text object and nothing types", async () => {
   const s = setup("hello world", 0);
   s.box.setSelectionRange(0, 5);
-  s.session.mouse_up();
+  s.session.mouse_up_();
   await s.session.run(["i"], undefined, undefined);
   assert.deepEqual(s.modes, []);
   assert.equal(s.log.length, 0);
@@ -505,13 +505,13 @@ test("a selection that no mouse made (the page's undo, a refused edit, a focus b
   }
   const s = setup("hello world", 0);
   s.box.setSelectionRange(0, 5);
-  s.session.mouse_up();
+  s.session.mouse_up_();
   s.box.setSelectionRange(2, 2);
-  s.session.mouse_up();
+  s.session.mouse_up_();
   await s.session.run(["j"], undefined, undefined);
   assert.equal(s.parts.at(-1), undefined, "a click that selects nothing starts no visual mode");
   const stale = setup("hello world", 0);
-  stale.session.mouse_up();
+  stale.session.mouse_up_();
   stale.box.setSelectionRange(0, 5);
   await stale.session.run(["j"], undefined, undefined);
   assert.equal(stale.parts.at(-1), undefined, "a selection after the click, with no mouse, is not visual");
@@ -528,7 +528,7 @@ test("ctrl-[ with an operator pending clears it as Escape does, and with nothing
 // A read of the store that the test answers by hand.
 function hold_reads(s: Setup): { answer: (register: Register | undefined) => void } {
   let answer!: (register: Register | undefined) => void;
-  s.deps.read_register = () => new Promise((resolve) => (answer = resolve));
+  s.deps.read_register_ = () => new Promise((resolve) => (answer = resolve));
   return { answer: (register) => answer(register) };
 }
 
@@ -630,13 +630,13 @@ test("a visual put reads the register first, and a password reads none", async (
 test("a mouse selection in normal mode becomes a visual selection on the next key", async () => {
   const s = setup("hello world", 0);
   s.box.setSelectionRange(2, 7);
-  s.session.mouse_up();
+  s.session.mouse_up_();
   await s.session.run(["d"], undefined, undefined);
   assert.equal(s.box.value, "heorld");
   const backward = setup("hello world", 0);
   backward.box.setSelectionRange(2, 7);
   backward.box.selectionDirection = "backward";
-  backward.session.mouse_up();
+  backward.session.mouse_up_();
   await backward.session.run(["y"], undefined, undefined);
   assert.equal(backward.box.selectionStart, 2);
 });
@@ -726,7 +726,7 @@ test("the typed text of a change goes to another field, but never into or out of
   escape_insert(secret);
   await secret.session.run(["."], undefined, undefined);
   assert.equal(secret.box.value.includes("PW"), true, "a password repeats within its session");
-  secret.session.focus_left();
+  secret.session.focus_left_();
   const again = box_with("zz yy", 0);
   secret.focus.element = again;
   await secret.session.run(["."], undefined, undefined);
@@ -947,7 +947,7 @@ test("a focus loss keeps the undo groups of a box that is not a password", async
   const s = setup("abcdefgh", 0);
   await s.session.run(["R"], undefined, undefined);
   await type(s, "x", "y", "z", "<Escape>");
-  s.session.focus_left();
+  s.session.focus_left_();
   await s.session.run(["u"], undefined, undefined);
   assert.equal(s.box.value, "abcdefgh");
 });
@@ -981,7 +981,7 @@ test("text typed in an insert where the caret moved splits it, so u takes one st
   await type(s, "x", "y", "<Escape>");
   await s.session.run(["a"], undefined, undefined);
   paste(s, "Q");
-  s.session.caret_key({ key: "Home" } as KeyboardEvent);
+  s.session.caret_key_({ key: "Home" } as KeyboardEvent);
   s.box.setSelectionRange(0, 0);
   paste(s, "W");
   escape_insert(s);
@@ -1255,7 +1255,7 @@ test("typing with pauses makes an entry per burst, and the walk takes them all a
   const s = setup("one two", 0);
   await type(s, "c", "w");
   for (const burst of ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]) {
-    s.session.count_input();
+    s.session.count_input_();
     typed_step(s, burst);
   }
   escape_insert(s);
@@ -1269,7 +1269,7 @@ test("Ctrl+A or Cmd+A in the insert splits it as a caret key does", async () => 
     const s = setup("ab", 2);
     await s.session.run(["a"], undefined, undefined);
     typed_step(s, "x");
-    s.session.caret_key({ key: "a", ...shortcut } as unknown as KeyboardEvent);
+    s.session.caret_key_({ key: "a", ...shortcut } as unknown as KeyboardEvent);
     s.box.setSelectionRange(3, 3);
     typed_step(s, "y");
     escape_insert(s);
@@ -1317,9 +1317,9 @@ test("a page script that rewrote the box during the insert: u never undoes past 
 test("a focus that leaves during the insert (Tab, a click) closes its group as Escape does", async () => {
   const s = setup("one two", 0);
   await type(s, "c", "w");
-  s.session.count_input();
+  s.session.count_input_();
   typed_step(s, "foo");
-  s.session.focus_left();
+  s.session.focus_left_();
   s.session.exit("normal");
   s.session.start();
   await s.session.run(["u"], undefined, undefined);
@@ -1415,12 +1415,12 @@ test("a password insert that the focus leaves keeps no text, though the field no
   const s = setup("one two", 0);
   // The check reads the focused field, so once the focus has left it says the password is no secret.
   let asked_after_focus_left = 0;
-  const session = create_session({ ...s.deps, is_secret: () => (s.focus.element === s.box ? true : (asked_after_focus_left++, false)) });
+  const session = create_session({ ...s.deps, is_secret_: () => (s.focus.element === s.box ? true : (asked_after_focus_left++, false)) });
   session.start();
   for (const key of ["c", "w"]) if (session.on_token(key) === "pass") await session.run([key], undefined, undefined);
   typed_step(s, "foo");
   s.focus.element = box_with("other", 0);
-  session.focus_left();
+  session.focus_left_();
   assert.equal(asked_after_focus_left, 0, "the group goes by the secret state of the insert's start");
   s.focus.element = s.box;
   session.exit("normal");
@@ -1433,7 +1433,7 @@ test("a key asks whether the field is a password once, so a page that moves focu
   const s = setup("one two", 0);
   // The page moves focus during the edit, so only the first answer of each key says password.
   let asked = 0;
-  const session = create_session({ ...s.deps, is_secret: () => asked++ === 0 });
+  const session = create_session({ ...s.deps, is_secret_: () => asked++ === 0 });
   session.start();
   for (const key of ["c", "w"]) {
     asked = 0;
@@ -1490,8 +1490,8 @@ test("a caret key or a click in the insert splits it even when the caret comes b
     const s = setup("ab", 2);
     await s.session.run(["a"], undefined, undefined);
     typed_step(s, "x");
-    if (move === "key") s.session.caret_key({ key: "ArrowLeft" } as KeyboardEvent);
-    else s.session.mouse_up();
+    if (move === "key") s.session.caret_key_({ key: "ArrowLeft" } as KeyboardEvent);
+    else s.session.mouse_up_();
     typed_step(s, "y");
     escape_insert(s);
     assert.equal(s.box.value, "abxy");
@@ -1500,7 +1500,7 @@ test("a caret key or a click in the insert splits it even when the caret comes b
   }
   const typed = setup("ab", 2);
   await typed.session.run(["a"], undefined, undefined);
-  typed.session.caret_key({ key: "q" } as KeyboardEvent);
+  typed.session.caret_key_({ key: "q" } as KeyboardEvent);
   typed_step(typed, "x");
   escape_insert(typed);
   await typed.session.run(["u"], undefined, undefined);
@@ -1543,7 +1543,7 @@ test("v after a selection the mouse made keeps the selection in visual mode", as
     const s = setup("hello world again", 0);
     s.box.setSelectionRange(from, to);
     s.box.selectionDirection = direction;
-    s.session.mouse_up();
+    s.session.mouse_up_();
     await s.session.run(["v"], undefined, undefined);
     assert.equal(s.box.selectionStart, from, direction);
     assert.equal(s.box.selectionEnd, to, direction);
@@ -1555,7 +1555,7 @@ test("a selection the mouse makes inside visual mode replaces the visual range",
   const s = setup("hello world again", 0);
   await s.session.run(["v", "l", "l"], undefined, undefined);
   s.box.setSelectionRange(6, 11);
-  s.session.mouse_up();
+  s.session.mouse_up_();
   await s.session.run(["l"], undefined, undefined);
   assert.equal(s.box.selectionStart, 6);
   assert.equal(s.box.selectionEnd, 12);
@@ -1565,7 +1565,7 @@ test("a mouse press that leaves the drawn visual range alone adopts nothing, so 
   const s = setup("hello world\nagain here", 3);
   await s.session.run(["V"], undefined, undefined);
   const [start, end] = [s.box.selectionStart, s.box.selectionEnd];
-  s.session.mouse_up();
+  s.session.mouse_up_();
   await s.session.run(["j"], undefined, undefined);
   assert.equal(s.box.selectionStart, start);
   assert.ok((s.box.selectionEnd ?? 0) > (end ?? 0));
@@ -1577,7 +1577,7 @@ test("a mouse drag over exactly the drawn range the other way round is a new sel
   const [start, end] = [s.box.selectionStart!, s.box.selectionEnd!];
   s.box.setSelectionRange(start, end);
   s.box.selectionDirection = "backward";
-  s.session.mouse_up();
+  s.session.mouse_up_();
   await s.session.run(["l"], undefined, undefined);
   assert.equal(s.box.selectionStart, start + 1, "the caret is on the start now, so l moves it in");
   assert.equal(s.box.selectionEnd, end);
@@ -1587,7 +1587,7 @@ test("v keeps the direction of a backward one-character mouse selection", async 
   const s = setup("hello world", 0);
   s.box.setSelectionRange(2, 3);
   s.box.selectionDirection = "backward";
-  s.session.mouse_up();
+  s.session.mouse_up_();
   await s.session.run(["v"], undefined, undefined);
   assert.equal(s.box.selectionStart, 2);
   assert.equal(s.box.selectionEnd, 3);
@@ -1598,7 +1598,7 @@ test("a mouse selection drops the motion goal of the key before it, so v does no
   const s = setup("abc\ndef", 0);
   await s.session.run(["$"], undefined, undefined);
   s.box.setSelectionRange(0, 3);
-  s.session.mouse_up();
+  s.session.mouse_up_();
   await s.session.run(["v"], undefined, undefined);
   assert.equal(s.box.selectionStart, 0);
   assert.equal(s.box.selectionEnd, 3);
@@ -1644,7 +1644,7 @@ test("the block is drawn through the block operations with the ends and the care
 test("the first block key loads the bundle and holds the keys, and a failed load leaves the mode", async () => {
   const loads: ((outcome: { ok: boolean; message?: string }) => void)[] = [];
   const s = setup("abc\nabc", 0, { block: true });
-  s.deps.load_block = () => new Promise((resolve) => loads.push(resolve as never)) as never;
+  s.deps.load_block_ = () => new Promise((resolve) => loads.push(resolve as never)) as never;
   const kept = s.session.run(["<C-v>"], undefined, undefined) as Promise<{ ok: boolean }>;
   assert.equal(s.holds.length, 1);
   assert.equal(s.parts.at(-1), undefined);
@@ -1656,7 +1656,7 @@ test("the first block key loads the bundle and holds the keys, and a failed load
 test("< and > in a visual mode load the block bundle and shift the rows with the indent setting, and r then < loads nothing", async () => {
   const s = setup("a\n b", 0, { block: true });
   let loads = 0;
-  s.deps.load_block = () => (loads++, undefined);
+  s.deps.load_block_ = () => (loads++, undefined);
   await type(s, "V", "j", ">");
   assert.equal(s.box.value, "    a\n     b");
   assert.equal(loads, 1);
@@ -1672,7 +1672,7 @@ test("a shift that waits for the bundle holds the keys, and a failed load leaves
   const loads: ((outcome: { ok: boolean; message?: string }) => void)[] = [];
   const s = setup("a\nb", 0, { block: true });
   await type(s, "V");
-  s.deps.load_block = () => new Promise((resolve) => loads.push(resolve as never)) as never;
+  s.deps.load_block_ = () => new Promise((resolve) => loads.push(resolve as never)) as never;
   const kept = s.session.on_token(">");
   assert.equal(kept, "handled");
   assert.equal(s.holds.length, 1);
@@ -1686,7 +1686,7 @@ test("a shift that waits for the bundle holds the keys, and a failed load leaves
 test("a block load that finishes after the focus moved replays nothing and drops the held keys, as one that fails does", async () => {
   const loads: ((outcome: { ok: boolean; message?: string }) => void)[] = [];
   const s = setup("abc\nabc", 0, { block: true });
-  s.deps.load_block = () => new Promise((resolve) => loads.push(resolve as never)) as never;
+  s.deps.load_block_ = () => new Promise((resolve) => loads.push(resolve as never)) as never;
   const stale = s.session.run(["<C-v>"], undefined, undefined) as Promise<{ ok: boolean; cancelled?: boolean }>;
   s.focus.element = null;
   loads[0]!({ ok: true });
@@ -1707,7 +1707,7 @@ test("a put loads the block bundle only when the register it reads is a block, a
   let loaded = false;
   let loads = 0;
   s.deps.block = () => (loaded ? ops : undefined);
-  s.deps.load_block = () => (loads++, loaded ? undefined : Promise.resolve((loaded = true, { ok: true })));
+  s.deps.load_block_ = () => (loads++, loaded ? undefined : Promise.resolve((loaded = true, { ok: true })));
   s.store.set('"', { text: "ab", linewise: false });
   await s.session.run(["p"], undefined, undefined);
   assert.equal(s.box.value, "xaby\nzw");
@@ -1719,7 +1719,7 @@ test("a put loads the block bundle only when the register it reads is a block, a
   assert.equal(loads, 1);
   assert.equal(s.drops.length, 0);
   loaded = false;
-  s.deps.load_block = () => Promise.resolve({ ok: false, message: "could not load" });
+  s.deps.load_block_ = () => Promise.resolve({ ok: false, message: "could not load" });
   s.box.setSelectionRange(0, 0);
   const failed = (await s.session.run(["p"], undefined, undefined)) as { ok: boolean };
   assert.equal(failed.ok, false);
@@ -1737,7 +1737,7 @@ test("a block p over a selection is one undo step, and a yank loads no bundle fo
   await s.session.run(["u"], undefined, undefined);
   assert.equal(s.box.value, "abcd\nefgh\nijkl", "one u takes the whole put back");
   let loads = 0;
-  s.deps.load_block = () => (loads++, undefined);
+  s.deps.load_block_ = () => (loads++, undefined);
   s.store.set("a", { text: "ab\nef", linewise: false, block: 2 });
   await s.session.run(["y", "y"], "A", undefined);
   assert.equal(loads, 0);
@@ -1748,7 +1748,7 @@ test("a block p over a selection is one undo step, and a yank loads no bundle fo
 test("a focus that moves while the block bundle loads after a register read replays nothing and drops the held keys", async () => {
   const loads: ((outcome: { ok: boolean }) => void)[] = [];
   const s = setup("xy\nzw", 0, { block: true });
-  s.deps.load_block = () => new Promise((resolve) => loads.push(resolve as never)) as never;
+  s.deps.load_block_ = () => new Promise((resolve) => loads.push(resolve as never)) as never;
   s.store.set('"', { text: "ab\ncd", linewise: false, block: 2 });
   const pending = s.session.run(["p"], undefined, undefined) as Promise<{ ok: boolean; cancelled?: boolean }>;
   await new Promise((resolve) => setTimeout(resolve));
@@ -1822,7 +1822,7 @@ test("a visual Ctrl-V starts block mode and refuses nothing", async () => {
 test("a block load that finishes after the session restarted replays nothing", async () => {
   const loads: ((outcome: { ok: boolean }) => void)[] = [];
   const s = setup("abc\nabc", 0, { block: true });
-  s.deps.load_block = () => new Promise((resolve) => loads.push(resolve as never)) as never;
+  s.deps.load_block_ = () => new Promise((resolve) => loads.push(resolve as never)) as never;
   const stale = s.session.run(["<C-v>"], undefined, undefined) as Promise<{ cancelled?: boolean }>;
   s.session.start();
   loads[0]!({ ok: true });

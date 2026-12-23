@@ -61,24 +61,24 @@ function commands(host: PageHostApi): void {
   const session = create_session({
     key_read_: vim_macro.key_read_,
     mouse_took_: vim_macro.mouse_took_,
-    focused: host.focused_,
+    focused_: host.focused_,
     // A field with no caret API (its `selectionStart` is null) works through the box of `vim_virtual`, and has none until that bundle is in.
-    as_box,
+    as_box_: as_box,
     // The focused field, not the box: `vim_virtual` makes a new box for each session, and a field seen as secret stays secret.
-    is_secret: () => is_secret_field(host.focused_()),
-    show_toast: (message) => host.show_toast_(message),
-    set_mode: (mode) => {
+    is_secret_: () => is_secret_field(host.focused_()),
+    show_toast_: (message) => host.show_toast_(message),
+    set_mode_: (mode) => {
       own_insert = mode === "insert";
       host.set_mode_(mode);
     },
-    set_part: host.vim_part_,
+    set_part_: host.vim_part_,
     block: () => page.desertfox_block,
     indent: () => indent,
-    load_block: () => (page.desertfox_block ? undefined : host.run_command_("vim_block.ready", "vim_block", {})),
-    hold_keys: (until) => host.hold_keys_until_(until.then(() => []), true),
-    drop_held: host.drop_held_,
-    read_register: read_stored,
-    write_registers: write_stored,
+    load_block_: () => (page.desertfox_block ? undefined : host.run_command_("vim_block.ready", "vim_block", {})),
+    hold_keys_: (until) => host.hold_keys_until_(until.then(() => []), true),
+    drop_held_: host.drop_held_,
+    read_register_: read_stored,
+    write_registers_: write_stored,
     exec: (command, text) => page.desertfox_editor?.exec_(command, text) ?? page.desertfox_rich?.exec_(command, text) ?? page.desertfox_virtual?.exec_(command, text) ?? real_exec(command, text),
   });
   // The key layer fills `register` and `count`. An empty register is none.
@@ -124,10 +124,10 @@ function commands(host: PageHostApi): void {
       session.exit(to);
     },
   });
-  window.addEventListener("focusout", session.focus_left, true);
-  window.addEventListener("mouseup", session.mouse_up, true);
-  window.addEventListener("keydown", session.caret_key, true);
-  window.addEventListener("input", session.count_input, true);
+  window.addEventListener("focusout", session.focus_left_, true);
+  window.addEventListener("mouseup", session.mouse_up_, true);
+  window.addEventListener("keydown", session.caret_key_, true);
+  window.addEventListener("input", session.count_input_, true);
 }
 
 // A second run would register again for nothing. With no host, content.js has not started here, and the load it asks for later registers.

@@ -13,18 +13,18 @@ const as_element = (field: FakeField) => field as unknown as Element;
 function setup(entries: Map<Element | null, Invocation> = new Map()) {
   const recorded: Invocation[][] = [];
   const recorder = create_text_recorder({
-    is_secret: (field) => field === as_element(password),
-    take_entry: (field) => {
+    is_secret_: (field) => field === as_element(password),
+    take_entry_: (field) => {
       const entry = entries.get(field);
       entries.clear();
       return entry;
     },
-    read_text: (field) => (field as unknown as FakeField).text,
-    record: (steps) => void recorded.push(steps),
+    read_text_: (field) => (field as unknown as FakeField).text,
+    record_: (steps) => void recorded.push(steps),
   });
   // The page edits the field after the recorder saw the text before the edit.
   const edit = (field: FakeField, after: string) => {
-    recorder.on_input(as_element(field), field.text);
+    recorder.on_input_(as_element(field), field.text);
     field.text = after;
   };
   return { recorded, recorder, edit };
@@ -60,7 +60,7 @@ test("the text typed in one session is one text.insert step", () => {
   const { recorded, recorder, edit } = setup();
   edit(field_a, "h");
   field_a.text = "hey\nx";
-  recorder.flush();
+  recorder.flush_();
   assert.deepEqual(recorded, [[text_step("hey\nx")]]);
 });
 
@@ -68,7 +68,7 @@ test("the command that focused the field leads the step", () => {
   const entry = { id: "page.focus_input" };
   const { recorded, recorder, edit } = setup(new Map([[as_element(field_a), entry]]));
   edit(field_a, "hi");
-  recorder.flush();
+  recorder.flush_();
   assert.deepEqual(recorded, [[entry, text_step("hi")]]);
 });
 
@@ -76,13 +76,13 @@ test("word delete, forward delete and a deleted selection leave the typed text a
   const { recorded, recorder, edit } = setup();
   edit(field_a, "hello wor");
   field_a.text = "hello ";
-  recorder.flush();
+  recorder.flush_();
   assert.deepEqual(recorded, [[text_step("hello ")]]);
   // Text that was there before the session and is deleted is not recorded.
   field_a.text = "keep tail";
   edit(field_a, "keep tail");
   field_a.text = "keep ";
-  recorder.flush();
+  recorder.flush_();
   assert.equal(recorded.length, 1);
 });
 
@@ -91,15 +91,15 @@ test("a paste and an autocorrect are recorded as the field shows them", () => {
   field_a.text = "a teh b";
   edit(field_a, "a teh b pasted");
   field_a.text = "a the b pasted";
-  recorder.flush();
+  recorder.flush_();
   assert.deepEqual(recorded, [[text_step("he b pasted")]]);
 });
 
 test("Escape and focusout both flush, and the second one records nothing", () => {
   const { recorded, recorder, edit } = setup();
   edit(field_a, "once");
-  recorder.flush();
-  recorder.flush();
+  recorder.flush_();
+  recorder.flush_();
   assert.equal(recorded.length, 1);
 });
 
@@ -107,7 +107,7 @@ test("a session whose edits cancel out records nothing", () => {
   const { recorded, recorder, edit } = setup();
   edit(field_a, "a");
   field_a.text = "";
-  recorder.flush();
+  recorder.flush_();
   assert.deepEqual(recorded, []);
 });
 
@@ -115,7 +115,7 @@ test("an edit in another field ends the first session before it starts a second"
   const { recorded, recorder, edit } = setup();
   edit(field_a, "one");
   edit(field_b, "two");
-  recorder.flush();
+  recorder.flush_();
   assert.deepEqual(recorded, [[text_step("one")], [text_step("two")]]);
 });
 
@@ -124,7 +124,7 @@ test("a password field is never recorded, and it ends the session before it", ()
   edit(field_a, "user");
   edit(password, "hunter2");
   password.text = "hunter3";
-  recorder.flush();
+  recorder.flush_();
   assert.deepEqual(recorded, [[text_step("user")]]);
   assert.ok(!JSON.stringify(recorded).includes("hunter"));
 });
@@ -133,41 +133,41 @@ test("a field that turns secret mid-session records nothing", () => {
   const secret = { name: "toggled", text: "" };
   let is_password = false;
   const recorded: Invocation[][] = [];
-  const recorder = create_text_recorder({ is_secret: () => is_password, take_entry: () => undefined, read_text: () => secret.text, record: (steps) => void recorded.push(steps) });
-  recorder.on_input(as_element(secret), "");
+  const recorder = create_text_recorder({ is_secret_: () => is_password, take_entry_: () => undefined, read_text_: () => secret.text, record_: (steps) => void recorded.push(steps) });
+  recorder.on_input_(as_element(secret), "");
   secret.text = "pw";
   is_password = true;
-  recorder.flush();
+  recorder.flush_();
   assert.deepEqual(recorded, []);
 });
 
 test("the replay's own input events do not start a session", () => {
   const { recorded, recorder, edit } = setup();
-  recorder.while_replaying(() => edit(field_a, "replayed"));
-  recorder.flush();
+  recorder.while_replaying_(() => edit(field_a, "replayed"));
+  recorder.flush_();
   assert.deepEqual(recorded, []);
   edit(field_a, "typed");
-  recorder.flush();
+  recorder.flush_();
   assert.equal(recorded.length, 1);
 });
 
 test("an event the recorder ignores answers false, so typing after a replay opens a session and is recorded", () => {
   const { recorded, recorder } = setup();
   let answer: boolean | undefined;
-  recorder.while_replaying(() => void (answer = recorder.on_input(as_element(field_a), "")));
+  recorder.while_replaying_(() => void (answer = recorder.on_input_(as_element(field_a), "")));
   assert.equal(answer, false);
   field_a.text = "replayed";
-  assert.equal(recorder.on_input(as_element(field_a), field_a.text), true);
+  assert.equal(recorder.on_input_(as_element(field_a), field_a.text), true);
   field_a.text = "replayed new";
-  recorder.flush();
+  recorder.flush_();
   assert.deepEqual(recorded, [[text_step(" new")]]);
 });
 
 test("a replay that throws still lets the next typing record", () => {
   const { recorded, recorder, edit } = setup();
-  assert.throws(() => recorder.while_replaying(() => { throw new Error("no field"); }));
+  assert.throws(() => recorder.while_replaying_(() => { throw new Error("no field"); }));
   edit(field_a, "after");
-  recorder.flush();
+  recorder.flush_();
   assert.equal(recorded.length, 1);
 });
 
@@ -184,8 +184,8 @@ test("an edit before the bundle loads is recorded, and a flush queued behind it 
   ];
   field_a.text = "go!";
   assert.deepEqual(recorded, []);
-  host.api.register_handler_("text.input", (args) => void recorder.on_input(args.field_ as Element, args.before_ as string));
-  host.api.register_handler_("text.flush", (args) => recorder.flush(args.after_ as string | undefined));
+  host.api.register_handler_("text.input", (args) => void recorder.on_input_(args.field_ as Element, args.before_ as string));
+  host.api.register_handler_("text.flush", (args) => recorder.flush_(args.after_ as string | undefined));
   finish_load();
   await Promise.all(pending);
   assert.deepEqual(recorded, [[text_step("go!")]]);
@@ -200,8 +200,8 @@ test("a flush records the text the field held when it was asked for, not the tex
   const { recorded, recorder } = setup();
   const pending = [host.run_command_("text.input", "text", { field_: as_element(field_a), before_: "" }, "", false)];
   field_a.text = "ab";
-  host.api.register_handler_("text.input", (args) => void recorder.on_input(args.field_ as Element, args.before_ as string));
-  host.api.register_handler_("text.flush", (args) => recorder.flush(args.after_ as string | undefined));
+  host.api.register_handler_("text.input", (args) => void recorder.on_input_(args.field_ as Element, args.before_ as string));
+  host.api.register_handler_("text.flush", (args) => recorder.flush_(args.after_ as string | undefined));
   pending.push(host.run_command_("text.flush", "text", { after_: field_a.text }, ""));
   field_a.text = "";
   finish_load();
@@ -211,9 +211,9 @@ test("a flush records the text the field held when it was asked for, not the tex
 
 test("a field that was a password at the edit is not recorded, though it reads as text by the time the bundle runs", () => {
   const recorded: Invocation[][] = [];
-  const recorder = create_text_recorder({ is_secret: (_field, type) => type === "password", take_entry: () => undefined, read_text: () => field_a.text, record: (steps) => void recorded.push(steps) });
-  assert.equal(recorder.on_input(as_element(field_a), "", "password"), false);
+  const recorder = create_text_recorder({ is_secret_: (_field, type) => type === "password", take_entry_: () => undefined, read_text_: () => field_a.text, record_: (steps) => void recorded.push(steps) });
+  assert.equal(recorder.on_input_(as_element(field_a), "", "password"), false);
   field_a.text = "pw";
-  recorder.flush();
+  recorder.flush_();
   assert.deepEqual(recorded, []);
 });

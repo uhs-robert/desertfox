@@ -55,30 +55,30 @@ function open_editor(text: string, caret = 0, { accept_changed = true, own_way =
     return done;
   };
   const session = create_session<TextBox>({
-    focused: () => (away ? other : box),
-    as_box: (found) => found ?? undefined,
-    is_secret: () => false,
-    show_toast: (message) => toasts.push(message),
-    set_mode: (next) => {
+    focused_: () => (away ? other : box),
+    as_box_: (found) => found ?? undefined,
+    is_secret_: () => false,
+    show_toast_: (message) => toasts.push(message),
+    set_mode_: (next) => {
       mode = next;
       session.exit(next);
     },
-    set_part: (next) => (part = next),
+    set_part_: (next) => (part = next),
     block: () => ({ ...BLOCK_OPS, draw_: () => {}, clear_: () => {} }),
     indent: () => ({ width: 2, expand: true }),
-    load_block: () => undefined,
-    hold_keys: () => {},
-    drop_held: () => {},
-    read_register: async (name) => store.get(name),
-    write_registers: (wrote) => wrote.forEach(({ name, register }) => store.set(name, register)),
+    load_block_: () => undefined,
+    hold_keys_: () => {},
+    drop_held_: () => {},
+    read_register_: async (name) => store.get(name),
+    write_registers_: (wrote) => wrote.forEach(({ name, register }) => store.set(name, register)),
     exec,
-    accept_changed,
+    accept_changed_: accept_changed,
   });
   session.start();
   // Typing as the page reports it: an input event follows each insertion, and the session counts it as the real host does.
   const type_text = (text: string): void => {
     type_plain(text);
-    session.count_input({ inputType: "insertText" } as InputEvent);
+    session.count_input_({ inputType: "insertText" } as InputEvent);
   };
   // Keys as a host sends them: in an insert they type, and Escape comes back to the session.
   const press = async (keys: string): Promise<void> => {
@@ -96,7 +96,7 @@ function open_editor(text: string, caret = 0, { accept_changed = true, own_way =
   };
   // The user moves the focus to the other field, or back.
   const focus_other = (to_other: boolean): void => void (away = to_other);
-  return { box, other, editor, plain_exec, focus_other, caret_key: (key: string) => session.caret_key({ key } as KeyboardEvent), ran_away, toasts, store, press, type_text, mode: () => (mode === "insert" ? "insert" : (part ?? "normal")) };
+  return { box, other, editor, plain_exec, focus_other, caret_key: (key: string) => session.caret_key_({ key } as KeyboardEvent), ran_away, toasts, store, press, type_text, mode: () => (mode === "insert" ? "insert" : (part ?? "normal")) };
 }
 
 test("a dd the editor lands with a line more still fills the register, so p puts that line and not an older yank", async () => {

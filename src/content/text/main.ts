@@ -21,16 +21,16 @@ if (!page.desertfox_text_ready) {
   page.desertfox_text_ready = true;
   const host = page.desertfox_host;
   const recorder = create_text_recorder({
-    is_secret: is_secret_field,
-    take_entry: take_text_entry,
-    read_text: read_field_text,
-    record: (invocations) => void browser.runtime.sendMessage({ type: "record_step", invocations, outcome: { ok: true } }),
+    is_secret_: is_secret_field,
+    take_entry_: take_text_entry,
+    read_text_: read_field_text,
+    record_: (invocations) => void browser.runtime.sendMessage({ type: "record_step", invocations, outcome: { ok: true } }),
   });
   host.register_handler_("text.input", (args) => {
     // A cancelled answer tells the content script that no session is open, so the next edit comes through.
-    return recorder.on_input(args.field_, args.before_, args.type_, args.autocomplete_) ? undefined : { ok: true, cancelled: true };
+    return recorder.on_input_(args.field_, args.before_, args.type_, args.autocomplete_) ? undefined : { ok: true, cancelled: true };
   });
-  host.register_handler_("text.flush", (args) => recorder.flush(args.after_));
+  host.register_handler_("text.flush", (args) => recorder.flush_(args.after_));
   host.register_handler_("register.paste", async (args) => {
     const name = args.name as string;
     const target = deepest_focused_element();
@@ -45,10 +45,10 @@ if (!page.desertfox_text_ready) {
     // Outside `while_replaying`: the text joins the insert session that `.` repeats, as a paste from the keyboard would.
     write_into_field(text, host.last_blurred_());
   });
-  host.register_handler_("text.insert", (args) => recorder.while_replaying(() => write_into_field(args.text as string, host.last_blurred_())));
+  host.register_handler_("text.insert", (args) => recorder.while_replaying_(() => write_into_field(args.text as string, host.last_blurred_())));
   // Escape and a click both blur the field. A tab that goes away flushes on the way out, as far as the message gets through.
-  // Not `recorder.flush` itself, which would take the event as the field's text.
-  const flush_now = () => recorder.flush();
+  // Not `recorder.flush_` itself, which would take the event as the field's text.
+  const flush_now = () => recorder.flush_();
   window.addEventListener("focusout", flush_now, true);
   window.addEventListener("pagehide", flush_now);
 }
